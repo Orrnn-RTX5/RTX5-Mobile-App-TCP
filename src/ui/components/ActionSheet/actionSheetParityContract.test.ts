@@ -46,8 +46,9 @@ test('shared ActionSheet surfaces use the instant host contract', () => {
   // Login also keeps broker selection inside its retained form.
   // Pending Orders shares the Trade host with Positions rather than mounting another sheet.
   assert.equal(actionSheetMounts.length, 22);
-  // Chart position controls contribute the details and grouped-position sheets.
-  assert.equal(scopedActionSheetCalls.length, 16);
+  // Chart position controls contribute the details and grouped-position sheets,
+  // and TradeScreen contributes the Bulk Operations sheet.
+  assert.equal(scopedActionSheetCalls.length, 17);
   const positionControlsSource = readSource('src/features/chart/useChartPositionControls.ts');
   assert.equal([...positionControlsSource.matchAll(/\.showChartActionSheet\(/g)].length, 2);
   assert.equal([...positionControlsSource.matchAll(/detent: 'adaptive'/g)].length, 2);

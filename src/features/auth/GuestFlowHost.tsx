@@ -355,12 +355,13 @@ export function GuestFlowHost() {
   }, [directory.data, directory.isFetching, directory.refetch, context, brokerPickerVisible, pickerRequest]);
   const explanation = flow.intent ? `${flow.intent.side?.toUpperCase()} ${flow.intent.symbol} · ${flow.intent.volume} lots. After authentication, you will review an order draft. The order will not be sent automatically.` : undefined;
   const demoPolicy = resolveDemoAccountPolicy(config, flow.context?.name ?? '', registeredAccount?.attempt === flow.attempt ? registeredAccount.metadata : undefined);
+  const isTradeChoicePopup = flow.screen === 'choice' && flow.variant === 'login';
   return <>
     {/* A constant animation type keeps one native dialog through choice,
         Login, Demo and broker changes, avoiding competing iOS presentations. */}
-    <Modal visible={brokerPickerVisible || visible && (Boolean(context) || flow.screen === 'select-broker')} animationType="none" onRequestClose={brokerPickerVisible ? closeBrokerPicker : close} presentationStyle="fullScreen" statusBarTranslucent navigationBarTranslucent>
+    <Modal visible={brokerPickerVisible || visible && (Boolean(context) || flow.screen === 'select-broker')} animationType="none" onRequestClose={brokerPickerVisible ? closeBrokerPicker : close} transparent presentationStyle="overFullScreen" statusBarTranslucent navigationBarTranslucent>
       {/* This native modal extends behind system bars; its insets differ from the tab navigator's. */}
-      <SafeAreaProvider style={{ flex: 1, backgroundColor: T.bg }}>
+      <SafeAreaProvider style={{ flex: 1, backgroundColor: isTradeChoicePopup ? 'transparent' : T.bg }}>
       {flow.screen === 'select-broker' && !flow.context ? <GuestBrokerPicker onBack={close} selectionError={localError}
         onSelectBroker={row => {
           const attempt = flow.attempt;
@@ -384,6 +385,8 @@ export function GuestFlowHost() {
         onChangeBroker={changeBroker}
       /> : <LoginAccountScreen
         key="login" variant={loginVariant.current}
+        choicePopup={isTradeChoicePopup}
+        onChooseLogin={() => { showAuthForm('login'); setLocalError(''); }}
         brokerId={flow.context?.brokerId ?? ''} brokerName={flow.context?.name ?? ''}
         serverName={selectedRow?.server || flow.context?.name || ''} logoUrl={selectedRow?.logoUrl}
         identity={identity} password={password} remember={remember}

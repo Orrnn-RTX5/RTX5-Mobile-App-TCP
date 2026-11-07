@@ -52,7 +52,7 @@
       "icon": "./assets/android-icon.png",
       "adaptiveIcon": {
         "foregroundImage": "./assets/android-adaptive-foreground.png",
-        "backgroundColor": "#0a0c10"
+        "backgroundColor": "#2d2c31"
       },
       "splash": {
         "image": "./assets/adaptive-icon.png",

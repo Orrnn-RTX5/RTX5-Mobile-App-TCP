@@ -34,6 +34,14 @@ import {
 // the first sidebar reveal is complete.
 const HELP_BODY_PREWARM_DELAY_MS = 0;
 
+const CATEGORY_ICONS: Record<HelpFaqCategory, keyof typeof Ionicons.glyphMap> = {
+  All: 'grid-outline',
+  Account: 'person-circle-outline',
+  Trading: 'trending-up-outline',
+  Charts: 'stats-chart-outline',
+  Safety: 'shield-checkmark-outline',
+};
+
 /**
  * Provides support resources, FAQs, and contact methods for users needing assistance.
  */
@@ -62,7 +70,8 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
   );
   const normalizedQuery = faqQuery.trim();
   const menuIconColor = isDark ? T.text : '#050505';
-  const accentColor = isDark ? T.accent : '#0A6EEB';
+  const accentColor = isDark ? '#60A5FA' : '#0A6EEB';
+  const mutedIconColor = isDark ? 'rgba(235,235,245,0.54)' : '#667085';
 
   /**
    * Opens the sidebar navigation drawer.
@@ -103,18 +112,24 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
   return (
     <Screen noBottomInset style={styles.screen}>
       <View style={[styles.header, { paddingTop: Math.max(insets.top, 0) + 8 }]}>
-        <FastPressable
-          onPress={handleOpenMenu}
-          activateOnTouchStart={Platform.OS !== 'ios'}
-          latencyLabel="help.menu"
-          hitSlop={12}
-          style={styles.menuButton}
-          accessibilityRole="button"
-          accessibilityLabel="Open menu"
-        >
-          <AppMenuIcon color={menuIconColor} />
-        </FastPressable>
-        <Text style={styles.headerTitle} numberOfLines={1}>{t('Help')}</Text>
+        <View style={styles.headerLeft}>
+          <FastPressable
+            onPress={handleOpenMenu}
+            activateOnTouchStart={Platform.OS !== 'ios'}
+            latencyLabel="help.menu"
+            hitSlop={12}
+            style={styles.menuButton}
+            accessibilityRole="button"
+            accessibilityLabel="Open menu"
+          >
+            <AppMenuIcon color={menuIconColor} />
+          </FastPressable>
+          <Text style={styles.headerTitle} numberOfLines={1}>{t('Help')}</Text>
+        </View>
+        <View style={styles.headerBadge}>
+          <Ionicons name="help-buoy-outline" size={11} color={accentColor} />
+          <Text style={styles.headerBadgeText}>{t('SUPPORT')}</Text>
+        </View>
       </View>
 
       {routeBodyReady ? <ScrollView
@@ -127,11 +142,15 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
         <View style={styles.summaryPanel}>
           <View style={styles.summaryTopRow}>
             <View style={styles.summaryIcon}>
-              <Ionicons name="help-buoy-outline" size={20} color={accentColor} />
+              <Ionicons name="help-buoy-outline" size={22} color={accentColor} />
             </View>
             <View style={styles.summaryTitleWrap}>
               <Text style={styles.summaryLabel}>{t(HELP_HEADER.label)}</Text>
               <Text style={styles.summaryTitle}>{t(HELP_HEADER.title)}</Text>
+            </View>
+            <View style={styles.summaryStatPill}>
+              <Text style={styles.summaryStatValue}>{categoryCounts.All}</Text>
+              <Text style={styles.summaryStatLabel}>{t('Topics')}</Text>
             </View>
           </View>
           <Text style={styles.summaryBody}>{t(HELP_HEADER.body)}</Text>
@@ -171,14 +190,18 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
           accessibilityRole="button"
           accessibilityLabel={t('Ask a question')}
         >
-          <View style={styles.summaryIcon}>
-            <Ionicons name="chatbubble-ellipses-outline" size={20} color={accentColor} />
+          <View style={styles.questionOptionIconWrap}>
+            <Ionicons name="chatbubble-ellipses-outline" size={18} color={accentColor} />
           </View>
           <View style={styles.summaryTitleWrap}>
-            <Text style={styles.questionOptionTitle}>{t('Ask a question')}</Text>
+            <View style={styles.questionOptionHeaderRow}>
+              <Text style={styles.questionOptionTitle}>{t('Ask a question')}</Text>
+              <View style={styles.questionStatusBadge}>
+                <Text style={styles.questionStatusBadgeText}>{t('FAQ Only')}</Text>
+              </View>
+            </View>
             <Text style={styles.questionOptionBody}>{t('Question submission is currently unavailable. Please use the FAQ.')}</Text>
           </View>
-          <Ionicons name="chevron-forward" size={18} color={accentColor} />
         </FastPressable>
 
         <ScrollView
@@ -198,6 +221,11 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
                 latencyLabel={`help.filter.${category}`}
                 accessibilityRole="button"
               >
+                <Ionicons
+                  name={CATEGORY_ICONS[category]}
+                  size={13}
+                  color={selected ? accentColor : mutedIconColor}
+                />
                 <Text style={[styles.filterChipText, selected && styles.filterChipTextActive]}>
                   {t(category)}
                 </Text>
@@ -289,14 +317,16 @@ function FaqRow({
       accessibilityState={{ expanded }}
     >
       <View style={styles.faqQuestionRow}>
-        <View style={styles.faqIcon}>
+        <View style={[styles.faqIcon, expanded && styles.faqIconExpanded]}>
           <Ionicons name={item.icon} size={18} color={iconColor} />
         </View>
         <View style={styles.faqQuestionContent}>
           <Text style={styles.faqCategory}>{t(item.category)}</Text>
           <Text style={styles.faqQuestion}>{item.question}</Text>
         </View>
-        <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={iconColor} />
+        <View style={[styles.faqChevronWrap, expanded && styles.faqChevronWrapExpanded]}>
+          <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={16} color={iconColor} />
+        </View>
       </View>
       {expanded ? (
         <View style={styles.answerPanel}>

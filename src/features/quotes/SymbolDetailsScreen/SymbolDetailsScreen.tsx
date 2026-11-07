@@ -5,7 +5,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Alert, ScrollView, Share, StyleSheet, Text, View, Platform } from 'react-native';
 import type { QuoteItem } from '../../../domain/tradingModels';
 import { useMarketData } from '../../../query/websocket';
@@ -67,6 +67,11 @@ import {
 import { BrokerFeedHealthBanner } from '../../../market/BrokerFeedHealthBanner';
 import { requestOrrnnDemoTradeAuth } from '../../trade/tradeAuthPrompt';
 import { markTradeIntent } from '../../../utils/tradeIntent';
+import {
+  SymbolSpecificationModal,
+  SymbolSpecificationSurface,
+} from '../../specification/SymbolSpecificationModal';
+import { useSymbolSpecification } from '../../specification/useSymbolSpecification';
 
 const formatDetailNumber = (value: number | null | undefined) => {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
@@ -237,6 +242,8 @@ export function SymbolDetailsInteractiveContent({
   const screenBg = isDark ? '#121212' : T.bg;
 
   const { data: remoteMeta } = useInstrumentMeta(symbol, active);
+  const spec = useSymbolSpecification(symbol, active, remoteMeta);
+  const [specModalOpen, setSpecModalOpen] = useState(false);
   const { data: accountSummary } = useAccountSummary(accountLoginString, {
     enabled: active && !!accountLoginString,
   });
@@ -675,58 +682,25 @@ export function SymbolDetailsInteractiveContent({
           </Pressable>
         </View>
 
-        <Section title={t('Contract Specification')} icon="reader-outline">
-          <Row label={t('Contract Size')} value={q.contractSize >= 1000 ? `${((q.contractSize || 0) / 1000).toFixed(0)}K ${t('units')}` : String(q.contractSize)} />
-          <Row label={t('Min Volume')} value={String(q.minVolume ?? '0.01') + ' ' + t('lot')} />
-          <Row label={t('Max Volume')} value={String(q.maxVolume ?? '500') + ' ' + t('lots')} />
-          <Row label={t('Lot Step')} value={String(q.stepVolume ?? '0.01')} />
-          <Row label={t('Point')} value={formatDetailNumber(point)} />
-          <Row label={t('Tick Size')} value={String(q.tickSize ?? pip)} />
-          <Row label={t('Tick Value')} value={ctk === undefined ? '--' : '$' + ctk.toFixed(2)} last />
-        </Section>
-
-        <Section title={t('Pricing & Fees')} icon="pricetags-outline">
-          <Row label={t('Digits')} value={String(d)} />
-          <Row label={t('Spread Mode')} value={t(meta.spreadMode)} />
-          <Row label={t('Current Spread')} value={`${parseFloat(Number(rawSpreadPoints || 0).toFixed(2)).toString()} (${spp} ${t('pips')})`} />
-          <Row label={t('Stops Level')} value={meta.stopsLevel} />
-          <Row label={t('Margin Initial')} value={(q.marginInitial ?? 0).toFixed(2) + '%'} />
-          <Row label={t('Margin Maintenance')} value={(q.marginMaintenance ?? 0).toFixed(2) + '%'} />
-          <Row label={t('Leverage')} value={leverageText} last={!hasSwapRates} />
-          {/* Contract v3 instruments carry no swap_* fields: hide the rows. */}
-          {hasSwapRates ? (
-            <>
-              <Row label={t('Swap Long')} value={formatSwapValue(swapLong)} accent={swapLong !== undefined ? (swapLong < 0 ? T.down : T.up) : undefined} />
-              <Row label={t('Swap Short')} value={formatSwapValue(swapShort)} accent={swapShort !== undefined ? (swapShort > 0 ? T.up : T.down) : undefined} last />
-            </>
-          ) : null}
-        </Section>
-
-        <Section title={t('Instrument Profile')} icon="briefcase-outline">
-          <Row label={t('Category')} value={t(meta.category)} />
-          <Row label={t('Sector')} value={t(meta.sector)} />
-          <Row label={t('Calculation')} value={t(meta.calculation)} />
-          <Row label={t('Chart Mode')} value={t(meta.chartMode)} />
-          <Row label={t('Base Currency')} value={q.baseCurrency ?? symbol.slice(0, 3)} />
-          <Row label={t('Profit Currency')} value={q.profitCurrency ?? 'USD'} last />
-        </Section>
-
-        <Section title={t('Trading Sessions')} icon="time-outline">
-          {meta.sessions.map(([day, hours], i) => {
-            const isActive = hours !== 'Closed' && hours !== '-' && hours !== '—';
-            return (
-              <View key={day} style={[s.rw.row, i === meta.sessions.length - 1 && { borderBottomWidth: 0 }]}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <View style={[s.ses.dot, isActive && s.ses.dotActive]} />
-                  <Text style={s.rw.key}>{t(day)}</Text>
-                </View>
-                <Text style={s.rw.val}>{hours}</Text>
-              </View>
-            );
-          })}
-        </Section>
+        <View style={{ marginHorizontal: 16, marginTop: 4 }}>
+          <SymbolSpecificationSurface
+            symbol={symbol}
+            instrument={spec.instrument}
+            fallbackInstrument={spec.fallbackInstrument}
+            requestStatus={spec.requestStatus}
+            scrollable={false}
+          />
+        </View>
 
       </ScrollView>
+      <SymbolSpecificationModal
+        isOpen={specModalOpen}
+        onClose={() => setSpecModalOpen(false)}
+        symbol={symbol}
+        instrument={spec.instrument}
+        fallbackInstrument={spec.fallbackInstrument}
+        requestStatus={spec.requestStatus}
+      />
       <View pointerEvents="box-none" style={[StyleSheet.absoluteFillObject, { zIndex: 24 }]}>
         <ChartTradeReceiptStack
           controller={tradeReceiptController}

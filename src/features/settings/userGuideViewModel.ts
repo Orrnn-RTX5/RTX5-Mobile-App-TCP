@@ -3,6 +3,7 @@ import type { Ionicons } from '@expo/vector-icons';
 export type GuideManualSection = {
   id: string;
   index: string;
+  tag: string;
   title: string;
   summary: string;
   icon: keyof typeof Ionicons.glyphMap;
@@ -26,6 +27,7 @@ export const GUIDE_MANUAL_SECTIONS: GuideManualSection[] = [
   {
     id: 'quotes',
     index: '01',
+    tag: 'MARKET DATA',
     title: 'Quotes',
     summary: 'Review market symbols, bid and ask prices, symbol details, and watchlist membership.',
     icon: 'swap-vertical-outline',
@@ -38,6 +40,7 @@ export const GUIDE_MANUAL_SECTIONS: GuideManualSection[] = [
   {
     id: 'charts',
     index: '02',
+    tag: 'TECHNICAL ANALYSIS',
     title: 'Charts',
     summary: 'Analyze symbols with the RTX5 chart workspace and saved chart preferences.',
     icon: 'stats-chart-outline',
@@ -50,6 +53,7 @@ export const GUIDE_MANUAL_SECTIONS: GuideManualSection[] = [
   {
     id: 'trade',
     index: '03',
+    tag: 'ORDER EXECUTION',
     title: 'Trade',
     summary: 'Review open positions and use protected trade workflows.',
     icon: 'trending-up-outline',
@@ -62,6 +66,7 @@ export const GUIDE_MANUAL_SECTIONS: GuideManualSection[] = [
   {
     id: 'history',
     index: '04',
+    tag: 'ACCOUNT LEDGER',
     title: 'History',
     summary: 'Inspect closed positions, orders, deals, totals, and saved filters.',
     icon: 'time-outline',
@@ -74,6 +79,7 @@ export const GUIDE_MANUAL_SECTIONS: GuideManualSection[] = [
   {
     id: 'calendar-journal',
     index: '05',
+    tag: 'MARKET INTEL',
     title: 'Economic Calendar and Journal',
     summary: 'Review economic events and the terminal activity journal from Settings and the sidebar.',
     icon: 'calendar-outline',
@@ -86,6 +92,7 @@ export const GUIDE_MANUAL_SECTIONS: GuideManualSection[] = [
   {
     id: 'accounts',
     index: '06',
+    tag: 'BROKER ACCESS',
     title: 'Accounts and Brokers',
     summary: 'Manage account context, saved accounts, broker directory entry points, and login flows.',
     icon: 'person-circle-outline',
@@ -98,6 +105,7 @@ export const GUIDE_MANUAL_SECTIONS: GuideManualSection[] = [
   {
     id: 'settings',
     index: '07',
+    tag: 'WORKSPACE',
     title: 'Settings and Personalization',
     summary: 'Adjust app preferences without resetting user-specific choices.',
     icon: 'settings-outline',
@@ -110,6 +118,7 @@ export const GUIDE_MANUAL_SECTIONS: GuideManualSection[] = [
   {
     id: 'safety',
     index: '08',
+    tag: 'ARCHITECTURE',
     title: 'Safety Notes',
     summary: 'Understand app boundaries before using market and trading screens.',
     icon: 'shield-checkmark-outline',

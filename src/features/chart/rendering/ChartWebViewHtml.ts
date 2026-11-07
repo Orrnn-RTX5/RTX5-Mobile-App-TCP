@@ -221,7 +221,11 @@ export const CH_HTML = `
       var candleCountdownRequestedContextSig = '';
       var candleCountdownSeriesContextSig = '';
       var candleCountdownActive = false;
+      var candleCountdownLiveDataActive = false;
       var candleCountdownTimer = null;
+      var LIVE_COUNTDOWN_STALE_MS = 3500;
+      var lastLiveTickWallClockMs = 0;
+      var frozenCandleCountdownRemainingSeconds = null;
       var CANDLE_COUNTDOWN_FIXED_SECONDS = ${JSON.stringify(CHART_CANDLE_COUNTDOWN_FIXED_SECONDS)};
       // Price-movement histogram shown below the candles. Bar height equals
       // |close − open| for that bar (the magnitude of the candle's move),
@@ -3440,6 +3444,37 @@ export const CH_HTML = `
           : null;
       }
 
+      function includeLatestBarInPriceRange(candidateRange, visibleBars) {
+        if (!isValidPriceRange(candidateRange) || !visibleBars || visibleBars.length === 0) {
+          return candidateRange;
+        }
+        var lastBar = visibleBars[visibleBars.length - 1];
+        var minPrice = candidateRange.from;
+        var maxPrice = candidateRange.to;
+        if (lastBar) {
+          var lastLow = typeof lastBar.low === 'number' && isFinite(lastBar.low) && lastBar.low > 0
+            ? lastBar.low
+            : (typeof lastBar.close === 'number' && isFinite(lastBar.close) && lastBar.close > 0 ? lastBar.close : null);
+          var lastHigh = typeof lastBar.high === 'number' && isFinite(lastBar.high) && lastBar.high > 0
+            ? lastBar.high
+            : (typeof lastBar.close === 'number' && isFinite(lastBar.close) && lastBar.close > 0 ? lastBar.close : null);
+          var lastClose = typeof lastBar.close === 'number' && isFinite(lastBar.close) && lastBar.close > 0
+            ? lastBar.close
+            : null;
+          if (lastLow !== null) minPrice = Math.min(minPrice, lastLow);
+          if (lastHigh !== null) maxPrice = Math.max(maxPrice, lastHigh);
+          if (lastClose !== null) {
+            minPrice = Math.min(minPrice, lastClose);
+            maxPrice = Math.max(maxPrice, lastClose);
+          }
+        }
+        if (marketPriceLinesVisible && typeof lastLivePrice === 'number' && isFinite(lastLivePrice) && lastLivePrice > 0) {
+          minPrice = Math.min(minPrice, lastLivePrice);
+          maxPrice = Math.max(maxPrice, lastLivePrice);
+        }
+        return normalizePriceRange({ from: minPrice, to: maxPrice }) || candidateRange;
+      }
+
       function resolveRobustVisiblePriceRange(visibleBars, rawRange) {
         if (!visibleBars || visibleBars.length === 0 || !isValidPriceRange(rawRange)) {
           return rawRange;
@@ -3448,13 +3483,13 @@ export const CH_HTML = `
 
         var marketAnchoredRange = resolveMarketAnchoredVisiblePriceRange(visibleBars, rawRange);
         if (marketAnchoredRange) {
-          return marketAnchoredRange;
+          return includeLatestBarInPriceRange(marketAnchoredRange, visibleBars);
         }
 
         var trimmedRange = resolveTrimmedPriceRangeFromBars(visibleBars);
         var trimmedSpan = getPriceRangeSpan(trimmedRange);
         if (trimmedRange && trimmedSpan > 0 && rawSpan > trimmedSpan * PRICE_SCALE_ROBUST_TRIM_SPAN_MULTIPLE) {
-          return trimmedRange;
+          return includeLatestBarInPriceRange(trimmedRange, visibleBars);
         }
 
         if (visibleBars.length < PRICE_SCALE_ROBUST_CLUSTER_MIN_BARS) {
@@ -3520,12 +3555,12 @@ export const CH_HTML = `
           clusterTrimmedSpan > 0 &&
           rawSpan > clusterTrimmedSpan * PRICE_SCALE_ROBUST_TRIM_SPAN_MULTIPLE
         ) {
-          return clusterTrimmedRange;
+          return includeLatestBarInPriceRange(clusterTrimmedRange, visibleBars);
         }
 
         var clusterSpan = getPriceRangeSpan(clusterRange);
         return rawSpan > clusterSpan * PRICE_SCALE_ROBUST_CLUSTER_SPAN_MULTIPLE
-          ? clusterRange
+          ? includeLatestBarInPriceRange(clusterRange, visibleBars)
           : rawRange;
       }
 
@@ -4273,9 +4308,6 @@ export const CH_HTML = `
           if (priceScaleApi && typeof priceScaleApi.getVisibleRange === 'function') {
             currentRange = priceScaleApi.getVisibleRange();
           }
-          if (!isValidPriceRange(currentRange)) {
-            return;
-          }
           var candleRange = resolvePriceRangeFromVisibleData(false);
           // FIX (Chart Shrinking Up/Down - Part 4 & Live Price Line Centered in Middle):
           // Always cap and center the expanded badge range around the live market price
@@ -4288,6 +4320,7 @@ export const CH_HTML = `
             return;
           }
           if (
+            isValidPriceRange(currentRange) &&
             Math.abs(currentRange.from - expandedRange.from) <= 1e-6 &&
             Math.abs(currentRange.to - expandedRange.to) <= 1e-6
           ) {
@@ -7613,6 +7646,10 @@ export const CH_HTML = `
             : null;
         chartTouchInteractionSuspendDepth = 0;
         lastPostedChartTouchActive = false;
+        if (isNewDataContext) {
+          lastLiveTickWallClockMs = 0;
+          frozenCandleCountdownRemainingSeconds = null;
+        }
         clearManualPriceScaleState();
         if (isValidPriceRange(retainedManualPriceScaleRange)) {
           manualPriceScaleReferenceSpan = retainedManualPriceScaleReferenceSpan ||
@@ -8318,10 +8355,22 @@ export const CH_HTML = `
         updateChartPaneBackgroundLayer();
       }
 
+      function removeMoveBarsSeries() {
+        if (moveDirectionPriceLine && moveBarsSeries) {
+          try { moveBarsSeries.removePriceLine(moveDirectionPriceLine); } catch (_rmp) {}
+        }
+        moveDirectionPriceLine = null;
+        if (moveBarsSeries && chart) {
+          try { chart.removeSeries(moveBarsSeries); } catch (_rms) {}
+        }
+        moveBarsSeries = null;
+        setPrimaryPriceScaleMargins(false);
+      }
+
       function ensureMoveBarsSeries(displayDecimals) {
         if (!chart) return false;
         if (!shouldUseMoveBarsPane()) {
-          setPrimaryPriceScaleMargins(false);
+          removeMoveBarsSeries();
           return false;
         }
         if (moveBarsSeries) {
@@ -8363,6 +8412,22 @@ export const CH_HTML = `
           setPrimaryPriceScaleMargins(false);
           return false;
         }
+      }
+
+      function setVolumePaneVisible(visible) {
+        shouldShowLowerPane = visible !== false;
+        lastInitShowLowerPane = shouldShowLowerPane;
+        if (!chart) return false;
+        if (shouldUseMoveBarsPane()) {
+          ensureMoveBarsSeries(lastDisplayDecimals);
+        } else {
+          removeMoveBarsSeries();
+        }
+        scheduleRightPriceScaleFallbackRefresh();
+        scheduleOverlayDomRefresh();
+        scheduleMarketPriceScaleDomOnly();
+        postChartGeometry();
+        return true;
       }
 
       function mapForSeries(data) {
@@ -9076,6 +9141,7 @@ export const CH_HTML = `
 
           if (mapped.length > 0) {
             lastBarTime = mapped[mapped.length - 1].time;
+            frozenCandleCountdownRemainingSeconds = null;
             // A full replacement resets the OHLC accumulator from its final
             // displayed candle/brick; Line and Area remain value-only.
             if (seriesType !== 'line' && seriesType !== 'area') {
@@ -9114,6 +9180,8 @@ export const CH_HTML = `
         lastLivePrice = null;
         lastBidPrice = null;
         lastAskPrice = null;
+        lastLiveTickWallClockMs = 0;
+        frozenCandleCountdownRemainingSeconds = null;
         marketPriceLinesVisible = false;
         pendingHorizontalOverlayApply = false;
         pendingVerticalOverlayApply = false;
@@ -9294,6 +9362,12 @@ export const CH_HTML = `
         // Sync internal accumulator with full OHLC from host
         _liveBar = { time: normalizedTick.time, open: normalizedTick.open, high: normalizedTick.high, low: normalizedTick.low, close: normalizedTick.close };
         _liveBarHasObservedRealtimeUpdate = true;
+        lastLiveTickWallClockMs = Date.now();
+        candleCountdownLiveDataActive = true;
+        frozenCandleCountdownRemainingSeconds = null;
+        if (candleCountdownActive && candleCountdownTimeframe && candleCountdownTimer === null) {
+          scheduleNextCandleCountdownTick();
+        }
         try {
           chartDebugLog('[WEBVIEW-CANDLE] applyTickUpdate', {
             time: normalizedTick.time,
@@ -9481,6 +9555,12 @@ export const CH_HTML = `
           revision: revision,
           lineRetryCount: 0,
         };
+        lastLiveTickWallClockMs = Date.now();
+        candleCountdownLiveDataActive = true;
+        frozenCandleCountdownRemainingSeconds = null;
+        if (candleCountdownActive && candleCountdownTimeframe && candleCountdownTimer === null) {
+          scheduleNextCandleCountdownTick();
+        }
         schedulePendingTickFlush();
       }
 
@@ -9785,6 +9865,14 @@ export const CH_HTML = `
         return (bucketStartSeconds + intervalSeconds) * 1000;
       }
 
+      function isCandleCountdownLiveFeedFlowing(nowMs) {
+        if (!candleCountdownLiveDataActive || lastLiveTickWallClockMs <= 0) {
+          return false;
+        }
+        var currentTimeMs = typeof nowMs === 'number' && isFinite(nowMs) ? nowMs : Date.now();
+        return (currentTimeMs - lastLiveTickWallClockMs) <= LIVE_COUNTDOWN_STALE_MS;
+      }
+
       function getCandleCountdownRemainingSeconds(nowMs) {
         var normalizedTimeframe = normalizeCandleCountdownTimeframe(candleCountdownTimeframe);
         var barTimeSeconds = normalizeCandleCountdownBarTimeSeconds(lastBarTime);
@@ -9804,7 +9892,18 @@ export const CH_HTML = `
         var currentTimeMs = typeof nowMs === 'number' && isFinite(nowMs) ? nowMs : Date.now();
         var bucketDurationSeconds = Math.max(0, Math.round(closeTimeMs / 1000 - bucketStartSeconds));
         var remainingSeconds = Math.max(0, Math.ceil((closeTimeMs - currentTimeMs) / 1000));
-        return Math.min(bucketDurationSeconds, remainingSeconds);
+        var computedRemaining = Math.min(bucketDurationSeconds, remainingSeconds);
+        if (isCandleCountdownLiveFeedFlowing(currentTimeMs)) {
+          frozenCandleCountdownRemainingSeconds = computedRemaining;
+          return computedRemaining;
+        }
+        if (
+          typeof frozenCandleCountdownRemainingSeconds !== 'number' ||
+          !isFinite(frozenCandleCountdownRemainingSeconds)
+        ) {
+          frozenCandleCountdownRemainingSeconds = computedRemaining;
+        }
+        return frozenCandleCountdownRemainingSeconds;
       }
 
       function padCandleCountdownUnit(value) {
@@ -9863,7 +9962,14 @@ export const CH_HTML = `
       }
 
       function scheduleNextCandleCountdownTick() {
-        if (!chartRuntimeActive || document.hidden || !candleCountdownActive || !candleCountdownTimeframe || candleCountdownTimer !== null) return;
+        if (
+          !chartRuntimeActive ||
+          document.hidden ||
+          !candleCountdownActive ||
+          !candleCountdownTimeframe ||
+          !isCandleCountdownLiveFeedFlowing(Date.now()) ||
+          candleCountdownTimer !== null
+        ) return;
         var delay = Math.max(50, 1000 - (Date.now() % 1000) + 16);
         candleCountdownTimer = setTimeout(function() {
           candleCountdownTimer = null;
@@ -9878,6 +9984,7 @@ export const CH_HTML = `
         candleCountdownTimeframe = normalizeCandleCountdownTimeframe(timeframe);
         candleCountdownRequestedContextSig =
           typeof dataContextSig === 'string' ? dataContextSig : '';
+        frozenCandleCountdownRemainingSeconds = null;
         stopCandleCountdownTicker();
         if (candleCountdownActive && candleCountdownTimeframe) {
           scheduleNextCandleCountdownTick();
@@ -9896,6 +10003,16 @@ export const CH_HTML = `
         }
         // Repaint on both transitions so a retained closed-market chart removes
         // a stale 00:00 row immediately instead of waiting for another quote.
+        scheduleMarketPriceScaleDomOnly();
+      }
+
+      function setCandleCountdownLiveDataActive(active) {
+        candleCountdownLiveDataActive = active === true;
+        if (!candleCountdownLiveDataActive) {
+          stopCandleCountdownTicker();
+        } else if (candleCountdownActive && candleCountdownTimeframe) {
+          scheduleNextCandleCountdownTick();
+        }
         scheduleMarketPriceScaleDomOnly();
       }
 
@@ -9958,12 +10075,16 @@ export const CH_HTML = `
       function setLivePriceLine(price, shouldScheduleRefresh) {
         try {
           var normalizedPrice = normalizeMarketPriceLinePrice(price);
+          var previousLivePrice = lastLivePrice;
           var liveColor = pickLivePriceColor();
           marketLiveColor = liveColor;
           lastLivePrice = normalizedPrice;
           lastBidPrice = normalizedPrice;
           lastAskPrice = null;
           marketPriceLinesVisible = lastLivePrice !== null;
+          if (normalizedPrice !== null && normalizedPrice !== previousLivePrice) {
+            lastCappedDefaultPriceRange = null;
+          }
           if (!series) return false;
           if (normalizedPrice === null) {
             bidPriceLine = removeMarketPriceLine(bidPriceLine);
@@ -10062,6 +10183,8 @@ export const CH_HTML = `
         lastLivePrice = null;
         lastBidPrice = null;
         lastAskPrice = null;
+        lastLiveTickWallClockMs = 0;
+        frozenCandleCountdownRemainingSeconds = null;
         marketPriceLinesVisible = false;
         if (series) {
           bidPriceLine = removeMarketPriceLine(bidPriceLine);
@@ -11955,6 +12078,13 @@ export const CH_HTML = `
 
       function renderMoveDirectionOverlayBadge(layer, liveKeys) {
         if (!layer || !moveBarsSeries || !series || !_liveBar || !shouldUseMoveBarsPane()) {
+          if (_overlayDomNodesByKey && _overlayDomNodesByKey['move-badge']) {
+            var staleMoveBadge = _overlayDomNodesByKey['move-badge'];
+            if (staleMoveBadge.parentNode) {
+              try { staleMoveBadge.parentNode.removeChild(staleMoveBadge); } catch (_rmb) {}
+            }
+            delete _overlayDomNodesByKey['move-badge'];
+          }
           return;
         }
         if (typeof moveBarsSeries.priceToCoordinate !== 'function') {
@@ -12836,6 +12966,8 @@ export const CH_HTML = `
       window.setMarketPriceLines = setMarketPriceLines;
       window.setCandleCountdownTimeframe = setCandleCountdownTimeframe;
       window.setCandleCountdownActive = setCandleCountdownActive;
+      window.setCandleCountdownLiveDataActive = setCandleCountdownLiveDataActive;
+      window.setVolumePaneVisible = setVolumePaneVisible;
       window.setChartWindowSplitMode = setChartWindowSplitMode;
       window.setLastPriceLineVisible = setLastPriceLineVisible;
       window.setDrawingTool = setDrawingTool;

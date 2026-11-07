@@ -46,7 +46,6 @@ import {
   showFastTabVisualForSidebar,
   TAB_BAR_NAVIGATION_SETTLE_DELAY_MS,
 } from '../navigation/fastTabVisualController';
-import { requestOrrnnDemoTradeAuth } from '../../features/trade/tradeAuthPrompt';
 import { requestAccountEntry } from '../../features/trade/authFlowState';
 import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
 
@@ -74,7 +73,8 @@ const MENU_ITEMS: MenuItem[] = [
 // DELETED Props so component handles its own state
 const DRAWER_WIDTH = 310;
 const DRAWER_CLOSED_TRANSLATE_X = -DRAWER_WIDTH - 2;
-const DRAWER_CLOSE_ANIMATION_MS = 60;
+const DRAWER_OPEN_ANIMATION_MS = 220;
+const DRAWER_CLOSE_ANIMATION_MS = 180;
 const SIDEBAR_MENU_ITEM_HIT_SLOP = { top: 6, bottom: 6, left: 8, right: 8 } as const;
 const SIDEBAR_PROFILE_ACTION_HIT_SLOP = { top: 8, bottom: 8, left: 8, right: 4 } as const;
 const SIDEBAR_NAVIGATION_LOCK_MS = 50;
@@ -343,9 +343,23 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
     isClosingRef.current = false;
     slideAnim.stopAnimation();
     overlayAnim.stopAnimation();
-    slideAnim.setValue(0);
-    overlayAnim.setValue(1);
+    slideAnim.setValue(DRAWER_CLOSED_TRANSLATE_X);
+    overlayAnim.setValue(0);
     pauseLiveWorkForDrawer();
+    Animated.parallel([
+      Animated.timing(slideAnim, {
+        toValue: 0,
+        duration: DRAWER_OPEN_ANIMATION_MS,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(overlayAnim, {
+        toValue: 1,
+        duration: DRAWER_OPEN_ANIMATION_MS,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]).start();
   }, [overlayAnim, pauseLiveWorkForDrawer, slideAnim]);
 
   const showInteractiveAfterVisualFrame = useCallback(() => {
@@ -593,15 +607,6 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
       return;
     }
 
-    if (route === '/trade' && requestOrrnnDemoTradeAuth({ kind: 'trade-tab' })) {
-      // The trade-access dialog owns the next destination. Close the drawer underneath it so
-      // choosing Demo Account or Log In cannot reveal a stale open overlay.
-      navigationLockedRef.current = true;
-      closeForNavigation();
-      unlockSidebarNavigation();
-      return;
-    }
-
     navigationLockedRef.current = true;
 
     const targetPath = normalizeSidebarPath(route);
@@ -715,7 +720,6 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
           needsOffscreenAlphaCompositing
           style={[
             ds.overlay,
-            { left: drawerWidth },
             { opacity: overlayAnim },
           ]}
         >
@@ -903,7 +907,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       top: 0,
       right: 0,
       bottom: 0,
-      left: DRAWER_WIDTH,
+      left: 0,
       backgroundColor: 'rgba(0,0,0,0.3)',
       zIndex: 0,
       elevation: 0,
@@ -936,14 +940,13 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       height: 48,
       borderRadius: 24,
       overflow: 'hidden',
-      backgroundColor: T.glass2,
+      backgroundColor: '#2D2C31',
       alignItems: 'center',
       justifyContent: 'center',
     },
     avatarImage: {
-      width: 48,
-      height: 48,
-      borderRadius: 24,
+      width: 34,
+      height: 34,
     },
     brokerAvatarImage: {
       width: 34,

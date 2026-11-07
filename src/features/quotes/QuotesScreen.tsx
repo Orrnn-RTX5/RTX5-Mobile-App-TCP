@@ -59,6 +59,7 @@ import {
   showOrderTicketLaunch,
 } from '../trade/orderTicketLaunchController';
 import { requestOrrnnDemoTradeAuth } from '../trade/tradeAuthPrompt';
+import { requestAccountEntry } from '../trade/authFlowState';
 import {
   hideQuoteInfoLaunch,
   prepareQuoteInfoLaunch,
@@ -1745,12 +1746,64 @@ function AddSymbolModal({
   const [folder, setFolder] = useState<AddSymbolFolderKey>('quotes');
   const { data: apiSymbols, isLoading } = useMarketSymbols(visible);
   const addPalette = useMemo(() => getAddSymbolPalette(T, isDark), [T, isDark]);
+  const sheetTranslateY = useRef(new Animated.Value(28)).current;
+  const sheetOpacity = useRef(new Animated.Value(0)).current;
+  const folderTranslateX = useRef(new Animated.Value(0)).current;
+  const folderOpacity = useRef(new Animated.Value(1)).current;
+  const prevFolderRef = useRef<AddSymbolFolderKey>('quotes');
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) {
+      sheetTranslateY.setValue(28);
+      sheetOpacity.setValue(0);
+      prevFolderRef.current = 'quotes';
+      return;
+    }
     setFolder('quotes');
     setQuery('');
-  }, [visible]);
+    sheetTranslateY.setValue(28);
+    sheetOpacity.setValue(0.01);
+    const anim = Animated.parallel([
+      Animated.timing(sheetTranslateY, {
+        toValue: 0,
+        duration: 195,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(sheetOpacity, {
+        toValue: 1,
+        duration: 150,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }),
+    ]);
+    anim.start();
+    return () => anim.stop();
+  }, [sheetOpacity, sheetTranslateY, visible]);
+
+  useEffect(() => {
+    if (!visible || prevFolderRef.current === folder) return;
+    const isGoingBack = folder === 'quotes' || folder === 'root';
+    prevFolderRef.current = folder;
+    folderTranslateX.setValue(isGoingBack ? -16 : 16);
+    folderOpacity.setValue(0.68);
+    const anim = Animated.parallel([
+      Animated.timing(folderTranslateX, {
+        toValue: 0,
+        duration: 165,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(folderOpacity, {
+        toValue: 1,
+        duration: 140,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }),
+    ]);
+    anim.start();
+    return () => anim.stop();
+  }, [folder, folderOpacity, folderTranslateX, visible]);
 
   const allSymbols = useMemo(
     () => buildAddSymbolCatalog(apiSymbols, existingSymbols),
@@ -1873,7 +1926,7 @@ function AddSymbolModal({
   if (!visible) return null;
 
   const content = (
-    <View
+    <Animated.View
       style={[
         addSymbolStyles.root,
         {
@@ -1882,6 +1935,8 @@ function AddSymbolModal({
           paddingLeft: insets.left,
           paddingRight: insets.right,
           backgroundColor: addPalette.screenBg,
+          opacity: sheetOpacity,
+          transform: [{ translateY: sheetTranslateY }],
         },
       ]}
     >
@@ -2004,6 +2059,13 @@ function AddSymbolModal({
         ))}
       </ScrollView>
 
+      <Animated.View
+        style={{
+          flex: 1,
+          opacity: folderOpacity,
+          transform: [{ translateX: folderTranslateX }],
+        }}
+      >
       <FlatList
         data={listData}
         keyExtractor={(item) => (typeof item === 'string' ? item : item.key)}
@@ -2140,7 +2202,8 @@ function AddSymbolModal({
           </View>
         }
       />
-    </View>
+      </Animated.View>
+    </Animated.View>
   );
 
   if (Platform.OS === 'web') {
@@ -2562,10 +2625,11 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
    * Opens the 'Add Symbol' modal to browse and add new instruments.
    */
   const openAddSymbolModal = useCallback(() => {
+    pauseQuoteSheetFeed();
     hideQuotesSymbolActionSheet();
     hideActionSheet();
     setShowAddModal(true);
-  }, [hideActionSheet]);
+  }, [hideActionSheet, pauseQuoteSheetFeed]);
 
   useEffect(() => {
     if (showAddModal) {
@@ -2738,6 +2802,12 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     }, { routeChange: true });
   }, [quoteFeedSymbolByDisplay, router, runQuoteSheetOption]);
 
+  const openGuestAccountEntryForSymbol = useCallback((form: 'demo' | 'login') => {
+    runQuoteSheetOption(() => {
+      requestAccountEntry(form);
+    });
+  }, [runQuoteSheetOption]);
+
   const openOrderTicketForSymbol = useCallback((sym: string) => {
     if (requestOrrnnDemoTradeAuth({
       kind: 'order-ticket',
@@ -2776,7 +2846,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
           sym,
           quoteViewMode,
           describeMarketSymbol(sym),
-          t('New Order'),
+          isLoggedIn ? t('New Order') : `${t('Create Demo Account')}|${t('Login')}`,
           t('Chart'),
           t('Properties'),
           t('Market Statistics'),
@@ -2785,12 +2855,27 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
         ].join('|'),
         onClose: handleQuotesSymbolSheetClosed,
         actions: [
-          // Opens a new trade ticket for this symbol.
-          {
-            label: t('New Order'),
-            activateOnPressIn: true,
-            onPress: () => openOrderTicketForSymbol(sym),
-          },
+          ...(isLoggedIn
+            ? [
+                // Opens a new trade ticket for this symbol.
+                {
+                  label: t('New Order'),
+                  activateOnPressIn: true,
+                  onPress: () => openOrderTicketForSymbol(sym),
+                },
+              ]
+            : [
+                {
+                  label: t('Create Demo Account'),
+                  activateOnPressIn: true,
+                  onPress: () => openGuestAccountEntryForSymbol('demo'),
+                },
+                {
+                  label: t('Login'),
+                  activateOnPressIn: true,
+                  onPress: () => openGuestAccountEntryForSymbol('login'),
+                },
+              ]),
           // Switches to the ready Chart tab and shows this symbol.
           {
             label: t('Chart'),
@@ -2839,7 +2924,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     });
 
     return configs;
-  }, [goDetail, handleQuotesSymbolSheetClosed, openChartTabForSymbol, openMarketStatisticsForSymbol, openOrderTicketForSymbol, quoteSymbols, quoteViewMode, runQuoteSheetOption, setQuoteViewMode, t]);
+  }, [goDetail, handleQuotesSymbolSheetClosed, isLoggedIn, openChartTabForSymbol, openGuestAccountEntryForSymbol, openMarketStatisticsForSymbol, openOrderTicketForSymbol, quoteSymbols, quoteViewMode, runQuoteSheetOption, setQuoteViewMode, t]);
 
   const quoteLongPressActionSheetConfigs = useMemo(() => {
     const configs = new Map<string, QuotesSymbolActionSheetConfig>();

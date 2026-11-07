@@ -21,19 +21,27 @@ import {
 
 import { FastPressable as Pressable } from '../../../../ui/components/FastPressable';
 import {
+  getOrderLatencySamples,
+  subscribeOrderLatencySamples,
+  type OrderLatencySample,
+} from '../../../../state/orderLatencyTelemetry';
+import {
   JOURNAL_DEFAULT_MODE,
   JOURNAL_DEFAULT_TYPE,
   JOURNAL_MODES,
-  JOURNAL_TIME_RANGES,
   JOURNAL_TYPES,
+  TIME_RANGES,
   buildJournalTsv,
   filterJournalRows,
   formatJournalCode,
   formatJournalDateTime,
+  formatJournalTableDateTime,
   formatJournalType,
   formatLatency,
   journalRowKeys,
   journalTypeTone,
+  mergeTerminalTradeJournalLogs,
+  resolveJournalTradeLatencyDisplay,
   type JournalLogEntry,
 } from './journalModel';
 import { useServerJournal } from './useServerJournal';
@@ -42,9 +50,9 @@ import { makeJournalPalette, type JournalPalette } from './journalPalette';
 const SEARCH_DEBOUNCE_MS = 150;
 const COPY_FEEDBACK_MS = 2000;
 const AUTO_FOLLOW_THRESHOLD_PX = 40;
-const PHONE_ROW_HEIGHT = 56;
-const TABLE_ROW_HEIGHT = 32;
-const TABLE_MIN_WIDTH_DP = 600;
+const TABLE_ROW_HEIGHT = 34;
+const TABLE_CONTENT_MIN_WIDTH = 668;
+const WIDE_TOOLBAR_MIN_WIDTH_DP = 680;
 const MONO_FONT = Platform.select({ ios: 'Menlo', android: 'monospace', default: 'monospace' });
 
 type CopyStatus = 'idle' | 'copied' | 'error';
@@ -65,7 +73,7 @@ const entriesWord = (count: number, t: (key: string) => string) => t(count === 1
 /**
  * MT5-style server journal (web terminal `JournalTab` parity): authenticated
  * server rows from GET /api/v2/journal, mobile filters, TSV sharing and
- * auto-follow. Trade and close rows are never synthesized on the phone.
+ * auto-follow.
  */
 export const ServerJournalPanel = React.memo(function ServerJournalPanel({
   isScreenFocused,
@@ -79,14 +87,15 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
   const palette = useMemo(() => makeJournalPalette(isDark), [isDark]);
   const styles = useMemo(() => makeStyles(palette), [palette]);
   const { width } = useWindowDimensions();
-  const isTable = width >= TABLE_MIN_WIDTH_DP;
+  const isWideToolbar = width >= WIDE_TOOLBAR_MIN_WIDTH_DP;
+  const tableMinWidth = Math.max(width, TABLE_CONTENT_MIN_WIDTH);
   const fontScale = Math.max(1, PixelRatio.getFontScale());
-  const rowHeight = Math.round((isTable ? TABLE_ROW_HEIGHT : PHONE_ROW_HEIGHT) * fontScale);
+  const rowHeight = Math.round(TABLE_ROW_HEIGHT * fontScale);
 
   // Filter state: never persisted; every visit starts from the defaults.
   const [logType, setLogType] = useState<number>(JOURNAL_DEFAULT_TYPE);
   const [logMode, setLogMode] = useState<number>(JOURNAL_DEFAULT_MODE);
-  const [timeRange, setTimeRange] = useState<number>(24);
+  const [timeRange, setTimeRange] = useState<number>(0);
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [autoScroll, setAutoScroll] = useState(true);
@@ -94,9 +103,24 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
   const [copyStatus, setCopyStatus] = useState<CopyStatus>('idle');
   const [detailRow, setDetailRow] = useState<JournalLogEntry | null>(null);
   const [isPullRefreshing, setIsPullRefreshing] = useState(false);
+  const [latencySamples, setLatencySamples] = useState<OrderLatencySample[]>(() => getOrderLatencySamples());
+  const retainedLatencyRef = useRef<{ scope: string; value?: number }>({ scope: sessionScope, value: undefined });
   const copySequenceRef = useRef(0);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const listRef = useRef<FlatList<JournalLogEntry>>(null);
+
+  useEffect(() => {
+    if (retainedLatencyRef.current.scope !== sessionScope) {
+      retainedLatencyRef.current = { scope: sessionScope, value: undefined };
+    }
+  }, [sessionScope]);
+
+  useEffect(() => {
+    setLatencySamples(getOrderLatencySamples());
+    return subscribeOrderLatencySamples(() => {
+      setLatencySamples(getOrderLatencySamples());
+    });
+  }, []);
 
   const journal = useServerJournal({
     active: isScreenFocused,
@@ -116,7 +140,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     setLogType(JOURNAL_DEFAULT_TYPE);
     setLogMode(JOURNAL_DEFAULT_MODE);
-    setTimeRange(24);
+    setTimeRange(0);
     setSearchInput('');
     setSearch('');
     setAutoScroll(true);
@@ -134,14 +158,39 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
   }, [search, searchInput]);
   const isFilterSettling = searchInput !== search;
 
-  const filteredLogs = useMemo(() => filterJournalRows(journal.serverLogs, {
+  const reconciledLogs = useMemo(
+    () => (isAuthenticated
+      ? mergeTerminalTradeJournalLogs(journal.serverLogs, latencySamples, sessionScope)
+      : []),
+    [isAuthenticated, journal.serverLogs, latencySamples, sessionScope],
+  );
+
+  const filteredLogs = useMemo(() => filterJournalRows(reconciledLogs, {
     timeRangeHours: timeRange,
     type: logType,
     mode: logMode,
     search,
     responseMatchesRequest: journal.responseMatchesRequest,
     nowMs: Date.now(),
-  }), [journal.responseMatchesRequest, journal.serverLogs, logMode, logType, search, timeRange]);
+  }), [journal.responseMatchesRequest, logMode, logType, reconciledLogs, search, timeRange]);
+
+  const latestTradeLatencyInfo = useMemo(() => {
+    if (!isAuthenticated) return { latencyMs: undefined, text: '—' };
+    const prevRetained = retainedLatencyRef.current.scope === sessionScope
+      ? retainedLatencyRef.current.value
+      : undefined;
+    const resolved = resolveJournalTradeLatencyDisplay(
+      latencySamples,
+      reconciledLogs,
+      sessionScope,
+      prevRetained,
+    );
+    if (resolved.latencyMs !== undefined) {
+      retainedLatencyRef.current = { scope: sessionScope, value: resolved.latencyMs };
+    }
+    return resolved;
+  }, [isAuthenticated, latencySamples, reconciledLogs, sessionScope]);
+
   const rowKeys = useMemo(() => journalRowKeys(filteredLogs), [filteredLogs]);
   const keyByRow = useMemo(() => {
     const map = new Map<JournalLogEntry, string>();
@@ -169,13 +218,20 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
     if (!journal.isRefreshing) setIsPullRefreshing(false);
   }, [journal.isRefreshing]);
 
-  // The WebTerminal keeps the server's chronological order and follows the
-  // newest row at the bottom.
-  useEffect(() => {
-    if (autoScroll && filteredLogs.length > 0) {
+  const scrollJournalListToNewest = useCallback((newestAtTop = true) => {
+    if (newestAtTop) {
+      listRef.current?.scrollToOffset({ offset: 0, animated: false });
+    } else {
       listRef.current?.scrollToEnd({ animated: false });
     }
-  }, [autoScroll, filteredLogs]);
+  }, []);
+
+  // Keep newest logs at the top of the table (matching the WebTerminal table).
+  useEffect(() => {
+    if (autoScroll && filteredLogs.length > 0) {
+      scrollJournalListToNewest(true);
+    }
+  }, [autoScroll, filteredLogs, scrollJournalListToNewest]);
 
   useEffect(() => {
     if (!isScreenFocused || !detailRow) return undefined;
@@ -191,10 +247,9 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
   }, [isScreenFocused]);
 
   const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
-    const distanceFromBottom = contentSize.height - contentOffset.y - layoutMeasurement.height;
-    const nearBottom = distanceFromBottom < AUTO_FOLLOW_THRESHOLD_PX;
-    setAutoScroll((current) => (current === nearBottom ? current : nearBottom));
+    const { contentOffset } = event.nativeEvent;
+    const nearTop = contentOffset.y < AUTO_FOLLOW_THRESHOLD_PX;
+    setAutoScroll((current) => (current === nearTop ? current : nearTop));
   }, []);
 
   const handleCopy = useCallback(() => {
@@ -238,43 +293,28 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
     const isError = item.code !== 0;
     const code = formatJournalCode(item);
     const type = formatJournalType(item).toUpperCase();
-    if (isTable) {
-      return (
-        <Pressable
-          style={({ pressed }) => [styles.tableRow, { height: rowHeight }, pressed && styles.rowPressed]}
-          onPress={() => setDetailRow(item)}
-          latencyLabel="journal.row.detail"
-          accessibilityRole="button"
-        >
-          <Text numberOfLines={1} style={[styles.cell, styles.colTime]}>{formatJournalDateTime(item.datetime)}</Text>
-          <Text numberOfLines={1} style={[styles.cell, styles.colCode, isError && styles.errorText]}>{code}</Text>
-          <Text numberOfLines={1} style={[styles.cell, styles.colType, { color: toneColor }]}>{type}</Text>
-          <Text numberOfLines={1} style={[styles.cell, styles.colSource]}>{item.source}</Text>
-          <Text numberOfLines={1} style={[styles.cell, styles.colLatency]}>{formatLatency(item.latency_ms)}</Text>
-          <Text numberOfLines={1} style={[styles.cell, styles.colMessage, { color: toneColor }]}>{item.message}</Text>
-        </Pressable>
-      );
-    }
+    const latencyText = formatLatency(item.latency_ms);
+    const hasLatency = item.latency_ms !== undefined;
     return (
       <Pressable
-        style={({ pressed }) => [styles.phoneRow, { height: rowHeight }, pressed && styles.rowPressed]}
+        style={({ pressed }) => [styles.tableRow, { height: rowHeight }, pressed && styles.rowPressed]}
         onPress={() => setDetailRow(item)}
         latencyLabel="journal.row.detail"
         accessibilityRole="button"
       >
-        <View style={styles.phoneLine}>
-          <Text numberOfLines={1} style={styles.cell}>{formatJournalDateTime(item.datetime)}</Text>
-          <Text numberOfLines={1} style={[styles.cell, styles.phoneCode, isError && styles.errorText]}>{code}</Text>
-          <Text numberOfLines={1} style={[styles.cell, styles.phoneType, { color: toneColor }]}>{type}</Text>
-          <Text numberOfLines={1} style={[styles.cell, styles.phoneLatency]}>{formatLatency(item.latency_ms)}</Text>
-        </View>
-        <Text numberOfLines={1} style={[styles.cell, styles.phoneMessage]}>
-          <Text style={styles.sourceText}>{item.source}</Text>
-          <Text style={{ color: toneColor }}>{` · ${item.message}`}</Text>
+        <Text numberOfLines={1} style={[styles.cell, styles.colTime]}>{formatJournalTableDateTime(item)}</Text>
+        <Text numberOfLines={1} style={[styles.cell, styles.colCode, styles.codeCell, isError && styles.errorText]}>{code}</Text>
+        <Text numberOfLines={1} style={[styles.cell, styles.colType, { color: toneColor }]}>{type}</Text>
+        <Text numberOfLines={1} style={[styles.cell, styles.colSource, styles.sourceCell]}>{item.source}</Text>
+        <Text numberOfLines={1} style={[styles.cell, styles.colLatency, hasLatency ? styles.latencyValueText : styles.latencyEmptyText]}>
+          {latencyText}
+        </Text>
+        <Text numberOfLines={1} style={[styles.cell, styles.colMessage, { color: isError ? palette.errorText : toneColor }]}>
+          {item.message}
         </Text>
       </Pressable>
     );
-  }, [isTable, palette, rowHeight, styles]);
+  }, [palette, rowHeight, styles]);
 
   const getItemLayout = useCallback((_: ArrayLike<JournalLogEntry> | null | undefined, index: number) => ({
     length: rowHeight,
@@ -288,87 +328,113 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
   );
 
   const recordsLabel = `${filteredLogs.length} ${t('records')}`;
+  const latencySummaryLabel = `${t('Last trade latency')}: ${latestTradeLatencyInfo.text}`;
   const refreshLabel = journal.isLoading ? t('Loading…') : journal.isRefreshing ? t('Refreshing…') : t('Refresh');
   const copyLabel = copyStatus === 'copied' ? t('Copied') : copyStatus === 'error' ? t('Failed') : t('Copy');
 
+  const telemetryAndRefreshGroup = (
+    <>
+      <Text numberOfLines={1} style={styles.recordsText}>{recordsLabel}</Text>
+      <View style={styles.verticalDivider} />
+      <Text numberOfLines={1} style={styles.latencySummaryText}>{latencySummaryLabel}</Text>
+      <View style={styles.toolbarSpacer} />
+      <Pressable
+        style={[styles.refreshButton, !canRefresh && styles.refreshDisabled]}
+        onPress={journal.manualRefresh}
+        disabled={!canRefresh}
+        latencyLabel="journal.refresh"
+        accessibilityRole="button"
+        accessibilityLabel={t('Refresh journal')}
+        accessibilityHint={refreshLabel}
+      >
+        {journal.isLoading || journal.isRefreshing
+          ? <ActivityIndicator size="small" color={palette.refreshText} />
+          : <Ionicons name="refresh" size={13} color={palette.refreshText} />}
+        <Text style={styles.refreshButtonText}>{t('Refresh')}</Text>
+      </Pressable>
+    </>
+  );
+
   const toolbar = (
     <View style={styles.toolbar}>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        keyboardShouldPersistTaps="always"
-        contentContainerStyle={styles.chipRow}
-      >
-        {JOURNAL_TIME_RANGES.map((range) => {
-          const selected = range.hours === timeRange;
-          return (
-            <Pressable
-              key={range.label}
-              style={[styles.chip, selected && styles.chipActive]}
-              onPress={() => setTimeRange(range.hours)}
-              latencyLabel={`journal.range.${range.label}`}
-              accessibilityRole="button"
-              accessibilityState={{ selected }}
-            >
-              <Text style={[styles.chipText, selected && styles.chipTextActive]}>{t(range.label)}</Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
+      <View style={styles.toolbarPrimaryRow}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          keyboardShouldPersistTaps="always"
+          contentContainerStyle={styles.primaryControlsContent}
+        >
+          <View style={styles.rangeGroup}>
+            {TIME_RANGES.map((range) => {
+              const selected = range.hours === timeRange;
+              return (
+                <Pressable
+                  key={range.label}
+                  style={[styles.chip, selected && styles.chipActive]}
+                  onPress={() => setTimeRange(range.hours)}
+                  latencyLabel={`journal.range.${range.label}`}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                >
+                  <Text style={[styles.chipText, selected && styles.chipTextActive]}>{t(range.label)}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
 
-      <View style={styles.actionRow}>
-        <Text style={styles.recordsText}>{recordsLabel}</Text>
-        <Pressable
-          style={[
-            styles.toolButton,
-            copyStatus === 'copied' && styles.copyCopied,
-            copyStatus === 'error' && styles.copyFailed,
-            !canCopy && styles.disabled,
-          ]}
-          onPress={handleCopy}
-          disabled={!canCopy}
-          latencyLabel="journal.copy"
-          accessibilityRole="button"
-          accessibilityLabel={t('Copy filtered journal')}
-          accessibilityHint={`${t('Copy')} ${filteredLogs.length} ${t('filtered journal')} ${entriesWord(filteredLogs.length, t)}`}
-        >
-          <Ionicons
-            name={copyStatus === 'copied' ? 'checkmark' : 'copy-outline'}
-            size={13}
-            color={copyStatus === 'copied' ? palette.copiedText : copyStatus === 'error' ? palette.errorText : palette.toolText}
-          />
-          <Text style={[
-            styles.toolText,
-            copyStatus === 'copied' && { color: palette.copiedText },
-            copyStatus === 'error' && { color: palette.errorText },
-          ]}>
-            {copyLabel}
-          </Text>
-        </Pressable>
-        <Pressable
-          style={[styles.toolButton, showAdvancedFilters && styles.toolButtonOn]}
-          onPress={() => setShowAdvancedFilters((open) => !open)}
-          latencyLabel="journal.filters"
-          accessibilityRole="button"
-          accessibilityState={{ expanded: showAdvancedFilters }}
-        >
-          <Ionicons name="options-outline" size={13} color={palette.toolText} />
-          <Text style={styles.toolText}>{t('Filters')}</Text>
-        </Pressable>
-        <Pressable
-          style={[styles.refreshButton, !canRefresh && styles.refreshDisabled]}
-          onPress={journal.manualRefresh}
-          disabled={!canRefresh}
-          latencyLabel="journal.refresh"
-          accessibilityRole="button"
-          accessibilityLabel={t('Refresh journal')}
-          accessibilityHint={refreshLabel}
-        >
-          {journal.isLoading || journal.isRefreshing
-            ? <ActivityIndicator size="small" color={palette.refreshText} />
-            : <Ionicons name="refresh" size={15} color={palette.refreshText} />}
-        </Pressable>
+          <View style={styles.verticalDivider} />
+
+          <Pressable
+            style={[
+              styles.toolButton,
+              copyStatus === 'copied' && styles.copyCopied,
+              copyStatus === 'error' && styles.copyFailed,
+              !canCopy && styles.disabled,
+            ]}
+            onPress={handleCopy}
+            disabled={!canCopy}
+            latencyLabel="journal.copy"
+            accessibilityRole="button"
+            accessibilityLabel={t('Copy filtered journal')}
+            accessibilityHint={`${t('Copy')} ${filteredLogs.length} ${t('filtered journal')} ${entriesWord(filteredLogs.length, t)}`}
+          >
+            <Ionicons
+              name={copyStatus === 'copied' ? 'checkmark' : 'copy-outline'}
+              size={13}
+              color={copyStatus === 'copied' ? palette.copiedText : copyStatus === 'error' ? palette.errorText : palette.toolText}
+            />
+            <Text style={[
+              styles.toolText,
+              copyStatus === 'copied' && { color: palette.copiedText },
+              copyStatus === 'error' && { color: palette.errorText },
+            ]}>
+              {copyLabel}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            style={[styles.filterToggleBtn, showAdvancedFilters && styles.toolButtonOn]}
+            onPress={() => setShowAdvancedFilters((open) => !open)}
+            latencyLabel="journal.filters"
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showAdvancedFilters }}
+          >
+            <Text style={[styles.toolText, showAdvancedFilters && { color: palette.chipActiveText }]}>{t('Filters')}</Text>
+          </Pressable>
+        </ScrollView>
+
+        {isWideToolbar ? (
+          <View style={styles.wideTelemetryInline}>
+            {telemetryAndRefreshGroup}
+          </View>
+        ) : null}
       </View>
+
+      {!isWideToolbar ? (
+        <View style={styles.toolbarSecondaryRow}>
+          {telemetryAndRefreshGroup}
+        </View>
+      ) : null}
 
       {showAdvancedFilters ? (
         <View style={styles.filterPanel}>
@@ -408,20 +474,20 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
               );
             })}
           </View>
-          <View style={styles.searchBox}>
-            <Ionicons name="search" size={14} color={palette.fieldLabel} />
-            <TextInput
-              value={searchInput}
-              onChangeText={setSearchInput}
-              placeholder={t('Filter messages…')}
-              placeholderTextColor={palette.fieldLabel}
-              accessibilityLabel={t('Filter journal messages')}
-              autoCapitalize="none"
-              autoCorrect={false}
-              style={styles.searchInput}
-            />
-          </View>
-          <View style={styles.autoRow}>
+          <View style={styles.searchRow}>
+            <View style={styles.searchBox}>
+              <Ionicons name="search" size={14} color={palette.fieldLabel} />
+              <TextInput
+                value={searchInput}
+                onChangeText={setSearchInput}
+                placeholder={t('Filter messages…')}
+                placeholderTextColor={palette.fieldLabel}
+                accessibilityLabel={t('Filter journal messages')}
+                autoCapitalize="none"
+                autoCorrect={false}
+                style={styles.searchInput}
+              />
+            </View>
             <Pressable
               style={[styles.toolButton, autoScroll ? styles.autoOn : styles.autoOff]}
               onPress={() => setAutoScroll((current) => !current)}
@@ -431,7 +497,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
               accessibilityHint={t('Toggle auto-follow newest entries')}
             >
               <Text style={[styles.toolText, { color: autoScroll ? palette.autoOnText : palette.autoOffText }]}>
-                {t('↓ Auto')}
+                {t('↑ Auto')}
               </Text>
             </Pressable>
           </View>
@@ -446,23 +512,23 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
           </Pressable>
         </View>
       ) : null}
+    </View>
+  );
 
-      {isTable && isAuthenticated && journal.scopeHasLoaded && filteredLogs.length > 0 ? (
-        <View style={styles.tableHead}>
-          {[
-            ['Time', styles.colTime],
-            ['Code', styles.colCode],
-            ['Type', styles.colType],
-            ['Source', styles.colSource],
-            ['Latency', styles.colLatency],
-            ['Message', styles.colMessage],
-          ].map(([label, style]) => (
-            <Text key={label as string} numberOfLines={1} style={[styles.headCell, style as object]}>
-              {t(label as string).toUpperCase()}
-            </Text>
-          ))}
-        </View>
-      ) : null}
+  const tableHeader = (
+    <View style={styles.tableHead}>
+      {[
+        ['Time', styles.colTime],
+        ['Code', styles.colCode],
+        ['Type', styles.colType],
+        ['Source', styles.colSource],
+        ['Latency', styles.colLatency],
+        ['Message', styles.colMessage],
+      ].map(([label, style]) => (
+        <Text key={label as string} numberOfLines={1} style={[styles.headCell, style as object]}>
+          {t(label as string).toUpperCase()}
+        </Text>
+      ))}
     </View>
   );
 
@@ -488,31 +554,52 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
     );
   } else {
     body = (
-      <FlatList
-        ref={listRef}
-        data={filteredLogs}
-        renderItem={renderRow}
-        keyExtractor={keyExtractor}
-        getItemLayout={getItemLayout}
-        initialNumToRender={20}
-        maxToRenderPerBatch={16}
-        windowSize={5}
-        removeClippedSubviews={Platform.OS !== 'web'}
-        onScroll={handleScroll}
-        scrollEventThrottle={32}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator
+        bounces={false}
+        directionalLockEnabled
+        nestedScrollEnabled
         keyboardShouldPersistTaps="always"
-        canCancelContentTouches={Platform.OS === 'ios'}
-        contentContainerStyle={{ paddingBottom: bottomInset + 16 }}
-        ListEmptyComponent={<Text style={styles.emptyText}>{t('No journal entries for the selected filters')}</Text>}
-        refreshControl={(
-          <RefreshControl
-            refreshing={isPullRefreshing}
-            onRefresh={handlePullRefresh}
-            tintColor={palette.loadingText}
-            colors={[palette.chipActiveBg]}
+        style={styles.tableHorizontalScroll}
+        contentContainerStyle={{ minWidth: tableMinWidth, flexGrow: 1 }}
+      >
+        <View style={[styles.tableViewport, { width: tableMinWidth }]}>
+          {tableHeader}
+          <FlatList
+            ref={listRef}
+            style={styles.tableList}
+            data={filteredLogs}
+            renderItem={renderRow}
+            keyExtractor={keyExtractor}
+            getItemLayout={getItemLayout}
+            initialNumToRender={20}
+            maxToRenderPerBatch={24}
+            windowSize={7}
+            removeClippedSubviews={false}
+            nestedScrollEnabled
+            onContentSizeChange={() => {
+              if (autoScroll && filteredLogs.length > 0) {
+                scrollJournalListToNewest(true);
+              }
+            }}
+            onScroll={handleScroll}
+            scrollEventThrottle={32}
+            keyboardShouldPersistTaps="always"
+            canCancelContentTouches={Platform.OS === 'ios'}
+            contentContainerStyle={{ paddingBottom: bottomInset + 16 }}
+            ListEmptyComponent={<Text style={styles.emptyText}>{t('No journal entries for the selected filters')}</Text>}
+            refreshControl={(
+              <RefreshControl
+                refreshing={isPullRefreshing}
+                onRefresh={handlePullRefresh}
+                tintColor={palette.loadingText}
+                colors={[palette.chipActiveBg]}
+              />
+            )}
           />
-        )}
-      />
+        </View>
+      </ScrollView>
     );
   }
 
@@ -542,7 +629,7 @@ function JournalRowDetail({
   bottomInset: number;
 }) {
   const fields: Array<[string, string | undefined]> = [
-    ['Time', formatJournalDateTime(row.datetime)],
+    ['Time', `${formatJournalTableDateTime(row)} (${formatJournalDateTime(row.datetime)})`],
     ['Code', formatJournalCode(row)],
     ['Type', formatJournalType(row)],
     ['Source', row.source],
@@ -584,63 +671,154 @@ function createServerJournalStyles(p: JournalPalette) {
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: p.bg },
     body: { flex: 1 },
-    toolbar: { backgroundColor: p.toolbarBg, borderBottomWidth: 1, borderBottomColor: p.toolbarBorder },
-    chipRow: { gap: 4, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 6 },
-    chip: { paddingHorizontal: 10, height: 28, borderRadius: 4, justifyContent: 'center' },
+    toolbar: {
+      backgroundColor: p.toolbarBg,
+      borderBottomWidth: 1,
+      borderBottomColor: p.toolbarBorder,
+    },
+    toolbarPrimaryRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+    },
+    primaryControlsContent: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    rangeGroup: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+    },
+    verticalDivider: {
+      width: 1,
+      height: 16,
+      backgroundColor: p.toolbarBorder,
+      marginHorizontal: 2,
+    },
+    toolbarSpacer: {
+      flex: 1,
+      minWidth: 8,
+    },
+    wideTelemetryInline: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      marginLeft: 12,
+    },
+    toolbarSecondaryRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderTopWidth: 1,
+      borderTopColor: p.divider,
+    },
+    chip: {
+      paddingHorizontal: 9,
+      height: 26,
+      borderRadius: 4,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
     chipActive: { backgroundColor: p.chipActiveBg },
     chipText: { color: p.chipText, fontSize: 12, fontWeight: '600' },
     chipTextActive: { color: p.chipActiveText },
-    actionRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingBottom: 8 },
-    recordsText: { flex: 1, color: p.fieldLabel, fontSize: 12, fontVariant: ['tabular-nums'] },
+    recordsText: {
+      color: p.fieldLabel,
+      fontSize: 11.5,
+      fontVariant: ['tabular-nums'],
+    },
+    latencySummaryText: {
+      color: p.fieldLabel,
+      fontSize: 11.5,
+      fontVariant: ['tabular-nums'],
+      flexShrink: 1,
+    },
     toolButton: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 4,
-      height: 28,
+      height: 26,
       paddingHorizontal: 9,
       borderRadius: 4,
       borderWidth: 1,
       borderColor: p.toolBorder,
+      backgroundColor: p.headBg,
     },
-    toolButtonOn: { borderColor: p.autoOnBorder },
+    filterToggleBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      height: 26,
+      paddingHorizontal: 8,
+      borderRadius: 4,
+    },
+    toolButtonOn: {
+      backgroundColor: p.chipActiveBg,
+    },
     toolText: { color: p.toolText, fontSize: 12, fontWeight: '600' },
     copyCopied: { borderColor: p.copiedBorder },
     copyFailed: { borderColor: p.failedBorder },
-    disabled: { opacity: 0.4 },
+    disabled: { opacity: 0.45 },
     refreshButton: {
-      width: 32,
-      height: 28,
-      borderRadius: 4,
+      flexDirection: 'row',
       alignItems: 'center',
-      justifyContent: 'center',
+      gap: 5,
+      height: 26,
+      paddingHorizontal: 9,
+      borderRadius: 4,
+      borderWidth: 1,
+      borderColor: p.toolBorder,
       backgroundColor: p.refreshBg,
     },
+    refreshButtonText: {
+      color: p.refreshText,
+      fontSize: 11.5,
+      fontWeight: '600',
+    },
     refreshDisabled: { opacity: 0.5 },
-    filterPanel: { paddingHorizontal: 12, paddingBottom: 10, gap: 6 },
-    fieldLabel: { color: p.fieldLabel, fontSize: 12, fontWeight: '500', marginTop: 2 },
+    filterPanel: {
+      paddingHorizontal: 10,
+      paddingTop: 6,
+      paddingBottom: 10,
+      gap: 6,
+      borderTopWidth: 1,
+      borderTopColor: p.divider,
+    },
+    fieldLabel: { color: p.fieldLabel, fontSize: 11, fontWeight: '600', marginTop: 2 },
     optionWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
     option: {
       paddingHorizontal: 9,
-      height: 28,
+      height: 26,
       borderRadius: 4,
       justifyContent: 'center',
       borderWidth: 1,
       borderColor: p.inputBorder,
     },
+    searchRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      marginTop: 4,
+    },
     searchBox: {
+      flex: 1,
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
-      height: 34,
+      height: 32,
       paddingHorizontal: 8,
-      marginTop: 4,
-      borderRadius: 2,
+      borderRadius: 4,
       borderWidth: 1,
       borderColor: p.inputBorder,
       backgroundColor: p.inputBg,
     },
-    searchInput: { flex: 1, color: p.inputText, fontSize: 13, paddingVertical: 0 },
-    autoRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', marginTop: 2 },
+    searchInput: { flex: 1, color: p.inputText, fontSize: 12.5, paddingVertical: 0 },
     autoOn: { borderColor: p.autoOnBorder, backgroundColor: p.autoOnBg },
     autoOff: { borderColor: p.toolBorder },
     banner: {
@@ -655,43 +833,58 @@ function createServerJournalStyles(p: JournalPalette) {
     },
     bannerText: { color: p.bannerText, fontSize: 12, flexShrink: 1 },
     underline: { textDecorationLine: 'underline', fontWeight: '600' },
+    tableHorizontalScroll: {
+      flex: 1,
+    },
+    tableViewport: {
+      flex: 1,
+    },
+    tableList: {
+      flex: 1,
+    },
     tableHead: {
       flexDirection: 'row',
-      paddingHorizontal: 8,
-      paddingVertical: 7,
+      alignItems: 'center',
+      height: 32,
+      paddingHorizontal: 6,
       backgroundColor: p.headBg,
-      borderTopWidth: 1,
-      borderTopColor: p.toolbarBorder,
+      borderBottomWidth: 1,
+      borderBottomColor: p.toolbarBorder,
     },
-    headCell: { color: p.headText, fontSize: 12, fontWeight: '600', textAlign: 'center', paddingHorizontal: 4 },
-    cell: { color: p.rowText, fontSize: 13, lineHeight: 19.5, fontFamily: MONO_FONT, fontVariant: ['tabular-nums'] },
-    colTime: { width: 144, textAlign: 'center' },
-    colCode: { width: 64, textAlign: 'center', paddingHorizontal: 4 },
-    colType: { width: 80, textAlign: 'center', paddingHorizontal: 4 },
-    colSource: { width: 112, textAlign: 'center', paddingHorizontal: 4 },
-    colLatency: { width: 96, textAlign: 'center', paddingHorizontal: 4 },
-    colMessage: { flex: 1, textAlign: 'left', paddingHorizontal: 6 },
+    headCell: {
+      color: p.headText,
+      fontSize: 11.5,
+      fontWeight: '600',
+      textAlign: 'center',
+      paddingHorizontal: 4,
+      letterSpacing: 0.3,
+    },
+    cell: {
+      color: p.rowText,
+      fontSize: 11.5,
+      lineHeight: 17,
+      fontFamily: MONO_FONT,
+      fontVariant: ['tabular-nums'],
+    },
+    colTime: { width: 166, textAlign: 'center' },
+    colCode: { width: 48, textAlign: 'center', paddingHorizontal: 2 },
+    colType: { width: 68, textAlign: 'center', paddingHorizontal: 2 },
+    colSource: { width: 72, textAlign: 'center', paddingHorizontal: 2 },
+    colLatency: { width: 72, textAlign: 'center', paddingHorizontal: 2 },
+    colMessage: { flex: 1, minWidth: 230, textAlign: 'left', paddingLeft: 10, paddingRight: 12 },
+    codeCell: { fontWeight: '700' },
+    sourceCell: { color: p.typeStrong, fontWeight: '600' },
+    latencyValueText: { color: p.rowText, fontWeight: '600' },
+    latencyEmptyText: { color: p.typeFaint },
     tableRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      paddingHorizontal: 8,
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      borderBottomColor: p.divider,
-      backgroundColor: p.bg,
-    },
-    phoneRow: {
-      justifyContent: 'center',
-      paddingHorizontal: 12,
-      borderBottomWidth: StyleSheet.hairlineWidth,
+      paddingHorizontal: 6,
+      borderBottomWidth: 1,
       borderBottomColor: p.divider,
       backgroundColor: p.bg,
     },
     rowPressed: { backgroundColor: p.rowPressed },
-    phoneLine: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-    phoneCode: { minWidth: 28 },
-    phoneType: { flexShrink: 1 },
-    phoneLatency: { marginLeft: 'auto' },
-    phoneMessage: { marginTop: 1 },
     sourceText: { color: p.sourceText },
     errorText: { color: p.errorText },
     center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8, padding: 24 },

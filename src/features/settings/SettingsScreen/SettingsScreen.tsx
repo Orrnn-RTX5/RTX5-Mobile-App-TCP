@@ -483,6 +483,12 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
 
     const isRegisterRoute = routePath === '/register-entry' || routePath === '/register';
     prepareReadySettingsRoute(routePath);
+    if (isRegisterRoute) {
+      openAuthFlow(undefined, 'demo');
+      warmRegisterScreen();
+      unlockSettingsRoute();
+      return;
+    }
     // Push (never replace): keep the (tabs) navigator — and the pre-warmed chart
     // WebView — mounted underneath, so BACK is an instant pop instead of a full
     // tab re-mount (which froze the screen ~1.8s).

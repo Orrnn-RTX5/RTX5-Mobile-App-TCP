@@ -23,6 +23,8 @@ import { safeRouterBack } from '../../utils/navigation';
 import { resolveTradeVolumeBounds } from '../../utils/tradeVolume';
 import { ChartTradingHoursModal } from './ChartTradingHoursModal';
 import { scheduleChartActionLaunchCovered } from './chartActionLaunchController';
+import { SymbolSpecificationSurface } from '../specification/SymbolSpecificationModal';
+import { useSymbolSpecification } from '../specification/useSymbolSpecification';
 
 // Format helpers — show "—" when the broker hasn't returned a value yet so the
 // UI never displays a misleading hardcoded number.
@@ -101,9 +103,10 @@ export function ChartSpecificationScreen() {
 
   const [showTradingHoursModal, setShowTradingHoursModal] = useState(false);
 
-  const currentSymbol = symbol || 'XAU/USD';
+  const currentSymbol = (symbol || 'XAUUSD').replace(/\//g, '');
   const { data: meta, isLoading: isMetaLoading } = useInstrumentMeta(currentSymbol, isScreenFocused);
   const { data: mktStatus } = useMarketStatus(currentSymbol, isScreenFocused);
+  const spec = useSymbolSpecification(currentSymbol, isScreenFocused, meta);
 
   const activeSessions = meta?.sessions ?? DEFAULT_SESSIONS;
 
@@ -205,6 +208,16 @@ export function ChartSpecificationScreen() {
         keyboardShouldPersistTaps="always"
         canCancelContentTouches={Platform.OS === 'ios'} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
 
+        <View style={{ marginHorizontal: 14, marginBottom: 18 }}>
+          <SymbolSpecificationSurface
+            symbol={currentSymbol}
+            instrument={spec.instrument}
+            fallbackInstrument={spec.fallbackInstrument}
+            requestStatus={spec.requestStatus}
+            scrollable={false}
+          />
+        </View>
+
         {/* Trading Hours Section */}
         <Text style={styles.sectionHeader}>{t('TRADING HOURS')}</Text>
         <Pressable
@@ -227,20 +240,6 @@ export function ChartSpecificationScreen() {
           </View>
           <Ionicons name="chevron-forward" size={18} color={isDark ? '#64748B' : '#94A3B8'} />
         </Pressable>
-
-        {/* Info Section */}
-        <Text style={[styles.sectionHeader, { marginTop: 24 }]}>{t('INFO')}</Text>
-        <View style={styles.infoCard}>
-          {infoRows.map((item, index) => (
-            <View key={item.label}>
-              <View style={styles.infoRow}>
-                <Text style={styles.infoLabel}>{t(item.label)}</Text>
-                <Text style={styles.infoValue}>{item.value}</Text>
-              </View>
-              {index < infoRows.length - 1 && <View style={styles.infoSeparator} />}
-            </View>
-          ))}
-        </View>
 
       </ScrollView>
 

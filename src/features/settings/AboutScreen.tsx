@@ -679,20 +679,22 @@ function ContactDeveloperScreen({
   return (
     <Screen noBottomInset style={styles.contactScreen}>
       <View style={[styles.contactPageHeader, { paddingTop: Math.max(insetsTop, 0) + 8 }]}>
-        <FastPressable
-          onPress={onClose}
-          activateOnPressIn
-          activateOnTouchStart
-          unstable_pressDelay={0}
-          latencyLabel="about.contact.back"
-          hitSlop={12}
-          style={styles.contactBackButton}
-          accessibilityRole="button"
-          accessibilityLabel="Back to About"
-        >
-          <Ionicons name="arrow-back" size={30} color={iconColor} />
-        </FastPressable>
-        <Text style={styles.contactPageTitle} numberOfLines={1}>{resolvedScreenTitle}</Text>
+        <View style={styles.contactHeaderLeft}>
+          <FastPressable
+            onPress={onClose}
+            activateOnPressIn
+            activateOnTouchStart
+            unstable_pressDelay={0}
+            latencyLabel="about.contact.back"
+            hitSlop={12}
+            style={styles.contactBackButton}
+            accessibilityRole="button"
+            accessibilityLabel="Back to About"
+          >
+            <Ionicons name="arrow-back" size={20} color={iconColor} />
+          </FastPressable>
+          <Text style={styles.contactPageTitle} numberOfLines={1}>{resolvedScreenTitle}</Text>
+        </View>
       </View>
 
       <KeyboardAvoidingView
@@ -717,15 +719,35 @@ function ContactDeveloperScreen({
             showsVerticalScrollIndicator={false}
           >
             <View style={styles.contactHeroCard}>
-              <AppLogo style={styles.contactHeroLogo} />
-              <View style={styles.contactHeroCopy}>
-                <Text style={styles.contactHeroTitle} numberOfLines={1}>{resolvedHeroTitle}</Text>
-                <Text style={styles.contactHeroText}>
-                  {resolvedHeroText}
-                </Text>
-                <Text style={styles.contactHeroMeta} numberOfLines={1}>
-                  {t('App version')} {appVersion}
-                </Text>
+              <View style={styles.contactHeroTopRow}>
+                <View style={styles.contactHeroLogoWrap}>
+                  <AppLogo style={styles.contactHeroLogo} resizeMode="contain" />
+                </View>
+                <View style={styles.contactHeroCopy}>
+                  <Text style={styles.contactHeroTitle} numberOfLines={1}>{resolvedHeroTitle}</Text>
+                  <View style={styles.contactHeroMetaPill}>
+                    <Text style={styles.contactHeroMeta} numberOfLines={1}>
+                      {t('App version')} {appVersion}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+              <Text style={styles.contactHeroText}>
+                {resolvedHeroText}
+              </Text>
+              <View style={styles.contactHeroAssuranceRow}>
+                <View style={styles.contactHeroAssurancePill}>
+                  <Ionicons name="shield-checkmark-outline" size={12} color={categoryCheckColor} />
+                  <Text style={styles.contactHeroAssuranceText} numberOfLines={1}>{t('Verified Flow')}</Text>
+                </View>
+                <View style={styles.contactHeroAssurancePill}>
+                  <Ionicons name="lock-closed-outline" size={12} color={categoryCheckColor} />
+                  <Text style={styles.contactHeroAssuranceText} numberOfLines={1}>{t('Data Erasure')}</Text>
+                </View>
+                <View style={styles.contactHeroAssurancePill}>
+                  <Ionicons name="document-text-outline" size={12} color={categoryCheckColor} />
+                  <Text style={styles.contactHeroAssuranceText} numberOfLines={1}>{t('Audit Logged')}</Text>
+                </View>
               </View>
             </View>
 
@@ -736,7 +758,7 @@ function ContactDeveloperScreen({
               placeholder="Enter your full name"
               icon="person-outline"
               keyboardType="default"
-              iconColor={supportIconColor}
+              iconColor={categoryCheckColor}
               placeholderColor={placeholderColor}
               styles={styles}
             />
@@ -747,7 +769,7 @@ function ContactDeveloperScreen({
               placeholder="Enter your email address"
               icon="mail-outline"
               keyboardType="email-address"
-              iconColor={supportIconColor}
+              iconColor={categoryCheckColor}
               placeholderColor={placeholderColor}
               error={emailError}
               styles={styles}
@@ -768,6 +790,13 @@ function ContactDeveloperScreen({
                 accessibilityLabel="Select category"
                 accessibilityState={{ disabled: categoryLocked }}
               >
+                <View style={styles.textFieldIconWrap}>
+                  <Ionicons
+                    name={categoryLocked ? 'trash-outline' : 'folder-open-outline'}
+                    size={17}
+                    color={categoryCheckColor}
+                  />
+                </View>
                 <View style={styles.categorySelectCopy}>
                   <Text style={styles.categorySelectValue} numberOfLines={1}>
                     {selectedCategory ? t(selectedCategory.label) : t('Select Category')}
@@ -776,11 +805,13 @@ function ContactDeveloperScreen({
                     {selectedCategory ? t(selectedCategory.subtitle) : t('Choose the closest request type')}
                   </Text>
                 </View>
-                <Ionicons
-                  name={categoryLocked ? 'lock-closed-outline' : 'chevron-down'}
-                  size={categoryLocked ? 22 : 27}
-                  color={categoryChevronColor}
-                />
+                {!categoryLocked ? (
+                  <Ionicons
+                    name="chevron-down"
+                    size={22}
+                    color={categoryChevronColor}
+                  />
+                ) : null}
               </FastPressable>
               {categorySheetOpen && !categoryLocked ? (
                 <ContactCategoryDropdown
@@ -800,7 +831,7 @@ function ContactDeveloperScreen({
               placeholder="Short summary"
               icon="create-outline"
               keyboardType="default"
-              iconColor={supportIconColor}
+              iconColor={categoryCheckColor}
               placeholderColor={placeholderColor}
               styles={styles}
             />
@@ -823,40 +854,42 @@ function ContactDeveloperScreen({
             </View>
 
             <View style={styles.consentBlock}>
-              <Text style={styles.consentText}>
-                {t('I agree to the processing of my personal data by RTX5 for request handling purposes.')}
-              </Text>
               <FastPressable
                 onPress={onToggleConsent}
                 latencyLabel="about.contact.consent"
                 hitSlop={12}
-                style={styles.checkbox}
+                style={[styles.checkbox, consentAccepted && styles.checkboxChecked]}
                 accessibilityRole="checkbox"
                 accessibilityState={{ checked: consentAccepted }}
                 accessibilityLabel="Agree to personal data processing"
               >
-                {consentAccepted ? <Ionicons name="checkmark" size={22} color={iconColor} /> : null}
+                {consentAccepted ? <Ionicons name="checkmark" size={17} color="#FFFFFF" /> : null}
               </FastPressable>
+              <Text style={styles.consentText}>
+                {t('I agree to the processing of my personal data by RTX5 for request handling purposes.')}
+              </Text>
             </View>
 
             <View style={styles.privacyRow}>
-              <Text style={styles.privacyText}>{t('Please have a look at our')}{' '}</Text>
+              <View style={styles.privacyRowLeft}>
+                <Ionicons name="document-lock-outline" size={16} color={categoryCheckColor} />
+                <Text style={styles.privacyText} numberOfLines={1}>{t('Please have a look at our')}</Text>
+              </View>
               <FastPressable
                 onPress={onOpenPrivacyPolicy}
                 latencyLabel="about.contact.privacy"
+                style={styles.privacyLinkWrap}
                 accessibilityRole="link"
                 accessibilityLabel="Privacy Policy"
               >
                 <Text style={styles.privacyLink}>{t('Privacy Policy')}</Text>
+                <Ionicons name="open-outline" size={13} color={categoryCheckColor} />
               </FastPressable>
             </View>
           </ScrollView>
         </View>
 
         <View style={[styles.contactPageFooter, { paddingBottom: Math.max(insetsBottom, 8) + 6 }]}>
-          <Text style={styles.contactDisclaimer}>
-            {t('RTX5 is a software application and does not provide any financial, investment, brokerage or trading services.')}
-          </Text>
           <FastPressable
             onPress={canSend ? onSend : undefined}
             disabled={!canSend}
@@ -866,6 +899,11 @@ function ContactDeveloperScreen({
             accessibilityLabel={resolvedSendAccessibilityLabel}
             accessibilityState={{ disabled: !canSend }}
           >
+            <Ionicons
+              name="paper-plane-outline"
+              size={16}
+              color={canSend ? '#FFFFFF' : (isDark ? GDark.textDimmed : '#98A2B3')}
+            />
             <Text style={[styles.contactSendText, canSend && styles.contactSendTextEnabled]}>{t('SEND')}</Text>
           </FastPressable>
         </View>
@@ -905,7 +943,9 @@ function LineTextInput({
     <View style={styles.formField}>
       <Text style={styles.formFieldLabel}>{t(label)}</Text>
       <View style={[styles.textFieldCard, hasError && styles.textFieldCardError]}>
-        <Ionicons name={icon} size={18} color={iconColor} style={styles.textFieldIcon} />
+        <View style={styles.textFieldIconWrap}>
+          <Ionicons name={icon} size={17} color={iconColor} style={styles.textFieldIcon} />
+        </View>
         <TextInput
           value={value}
           onChangeText={onChangeText}

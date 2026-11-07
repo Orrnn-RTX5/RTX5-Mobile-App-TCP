@@ -128,6 +128,17 @@ export const accumulateChartBidTick = (
     input.quote.feedTickAt !== null && input.quote.feedTickAt !== undefined
       ? getBucketStart(input.quote.feedTickAt, timeframe)
       : null;
+  const canonicalTailBucketTime = input.canonicalTail
+    ? getBucketStart(input.canonicalTail.time, timeframe)
+    : null;
+  if (
+    input.canonicalTail &&
+    canonicalTailBucketTime !== null &&
+    canonicalTailBucketTime === bucketTime &&
+    input.canonicalTail.time >= bucketTime
+  ) {
+    bucketTime = input.canonicalTail.time;
+  }
   const currentKnownBucket =
     input.canonicalTail?.time ??
     (previous?.contextKey === contextKey ? previous.candle.time : null);

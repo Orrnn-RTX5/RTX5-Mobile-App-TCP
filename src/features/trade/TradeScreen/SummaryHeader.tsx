@@ -425,6 +425,9 @@ export const useTradeLiveAccountSummary = ({
   const liveQuoteSymbols = useMemo(() => Array.from(new Set(positions.map((position) => position.symbol))), [positions]);
   const liveQuotes = useLiveSymbolQuotes(liveQuoteSymbols, active, quoteCommitIntervalMs);
   const account = useMemo(() => {
+    if (resolvedLogin === undefined) {
+      return EMPTY_TRADE_ACCOUNT_SUMMARY;
+    }
     const summary = buildTradeAccountSummary(liveAcc, tradingAccount);
     if (
       positions.length === 0 &&

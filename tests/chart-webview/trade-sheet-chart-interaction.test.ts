@@ -1166,6 +1166,26 @@ test('compact footer lot editing keeps the chart viewport from shrinking under A
     /const freezeViewportResize =[\s\S]*shouldFreezeChartViewportResize[\s\S]*height < lastChartViewportSizeRef\.current\.height/,
     'WebView resize injection must ignore keyboard-shrink layouts during lot editing',
   );
+  assertSourceContains(
+    source,
+    /const chartTabBarKeyboardLift = useMemo\(\(\) => \{[\s\S]*!footerLotEditorFocused \|\|\s*footerLotEditorOpening \|\|/,
+    'chart tab bar keyboard lift must stay zero while Android lot editor keyboard resize is still opening',
+  );
+  assertSourceContains(
+    source,
+    /const focusedLotChartViewportHeight = useMemo\(\(\) => \{[\s\S]*chartTabBarKeyboardLift <= 0[\s\S]*return 0;/,
+    'compact chart container must stay flex-sized during native Android adjustResize and only reserve manual height when tab bar lift is active',
+  );
+  assertSourceContains(
+    source,
+    /!isChartExpanded && styles\.chartScrollContentCompactLocked/,
+    'compact chart ScrollView content must stay locked to 100% height so Android EditText focus cannot scroll the chart',
+  );
+  assertSourceContains(
+    source,
+    /styles\.chartContainerRow,\s*frozenFooterLotChartViewportStyle && styles\.chartContainerRowFrozen/,
+    'frozen chart viewport must sit in an absolute-fill row clipped by chartContainer so it never pushes the inline trade footer or creates a gap',
+  );
 });
 
 test('trade footer dock keeps a stable keyboard clearance via static paddingBottom', () => {

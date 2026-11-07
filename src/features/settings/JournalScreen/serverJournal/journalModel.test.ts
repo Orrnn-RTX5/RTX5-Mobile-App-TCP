@@ -7,16 +7,24 @@ import {
   buildJournalTsv,
   filterJournalRows,
   formatJournalDateTime,
+  formatJournalTableDateTime,
   formatLatency,
   formatVolume,
   journalRowKeys,
   localJournalRow,
   mergeJournalRows,
+  mergeTerminalTradeJournalLogs,
   normalizeJournalResponse,
+  resolveJournalTradeLatencyDisplay,
   scopedPlacementTerminalSamples,
   selectLastTradeLatencyMs,
   type JournalLogEntry,
 } from './journalModel';
+import { useSystemJournalStore } from '../../../../store/useSystemJournalStore';
+import {
+  formatOrderLatencyMs,
+  normalizeOrderLatencySessionScope,
+} from '../../../../services/orderLatencyTelemetry';
 
 const SCOPE = 'authenticated|5001|fxtrust|https://fxtrustbrokerbackend.orrnn.com';
 const NOW_MS = Date.UTC(2026, 8, 25, 12, 0, 0);
@@ -271,4 +279,56 @@ test('last trade latency readout follows the candidate rules', () => {
     4,
   );
   assert.equal(selectLastTradeLatencyMs([sample({ totalMs: undefined })], SCOPE), undefined);
+});
+
+test('mergeTerminalTradeJournalLogs supports Pass 2 15s heuristic match and unit conversions', () => {
+  const server = [
+    row({
+      datetime: NOW_S + 2,
+      message: 'Order buy XAUUSD 0.01 filled',
+      latency_ms: undefined,
+    }),
+  ];
+  const merged = mergeTerminalTradeJournalLogs(
+    server,
+    [sample({ clientOrderId: 'local-only-id', symbol: 'XAUUSD', side: 'buy', volume: 0.01, totalMs: 18.45 })],
+    SCOPE,
+  );
+  assert.equal(merged.length, 1);
+  assert.equal(formatOrderLatencyMs(merged[0].latency_ms), '18.45 ms');
+
+  const usNormalized = normalizeJournalResponse({
+    logs: [{ type: 6, type_text: 'Trade', source: 'Gateway', message: 'Order buy EURUSD 0.1 filled in 1500us' }],
+  }).logs[0];
+  assert.equal(usNormalized.latency_ms, 1.5);
+  assert.equal(
+    normalizeOrderLatencySessionScope({ brokerId: 'FXTrust', serverUrl: 'https://fxtrustbrokerbackend.orrnn.com/api/v2', accountId: 5001 }),
+    SCOPE,
+  );
+});
+
+test('useSystemJournalStore deduplicates rapid identical messages within 1 second', () => {
+  useSystemJournalStore.getState().clearEntries();
+  useSystemJournalStore.getState().addEntry('info', 'Login as account 200025');
+  useSystemJournalStore.getState().addEntry('info', 'Login as account 200025');
+  assert.equal(useSystemJournalStore.getState().entries.length, 1);
+});
+
+test('formatJournalTableDateTime renders YYYY.MM.DD HH:mm:ss.SSS and resolveJournalTradeLatencyDisplay falls back to server trade latency', () => {
+  const epochMs = 1794045289853;
+  const local = new Date(epochMs);
+  const pad2 = (v: number) => String(v).padStart(2, '0');
+  const pad3 = (v: number) => String(v).padStart(3, '0');
+  const expected = `${local.getFullYear()}.${pad2(local.getMonth() + 1)}.${pad2(local.getDate())} `
+    + `${pad2(local.getHours())}:${pad2(local.getMinutes())}:${pad2(local.getSeconds())}.${pad3(local.getMilliseconds())}`;
+  assert.equal(formatJournalTableDateTime({ datetime: Math.floor(epochMs / 1000), datetime_ms: epochMs }), expected);
+  assert.equal(formatJournalTableDateTime({ datetime: 0 }), '—');
+
+  const serverFallback = resolveJournalTradeLatencyDisplay(
+    [],
+    [row({ latency_ms: 2.63, type: 6, type_text: 'Trade', message: 'Order buy BTCUSD 0.01 filled' })],
+    SCOPE,
+  );
+  assert.equal(serverFallback.text, '2.63 ms');
+  assert.equal(serverFallback.latencyMs, 2.63);
 });

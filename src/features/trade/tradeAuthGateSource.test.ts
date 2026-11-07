@@ -79,8 +79,7 @@ test('Login responds on press-in and starts optional password storage only after
 test('primary trade entry points guard before navigation, prefetch, or execution', () => {
   const tabs = readSource('app/(tabs)/_layout.tsx');
   const tabPress = sourceBetween(tabs, 'const runTabPress', 'const handleTouchStart');
-  assertGuardBefore(tabPress, 'showFastTabVisual');
-  assert.match(tabPress, /routeName === 'trade'/);
+  assert.doesNotMatch(tabPress, /requestOrrnnDemoTradeAuth/);
 
   const sidebar = readSource('src/ui/components/SidebarDrawer.tsx');
   const sidebarNavigation = sourceBetween(
@@ -88,8 +87,7 @@ test('primary trade entry points guard before navigation, prefetch, or execution
     'const navigateSidebarRoute',
     'const openSupportEmail',
   );
-  assertGuardBefore(sidebarNavigation, 'showFastTabVisualForSidebar');
-  assert.match(sidebarNavigation, /route === '\/trade'/);
+  assert.doesNotMatch(sidebarNavigation, /requestOrrnnDemoTradeAuth/);
 
   const quotes = readSource('src/features/quotes/QuotesScreen.tsx');
   const quoteOrder = sourceBetween(

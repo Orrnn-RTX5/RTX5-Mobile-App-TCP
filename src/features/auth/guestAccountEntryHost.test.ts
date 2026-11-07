@@ -366,9 +366,15 @@ test('cancelling the broker picker preserves the login fields and layout', () =>
 test('guest trade prompt opens full LoginAccountScreen variant instead of shrunk broker variant', () => {
   publicContext.setPublicBrokerContext(publicBrokerFixture('Initial'));
   const host = mountHost();
-  authFlow.openAuthFlow({ kind: 'order-ticket', symbol: 'XAUUSD', origin: 'quotes' });
+  authFlow.openAuthFlow({ kind: 'order-ticket', symbol: 'XAUUSD', side: 'buy', origin: 'quotes' });
   const login = onlyChild(visibleAuthModal(host.render()).modal, 'LoginAccountScreen');
   assert.equal(login.props.variant, 'login');
+  assert.equal(login.props.choicePopup, true);
+  login.props.onChooseLogin();
+  const fullLogin = onlyChild(visibleAuthModal(host.render()).modal, 'LoginAccountScreen');
+  assert.equal(fullLogin.props.choicePopup, false);
+  fullLogin.props.onBack();
+  assert.equal(authFlow.getAuthFlowState().screen, 'guest');
 });
 
 

@@ -27,6 +27,9 @@ type ChartDrawingToolsSidebarProps = {
   chartHideAll: boolean;
   chartLockAll: boolean;
   colors: {
+    background?: string;
+    border?: string;
+    separator?: string;
     blue: string;
     textMuted: string;
   };
@@ -130,12 +133,12 @@ const lightStyles = StyleSheet.create({
     borderLeftColor: 'rgba(0,0,0,0.08)',
   },
   leftToolbar: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#FFFFFF',
     borderRightColor: '#E3E8F0',
   },
   leftToolbarOverlay: {
-    backgroundColor: 'rgba(255,255,255,0.95)',
-    borderRightColor: 'rgba(0,0,0,0.1)',
+    backgroundColor: '#FFFFFF',
+    borderRightColor: '#E3E8F0',
   },
   toolIconActive: {
     backgroundColor: 'rgba(59, 130, 246, 0.1)',
@@ -150,18 +153,18 @@ const darkStyles = StyleSheet.create({
     borderLeftColor: 'rgba(255,255,255,0.08)',
   },
   leftToolbar: {
-    backgroundColor: '#1E1E1E',
-    borderRightColor: 'rgba(255,255,255,0.05)',
+    backgroundColor: '#121212',
+    borderRightColor: 'rgba(255,255,255,0.08)',
   },
   leftToolbarOverlay: {
-    backgroundColor: 'rgba(0,0,0,0.92)',
-    borderRightColor: 'rgba(255,255,255,0.1)',
+    backgroundColor: '#121212',
+    borderRightColor: 'rgba(255,255,255,0.08)',
   },
   toolIconActive: {
     backgroundColor: 'rgba(59, 130, 246, 0.15)',
   },
   toolSeparator: {
-    backgroundColor: 'rgba(255,255,255,0.05)',
+    backgroundColor: 'rgba(255,255,255,0.08)',
   },
 });
 
@@ -275,6 +278,8 @@ export function ChartDrawingToolsSidebar({
         themeStyles.leftToolbar,
         !isChartExpanded && baseStyles.leftToolbarOverlay,
         !isChartExpanded && themeStyles.leftToolbarOverlay,
+        colors.background ? { backgroundColor: colors.background } : null,
+        colors.border ? { borderRightColor: colors.border } : null,
       ]}
       showsVerticalScrollIndicator={false}
       contentContainerStyle={baseStyles.leftToolbarContent}
@@ -297,7 +302,13 @@ export function ChartDrawingToolsSidebar({
         <React.Fragment key={group.key}>
           {group.entries.map(renderSidebarEntry)}
           {groupIndex < DRAWING_TOOL_SIDEBAR_GROUPS.length - 1 ? (
-            <View style={[baseStyles.toolSeparator, themeStyles.toolSeparator]} />
+            <View
+              style={[
+                baseStyles.toolSeparator,
+                themeStyles.toolSeparator,
+                colors.separator ? { backgroundColor: colors.separator } : null,
+              ]}
+            />
           ) : null}
         </React.Fragment>
       ))}
@@ -342,7 +353,7 @@ export function ChartDrawingToolsActionSheet({
       minimumTopInset={minimumTopInset}
       detent="large"
       instantOpen
-      entryMotion="instant"
+      entryMotion="mt5Slide"
       keepFullHeightOnKeyboard
       actions={createDrawingToolsActionSheetActions({
         chartHideAll,

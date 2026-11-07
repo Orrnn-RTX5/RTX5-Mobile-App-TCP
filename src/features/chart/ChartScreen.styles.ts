@@ -53,6 +53,13 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     },
     chartScrollContent: {
       flexGrow: 1,
+      flexShrink: 1,
+      minHeight: 0,
+    },
+    chartScrollContentCompactLocked: {
+      height: '100%',
+      maxHeight: '100%',
+      overflow: 'hidden',
     },
     calendarOverlay: {
       ...StyleSheet.absoluteFillObject,
@@ -377,8 +384,17 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     },
     chartContainer: {
       flex: 1,
+      minHeight: 0,
+      overflow: 'hidden',
       backgroundColor: CHART_CANVAS_BG,
       position: 'relative',
+    },
+    chartContainerRow: {
+      ...StyleSheet.absoluteFillObject,
+      flexDirection: 'row',
+    },
+    chartContainerRowFrozen: {
+      alignItems: 'flex-start',
     },
     chartViewport: {
       flex: 1,

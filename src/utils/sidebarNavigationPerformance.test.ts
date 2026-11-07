@@ -63,8 +63,8 @@ test('sidebar drawer reveals instantly and keeps navigation and closing work non
   const fastTabVisualSource = readSource('src/ui/navigation/fastTabVisualController.ts');
   const liveSymbolSource = readSource('src/query/websocket.ts');
 
-  assert.doesNotMatch(source, /DRAWER_OPEN_ANIMATION_MS|startOpenAnimation/);
-  assert.match(source, /const DRAWER_CLOSE_ANIMATION_MS = 60/);
+  assert.match(source, /const DRAWER_OPEN_ANIMATION_MS = 220/);
+  assert.match(source, /const DRAWER_CLOSE_ANIMATION_MS = 180/);
   assert.match(source, /const DRAWER_CLOSED_TRANSLATE_X = -DRAWER_WIDTH - 2/);
   assert.match(source, /const SIDEBAR_NAVIGATION_LOCK_MS = 50/);
   assert.match(source, /const SIDEBAR_LIVE_WORK_PAUSE_TIMEOUT_MS = 30_000/);
@@ -72,8 +72,9 @@ test('sidebar drawer reveals instantly and keeps navigation and closing work non
   assert.match(source, /const SIDEBAR_RECONNECT_DEFER_MS = 1_000/);
   assert.match(source, /const pauseLiveWorkForDrawer = useCallback\(\(\) => \{[\s\S]*pauseLiveQuoteSnapshotNotifications\(SIDEBAR_LIVE_WORK_PAUSE_TIMEOUT_MS\)[\s\S]*pauseLiveSymbolQuoteNotifications\(SIDEBAR_LIVE_WORK_PAUSE_TIMEOUT_MS\)[\s\S]*quotesWsService\.deferReconnectForInteraction\?\.\(SIDEBAR_RECONNECT_DEFER_MS\)/);
   const revealSource = source.slice(source.indexOf('const revealDrawerImmediately = useCallback'), source.indexOf('const showInteractiveAfterVisualFrame = useCallback'));
-  assert.match(revealSource, /slideAnim\.setValue\(0\);\s*overlayAnim\.setValue\(1\);\s*pauseLiveWorkForDrawer\(\)/);
-  assert.doesNotMatch(revealSource, /Animated\.timing|setTimeout|setInteractive|setSidebarOpen/);
+  assert.match(revealSource, /slideAnim\.setValue\(DRAWER_CLOSED_TRANSLATE_X\);\s*overlayAnim\.setValue\(0\);\s*pauseLiveWorkForDrawer\(\)/);
+  assert.match(revealSource, /Animated\.parallel\(\[/);
+  assert.doesNotMatch(revealSource, /setTimeout|setInteractive|setSidebarOpen/);
   assert.match(source, /new Animated\.Value\(initialSidebarOpenRef\.current \? 0 : DRAWER_CLOSED_TRANSLATE_X, \{ useNativeDriver: true \}\)/);
   assert.match(source, /new Animated\.Value\(initialSidebarOpenRef\.current \? 1 : 0, \{ useNativeDriver: true \}\)/);
   assert.match(source, /const scheduleLiveWorkResumeAfterClose = useCallback\(\(\) => \{[\s\S]*setTimeout\(\(\) => \{[\s\S]*liveSnapshotPauseReleaseRef\.current\?\.\(\)[\s\S]*liveSymbolPauseReleaseRef\.current\?\.\(\)/);
@@ -220,7 +221,7 @@ test('sidebar drawer reveals instantly and keeps navigation and closing work non
     /renderToHardwareTextureAndroid|shouldRasterizeIOS/,
     'the theme-sensitive drawer must not keep a stale rasterized text and icon texture',
   );
-  assert.match(source, /overlay: \{[\s\S]*left: DRAWER_WIDTH,[\s\S]*zIndex: 0,[\s\S]*elevation: 0,/);
+  assert.match(source, /overlay: \{[\s\S]*left: 0,[\s\S]*zIndex: 0,[\s\S]*elevation: 0,/);
   assert.match(
     source,
     /overlay: \{[\s\S]*backgroundColor: 'rgba\(0,0,0,0\.3\)'/,

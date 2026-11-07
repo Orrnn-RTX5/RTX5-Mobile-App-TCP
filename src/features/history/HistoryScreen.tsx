@@ -518,11 +518,11 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     subscribed: historySubscribed,
   });
   const liveBalance = useLiveAccountState((s) => s.balance);
-  const balance = accountSummary?.balance ?? liveBalance;
+  const balance = accountLogin !== undefined ? (accountSummary?.balance ?? liveBalance) : 0;
   const currency = accountSummary?.currency ?? 'USD';
   const orderHistory = useMemo(
-    () => filterOrderRecordsByDateRange(rawOrders, effectiveHistoryFromMs, effectiveHistoryToMs),
-    [rawOrders, effectiveHistoryFromMs, effectiveHistoryToMs],
+    () => (accountLogin !== undefined ? filterOrderRecordsByDateRange(rawOrders, effectiveHistoryFromMs, effectiveHistoryToMs) : EMPTY_ORDERS),
+    [accountLogin, rawOrders, effectiveHistoryFromMs, effectiveHistoryToMs],
   );
   // Demo brokers (and occasionally real brokers under load) don't always
   // populate /positions/{login}/history immediately after a close, so we
@@ -542,13 +542,13 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     [rawPositionHistory, derivedClosedPositions, recentlyClosedPositions],
   );
   const positionHistory = useMemo(
-    () => filterClosedRecordsByDateRange(mergedClosedPositions, effectiveHistoryFromMs, effectiveHistoryToMs),
-    [mergedClosedPositions, effectiveHistoryFromMs, effectiveHistoryToMs],
+    () => (accountLogin !== undefined ? filterClosedRecordsByDateRange(mergedClosedPositions, effectiveHistoryFromMs, effectiveHistoryToMs) : EMPTY_CLOSED_POSITIONS),
+    [accountLogin, mergedClosedPositions, effectiveHistoryFromMs, effectiveHistoryToMs],
   );
 
   const dealHistory = useMemo(
-    () => filterClosedRecordsByDateRange(rawDeals, effectiveHistoryFromMs, effectiveHistoryToMs),
-    [rawDeals, effectiveHistoryFromMs, effectiveHistoryToMs],
+    () => (accountLogin !== undefined ? filterClosedRecordsByDateRange(rawDeals, effectiveHistoryFromMs, effectiveHistoryToMs) : EMPTY_DEALS),
+    [accountLogin, rawDeals, effectiveHistoryFromMs, effectiveHistoryToMs],
   );
 
   // Keep all money math in one pure helper: closed P/L includes swap,
@@ -556,10 +556,10 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   const historyMoneySummary = useMemo(
     () => calculateHistoryMoneySummary({
       closedPositions: positionHistory,
-      deals: rawDeals,
+      deals: accountLogin !== undefined ? rawDeals : EMPTY_DEALS,
       balance,
     }),
-    [positionHistory, rawDeals, balance],
+    [accountLogin, positionHistory, rawDeals, balance],
   );
   const { closedSwap, closedCommission, totalClosedPnl, deposit } = historyMoneySummary;
 
@@ -597,16 +597,16 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     setHistorySummaryDetailsVisible(!historySummaryDetailsVisible);
   }, [historySummaryDetailsVisible, setHistorySummaryDetailsVisible]);
 
-  const historyLoading = historyDataActive && (tab === 'Orders' ? ordersPending : tab === 'Deals' ? dealsPending : tab === 'Deals & Orders' ? dealsPending && ordersPending : positionsPending && dealsPending);
-  const historyError = tab === 'Orders' ? ordersError : tab === 'Deals' ? dealsError : tab === 'Deals & Orders' ? dealsError && ordersError : positionsError && dealsError;
+  const historyLoading = accountLogin !== undefined && historyDataActive && (tab === 'Orders' ? ordersPending : tab === 'Deals' ? dealsPending : tab === 'Deals & Orders' ? dealsPending && ordersPending : positionsPending && dealsPending);
+  const historyError = accountLogin !== undefined && (tab === 'Orders' ? ordersError : tab === 'Deals' ? dealsError : tab === 'Deals & Orders' ? dealsError && ordersError : positionsError && dealsError);
   const retryHistory = () => {
-    if (!historyDataActive) return;
+    if (!historyDataActive || accountLogin === undefined) return;
     if (tab === 'Orders') void refetchOrders();
     else if (tab === 'Deals') void refetchDeals();
     else if (tab === 'Deals & Orders') { void refetchDeals(); void refetchOrders(); }
     else { void refetchPositionHistory(); void refetchDeals(); }
   };
-  const historyNotice = historyError ? t('Could not refresh history. Please retry.') : tab !== 'Orders' && historyComplete === false ? t('History is incomplete. Some records and totals may be missing.') : null;
+  const historyNotice = accountLogin === undefined ? null : historyError ? t('Could not refresh history. Please retry.') : tab !== 'Orders' && historyComplete === false ? t('History is incomplete. Some records and totals may be missing.') : null;
   const historySummaryHeader = (
     <>
       <Text style={styles.accountSummaryHeading}>{t('Account Summary')}</Text>

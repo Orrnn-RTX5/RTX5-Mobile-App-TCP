@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useLayoutEffect, useRef } from 'react';
 import { Animated, Easing, StyleProp, View, ViewStyle } from 'react-native';
 
 export type AnimatedSlideToggleProps = Readonly<{
@@ -40,7 +40,7 @@ export const AnimatedSlideToggle = React.memo(function AnimatedSlideToggle({
 }: AnimatedSlideToggleProps) {
   const slide = useRef(new Animated.Value(value ? 1 : 0)).current;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const animation = Animated.timing(slide, {
       toValue: value ? 1 : 0,
       duration: TOGGLE_DURATION_MS,

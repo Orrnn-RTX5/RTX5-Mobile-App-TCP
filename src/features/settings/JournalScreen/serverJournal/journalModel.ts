@@ -17,6 +17,8 @@ export type JournalLogEntry = {
   id?: string | number;
   /** Order latency in ms. Absent means unknown; never substitute 0. */
   latency_ms?: number;
+  /** Optional millisecond epoch timestamp for ms-precision sorting. */
+  datetime_ms?: number;
   client_order_id?: string | number;
   request_id?: string | number;
   order_ticket?: string | number;
@@ -46,12 +48,24 @@ export const JOURNAL_TYPES = [
   { value: 8, label: 'Notify' },
 ] as const;
 
+export const LOG_TYPES = JOURNAL_TYPES;
+
 /** Dropdown order: Full (default), Standard, Errors. */
 export const JOURNAL_MODES = [
   { value: 2, label: 'Full' },
   { value: 0, label: 'Standard' },
   { value: 1, label: 'Errors' },
 ] as const;
+
+export const LOG_MODES = JOURNAL_MODES;
+
+/** Canonical quick time ranges matching the desktop/web terminal. */
+export const TIME_RANGES: { label: string; hours: number }[] = [
+  { label: '2h', hours: 2 },
+  { label: 'Today', hours: 24 },
+  { label: 'Week', hours: 24 * 7 },
+  { label: 'All', hours: 0 },
+];
 
 /** Rolling windows back from now; 0 = no time filter. "Today" is rolling 24 h. */
 export const JOURNAL_TIME_RANGES = [
@@ -110,8 +124,28 @@ const optId = <K extends string>(key: K, value: unknown): Partial<Record<K, stri
   return {};
 };
 
-const GATEWAY_RESULT = /^(Order\s+(?:buy|sell)\s+\S+\s+\S+\s+filled|Close\s+(?:buy|sell)\s+\S+\s+ticket\s+\S+\s+profit\s+\S+|Modify\s+\S+\s+ticket\s+\S+)\s+in\s+(\d+(?:\.\d+)?)ms$/i;
-const GATEWAY_TIMING = /^(Timing\s+(?:buy|sell)\s+\S+\s+\S+):\s+.*\btotal\s+(\d+(?:\.\d+)?)ms$/i;
+const journalDurationToMilliseconds = (value: string, unit: string): number => {
+  const duration = Number(value);
+  switch (unit.toLowerCase()) {
+    case 'ns':
+      return duration / 1_000_000;
+    case 'µs':
+    case 'μs':
+    case 'us':
+      return duration / 1_000;
+    case 's':
+      return duration * 1_000;
+    default:
+      return duration;
+  }
+};
+
+const GATEWAY_RESULT =
+  /^(Order\s+(?:(?:buy|sell)\s+\S+\s+\S+\s+(?:filled|executed|completed|succeeded)|close\s+\S+\s+\S+\s+\S+\s+(?:filled|executed|completed|succeeded))|Position\s+(?:.*?\s+)?opened|Close\s+(?:buy|sell)\s+\S+\s+ticket\s+\S+\s+profit\s+\S+|Modify\s+\S+\s+ticket\s+\S+)\s+in\s+(\d+(?:\.\d+)?)(ns|[µμu]s|ms|s)$/i;
+const GATEWAY_TIMING =
+  /^(Timing\s+(?:(?:buy|sell)\s+\S+\s+\S+|close\s+\S+\s+\S+\s+\S+)):\s+.*\btotal\s+(\d+(?:\.\d+)?)(ns|[µμu]s|ms|s)$/i;
+const GATEWAY_API_RESULT =
+  /^((?:GET|POST|PUT|PATCH|DELETE)\s+\S+\s+ok)\s+in\s+(\d+(?:\.\d+)?)(ns|[µμu]s|ms|s)$/i;
 
 /**
  * Moves a Gateway trade duration from the message into latency. Only the two
@@ -123,11 +157,24 @@ export function gatewayTiming(
   source: string,
   message: string,
 ): { message: string; latencyMs: number } | undefined {
-  if (typeText.trim().toLowerCase() !== 'trade' || source.trim().toLowerCase() !== 'gateway') {
+  const normalizedSource = source.trim().toLowerCase();
+  if (normalizedSource !== 'gateway') {
+    return undefined;
+  }
+  const normalizedType = typeText.trim().toLowerCase();
+  if (normalizedType === 'api') {
+    const apiMatch = GATEWAY_API_RESULT.exec(message);
+    return apiMatch
+      ? { message: apiMatch[1], latencyMs: journalDurationToMilliseconds(apiMatch[2], apiMatch[3]) }
+      : undefined;
+  }
+  if (normalizedType !== 'trade') {
     return undefined;
   }
   const match = GATEWAY_RESULT.exec(message) ?? GATEWAY_TIMING.exec(message);
-  return match ? { message: match[1], latencyMs: Number(match[2]) } : undefined;
+  return match
+    ? { message: match[1], latencyMs: journalDurationToMilliseconds(match[2], match[3]) }
+    : undefined;
 }
 
 export function normalizeJournalResponse(raw: unknown): JournalResponse {
@@ -144,10 +191,25 @@ export function normalizeJournalResponse(raw: unknown): JournalResponse {
     const message = text(log.message);
     const gateway = gatewayTiming(typeText, source, message);
     // The canonical field wins over a parsed suffix.
-    const latency = optLatency(log.latency_ms) ?? gateway?.latencyMs;
+    const latency = optLatency(log.latency_ms ?? log.duration_ms ?? log.elapsed_ms) ?? gateway?.latencyMs;
+    const rawDatetime = num(log.datetime);
+    const datetimeSec = rawDatetime > 1e11 ? Math.floor(rawDatetime / 1000) : Math.floor(rawDatetime);
+    const explicitDatetimeMs = optLatency(log.datetime_ms ?? log.timestamp_ms ?? log.time_ms);
+    const fractionalDatetimeMs = rawDatetime > 0 && rawDatetime <= 1e11 && !Number.isInteger(rawDatetime)
+      ? Math.round(rawDatetime * 1000)
+      : (rawDatetime > 1e11 ? Math.round(rawDatetime) : undefined);
+    const parsedCreatedAtMs = typeof log.created_at === 'string' && log.created_at.trim() !== ''
+      ? Date.parse(log.created_at)
+      : Number.NaN;
+    const datetimeMs = explicitDatetimeMs !== undefined && explicitDatetimeMs > 0
+      ? Math.round(explicitDatetimeMs)
+      : (fractionalDatetimeMs !== undefined
+        ? fractionalDatetimeMs
+        : (Number.isFinite(parsedCreatedAtMs) && parsedCreatedAtMs > 0 ? parsedCreatedAtMs : undefined));
     return {
       ...optId('id', log.id),
       ...(latency !== undefined ? { latency_ms: latency } : {}),
+      ...(datetimeMs !== undefined ? { datetime_ms: datetimeMs } : {}),
       ...optId('client_order_id', log.client_order_id),
       ...optId('request_id', log.request_id),
       ...optId('order_ticket', log.order_ticket),
@@ -156,7 +218,7 @@ export function normalizeJournalResponse(raw: unknown): JournalResponse {
       code_text: text(log.code_text),
       type: num(log.type),
       type_text: typeText,
-      datetime: num(log.datetime),
+      datetime: datetimeSec,
       source,
       // The suffix is removed even when the canonical latency won.
       message: gateway?.message ?? message,
@@ -171,6 +233,7 @@ export function normalizeJournalResponse(raw: unknown): JournalResponse {
 // ---------------------------------------------------------------------------
 
 const pad2 = (value: number) => String(value).padStart(2, '0');
+const pad3 = (value: number) => String(value).padStart(3, '0');
 
 /** Device-local "MM/DD/YY HH:mm:ss"; `datetime` is in seconds. */
 export function formatJournalDateTime(datetime: number): string {
@@ -179,6 +242,28 @@ export function formatJournalDateTime(datetime: number): string {
   if (Number.isNaN(date.getTime())) return '—';
   return `${pad2(date.getMonth() + 1)}/${pad2(date.getDate())}/${pad2(date.getFullYear() % 100)} `
     + `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
+}
+
+/**
+ * Web-terminal table timestamp format: "YYYY.MM.DD HH:mm:ss.SSS"
+ * (e.g. "2026.11.07 15:24:49.853").
+ */
+export function formatJournalTableDateTime(
+  entryOrSeconds: Pick<JournalLogEntry, 'datetime' | 'datetime_ms' | 'id'> | number,
+): string {
+  const datetimeSec = typeof entryOrSeconds === 'number' ? entryOrSeconds : entryOrSeconds.datetime;
+  const datetimeMs = typeof entryOrSeconds === 'number' ? undefined : entryOrSeconds.datetime_ms;
+  let epochMs = 0;
+  if (typeof datetimeMs === 'number' && Number.isFinite(datetimeMs) && datetimeMs > 0) {
+    epochMs = Math.round(datetimeMs);
+  } else if (typeof datetimeSec === 'number' && Number.isFinite(datetimeSec) && datetimeSec > 0) {
+    epochMs = Math.round(datetimeSec > 1e11 ? datetimeSec : datetimeSec * 1000);
+  }
+  if (!epochMs) return '—';
+  const date = new Date(epochMs);
+  if (Number.isNaN(date.getTime())) return '—';
+  return `${date.getFullYear()}.${pad2(date.getMonth() + 1)}.${pad2(date.getDate())} `
+    + `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}.${pad3(date.getMilliseconds())}`;
 }
 
 /** Two decimals max, trailing zeros dropped, JS toFixed rounding; unknown → "—". */
@@ -338,6 +423,101 @@ export function mergeJournalRows(
   return [...local, ...merged].sort((a, b) => b.datetime - a.datetime);
 }
 
+const HEURISTIC_MATCH_WINDOW_SECONDS = 15;
+
+export function parseServerTradeJournalDescriptor(
+  log: JournalLogEntry,
+): { side?: 'buy' | 'sell'; symbol?: string; volume?: number } | null {
+  if (log.type !== JOURNAL_TRADE_TYPE && log.type_text.trim().toLowerCase() !== 'trade') {
+    return null;
+  }
+  const match = log.message.match(/\b(buy|sell)\s+([A-Za-z0-9._-]+)\s+(\d+(?:\.\d+)?)\b/i);
+  if (!match) return null;
+  const side = match[1].toLowerCase() as 'buy' | 'sell';
+  const symbol = match[2].toUpperCase();
+  const volume = Number(match[3]);
+  return {
+    side,
+    symbol,
+    ...(Number.isFinite(volume) ? { volume } : {}),
+  };
+}
+
+/**
+ * 2-pass local + server trade journal reconciliation:
+ * Pass 1: exact client_order_id match.
+ * Pass 2: 15-second heuristic match on terminalStatus + symbol + side + volume.
+ */
+export function mergeTerminalTradeJournalLogs(
+  serverLogs: readonly JournalLogEntry[],
+  samples: readonly OrderLatencySample[],
+  sessionScope?: string,
+): JournalLogEntry[] {
+  const scoped = sessionScope
+    ? scopedPlacementTerminalSamples(samples, sessionScope)
+    : samples;
+  const merged = serverLogs.map((log) => ({ ...log }));
+  const claimed = new Set<number>();
+  const local: JournalLogEntry[] = [];
+
+  for (const sample of scoped) {
+    let index = -1;
+    if (sample.clientOrderId) {
+      index = merged.findIndex(
+        (log, idx) =>
+          !claimed.has(idx) &&
+          log.client_order_id !== undefined &&
+          String(log.client_order_id).trim() === sample.clientOrderId &&
+          serverTerminalStatus(log) !== null,
+      );
+    }
+
+    if (index < 0 && sample.symbol && sample.side) {
+      const sampleSeconds = Math.floor(sample.recordedAtEpochMs / 1000);
+      const targetSymbol = sample.symbol.trim().toUpperCase();
+      index = merged.findIndex((log, idx) => {
+        if (claimed.has(idx)) return false;
+        if (log.client_order_id !== undefined && String(log.client_order_id).trim() !== '') {
+          return false;
+        }
+        const status = serverTerminalStatus(log);
+        if (!status || status !== sample.terminalStatus) return false;
+        if (Math.abs(log.datetime - sampleSeconds) > HEURISTIC_MATCH_WINDOW_SECONDS) return false;
+        const descriptor = parseServerTradeJournalDescriptor(log);
+        if (!descriptor) return false;
+        if (descriptor.side !== sample.side || descriptor.symbol !== targetSymbol) return false;
+        if (
+          typeof sample.volume === 'number' &&
+          typeof descriptor.volume === 'number' &&
+          Math.abs(sample.volume - descriptor.volume) > 1e-6
+        ) {
+          return false;
+        }
+        return true;
+      });
+    }
+
+    if (index < 0) {
+      local.push(localJournalRow(sample));
+      continue;
+    }
+
+    claimed.add(index);
+    if (
+      merged[index].latency_ms === undefined &&
+      serverTerminalStatus(merged[index]) === sample.terminalStatus
+    ) {
+      merged[index] = { ...merged[index], latency_ms: sample.totalMs };
+    }
+  }
+
+  return [...local, ...merged].sort((a, b) => {
+    const bMs = b.datetime_ms ?? b.datetime * 1000;
+    const aMs = a.datetime_ms ?? a.datetime * 1000;
+    return bMs - aMs;
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Client-side filters (§7)
 // ---------------------------------------------------------------------------
@@ -402,4 +582,44 @@ export function selectLastTradeLatencyMs(
     if (!best || sample.sequence > best.sequence) best = { sequence: sample.sequence, latency };
   }
   return best?.latency;
+}
+
+/**
+ * Resolves the "Last trade latency: <value>" readout for the Journal toolbar.
+ * Priority:
+ * 1. Local orderLatencyTelemetry sample for the active sessionScope.
+ * 2. Newest server Trade/Gateway row with a valid latency_ms in the active sessionScope.
+ * 3. Retained server trade latency from the same sessionScope across filter changes.
+ */
+export function resolveJournalTradeLatencyDisplay(
+  samples: readonly OrderLatencySample[],
+  serverLogs: readonly JournalLogEntry[],
+  scope: string,
+  retainedServerLatencyMs?: number,
+): { latencyMs: number | undefined; text: string } {
+  const localLatency = selectLastTradeLatencyMs(samples, scope);
+  if (localLatency !== undefined) {
+    return { latencyMs: localLatency, text: formatLatency(localLatency) };
+  }
+  for (const log of serverLogs) {
+    const isTradeOrGateway = log.type === JOURNAL_TRADE_TYPE
+      || log.type_text.trim().toLowerCase() === 'trade'
+      || serverTerminalStatus(log) !== null;
+    if (
+      isTradeOrGateway
+      && typeof log.latency_ms === 'number'
+      && Number.isFinite(log.latency_ms)
+      && log.latency_ms >= 0
+    ) {
+      return { latencyMs: log.latency_ms, text: formatLatency(log.latency_ms) };
+    }
+  }
+  if (
+    typeof retainedServerLatencyMs === 'number'
+    && Number.isFinite(retainedServerLatencyMs)
+    && retainedServerLatencyMs >= 0
+  ) {
+    return { latencyMs: retainedServerLatencyMs, text: formatLatency(retainedServerLatencyMs) };
+  }
+  return { latencyMs: undefined, text: '—' };
 }

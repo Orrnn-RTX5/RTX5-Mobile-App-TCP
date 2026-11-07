@@ -1008,6 +1008,25 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     [isDark],
   );
   const chartColorsSignature = useMemo(() => JSON.stringify(resolvedChartColors), [resolvedChartColors]);
+  const chartSeriesColorsSignature = useMemo(
+    () =>
+      JSON.stringify({
+        candlesUptrend: resolvedChartColors.candlesUptrend,
+        candlesDowntrend: resolvedChartColors.candlesDowntrend,
+        hollowBody: resolvedChartColors.hollowBody,
+        barsUptrend: resolvedChartColors.barsUptrend,
+        barsDowntrend: resolvedChartColors.barsDowntrend,
+        lineBody: resolvedChartColors.lineBody,
+      }),
+    [
+      resolvedChartColors.barsDowntrend,
+      resolvedChartColors.barsUptrend,
+      resolvedChartColors.candlesDowntrend,
+      resolvedChartColors.candlesUptrend,
+      resolvedChartColors.hollowBody,
+      resolvedChartColors.lineBody,
+    ],
+  );
   const chartWindowCommitContextImplementationRef = useRef<(
     symbol: string,
     timeframe: string,
@@ -1713,6 +1732,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     if (
       Platform.OS !== 'android' ||
       !footerLotEditorFocused ||
+      footerLotEditorOpening ||
       showChartTradeSheet ||
       androidFooterHostResizedForKeyboard ||
       keyboardVisibleHeight <= 0
@@ -1724,6 +1744,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   }, [
     androidFooterHostResizedForKeyboard,
     footerLotEditorFocused,
+    footerLotEditorOpening,
     keyboardVisibleHeight,
     showChartTradeSheet,
   ]);
@@ -1770,14 +1791,30 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }
       if (Number.isFinite(y) && Number.isFinite(height) && height > 0) {
         const nextTopOffset = Math.max(0, Math.round(y));
+        const nextHostHeight = Math.max(0, Math.round(height));
+        const freezeHostHeight =
+          showChartTradeSheet &&
+          (chartTradeCommentFocused || footerLotEditorFocused || keyboardVisibleHeight > 0);
         setChartTradeSheetHostTopOffset((current) => (
           current === nextTopOffset ? current : nextTopOffset
+        ));
+        setChartTradeSheetHostHeight((current) => (
+          resolveChartTradeSheetHostHeight({
+            currentHostHeight: current,
+            nextHostHeight,
+            freezeHostHeight,
+          })
         ));
         chartTradeHostBottomRef.current = y + height;
       }
       onMeasured?.();
     });
-  }, []);
+  }, [
+    chartTradeCommentFocused,
+    footerLotEditorFocused,
+    keyboardVisibleHeight,
+    showChartTradeSheet,
+  ]);
   const measureFooterTradeRowAnchorFrame = useCallback((onMeasured?: () => void) => {
     if (!footerTradeRowAnchorRef.current) {
       onMeasured?.();
@@ -1798,7 +1835,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   }, [measureChartTradeHostFrame, measureFooterTradeRowAnchorFrame]);
   const recomputeKeyboardDockOffset = useCallback((frameOverride?: { height: number; screenY: number | null }) => {
     const nextDockOffset = resolveKeyboardDockOffsetForFrame(frameOverride ?? keyboardFrameRef.current);
-    setKeyboardDockOffset(nextDockOffset);
+    setKeyboardDockOffset((prev) => (Math.abs(prev - nextDockOffset) < 2 ? prev : nextDockOffset));
     return nextDockOffset;
   }, [resolveKeyboardDockOffsetForFrame]);
   const readKeyboardMetricsFrame = useCallback(() => {
@@ -1820,7 +1857,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     const nextDockOffset = recomputeKeyboardDockOffset(keyboardFrameRef.current);
 
     if (metrics.height > 0 || nextDockOffset > 0) {
-      setKeyboardVisibleHeight(metrics.height);
+      setKeyboardVisibleHeight((prev) => (Math.abs(prev - metrics.height) < 2 ? prev : metrics.height));
     }
 
     return {
@@ -1850,7 +1887,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     if (
       Platform.OS !== 'android' ||
       !footerLotEditorFocused ||
-      showChartTradeSheet
+      showChartTradeSheet ||
+      chartTabBarKeyboardLift <= 0
     ) {
       return 0;
     }
@@ -2599,7 +2637,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return sanitizedBackendCandles;
     }
     const canonicalCandles = liveCandlesEngine.getCandles(chartSymbol, chartTimeframe);
-    if (!shouldApplyClosedCandlePolicy || canonicalCandles.length === 0) {
+    if (canonicalCandles.length === 0) {
+      return sanitizedBackendCandles;
+    }
+    if (!shouldApplyClosedCandlePolicy) {
       return canonicalCandles;
     }
 
@@ -3594,6 +3635,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         compactText: true,
         presentation: 'mt5Plain',
         showActionIcons: true,
+        instantOpen: true,
+        entryMotion: 'mt5Slide',
+        runActionAfterClose: false,
         title: request.label,
       });
     },
@@ -3655,6 +3699,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       compactText: true,
       presentation: 'mt5Plain',
       showActionIcons: true,
+      instantOpen: true,
+      entryMotion: 'mt5Slide',
+      runActionAfterClose: false,
       title: t('Drawing Tools'),
     });
   }, [
@@ -5207,8 +5254,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       (Keyboard as typeof Keyboard & { scheduleLayoutAnimation?: (event: unknown) => void }).scheduleLayoutAnimation;
 
     const showSub = Keyboard.addListener(showEvent, (event) => {
-      // Let the keyboard layout animation run so a keyboard-driven resize glides.
-      scheduleKeyboardLayoutAnimation?.(event);
+      // Let the keyboard layout animation run on iOS so keyboard-driven resize glides.
+      // On Android, keyboardDidShow fires after the IME transition completes.
+      if (Platform.OS === 'ios') {
+        scheduleKeyboardLayoutAnimation?.(event);
+      }
       // When a global action sheet (e.g. the symbol picker's search field) owns
       // the keyboard, stop here. The chart's own keyboardVisibleHeight reflow +
       // dock-offset remeasure run on the same frame the sheet resizes to clear
@@ -5227,14 +5277,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         screenY: typeof event.endCoordinates.screenY === 'number' ? event.endCoordinates.screenY : null,
       };
       setKeyboardVisibleHeight(nextHeight);
-      setFooterLotEditorOpening(false);
       measureKeyboardDockAnchors(() => {
+        setFooterLotEditorOpening(false);
         recomputeKeyboardDockOffset(keyboardFrameRef.current);
       });
     });
 
     const hideSub = Keyboard.addListener(hideEvent, (event) => {
-      if (event) {
+      if (event && Platform.OS === 'ios') {
         scheduleKeyboardLayoutAnimation?.(event);
       }
       keyboardFrameRef.current = { height: 0, screenY: null };
@@ -5275,11 +5325,17 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         return;
       }
 
+      const input = footerLotEditorInputRef.current;
+      if (input?.isFocused?.()) {
+        syncKeyboardHeightFromMetrics();
+        return;
+      }
+
       attempts += 1;
-      footerLotEditorInputRef.current?.focus();
+      input?.focus();
       syncKeyboardHeightFromMetrics();
 
-      if (attempts < maxAttempts) {
+      if (attempts < maxAttempts && !input?.isFocused?.()) {
         timeoutId = setTimeout(focusLotInput, 80);
       }
     };
@@ -5307,10 +5363,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
 
-    if (keyboardVisibleHeight > 0 || keyboardDockOffset > 0) {
+    if (androidFooterHostResizedForKeyboard) {
       setFooterLotEditorOpening(false);
     }
-  }, [footerLotEditorOpening, keyboardDockOffset, keyboardVisibleHeight, showChartTradeSheet]);
+  }, [androidFooterHostResizedForKeyboard, footerLotEditorOpening, showChartTradeSheet]);
   useEffect(() => {
     if (
       Platform.OS !== 'android' ||
@@ -7540,10 +7596,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       // remaining tools only as the user scrolls.
       detent: 'large',
       instantOpen: true,
-      // Keep this long virtualized catalog at its final height from the first
-      // visible frame. Sliding it from a full-sheet translation can replay a
-      // mid-height compositor frame that looks like the sheet is shrinking.
-      entryMotion: 'instant',
+      // Slide up with the same MT5 entry motion as the 3-dot More menu.
+      entryMotion: 'mt5Slide',
       // Same direct host hide as symbol picker — avoids replaying a close slide
       // that looked like a second shrink when reopening tools.
       immediateHostHideOnClose: true,
@@ -8318,12 +8372,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     allowNextEmptyDrawingSyncRef.current = false;
     hasAcceptedNonEmptyWebViewDrawingsRef.current = chartDrawingRecords.length > 0;
   }, [chartDrawingBucketKey, chartDrawingRecords.length]);
-  // Timeframe changes reuse this shell; appearance changes rebuild it.
+  // Timeframe changes, volume pane toggles, and light/dark theme switches reuse this shell; series/color-scheme changes rebuild it.
   const currentSig = useMemo(
     () =>
-      `${chartType}-${showChartVolumePane ? 'vol' : 'novol'
-      }-${chartDisplay.showGrid ? 'grid' : 'nogrid'}-${chartGridColor}-${chartAxisBorderColor}-${chartColorsSignature}`,
-    [chartType, chartColorsSignature, showChartVolumePane, chartDisplay.showGrid, chartGridColor, chartAxisBorderColor],
+      `${chartType}-${chartDisplay.showGrid ? 'grid' : 'nogrid'}-${chartSeriesColorsSignature}`,
+    [chartType, chartSeriesColorsSignature, chartDisplay.showGrid],
   );
   useEffect(() => {
     setChartSurfaceRecoveryExhausted(false);
@@ -9459,7 +9512,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       generation: pending.generation,
       visualShellSig: pending.visualShellSig,
     };
+    renderedDataContextSigRef.current = pending.dataContextSig;
+    setHasPaintedChartOnce(true);
+    setLastPaintedChartDataContextSig(pending.dataContextSig);
     pending.commit(true);
+    paintCanonicalLiveTickRef.current(true);
   }, [isChartContextActivationScopeCurrent]);
   useEffect(() => {
     paintedChartContextLruRef.current.clear();
@@ -9524,10 +9581,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   }, [clearRenderedMarketPriceLines, currentSig]);
 
   useEffect(() => {
+    const preactivatedMatch =
+      preactivatedChartContextRef.current.dataContextSig === chartDataContextSig;
     const renderedContextToClear =
       renderedDataContextSigRef.current || lastInitDispatchRef.current.dataContextSig;
-    clearRenderedMarketPriceLines(renderedContextToClear);
-    renderedDataContextSigRef.current = '';
+    if (!preactivatedMatch) {
+      clearRenderedMarketPriceLines(renderedContextToClear);
+    }
+    renderedDataContextSigRef.current = preactivatedMatch ? chartDataContextSig : '';
     pendingChartDataPaintRef.current = {
       token: '',
       dataContextSig: '',
@@ -9562,7 +9623,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           );
         }
         if (typeof setCandleCountdownActive === 'function') {
-          setCandleCountdownActive(${chartRuntimeActive && chartDisplay.showLivePriceLine && !isChartMarketClosed && chartType !== 'renko'});
+          setCandleCountdownActive(${chartDisplay.showLivePriceLine && chartType !== 'renko'});
+        }
+        if (typeof setCandleCountdownLiveDataActive === 'function') {
+          setCandleCountdownLiveDataActive(${chartRuntimeActive && chartDisplay.showLivePriceLine && !isChartMarketClosed && hasLiveChartQuote && chartType !== 'renko'});
         }
         true;
       `);
@@ -9576,6 +9640,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartTimeframe,
     chartType,
     chartWebViewGeneration,
+    hasLiveChartQuote,
     isChartMarketClosed,
     webViewReady,
   ]);
@@ -9693,6 +9758,23 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       /* WebView may have been disposed */
     }
   }, [chartCanvasReady, chartReadyEpoch, displayDecimals]);
+
+  useEffect(() => {
+    if (!webViewRef.current || !webViewReady || !chartInitializedRef.current || !chartCanvasReady) {
+      return;
+    }
+
+    try {
+      webViewRef.current.injectJavaScript(`
+        if (typeof setVolumePaneVisible === 'function') {
+          setVolumePaneVisible(${showChartVolumePane});
+        }
+        true;
+      `);
+    } catch (_e) {
+      /* WebView may have been disposed */
+    }
+  }, [chartCanvasReady, chartReadyEpoch, showChartVolumePane, webViewReady]);
 
   /**
    * IMPORTANT LIVE-CANDLE / LIVE-PRICE-LINE CONTRACT — DO NOT CHANGE, REMOVE,
@@ -9843,7 +9925,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       // The accumulator made this forming close from the exact backend Bid.
       // The line must use that accepted close so a frame can never show two
       // different live generations like the pre-fix recordings did.
-      const exactBidLine = exactQuote ? canonicalLastCandle.close : null;
+      const exactBidLine = exactQuote
+        ? (projection.usedAccumulator ? canonicalLastCandle.close : exactQuote.bid)
+        : (chartDisplay.showLivePriceLine && Number.isFinite(canonicalLastCandle?.close)
+          ? canonicalLastCandle.close
+          : null);
       const shouldShowExactBidLine =
         chartDisplay.showLivePriceLine && exactBidLine !== null;
       const revision = livePaintRevisionRef.current + 1;
@@ -10199,8 +10285,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     let issuedPaintToken = '';
     const replacementLastCandle = renderableCandles[renderableCandles.length - 1] ?? null;
     const replacementLivePrice =
-      chartDisplay.showLivePriceLine && replacementExactQuote && replacementLastCandle
-        ? replacementLastCandle.close
+      chartDisplay.showLivePriceLine && replacementLastCandle
+        ? (replacementExactQuote
+          ? (replacementProjection.usedAccumulator
+            ? replacementLastCandle.close
+            : replacementExactQuote.bid)
+          : (Number.isFinite(replacementLastCandle.close) ? replacementLastCandle.close : null))
         : null;
     const replacementLiveRevision = livePaintRevisionRef.current + 1;
 
@@ -11605,6 +11695,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           style={styles.card}
           contentContainerStyle={[
             styles.chartScrollContent,
+            !isChartExpanded && styles.chartScrollContentCompactLocked,
             isChartExpanded && { minHeight: fullscreenChartMinHeight },
           ]}
           nestedScrollEnabled
@@ -11705,12 +11796,23 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                 },
               ]}
             >
-              <View style={{ flex: 1, flexDirection: 'row' }}>
+              <View
+                style={[
+                  styles.chartContainerRow,
+                  frozenFooterLotChartViewportStyle && styles.chartContainerRowFrozen,
+                ]}
+              >
                 <ChartDrawingToolsSidebar
                   activeTool={activeTool}
                   chartHideAll={chartHideAll}
                   chartLockAll={chartLockAll}
-                  colors={{ blue: BLUE, textMuted: TEXT_MUTED }}
+                  colors={{
+                    blue: BLUE,
+                    textMuted: TEXT_MUTED,
+                    background: resolvedChartColors.background,
+                    border: chartAxisBorderColor,
+                    separator: chartAxisBorderColor,
+                  }}
                   drawingMagnetMode={drawingMagnetMode}
                   isChartExpanded={isChartExpanded}
                   isDark={isDark}

@@ -44,7 +44,7 @@ test('candle history preserves provider times/finality, sorts buckets, and valid
   assert.ok(requests.some(url => url.includes('/candles/EURUSD.pro?timeframe=M1&limit=3')));
   await assert.rejects(getOrrnnDemoPublicCandles('UNKNOWN', 'M1'), /unavailable/);
   mismatch = true; await assert.rejects(getOrrnnDemoPublicCandles('EURUSD.pro', 'M1'), /mismatch/);
-  assert.equal(resolveOrrnnDemoPublicCandleTimeframe('W1'), null); assert.equal(resolveOrrnnDemoPublicCandleTimeframe('MN'), null);
+  assert.equal(resolveOrrnnDemoPublicCandleTimeframe('W1'), '1w'); assert.equal(resolveOrrnnDemoPublicCandleTimeframe('MN'), '1M'); assert.equal(resolveOrrnnDemoPublicCandleTimeframe('INVALID'), null);
 });
 test('snapshot availability rows reach the decoder without manufacturing zero prices', () => {
   const unavailable = { symbol: 'EURUSD', has_quote: false, market_state: 'no_quote' };

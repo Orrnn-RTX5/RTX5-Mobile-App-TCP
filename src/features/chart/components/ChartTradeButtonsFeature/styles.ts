@@ -53,7 +53,7 @@ export const baseStyles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', width: '100%', height: '100%',
     borderRadius: 0, borderWidth: 1, overflow: 'hidden',
   },
-  actionLotControlEditing: { borderBottomWidth: 0, borderBottomColor: 'transparent' },
+  actionLotControlEditing: { borderBottomWidth: 1, borderBottomColor: '#2563EB' },
   actionLotPill: {
     flex: 1, minWidth: 0, height: '100%', paddingHorizontal: 4,
     alignItems: 'center', justifyContent: 'center', backgroundColor: 'transparent',

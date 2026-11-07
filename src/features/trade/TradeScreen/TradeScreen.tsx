@@ -249,14 +249,18 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
   }, [tradeFetchActive, resolvedLogin, fetchPositions]);
 
   const positionRowsActive = tradeLiveActive && activeSection === 'positions';
-  const { data: pendingOrders = [] } = usePendingOrdersQuery(tradeFetchActive);
+  const { data: rawPendingOrders = [] } = usePendingOrdersQuery(tradeFetchActive && resolvedLogin !== undefined);
+  const pendingOrders = resolvedLogin !== undefined ? rawPendingOrders : [];
   const { data: accountSummary } = useAccountSummary(accountLoginString, {
     enabled: tradeFetchActive && !!accountLoginString,
   });
   const accountLeverage = typeof accountSummary?.leverage === 'number' && Number.isFinite(accountSummary.leverage) && accountSummary.leverage > 0 ? accountSummary.leverage : null;
 
   const pnlCurrency = useTradingState((state: any) => state.account?.currency) || accountSummary?.currency || 'USD';
-  const renderablePositions = useMemo(() => dedupePositionsById(positions.filter((position) => isRenderablePositionSymbol(position.symbol))), [positions]);
+  const renderablePositions = useMemo(
+    () => (resolvedLogin !== undefined ? dedupePositionsById(positions.filter((position) => isRenderablePositionSymbol(position.symbol))) : EMPTY_POSITIONS),
+    [positions, resolvedLogin],
+  );
   const totalVolume = useMemo(
     () => renderablePositions.reduce((sum, p) => sum + (p.volume || 0), 0),
     [renderablePositions],

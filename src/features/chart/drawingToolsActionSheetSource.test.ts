@@ -233,8 +233,8 @@ test('blank drawing search keeps every tool directly selectable on the chart', (
   assert.match(drawingSheetConfig, /maximumVisibleActionRows:\s*12/);
   assert.match(drawingSheetConfig, /detent:\s*'large'/);
   assert.match(drawingSheetConfig, /instantOpen:\s*true/);
-  assert.match(drawingSheetConfig, /entryMotion:\s*'instant'/);
-  assert.doesNotMatch(drawingSheetConfig, /entryMotion:\s*'mt5Slide'/);
+  assert.match(drawingSheetConfig, /entryMotion:\s*'mt5Slide'/);
+  assert.doesNotMatch(drawingSheetConfig, /entryMotion:\s*'instant'/);
   assert.match(drawingSheetConfig, /keepFullHeightOnKeyboard:\s*true/);
   assert.match(drawingSheetConfig, /runActionAfterClose:\s*false/);
   assert.match(

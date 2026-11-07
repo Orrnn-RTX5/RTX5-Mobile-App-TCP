@@ -27,6 +27,12 @@ module.exports = function withAndroidLauncherIcons(config) {
       // legacy icon too, ignoring android.icon. Use the selected rounded square.
       const source = await icon.clone().resize(size, size).getBufferAsync(Jimp.MIME_PNG);
       await fs.writeFile(path.join(directory, 'ic_launcher.webp'), source);
+      const foregroundSize = Math.round(size * 108 / 48);
+      const foregroundBuffer = await foreground
+        .clone()
+        .resize(foregroundSize, foregroundSize, Jimp.RESIZE_BICUBIC)
+        .getBufferAsync(Jimp.MIME_PNG);
+      await fs.writeFile(path.join(directory, 'ic_launcher_foreground.webp'), foregroundBuffer);
       const round = new Jimp(size, size, background);
       round.composite(roundArtwork.clone().resize(size, size, Jimp.RESIZE_BICUBIC), 0, 0);
       round.circle();

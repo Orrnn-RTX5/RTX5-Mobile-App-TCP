@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Image, KeyboardAvoidingView, Linking, Platform, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Alert, Image, KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
@@ -11,7 +11,8 @@ import { makeLoginAccountStyles } from './loginAccountStyles';
 import { makeBrokerAccountStyles } from './brokerAccountStyles';
 
 type Props = {
-  variant: 'login' | 'broker'; brokerId: string; brokerName: string; serverName: string; logoUrl?: string;
+  variant: 'login' | 'broker'; choicePopup?: boolean; onChooseLogin?: () => void;
+  brokerId: string; brokerName: string; serverName: string; logoUrl?: string;
   identity: string; password: string; remember: boolean;
   onIdentityChange: (value: string) => void; onPasswordChange: (value: string) => void; onRememberChange: (value: boolean) => void;
   explanation?: string; error?: string; retryMessage?: string; recoveryUrl?: unknown;
@@ -70,6 +71,44 @@ export function LoginAccountScreen(props: Props) {
     secureTextEntry={key === 'password' && !showPassword} textContentType={key === 'password' ? 'password' : 'username'} autoComplete={key === 'password' ? 'current-password' : 'username'}
     onFocus={() => focus(key)} returnKeyType={key === 'identity' ? 'next' : 'done'} onSubmitEditing={key === 'identity' ? () => passwordInput.current?.focus() : props.onSubmit} selectionColor={T.accent} cursorColor={T.accent} underlineColorAndroid="transparent" />;
 
+  if (props.choicePopup) {
+    const draftSummary = props.explanation?.split('. ')[0]?.trim() || '';
+    const isSellDraft = /^SELL\b/i.test(draftSummary);
+    const sideAccent = isSellDraft ? T.trading.sell.primary : T.trading.buy.primary;
+    const sheetSurface = isDark ? T.glass2 : '#FFFFFF';
+    const rowTileBg = isDark ? 'rgba(255,255,255,0.04)' : '#F8FAFC';
+    const rowPressedBg = isDark ? 'rgba(255,255,255,0.08)' : '#EEF2F6';
+    return <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: isDark ? 'rgba(0,0,0,0.34)' : 'rgba(0,0,0,0.16)' }}>
+      <Pressable style={StyleSheet.absoluteFillObject} onPress={props.onBack} accessibilityRole="button" accessibilityLabel={t('Keep without login')} />
+      <View style={{ width: '100%', backgroundColor: sheetSurface, borderTopLeftRadius: 18, borderTopRightRadius: 18, borderTopWidth: 1, borderColor: T.border, paddingTop: 10, paddingBottom: Math.max(insets.bottom + 10, 18), shadowColor: '#000', shadowOffset: { width: 0, height: -8 }, shadowOpacity: isDark ? 0.36 : 0.12, shadowRadius: 20, elevation: 18 }}>
+        <View style={{ alignSelf: 'center', width: 38, height: 4, borderRadius: 2, backgroundColor: T.border, marginBottom: 14 }} />
+        <View style={{ paddingHorizontal: 18, paddingBottom: 14, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: T.border }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+            <Text style={{ color: T.text, fontSize: 17, fontWeight: '700', flex: 1 }} numberOfLines={1}>{t('Trading Account Required')}</Text>
+            {draftSummary ? <View style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 6, backgroundColor: isSellDraft ? (isDark ? 'rgba(239,68,68,0.16)' : 'rgba(220,38,38,0.10)') : (isDark ? 'rgba(59,130,246,0.16)' : 'rgba(37,99,235,0.10)'), borderWidth: 1, borderColor: isSellDraft ? 'rgba(239,68,68,0.32)' : 'rgba(59,130,246,0.32)' }}>
+              <Text style={{ color: sideAccent, fontSize: 12, fontWeight: '700' }}>{draftSummary}</Text>
+            </View> : null}
+          </View>
+          <Text style={{ color: T.textSub, fontSize: 13, lineHeight: 18, marginTop: 6 }}>{t('Select how you want to continue with')} {visibleServerName}.</Text>
+        </View>
+        <View style={{ paddingHorizontal: 14, paddingTop: 12, gap: 8 }}>
+          <Pressable activateOnPressIn accessibilityRole="button" disabled={props.busy} onPress={props.onDemo} style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', minHeight: 58, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12, backgroundColor: pressed ? rowPressedBg : rowTileBg, borderWidth: 1, borderColor: T.border }]}>
+            <View style={{ width: 38, height: 38, borderRadius: 10, backgroundColor: isDark ? 'rgba(59,130,246,0.16)' : 'rgba(37,99,235,0.10)', alignItems: 'center', justifyContent: 'center', marginRight: 12 }}><Ionicons name="school-outline" size={20} color={T.trading.buy.primary} /></View>
+            <View style={{ flex: 1 }}><Text style={{ color: T.text, fontSize: 15, fontWeight: '700' }}>{t('Create Demo Account')}</Text><Text style={{ color: T.textSub, fontSize: 12, marginTop: 2 }} numberOfLines={1}>{t('Instant virtual funds for risk-free trading')}</Text></View>
+            <Ionicons name="chevron-forward" size={18} color={T.textSub} />
+          </Pressable>
+          <Pressable activateOnPressIn accessibilityRole="button" disabled={props.busy} onPress={() => (props.onChooseLogin ?? props.onSubmit)()} style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', minHeight: 58, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12, backgroundColor: pressed ? rowPressedBg : rowTileBg, borderWidth: 1, borderColor: T.border }]}>
+            <View style={{ width: 38, height: 38, borderRadius: 10, backgroundColor: isDark ? 'rgba(255,255,255,0.07)' : '#E2E8F0', alignItems: 'center', justifyContent: 'center', marginRight: 12 }}><Ionicons name="log-in-outline" size={20} color={T.text} /></View>
+            <View style={{ flex: 1 }}><Text style={{ color: T.text, fontSize: 15, fontWeight: '700' }}>{t('Login')}</Text><Text style={{ color: T.textSub, fontSize: 12, marginTop: 2 }} numberOfLines={1}>{t('Sign in to an existing trading account')}</Text></View>
+            <Ionicons name="chevron-forward" size={18} color={T.textSub} />
+          </Pressable>
+          <Pressable activateOnPressIn accessibilityRole="button" disabled={props.busy} onPress={props.onBack} style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', minHeight: 48, paddingHorizontal: 14, borderRadius: 12, marginTop: 2, backgroundColor: pressed ? rowPressedBg : 'transparent', borderWidth: 1, borderColor: T.border }]}>
+            <Text style={{ color: T.textSub, fontSize: 14, fontWeight: '600' }}>{t('Keep without login')}</Text>
+          </Pressable>
+        </View>
+      </View>
+    </View>;
+  }
   if (props.variant === 'broker') {
     const styles = brokerStyles;
     return <Screen><View style={styles.page}>

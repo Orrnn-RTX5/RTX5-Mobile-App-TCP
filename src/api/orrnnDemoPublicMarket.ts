@@ -3,7 +3,7 @@ import { normalizeTimeframeStrict } from '../domain/candles/core/candles';
 import { requirePublicBrokerContext, getPublicBrokerContext, publicBrokerFetch, isPublicBrokerContextCurrent, subscribePublicBrokerContext } from '../state/publicBrokerContext';
 import { setPublicMarketStatus } from '../state/publicMarketStatus';
 export * from '../config/orrnnDemoPublicMarket';
-const TF = { M1: '1m', M5: '5m', M15: '15m', M30: '30m', H1: '1h', H4: '4h', D1: '1d' } as const;
+const TF = { M1: '1m', M5: '5m', M15: '15m', M30: '30m', H1: '1h', H4: '4h', D1: '1d', W1: '1w', MN: '1M' } as const;
 export type OrrnnDemoPublicCandleTimeframe = (typeof TF)[keyof typeof TF];
 export type OrrnnDemoPublicMarketSelection = { brokerId: string | null | undefined; isLoggedIn: boolean };
 export type OrrnnDemoPublicCatalog = { symbols: string[]; timeframes: OrrnnDemoPublicCandleTimeframe[]; instruments: Record<string, unknown>[]; quotes: Record<string, unknown>[] };

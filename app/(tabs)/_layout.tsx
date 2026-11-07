@@ -34,7 +34,6 @@ import { TradeTabFloatingPnl, TradeTabFloatingPnlProvider } from '../../src/feat
 import { QuotesSymbolActionSheetHost } from '../../src/features/quotes/QuotesSymbolActionSheet';
 import { ChartSymbolPickerSheetHost } from '../../src/features/chart/components/ChartSymbolPickerSheet';
 import { hideChartSymbolPickerSheet } from '../../src/features/chart/chartSymbolPickerSheetController';
-import { requestOrrnnDemoTradeAuth } from '../../src/features/trade/tradeAuthPrompt';
 import { useUserPreferences } from '../../src/state/userPreferences';
 import { prefetchChartSelectionHistory } from '../../src/utils/navigationPrefetch';
 import { scheduleIdleWork } from '../../src/utils/startupScheduler';
@@ -251,12 +250,6 @@ const FastTabBarButton = memo(function FastTabBarButton({
 
   const runTabPress = useCallback((event: TabPressEvent) => {
     if (disabledRef.current || !interactionLifecycle.isForeground()) return;
-    if (
-      (routeName === 'trade' || routeName === 'history')
-      && requestOrrnnDemoTradeAuth({ kind: routeName === 'trade' ? 'trade-tab' : 'history-tab' })
-    ) {
-      return;
-    }
     // Step 1: show the already-mounted screen immediately.
     const visualRevision = showFastTabVisual(routeName);
     useUIState.getState().hideActionSheet();

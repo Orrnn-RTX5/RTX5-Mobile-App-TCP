@@ -32,6 +32,7 @@ function PresentedLogoutConfirmation({ layout, T, onCancel, onConfirm }: {
   onConfirm: () => void;
 }) {
   const { t } = useTranslation();
+  const isDark = T.bg !== '#F2F2F7';
   // Keep this opening's viewport bounds through native window/inset changes.
   // Rotation or font-scale changes remount with fresh bounds.
   const [frame] = useState(layout);
@@ -84,7 +85,15 @@ function PresentedLogoutConfirmation({ layout, T, onCancel, onConfirm }: {
           testID="logout-confirmation-dialog"
           accessibilityViewIsModal
           onAccessibilityEscape={handleCancel}
-          style={[styles.dialog, { width: frame.width, maxHeight: frame.maxHeight, backgroundColor: T.glass2, borderColor: T.border }]}
+          style={[
+            styles.dialog,
+            {
+              width: frame.width,
+              maxHeight: frame.maxHeight,
+              backgroundColor: T.glass2,
+              borderColor: isDark ? 'rgba(255,255,255,0.11)' : 'rgba(15,23,42,0.09)',
+            },
+          ]}
         >
           <ScrollView
             style={styles.scroll}
@@ -99,13 +108,20 @@ function PresentedLogoutConfirmation({ layout, T, onCancel, onConfirm }: {
             contentInsetAdjustmentBehavior="never"
             automaticallyAdjustContentInsets={false}
           >
-            <View accessible={false} style={[styles.iconBadge, { backgroundColor: T.downGlow }]}>
-              <Ionicons name="log-out-outline" size={24} color={T.trading.loss} accessible={false} />
+            <View style={styles.headerRow}>
+              <Ionicons name="log-out-outline" size={23} color={T.trading.loss} accessible={false} />
+              <Text accessibilityRole="header" style={[styles.title, { color: T.text }]}>{t('Logout')}</Text>
             </View>
-            <Text accessibilityRole="header" style={[styles.title, { color: T.text }]}>{t('Logout')}</Text>
             <Text style={[styles.message, { color: T.textSub }]}>
               {t('Are you sure you want to logout? You will need to sign in again.')}
             </Text>
+            <View
+              accessible={false}
+              style={[
+                styles.divider,
+                { backgroundColor: isDark ? 'rgba(255,255,255,0.07)' : 'rgba(15,23,42,0.07)' },
+              ]}
+            />
             <View style={[styles.actions, frame.stackActions && styles.actionsStacked]}>
               <FastPressable
                 onPress={handleCancel}
@@ -115,7 +131,12 @@ function PresentedLogoutConfirmation({ layout, T, onCancel, onConfirm }: {
                 style={({ pressed }) => [
                   styles.button,
                   !frame.stackActions && styles.buttonInline,
-                  { borderColor: T.border, backgroundColor: pressed ? T.inputBg : T.glass3 },
+                  {
+                    borderColor: isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.10)',
+                    backgroundColor: pressed
+                      ? T.inputBg
+                      : (isDark ? '#2A2A2D' : '#F1F5F9'),
+                  },
                   pressed && styles.pressed,
                 ]}
               >
@@ -129,11 +150,14 @@ function PresentedLogoutConfirmation({ layout, T, onCancel, onConfirm }: {
                 style={({ pressed }) => [
                   styles.button,
                   !frame.stackActions && styles.buttonInline,
-                  { borderColor: T.trading.sell.primary, backgroundColor: pressed ? T.trading.sell.active : T.trading.sell.primary },
+                  {
+                    borderColor: T.trading.sell.primary,
+                    backgroundColor: pressed ? T.trading.sell.active : T.trading.sell.primary,
+                  },
                   pressed && styles.pressed,
                 ]}
               >
-                <Text style={[styles.buttonText, { color: '#FFFFFF' }]}>{t('Logout')}</Text>
+                <Text style={[styles.buttonText, styles.confirmButtonText, { color: '#FFFFFF' }]}>{t('Logout')}</Text>
               </FastPressable>
             </View>
           </ScrollView>
@@ -144,21 +168,28 @@ function PresentedLogoutConfirmation({ layout, T, onCancel, onConfirm }: {
 }
 
 const styles = StyleSheet.create({
-  overlay: { backgroundColor: 'rgba(0,0,0,0.60)', justifyContent: 'center', alignItems: 'center' },
+  overlay: { backgroundColor: 'rgba(0,0,0,0.68)', justifyContent: 'center', alignItems: 'center' },
   dialog: {
-    flexGrow: 0, flexShrink: 0, borderRadius: 28, borderWidth: 1, overflow: 'hidden',
-    shadowColor: '#000000', shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.24, shadowRadius: 24, elevation: 12,
+    flexGrow: 0, flexShrink: 0, borderRadius: 22, borderWidth: 1, overflow: 'hidden',
+    shadowColor: '#000000', shadowOffset: { width: 0, height: 16 },
+    shadowOpacity: 0.36, shadowRadius: 28, elevation: 16,
   },
   scroll: { flexGrow: 0, flexShrink: 1 },
   content: { alignItems: 'center' },
-  iconBadge: { width: 48, height: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
-  title: { alignSelf: 'stretch', minWidth: 0, fontSize: 23, fontWeight: '700', textAlign: 'center' },
-  message: { alignSelf: 'stretch', marginTop: 10, fontSize: 15, lineHeight: 23, textAlign: 'center' },
-  actions: { alignSelf: 'stretch', flexDirection: 'row', gap: 12, marginTop: 20 },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  title: { minWidth: 0, fontSize: 21, fontWeight: '700', letterSpacing: -0.3 },
+  message: { alignSelf: 'stretch', marginTop: 12, paddingHorizontal: 4, fontSize: 14, lineHeight: 21, textAlign: 'center' },
+  divider: { alignSelf: 'stretch', height: 1, marginTop: 18, marginBottom: 16 },
+  actions: { alignSelf: 'stretch', flexDirection: 'row', gap: 12 },
   actionsStacked: { flexDirection: 'column' },
-  button: { minHeight: 52, borderRadius: 14, borderWidth: 1, paddingHorizontal: 16, paddingVertical: 14, alignItems: 'center', justifyContent: 'center' },
+  button: { minHeight: 48, borderRadius: 12, borderWidth: 1, paddingHorizontal: 16, paddingVertical: 12, alignItems: 'center', justifyContent: 'center' },
   buttonInline: { flex: 1, minWidth: 0 },
-  buttonText: { maxWidth: '100%', fontSize: 16, fontWeight: '600', textAlign: 'center' },
+  buttonText: { maxWidth: '100%', fontSize: 15, fontWeight: '600', textAlign: 'center' },
+  confirmButtonText: { fontWeight: '700' },
   pressed: { transform: [{ scale: 0.98 }] },
 });

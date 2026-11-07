@@ -38,9 +38,22 @@ test('an interrupted drawer close releases locks/overlays, and late completion c
     navigationUnlockTimerRef: ref(null), liveWorkResumeTimerRef: ref(null),
     liveSnapshotPauseReleaseRef: ref(() => { releases++; }), liveSymbolPauseReleaseRef: ref(() => { releases++; }),
     onClose: () => { globalOpen = false; closeCalls++; }, scheduleLiveWorkResumeAfterClose() {},
-    DRAWER_CLOSED_TRANSLATE_X: -312, DRAWER_CLOSE_ANIMATION_MS: 60, SIDEBAR_RECONNECT_DEFER_MS: 100,
+    DRAWER_CLOSED_TRANSLATE_X: -312, DRAWER_OPEN_ANIMATION_MS: 220, DRAWER_CLOSE_ANIMATION_MS: 180, SIDEBAR_RECONNECT_DEFER_MS: 100,
     quotesWsService: { deferReconnectForInteraction() {} }, Easing: { out: (value: unknown) => value, cubic: 0 },
-    Animated: { timing() {}, parallel: () => ({ start: (callback: (result: { finished: boolean }) => void) => callbacks.push(callback) }) },
+    Animated: {
+      timing: (anim: { setValue: (v: number) => void }, cfg: { toValue: number }) => ({
+        start: () => anim.setValue(cfg.toValue),
+      }),
+      parallel: (anims: Array<{ start?: () => void }>) => ({
+        start: (callback?: (result: { finished: boolean }) => void) => {
+          if (callback) {
+            callbacks.push(callback);
+          } else {
+            anims.forEach((a) => a?.start?.());
+          }
+        },
+      }),
+    },
   }) as { reset: () => void; close: () => void; reopen: () => void };
   controller.close();
   assert.equal(closing.current, true);

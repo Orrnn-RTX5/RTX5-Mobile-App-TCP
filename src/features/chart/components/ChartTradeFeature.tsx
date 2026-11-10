@@ -162,7 +162,15 @@ function ChartTradeVolumeSection({
   handlers: any;
   useMtPendingTradeSheetLayout: boolean;
 }) {
+  const T = useTheme() as Record<string, any>;
   const { t } = useTranslation();
+  const panelColor = T.glass2 ?? '#1E1E1E';
+  const softColor = T.glass1 ?? '#141414';
+  const borderColor = T.border ?? 'rgba(255,255,255,0.09)';
+  const textColor = T.text ?? '#F8FAFC';
+  const textSub = T.textSub ?? 'rgba(235,235,245,0.72)';
+  const textMuted = T.textMuted ?? colors.textMuted ?? 'rgba(235,235,245,0.48)';
+
   const isMarginMode = sheet.chartTradeVolumeDisplayMode === 'margin';
   const primaryMetricLabel = isMarginMode ? t('Lots') : t('Margin');
   const primaryMetricValue = isMarginMode
@@ -173,19 +181,121 @@ function ChartTradeVolumeSection({
     ? sheet.chartTradeMaxVolumeDisplay
     : `${sheet.accountBalance} ${sheet.accountCurrency}`;
 
+  const holdTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const holdIntervalRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
+  const latestVolRef = React.useRef<number>(Number(sheet.tradeVolume) || 0.01);
+  React.useEffect(() => {
+    const vol = Number(sheet.tradeVolume);
+    if (Number.isFinite(vol) && vol > 0) {
+      latestVolRef.current = vol;
+    }
+  }, [sheet.tradeVolume]);
+
+  const stopVolumeHold = React.useCallback(() => {
+    if (holdTimerRef.current) {
+      clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    if (holdIntervalRef.current) {
+      clearInterval(holdIntervalRef.current);
+      holdIntervalRef.current = null;
+    }
+  }, []);
+
+  React.useEffect(() => () => stopVolumeHold(), [stopVolumeHold]);
+
+  const stepVolumeBy = React.useCallback((direction: -1 | 1, stepMult = 1) => {
+    const baseStep = Number(sheet.tradeVolumeBounds?.stepVolume) > 0 ? Number(sheet.tradeVolumeBounds.stepVolume) : 0.01;
+    const minVol = Number(sheet.tradeVolumeBounds?.minVolume) > 0 ? Number(sheet.tradeVolumeBounds.minVolume) : 0.01;
+    const maxVol = Number(sheet.tradeVolumeBounds?.maxVolume) > 0 ? Number(sheet.tradeVolumeBounds.maxVolume) : 100;
+    const decimals = Number.isFinite(Number(sheet.tradeVolumeBounds?.decimals)) ? Number(sheet.tradeVolumeBounds.decimals) : 2;
+    const factor = Math.pow(10, Math.max(0, decimals));
+    const current = latestVolRef.current > 0 ? latestVolRef.current : minVol;
+    const next = Math.min(maxVol, Math.max(minVol, Math.round((current + direction * baseStep * stepMult) * factor) / factor));
+    latestVolRef.current = next;
+    handlers.onChangeTradeVolume?.(next);
+  }, [handlers, sheet.tradeVolumeBounds]);
+
+  const startVolumeHold = React.useCallback((direction: -1 | 1) => {
+    stopVolumeHold();
+    stepVolumeBy(direction, 1);
+    let ticks = 0;
+    holdTimerRef.current = setTimeout(() => {
+      holdIntervalRef.current = setInterval(() => {
+        ticks += 1;
+        const mult = ticks > 18 ? 5 : ticks > 8 ? 2 : 1;
+        stepVolumeBy(direction, mult);
+      }, 45);
+    }, 220);
+  }, [stepVolumeBy, stopVolumeHold]);
+
   return (
-    <>
+    <View style={{ gap: 8 }}>
       <View
-        style={[styles.chartTradeVolumeCard, useMtPendingTradeSheetLayout && styles.chartTradeVolumeCardPending]}
+        style={{
+          minHeight: 46,
+          borderRadius: 10,
+          borderWidth: 1,
+          borderColor,
+          backgroundColor: panelColor,
+          flexDirection: 'row',
+          alignItems: 'center',
+          overflow: 'hidden',
+        }}
       >
-        <View style={[styles.chartTradeVolumeSide, useMtPendingTradeSheetLayout && styles.chartTradeVolumeSidePending]}>
-          <Text style={[styles.chartTradeCardLabel, useMtPendingTradeSheetLayout && styles.chartTradeCardLabelPending]}>{t('Volume')}</Text>
-          <View style={styles.chartTradeVolumeValueGroup}>
+        <View
+          style={{
+            flex: 1,
+            paddingHorizontal: 12,
+            paddingVertical: 5,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+          }}
+        >
+          <Text style={{ color: textMuted, fontSize: 12, fontWeight: '600' }}>{t('Volume')}</Text>
+          <View
+            style={{
+              height: 30,
+              borderRadius: 7,
+              borderWidth: 1,
+              borderColor,
+              backgroundColor: softColor,
+              flexDirection: 'row',
+              alignItems: 'center',
+              overflow: 'hidden',
+            }}
+          >
+            <Pressable
+              onPressIn={() => startVolumeHold(-1)}
+              onPressOut={stopVolumeHold}
+              accessibilityRole="button"
+              accessibilityLabel="Decrease Volume"
+              unstable_pressDelay={0}
+              style={{
+                width: 28,
+                height: 30,
+                borderRightWidth: 1,
+                borderRightColor: borderColor,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Text style={{ color: textSub, fontSize: 15, fontWeight: '600', lineHeight: 17 }}>−</Text>
+            </Pressable>
             <TextInput
-              style={[
-                styles.chartTradeVolumeInput,
-                useMtPendingTradeSheetLayout && styles.chartTradeVolumeInputPending,
-              ]}
+              style={{
+                minWidth: 56,
+                height: 30,
+                paddingHorizontal: 6,
+                paddingVertical: 0,
+                color: textColor,
+                textAlign: 'center',
+                fontSize: 14,
+                fontWeight: '700',
+                fontVariant: ['tabular-nums'],
+              }}
               value={sheet.chartTradeVolumeInputFocused ? sheet.chartTradeVolumeDraft : sheet.chartTradeVolumePrimaryDisplay}
               onFocus={handlers.onFocusTradeVolumeInput}
               onChangeText={handlers.onChangeTradeVolumeDraft}
@@ -200,28 +310,33 @@ function ChartTradeVolumeSection({
               placeholderTextColor="#94A3B8"
             />
             <Pressable
-              style={[
-                styles.chartTradeStepperLaunchButton,
-                useMtPendingTradeSheetLayout && styles.chartTradeStepperLaunchButtonPending,
-              ]}
-              onPress={(event) => {
-                event.stopPropagation?.();
-                handlers.onOpenVolumeStepper();
-              }}
-              hitSlop={8}
+              onPressIn={() => startVolumeHold(1)}
+              onPressOut={stopVolumeHold}
+              accessibilityRole="button"
+              accessibilityLabel="Increase Volume"
               unstable_pressDelay={0}
-              activateOnPressIn
+              style={{
+                width: 28,
+                height: 30,
+                borderLeftWidth: 1,
+                borderLeftColor: borderColor,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
             >
-              <View style={styles.chartTradeStepperLaunchIconStack}>
-                <Ionicons name="chevron-up" size={12} color={colors.textMuted} />
-                <Ionicons name="chevron-down" size={12} color={colors.textMuted} />
-              </View>
+              <Text style={{ color: textSub, fontSize: 15, fontWeight: '600', lineHeight: 17 }}>+</Text>
             </Pressable>
           </View>
         </View>
-        <View style={styles.chartTradeVolumeDivider} />
+        <View style={{ width: 1, height: 24, backgroundColor: borderColor }} />
         <Pressable
-          style={[styles.chartTradeVolumeUnitSide, useMtPendingTradeSheetLayout && styles.chartTradeVolumeUnitSidePending]}
+          style={{
+            paddingHorizontal: 12,
+            paddingVertical: 5,
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 6,
+          }}
           onPress={(event) => {
             event.stopPropagation?.();
             handlers.onToggleTradeVolumeDisplayMode();
@@ -230,60 +345,90 @@ function ChartTradeVolumeSection({
           unstable_pressDelay={0}
         >
           <Text
-            style={[styles.chartTradeCardValue, useMtPendingTradeSheetLayout && styles.chartTradeCardValuePending]}
+            style={{ color: textColor, fontSize: 13, fontWeight: '700' }}
             numberOfLines={1}
             adjustsFontSizeToFit
           >
             {t(sheet.chartTradeVolumeInputFocused ? 'Lots' : sheet.chartTradeVolumeModeLabel)}
           </Text>
           <View
-            style={[
-              styles.chartTradeStepperLaunchButton,
-              useMtPendingTradeSheetLayout && styles.chartTradeStepperLaunchButtonPending,
-            ]}
+            style={{
+              width: 22,
+              height: 22,
+              borderRadius: 6,
+              borderWidth: 1,
+              borderColor,
+              backgroundColor: softColor,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
           >
             <View style={styles.chartTradeStepperLaunchIconStack}>
-              <Ionicons name="chevron-up" size={12} color={colors.textMuted} />
-              <Ionicons name="chevron-down" size={12} color={colors.textMuted} />
+              <Ionicons name="chevron-up" size={10} color={textMuted} />
+              <Ionicons name="chevron-down" size={10} color={textMuted} />
             </View>
           </View>
         </Pressable>
       </View>
 
-      <ChartTradeVolumeSlider
-        styles={styles}
-        value={sheet.tradeVolume}
-        bounds={sheet.tradeVolumeBounds}
-        onChange={handlers.onChangeTradeVolume}
-      />
+      <View
+        style={{
+          paddingHorizontal: 12,
+          paddingVertical: 6,
+          borderRadius: 10,
+          borderWidth: 1,
+          borderColor,
+          backgroundColor: panelColor,
+        }}
+      >
+        <ChartTradeVolumeSlider
+          styles={styles}
+          value={sheet.tradeVolume}
+          bounds={sheet.tradeVolumeBounds}
+          onChange={handlers.onChangeTradeVolume}
+        />
+      </View>
 
-      <View style={[styles.chartTradeMetaRow, useMtPendingTradeSheetLayout && styles.chartTradeMetaRowPending]}>
-        <View style={styles.chartTradeMetricCard}>
-          <Text style={[styles.chartTradeMetaText, styles.chartTradeMetricLabel, useMtPendingTradeSheetLayout && styles.chartTradeMetaTextPending]} numberOfLines={1}>
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          borderRadius: 10,
+          borderWidth: 1,
+          borderColor,
+          backgroundColor: panelColor,
+          minHeight: 44,
+          overflow: 'hidden',
+        }}
+      >
+        <View style={{ flex: 1, paddingHorizontal: 8, paddingVertical: 5, alignItems: 'center', justifyContent: 'center', gap: 1 }}>
+          <Text style={{ color: textMuted, fontSize: 10, fontWeight: '600' }} numberOfLines={1}>
             {primaryMetricLabel}
           </Text>
-          <Text style={styles.chartTradeMetricValue} numberOfLines={1} adjustsFontSizeToFit>
+          <Text style={{ color: textColor, fontSize: 12, fontWeight: '700', fontVariant: ['tabular-nums'] }} numberOfLines={1} adjustsFontSizeToFit>
             {primaryMetricValue}
           </Text>
         </View>
-        <View style={styles.chartTradeMetricCard}>
-          <Text style={[styles.chartTradeMetaText, styles.chartTradeMetricLabel, useMtPendingTradeSheetLayout && styles.chartTradeMetaTextPending]} numberOfLines={1}>
+        <View style={{ width: 1, height: 24, backgroundColor: borderColor }} />
+        <View style={{ flex: 1, paddingHorizontal: 8, paddingVertical: 5, alignItems: 'center', justifyContent: 'center', gap: 1 }}>
+          <Text style={{ color: textMuted, fontSize: 10, fontWeight: '600' }} numberOfLines={1}>
             {secondaryMetricLabel}
           </Text>
-          <Text style={styles.chartTradeMetricValue} numberOfLines={1} adjustsFontSizeToFit>
+          <Text style={{ color: textColor, fontSize: 12, fontWeight: '700', fontVariant: ['tabular-nums'] }} numberOfLines={1} adjustsFontSizeToFit>
             {secondaryMetricValue}
           </Text>
         </View>
-        <View style={styles.chartTradeMetricCard}>
-          <Text style={[styles.chartTradeMetaText, styles.chartTradeMetricLabel, useMtPendingTradeSheetLayout && styles.chartTradeMetaTextPending]} numberOfLines={1}>
-            {t('Free')}
+        <View style={{ width: 1, height: 24, backgroundColor: borderColor }} />
+        <View style={{ flex: 1, paddingHorizontal: 8, paddingVertical: 5, alignItems: 'center', justifyContent: 'center', gap: 1 }}>
+          <Text style={{ color: textMuted, fontSize: 10, fontWeight: '600' }} numberOfLines={1}>
+            {t('Free Margin')}
           </Text>
-          <Text style={styles.chartTradeMetricValue} numberOfLines={1} adjustsFontSizeToFit>
+          <Text style={{ color: textColor, fontSize: 12, fontWeight: '700', fontVariant: ['tabular-nums'] }} numberOfLines={1} adjustsFontSizeToFit>
             {sheet.accountFreeMargin} {sheet.accountCurrency}
           </Text>
         </View>
       </View>
-    </>
+    </View>
   );
 }
 
@@ -302,8 +447,15 @@ function ChartTradeStopLevelsSection({
   handlers: any;
   useMtPendingTradeSheetLayout: boolean;
 }) {
-  const T = useTheme();
+  const T = useTheme() as Record<string, any>;
   const { t } = useTranslation();
+  const textColor = T.text ?? '#F8FAFC';
+  const textSub = T.textSub ?? 'rgba(235,235,245,0.72)';
+  const textMuted = T.textMuted ?? colors.textMuted ?? 'rgba(235,235,245,0.48)';
+  const borderColor = T.border ?? 'rgba(255,255,255,0.09)';
+  const panelBg = T.glass2 ?? '#1E1E1E';
+  const softBg = T.glass1 ?? '#141414';
+
   const slEnabled = !!sheet.chartTradeSlEnabled;
   const tpEnabled = !!sheet.chartTradeTpEnabled;
   const showStopControls = slEnabled || tpEnabled;
@@ -351,18 +503,33 @@ function ChartTradeStopLevelsSection({
     !isDirectMarketProtection &&
     !isPendingChartOrderType(sheet.chartTradeOrderType) &&
     (positionCandidates.length > 0 || !!sheet.chartPositionSelectionInvalid);
-  const stopsTargetExistingPosition = !!sheet.chartStopsTargetExistingPosition;
-  const protectionContextLabel = stopsTargetExistingPosition
-    ? t('Position protection')
-    : isPendingChartOrderType(sheet.chartTradeOrderType)
-      ? t('Pending order protection')
-      : t('New order protection');
+
+  const handleStepStop = (kind: 'sl' | 'tp', direction: -1 | 1) => {
+    if (protectionControlsDisabled) return;
+    if (typeof handlers.onStepStopLevel === 'function') {
+      handlers.onStepStopLevel(kind, direction);
+      return;
+    }
+    const enabled = kind === 'sl' ? slEnabled : tpEnabled;
+    if (!enabled) {
+      handlers.onToggleStopLevel?.(kind);
+    } else if (kind === 'sl') {
+      handlers.onOpenSlStepper?.();
+    } else {
+      handlers.onOpenTpStepper?.();
+    }
+  };
 
   return (
     <>
       {showPositionSelector ? (
-        <View style={styles.chartTradePositionSelector}>
-          <Text style={styles.chartTradeProtectionEyebrow}>{t('Position')}</Text>
+        <View style={[styles.chartTradePositionSelector, { paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: borderColor }]}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+            <Text style={styles.chartTradeProtectionEyebrow}>{t('Position')}</Text>
+            {modifyPhase !== 'idle' ? (
+              <Text style={{ color: textMuted, fontSize: 11, fontWeight: '600' }}>{protectionStatus}</Text>
+            ) : null}
+          </View>
           <View style={styles.chartTradePositionSelectorList}>
             {positionCandidates.map((position: any) => {
               const ticket = String(position.id);
@@ -407,185 +574,264 @@ function ChartTradeStopLevelsSection({
           ) : null}
         </View>
       ) : null}
-      <View style={styles.chartTradeProtectionHeader}>
-        <View style={styles.chartTradeProtectionTitleGroup}>
-          <Text style={styles.chartTradeProtectionEyebrow} numberOfLines={1}>
-            {protectionContextLabel}
-          </Text>
-          <Text style={styles.chartTradeProtectionTitle} numberOfLines={1}>
-            {t('Stop Loss')} / {t('Take Profit')}
-          </Text>
-        </View>
-        <View
-          style={[
-            styles.chartTradeProtectionStatus,
-            showStopControls && styles.chartTradeProtectionStatusActive,
-          ]}
-        >
-          <Text
-            style={[
-              styles.chartTradeProtectionStatusText,
-              showStopControls && styles.chartTradeProtectionStatusTextActive,
-            ]}
-            numberOfLines={1}
-          >
-            {protectionStatus}
-          </Text>
-        </View>
-      </View>
+
       {protectionCapabilityLocked ? (
-        <Text style={styles.chartTradePositionSelectorError} accessibilityRole="alert">
+        <Text style={[styles.chartTradePositionSelectorError, { paddingHorizontal: 12, paddingVertical: 6 }]} accessibilityRole="alert">
           {t(getActiveSltpUnavailableMessage())}
         </Text>
       ) : null}
 
-      {!isDirectMarketProtection ? (
-        <Pressable
-          style={[
-            styles.chartTradeStopButton,
-            useMtPendingTradeSheetLayout && styles.chartTradeStopButtonPending,
-            protectionControlsDisabled && { opacity: 0.5 },
-          ]}
-          onPress={handlers.onEnableStops}
-          disabled={protectionControlsDisabled}
-          unstable_pressDelay={0}
-          accessibilityRole="button"
-          accessibilityLabel={slEnabled || tpEnabled ? t('Edit Stop Levels') : t('Add Stop Levels')}
-          accessibilityState={{ disabled: protectionControlsDisabled }}
-        >
-          <View style={styles.chartTradeStopButtonContent}>
-            <View style={styles.chartTradeStopButtonIcon}>
-              <Ionicons name="shield-checkmark-outline" size={17} color={colors.blue} />
-            </View>
-            <Text style={[styles.chartTradeStopButtonText, useMtPendingTradeSheetLayout && styles.chartTradeStopButtonTextPending]}>
-              {slEnabled || tpEnabled ? t('Edit Stop Levels') : t('Add Stop Levels')}
-            </Text>
-            <Ionicons name="chevron-forward" size={16} color={colors.blue} />
-          </View>
-        </Pressable>
-      ) : null}
-
-      {showStopControls ? (
-        <View style={styles.chartTradeStopsBlock}>
-          <View style={styles.chartTradeStopUnitRow}>
-            {sheet.chartTradeStopUnitOptions.map((unit: any) => {
-              const active = sheet.chartTradeStopUnit === unit.key;
-              return (
-                <Pressable
-                  key={unit.key}
-                  style={[styles.chartTradeStopUnitTab, active && styles.chartTradeStopUnitTabActive]}
-                  onPress={() => handlers.onSelectStopUnit(unit.key)}
-                  disabled={protectionControlsDisabled}
-                  unstable_pressDelay={0}
-                >
-                  <Text style={[styles.chartTradeStopUnitTabText, active && styles.chartTradeStopUnitTabTextActive]}>{t(unit.label)}</Text>
-                </Pressable>
-              );
-            })}
-          </View>
-          <View style={styles.chartTradeStopPairRow}>
-            <Pressable
-              style={[
-                styles.chartTradeStopPairCard,
-                styles.chartTradeStopPairCardSl,
-                !slEnabled && styles.chartTradeStopPairCardInactive,
-              ]}
-              onPress={handlers.onOpenSlStepper}
-              disabled={protectionControlsDisabled}
-              unstable_pressDelay={0}
-              accessibilityRole="button"
-              accessibilityLabel={t('Stop Loss')}
-            >
-              <View style={styles.chartTradeStopPairHeader}>
-                <View style={[styles.chartTradeStopPairBadge, styles.chartTradeStopPairBadgeSl]}>
-                  <Ionicons name="trending-down-outline" size={16} color="#EF4444" />
-                </View>
-                {sheet.chartTradeStopUnit === 'Pips' ? (
-                  <Pressable
-                    hitSlop={8}
-                    onPress={(event) => {
-                      event.stopPropagation?.();
-                      handlers.onToggleSlLock();
-                    }}
-                    disabled={protectionControlsDisabled}
-                    style={[styles.chartTradeStopPairLock, sheet.chartTradeSlLocked && styles.chartTradeStopPairLockActive]}
-                    unstable_pressDelay={0}
-                    accessibilityRole="button"
-                    accessibilityLabel={t('Stop Loss')}
-                  >
-                    <Ionicons
-                      name={sheet.chartTradeSlLocked ? 'lock-closed' : 'lock-open-outline'}
-                      size={15}
-                      color={sheet.chartTradeSlLocked ? colors.blue : colors.textMuted}
-                    />
-                  </Pressable>
-                ) : null}
-              </View>
-              <Text style={styles.chartTradeStopPairLabel} numberOfLines={1}>{t('Stop Loss')}</Text>
-              <Text
-                style={[
-                  styles.chartTradeStopPairValue,
-                  !slEnabled && styles.chartTradeStopPairValueMuted,
-                ]}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-              >
-                {slEnabled ? formatBackendPrice(sheet.chartTradeSlPrice) : '--'}
-              </Text>
-            </Pressable>
-
-            <Pressable
-              style={[
-                styles.chartTradeStopPairCard,
-                styles.chartTradeStopPairCardTp,
-                !tpEnabled && styles.chartTradeStopPairCardInactive,
-              ]}
-              onPress={handlers.onOpenTpStepper}
-              disabled={protectionControlsDisabled}
-              unstable_pressDelay={0}
-              accessibilityRole="button"
-              accessibilityLabel={t('Take Profit')}
-            >
-              <View style={styles.chartTradeStopPairHeader}>
-                <View style={[styles.chartTradeStopPairBadge, styles.chartTradeStopPairBadgeTp]}>
-                  <Ionicons name="trending-up-outline" size={16} color={T.trading.profit} />
-                </View>
-                {sheet.chartTradeStopUnit === 'Pips' ? (
-                  <Pressable
-                    hitSlop={8}
-                    onPress={(event) => {
-                      event.stopPropagation?.();
-                      handlers.onToggleTpLock();
-                    }}
-                    disabled={protectionControlsDisabled}
-                    style={[styles.chartTradeStopPairLock, sheet.chartTradeTpLocked && styles.chartTradeStopPairLockActive]}
-                    unstable_pressDelay={0}
-                    accessibilityRole="button"
-                    accessibilityLabel={t('Take Profit')}
-                  >
-                    <Ionicons
-                      name={sheet.chartTradeTpLocked ? 'lock-closed' : 'lock-open-outline'}
-                      size={15}
-                      color={sheet.chartTradeTpLocked ? colors.blue : colors.textMuted}
-                    />
-                  </Pressable>
-                ) : null}
-              </View>
-              <Text style={styles.chartTradeStopPairLabel} numberOfLines={1}>{t('Take Profit')}</Text>
-              <Text
-                style={[
-                  styles.chartTradeStopPairValue,
-                  !tpEnabled && styles.chartTradeStopPairValueMuted,
-                ]}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-              >
-                {tpEnabled ? formatBackendPrice(sheet.chartTradeTpPrice) : '--'}
-              </Text>
-            </Pressable>
-          </View>
+      {/* Stop Loss Card */}
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          minHeight: 46,
+          paddingHorizontal: 12,
+          paddingVertical: 6,
+          borderRadius: 10,
+          borderWidth: 1,
+          borderColor,
+          backgroundColor: panelBg,
+          gap: 10,
+        }}
+      >
+        <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 0 }}>
+          <Text
+            numberOfLines={1}
+            style={{
+              color: textColor,
+              fontSize: 13,
+              fontWeight: '600',
+              letterSpacing: 0.1,
+            }}
+          >
+            {t('Stop Loss')}
+          </Text>
         </View>
-      ) : null}
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            width: 174,
+            height: 34,
+            borderRadius: 7,
+            borderWidth: 1,
+            borderColor,
+            backgroundColor: softBg,
+            overflow: 'hidden',
+          }}
+        >
+          <Pressable
+            disabled={protectionControlsDisabled}
+            onPress={() => handleStepStop('sl', -1)}
+            unstable_pressDelay={0}
+            accessibilityRole="button"
+            accessibilityLabel={`Decrease ${t('Stop Loss')}`}
+            style={{
+              width: 32,
+              height: 34,
+              borderRightWidth: 1,
+              borderRightColor: borderColor,
+              alignItems: 'center',
+              justifyContent: 'center',
+              opacity: protectionControlsDisabled ? 0.45 : 1,
+            }}
+          >
+            <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>−</Text>
+          </Pressable>
+          <Pressable
+            disabled={protectionControlsDisabled}
+            onPress={handlers.onOpenSlStepper}
+            unstable_pressDelay={0}
+            accessibilityRole="button"
+            accessibilityLabel={t('Stop Loss')}
+            style={{
+              flex: 1,
+              height: 34,
+              paddingHorizontal: 4,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              style={{
+                color: slEnabled && sheet.chartTradeSlPrice > 0 ? textColor : textMuted,
+                fontSize: 14,
+                fontWeight: '700',
+                fontVariant: ['tabular-nums'],
+              }}
+            >
+              {slEnabled && sheet.chartTradeSlPrice > 0 ? formatBackendPrice(sheet.chartTradeSlPrice) : t('Not set')}
+            </Text>
+          </Pressable>
+          {slEnabled && sheet.chartTradeSlPrice > 0 ? (
+            <Pressable
+              disabled={protectionControlsDisabled}
+              onPress={() => handlers.onToggleStopLevel?.('sl')}
+              unstable_pressDelay={0}
+              accessibilityRole="button"
+              accessibilityLabel={`Clear ${t('Stop Loss')}`}
+              style={{
+                width: 22,
+                height: 34,
+                alignItems: 'center',
+                justifyContent: 'center',
+                opacity: protectionControlsDisabled ? 0.3 : 0.8,
+              }}
+            >
+              <Text style={{ color: textMuted, fontSize: 14, fontWeight: '700' }}>×</Text>
+            </Pressable>
+          ) : null}
+          <Pressable
+            disabled={protectionControlsDisabled}
+            onPress={() => handleStepStop('sl', 1)}
+            unstable_pressDelay={0}
+            accessibilityRole="button"
+            accessibilityLabel={`Increase ${t('Stop Loss')}`}
+            style={{
+              width: 32,
+              height: 34,
+              borderLeftWidth: 1,
+              borderLeftColor: borderColor,
+              alignItems: 'center',
+              justifyContent: 'center',
+              opacity: protectionControlsDisabled ? 0.45 : 1,
+            }}
+          >
+            <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>+</Text>
+          </Pressable>
+        </View>
+      </View>
+
+      {/* Take Profit Card */}
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          minHeight: 46,
+          paddingHorizontal: 12,
+          paddingVertical: 6,
+          borderRadius: 10,
+          borderWidth: 1,
+          borderColor,
+          backgroundColor: panelBg,
+          gap: 10,
+        }}
+      >
+        <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 0 }}>
+          <Text
+            numberOfLines={1}
+            style={{
+              color: textColor,
+              fontSize: 13,
+              fontWeight: '600',
+              letterSpacing: 0.1,
+            }}
+          >
+            {t('Take Profit')}
+          </Text>
+        </View>
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            width: 174,
+            height: 34,
+            borderRadius: 7,
+            borderWidth: 1,
+            borderColor,
+            backgroundColor: softBg,
+            overflow: 'hidden',
+          }}
+        >
+          <Pressable
+            disabled={protectionControlsDisabled}
+            onPress={() => handleStepStop('tp', -1)}
+            unstable_pressDelay={0}
+            accessibilityRole="button"
+            accessibilityLabel={`Decrease ${t('Take Profit')}`}
+            style={{
+              width: 32,
+              height: 34,
+              borderRightWidth: 1,
+              borderRightColor: borderColor,
+              alignItems: 'center',
+              justifyContent: 'center',
+              opacity: protectionControlsDisabled ? 0.45 : 1,
+            }}
+          >
+            <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>−</Text>
+          </Pressable>
+          <Pressable
+            disabled={protectionControlsDisabled}
+            onPress={handlers.onOpenTpStepper}
+            unstable_pressDelay={0}
+            accessibilityRole="button"
+            accessibilityLabel={t('Take Profit')}
+            style={{
+              flex: 1,
+              height: 34,
+              paddingHorizontal: 4,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              style={{
+                color: tpEnabled && sheet.chartTradeTpPrice > 0 ? textColor : textMuted,
+                fontSize: 14,
+                fontWeight: '700',
+                fontVariant: ['tabular-nums'],
+              }}
+            >
+              {tpEnabled && sheet.chartTradeTpPrice > 0 ? formatBackendPrice(sheet.chartTradeTpPrice) : t('Not set')}
+            </Text>
+          </Pressable>
+          {tpEnabled && sheet.chartTradeTpPrice > 0 ? (
+            <Pressable
+              disabled={protectionControlsDisabled}
+              onPress={() => handlers.onToggleStopLevel?.('tp')}
+              unstable_pressDelay={0}
+              accessibilityRole="button"
+              accessibilityLabel={`Clear ${t('Take Profit')}`}
+              style={{
+                width: 22,
+                height: 34,
+                alignItems: 'center',
+                justifyContent: 'center',
+                opacity: protectionControlsDisabled ? 0.3 : 0.8,
+              }}
+            >
+              <Text style={{ color: textMuted, fontSize: 14, fontWeight: '700' }}>×</Text>
+            </Pressable>
+          ) : null}
+          <Pressable
+            disabled={protectionControlsDisabled}
+            onPress={() => handleStepStop('tp', 1)}
+            unstable_pressDelay={0}
+            accessibilityRole="button"
+            accessibilityLabel={`Increase ${t('Take Profit')}`}
+            style={{
+              width: 32,
+              height: 34,
+              borderLeftWidth: 1,
+              borderLeftColor: borderColor,
+              alignItems: 'center',
+              justifyContent: 'center',
+              opacity: protectionControlsDisabled ? 0.45 : 1,
+            }}
+          >
+            <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>+</Text>
+          </Pressable>
+        </View>
+      </View>
     </>
   );
 }
@@ -601,7 +847,14 @@ function ChartTradeSheetContent({
   tabs,
   sheetScrollRef,
 }: ChartTradeSheetContentProps) {
+  const T = useTheme() as Record<string, any>;
   const { t } = useTranslation();
+  const panelColor = T.glass2 ?? '#1E1E1E';
+  const softColor = T.glass1 ?? '#141414';
+  const borderColor = T.border ?? 'rgba(255,255,255,0.09)';
+  const textColor = T.text ?? '#F8FAFC';
+  const textSub = T.textSub ?? 'rgba(235,235,245,0.72)';
+  const textMuted = T.textMuted ?? colors.textMuted ?? 'rgba(235,235,245,0.48)';
   const {
     LiveTradeButtons,
     ChartTradeVolumeSlider,
@@ -614,6 +867,27 @@ function ChartTradeSheetContent({
   const stopsTargetExistingPosition = !!sheet.chartStopsTargetExistingPosition;
   const disablePendingTradePlaceButton =
     isPendingOrderPlacementBackendLocked(sheet.chartTradeOrderType) || sheet.disablePendingTradePlaceButton;
+  const priceStep = (sheet.chartProtectionTickSize && sheet.chartProtectionTickSize > 0)
+    ? sheet.chartProtectionTickSize
+    : ((sheet.chartPointSize && sheet.chartPointSize > 0) ? sheet.chartPointSize * 10 : 0.01);
+  const priceDecimals = Math.max(0, symbolHeader.displayDecimals ?? 2);
+  const priceFactor = Math.pow(10, priceDecimals);
+  const stepTriggerPrice = (direction: -1 | 1) => {
+    if (sheet.chartPendingOrderSubmitting) return;
+    const base = sheet.chartTradePrice > 0
+      ? sheet.chartTradePrice
+      : (sheet.chartBid > 0 ? sheet.chartBid : priceStep * 100);
+    const next = Math.max(priceStep, Math.round((base + direction * priceStep) * priceFactor) / priceFactor);
+    handlers.onDragPrice?.(next);
+  };
+  const stepStopLimitPrice = (direction: -1 | 1) => {
+    if (sheet.chartPendingOrderSubmitting) return;
+    const base = sheet.chartTradeStopLimitPrice > 0
+      ? sheet.chartTradeStopLimitPrice
+      : (sheet.chartTradePrice > 0 ? sheet.chartTradePrice : priceStep * 100);
+    const next = Math.max(priceStep, Math.round((base + direction * priceStep) * priceFactor) / priceFactor);
+    handlers.onDragStopLimitPrice?.(next);
+  };
 
   return (
     <>
@@ -732,189 +1006,322 @@ function ChartTradeSheetContent({
           useMtPendingTradeSheetLayout={useMtPendingTradeSheetLayout}
         />
 
-        {isPendingChartOrderType(sheet.chartTradeOrderType) ? (
-          <Pressable
-            style={[
-              styles.chartTradePriceCard,
-              styles.chartTradePriceCardPending,
-              useMtPendingTradeSheetLayout && styles.chartTradePriceCardPendingMt,
-            ]}
-            onPress={handlers.onOpenPriceStepper}
-            unstable_pressDelay={0}
-            accessibilityRole="button"
-            accessibilityLabel={t('Price')}
+        {/* Spaced Order Parameter Cards */}
+        <View style={{ gap: 8 }}>
+          {/* Live Bid / Ask Card */}
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              minHeight: 40,
+              borderRadius: 10,
+              borderWidth: 1,
+              borderColor,
+              backgroundColor: panelColor,
+              paddingHorizontal: 12,
+              paddingVertical: 6,
+            }}
           >
-            <Text style={[styles.chartTradeCardLabel, useMtPendingTradeSheetLayout && styles.chartTradeCardLabelPending]}>{t('Price')}</Text>
-            <PriceDragControl style={styles.chartTradeVolumeValueGroup} label={t('Price')}
-              value={sheet.chartTradePrice} step={sheet.chartProtectionTickSize ?? sheet.chartPointSize * 10} decimals={symbolHeader.displayDecimals} enabled={!sheet.chartPendingOrderSubmitting}
-              onChange={handlers.onDragPrice}>
-              <Text
-                style={[
-                  styles.chartTradePriceInput,
-                  styles.chartTradePriceInputPending,
-                  useMtPendingTradeSheetLayout && styles.chartTradePriceInputPendingMt,
-                ]}
-              >
-                {sheet.chartTradePrice > 0
-                  ? formatBackendPrice(sheet.chartTradePrice)
-                  : (sheet.chartBid > 0 ? formatBackendPrice(sheet.chartBid) : '--')}
+            <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingRight: 12 }}>
+              <Text style={{ color: textMuted, fontSize: 11, fontWeight: '700', letterSpacing: 0.2 }}>{t('Bid')}</Text>
+              <Text numberOfLines={1} style={{ color: textColor, fontSize: 14, fontWeight: '700', fontVariant: ['tabular-nums'] }}>
+                {sheet.chartBid > 0 ? formatBackendPrice(sheet.chartBid) : '—'}
               </Text>
-              <Pressable
-                style={[
-                  styles.chartTradeStepperLaunchButton,
-                  useMtPendingTradeSheetLayout && styles.chartTradeStepperLaunchButtonPending,
-                ]}
-                onPress={(event) => {
-                  event.stopPropagation?.();
-                  handlers.onOpenPriceStepper();
-                }}
-                hitSlop={8}
-                unstable_pressDelay={0}
-              >
-                <View style={styles.chartTradeStepperLaunchIconStack}>
-                  <Ionicons name="chevron-up" size={12} color={colors.textMuted} />
-                  <Ionicons name="chevron-down" size={12} color={colors.textMuted} />
-                </View>
-              </Pressable>
-            </PriceDragControl>
-          </Pressable>
-        ) : null}
-
-        {sheet.isStopLimitChartOrder ? (
-          <Pressable
-            style={[
-              styles.chartTradePriceCard,
-              styles.chartTradePriceCardPending,
-              useMtPendingTradeSheetLayout && styles.chartTradePriceCardPendingMt,
-            ]}
-            onPress={handlers.onOpenStopLimitPriceStepper}
-            unstable_pressDelay={0}
-            accessibilityRole="button"
-            accessibilityLabel={t('Stop Limit Price')}
-          >
-            <Text style={[styles.chartTradeCardLabel, useMtPendingTradeSheetLayout && styles.chartTradeCardLabelPending]}>
-              {t('Stop Limit Price')}
-            </Text>
-            <PriceDragControl style={styles.chartTradeVolumeValueGroup} label={t('Stop Limit Price')}
-              value={sheet.chartTradeStopLimitPrice} step={sheet.chartProtectionTickSize ?? sheet.chartPointSize * 10} decimals={symbolHeader.displayDecimals} enabled={!sheet.chartPendingOrderSubmitting}
-              onChange={handlers.onDragStopLimitPrice}>
-              <Text
-                style={[
-                  styles.chartTradePriceInput,
-                  styles.chartTradePriceInputPending,
-                  useMtPendingTradeSheetLayout && styles.chartTradePriceInputPendingMt,
-                ]}
-              >
-                {sheet.chartTradeStopLimitPrice > 0 ? formatBackendPrice(sheet.chartTradeStopLimitPrice) : '--'}
+            </View>
+            <View style={{ width: 1, height: 16, backgroundColor: borderColor }} />
+            <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 12 }}>
+              <Text style={{ color: textMuted, fontSize: 11, fontWeight: '700', letterSpacing: 0.2 }}>{t('Ask')}</Text>
+              <Text numberOfLines={1} style={{ color: textColor, fontSize: 14, fontWeight: '700', fontVariant: ['tabular-nums'] }}>
+                {sheet.chartAsk > 0 ? formatBackendPrice(sheet.chartAsk) : '—'}
               </Text>
-              <Pressable
-                style={[
-                  styles.chartTradeStepperLaunchButton,
-                  useMtPendingTradeSheetLayout && styles.chartTradeStepperLaunchButtonPending,
-                ]}
-                onPress={(event) => {
-                  event.stopPropagation?.();
-                  handlers.onOpenStopLimitPriceStepper();
+            </View>
+          </View>
+
+          {isPendingChartOrderType(sheet.chartTradeOrderType) ? (
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                minHeight: 46,
+                paddingHorizontal: 12,
+                paddingVertical: 6,
+                borderRadius: 10,
+                borderWidth: 1,
+                borderColor,
+                backgroundColor: panelColor,
+                gap: 10,
+              }}
+            >
+              <Text style={{ color: textColor, fontSize: 13, fontWeight: '600', letterSpacing: 0.1 }}>
+                {t('Trigger Price')}
+              </Text>
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  width: 174,
+                  height: 34,
+                  borderRadius: 7,
+                  borderWidth: 1,
+                  borderColor,
+                  backgroundColor: softColor,
+                  overflow: 'hidden',
                 }}
-                hitSlop={8}
-                unstable_pressDelay={0}
               >
-                <View style={styles.chartTradeStepperLaunchIconStack}>
-                  <Ionicons name="chevron-up" size={12} color={colors.textMuted} />
-                  <Ionicons name="chevron-down" size={12} color={colors.textMuted} />
-                </View>
-              </Pressable>
-            </PriceDragControl>
-          </Pressable>
-        ) : null}
-
-        <ChartTradeStopLevelsSection
-          styles={styles}
-          colors={colors}
-          symbolHeader={symbolHeader}
-          sheet={sheet}
-          handlers={handlers}
-          useMtPendingTradeSheetLayout={useMtPendingTradeSheetLayout}
-        />
-
-        {sheet.showChartTradeExpiration ? (isPendingChartOrderType(sheet.chartTradeOrderType)
-          ? <PendingExpirationPicker value={sheet.chartPendingTimeInForce ?? 'GTC'} expiry={sheet.chartPendingExpiry ?? null} onChange={handlers.onChangePendingExpiration} />
-          : <Pressable style={styles.chartTradeInfoRow} onPress={handlers.onOpenExpirationMenu}>
-            <Text style={styles.chartTradeInfoLabel}>{t('Expiration')}:</Text>
-            <Text style={styles.chartTradeInfoValue}>{t(sheet.chartTradeExpiration)}</Text>
-          </Pressable>) : null}
-
-        {sheet.showChartTradeComment ? (
-          <View style={[styles.chartTradeCommentBlock, useMtPendingTradeSheetLayout && styles.chartTradeCommentBlockPending]}>
-            {sheet.chartTradeCommentFocused && !sheet.showFloatingChartTradeCommentEditor ? (
-              <View style={styles.chartTradeCommentEditorInlineRow}>
-                <View style={styles.chartTradeCommentEditorInlineInputWrap}>
-                  <TextInput
-                    ref={sheet.chartTradeCommentInputRef}
-                    autoFocus
-                    showSoftInputOnFocus
-                    style={styles.chartTradeCommentEditorInlineInput}
-                    value={sheet.chartTradeComment}
-                    onChangeText={handlers.onChangeComment}
-                    onBlur={handlers.onBlurComment}
-                    placeholder={t('Comment')}
-                    placeholderTextColor='#94A3B8'
-                    maxLength={31}
-                    multiline={false}
-                    returnKeyType='done'
-                    onSubmitEditing={handlers.onSubmitComment}
-                  />
-                </View>
                 <Pressable
-                  onPressIn={handlers.onPrepareCommentSubmit}
-                  style={[
-                    styles.chartTradeCommentEditorInlineSubmit,
-                    !sheet.chartTradeComment.trim() && styles.chartTradeCommentEditorSubmitDisabled,
-                  ]}
-                  disabled={!sheet.chartTradeComment.trim()}
-                  onPress={handlers.onSubmitComment}
+                  disabled={!!sheet.chartPendingOrderSubmitting}
+                  onPress={() => stepTriggerPrice(-1)}
+                  unstable_pressDelay={0}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Decrease ${t('Trigger Price')}`}
+                  style={{
+                    width: 32,
+                    height: 34,
+                    borderRightWidth: 1,
+                    borderRightColor: borderColor,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
                 >
-                  <Ionicons
-                    name='checkmark'
-                    size={16}
-                    color={sheet.chartTradeComment.trim() ? colors.blue : '#94A3B8'}
-                  />
+                  <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>−</Text>
+                </Pressable>
+                <Pressable
+                  style={{ flex: 1, height: 34, alignItems: 'center', justifyContent: 'center' }}
+                  onPress={handlers.onOpenPriceStepper}
+                  unstable_pressDelay={0}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('Price')}
+                >
+                  <PriceDragControl
+                    style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}
+                    label={t('Price')}
+                    value={sheet.chartTradePrice}
+                    step={priceStep}
+                    decimals={symbolHeader.displayDecimals}
+                    enabled={!sheet.chartPendingOrderSubmitting}
+                    onChange={handlers.onDragPrice}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      style={{
+                        color: textColor,
+                        fontSize: 14,
+                        fontWeight: '700',
+                        fontVariant: ['tabular-nums'],
+                      }}
+                    >
+                      {sheet.chartTradePrice > 0
+                        ? formatBackendPrice(sheet.chartTradePrice)
+                        : (sheet.chartBid > 0 ? formatBackendPrice(sheet.chartBid) : '--')}
+                    </Text>
+                  </PriceDragControl>
+                </Pressable>
+                <Pressable
+                  disabled={!!sheet.chartPendingOrderSubmitting}
+                  onPress={() => stepTriggerPrice(1)}
+                  unstable_pressDelay={0}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Increase ${t('Trigger Price')}`}
+                  style={{
+                    width: 32,
+                    height: 34,
+                    borderLeftWidth: 1,
+                    borderLeftColor: borderColor,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>+</Text>
                 </Pressable>
               </View>
-            ) : (
-              <Pressable
-                style={[
-                  styles.chartTradeInfoRow,
-                  useMtPendingTradeSheetLayout && styles.chartTradeInfoRowPending,
-                  sheet.chartTradeCommentFocused && styles.chartTradeCommentInfoRowActive,
-                ]}
-                onPress={handlers.onFocusComment}
-                unstable_pressDelay={0}
+            </View>
+          ) : null}
+
+          {sheet.isStopLimitChartOrder ? (
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                minHeight: 46,
+                paddingHorizontal: 12,
+                paddingVertical: 6,
+                borderRadius: 10,
+                borderWidth: 1,
+                borderColor,
+                backgroundColor: panelColor,
+                gap: 10,
+              }}
+            >
+              <Text style={{ color: textColor, fontSize: 13, fontWeight: '600', letterSpacing: 0.1 }}>
+                {t('Stop Limit Price')}
+              </Text>
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  width: 174,
+                  height: 34,
+                  borderRadius: 7,
+                  borderWidth: 1,
+                  borderColor,
+                  backgroundColor: softColor,
+                  overflow: 'hidden',
+                }}
               >
-                <Text
-                  style={[
-                    styles.chartTradeInfoLabel,
-                    useMtPendingTradeSheetLayout && styles.chartTradeInfoLabelPending,
-                    styles.chartTradeCommentInlineLabel,
-                  ]}
+                <Pressable
+                  disabled={!!sheet.chartPendingOrderSubmitting}
+                  onPress={() => stepStopLimitPrice(-1)}
+                  unstable_pressDelay={0}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Decrease ${t('Stop Limit Price')}`}
+                  style={{
+                    width: 32,
+                    height: 34,
+                    borderRightWidth: 1,
+                    borderRightColor: borderColor,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
                 >
-                  {t('Comment')}:
-                </Text>
-                <Text
-                  style={[
-                    styles.chartTradeCommentInlineValue,
-                    !sheet.chartTradeComment.trim() && styles.chartTradeCommentInlinePlaceholder,
-                    useMtPendingTradeSheetLayout && styles.chartTradeInfoValuePending,
-                    sheet.chartTradeCommentFocused && styles.chartTradeCommentInlineValueActive,
-                  ]}
-                  numberOfLines={1}
+                  <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>−</Text>
+                </Pressable>
+                <Pressable
+                  style={{ flex: 1, height: 34, alignItems: 'center', justifyContent: 'center' }}
+                  onPress={handlers.onOpenStopLimitPriceStepper}
+                  unstable_pressDelay={0}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('Stop Limit Price')}
                 >
-                  {sheet.chartTradeComment.trim() || t('Add comment')}
-                </Text>
-              </Pressable>
-            )}
-          </View>
-        ) : null}
+                  <PriceDragControl
+                    style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}
+                    label={t('Stop Limit Price')}
+                    value={sheet.chartTradeStopLimitPrice}
+                    step={priceStep}
+                    decimals={symbolHeader.displayDecimals}
+                    enabled={!sheet.chartPendingOrderSubmitting}
+                    onChange={handlers.onDragStopLimitPrice}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      style={{
+                        color: textColor,
+                        fontSize: 14,
+                        fontWeight: '700',
+                        fontVariant: ['tabular-nums'],
+                      }}
+                    >
+                      {sheet.chartTradeStopLimitPrice > 0 ? formatBackendPrice(sheet.chartTradeStopLimitPrice) : '--'}
+                    </Text>
+                  </PriceDragControl>
+                </Pressable>
+                <Pressable
+                  disabled={!!sheet.chartPendingOrderSubmitting}
+                  onPress={() => stepStopLimitPrice(1)}
+                  unstable_pressDelay={0}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Increase ${t('Stop Limit Price')}`}
+                  style={{
+                    width: 32,
+                    height: 34,
+                    borderLeftWidth: 1,
+                    borderLeftColor: borderColor,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>+</Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
+
+          <ChartTradeStopLevelsSection
+            styles={styles}
+            colors={colors}
+            symbolHeader={symbolHeader}
+            sheet={sheet}
+            handlers={handlers}
+            useMtPendingTradeSheetLayout={useMtPendingTradeSheetLayout}
+          />
+
+          {sheet.showChartTradeExpiration ? (isPendingChartOrderType(sheet.chartTradeOrderType)
+            ? <PendingExpirationPicker value={sheet.chartPendingTimeInForce ?? 'GTC'} expiry={sheet.chartPendingExpiry ?? null} onChange={handlers.onChangePendingExpiration} />
+            : <Pressable style={[styles.chartTradeInfoRow, { minHeight: 42, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor, backgroundColor: panelColor }]} onPress={handlers.onOpenExpirationMenu}>
+              <Text style={{ color: textColor, fontSize: 13, fontWeight: '600' }}>{t('Expiration')}</Text>
+              <Text style={{ color: colors.blue, fontSize: 12, fontWeight: '600' }}>{t(sheet.chartTradeExpiration)}</Text>
+            </Pressable>) : null}
+
+          {sheet.showChartTradeComment ? (
+            <View style={{ minHeight: 42, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor, backgroundColor: panelColor, justifyContent: 'center' }}>
+              {sheet.chartTradeCommentFocused && !sheet.showFloatingChartTradeCommentEditor ? (
+                <View style={styles.chartTradeCommentEditorInlineRow}>
+                  <View style={styles.chartTradeCommentEditorInlineInputWrap}>
+                    <TextInput
+                      ref={sheet.chartTradeCommentInputRef}
+                      autoFocus
+                      showSoftInputOnFocus
+                      style={styles.chartTradeCommentEditorInlineInput}
+                      value={sheet.chartTradeComment}
+                      onChangeText={handlers.onChangeComment}
+                      onBlur={handlers.onBlurComment}
+                      placeholder={t('Comment')}
+                      placeholderTextColor='#94A3B8'
+                      maxLength={31}
+                      multiline={false}
+                      returnKeyType='done'
+                      onSubmitEditing={handlers.onSubmitComment}
+                    />
+                  </View>
+                  <Pressable
+                    onPressIn={handlers.onPrepareCommentSubmit}
+                    style={[
+                      styles.chartTradeCommentEditorInlineSubmit,
+                      !sheet.chartTradeComment.trim() && styles.chartTradeCommentEditorSubmitDisabled,
+                    ]}
+                    disabled={!sheet.chartTradeComment.trim()}
+                    onPress={handlers.onSubmitComment}
+                  >
+                    <Ionicons
+                      name='checkmark'
+                      size={16}
+                      color={sheet.chartTradeComment.trim() ? colors.blue : '#94A3B8'}
+                    />
+                  </Pressable>
+                </View>
+              ) : (
+                <Pressable
+                  style={{
+                    minHeight: 42,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                  }}
+                  onPress={handlers.onFocusComment}
+                  unstable_pressDelay={0}
+                >
+                  <Text style={{ color: textMuted, fontSize: 12, fontWeight: '600' }}>
+                    {t('Comment')}
+                  </Text>
+                  <Text
+                    style={{
+                      color: sheet.chartTradeComment.trim() ? textColor : colors.blue,
+                      fontSize: 12,
+                      fontWeight: '600',
+                    }}
+                    numberOfLines={1}
+                  >
+                    {sheet.chartTradeComment.trim() || t('Add comment')}
+                  </Text>
+                </Pressable>
+              )}
+            </View>
+          ) : null}
+        </View>
 
         {sheet.chartTradeOrderType === 'Market Execution' ? (
           shouldShowMarketExecutionButtons ? (
@@ -982,18 +1389,55 @@ function ChartTradeSheetContent({
           </>
         )}
 
-        <LiveOrderTickExecutionGraph
-          symbol={sheet.chartSymbol}
-          bid={sheet.chartBid}
-          ask={sheet.chartAsk}
-          timestamp={sheet.chartTradeTickTimestamp}
-          enabled={sheet.showChartTradeSheet}
-          priceDecimals={symbolHeader.displayDecimals}
-          bidColor="#2563EB"
-          askColor="#EF4444"
-          height={286}
-          isDark={isDark}
-        />
+        <View
+          style={{
+            borderRadius: 10,
+            borderWidth: 1,
+            borderColor,
+            backgroundColor: panelColor,
+            overflow: 'hidden',
+          }}
+        >
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              paddingHorizontal: 12,
+              paddingVertical: 7,
+              borderBottomWidth: 1,
+              borderBottomColor: borderColor,
+              backgroundColor: softColor,
+            }}
+          >
+            <Text style={{ color: textMuted, fontSize: 10, fontWeight: '800', letterSpacing: 0.6 }}>
+              LIVE TICK EXECUTION
+            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: '#2563EB' }} />
+                <Text style={{ color: textMuted, fontSize: 10, fontWeight: '700' }}>{t('Bid')}</Text>
+              </View>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: '#EF4444' }} />
+                <Text style={{ color: textMuted, fontSize: 10, fontWeight: '700' }}>{t('Ask')}</Text>
+              </View>
+            </View>
+          </View>
+          <LiveOrderTickExecutionGraph
+            symbol={sheet.chartSymbol}
+            bid={sheet.chartBid}
+            ask={sheet.chartAsk}
+            timestamp={sheet.chartTradeTickTimestamp}
+            enabled={sheet.showChartTradeSheet}
+            priceDecimals={symbolHeader.displayDecimals}
+            bidColor="#2563EB"
+            askColor="#EF4444"
+            height={176}
+            isDark={isDark}
+            backgroundColor={panelColor}
+          />
+        </View>
       </View>
     </>
   );
@@ -1180,11 +1624,19 @@ function ChartTradeSheetBody({
   sheet: any;
   handlers: any;
 }) {
+  const T = useTheme() as Record<string, any>;
   const { t } = useTranslation();
   const {
     LiveTradeButtons,
     ChartTradeVolumeSlider,
   } = components;
+  const panelColor = T.glass2 ?? '#1E1E1E';
+  const softColor = T.glass1 ?? '#141414';
+  const borderColor = T.border ?? 'rgba(255,255,255,0.09)';
+  const textColor = T.text ?? '#F8FAFC';
+  const textSub = T.textSub ?? 'rgba(235,235,245,0.72)';
+  const textMuted = T.textMuted ?? colors.textMuted ?? 'rgba(235,235,245,0.48)';
+
   const useMtPendingTradeSheetLayout = sheet.useMtPendingTradeSheetLayout;
   const shouldShowMarketExecutionButtons = shouldShowChartTradeSheetMarketExecutionButtons({
     chartTradeOrderType: sheet.chartTradeOrderType,
@@ -1193,6 +1645,18 @@ function ChartTradeSheetBody({
   const stopsTargetExistingPosition = !!sheet.chartStopsTargetExistingPosition;
   const disablePendingTradePlaceButton =
     isPendingOrderPlacementBackendLocked(sheet.chartTradeOrderType) || sheet.disablePendingTradePlaceButton;
+  const priceStep = sheet.chartProtectionTickSize ?? (sheet.chartPointSize > 0 ? sheet.chartPointSize * 10 : 0.01);
+  const decimals = Number.isFinite(symbolHeader.displayDecimals) ? symbolHeader.displayDecimals : 2;
+  const stepTriggerPrice = (dir: -1 | 1) => {
+    const base = sheet.chartTradePrice > 0 ? sheet.chartTradePrice : (sheet.chartBid > 0 ? sheet.chartBid : priceStep * 100);
+    const next = Number((Math.max(priceStep, base + dir * priceStep)).toFixed(decimals));
+    handlers.onDragPrice?.(next);
+  };
+  const stepStopLimitPrice = (dir: -1 | 1) => {
+    const base = sheet.chartTradeStopLimitPrice > 0 ? sheet.chartTradeStopLimitPrice : (sheet.chartTradePrice > 0 ? sheet.chartTradePrice : priceStep * 100);
+    const next = Number((Math.max(priceStep, base + dir * priceStep)).toFixed(decimals));
+    handlers.onDragStopLimitPrice?.(next);
+  };
 
   return (
     <View style={[styles.chartTradeSheetBody, useMtPendingTradeSheetLayout && styles.chartTradeSheetBodyPending]}>
@@ -1205,189 +1669,331 @@ function ChartTradeSheetBody({
         useMtPendingTradeSheetLayout={useMtPendingTradeSheetLayout}
       />
 
-      {isPendingChartOrderType(sheet.chartTradeOrderType) ? (
-        <Pressable
-          style={[
-            styles.chartTradePriceCard,
-            styles.chartTradePriceCardPending,
-            useMtPendingTradeSheetLayout && styles.chartTradePriceCardPendingMt,
-          ]}
-          onPress={handlers.onOpenPriceStepper}
-          unstable_pressDelay={0}
-          accessibilityRole="button"
-          accessibilityLabel={t('Price')}
+      {/* Spaced Order Parameter Cards */}
+      <View style={{ gap: 8, marginTop: 6, marginBottom: 8 }}>
+        {/* Live Bid / Ask Card */}
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            minHeight: 40,
+            borderRadius: 10,
+            borderWidth: 1,
+            borderColor,
+            backgroundColor: panelColor,
+            paddingHorizontal: 12,
+            paddingVertical: 6,
+          }}
         >
-          <Text style={[styles.chartTradeCardLabel, useMtPendingTradeSheetLayout && styles.chartTradeCardLabelPending]}>{t('Price')}</Text>
-          <PriceDragControl style={styles.chartTradeVolumeValueGroup} label={t('Price')}
-            value={sheet.chartTradePrice} step={sheet.chartProtectionTickSize ?? sheet.chartPointSize * 10} decimals={symbolHeader.displayDecimals} enabled={!sheet.chartPendingOrderSubmitting}
-            onChange={handlers.onDragPrice}>
-            <Text
-              style={[
-                styles.chartTradePriceInput,
-                styles.chartTradePriceInputPending,
-                useMtPendingTradeSheetLayout && styles.chartTradePriceInputPendingMt,
-              ]}
-            >
-              {sheet.chartTradePrice > 0
-                ? formatBackendPrice(sheet.chartTradePrice)
-                : (sheet.chartBid > 0 ? formatBackendPrice(sheet.chartBid) : '--')}
+          <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingRight: 12 }}>
+            <Text style={{ color: textMuted, fontSize: 11, fontWeight: '700', letterSpacing: 0.2 }}>{t('Bid')}</Text>
+            <Text numberOfLines={1} style={{ color: textColor, fontSize: 14, fontWeight: '700', fontVariant: ['tabular-nums'] }}>
+              {(sheet.chartBid || symbolHeader.chartBid) > 0 ? formatBackendPrice(sheet.chartBid || symbolHeader.chartBid) : '--'}
             </Text>
-            <Pressable
-              style={[
-                styles.chartTradeStepperLaunchButton,
-                useMtPendingTradeSheetLayout && styles.chartTradeStepperLaunchButtonPending,
-              ]}
-              onPress={(event) => {
-                event.stopPropagation?.();
-                handlers.onOpenPriceStepper();
-              }}
-              hitSlop={8}
-              unstable_pressDelay={0}
-            >
-              <View style={styles.chartTradeStepperLaunchIconStack}>
-                <Ionicons name="chevron-up" size={12} color={colors.textMuted} />
-                <Ionicons name="chevron-down" size={12} color={colors.textMuted} />
-              </View>
-            </Pressable>
-          </PriceDragControl>
-        </Pressable>
-      ) : null}
-
-      {sheet.isStopLimitChartOrder ? (
-        <Pressable
-          style={[
-            styles.chartTradePriceCard,
-            styles.chartTradePriceCardPending,
-            useMtPendingTradeSheetLayout && styles.chartTradePriceCardPendingMt,
-          ]}
-          onPress={handlers.onOpenStopLimitPriceStepper}
-          unstable_pressDelay={0}
-          accessibilityRole="button"
-          accessibilityLabel={t('Stop Limit Price')}
-        >
-          <Text style={[styles.chartTradeCardLabel, useMtPendingTradeSheetLayout && styles.chartTradeCardLabelPending]}>
-            {t('Stop Limit Price')}
-          </Text>
-          <PriceDragControl style={styles.chartTradeVolumeValueGroup} label={t('Stop Limit Price')}
-            value={sheet.chartTradeStopLimitPrice} step={sheet.chartProtectionTickSize ?? sheet.chartPointSize * 10} decimals={symbolHeader.displayDecimals} enabled={!sheet.chartPendingOrderSubmitting}
-            onChange={handlers.onDragStopLimitPrice}>
-            <Text
-              style={[
-                styles.chartTradePriceInput,
-                styles.chartTradePriceInputPending,
-                useMtPendingTradeSheetLayout && styles.chartTradePriceInputPendingMt,
-              ]}
-            >
-              {sheet.chartTradeStopLimitPrice > 0 ? formatBackendPrice(sheet.chartTradeStopLimitPrice) : '--'}
+          </View>
+          <View style={{ width: 1, height: 16, backgroundColor: borderColor }} />
+          <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 12 }}>
+            <Text style={{ color: textMuted, fontSize: 11, fontWeight: '700', letterSpacing: 0.2 }}>{t('Ask')}</Text>
+            <Text numberOfLines={1} style={{ color: textColor, fontSize: 14, fontWeight: '700', fontVariant: ['tabular-nums'] }}>
+              {(sheet.chartAsk || symbolHeader.chartAsk) > 0 ? formatBackendPrice(sheet.chartAsk || symbolHeader.chartAsk) : '--'}
             </Text>
-            <Pressable
-              style={[
-                styles.chartTradeStepperLaunchButton,
-                useMtPendingTradeSheetLayout && styles.chartTradeStepperLaunchButtonPending,
-              ]}
-              onPress={(event) => {
-                event.stopPropagation?.();
-                handlers.onOpenStopLimitPriceStepper();
+          </View>
+        </View>
+
+        {isPendingChartOrderType(sheet.chartTradeOrderType) ? (
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              minHeight: 46,
+              paddingHorizontal: 12,
+              paddingVertical: 6,
+              borderRadius: 10,
+              borderWidth: 1,
+              borderColor,
+              backgroundColor: panelColor,
+              gap: 10,
+            }}
+          >
+            <Text style={{ color: textColor, fontSize: 13, fontWeight: '600', letterSpacing: 0.1 }}>
+              {t('Trigger Price')}
+            </Text>
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                width: 174,
+                height: 34,
+                borderRadius: 7,
+                borderWidth: 1,
+                borderColor,
+                backgroundColor: softColor,
+                overflow: 'hidden',
               }}
-              hitSlop={8}
-              unstable_pressDelay={0}
             >
-              <View style={styles.chartTradeStepperLaunchIconStack}>
-                <Ionicons name="chevron-up" size={12} color={colors.textMuted} />
-                <Ionicons name="chevron-down" size={12} color={colors.textMuted} />
-              </View>
-            </Pressable>
-          </PriceDragControl>
-        </Pressable>
-      ) : null}
-
-      <ChartTradeStopLevelsSection
-        styles={styles}
-        colors={colors}
-        symbolHeader={symbolHeader}
-        sheet={sheet}
-        handlers={handlers}
-        useMtPendingTradeSheetLayout={useMtPendingTradeSheetLayout}
-      />
-
-      {sheet.showChartTradeExpiration ? (isPendingChartOrderType(sheet.chartTradeOrderType)
-          ? <PendingExpirationPicker value={sheet.chartPendingTimeInForce ?? 'GTC'} expiry={sheet.chartPendingExpiry ?? null} onChange={handlers.onChangePendingExpiration} />
-          : <Pressable style={styles.chartTradeInfoRow} onPress={handlers.onOpenExpirationMenu}>
-            <Text style={styles.chartTradeInfoLabel}>{t('Expiration')}:</Text>
-            <Text style={styles.chartTradeInfoValue}>{t(sheet.chartTradeExpiration)}</Text>
-          </Pressable>) : null}
-
-      {sheet.showChartTradeComment ? (
-        <View style={[styles.chartTradeCommentBlock, useMtPendingTradeSheetLayout && styles.chartTradeCommentBlockPending]}>
-          {sheet.chartTradeCommentFocused && !sheet.showFloatingChartTradeCommentEditor ? (
-            <View style={styles.chartTradeCommentEditorInlineRow}>
-              <View style={styles.chartTradeCommentEditorInlineInputWrap}>
-                <TextInput
-                  ref={sheet.chartTradeCommentInputRef}
-                  autoFocus
-                  showSoftInputOnFocus
-                  style={styles.chartTradeCommentEditorInlineInput}
-                  value={sheet.chartTradeComment}
-                  onChangeText={handlers.onChangeComment}
-                  onBlur={handlers.onBlurComment}
-                  placeholder={t('Comment')}
-                  placeholderTextColor='#94A3B8'
-                  maxLength={31}
-                  multiline={false}
-                  returnKeyType='done'
-                  onSubmitEditing={handlers.onSubmitComment}
-                />
-              </View>
               <Pressable
-                onPressIn={handlers.onPrepareCommentSubmit}
-                style={[
-                  styles.chartTradeCommentEditorInlineSubmit,
-                  !sheet.chartTradeComment.trim() && styles.chartTradeCommentEditorSubmitDisabled,
-                ]}
-                disabled={!sheet.chartTradeComment.trim()}
-                onPress={handlers.onSubmitComment}
+                disabled={!!sheet.chartPendingOrderSubmitting}
+                onPress={() => stepTriggerPrice(-1)}
+                unstable_pressDelay={0}
+                accessibilityRole="button"
+                accessibilityLabel={`Decrease ${t('Trigger Price')}`}
+                style={{
+                  width: 32,
+                  height: 34,
+                  borderRightWidth: 1,
+                  borderRightColor: borderColor,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
               >
-                <Ionicons
-                  name='checkmark'
-                  size={16}
-                  color={sheet.chartTradeComment.trim() ? colors.blue : '#94A3B8'}
-                />
+                <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>−</Text>
+              </Pressable>
+              <Pressable
+                style={{ flex: 1, height: 34, alignItems: 'center', justifyContent: 'center' }}
+                onPress={handlers.onOpenPriceStepper}
+                unstable_pressDelay={0}
+                accessibilityRole="button"
+                accessibilityLabel={t('Price')}
+              >
+                <PriceDragControl
+                  style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}
+                  label={t('Price')}
+                  value={sheet.chartTradePrice}
+                  step={priceStep}
+                  decimals={decimals}
+                  enabled={!sheet.chartPendingOrderSubmitting}
+                  onChange={handlers.onDragPrice}
+                >
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    style={{
+                      color: textColor,
+                      fontSize: 14,
+                      fontWeight: '700',
+                      fontVariant: ['tabular-nums'],
+                    }}
+                  >
+                    {sheet.chartTradePrice > 0
+                      ? formatBackendPrice(sheet.chartTradePrice)
+                      : (sheet.chartBid > 0 ? formatBackendPrice(sheet.chartBid) : '--')}
+                  </Text>
+                </PriceDragControl>
+              </Pressable>
+              <Pressable
+                disabled={!!sheet.chartPendingOrderSubmitting}
+                onPress={() => stepTriggerPrice(1)}
+                unstable_pressDelay={0}
+                accessibilityRole="button"
+                accessibilityLabel={`Increase ${t('Trigger Price')}`}
+                style={{
+                  width: 32,
+                  height: 34,
+                  borderLeftWidth: 1,
+                  borderLeftColor: borderColor,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>+</Text>
               </Pressable>
             </View>
-          ) : (
-            <Pressable
-              style={[
-                styles.chartTradeInfoRow,
-                useMtPendingTradeSheetLayout && styles.chartTradeInfoRowPending,
-                sheet.chartTradeCommentFocused && styles.chartTradeCommentInfoRowActive,
-              ]}
-              onPress={handlers.onFocusComment}
-              unstable_pressDelay={0}
+          </View>
+        ) : null}
+
+        {sheet.isStopLimitChartOrder ? (
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              minHeight: 46,
+              paddingHorizontal: 12,
+              paddingVertical: 6,
+              borderRadius: 10,
+              borderWidth: 1,
+              borderColor,
+              backgroundColor: panelColor,
+              gap: 10,
+            }}
+          >
+            <Text style={{ color: textColor, fontSize: 13, fontWeight: '600', letterSpacing: 0.1 }}>
+              {t('Stop Limit Price')}
+            </Text>
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                width: 174,
+                height: 34,
+                borderRadius: 7,
+                borderWidth: 1,
+                borderColor,
+                backgroundColor: softColor,
+                overflow: 'hidden',
+              }}
             >
-              <Text
-                style={[
-                  styles.chartTradeInfoLabel,
-                  useMtPendingTradeSheetLayout && styles.chartTradeInfoLabelPending,
-                  styles.chartTradeCommentInlineLabel,
-                ]}
+              <Pressable
+                disabled={!!sheet.chartPendingOrderSubmitting}
+                onPress={() => stepStopLimitPrice(-1)}
+                unstable_pressDelay={0}
+                accessibilityRole="button"
+                accessibilityLabel={`Decrease ${t('Stop Limit Price')}`}
+                style={{
+                  width: 32,
+                  height: 34,
+                  borderRightWidth: 1,
+                  borderRightColor: borderColor,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
               >
-                {t('Comment')}:
-              </Text>
-              <Text
-                style={[
-                  styles.chartTradeCommentInlineValue,
-                  !sheet.chartTradeComment.trim() && styles.chartTradeCommentInlinePlaceholder,
-                  useMtPendingTradeSheetLayout && styles.chartTradeInfoValuePending,
-                  sheet.chartTradeCommentFocused && styles.chartTradeCommentInlineValueActive,
-                ]}
-                numberOfLines={1}
+                <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>−</Text>
+              </Pressable>
+              <Pressable
+                style={{ flex: 1, height: 34, alignItems: 'center', justifyContent: 'center' }}
+                onPress={handlers.onOpenStopLimitPriceStepper}
+                unstable_pressDelay={0}
+                accessibilityRole="button"
+                accessibilityLabel={t('Stop Limit Price')}
               >
-                {sheet.chartTradeComment.trim() || t('Add comment')}
-              </Text>
-            </Pressable>
-          )}
-        </View>
-      ) : null}
+                <PriceDragControl
+                  style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}
+                  label={t('Stop Limit Price')}
+                  value={sheet.chartTradeStopLimitPrice}
+                  step={priceStep}
+                  decimals={decimals}
+                  enabled={!sheet.chartPendingOrderSubmitting}
+                  onChange={handlers.onDragStopLimitPrice}
+                >
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    style={{
+                      color: textColor,
+                      fontSize: 14,
+                      fontWeight: '700',
+                      fontVariant: ['tabular-nums'],
+                    }}
+                  >
+                    {sheet.chartTradeStopLimitPrice > 0 ? formatBackendPrice(sheet.chartTradeStopLimitPrice) : '--'}
+                  </Text>
+                </PriceDragControl>
+              </Pressable>
+              <Pressable
+                disabled={!!sheet.chartPendingOrderSubmitting}
+                onPress={() => stepStopLimitPrice(1)}
+                unstable_pressDelay={0}
+                accessibilityRole="button"
+                accessibilityLabel={`Increase ${t('Stop Limit Price')}`}
+                style={{
+                  width: 32,
+                  height: 34,
+                  borderLeftWidth: 1,
+                  borderLeftColor: borderColor,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>+</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
+
+        <ChartTradeStopLevelsSection
+          styles={styles}
+          colors={colors}
+          symbolHeader={symbolHeader}
+          sheet={sheet}
+          handlers={handlers}
+          useMtPendingTradeSheetLayout={useMtPendingTradeSheetLayout}
+        />
+
+        {sheet.showChartTradeExpiration ? (isPendingChartOrderType(sheet.chartTradeOrderType) ? (
+          <PendingExpirationPicker
+            value={sheet.chartPendingTimeInForce ?? 'GTC'}
+            expiry={sheet.chartPendingExpiry ?? null}
+            onChange={handlers.onChangePendingExpiration}
+          />
+        ) : (
+          <Pressable
+            style={[styles.chartTradeInfoRow, { minHeight: 42, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor, backgroundColor: panelColor }]}
+            onPress={handlers.onOpenExpirationMenu}
+          >
+            <Text style={{ color: textColor, fontSize: 13, fontWeight: '600' }}>{t('Expiration')}</Text>
+            <Text style={{ color: textSub, fontSize: 12, fontWeight: '600' }}>{t(sheet.chartTradeExpiration)}</Text>
+          </Pressable>
+        )) : null}
+
+        {sheet.showChartTradeComment ? (
+          <View style={{ minHeight: 42, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor, backgroundColor: panelColor, justifyContent: 'center' }}>
+            {sheet.chartTradeCommentFocused && !sheet.showFloatingChartTradeCommentEditor ? (
+              <View style={styles.chartTradeCommentEditorInlineRow}>
+                <View style={styles.chartTradeCommentEditorInlineInputWrap}>
+                  <TextInput
+                    ref={sheet.chartTradeCommentInputRef}
+                    autoFocus
+                    showSoftInputOnFocus
+                    style={styles.chartTradeCommentEditorInlineInput}
+                    value={sheet.chartTradeComment}
+                    onChangeText={handlers.onChangeComment}
+                    onBlur={handlers.onBlurComment}
+                    placeholder={t('Comment')}
+                    placeholderTextColor='#94A3B8'
+                    maxLength={31}
+                    multiline={false}
+                    returnKeyType='done'
+                    onSubmitEditing={handlers.onSubmitComment}
+                  />
+                </View>
+                <Pressable
+                  onPressIn={handlers.onPrepareCommentSubmit}
+                  style={[
+                    styles.chartTradeCommentEditorInlineSubmit,
+                    !sheet.chartTradeComment.trim() && styles.chartTradeCommentEditorSubmitDisabled,
+                  ]}
+                  disabled={!sheet.chartTradeComment.trim()}
+                  onPress={handlers.onSubmitComment}
+                >
+                  <Ionicons
+                    name='checkmark'
+                    size={16}
+                    color={sheet.chartTradeComment.trim() ? colors.blue : '#94A3B8'}
+                  />
+                </Pressable>
+              </View>
+            ) : (
+              <Pressable
+                style={{
+                  minHeight: 42,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                }}
+                onPress={handlers.onFocusComment}
+                unstable_pressDelay={0}
+              >
+                <Text style={{ color: textMuted, fontSize: 12, fontWeight: '600' }}>
+                  {t('Comment')}
+                </Text>
+                <Text
+                  style={{
+                    color: sheet.chartTradeComment.trim() ? textColor : colors.blue,
+                    fontSize: 12,
+                    fontWeight: '600',
+                  }}
+                  numberOfLines={1}
+                >
+                  {sheet.chartTradeComment.trim() || t('Add comment')}
+                </Text>
+              </Pressable>
+            )}
+          </View>
+        ) : null}
+      </View>
 
       {sheet.chartTradeOrderType === 'Market Execution' ? (
         shouldShowMarketExecutionButtons ? (
@@ -1455,18 +2061,44 @@ function ChartTradeSheetBody({
         </>
       )}
 
-      <LiveOrderTickExecutionGraph
-        symbol={sheet.chartSymbol}
-        bid={sheet.chartBid}
-        ask={sheet.chartAsk}
-        timestamp={sheet.chartTradeTickTimestamp}
-        enabled={sheet.showChartTradeSheet}
-        priceDecimals={symbolHeader.displayDecimals}
-        bidColor="#2563EB"
-        askColor="#EF4444"
-        height={286}
-        isDark={isDark}
-      />
+      <View
+        style={{
+          marginTop: 8,
+          borderRadius: 10,
+          borderWidth: 1,
+          borderColor,
+          backgroundColor: panelColor,
+          overflow: 'hidden',
+        }}
+      >
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 10, paddingTop: 7, paddingBottom: 2 }}>
+          <Text style={{ color: textMuted, fontSize: 10, fontWeight: '700', letterSpacing: 0.4, textTransform: 'uppercase' }}>
+            {t('Live Tick Execution')}
+          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.blue }} />
+              <Text style={{ color: textSub, fontSize: 10, fontWeight: '600' }}>{t('Bid')}</Text>
+            </View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.sellPrimary }} />
+              <Text style={{ color: textSub, fontSize: 10, fontWeight: '600' }}>{t('Ask')}</Text>
+            </View>
+          </View>
+        </View>
+        <LiveOrderTickExecutionGraph
+          symbol={sheet.chartSymbol}
+          bid={sheet.chartBid}
+          ask={sheet.chartAsk}
+          timestamp={sheet.chartTradeTickTimestamp}
+          enabled={sheet.showChartTradeSheet}
+          priceDecimals={symbolHeader.displayDecimals}
+          bidColor="#2563EB"
+          askColor="#EF4444"
+          height={176}
+          isDark={isDark}
+        />
+      </View>
     </View>
   );
 }

@@ -94,12 +94,25 @@ const historyRowKey = (item: { listKey: string }) => item.listKey;
  * background and side borders instead of a gap. Net content height is unchanged.
  */
 const SUMMARY_DETAILS_OVERSCROLL_BLEED = 96;
+const MAX_FORMATTED_TIME_CACHE_ENTRIES = 2500;
+const formattedBrokerTimeCache = new Map<number | string, string>();
 
 function safeTimeStr(timestamp?: number | string | Date): string {
   if (timestamp === undefined || timestamp === null || timestamp === '') return '--';
   if (typeof timestamp === 'number' && !Number.isFinite(timestamp)) return '--';
+  if (typeof timestamp === 'number' || typeof timestamp === 'string') {
+    const cached = formattedBrokerTimeCache.get(timestamp);
+    if (cached !== undefined) return cached;
+  }
   try {
-    return formatBrokerTime(timestamp);
+    const formatted = formatBrokerTime(timestamp);
+    if (typeof timestamp === 'number' || typeof timestamp === 'string') {
+      if (formattedBrokerTimeCache.size >= MAX_FORMATTED_TIME_CACHE_ENTRIES) {
+        formattedBrokerTimeCache.clear();
+      }
+      formattedBrokerTimeCache.set(timestamp, formatted);
+    }
+    return formatted;
   } catch {
     return '--';
   }
@@ -563,12 +576,50 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   );
   const { closedSwap, closedCommission, totalClosedPnl, deposit } = historyMoneySummary;
 
+  const mappedCacheRef = useRef<{
+    ordersSrc: LoginOrder[];
+    ordersRows: HistoryRow[];
+    dealsSrc: Deal[];
+    dealsRows: HistoryRow[];
+    positionsSrc: ClosedPosition[];
+    positionsRows: HistoryRow[];
+  }>({
+    ordersSrc: EMPTY_ORDERS,
+    ordersRows: [],
+    dealsSrc: EMPTY_DEALS,
+    dealsRows: [],
+    positionsSrc: EMPTY_CLOSED_POSITIONS,
+    positionsRows: [],
+  });
+
   const baseData = useMemo<HistoryRow[]>(() => {
+    const cache = mappedCacheRef.current;
+    const getOrderRows = () => {
+      if (cache.ordersSrc !== orderHistory) {
+        cache.ordersSrc = orderHistory;
+        cache.ordersRows = orderHistory.map(mapOrderToRow);
+      }
+      return cache.ordersRows;
+    };
+    const getDealRows = () => {
+      if (cache.dealsSrc !== dealHistory) {
+        cache.dealsSrc = dealHistory;
+        cache.dealsRows = dealHistory.map(mapDealToRow);
+      }
+      return cache.dealsRows;
+    };
+    const getPositionRows = () => {
+      if (cache.positionsSrc !== positionHistory) {
+        cache.positionsSrc = positionHistory;
+        cache.positionsRows = positionHistory.map(mapClosedPositionToRow);
+      }
+      return cache.positionsRows;
+    };
     // GET /api/v2/account/orders — real order history, replaces static mock
-    if (tab === 'Orders') return orderHistory.map(mapOrderToRow);
-    if (tab === 'Deals') return dealHistory.map(mapDealToRow);
-    if (tab === 'Deals & Orders') return [...dealHistory.map(mapDealToRow), ...orderHistory.map(mapOrderToRow)];
-    return positionHistory.map(mapClosedPositionToRow);
+    if (tab === 'Orders') return getOrderRows();
+    if (tab === 'Deals') return getDealRows();
+    if (tab === 'Deals & Orders') return [...getDealRows(), ...getOrderRows()];
+    return getPositionRows();
   }, [tab, dealHistory, orderHistory, positionHistory]);
 
   const keyedBaseData = useMemo(() => keyHistoryRows(baseData), [baseData]);
@@ -597,8 +648,19 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     setHistorySummaryDetailsVisible(!historySummaryDetailsVisible);
   }, [historySummaryDetailsVisible, setHistorySummaryDetailsVisible]);
 
-  const historyLoading = accountLogin !== undefined && historyDataActive && (tab === 'Orders' ? ordersPending : tab === 'Deals' ? dealsPending : tab === 'Deals & Orders' ? dealsPending && ordersPending : positionsPending && dealsPending);
   const historyError = accountLogin !== undefined && (tab === 'Orders' ? ordersError : tab === 'Deals' ? dealsError : tab === 'Deals & Orders' ? dealsError && ordersError : positionsError && dealsError);
+  const historyLoading =
+    accountLogin !== undefined &&
+    data.length === 0 &&
+    (historySubscribed || historyDataActive) &&
+    !historyError &&
+    (tab === 'Orders'
+      ? ordersPending
+      : tab === 'Deals'
+        ? dealsPending
+        : tab === 'Deals & Orders'
+          ? dealsPending || ordersPending
+          : positionsPending || dealsPending);
   const retryHistory = () => {
     if (!historyDataActive || accountLogin === undefined) return;
     if (tab === 'Orders') void refetchOrders();

@@ -131,6 +131,19 @@ export function resolveDealBalanceOperation(deal: unknown): DealBalanceOperation
     return null;
   }
 
+  if (
+    (deal.action === 'deal_buy' || deal.action === 'deal_sell') &&
+    (deal.entry === 'entry_in' || deal.entry === 'entry_out') &&
+    deal.type === undefined &&
+    deal.deal_type === undefined &&
+    deal.dealType === undefined &&
+    deal.operation === undefined &&
+    deal.category === undefined &&
+    deal.reason === undefined
+  ) {
+    return null;
+  }
+
   // Deposits and withdrawals are account-ledger operations, not buy/sell
   // trade executions. Only classify rows with explicit balance-operation
   // markers so ordinary closed trades are never counted as deposits.

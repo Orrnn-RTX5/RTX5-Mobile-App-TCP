@@ -1,6 +1,6 @@
 /** Shared boundary for the local chart and preview HTML documents. */
 const MESSAGE_TYPES = new Set([
-  'CHART_CONTEXT_ACTIVATED','READY','CHART_READY','CHART_DATA_PAINTED',
+  'CHART_CONTEXT_ACTIVATED','READY','CHART_READY','CHART_DATA_PAINTED','PREVIEW_VISIBLE_CANDLES',
   'DRAWING_TEXT_EDIT_REQUEST','DRAWING_QUICK_ACTIONS_REQUEST','DRAWING_ACTION_MENU_REQUEST',
   'DRAWINGS_CHANGED','DRAWINGS_SYNCED_FOR_OBJECTS','CHART_TOUCH_STATE','TOOL_ACTIVE_CHANGED',
   'CHART_TRADE_LINE_DRAG','CHART_POSITION_ACTION','CHART_PENDING_ORDER_ACTION','ON_PAGINATE_HISTORY','CHART_TAP','CHART_DOUBLE_TAP',
@@ -26,7 +26,7 @@ export function parseChartBridgeMessage(raw: string): ChartBridgeMessage | null 
     for (const key of ['dataContextSig','dataContextKey','configSig','initSignature','paintToken','recordId','text','label','tool','message','positionId','positionKey','symbol','sessionScope','action','levelRole']) {
       if (row[key] !== undefined && (typeof row[key] !== 'string' || (row[key] as string).length > 32_000)) return null;
     }
-    for (const key of ['x','y','price','requestId','dataGeneration','chartGeneration','ticket']) {
+    for (const key of ['x','y','price','requestId','dataGeneration','chartGeneration','ticket','count']) {
       if (row[key] !== undefined && (typeof row[key] !== 'number' || !Number.isFinite(row[key]))) return null;
     }
     for (const key of ['active','canRedo','canUndo','drawingActive','locked']) {

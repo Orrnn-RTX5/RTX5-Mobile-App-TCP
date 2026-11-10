@@ -15,6 +15,8 @@ import Svg, { Path } from 'react-native-svg';
 export interface X5StartupSplashProps {
   /** Override theme ('dark' | 'light'); defaults to system/app color scheme */
   theme?: 'dark' | 'light';
+  /** Show the emblem once cleanly and hold steady without dimming or repeating */
+  singleSplash?: boolean;
   /** Optional callback fired as soon as the splash container lays out on screen */
   onLayout?: ViewProps['onLayout'];
 }
@@ -75,7 +77,11 @@ export function resolveX5StartupSplashDimensions(
  *   `opacity: 0.32, scale: 0.94` and `opacity: 1.0, scale: 1.04`.
  * - Respects system Reduce Motion (`opacity: 1, scale: 1` with no looping).
  */
-export const X5StartupSplash: React.FC<X5StartupSplashProps> = ({ theme, onLayout }) => {
+export const X5StartupSplash: React.FC<X5StartupSplashProps> = ({
+  theme,
+  singleSplash = false,
+  onLayout,
+}) => {
   const systemScheme = useColorScheme();
   const resolvedTheme = theme ?? (systemScheme === 'light' ? 'light' : 'dark');
   const isLight = resolvedTheme === 'light';
@@ -116,6 +122,18 @@ export const X5StartupSplash: React.FC<X5StartupSplashProps> = ({ theme, onLayou
       return;
     }
 
+    if (singleSplash) {
+      pulse.setValue(0);
+      const reveal = Animated.timing(pulse, {
+        toValue: 1,
+        duration: 380,
+        easing: Easing.out ? Easing.out(Easing.ease) : Easing.inOut(Easing.ease),
+        useNativeDriver: true,
+      });
+      reveal.start();
+      return () => reveal.stop();
+    }
+
     pulse.setValue(0);
     // Run a single 1.4s splash pulse (iterations: 1) so the X5 logo splashes
     // only once on startup before transitioning to the application.
@@ -140,18 +158,18 @@ export const X5StartupSplash: React.FC<X5StartupSplashProps> = ({ theme, onLayou
 
     loop.start();
     return () => loop.stop();
-  }, [pulse, reduceMotion]);
+  }, [pulse, reduceMotion, singleSplash]);
 
   // 0%, 100%: opacity 0.32 | 50%: opacity 1
   const animatedOpacity = pulse.interpolate({
     inputRange: [0, 1],
-    outputRange: [0.32, 1],
+    outputRange: singleSplash ? [0.42, 1] : [0.32, 1],
   });
 
   // 0%, 100%: scale(0.94) | 50%: scale(1.04)
   const animatedScale = pulse.interpolate({
     inputRange: [0, 1],
-    outputRange: [0.94, 1.04],
+    outputRange: singleSplash ? [0.92, 1] : [0.94, 1.04],
   });
 
   const opacity = reduceMotion ? 1 : animatedOpacity;

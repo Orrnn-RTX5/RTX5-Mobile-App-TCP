@@ -6,13 +6,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQueryClient } from '@tanstack/react-query';
 import Svg, { Path } from 'react-native-svg';
 import { usePendingOrdersQuery } from '../../query/pendingOrders';
+import { useAccountSummary } from '../../query/account';
 import { useActiveBrokerQuerySession, invalidateSessionQueryRoots } from '../../query/authenticatedQueryScope';
 import { captureActiveBrokerSessionOwnerStamp, isActiveBrokerSessionOwnerStampCurrent } from '../../state/activeBrokerSession';
 import { useInstrumentMeta } from '../../query/instruments';
+import { useLiveSymbolQuote } from '../../query/websocket';
 import { useExecutableQuote } from '../quotes/useExecutableQuote';
-import { cancelPendingOrder, modifyPendingOrder, type ModifyPendingOrderInput } from '../../api/orders/pendingOrders';
+import { cancelPendingOrder, modifyPendingOrder } from '../../api/orders/pendingOrders';
 import { pendingExpiry, pendingPriceRulesReady, roundPendingPrice, validatePendingOrder, type PendingTimeInForce } from '../../domain/pendingOrders';
 import { PendingOrderFields } from './PendingOrderFields';
+import { LiveOrderTickExecutionGraph } from './OrderTickExecutionGraph';
 import { useTheme } from '../../ui/theme/useTheme';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { Screen } from '../../ui/components/Screen';
@@ -20,9 +23,65 @@ import { blockInvestorTradeAction, useInvestorReadOnlySession } from '../../hook
 import { classifyTradingError } from '../../api/tradingErrors';
 import { safeRouterBack } from '../../utils/navigation';
 
+const PENDING_ORDER_TABS: ReadonlyArray<{ key: string; label: string; isBuy: boolean }> = [
+  { key: 'buy_limit', label: 'Buy Limit', isBuy: true },
+  { key: 'sell_limit', label: 'Sell Limit', isBuy: false },
+  { key: 'buy_stop', label: 'Buy Stop', isBuy: true },
+  { key: 'sell_stop', label: 'Sell Stop', isBuy: false },
+  { key: 'buy_stop_limit', label: 'Buy Stop Limit', isBuy: true },
+  { key: 'sell_stop_limit', label: 'Sell Stop Limit', isBuy: false },
+];
+
+function getOrderedPendingTabs(activeType?: string) {
+  if (!activeType) return PENDING_ORDER_TABS;
+  const idx = PENDING_ORDER_TABS.findIndex(tab => tab.key === activeType);
+  if (idx <= 3) return PENDING_ORDER_TABS;
+  const active = PENDING_ORDER_TABS[idx];
+  return [
+    PENDING_ORDER_TABS[0],
+    active,
+    ...PENDING_ORDER_TABS.slice(1).filter(tab => tab.key !== activeType),
+  ];
+}
+
+function resolveSymbolSubtitle(symbol: string): string {
+  const clean = symbol.trim().toUpperCase();
+  if (clean.startsWith('XAUUSD')) return 'Gold / US Dollar';
+  if (clean.startsWith('XAGUSD')) return 'Silver / US Dollar';
+  if (clean.startsWith('EURUSD')) return 'Euro / US Dollar';
+  if (clean.startsWith('GBPUSD')) return 'British Pound / US Dollar';
+  if (clean.startsWith('USDJPY')) return 'US Dollar / Japanese Yen';
+  if (clean.startsWith('BTCUSD')) return 'Bitcoin / US Dollar';
+  if (clean.startsWith('ETHUSD')) return 'Ethereum / US Dollar';
+  if (clean.length === 6) return `${clean.slice(0, 3)} / ${clean.slice(3, 6)}`;
+  return clean;
+}
+
+function resolveContractSize(symbol: string, metaContractSize?: number): number {
+  if (typeof metaContractSize === 'number' && Number.isFinite(metaContractSize) && metaContractSize > 0) {
+    return metaContractSize;
+  }
+  const clean = symbol.trim().toUpperCase();
+  if (clean.startsWith('XAU')) return 100;
+  if (clean.startsWith('XAG')) return 5000;
+  if (clean.startsWith('BTC') || clean.startsWith('ETH')) return 1;
+  return 100000;
+}
+
 export function PendingOrderScreen() {
   const params = useLocalSearchParams<{ ticket: string; accountScope?: string }>();
-  const T = useTheme();
+  const T = useTheme() as Record<string, any>;
+  const bgColor = T.bg ?? '#121212';
+  const panelColor = T.glass2 ?? '#1E1E1E';
+  const softColor = T.glass1 ?? '#141414';
+  const borderColor = T.border ?? 'rgba(255,255,255,0.09)';
+  const textColor = T.text ?? '#F8FAFC';
+  const textSub = T.textSub ?? 'rgba(235,235,245,0.72)';
+  const textMuted = T.textMuted ?? 'rgba(235,235,245,0.48)';
+  const buyColor = T.trading?.buy?.primary ?? T.accent ?? '#3B82F6';
+  const sellColor = T.trading?.sell?.primary ?? T.down ?? '#EF4444';
+  const accentColor = T.accent ?? '#3B82F6';
+
   const insets = useSafeAreaInsets();
   const focused = useIsFocused();
   const navigation = useNavigation();
@@ -58,15 +117,35 @@ export function PendingOrderScreen() {
   const initialScope = useRef(params.accountScope ?? session?.cacheNamespace);
   const scopeCurrent = Boolean(session && initialScope.current === session.cacheNamespace);
   const { data: orders, isError, refetch } = usePendingOrdersQuery(focused && scopeCurrent);
+  const { data: accountSummary } = useAccountSummary(
+    session?.accountLogin ? String(session.accountLogin) : undefined,
+    { enabled: focused && scopeCurrent },
+  );
   const order = scopeCurrent ? orders.find(row => String(row.ticket) === params.ticket) : undefined;
   const { data: meta } = useInstrumentMeta(order?.symbol ?? '', focused && scopeCurrent);
+  const liveQuote = useLiveSymbolQuote(order?.symbol ?? '', focused && scopeCurrent, 100);
   const { quote, getCurrentAvailability } = useExecutableQuote(order?.symbol ?? '', focused && scopeCurrent, 100);
+  const displayBid = liveQuote?.bid && liveQuote.bid > 0 ? liveQuote.bid : quote?.bid;
+  const displayAsk = liveQuote?.ask && liveQuote.ask > 0 ? liveQuote.ask : quote?.ask;
+  const displayTickTimestamp = liveQuote?.timestamp ?? quote?.timestamp ?? null;
+
   const queryClient = useQueryClient();
   const investorReadOnly = useInvestorReadOnlySession();
   const [price, setPrice] = useState(0);
   const [priceLimit, setPriceLimit] = useState(0);
   const [sl, setSl] = useState(0);
   const [tp, setTp] = useState(0);
+  const [selectedType, setSelectedType] = useState<string>('');
+  const [tradeVolume, setTradeVolume] = useState<number>(0.01);
+  const [volumeDisplayMode, setVolumeDisplayMode] = useState<'lots' | 'margin'>('lots');
+  const [sliderDragging, setSliderDragging] = useState(false);
+  const [sliderDragRatio, setSliderDragRatio] = useState<number | null>(null);
+  const sliderWidthRef = useRef(0);
+  const sliderRafRef = useRef<number | null>(null);
+  const pendingRatioRef = useRef<number | null>(null);
+  const lastSteppedVolRef = useRef<number>(0.01);
+  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const holdIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [timeInForce, setTimeInForce] = useState<PendingTimeInForce>('GTC');
   const [expiry, setExpiry] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -76,6 +155,8 @@ export function PendingOrderScreen() {
   useEffect(() => {
     if (!order || seeded.current) return;
     seeded.current = true;
+    setSelectedType(order.type);
+    setTradeVolume(Number(order.volume) > 0 ? Number(order.volume) : 0.01);
     setPrice(Number(order.price)); setPriceLimit(Number(order.priceLimit));
     setTimeInForce(order.timeInForce ?? 'GTC'); setExpiry(order.expiry);
     // Editing an existing order must preserve its saved protection levels.
@@ -120,63 +201,800 @@ export function PendingOrderScreen() {
       }
     } finally { submitLock.current = false; setBusy(false); }
   };
+
+  const activeOrderType = selectedType || order?.type || 'buy_limit';
+  const slEnabled = sl > 0;
+  const tpEnabled = tp > 0;
+  const orderedTabs = getOrderedPendingTabs(order?.type);
+  const symbolFullName = order ? resolveSymbolSubtitle(order.symbol) : '';
+  const accountCurrency = (accountSummary as { currency?: string } | undefined)?.currency || 'USD';
+  const accountBalance = Number((accountSummary as { balance?: number } | undefined)?.balance ?? 0);
+  const accountFreeMargin = Number(
+    (accountSummary as { freeMargin?: number; free_margin?: number } | undefined)?.freeMargin
+    ?? (accountSummary as { free_margin?: number } | undefined)?.free_margin
+    ?? 0,
+  );
+  const leverage = Number((accountSummary as { leverage?: number } | undefined)?.leverage || 100);
+  const contractSize = order ? resolveContractSize(order.symbol, (meta as { contractSize?: number } | undefined)?.contractSize) : 100;
+  const refPrice = price > 0 ? price : Number(displayAsk || displayBid || order?.price || 0);
+  const effectiveVolume = tradeVolume > 0 ? tradeVolume : Number(order?.volume ?? 0.01);
+  const marginPerLot = refPrice > 0 && leverage > 0 ? (contractSize * refPrice) / leverage : 0;
+  const marginEstimate = order && marginPerLot > 0 ? effectiveVolume * marginPerLot : 0;
+  const maxLotsEstimate = marginPerLot > 0 && accountFreeMargin > 0
+    ? Math.max(0.01, Math.floor((accountFreeMargin / marginPerLot) * 100) / 100)
+    : 100;
+  const isMarginMode = volumeDisplayMode === 'margin';
+  const primaryVolumeDisplay = isMarginMode ? marginEstimate.toFixed(2) : effectiveVolume.toFixed(2);
+  const sliderMinVolume = 0.01;
+  const sliderMaxVolume = 1.0;
+  const computedSliderRatio = Math.min(
+    1,
+    Math.max(0, (effectiveVolume - sliderMinVolume) / Math.max(0.01, sliderMaxVolume - sliderMinVolume)),
+  );
+  const volumeSliderRatio = sliderDragRatio !== null ? sliderDragRatio : computedSliderRatio;
+
+  const stopVolumeHold = useCallback(() => {
+    if (holdTimerRef.current) {
+      clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    if (holdIntervalRef.current) {
+      clearInterval(holdIntervalRef.current);
+      holdIntervalRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => {
+    stopVolumeHold();
+    if (sliderRafRef.current !== null) {
+      cancelAnimationFrame(sliderRafRef.current);
+      sliderRafRef.current = null;
+    }
+  }, [stopVolumeHold]);
+
+  const stepVolumeBy = useCallback((direction: -1 | 1, stepAmount = 0.01) => {
+    setTradeVolume(prev => {
+      const base = prev > 0 ? prev : 0.01;
+      const next = Math.max(0.01, Math.min(100, Math.round((base + direction * stepAmount) * 100) / 100));
+      lastSteppedVolRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const startVolumeHold = useCallback((direction: -1 | 1) => {
+    stopVolumeHold();
+    stepVolumeBy(direction, 0.01);
+    let ticks = 0;
+    holdTimerRef.current = setTimeout(() => {
+      holdIntervalRef.current = setInterval(() => {
+        ticks += 1;
+        const stepSize = ticks > 18 ? 0.05 : ticks > 8 ? 0.02 : 0.01;
+        stepVolumeBy(direction, stepSize);
+      }, 45);
+    }, 220);
+  }, [stepVolumeBy, stopVolumeHold]);
+
+  const updateVolumeFromSliderX = useCallback((locationX: number, immediate = false) => {
+    const width = sliderWidthRef.current;
+    if (width <= 0) return;
+    const usable = Math.max(1, width - 24);
+    const ratio = Math.min(1, Math.max(0, (locationX - 12) / usable));
+    pendingRatioRef.current = ratio;
+    const raw = sliderMinVolume + ratio * (sliderMaxVolume - sliderMinVolume);
+    const stepped = Math.max(0.01, Math.round(raw * 100) / 100);
+
+    if (immediate) {
+      if (sliderRafRef.current !== null) {
+        cancelAnimationFrame(sliderRafRef.current);
+        sliderRafRef.current = null;
+      }
+      setSliderDragRatio(ratio);
+      lastSteppedVolRef.current = stepped;
+      setTradeVolume(stepped);
+      return;
+    }
+
+    if (Math.abs(stepped - lastSteppedVolRef.current) >= 0.005) {
+      lastSteppedVolRef.current = stepped;
+      setTradeVolume(stepped);
+    }
+    if (sliderRafRef.current === null) {
+      sliderRafRef.current = requestAnimationFrame(() => {
+        sliderRafRef.current = null;
+        if (pendingRatioRef.current !== null) {
+          setSliderDragRatio(pendingRatioRef.current);
+        }
+      });
+    }
+  }, []);
+
   return <Screen>
     <Stack.Screen options={{ headerShown: false }} />
-    <View style={[styles.header, { paddingTop: Math.max(0, insets.top) + 8, borderBottomColor: T.border }]}>
+    {/* Top Navigation Header */}
+    <View style={[styles.header, { paddingTop: Math.max(0, insets.top) + 4, borderBottomColor: borderColor, backgroundColor: bgColor }]}>
       <FastPressable onPress={handleBack}
-        accessibilityRole="button" accessibilityLabel="Back" latencyLabel="pendingOrder.back" hitSlop={12}
-        unstable_pressDelay={0} style={styles.back}>
-        <Svg width={24} height={24} viewBox="0 0 24 24" pointerEvents="none">
-          <Path d="M19 12H5M12 5l-7 7 7 7" fill="none" stroke={T.text}
-            strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+        accessibilityRole="button" accessibilityLabel="Back" latencyLabel="pendingOrder.back" hitSlop={16}
+        unstable_pressDelay={0} style={[styles.backBtn, { backgroundColor: panelColor, borderColor: borderColor }]}>
+        <Svg width={18} height={18} viewBox="0 0 24 24" pointerEvents="none">
+          <Path d="M19 12H5M12 5l-7 7 7 7" fill="none" stroke={textColor}
+            strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round" />
         </Svg>
       </FastPressable>
-      <Text accessibilityRole="header" numberOfLines={2} style={[styles.title, { color: T.text }]}>
+      <Text accessibilityRole="header" numberOfLines={1} style={[styles.headerTitle, { color: textColor }]}>
         {`Pending Order #${params.ticket}`}
       </Text>
-      <View pointerEvents="none" style={styles.back} />
     </View>
-    <ScrollView style={styles.scroll} keyboardShouldPersistTaps="always" canCancelContentTouches={Platform.OS === 'ios'} contentContainerStyle={{ padding: 16, gap: 12 }}>
-      {!scopeCurrent ? <Text style={{ color: T.text }}>The active account changed. Open this order from the current account.</Text>
-        : !order ? <View style={{ gap: 12 }}><Text style={{ color: T.text }}>{isError ? 'Could not load pending orders.' : (error || 'Order is no longer pending.')}</Text>
-          <FastPressable onPress={() => { void refetch(); }}><Text style={{ color: T.accent }}>Refresh</Text></FastPressable></View>
-          : <>
-            <Text style={{ color: T.text, fontSize: 18, fontWeight: '600' }}>{order.symbol} · {order.type.replace(/_/g, ' ').toUpperCase()} · {order.volume} lots</Text>
-            <Text style={{ color: T.textMuted }}>Current SL: {order.sl ?? 'not set'} · TP: {order.tp ?? 'not set'}. Blank fields below clear these values when you save.</Text>
-            <PendingOrderFields type={order.type} price={price} priceLimit={priceLimit} sl={sl} tp={tp}
-              onPrice={setPrice} onPriceLimit={setPriceLimit} onSl={setSl} onTp={setTp} rules={rules}
-              bid={quote?.bid} ask={quote?.ask} timeInForce={timeInForce} expiry={expiry}
-              onExpiration={(mode, timestamp) => { setTimeInForce(mode); setExpiry(timestamp); }} disabled={busy || investorReadOnly} />
-            {error ? <Text accessibilityRole="alert" style={{ color: T.down }}>{error}</Text> : null}
-            {busy ? <ActivityIndicator color={T.accent} /> : null}
-            {investorReadOnly ? (
-              <Text style={{ color: T.textMuted }}>You are logged in with a read-only (investor) password. Pending orders cannot be modified or cancelled.</Text>
-            ) : (
-              <>
-                <FastPressable disabled={busy} onPress={() => { void submit(false); }} accessibilityRole="button" accessibilityLabel="Save pending order"
-                  style={{ padding: 16, borderRadius: 8, backgroundColor: T.accent, opacity: busy ? 0.5 : 1 }}>
-                  <Text style={{ color: '#FFFFFF', textAlign: 'center', fontWeight: '600' }}>Save Changes</Text>
-                </FastPressable>
-                <FastPressable disabled={busy} onPress={() => {
-                  const visit = focusVisit.current;
-                  Alert.alert('Cancel pending order', `Delete pending order #${order.ticket}?`, [
-                    { text: 'Keep Order', style: 'cancel' }, { text: 'Delete Order', style: 'destructive', onPress: () => {
+
+    <ScrollView
+      style={[styles.scroll, { backgroundColor: bgColor }]}
+      scrollEnabled={!sliderDragging}
+      keyboardShouldPersistTaps="always"
+      canCancelContentTouches={Platform.OS === 'ios'}
+      showsVerticalScrollIndicator={false}
+      contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 8, paddingBottom: Math.max(16, insets.bottom + 10), gap: 8 }}
+    >
+      {!scopeCurrent ? (
+        <View style={[styles.stateCard, { backgroundColor: panelColor, borderColor: borderColor }]}>
+          <Text style={[styles.stateTitle, { color: textColor }]}>
+            The active account changed. Open this order from the current account.
+          </Text>
+        </View>
+      ) : !order ? (
+        <View style={[styles.stateCard, { backgroundColor: panelColor, borderColor: borderColor, gap: 12 }]}>
+          <Text style={[styles.stateTitle, { color: textColor }]}>
+            {isError ? 'Could not load pending orders.' : (error || 'Order is no longer pending.')}
+          </Text>
+          <FastPressable
+            onPress={() => { void refetch(); }}
+            style={[styles.refreshBtn, { borderColor: accentColor }]}
+          >
+            <Text style={{ color: accentColor, fontWeight: '700', fontSize: 13 }}>Refresh</Text>
+          </FastPressable>
+        </View>
+      ) : <>
+        {/* Symbol & SL/TP Quick Chips Header */}
+        <View style={styles.symbolHeaderRow}>
+          <View style={styles.symbolTitleBlock}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Text style={[styles.symbolTitleText, { color: buyColor }]} numberOfLines={1}>
+                {order.symbol}
+              </Text>
+              <Svg width={12} height={12} viewBox="0 0 24 24" pointerEvents="none">
+                <Path d="M6 9l6 6 6-6" fill="none" stroke={textMuted} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" />
+              </Svg>
+            </View>
+            <Text style={[styles.symbolMetaText, { color: textMuted }]} numberOfLines={1}>
+              {symbolFullName}
+            </Text>
+          </View>
+          <View style={styles.quickChipRow}>
+            <View style={[
+              styles.quickChip,
+              {
+                borderColor: slEnabled ? '#EF4444' : borderColor,
+                backgroundColor: slEnabled ? '#EF4444' : panelColor,
+              },
+            ]}>
+              <Text style={[styles.quickChipText, { color: slEnabled ? '#FFFFFF' : textSub }]}>SL</Text>
+            </View>
+            <View style={[
+              styles.quickChip,
+              {
+                borderColor: tpEnabled ? buyColor : borderColor,
+                backgroundColor: tpEnabled ? buyColor : panelColor,
+              },
+            ]}>
+              <Text style={[styles.quickChipText, { color: tpEnabled ? '#FFFFFF' : textSub }]}>TP</Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Pending Order Type Tabs (Buy Limit, Sell Limit, Buy Stop, Sell Stop, Buy Stop Limit, Sell Stop Limit) */}
+        <ScrollView
+          horizontal
+          nestedScrollEnabled
+          directionalLockEnabled
+          keyboardShouldPersistTaps="always"
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}
+        >
+          {orderedTabs.map(tab => {
+            const active = tab.key === activeOrderType;
+            const activeBorder = tab.isBuy ? 'rgba(59, 130, 246, 0.55)' : 'rgba(239, 68, 68, 0.55)';
+            const activeBg = tab.isBuy ? 'rgba(59, 130, 246, 0.14)' : 'rgba(239, 68, 68, 0.14)';
+            const activeText = tab.isBuy ? '#60A5FA' : '#F87171';
+            return (
+              <FastPressable
+                key={tab.key}
+                disabled={busy || investorReadOnly}
+                onPress={() => setSelectedType(tab.key)}
+                style={[
+                  styles.orderTypeTab,
+                  {
+                    borderColor: active ? activeBorder : borderColor,
+                    backgroundColor: active ? activeBg : panelColor,
+                  },
+                ]}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    color: active ? activeText : textSub,
+                    fontSize: 12,
+                    fontWeight: active ? '700' : '600',
+                  }}
+                >
+                  {tab.label}
+                </Text>
+              </FastPressable>
+            );
+          })}
+        </ScrollView>
+
+        {/* Spaced Volume, Slider & Account Telemetry Cards */}
+        <View style={{ gap: 8 }}>
+          <View style={[styles.volumeContainer, { backgroundColor: panelColor, borderColor: borderColor, minHeight: 46 }]}>
+            <View style={[styles.volumeTopRow, { minHeight: 46 }]}>
+              <View style={styles.volumeLeftSide}>
+                <Text style={[styles.volumeLabel, { color: textMuted }]}>Volume</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <View style={[styles.volumeStepperCapsule, { backgroundColor: softColor, borderColor: borderColor }]}>
+                    <FastPressable
+                      disabled={busy || investorReadOnly}
+                      onPressIn={() => startVolumeHold(-1)}
+                      onPressOut={stopVolumeHold}
+                      accessibilityLabel="Decrease Volume"
+                      style={[styles.volumeStepBtn, { borderRightWidth: 1, borderRightColor: borderColor }]}
+                    >
+                      <Text style={{ color: textSub, fontSize: 15, fontWeight: '600', lineHeight: 17 }}>−</Text>
+                    </FastPressable>
+                    <View style={styles.volumeValueCenter}>
+                      <Text style={[styles.volumeValueText, { color: textColor }]} numberOfLines={1}>
+                        {primaryVolumeDisplay}
+                      </Text>
+                    </View>
+                    <FastPressable
+                      disabled={busy || investorReadOnly}
+                      onPressIn={() => startVolumeHold(1)}
+                      onPressOut={stopVolumeHold}
+                      accessibilityLabel="Increase Volume"
+                      style={[styles.volumeStepBtn, { borderLeftWidth: 1, borderLeftColor: borderColor }]}
+                    >
+                      <Text style={{ color: textSub, fontSize: 15, fontWeight: '600', lineHeight: 17 }}>+</Text>
+                    </FastPressable>
+                  </View>
+                </View>
+              </View>
+              <View style={[styles.volumeDivider, { backgroundColor: borderColor }]} />
+              <FastPressable
+                disabled={busy || investorReadOnly}
+                onPress={() => setVolumeDisplayMode(prev => (prev === 'lots' ? 'margin' : 'lots'))}
+                style={styles.volumeRightSide}
+              >
+                <Text style={[styles.volumeUnitText, { color: textColor }]}>
+                  {isMarginMode ? 'Margin' : 'Lots'}
+                </Text>
+                <View style={[styles.chevronBox, { backgroundColor: softColor, borderColor: borderColor }]}>
+                  <Svg width={10} height={14} viewBox="0 0 10 14" pointerEvents="none">
+                    <Path d="M2 5l3-3 3 3M2 9l3 3 3-3" fill="none" stroke={textMuted} strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" />
+                  </Svg>
+                </View>
+              </FastPressable>
+            </View>
+          </View>
+
+          <View
+            style={{
+              height: 36,
+              borderRadius: 10,
+              borderWidth: 1,
+              borderColor: borderColor,
+              backgroundColor: panelColor,
+              justifyContent: 'center',
+              paddingHorizontal: 14,
+            }}
+            onLayout={event => {
+              sliderWidthRef.current = event.nativeEvent.layout.width;
+            }}
+            onStartShouldSetResponder={() => !(busy || investorReadOnly)}
+            onMoveShouldSetResponder={() => !(busy || investorReadOnly)}
+            onResponderTerminationRequest={() => false}
+            onResponderGrant={event => {
+              setSliderDragging(true);
+              updateVolumeFromSliderX(event.nativeEvent.locationX, true);
+            }}
+            onResponderMove={event => {
+              updateVolumeFromSliderX(event.nativeEvent.locationX, false);
+            }}
+            onResponderRelease={() => {
+              if (sliderRafRef.current !== null) {
+                cancelAnimationFrame(sliderRafRef.current);
+                sliderRafRef.current = null;
+              }
+              pendingRatioRef.current = null;
+              setSliderDragging(false);
+              setSliderDragRatio(null);
+            }}
+            onResponderTerminate={() => {
+              if (sliderRafRef.current !== null) {
+                cancelAnimationFrame(sliderRafRef.current);
+                sliderRafRef.current = null;
+              }
+              pendingRatioRef.current = null;
+              setSliderDragging(false);
+              setSliderDragRatio(null);
+            }}
+          >
+            <View pointerEvents="none" style={styles.sliderTrack}>
+              <View style={[styles.sliderFill, { width: `${(volumeSliderRatio * 100).toFixed(2)}%`, backgroundColor: buyColor }]} />
+            </View>
+            <View
+              pointerEvents="none"
+              style={[
+                styles.sliderThumb,
+                {
+                  left: `${(volumeSliderRatio * 93.5).toFixed(2)}%`,
+                  backgroundColor: buyColor,
+                  transform: [{ scale: sliderDragging ? 1.18 : 1 }],
+                },
+              ]}
+            />
+          </View>
+
+          {/* 3-Column Account Telemetry Card */}
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              borderRadius: 10,
+              borderWidth: 1,
+              borderColor: borderColor,
+              backgroundColor: panelColor,
+              minHeight: 44,
+              overflow: 'hidden',
+            }}
+          >
+            <View style={styles.telemetryCell}>
+              <Text style={[styles.metricLabel, { color: textMuted }]} numberOfLines={1}>
+                {isMarginMode ? 'Lots' : 'Margin'}
+              </Text>
+              <Text style={[styles.metricValue, { color: textColor }]} numberOfLines={1} adjustsFontSizeToFit>
+                {isMarginMode ? effectiveVolume.toFixed(2) : `${marginEstimate.toFixed(2)} ${accountCurrency}`}
+              </Text>
+            </View>
+            <View style={[styles.telemetryDivider, { backgroundColor: borderColor }]} />
+            <View style={styles.telemetryCell}>
+              <Text style={[styles.metricLabel, { color: textMuted }]} numberOfLines={1}>
+                {isMarginMode ? 'Max' : 'Balance'}
+              </Text>
+              <Text style={[styles.metricValue, { color: textColor }]} numberOfLines={1} adjustsFontSizeToFit>
+                {isMarginMode
+                  ? `${maxLotsEstimate.toFixed(2)} Lots`
+                  : (accountBalance > 0 ? `${accountBalance.toFixed(2)} ${accountCurrency}` : `— ${accountCurrency}`)}
+              </Text>
+            </View>
+            <View style={[styles.telemetryDivider, { backgroundColor: borderColor }]} />
+            <View style={styles.telemetryCell}>
+              <Text style={[styles.metricLabel, { color: textMuted }]} numberOfLines={1}>Free Margin</Text>
+              <Text style={[styles.metricValue, { color: textColor }]} numberOfLines={1} adjustsFontSizeToFit>
+                {accountFreeMargin > 0 ? `${accountFreeMargin.toFixed(2)} ${accountCurrency}` : `— ${accountCurrency}`}
+              </Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Grouped Order Parameters Card (Bid/Ask, Trigger Price, SL, TP, Expiration, Comment) */}
+        <PendingOrderFields
+          type={activeOrderType}
+          price={price}
+          priceLimit={priceLimit}
+          sl={sl}
+          tp={tp}
+          onPrice={setPrice}
+          onPriceLimit={setPriceLimit}
+          onSl={setSl}
+          onTp={setTp}
+          rules={rules}
+          bid={displayBid}
+          ask={displayAsk}
+          timeInForce={timeInForce}
+          expiry={expiry}
+          onExpiration={(mode, timestamp) => { setTimeInForce(mode); setExpiry(timestamp); }}
+          disabled={busy || investorReadOnly}
+        />
+
+        {error ? (
+          <View style={styles.errorBanner}>
+            <Text accessibilityRole="alert" style={[styles.errorText, { color: sellColor }]}>{error}</Text>
+          </View>
+        ) : null}
+
+        {busy ? <ActivityIndicator color={accentColor} /> : null}
+
+        {investorReadOnly ? (
+          <View style={[styles.stateCard, { backgroundColor: panelColor, borderColor: borderColor }]}>
+            <Text style={{ color: textMuted, fontSize: 13, lineHeight: 18 }}>
+              You are logged in with a read-only (investor) password. Pending orders cannot be modified or cancelled.
+            </Text>
+          </View>
+        ) : (
+          <View style={styles.actionRow}>
+            <FastPressable
+              disabled={busy}
+              onPress={() => {
+                const visit = focusVisit.current;
+                Alert.alert('Cancel pending order', `Delete pending order #${order.ticket}?`, [
+                  { text: 'Keep Order', style: 'cancel' },
+                  {
+                    text: 'Delete Order',
+                    style: 'destructive',
+                    onPress: () => {
                       if (focusVisit.current === visit) void submit(true);
-                    } },
-                  ]);
-                }} style={{ padding: 16 }} accessibilityRole="button" accessibilityLabel="Delete pending order">
-                  <Text style={{ color: T.down, textAlign: 'center' }}>Delete / Cancel Order</Text>
-                </FastPressable>
-              </>
-            )}
-          </>}
+                    },
+                  },
+                ]);
+              }}
+              style={[
+                styles.cancelOrderBtn,
+                {
+                  backgroundColor: panelColor,
+                  opacity: busy ? 0.5 : 1,
+                },
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Delete pending order"
+            >
+              <Text style={[styles.cancelOrderBtnText, { color: '#F87171' }]} numberOfLines={1}>
+                Delete Order
+              </Text>
+            </FastPressable>
+
+            <FastPressable
+              disabled={busy}
+              onPress={() => { void submit(false); }}
+              accessibilityRole="button"
+              accessibilityLabel="Save pending order"
+              style={[
+                styles.placeLikeBtn,
+                {
+                  backgroundColor: '#3B82F6',
+                  opacity: busy ? 0.5 : 1,
+                },
+              ]}
+            >
+              <Text style={styles.placeLikeBtnText} numberOfLines={1}>Save Changes</Text>
+            </FastPressable>
+          </View>
+        )}
+
+        {/* Live Bid/Ask Tick Execution Graph Card */}
+        <View style={[styles.graphCard, { backgroundColor: panelColor, borderColor: borderColor }]}>
+          <View style={[styles.graphHeader, { borderBottomColor: borderColor, backgroundColor: softColor }]}>
+            <Text style={{ color: textMuted, fontSize: 10, fontWeight: '800', letterSpacing: 0.6 }}>
+              LIVE TICK EXECUTION
+            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: '#2563EB' }} />
+                <Text style={{ color: textMuted, fontSize: 10, fontWeight: '700' }}>Bid</Text>
+              </View>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: '#EF4444' }} />
+                <Text style={{ color: textMuted, fontSize: 10, fontWeight: '700' }}>Ask</Text>
+              </View>
+            </View>
+          </View>
+          <LiveOrderTickExecutionGraph
+            symbol={order.symbol}
+            bid={displayBid}
+            ask={displayAsk}
+            timestamp={displayTickTimestamp}
+            enabled={focused && scopeCurrent}
+            priceDecimals={typeof meta?.digits === 'number' ? meta.digits : 2}
+            bidColor="#2563EB"
+            askColor="#EF4444"
+            height={176}
+            isDark={true}
+            backgroundColor={panelColor}
+          />
+        </View>
+      </>}
     </ScrollView>
   </Screen>;
 }
 
 const styles = StyleSheet.create({
-  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingBottom: 8, borderBottomWidth: StyleSheet.hairlineWidth },
-  back: { width: 44, height: 44, flexShrink: 0, padding: 0, alignItems: 'center', justifyContent: 'center' },
-  title: { flex: 1, minWidth: 0, textAlign: 'center', fontSize: 17, fontWeight: '500', paddingHorizontal: 8 },
-  scroll: { flex: 1 },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingBottom: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 10,
+  },
+  backBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 9,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerTitle: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: '800',
+    letterSpacing: -0.2,
+  },
+  statusBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  scroll: {
+    flex: 1,
+  },
+  stateCard: {
+    borderRadius: 10,
+    borderWidth: 1,
+    padding: 16,
+  },
+  stateTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+    lineHeight: 20,
+  },
+  refreshBtn: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  symbolHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    minHeight: 38,
+  },
+  symbolTitleBlock: {
+    flex: 1,
+    minWidth: 0,
+    justifyContent: 'center',
+  },
+  symbolTitleText: {
+    fontSize: 18,
+    fontWeight: '800',
+    letterSpacing: 0.2,
+  },
+  symbolMetaText: {
+    fontSize: 11,
+    fontWeight: '500',
+    marginTop: 1,
+  },
+  quickChipRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  quickChip: {
+    minWidth: 38,
+    height: 28,
+    paddingHorizontal: 10,
+    borderRadius: 6,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  quickChipText: {
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.3,
+  },
+  orderTypeTab: {
+    minWidth: 88,
+    minHeight: 31,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 7,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  volumeContainer: {
+    borderRadius: 10,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  volumeTopRow: {
+    minHeight: 42,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  volumeLeftSide: {
+    flex: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  volumeLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  volumeStepperCapsule: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 30,
+    borderRadius: 6,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  volumeStepBtn: {
+    width: 28,
+    height: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  volumeValueCenter: {
+    minWidth: 58,
+    height: 30,
+    paddingHorizontal: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  volumeValueBox: {
+    minWidth: 62,
+    minHeight: 28,
+    paddingHorizontal: 8,
+    borderRadius: 6,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  volumeValueText: {
+    fontSize: 14,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  chevronBox: {
+    width: 24,
+    height: 26,
+    borderRadius: 6,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  volumeDivider: {
+    width: 1,
+    alignSelf: 'stretch',
+  },
+  volumeRightSide: {
+    width: 96,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  volumeUnitText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  sliderSection: {
+    height: 24,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+  },
+  sliderTrack: {
+    height: 4,
+    borderRadius: 999,
+    backgroundColor: 'rgba(148, 163, 184, 0.22)',
+    overflow: 'hidden',
+  },
+  sliderFill: {
+    height: '100%',
+    borderRadius: 999,
+  },
+  sliderThumb: {
+    position: 'absolute',
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    marginLeft: 10,
+  },
+  telemetryStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderTopWidth: 1,
+    minHeight: 38,
+  },
+  telemetryCell: {
+    flex: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    justifyContent: 'center',
+    gap: 1,
+  },
+  telemetryDivider: {
+    width: 1,
+    height: 22,
+  },
+  metricLabel: {
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  metricValue: {
+    fontSize: 12,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  errorBanner: {
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(239,68,68,0.35)',
+    backgroundColor: 'rgba(239,68,68,0.10)',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  errorText: {
+    fontSize: 12,
+    fontWeight: '600',
+    lineHeight: 16,
+  },
+  actionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  placeLikeBtn: {
+    flex: 1.35,
+    minHeight: 40,
+    borderRadius: 8,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  placeLikeBtnText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+    letterSpacing: 0.15,
+  },
+  cancelOrderBtn: {
+    flex: 1,
+    minHeight: 40,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(239,68,68,0.32)',
+    paddingHorizontal: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cancelOrderBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  graphCard: {
+    borderRadius: 10,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  graphHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
 });

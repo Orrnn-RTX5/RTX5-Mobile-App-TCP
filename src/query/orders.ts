@@ -92,6 +92,7 @@ export function useOrdersByLoginQuery(
   login: number | undefined,
   options: PollingQueryOptions = {},
 ) {
+  const queryClient = useQueryClient();
   const session = useActiveBrokerQuerySession();
   const cacheNamespace = getSessionQueryCacheNamespace(session);
   const enabled = Boolean(session) && !!login && (options.enabled ?? true);
@@ -102,6 +103,13 @@ export function useOrdersByLoginQuery(
       // Contract 6.4: paged /account/orders first, /orders/{login} fallback.
       () => ordersApi.getOrderHistory(login!, { from: options.from, to: options.to }),
     ),
+    placeholderData: (previousData) => {
+      if (previousData) return previousData;
+      return (
+        queryClient.getQueryData?.([...getOrdersByLoginQueryKey(cacheNamespace, login), undefined, undefined]) ??
+        queryClient.getQueryData?.(getOrdersByLoginQueryKey(cacheNamespace, login))
+      );
+    },
     enabled,
     subscribed: options.subscribed,
     refetchInterval: resolvePollingRefetchInterval(enabled, 10_000, options.refetchInterval),

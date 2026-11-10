@@ -46,7 +46,9 @@ export const LIVE_CHART_PREVIEW_PRICE_SCALE_SCRIPT = String.raw`
       var previewPriceScaleTapSuppressedUntil = 0;
       var previewPriceScaleDetachListeners = null;
       var previewPriceScaleActivePointerIds = Object.create(null);
+      var previewPriceScaleActivePointerCoords = Object.create(null);
       var previewPriceScalePinchActive = false;
+      var previewPriceScaleMultiTouchState = null;
 
       function normalizePreviewPriceScaleRange(range) {
         if (!range) return null;
@@ -456,7 +458,9 @@ export const LIVE_CHART_PREVIEW_PRICE_SCALE_SCRIPT = String.raw`
         // Use a gentle initial sensitivity for small finger drags and smoothly ramp up
         // to targetOctavesPerPlot on longer drags so the preview chart scales smoothly
         // without sudden vertical shrinking while still reaching the finest price step.
-        var targetOctavesPerPlot = state.octavesPerPlot || PREVIEW_PRICE_SCALE_OCTAVES_PER_PLOT;
+        var targetOctavesPerPlot = window._fullChartParity
+          ? (state.octavesPerPlot || PREVIEW_PRICE_SCALE_OCTAVES_PER_PLOT)
+          : PREVIEW_PRICE_SCALE_OCTAVES_PER_PLOT;
         var rampRatio = Math.min(
           1,
           Math.max(0, (Math.abs(deltaY) - 20) / Math.max(1, (state.plotHeight || 300) * 0.35))
@@ -725,7 +729,143 @@ export const LIVE_CHART_PREVIEW_PRICE_SCALE_SCRIPT = String.raw`
         previewPriceScaleBodyPanPending = null;
       }
 
-      function beginPreviewPriceScalePinch() {
+      function resolvePreviewActivePinchPair(event) {
+        if (event && event.touches && event.touches.length >= 2) {
+          var t0 = event.touches[0];
+          var t1 = event.touches[1];
+          if (
+            t0 &&
+            t1 &&
+            isFinite(Number(t0.clientX)) &&
+            isFinite(Number(t0.clientY)) &&
+            isFinite(Number(t1.clientX)) &&
+            isFinite(Number(t1.clientY))
+          ) {
+            return [
+              { x: Number(t0.clientX), y: Number(t0.clientY) },
+              { x: Number(t1.clientX), y: Number(t1.clientY) }
+            ];
+          }
+        }
+        var ids = Object.keys(previewPriceScaleActivePointerIds);
+        if (ids.length < 2) return null;
+        var p0 = previewPriceScaleActivePointerCoords[ids[0]];
+        var p1 = previewPriceScaleActivePointerCoords[ids[1]];
+        if (!p0 || !p1 || !isFinite(p0.x) || !isFinite(p0.y) || !isFinite(p1.x) || !isFinite(p1.y)) {
+          return null;
+        }
+        return [p0, p1];
+      }
+
+      function beginPreviewMultiTouchVerticalScale(event) {
+        if (isPreviewVerticalPriceMovementBlocked()) return null;
+        var pair = resolvePreviewActivePinchPair(event);
+        var range = resolvePreviewPriceScaleStartRange();
+        var metrics = resolvePreviewPriceScaleHostMetrics();
+        if (!pair || !range || !metrics) return null;
+        var startSpan = range.to - range.from;
+        if (!(startSpan > 0)) return null;
+        var midY = (pair[0].y + pair[1].y) * 0.5 - metrics.top;
+        var anchorPrice = null;
+        try {
+          anchorPrice = series && typeof series.coordinateToPrice === 'function'
+            ? Number(series.coordinateToPrice(midY))
+            : null;
+        } catch (_error) {
+          anchorPrice = null;
+        }
+        var anchorRatio = typeof anchorPrice === 'number' && isFinite(anchorPrice)
+          ? (range.to - anchorPrice) / startSpan
+          : midY / metrics.height;
+        var decimals = Number(window._previewDisplayDecimals);
+        decimals = isFinite(decimals) ? Math.max(0, Math.min(10, Math.round(decimals))) : 2;
+        var minMove = 1 / Math.pow(10, decimals);
+        var referenceSpan =
+          typeof previewPriceScaleReferenceSpan === 'number' &&
+          isFinite(previewPriceScaleReferenceSpan) &&
+          previewPriceScaleReferenceSpan > 0
+            ? previewPriceScaleReferenceSpan
+            : startSpan;
+        var minimumSpan = resolvePreviewPriceScaleMinimumSpan(startSpan, metrics.height, minMove);
+        var octavesToMin =
+          startSpan > minimumSpan && minimumSpan > 0
+            ? Math.log(startSpan / minimumSpan) / Math.LN2
+            : PREVIEW_PRICE_SCALE_OCTAVES_PER_PLOT;
+        previewPriceScaleMultiTouchState = {
+          anchorRatio: anchorRatio,
+          committedHorizontal: false,
+          committedVertical: false,
+          maxDragOctaves: Math.max(
+            PREVIEW_PRICE_SCALE_MAX_DRAG_OCTAVES,
+            Math.ceil(octavesToMin) + 4
+          ),
+          minimumSpan: minimumSpan,
+          minMove: minMove,
+          octavesPerPlot: Math.max(
+            PREVIEW_PRICE_SCALE_OCTAVES_PER_PLOT,
+            Math.ceil((octavesToMin / 0.55) * 100) / 100
+          ),
+          plotHeight: metrics.height,
+          referenceSpan: referenceSpan,
+          startDx: Math.abs(pair[1].x - pair[0].x),
+          startDy: Math.abs(pair[1].y - pair[0].y),
+          startFrom: range.from,
+          startTo: range.to
+        };
+        return previewPriceScaleMultiTouchState;
+      }
+
+      function movePreviewMultiTouchVerticalScale(event) {
+        if (isPreviewVerticalPriceMovementBlocked()) return false;
+        var pair = resolvePreviewActivePinchPair(event);
+        if (!pair) return false;
+        var state = previewPriceScaleMultiTouchState || beginPreviewMultiTouchVerticalScale(event);
+        if (!state || state.committedHorizontal) return false;
+        var currentDx = Math.abs(pair[1].x - pair[0].x);
+        var currentDy = Math.abs(pair[1].y - pair[0].y);
+        var spreadDeltaX = Math.abs(currentDx - state.startDx);
+        var spreadDeltaY = currentDy - state.startDy;
+        var absSpreadDeltaY = Math.abs(spreadDeltaY);
+        if (!state.committedVertical) {
+          if (spreadDeltaX > 6 && spreadDeltaX >= absSpreadDeltaY * 0.85) {
+            state.committedHorizontal = true;
+            return false;
+          }
+          if (absSpreadDeltaY < 14 || absSpreadDeltaY <= spreadDeltaX * 1.4) {
+            return false;
+          }
+        } else if (absSpreadDeltaY < 2) {
+          return false;
+        }
+        state.committedVertical = true;
+        var targetOctavesPerPlot = state.octavesPerPlot || PREVIEW_PRICE_SCALE_OCTAVES_PER_PLOT;
+        var rampRatio = Math.min(
+          1,
+          Math.max(0, (absSpreadDeltaY - 20) / Math.max(1, (state.plotHeight || 300) * 0.35))
+        );
+        var effectiveOctavesPerPlot =
+          PREVIEW_PRICE_SCALE_OCTAVES_PER_PLOT +
+          (targetOctavesPerPlot - PREVIEW_PRICE_SCALE_OCTAVES_PER_PLOT) * rampRatio;
+        var nextRange = resolveMt5PriceScaleDragRange({
+          anchorRatio: state.anchorRatio,
+          boundOctaves: PREVIEW_PRICE_SCALE_BOUND_OCTAVES,
+          deltaY: -spreadDeltaY,
+          maxDragOctaves: state.maxDragOctaves || PREVIEW_PRICE_SCALE_MAX_DRAG_OCTAVES,
+          minMove: state.minMove,
+          minimumSpan: state.minimumSpan,
+          minVisibleTickIntervals: PREVIEW_PRICE_SCALE_MIN_VISIBLE_TICK_INTERVALS,
+          octavesPerPlot: effectiveOctavesPerPlot,
+          plotHeight: state.plotHeight,
+          referenceSpan: state.referenceSpan,
+          startFrom: state.startFrom,
+          startTo: state.startTo
+        });
+        if (!nextRange) return false;
+        suppressPreviewPriceScalePaneTap();
+        return applyPreviewManualPriceScaleRange(nextRange, state.referenceSpan);
+      }
+
+      function beginPreviewPriceScalePinch(event) {
         stopPreviewPriceScaleGlide();
         if (previewPriceScaleAxisGesture) {
           finishPreviewAxisPriceScaleGesture(true);
@@ -734,15 +874,41 @@ export const LIVE_CHART_PREVIEW_PRICE_SCALE_SCRIPT = String.raw`
         }
         clearPreviewBodyPanPending();
         previewPriceScaleLastAxisTap = null;
-        previewPriceScalePinchActive = true;
+        if (!previewPriceScalePinchActive) {
+          previewPriceScalePinchActive = true;
+          beginPreviewMultiTouchVerticalScale(event);
+        }
         suppressPreviewPriceScalePaneTap();
+      }
+
+      function isPreviewBottomTimeScaleGesturePoint(clientX, clientY) {
+        var x = Number(clientX);
+        var y = Number(clientY);
+        var metrics = resolvePreviewPriceScaleHostMetrics();
+        if (!metrics || !isFinite(x) || !isFinite(y)) return false;
+        var timeAxisHeight = 26;
+        try {
+          var timeScaleApi = chart && typeof chart.timeScale === 'function' ? chart.timeScale() : null;
+          var measuredHeight = timeScaleApi && typeof timeScaleApi.height === 'function'
+            ? Number(timeScaleApi.height())
+            : 0;
+          if (isFinite(measuredHeight) && measuredHeight > 0) {
+            timeAxisHeight = Math.min(40, Math.max(20, measuredHeight));
+          }
+        } catch (_error) {}
+        return (
+          x >= metrics.left &&
+          x < metrics.axisLeft - 6 &&
+          y >= metrics.top + metrics.height - timeAxisHeight &&
+          y <= metrics.top + metrics.height
+        );
       }
 
       function onPreviewPriceScaleInputStart(event) {
         stopPreviewPriceScaleGlide();
         var touchCount = event && event.touches ? event.touches.length : 0;
         if (touchCount > 1) {
-          beginPreviewPriceScalePinch();
+          beginPreviewPriceScalePinch(event);
           return;
         }
         var point = resolvePreviewPriceScaleEventPoint(event, false);
@@ -755,6 +921,11 @@ export const LIVE_CHART_PREVIEW_PRICE_SCALE_SCRIPT = String.raw`
           }
           return;
         }
+        if (isPreviewBottomTimeScaleGesturePoint(point.x, point.y)) {
+          suppressPreviewPriceScalePaneTap();
+          clearPreviewBodyPanPending();
+          return;
+        }
         previewPriceScaleLastAxisTap = null;
         previewPriceScaleBodyPanPending = {
           startX: point.x,
@@ -764,7 +935,11 @@ export const LIVE_CHART_PREVIEW_PRICE_SCALE_SCRIPT = String.raw`
 
       function onPreviewPriceScaleInputMove(event) {
         if (event && event.touches && event.touches.length > 1) {
-          beginPreviewPriceScalePinch();
+          beginPreviewPriceScalePinch(event);
+          movePreviewMultiTouchVerticalScale(event);
+          return;
+        }
+        if (previewPriceScalePinchActive) {
           return;
         }
         var point = resolvePreviewPriceScaleEventPoint(event, false);
@@ -816,6 +991,7 @@ export const LIVE_CHART_PREVIEW_PRICE_SCALE_SCRIPT = String.raw`
             : 0;
         if (previewPriceScalePinchActive && remainingTouches === 0) {
           previewPriceScalePinchActive = false;
+          previewPriceScaleMultiTouchState = null;
           if (!reapplyPreviewManualPriceScale() && previewPriceScaleAutoScaleEnabled) {
             enablePreviewPriceAutoScale();
           }
@@ -839,27 +1015,42 @@ export const LIVE_CHART_PREVIEW_PRICE_SCALE_SCRIPT = String.raw`
         var cancelEvent = usePointerEvents ? 'pointercancel' : 'touchcancel';
         var onStart = function(event) {
           if (usePointerEvents && typeof event.pointerId === 'number') {
-            previewPriceScaleActivePointerIds[String(event.pointerId)] = true;
+            var startKey = String(event.pointerId);
+            previewPriceScaleActivePointerIds[startKey] = true;
+            var startPt = resolvePreviewPriceScaleEventPoint(event, false);
+            if (startPt) {
+              previewPriceScaleActivePointerCoords[startKey] = startPt;
+            }
             if (Object.keys(previewPriceScaleActivePointerIds).length > 1) {
-              beginPreviewPriceScalePinch();
+              beginPreviewPriceScalePinch(event);
               return;
             }
           }
           onPreviewPriceScaleInputStart(event);
         };
         var onMove = function(event) {
+          if (usePointerEvents && typeof event.pointerId === 'number') {
+            var moveKey = String(event.pointerId);
+            var movePt = resolvePreviewPriceScaleEventPoint(event, false);
+            if (movePt && previewPriceScaleActivePointerIds[moveKey]) {
+              previewPriceScaleActivePointerCoords[moveKey] = movePt;
+            }
+          }
           if (
             usePointerEvents &&
             Object.keys(previewPriceScaleActivePointerIds).length > 1
           ) {
-            beginPreviewPriceScalePinch();
+            beginPreviewPriceScalePinch(event);
+            movePreviewMultiTouchVerticalScale(event);
             return;
           }
           onPreviewPriceScaleInputMove(event);
         };
         var onEnd = function(event) {
           if (usePointerEvents && typeof event.pointerId === 'number') {
-            delete previewPriceScaleActivePointerIds[String(event.pointerId)];
+            var endKey = String(event.pointerId);
+            delete previewPriceScaleActivePointerIds[endKey];
+            delete previewPriceScaleActivePointerCoords[endKey];
           }
           var remainingPointers = usePointerEvents
             ? Object.keys(previewPriceScaleActivePointerIds).length
@@ -868,7 +1059,9 @@ export const LIVE_CHART_PREVIEW_PRICE_SCALE_SCRIPT = String.raw`
         };
         var onCancel = function(event) {
           if (usePointerEvents && typeof event.pointerId === 'number') {
-            delete previewPriceScaleActivePointerIds[String(event.pointerId)];
+            var cancelKey = String(event.pointerId);
+            delete previewPriceScaleActivePointerIds[cancelKey];
+            delete previewPriceScaleActivePointerCoords[cancelKey];
           }
           var remainingPointers = usePointerEvents
             ? Object.keys(previewPriceScaleActivePointerIds).length
@@ -887,7 +1080,9 @@ export const LIVE_CHART_PREVIEW_PRICE_SCALE_SCRIPT = String.raw`
           try { chartHost.removeEventListener(cancelEvent, onCancel, listenerOptions); } catch (_error) {}
           previewPriceScaleDetachListeners = null;
           previewPriceScaleActivePointerIds = Object.create(null);
+          previewPriceScaleActivePointerCoords = Object.create(null);
           previewPriceScalePinchActive = false;
+          previewPriceScaleMultiTouchState = null;
           previewPriceScaleAxisGesture = null;
           previewPriceScaleBodyPan = null;
           previewPriceScaleBodyPanPending = null;

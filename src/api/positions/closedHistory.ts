@@ -104,6 +104,8 @@ export type PositionHistoryOptions = Readonly<{
   nowSeconds?: number;
   /** Test seam; defaults to the authenticated gateway request. */
   fetchWindow?: (login: number, from: number, to: number) => Promise<ClosedPosition[]>;
+  /** Optional progressive callback invoked as each non-empty window resolves. */
+  onProgress?: (records: ClosedPosition[]) => void;
 }>;
 
 async function fetchClosedHistoryWindow(
@@ -218,13 +220,19 @@ export async function getPositionHistory(
       seenSignatures.add(signature);
     }
 
+    let addedInWindow = false;
     rows.forEach((record, index) => {
       const key = buildClosedHistoryRecordKey(record, index);
       if (!seenKeys.has(key)) {
         seenKeys.add(key);
         records.push(record);
+        addedInWindow = true;
       }
     });
+
+    if (addedInWindow && options.onProgress) {
+      options.onProgress(records.slice());
+    }
 
     if (serverIgnoresRange) break;
     emptyStreak = rows.length === 0 ? emptyStreak + 1 : 0;

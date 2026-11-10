@@ -105,14 +105,15 @@ for (const type of ['buy_limit','sell_limit','buy_stop','sell_stop','buy_stop_li
 
     ws.handle({ type: 'ORDER_PLACED', data: pending });
     ws.handle({ type: 'ORDER_PLACED', data: peer });
+    const expectedSideColor = side === 'buy' ? '#2962FF' : '#F23645';
     const before = build().priceLines.find(line => line.id === `order-entry-${pending.ticket}`)!;
-    assert.equal(before.color, '#F59E0B');
+    assert.equal(before.color, expectedSideColor);
     assert.equal(before.lineStyle, CHART_LINE_STYLE.Dashed);
     assert.equal(before.price, pending.price, 'a crossed market quote cannot pretend the order has executed');
 
     ws.handle({ type: 'ORDER_MODIFIED', data: { ticket: pending.ticket, trigger_phase: 'triggered' } });
     assert.equal(h.usePendingOrdersState.getState().orders.find(order => order.ticket === pending.ticket)?.triggerPhase, 'triggered');
-    assert.equal(build().priceLines.find(line => line.id === `order-entry-${pending.ticket}`)?.color, '#F59E0B');
+    assert.equal(build().priceLines.find(line => line.id === `order-entry-${pending.ticket}`)?.color, expectedSideColor);
     assert.equal(ws.refreshes.length, 0, 'a trigger phase alone is not a confirmed execution');
 
     const staleSnapshot = [...h.usePendingOrdersState.getState().orders];
@@ -120,7 +121,7 @@ for (const type of ['buy_limit','sell_limit','buy_stop','sell_stop','buy_stop_li
       data: { ...pending, status: 'FILLED', fill_price: fillPrice, position_ticket: 90123 } } });
     assert.ok(ws.refreshes.includes(h.owner.accountLogin), 'the fill must refresh broker-confirmed positions');
     assert.equal(build().priceLines.some(line => line.id.startsWith(`order-entry-${pending.ticket}`)), false);
-    // A late list or placed callback must not repaint the filled order orange.
+    // A late list or placed callback must not repaint the filled order.
     h.publishPendingOrdersSnapshot(h.owner, staleSnapshot);
     ws.handle({ type: 'ORDER_PLACED', data: pending });
     assert.equal(build().priceLines.some(line => line.id === `order-entry-${pending.ticket}`), false);
@@ -135,9 +136,9 @@ for (const type of ['buy_limit','sell_limit','buy_stop','sell_stop','buy_stop_li
     assert.deepEqual(executed, normalMarket, 'filled orders use exactly the regular market-position style and controls');
     assert.equal(executed.price, fillPrice, 'use the broker fill price and position ID, not the pending price or ticket');
     assert.equal(executed.lineStyle, CHART_LINE_STYLE.Dashed);
-    assert.equal(executed.labelSideColor, side === 'buy' ? '#2962FF' : '#F23645');
+    assert.equal(executed.labelSideColor, expectedSideColor);
     assert.equal(executed.pendingOrderControl, undefined);
-    assert.equal(after.priceLines.find(line => line.id === `order-entry-${peer.ticket}`)?.color, '#F59E0B',
-      'other pending orders must stay orange');
+    assert.equal(after.priceLines.find(line => line.id === `order-entry-${peer.ticket}`)?.color, expectedSideColor,
+      'other pending orders keep their side color');
   });
 }

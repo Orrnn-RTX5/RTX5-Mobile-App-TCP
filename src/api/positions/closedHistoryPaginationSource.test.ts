@@ -95,3 +95,19 @@ test('a server that ignores from/to cannot loop forever', async () => {
   assert.equal(history.length, 2);
   assert.ok(calls <= 2, `stopped after ${calls} calls`);
 });
+
+test('onProgress emits partial records immediately as each non-empty window resolves', async () => {
+  const now = 1_790_000_000;
+  const rows = [row(1, now - 10 * DAY), row(2, now - 100 * DAY)];
+  const { fetchWindow } = gateway(rows);
+  const progressSnapshots: number[][] = [];
+  const history = await getPositionHistory(200074, {
+    nowSeconds: now,
+    fetchWindow,
+    onProgress: (partial) => {
+      progressSnapshots.push(partial.map((record) => record.ticket));
+    },
+  });
+  assert.deepEqual(progressSnapshots, [[1], [1, 2]]);
+  assert.deepEqual(history.map((record) => record.ticket), [1, 2]);
+});

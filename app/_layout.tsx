@@ -34,6 +34,7 @@ import { ChartSettingsHost } from '../src/features/chart/ChartSettingsHost';
 import { AboutDetailDestinationHost } from '../src/features/settings/AboutDetailDestinationHost';
 import { ShakeToReportBugHost } from '../src/features/settings/shakeToReport/ShakeToReportBugHost';
 import { QuoteInfoLaunchHost } from '../src/features/quotes/QuoteInfoLaunchHost';
+import { QuotesAddSymbolHost } from '../src/features/quotes/QuotesScreen';
 import { HistoryFilterHost } from '../src/features/history/HistoryFilterHost';
 import { TradePositionActionHost } from '../src/features/trade/TradePositionActionHost';
 import { GuestFlowHost } from '../src/features/auth/GuestFlowHost';
@@ -65,6 +66,7 @@ function StartupLogoScreen() {
   return (
     <X5StartupSplash
       theme={themeMode}
+      singleSplash
       onLayout={() => {
         void SplashScreen.hideAsync().catch(() => undefined);
       }}
@@ -240,6 +242,8 @@ const InnerLayout = memo(function InnerLayout() {
         <BrokersLaunchHost />
         {/* Properties / Market Statistics — root-level so open/back covers the stack. */}
         <QuoteInfoLaunchHost />
+        {/* Quotes '+' Add Symbol — retained host for instant zero-lag open/back. */}
+        <QuotesAddSymbolHost />
         {/* History clock filter — retained host like Chart options. */}
         <HistoryFilterHost />
         {/* Close / Close By / Modify — retained host (no stack push on open/back). */}
@@ -289,6 +293,8 @@ installGlobalStartupErrorHandlers();
 
 let initialSessionRestoreDone = false;
 
+const SINGLE_STARTUP_SPLASH_DURATION_MS = 480;
+
 function RootLayout() {
   const otaUpdatePrompt = useOtaUpdateOnLaunch();
   useDataAnalyzer();
@@ -308,6 +314,7 @@ function RootLayout() {
   const accountLogin = useUserPreferences((s) => s.accountDetails?.id);
   const [sessionRestoreComplete, setSessionRestoreComplete] = useState(() => initialSessionRestoreDone);
   const sessionRestoreStartedRef = useRef(initialSessionRestoreDone);
+  const startupMountedAtRef = useRef(Date.now());
 
   // Immediately dismiss the static OS / Expo Go launch screen once React Native
   // mounts so the animated X5StartupSplash screen is shown instead of a white screen.
@@ -349,9 +356,20 @@ function RootLayout() {
         );
       })
       .finally(() => {
-        initialSessionRestoreDone = true;
-        if (!cancelled) {
-          setSessionRestoreComplete(true);
+        const remainingSplashMs = Math.max(
+          0,
+          SINGLE_STARTUP_SPLASH_DURATION_MS - (Date.now() - startupMountedAtRef.current),
+        );
+        const finishRestore = () => {
+          initialSessionRestoreDone = true;
+          if (!cancelled) {
+            setSessionRestoreComplete(true);
+          }
+        };
+        if (remainingSplashMs > 0) {
+          setTimeout(finishRestore, remainingSplashMs);
+        } else {
+          finishRestore();
         }
       });
     return () => {

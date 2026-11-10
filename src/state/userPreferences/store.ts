@@ -602,9 +602,14 @@ function schedulePreferenceWriteFlush() {
   preferenceWriteFlushFallbackTimer = setTimeout(flushPendingPreferenceWrites, 100);
 }
 
+let initialChartDrawingRecordsReadPromise: Promise<PersistedChartDrawingsBySymbol> | null = null;
+
 const userPreferencesStorage: PersistStorage<PersistedUserPreferencesState, void> = {
   getItem: async (name) => {
     try {
+      if (!initialChartDrawingRecordsReadPromise) {
+        initialChartDrawingRecordsReadPromise = readChartDrawingRecordsBySymbol();
+      }
       const value = await AsyncStorage.getItem(name);
       if (!value) return null;
 
@@ -1054,7 +1059,9 @@ export const useUserPreferences = create<UserPreferencesState>()(
           setImmediateThemeMode(state.themeMode, { deferRetained: false });
         }
         const drawingsBeforeRead = state?.chartDrawingRecordsBySymbol ?? {};
-        void readChartDrawingRecordsBySymbol()
+        const pendingInitialDrawings = initialChartDrawingRecordsReadPromise;
+        initialChartDrawingRecordsReadPromise = null;
+        void (pendingInitialDrawings ?? readChartDrawingRecordsBySymbol())
           .then((storedRecordsBySymbol) => {
             if (!state) return;
             // The disk reader already sanitized every record. Publish the

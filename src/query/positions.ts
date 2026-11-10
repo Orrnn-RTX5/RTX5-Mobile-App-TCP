@@ -133,30 +133,44 @@ export function usePositionHistoryQuery(
   login: number | undefined,
   options: PollingQueryOptions = {},
 ) {
+  const queryClient = useQueryClient();
   const session = useActiveBrokerQuerySession();
   const cacheNamespace = getSessionQueryCacheNamespace(session);
   const enabled = Boolean(session) && !!login && (options.enabled ?? true);
+  const queryKey = getPositionHistoryQueryKey(
+    cacheNamespace,
+    login,
+    options.pageLimit,
+    options.maxPages,
+    options.from,
+    options.to,
+  );
   return useQuery({
-    queryKey: getPositionHistoryQueryKey(
-      cacheNamespace,
-      login,
-      options.pageLimit,
-      options.maxPages,
-      options.from,
-      options.to,
-    ),
+    queryKey,
     queryFn: () => runSessionBoundQuery(
       cacheNamespace,
       () => positionsApi.getPositionHistory(login!, {
         maxWindows: options.maxPages,
         from: options.from,
         to: options.to,
+        onProgress: (partial) => {
+          if (partial.length > 0) {
+            queryClient.setQueryData?.(queryKey, partial);
+          }
+        },
       }),
     ),
+    placeholderData: (previousData) => {
+      if (previousData) return previousData;
+      if (options.pageLimit !== undefined || options.maxPages !== undefined) return undefined;
+      return queryClient.getQueryData?.<ClosedPosition[]>(
+        getPositionHistoryQueryKey(cacheNamespace, login),
+      );
+    },
     enabled,
     refetchInterval: resolvePollingRefetchInterval(enabled, 30000, options.refetchInterval),
     refetchOnMount: options.refetchOnMount,
-    staleTime: options.staleTime,
+    staleTime: options.staleTime ?? 15_000,
     subscribed: options.subscribed,
   });
 }

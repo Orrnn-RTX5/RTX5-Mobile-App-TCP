@@ -395,6 +395,10 @@ export function ChartTradeVolumeSlider({
   const trackWidthRef = React.useRef(0);
   const trackWidthShared = useSharedValue(0);
   const sliderValueShared = useSharedValue(value);
+  const sliderProgressShared = useSharedValue(
+    (Math.min(maxVolume, Math.max(minVolume, value)) - minVolume) /
+      Math.max(maxVolume - minVolume, resolved.stepVolume),
+  );
   const minVolumeShared = useSharedValue(resolved.minVolume);
   const maxVolumeShared = useSharedValue(resolved.maxVolume);
   const stepVolumeShared = useSharedValue(resolved.stepVolume);
@@ -419,6 +423,8 @@ export function ChartTradeVolumeSlider({
     decimalsShared.value = resolved.decimals;
     if (!sliderDraggingRef.current) {
       sliderValueShared.value = clampedExternalValue;
+      const range = Math.max(resolved.maxVolume - resolved.minVolume, resolved.stepVolume);
+      sliderProgressShared.value = Math.min(1, Math.max(0, (clampedExternalValue - resolved.minVolume) / range));
       lastCommittedValueRef.current = clampedExternalValue;
     }
   }, [
@@ -427,6 +433,7 @@ export function ChartTradeVolumeSlider({
     maxVolumeShared,
     minVolumeShared,
     resolved,
+    sliderProgressShared,
     sliderValueShared,
     stepVolumeShared,
   ]);
@@ -473,17 +480,21 @@ export function ChartTradeVolumeSlider({
   }, []);
 
   const sliderGesture = React.useMemo(() => {
-    const resolveValueFromX = (x: number) => {
+    const resolveRatioFromX = (x: number) => {
       'worklet';
       const width = trackWidthShared.value;
       if (width <= 0) {
-        return sliderValueShared.value;
+        return sliderProgressShared.value;
       }
+      const usable = Math.max(1, width - CHART_TRADE_SLIDER_THUMB_SIZE);
+      return Math.min(1, Math.max(0, (x - CHART_TRADE_SLIDER_THUMB_SIZE / 2) / usable));
+    };
+
+    const resolveValueFromRatio = (ratio: number) => {
+      'worklet';
       const min = minVolumeShared.value;
       const max = maxVolumeShared.value;
       const step = Math.max(stepVolumeShared.value, 0.0000001);
-      const usable = Math.max(1, width - CHART_TRADE_SLIDER_THUMB_SIZE);
-      const ratio = Math.min(1, Math.max(0, (x - CHART_TRADE_SLIDER_THUMB_SIZE / 2) / usable));
       const raw = min + ratio * (max - min);
       const stepped = min + Math.round((raw - min) / step) * step;
       const clamped = Math.min(max, Math.max(min, stepped));
@@ -493,19 +504,26 @@ export function ChartTradeVolumeSlider({
 
     return Gesture.Pan()
       .minDistance(0)
+      .activeOffsetX([-2, 2])
       .onBegin((event) => {
         runOnJS(setSliderDragging)(true);
-        const nextValue = resolveValueFromX(event.x);
+        const ratio = resolveRatioFromX(event.x);
+        sliderProgressShared.value = ratio;
+        const nextValue = resolveValueFromRatio(ratio);
         sliderValueShared.value = nextValue;
         runOnJS(scheduleCommit)(nextValue, false);
       })
       .onUpdate((event) => {
-        const nextValue = resolveValueFromX(event.x);
+        const ratio = resolveRatioFromX(event.x);
+        sliderProgressShared.value = ratio;
+        const nextValue = resolveValueFromRatio(ratio);
         sliderValueShared.value = nextValue;
         runOnJS(scheduleCommit)(nextValue, false);
       })
       .onEnd((event) => {
-        const nextValue = resolveValueFromX(event.x);
+        const ratio = resolveRatioFromX(event.x);
+        sliderProgressShared.value = ratio;
+        const nextValue = resolveValueFromRatio(ratio);
         sliderValueShared.value = nextValue;
         runOnJS(scheduleCommit)(nextValue, true);
       })
@@ -516,22 +534,14 @@ export function ChartTradeVolumeSlider({
 
   const animatedFillStyle = useAnimatedStyle(() => {
     const width = trackWidthShared.value;
-    const min = minVolumeShared.value;
-    const max = maxVolumeShared.value;
-    const range = Math.max(max - min, stepVolumeShared.value);
-    const value = Math.min(max, Math.max(min, sliderValueShared.value));
-    const progress = (value - min) / range;
+    const progress = Math.min(1, Math.max(0, sliderProgressShared.value));
     const usable = Math.max(0, width - CHART_TRADE_SLIDER_THUMB_SIZE);
     return { width: thumbRadius + progress * usable };
   });
 
   const animatedThumbStyle = useAnimatedStyle(() => {
     const width = trackWidthShared.value;
-    const min = minVolumeShared.value;
-    const max = maxVolumeShared.value;
-    const range = Math.max(max - min, stepVolumeShared.value);
-    const value = Math.min(max, Math.max(min, sliderValueShared.value));
-    const progress = (value - min) / range;
+    const progress = Math.min(1, Math.max(0, sliderProgressShared.value));
     const usable = Math.max(0, width - CHART_TRADE_SLIDER_THUMB_SIZE);
     return { left: progress * usable };
   });

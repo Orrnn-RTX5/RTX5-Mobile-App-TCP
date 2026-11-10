@@ -110,6 +110,7 @@ export function GuestFlowHost() {
     const normalizedTargetBrokerId = targetBrokerId.trim().toLowerCase();
     const isAutoSelectedDeadGuestBroker =
       !isLoggedIn &&
+      !visible &&
       (normalizedTargetBrokerId === 'achiever' || failedGuestBrokersRef.current.has(normalizedTargetBrokerId));
     const candidates = isAutoSelectedDeadGuestBroker
       ? []
@@ -137,7 +138,7 @@ export function GuestFlowHost() {
       if (context?.brokerId === verified.brokerId && context.configVersion === verified.configVersion && context.apiBase === verified.apiBase && context.extendedApiBase === verified.extendedApiBase && context.feedWsBase === verified.feedWsBase && context.feedBrokerId === verified.feedBrokerId && context.feedStatusUrl === verified.feedStatusUrl && context.endpoints.tradeWsBase === verified.endpoints.tradeWsBase && context.endpoints.servicesDomain === verified.endpoints.servicesDomain) return;
       setPublicBrokerContext(selected);
     } catch (error) { setPublicBrokerContext(null); setLocalError(error instanceof Error ? error.message : 'Invalid broker configuration.'); }
-  }, [directory.data, brokerId, context, isLoggedIn, brokerPickerVisible]);
+  }, [directory.data, brokerId, context, isLoggedIn, visible, brokerPickerVisible]);
   const shouldFetchBrokerConfig = Boolean(context) && (!isLoggedIn || visible);
   useEffect(() => {
     const currentFlow = getAuthFlowState();
@@ -342,6 +343,7 @@ export function GuestFlowHost() {
       selected: context?.brokerId === server.broker_id && context.apiBase === server.market_api_url,
       onPress: () => {
         if (!brokerPickerVisible || brokerPickerRequest.current !== pickerRequest) return;
+        failedGuestBrokersRef.current.delete(server.broker_id.trim().toLowerCase());
         closeBrokerPicker();
         if (!beginAuthBrokerSelection()) return;
         const attempt = getAuthFlowState().attempt;
@@ -366,6 +368,7 @@ export function GuestFlowHost() {
         onSelectBroker={row => {
           const attempt = flow.attempt;
           if (!isAuthAttemptCurrent(attempt)) return;
+          failedGuestBrokersRef.current.delete(row.broker_id.trim().toLowerCase());
           void selectGuestBroker(row).catch(error => {
             if (isAuthAttemptCurrent(attempt)) setLocalError(error instanceof Error ? error.message : 'Broker selection could not be completed.');
           });

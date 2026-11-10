@@ -91,9 +91,12 @@ const fetchAccountDealsWithLoginFallback = async (
   login: number | undefined,
   from?: number,
   to?: number,
+  onProgress?: (partial: DealHistoryResult) => void,
 ): Promise<DealHistoryResult> => {
   try {
-    const result = await fetchAccountDealHistory({ from, to });
+    const result = onProgress
+      ? await fetchAccountDealHistory({ from, to, onProgress })
+      : await fetchAccountDealHistory({ from, to });
     return { ...result, deals: filterDealsByTimeRange(result.deals, from, to) };
   } catch (accountError) {
     // Corrupt successful responses must not be disguised by a limited fallback.
@@ -122,6 +125,7 @@ const fetchAccountDealsWithLoginFallback = async (
  * Polls every 10 seconds (deals change less often than live positions).
  */
 export function useAccountDealsQuery(options: PollingQueryOptions = {}) {
+  const queryClient = useQueryClient();
   const session = useActiveBrokerQuerySession();
   const cacheNamespace = getSessionQueryCacheNamespace(session);
   const resolvedLogin = useResolvedTradingLogin();
@@ -137,17 +141,54 @@ export function useAccountDealsQuery(options: PollingQueryOptions = {}) {
   const to = toMs != null ? Math.ceil((toMs + 1) / 1000) : undefined;
 
   const enabled = Boolean(session) && (options.enabled ?? true);
+  const queryKey = buildAccountDealsQueryKey(cacheNamespace, login, from, to);
 
   const query = useQuery({
-    queryKey: buildAccountDealsQueryKey(cacheNamespace, login, from, to),
+    queryKey,
     queryFn: () => runSessionBoundQuery(
       cacheNamespace,
-      () => fetchAccountDealsWithLoginFallback(login, from, to),
+      async () => {
+        if (from === undefined && to === undefined) {
+          const previous =
+            queryClient.getQueryData?.<DealHistoryResult>(queryKey) ??
+            queryClient.getQueryData?.<DealHistoryResult>(getChartDealsQueryKey(cacheNamespace, login));
+          const refreshFrom = getChartDealsRefreshFrom(previous);
+          if (refreshFrom !== undefined && previous) {
+            const incoming = await fetchAccountDealsWithLoginFallback(login, refreshFrom);
+            const merged = mergeChartDealHistory(previous, incoming);
+            queryClient.setQueryData?.(getChartDealsQueryKey(cacheNamespace, login), merged);
+            return merged;
+          }
+        }
+        const result = await fetchAccountDealsWithLoginFallback(login, from, to, (partial) => {
+          if (partial.deals.length > 0) {
+            queryClient.setQueryData?.(queryKey, {
+              ...partial,
+              deals: filterDealsByTimeRange(partial.deals, from, to),
+            });
+          }
+        });
+        if (from === undefined && to === undefined && result.deals.length > 0) {
+          queryClient.setQueryData?.(getChartDealsQueryKey(cacheNamespace, login), result);
+        }
+        return result;
+      },
     ),
+    placeholderData: (previousData) => {
+      if (previousData) return previousData;
+      const cachedChartDeals = queryClient.getQueryData?.<DealHistoryResult>(
+        getChartDealsQueryKey(cacheNamespace, login),
+      );
+      if (!cachedChartDeals) return undefined;
+      return {
+        ...cachedChartDeals,
+        deals: filterDealsByTimeRange(cachedChartDeals.deals, from, to),
+      };
+    },
     enabled,
     refetchInterval: resolvePollingRefetchInterval(enabled, 10_000, options.refetchInterval),
     refetchOnMount: options.refetchOnMount,
-    staleTime: options.staleTime,
+    staleTime: options.staleTime ?? 15_000,
     subscribed: options.subscribed,
   });
   return { ...query, data: query.data?.deals, historyComplete: query.data?.complete, historyIncompleteReason: query.data?.reason };

@@ -27,7 +27,20 @@ export function deriveClosedPositionsFromDeals(deals: Deal[] | undefined | null)
     return [];
   }
 
-  const entryInDeals = deals.filter((deal) => deal.entry === 'entry_in');
+  const entryOutDeals = deals.filter((deal) => deal.entry === 'entry_out');
+  if (entryOutDeals.length === 0) {
+    return [];
+  }
+  entryOutDeals.sort(dealTimeAsc);
+
+  const closedSymbols = new Set<string>();
+  for (const out of entryOutDeals) {
+    closedSymbols.add(out.symbol);
+  }
+
+  const entryInDeals = deals.filter(
+    (deal) => deal.entry === 'entry_in' && closedSymbols.has(deal.symbol),
+  );
 
   // Primary pairing key: position_ticket. Non-consuming (a single open backs
   // every partial close of the position), and the earliest entry_in wins so we
@@ -49,6 +62,7 @@ export function deriveClosedPositionsFromDeals(deals: Deal[] | undefined | null)
   // row regardless of symbol. FIFO within a symbol is the standard convention
   // when no position id links the open and close executions.
   const openQueueBySymbol = new Map<string, Deal[]>();
+  const openQueueCursorBySymbol = new Map<string, number>();
   for (const deal of entryInDeals.filter((d) => !hasUsablePositionTicket(d)).sort(dealTimeAsc)) {
     const queue = openQueueBySymbol.get(deal.symbol);
     if (queue) queue.push(deal);
@@ -63,14 +77,19 @@ export function deriveClosedPositionsFromDeals(deals: Deal[] | undefined | null)
       if (byTicket && byTicket.symbol === out.symbol) return byTicket;
     }
     const queue = openQueueBySymbol.get(out.symbol);
-    if (queue && queue.length > 0) return queue.shift();
+    if (!queue) return undefined;
+    const cursor = openQueueCursorBySymbol.get(out.symbol) ?? 0;
+    if (cursor < queue.length) {
+      openQueueCursorBySymbol.set(out.symbol, cursor + 1);
+      return queue[cursor];
+    }
     return undefined;
   };
 
   const synthesized: ClosedPosition[] = [];
   // Sort closes chronologically so the FIFO fallback pairs the earliest open
   // with the earliest close deterministically.
-  for (const deal of deals.filter((d) => d.entry === 'entry_out').sort(dealTimeAsc)) {
+  for (const deal of entryOutDeals) {
     const open = resolveOpenDeal(deal);
 
     // The entry_in deal's action determines the position direction:

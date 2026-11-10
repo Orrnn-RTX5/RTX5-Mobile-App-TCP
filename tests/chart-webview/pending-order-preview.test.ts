@@ -121,7 +121,7 @@ test('persisted pending labels send a scoped edit action and bypass chart gestur
   }
 });
 
-test('pending Buy Limit and Sell Limit stay orange, with exact guide prices after pan', () => {
+test('pending Buy Limit and Sell Limit use Buy/Sell colors, with exact guide prices after pan', () => {
   const runtime = createRuntime();
   const messages: unknown[] = [];
   runtime.context.window = { ReactNativeWebView: { postMessage: (raw: string) => messages.push(JSON.parse(raw)) } };
@@ -135,14 +135,14 @@ test('pending Buy Limit and Sell Limit stay orange, with exact guide prices afte
   })), colors, '#F23645', scope);
   runtime.render(lines);
   for (const [index, line] of lines.entries()) {
-    const pendingColor = '#F59E0B';
+    const pendingColor = index ? '#F23645' : '#2962FF';
     const label = runtime.nodes[`label:anchored:${line.id}`];
     const stroke = runtime.nodes[`line:${line.id}`];
     const badge = runtime.nodes[`box:${line.id}`];
     const y = 200 - line.price;
     assert.equal(label.childNodes.map(node => node.textContent).join(''), `${index ? 'SELL' : 'BUY'} LIMIT 0.003`);
-    assert.equal(label.style.backgroundColor, '#10141C');
-    assert.equal(label.style.border, `1px solid ${pendingColor}`);
+    assert.equal(label.style.backgroundColor, 'transparent');
+    assert.equal(label.style.border, 'none');
     assert.equal(label.childNodes[0].style.color, pendingColor);
     assert.equal(label.style.left, '24px');
     assert.equal(label.style.top, `${y - 12}px`);
@@ -178,7 +178,7 @@ const draft = (type: string, price = 100) => ({
   dragKey: 'entry', lineStyle: 0, lineWidth: 1, labelPlacement: 'line',
 });
 
-test('all six pending drafts render a side-colored solid line, centered ring and exact axis value', () => {
+test('all six pending drafts render a side-colored dotted line, centered ring and exact axis value', () => {
   for (const type of ['Buy Limit', 'Sell Limit', 'Buy Stop', 'Sell Stop', 'Buy Stop Limit', 'Sell Stop Limit']) {
     const runtime = createRuntime();
     const line = draft(type);
@@ -188,7 +188,7 @@ test('all six pending drafts render a side-colored solid line, centered ring and
     const ring = runtime.nodes[`line:pending-handle:${line.id}`];
     const box = runtime.nodes[`box:${line.id}`];
     assert.equal(stroke.style.top, '100px');
-    assert.equal(stroke.style.borderTop, `1px solid ${line.color}`);
+    assert.equal(stroke.style.borderTop, `1px dotted ${line.color}`);
     assert.equal(label.textContent, line.title);
     assert.equal(label.style.left, '24px');
     assert.equal(label.style.top, '86px');

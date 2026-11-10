@@ -11,7 +11,12 @@ import { useUserPreferences } from '../state/userPreferences';
 import { getAccountDetailQueryKey } from '../query/accounts';
 import { getAccountSummaryQueryKey } from '../query/account';
 import { getOrdersByLoginQueryKey } from '../query/orders';
+import { normalizeOrderHistoryRow } from '../api/orders/orderHistory';
 import { getMarketStatusQueryKey } from '../query/marketStatus';
+import {
+  hydrateAndPrewarmTradeHistory,
+  hydratePersistedTradeHistorySnapshot,
+} from './tradeHistoryPrewarm';
 import { fetchInstrumentCatalogResponse, primeInstrumentMetaCacheFromCatalogPayload } from '../api/instruments';
 import { extractMarketSymbols } from '../domain/marketSymbols';
 import { normalizeMarketStatusListPayload } from '../api/marketStatus';
@@ -268,6 +273,12 @@ function startBootstrapRequest(
   const encodedAccountLogin = encodeURIComponent(accountLogin);
   const cacheNamespace = sessionCapture.session.cacheNamespace;
   const accountEnvironmentRefresh = beginAccountEnvironmentRefresh(activeProvenance);
+  hydratePersistedTradeHistorySnapshot(
+    sessionCapture.session.brokerId,
+    accountLogin,
+    cacheNamespace,
+    activeProvenance,
+  );
 
   const state = useUserPreferences.getState();
   if (state.isLoggedIn && state.accountDetails?.credentials?.accessToken) {
@@ -336,9 +347,14 @@ function startBootstrapRequest(
   const ordersPromise = accountLogin
     ? requestJson(`/orders/${encodedAccountLogin}`).then((result) =>
       commitBootstrapResponse(result, cacheNamespace, (orders) => {
+        const rawOrders = unwrapArray(orders);
         appQueryClient.setQueryData(
           getOrdersByLoginQueryKey(cacheNamespace, Number(accountLogin)),
-          unwrapArray(orders),
+          rawOrders,
+        );
+        appQueryClient.setQueryData(
+          [...getOrdersByLoginQueryKey(cacheNamespace, Number(accountLogin)), undefined, undefined],
+          rawOrders.map(normalizeOrderHistoryRow),
         );
         return orders;
       }))
@@ -382,6 +398,12 @@ function startBootstrapRequest(
     instrumentsPromise,
     marketStatusPromise,
   ]).then(([me, accounts, positions, orders, instruments, marketStatus]) => {
+    hydrateAndPrewarmTradeHistory(
+      sessionCapture.session.brokerId,
+      accountLogin,
+      cacheNamespace,
+      activeProvenance,
+    );
     recordMarketDataEvent('bootstrap_gate', {
       outcome: 'completed',
       brokerId: sessionCapture.session.brokerId,

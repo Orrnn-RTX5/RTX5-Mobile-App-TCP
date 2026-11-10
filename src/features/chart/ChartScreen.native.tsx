@@ -5168,6 +5168,65 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   const handleOpenChartTradeTpStepper = useCallback(() => {
     handleOpenChartTradeStopStepper('tp');
   }, [handleOpenChartTradeStopStepper]);
+  const handleStepChartTradeStopLevel = useCallback((kind: 'sl' | 'tp', direction: -1 | 1) => {
+    if (!hasTradingSession()) return;
+    const isDirectMarketProtection =
+      chartDirectProtectionActive &&
+      !isPendingChartOrderType(chartTradeOrderType);
+    const positionTarget =
+      isPendingChartOrderType(chartTradeOrderType) || isDirectMarketProtection
+        ? null
+        : resolveSingleChartPositionStopTarget();
+    const enabled = kind === 'sl' ? chartTradeSlEnabled : chartTradeTpEnabled;
+    const currentPrice = kind === 'sl' ? chartTradeSlPrice : chartTradeTpPrice;
+    const step = chartProtectionTickSize > 0 ? chartProtectionTickSize : (chartPointSize > 0 ? chartPointSize * 10 : 0.1);
+    let nextPrice: number;
+    if (!enabled || !Number.isFinite(currentPrice) || currentPrice <= 0) {
+      const baseEntry = isPendingChartOrderType(chartTradeOrderType)
+        ? pendingEntryPrice(normalizePendingOrderType(chartTradeOrderType) ?? '', chartTradePrice, chartTradeStopLimitPrice)
+        : positionTarget
+          ? roundTradePrice(Number(positionTarget.openPrice))
+          : resolveChartTradeEntryPrice(chartTradeOrderType);
+      const side = positionTarget?.side ?? getChartOrderSide(chartTradeOrderType);
+      nextPrice = resolveChartVisibleStopPreviewPrice(kind, baseEntry, side);
+    } else {
+      nextPrice = roundTradePrice(Math.max(step, currentPrice + direction * step));
+    }
+    if (!Number.isFinite(nextPrice) || nextPrice <= 0) return;
+    setChartShowOnChartItem('slTpLevels', true);
+    if (kind === 'sl') {
+      setChartTradeSlEnabled(true);
+      setChartTradeSlPrice(nextPrice);
+      if (positionTarget) {
+        const currentTp = chartTradeTpEnabled && chartTradeTpPrice > 0 ? chartTradeTpPrice : 0;
+        commitChartTradeSheetStopsForPosition(positionTarget, nextPrice, currentTp);
+      }
+    } else {
+      setChartTradeTpEnabled(true);
+      setChartTradeTpPrice(nextPrice);
+      if (positionTarget) {
+        const currentSl = chartTradeSlEnabled && chartTradeSlPrice > 0 ? chartTradeSlPrice : 0;
+        commitChartTradeSheetStopsForPosition(positionTarget, currentSl, nextPrice);
+      }
+    }
+  }, [
+    chartDirectProtectionActive,
+    chartPointSize,
+    chartProtectionTickSize,
+    chartTradeOrderType,
+    chartTradePrice,
+    chartTradeSlEnabled,
+    chartTradeSlPrice,
+    chartTradeStopLimitPrice,
+    chartTradeTpEnabled,
+    chartTradeTpPrice,
+    commitChartTradeSheetStopsForPosition,
+    resolveChartTradeEntryPrice,
+    resolveChartVisibleStopPreviewPrice,
+    resolveSingleChartPositionStopTarget,
+    roundTradePrice,
+    setChartShowOnChartItem,
+  ]);
   const handleCommitChartStepperValue = useCallback((next: number) => {
     const kind = chartStepperEditor?.kind;
     if (kind === 'price') {
@@ -6126,9 +6185,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         : 'tp';
 
     if (isPendingChartOrderType(chartTradeOrderType)) {
+      const pendingTriggerPrice =
+        Number.isFinite(chartTradePrice) && chartTradePrice > 0
+          ? chartTradePrice
+          : entryPrice;
       previewLines.push({
         id: 'chart-trade-entry-preview',
-        price: entryPrice,
+        price: pendingTriggerPrice,
         color: pendingEntryColor,
         lineWidth: 1,
         lineStyle: CHART_LINE_STYLE.Dashed,
@@ -8849,6 +8912,27 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     publishChartLiveOhlc(next?.candle ?? null);
     return next;
   }, [chartDataContextSig, chartTimeframe, publishChartLiveOhlc]);
+  const resolveHasCanonicalHistoryCandles = useCallback(() => {
+    if (chartHasHistoryCandles) {
+      return true;
+    }
+    if (isPublicDemoMarket) {
+      return sanitizedBackendCandles.length > 0;
+    }
+    const engineCandles = liveCandlesEngine.getCandles(chartSymbol, chartTimeframe);
+    return engineCandles.some(
+      (candle) =>
+        candle.source === 'history' ||
+        candle.source === 'rest' ||
+        candle.closed === true,
+    );
+  }, [
+    chartHasHistoryCandles,
+    chartSymbol,
+    chartTimeframe,
+    isPublicDemoMarket,
+    sanitizedBackendCandles.length,
+  ]);
   const readCurrentProjectedChartCandles = useCallback(() => {
     const canonicalCandles = readRenderableCanonicalCandles();
     const baseCandles = resolveContextScopedChartCandles(
@@ -8859,6 +8943,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         candles: candlesRef.current,
       },
     );
+    const hasCanonicalHistoryCandles = resolveHasCanonicalHistoryCandles();
     const exactQuote = readExactChartQuoteForScope(
       chartTradeDisplayQuoteScopeKey,
       retainedChartTradeDisplayQuoteRef.current,
@@ -8874,15 +8959,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       chartLiveTickAccumulatorRef.current,
       chartDataContextSig,
     );
-    return { exactQuote, projection, hasHistoryCandles: chartHasHistoryCandles };
+    return { exactQuote, projection, hasHistoryCandles: hasCanonicalHistoryCandles };
   }, [
     accumulateCurrentChartBid,
     chartDataContextSig,
-    chartHasHistoryCandles,
     chartTradeDisplayQuoteScopeKey,
     isChartMarketClosed,
     publishChartLiveOhlc,
     readRenderableCanonicalCandles,
+    resolveHasCanonicalHistoryCandles,
   ]);
   const chartCandleFrontendPaintRef = useRef<{
     availableAt: number;
@@ -9836,6 +9921,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
     const paintCanonicalLiveTick = (allowUnchangedSnapshot = false) => {
       const canonicalCandles = readRenderableCanonicalCandles();
+      const hasCanonicalHistoryCandles = resolveHasCanonicalHistoryCandles();
       const exactQuote = readExactChartQuoteForScope(
         chartTradeDisplayQuoteScopeKey,
         retainedChartTradeDisplayQuoteRef.current,
@@ -9892,7 +9978,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         chartDataContextSig,
         pendingHistorylessBootstrap.snapshot,
         nextSnapshot,
-        chartHasHistoryCandles,
+        hasCanonicalHistoryCandles,
       );
       const usableHistoryPaintAlreadyPending =
         resetForHistorylessBootstrap
@@ -9904,7 +9990,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         // Do not replace the reset-owning token while its paint is in flight.
         return;
       }
-      const resetVisibleRange = resetForClosedMarketClamp || resetForHistorylessBootstrap;
+      const resetForInitialEmptyCanvas =
+        previousSnapshot.length === 0 && nextSnapshot.length > 0;
+      const resetVisibleRange =
+        resetForClosedMarketClamp ||
+        resetForHistorylessBootstrap ||
+        resetForInitialEmptyCanvas;
       const updateMode = getChartSeriesUpdateMode(renderedSeriesSnapshotRef.current, nextSnapshot);
       if (
         updateMode !== 'incremental' &&
@@ -9954,7 +10045,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           }
           issuedPaintToken = issueChartDataPaintToken(
             chartDataContextSig,
-            chartHasHistoryCandles,
+            hasCanonicalHistoryCandles,
           );
           fullReloadScript = `
             if (typeof updateChartData === 'function') {
@@ -9979,7 +10070,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           retainChartDataPaintRetryScript(issuedPaintToken, chartPaintTransaction);
         }
         webViewRef.current.injectJavaScript(chartPaintTransaction);
-        if (!chartHasHistoryCandles) {
+        if (!hasCanonicalHistoryCandles) {
           historylessBootstrapViewportRef.current = {
             contextKey: chartDataContextSig,
             snapshot: nextSnapshot,
@@ -10128,6 +10219,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     retainChartDataPaintRetryScript, retainCurrentChartCandles,
     publishChartLiveOhlc,
     readRenderableCanonicalCandles,
+    resolveHasCanonicalHistoryCandles,
 
     shouldDeferOutgoingChartContextFullReplacement,
   ]);
@@ -10164,6 +10256,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         candles: candlesRef.current,
       },
     );
+    const hasCanonicalHistoryCandles = resolveHasCanonicalHistoryCandles();
     const replacementExactQuote = readExactChartQuoteForScope(
       chartTradeDisplayQuoteScopeKey,
       retainedChartTradeDisplayQuoteRef.current,
@@ -10181,7 +10274,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     );
     const renderableCandles = replacementProjection.candles;
     const contextChanged = renderedDataContextSigRef.current !== chartDataContextSig;
-    if (retainPreviousChartSurface && !chartHasHistoryCandles) {
+    if (retainPreviousChartSurface && !hasCanonicalHistoryCandles) {
       // An empty/quote-only target must not erase the confirmed Android canvas.
       // Its header keeps the painted timeframe until exact history replaces it.
       return;
@@ -10246,8 +10339,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       chartDataContextSig,
       pendingHistorylessBootstrap.snapshot,
       nextSnapshot,
-      chartHasHistoryCandles,
+      hasCanonicalHistoryCandles,
     );
+    const resetForInitialEmptyCanvas =
+      previousSnapshot.length === 0 && nextSnapshot.length > 0;
     const usableHistoryPaintAlreadyPending =
       resetForHistorylessBootstrap
       && pendingChartDataPaintRef.current.confirmsUsableChart
@@ -10307,7 +10402,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           }
           issuedPaintToken = issueChartDataPaintToken(
             chartDataContextSig,
-            chartHasHistoryCandles,
+            hasCanonicalHistoryCandles,
           );
           if (typeof __DEV__ !== 'undefined' && __DEV__ && CHART_BRIDGE_DEBUG) {
             console.log('[CHART-BRIDGE] inject_updateChartData', {
@@ -10318,7 +10413,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           }
           const chartPaintTransaction = `
             updateChartData(${JSON.stringify(mapped)}, {
-              resetVisibleRange: ${contextChanged || resetForClosedMarketClamp || resetForHistorylessBootstrap},
+              resetVisibleRange: ${contextChanged || resetForClosedMarketClamp || resetForHistorylessBootstrap || resetForInitialEmptyCanvas},
               dataContextSig: ${JSON.stringify(chartDataContextSig)},
               paintToken: ${JSON.stringify(issuedPaintToken)}
             });
@@ -10357,7 +10452,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }
 
     if (didInject) {
-      if (!chartHasHistoryCandles) {
+      if (!hasCanonicalHistoryCandles) {
         historylessBootstrapViewportRef.current = {
           contextKey: chartDataContextSig,
           snapshot: nextSnapshot,
@@ -10394,6 +10489,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     issueChartDataPaintToken,
     publishChartLiveOhlc,
     readRenderableCanonicalCandles,
+    resolveHasCanonicalHistoryCandles,
     retainChartDataPaintRetryScript, retainCurrentChartCandles,
     retainPreviousChartSurface,
     shouldDeferOutgoingChartContextFullReplacement,
@@ -11546,6 +11642,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         onToggleSlLock: handleToggleChartTradeSlLock,
         onOpenTpStepper: handleOpenChartTradeTpStepper,
         onToggleTpLock: handleToggleChartTradeTpLock,
+        onStepStopLevel: handleStepChartTradeStopLevel,
         onOpenExpirationMenu: handleOpenChartExpirationMenu,
         onChangePendingExpiration: (mode: PendingTimeInForce, expiry: number | null) => {
           setChartPendingTimeInForce(mode); setChartPendingExpiry(expiry);
@@ -11848,7 +11945,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                     if (width <= 0 || height <= 0) {
                       return;
                     }
-                    if (!isScreenFocused) {
+                    const needsInitialBackgroundBounds =
+                      lastChartViewportSizeRef.current.width <= 0 ||
+                      lastChartViewportSizeRef.current.height <= 0;
+                    if (!isScreenFocused && !needsInitialBackgroundBounds) {
                       return;
                     }
                     const freezeViewportResize =
@@ -11860,7 +11960,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                     }
                     setChartTapMenuBounds({ width, height });
                     scheduleChartViewportResize(width, height, true);
-                    syncChartViewportFrame();
+                    if (isScreenFocused) {
+                      syncChartViewportFrame();
+                    }
                   }}
                 >
                   {shouldShowChartLoadingOverlay && (
@@ -12122,14 +12224,19 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                                   }
                                 } else if (!usableHistoryPaintAlreadyPending) {
                                   const mapped = readyMappedRenkoData ?? buildMappedData(readyCandles);
+                                  const resetForReadyEmptyCanvas =
+                                    renderedSeriesSnapshotRef.current.length === 0
+                                    && readySnapshot.length > 0;
+                                  const readyResetVisibleRange =
+                                    resetForHistorylessBootstrap || resetForReadyEmptyCanvas;
                                   readyPaintToken = issueChartDataPaintToken(
                                     chartDataContextSig,
                                     readyHasHistoryCandles,
                                   );
                                   const readyChartPaintTransaction = `
                                    updateChartData(${JSON.stringify(mapped)}, {
-                                     preserveVisibleLogicalSpan: ${!resetForHistorylessBootstrap},
-                                     resetVisibleRange: ${resetForHistorylessBootstrap},
+                                     preserveVisibleLogicalSpan: ${!readyResetVisibleRange},
+                                     resetVisibleRange: ${readyResetVisibleRange},
                                      dataContextSig: ${JSON.stringify(chartDataContextSig)},
                                      paintToken: ${JSON.stringify(readyPaintToken)}
                                    });

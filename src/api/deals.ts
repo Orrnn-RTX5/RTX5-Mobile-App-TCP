@@ -117,6 +117,7 @@ export const fetchAccountDealHistory = async (
     to?: number;
     maxPages?: number;
     fetchPage?: AccountDealsPageFetcher;
+    onProgress?: (partial: DealHistoryResult) => void;
   }> = {},
 ): Promise<DealHistoryResult> => {
   const fetchPage = options.fetchPage ?? dealsApi.getAccountDeals;
@@ -125,7 +126,7 @@ export const fetchAccountDealHistory = async (
   const deals: Deal[] = [];
   const seenSignatures = new Set<string>();
   let offset = 0;
-  const result = (complete: boolean, reason: DealHistoryResult['reason'] = null): DealHistoryResult => ({ deals, complete, reason, fullFetchedAt: Date.now() });
+  const result = (complete: boolean, reason: DealHistoryResult['reason'] = null): DealHistoryResult => ({ deals: deals.slice(), complete, reason, fullFetchedAt: Date.now() });
 
   for (let page = 0; page < maxPages; page += 1) {
     const rows = readDealsPayload(await fetchPage(ACCOUNT_DEALS_PAGE_SIZE, offset, options.from, options.to));
@@ -135,6 +136,9 @@ export const fetchAccountDealHistory = async (
     seenSignatures.add(signature);
     deals.push(...rows);
     if (rows.length < ACCOUNT_DEALS_PAGE_SIZE) return result(true);
+    if (page === 0) {
+      options.onProgress?.(result(false));
+    }
     offset += rows.length;
   }
 

@@ -229,18 +229,68 @@ export function ChartPropertiesScreen({
   const chartColorScheme = useUserPreferences((s) => s.chartColorScheme);
   const setChartColorScheme = useUserPreferences((s) => s.setChartColorScheme);
   const setChartColor = useUserPreferences((s) => s.setChartColor);
+  const setPriceSource = useUserPreferences((s) => s.setPriceSource);
   const resolvedChartColors = useMemo(
     () => resolveChartColorsForTheme(chartColors, chartColorScheme, isDark),
     [chartColors, chartColorScheme, isDark],
   );
+  const effectiveColorScheme = useMemo<ChartColorScheme>(() => {
+    if (chartColorScheme !== 'custom') {
+      return chartColorScheme;
+    }
+    const compareColor = (value?: string) =>
+      typeof value === 'string' ? value.trim().toLowerCase().replace(/\s+/g, '') : '';
+    const keysToCompare: Array<keyof ChartColorsConfig> = [
+      'background',
+      'foreground',
+      'grid',
+      'candlesUptrend',
+      'candlesDowntrend',
+      'hollowBody',
+      'lineBody',
+    ];
+    const presetKeys: Array<Exclude<ChartColorScheme, 'custom'>> = [
+      'green_on_black',
+      'black_on_white',
+      'yellow_on_black',
+    ];
+    for (const presetKey of presetKeys) {
+      const presetResolved = resolveChartColorsForTheme(
+        CHART_COLOR_SCHEME_PRESETS[presetKey].colors,
+        presetKey,
+        isDark,
+      );
+      if (
+        keysToCompare.every(
+          (key) => compareColor(resolvedChartColors[key]) === compareColor(presetResolved[key]),
+        )
+      ) {
+        return presetKey;
+      }
+    }
+    return 'custom';
+  }, [chartColorScheme, isDark, resolvedChartColors]);
 
   const [schemeModalOpen, setSchemeModalOpen] = useState(false);
+  const [sourceModalOpen, setSourceModalOpen] = useState(false);
+  const [visibleCandleCount, setVisibleCandleCount] = useState<number | null>(null);
+  const [previewViewportCommand, setPreviewViewportCommand] = useState<
+    Readonly<{ revision: number; type: 'resetViewport' }> | undefined
+  >(undefined);
   const [activeColorKey, setActiveColorKey] = useState<keyof ChartColorsConfig | null>(null);
   const [draftColor, setDraftColor] = useState('');
   const livePickerFrameRef = useRef<number | null>(null);
   const pendingPickerDraftRef = useRef<string | null>(null);
   const backNavigationStartedRef = useRef(false);
+  const scrollViewRef = useRef<ScrollView | null>(null);
   const timeframePickerHostRef = useRef<ChartPropertiesTimeframePickerHostHandle>(null);
+
+  const lockOuterScroll = useCallback(() => {
+    scrollViewRef.current?.setNativeProps({ scrollEnabled: false });
+  }, []);
+  const unlockOuterScroll = useCallback(() => {
+    scrollViewRef.current?.setNativeProps({ scrollEnabled: true });
+  }, []);
   const colorEditorOpen = activeColorKey !== null;
   // A hosted destination exists only after the user selects it and mounts
   // behind Chart Preferences for its first layout. Prime the direct quote
@@ -287,6 +337,17 @@ export function ChartPropertiesScreen({
   // Direct per-symbol ticks keep the Bid and Spread preview cards live without waiting on the delayed chart preview.
   const liveQuote = useLiveSymbolQuote(chartSymbol, quoteActive, 0);
   const { candles } = useLiveCandles(chartSymbol, chartTimeframe, previewActive);
+
+  useEffect(() => {
+    setVisibleCandleCount(null);
+  }, [chartSymbol, chartTimeframe, chartVisualType]);
+
+  const handleResetPreviewViewport = useCallback(() => {
+    setPreviewViewportCommand((current) => ({
+      revision: (current?.revision ?? 0) + 1,
+      type: 'resetViewport',
+    }));
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -401,10 +462,29 @@ export function ChartPropertiesScreen({
         { label: 'C', value: formatQuote(previewLiveCandle.close) },
       ]
     : [];
+  const resolvedVisibleCandleCount =
+    visibleCandleCount !== null && visibleCandleCount > 0
+      ? visibleCandleCount
+      : candles.length;
   const previewFooterItems = [
-    `${t('Scheme')}: ${t(SCHEME_OPTIONS.find((option) => option.key === chartColorScheme)?.label ?? 'Custom')}`,
-    `${t('Source')}: ${priceSource === 'bid' ? t('Bid price') : t('Ask price')}`,
-    `${t('Candles')}: ${candles.length}`,
+    {
+      key: 'scheme',
+      label: `${t('Scheme')}: ${t(SCHEME_OPTIONS.find((option) => option.key === effectiveColorScheme)?.label ?? 'Custom')}`,
+      showChevron: true,
+      onPress: () => setSchemeModalOpen(true),
+    },
+    {
+      key: 'source',
+      label: `${t('Source')}: ${priceSource === 'bid' ? t('Bid price') : t('Ask price')}`,
+      showChevron: true,
+      onPress: () => setSourceModalOpen(true),
+    },
+    {
+      key: 'candles',
+      label: `${t('Candles')}: ${resolvedVisibleCandleCount}`,
+      showChevron: false,
+      onPress: handleResetPreviewViewport,
+    },
   ];
   const previewDisplay = useMemo(
     () => ({
@@ -524,6 +604,7 @@ export function ChartPropertiesScreen({
         </View>
       </View>
       <ScrollView
+        ref={scrollViewRef}
         keyboardShouldPersistTaps="always"
         canCancelContentTouches={Platform.OS === 'ios'} style={styles.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
 
@@ -532,10 +613,6 @@ export function ChartPropertiesScreen({
             <View>
               <Text style={styles.previewTitle}>{t('Live chart preview')}</Text>
               <Text style={styles.previewSub}>{t('Chart colors with live updates.')}</Text>
-            </View>
-            <View style={styles.liveBadge}>
-              <View style={styles.liveDot} />
-              <Text style={styles.liveBadgeText}>{t('Live')}</Text>
             </View>
           </View>
 
@@ -584,8 +661,13 @@ export function ChartPropertiesScreen({
                 <View style={styles.previewMetaOhlc}>
                   {previewOhlcItems.map((item) => (
                     <View key={item.label} style={styles.previewMetaPair}>
-                      <Text style={styles.previewMetaLabel}>{item.label}</Text>
-                      <Text style={[styles.previewMetaValue, { color: previewIsUp ? resolvedChartColors.candlesUptrend : resolvedChartColors.candlesDowntrend }]}>
+                      <Text numberOfLines={1} style={styles.previewMetaLabel}>{item.label}</Text>
+                      <Text
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.75}
+                        style={[styles.previewMetaValue, { color: previewIsUp ? resolvedChartColors.candlesUptrend : resolvedChartColors.candlesDowntrend }]}
+                      >
                         {item.value}
                       </Text>
                     </View>
@@ -595,34 +677,37 @@ export function ChartPropertiesScreen({
             </View>
           )}
 
-          <View style={[styles.previewChart, { backgroundColor: resolvedChartColors.background }]}>
-            {/* Render the saved production type itself: Area must not fall back
-                to Line, and Renko must not fall back to source candles. */}
+          <View style={[styles.previewChart, { backgroundColor: resolvedChartColors.background }]} onTouchStart={lockOuterScroll} onTouchEnd={unlockOuterScroll} onTouchCancel={unlockOuterScroll}>
             {previewContentReady ? (
               <LiveChartPreview
-                symbol={chartSymbol}
-                timeframe={chartTimeframe}
-                chartType={chartVisualType}
-                priceSource={priceSource}
-                colors={resolvedChartColors}
-                display={previewDisplay}
-                isDark={isDark}
-                active={previewActive}
+                symbol={chartSymbol} timeframe={chartTimeframe} chartType={chartVisualType}
+                priceSource={priceSource} colors={resolvedChartColors} display={previewDisplay}
+                isDark={isDark} active={previewActive}
+                viewportCommand={previewViewportCommand}
+                onVisibleCandleCountChange={setVisibleCandleCount}
               />
             ) : (
-              <View
-                testID="chart-live-preview-placeholder"
-                pointerEvents="none"
-                style={StyleSheet.absoluteFillObject}
-              />
+              <View testID="chart-live-preview-placeholder" pointerEvents="none" style={StyleSheet.absoluteFillObject} />
             )}
           </View>
 
           <View style={styles.previewFooter}>
             {previewFooterItems.map((item) => (
-              <View key={item} style={styles.previewFooterBadge}>
-                <Text style={styles.previewFooterText}>{item}</Text>
-              </View>
+              <Pressable
+                key={item.key}
+                accessibilityRole="button"
+                onPress={item.onPress}
+                style={styles.previewFooterBadge}
+              >
+                <Text style={styles.previewFooterText}>{item.label}</Text>
+                {item.showChevron ? (
+                  <Ionicons
+                    name="chevron-down"
+                    size={12}
+                    color={isDark ? '#94A3B8' : '#64748B'}
+                  />
+                ) : null}
+              </Pressable>
             ))}
           </View>
         </View>
@@ -633,10 +718,13 @@ export function ChartPropertiesScreen({
               <Text style={styles.colorGroupTitle}>{t('SCHEME')}</Text>
               <View style={styles.schemeGrid}>
                 {SCHEME_OPTIONS.map((option) => {
-                  const isActive = option.key === chartColorScheme;
+                  const isActive = option.key === effectiveColorScheme;
                   const presetColors = option.key === 'custom'
                     ? null
                     : CHART_COLOR_SCHEME_PRESETS[option.key].colors;
+                  const schemePreviewBackground = presetColors
+                    ? CHART_COLOR_SCHEME_PRESETS.green_on_black.colors.background
+                    : (isDark ? SETTINGS_DARK_CARD_BACKGROUND : '#F1F5F9');
                   return (
                     <Pressable
                       key={option.key}
@@ -646,7 +734,7 @@ export function ChartPropertiesScreen({
                       {/* Mini chart preview surface */}
                       <View style={[
                         styles.schemePreview,
-                        { backgroundColor: presetColors?.background ?? (isDark ? SETTINGS_DARK_CARD_BACKGROUND : '#F1F5F9') },
+                        { backgroundColor: schemePreviewBackground },
                         isActive && styles.schemePreviewActive,
                       ]}>
                         {presetColors ? (
@@ -755,8 +843,41 @@ export function ChartPropertiesScreen({
                     setSchemeModalOpen(false);
                   }}
                 >
-                  <Text style={[styles.modalRowText, option.key === chartColorScheme && styles.modalRowTextActive]}>{t(option.label)}</Text>
-                  {option.key === chartColorScheme && <Ionicons name="checkmark" size={16} color={T.trading.buy.primary} />}
+                  <Text style={[styles.modalRowText, option.key === effectiveColorScheme && styles.modalRowTextActive]}>{t(option.label)}</Text>
+                  {option.key === effectiveColorScheme && <Ionicons name="checkmark" size={16} color={T.trading.buy.primary} />}
+                </Pressable>
+              ))}
+            </View>
+          </Pressable>
+        </Modal>
+      ) : null}
+
+      {sourceModalOpen ? (
+        <Modal
+          transparent
+          visible
+          animationType="fade"
+          {...OVERLAY_MODAL_PROPS}
+          onRequestClose={() => setSourceModalOpen(false)}
+        >
+          <Pressable style={styles.modalBackdrop} onPress={() => setSourceModalOpen(false)}>
+            <View style={styles.modalCard}>
+              {([
+                { key: 'bid', label: 'Bid price' },
+                { key: 'ask', label: 'Ask price' },
+              ] as const).map((option) => (
+                <Pressable
+                  key={option.key}
+                  style={styles.modalRow}
+                  onPress={() => {
+                    setPriceSource(option.key);
+                    setSourceModalOpen(false);
+                  }}
+                >
+                  <Text style={[styles.modalRowText, option.key === priceSource && styles.modalRowTextActive]}>
+                    {t(option.label)}
+                  </Text>
+                  {option.key === priceSource && <Ionicons name="checkmark" size={16} color={T.trading.buy.primary} />}
                 </Pressable>
               ))}
             </View>
@@ -996,8 +1117,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       marginBottom: 10,
       flexDirection: 'row',
       alignItems: 'center',
-      flexWrap: 'wrap',
-      gap: 8,
+      flexWrap: 'nowrap',
+      gap: 6,
     },
     previewMetaTicker: {
       color: isDark ? '#F8FAFC' : '#0F172A',
@@ -1007,6 +1128,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     },
     previewMetaTickerButton: {
       minHeight: 32,
+      flexShrink: 0,
       flexDirection: 'row',
       alignItems: 'center',
       gap: 4,
@@ -1020,42 +1142,50 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       opacity: 0.72,
     },
     previewMetaOhlc: {
+      flexShrink: 1,
+      minWidth: 0,
       flexDirection: 'row',
       alignItems: 'center',
-      flexWrap: 'wrap',
+      flexWrap: 'nowrap',
+      gap: 6,
       borderRadius: 999,
-      paddingHorizontal: 10,
+      paddingHorizontal: 8,
       paddingVertical: 6,
       backgroundColor: isDark ? 'rgba(148,163,184,0.08)' : 'rgba(148,163,184,0.10)',
       borderWidth: 1,
       borderColor: isDark ? 'rgba(148,163,184,0.14)' : 'rgba(148,163,184,0.16)',
     },
     previewMetaPair: {
+      flexShrink: 1,
+      minWidth: 0,
       flexDirection: 'row',
       alignItems: 'center',
-      marginRight: 10,
-      marginBottom: 2,
     },
     previewMetaLabel: {
       color: isDark ? '#94A3B8' : '#64748B',
-      fontSize: 11,
+      fontSize: 10,
       fontWeight: '600',
-      marginRight: 4,
+      marginRight: 2,
     },
     previewMetaValue: {
-      fontSize: 11,
+      flexShrink: 1,
+      fontSize: 10,
       fontWeight: '600',
+      fontVariant: ['tabular-nums'],
     },
     previewFooter: {
       marginTop: 12,
       flexDirection: 'row',
       flexWrap: 'wrap',
-      gap: 12,
+      gap: 6,
       alignItems: 'center',
     },
     previewFooterBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
       borderRadius: 999,
-      paddingHorizontal: 10,
+      paddingHorizontal: 9,
       paddingVertical: 6,
       backgroundColor: isDark ? 'rgba(148,163,184,0.08)' : 'rgba(148,163,184,0.10)',
       borderWidth: 1,
@@ -1063,7 +1193,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     },
     previewFooterText: {
       color: isDark ? '#94A3B8' : '#64748B',
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: '600',
     },
     panel: {

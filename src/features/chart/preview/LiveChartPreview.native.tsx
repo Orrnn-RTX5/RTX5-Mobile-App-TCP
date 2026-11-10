@@ -77,9 +77,9 @@ const CH_HTML = `
     <script>${RTX5_CUSTOM_CANDLESTICK_SERIES_WEBVIEW_JS}</script>
     <script>${ENHANCED_DRAWING_TOOLS_JS}</script>
     <style>
-      * { margin: 0; padding: 0; box-sizing: border-box; }
-      html, body { width: 100%; height: 100%; overflow: hidden; background: transparent; }
-      #chart { position: relative; width: 100%; height: 100%; }
+      * { margin: 0; padding: 0; box-sizing: border-box; touch-action: none !important; user-select: none; -webkit-user-select: none; }
+      html, body { width: 100%; height: 100%; overflow: hidden; background: transparent; touch-action: none !important; user-select: none; -webkit-user-select: none; }
+      #chart { position: relative; width: 100%; height: 100%; touch-action: none !important; user-select: none; -webkit-user-select: none; }
     </style>
 </head>
 <body>
@@ -135,15 +135,34 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
         );
       }
 
+      var lastChartHostWidth = 0;
+      var lastChartHostHeight = 0;
+
       function resizeChartToHost() {
         if (!chart || !chartHost) return;
-        var width = Math.max(1, Math.floor(chartHost.clientWidth || 0));
-        var height = Math.max(1, Math.floor(chartHost.clientHeight || 0));
+        var rawWidth = Math.floor(chartHost.clientWidth || 0);
+        var rawHeight = Math.floor(chartHost.clientHeight || 0);
+        var width = Math.max(1, rawWidth);
+        var height = Math.max(1, rawHeight);
+        var recoveredFromZeroLayout =
+          (lastChartHostWidth <= 1 || lastChartHostHeight <= 1) &&
+          rawWidth > 1 &&
+          rawHeight > 1;
+        lastChartHostWidth = rawWidth;
+        lastChartHostHeight = rawHeight;
         try { chart.resize(width, height); } catch (_error) {}
         if (
-          window._fullChartParity &&
-          typeof notifyPreviewPriceScaleResized === 'function'
+          recoveredFromZeroLayout &&
+          Array.isArray(window._lastChartData) &&
+          window._lastChartData.length > 0 &&
+          typeof applyPreviewRecentViewport === 'function'
         ) {
+          if (!window._fullChartParity) {
+            try { chart.timeScale().fitContent(); } catch (_error) {}
+          }
+          applyPreviewRecentViewport(window._lastChartData.length);
+        }
+        if (typeof notifyPreviewPriceScaleResized === 'function') {
           try { notifyPreviewPriceScaleResized(); } catch (_error) {}
         }
         if (typeof schedulePreviewRightPriceAxisRefresh === 'function') {
@@ -310,7 +329,10 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
             }
           }
           if (commandType === 'resetViewport') {
-            if (window._fullChartParity && typeof applyPreviewRecentViewport === 'function') {
+            if (!window._fullChartParity) {
+              try { chart.timeScale().fitContent(); } catch (_error) {}
+            }
+            if (typeof applyPreviewRecentViewport === 'function') {
               applyPreviewRecentViewport(window._lastChartData.length);
             } else {
               chart.timeScale().fitContent();
@@ -353,6 +375,8 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
           series = null;
           volumeSeries = null;
           priceLinesArr = [];
+          lastChartHostWidth = 0;
+          lastChartHostHeight = 0;
           window._lastChartData = [];
           window._lastVolumePoint = null;
           window._chartType = chartType;
@@ -411,9 +435,13 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
             if (typeof setPreviewVerticalScrollingLocked === 'function') {
               setPreviewVerticalScrollingLocked(verticalScrollingLocked === true);
             }
-            if (typeof installPreviewPriceScaleInteractions === 'function') {
-              installPreviewPriceScaleInteractions();
+          } else {
+            if (typeof setPreviewVerticalScrollingLocked === 'function') {
+              setPreviewVerticalScrollingLocked(false);
             }
+          }
+          if (typeof installPreviewPriceScaleInteractions === 'function') {
+            installPreviewPriceScaleInteractions();
           }
 
           var priceFormatInfo = {
@@ -499,6 +527,7 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
               applyPreviewRecentViewport(window._lastChartData.length);
             } else {
               try { chart.timeScale().fitContent(); } catch (_error) {}
+              applyPreviewRecentViewport(window._lastChartData.length);
             }
           }
           setPreviewCountdownSeriesContext(dataContextKey, dataGeneration, data);
@@ -518,6 +547,9 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
             dataContextKey,
             dataGeneration
           );
+          if (typeof publishPreviewVisibleCandleCount === 'function') {
+            publishPreviewVisibleCandleCount();
+          }
 
           window.ReactNativeWebView.postMessage(JSON.stringify({
             type: 'CHART_READY',
@@ -529,6 +561,28 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
         }
       }
 
+      function isPreviewTailTickUpdate(previousData, nextData) {
+        if (
+          window._chartType === 'renko' ||
+          !Array.isArray(previousData) ||
+          !Array.isArray(nextData) ||
+          previousData.length === 0 ||
+          nextData.length < previousData.length ||
+          nextData.length - previousData.length > 1
+        ) {
+          return false;
+        }
+        var prevFirst = previousData[0] && previousData[0].time;
+        var nextFirst = nextData[0] && nextData[0].time;
+        if (typeof prevFirst !== 'number' || prevFirst !== nextFirst) {
+          return false;
+        }
+        var checkIndex = Math.max(0, previousData.length - 2);
+        var prevCheck = previousData[checkIndex] && previousData[checkIndex].time;
+        var nextCheck = nextData[checkIndex] && nextData[checkIndex].time;
+        return typeof prevCheck === 'number' && prevCheck === nextCheck;
+      }
+
       function updateChartData(data, dataContextKey, dataGeneration, resetVisibleRange) {
         try {
           if (!acceptPreviewDataContext(dataContextKey, dataGeneration)) return;
@@ -538,6 +592,34 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
             : [];
           var previousVisibleRange = getPreviewVisibleLogicalRangeSnapshot();
           var nextData = Array.isArray(data) ? data.slice() : [];
+          var effectiveResetVisibleRange = Boolean(
+            resetVisibleRange || (previousData.length === 0 && nextData.length > 0)
+          );
+          if (!effectiveResetVisibleRange && isPreviewTailTickUpdate(previousData, nextData)) {
+            window._lastChartData = nextData;
+            if (nextData.length === previousData.length + 1 && nextData.length >= 2) {
+              var priorTick = nextData[nextData.length - 2];
+              series.update(priorTick);
+              updateVolumeSeriesTick(priorTick);
+            }
+            var latestTick = nextData[nextData.length - 1];
+            series.update(latestTick);
+            updateVolumeSeriesTick(latestTick);
+            updatePreviewCountdownSeriesTick(latestTick, dataContextKey, dataGeneration);
+            if (typeof publishPreviewVisibleCandleCount === 'function') {
+              publishPreviewVisibleCandleCount();
+            }
+            if (typeof schedulePreviewRightPriceAxisRefresh === 'function') {
+              schedulePreviewRightPriceAxisRefresh();
+            }
+            if (typeof schedulePreviewAxisDividersRefresh === 'function') {
+              schedulePreviewAxisDividersRefresh();
+            }
+            if (typeof schedulePreviewTradeOverlayRefresh === 'function') {
+              schedulePreviewTradeOverlayRefresh();
+            }
+            return;
+          }
           var expandAreaRecentViewport = shouldExpandPreviewAreaAfterPrepend(
             previousData,
             nextData,
@@ -552,17 +634,30 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
             window._lastChartData
           );
           if (chart && window._lastChartData.length > 0) {
-            if (window._fullChartParity && (resetVisibleRange || expandAreaRecentViewport)) {
+            if (window._fullChartParity && (effectiveResetVisibleRange || expandAreaRecentViewport)) {
               applyPreviewRecentViewport(window._lastChartData.length);
-            } else if (resetVisibleRange) {
+            } else if (effectiveResetVisibleRange) {
               try { chart.timeScale().fitContent(); } catch (_error) {}
+              applyPreviewRecentViewport(window._lastChartData.length);
             } else if (!expandAreaRecentViewport) {
-              restorePreviewPrependedHistoryViewport(
+              var restoredPrepended = restorePreviewPrependedHistoryViewport(
                 previousData,
                 window._lastChartData,
                 previousVisibleRange
               );
+              if (
+                !restoredPrepended &&
+                previousVisibleRange &&
+                typeof chart.timeScale().setVisibleLogicalRange === 'function'
+              ) {
+                try {
+                  chart.timeScale().setVisibleLogicalRange(previousVisibleRange);
+                } catch (_error) {}
+              }
             }
+          }
+          if (typeof publishPreviewVisibleCandleCount === 'function') {
+            publishPreviewVisibleCandleCount();
           }
           if (typeof reapplyPreviewManualPriceScale === 'function') {
             reapplyPreviewManualPriceScale();
@@ -846,6 +941,7 @@ export default function LiveChartPreviewNative({
   viewportCommand,
   overlayPriceLines = [],
   onLatestCandleChange,
+  onVisibleCandleCountChange,
 }: {
   symbol: string;
   timeframe: string;
@@ -882,6 +978,7 @@ export default function LiveChartPreviewNative({
     timeframe: string;
     candle: PreviewSourceCandle | null;
   }>) => void;
+  onVisibleCandleCountChange?: (count: number) => void;
 }) {
   const webViewRef = useRef<WebView>(null);
   const [webViewReady, setWebViewReady] = useState(false);
@@ -1464,6 +1561,14 @@ export default function LiveChartPreviewNative({
               data.dataGeneration === previewDataGeneration
             ) {
               setWebViewReady(true);
+            } else if (
+              data.type === 'PREVIEW_VISIBLE_CANDLES' &&
+              data.dataContextKey === previewDataContextKey &&
+              data.dataGeneration === previewDataGeneration &&
+              typeof data.count === 'number' &&
+              Number.isFinite(data.count)
+            ) {
+              onVisibleCandleCountChange?.(Math.max(0, Math.round(data.count)));
             } else if (data.type === 'PANE_TAP') {
               const gesture = resolveChartWindowPaneGesture(
                 data,

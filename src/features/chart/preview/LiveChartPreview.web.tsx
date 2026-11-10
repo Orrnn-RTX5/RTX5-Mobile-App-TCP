@@ -71,6 +71,11 @@ export default function LiveChartPreviewWeb({
   isDark: boolean;
   chartType?: PreviewChartType;
   active?: boolean;
+  viewportCommand?: Readonly<{
+    revision: number;
+    type: 'scrollToLastBar' | 'resetVerticalScale' | 'resetViewport';
+  }>;
+  onVisibleCandleCountChange?: (count: number) => void;
 }) {
   const chartContainerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);

@@ -47,6 +47,18 @@ export const CH_HTML = `
         transform-origin: top left !important;
         transform: scaleY(0.55) !important;
       }
+      .rtx5-anchored-trade-line[data-rtx5-line-style="dotted"] {
+        border-top-width: 0px !important;
+        border-top-color: transparent !important;
+        box-sizing: content-box !important;
+        height: 2px !important;
+        background-origin: border-box !important;
+        background-clip: border-box !important;
+        background-repeat: repeat-x !important;
+        background-size: 6px 2px !important;
+        transform-origin: center left !important;
+        transform: scaleY(0.85) !important;
+      }
       .rtx5-overlay-trade-label {
         filter: brightness(1.24) saturate(1.15);
       }
@@ -1933,7 +1945,12 @@ export const CH_HTML = `
           postChartReady(initSignature, configSig, dataContextSig);
           return;
         }
-        requestAnimationFrame(function() {
+        var retryDispatched = false;
+        var runPriceScaleHealthRetry = function() {
+          if (retryDispatched) {
+            return;
+          }
+          retryDispatched = true;
           postChartReadyWhenPriceScaleHealthy(
             reason,
             currentAttempt + 1,
@@ -1942,7 +1959,9 @@ export const CH_HTML = `
             configSig,
             dataContextSig
           );
-        });
+        };
+        requestAnimationFrame(runPriceScaleHealthRetry);
+        setTimeout(runPriceScaleHealthRetry, 16);
       }
 
       function isTransparentChartColor(color) {
@@ -7600,8 +7619,16 @@ export const CH_HTML = `
           // that could starve React Navigation and continuously allocate.
           if (_pendingInitRaf === null && _pendingInitRetryCount < MAX_PENDING_INIT_RAF_RETRIES) {
             _pendingInitRetryCount += 1;
-            _pendingInitRaf = requestAnimationFrame(function() {
-              _pendingInitRaf = null;
+            var pendingInitDispatched = false;
+            var flushPendingInit = function() {
+              if (pendingInitDispatched) {
+                return;
+              }
+              pendingInitDispatched = true;
+              if (_pendingInitRaf !== null) {
+                cancelAnimationFrame(_pendingInitRaf);
+                _pendingInitRaf = null;
+              }
               if (_pendingInit) {
                 var pending = _pendingInit;
                 _doInitChart(
@@ -7616,7 +7643,9 @@ export const CH_HTML = `
                   pending.initRequestGeneration
                 );
               }
-            });
+            };
+            _pendingInitRaf = requestAnimationFrame(flushPendingInit);
+            setTimeout(flushPendingInit, 16);
           }
           return;
         }
@@ -8080,7 +8109,12 @@ export const CH_HTML = `
           // before we measure the container. This is the core fix for the
           // "light theme first load" bug — on Android, the WebView container
           // has 0x0 dimensions until the first paint cycle completes.
-          requestAnimationFrame(function() {
+          var initDispatched = false;
+          var runDeferredInitChart = function() {
+            if (initDispatched) {
+              return;
+            }
+            initDispatched = true;
             try {
               if (requestInitGeneration !== chartInitRequestGeneration) {
                 return;
@@ -8099,7 +8133,9 @@ export const CH_HTML = `
             } catch(e) {
               postError('initChart', e);
             }
-          });
+          };
+          requestAnimationFrame(runDeferredInitChart);
+          setTimeout(runDeferredInitChart, 16);
         } catch (e) {
           postError('initChart', e);
         }
@@ -10082,9 +10118,6 @@ export const CH_HTML = `
           lastBidPrice = normalizedPrice;
           lastAskPrice = null;
           marketPriceLinesVisible = lastLivePrice !== null;
-          if (normalizedPrice !== null && normalizedPrice !== previousLivePrice) {
-            lastCappedDefaultPriceRange = null;
-          }
           if (!series) return false;
           if (normalizedPrice === null) {
             bidPriceLine = removeMarketPriceLine(bidPriceLine);
@@ -11727,7 +11760,6 @@ export const CH_HTML = `
           var top = Math.round(item.y - OVERLAY_LABEL_LINE_HEIGHT - OVERLAY_LABEL_LINE_GAP);
           if (isPendingOrderDraftLine(item)) top = Math.round(item.y - OVERLAY_LABEL_LINE_HEIGHT - 2);
           var isPendingEntry = typeof item.id === 'string' && item.id.indexOf('order-entry-') === 0;
-          if (isPendingEntry) top = Math.round(item.y - 12);
           // Open-position price lines stay on their real price coordinate. Close
           // entries may overlap at the default scale; zooming the price scale
           // naturally separates them as its numeric interval becomes finer.
@@ -11784,18 +11816,21 @@ export const CH_HTML = `
           : 'hidden';
         line.style.width = paneWidth + 'px';
         line.style.height = '0px';
-        // Render a thin, crisp dashed trade entry and SL/TP stroke.
+        // Render a thin, crisp trade entry and SL/TP stroke.
         var lineColor = item.color || '#2962FF';
         var isPendingDraft = isPendingOrderDraftLine(item);
-        var borderStyle = (
-          isPendingDraft ||
-          isOpenPositionOverlayLine(item) ||
-          item.lineStyle === 2 ||
-          item.lineStyle === 3 ||
-          (typeof item.id === 'string' && /^(?:sl-|tp-|order-sl-|order-tp-|chart-trade-sl-preview|chart-trade-tp-preview)/.test(item.id))
-        )
-          ? 'dashed'
-          : resolveOverlayDomLineBorderStyle(item.lineStyle);
+        var isPlacedPendingEntry = typeof item.id === 'string' && /^(?:order-entry-|order-stop-limit-)/.test(item.id);
+        var borderStyle = isPendingDraft
+          ? 'dotted'
+          : (
+            isOpenPositionOverlayLine(item) ||
+            isPlacedPendingEntry ||
+            item.lineStyle === 2 ||
+            item.lineStyle === 3 ||
+            (typeof item.id === 'string' && /^(?:sl-|tp-|order-sl-|order-tp-|chart-trade-sl-preview|chart-trade-tp-preview)/.test(item.id))
+          )
+            ? 'dashed'
+            : resolveOverlayDomLineBorderStyle(item.lineStyle);
         line.setAttribute('data-rtx5-line-style', borderStyle);
         line.style.transformOrigin = 'top left';
         // Scale down both dashed (buy/sell/pending entry/SL/TP) and solid trade
@@ -11806,14 +11841,16 @@ export const CH_HTML = `
           effectiveLineWidth + 'px ' +
           borderStyle + ' ' +
           lineColor;
-        var dashedStrokeColor = isOpenPositionOverlayLine(item) && lineColor.toUpperCase() === '#2962FF'
+        var dashedStrokeColor = (isOpenPositionOverlayLine(item) || isPlacedPendingEntry) && lineColor.toUpperCase() === '#2962FF'
           ? '#3B82F6'
-          : (isOpenPositionOverlayLine(item) && (lineColor.toUpperCase() === '#DC2626' || lineColor.toUpperCase() === '#EF4444')
+          : ((isOpenPositionOverlayLine(item) || isPlacedPendingEntry) && (lineColor.toUpperCase() === '#DC2626' || lineColor.toUpperCase() === '#EF4444' || lineColor.toUpperCase() === '#F23645')
             ? '#FF5252'
             : lineColor);
         line.style.backgroundImage = borderStyle === 'dashed'
           ? 'repeating-linear-gradient(to right, ' + dashedStrokeColor + ' 0px, ' + dashedStrokeColor + ' 4px, transparent 4px, transparent 8px)'
-          : 'none';
+          : (borderStyle === 'dotted'
+            ? 'repeating-linear-gradient(to right, ' + dashedStrokeColor + ' 0px, ' + dashedStrokeColor + ' 2.4px, transparent 2.4px, transparent 6px)'
+            : 'none');
         line.style.opacity = '1';
         line.style.pointerEvents = 'none';
         line.style.zIndex = '7';
@@ -12332,17 +12369,17 @@ export const CH_HTML = `
             label.style.top = top + 'px';
             label.style.color = item.labelSideColor || item.color;
             label.style.fontFamily = "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Roboto', 'Segoe UI', Helvetica, Arial, sans-serif";
-            label.style.fontSize = isPendingEntryLabel ? '11px' : hasSplitTradeLabel ? '11.5px' : '11.5px';
+            label.style.fontSize = hasSplitTradeLabel ? '11.5px' : '11.5px';
             label.style.fontWeight = '500';
             label.style.letterSpacing = '0.1px';
             if (isPendingDraftLabel) label.style.fontWeight = '500';
-            label.style.height = isPendingEntryLabel ? '24px' : OVERLAY_LABEL_LINE_HEIGHT + 'px';
-            label.style.lineHeight = isPendingEntryLabel ? '22px' : OVERLAY_LABEL_LINE_HEIGHT + 'px';
-            label.style.boxSizing = isPendingEntryLabel ? 'border-box' : 'content-box';
-            label.style.backgroundColor = isPendingEntryLabel ? (lastChartBackgroundColor || '#FFFFFF') : 'transparent';
-            label.style.border = isPendingEntryLabel ? '1px solid ' + item.color : 'none';
-            label.style.borderRadius = isPendingEntryLabel ? '3px' : '0';
-            label.style.padding = isPendingEntryLabel ? '0 5px' : '0';
+            label.style.height = OVERLAY_LABEL_LINE_HEIGHT + 'px';
+            label.style.lineHeight = OVERLAY_LABEL_LINE_HEIGHT + 'px';
+            label.style.boxSizing = 'content-box';
+            label.style.backgroundColor = 'transparent';
+            label.style.border = 'none';
+            label.style.borderRadius = '0';
+            label.style.padding = '0';
             if (isPendingEntryLabel) {
               label.setAttribute('aria-label', item.text);
               label.setAttribute('title', item.text);

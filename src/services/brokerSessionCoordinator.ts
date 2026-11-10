@@ -515,13 +515,13 @@ export const restoreBrokerSession = (): Promise<BrokerSessionRestoreResult> =>
     // Legacy versions lowercased IDs. Migrate only a unique directory identity
     // whose endpoints still match; stored addresses cannot authorize routing.
     try {
-      const directory = await getBrokerDirectory();
+      const directory = await getBrokerDirectoryForBroker(manifest.brokerId);
       const matches = directory.selectableServers.filter(row => {
         if (row.broker_id.toLowerCase() !== manifest!.brokerId.toLowerCase()) return false;
         try { const verified = createPublicBrokerContext(row); return verified.apiBase === manifest!.apiBase && verified.feedWsBase === manifest!.feedWsBase && verified.feedStatusUrl === manifest!.feedStatusUrl; } catch { return false; }
       });
       if (matches.length !== 1) return failClosed('Stored broker is not uniquely supported by the directory.');
-      await switchTcpBroker(matches[0]);
+      void switchTcpBroker(matches[0]);
       const verified = createPublicBrokerContext(matches[0]);
       if (verified.apiBase !== manifest.apiBase || verified.feedWsBase !== manifest.feedWsBase || verified.feedStatusUrl !== manifest.feedStatusUrl || (verified.endpoints.tradeWsBase ?? '') !== (manifest.tradeWsBase ?? '')) return failClosed('Stored broker endpoints no longer match the directory.');
       const nextManifest = createActiveBrokerSessionManifest({ ...manifest, brokerId: verified.brokerId, configVersion: verified.configVersion });

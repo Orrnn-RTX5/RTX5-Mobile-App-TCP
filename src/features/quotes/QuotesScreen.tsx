@@ -18,7 +18,7 @@ import React, {
   useCallback, useDeferredValue, useEffect, useRef, useMemo, useState, useSyncExternalStore,
 } from 'react';
 import {
-  AccessibilityInfo, Animated, Easing, FlatList, ScrollView, StyleSheet, Text, TextInput, View, Modal, Platform, useWindowDimensions,
+  AccessibilityInfo, Animated, BackHandler, Easing, FlatList, Keyboard, ScrollView, StyleSheet, Text, TextInput, View, Modal, Platform, useWindowDimensions,
   type GestureResponderEvent,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -138,6 +138,12 @@ import {
   presentQuotesSymbolActionSheet,
   type QuotesSymbolActionSheetConfig,
 } from './QuotesSymbolActionSheet';
+import {
+  hideQuotesAddSymbolHost,
+  quotesAddSymbolHostController,
+  showQuotesAddSymbolHost,
+} from './quotesAddSymbolHostController';
+import { scheduleIdleWork } from '../../utils/startupScheduler';
 
 /* ───── Helpers ───── */
 
@@ -1599,45 +1605,56 @@ const resolveSymbolAnalysisBase = (symbol: string) => {
   return classifyCleanSymbol(direct) === 'other' ? withoutLegacySuffix : direct;
 };
 
-const classifyMarketSymbol = (symbol: string): SymbolKind =>
-  classifyCleanSymbol(resolveSymbolAnalysisBase(symbol));
+const classifiedMarketSymbolCache = new Map<string, SymbolKind>();
+const classifyMarketSymbol = (symbol: string): SymbolKind => {
+  const cached = classifiedMarketSymbolCache.get(symbol);
+  if (cached !== undefined) return cached;
+  const resolved = classifyCleanSymbol(resolveSymbolAnalysisBase(symbol));
+  if (classifiedMarketSymbolCache.size > 4_000) {
+    classifiedMarketSymbolCache.clear();
+  }
+  classifiedMarketSymbolCache.set(symbol, resolved);
+  return resolved;
+};
 
+const describedMarketSymbolCache = new Map<string, string>();
 const describeMarketSymbol = (symbol: string): string => {
+  const cached = describedMarketSymbolCache.get(symbol);
+  if (cached !== undefined) return cached;
   const base = resolveSymbolAnalysisBase(symbol);
   const kind = classifyCleanSymbol(base);
+  let resolved: string;
 
   if (kind === 'forex') {
     const baseCode = base.slice(0, 3);
     const quoteCode = base.slice(3, 6);
-    return `${CURRENCY_NAMES[baseCode] ?? baseCode} vs ${CURRENCY_NAMES[quoteCode] ?? quoteCode}`;
-  }
-
-  if (kind === 'metal') {
+    resolved = `${CURRENCY_NAMES[baseCode] ?? baseCode} vs ${CURRENCY_NAMES[quoteCode] ?? quoteCode}`;
+  } else if (kind === 'metal') {
     const metalName = resolveMetalName(base) ?? 'Metal';
     const metalPrefix = base.startsWith('X') ? base.slice(0, 3) : Object.keys(METAL_ALIASES).find((alias) => base.startsWith(alias)) ?? '';
     const quoteCode = metalPrefix ? base.slice(metalPrefix.length) : '';
-    return quoteCode ? `${metalName} vs ${CURRENCY_NAMES[quoteCode] ?? quoteCode}` : `${metalName} Spot`;
-  }
-
-  if (kind === 'crypto') {
+    resolved = quoteCode ? `${metalName} vs ${CURRENCY_NAMES[quoteCode] ?? quoteCode}` : `${metalName} Spot`;
+  } else if (kind === 'crypto') {
     const quotedAsset = splitQuotedAsset(base);
-    if (quotedAsset) {
-      return `${CRYPTO_NAMES[quotedAsset.asset] ?? quotedAsset.asset} / ${CURRENCY_NAMES[quotedAsset.quote] ?? quotedAsset.quote}`;
-    }
+    resolved = quotedAsset
+      ? `${CRYPTO_NAMES[quotedAsset.asset] ?? quotedAsset.asset} / ${CURRENCY_NAMES[quotedAsset.quote] ?? quotedAsset.quote}`
+      : `${fmt.symbol(symbol)} Instrument`;
+  } else if (kind === 'commodity') {
+    if (/(?:BRENT|UKOIL)/.test(base)) resolved = 'CFD based on spot on UK Oil';
+    else if (/(?:WTI|USOIL)/.test(base)) resolved = 'CFD based on spot on US Oil';
+    else if (/(?:NGAS|NATGAS|GAS)/.test(base)) resolved = 'CFD based on spot on Natural Gas';
+    else resolved = 'Commodity CFD';
+  } else if (kind === 'index') {
+    resolved = 'Cash index CFD';
+  } else {
+    resolved = `${fmt.symbol(symbol)} Instrument`;
   }
 
-  if (kind === 'commodity') {
-    if (/(?:BRENT|UKOIL)/.test(base)) return 'CFD based on spot on UK Oil';
-    if (/(?:WTI|USOIL)/.test(base)) return 'CFD based on spot on US Oil';
-    if (/(?:NGAS|NATGAS|GAS)/.test(base)) return 'CFD based on spot on Natural Gas';
-    return 'Commodity CFD';
+  if (describedMarketSymbolCache.size > 4_000) {
+    describedMarketSymbolCache.clear();
   }
-
-  if (kind === 'index') {
-    return 'Cash index CFD';
-  }
-
-  return `${fmt.symbol(symbol)} Instrument`;
+  describedMarketSymbolCache.set(symbol, resolved);
+  return resolved;
 };
 
 const getAddSymbolParentFolder = (folder: AddSymbolFolderKey): AddSymbolFolderKey | null => {
@@ -1731,6 +1748,8 @@ function AddSymbolModal({
   T,
   isDark,
   existingSymbols,
+  hosted = false,
+  prewarmed = false,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -1739,6 +1758,8 @@ function AddSymbolModal({
   isDark: boolean;
   existingSymbols: string[];
   cardBackground?: AnimatedColorValue;
+  hosted?: boolean;
+  prewarmed?: boolean;
 }) {
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
@@ -1746,13 +1767,23 @@ function AddSymbolModal({
   const [folder, setFolder] = useState<AddSymbolFolderKey>('quotes');
   const { data: apiSymbols, isLoading } = useMarketSymbols(visible);
   const addPalette = useMemo(() => getAddSymbolPalette(T, isDark), [T, isDark]);
-  const sheetTranslateY = useRef(new Animated.Value(28)).current;
-  const sheetOpacity = useRef(new Animated.Value(0)).current;
+  const sheetTranslateY = useRef(new Animated.Value(hosted ? 0 : 28)).current;
+  const sheetOpacity = useRef(new Animated.Value(hosted ? 1 : 0)).current;
   const folderTranslateX = useRef(new Animated.Value(0)).current;
   const folderOpacity = useRef(new Animated.Value(1)).current;
   const prevFolderRef = useRef<AddSymbolFolderKey>('quotes');
 
   useEffect(() => {
+    if (hosted) {
+      if (!visible) {
+        if (folder !== 'quotes') setFolder('quotes');
+        if (query !== '') setQuery('');
+        prevFolderRef.current = 'quotes';
+      }
+      sheetTranslateY.setValue(0);
+      sheetOpacity.setValue(1);
+      return;
+    }
     if (!visible) {
       sheetTranslateY.setValue(28);
       sheetOpacity.setValue(0);
@@ -1779,9 +1810,15 @@ function AddSymbolModal({
     ]);
     anim.start();
     return () => anim.stop();
-  }, [sheetOpacity, sheetTranslateY, visible]);
+  }, [folder, hosted, query, sheetOpacity, sheetTranslateY, visible]);
 
   useEffect(() => {
+    if (hosted) {
+      prevFolderRef.current = folder;
+      folderTranslateX.setValue(0);
+      folderOpacity.setValue(1);
+      return;
+    }
     if (!visible || prevFolderRef.current === folder) return;
     const isGoingBack = folder === 'quotes' || folder === 'root';
     prevFolderRef.current = folder;
@@ -1803,7 +1840,7 @@ function AddSymbolModal({
     ]);
     anim.start();
     return () => anim.stop();
-  }, [folder, folderOpacity, folderTranslateX, visible]);
+  }, [folder, folderOpacity, folderTranslateX, hosted, visible]);
 
   const allSymbols = useMemo(
     () => buildAddSymbolCatalog(apiSymbols, existingSymbols),
@@ -1914,16 +1951,26 @@ function AddSymbolModal({
   const activeFolderLabel = folder === 'root' ? t('All symbols') : t(ADD_SYMBOL_FOLDER_LABELS[folder]);
   const activeScopeAdded = countAdded(currentScopeSymbols);
 
-  const handleHeaderBack = () => {
+  const handleHeaderBack = useCallback(() => {
+    Keyboard.dismiss();
     if (parentFolder) {
       setFolder(parentFolder);
       setQuery('');
       return;
     }
     onClose();
-  };
+  }, [onClose, parentFolder]);
 
-  if (!visible) return null;
+  useEffect(() => {
+    if (!hosted || !visible) return undefined;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      handleHeaderBack();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [handleHeaderBack, hosted, visible]);
+
+  if (!visible && (!hosted || !prewarmed)) return null;
 
   const content = (
     <Animated.View
@@ -1935,8 +1982,8 @@ function AddSymbolModal({
           paddingLeft: insets.left,
           paddingRight: insets.right,
           backgroundColor: addPalette.screenBg,
-          opacity: sheetOpacity,
-          transform: [{ translateY: sheetTranslateY }],
+          opacity: hosted ? 1 : sheetOpacity,
+          transform: hosted ? undefined : [{ translateY: sheetTranslateY }],
         },
       ]}
     >
@@ -1945,6 +1992,8 @@ function AddSymbolModal({
           onPress={handleHeaderBack}
           activateOnPressIn
           latencyLabel="quotes.addSymbol.back"
+          activateOnTouchStart
+          unstable_pressDelay={0}
           hitSlop={12}
           style={({ pressed }) => [
             addSymbolStyles.backButton,
@@ -2062,8 +2111,8 @@ function AddSymbolModal({
       <Animated.View
         style={{
           flex: 1,
-          opacity: folderOpacity,
-          transform: [{ translateX: folderTranslateX }],
+          opacity: hosted ? 1 : folderOpacity,
+          transform: hosted ? undefined : [{ translateX: folderTranslateX }],
         }}
       >
       <FlatList
@@ -2072,6 +2121,10 @@ function AddSymbolModal({
         keyboardShouldPersistTaps="always"
         canCancelContentTouches={Platform.OS === 'ios'}
         showsVerticalScrollIndicator={false}
+        initialNumToRender={14}
+        maxToRenderPerBatch={14}
+        windowSize={5}
+        removeClippedSubviews={Platform.OS === 'android'}
         contentContainerStyle={[
           addSymbolStyles.listContent,
           { paddingBottom: Math.max(insets.bottom + 28, 40) },
@@ -2206,6 +2259,10 @@ function AddSymbolModal({
     </Animated.View>
   );
 
+  if (hosted) {
+    return content;
+  }
+
   if (Platform.OS === 'web') {
     return <View style={[StyleSheet.absoluteFill, { zIndex: 1000 }]}>{content}</View>;
   }
@@ -2221,6 +2278,113 @@ function AddSymbolModal({
     </Modal>
   );
 }
+
+const quotesAddSymbolHostStyles = StyleSheet.create({
+  hostRoot: {
+    ...StyleSheet.absoluteFillObject,
+    elevation: 44,
+    zIndex: 44,
+  },
+  layer: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'transparent',
+  },
+  layerHidden: {
+    elevation: 0,
+    opacity: 0,
+    zIndex: 0,
+  },
+  layerVisible: {
+    elevation: 45,
+    opacity: 1,
+    zIndex: 45,
+  },
+});
+
+export const QuotesAddSymbolHost = React.memo(function QuotesAddSymbolHost() {
+  const layerRef = useRef<View | null>(null);
+  const snapshot = useSyncExternalStore(
+    quotesAddSymbolHostController.subscribe,
+    quotesAddSymbolHostController.getSnapshot,
+    quotesAddSymbolHostController.getSnapshot,
+  );
+  const [prewarmed, setPrewarmed] = useState(false);
+  const active = snapshot.visible;
+  const themeActive = active || prewarmed;
+  const T = useTheme({ active: themeActive });
+  const isDark = useIsDarkTheme({ active: themeActive });
+  const quoteSymbols = useUserPreferences((st) => st.quoteSymbols);
+  const addQuoteSymbol = useUserPreferences((st) => st.addQuoteSymbol);
+  const isLoggedIn = useUserPreferences((st) => st.isLoggedIn);
+  const { mutate: serverAdd } = useAddToWatchlistMutation();
+
+  useEffect(() => {
+    if (prewarmed) return undefined;
+    return scheduleIdleWork(() => {
+      setPrewarmed(true);
+    }, { delayMs: 320 });
+  }, [prewarmed]);
+
+  const writeVisibilityNow = useCallback((visible: boolean) => {
+    layerRef.current?.setNativeProps({
+      accessibilityElementsHidden: !visible,
+      importantForAccessibility: visible ? 'auto' : 'no-hide-descendants',
+      pointerEvents: visible ? 'auto' : 'none',
+      style: visible ? quotesAddSymbolHostStyles.layerVisible : quotesAddSymbolHostStyles.layerHidden,
+    });
+  }, []);
+
+  useEffect(
+    () => quotesAddSymbolHostController.registerVisualApplier(writeVisibilityNow),
+    [writeVisibilityNow],
+  );
+
+  const handleClose = useCallback(() => {
+    Keyboard.dismiss();
+    hideQuotesAddSymbolHost();
+  }, []);
+
+  const handleAddSymbol = useCallback((symbol: string) => {
+    addQuoteSymbol(symbol);
+    if (isLoggedIn) {
+      serverAdd(symbol);
+    }
+  }, [addQuoteSymbol, isLoggedIn, serverAdd]);
+
+  return (
+    <View
+      pointerEvents="box-none"
+      style={quotesAddSymbolHostStyles.hostRoot}
+      testID="quotes-add-symbol-host"
+    >
+      <View
+        ref={layerRef}
+        collapsable={false}
+        pointerEvents={active ? 'auto' : 'none'}
+        accessibilityElementsHidden={!active}
+        importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}
+        style={[
+          quotesAddSymbolHostStyles.layer,
+          active ? quotesAddSymbolHostStyles.layerVisible : quotesAddSymbolHostStyles.layerHidden,
+        ]}
+        testID="quotes-add-symbol-host-layer"
+      >
+        {active || prewarmed ? (
+          <AddSymbolModal
+            hosted
+            prewarmed={prewarmed}
+            visible={active}
+            onClose={handleClose}
+            onAdd={handleAddSymbol}
+            T={T}
+            isDark={isDark}
+            existingSymbols={quoteSymbols}
+          />
+        ) : null}
+      </View>
+    </View>
+  );
+});
 
 const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocused }: { isScreenFocused: boolean }) {
   const [visibleQuoteSymbols, setVisibleQuoteSymbols] = useState<ReadonlySet<string>>(() => new Set());
@@ -2555,7 +2719,14 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
 
   const [search, setSearch] = useState('');
   const deferredSearch = useDeferredValue(search);
-  const [showAddModal, setShowAddModal] = useState(false);
+  const showAddModal = false;
+  const setShowAddModal = useCallback((next: boolean) => {
+    if (next) {
+      showQuotesAddSymbolHost();
+    } else {
+      hideQuotesAddSymbolHost();
+    }
+  }, []);
   const [isEditing, setIsEditing] = useState(false);
   // The route wrapper already keeps this screen mounted only for the Quotes
   // route family. Do not gate the actual market-data subscription on this
@@ -2629,14 +2800,12 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     hideQuotesSymbolActionSheet();
     hideActionSheet();
     setShowAddModal(true);
-  }, [hideActionSheet, pauseQuoteSheetFeed]);
+  }, [hideActionSheet, pauseQuoteSheetFeed, setShowAddModal]);
 
-  useEffect(() => {
-    if (showAddModal) {
-      hideQuotesSymbolActionSheet();
-      hideActionSheet();
-    }
-  }, [hideActionSheet, showAddModal]);
+  useEffect(
+    () => quotesAddSymbolHostController.onClosed(releaseQuoteSheetFeedPause),
+    [releaseQuoteSheetFeedPause],
+  );
 
   const moveQuote = useCallback((fromIndex: number, toIndex: number) => {
     const newQueue = [...quoteSymbols];
@@ -3121,7 +3290,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
    * the user is deciding which option to tap.
    */
   const handleSymbolTap = useCallback((sym: string, event?: GestureResponderEvent) => {
-    if (showAddModal) return;
+    if (showAddModal || quotesAddSymbolHostController.isVisible()) return;
     const config = quoteTapActionSheetConfigs.get(sym);
     if (config) {
       const gesture = quoteSheetPressGestureRef.current;
@@ -3155,7 +3324,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
    * Callback triggered when a user long-presses on a symbol row, typically opening a context menu with options like 'Chart', 'Details', or 'Remove'.
    */
   const handleSymbolLongPress = useCallback((sym: string) => {
-    if (showAddModal) return;
+    if (showAddModal || quotesAddSymbolHostController.isVisible()) return;
     const config = quoteLongPressActionSheetConfigs.get(sym);
     if (config) {
       const gesture = quoteSheetPressGestureRef.current;
@@ -3271,6 +3440,8 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
                   onPress={openAddSymbolModal}
                   activateOnPressIn
                   latencyLabel="quotes.addAsset.open"
+                  activateOnTouchStart
+                  unstable_pressDelay={0}
                   hitSlop={12}
                   style={[
                     s.headerActionButton,
@@ -3284,6 +3455,8 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
                   onPress={toggleEditMode}
                   activateOnPressIn
                   latencyLabel="quotes.editMode.toggle"
+                  activateOnTouchStart
+                  unstable_pressDelay={0}
                   hitSlop={12}
                   style={[
                     s.headerActionButton,
@@ -3416,21 +3589,6 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
           />
         </View>
       </Screen>
-
-      {showAddModal ? (
-        <AddSymbolModal
-          visible={showAddModal}
-          onClose={closeAddSymbolModal}
-          onAdd={(sym: string) => {
-            addQuoteSymbol(sym);
-            syncServerAdd(sym);
-          }}
-          T={T}
-          isDark={isDark}
-          existingSymbols={quoteSymbols}
-          cardBackground={animatedCardBackground}
-        />
-      ) : null}
     </View>
   );
 });

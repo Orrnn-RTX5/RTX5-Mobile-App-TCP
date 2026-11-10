@@ -107,7 +107,48 @@ export function resolveLiveChartPreviewRecentViewport(input: Readonly<{
 export const LIVE_CHART_PREVIEW_VIEWPORT_SCRIPT = `
 var previewViewportBoundChart = null;
 var previewLiveEdgeClampActive = false;
+var lastPublishedPreviewVisibleSignature = '';
 window._areaVisibleBarTarget = ${CHART_AREA_VISIBLE_BAR_MAX};
+
+function publishPreviewVisibleCandleCount(rangeOverride) {
+  try {
+    if (!window.ReactNativeWebView || typeof window.ReactNativeWebView.postMessage !== 'function') {
+      return;
+    }
+    var dataLength = Array.isArray(window._lastChartData) ? window._lastChartData.length : 0;
+    var count = 0;
+    if (dataLength > 0) {
+      var range = rangeOverride || getPreviewVisibleLogicalRangeSnapshot();
+      if (
+        range &&
+        typeof range.from === 'number' &&
+        isFinite(range.from) &&
+        typeof range.to === 'number' &&
+        isFinite(range.to)
+      ) {
+        var firstVisible = Math.max(0, Math.ceil(range.from - 0.5));
+        var lastVisible = Math.min(dataLength - 1, Math.floor(range.to + 0.5));
+        count = lastVisible >= firstVisible
+          ? Math.min(dataLength, lastVisible - firstVisible + 1)
+          : Math.min(dataLength, Math.max(1, Math.round(range.to - range.from)));
+      } else {
+        count = getPreviewRecentVisibleBars(dataLength);
+      }
+    }
+    var contextKey = typeof window._previewDataContextKey === 'string' ? window._previewDataContextKey : '';
+    var generation = Number(window._previewDataGeneration) || 0;
+    if (!contextKey || !(generation > 0)) return;
+    var signature = contextKey + ':' + generation + ':' + count;
+    if (signature === lastPublishedPreviewVisibleSignature) return;
+    lastPublishedPreviewVisibleSignature = signature;
+    window.ReactNativeWebView.postMessage(JSON.stringify({
+      type: 'PREVIEW_VISIBLE_CANDLES',
+      count: count,
+      dataContextKey: contextKey,
+      dataGeneration: generation
+    }));
+  } catch (_error) {}
+}
 
 function getPreviewChartViewportWidth() {
   try {
@@ -217,6 +258,7 @@ function applyPreviewRecentViewport(lengthOverride) {
         from: Math.max(-0.5, rightEdge - visibleBars),
         to: rightEdge
       });
+      publishPreviewVisibleCandleCount();
       return true;
     }
     if (typeof timeScale.fitContent === 'function') {
@@ -224,6 +266,7 @@ function applyPreviewRecentViewport(lengthOverride) {
       if (typeof timeScale.scrollToRealTime === 'function') {
         timeScale.scrollToRealTime();
       }
+      publishPreviewVisibleCandleCount();
       return true;
     }
   } catch (_error) {}
@@ -364,7 +407,9 @@ function bindPreviewVisibleLogicalRangeClamp() {
     if (typeof timeScale.subscribeVisibleLogicalRangeChange !== 'function') return;
     previewViewportBoundChart = chart;
     timeScale.subscribeVisibleLogicalRangeChange(function(range) {
-      clampPreviewVisibleLogicalRangeToLiveEdge(range);
+      if (!clampPreviewVisibleLogicalRangeToLiveEdge(range)) {
+        publishPreviewVisibleCandleCount(range);
+      }
     });
   } catch (_error) {}
 }
@@ -372,6 +417,7 @@ function bindPreviewVisibleLogicalRangeClamp() {
 function resetPreviewViewportBridgeState() {
   previewViewportBoundChart = null;
   previewLiveEdgeClampActive = false;
+  lastPublishedPreviewVisibleSignature = '';
   window._areaVisibleBarTarget = ${CHART_AREA_VISIBLE_BAR_MAX};
 }
 `;

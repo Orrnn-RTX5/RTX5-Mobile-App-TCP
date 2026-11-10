@@ -6,33 +6,189 @@ import { useTheme } from '../../ui/theme/useTheme';
 import { endOfLocalDaySeconds, isStopLimitPendingType, pendingMinimumDistance, pendingPoint, roundPendingPrice, type PendingPriceRules, type PendingTimeInForce } from '../../domain/pendingOrders';
 import { formatPendingExpiryDate, formatPendingExpiryTime, pendingExpiryWithLocalDate, pendingExpiryWithLocalTime } from './pendingExpirationDate';
 
-export function PendingPriceField({ label, value, onChange, rules, seed = 0, disabled = false }: {
-  label: string; value: number; onChange: (value: number) => void; rules: PendingPriceRules; seed?: number; disabled?: boolean;
+function resolvePendingFieldAppearance(label: string, isBuyOrder: boolean, T: Record<string, any>) {
+  const buyColor = T.trading?.buy?.primary ?? T.accent ?? '#3B82F6';
+  const sellColor = T.trading?.sell?.primary ?? T.down ?? '#EF4444';
+  const normalized = label.toLowerCase();
+
+  if (normalized.includes('stop loss')) {
+    return {
+      dotColor: '#EF4444',
+      valueColor: '#F8FAFC',
+    };
+  }
+  if (normalized.includes('take profit')) {
+    return {
+      dotColor: '#3B82F6',
+      valueColor: '#F8FAFC',
+    };
+  }
+  return {
+    dotColor: isBuyOrder ? buyColor : sellColor,
+    valueColor: '#F8FAFC',
+  };
+}
+
+function formatDisplayPrice(value: number | undefined, rules: PendingPriceRules): string {
+  if (!value || !Number.isFinite(value) || value <= 0) return '—';
+  const digits = typeof rules.digits === 'number' && rules.digits >= 0 ? rules.digits : 2;
+  return value.toFixed(digits);
+}
+
+export function PendingPriceField({
+  label,
+  value,
+  onChange,
+  rules,
+  seed = 0,
+  disabled = false,
+  isBuyOrder = false,
+  allowClear = false,
+}: {
+  label: string;
+  value: number;
+  onChange: (value: number) => void;
+  rules: PendingPriceRules;
+  seed?: number;
+  disabled?: boolean;
+  isBuyOrder?: boolean;
+  allowClear?: boolean;
 }) {
-  const T = useTheme();
+  const T = useTheme() as Record<string, any>;
+  const textColor = T.text ?? '#F8FAFC';
+  const textSub = T.textSub ?? 'rgba(235,235,245,0.72)';
+  const textMuted = T.textMuted ?? 'rgba(235,235,245,0.48)';
+  const borderColor = T.border ?? 'rgba(255,255,255,0.09)';
+  const panelBg = T.glass2 ?? '#1E1E1E';
+  const softBg = T.glass1 ?? '#141414';
+
   const [draft, setDraft] = useState(value > 0 ? String(value) : '');
   useEffect(() => { setDraft(value > 0 ? String(value) : ''); }, [value]);
   const step = rules.tickSize && rules.tickSize > 0 ? rules.tickSize : pendingPoint(rules);
-  const adjust = (direction: number) => onChange(roundPendingPrice(Math.max(step, (value > 0 ? value : seed) + direction * step), rules));
-  return <View style={{ gap: 5, marginVertical: 5 }}>
-    <Text style={{ color: T.textSub, fontSize: 12 }}>{label}</Text>
-    <View style={{ flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: T.border, borderRadius: 8 }}>
-      <FastPressable disabled={disabled} onPress={() => adjust(-1)} accessibilityLabel={`Decrease ${label}`} style={{ padding: 14 }}>
-        <Text style={{ color: T.text }}>−</Text>
+  const adjust = (direction: number) => {
+    const base = value > 0 ? value : (seed > 0 ? seed : step * 100);
+    onChange(roundPendingPrice(Math.max(step, base + direction * step), rules));
+  };
+
+  const appearance = resolvePendingFieldAppearance(label, isBuyOrder, T);
+  const isSet = value > 0;
+  const showClearButton = allowClear && isSet;
+
+  return <View style={{
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 46,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: borderColor,
+    backgroundColor: panelBg,
+    gap: 10,
+  }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 0 }}>
+      <Text
+        numberOfLines={1}
+        style={{
+          color: textColor,
+          fontSize: 13,
+          fontWeight: '600',
+          letterSpacing: 0.1,
+        }}
+      >
+        {label}
+      </Text>
+    </View>
+
+    {/* Unified Inset Stepper Capsule */}
+    <View style={{
+      flexDirection: 'row',
+      alignItems: 'center',
+      width: 174,
+      height: 34,
+      borderRadius: 7,
+      borderWidth: 1,
+      borderColor: borderColor,
+      backgroundColor: softBg,
+      overflow: 'hidden',
+    }}>
+      <FastPressable
+        disabled={disabled}
+        onPress={() => adjust(-1)}
+        accessibilityLabel={`Decrease ${label}`}
+        style={{
+          width: 32,
+          height: 34,
+          borderRightWidth: 1,
+          borderRightColor: borderColor,
+          alignItems: 'center',
+          justifyContent: 'center',
+          opacity: disabled ? 0.45 : 1,
+        }}
+      >
+        <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>−</Text>
       </FastPressable>
-      <TextInput value={draft} editable={!disabled} keyboardType="decimal-pad" accessibilityLabel={label}
-        placeholder="Not set" placeholderTextColor={T.textMuted} style={{ flex: 1, color: T.text, textAlign: 'center', minHeight: 44, fontSize: 15 }}
+
+      <TextInput
+        value={draft}
+        editable={!disabled}
+        keyboardType="decimal-pad"
+        accessibilityLabel={label}
+        placeholder="Not set"
+        placeholderTextColor={textMuted}
+        style={{
+          flex: 1,
+          height: 34,
+          paddingHorizontal: 4,
+          paddingVertical: 0,
+          color: isSet ? appearance.valueColor : textMuted,
+          textAlign: 'center',
+          fontSize: 14,
+          fontWeight: '700',
+          fontVariant: ['tabular-nums'],
+        }}
         onChangeText={text => {
           const normalized = text.replace(',', '.');
           if (!/^\d*\.?\d*$/.test(normalized)) return;
           setDraft(normalized);
           onChange(Number(normalized));
-        }} onBlur={() => { if (value > 0) onChange(roundPendingPrice(value, rules)); }} />
-      <FastPressable disabled={disabled} onPress={() => { setDraft(''); onChange(0); }} accessibilityLabel={`Clear ${label}`} style={{ padding: 10 }}>
-        <Text style={{ color: T.textMuted }}>×</Text>
-      </FastPressable>
-      <FastPressable disabled={disabled} onPress={() => adjust(1)} accessibilityLabel={`Increase ${label}`} style={{ padding: 14 }}>
-        <Text style={{ color: T.text }}>+</Text>
+        }}
+        onBlur={() => { if (value > 0) onChange(roundPendingPrice(value, rules)); }}
+      />
+
+      {showClearButton ? (
+        <FastPressable
+          disabled={disabled}
+          onPress={() => { setDraft(''); onChange(0); }}
+          accessibilityLabel={`Clear ${label}`}
+          style={{
+            width: 22,
+            height: 34,
+            alignItems: 'center',
+            justifyContent: 'center',
+            opacity: disabled ? 0.3 : 0.8,
+          }}
+        >
+          <Text style={{ color: textMuted, fontSize: 14, fontWeight: '700' }}>×</Text>
+        </FastPressable>
+      ) : null}
+
+      <FastPressable
+        disabled={disabled}
+        onPress={() => adjust(1)}
+        accessibilityLabel={`Increase ${label}`}
+        style={{
+          width: 32,
+          height: 34,
+          borderLeftWidth: 1,
+          borderLeftColor: borderColor,
+          alignItems: 'center',
+          justifyContent: 'center',
+          opacity: disabled ? 0.45 : 1,
+        }}
+      >
+        <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>+</Text>
       </FastPressable>
     </View>
   </View>;
@@ -41,42 +197,124 @@ export function PendingPriceField({ label, value, onChange, rules, seed = 0, dis
 export function PendingExpirationPicker({ value, expiry, onChange, disabled = false }: {
   value: PendingTimeInForce; expiry: number | null; onChange: (value: PendingTimeInForce, expiry: number | null) => void; disabled?: boolean;
 }) {
-  const T = useTheme();
-  const selectedDate = new Date(expiry ? expiry * 1000 : Date.now() + 3600000);
-  const [timeDraft, setTimeDraft] = useState(() => formatPendingExpiryTime(selectedDate));
-  useEffect(() => { setTimeDraft(formatPendingExpiryTime(selectedDate)); }, [expiry]);
-  const openSpecified = () => {
-    onChange('GTD', Math.floor(selectedDate.getTime() / 1000));
-  };
-  return <View style={{ gap: 8, marginVertical: 10 }}>
-    <Text style={{ color: T.textSub }}>Expiration</Text>
-    <View style={{ flexDirection: 'row', gap: 8 }}>
-      {(['GTC', 'DAY', 'GTD'] as const).map(mode => <FastPressable key={mode} disabled={disabled}
-        accessibilityRole="button" accessibilityState={{ selected: mode === value, disabled }}
-        onPress={() => mode === 'GTD' ? openSpecified() : onChange(mode, mode === 'DAY' ? endOfLocalDaySeconds() : null)}
-        style={{ flex: 1, padding: 11, borderRadius: 8, borderWidth: 1, borderColor: mode === value ? T.accent : T.border }}>
-        <Text style={{ color: mode === value ? T.accent : T.text, textAlign: 'center' }}>{mode === 'DAY' ? 'Today' : mode === 'GTD' ? 'Specified' : 'GTC'}</Text>
-      </FastPressable>)}
+  const T = useTheme() as Record<string, any>;
+  const textColor = T.text ?? '#F8FAFC';
+  const textSub = T.textSub ?? 'rgba(235,235,245,0.68)';
+  const textMuted = T.textMuted ?? 'rgba(235,235,245,0.48)';
+  const borderColor = T.border ?? 'rgba(255,255,255,0.09)';
+  const panelBg = T.glass2 ?? '#1E1E1E';
+  const softBg = T.glass1 ?? '#141414';
+  const accentColor = T.trading?.buy?.primary ?? T.accent ?? '#3B82F6';
+
+  const defaultExpiry = endOfLocalDaySeconds();
+  const activeExpiry = expiry && expiry > 0 ? expiry : defaultExpiry;
+  const selectedDate = new Date(activeExpiry * 1000);
+  const selectedDay = formatPendingExpiryDate(selectedDate);
+  const [timeDraft, setTimeDraft] = useState(formatPendingExpiryTime(selectedDate));
+  useEffect(() => { setTimeDraft(formatPendingExpiryTime(new Date(activeExpiry * 1000))); }, [activeExpiry]);
+  const options: Array<{ mode: PendingTimeInForce; label: string }> = [
+    { mode: 'GTC', label: 'GTC' },
+    { mode: 'DAY', label: 'Today' },
+    { mode: 'GTD', label: 'Specified' },
+  ];
+
+  return <View style={{
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: borderColor,
+    backgroundColor: panelBg,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    gap: 8,
+  }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 32, gap: 10 }}>
+      <Text style={{ color: textColor, fontSize: 13, fontWeight: '600' }}>Expiration</Text>
+      <View style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        width: 174,
+        height: 32,
+        borderRadius: 7,
+        borderWidth: 1,
+        borderColor: borderColor,
+        backgroundColor: softBg,
+        padding: 2,
+        gap: 2,
+      }}>
+        {options.map(option => {
+          const active = value === option.mode;
+          return <FastPressable
+            key={option.mode}
+            disabled={disabled}
+            onPress={() => onChange(option.mode, option.mode === 'GTD' ? activeExpiry : null)}
+            style={{
+              flex: 1,
+              height: 26,
+              borderRadius: 5,
+              borderWidth: active ? 1 : 0,
+              borderColor: active ? 'rgba(59, 130, 246, 0.55)' : 'transparent',
+              backgroundColor: active ? 'rgba(59, 130, 246, 0.18)' : 'transparent',
+              alignItems: 'center',
+              justifyContent: 'center',
+              opacity: disabled ? 0.5 : 1,
+            }}
+          >
+            <Text
+              numberOfLines={1}
+              style={{
+                color: active ? '#60A5FA' : textSub,
+                fontWeight: active ? '700' : '600',
+                fontSize: 11,
+              }}
+            >
+              {option.label}
+            </Text>
+          </FastPressable>;
+        })}
+      </View>
     </View>
-    {value !== 'GTC' && expiry ? <Text style={{ color: T.textMuted, fontSize: 12 }}>{new Date(expiry * 1000).toLocaleString()}</Text> : null}
-    {/* JavaScript controls work on both existing production binaries without a new native date-picker module. */}
-    {value === 'GTD' ? <View pointerEvents={disabled ? 'none' : 'auto'} style={{ gap: 8, opacity: disabled ? 0.5 : 1 }}>
-      <Calendar current={formatPendingExpiryDate(selectedDate)} minDate={formatPendingExpiryDate(new Date())}
-        markedDates={{ [formatPendingExpiryDate(selectedDate)]: { selected: true, selectedColor: T.accent } }}
-        onDayPress={({ dateString }) => {
+
+    {value === 'GTD' ? <View style={{ gap: 8, paddingTop: 4 }}>
+      <Calendar
+        current={selectedDay}
+        minDate={formatPendingExpiryDate(new Date())}
+        onDayPress={day => {
           if (disabled) return;
-          const next = pendingExpiryWithLocalDate(selectedDate, dateString);
+          const next = pendingExpiryWithLocalDate(selectedDate, day.dateString);
           if (next) onChange('GTD', Math.floor(next.getTime() / 1000));
-        }} />
-      <Text style={{ color: T.textSub }}>Expiration time (24-hour, local)</Text>
-      <TextInput accessibilityLabel="Expiration time" placeholder="HH:mm" value={timeDraft} editable={!disabled}
-        maxLength={5} autoCorrect={false} style={{ color: T.text, padding: 10, borderWidth: 1, borderColor: T.border }}
+        }}
+        markedDates={{ [selectedDay]: { selected: true, selectedColor: accentColor } }}
+        theme={{
+          calendarBackground: softBg,
+          dayTextColor: textColor,
+          monthTextColor: textColor,
+          textDisabledColor: textMuted,
+          arrowColor: accentColor,
+        }}
+      />
+      <TextInput
+        value={timeDraft}
+        editable={!disabled}
+        accessibilityLabel="Expiration time"
+        placeholder="HH:mm"
+        placeholderTextColor={textMuted}
+        style={{
+          color: textColor,
+          borderColor: borderColor,
+          borderWidth: 1,
+          borderRadius: 7,
+          paddingHorizontal: 10,
+          paddingVertical: 6,
+          backgroundColor: softBg,
+          fontVariant: ['tabular-nums'],
+        }}
         onChangeText={text => {
-          if (!/^\d{0,2}:?\d{0,2}$/.test(text)) return;
           setTimeDraft(text);
           const next = pendingExpiryWithLocalTime(selectedDate, text);
           if (!disabled && next) onChange('GTD', Math.floor(next.getTime() / 1000));
-        }} onBlur={() => setTimeDraft(formatPendingExpiryTime(selectedDate))} />
+        }}
+        onBlur={() => setTimeDraft(formatPendingExpiryTime(selectedDate))}
+      />
     </View> : null}
   </View>;
 }
@@ -89,17 +327,131 @@ export function PendingOrderFields(props: {
   onExpiration: (mode: PendingTimeInForce, expiry: number | null) => void;
   rules: PendingPriceRules; bid?: number; ask?: number; disabled?: boolean;
 }) {
-  const T = useTheme();
+  const T = useTheme() as Record<string, any>;
+  const textColor = T.text ?? '#F8FAFC';
+  const textMuted = T.textMuted ?? 'rgba(235,235,245,0.48)';
+  const borderColor = T.border ?? 'rgba(255,255,255,0.09)';
+  const panelBg = T.glass2 ?? '#1E1E1E';
+  const softBg = T.glass1 ?? '#141414';
+
   const entry = isStopLimitPendingType(props.type) ? props.priceLimit : props.price;
   const offset = Math.max(pendingMinimumDistance(props.rules), (props.rules.tickSize || pendingPoint(props.rules)) * 10);
   const buy = props.type.startsWith('buy');
-  return <View style={{ gap: 4 }}>
-    <Text style={{ color: T.text, marginVertical: 8 }}>Bid {props.bid && props.bid > 0 ? props.bid : '—'} · Ask {props.ask && props.ask > 0 ? props.ask : '—'}</Text>
-    <PendingPriceField label="Trigger Price" value={props.price} onChange={props.onPrice} rules={props.rules} disabled={props.disabled} />
-    {isStopLimitPendingType(props.type) ? <PendingPriceField label="Stop Limit Price" value={props.priceLimit} onChange={props.onPriceLimit} rules={props.rules} disabled={props.disabled} /> : null}
-    <PendingPriceField label="Stop Loss" value={props.sl} onChange={props.onSl} rules={props.rules} seed={entry + (buy ? -offset : offset)} disabled={props.disabled} />
-    <PendingPriceField label="Take Profit" value={props.tp} onChange={props.onTp} rules={props.rules} seed={entry + (buy ? offset : -offset)} disabled={props.disabled} />
-    <Text style={{ color: T.textMuted, fontSize: 12 }}>SL/TP use the pending entry price{isStopLimitPendingType(props.type) ? ' (Stop Limit Price)' : ''}. Blank means no SL/TP.</Text>
-    <PendingExpirationPicker value={props.timeInForce} expiry={props.expiry} onChange={props.onExpiration} disabled={props.disabled} />
+  const [commentText, setCommentText] = useState('');
+  const accentColor = T.trading?.buy?.primary ?? T.accent ?? '#3B82F6';
+
+  return <View style={{ gap: 8 }}>
+    {/* Live Bid / Ask Card */}
+    <View style={{
+      flexDirection: 'row',
+      alignItems: 'center',
+      minHeight: 40,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: borderColor,
+      backgroundColor: panelBg,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+    }}>
+      <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingRight: 12 }}>
+        <Text style={{ color: textMuted, fontSize: 11, fontWeight: '700', letterSpacing: 0.2 }}>Bid</Text>
+        <Text numberOfLines={1} style={{ color: textColor, fontSize: 14, fontWeight: '700', fontVariant: ['tabular-nums'] }}>
+          {formatDisplayPrice(props.bid, props.rules)}
+        </Text>
+      </View>
+
+      <View style={{ width: 1, height: 16, backgroundColor: borderColor }} />
+
+      <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 12 }}>
+        <Text style={{ color: textMuted, fontSize: 11, fontWeight: '700', letterSpacing: 0.2 }}>Ask</Text>
+        <Text numberOfLines={1} style={{ color: textColor, fontSize: 14, fontWeight: '700', fontVariant: ['tabular-nums'] }}>
+          {formatDisplayPrice(props.ask, props.rules)}
+        </Text>
+      </View>
+    </View>
+
+    {/* Price / Stop Limit Price Cards */}
+    <PendingPriceField
+      label="Trigger Price"
+      value={props.price}
+      onChange={props.onPrice}
+      rules={props.rules}
+      disabled={props.disabled}
+      isBuyOrder={buy}
+      allowClear={false}
+    />
+    {isStopLimitPendingType(props.type) ? (
+      <PendingPriceField
+        label="Stop Limit Price"
+        value={props.priceLimit}
+        onChange={props.onPriceLimit}
+        rules={props.rules}
+        disabled={props.disabled}
+        isBuyOrder={buy}
+        allowClear={false}
+      />
+    ) : null}
+
+    {/* Stop Loss & Take Profit Cards */}
+    <PendingPriceField
+      label="Stop Loss"
+      value={props.sl}
+      onChange={props.onSl}
+      rules={props.rules}
+      seed={entry + (buy ? -offset : offset)}
+      disabled={props.disabled}
+      isBuyOrder={buy}
+      allowClear={true}
+    />
+    <PendingPriceField
+      label="Take Profit"
+      value={props.tp}
+      onChange={props.onTp}
+      rules={props.rules}
+      seed={entry + (buy ? offset : -offset)}
+      disabled={props.disabled}
+      isBuyOrder={buy}
+      allowClear={true}
+    />
+
+    {/* Compact Segmented Expiration Card */}
+    <PendingExpirationPicker
+      value={props.timeInForce}
+      expiry={props.expiry}
+      onChange={props.onExpiration}
+      disabled={props.disabled}
+    />
+
+    {/* Comment Card */}
+    <View style={{
+      minHeight: 42,
+      paddingHorizontal: 12,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: borderColor,
+      backgroundColor: panelBg,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 10,
+    }}>
+      <Text style={{ color: textMuted, fontSize: 12, fontWeight: '600' }}>Comment</Text>
+      <TextInput
+        value={commentText}
+        editable={!props.disabled}
+        onChangeText={setCommentText}
+        placeholder="Add comment"
+        placeholderTextColor={accentColor}
+        maxLength={31}
+        style={{
+          flex: 1,
+          color: textColor,
+          textAlign: 'right',
+          fontSize: 12,
+          fontWeight: '600',
+          paddingVertical: 0,
+        }}
+      />
+    </View>
   </View>;
 }

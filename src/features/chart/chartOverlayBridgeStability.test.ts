@@ -863,7 +863,7 @@ test('overlay bridge: trade labels follow their price coordinate off screen', ()
   assert.doesNotMatch(refreshBody, /anchoredBounds|bounds\.minTop|bounds\.maxTop/);
   assert.doesNotMatch(refreshBody, /nudgeAnchoredLabelsAwayFrom/);
   assert.doesNotMatch(refreshBody, /label\.style\.textShadow = '0 1px 1px/);
-  assert.match(refreshBody, /label\.style\.backgroundColor = isPendingEntryLabel \? \(lastChartBackgroundColor \|\| '#FFFFFF'\) : 'transparent'/);
+  assert.match(refreshBody, /label\.style\.backgroundColor = 'transparent'/);
   assert.doesNotMatch(refreshBody, /label\.style\.boxShadow/);
 });
 

@@ -70,13 +70,48 @@ import {
 import { logoutBrokerSession } from '../../../services/brokerSessionCoordinator';
 import { openAuthFlow } from '../../trade/authFlowState';
 import { requestOneClickPreferenceChange } from '../../trade/oneClickDisableConfirmation';
+import { pauseLiveQuoteSnapshotNotifications } from '../../quotes/useLiveQuotes';
+import { pauseLiveSymbolQuoteNotifications } from '../../../query/websocket';
+import { quotesWsService } from '../../../api/ws/quotesSocket';
 
 const SETTINGS_ROUTE_LOCK_MS = 1800;
+const SETTINGS_THEME_LIVE_PAUSE_MS = 180;
+const SETTINGS_THEME_RECONNECT_DEFER_MS = 600;
+const pauseLiveWorkForThemeToggle = () => {
+  pauseLiveQuoteSnapshotNotifications(SETTINGS_THEME_LIVE_PAUSE_MS);
+  pauseLiveSymbolQuoteNotifications(SETTINGS_THEME_LIVE_PAUSE_MS);
+  quotesWsService.deferReconnectForInteraction(SETTINGS_THEME_RECONNECT_DEFER_MS);
+};
 const SETTINGS_ROUTE_PREFETCH_DELAY_MS = 0;
 const SETTINGS_REGISTER_SCREEN_PRELOAD_DELAY_MS = 0;
 const SETTINGS_SCREEN_DATA_DELAY_MS = 0;
 const SETTINGS_REGISTER_ROUTE_LATENCY_BUDGET_MS = 50;
 const SETTINGS_SCROLL_PRESS_RETENTION_OFFSET = { top: 8, bottom: 8, left: 18, right: 18 } as const;
+const DARK_CARD_HIGHLIGHT_COLORS = ['rgba(255,255,255,0.035)', 'rgba(255,255,255,0)'] as const;
+const CARD_GRADIENT_START = { x: 0, y: 0 } as const;
+const CARD_GRADIENT_END = { x: 1, y: 1 } as const;
+const ACCOUNT_CARD_GRADIENT_LIGHT = ['#4F46E5', '#3730A3'] as const;
+const ACCOUNT_CARD_GRADIENT_DARK = ['#1E1E1E', '#1E1E1E'] as const;
+const DARK_CARD_HIGHLIGHT_STYLE_VISIBLE = [StyleSheet.absoluteFillObject, { opacity: 1 }];
+const DARK_CARD_HIGHLIGHT_STYLE_HIDDEN = [StyleSheet.absoluteFillObject, { opacity: 0 }];
+const DARK_CARD_HIGHLIGHT_VISIBLE = (
+  <LinearGradient
+    pointerEvents="none"
+    colors={DARK_CARD_HIGHLIGHT_COLORS}
+    start={CARD_GRADIENT_START}
+    end={CARD_GRADIENT_END}
+    style={DARK_CARD_HIGHLIGHT_STYLE_VISIBLE}
+  />
+);
+const DARK_CARD_HIGHLIGHT_HIDDEN = (
+  <LinearGradient
+    pointerEvents="none"
+    colors={DARK_CARD_HIGHLIGHT_COLORS}
+    start={CARD_GRADIENT_START}
+    end={CARD_GRADIENT_END}
+    style={DARK_CARD_HIGHLIGHT_STYLE_HIDDEN}
+  />
+);
 const SETTINGS_READY_ROUTE_PATHS = [
   '/settings/accounts',
   '/register-entry',
@@ -159,7 +194,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
   const [firstPaintReady, setFirstPaintReady] = useState(false);
 
   useEffect(() => {
-    if (pendingThemeMode !== null && pendingThemeMode === appliedThemeMode) {
+    if (pendingThemeMode !== null && pendingThemeMode !== appliedThemeMode) {
       setPendingThemeMode(null);
     }
   }, [appliedThemeMode, pendingThemeMode]);
@@ -253,23 +288,19 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
   const settingsSwitchOffTrack = themeMode === 'dark' ? 'rgba(255, 255, 255, 0.18)' : T.borderMedium;
   const settingsSwitchThumbInactive = themeMode === 'dark' ? '#FFFFFF' : '#f4f3f4';
   const settingsDanger = themeMode === 'dark' ? '#FF5A5F' : '#EF4444';
-  const renderDarkCardHighlight = () => themeMode === 'dark' ? (
-    <LinearGradient
-      pointerEvents="none"
-      colors={['rgba(255,255,255,0.035)', 'rgba(255,255,255,0)']}
-      start={{ x: 0, y: 0 }}
-      end={{ x: 1, y: 1 }}
-      style={StyleSheet.absoluteFillObject}
-    />
-  ) : null;
+  const renderDarkCardHighlight = () =>
+    themeMode === 'dark' ? DARK_CARD_HIGHLIGHT_VISIBLE : DARK_CARD_HIGHLIGHT_HIDDEN;
   const applyThemeMode = useCallback((nextMode: 'light' | 'dark') => {
     const currentImmediateMode = useThemeModeState.getState().themeMode;
     if (themeMode === nextMode && appliedThemeMode === nextMode && currentImmediateMode === nextMode) {
       return;
     }
     const commitGeneration = ++themeCommitGenerationRef.current;
-    setPendingThemeMode(nextMode);
+    pauseLiveWorkForThemeToggle();
     setImmediateThemeMode(nextMode);
+    if (useThemeModeState.getState().themeMode !== nextMode) {
+      setPendingThemeMode(nextMode);
+    }
     scheduleAfterImmediateThemePaint(() => {
       if (themeCommitGenerationRef.current !== commitGeneration) {
         return;
@@ -373,13 +404,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
         if (cancelled) {
           return;
         }
-        SETTINGS_READY_ROUTE_PATHS.forEach((routePath) => {
-          try {
-            prefetch(routePath);
-          } catch {
-            // Expo Router prefetch can throw before a dev-client route is registered.
-          }
-        });
+        warmSettingsRouteModules();
       }, SETTINGS_ROUTE_PREFETCH_DELAY_MS);
     };
 
@@ -499,18 +524,59 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     unlockSettingsRoute();
   }, [prepareReadySettingsRoute, unlockSettingsRoute, warmRegisterScreen]);
 
-  const enableSearch = () => {
+  const enableSearch = useCallback(() => {
     setIsSearching(true);
     setSearchActive(true);
     setTimeout(() => searchInputRef.current?.focus(), 0);
-  };
+  }, [setSearchActive]);
 
-  const disableSearch = () => {
+  const disableSearch = useCallback(() => {
     setIsSearching(false);
     setSearchActive(false);
     setSearchQuery('');
     Keyboard.dismiss();
-  };
+  }, [setSearchActive]);
+
+  const handleOpenAccounts = useCallback(() => {
+    openReadySettingsRoute('/settings/accounts');
+  }, [openReadySettingsRoute]);
+  const handlePrepareAccounts = useCallback(() => {
+    prepareReadySettingsRoute('/settings/accounts');
+  }, [prepareReadySettingsRoute]);
+  const handleOpenRegisterEntry = useCallback(() => {
+    openReadySettingsRoute('/register-entry');
+  }, [openReadySettingsRoute]);
+  const handlePrepareRegisterEntry = useCallback(() => {
+    prepareReadySettingsRoute('/register-entry');
+  }, [prepareReadySettingsRoute]);
+  const handleOpenEconomicCalendar = useCallback(() => {
+    openReadySettingsRoute('/settings/economic-calendar');
+  }, [openReadySettingsRoute]);
+  const handlePrepareEconomicCalendar = useCallback(() => {
+    prepareReadySettingsRoute('/settings/economic-calendar');
+  }, [prepareReadySettingsRoute]);
+  const handleOpenInterface = useCallback(() => {
+    openReadySettingsRoute('/settings/interface');
+  }, [openReadySettingsRoute]);
+  const handlePrepareInterface = useCallback(() => {
+    prepareReadySettingsRoute('/settings/interface');
+  }, [prepareReadySettingsRoute]);
+  const handleOpenJournal = useCallback(() => {
+    openReadySettingsRoute('/settings/journal');
+  }, [openReadySettingsRoute]);
+  const handlePrepareJournal = useCallback(() => {
+    prepareReadySettingsRoute('/settings/journal');
+  }, [prepareReadySettingsRoute]);
+  const handleReportBug = useCallback(() => {
+    primeBugReportContext('/settings');
+    router.push('/settings/contact-developer');
+  }, []);
+  const handleOpenHelp = useCallback(() => {
+    openReadySettingsRoute('/settings/help');
+  }, [openReadySettingsRoute]);
+  const handlePrepareHelp = useCallback(() => {
+    prepareReadySettingsRoute('/settings/help');
+  }, [prepareReadySettingsRoute]);
 
   /**
    * Callback triggered to open the native email client pre-filled with the customer support address.
@@ -531,18 +597,20 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     }
   }, [appBuildVersion, appName, appVersion, supportEmail]);
 
-  const SEARCHABLE_ITEMS = useMemo<SearchableSettingsItem[]>(() => ([
-    { title: 'Accounts', sub: 'Manage trading accounts', icon: 'server-outline', routePath: '/settings/accounts' },
-    { title: 'New Account', sub: '', icon: 'person-outline', routePath: '/register-entry' },
-    { title: 'Economic Calender', sub: '', icon: 'calendar-outline', routePath: '/settings/economic-calendar' },
-    { title: 'Theme', sub: themeMode === 'light' ? 'Light Mode' : 'Dark Mode', icon: 'contrast-outline' },
-    { title: 'Language Preference', sub: currentLanguageNative, icon: 'language-outline', routePath: '/settings/interface' },
-    { title: 'Journal', sub: 'Activity log', icon: 'reader-outline', routePath: '/settings/journal' },
-    { title: 'Support', sub: supportEmail, icon: 'headset-outline', action: 'support-email' },
-    { title: 'Report a Bug', sub: 'Tell us what went wrong', icon: 'bug-outline', action: 'report-bug' },
-    { title: 'Help', sub: 'FAQ', icon: 'information-circle-outline', routePath: '/settings/help' },
-  ] satisfies SearchableSettingsItem[]).filter((item) => showNewAccountEntry || item.routePath !== '/register-entry'),
-  [currentLanguageNative, showNewAccountEntry, supportEmail, themeMode]);
+  const SEARCHABLE_ITEMS = useMemo<SearchableSettingsItem[]>(() => {
+    if (!isSearching) return [];
+    return ([
+      { title: 'Accounts', sub: 'Manage trading accounts', icon: 'server-outline', routePath: '/settings/accounts' },
+      { title: 'New Account', sub: '', icon: 'person-outline', routePath: '/register-entry' },
+      { title: 'Economic Calender', sub: '', icon: 'calendar-outline', routePath: '/settings/economic-calendar' },
+      { title: 'Theme', sub: themeMode === 'light' ? 'Light Mode' : 'Dark Mode', icon: 'contrast-outline' },
+      { title: 'Language Preference', sub: currentLanguageNative, icon: 'language-outline', routePath: '/settings/interface' },
+      { title: 'Journal', sub: 'Activity log', icon: 'reader-outline', routePath: '/settings/journal' },
+      { title: 'Support', sub: supportEmail, icon: 'headset-outline', action: 'support-email' },
+      { title: 'Report a Bug', sub: 'Tell us what went wrong', icon: 'bug-outline', action: 'report-bug' },
+      { title: 'Help', sub: 'FAQ', icon: 'information-circle-outline', routePath: '/settings/help' },
+    ] satisfies SearchableSettingsItem[]).filter((item) => showNewAccountEntry || item.routePath !== '/register-entry');
+  }, [currentLanguageNative, isSearching, showNewAccountEntry, supportEmail, themeMode]);
 
   const searchResults = useMemo(() => {
     if (!searchQuery) return SEARCHABLE_ITEMS;
@@ -681,6 +749,8 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                     }
                     onPress={isThemeItem ? toggleThemeMode : routePath || item.action ? () => handleSearchResultPress(item) : undefined}
                     onPressIn={routePath ? () => prepareReadySettingsRoute(routePath) : undefined}
+                    activateOnPressIn={isThemeItem}
+                    activateOnTouchStart={isThemeItem}
                   />
                   {index < searchResults.length - 1 && <View style={styles.dividerInner} />}
                 </View>
@@ -717,8 +787,8 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
 
                   <LinearGradient
                     pointerEvents="none"
-                    colors={themeMode === 'light' ? ['#4F46E5', '#3730A3'] : ['#1E1E1E', '#1E1E1E']}
-                    start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
+                    colors={themeMode === 'light' ? ACCOUNT_CARD_GRADIENT_LIGHT : ACCOUNT_CARD_GRADIENT_DARK}
+                    start={CARD_GRADIENT_START} end={CARD_GRADIENT_END}
                     style={StyleSheet.absoluteFillObject}
                   />
                   <View style={[styles.cardBubbleLeft, { backgroundColor: themeMode === 'light' ? '#6366F1' : '#0F162A' }]} />
@@ -872,7 +942,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                 title={t('Economic Calender')}
                 sub=""
                 onPress={() => openReadySettingsRoute('/settings/economic-calendar')}
-                onPressIn={() => prepareReadySettingsRoute('/settings/economic-calendar')}
+                onPressIn={handlePrepareEconomicCalendar}
               />
             </View>
 
@@ -887,6 +957,8 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                 title={t('Theme')}
                 sub={themeMode === 'light' ? t('Light Mode') : t('Dark Mode')}
                 onPress={toggleThemeMode}
+                activateOnPressIn
+                activateOnTouchStart
                 rightElement={
                   <View pointerEvents="none">
                     <AnimatedSlideToggle
@@ -908,8 +980,8 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                 color={settingsAccent}
                 title={t('Language Preference')}
                 sub={currentLanguageNative}
-                onPress={() => openReadySettingsRoute('/settings/interface')}
-                onPressIn={() => prepareReadySettingsRoute('/settings/interface')}
+                onPress={handleOpenInterface}
+                onPressIn={handlePrepareInterface}
               />
               <View style={styles.dividerInner} />
               <SettingRow
@@ -919,8 +991,8 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                 color={settingsAccent}
                 title={t('Journal')}
                 sub={t('Activity log')}
-                onPress={() => openReadySettingsRoute('/settings/journal')}
-                onPressIn={() => prepareReadySettingsRoute('/settings/journal')}
+                onPress={handleOpenJournal}
+                onPressIn={handlePrepareJournal}
               />
             </View>
 
@@ -929,7 +1001,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
               {renderDarkCardHighlight()}
               <SettingRow T={T} styles={styles} icon="headset-outline" color={settingsAccent} title={t('Support')} sub={supportEmail} onPress={handleEmailSupport} />
               <View style={styles.dividerInner} />
-              <SettingRow T={T} styles={styles} icon="bug-outline" color={settingsAccent} title={t('Report a Bug')} sub={t('Tell us what went wrong')} onPress={() => { primeBugReportContext('/settings'); router.push('/settings/contact-developer'); }} />
+              <SettingRow T={T} styles={styles} icon="bug-outline" color={settingsAccent} title={t('Report a Bug')} sub={t('Tell us what went wrong')} onPress={handleReportBug} />
               <View style={styles.dividerInner} />
               <SettingRow
                 T={T}
@@ -939,7 +1011,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                 title={t('Help')}
                 sub={t('FAQ')}
                 onPress={() => openReadySettingsRoute('/settings/help')}
-                onPressIn={() => prepareReadySettingsRoute('/settings/help')}
+                onPressIn={handlePrepareHelp}
               />
             </View>
 

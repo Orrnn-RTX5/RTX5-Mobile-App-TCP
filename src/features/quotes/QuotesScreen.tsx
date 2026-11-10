@@ -24,7 +24,7 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 
 import { useUserPreferences } from '../../state/userPreferences';
-import { useIsDarkTheme } from '../../state/themeMode';
+import { useActiveOrDeferredThemeMode, useIsDarkTheme } from '../../state/themeMode';
 import { useUIState } from '../../state/uiState';
 import { quotesWsService, type QuoteTickEvent } from '../../api/ws/quotesSocket';
 import { orrnnDemoPublicMarketSocket } from '../../api/ws/orrnnDemoPublicMarketSocket';
@@ -32,7 +32,7 @@ import { isOrrnnDemoPublicMarketSelection } from '../../api/orrnnDemoPublicMarke
 import { getPublicBrokerContext, subscribePublicBrokerContext } from '../../state/publicBrokerContext';
 import { getPublicMarketStatus, subscribePublicMarketStatus } from '../../state/publicMarketStatus';
 import { useTheme } from '../../ui/theme/useTheme';
-import { ThemeColors } from '../../ui/theme/glass';
+import { GDark, GLight, ThemeColors } from '../../ui/theme/glass';
 import { useMarketSymbols } from '../../query/market';
 import {
   useWatchlistQuery,
@@ -1376,6 +1376,7 @@ type AddSymbolFolderRow = {
   key: AddSymbolFolderKey;
   label: string;
   symbols: string[];
+  addedCount: number;
 };
 type AddSymbolListItem = string | AddSymbolFolderRow;
 type AddSymbolFolderLogoMeta = {
@@ -1741,7 +1742,7 @@ const SYMBOL_KIND_META: Record<SymbolKind, { label: string; accent: string; tint
 /**
  * Modern modal for searching and adding new symbols to the user's active watchlist.
  */
-function AddSymbolModal({
+const AddSymbolModal = React.memo(function AddSymbolModal({
   visible,
   onClose,
   onAdd,
@@ -1922,9 +1923,9 @@ function AddSymbolModal({
     if (query.trim()) return [];
     if (folder === 'root') {
       return [
-        { key: 'forex', label: 'Forex', symbols: groupedSymbols.forexMarket },
-        { key: 'metals', label: 'Metals', symbols: groupedSymbols.metalsMtt },
-        { key: 'quotes', label: 'Quotes', symbols: quoteBranchSymbols },
+        { key: 'forex', label: 'Forex', symbols: groupedSymbols.forexMarket, addedCount: countAdded(groupedSymbols.forexMarket) },
+        { key: 'metals', label: 'Metals', symbols: groupedSymbols.metalsMtt, addedCount: countAdded(groupedSymbols.metalsMtt) },
+        { key: 'quotes', label: 'Quotes', symbols: quoteBranchSymbols, addedCount: countAdded(quoteBranchSymbols) },
       ];
     }
     if (folder === 'quotes') {
@@ -1932,14 +1933,18 @@ function AddSymbolModal({
       // stock 5-folder layout while it is empty.
       return QUOTES_CATEGORY_DEFS.filter(
         (entry) => entry.key !== 'other' || groupedSymbols.other.length > 0,
-      ).map((entry) => ({
-        key: entry.key,
-        label: entry.label,
-        symbols: groupedSymbols[entry.key],
-      }));
+      ).map((entry) => {
+        const symbols = groupedSymbols[entry.key];
+        return {
+          key: entry.key,
+          label: entry.label,
+          symbols,
+          addedCount: countAdded(symbols),
+        };
+      });
     }
     return [];
-  }, [folder, groupedSymbols, query, quoteBranchSymbols]);
+  }, [countAdded, folder, groupedSymbols, query, quoteBranchSymbols]);
 
   const shouldShowSymbols = query.trim().length > 0 || (folder !== 'root' && folder !== 'quotes');
   const listData = useMemo<AddSymbolListItem[]>(
@@ -1949,7 +1954,10 @@ function AddSymbolModal({
   const breadcrumb = getAddSymbolBreadcrumb(folder);
   const parentFolder = getAddSymbolParentFolder(folder);
   const activeFolderLabel = folder === 'root' ? t('All symbols') : t(ADD_SYMBOL_FOLDER_LABELS[folder]);
-  const activeScopeAdded = countAdded(currentScopeSymbols);
+  const activeScopeAdded = useMemo(
+    () => countAdded(currentScopeSymbols),
+    [countAdded, currentScopeSymbols],
+  );
 
   const handleHeaderBack = useCallback(() => {
     Keyboard.dismiss();
@@ -2121,9 +2129,9 @@ function AddSymbolModal({
         keyboardShouldPersistTaps="always"
         canCancelContentTouches={Platform.OS === 'ios'}
         showsVerticalScrollIndicator={false}
-        initialNumToRender={14}
-        maxToRenderPerBatch={14}
-        windowSize={5}
+        initialNumToRender={visible ? 14 : 3}
+        maxToRenderPerBatch={visible ? 14 : 3}
+        windowSize={visible ? 5 : 2}
         removeClippedSubviews={Platform.OS === 'android'}
         contentContainerStyle={[
           addSymbolStyles.listContent,
@@ -2131,7 +2139,7 @@ function AddSymbolModal({
         ]}
         renderItem={({ item }) => {
           if (typeof item !== 'string') {
-            const added = countAdded(item.symbols);
+            const added = item.addedCount;
             const disabled = item.symbols.length === 0;
             return (
               <Pressable
@@ -2277,7 +2285,7 @@ function AddSymbolModal({
       {content}
     </Modal>
   );
-}
+});
 
 const quotesAddSymbolHostStyles = StyleSheet.create({
   hostRoot: {
@@ -2310,9 +2318,9 @@ export const QuotesAddSymbolHost = React.memo(function QuotesAddSymbolHost() {
   );
   const [prewarmed, setPrewarmed] = useState(false);
   const active = snapshot.visible;
-  const themeActive = active || prewarmed;
-  const T = useTheme({ active: themeActive });
-  const isDark = useIsDarkTheme({ active: themeActive });
+  const hostThemeMode = useActiveOrDeferredThemeMode(active, 440);
+  const isDark = hostThemeMode === 'dark';
+  const T = isDark ? GDark : GLight;
   const quoteSymbols = useUserPreferences((st) => st.quoteSymbols);
   const addQuoteSymbol = useUserPreferences((st) => st.addQuoteSymbol);
   const isLoggedIn = useUserPreferences((st) => st.isLoggedIn);
@@ -2400,9 +2408,12 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
   );
   const stackedQuoteLayout = quoteCardLayout.stacked;
   const router = useRouter();
-  const T = useTheme();
   const { t } = useTranslation();
-  const isDark = useIsDarkTheme();
+  const screenThemeMode = useActiveOrDeferredThemeMode(isScreenFocused, 380);
+  const isDark = screenThemeMode === 'dark';
+  const T = isDark ? GDark : GLight;
+  const rowIsDark = isDark;
+  const rowT = T;
   const isLoggedIn = useUserPreferences((s) => s.isLoggedIn);
   const selectedBrokerId = useUserPreferences((s) => s.brokerId);
   useSyncExternalStore(
@@ -3364,8 +3375,8 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
           symbol={sym}
           index={globalIndex}
           total={quoteSymbols.length}
-          T={T}
-          isDark={isDark}
+          T={rowT}
+          isDark={rowIsDark}
           cardBackground={animatedCardBackground}
           onRemove={() => { removeQuoteSymbol(sym); syncServerRemove(sym); }}
           onMoveUp={() => moveQuote(globalIndex, globalIndex - 1)}
@@ -3378,8 +3389,8 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
       <QuoteCard
         symbol={sym}
         feedSymbol={quoteFeedSymbolByDisplay.get(sym) ?? sym}
-        T={T}
-        isDark={isDark}
+        T={rowT}
+        isDark={rowIsDark}
         cardBackground={animatedCardBackground}
         viewMode={quoteViewMode}
         liveUpdatesActive={isQuoteRowLive(quoteStickyFeedActive, sym, index, visibleQuoteSymbols)}
@@ -3396,14 +3407,14 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
       />
     );
   }, [
-    T,
+    rowT,
     animatedCardBackground,
     handleSymbolLongPress,
     handleSymbolPressIn,
     handleSymbolPressMove,
     handleSymbolPressOut,
     handleSymbolTap,
-    isDark,
+    rowIsDark,
     isEditing,
     moveQuote,
     quoteSymbols,
@@ -3532,7 +3543,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
           <FlatList
             data={showInitialQuotesSkeleton ? EMPTY_QUOTE_SYMBOLS : filtered}
             keyExtractor={(sym) => sym}
-            extraData={`${isDark ? 'dark' : 'light'}:${isEditing ? 'edit' : 'view'}:${quoteViewMode}:${stackedQuoteLayout ? 'stacked' : 'inline'}:${scopedFeedHealth.status}:${scopedFeedHealth.reasonCategory}:${scopedFeedActionsAllowed ? 'live' : 'blocked'}:${showInitialQuotesSkeleton ? 'initial-loading' : 'ready'}`}
+            extraData={`${rowIsDark ? 'dark' : 'light'}:${isEditing ? 'edit' : 'view'}:${quoteViewMode}:${stackedQuoteLayout ? 'stacked' : 'inline'}:${scopedFeedHealth.status}:${scopedFeedHealth.reasonCategory}:${scopedFeedActionsAllowed ? 'live' : 'blocked'}:${showInitialQuotesSkeleton ? 'initial-loading' : 'ready'}`}
             renderItem={renderQuoteItem}
             // Text and metadata can grow: let FlatList measure real row heights.
             style={s.list}
@@ -3547,12 +3558,12 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
             onScrollBeginDrag={() => cancelSymbolSheetPreview()}
             onMomentumScrollBegin={() => cancelSymbolSheetPreview()}
             removeClippedSubviews
-            initialNumToRender={QUOTE_INITIAL_LIVE_ROW_COUNT}
+            initialNumToRender={isScreenFocused ? QUOTE_INITIAL_LIVE_ROW_COUNT : 4}
             viewabilityConfig={QUOTE_ROW_VIEWABILITY_CONFIG}
             onViewableItemsChanged={handleViewableQuoteRowsChanged}
             maxToRenderPerBatch={6}
             updateCellsBatchingPeriod={50}
-            windowSize={7}
+            windowSize={isScreenFocused ? 7 : 2}
             ListEmptyComponent={
               showInitialQuotesSkeleton ? (
                 <QuoteInitialSkeletonRows

@@ -310,7 +310,7 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
         }
       }
     });
-  }, [isLoggedIn, router]);
+  }, [isLoggedIn]);
 
   useEffect(() => {
     if (initialSidebarOpenRef.current) {
@@ -852,7 +852,7 @@ const SidebarThemeSelector = memo(function SidebarThemeSelector({
   const ds = SIDEBAR_STYLES_BY_MODE[selectedThemeMode];
 
   useEffect(() => {
-    if (pendingThemeMode === appliedThemeMode) {
+    if (pendingThemeMode !== null && pendingThemeMode !== appliedThemeMode) {
       setPendingThemeMode(null);
     }
   }, [appliedThemeMode, pendingThemeMode]);

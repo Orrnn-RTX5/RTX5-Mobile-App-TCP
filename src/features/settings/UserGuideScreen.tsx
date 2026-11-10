@@ -11,7 +11,7 @@ import Constants from 'expo-constants';
 import { memo, useCallback, useMemo, useState } from 'react';
 import { ScrollView, Text, View, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useIsDarkTheme } from '../../state/themeMode';
+import { useActiveOrDeferredThemeMode, useIsDarkTheme } from '../../state/themeMode';
 import { useUIState } from '../../state/uiState';
 import { Screen } from '../../ui/components/Screen';
 import { useRetainedRouteContentReady } from '../../ui/components/DeferredRouteMount';
@@ -39,9 +39,12 @@ const USER_GUIDE_BODY_PREWARM_DELAY_MS = 0;
 export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScreenFocused }: { isScreenFocused: boolean }) {
   const insets = useSafeAreaInsets();
   const isDark = useIsDarkTheme();
+  const bodyThemeMode = useActiveOrDeferredThemeMode(isScreenFocused, 880);
+  const bodyIsDark = isScreenFocused ? isDark : bodyThemeMode === 'dark';
   const { t } = useTranslation();
   const hideActionSheet = useUIState((s) => s.hideActionSheet);
   const styles = useMemo(() => makeUserGuideStyles(isDark), [isDark]);
+  const bodyStyles = useMemo(() => makeUserGuideStyles(bodyIsDark), [bodyIsDark]);
   const summary = useMemo(() => buildGuideSummary(), []);
   const [selectedSectionId, setSelectedSectionId] = useState<string>('all');
   const routeBodyReady = useRetainedRouteContentReady(
@@ -49,7 +52,7 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
   );
   const visibleSections = useMemo(() => {
     if (!isScreenFocused) {
-      return GUIDE_MANUAL_SECTIONS.slice(0, 2);
+      return [];
     }
     if (selectedSectionId === 'all') {
       return GUIDE_MANUAL_SECTIONS;
@@ -58,11 +61,153 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
   }, [isScreenFocused, selectedSectionId]);
   const menuIconColor = isDark ? '#F8FAFC' : '#050505';
   const sectionIconColor = isDark ? '#60A5FA' : '#0A6EEB';
+  const bodySectionIconColor = bodyIsDark ? '#60A5FA' : '#0A6EEB';
   const appName = Constants.expoConfig?.name ?? 'RTX5';
   const handleOpenMenu = useCallback(() => {
     openSidebarDrawerImmediately();
     scheduleAfterSidebarOpenVisual(hideActionSheet);
   }, [hideActionSheet]);
+
+  const guideBodyContent = useMemo(
+    () => (
+      <ScrollView
+        keyboardShouldPersistTaps="always"
+        canCancelContentTouches={Platform.OS === 'ios'}
+        style={bodyStyles.scroll}
+        contentContainerStyle={bodyStyles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={bodyStyles.hero}>
+          <View style={bodyStyles.heroTopRow}>
+            <View style={bodyStyles.logoWrap}>
+              <AppLogo style={bodyStyles.logo} resizeMode="contain" />
+            </View>
+            <View style={bodyStyles.heroIdentityCol}>
+              <AppNameTitle appName={appName} styles={bodyStyles} />
+              <Text style={bodyStyles.heroSubtitle} numberOfLines={1}>
+                {t(GUIDE_MANUAL_INTRO.subtitle)} {'•'} {t('Platform Reference')}
+              </Text>
+            </View>
+          </View>
+
+          <Text style={bodyStyles.introText}>{GUIDE_MANUAL_INTRO.body}</Text>
+
+          <View style={bodyStyles.summaryRow}>
+            <SummaryCard
+              icon="layers-outline"
+              value={summary.sectionCount}
+              label={t('Sections')}
+              iconColor={bodySectionIconColor}
+              styles={bodyStyles}
+            />
+            <SummaryCard
+              icon="checkmark-done-circle-outline"
+              value={summary.bulletCount}
+              label={t('Guide points')}
+              iconColor={bodySectionIconColor}
+              styles={bodyStyles}
+            />
+            <SummaryCard
+              icon="phone-portrait-outline"
+              value={t(summary.localStateLabel)}
+              label={t('Preferences')}
+              iconColor={bodySectionIconColor}
+              styles={bodyStyles}
+            />
+          </View>
+        </View>
+
+        <View style={bodyStyles.filterSection}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={bodyStyles.filterScrollContent}
+          >
+            <FastPressable
+              onPress={() => setSelectedSectionId('all')}
+              latencyLabel="userGuide.filter.all"
+              style={[
+                bodyStyles.filterChip,
+                selectedSectionId === 'all' && bodyStyles.filterChipActive,
+              ]}
+              accessibilityRole="button"
+            >
+              <Ionicons
+                name="grid-outline"
+                size={12}
+                color={selectedSectionId === 'all' ? bodySectionIconColor : (bodyIsDark ? 'rgba(235,235,245,0.54)' : '#64748B')}
+              />
+              <Text
+                style={[
+                  bodyStyles.filterChipText,
+                  selectedSectionId === 'all' && bodyStyles.filterChipTextActive,
+                ]}
+              >
+                {t('All')} ({GUIDE_MANUAL_SECTIONS.length})
+              </Text>
+            </FastPressable>
+
+            {(isScreenFocused ? GUIDE_MANUAL_SECTIONS : []).map((section) => {
+              const active = selectedSectionId === section.id;
+              return (
+                <FastPressable
+                  key={section.id}
+                  onPress={() => setSelectedSectionId(section.id)}
+                  latencyLabel={`userGuide.filter.${section.id}`}
+                  style={[bodyStyles.filterChip, active && bodyStyles.filterChipActive]}
+                  accessibilityRole="button"
+                >
+                  <Ionicons
+                    name={section.icon}
+                    size={12}
+                    color={active ? bodySectionIconColor : (bodyIsDark ? 'rgba(235,235,245,0.54)' : '#64748B')}
+                  />
+                  <Text
+                    style={[bodyStyles.filterChipText, active && bodyStyles.filterChipTextActive]}
+                    numberOfLines={1}
+                  >
+                    {t(section.title)}
+                  </Text>
+                </FastPressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+
+        <View style={bodyStyles.guideList}>
+          {visibleSections.map((section) => (
+            <GuideSectionRow
+              key={section.id}
+              section={section}
+              styles={bodyStyles}
+              iconColor={bodySectionIconColor}
+            />
+          ))}
+        </View>
+
+        <View style={bodyStyles.footerCard}>
+          <View style={bodyStyles.footerHeaderRow}>
+            <Ionicons name="shield-checkmark-outline" size={15} color={bodySectionIconColor} />
+            <Text style={bodyStyles.footerHeaderTitle}>{t('Platform & Regulatory Notice')}</Text>
+          </View>
+          <Text style={bodyStyles.footerNote}>{GUIDE_FOOTER_NOTE}</Text>
+        </View>
+      </ScrollView>
+    ),
+    [
+      appName,
+      bodyIsDark,
+      bodySectionIconColor,
+      bodyStyles,
+      isScreenFocused,
+      selectedSectionId,
+      summary.bulletCount,
+      summary.localStateLabel,
+      summary.sectionCount,
+      t,
+      visibleSections,
+    ],
+  );
 
   return (
     <Screen noBottomInset style={styles.screen}>
@@ -87,129 +232,7 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
         </View>
       </View>
 
-      {routeBodyReady ? <ScrollView
-        keyboardShouldPersistTaps="always"
-        canCancelContentTouches={Platform.OS === 'ios'}
-        style={styles.scroll}
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-      >
-        <View style={styles.hero}>
-          <View style={styles.heroTopRow}>
-            <View style={styles.logoWrap}>
-              <AppLogo style={styles.logo} resizeMode="contain" />
-            </View>
-            <View style={styles.heroIdentityCol}>
-              <AppNameTitle appName={appName} styles={styles} />
-              <Text style={styles.heroSubtitle} numberOfLines={1}>
-                {t(GUIDE_MANUAL_INTRO.subtitle)} {'•'} {t('Platform Reference')}
-              </Text>
-            </View>
-          </View>
-
-          <Text style={styles.introText}>{GUIDE_MANUAL_INTRO.body}</Text>
-
-          <View style={styles.summaryRow}>
-            <SummaryCard
-              icon="layers-outline"
-              value={summary.sectionCount}
-              label={t('Sections')}
-              iconColor={sectionIconColor}
-              styles={styles}
-            />
-            <SummaryCard
-              icon="checkmark-done-circle-outline"
-              value={summary.bulletCount}
-              label={t('Guide points')}
-              iconColor={sectionIconColor}
-              styles={styles}
-            />
-            <SummaryCard
-              icon="phone-portrait-outline"
-              value={t(summary.localStateLabel)}
-              label={t('Preferences')}
-              iconColor={sectionIconColor}
-              styles={styles}
-            />
-          </View>
-        </View>
-
-        <View style={styles.filterSection}>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.filterScrollContent}
-          >
-            <FastPressable
-              onPress={() => setSelectedSectionId('all')}
-              latencyLabel="userGuide.filter.all"
-              style={[
-                styles.filterChip,
-                selectedSectionId === 'all' && styles.filterChipActive,
-              ]}
-              accessibilityRole="button"
-            >
-              <Ionicons
-                name="grid-outline"
-                size={12}
-                color={selectedSectionId === 'all' ? sectionIconColor : (isDark ? 'rgba(235,235,245,0.54)' : '#64748B')}
-              />
-              <Text
-                style={[
-                  styles.filterChipText,
-                  selectedSectionId === 'all' && styles.filterChipTextActive,
-                ]}
-              >
-                {t('All')} ({GUIDE_MANUAL_SECTIONS.length})
-              </Text>
-            </FastPressable>
-
-            {GUIDE_MANUAL_SECTIONS.map((section) => {
-              const active = selectedSectionId === section.id;
-              return (
-                <FastPressable
-                  key={section.id}
-                  onPress={() => setSelectedSectionId(section.id)}
-                  latencyLabel={`userGuide.filter.${section.id}`}
-                  style={[styles.filterChip, active && styles.filterChipActive]}
-                  accessibilityRole="button"
-                >
-                  <Ionicons
-                    name={section.icon}
-                    size={12}
-                    color={active ? sectionIconColor : (isDark ? 'rgba(235,235,245,0.54)' : '#64748B')}
-                  />
-                  <Text
-                    style={[styles.filterChipText, active && styles.filterChipTextActive]}
-                    numberOfLines={1}
-                  >
-                    {t(section.title)}
-                  </Text>
-                </FastPressable>
-              );
-            })}
-          </ScrollView>
-        </View>
-
-        <View style={styles.guideList}>
-          {visibleSections.map((section) => (
-            <GuideSectionRow
-              key={section.id}
-              section={section}
-              styles={styles}
-              iconColor={sectionIconColor}
-            />
-          ))}
-        </View>
-
-        <View style={styles.footerCard}>
-          <View style={styles.footerHeaderRow}>
-            <Ionicons name="shield-checkmark-outline" size={15} color={sectionIconColor} />
-            <Text style={styles.footerHeaderTitle}>{t('Platform & Regulatory Notice')}</Text>
-          </View>
-          <Text style={styles.footerNote}>{GUIDE_FOOTER_NOTE}</Text>
-        </View>
-      </ScrollView> : <View style={styles.scroll} />}
+      {routeBodyReady ? guideBodyContent : <View style={styles.scroll} />}
 
     </Screen>
   );

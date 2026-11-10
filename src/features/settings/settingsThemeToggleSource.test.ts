@@ -42,14 +42,11 @@ test('theme rows use the animated slide toggle instead of the platform Switch', 
   );
 });
 
-test('theme rows keep release-press activation per the theme-paint latency contract', () => {
-  // appActionLatencyContract pins that the Settings theme toggle must NOT fire
-  // on the touch frame: the theme flip paints drawer chrome and retained
-  // scenes, and competing with the touch frame is what made toggles feel late.
-  // Perceived speed comes from the native-driver thumb slide instead.
-  assert.doesNotMatch(settings, /activateOnPressIn=\{isThemeItem\}/);
-  assert.doesNotMatch(settings, /title=\{t\('Theme'\)\}[\s\S]*onPress=\{toggleThemeMode\}[\s\S]*activateOnPressIn/);
+test('theme rows activate immediately on press-in and pause background live feeds', () => {
+  assert.match(settings, /activateOnPressIn=\{isThemeItem\}/);
+  assert.match(settings, /title=\{t\('Theme'\)\}[\s\S]*onPress=\{toggleThemeMode\}[\s\S]*activateOnPressIn/);
   assert.match(settings, /onPress=\{toggleThemeMode\}/);
+  assert.match(settings, /pauseLiveWorkForThemeToggle\(\)/);
 });
 
 test('the slide toggle animates the thumb on the native driver with instant colours', () => {

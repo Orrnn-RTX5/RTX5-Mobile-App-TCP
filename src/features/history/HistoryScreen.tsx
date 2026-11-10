@@ -14,7 +14,7 @@ import { Screen } from '../../ui/components/Screen';
 import { AppHeader } from '../../ui/components/AppHeader';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { useUserPreferences } from '../../state/userPreferences';
-import { useIsDarkTheme } from '../../state/themeMode';
+import { useActiveOrDeferredThemeMode, useIsDarkTheme } from '../../state/themeMode';
 import { useUIState } from '../../state/uiState';
 import { useResolvedTradingLogin } from '../../state/tradingLogin';
 import { AccountPageGate } from '../auth/AccountPageGate';
@@ -431,7 +431,10 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   const scrollSummary = shouldScrollTradingSummary(useResponsiveLayout());
   const { t } = useTranslation();
   const isDark = useIsDarkTheme();
-  const styles = useMemo(() => makeStyles(T, isDark), [T, isDark]);
+  const listThemeMode = useActiveOrDeferredThemeMode(isScreenFocused, 560);
+  const listIsDark = isScreenFocused ? isDark : listThemeMode === 'dark';
+  const listT = listIsDark ? GDark : GLight;
+  const styles = useMemo(() => makeStyles(listT, listIsDark), [listT, listIsDark]);
   const historySortSheetConfig = useMemo<Parameters<typeof showHistoryActionSheet>[0]>(() => ({
     title: t('Sort By'),
     presentation: 'mt5Plain',
@@ -625,8 +628,8 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   const keyedBaseData = useMemo(() => keyHistoryRows(baseData), [baseData]);
   const data = useMemo(() => sortHistoryRows(keyedBaseData, sortBy), [keyedBaseData, sortBy]);
   const renderHistoryRow = useCallback(
-    ({ item }: { item: HistoryRow }) => <HistoryItemRow item={item} currency={currency} />,
-    [currency],
+    ({ item }: { item: HistoryRow }) => <HistoryItemRow item={item} T={listT} isDark={listIsDark} currency={currency} />,
+    [listT, currency, listIsDark],
   );
   const handleNetPnlPress = useCallback(() => {
     router.push({ pathname: '/history/filter', params: { view: 'net-pnl' } });
@@ -661,214 +664,254 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
         : tab === 'Deals & Orders'
           ? dealsPending || ordersPending
           : positionsPending || dealsPending);
-  const retryHistory = () => {
+  const retryHistory = useCallback(() => {
     if (!historyDataActive || accountLogin === undefined) return;
     if (tab === 'Orders') void refetchOrders();
     else if (tab === 'Deals') void refetchDeals();
     else if (tab === 'Deals & Orders') { void refetchDeals(); void refetchOrders(); }
     else { void refetchPositionHistory(); void refetchDeals(); }
-  };
+  }, [accountLogin, historyDataActive, refetchDeals, refetchOrders, refetchPositionHistory, tab]);
   const historyNotice = accountLogin === undefined ? null : historyError ? t('Could not refresh history. Please retry.') : tab !== 'Orders' && historyComplete === false ? t('History is incomplete. Some records and totals may be missing.') : null;
-  const historySummaryHeader = (
-    <>
-      <Text style={styles.accountSummaryHeading}>{t('Account Summary')}</Text>
-      <View style={[styles.summaryBlock, historySummaryDetailsVisible && styles.summaryBlockFused]}>
-        <FastPressable
-          onPress={toggleHistorySummaryDetails}
-          latencyLabel="history.summary.toggle"
-          accessibilityRole="button"
-          accessibilityLabel="Toggle account summary details"
-          accessibilityState={{ expanded: historySummaryDetailsVisible }}
-          style={styles.summaryTop}
-        >
-          <Text style={[styles.summaryLabel, { color: T.textMuted }]}>{t('Balance')}</Text>
-          <View style={styles.summaryBalanceInline}>
-            <Text
-              style={[styles.summaryBalanceValue, { color: T.text, opacity: 0.9 }]}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-            >
-              {typeof balance === 'number' && Number.isFinite(balance) ? fmt.decimal(balance) : '--'}
-            </Text>
-            <Text style={[styles.balanceQuickCurrency, { color: T.textSub }]}>{currency}</Text>
-          </View>
-        </FastPressable>
-      </View>
-    </>
-  );
+  const historyBodyContent = useMemo(() => {
+    const historySummaryHeader = (
+      <>
+        <Text style={styles.accountSummaryHeading}>{t('Account Summary')}</Text>
+        <View style={[styles.summaryBlock, historySummaryDetailsVisible && styles.summaryBlockFused]}>
+          <FastPressable
+            onPress={toggleHistorySummaryDetails}
+            latencyLabel="history.summary.toggle"
+            accessibilityRole="button"
+            accessibilityLabel="Toggle account summary details"
+            accessibilityState={{ expanded: historySummaryDetailsVisible }}
+            style={styles.summaryTop}
+          >
+            <Text style={[styles.summaryLabel, { color: listT.textMuted }]}>{t('Balance')}</Text>
+            <View style={styles.summaryBalanceInline}>
+              <Text
+                style={[styles.summaryBalanceValue, { color: listT.text, opacity: 0.9 }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+              >
+                {typeof balance === 'number' && Number.isFinite(balance) ? fmt.decimal(balance) : '--'}
+              </Text>
+              <Text style={[styles.balanceQuickCurrency, { color: listT.textSub }]}>{currency}</Text>
+            </View>
+          </FastPressable>
+        </View>
+      </>
+    );
+
+    return (
+      <>
+        {!scrollSummary ? historySummaryHeader : null}
+
+        <FlatList
+          keyboardShouldPersistTaps="always"
+          style={styles.list}
+          data={data}
+          keyExtractor={historyRowKey}
+          contentContainerStyle={styles.listContent}
+          showsVerticalScrollIndicator={false}
+          initialNumToRender={isScreenFocused ? 8 : 3}
+          maxToRenderPerBatch={8}
+          windowSize={isScreenFocused ? 5 : 2}
+          removeClippedSubviews={true}
+          ListHeaderComponent={(
+            <>
+              {scrollSummary ? historySummaryHeader : null}
+              {historySummaryDetailsVisible ? (
+                <View style={[styles.summaryDetailsCard, scrollSummary && styles.summaryDetailsCardScrolling]}>
+                  <View style={[styles.gridRow, { borderBottomWidth: 1, borderBottomColor: listIsDark ? 'rgba(255,255,255,0.06)' : listT.borderSubtle }]}>
+                    <View style={[styles.gridCol, { borderRightWidth: 1, borderRightColor: listIsDark ? 'rgba(255,255,255,0.06)' : listT.borderSubtle }]}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Text style={[styles.gridLabel, { color: listIsDark ? 'rgba(148,163,184,0.5)' : listT.textMuted }]}>{t('Account ID')}:</Text>
+                      </View>
+                      <Text style={[styles.gridValue, { color: listT.text, opacity: 0.7 }]}>{accountLoginStr}</Text>
+                    </View>
+                    <View style={styles.gridCol}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Text style={[styles.gridLabel, { color: listIsDark ? 'rgba(148,163,184,0.5)' : listT.textMuted }]}>{t('Symbol')}:</Text>
+                      </View>
+                      <Text style={[styles.gridValue, { color: listT.text, opacity: 0.7 }]}>{historySymbolLabel}</Text>
+                    </View>
+                  </View>
+                  <View style={[styles.gridRow, { borderBottomWidth: 1, borderBottomColor: listIsDark ? 'rgba(255,255,255,0.06)' : listT.borderSubtle }]}>
+                    <View style={[styles.gridCol, { borderRightWidth: 1, borderRightColor: listIsDark ? 'rgba(255,255,255,0.06)' : listT.borderSubtle }]}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Text style={[styles.gridLabel, { color: listIsDark ? 'rgba(148,163,184,0.5)' : listT.textMuted }]}>{t('Deposit')}:</Text>
+                      </View>
+                      <Text style={[styles.gridValue, { color: listT.text, opacity: 0.7 }]}>{fmt.int(deposit)}</Text>
+                    </View>
+                    <View style={styles.gridCol}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Text style={[styles.gridLabel, { color: listIsDark ? 'rgba(148,163,184,0.5)' : listT.textMuted }]}>{t('Closed P/L')}:</Text>
+                      </View>
+                      <Text style={[styles.gridValue, { color: totalClosedPnl >= 0 ? listT.up : listT.down, opacity: 0.9 }]}>{fmt.pnl(totalClosedPnl)}</Text>
+                    </View>
+                  </View>
+                  <View style={[styles.gridRow, { borderBottomWidth: 1, borderBottomColor: listIsDark ? 'rgba(255,255,255,0.06)' : listT.borderSubtle }]}>
+                    <View style={[styles.gridCol, { borderRightWidth: 1, borderRightColor: listIsDark ? 'rgba(255,255,255,0.06)' : listT.borderSubtle }]}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Text style={[styles.gridLabel, { color: listIsDark ? 'rgba(148,163,184,0.5)' : listT.textMuted }]}>{t('Swap')}:</Text>
+                      </View>
+                      <Text style={[styles.gridValue, { color: listT.text, opacity: 0.7 }]}>{fmt.pnl(closedSwap)}</Text>
+                    </View>
+                    <View style={styles.gridCol}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Text style={[styles.gridLabel, { color: listIsDark ? 'rgba(148,163,184,0.5)' : listT.textMuted }]}>{t('Commission')}:</Text>
+                      </View>
+                      <Text style={[styles.gridValue, { color: listT.text, opacity: 0.7 }]}>{fmt.pnl(closedCommission)}</Text>
+                    </View>
+                  </View>
+                  <View style={styles.gridRow}>
+                    <FastPressable
+                      style={styles.gridCol}
+                      onPress={openHistoryFilter}
+                      activateOnPressIn
+                      latencyLabel="history.filter.open"
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Text style={[styles.gridLabel, { color: listIsDark ? 'rgba(148,163,184,0.5)' : listT.textMuted }]}>{t('Range')}:</Text>
+                      </View>
+                      <Text style={[styles.gridValue, { color: listT.accent, opacity: 1 }]}>{historyRangeLabel}</Text>
+                    </FastPressable>
+                  </View>
+                </View>
+              ) : null}
+
+              {/* ── Controls Card ── */}
+              <View style={styles.topBlock}>
+                <View style={styles.topControlsRow}>
+                  <FastPressable
+                    style={styles.iconButton}
+                    onPress={openHistorySortSheet}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('Sort By')}
+                    latencyLabel="history.sort.open"
+                    activateOnPressIn
+                    unstable_pressDelay={0}
+                  >
+                    <Ionicons name='swap-vertical-outline' size={20} color={listT.text} />
+                  </FastPressable>
+
+                  <View style={styles.segment}>
+                    {TABS.map((item) => (
+                      <FastPressable
+                        key={item}
+                        style={[
+                          styles.segmentButton,
+                          item === 'Deals & Orders' && styles.segmentButtonWide,
+                          tab === item && styles.segmentButtonActive,
+                        ]}
+                        onPress={() => startTransition(() => setTab(item))}
+                        latencyLabel={`history.tab.${item}`}
+                      >
+                        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} style={[styles.segmentText, { color: tab === item ? listT.text : listT.textMuted }]}>{t(item)}</Text>
+                      </FastPressable>
+                    ))}
+                  </View>
+
+                  <FastPressable
+                    style={styles.iconButton}
+                    onPress={openHistoryFilter}
+                    activateOnPressIn
+                    activateOnTouchStart
+                    unstable_pressDelay={0}
+                    latencyLabel="history.range.open"
+                  >
+                    <Ionicons name='time-outline' size={20} color={listT.text} />
+                  </FastPressable>
+                </View>
+
+                <View style={styles.metricsRow}>
+                  <MetricPill
+                    label={t('Range')}
+                    value={historyRangeLabel}
+                    icon='calendar-outline'
+                    tone='neutral'
+                    T={listT}
+                    isDark={listIsDark}
+                    onPress={openHistoryFilter}
+                  />
+                  <MetricPill
+                    label={tab === 'Orders' ? t('Filled') : t('Win Rate')}
+                    value={historyLoading || (historyError && data.length === 0) ? '--' : tab === 'Orders' ? `${filledCount} / ${data.length}` : winRate}
+                    icon={tab === 'Orders' ? 'checkmark-done-outline' : 'stats-chart-outline'}
+                    tone={tab === 'Orders' ? (filledCount > 0 ? 'positive' : 'neutral') : 'positive'}
+                    T={listT}
+                    isDark={listIsDark}
+                  />
+                  <MetricPill label={t('Trades')} value={historyLoading || (historyError && data.length === 0) ? '--' : String(data.length)} icon='layers-outline' tone='neutral' T={listT} isDark={listIsDark} />
+                  <MetricPill
+                    label={t('Net P/L')}
+                    value={historyLoading || (historyError && data.length === 0) ? '--' : fmt.pnl(netProfit)}
+                    icon='wallet-outline'
+                    tone={netTone}
+                    T={listT}
+                    isDark={listIsDark}
+                    onPress={tab === 'Positions' ? handleNetPnlPress : undefined}
+                  />
+                </View>
+              </View>
+
+              {/* ── Section Header ── */}
+              <View style={[styles.sectionHeader, { borderBottomColor: listT.border }]}>
+                <View>
+                  <Text style={[styles.sectionTitle, { color: listT.text }]}>{t('Trade Records')}</Text>
+                  <Text style={[styles.sectionMeta, { color: listT.textMuted }]}>{data.length} {t('records')}</Text>
+                </View>
+              </View>
+            </>
+          )}
+          renderItem={renderHistoryRow}
+          ListEmptyComponent={
+            <View style={{ padding: 24, alignItems: 'center', gap: 12 }} accessibilityLiveRegion="polite">
+              {historyLoading ? <ActivityIndicator color={listT.accent} /> : null}
+              <Text style={[styles.emptyText, { color: listT.textMuted }]}>{historyLoading ? t('Loading history...') : historyNotice ?? t('No history records')}</Text>
+              {!historyLoading && historyNotice ? <FastPressable accessibilityRole="button" accessibilityLabel={t('Retry')} onPress={retryHistory}><Text style={{ color: listT.accent }}>{t('Retry')}</Text></FastPressable> : null}
+            </View>
+          }
+        />
+      </>
+    );
+  }, [
+    accountLoginStr,
+    balance,
+    closedCommission,
+    closedSwap,
+    currency,
+    data,
+    deposit,
+    filledCount,
+    handleNetPnlPress,
+    historyError,
+    historyLoading,
+    historyNotice,
+    historyRangeLabel,
+    historySummaryDetailsVisible,
+    historySymbolLabel,
+    isScreenFocused,
+    listIsDark,
+    listT,
+    netProfit,
+    netTone,
+    openHistoryFilter,
+    openHistorySortSheet,
+    renderHistoryRow,
+    retryHistory,
+    scrollSummary,
+    styles,
+    t,
+    tab,
+    toggleHistorySummaryDetails,
+    totalClosedPnl,
+    winRate,
+  ]);
 
   return (
     <Screen noBottomInset style={isDark ? { backgroundColor: '#121212' } : undefined}>
       <AppHeader title={t('History')} noBorder />
-      {!scrollSummary ? historySummaryHeader : null}
-
-      <FlatList
-        keyboardShouldPersistTaps="always"
-        style={styles.list}
-        data={data}
-        keyExtractor={historyRowKey}
-        contentContainerStyle={styles.listContent}
-        showsVerticalScrollIndicator={false}
-        initialNumToRender={isScreenFocused ? 8 : 5}
-        maxToRenderPerBatch={8}
-        windowSize={isScreenFocused ? 5 : 3}
-        removeClippedSubviews={true}
-        ListHeaderComponent={(
-          <>
-            {scrollSummary ? historySummaryHeader : null}
-            {historySummaryDetailsVisible ? (
-              <View style={[styles.summaryDetailsCard, scrollSummary && styles.summaryDetailsCardScrolling]}>
-                <View style={[styles.gridRow, { borderBottomWidth: 1, borderBottomColor: isDark ? 'rgba(255,255,255,0.06)' : T.borderSubtle }]}>
-                  <View style={[styles.gridCol, { borderRightWidth: 1, borderRightColor: isDark ? 'rgba(255,255,255,0.06)' : T.borderSubtle }]}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <Text style={[styles.gridLabel, { color: isDark ? 'rgba(148,163,184,0.5)' : T.textMuted }]}>{t('Account ID')}:</Text>
-                    </View>
-                    <Text style={[styles.gridValue, { color: T.text, opacity: 0.7 }]}>{accountLoginStr}</Text>
-                  </View>
-                  <View style={styles.gridCol}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <Text style={[styles.gridLabel, { color: isDark ? 'rgba(148,163,184,0.5)' : T.textMuted }]}>{t('Symbol')}:</Text>
-                    </View>
-                    <Text style={[styles.gridValue, { color: T.text, opacity: 0.7 }]}>{historySymbolLabel}</Text>
-                  </View>
-                </View>
-                <View style={[styles.gridRow, { borderBottomWidth: 1, borderBottomColor: isDark ? 'rgba(255,255,255,0.06)' : T.borderSubtle }]}>
-                  <View style={[styles.gridCol, { borderRightWidth: 1, borderRightColor: isDark ? 'rgba(255,255,255,0.06)' : T.borderSubtle }]}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <Text style={[styles.gridLabel, { color: isDark ? 'rgba(148,163,184,0.5)' : T.textMuted }]}>{t('Deposit')}:</Text>
-                    </View>
-                    <Text style={[styles.gridValue, { color: T.text, opacity: 0.7 }]}>{fmt.int(deposit)}</Text>
-                  </View>
-                  <View style={styles.gridCol}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <Text style={[styles.gridLabel, { color: isDark ? 'rgba(148,163,184,0.5)' : T.textMuted }]}>{t('Closed P/L')}:</Text>
-                    </View>
-                    <Text style={[styles.gridValue, { color: totalClosedPnl >= 0 ? T.up : T.down, opacity: 0.9 }]}>{fmt.pnl(totalClosedPnl)}</Text>
-                  </View>
-                </View>
-                <View style={[styles.gridRow, { borderBottomWidth: 1, borderBottomColor: isDark ? 'rgba(255,255,255,0.06)' : T.borderSubtle }]}>
-                  <View style={[styles.gridCol, { borderRightWidth: 1, borderRightColor: isDark ? 'rgba(255,255,255,0.06)' : T.borderSubtle }]}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <Text style={[styles.gridLabel, { color: isDark ? 'rgba(148,163,184,0.5)' : T.textMuted }]}>{t('Swap')}:</Text>
-                    </View>
-                    <Text style={[styles.gridValue, { color: T.text, opacity: 0.7 }]}>{fmt.pnl(closedSwap)}</Text>
-                  </View>
-                  <View style={styles.gridCol}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <Text style={[styles.gridLabel, { color: isDark ? 'rgba(148,163,184,0.5)' : T.textMuted }]}>{t('Commission')}:</Text>
-                    </View>
-                    <Text style={[styles.gridValue, { color: T.text, opacity: 0.7 }]}>{fmt.pnl(closedCommission)}</Text>
-                  </View>
-                </View>
-                <View style={styles.gridRow}>
-                  <FastPressable
-                    style={styles.gridCol}
-                    onPress={openHistoryFilter}
-                    activateOnPressIn
-                    latencyLabel="history.filter.open"
-                  >
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <Text style={[styles.gridLabel, { color: isDark ? 'rgba(148,163,184,0.5)' : T.textMuted }]}>{t('Range')}:</Text>
-                    </View>
-                    <Text style={[styles.gridValue, { color: T.accent, opacity: 1 }]}>{historyRangeLabel}</Text>
-                  </FastPressable>
-                </View>
-              </View>
-            ) : null}
-
-            {/* ── Controls Card ── */}
-            <View style={styles.topBlock}>
-              <View style={styles.topControlsRow}>
-                <FastPressable
-                  style={styles.iconButton}
-                  onPress={openHistorySortSheet}
-                  accessibilityRole="button"
-                  accessibilityLabel={t('Sort By')}
-                  latencyLabel="history.sort.open"
-                  activateOnPressIn
-                  unstable_pressDelay={0}
-                >
-                  <Ionicons name='swap-vertical-outline' size={20} color={T.text} />
-                </FastPressable>
-
-                <View style={styles.segment}>
-                  {TABS.map((item) => (
-                    <FastPressable
-                      key={item}
-                      style={[
-                        styles.segmentButton,
-                        item === 'Deals & Orders' && styles.segmentButtonWide,
-                        tab === item && styles.segmentButtonActive,
-                      ]}
-                      onPress={() => startTransition(() => setTab(item))}
-                      latencyLabel={`history.tab.${item}`}
-                    >
-                      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} style={[styles.segmentText, { color: tab === item ? T.text : T.textMuted }]}>{t(item)}</Text>
-                    </FastPressable>
-                  ))}
-                </View>
-
-                <FastPressable
-                  style={styles.iconButton}
-                  onPress={openHistoryFilter}
-                  activateOnPressIn
-                  activateOnTouchStart
-                  unstable_pressDelay={0}
-                  latencyLabel="history.range.open"
-                >
-                  <Ionicons name='time-outline' size={20} color={T.text} />
-                </FastPressable>
-              </View>
-
-              <View style={styles.metricsRow}>
-                <MetricPill
-                  label={t('Range')}
-                  value={historyRangeLabel}
-                  icon='calendar-outline'
-                  tone='neutral'
-                  T={T}
-                  isDark={isDark}
-                  onPress={openHistoryFilter}
-                />
-                <MetricPill
-                  label={tab === 'Orders' ? t('Filled') : t('Win Rate')}
-                  value={historyLoading || (historyError && data.length === 0) ? '--' : tab === 'Orders' ? `${filledCount} / ${data.length}` : winRate}
-                  icon={tab === 'Orders' ? 'checkmark-done-outline' : 'stats-chart-outline'}
-                  tone={tab === 'Orders' ? (filledCount > 0 ? 'positive' : 'neutral') : 'positive'}
-                  T={T}
-                  isDark={isDark}
-                />
-                <MetricPill label={t('Trades')} value={historyLoading || (historyError && data.length === 0) ? '--' : String(data.length)} icon='layers-outline' tone='neutral' T={T} isDark={isDark} />
-                <MetricPill
-                  label={t('Net P/L')}
-                  value={historyLoading || (historyError && data.length === 0) ? '--' : fmt.pnl(netProfit)}
-                  icon='wallet-outline'
-                  tone={netTone}
-                  T={T}
-                  isDark={isDark}
-                  onPress={tab === 'Positions' ? handleNetPnlPress : undefined}
-                />
-              </View>
-            </View>
-
-            {/* ── Section Header ── */}
-            <View style={[styles.sectionHeader, { borderBottomColor: T.border }]}>
-              <View>
-                <Text style={[styles.sectionTitle, { color: T.text }]}>{t('Trade Records')}</Text>
-                <Text style={[styles.sectionMeta, { color: T.textMuted }]}>{data.length} {t('records')}</Text>
-              </View>
-            </View>
-          </>
-        )}
-        renderItem={renderHistoryRow}
-        ListEmptyComponent={
-          <View style={{ padding: 24, alignItems: 'center', gap: 12 }} accessibilityLiveRegion="polite">
-            {historyLoading ? <ActivityIndicator color={T.accent} /> : null}
-            <Text style={[styles.emptyText, { color: T.textMuted }]}>{historyLoading ? t('Loading history...') : historyNotice ?? t('No history records')}</Text>
-            {!historyLoading && historyNotice ? <FastPressable accessibilityRole="button" accessibilityLabel={t('Retry')} onPress={retryHistory}><Text style={{ color: T.accent }}>{t('Retry')}</Text></FastPressable> : null}
-          </View>
-        }
-      />
+      {historyBodyContent}
     </Screen>
   );
 });
@@ -893,10 +936,8 @@ const HistoryItemRow = memo(function HistoryItemRow({
   isDark?: boolean;
   currency: string;
 }) {
-  const hookT = useTheme();
-  const hookIsDark = useIsDarkTheme();
-  const T = propT ?? hookT;
-  const isDark = propIsDark ?? hookIsDark;
+  const T = propT ?? GDark;
+  const isDark = propIsDark ?? (T === GDark);
   const isClosedPosition = item.recordKind === 'closed-position';
 
   if (isClosedPosition) {

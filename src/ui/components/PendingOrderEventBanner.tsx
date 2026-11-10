@@ -9,8 +9,8 @@ export function PendingOrderEventBanner() {
   const notifications = usePendingOrderNotifications(state => state.notifications);
   const session = useActiveBrokerQuerySession();
   const insets = useSafeAreaInsets();
-  const T = useTheme();
   const current = notifications.filter(row => row.namespace === session?.cacheNamespace);
+  const T = useTheme({ active: current.length > 0 });
   if (!current.length) return null;
   return <View pointerEvents="box-none" style={{ position: 'absolute', top: insets.top + 8, left: 12, right: 12, zIndex: 10000, elevation: 30, gap: 8 }}>
     {current.map(row => <FastPressable key={row.id} accessibilityRole="alert" accessibilityLabel={row.message}

@@ -7323,6 +7323,16 @@ export const CH_HTML = `
           lastChartBackgroundColor = chartBackgroundColor;
           lastChartAxisBackgroundColor = resolveChartAxisBackgroundColor(safeOpts, chartBackgroundColor);
           lastChartTextColor = chartTextColor;
+          if (lastInitHostOptions && typeof lastInitHostOptions === 'object') {
+            lastInitHostOptions.layout = Object.assign({}, lastInitHostOptions.layout || {}, {
+              background: { color: chartBackgroundColor },
+              textColor: chartTextColor,
+            });
+            lastInitHostOptions.customColors = Object.assign({}, lastInitHostOptions.customColors || {}, customColors);
+            if (safeOpts.periodSeparators) {
+              lastInitHostOptions.periodSeparators = Object.assign({}, lastInitHostOptions.periodSeparators || {}, safeOpts.periodSeparators);
+            }
+          }
 
           if (document.documentElement) {
             document.documentElement.style.background = chartBackgroundColor;

@@ -43,7 +43,7 @@ export function HelpQuestionForm({ visible, onClose, onSubmitQuestion }: {
   /** Resolve only after the backend has confirmed acceptance. */
   onSubmitQuestion?: (draft: HelpQuestionDraft) => Promise<void>;
 }) {
-  const T = useTheme();
+  const T = useTheme({ active: visible });
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   // Preserve the draft when closing the form or when submission fails.

@@ -148,7 +148,7 @@ const FastTabVisualItem = memo(function FastTabVisualItem({
     // selection if a newer optimistic tap differs from that real focus.
     appliedActiveRef.current = initiallyActive;
     return registerFastTabSidebarChromeApplier(applyVisualRoute);
-  }, [applyVisualRoute, initiallyActive, activeColor, inactiveColor]);
+  }, [applyVisualRoute, initiallyActive]);
 
   const renderPresentation = (color: string) => (
     <>
@@ -161,10 +161,9 @@ const FastTabVisualItem = memo(function FastTabVisualItem({
         <TradeTabFloatingPnl
           fallbackLabel={label}
           fallbackColor={color}
-          labelStyle={[
-            styles.tabLabel,
-            inlineLabels && styles.tabLabelLandscape,
-          ]}
+          labelStyle={
+            inlineLabels ? TAB_LABEL_STYLE_LANDSCAPE : TAB_LABEL_STYLE_PORTRAIT
+          }
         />
       ) : (
         <Text
@@ -660,7 +659,9 @@ const TabsLayoutInner = memo(function TabsLayoutInner({
     <View style={styles.root}>
       <ChartTradeSheetPortalProvider>
         <AnonymousChartHistoryStartupPrefetch />
-        <ThemedTabsChrome isChartTab={isChartTab} />
+        <ThemeModeRenderPriorityContext.Provider value="immediate">
+          <ThemedTabsChrome isChartTab={isChartTab} />
+        </ThemeModeRenderPriorityContext.Provider>
         <ThemeModeRenderPriorityContext.Provider value="retained">
           <ChartTradeSheetPortalHost />
           {/* Trade receipts / result dialogs stack above the sheet entry. */}
@@ -721,3 +722,9 @@ const styles = StyleSheet.create({
     marginBottom: 0,
   },
 });
+
+const TAB_LABEL_STYLE_PORTRAIT = [styles.tabLabel] as const;
+const TAB_LABEL_STYLE_LANDSCAPE = [
+  styles.tabLabel,
+  styles.tabLabelLandscape,
+] as const;

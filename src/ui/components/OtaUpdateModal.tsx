@@ -30,13 +30,17 @@ export function OtaUpdateModal({
   onRetry,
   onDismiss,
 }: OtaUpdateModalProps) {
-  const T = useTheme();
+  const T = useTheme({ active: visible });
   const { t } = useTranslation();
   const styles = useMemo(() => makeStyles(T), [T]);
   const isInstalling = status === 'downloading' || status === 'restarting';
   const showProgress = isInstalling;
   const buttonText = t(status === 'error' ? 'Retry install' : 'Install latest version');
   const handlePress = status === 'error' ? onRetry : onInstall;
+
+  if (!visible) {
+    return null;
+  }
 
   return (
     <Modal

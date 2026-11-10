@@ -20,7 +20,7 @@ import { useTheme } from '../../ui/theme/useTheme';
 import { GDark, GLight, ThemeColors } from '../../ui/theme/glass';
 import { useMemo } from 'react';
 import { useShallow } from 'zustand/shallow';
-import { useIsDarkTheme } from '../../state/themeMode';
+import { useActiveOrDeferredThemeMode, useIsDarkTheme } from '../../state/themeMode';
 import { useUserPreferences } from '../../state/userPreferences';
 import { useUIState } from '../../state/uiState';
 import {
@@ -431,13 +431,14 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   pathnameRef.current = pathname;
   const accountDetails = useUserPreferences((s) => s.accountDetails);
   const showAccountsActionSheet = useUIState((s) => s.showAccountsActionSheet);
-  const isDark = useIsDarkTheme();
+  const accountsThemeMode = useActiveOrDeferredThemeMode(isScreenFocused, 960);
+  const isDark = accountsThemeMode === 'dark';
   const activeAccountType = useUserPreferences((s) => s.accountType);
   const activeAccountEnvironmentSource = useUserPreferences((s) => s.accountEnvironmentSource);
   const savedAccounts = useSavedAccounts((s) => s.accounts);
   const upsertSavedAccount = useSavedAccounts((s) => s.upsertAccount);
   const removeSavedAccount = useSavedAccounts((s) => s.removeAccount);
-  const T = useTheme();
+  const T = isDark ? GDark : GLight;
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => makeStyles(T, isDark, insets.top), [T, isDark, insets.top]);

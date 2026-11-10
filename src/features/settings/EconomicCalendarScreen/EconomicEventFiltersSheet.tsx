@@ -20,14 +20,17 @@ import {
 } from 'react-native';
 import type { ImpactLevel } from '../../../api/economicCalendar';
 import { useTranslation } from '../../../i18n/useTranslation';
-import { useIsDarkTheme } from '../../../state/themeMode';
+import { useActiveOrDeferredThemeMode } from '../../../state/themeMode';
 import { FastPressable } from '../../../ui/components/FastPressable';
-import { useTheme } from '../../../ui/theme/useTheme';
+import { GDark, GLight } from '../../../ui/theme/glass';
 import { IMPACT_CONFIG, IMPACT_FILTERS } from './eventHelpers';
 import { makeEconomicCalendarStyles } from './styles';
 
 // Ignore the open-frame touch so the same finger cannot dismiss immediately.
 const EVENT_FILTER_OPEN_GUARD_MS = 220;
+const FILTER_APPLY_GRADIENT_LIGHT = ['#4F46E5', '#4338CA'] as const;
+const FILTER_APPLY_GRADIENT_START = { x: 0, y: 0 } as const;
+const FILTER_APPLY_GRADIENT_END = { x: 1, y: 0 } as const;
 
 export type EconomicEventFiltersSheetHandle = {
   open: () => void;
@@ -53,14 +56,19 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
   EconomicEventFiltersSheetHandle,
   EconomicEventFiltersSheetProps
 >(function EconomicEventFiltersSheet({ selectedImpacts, onApply }, ref) {
-  const T = useTheme();
-  const isDark = useIsDarkTheme();
+  const [visible, setVisible] = useState(false);
+  const sheetThemeMode = useActiveOrDeferredThemeMode(visible, 760);
+  const isDark = sheetThemeMode === 'dark';
+  const T = isDark ? GDark : GLight;
   const styles = React.useMemo(
     () => makeEconomicCalendarStyles(T, isDark),
     [T, isDark],
   );
+  const darkApplyGradientColors = React.useMemo(
+    () => [T.accent, T.trading.buy.active] as const,
+    [T.accent, T.trading.buy.active],
+  );
   const { t } = useTranslation();
-  const [visible, setVisible] = useState(false);
   const [draftImpacts, setDraftImpacts] = useState<Set<ImpactLevel>>(
     () => new Set(selectedImpacts),
   );
@@ -364,9 +372,9 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
               unstable_pressDelay={0}
             >
               <LinearGradient
-                colors={isDark ? [T.accent, T.trading.buy.active] : ['#4F46E5', '#4338CA']}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 0 }}
+                colors={isDark ? darkApplyGradientColors : FILTER_APPLY_GRADIENT_LIGHT}
+                start={FILTER_APPLY_GRADIENT_START}
+                end={FILTER_APPLY_GRADIENT_END}
                 style={[StyleSheet.absoluteFillObject, { borderRadius: 14 }]}
               />
               <Text style={styles.modalDoneBtnText}>{t('Apply Filters')}</Text>

@@ -16,7 +16,7 @@ const TRACK_HEIGHT = 26;
 const THUMB_SIZE = 20;
 const THUMB_INSET = 3;
 const THUMB_TRAVEL = TRACK_WIDTH - THUMB_SIZE - THUMB_INSET * 2;
-const TOGGLE_DURATION_MS = 160;
+const TOGGLE_DURATION_MS = 80;
 
 /**
  * Pill toggle whose thumb slides side to side on the native driver while the

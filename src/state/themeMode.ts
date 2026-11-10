@@ -1,5 +1,6 @@
 import {
   createContext,
+  startTransition,
   useCallback,
   useContext,
   useEffect,
@@ -72,7 +73,13 @@ export function applyImmediateThemeVisuals(mode: ThemeMode) {
   });
 }
 
+let benchEvents: string[] = [];
+let benchLastTs = 0;
+
 function flushThemeModePostPaintWork() {
+  const flushStart = globalThis.performance?.now?.() ?? Date.now();
+  benchEvents = [];
+  benchLastTs = flushStart;
   themeModePostPaintScheduled = false;
   themeModePostPaintFlushing = true;
   const postPaintTasks = Array.from(themeModePostPaintTasks);
@@ -85,6 +92,7 @@ function flushThemeModePostPaintWork() {
       console.error('[ThemeMode] Failed to run post-paint theme work', error);
     }
   });
+  const afterTasks = globalThis.performance?.now?.() ?? Date.now();
 
   // Tasks may request a newer mode (including a rapid reversal). Resolve the
   // retained clock only after those tasks so an older captured mode can never
@@ -96,6 +104,13 @@ function flushThemeModePostPaintWork() {
     applyImmediateThemeVisuals(retainedMode);
     useThemeModeState.getState().setRetainedThemeMode(retainedMode);
   }
+  const flushEnd = globalThis.performance?.now?.() ?? Date.now();
+  globalThis.requestAnimationFrame?.(() => {
+    const rafAfterFlush = globalThis.performance?.now?.() ?? Date.now();
+    console.log(
+      `[THEME-BENCH] flushPostPaint mode=${retainedMode} tasksMs=${Math.round(afterTasks - flushStart)} retainedSetMs=${Math.round(flushEnd - afterTasks)} nextRafMs=${Math.round(rafAfterFlush - flushStart)} top=${benchEvents.join(' | ')}`,
+    );
+  });
   themeModePostPaintFlushing = false;
 
   if (pendingRetainedThemeMode !== null || themeModePostPaintTasks.size > 0) {
@@ -125,11 +140,25 @@ export function setImmediateThemeMode(
   mode: ThemeMode,
   options?: { deferRetained?: boolean },
 ) {
+  const t0 = globalThis.performance?.now?.() ?? Date.now();
   const state = useThemeModeState.getState();
-  if (state.themeMode !== mode) {
+  const changed = state.themeMode !== mode;
+  if (changed) {
+    benchEvents = [];
+    benchLastTs = t0;
     state.setImmediateThemeMode(mode);
   }
+  const tAfterState = globalThis.performance?.now?.() ?? Date.now();
   applyImmediateThemeVisuals(mode);
+  const tAfterVisuals = globalThis.performance?.now?.() ?? Date.now();
+  if (changed) {
+    globalThis.requestAnimationFrame?.(() => {
+      const tRaf1 = globalThis.performance?.now?.() ?? Date.now();
+      console.log(
+        `[THEME-BENCH] setImmediate mode=${mode} stateSetMs=${Math.round(tAfterState - t0)} visualsMs=${Math.round(tAfterVisuals - tAfterState)} firstRafMs=${Math.round(tRaf1 - t0)} top=${benchEvents.join(' | ')}`,
+      );
+    });
+  }
 
   if (options?.deferRetained === false) {
     pendingRetainedThemeMode = null;
@@ -167,7 +196,7 @@ export function useThemeMode(options?: UseThemeModeOptions): ThemeMode {
   const useRetainedThemeClock =
     renderPriority === 'retained' || options?.active === false;
 
-  return useThemeModeState(
+  const mode = useThemeModeState(
     useCallback(
       (state) => useRetainedThemeClock
         ? state.retainedThemeMode
@@ -175,6 +204,14 @@ export function useThemeMode(options?: UseThemeModeOptions): ThemeMode {
       [useRetainedThemeClock],
     ),
   );
+  const now = globalThis.performance?.now?.() ?? Date.now();
+  const delta = benchLastTs ? Math.round(now - benchLastTs) : 0;
+  benchLastTs = now;
+  if (delta >= 4) {
+    const caller = ((new Error().stack ?? '').split('\n').slice(1, 4).map((l) => l.trim().split(' ')[1] ?? '').join('<-'));
+    benchEvents.push(`${useRetainedThemeClock ? 'R' : 'I'}:${caller}+${delta}ms`);
+  }
+  return mode;
 }
 
 export function useIsDarkTheme(options?: UseThemeModeOptions): boolean {
@@ -194,11 +231,17 @@ export function useDeferredThemeMode(delayMs = 750): ThemeMode {
     };
 
     const unsubscribe = useThemeModeState.subscribe((state, previousState) => {
-      if (state.themeMode === previousState.themeMode) {
+      if (
+        state.themeMode === previousState.themeMode
+        && state.retainedThemeMode === previousState.retainedThemeMode
+      ) {
         return;
       }
 
       clearPendingTimer();
+      if (state.retainedThemeMode !== state.themeMode) {
+        return;
+      }
       timerRef.current = setTimeout(() => {
         timerRef.current = null;
         setThemeMode(state.themeMode);
@@ -212,4 +255,26 @@ export function useDeferredThemeMode(delayMs = 750): ThemeMode {
   }, [delayMs]);
 
   return themeMode;
+}
+
+export function useActiveOrDeferredThemeMode(
+  active: boolean,
+  delayMs = 240,
+): ThemeMode {
+  const renderPriority = useContext(ThemeModeRenderPriorityContext);
+  const deferredMode = useDeferredThemeMode(delayMs);
+  const activeMode = useThemeModeState(
+    useCallback(
+      (state) => {
+        if (!active) {
+          return deferredMode;
+        }
+        return renderPriority === 'retained'
+          ? state.retainedThemeMode
+          : state.themeMode;
+      },
+      [active, deferredMode, renderPriority],
+    ),
+  );
+  return active ? activeMode : deferredMode;
 }

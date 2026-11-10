@@ -10,13 +10,13 @@ import { useIsFocused } from '@react-navigation/native';
 import { memo, useCallback, useMemo, useState } from 'react';
 import { Platform, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useIsDarkTheme } from '../../state/themeMode';
+import { useActiveOrDeferredThemeMode } from '../../state/themeMode';
 import { useUIState } from '../../state/uiState';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { useRetainedRouteContentReady } from '../../ui/components/DeferredRouteMount';
 import { Screen } from '../../ui/components/Screen';
 import { openSidebarDrawerImmediately, scheduleAfterSidebarOpenVisual } from '../../ui/components/sidebarDrawerController';
-import { useTheme } from '../../ui/theme/useTheme';
+import { GDark, GLight } from '../../ui/theme/glass';
 import { useNextFrameValue } from '../../hooks/useNextFrameValue';
 import { useTranslation } from '../../i18n/useTranslation';
 import { makeHelpStyles, type HelpStyles } from './HelpScreen.styles';
@@ -47,8 +47,9 @@ const CATEGORY_ICONS: Record<HelpFaqCategory, keyof typeof Ionicons.glyphMap> = 
  */
 export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }: { isScreenFocused: boolean }) {
   const insets = useSafeAreaInsets();
-  const isDark = useIsDarkTheme();
-  const T = useTheme();
+  const screenThemeMode = useActiveOrDeferredThemeMode(isScreenFocused, 800);
+  const isDark = screenThemeMode === 'dark';
+  const T = isDark ? GDark : GLight;
   const { t } = useTranslation();
   const hideActionSheet = useUIState((s) => s.hideActionSheet);
   const styles = useMemo(() => makeHelpStyles(T, isDark), [T, isDark]);
@@ -65,7 +66,7 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
     [faqQuery, selectedCategory],
   );
   const renderedFaqItems = useMemo(
-    () => (isScreenFocused ? visibleFaqItems : visibleFaqItems.slice(0, 4)),
+    () => (isScreenFocused ? visibleFaqItems : []),
     [isScreenFocused, visibleFaqItems],
   );
   const normalizedQuery = faqQuery.trim();
@@ -211,7 +212,7 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.filterRail}
         >
-          {HELP_CATEGORY_FILTERS.map((category) => {
+          {(isScreenFocused ? HELP_CATEGORY_FILTERS : []).map((category) => {
             const selected = category === selectedCategory;
             return (
               <FastPressable
@@ -275,10 +276,12 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
         </View>
       </ScrollView> : <View style={styles.scroll} />}
 
-      <HelpQuestionForm
-        visible={questionFormOpen && isScreenFocused}
-        onClose={() => setQuestionFormOpen(false)}
-      />
+      {questionFormOpen && isScreenFocused ? (
+        <HelpQuestionForm
+          visible
+          onClose={() => setQuestionFormOpen(false)}
+        />
+      ) : null}
 
     </Screen>
   );

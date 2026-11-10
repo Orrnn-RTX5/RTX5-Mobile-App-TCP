@@ -289,6 +289,9 @@ const createStyles = (isDark: boolean) =>
     },
   });
 
+const DARK_RADIAL_STYLES = createStyles(true);
+const LIGHT_RADIAL_STYLES = createStyles(false);
+
 /**
  * Renders an MT5-style interactive radial menu at a specific tap location on the chart.
  * This menu allows quick access to timeframes, drawing tools, objects, and settings.
@@ -311,7 +314,7 @@ function ChartTapRadialMenuComponent({
   onOpenScaleControls,
 }: ChartTapRadialMenuProps) {
   const { t } = useTranslation();
-  const styles = React.useMemo(() => createStyles(isDark), [isDark]);
+  const styles = isDark ? DARK_RADIAL_STYLES : LIGHT_RADIAL_STYLES;
   const containerWidth = bounds.width;
   const containerHeight = bounds.height;
   // The component stays mounted while hidden. Until a real tap anchor arrives,

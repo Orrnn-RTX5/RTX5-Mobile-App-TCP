@@ -37,7 +37,8 @@ import Reanimated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import { useTheme } from '../../theme/useTheme';
-import { useThemeMode } from '../../../state/themeMode';
+import { GDark, GLight } from '../../theme/glass';
+import { useDeferredThemeMode, useThemeMode, useThemeModeState } from '../../../state/themeMode';
 import { FastPressable } from '../FastPressable';
 import { scheduleAfterVisualFrame } from '../../../utils/afterVisualFrame';
 import { registerInteractionLifecycleHandler } from '../../../utils/interactionLifecycle';
@@ -386,9 +387,15 @@ export function ActionSheet({
   keepFullHeightOnKeyboard = false,
 }: ActionSheetProps) {
   const insets = useSafeAreaInsets();
-  const T = useTheme();
-  const themeMode = useThemeMode();
+  const deferredThemeMode = useDeferredThemeMode(140);
+  const themeMode = useThemeModeState(
+    useCallback(
+      (state) => (visible ? state.themeMode : deferredThemeMode),
+      [deferredThemeMode, visible],
+    ),
+  );
   const isDark = themeMode === 'dark';
+  const T = isDark ? GDark : GLight;
   const styles = useMemo(() => makeActionSheetStyles(T, isDark), [T, isDark]);
   const { t } = useTranslation();
   const screenHeight = Dimensions.get('screen').height;
@@ -1304,7 +1311,9 @@ export function ActionSheet({
   // supply the remaining tools on scroll. Prefetch enough extra rows that the
   // first flick never lands on blank cells.
   const progressiveOpenCap = activeDeferOffscreenActions
-    ? Math.max(deferredInitialActionRows, Math.min(filteredActions.length, estimatedVisibleActionRows + 4))
+    ? (visible
+      ? Math.max(deferredInitialActionRows, Math.min(filteredActions.length, estimatedVisibleActionRows + 4))
+      : deferredInitialActionRows)
     : filteredActions.length > ACTION_SHEET_INLINE_ACTION_LIMIT
       ? Math.min(8, estimatedVisibleActionRows)
       : estimatedVisibleActionRows + 1;
@@ -1312,7 +1321,7 @@ export function ActionSheet({
     1,
     Math.min(filteredActions.length, progressiveOpenCap),
   );
-  const actionListWindowSize = activeDeferOffscreenActions ? 7 : 3;
+  const actionListWindowSize = visible ? (activeDeferOffscreenActions ? 7 : 3) : 2;
   const actionListMaxToRenderPerBatch = activeDeferOffscreenActions
     ? Math.max(12, initialActionRowsToRender)
     : Math.max(4, Math.min(8, initialActionRowsToRender));

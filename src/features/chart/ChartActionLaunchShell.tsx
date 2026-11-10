@@ -4,10 +4,10 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { normalizeSymbol } from '../../domain/symbols';
 import { useTranslation } from '../../i18n/useTranslation';
-import { useIsDarkTheme } from '../../state/themeMode';
+import { useActiveOrDeferredThemeMode } from '../../state/themeMode';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { GDark, GLight } from '../../ui/theme/glass';
-import { useTheme, type ThemeColors } from '../../ui/theme/useTheme';
+import { type ThemeColors } from '../../ui/theme/useTheme';
 import type { ChartActionLaunchDestination } from './chartActionLaunchController';
 
 type ChartActionLaunchShellProps = Readonly<{
@@ -32,10 +32,9 @@ export const ChartActionLaunchShell = memo(function ChartActionLaunchShell({
   const normalizedSymbol = normalizeSymbol(symbol || 'EURUSD');
   const displaySymbol = normalizedSymbol.replace(/\//g, '');
   const insets = useSafeAreaInsets();
-  // These shells are tiny and retained. Keep their palette current while
-  // hidden because native visibility changes one frame before React renders.
-  const T = useTheme();
-  const isDark = useIsDarkTheme();
+  const shellThemeMode = useActiveOrDeferredThemeMode(active, 240);
+  const isDark = shellThemeMode === 'dark';
+  const T = isDark ? GDark : GLight;
   const { t } = useTranslation();
   const styles = useMemo(() => makeStyles(T, isDark), [T, isDark]);
   const title = destination === 'objects'

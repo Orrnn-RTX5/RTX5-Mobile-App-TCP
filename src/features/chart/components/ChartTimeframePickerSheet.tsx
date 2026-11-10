@@ -108,16 +108,19 @@ export const ChartTimeframePickerOverlay = memo(function ChartTimeframePickerOve
     () => makeTimeframePickerStyles({ accentColor, isDark, textColor, mutedColor }),
     [accentColor, isDark, mutedColor, textColor],
   );
+  const stylesRef = useRef(styles);
+  stylesRef.current = styles;
 
   const applyVisibilityNow = useCallback((isVisible: boolean) => {
+    const currentStyles = stylesRef.current;
     hostRef.current?.setNativeProps({
       pointerEvents: isVisible ? 'auto' : 'none',
       style: [
-        styles.overlay,
-        isVisible ? styles.overlayVisible : styles.overlayHidden,
+        currentStyles.overlay,
+        isVisible ? currentStyles.overlayVisible : currentStyles.overlayHidden,
       ],
     });
-  }, [styles]);
+  }, []);
 
   useLayoutEffect(
     () => controller.registerApplier(applyVisibilityNow),

@@ -27,10 +27,10 @@ import Reanimated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useIsDarkTheme } from '../../state/themeMode';
+import { useDeferredThemeMode, useThemeModeState } from '../../state/themeMode';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { makeActionSheetStyles } from '../../ui/components/ActionSheet/styles';
-import { useTheme } from '../../ui/theme/useTheme';
+import { GDark, GLight } from '../../ui/theme/glass';
 
 export type QuotesSymbolActionSheetAction = Readonly<{
   label: string;
@@ -210,13 +210,21 @@ const startCloseAnimationOnUI = (
 export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheetHost() {
   const current = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   const config = current.config;
-  const T = useTheme();
-  const isDark = useIsDarkTheme();
+  const deferredThemeMode = useDeferredThemeMode(140);
+  const themeMode = useThemeModeState(
+    useCallback(
+      (state) => (current.visible ? state.themeMode : deferredThemeMode),
+      [current.visible, deferredThemeMode],
+    ),
+  );
+  const isDark = themeMode === 'dark';
+  const T = isDark ? GDark : GLight;
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const styles = useMemo(() => makeActionSheetStyles(T, isDark), [T, isDark]);
   const [reduceMotion, setReduceMotion] = useState(false);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hasWrittenHiddenRef = useRef(false);
   const hostOpacity = useSharedValue(0);
   const backdropOpacity = useSharedValue(0);
   const sheetTranslateY = useSharedValue(windowHeight);
@@ -256,14 +264,18 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
   useLayoutEffect(() => {
     clearCloseTimer();
     if (!current.visible || !config) {
-      writeHiddenValuesOnUI(
-        hostOpacity,
-        backdropOpacity,
-        sheetTranslateY,
-        entryTranslateY,
-      );
+      if (!hasWrittenHiddenRef.current) {
+        hasWrittenHiddenRef.current = true;
+        writeHiddenValuesOnUI(
+          hostOpacity,
+          backdropOpacity,
+          sheetTranslateY,
+          entryTranslateY,
+        );
+      }
       return;
     }
+    hasWrittenHiddenRef.current = false;
     startOpenAnimationOnUI(
       hostOpacity,
       backdropOpacity,

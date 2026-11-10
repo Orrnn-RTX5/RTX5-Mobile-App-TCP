@@ -9,7 +9,7 @@ import { useRetainedRouteContentReady } from '../../../ui/components/DeferredRou
 import { useUIState } from '../../../state/uiState';
 import { openSidebarDrawerImmediately, scheduleAfterSidebarOpenVisual } from '../../../ui/components/sidebarDrawerController';
 import { useTheme } from '../../../ui/theme/useTheme';
-import { useIsDarkTheme } from '../../../state/themeMode';
+import { useActiveOrDeferredThemeMode, useIsDarkTheme } from '../../../state/themeMode';
 import { useActiveBrokerQuerySession } from '../../../query/authenticatedQueryScope';
 import { buildJournalSessionScopeKey } from '../../../state/journalSessionScope';
 import { makeJournalStyles } from './styles';
@@ -31,6 +31,8 @@ export const JournalScreenInner = React.memo(function JournalScreenInner({ isScr
   );
   const T = useTheme();
   const isDark = useIsDarkTheme();
+  const panelThemeMode = useActiveOrDeferredThemeMode(isScreenFocused, 640);
+  const panelIsDark = isScreenFocused ? isDark : panelThemeMode === 'dark';
   const { t } = useTranslation();
   const styles = useMemo(() => makeJournalStyles(T), [T]);
   const insets = useSafeAreaInsets();
@@ -73,7 +75,7 @@ export const JournalScreenInner = React.memo(function JournalScreenInner({ isScr
           isScreenFocused={isScreenFocused}
           isAuthenticated={querySession !== null}
           sessionScope={sessionScope}
-          isDark={isDark}
+          isDark={panelIsDark}
           t={t}
           bottomInset={insets.bottom}
         />

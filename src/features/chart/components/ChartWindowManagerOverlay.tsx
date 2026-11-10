@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import React, { memo, useCallback, useEffect, useMemo } from 'react';
 import { BackHandler, StyleSheet, Text, View } from 'react-native';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
+import { GDark, GLight } from '../../../ui/theme/glass';
 import { useTheme, type ThemeColors } from '../../../ui/theme/useTheme';
 import {
   canOpenChartWindowFromManager,
@@ -340,7 +341,7 @@ const stylesBase = StyleSheet.create({
   },
 });
 
-function makeStyles(T: ThemeColors) {
+function createChartWindowManagerStyles(T: ThemeColors) {
   return StyleSheet.create({
     overlay: {
       ...StyleSheet.absoluteFillObject,
@@ -485,4 +486,13 @@ function makeStyles(T: ThemeColors) {
       color: T.textFaint,
     },
   });
+}
+
+const DARK_CHART_WINDOW_MANAGER_STYLES = createChartWindowManagerStyles(GDark);
+const LIGHT_CHART_WINDOW_MANAGER_STYLES = createChartWindowManagerStyles(GLight);
+
+function makeStyles(T: ThemeColors) {
+  if (T === GDark) return DARK_CHART_WINDOW_MANAGER_STYLES;
+  if (T === GLight) return LIGHT_CHART_WINDOW_MANAGER_STYLES;
+  return createChartWindowManagerStyles(T);
 }

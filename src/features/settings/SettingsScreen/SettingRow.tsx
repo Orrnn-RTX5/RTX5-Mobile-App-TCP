@@ -10,7 +10,7 @@ const SETTINGS_ROW_PRESS_RETENTION_OFFSET = { top: 8, bottom: 8, left: 18, right
 /**
  * A reusable UI list row component used across the settings screens to display individual configurable options.
  */
-export function SettingRow({
+export const SettingRow = React.memo(function SettingRow({
   icon,
   color,
   title,
@@ -77,4 +77,4 @@ export function SettingRow({
       </View>
     </FastPressable>
   );
-}
+});

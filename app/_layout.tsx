@@ -4,7 +4,7 @@ import 'react-native-reanimated';
 import { wrapWithSentry } from '../src/services/sentry';
 import { Stack, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppState, View } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import { ThemeProvider, DarkTheme, DefaultTheme } from '@react-navigation/native';
@@ -14,6 +14,7 @@ import { ErrorBoundary } from '../src/ui/components/ErrorBoundary';
 import { X5StartupSplash } from '../src/components/X5StartupSplash';
 import { FastPressable } from '../src/ui/components/FastPressable';
 import { SidebarDrawer } from '../src/ui/components/SidebarDrawer';
+import { useUIState } from '../src/state/uiState';
 import { useUserPreferences } from '../src/state/userPreferences';
 import {
   ThemeModeRenderPriorityContext,
@@ -79,6 +80,28 @@ function AppStatusBar() {
   return <StatusBar style={isDark ? 'light' : 'dark'} />;
 }
 
+const DARK_NAVIGATION_THEME = {
+  ...DarkTheme,
+  colors: {
+    ...DarkTheme.colors,
+    background: GDark.bg,
+    card: GDark.bg,
+  },
+};
+
+const LIGHT_NAVIGATION_THEME = {
+  ...DefaultTheme,
+  colors: {
+    ...DefaultTheme.colors,
+    background: GLight.bg,
+    card: GLight.bg,
+  },
+};
+
+const NO_HEADER_SCREEN_OPTIONS = { headerShown: false } as const;
+const TABS_SCREEN_OPTIONS = { headerShown: false, freezeOnBlur: false } as const;
+const NO_HEADER_NONE_ANIM_SCREEN_OPTIONS = { headerShown: false, animation: 'none' } as const;
+
 /**
  * Theme-bound navigator shell only. Retained hosts stay as siblings of this
  * component so a theme tap does not reconcile every pre-mounted destination.
@@ -92,23 +115,15 @@ function ThemedNavigatorShell() {
   const T = navigationThemeMode === 'light' ? GLight : GDark;
   const { t } = useTranslation();
   const router = useRouter();
-  const baseNavigationTheme = isDark ? DarkTheme : DefaultTheme;
-  const navigationTheme = {
-    ...baseNavigationTheme,
-    colors: {
-      ...baseNavigationTheme.colors,
-      background: T.bg,
-      card: T.bg,
-    },
-  };
-  const chartPageScreenOptions = {
+  const navigationTheme = isDark ? DARK_NAVIGATION_THEME : LIGHT_NAVIGATION_THEME;
+  const chartPageScreenOptions = useMemo(() => ({
     headerShown: false,
     animation: 'none',
     presentation: 'containedTransparentModal',
     freezeOnBlur: false,
     contentStyle: { backgroundColor: T.bg },
-  } as const;
-  const historyFilterScreenOptions = {
+  } as const), [T.bg]);
+  const historyFilterScreenOptions = useMemo(() => ({
     headerShown: false,
     animation: 'none',
     // Keep the History tab attached behind this opaque route. Without a
@@ -117,7 +132,7 @@ function ThemedNavigatorShell() {
     presentation: 'containedTransparentModal',
     gestureEnabled: false,
     contentStyle: { backgroundColor: T.bg },
-  } as const;
+  } as const), [T.bg]);
   const sidebarDetailScreenOptions = {
     headerShown: false,
     animation: 'none',
@@ -143,45 +158,49 @@ function ThemedNavigatorShell() {
     freezeOnBlur: false,
     contentStyle: { backgroundColor: brokerFlowBackground },
   } as const;
+  const oneClickTermsScreenOptions = useMemo(() => ({ title: t('One Click Trading') }), [t]);
+  const colorsScreenOptions = useMemo(() => ({ title: t('Colors') }), [t]);
+  const accountsScreenOptions = useMemo(() => ({ title: t('Accounts'), ...sidebarHeaderScreenOptions }), [t]);
+  const chartsScreenOptions = useMemo(() => ({ title: t('Chart Schema & Colors') }), [t]);
+  const renderStackHeaderLeft = useCallback(() => {
+    const action = () => safeRouterBack(router, '/');
+    return (
+      <View style={{ width: 58, height: 40, alignItems: 'center', justifyContent: 'center', marginLeft: 12 }}>
+        <FastPressable
+          onPress={action}
+          activateOnPressIn
+          latencyLabel="stack.back"
+          hitSlop={15}
+          style={{ padding: 4 }}
+        >
+          <Ionicons name="arrow-back" size={24} color={T.text} />
+        </FastPressable>
+      </View>
+    );
+  }, [T.text, router]);
+  const stackScreenOptions = useMemo(() => ({
+    animation: 'none' as const,
+    presentation: 'containedTransparentModal' as const,
+    gestureDirection: 'horizontal' as const,
+    freezeOnBlur: false,
+    headerStyle: { backgroundColor: T.bg },
+    headerTintColor: T.text,
+    contentStyle: { backgroundColor: T.bg },
+    headerTitleStyle: { fontSize: 17, fontWeight: '500' as const },
+    headerTitleAlign: 'center' as const,
+    headerLeft: renderStackHeaderLeft,
+  }), [T.bg, T.text, renderStackHeaderLeft]);
 
   return (
       <ThemeProvider value={navigationTheme}>
-        <Stack
-          screenOptions={{
-            animation: 'none',
-            presentation: 'containedTransparentModal',
-            gestureDirection: 'horizontal',
-            freezeOnBlur: false,
-            headerStyle: { backgroundColor: T.bg },
-            headerTintColor: T.text,
-            contentStyle: { backgroundColor: T.bg },
-            headerTitleStyle: { fontSize: 17, fontWeight: '500' },
-            headerTitleAlign: 'center',
-            headerLeft: () => {
-              const action = () => safeRouterBack(router, '/');
-              return (
-                <View style={{ width: 58, height: 40, alignItems: 'center', justifyContent: 'center', marginLeft: 12 }}>
-                  <FastPressable
-                    onPress={action}
-                    activateOnPressIn
-                    latencyLabel="stack.back"
-                    hitSlop={15}
-                    style={{ padding: 4 }}
-                  >
-                    <Ionicons name="arrow-back" size={24} color={T.text} />
-                  </FastPressable>
-                </View>
-              );
-            },
-          }}
-        >
-          <Stack.Screen name='index' options={{ headerShown: false }} />
-          <Stack.Screen name='(tabs)' options={{ headerShown: false, freezeOnBlur: false }} />
+        <Stack screenOptions={stackScreenOptions}>
+          <Stack.Screen name='index' options={NO_HEADER_SCREEN_OPTIONS} />
+          <Stack.Screen name='(tabs)' options={TABS_SCREEN_OPTIONS} />
           <Stack.Screen name='quotes/details' options={{ headerShown: false, animation: 'none' }} />
           <Stack.Screen name='quotes/market-statistics' options={{ headerShown: false, animation: 'none' }} />
           <Stack.Screen name='trade/order-ticket' options={{ headerShown: false, animation: 'none' }} />
-          <Stack.Screen name='trade/pending-order' options={{ headerShown: false, animation: 'none' }} />
-          <Stack.Screen name='trade/one-click-terms' options={{ title: t('One Click Trading') }} />
+          <Stack.Screen name='trade/pending-order' options={NO_HEADER_NONE_ANIM_SCREEN_OPTIONS} />
+          <Stack.Screen name='trade/one-click-terms' options={oneClickTermsScreenOptions} />
           <Stack.Screen name='trade/close-position' options={{ headerShown: false, animation: 'none' }} />
           <Stack.Screen name='trade/close-by' options={{ headerShown: false, animation: 'none' }} />
           <Stack.Screen name='trade/modify-position' options={{ headerShown: false, animation: 'none' }} />
@@ -194,23 +213,23 @@ function ThemedNavigatorShell() {
           <Stack.Screen name='chart/settings' options={chartPageScreenOptions} />
           <Stack.Screen name='chart/preferences' options={chartPageScreenOptions} />
           <Stack.Screen name='chart/schema-colors' options={chartPageScreenOptions} />
-          <Stack.Screen name='chart/colors' options={{ title: t('Colors') }} />
+          <Stack.Screen name='chart/colors' options={colorsScreenOptions} />
           <Stack.Screen name='chart/price-source' options={chartPageScreenOptions} />
           <Stack.Screen name='chart/open-order-mode' options={chartPageScreenOptions} />
           <Stack.Screen name='chart/calculator' options={chartPageScreenOptions} />
           <Stack.Screen name='chart/analytics' options={chartPageScreenOptions} />
           <Stack.Screen name='chart/indicators' options={chartPageScreenOptions} />
-          <Stack.Screen name='chart/indicator-config' options={{ headerShown: false }} />
-          <Stack.Screen name='chart/indicator-line-style' options={{ headerShown: false }} />
-          <Stack.Screen name='chart/indicator-level' options={{ headerShown: false }} />
+          <Stack.Screen name='chart/indicator-config' options={NO_HEADER_SCREEN_OPTIONS} />
+          <Stack.Screen name='chart/indicator-line-style' options={NO_HEADER_SCREEN_OPTIONS} />
+          <Stack.Screen name='chart/indicator-level' options={NO_HEADER_SCREEN_OPTIONS} />
           <Stack.Screen name='chart/specification' options={chartPageScreenOptions} />
           <Stack.Screen name='chart/alerts' options={chartPageScreenOptions} />
           <Stack.Screen name='chart/menu-order' options={chartPageScreenOptions} />
           <Stack.Screen name='history/filter' options={historyFilterScreenOptions} />
-          <Stack.Screen name='settings/accounts' options={{ title: t('Accounts'), ...sidebarHeaderScreenOptions }} />
+          <Stack.Screen name='settings/accounts' options={accountsScreenOptions} />
           <Stack.Screen name='settings/brokers' options={brokerFlowScreenOptions} />
           <Stack.Screen name='settings/broker-detail' options={brokerFlowScreenOptions} />
-          <Stack.Screen name='settings/charts' options={{ title: t('Chart Schema & Colors') }} />
+          <Stack.Screen name='settings/charts' options={chartsScreenOptions} />
           <Stack.Screen name='settings/economic-calendar' options={sidebarDetailScreenOptions} />
           <Stack.Screen name='settings/interface' options={sidebarDetailScreenOptions} />
           <Stack.Screen name='settings/journal' options={sidebarDetailScreenOptions} />
@@ -222,6 +241,15 @@ function ThemedNavigatorShell() {
           <Stack.Screen name='settings/about' options={sidebarDetailScreenOptions} />
         </Stack>
       </ThemeProvider>
+  );
+}
+
+function SidebarDrawerThemeScope({ children }: { children: ReactNode }) {
+  const sidebarOpen = useUIState((s) => s.sidebarOpen);
+  return (
+    <ThemeModeRenderPriorityContext.Provider value={sidebarOpen ? 'immediate' : 'retained'}>
+      {children}
+    </ThemeModeRenderPriorityContext.Provider>
   );
 }
 
@@ -256,7 +284,9 @@ const InnerLayout = memo(function InnerLayout() {
         <ShakeToReportBugHost />
         <GuestFlowHost />
       </ThemeModeRenderPriorityContext.Provider>
-      <SidebarDrawer />
+      <SidebarDrawerThemeScope>
+        <SidebarDrawer />
+      </SidebarDrawerThemeScope>
     </>
   );
 });

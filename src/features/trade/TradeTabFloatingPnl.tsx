@@ -72,8 +72,8 @@ export const TradeTabFloatingPnl = React.memo(({
   /** Base tab-label typography so both states align with the other tabs. */
   labelStyle?: StyleProp<TextStyle>;
 }) => {
-  const T = useTheme();
   const floating = useContext(TradeTabFloatingPnlContext);
+  const T = useTheme({ active: floating !== null });
 
   if (floating === null) {
     return (

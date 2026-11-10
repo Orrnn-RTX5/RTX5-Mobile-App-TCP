@@ -1685,8 +1685,8 @@ test('theme toggles paint drawer chrome before retained scenes and preference pe
   assert.match(settingsSource, /const routePath = item\.routePath/);
   assert.match(settingsSource, /onPress=\{isThemeItem \? toggleThemeMode : routePath \|\| item\.action \? \(\) => handleSearchResultPress\(item\) : undefined\}/);
   assert.match(settingsSource, /onPressIn=\{routePath \? \(\) => prepareReadySettingsRoute\(routePath\) : undefined\}/);
-  assert.doesNotMatch(settingsSource, /activateOnPressIn=\{isThemeItem\}/);
-  assert.doesNotMatch(settingsSource, /title=\{t\('Theme'\)\}[\s\S]*onPress=\{toggleThemeMode\}[\s\S]*activateOnPressIn/);
+  assert.match(settingsSource, /activateOnPressIn=\{isThemeItem\}/);
+  assert.match(settingsSource, /title=\{t\('Theme'\)\}[\s\S]*onPress=\{toggleThemeMode\}[\s\S]*activateOnPressIn/);
   assert.match(settingsSource, /<View pointerEvents="none">[\s\S]*<Switch/);
   assert.match(settingRowSource, /activateOnPressIn\?: boolean/);
   assert.match(settingRowSource, /activateOnPressIn=\{activateOnPressIn\}/);

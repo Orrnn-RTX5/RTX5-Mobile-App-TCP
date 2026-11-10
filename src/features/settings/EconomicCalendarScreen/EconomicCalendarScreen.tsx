@@ -15,9 +15,9 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Screen } from '../../../ui/components/Screen';
 import { useRetainedRouteContentReady } from '../../../ui/components/DeferredRouteMount';
-import { useIsDarkTheme } from '../../../state/themeMode';
+import { useActiveOrDeferredThemeMode } from '../../../state/themeMode';
 import { useUIState } from '../../../state/uiState';
-import { useTheme } from '../../../ui/theme/useTheme';
+import { GDark, GLight } from '../../../ui/theme/glass';
 import { openSidebarDrawerImmediately, scheduleAfterSidebarOpenVisual } from '../../../ui/components/sidebarDrawerController';
 import {
   fetchEconomicCalendarData,
@@ -48,6 +48,9 @@ const ECON_CALENDAR_IDLE_PREWARM_DELAY_MS = 6000;
 // Mount the retained calendar body before it is selected so the first sidebar
 // reveal is complete. Live refreshes remain focus-only.
 const ECON_CALENDAR_BODY_PREWARM_DELAY_MS = 0;
+const ECON_SEGMENT_GRADIENT_LIGHT = ['#4F46E5', '#4338CA'] as const;
+const ECON_SEGMENT_GRADIENT_START = { x: 0, y: 0 } as const;
+const ECON_SEGMENT_GRADIENT_END = { x: 1, y: 0 } as const;
 
 /**
  * Screen displaying a calendar of upcoming global macroeconomic events and their expected market impact.
@@ -57,8 +60,9 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
   const routeBodyReady = useRetainedRouteContentReady(
     isScreenFocused, ECON_CALENDAR_BODY_PREWARM_DELAY_MS,
   );
-  const T = useTheme();
-  const isDark = useIsDarkTheme();
+  const screenThemeMode = useActiveOrDeferredThemeMode(isScreenFocused, 720);
+  const isDark = screenThemeMode === 'dark';
+  const T = isDark ? GDark : GLight;
   const styles = useMemo(() => makeEconomicCalendarStyles(T, isDark), [T, isDark]);
   const insets = useSafeAreaInsets();
   const hideActionSheet = useUIState((state) => state.hideActionSheet);
@@ -179,15 +183,12 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
   }, [activeTab, selectedImpacts, selectedCurrency, dataEvents]);
 
   const visibleSections = useMemo(
-    () => (
-      isScreenFocused
-        ? sections
-        : sections.slice(0, 1).map((section) => ({
-            ...section,
-            events: section.events.slice(0, 5),
-          }))
-    ),
+    () => (isScreenFocused ? sections : []),
     [isScreenFocused, sections],
+  );
+  const darkSegmentGradientColors = useMemo(
+    () => [T.accent, T.trading.buy.active] as const,
+    [T.accent, T.trading.buy.active],
   );
 
   const renderEvent = useCallback((event: EconomicEvent, idx: number, total: number) => {
@@ -383,8 +384,8 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
                   <Pressable key={tab} style={[styles.segmentBtn, isActive && styles.segmentBtnActive]} onPress={() => setActiveTab(tab)}>
                     {isActive && (
                       <LinearGradient
-                        colors={isDark ? [T.accent, T.trading.buy.active] : ['#4F46E5', '#4338CA']}
-                        start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
+                        colors={isDark ? darkSegmentGradientColors : ECON_SEGMENT_GRADIENT_LIGHT}
+                        start={ECON_SEGMENT_GRADIENT_START} end={ECON_SEGMENT_GRADIENT_END}
                         style={[StyleSheet.absoluteFillObject, { borderRadius: 10 }]}
                       />
                     )}
@@ -411,7 +412,7 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
               style={styles.chipScroll}
               contentContainerStyle={styles.chipScrollContent}
             >
-              {CURRENCY_FILTERS.map((cur) => {
+              {(isScreenFocused ? CURRENCY_FILTERS : []).map((cur) => {
                 const isActive = selectedCurrency === cur;
                 return (
                   <Pressable key={cur} style={[styles.chipBtn, isActive && styles.chipBtnActive]} onPress={() => setSelectedCurrency(cur)}>

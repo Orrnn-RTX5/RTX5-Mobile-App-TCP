@@ -98,7 +98,10 @@ import {
   resolveChartColorsForTheme,
   useUserPreferences,
 } from '../../state/userPreferences';
-import { registerImmediateThemeVisualApplier, useIsDarkTheme } from '../../state/themeMode';
+import {
+  registerImmediateThemeVisualApplier,
+  useActiveOrDeferredThemeMode,
+} from '../../state/themeMode';
 import { useUIState } from '../../state/uiState';
 import { fmt } from '../../utils/format';
 import { formatBackendPrice } from '../../utils/backendPrice';
@@ -748,7 +751,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   isTradeExecutionFocused: () => boolean;
   marketDemandAllowed: boolean;
 }) {
-  const T = useTheme();
+  const chartThemeMode = useActiveOrDeferredThemeMode(isChartRouteActive, 480);
+  const isDark = chartThemeMode === 'dark';
+  const T = isDark ? GDark : GLight;
   const { t } = useTranslation();
   // isChartRouteActive is provided by the thin ChartScreen wrapper below, so this
   // giant component (memoized) only re-renders when the chart's active state
@@ -799,7 +804,6 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     return () => clearInterval(interval);
   }, [accountLogin, chartRuntimeActive, refreshPositions]);
 
-  const isDark = useIsDarkTheme();
   const styles = useMemo(() => makeStyles(T, isDark), [T, isDark]);
 
   const {
@@ -1013,12 +1017,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       JSON.stringify({
         candlesUptrend: resolvedChartColors.candlesUptrend,
         candlesDowntrend: resolvedChartColors.candlesDowntrend,
-        hollowBody: resolvedChartColors.hollowBody,
+        hollowBody: chartType === 'hollow' ? resolvedChartColors.hollowBody : '',
         barsUptrend: resolvedChartColors.barsUptrend,
         barsDowntrend: resolvedChartColors.barsDowntrend,
         lineBody: resolvedChartColors.lineBody,
       }),
     [
+      chartType,
       resolvedChartColors.barsDowntrend,
       resolvedChartColors.barsUptrend,
       resolvedChartColors.candlesDowntrend,
@@ -1045,6 +1050,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     onCommitContext: commitChartWindowContext,
     onCancelPendingContext: cancelChartWindowContext,
   });
+  const setChartWindowsLayout = chartWindows.setLayout;
+  const handleSetChartWindowsHorizontal = useCallback(() => {
+    setChartWindowsLayout('horizontal');
+  }, [setChartWindowsLayout]);
+  const handleSetChartWindowsVertical = useCallback(() => {
+    setChartWindowsLayout('vertical');
+  }, [setChartWindowsLayout]);
   const chartWindowVisualPreferences = useChartWindowVisualPreferences(chartWindows.state);
   const chartWindowsStateRef = useRef(chartWindows.state);
   chartWindowsStateRef.current = chartWindows.state;
@@ -8372,13 +8384,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     webViewReady,
   ]);
 
+  const isDarkRef = useRef(isDark);
+  isDarkRef.current = isDark;
+
   useLayoutEffect(() => {
     const unregister = registerImmediateThemeVisualApplier(applyImmediateChartVisualTheme);
     // This also covers hydration and a WebView becoming ready after the theme
     // was selected; direct user toggles take the registry path above first.
-    applyImmediateChartVisualTheme(isDark ? 'dark' : 'light');
+    applyImmediateChartVisualTheme(isDarkRef.current ? 'dark' : 'light');
     return unregister;
-  }, [applyImmediateChartVisualTheme, isDark]);
+  }, [applyImmediateChartVisualTheme]);
 
   const [overlaySyncRevision, setOverlaySyncRevision] = useState(0);
   // Monotonic counter — incremented every time the WebView confirms
@@ -13756,8 +13771,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         onNewWindow={chartWindows.openNewWindow}
         onToggleRemoval={chartWindows.toggleRemoval}
         onRemove={chartWindows.removePanes}
-        onSetHorizontal={() => chartWindows.setLayout('horizontal')}
-        onSetVertical={() => chartWindows.setLayout('vertical')}
+        onSetHorizontal={handleSetChartWindowsHorizontal}
+        onSetVertical={handleSetChartWindowsVertical}
         onMovePane={chartWindows.movePane}
       />
 

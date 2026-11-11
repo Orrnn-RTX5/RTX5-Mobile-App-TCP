@@ -38,10 +38,12 @@ export const isDemoRegistrationEnabled = (config: any): boolean => config?.demo_
 export function validateDemoForm(form: DemoForm): string | null {
   if (!form.name.trim()) return 'Enter your full name.';
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) return 'Enter a valid email address.';
+  if (!form.password) return 'Enter a master password.';
+  if (form.password.length < 8 || !/[A-Za-z]/.test(form.password) || !/[0-9]/.test(form.password)) return 'Master password: use at least 8 characters, including a letter and a number.';
+  if (!form.confirmation) return 'Confirm your master password.';
+  if (form.password !== form.confirmation) return 'Master passwords must match exactly.';
   if (!form.investorPassword) return 'Enter an investor password.';
   if (form.investorPassword.length < 8 || !/[A-Za-z]/.test(form.investorPassword) || !/[0-9]/.test(form.investorPassword)) return 'Investor password: use at least 8 characters, including a letter and a number.';
-  if (form.password.length < 8 || !/[A-Za-z]/.test(form.password) || !/[0-9]/.test(form.password)) return 'Use at least 8 characters, including a letter and a number.';
-  if (form.password !== form.confirmation) return 'Passwords must match exactly.';
   return null;
 }
 export function demoRegistrationBody(form: DemoForm, brokerId: string) {

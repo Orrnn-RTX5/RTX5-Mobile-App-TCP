@@ -37,6 +37,7 @@ export function DemoAccountScreen(props: Props) {
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   const styles = useMemo(() => makeDemoAccountStyles(T, isDark, insets, width, fontScale, keyboardVisible), [T, isDark, insets, width, fontScale, keyboardVisible]);
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmation, setShowConfirmation] = useState(false);
   const [showInvestorPassword, setShowInvestorPassword] = useState(false);
   const investorPasswordValue = useRef(props.investorPassword);
   const passwordValue = useRef(props.password);
@@ -47,7 +48,6 @@ export function DemoAccountScreen(props: Props) {
   const [firstName, setFirstName] = useState(() => props.name.split(/\s+/)[0] ?? '');
   const [lastName, setLastName] = useState(() => props.name.split(/\s+/).slice(1).join(' '));
   const [termsAccepted, setTermsAccepted] = useState(false);
-  const [confirmationRequested, setConfirmationRequested] = useState(false);
   const [formError, setFormError] = useState('');
   const [brokerPickerOpen, setBrokerPickerOpen] = useState(false);
   const [countryPickerOpen, setCountryPickerOpen] = useState(false);
@@ -71,19 +71,14 @@ export function DemoAccountScreen(props: Props) {
   }, []);
   useEffect(() => {
     if (!keyboardVisible) return;
-    // A newly revealed confirmation input can focus before its first layout.
-    // Retry after the keyboard and bottom scroll space have been committed.
     const frame = requestAnimationFrame(revealFocusedField);
     return () => cancelAnimationFrame(frame);
-  }, [keyboardVisible, confirmationRequested]);
+  }, [keyboardVisible]);
   const requestRegistration = () => {
     if (props.busy || props.disabled || !termsAccepted) return;
-    // Confirmation is an explicit second step so the initial form retains the
-    // reference layout. The authoritative validator still requires a match.
-    const error = validateDemoForm({ name: props.name, email: props.email, investorPassword: investorPasswordValue.current, password: passwordValue.current, confirmation: confirmationRequested ? confirmationValue.current : passwordValue.current });
+    const error = validateDemoForm({ name: props.name, email: props.email, investorPassword: investorPasswordValue.current, password: passwordValue.current, confirmation: confirmationValue.current });
     if (error) { setFormError(error); return; }
     setFormError('');
-    if (!confirmationRequested) { props.onConfirmationChange(''); setConfirmationRequested(true); return; }
     props.onSubmit();
   };
   const focusField = (field: Field) => {
@@ -116,11 +111,21 @@ export function DemoAccountScreen(props: Props) {
   const iconColor = isDark ? T.textSub : T.textMuted;
   const accentColor = isDark ? T.accent : T.trading.buy.primary;
   const field = (key: Field, label: string, placeholder: string, value: string, change: (value: string) => void, icon: React.ComponentProps<typeof Ionicons>['name'], secure = false) => {
-    const visible = key === 'investorPassword' ? showInvestorPassword : showPassword;
-    const toggleVisibility = key === 'investorPassword' ? setShowInvestorPassword : setShowPassword;
+    const visible = key === 'investorPassword'
+      ? showInvestorPassword
+      : key === 'confirmation'
+        ? showConfirmation
+        : showPassword;
+    const toggleVisibility = key === 'investorPassword'
+      ? setShowInvestorPassword
+      : key === 'confirmation'
+        ? setShowConfirmation
+        : setShowPassword;
     const visibilityLabel = key === 'investorPassword'
       ? visible ? 'Hide investor password' : 'Show investor password'
-      : visible ? 'Hide password' : 'Show password';
+      : key === 'confirmation'
+        ? visible ? 'Hide confirm master password' : 'Show confirm master password'
+        : visible ? 'Hide master password' : 'Show master password';
     const strength = value ? [value.length >= 8, /[A-Za-z]/.test(value), /[0-9]/.test(value), /[^A-Za-z0-9]/.test(value)].filter(Boolean).length : 0;
     const passwordValid = value.length >= 8 && /[A-Za-z]/.test(value) && /[0-9]/.test(value);
     const strengthColor = !strength ? '#64748B' : passwordValid ? '#22C55E' : strength >= 2 ? '#F59E0B' : '#EF4444';
@@ -133,7 +138,6 @@ export function DemoAccountScreen(props: Props) {
         <View style={styles.inputShell}>
           <Ionicons name={icon} size={21} color={iconColor} style={styles.inputRowIcon} />
           <TextInput
-            autoFocus={key === 'confirmation'}
             accessibilityLabel={t(label)} style={styles.input} value={value} placeholder={t(placeholder)}
             placeholderTextColor={T.textMuted} onChangeText={value => {
               // Match the host's immediate fields: autofill followed by Register
@@ -141,6 +145,7 @@ export function DemoAccountScreen(props: Props) {
               if (key === 'password') passwordValue.current = value;
               if (key === 'investorPassword') investorPasswordValue.current = value;
               if (key === 'confirmation') confirmationValue.current = value;
+              if (formError) setFormError('');
               change(value);
             }} editable={!props.busy}
             onFocus={() => focusField(key)} autoCapitalize={key === 'firstName' || key === 'lastName' ? 'words' : 'none'}
@@ -185,8 +190,8 @@ export function DemoAccountScreen(props: Props) {
       <ScrollView ref={scroll} style={styles.scrollViewport} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="always" canCancelContentTouches={Platform.OS === 'ios'} showsVerticalScrollIndicator keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
         <View style={styles.formContainer}>
           {props.explanation ? <Text style={[styles.passwordStrengthText, { marginBottom: 14 }]}>{props.explanation}</Text> : null}
-          {field('firstName', 'First name', 'Enter first name', firstName, value => { setFirstName(value); props.onNameChange(`${value} ${lastName}`.trim()); }, 'person-outline')}
-          {field('lastName', 'Last name', 'Enter last name', lastName, value => { setLastName(value); props.onNameChange(`${firstName} ${value}`.trim()); }, 'id-card-outline')}
+          {field('firstName', 'First name', 'Enter first name', firstName, value => { if (formError) setFormError(''); setFirstName(value); props.onNameChange(`${value} ${lastName}`.trim()); }, 'person-outline')}
+          {field('lastName', 'Last name', 'Enter last name', lastName, value => { if (formError) setFormError(''); setLastName(value); props.onNameChange(`${firstName} ${value}`.trim()); }, 'id-card-outline')}
           {field('email', 'Email', 'Enter email address', props.email, props.onEmailChange, 'mail-outline')}
           <View style={styles.inputRow} onLayout={event => {
             fieldPositions.current.phone = event.nativeEvent.layout.y;
@@ -206,8 +211,9 @@ export function DemoAccountScreen(props: Props) {
                 selectionColor={accentColor} cursorColor={accentColor} underlineColorAndroid="transparent" />
             </View>
           </View>
-          {field('investorPassword', 'Investor password', '', props.investorPassword, props.onInvestorPasswordChange, 'lock-closed-outline', true)}
-          {field('password', 'Master password', '', props.password, props.onPasswordChange, 'lock-closed-outline', true)}
+          {field('password', 'Master password', 'Enter master password', props.password, props.onPasswordChange, 'lock-closed-outline', true)}
+          {field('confirmation', 'Confirm master password', 'Confirm master password', props.confirmation, props.onConfirmationChange, 'lock-closed-outline', true)}
+          {field('investorPassword', 'Investor password', 'Enter investor password', props.investorPassword, props.onInvestorPasswordChange, 'lock-closed-outline', true)}
           <View style={styles.twoColumnRow}>
             {policyField('Currency', 'cash-outline', 'USD', true)}
             {policyField('Leverage', 'speedometer-outline', props.leverage === undefined ? '--' : `1:${props.leverage}`, true)}
@@ -221,7 +227,6 @@ export function DemoAccountScreen(props: Props) {
               <Ionicons name="chevron-down" size={20} color={iconColor} />
             </Pressable>
           </View>
-          {confirmationRequested ? field('confirmation', 'Confirm password', 'Confirm password', props.confirmation, props.onConfirmationChange, 'lock-closed-outline', true) : null}
           <View style={styles.termsRow}>
             <Pressable accessibilityRole="checkbox" accessibilityLabel={t('I agree to the terms and privacy policy')} accessibilityState={{ checked: termsAccepted, disabled: props.busy }} disabled={props.busy} onPress={() => setTermsAccepted(value => !value)} hitSlop={11}>
               <View style={[styles.checkbox, termsAccepted && styles.checkboxChecked]}>{termsAccepted ? <Ionicons name="checkmark" size={17} color="#fff" /> : null}</View>

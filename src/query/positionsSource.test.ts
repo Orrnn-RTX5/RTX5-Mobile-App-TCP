@@ -31,3 +31,41 @@ test('position history supports an isolated bounded Journal cache and time-windo
 test('open positions are fetched without paging', () => {
   assert.match(source(), /positionsApi\.getPositions\(login!\)/);
 });
+
+test('closed-position history is refreshed by events; its poll is only a slow safety net', () => {
+  const positionsSource = source();
+  const hookStart = positionsSource.indexOf('export function usePositionHistoryQuery(');
+  const hookEnd = positionsSource.indexOf('export function useClosePositionMutation(', hookStart);
+  const hook = positionsSource.slice(hookStart, hookEnd);
+
+  // Every history request is journaled by the gateway, so a fast poll fills
+  // the account journal with "Position history loaded" rows.
+  assert.match(positionsSource, /export const POSITION_HISTORY_FALLBACK_POLL_MS = 5 \* 60_000;/);
+  // A failed walk may have cached only some windows: retry at the fast cadence.
+  assert.match(positionsSource, /export const POSITION_HISTORY_RETRY_POLL_MS = 30_000;/);
+  assert.match(
+    positionsSource,
+    /export const resolvePositionHistoryPollMs = \(lastLoadFailed: boolean\): number =>\s*lastLoadFailed \? POSITION_HISTORY_RETRY_POLL_MS : POSITION_HISTORY_FALLBACK_POLL_MS;/,
+  );
+  // A caller's own interval (including `false`) still wins; a disabled query never polls.
+  assert.match(
+    hook,
+    /refetchInterval: enabled\s*\? options\.refetchInterval\s*\?\? \(\(query\) => resolvePositionHistoryPollMs\(query\.state\.status === 'error'\)\)\s*: false,/,
+  );
+  // Re-entering a screen reuses the cache unless a close invalidated it.
+  assert.match(hook, /staleTime: options\.staleTime \?\? POSITION_HISTORY_FALLBACK_POLL_MS/);
+  assert.doesNotMatch(hook, /30000|30_000|15_000/);
+  // Open positions keep their fast poll: that reconciliation is what detects a close.
+  assert.match(positionsSource, /refetchInterval: resolvePollingRefetchInterval\(enabled, 5000, options\.refetchInterval\)/);
+
+  // Rows restored from disk must not count as a fresh fetch for that stale
+  // window, or the first screen would keep an old, capped copy for minutes.
+  const prewarmSource = readFileSync(resolve(process.cwd(), 'src/services/tradeHistoryPrewarm.ts'), 'utf8');
+  assert.match(prewarmSource, /const PERSISTED_POSITIONS_UPDATED_AT = 0;/);
+  assert.equal(
+    (prewarmSource.match(/parsed\.closedPositions, \{\s*updatedAt: PERSISTED_POSITIONS_UPDATED_AT,\s*\}\)/g) ?? []).length,
+    2,
+    'both the all-time and the ranged snapshot are stamped as not yet fetched',
+  );
+  assert.doesNotMatch(prewarmSource, /setQueryData\((?:allTimePosKey|rangedPosKey), parsed\.closedPositions\);/);
+});

@@ -181,6 +181,19 @@ const HISTORY_CHANGING_EVENTS = new Set([
 export const isHistoryChangingPositionEvent = (eventName: string): boolean =>
   HISTORY_CHANGING_EVENTS.has(normalizeTradeSocketEventName(eventName));
 
+/**
+ * History-changing events that only add an entry deal. No volume leaves a
+ * position, so the closed-position history cannot have changed and only the
+ * deal caches need a refresh. Every other event keeps the full refresh.
+ */
+const ENTRY_ONLY_POSITION_EVENTS = new Set([
+  'position.opened',
+  'position.increased',
+]);
+
+export const isEntryOnlyPositionEvent = (eventName: string): boolean =>
+  ENTRY_ONLY_POSITION_EVENTS.has(normalizeTradeSocketEventName(eventName));
+
 /** Events that change balance/margin/order state and must refresh account summaries. */
 const ACCOUNT_CHANGING_EVENTS = new Set([
   ...HISTORY_CHANGING_EVENTS,

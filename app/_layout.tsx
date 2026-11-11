@@ -2,7 +2,7 @@ import 'react-native-gesture-handler';
 import '../src/utils/installRuntimeConsole';
 import 'react-native-reanimated';
 import { wrapWithSentry } from '../src/services/sentry';
-import { Stack, useRouter } from 'expo-router';
+import { Stack, usePathname, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppState, View } from 'react-native';
@@ -23,7 +23,7 @@ import {
 } from '../src/state/themeMode';
 import { GDark, GLight } from '../src/ui/theme/glass';
 import { useTranslation } from '../src/i18n/useTranslation';
-import { Ionicons, MaterialIcons } from '@expo/vector-icons';
+import { Ionicons } from '@expo/vector-icons';
 import { safeRouterBack } from '../src/utils/navigation';
 import { SidebarDestinationHost } from '../src/ui/components/SidebarDestinationHost';
 import { RetainedRoutePrewarmProvider } from '../src/ui/components/RetainedRoutePrewarm';
@@ -253,11 +253,57 @@ function SidebarDrawerThemeScope({ children }: { children: ReactNode }) {
   );
 }
 
+// The root index route only redirects to Quotes. If that hop is somehow the
+// final route, lift the boot logo anyway instead of stranding the user on it.
+const STARTUP_FIRST_SCREEN_FALLBACK_MS = 1200;
+
+const notifyBootLogoReady = () => {
+  const notifyReady = (globalThis as Record<string, unknown>).__rtx5NotifyAppReady;
+  if (typeof notifyReady === 'function') {
+    notifyReady();
+  }
+};
+
+/**
+ * Lifts the boot logo once a real first screen is on screen.
+ *
+ * Lifting it as soon as the navigator shell had committed could expose the
+ * empty redirect hop while the tab screens were still mounting. Waiting for
+ * the route to leave that hop means the logo is replaced by the app itself.
+ */
+function StartupFirstScreenReveal() {
+  const pathname = usePathname();
+  const firstScreenCommitted = pathname !== '/';
+  const revealedRef = useRef(false);
+
+  useEffect(() => {
+    if (revealedRef.current) {
+      return undefined;
+    }
+    const reveal = () => {
+      if (revealedRef.current) {
+        return;
+      }
+      revealedRef.current = true;
+      logStartupDiagnostic('app.firstScreen.revealed', { firstScreenCommitted });
+      notifyBootLogoReady();
+    };
+    if (firstScreenCommitted) {
+      return scheduleAfterVisualFrame(reveal);
+    }
+    const fallback = setTimeout(reveal, STARTUP_FIRST_SCREEN_FALLBACK_MS);
+    return () => clearTimeout(fallback);
+  }, [firstScreenCommitted]);
+
+  return null;
+}
+
 const InnerLayout = memo(function InnerLayout() {
   // No theme subscription here — retained hosts must not re-render on every
   // light/dark press just because the navigator shell did.
   return (
     <>
+      <StartupFirstScreenReveal />
       <AppStatusBar />
       <BlownAccountJournalNavigator />
       <ThemedNavigatorShell />
@@ -307,6 +353,7 @@ import { scheduleAfterFirstFrame, scheduleIdleWork } from '../src/utils/startupS
 import { scheduleAfterVisualFrame } from '../src/utils/afterVisualFrame';
 import { bootstrapApp } from '../src/services/bootstrapApp';
 import { prefetchBrokerServers } from '../src/query/broker';
+import { STARTUP_ICON_FONTS } from '../src/services/startupWarmup';
 import { installGlobalStartupErrorHandlers, logStartupDiagnostic } from '../src/utils/startupDiagnostics';
 import { restoreBrokerSession } from '../src/services/brokerSessionCoordinator';
 import { createForegroundSessionRecovery } from '../src/services/foregroundSessionRecovery';
@@ -323,16 +370,13 @@ installGlobalStartupErrorHandlers();
 
 let initialSessionRestoreDone = false;
 
-const SINGLE_STARTUP_SPLASH_DURATION_MS = 480;
-
 function RootLayout() {
   const otaUpdatePrompt = useOtaUpdateOnLaunch();
   useDataAnalyzer();
 
-  const [fontsLoaded, fontError] = useFonts({
-    ...Ionicons.font,
-    ...MaterialIcons.font,
-  });
+  // The boot entry already started loading this exact map (startStartupWarmup),
+  // so a normal launch finds the fonts registered on the first render.
+  const [fontsLoaded, fontError] = useFonts(STARTUP_ICON_FONTS);
   // Treat a font-load *failure* as "ready" so we proceed with system-fallback
   // glyphs instead of hanging on the splash forever. useFonts leaves
   // fontsLoaded=false permanently if loadAsync rejects, and SplashScreen.hideAsync
@@ -344,7 +388,6 @@ function RootLayout() {
   const accountLogin = useUserPreferences((s) => s.accountDetails?.id);
   const [sessionRestoreComplete, setSessionRestoreComplete] = useState(() => initialSessionRestoreDone);
   const sessionRestoreStartedRef = useRef(initialSessionRestoreDone);
-  const startupMountedAtRef = useRef(Date.now());
 
   // Immediately dismiss the static OS / Expo Go launch screen once React Native
   // mounts so the animated X5StartupSplash screen is shown instead of a white screen.
@@ -386,20 +429,11 @@ function RootLayout() {
         );
       })
       .finally(() => {
-        const remainingSplashMs = Math.max(
-          0,
-          SINGLE_STARTUP_SPLASH_DURATION_MS - (Date.now() - startupMountedAtRef.current),
-        );
-        const finishRestore = () => {
-          initialSessionRestoreDone = true;
-          if (!cancelled) {
-            setSessionRestoreComplete(true);
-          }
-        };
-        if (remainingSplashMs > 0) {
-          setTimeout(finishRestore, remainingSplashMs);
-        } else {
-          finishRestore();
+        // No minimum logo time. The boot logo is already on screen from the
+        // entry overlay, so holding back a finished restore only delays the app.
+        initialSessionRestoreDone = true;
+        if (!cancelled) {
+          setSessionRestoreComplete(true);
         }
       });
     return () => {
@@ -572,14 +606,12 @@ function RootLayout() {
 
   useEffect(() => {
     if (hasHydrated && sessionRestoreComplete && fontsReady) {
-      // SafeAreaProvider already has initialWindowMetrics. Reveal the first
-      // committed screen after paint, without an additional fixed 100 ms wait.
+      // SafeAreaProvider already has initialWindowMetrics. Drop the native
+      // splash after paint, without an additional fixed 100 ms wait. The boot
+      // logo overlay is lifted separately by StartupFirstScreenReveal, once
+      // the first real screen has painted underneath it.
       return scheduleAfterVisualFrame(() => {
         void SplashScreen.hideAsync();
-        const notifyReady = (globalThis as Record<string, unknown>).__rtx5NotifyAppReady;
-        if (typeof notifyReady === 'function') {
-          notifyReady();
-        }
       });
     }
   }, [hasHydrated, sessionRestoreComplete, fontsReady]);

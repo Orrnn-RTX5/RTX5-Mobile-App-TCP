@@ -1,8 +1,14 @@
 /**
  * Closed-position history loader.
  *
- * The v3 gateway ignores limit/offset on `/positions/{login}/history` and caps
- * each response at 500 rows, so history is paged by from/to time windows.
+ * `/positions/{login}/history` returns the newest rows of a from/to window and
+ * stops at a page size: 500 on gateways that ignore `limit`, up to 1000 on
+ * gateways that honour it (TCP gateway v1.7.0 and later). History is therefore
+ * paged by from/to time windows, always asking for the largest page.
+ *
+ * Keep the request count low: the gateway writes a "Position history loaded"
+ * row to the account journal for every request to this endpoint.
+ *
  * Field shapes vary across broker integrations, so each row is normalised and
  * deduplicated across windows.
  */
@@ -85,7 +91,24 @@ function buildClosedHistoryRecordKey(record: ClosedPosition, fallbackIndex: numb
   return parts.length > 0 ? parts.join('|') : `closed-history-${fallbackIndex}`;
 }
 
+/** Page size of a gateway that ignores `limit`. */
 export const POSITION_HISTORY_ROW_CAP = 500;
+/** The largest page a gateway serves when it honours `limit`. */
+export const POSITION_HISTORY_PAGE_LIMIT = 1000;
+
+/**
+ * Whether a page of `count` rows may have been cut short by the gateway.
+ *
+ * Every request asks for POSITION_HISTORY_PAGE_LIMIT rows, but the loader
+ * cannot know which gateway answers. A gateway that honours `limit` returns
+ * fewer rows than that only when the window holds no more; one that ignores
+ * it stops at POSITION_HISTORY_ROW_CAP. So a count strictly between the two
+ * proves the page is complete, while exactly the old cap, or a full page, may
+ * hide older rows and must be split.
+ */
+export const positionHistoryPageMayBeTruncated = (count: number): boolean =>
+  count === POSITION_HISTORY_ROW_CAP || count >= POSITION_HISTORY_PAGE_LIMIT;
+
 export const POSITION_HISTORY_WINDOW_SECONDS = 90 * 24 * 60 * 60;
 /** Unbounded walks stop after ~2 years of 90-day windows. */
 export const POSITION_HISTORY_MAX_WINDOWS = 8;
@@ -106,14 +129,33 @@ export type PositionHistoryOptions = Readonly<{
   fetchWindow?: (login: number, from: number, to: number) => Promise<ClosedPosition[]>;
   /** Optional progressive callback invoked as each non-empty window resolves. */
   onProgress?: (records: ClosedPosition[]) => void;
+  /**
+   * Returns true once a newer load has replaced this one. The walk then stops
+   * before its next request and reports nothing further: a replaced load must
+   * not keep requesting windows, and its older rows must not overwrite the
+   * newer load's result through `onProgress`.
+   */
+  isSuperseded?: () => boolean;
 }>;
+
+/** Rejection of a walk that stopped because a newer load replaced it. */
+export class PositionHistorySupersededError extends Error {
+  constructor() {
+    super('Closed-position history load was replaced by a newer one.');
+    this.name = 'PositionHistorySupersededError';
+  }
+}
 
 async function fetchClosedHistoryWindow(
   login: number,
   from: number,
   to: number,
 ): Promise<ClosedPosition[]> {
-  const params = new URLSearchParams({ from: String(from), to: String(to) });
+  const params = new URLSearchParams({
+    from: String(from),
+    to: String(to),
+    limit: String(POSITION_HISTORY_PAGE_LIMIT),
+  });
   const response = await apiClient(`/positions/${login}/history?${params.toString()}`);
 
   if (!response.ok) {
@@ -137,13 +179,14 @@ const pageSignature = (rows: ClosedPosition[]): string =>
 /**
  * Closed-position history (backend contract v3, 6.4).
  *
- * `GET /positions/{login}/history?from&to` ignores limit/offset and returns at
- * most 500 rows, so offset paging cannot work. The loader instead walks
- * BACKWARDS in from/to time windows:
+ * `GET /positions/{login}/history?from&to&limit` returns the newest rows of
+ * the window, at most one page (see `positionHistoryPageMayBeTruncated`).
+ * Older gateways ignore `limit` and `offset`, so offset paging cannot be
+ * relied on. The loader instead walks BACKWARDS in from/to time windows:
  * - bounded range (`from` given): windows cover [from, to] exactly;
  * - unbounded: 90-day windows until 2 consecutive empty windows or 8 windows;
- * - a window that hits the 500-row cap is split in half (recursively) so a
- *   busy period is not silently truncated;
+ * - a window whose page may be truncated is split in half (recursively) so a
+ *   busy period is not silently cut short;
  * - if the server ignores from/to (identical rows for different windows) the
  *   walk stops instead of looping.
  * Rows are deduplicated across windows. Positions closed by the new close
@@ -177,11 +220,15 @@ export async function getPositionHistory(
   const seenKeys = new Set<string>();
   const seenSignatures = new Set<string>();
   let serverIgnoresRange = false;
+  const stopIfSuperseded = () => {
+    if (options.isSuperseded?.()) throw new PositionHistorySupersededError();
+  };
 
   const collect = async (from: number, to: number, depth: number): Promise<ClosedPosition[]> => {
+    stopIfSuperseded();
     const rows = await fetchWindow(login, from, to);
     if (
-      rows.length < POSITION_HISTORY_ROW_CAP ||
+      !positionHistoryPageMayBeTruncated(rows.length) ||
       to - from <= MIN_SPLIT_WINDOW_SECONDS ||
       depth >= MAX_SPLIT_DEPTH
     ) {
@@ -211,6 +258,8 @@ export async function getPositionHistory(
       ? Math.max(lowerBound, end - windowSeconds)
       : end - windowSeconds;
     const rows = await collect(start, end, 0);
+    // Replaced while this window was in flight: report neither progress nor a result.
+    stopIfSuperseded();
 
     if (rows.length > 0) {
       const signature = pageSignature(rows);

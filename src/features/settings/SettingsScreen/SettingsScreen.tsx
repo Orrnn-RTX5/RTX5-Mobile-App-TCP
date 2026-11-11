@@ -53,13 +53,18 @@ import { resolveAppDisplayVersion } from '../../../config/appDisplayVersion';
 import { getConfiguredSupportEmail } from '../../../config/legalLinks';
 import { buildHelpMailto } from '../helpViewModel';
 import { primeBugReportContext } from '../bugReportRuntime';
+import { showAboutDetailDestination } from '../aboutDetailDestinationController';
 import { hasAuthenticatedAccountSession } from '../accountConnectionStatus';
 import { SettingRow } from './SettingRow';
 import { LogoutConfirmation } from './LogoutConfirmation';
 import { createLogoutConfirmationController } from './logoutConfirmationController';
 import { captureActiveBrokerSession, subscribeActiveBrokerSession } from '../../../state/activeBrokerSession';
 import { makeSettingsStyles, SETTINGS_STYLES_BY_MODE } from './styles';
-import { resolveSettingsAccountEnvironment, SETTINGS_ACCOUNT_ENVIRONMENT_BADGES } from './accountEnvironmentBadge';
+import {
+  resolveAccountEnvironmentBadgeTheme,
+  resolveSettingsAccountEnvironment,
+  SETTINGS_ACCOUNT_ENVIRONMENT_BADGES,
+} from './accountEnvironmentBadge';
 import { useDeferredActiveFlag } from '../../../hooks/useDeferredActiveFlag';
 import { preloadRegisterScreen } from '../registerScreenPreload';
 import { warmSettingsRouteModules } from '../../../utils/settingsRouteWarmup';
@@ -239,7 +244,11 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     accountType,
     source: accountEnvironmentSource,
   });
-  const accountEnvironmentBadge = SETTINGS_ACCOUNT_ENVIRONMENT_BADGES[accountEnvironment];
+  const accountEnvironmentBadge = resolveAccountEnvironmentBadgeTheme(
+    SETTINGS_ACCOUNT_ENVIRONMENT_BADGES[accountEnvironment],
+    themeMode,
+    'hero',
+  );
   // Seed the prominent account name from the login-available name so it shows
   // immediately instead of flashing the generic "Account" until the query lands.
   const rawAccountName = activeAccount?.name ?? accountDetails?.name ?? 'Account';
@@ -511,7 +520,12 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     if (isRegisterRoute) {
       openAuthFlow(undefined, 'demo');
       warmRegisterScreen();
-      unlockSettingsRoute();
+      // The sign-up dialog covers Settings without blurring it, so nothing
+      // else releases this guard. Holding it for the route-lock window left
+      // every row ignoring taps for 1.8s after the dialog was opened, even if
+      // it had already been closed. The auth flow itself ignores a repeated
+      // open while its dialog is showing.
+      routeLockRef.current = false;
       return;
     }
     // Push (never replace): keep the (tabs) navigator — and the pre-warmed chart
@@ -569,7 +583,10 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
   }, [prepareReadySettingsRoute]);
   const handleReportBug = useCallback(() => {
     primeBugReportContext('/settings');
-    router.push('/settings/contact-developer');
+    // Same retained root layer the About page uses: the form is revealed in
+    // this press turn. Pushing the stack route instead waited on a navigation
+    // commit and made this the slowest row on the page.
+    showAboutDetailDestination('contact-developer');
   }, []);
   const handleOpenHelp = useCallback(() => {
     openReadySettingsRoute('/settings/help');
@@ -642,15 +659,14 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     }
 
     if (item.action === 'report-bug') {
-      primeBugReportContext('/settings');
-      router.push('/settings/contact-developer');
+      handleReportBug();
       return;
     }
 
     if (item.routePath) {
       openReadySettingsRoute(item.routePath);
     }
-  }, [handleEmailSupport, openReadySettingsRoute, setSearchActive]);
+  }, [handleEmailSupport, handleReportBug, openReadySettingsRoute, setSearchActive]);
 
   const searchBarStyle: any = themeMode === 'dark' ? {
     backgroundColor: '#1E1E1E',
@@ -779,12 +795,6 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                 latencyBudgetMs={SETTINGS_REGISTER_ROUTE_LATENCY_BUDGET_MS}
               >
                 <View style={[styles.accountCard, styles.cardShadow]}>
-                  <View style={[styles.ribbonContainer, { backgroundColor: accountEnvironmentBadge.backgroundColor }]}>
-                    <Text style={[styles.ribbonText, { color: accountEnvironmentBadge.color }]}>
-                      {t(accountEnvironmentBadge.label)}
-                    </Text>
-                  </View>
-
                   <LinearGradient
                     pointerEvents="none"
                     colors={themeMode === 'light' ? ACCOUNT_CARD_GRADIENT_LIGHT : ACCOUNT_CARD_GRADIENT_DARK}
@@ -793,6 +803,21 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                   />
                   <View style={[styles.cardBubbleLeft, { backgroundColor: themeMode === 'light' ? '#6366F1' : '#0F162A' }]} />
                   <View style={[styles.cardBubbleRight, { backgroundColor: themeMode === 'light' ? '#818CF8' : '#060B18' }]} />
+
+                  <View
+                    style={[
+                      styles.ribbonContainer,
+                      {
+                        backgroundColor: accountEnvironmentBadge.backgroundColor,
+                        borderBottomWidth: accountEnvironmentBadge.borderColor ? 1 : 0,
+                        borderBottomColor: accountEnvironmentBadge.borderColor ?? 'transparent',
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.ribbonText, { color: accountEnvironmentBadge.color }]}>
+                      {t(accountEnvironmentBadge.label)}
+                    </Text>
+                  </View>
 
                   <View style={styles.accTopRow}>
                     <Text style={[styles.accEmail, themeMode === 'light' && { color: 'rgba(255,255,255,0.9)' }]} ellipsizeMode="tail" numberOfLines={1}>

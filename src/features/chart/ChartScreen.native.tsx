@@ -167,6 +167,7 @@ import {
 } from '../trade/orderTicketScreenPreload';
 import { preloadDeferredRouteModule } from '../../ui/components/DeferredRouteMount';
 import { usePositionHistoryQuery } from '../../query/positions';
+import { useRefetchStalePositionHistory } from '../../query/positionHistoryRefresh';
 import { useChartDealsQuery } from '../../query/deals';
 import { useAlertsQuery } from '../../query/alerts';
 import { useMarketSymbols } from '../../query/market';
@@ -1281,9 +1282,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartLiveQuoteTickFields?.time,
     chartLiveQuoteTickFields?.timestamp,
   ]);
-  const { data: closedPositionsData, refetch: refetchClosedPositions } = usePositionHistoryQuery(accountLogin, {
+  const { data: closedPositionsData } = usePositionHistoryQuery(accountLogin, {
     enabled: chartRuntimeActive,
   });
+  // Reloads only when stale (a close, a failed load, or real age). A forced
+  // refetch after every chart order and focus would repeat the history walk
+  // and bury the order's own journal row under "Position history loaded".
+  const refetchClosedPositions = useRefetchStalePositionHistory();
   const rawClosedPositions = closedPositionsData ?? EMPTY_CHART_QUERY_ROWS;
   // Deal rows are the atomic executions. They let the chart place each arrow
   // at the broker-confirmed entry/exit time and price, including partial closes.
@@ -7877,6 +7882,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         icon: <Ionicons name={showChartVolumePane ? 'eye-off-outline' : 'bar-chart-outline'} size={20} color={TEXT_MUTED} />,
         onPress: () => setChartViewportShowVolumePane(!showChartVolumePane),
       },
+      // Chart without grid: hides or restores the dotted grid lines. Uses the
+      // same persisted `showGrid` preference as Chart Preferences and the
+      // Chart settings sheet, so all three entry points stay in sync.
+      {
+        label: t(chartDisplay.showGrid ? 'Hide Grid' : 'Show Grid'),
+        icon: <Ionicons name={chartDisplay.showGrid ? 'eye-off-outline' : 'grid-outline'} size={20} color={TEXT_MUTED} />,
+        onPress: () => handleToggleChartDisplayAction('showGrid'),
+      },
       // Opt-in hold-and-drag repositioning of the symbol/OHLC header so it
       // never covers a trade marker rendered near the top of the chart.
       {
@@ -7949,6 +7962,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     [
       TEXT_MUTED,
       chartDisplay.movableSymbolHeader,
+      chartDisplay.showGrid,
       chartTypeIconName,
       chartViewportShowDrawingToolbar,
       handleChartMoreRemoveFromFavorites,
@@ -8450,11 +8464,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     allowNextEmptyDrawingSyncRef.current = false;
     hasAcceptedNonEmptyWebViewDrawingsRef.current = chartDrawingRecords.length > 0;
   }, [chartDrawingBucketKey, chartDrawingRecords.length]);
-  // Timeframe changes, volume pane toggles, and light/dark theme switches reuse this shell; series/color-scheme changes rebuild it.
+  // Timeframe changes, volume pane toggles, grid visibility, and light/dark theme switches reuse this shell; series/color-scheme changes rebuild it.
+  // Grid visibility is deliberately not part of this signature: the WebView
+  // shows/hides its grid layer in place through applyChartVisualTheme (see
+  // applyImmediateChartVisualTheme above), so Hide Grid / Show Grid never
+  // rebuilds the chart or resets the trader's scroll and zoom.
   const currentSig = useMemo(
-    () =>
-      `${chartType}-${chartDisplay.showGrid ? 'grid' : 'nogrid'}-${chartSeriesColorsSignature}`,
-    [chartType, chartSeriesColorsSignature, chartDisplay.showGrid],
+    () => `${chartType}-${chartSeriesColorsSignature}`,
+    [chartType, chartSeriesColorsSignature],
   );
   useEffect(() => {
     setChartSurfaceRecoveryExhausted(false);

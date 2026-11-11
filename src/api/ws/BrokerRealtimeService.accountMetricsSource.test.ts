@@ -44,7 +44,7 @@ test('position_closed replaces the deals channel as the history refresh signal',
 
   assert.match(
     brokerRealtimeSource,
-    /isHistoryChangingPositionEvent\(eventName\) \|\|[\s\S]*isHistoryPayloadEvent\(channel, eventName, statusName\)[\s\S]*this\.scheduleHistoryQueryInvalidation\(identity\)/,
+    /isHistoryChangingPositionEvent\(eventName\) \|\|\s*isHistoryPayloadEvent\(channel, eventName, statusName\)\s*\) \{\s*this\.scheduleHistoryQueryInvalidation\(identity, historyInvalidationScopeFor\(eventName\)\)/,
   );
   assert.match(
     brokerRealtimeSource,
@@ -63,7 +63,7 @@ test('position_closed replaces the deals channel as the history refresh signal',
   // The lifecycle refresh reaches the history roots the queries actually use.
   assert.match(
     brokerRealtimeSource,
-    /private invalidateLifecycleQueryRoots\([\s\S]*?this\.scheduleHistoryQueryInvalidation\(identity\)/,
+    /private invalidateLifecycleQueryRoots\([\s\S]*?this\.scheduleHistoryQueryInvalidation\(identity, historyScope\)/,
   );
   assert.match(
     brokerRealtimeSource,
@@ -151,7 +151,7 @@ test('deal and close freshness invalidation is narrow, coalesced, and session fe
   );
   assert.match(
     brokerRealtimeSource,
-    /HISTORY_CACHE_KEYS\.map\(\(root\) => appQueryClient\.invalidateQueries\([\s\S]*queryKey: \[root, capture\.session\.cacheNamespace\][\s\S]*cancelRefetch: true/,
+    /roots\.map\(\(root\) => appQueryClient\.invalidateQueries\([\s\S]*queryKey: \[root, capture\.session\.cacheNamespace\][\s\S]*cancelRefetch: true/,
   );
   assert.match(
     brokerRealtimeSource,
@@ -160,6 +160,57 @@ test('deal and close freshness invalidation is narrow, coalesced, and session fe
   assert.ok(
     (brokerRealtimeSource.match(/this\.clearHistoryQueryInvalidation\(\)/g) ?? []).length >= 2,
     'socket close and teardown must both cancel pending history work',
+  );
+});
+
+test('an opened or increased position refreshes deals only, never the closed-position history walk', () => {
+  const brokerRealtimeSource = source();
+
+  // Each closed-history request is journaled by the gateway ("Position history
+  // loaded"), so an entry must not trigger that multi-request walk.
+  assert.match(
+    brokerRealtimeSource,
+    /const ENTRY_DEAL_CACHE_KEYS = \[\s*'deals',\s*'accountDeals',\s*\] as const/,
+  );
+  assert.match(
+    brokerRealtimeSource,
+    /const historyInvalidationScopeFor = \(eventName: string\): HistoryInvalidationScope =>\s*isEntryOnlyPositionEvent\(eventName\) \? 'entry-deals' : 'all'/,
+  );
+  // Only the two paths that know the event name narrow the scope.
+  assert.equal(
+    (brokerRealtimeSource.match(/historyInvalidationScopeFor\(eventName\)/g) ?? []).length,
+    2,
+  );
+  assert.match(
+    brokerRealtimeSource,
+    /this\.invalidateLifecycleQueryRoots\(identity, historyInvalidationScopeFor\(eventName\)\)/,
+  );
+  // Every other caller (close, protection trigger, terminal row, reconnect)
+  // keeps the full refresh through the default scope.
+  assert.match(brokerRealtimeSource, /scope: HistoryInvalidationScope = 'all',/);
+  assert.match(brokerRealtimeSource, /historyScope: HistoryInvalidationScope = 'all',/);
+  const closedStart = brokerRealtimeSource.indexOf('private handlePositionClosed(');
+  const closedEnd = brokerRealtimeSource.indexOf('private applyRealtimePositionsBatch(', closedStart);
+  const closeAndProtection = brokerRealtimeSource.slice(closedStart, closedEnd);
+  assert.equal(
+    (closeAndProtection.match(/this\.invalidateLifecycleQueryRoots\(identity\);/g) ?? []).length,
+    2,
+    'position_closed and SL/TP triggers refresh closed-position history',
+  );
+  // One closing event widens the whole coalesced batch back to every root.
+  assert.match(
+    brokerRealtimeSource,
+    /if \(scope === 'all'\) \{[\s\S]{0,120}this\.historyInvalidationCoversClosedPositions = true;/,
+  );
+  assert.match(
+    brokerRealtimeSource,
+    /const roots: readonly string\[\] = this\.historyInvalidationCoversClosedPositions\s*\? HISTORY_CACHE_KEYS\s*: ENTRY_DEAL_CACHE_KEYS;/,
+  );
+  // The flag is consumed by its flush and cleared with the socket, so it can
+  // never leak into a later batch.
+  assert.equal(
+    (brokerRealtimeSource.match(/this\.historyInvalidationCoversClosedPositions = false;/g) ?? []).length,
+    3,
   );
 });
 

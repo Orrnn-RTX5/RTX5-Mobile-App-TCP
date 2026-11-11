@@ -15,6 +15,51 @@ import {
 export const POSITIONS_KEY = 'positions';
 export const POSITION_HISTORY_KEY = 'positionHistory';
 
+/**
+ * Safety-net poll for closed-position history. Closes already refresh it at
+ * once: a trade-socket close event, a row that shows volume leaving a
+ * position (how the gateway reports a partial close), and a position missing
+ * from the open-positions reconciliation all invalidate this root. The poll
+ * only covers a missed signal. It is kept slow on purpose: one load walks
+ * several from/to windows, and the gateway (`GetPositionHistory`) writes a
+ * "Position history loaded" row to the account journal for every request.
+ * A fast poll fills the journal's 1000-row window with those rows and pushes
+ * the trade rows, and the latency they carry, out of it.
+ */
+export const POSITION_HISTORY_FALLBACK_POLL_MS = 5 * 60_000;
+
+/**
+ * Poll cadence while the last load failed. A failed walk can leave only the
+ * windows it had already read in the cache, so it is retried quickly instead
+ * of waiting for the slow safety-net poll.
+ */
+export const POSITION_HISTORY_RETRY_POLL_MS = 30_000;
+
+export const resolvePositionHistoryPollMs = (lastLoadFailed: boolean): number =>
+  lastLoadFailed ? POSITION_HISTORY_RETRY_POLL_MS : POSITION_HISTORY_FALLBACK_POLL_MS;
+
+/**
+ * The running load of each history query. A refetch that replaces a running
+ * load (every invalidation after a close does) drops its result but cannot
+ * stop its requests, so each load asks here whether it is still the latest
+ * and stops itself once it is not.
+ */
+const runningPositionHistoryLoads = new Map<string, number>();
+let positionHistoryLoadSequence = 0;
+
+const beginPositionHistoryLoad = (queryKey: readonly unknown[]) => {
+  const key = JSON.stringify(queryKey);
+  positionHistoryLoadSequence += 1;
+  const load = positionHistoryLoadSequence;
+  runningPositionHistoryLoads.set(key, load);
+  return {
+    isSuperseded: () => runningPositionHistoryLoads.get(key) !== load,
+    end: () => {
+      if (runningPositionHistoryLoads.get(key) === load) runningPositionHistoryLoads.delete(key);
+    },
+  };
+};
+
 export const getPositionsQueryKey = (
   cacheNamespace: string,
   login?: number,
@@ -147,19 +192,23 @@ export function usePositionHistoryQuery(
   );
   return useQuery({
     queryKey,
-    queryFn: () => runSessionBoundQuery(
-      cacheNamespace,
-      () => positionsApi.getPositionHistory(login!, {
-        maxWindows: options.maxPages,
-        from: options.from,
-        to: options.to,
-        onProgress: (partial) => {
-          if (partial.length > 0) {
-            queryClient.setQueryData?.(queryKey, partial);
-          }
-        },
-      }),
-    ),
+    queryFn: () => {
+      const load = beginPositionHistoryLoad(queryKey);
+      return runSessionBoundQuery(
+        cacheNamespace,
+        () => positionsApi.getPositionHistory(login!, {
+          maxWindows: options.maxPages,
+          from: options.from,
+          to: options.to,
+          isSuperseded: load.isSuperseded,
+          onProgress: (partial) => {
+            if (partial.length > 0) {
+              queryClient.setQueryData?.(queryKey, partial);
+            }
+          },
+        }),
+      ).finally(load.end);
+    },
     placeholderData: (previousData) => {
       if (previousData) return previousData;
       if (options.pageLimit !== undefined || options.maxPages !== undefined) return undefined;
@@ -168,9 +217,14 @@ export function usePositionHistoryQuery(
       );
     },
     enabled,
-    refetchInterval: resolvePollingRefetchInterval(enabled, 30000, options.refetchInterval),
+    refetchInterval: enabled
+      ? options.refetchInterval
+        ?? ((query) => resolvePositionHistoryPollMs(query.state.status === 'error'))
+      : false,
     refetchOnMount: options.refetchOnMount,
-    staleTime: options.staleTime ?? 15_000,
+    // An invalidation always marks the data stale, so a close is never served
+    // from cache. Without one, re-entering a screen must not repeat the walk.
+    staleTime: options.staleTime ?? POSITION_HISTORY_FALLBACK_POLL_MS,
     subscribed: options.subscribed,
   });
 }

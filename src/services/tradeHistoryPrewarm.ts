@@ -20,6 +20,13 @@ const PERSISTED_TRADE_HISTORY_PREFIX = 'rtx5-trade-history-v1';
 const MAX_PERSISTED_POSITIONS = 500;
 const MAX_PERSISTED_DEALS = 1000;
 const MAX_PERSISTED_ORDERS = 500;
+/**
+ * Closed positions restored from disk are only a first paint: an older,
+ * capped copy of the history. They are stamped as never fetched, so the first
+ * screen that reads them reloads instead of trusting them for the whole
+ * stale window of the live query.
+ */
+const PERSISTED_POSITIONS_UPDATED_AT = 0;
 
 type PersistedTradeHistorySnapshot = {
   version: 1;
@@ -72,12 +79,16 @@ async function hydratePersistedTradeHistory(
     if (Array.isArray(parsed.closedPositions) && parsed.closedPositions.length > 0) {
       const allTimePosKey = getPositionHistoryQueryKey(cacheNamespace, loginNum, undefined, undefined, undefined, undefined);
       if (!appQueryClient.getQueryData(allTimePosKey)) {
-        appQueryClient.setQueryData(allTimePosKey, parsed.closedPositions);
+        appQueryClient.setQueryData(allTimePosKey, parsed.closedPositions, {
+          updatedAt: PERSISTED_POSITIONS_UPDATED_AT,
+        });
       }
       if (posFrom !== undefined || posTo !== undefined) {
         const rangedPosKey = getPositionHistoryQueryKey(cacheNamespace, loginNum, undefined, undefined, posFrom, posTo);
         if (!appQueryClient.getQueryData(rangedPosKey)) {
-          appQueryClient.setQueryData(rangedPosKey, parsed.closedPositions);
+          appQueryClient.setQueryData(rangedPosKey, parsed.closedPositions, {
+            updatedAt: PERSISTED_POSITIONS_UPDATED_AT,
+          });
         }
       }
     }

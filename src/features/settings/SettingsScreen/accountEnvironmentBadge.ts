@@ -5,17 +5,103 @@ import {
   type BackendAccountEnvironmentSource,
 } from '../../../domain/accountType';
 
-// Presentation only: backend type/group evidence supplies the environment.
-export const SETTINGS_ACCOUNT_ENVIRONMENT_BADGES = {
-  demo: { label: 'Demo', color: '#4ADE80', backgroundColor: '#143D28' },
-  real: { label: 'Real', color: '#FACC15', backgroundColor: '#45380B' },
-  contest: { label: 'Contest', color: '#60A5FA', backgroundColor: '#162C51' },
-  unknown: { label: 'Undefined', color: '#D1D5DB', backgroundColor: '#303030' },
-} as const satisfies Record<AccountEnvironment, {
+export type AccountEnvironmentBadgeThemeMode = 'light' | 'dark';
+export type AccountEnvironmentBadgeSurface = 'card' | 'hero';
+
+export type AccountEnvironmentBadgeDefinition = Readonly<{
   label: string;
   color: string;
   backgroundColor: string;
+  lightColor: string;
+  lightBackgroundColor: string;
+  lightBorderColor: string;
+  heroLightColor: string;
+  heroLightBackgroundColor: string;
+  heroLightBorderColor: string;
 }>;
+
+export type ResolvedAccountEnvironmentBadge = Readonly<{
+  label: string;
+  color: string;
+  backgroundColor: string;
+  borderColor?: string;
+}>;
+
+// Presentation only: backend type/group evidence supplies the environment.
+export const SETTINGS_ACCOUNT_ENVIRONMENT_BADGES = {
+  demo: {
+    label: 'Demo',
+    color: '#4ADE80',
+    backgroundColor: '#143D28',
+    lightColor: '#15803D',
+    lightBackgroundColor: '#DCFCE7',
+    lightBorderColor: '#BBF7D0',
+    heroLightColor: '#FFFFFF',
+    heroLightBackgroundColor: 'rgba(255, 255, 255, 0.18)',
+    heroLightBorderColor: 'rgba(255, 255, 255, 0.28)',
+  },
+  real: {
+    label: 'Real',
+    color: '#FACC15',
+    backgroundColor: '#45380B',
+    lightColor: '#B45309',
+    lightBackgroundColor: '#FEF3C7',
+    lightBorderColor: '#FDE68A',
+    heroLightColor: '#FEF08A',
+    heroLightBackgroundColor: 'rgba(250, 204, 21, 0.22)',
+    heroLightBorderColor: 'rgba(253, 224, 71, 0.36)',
+  },
+  contest: {
+    label: 'Contest',
+    color: '#60A5FA',
+    backgroundColor: '#162C51',
+    lightColor: '#1D4ED8',
+    lightBackgroundColor: '#DBEAFE',
+    lightBorderColor: '#BFDBFE',
+    heroLightColor: '#E0F2FE',
+    heroLightBackgroundColor: 'rgba(56, 189, 248, 0.24)',
+    heroLightBorderColor: 'rgba(125, 211, 252, 0.36)',
+  },
+  unknown: {
+    label: 'Undefined',
+    color: '#D1D5DB',
+    backgroundColor: '#303030',
+    lightColor: '#475569',
+    lightBackgroundColor: '#E2E8F0',
+    lightBorderColor: '#CBD5E1',
+    heroLightColor: 'rgba(255, 255, 255, 0.88)',
+    heroLightBackgroundColor: 'rgba(255, 255, 255, 0.12)',
+    heroLightBorderColor: 'rgba(255, 255, 255, 0.22)',
+  },
+} as const satisfies Record<AccountEnvironment, AccountEnvironmentBadgeDefinition>;
+
+export function resolveAccountEnvironmentBadgeTheme(
+  badge: AccountEnvironmentBadgeDefinition,
+  themeMode: AccountEnvironmentBadgeThemeMode,
+  surface: AccountEnvironmentBadgeSurface = 'card',
+): ResolvedAccountEnvironmentBadge {
+  if (themeMode === 'light') {
+    if (surface === 'hero') {
+      return {
+        label: badge.label,
+        color: badge.heroLightColor,
+        backgroundColor: badge.heroLightBackgroundColor,
+        borderColor: badge.heroLightBorderColor,
+      };
+    }
+    return {
+      label: badge.label,
+      color: badge.lightColor,
+      backgroundColor: badge.lightBackgroundColor,
+      borderColor: badge.lightBorderColor,
+    };
+  }
+  return {
+    label: badge.label,
+    color: badge.color,
+    backgroundColor: badge.backgroundColor,
+  };
+}
 
 export function resolveSettingsAccountEnvironment(
   account: {

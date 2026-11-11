@@ -7,7 +7,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { AppMenuIcon } from '../../ui/components/AppMenuIcon';
 import { useIsFocused } from '@react-navigation/native';
-import { memo, useCallback, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useActiveOrDeferredThemeMode } from '../../state/themeMode';
@@ -30,8 +30,8 @@ import {
   type HelpFaqItem,
 } from './helpViewModel';
 
-// Mount Help's static FAQ body in the retained host before it is selected so
-// the first sidebar reveal is complete.
+// Mount Help's static FAQ body — including every FAQ row and topic chip — in
+// the retained host before it is selected so each reveal is already complete.
 const HELP_BODY_PREWARM_DELAY_MS = 0;
 
 const CATEGORY_ICONS: Record<HelpFaqCategory, keyof typeof Ionicons.glyphMap> = {
@@ -65,10 +65,15 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
     () => selectHelpFaqItems({ category: selectedCategory, query: faqQuery }),
     [faqQuery, selectedCategory],
   );
-  const renderedFaqItems = useMemo(
-    () => (isScreenFocused ? visibleFaqItems : []),
-    [isScreenFocused, visibleFaqItems],
-  );
+  // The FAQ rows and topic chips stay mounted in the hidden retained layer, so
+  // a Settings/sidebar tap reveals the finished page instead of building the
+  // list after the tap. Each visit still starts from the top of the page.
+  const faqScrollRef = useRef<ScrollView>(null);
+  useEffect(() => {
+    if (!isScreenFocused) {
+      faqScrollRef.current?.scrollTo({ y: 0, animated: false });
+    }
+  }, [isScreenFocused]);
   const normalizedQuery = faqQuery.trim();
   const menuIconColor = isDark ? T.text : '#050505';
   const accentColor = isDark ? '#60A5FA' : '#0A6EEB';
@@ -134,6 +139,7 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
       </View>
 
       {routeBodyReady ? <ScrollView
+        ref={faqScrollRef}
         keyboardShouldPersistTaps="always"
         canCancelContentTouches={Platform.OS === 'ios'}
         style={styles.scroll}
@@ -212,7 +218,7 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.filterRail}
         >
-          {(isScreenFocused ? HELP_CATEGORY_FILTERS : []).map((category) => {
+          {HELP_CATEGORY_FILTERS.map((category) => {
             const selected = category === selectedCategory;
             return (
               <FastPressable
@@ -255,7 +261,7 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
         </View>
 
         <View style={styles.faqList}>
-          {renderedFaqItems.length > 0 ? renderedFaqItems.map((item) => (
+          {visibleFaqItems.length > 0 ? visibleFaqItems.map((item) => (
             <FaqRow
               key={item.id}
               item={item}

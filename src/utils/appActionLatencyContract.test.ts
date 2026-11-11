@@ -928,6 +928,27 @@ test('chart properties dark chrome matches the Settings dark palette', () => {
   }
 });
 
+test('chart properties scheme tiles preview the app-theme canvas', () => {
+  const source = readSource('src/features/settings/ChartPropertiesScreen.tsx');
+  const tilesStart = source.indexOf('<View style={styles.schemeGrid}>');
+  const tilesEnd = source.indexOf('Grouped color fields', tilesStart);
+  assert.notEqual(tilesStart, -1);
+  assert.notEqual(tilesEnd, -1);
+  const tilesSource = source.slice(tilesStart, tilesEnd);
+
+  // Built-in schemes are resolved for the active app theme once per theme.
+  assert.match(
+    source,
+    /const themedPresetColors = useMemo\(\(\) => \{[\s\S]*resolveChartColorsForTheme\(CHART_COLOR_SCHEME_PRESETS\[presetKey\]\.colors, presetKey, isDark\)[\s\S]*?\}, \[isDark\]\)/,
+  );
+  // Tiles paint that resolved canvas: white in light mode, dark in dark mode.
+  assert.match(tilesSource, /option\.key === 'custom'\s*\?\s*null\s*:\s*themedPresetColors\[option\.key\]/);
+  assert.match(tilesSource, /const schemePreviewBackground = presetColors\s*\?\s*presetColors\.background/);
+  assert.match(tilesSource, /styles\.schemePreview,\s*\{ backgroundColor: schemePreviewBackground \}/);
+  // A fixed preset background would ignore the app theme.
+  assert.doesNotMatch(tilesSource, /CHART_COLOR_SCHEME_PRESETS/);
+});
+
 test('shared scroll containers keep taps active while keyboard or scroll responders are present', () => {
   const screenSource = readSource('src/ui/components/Screen.tsx');
   const actionSheetSource = readSource('src/ui/components/ActionSheet/ActionSheet.tsx');

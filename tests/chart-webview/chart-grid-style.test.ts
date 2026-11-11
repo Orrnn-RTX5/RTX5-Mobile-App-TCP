@@ -118,15 +118,15 @@ test('native chart grid uses dotted MT5 guides behind candles', () => {
     /axisDivider:\s*chartAxisBorderColor/,
     'native chart must pass the clear axis divider color into the WebView-owned divider overlay',
   );
-  assert.match(
+  assert.doesNotMatch(
     nativeChartSource,
-    /chartDisplay\.showGrid\s*\?\s*'grid'\s*:\s*'nogrid'/,
-    'native chart config signature must rebuild when grid visibility changes',
+    /'grid'\s*:\s*'nogrid'/,
+    'grid visibility must toggle in place through the WebView theme bridge, not through the chart rebuild signature',
   );
   assert.match(
     nativeChartSource,
-    /chartDisplay\.showGrid\s*\?\s*'grid'\s*:\s*'nogrid'\}-\$\{chartGridColor\}-\$\{chartAxisBorderColor\}-\$\{chartColorsSignature\}/,
-    'native chart config signature must rebuild when derived grid or axis divider colors change',
+    /const currentSig = useMemo\(\s*\(\) => `\$\{chartType\}-\$\{chartSeriesColorsSignature\}`,\s*\[chartType, chartSeriesColorsSignature\],\s*\)/,
+    'only the series type and series colors may rebuild the retained chart shell',
   );
   assert.match(
     constantsSource,

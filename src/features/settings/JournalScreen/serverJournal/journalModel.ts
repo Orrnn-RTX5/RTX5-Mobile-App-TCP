@@ -32,6 +32,13 @@ export type JournalLogEntry = {
   datetime: number;
   source: string;
   message: string;
+  /**
+   * Only on a row produced by `collapseRepeatedJournalRows`: how many adjacent
+   * identical server rows it stands for (>= 2). The row itself is the newest.
+   */
+  repeat_count?: number;
+  /** Millisecond epoch time of the oldest row in the collapsed run. */
+  repeat_since_ms?: number;
 };
 
 export type JournalResponse = { count: number; logs: JournalLogEntry[] };
@@ -177,6 +184,32 @@ export function gatewayTiming(
     : undefined;
 }
 
+const TRAILING_DURATION = /^([\s\S]*\S)\s+in\s+(\d+(?:\.\d+)?)(ns|[µμu]s|ms|s)$/i;
+
+/** One step of a printed duration in ms, e.g. "853µs" -> 0.001, "1.42ms" -> 0.01. */
+const printedDurationStepMs = (digits: string, unit: string): number => {
+  const decimals = digits.includes('.') ? digits.length - digits.indexOf('.') - 1 : 0;
+  return journalDurationToMilliseconds('1', unit) / 10 ** decimals;
+};
+
+/**
+ * The gateway's timed writers (`WriteTerminalJournalTimed`) append
+ * " in <duration>" to the message and store the same duration as `latency_ms`.
+ * A suffix that restates the row's own latency only repeats the Latency
+ * column, so it is removed, whatever the message shape. A trailing duration
+ * that differs from the row's latency is message text and stays.
+ */
+export function stripRestatedLatency(message: string, latencyMs: number | undefined): string {
+  if (latencyMs === undefined) return message;
+  const match = TRAILING_DURATION.exec(message);
+  if (!match) return message;
+  const printedMs = journalDurationToMilliseconds(match[2], match[3]);
+  // The gateway truncates to whole ns/µs and rounds ms to two decimals.
+  return Math.abs(printedMs - latencyMs) <= printedDurationStepMs(match[2], match[3])
+    ? match[1]
+    : message;
+}
+
 export function normalizeJournalResponse(raw: unknown): JournalResponse {
   const payload = isPlainObject(raw) && !Array.isArray(raw.logs) && isPlainObject(raw.data)
     ? raw.data
@@ -191,7 +224,8 @@ export function normalizeJournalResponse(raw: unknown): JournalResponse {
     const message = text(log.message);
     const gateway = gatewayTiming(typeText, source, message);
     // The canonical field wins over a parsed suffix.
-    const latency = optLatency(log.latency_ms ?? log.duration_ms ?? log.elapsed_ms) ?? gateway?.latencyMs;
+    const canonicalLatency = optLatency(log.latency_ms ?? log.duration_ms ?? log.elapsed_ms);
+    const latency = canonicalLatency ?? gateway?.latencyMs;
     const rawDatetime = num(log.datetime);
     const datetimeSec = rawDatetime > 1e11 ? Math.floor(rawDatetime / 1000) : Math.floor(rawDatetime);
     const explicitDatetimeMs = optLatency(log.datetime_ms ?? log.timestamp_ms ?? log.time_ms);
@@ -221,7 +255,7 @@ export function normalizeJournalResponse(raw: unknown): JournalResponse {
       datetime: datetimeSec,
       source,
       // The suffix is removed even when the canonical latency won.
-      message: gateway?.message ?? message,
+      message: gateway?.message ?? stripRestatedLatency(message, canonicalLatency),
     };
   });
   const count = Number(payload.count);
@@ -292,6 +326,12 @@ export function journalTypeTone(log: JournalLogEntry): JournalTypeTone {
   return 'muted';
 }
 
+/** The message as shown in the table: a collapsed run carries its repeat count. */
+export const formatJournalMessage = (log: JournalLogEntry): string =>
+  typeof log.repeat_count === 'number' && log.repeat_count > 1
+    ? `${log.message} (×${log.repeat_count})`
+    : log.message;
+
 const sanitizeCell = (value: string) => value.replace(/[\t\r\n]+/g, ' ').trim();
 
 export const JOURNAL_TSV_HEADER = 'Time\tCode\tType\tSource\tLatency\tMessage';
@@ -303,7 +343,7 @@ export function buildJournalTsv(rows: readonly JournalLogEntry[]): string {
     formatJournalType(log),
     log.source,
     formatLatency(log.latency_ms),
-    log.message,
+    formatJournalMessage(log),
   ].map((cell) => sanitizeCell(cell)).join('\t'));
   return [JOURNAL_TSV_HEADER, ...lines].join('\n');
 }
@@ -385,7 +425,8 @@ export function localJournalRow(sample: OrderLatencySample): JournalLogEntry {
 export function serverTerminalStatus(log: JournalLogEntry): OrderTerminalStatus | null {
   if (log.type !== JOURNAL_TRADE_TYPE && log.type_text.trim().toLowerCase() !== 'trade') return null;
   const haystack = `${log.code_text} ${log.message}`.toLowerCase();
-  if (/\b(filled|executed|completed)\b/.test(haystack)) return 'filled';
+  // The gateway's terminal order statuses are filled, succeeded, rejected and expired.
+  if (/\b(filled|executed|completed|succeeded)\b/.test(haystack)) return 'filled';
   if (/\b(rejected|denied)\b/.test(haystack)) return 'rejected';
   if (/\b(expired|timed out|timeout)\b/.test(haystack)) return 'expired';
   if (/\b(failed|error)\b/.test(haystack)) return 'failed';
@@ -553,6 +594,69 @@ export function filterJournalRows(
       || log.source.toLowerCase().includes(query));
   }
   return result;
+}
+
+// ---------------------------------------------------------------------------
+// Repeated rows
+// ---------------------------------------------------------------------------
+
+/** A row with a latency or an order identity is one distinct event. */
+const isRepeatableJournalRow = (log: JournalLogEntry): boolean =>
+  log.latency_ms === undefined
+  && log.client_order_id === undefined
+  && log.request_id === undefined
+  && log.order_ticket === undefined
+  && log.position_ticket === undefined;
+
+const isSameJournalLine = (a: JournalLogEntry, b: JournalLogEntry): boolean =>
+  a.code === b.code
+  && a.code_text === b.code_text
+  && a.type === b.type
+  && a.type_text === b.type_text
+  && a.source === b.source
+  && a.message === b.message;
+
+const journalRowEpochMs = (log: JournalLogEntry): number => log.datetime_ms ?? log.datetime * 1000;
+
+/**
+ * Folds every run of adjacent identical rows into its first row plus a repeat
+ * count. `rows` is in table order (newest first), so the kept row is the
+ * newest of its run and `repeat_since_ms` is the oldest.
+ *
+ * The gateway journals one row per request. An endpoint that is reloaded
+ * often (closed-position history logs "Position history loaded") otherwise
+ * fills the table with copies of one line and pushes the trade rows, and the
+ * latency they carry, off screen. Rows with a latency or an order identity
+ * are never folded.
+ */
+export function collapseRepeatedJournalRows(rows: readonly JournalLogEntry[]): JournalLogEntry[] {
+  const collapsed: JournalLogEntry[] = [];
+  for (const log of rows) {
+    const head = collapsed[collapsed.length - 1];
+    if (
+      head !== undefined
+      && isRepeatableJournalRow(head)
+      && isRepeatableJournalRow(log)
+      && isSameJournalLine(head, log)
+    ) {
+      collapsed[collapsed.length - 1] = {
+        ...head,
+        repeat_count: (head.repeat_count ?? 1) + (log.repeat_count ?? 1),
+        repeat_since_ms: Math.min(
+          head.repeat_since_ms ?? journalRowEpochMs(head),
+          log.repeat_since_ms ?? journalRowEpochMs(log),
+        ),
+      };
+      continue;
+    }
+    collapsed.push(log);
+  }
+  return collapsed;
+}
+
+/** Server records behind the visible rows; a collapsed row counts all of its run. */
+export function countJournalRecords(rows: readonly JournalLogEntry[]): number {
+  return rows.reduce((total, log) => total + (log.repeat_count ?? 1), 0);
 }
 
 // ---------------------------------------------------------------------------

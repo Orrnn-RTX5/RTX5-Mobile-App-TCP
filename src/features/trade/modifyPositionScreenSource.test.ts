@@ -208,6 +208,120 @@ test('modify position mounts usable controls immediately with non-overlapping to
   );
 });
 
+test('modify position dollar picker opens without re-rendering the live SL/TP tree', () => {
+  const hostStart = source.indexOf('const ModifyPositionPickerSheetHost = memo(forwardRef<');
+  const screenStart = source.indexOf('export function ModifyPositionScreen(');
+  assert.notEqual(hostStart, -1, 'picker sheet host must exist');
+  assert.ok(screenStart > hostStart, 'picker sheet host must live outside the screen component');
+  const hostSource = source.slice(hostStart, screenStart);
+  const screenSource = source.slice(screenStart);
+
+  // Visibility is host-local state: the tap mounts only the sheet, and the
+  // screen's 20 fps quote commits cannot re-render the open sheet's rows.
+  assert.match(hostSource, /const \[positionPickerOpen, setPositionPickerOpen\] = useState\(false\)/);
+  assert.match(hostSource, /const close = useCallback\(\(\) => setPositionPickerOpen\(false\), \[\]\)/);
+  assert.match(hostSource, /useImperativeHandle\(ref, \(\) => \(\{ open \}\), \[open\]\)/);
+  assert.match(hostSource, /if \(!positionPickerOpen\) \{\s*return null;\s*\}/);
+  assert.match(hostSource, /onClose=\{close\}/);
+  assert.doesNotMatch(screenSource, /positionPickerOpen|setPositionPickerOpen|<ActionSheet/);
+  assert.match(
+    screenSource,
+    /const positionPickerSheetRef = useRef<ModifyPositionPickerSheetHostHandle>\(null\)/,
+  );
+  assert.match(
+    screenSource,
+    /runImmediateAction\('modifyPosition\.positionPicker\.open', \(\) => \{[\s\S]{0,240}positionPickerSheetRef\.current\?\.open\(\);/,
+  );
+  assert.match(
+    screenSource,
+    /<ModifyPositionPickerSheetHost\s*ref=\{positionPickerSheetRef\}\s*actions=\{positionPickerActions\}\s*\/>/,
+  );
+  // Same touch-down launcher as the order ticket's dollar button.
+  assert.match(
+    screenSource,
+    /onPress=\{handleOpenPositionPicker\}[\s\S]{0,220}activateOnPressIn\s*activateOnTouchStart\s*latencyLabel="modifyPosition\.positionPicker\.open"/,
+  );
+});
+
+test('modify position dollar picker slides in like the Chart Drawing Tools sheet', () => {
+  const sheetStart = source.indexOf('<ActionSheet');
+  const sheetEnd = source.indexOf('/>', sheetStart);
+  assert.notEqual(sheetStart, -1, 'picker ActionSheet must exist');
+  assert.notEqual(sheetEnd, -1, 'picker ActionSheet boundary must exist');
+  const sheetSource = source.slice(sheetStart, sheetEnd);
+
+  assert.match(sheetSource, /visible=\{positionPickerOpen\}/);
+  assert.match(sheetSource, /title=\{t\('Select Symbol'\)\}/);
+  assert.match(sheetSource, /searchable/);
+  assert.match(sheetSource, /presentation="mt5Plain"/);
+  assert.match(sheetSource, /deferOffscreenActions/);
+  assert.match(sheetSource, /maximumVisibleActionRows=\{9\}/);
+  assert.match(sheetSource, /detent="large"/);
+  assert.match(sheetSource, /instantOpen/);
+  assert.match(sheetSource, /entryMotion="mt5Slide"/);
+  assert.doesNotMatch(sheetSource, /entryMotion="(?:instant|standard)"/);
+  assert.match(sheetSource, /immediateHostHideOnClose/);
+  assert.match(sheetSource, /visualKey=\{MODIFY_POSITION_PICKER_VISUAL_KEY\}/);
+  assert.match(sheetSource, /runActionAfterClose=\{false\}/);
+  assert.match(sheetSource, /keepFullHeightOnKeyboard/);
+  assert.match(sheetSource, /actions=\{actions\}/);
+
+  // The reference motion: the Chart Drawing Tools sheet. mt5Slide only
+  // animates inside the MT5 presentation, so both options must stay paired.
+  const chartSource = readFileSync(
+    resolve(process.cwd(), 'src/features/chart/ChartScreen.native.tsx'),
+    'utf8',
+  );
+  const drawingSheetConfig = chartSource.slice(
+    chartSource.indexOf('const drawingToolsActionSheetConfig'),
+    chartSource.indexOf('const handleOpenDrawingTools'),
+  );
+  assert.match(drawingSheetConfig, /presentation:\s*'mt5Plain'/);
+  assert.match(drawingSheetConfig, /deferOffscreenActions:\s*true/);
+  assert.match(drawingSheetConfig, /detent:\s*'large'/);
+  assert.match(drawingSheetConfig, /instantOpen:\s*true/);
+  assert.match(drawingSheetConfig, /entryMotion:\s*'mt5Slide'/);
+  assert.match(drawingSheetConfig, /immediateHostHideOnClose:\s*true/);
+  assert.match(drawingSheetConfig, /runActionAfterClose:\s*false/);
+  assert.match(drawingSheetConfig, /keepFullHeightOnKeyboard:\s*true/);
+});
+
+test('modify position dollar picker keeps its rows stable between socket ticks', () => {
+  const screenSource = source.slice(source.indexOf('export function ModifyPositionScreen('));
+  const actionsStart = screenSource.indexOf('const positionPickerActions = useMemo');
+  const actionsEnd = screenSource.indexOf('const closingMarketPrice', actionsStart);
+  assert.notEqual(actionsStart, -1, 'picker actions memo must exist');
+  assert.notEqual(actionsEnd, -1, 'picker actions memo boundary must exist');
+  const actionsSource = screenSource.slice(actionsStart, actionsEnd);
+
+  // The catalog sort runs once per symbol payload, never per positions push.
+  assert.match(source, /const EMPTY_MARKET_SYMBOLS: string\[\] = \[\];/);
+  assert.match(screenSource, /data: marketSymbols = EMPTY_MARKET_SYMBOLS/);
+  assert.match(
+    screenSource,
+    /const sortedMarketSymbols = useMemo\(\s*\(\) => marketSymbols[\s\S]{0,200}\.sort\(\(a, b\) => a\.localeCompare\(b\)\),\s*\[marketSymbols\],\s*\)/,
+  );
+  assert.doesNotMatch(actionsSource, /localeCompare|\.sort\(/);
+  assert.match(actionsSource, /sortedMarketSymbols\.forEach\(addSymbol\)/);
+
+  // Rows are keyed on the fields they display, so P/L-only socket pushes do
+  // not rebuild the action list or re-render the open sheet.
+  assert.match(
+    screenSource,
+    /const positionPickerRowsKey = positions\s*\.map\(\(p\) => `\$\{p\.id\}\|\$\{p\.symbol\}\|\$\{p\.side\}\|\$\{p\.volume\}\|\$\{p\.openPrice\}`\)\s*\.join\(';'\)/,
+  );
+  assert.match(
+    screenSource,
+    /const positionPickerRows = useMemo\(\(\) => positions, \[positionPickerRowsKey\]\)/,
+  );
+  const depsStart = actionsSource.lastIndexOf('}, [');
+  const depsSource = actionsSource.slice(depsStart, actionsSource.indexOf(']);', depsStart));
+  assert.notEqual(depsStart, -1, 'picker actions dependency list must exist');
+  assert.match(depsSource, /positionPickerRows, sortedMarketSymbols/);
+  assert.doesNotMatch(depsSource, /\bpositions\b|\bmarketSymbols\b/);
+  assert.doesNotMatch(actionsSource, /for \(const p of positions\)|\bpositions\.forEach/);
+});
+
 test('open-position SL and TP uses its own broker gate and shared coordinator', () => {
   assert.match(source, /isExistingPositionModifyBackendLocked/);
   assert.doesNotMatch(source, /isNewMarketOrderProtectionBackendLocked|isPendingOrderProtectionBackendLocked/);

@@ -35,6 +35,9 @@ export const buildJournalRequestKey = (
 ) => JSON.stringify([sessionScope, mode, type, filter.trim()]);
 
 export const JOURNAL_AUTO_REFRESH_MS = 15_000;
+// The retained Journal waits this long after it is built (or after an account
+// change) before its single hidden load, so it never competes with startup.
+export const JOURNAL_HIDDEN_PREWARM_DELAY_MS = 8_000;
 
 /**
  * Server journal load lifecycle: loads on focus, filter/session changes,
@@ -44,6 +47,7 @@ export const JOURNAL_AUTO_REFRESH_MS = 15_000;
  */
 export function useServerJournal({
   active,
+  prewarm = false,
   isAuthenticated,
   sessionScope,
   mode,
@@ -52,6 +56,12 @@ export function useServerJournal({
 }: {
   /** The screen is visible; hidden screens make no requests. */
   active: boolean;
+  /**
+   * The only exception to the rule above: a hidden retained screen may make
+   * ONE bounded load per account scope, so its first reveal already shows rows
+   * instead of a spinner waiting on the network. It never polls while hidden.
+   */
+  prewarm?: boolean;
   isAuthenticated: boolean;
   sessionScope: string;
   mode: number;
@@ -198,6 +208,53 @@ export function useServerJournal({
       loadRef.current = () => {};
     };
   }, [active, filter, isAuthenticated, mode, requestKey, sessionScope, type]);
+
+  useEffect(() => {
+    // Bounded hidden prewarm. Focus stays the only long-lived activator: this
+    // runs once per account scope, never polls, and yields to a real visit.
+    if (active || !prewarm || !isAuthenticated) {
+      return undefined;
+    }
+    if (loadedScopeRef.current === sessionScope) {
+      return undefined;
+    }
+    let disposed = false;
+    const controller = new AbortController();
+    const prewarmTimer = setTimeout(() => {
+      if (disposed || !interactionLifecycle.isForeground()) return;
+      const sequence = ++requestSequenceRef.current;
+      getJournalLogs({ mode, type, filter }, { signal: controller.signal })
+        .then((data) => {
+          if (disposed || controller.signal.aborted || sequence !== requestSequenceRef.current) return;
+          if (cacheScopeRef.current !== sessionScope) {
+            cacheRef.current.clear();
+            cacheScopeRef.current = sessionScope;
+          }
+          cacheRef.current.set(requestKey, data.logs);
+          loadedScopeRef.current = sessionScope;
+          setState((previous) => ({
+            ...previous,
+            serverLogs: data.logs,
+            hasLoaded: true,
+            loadedRequestKey: requestKey,
+            loadedSessionScope: sessionScope,
+            isLoading: false,
+            isRefreshing: false,
+            fetchError: null,
+            errorRequestKey: null,
+          }));
+        })
+        // A failed speculative load stays silent: the next real visit loads
+        // again and owns the error state the user sees.
+        .catch(() => undefined);
+    }, JOURNAL_HIDDEN_PREWARM_DELAY_MS);
+    return () => {
+      // A visit, an account change or unmount cancels the speculative load.
+      disposed = true;
+      clearTimeout(prewarmTimer);
+      controller.abort();
+    };
+  }, [active, filter, isAuthenticated, mode, prewarm, requestKey, sessionScope, type]);
 
   const manualRefresh = useCallback(() => {
     loadRef.current();

@@ -152,6 +152,57 @@ export function resolveProtectionChangeHintTickets(
   return [...tickets.values()];
 }
 
+type PositionExposureSnapshot = Pick<PositionItem, 'id' | 'volume' | 'side'>;
+
+const readFiniteNumber = (value: unknown): number | null => {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const numeric = Number(value);
+    return Number.isFinite(numeric) ? numeric : null;
+  }
+  return null;
+};
+
+const readSide = (value: unknown): 'buy' | 'sell' | null => {
+  const side = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  return side === 'buy' || side === 'sell' ? side : null;
+};
+
+/** Smaller than any lot step, larger than float noise. */
+const VOLUME_EPSILON = 1e-9;
+
+/**
+ * True when a realtime row shows volume leaving a position the ledger already
+ * holds: its volume is lower, or its side flipped.
+ *
+ * The gateway reports a partial close and a netting reduction as a plain
+ * `position_updated` row, the same event name it uses for routine reprice
+ * pushes, so the event name cannot tell them apart. A reduction adds a
+ * closed-position record; a reprice or an increase does not.
+ */
+export function rowsReduceKnownPositions(
+  rows: ReadonlyArray<PositionRecord>,
+  currentPositions: ReadonlyArray<PositionExposureSnapshot>,
+): boolean {
+  if (rows.length === 0 || currentPositions.length === 0) return false;
+  const knownByTicket = new Map(
+    currentPositions.map((position) => [String(position.id), position] as const),
+  );
+
+  return rows.some((row) => {
+    const ticket = normalizeIdentity(row.ticket ?? row.position_ticket ?? row.id);
+    const known = ticket === null ? undefined : knownByTicket.get(ticket);
+    if (!known) return false;
+
+    // Same field order as the positions mapper.
+    const volume = readFiniteNumber(row.volume ?? row.volume_lots ?? row.quantity);
+    if (volume !== null && known.volume - volume > VOLUME_EPSILON) return true;
+
+    const side = readSide(row.side);
+    return side !== null && side !== known.side;
+  });
+}
+
 const normalizeHint = (value: unknown): string =>
   String(value ?? '')
     .trim()

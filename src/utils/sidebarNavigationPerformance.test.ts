@@ -725,8 +725,63 @@ test('sidebar detail screens prewarm complete retained content before their firs
   assert.match(accountsSource, /\{isScreenFocused && deleteTarget && \(/);
   assert.match(accountsSource, /\{isScreenFocused \? <AccountsActionSheetHost \/> : null\}/);
 
+  // The language list is prewarmed in the hidden retained layer like the other
+  // destinations, so the Settings row reveals finished rows. Focus still wins
+  // synchronously when a visit arrives before the idle prewarm.
   const interfaceSource = readSource('src/features/settings/InterfaceScreen.tsx');
   assert.doesNotMatch(interfaceSource, /void isScreenFocused/);
-  assert.match(interfaceSource, /\{isScreenFocused \? \([\s\S]*<ScrollView[\s\S]*SUPPORTED_LANGUAGES\.map/);
+  assert.match(interfaceSource, /const INTERFACE_LIST_PREWARM_DELAY_MS = 0/);
+  assert.match(
+    interfaceSource,
+    /const retainedListReady = useRetainedRouteContentReady\(\s*isScreenFocused, INTERFACE_LIST_PREWARM_DELAY_MS,\s*\)/,
+  );
+  assert.match(interfaceSource, /const showLanguageList = isScreenFocused \|\| retainedListReady;/);
+  assert.match(interfaceSource, /\{showLanguageList \? \([\s\S]*<ScrollView[\s\S]*SUPPORTED_LANGUAGES\.map/);
+  assert.doesNotMatch(interfaceSource, /\{isScreenFocused \? \(/);
   assert.match(interfaceSource, /\) : <View style=\{styles\.inactiveBody\} \/>\}/);
+});
+
+test('retained destinations hold their first visible rows before the reveal', () => {
+  // A reveal is one native opacity flip. Rows gated on focus were built after
+  // the tap instead, and each screen built a different amount, which is what
+  // made the Settings rows open at visibly different speeds.
+  const helpSource = readSource('src/features/settings/HelpScreen.tsx');
+  assert.doesNotMatch(helpSource, /isScreenFocused \? visibleFaqItems : \[\]/);
+  assert.doesNotMatch(helpSource, /isScreenFocused \? HELP_CATEGORY_FILTERS : \[\]/);
+  assert.match(helpSource, /\{HELP_CATEGORY_FILTERS\.map\(\(category\) => \{/);
+  assert.match(helpSource, /\{visibleFaqItems\.length > 0 \? visibleFaqItems\.map\(\(item\) => \(/);
+  // Overlays stay focus-only.
+  assert.match(helpSource, /\{questionFormOpen && isScreenFocused \? \(/);
+
+  const calendarSource = readSource('src/features/settings/EconomicCalendarScreen/EconomicCalendarScreen.tsx');
+  assert.doesNotMatch(calendarSource, /isScreenFocused \? sections : \[\]/);
+  assert.doesNotMatch(calendarSource, /isScreenFocused \? CURRENCY_FILTERS : \[\]/);
+  assert.match(calendarSource, /\{CURRENCY_FILTERS\.map\(\(cur\) => \{/);
+  // The hidden list is bounded to the first screenful; the rest joins after
+  // focus as a deferred update so it can never block the reveal.
+  assert.match(calendarSource, /const ECON_CALENDAR_RETAINED_EVENT_ROWS = 12/);
+  assert.match(calendarSource, /const fullListActive = useDeferredValue\(isScreenFocused\)/);
+  assert.match(
+    calendarSource,
+    /selectRenderedSections\(\s*sections,\s*fullListActive \? Number\.POSITIVE_INFINITY : ECON_CALENDAR_RETAINED_EVENT_ROWS,\s*\)/,
+  );
+  assert.match(calendarSource, /const EconomicEventRow = React\.memo\(function EconomicEventRow/);
+  assert.match(calendarSource, /\}, areEventRowPropsEqual\);/);
+  // The shortened hidden section still reports its real size.
+  assert.match(calendarSource, /\{section\.totalEvents\} \{t\('events'\)\}/);
+
+  // The Journal's rows come from the server, so its hidden layer fills them
+  // with one bounded load instead of showing a spinner on the first visit.
+  const journalHookSource = readSource('src/features/settings/JournalScreen/serverJournal/useServerJournal.ts');
+  const journalPanelSource = readSource('src/features/settings/JournalScreen/serverJournal/ServerJournalPanel.tsx');
+  assert.match(journalHookSource, /export const JOURNAL_HIDDEN_PREWARM_DELAY_MS = 8_000/);
+  assert.match(journalHookSource, /if \(active \|\| !prewarm \|\| !isAuthenticated\) \{\s*return undefined;\s*\}/);
+  assert.match(journalHookSource, /if \(loadedScopeRef\.current === sessionScope\) \{\s*return undefined;\s*\}/);
+  assert.match(journalHookSource, /\}, JOURNAL_HIDDEN_PREWARM_DELAY_MS\);/);
+  assert.equal(
+    (journalHookSource.match(/setInterval\(/g) ?? []).length,
+    1,
+    'the hidden prewarm must never poll',
+  );
+  assert.match(journalPanelSource, /active: isScreenFocused,[\s\S]{0,260}prewarm: !isScreenFocused,/);
 });

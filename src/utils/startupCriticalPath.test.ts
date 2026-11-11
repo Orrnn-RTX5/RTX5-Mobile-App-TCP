@@ -30,3 +30,26 @@ test('hidden prewarming yields to authentication but focused routes bypass that 
   assert.match(route, /return useDeferredRouteContentReady\(focused \? 0 : prewarmDelayMs, focused \|\| prewarmAllowed\)/);
   assert.match(tabs, /const AnonymousChartHistoryStartupPrefetch[\s\S]*if \(!backgroundWorkAllowed\) return/);
 });
+
+test('the prewarm gate cannot re-render retained screens when authentication opens or closes', () => {
+  const provider = read('src/ui/components/RetainedRoutePrewarm.tsx');
+  const route = read('src/ui/components/DeferredRouteMount.tsx');
+  const context = read('src/ui/components/retainedRoutePrewarmContext.ts');
+  // The provider hands out one stable store. A boolean context value changed
+  // on every auth-dialog open/close and re-rendered every retained screen in
+  // that same tap (New Account, Login).
+  assert.match(provider, /const \[prewarmGateStore\] = useState\(createRetainedRoutePrewarmGateStore\)/);
+  assert.match(provider, /prewarmGateStore\.setAllowed\(prewarmAllowed\)/);
+  assert.match(provider, /<RetainedRoutePrewarmGateContext\.Provider value=\{prewarmGateStore\.gate\}>/);
+  assert.doesNotMatch(provider, /Provider value=\{allowed && firstPaintComplete\}/);
+  assert.doesNotMatch(context, /createContext\(true\)/);
+  // A body that is already built ignores later flips; one that is not built
+  // yet still follows the gate.
+  assert.match(route, /const prewarmGate = useContext\(RetainedRoutePrewarmGateContext\)/);
+  assert.match(route, /\(\) => bodyBuiltRef\.current \|\| prewarmGate\.isAllowed\(\)/);
+  assert.match(
+    route,
+    /const prewarmAllowed = useSyncExternalStore\(\s*prewarmGate\.subscribe,\s*readPrewarmAllowed,\s*readPrewarmAllowed,\s*\)/,
+  );
+  assert.match(route, /if \(ready\) \{\s*bodyBuiltRef\.current = true;\s*\}/);
+});

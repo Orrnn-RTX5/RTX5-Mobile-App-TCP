@@ -64,6 +64,14 @@ import {
   ORDER_TICKET_ROUTE_MODULE_CACHE_KEY,
   loadOrderTicketScreenRoute,
 } from '../../trade/orderTicketScreenPreload';
+import {
+  hideOrderTicketLaunch,
+  prepareOrderTicketLaunch,
+  scheduleOrderTicketLaunchNavigation,
+  showOrderTicketLaunch,
+} from '../../trade/orderTicketLaunchController';
+import { scheduleAfterVisualFrame } from '../../../utils/afterVisualFrame';
+import { showFastTabVisual } from '../../../ui/navigation/fastTabVisualController';
 import { BrokerFeedHealthBanner } from '../../../market/BrokerFeedHealthBanner';
 import { requestOrrnnDemoTradeAuth } from '../../trade/tradeAuthPrompt';
 import { markTradeIntent } from '../../../utils/tradeIntent';
@@ -72,6 +80,10 @@ import {
   SymbolSpecificationSurface,
 } from '../../specification/SymbolSpecificationModal';
 import { useSymbolSpecification } from '../../specification/useSymbolSpecification';
+
+// Matches the Quotes sheet's Chart handoff: prefer a real paint boundary, but
+// never let a throttled Android frame hold a confirmed tap.
+const FULL_CHART_REVEAL_FALLBACK_MS = 34;
 
 const formatDetailNumber = (value: number | null | undefined) => {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
@@ -117,13 +129,18 @@ export function SymbolDetailsScreen() {
   const launchCovers = launchSnapshot.visible
     && launchSnapshot.destination === 'properties';
   const deferredReady = useDeferredRouteContentReady(0, isScreenFocused);
+  // Latched for the life of this route instance once it has been focused. A
+  // route stacked on top (Price Alerts, the order ticket) blurs this screen
+  // but leaves it mounted underneath. Dropping the body on that blur put the
+  // teardown of this whole tree into the same commit as the incoming screen,
+  // and a full rebuild into the commit that returns here, so both the open
+  // and the Back froze. The body pauses its own live work while blurred. An
+  // instance that was never focused (boot prefetch) still renders the shell.
   const bodyMountedRef = useRef(false);
-  if (!isScreenFocused) {
-    bodyMountedRef.current = false;
-  } else if (deferredReady || launchCovers) {
+  if (isScreenFocused && (deferredReady || launchCovers)) {
     bodyMountedRef.current = true;
   }
-  const contentReady = isScreenFocused && bodyMountedRef.current;
+  const contentReady = bodyMountedRef.current;
   const { symbol: routeSymbol = 'BTCUSD' } = useLocalSearchParams<{ symbol?: string }>();
   const symbol = useMemo(() => normalizeSymbol(routeSymbol), [routeSymbol]);
   const wasFocusedRef = useRef(false);
@@ -223,12 +240,33 @@ export function SymbolDetailsInteractiveContent({
     router.push({ pathname: '/chart/alerts', params: { symbol } });
   }, [symbol]);
 
+  const fullChartRevealCancelRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => {
+    fullChartRevealCancelRef.current?.();
+    fullChartRevealCancelRef.current = null;
+  }, []);
+
   const handleOpenFullChart = useCallback(() => {
+    if (fullChartRevealCancelRef.current) {
+      // A reveal is already queued for this press; a repeat tap is one request.
+      return;
+    }
     // Dispatch the exact public/authenticated history warm-up before changing
-    // the retained Chart context and mounting its visible route.
+    // the retained Chart context and revealing its route.
     void prefetchChartSelectionHistory(symbol, chartTimeframe);
     setChartSymbol(symbol);
-    router.push('/(tabs)/chart');
+    // Quote Details is a root-stack route ABOVE the tab navigator. Pushing
+    // '/(tabs)/chart' from here does not switch tabs: it stacks a second, cold
+    // copy of the whole tab navigator (all five screens and a new chart
+    // WebView) over the warm one, which is what made Full Chart take seconds.
+    // Pop back to the mounted tabs and select Chart in one atomic action
+    // instead. The single bounded frame lets the retained Chart adopt the
+    // symbol first, so it is never revealed showing the previous symbol.
+    fullChartRevealCancelRef.current = scheduleAfterVisualFrame(() => {
+      fullChartRevealCancelRef.current = null;
+      showFastTabVisual('chart');
+      router.dismissTo('/(tabs)/chart');
+    }, FULL_CHART_REVEAL_FALLBACK_MS);
   }, [chartTimeframe, setChartSymbol, symbol]);
 
   const liveQuotes = useMarketData([symbol], active);
@@ -468,7 +506,18 @@ export function SymbolDetailsInteractiveContent({
     })) {
       return;
     }
-    router.navigate({ pathname: '/trade/order-ticket', params: { symbol, origin: 'quotes' } });
+    // Same handoff as Quotes > New Order: paint the lightweight ticket shell
+    // in this press turn, then mount the heavy interactive route behind it.
+    // Navigating directly froze this screen until that mount had finished.
+    prepareOrderTicketLaunch(symbol, 'quotes');
+    const launchRevision = showOrderTicketLaunch(symbol, 'quotes');
+    scheduleOrderTicketLaunchNavigation(launchRevision, () => {
+      try {
+        router.navigate({ pathname: '/trade/order-ticket', params: { symbol, origin: 'quotes' } });
+      } catch {
+        hideOrderTicketLaunch(launchRevision);
+      }
+    });
     prefetchOrderTicketData(resolveTradingLoginString(), symbol);
   }, [symbol]);
 
@@ -525,8 +574,14 @@ export function SymbolDetailsInteractiveContent({
               <Text style={s.hero.name}>{meta.name}</Text>
             </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingTop: 6, marginRight: -8 }}>
+              {/* Opens on touch-down like the other launchers on this screen.
+                  Disabled while a stacked route covers this one, so a queued
+                  second touch cannot push Price Alerts twice. */}
               <Pressable style={{ paddingHorizontal: 6, paddingVertical: 4 }}
                 accessibilityRole="button" accessibilityLabel={t('Price Alerts')}
+                activateOnPressIn
+                disabled={!active}
+                latencyLabel="quoteInfo.properties.priceAlerts"
                 onPress={handleOpenPriceAlerts}>
                 <Ionicons name={alertOn ? 'notifications' : 'notifications-outline'} size={22} color={alertOn ? '#FACC15' : T.textSub} />
               </Pressable>
@@ -675,6 +730,7 @@ export function SymbolDetailsInteractiveContent({
             activateOnPressIn
             activateOnTouchStart
             unstable_pressDelay={0}
+            latencyLabel="quoteInfo.properties.fullChart"
             onPress={handleOpenFullChart}
           >
             <Ionicons name="stats-chart-outline" size={15} color={isDark ? "#94A3B8" : T.textSub} />

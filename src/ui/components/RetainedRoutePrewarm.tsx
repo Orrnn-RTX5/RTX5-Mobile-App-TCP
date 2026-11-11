@@ -2,7 +2,10 @@ import { useEffect, useState, useSyncExternalStore, type PropsWithChildren } fro
 import { scheduleAfterVisualFrame } from '../../utils/afterVisualFrame';
 import { scheduleIdleWork } from '../../utils/startupScheduler';
 import { isStartupBackgroundWorkAllowed, subscribeStartupBackgroundWork } from '../../utils/startupWorkGate';
-import { RetainedRoutePrewarmContext } from './retainedRoutePrewarmContext';
+import {
+  RetainedRoutePrewarmGateContext,
+  createRetainedRoutePrewarmGateStore,
+} from './retainedRoutePrewarmContext';
 
 // Ordinary routes remain immediately available. Only root-retained hidden
 // bodies use this provider to yield to broker selection and authentication.
@@ -22,9 +25,19 @@ export function RetainedRoutePrewarmProvider({ children }: PropsWithChildren) {
     return () => { cancelPaint(); cancelIdle?.(); };
   }, [allowed, firstPaintComplete]);
 
+  // The gate object keeps one identity for the provider's lifetime, so this
+  // provider never re-renders the retained screens below it. Bodies that are
+  // not built yet follow the gate through their own subscription; bodies that
+  // are already built ignore every later flip.
+  const [prewarmGateStore] = useState(createRetainedRoutePrewarmGateStore);
+  const prewarmAllowed = allowed && firstPaintComplete;
+  useEffect(() => {
+    prewarmGateStore.setAllowed(prewarmAllowed);
+  }, [prewarmAllowed, prewarmGateStore]);
+
   return (
-    <RetainedRoutePrewarmContext.Provider value={allowed && firstPaintComplete}>
+    <RetainedRoutePrewarmGateContext.Provider value={prewarmGateStore.gate}>
       {children}
-    </RetainedRoutePrewarmContext.Provider>
+    </RetainedRoutePrewarmGateContext.Provider>
   );
 }

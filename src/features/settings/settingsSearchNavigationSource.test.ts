@@ -66,6 +66,33 @@ test('settings account card only shows connected status when an authenticated lo
   assert.doesNotMatch(source, /t\('Not connected'\)/);
 });
 
+test('Report a Bug and New Account open in the press turn like the hosted rows', () => {
+  const source = readSettingsScreenSource();
+
+  // Report a Bug reveals the retained root layer About already uses. As a
+  // pushed stack route it waited on a navigation commit, so it was the slowest
+  // row on the page. The row and the search result share one handler.
+  assert.match(source, /import \{ showAboutDetailDestination \} from '\.\.\/aboutDetailDestinationController'/);
+  assert.match(
+    source,
+    /const handleReportBug = useCallback\(\(\) => \{\s*primeBugReportContext\('\/settings'\);[\s\S]*?showAboutDetailDestination\('contact-developer'\);\s*\}, \[\]\)/,
+  );
+  assert.doesNotMatch(source, /router\.push\('\/settings\/contact-developer'\)/);
+  assert.match(source, /if \(item\.action === 'report-bug'\) \{\s*handleReportBug\(\);\s*return;/);
+  assert.match(source, /title=\{t\('Report a Bug'\)\}[\s\S]*onPress=\{handleReportBug\}/);
+
+  // New Account opens a dialog that never blurs Settings, so the route guard
+  // must be released at once. Held for the lock window, it made every row
+  // ignore taps for 1.8s after the dialog had been opened and closed.
+  const registerBranchStart = source.indexOf("openAuthFlow(undefined, 'demo');");
+  const registerBranchEnd = source.indexOf('router.push(routePath as any);', registerBranchStart);
+  assert.notEqual(registerBranchStart, -1);
+  assert.notEqual(registerBranchEnd, -1);
+  const registerBranch = source.slice(registerBranchStart, registerBranchEnd);
+  assert.match(registerBranch, /warmRegisterScreen\(\);[\s\S]*routeLockRef\.current = false;\s*return;/);
+  assert.doesNotMatch(registerBranch, /unlockSettingsRoute\(\)/);
+});
+
 test('New Account follows the demo broker sign-up flag in the row and in search', () => {
   const source = readSettingsScreenSource();
 

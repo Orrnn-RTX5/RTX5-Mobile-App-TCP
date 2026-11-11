@@ -109,6 +109,7 @@ import {
 import { getActiveBrokerSessionProvenance } from '../../state/activeBrokerSession';
 import { resolveAccountBrokerLabels } from './accountBrokerLabels';
 import {
+  resolveAccountEnvironmentBadgeTheme,
   resolveSavedAccountEnvironmentForDisplay,
   resolveSettingsAccountEnvironment,
   SETTINGS_ACCOUNT_ENVIRONMENT_BADGES,
@@ -533,7 +534,10 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
     accountType: activeAccountType,
     source: activeAccountEnvironmentSource,
   });
-  const activeEnvironmentBadge = SETTINGS_ACCOUNT_ENVIRONMENT_BADGES[activeEnvironment];
+  const activeEnvironmentBadge = resolveAccountEnvironmentBadgeTheme(
+    SETTINGS_ACCOUNT_ENVIRONMENT_BADGES[activeEnvironment],
+    accountsThemeMode,
+  );
   const activeRibbonLabel = t(activeEnvironmentBadge.label);
   const hasConnectedAccount = hasAuthenticatedAccountSession(isLoggedIn, accountDetails);
 
@@ -1502,7 +1506,16 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
           {/* ── Active Account Card ── */}
           <View style={styles.activeCard}>
             {/* Corner ribbons */}
-            <View style={[styles.ribbonRight, { backgroundColor: activeEnvironmentBadge.backgroundColor }]}>
+            <View
+              style={[
+                styles.ribbonRight,
+                {
+                  backgroundColor: activeEnvironmentBadge.backgroundColor,
+                  borderBottomWidth: activeEnvironmentBadge.borderColor ? 1 : 0,
+                  borderBottomColor: activeEnvironmentBadge.borderColor ?? 'transparent',
+                },
+              ]}
+            >
               <Text style={[styles.ribbonRightText, { color: activeEnvironmentBadge.color }]}>{activeRibbonLabel}</Text>
             </View>
             {/* Top: Avatar + Name + Connected badge */}
@@ -1629,14 +1642,24 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
           )}
           renderItem={({ item: row }) => {
             const environment = resolveSavedAccountEnvironmentForDisplay(row);
-            const environmentBadge = SETTINGS_ACCOUNT_ENVIRONMENT_BADGES[environment];
+            const environmentBadge = resolveAccountEnvironmentBadgeTheme(
+              SETTINGS_ACCOUNT_ENVIRONMENT_BADGES[environment],
+              accountsThemeMode,
+            );
             const ribbonLabel = t(environmentBadge.label);
             const accountDisplayName = translateAccountCardName(row.name || `Account ${row.login}`, t);
             const isSwitching = connectingKey === row.key;
             const live = row.liveAccount;
             const metrics = live ? buildSavedAccountSnapshot(live) : row.snapshot;
             const isExpanded = expandedAccountKey === row.key;
-            const ribbonStyle = [styles.ribbonRight, { backgroundColor: environmentBadge.backgroundColor }];
+            const ribbonStyle = [
+              styles.ribbonRight,
+              {
+                backgroundColor: environmentBadge.backgroundColor,
+                borderBottomWidth: environmentBadge.borderColor ? 1 : 0,
+                borderBottomColor: environmentBadge.borderColor ?? 'transparent',
+              },
+            ];
             const serverLabel = resolveAccountBrokerLabels({
               brokerId: row.brokerId,
               serverUrl: row.serverUrl,

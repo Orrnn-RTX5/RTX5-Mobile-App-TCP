@@ -5,8 +5,11 @@ import type { OrderLatencySample } from '../../../../state/orderLatencyTelemetry
 import {
   JOURNAL_TIME_RANGES,
   buildJournalTsv,
+  collapseRepeatedJournalRows,
+  countJournalRecords,
   filterJournalRows,
   formatJournalDateTime,
+  formatJournalMessage,
   formatJournalTableDateTime,
   formatLatency,
   formatVolume,
@@ -18,6 +21,8 @@ import {
   resolveJournalTradeLatencyDisplay,
   scopedPlacementTerminalSamples,
   selectLastTradeLatencyMs,
+  serverTerminalStatus,
+  stripRestatedLatency,
   type JournalLogEntry,
 } from './journalModel';
 import { useSystemJournalStore } from '../../../../store/useSystemJournalStore';
@@ -157,6 +162,76 @@ test('Gateway trade durations move from message to latency, rejections are untou
   // Non-Gateway sources never parse durations.
   const terminal = normalizeJournalResponse({ logs: [{ type_text: 'Trade', source: 'Terminal', message: 'Order buy XAUUSD 0.01 filled in 286ms' }] }).logs[0];
   assert.equal(terminal.latency_ms, undefined);
+});
+
+test('a duration that only repeats the row latency is dropped from any message; other durations stay', () => {
+  // TCP gateway (WriteTerminalJournalTimed): the message ends with " in <dur>"
+  // and the same duration is stored as latency_ms.
+  const normalize = (message: string, extra: Record<string, unknown> = {}) =>
+    normalizeJournalResponse({ logs: [{ type: 6, type_text: 'Trade', source: 'Gateway', message, ...extra }] }).logs[0];
+
+  const modify = normalize('Modify XAUUSD ticket 24137 (SL: 4000.00000, TP: 4100.00000) in 1.42ms', { latency_ms: 1.4234 });
+  assert.deepEqual(
+    [modify.message, modify.latency_ms],
+    ['Modify XAUUSD ticket 24137 (SL: 4000.00000, TP: 4100.00000)', 1.4234],
+  );
+  // The gateway prints whole µs / ns below one millisecond.
+  assert.equal(
+    normalize('Pending buy_limit XAUUSD 0.01 @ 4000.00000 placed (#77) in 853µs', { latency_ms: 0.853712 }).message,
+    'Pending buy_limit XAUUSD 0.01 @ 4000.00000 placed (#77)',
+  );
+  assert.equal(normalize('OCO 12 cancelled in 640ns', { latency_ms: 0.00064 }).message, 'OCO 12 cancelled');
+  assert.equal(
+    normalize('Pending #5 buy_limit XAUUSD 0.01 triggered -> position #7 filled @ 4000.00000 in 12.34ms', { latency_ms: 12.3449 }).message,
+    'Pending #5 buy_limit XAUUSD 0.01 triggered -> position #7 filled @ 4000.00000',
+  );
+  // On a rejection the suffix is the request time the gateway appended.
+  const rejected = normalize('Order rejected buy BTCUSD 0.01: Quote is stale for BTCUSD in 2.50ms', { latency_ms: 2.5031, code: 1 });
+  assert.deepEqual(
+    [rejected.message, rejected.latency_ms],
+    ['Order rejected buy BTCUSD 0.01: Quote is stale for BTCUSD', 2.5031],
+  );
+
+  // A duration that is not the row latency is part of the text and stays.
+  assert.equal(
+    normalize('Order rejected buy BTCUSD 0.01: Quote is stale for BTCUSD in 2556ms', { latency_ms: 3.1, code: 1 }).message,
+    'Order rejected buy BTCUSD 0.01: Quote is stale for BTCUSD in 2556ms',
+  );
+  assert.equal(
+    normalize('Pending order 9 modified in 1.42ms', { latency_ms: 1.44 }).message,
+    'Pending order 9 modified in 1.42ms',
+  );
+  // Engine rows have no suffix, only the field.
+  const fill = normalize('Order buy XAUUSD 0.01 filled @ 4048.89000 (#5201234)', { latency_ms: 0.384 });
+  assert.deepEqual([fill.message, fill.latency_ms], ['Order buy XAUUSD 0.01 filled @ 4048.89000 (#5201234)', 0.384]);
+  // Without a latency field (non-TCP gateway) only the known shapes are parsed.
+  assert.equal(stripRestatedLatency('Pending order 9 modified in 1.42ms', undefined), 'Pending order 9 modified in 1.42ms');
+  assert.equal(stripRestatedLatency('in 5ms', 5), 'in 5ms');
+});
+
+test('the gateway status "succeeded" is a completed order, so its row replaces the local one', () => {
+  // Order commands end as filled, succeeded, rejected or expired.
+  assert.equal(serverTerminalStatus(row({ message: 'Order buy XAUUSD 0.01 succeeded' })), 'filled');
+  assert.equal(serverTerminalStatus(row({ message: 'Order buy XAUUSD 0.01 filled @ 4048.89000 (#5201234)' })), 'filled');
+  assert.equal(serverTerminalStatus(row({ message: 'Order rejected buy XAUUSD 0.01: Not enough money', code: 1, code_text: 'ERROR' })), 'rejected');
+  assert.equal(serverTerminalStatus(row({ message: 'Pending order #7 buy_limit XAUUSD 0.01 expired' })), 'expired');
+  assert.equal(serverTerminalStatus(row({ type: 4, type_text: 'History', message: 'Position history loaded' })), null);
+
+  const merged = mergeTerminalTradeJournalLogs(
+    [row({ message: 'Order buy XAUUSD 0.01 succeeded', latency_ms: 1.42 })],
+    [sample({ clientOrderId: 'ord-1', totalMs: 300 })],
+    SCOPE,
+  );
+  assert.equal(merged.length, 1, 'no duplicate local row next to the server row');
+  assert.equal(merged[0].source, 'Gateway');
+  assert.equal(merged[0].latency_ms, 1.42);
+  // A non-order command that succeeded never claims an order sample.
+  const unrelated = mergeTerminalTradeJournalLogs(
+    [row({ message: 'Order modify_position #24137 succeeded', latency_ms: 0.9 })],
+    [sample({ clientOrderId: 'ord-2', totalMs: 300 })],
+    SCOPE,
+  );
+  assert.deepEqual(unrelated.map((log) => log.source).sort(), ['Gateway', 'Terminal']);
 });
 
 // --- Filters and copy (§12.10, 11, 13, 16) ---------------------------------
@@ -331,4 +406,169 @@ test('formatJournalTableDateTime renders YYYY.MM.DD HH:mm:ss.SSS and resolveJour
   );
   assert.equal(serverFallback.text, '2.63 ms');
   assert.equal(serverFallback.latencyMs, 2.63);
+});
+
+// --- Repeated rows -----------------------------------------------------------
+
+// The gateway journals one of these for every closed-position history request.
+const historyLoaded = (id: number, datetimeMs: number): JournalLogEntry => row({
+  id,
+  type: 4,
+  type_text: 'History',
+  source: 'History',
+  message: 'Position history loaded',
+  datetime: Math.floor(datetimeMs / 1000),
+  datetime_ms: datetimeMs,
+});
+
+test('a burst of one repeated line folds into a single row with its count and first time', () => {
+  const fill = row({
+    id: 86867,
+    datetime_ms: NOW_MS + 233,
+    latency_ms: 0.384,
+    message: 'Order buy XAUUSD 0.01 filled @ 4048.89000 (#5201234)',
+  });
+  // 41 history rows land above the fill within 23 s, newest first.
+  const burst = Array.from({ length: 41 }, (_, index) => historyLoaded(86908 - index, NOW_MS + 23_000 - index * 500));
+  const earlier = historyLoaded(86860, NOW_MS - 5_000);
+
+  const table = collapseRepeatedJournalRows([...burst, fill, earlier]);
+
+  assert.equal(table.length, 3);
+  assert.equal(table[0].id, 86908, 'the kept row is the newest of the run');
+  assert.equal(table[0].datetime_ms, NOW_MS + 23_000);
+  assert.equal(table[0].repeat_count, 41);
+  assert.equal(table[0].repeat_since_ms, NOW_MS + 23_000 - 40 * 500);
+  assert.equal(formatJournalMessage(table[0]), 'Position history loaded (×41)');
+  // The trade row is untouched and is now the second row instead of the 42nd.
+  assert.equal(table[1], fill);
+  assert.equal(formatLatency(table[1].latency_ms), '0.38 ms');
+  // A single occurrence is not marked as repeated.
+  assert.equal(table[2], earlier);
+  assert.equal(formatJournalMessage(table[2]), 'Position history loaded');
+  assert.equal(countJournalRecords(table), 43);
+  assert.equal(new Set(journalRowKeys(table)).size, 3);
+});
+
+test('rows with a latency or an order identity, or that differ in any column, never fold', () => {
+  const api = (id: number, latencyMs: number) => row({
+    id, type: 7, type_text: 'API', message: 'POST calculate/margin ok', latency_ms: latencyMs,
+  });
+  const distinct = [
+    api(1, 10.33),
+    api(2, 20.25),
+    row({ id: 3, message: 'Order accepted', client_order_id: 'o1' }),
+    row({ id: 4, message: 'Order accepted', client_order_id: 'o2' }),
+    row({ id: 5, message: 'Order accepted', request_id: 7 }),
+    row({ id: 6, message: 'Order accepted', order_ticket: 11 }),
+    row({ id: 7, message: 'Order accepted', position_ticket: 12 }),
+    row({ id: 8, type: 3, type_text: 'Network', source: 'Network', message: 'Trading socket connected' }),
+    row({ id: 9, type: 3, type_text: 'Network', source: 'Network', message: 'Trading socket disconnected' }),
+    row({ id: 10, type: 3, type_text: 'Network', source: 'Network', message: 'Trading socket disconnected', code: 1006, code_text: 'ABNORMAL' }),
+    row({ id: 11, type: 3, type_text: 'Network', source: 'Terminal', message: 'Trading socket disconnected', code: 1006, code_text: 'ABNORMAL' }),
+  ];
+  assert.deepEqual(collapseRepeatedJournalRows(distinct), distinct);
+  assert.equal(countJournalRecords(distinct), distinct.length);
+
+  // Identical neighbours fold, a different row between them keeps two runs.
+  const socket = (id: number) => row({
+    id, type: 3, type_text: 'Network', source: 'Network', message: 'Trading socket disconnected', datetime: NOW_S - id,
+  });
+  const runs = collapseRepeatedJournalRows([socket(1), socket(2), api(3, 5), socket(4), socket(5), socket(6)]);
+  assert.deepEqual(runs.map((log) => [log.id, log.repeat_count]), [[1, 2], [3, undefined], [4, 3]]);
+  // Second-precision rows still report when the run started.
+  assert.equal(runs[2].repeat_since_ms, (NOW_S - 6) * 1000);
+  // Folding an already folded list changes nothing.
+  assert.deepEqual(collapseRepeatedJournalRows(runs), runs);
+  assert.deepEqual(collapseRepeatedJournalRows([]), []);
+});
+
+test('the copied TSV carries the repeat count once instead of every duplicate line', () => {
+  const table = collapseRepeatedJournalRows([
+    historyLoaded(3, NOW_MS + 2_000),
+    historyLoaded(2, NOW_MS + 1_000),
+    row({ id: 1, latency_ms: 0.384 }),
+  ]);
+  const lines = buildJournalTsv(table).split('\n');
+  assert.equal(lines.length, 3);
+  assert.match(lines[1], /\tHistory\tHistory\t—\tPosition history loaded \(×2\)$/);
+  assert.match(lines[2], /\tTrade\tGateway\t0\.38 ms\tOrder sell XAUUSD 0\.01 filled$/);
+});
+
+test('a fresh trade keeps its latency on screen when history reloads are journaled after it', () => {
+  // The shape the gateway really returns: canonical latency_ms on the Trade
+  // row, no client_order_id, and one "Position history loaded" row per request.
+  const response = {
+    count: 44,
+    logs: [
+      ...Array.from({ length: 41 }, (_, index) => ({
+        id: 86908 - index,
+        code: 0,
+        code_text: 'OK',
+        type: 4,
+        type_text: 'History',
+        datetime: Math.floor((NOW_MS + 23_000 - index * 500) / 1000),
+        datetime_ms: NOW_MS + 23_000 - index * 500,
+        source: 'History',
+        message: 'Position history loaded',
+      })),
+      {
+        id: 86867,
+        code: 0,
+        code_text: 'OK',
+        type: 6,
+        type_text: 'Trade',
+        datetime: NOW_S,
+        datetime_ms: NOW_MS + 233,
+        source: 'Gateway',
+        message: 'Order buy XAUUSD 0.01 filled @ 4048.89000 (#5201234)',
+        latency_ms: 0.384,
+      },
+      {
+        id: 86859,
+        code: 0,
+        code_text: 'OK',
+        type: 7,
+        type_text: 'API',
+        datetime: NOW_S - 2,
+        datetime_ms: NOW_MS - 1_731,
+        source: 'Gateway',
+        message: 'POST calculate/margin ok',
+        latency_ms: 10.330572,
+      },
+      {
+        id: 86777,
+        code: 0,
+        code_text: 'OK',
+        type: 3,
+        type_text: 'Network',
+        datetime: NOW_S - 600,
+        datetime_ms: NOW_MS - 600_000,
+        source: 'Network',
+        message: 'Trading socket (Gateway /ws/v2) connected',
+      },
+    ],
+  };
+  // The phone's own tap-to-fill sample for that order.
+  const placed = sample({ clientOrderId: 'ord-a08de85e', totalMs: 419.888, recordedAtEpochMs: NOW_MS + 1_500 });
+
+  const merged = mergeTerminalTradeJournalLogs(normalizeJournalResponse(response).logs, [placed], SCOPE);
+  const table = collapseRepeatedJournalRows(filterAll(merged));
+
+  // Before the fold the fill sat under 41 dash-latency History rows.
+  assert.equal(merged.findIndex((log) => log.id === 86867), 41);
+  assert.deepEqual(
+    table.map((log) => [log.type_text, log.source, formatLatency(log.latency_ms), formatJournalMessage(log)]),
+    [
+      ['History', 'History', '—', 'Position history loaded (×41)'],
+      ['Trade', 'Gateway', '0.38 ms', 'Order buy XAUUSD 0.01 filled @ 4048.89000 (#5201234)'],
+      ['API', 'Gateway', '10.33 ms', 'POST calculate/margin ok'],
+      ['Network', 'Network', '—', 'Trading socket (Gateway /ws/v2) connected'],
+    ],
+  );
+  // The server row is authoritative: no duplicate local row, server latency kept.
+  assert.equal(table.some((log) => log.source === 'Terminal'), false);
+  assert.equal(countJournalRecords(table), 44);
+  // The readout still reports the phone's own tap-to-fill time.
+  assert.equal(resolveJournalTradeLatencyDisplay([placed], merged, SCOPE).text, '419.89 ms');
 });

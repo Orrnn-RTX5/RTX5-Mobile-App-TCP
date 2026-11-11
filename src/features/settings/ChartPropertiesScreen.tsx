@@ -234,6 +234,18 @@ export function ChartPropertiesScreen({
     () => resolveChartColorsForTheme(chartColors, chartColorScheme, isDark),
     [chartColors, chartColorScheme, isDark],
   );
+  // Built-in schemes as the chart really renders them under the current app
+  // theme: their own candle colors on the theme canvas — white in light mode,
+  // dark in dark mode. Shared by the scheme tiles and active-scheme matching.
+  const themedPresetColors = useMemo(() => {
+    const resolvePreset = (presetKey: Exclude<ChartColorScheme, 'custom'>) =>
+      resolveChartColorsForTheme(CHART_COLOR_SCHEME_PRESETS[presetKey].colors, presetKey, isDark);
+    return {
+      green_on_black: resolvePreset('green_on_black'),
+      black_on_white: resolvePreset('black_on_white'),
+      yellow_on_black: resolvePreset('yellow_on_black'),
+    };
+  }, [isDark]);
   const effectiveColorScheme = useMemo<ChartColorScheme>(() => {
     if (chartColorScheme !== 'custom') {
       return chartColorScheme;
@@ -255,11 +267,7 @@ export function ChartPropertiesScreen({
       'yellow_on_black',
     ];
     for (const presetKey of presetKeys) {
-      const presetResolved = resolveChartColorsForTheme(
-        CHART_COLOR_SCHEME_PRESETS[presetKey].colors,
-        presetKey,
-        isDark,
-      );
+      const presetResolved = themedPresetColors[presetKey];
       if (
         keysToCompare.every(
           (key) => compareColor(resolvedChartColors[key]) === compareColor(presetResolved[key]),
@@ -269,7 +277,7 @@ export function ChartPropertiesScreen({
       }
     }
     return 'custom';
-  }, [chartColorScheme, isDark, resolvedChartColors]);
+  }, [chartColorScheme, resolvedChartColors, themedPresetColors]);
 
   const [schemeModalOpen, setSchemeModalOpen] = useState(false);
   const [sourceModalOpen, setSourceModalOpen] = useState(false);
@@ -719,11 +727,13 @@ export function ChartPropertiesScreen({
               <View style={styles.schemeGrid}>
                 {SCHEME_OPTIONS.map((option) => {
                   const isActive = option.key === effectiveColorScheme;
+                  // Preset tiles preview the scheme on the app-theme canvas the
+                  // chart uses: white in light mode, dark in dark mode.
                   const presetColors = option.key === 'custom'
                     ? null
-                    : CHART_COLOR_SCHEME_PRESETS[option.key].colors;
+                    : themedPresetColors[option.key];
                   const schemePreviewBackground = presetColors
-                    ? CHART_COLOR_SCHEME_PRESETS.green_on_black.colors.background
+                    ? presetColors.background
                     : (isDark ? SETTINGS_DARK_CARD_BACKGROUND : '#F1F5F9');
                   return (
                     <Pressable
@@ -1267,7 +1277,9 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       aspectRatio: 2.4,
       borderRadius: 10,
       borderWidth: 1.5,
-      borderColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.06)',
+      // Light tiles are white on the white panel, so they need the same
+      // visible outline as the live preview chart to still read as tiles.
+      borderColor: isDark ? 'rgba(255,255,255,0.06)' : '#DDE3EA',
       overflow: 'hidden',
       position: 'relative',
       alignItems: 'center',

@@ -4,8 +4,11 @@ import { resolve } from 'node:path';
 import test from 'node:test';
 
 import {
+  POSITION_HISTORY_PAGE_LIMIT,
   POSITION_HISTORY_ROW_CAP,
+  PositionHistorySupersededError,
   getPositionHistory,
+  positionHistoryPageMayBeTruncated,
 } from './closedHistory';
 import type { ClosedPosition } from './types';
 
@@ -31,22 +34,79 @@ const row = (ticket: number, timeClose: number): ClosedPosition => ({
   time_close: timeClose,
 });
 
-/** Fake gateway: honours from/to (inclusive) and caps at 500 rows. */
-const gateway = (rows: ClosedPosition[]) => {
+/**
+ * Fake gateway: honours from/to (inclusive), returns the newest rows first and
+ * stops at its page size. The default is a gateway that ignores `limit` (500
+ * rows); pass POSITION_HISTORY_PAGE_LIMIT for one that honours it.
+ */
+const gateway = (rows: ClosedPosition[], pageSize = POSITION_HISTORY_ROW_CAP) => {
   const calls: Array<[number, number]> = [];
+  const newestFirst = rows.slice().sort((a, b) => (b.time_close ?? 0) - (a.time_close ?? 0));
   const fetchWindow = async (_login: number, from: number, to: number) => {
     calls.push([from, to]);
-    return rows
+    return newestFirst
       .filter((record) => (record.time_close ?? 0) >= from && (record.time_close ?? 0) <= to)
-      .slice(0, POSITION_HISTORY_ROW_CAP);
+      .slice(0, pageSize);
   };
   return { calls, fetchWindow };
 };
 
-test('closed history no longer sends limit/offset; it pages by from/to windows', () => {
-  assert.doesNotMatch(source, /limit=\$\{|offset=\$\{/);
-  assert.match(source, /new URLSearchParams\(\{ from: String\(from\), to: String\(to\) \}\)/);
+test('closed history pages by from/to windows, asks for the largest page and never sends an offset', () => {
+  // The gateway journals every request to this endpoint, so each window asks
+  // for as many rows as the gateway will give.
+  assert.match(
+    source,
+    /new URLSearchParams\(\{\s*from: String\(from\),\s*to: String\(to\),\s*limit: String\(POSITION_HISTORY_PAGE_LIMIT\),\s*\}\)/,
+  );
+  // Gateways that ignore `limit` ignore `offset` too, so it is never a request
+  // parameter (the word may still appear in comments).
+  assert.doesNotMatch(source, /\boffset\s*[:=]|['"]offset['"]|[?&]offset\b/i);
   assert.equal(POSITION_HISTORY_ROW_CAP, 500);
+  assert.equal(POSITION_HISTORY_PAGE_LIMIT, 1000);
+});
+
+test('a page is complete only when its size proves the gateway had nothing more', () => {
+  for (const count of [0, 1, 499]) assert.equal(positionHistoryPageMayBeTruncated(count), false, String(count));
+  // Exactly the old fixed page: a gateway that ignores `limit` may hold more.
+  assert.equal(positionHistoryPageMayBeTruncated(500), true);
+  // More than the old page but less than what was asked for: the gateway
+  // honoured `limit` and ran out of rows.
+  for (const count of [501, 535, 999]) assert.equal(positionHistoryPageMayBeTruncated(count), false, String(count));
+  // A full page may hide older rows.
+  for (const count of [1000, 1001, 5000]) assert.equal(positionHistoryPageMayBeTruncated(count), true, String(count));
+});
+
+test('a gateway that honours limit loads a busy window in one request instead of a split', async () => {
+  const now = 1_790_000_000;
+  // 535 closes within the last six days: the shape that used to need 11 requests.
+  const rows = Array.from({ length: 535 }, (_, index) => row(index + 1, now - DAY - index * 800));
+
+  const modern = gateway(rows, POSITION_HISTORY_PAGE_LIMIT);
+  const history = await getPositionHistory(200074, { nowSeconds: now, fetchWindow: modern.fetchWindow });
+  assert.equal(history.length, 535);
+  assert.equal(modern.calls.length, 3, 'one window with every row, then the two empty windows that end the walk');
+
+  // The same account on a gateway that ignores limit still loads completely.
+  const legacy = gateway(rows);
+  const legacyHistory = await getPositionHistory(200074, { nowSeconds: now, fetchWindow: legacy.fetchWindow });
+  assert.equal(legacyHistory.length, 535);
+  assert.ok(legacy.calls.length > modern.calls.length, `legacy gateway needed ${legacy.calls.length} requests`);
+});
+
+test('a full page from a gateway that honours limit is still split so nothing is lost', async () => {
+  const now = 1_790_000_000;
+  const rows = Array.from({ length: 2300 }, (_, index) => row(index + 1, now - 60 - index * 300));
+  const modern = gateway(rows, POSITION_HISTORY_PAGE_LIMIT);
+  const history = await getPositionHistory(200074, { nowSeconds: now, fetchWindow: modern.fetchWindow, maxWindows: 1 });
+  assert.equal(history.length, 2300);
+  assert.equal(new Set(history.map((record) => record.ticket)).size, 2300);
+
+  // Exactly 500 rows cannot be told apart from an old gateway's cut-off page:
+  // the window is split, and the result is still exact.
+  const exactly = gateway(rows.slice(0, 500), POSITION_HISTORY_PAGE_LIMIT);
+  const exact = await getPositionHistory(200074, { nowSeconds: now, fetchWindow: exactly.fetchWindow, maxWindows: 1 });
+  assert.equal(exact.length, 500);
+  assert.ok(exactly.calls.length > 1);
 });
 
 test('an unbounded walk goes backwards until two consecutive empty windows', async () => {
@@ -110,4 +170,55 @@ test('onProgress emits partial records immediately as each non-empty window reso
   });
   assert.deepEqual(progressSnapshots, [[1], [1, 2]]);
   assert.deepEqual(history.map((record) => record.ticket), [1, 2]);
+});
+
+test('a walk that a newer load replaced stops before its next request and reports nothing more', async () => {
+  const now = 1_790_000_000;
+  const rows = [row(1, now - 10 * DAY), row(2, now - 100 * DAY), row(3, now - 200 * DAY)];
+
+  // Replaced while window 2 is in flight: window 1 was reported, nothing after.
+  const midWalk = gateway(rows);
+  const progress: number[][] = [];
+  await assert.rejects(
+    getPositionHistory(200074, {
+      nowSeconds: now,
+      fetchWindow: midWalk.fetchWindow,
+      isSuperseded: () => midWalk.calls.length >= 2,
+      onProgress: (partial) => { progress.push(partial.map((record) => record.ticket)); },
+    }),
+    PositionHistorySupersededError,
+  );
+  assert.equal(midWalk.calls.length, 2, 'the full walk would have sent 5 requests');
+  assert.deepEqual(progress, [[1]], 'the window that resolved after the replacement is not reported');
+
+  // Replaced before it started: no request at all.
+  const beforeStart = gateway(rows);
+  await assert.rejects(
+    getPositionHistory(200074, { nowSeconds: now, fetchWindow: beforeStart.fetchWindow, isSuperseded: () => true }),
+    PositionHistorySupersededError,
+  );
+  assert.equal(beforeStart.calls.length, 0);
+
+  // Replaced while a capped window is being split: the split stops too.
+  const busy = gateway(Array.from({ length: 700 }, (_, index) => row(index + 1, now - 60 - index * 600)));
+  await assert.rejects(
+    getPositionHistory(200074, {
+      nowSeconds: now,
+      fetchWindow: busy.fetchWindow,
+      maxWindows: 1,
+      isSuperseded: () => busy.calls.length >= 2,
+    }),
+    PositionHistorySupersededError,
+  );
+  assert.equal(busy.calls.length, 2);
+
+  // A load that stays current is unaffected.
+  const current = gateway(rows);
+  const history = await getPositionHistory(200074, {
+    nowSeconds: now,
+    fetchWindow: current.fetchWindow,
+    isSuperseded: () => false,
+  });
+  assert.deepEqual(history.map((record) => record.ticket), [1, 2, 3]);
+  assert.equal(current.calls.length, 5);
 });

@@ -66,6 +66,27 @@ test('chart color resolver keeps built-in chart schemes aligned to the app theme
   assert.equal(lightAppWithGreenScheme.candlesUptrend, CHART_COLOR_SCHEME_PRESETS.green_on_black.colors.candlesUptrend);
 });
 
+test('every built-in scheme renders on a white canvas in light theme and a dark canvas in dark theme', () => {
+  const schemes = Object.keys(CHART_COLOR_SCHEME_PRESETS) as Array<keyof typeof CHART_COLOR_SCHEME_PRESETS>;
+  assert.deepEqual(schemes, ['green_on_black', 'black_on_white', 'yellow_on_black']);
+
+  schemes.forEach((scheme) => {
+    const preset = CHART_COLOR_SCHEME_PRESETS[scheme].colors;
+    const lightColors = resolveChartColorsForTheme(preset, scheme, false);
+    const darkColors = resolveChartColorsForTheme(preset, scheme, true);
+
+    // The Schema & Colors scheme tiles paint this resolved background.
+    assert.equal(lightColors.background, '#FFFFFF', `${scheme} light canvas`);
+    assert.equal(darkColors.background, '#121212', `${scheme} dark canvas`);
+
+    // Only the canvas follows the theme — each scheme keeps its own candles.
+    [lightColors, darkColors].forEach((colors) => {
+      assert.equal(colors.candlesUptrend, preset.candlesUptrend);
+      assert.equal(colors.candlesDowntrend, preset.candlesDowntrend);
+    });
+  });
+});
+
 test('chart color resolver preserves explicit custom grid choices in dark theme', () => {
   const customGrid = '#1F2937';
   const darkColors = resolveChartColorsForTheme(

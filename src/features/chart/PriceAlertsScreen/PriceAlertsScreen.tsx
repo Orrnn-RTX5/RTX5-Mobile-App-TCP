@@ -16,7 +16,7 @@ import { FastPressable as Pressable } from '../../../ui/components/FastPressable
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator, KeyboardAvoidingView, Platform, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -120,6 +120,14 @@ export function PriceAlertsScreen({
     enabled: isScreenFocused,
   });
   const { mutate: deleteAlert } = useDeleteAlertMutation();
+  // The pull spinner follows the user's own pull only. Tying it to
+  // isRefetching dropped it over the list on every open with a cached list
+  // (the mount refetch) and again on each 30s poll.
+  const [isPullRefreshing, setIsPullRefreshing] = useState(false);
+  const handlePullRefresh = useCallback(() => {
+    setIsPullRefreshing(true);
+    void refetch().finally(() => setIsPullRefreshing(false));
+  }, [refetch]);
 
   // ── Create form state ────────────────────────────────────────────────────
   const [symbol, setSymbol] = useState(routePrefillSymbol || chartSymbol || '');
@@ -275,8 +283,8 @@ export function PriceAlertsScreen({
           keyboardShouldPersistTaps="always"
           refreshControl={
             <RefreshControl
-              refreshing={isRefetching}
-              onRefresh={refetch}
+              refreshing={isPullRefreshing}
+              onRefresh={handlePullRefresh}
               tintColor={isDark ? T.textSub : '#131722'}
               colors={[T.accent]}
               progressBackgroundColor={isDark ? T.glass2 : '#FFFFFF'}

@@ -8,6 +8,7 @@ import {
   SYMBOL_DETAILS_ROUTE_MODULE_CACHE_KEY,
   loadSymbolDetailsScreenRoute,
 } from '../../src/features/quotes/quotesRoutePreloads';
+import { OrderTicketStackLaunchCover } from '../../src/features/trade/OrderTicketStackLaunchCover';
 import { DeferredRouteModule } from '../../src/ui/components/DeferredRouteMount';
 import {
   safeRouterBack,
@@ -19,24 +20,31 @@ export default function DetailsRoute() {
   const resolvedSymbol = symbol || 'EURUSD';
 
   return (
-    <DeferredRouteModule
-      cacheKey={SYMBOL_DETAILS_ROUTE_MODULE_CACHE_KEY}
-      load={loadSymbolDetailsScreenRoute}
-      fallback={(
-        <QuoteInfoLaunchShell
-          active
-          destination="properties"
-          symbol={resolvedSymbol}
-          backLatencyLabel="quoteInfo.route.properties.back"
-          onBack={() => {
-            const coverRevision = beginQuoteInfoBackCover('properties', resolvedSymbol);
-            scheduleBackNavigationAfterVisualFrame(() => {
-              safeRouterBack(router, '/(tabs)/quotes');
-              scheduleQuoteInfoBackCoverRemoval(coverRevision);
-            });
-          }}
-        />
-      )}
-    />
+    <>
+      <DeferredRouteModule
+        cacheKey={SYMBOL_DETAILS_ROUTE_MODULE_CACHE_KEY}
+        load={loadSymbolDetailsScreenRoute}
+        fallback={(
+          <QuoteInfoLaunchShell
+            active
+            destination="properties"
+            symbol={resolvedSymbol}
+            backLatencyLabel="quoteInfo.route.properties.back"
+            onBack={() => {
+              const coverRevision = beginQuoteInfoBackCover('properties', resolvedSymbol);
+              scheduleBackNavigationAfterVisualFrame(() => {
+                safeRouterBack(router, '/(tabs)/quotes');
+                scheduleQuoteInfoBackCoverRemoval(coverRevision);
+              });
+            }}
+          />
+        )}
+      />
+      {/* This route sits above the tabs-level OrderTicketLaunchHost, so Trade
+          Now needs its own ticket shell to paint in the press turn. Kept at
+          the route level so it covers the launch shell and the retained
+          interactive body alike. */}
+      <OrderTicketStackLaunchCover />
+    </>
   );
 }

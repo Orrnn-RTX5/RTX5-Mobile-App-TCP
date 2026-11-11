@@ -39,6 +39,11 @@ test('server journal panel: focused refresh, abortable latest-wins loads, clipbo
   assert.doesNotMatch(panel, /expo-clipboard/);
   assert.match(panel, /Share\.share\(\{ message: buildJournalTsv\(filteredLogs\) \}\)/);
   assert.match(panel, /const canCopy = ownsCurrentRequest && filteredLogs\.length > 0/);
+  // Runs of one repeated server line fold into a single row, so they cannot
+  // push a trade row and its latency off screen; the count stays truthful.
+  assert.match(panel, /const filteredLogs = useMemo\(\(\) => collapseRepeatedJournalRows\(filterJournalRows\(reconciledLogs, \{/);
+  assert.match(panel, /\{formatJournalMessage\(item\)\}/);
+  assert.match(panel, /const recordsLabel = `\$\{countJournalRecords\(filteredLogs\)\} \$\{t\('records'\)\}`/);
   assert.match(panel, /getItemLayout=\{getItemLayout\}/);
   assert.match(panel, /const SEARCH_DEBOUNCE_MS = 150/);
   assert.match(panel, /const AUTO_FOLLOW_THRESHOLD_PX = 40/);

@@ -264,9 +264,66 @@ test('quote details paints an exact shell before mounting its focused heavy body
   assert.doesNotMatch(source, /SYMBOL_DETAILS_FULL_CONTENT_DELAY_MS/);
   assert.match(
     source,
-    /const handleOpenFullChart = useCallback\(\(\) => \{[\s\S]*prefetchChartSelectionHistory\(symbol, chartTimeframe\);[\s\S]*setChartSymbol\(symbol\);[\s\S]*router\.push\('\/\(tabs\)\/chart'\);[\s\S]*onPress=\{handleOpenFullChart\}/,
+    /const handleOpenFullChart = useCallback\(\(\) => \{[\s\S]*prefetchChartSelectionHistory\(symbol, chartTimeframe\);[\s\S]*setChartSymbol\(symbol\);[\s\S]*scheduleAfterVisualFrame\(\(\) => \{[\s\S]*showFastTabVisual\('chart'\);[\s\S]*router\.dismissTo\('\/\(tabs\)\/chart'\);[\s\S]*onPress=\{handleOpenFullChart\}/,
     'Full Chart must dispatch exact-symbol history before revealing the retained Chart route',
   );
+  assert.doesNotMatch(
+    source,
+    /router\.(?:push|navigate)\('\/\(tabs\)\/chart'\)/,
+    'Quote Details is above the tabs: pushing a tab href from it mounts a second, cold tab navigator',
+  );
+});
+
+test('quote details keeps its body mounted under a stacked route and opens Price Alerts on touch-down', () => {
+  const source = readSymbolDetailsSource();
+  const wrapperStart = source.indexOf('export function SymbolDetailsScreen() {');
+  const wrapperSource = source.slice(wrapperStart, source.indexOf('export type SymbolDetailsInteractiveContentProps'));
+  const bellStart = source.indexOf("accessibilityLabel={t('Price Alerts')}");
+  const bellSource = source.slice(source.lastIndexOf('<Pressable', bellStart), source.indexOf('</Pressable>', bellStart));
+
+  assert.notEqual(wrapperStart, -1);
+  assert.notEqual(bellStart, -1);
+  // Price Alerts and the order ticket stack on top of this route. Resetting the
+  // latch on blur unmounted the whole body inside the commit that opens the
+  // incoming screen and rebuilt it inside the commit that returns here.
+  assert.match(
+    wrapperSource,
+    /if \(isScreenFocused && \(deferredReady \|\| launchCovers\)\) \{\s*bodyMountedRef\.current = true;\s*\}\s*const contentReady = bodyMountedRef\.current;/,
+  );
+  assert.doesNotMatch(
+    wrapperSource,
+    /bodyMountedRef\.current = false/,
+    'a blur caused by a stacked route must not tear the interactive body down',
+  );
+  assert.match(
+    bellSource,
+    /activateOnPressIn[\s\S]*disabled=\{!active\}[\s\S]*latencyLabel="quoteInfo\.properties\.priceAlerts"[\s\S]*onPress=\{handleOpenPriceAlerts\}/,
+  );
+  assert.doesNotMatch(bellSource, /activateOnTouchStart/);
+});
+
+test('quote details Trade Now paints the ticket shell before mounting the heavy ticket route', () => {
+  const source = readSymbolDetailsSource();
+  const detailsRouteSource = readFileSync(resolve(process.cwd(), 'app/quotes/details.tsx'), 'utf8');
+  const coverSource = readFileSync(
+    resolve(process.cwd(), 'src/features/trade/OrderTicketStackLaunchCover.tsx'),
+    'utf8',
+  );
+  const tradeNowStart = source.indexOf('const handleTradeNow = useCallback');
+  const tradeNowSource = source.slice(tradeNowStart, source.indexOf('\n\n  return (', tradeNowStart));
+
+  assert.notEqual(tradeNowStart, -1);
+  assert.match(
+    tradeNowSource,
+    /requestOrrnnDemoTradeAuth\([\s\S]*prepareOrderTicketLaunch\(symbol, 'quotes'\);[\s\S]*const launchRevision = showOrderTicketLaunch\(symbol, 'quotes'\);[\s\S]*scheduleOrderTicketLaunchNavigation\(launchRevision, \(\) => \{[\s\S]*router\.navigate\(\{ pathname: '\/trade\/order-ticket', params: \{ symbol, origin: 'quotes' \} \}\);[\s\S]*hideOrderTicketLaunch\(launchRevision\)/,
+    'the route push must wait behind the painted shell and release it if navigation throws',
+  );
+  // The tabs-level OrderTicketLaunchHost is covered by this root-stack route,
+  // so the route itself must render the shell the controller reveals.
+  assert.match(detailsRouteSource, /<DeferredRouteModule[\s\S]*\/>\s*\{\/\*[\s\S]*\*\/\}\s*<OrderTicketStackLaunchCover \/>/);
+  assert.match(coverSource, /orderTicketLaunchController\.subscribe,/);
+  assert.match(coverSource, /if \(!snapshot\.visible\) \{\s*ownsLaunchRef\.current = false;\s*\} else if \(isFocused\) \{\s*ownsLaunchRef\.current = true;/);
+  assert.match(coverSource, /if \(!ownsLaunchRef\.current\) \{\s*return null;\s*\}[\s\S]*<OrderTicketLaunchShell[\s\S]*symbol=\{snapshot\.symbol\}/);
 });
 
 test('quote details specification shows point and account leverage', () => {

@@ -185,7 +185,9 @@ test('alert list distinguishes failed requests from empty results and offers ret
     const scope: Record<string, any> = {
       React, styles: {}, T: { trading: { buy: { primary: '' }, sell: { primary: '' } } },
       screenBg: '', insets: { top: 0, bottom: 0 }, isDark: false,
-      t: (value: string) => value, alerts: [], sorted: [], isLoading: false, isError, isRefetching: false,
+      // A background refetch is in flight; the user has not pulled to refresh.
+      t: (value: string) => value, alerts: [], sorted: [], isLoading: false, isError, isRefetching: true,
+      isPullRefreshing: false, handlePullRefresh: () => {},
       formError: '', deleteError: '', isCreating: false, symbol: '', price: '', condition: 'above', message: '',
       handleCreate: () => {}, placeholderColor: '', sectionIconColor: '', refetch: () => { retries += 1; },
       setPrice: () => {}, setMessage: () => {},
@@ -195,6 +197,12 @@ test('alert list distinguishes failed requests from empty results and offers ret
     const nodes = flatten(evaluate(`() => (${renderExpression.getText(file)})`, scope)());
     assert.equal(nodes.includes('No alerts set'), !isError);
     assert.equal(nodes.includes('Unable to load alerts. Please try again.'), isError);
+    const list = nodes.find((node) => node?.type === 'ScrollView');
+    assert.equal(
+      list.props.refreshControl.props.refreshing,
+      false,
+      'the mount refetch and the 30s poll must not drop the pull spinner over the list',
+    );
     if (isError) {
       const retry = nodes.find((node) => node?.type === 'Pressable' && flatten(node).includes('Retry'));
       assert.ok(retry); retry.props.onPress(); assert.equal(retries, 1);

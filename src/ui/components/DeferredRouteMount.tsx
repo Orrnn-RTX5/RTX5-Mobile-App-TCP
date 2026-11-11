@@ -1,5 +1,14 @@
-import { type ComponentType, type ReactNode, useContext, useEffect, useState } from 'react';
-import { RetainedRoutePrewarmContext } from './retainedRoutePrewarmContext';
+import {
+  type ComponentType,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import { RetainedRoutePrewarmGateContext } from './retainedRoutePrewarmContext';
 import { scheduleAfterVisualFrames } from '../../utils/afterVisualFrame';
 
 type DeferredRouteMountProps = {
@@ -115,11 +124,41 @@ export function DeferredRouteMount({ children }: DeferredRouteMountProps) {
   return children;
 }
 
-export function useRetainedRouteContentReady(focused: boolean, prewarmDelayMs = 0) {
-  const prewarmAllowed = useContext(RetainedRoutePrewarmContext);
+function useGatedRouteContentReady(
+  focused: boolean,
+  prewarmDelayMs: number,
+  prewarmAllowed: boolean,
+) {
   // A real navigation request always wins over speculative startup work.
   // Once built, the existing hook keeps the complete body retained.
   return useDeferredRouteContentReady(focused ? 0 : prewarmDelayMs, focused || prewarmAllowed);
+}
+
+export function useRetainedRouteContentReady(focused: boolean, prewarmDelayMs = 0) {
+  const prewarmGate = useContext(RetainedRoutePrewarmGateContext);
+  // The gate only decides whether a hidden body may START building. Once this
+  // body exists, later flips (the authentication dialog opening or closing)
+  // are irrelevant to it, so they must not re-render the retained screen that
+  // owns it in the same tap that opens or closes that dialog.
+  const bodyBuiltRef = useRef(false);
+  const readPrewarmAllowed = useCallback(
+    () => bodyBuiltRef.current || prewarmGate.isAllowed(),
+    [prewarmGate],
+  );
+  const prewarmAllowed = useSyncExternalStore(
+    prewarmGate.subscribe,
+    readPrewarmAllowed,
+    readPrewarmAllowed,
+  );
+  const ready = useGatedRouteContentReady(focused, prewarmDelayMs, prewarmAllowed);
+
+  useEffect(() => {
+    if (ready) {
+      bodyBuiltRef.current = true;
+    }
+  }, [ready]);
+
+  return ready;
 }
 
 /**

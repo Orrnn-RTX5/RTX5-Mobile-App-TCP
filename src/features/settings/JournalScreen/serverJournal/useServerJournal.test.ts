@@ -14,7 +14,7 @@ const compiled = ts.transpileModule(readFileSync(resolve(process.cwd(), 'src/fea
 const flush = async () => { for (let i = 0; i < 4; i++) await Promise.resolve(); };
 const logs = (message: string): JournalLogEntry[] => [{ code: 0, code_text: '', type: 1, type_text: '', datetime: 1, source: 'test', message }];
 
-function mount({ foreground = true, authenticated = true } = {}) {
+function mount({ foreground = true, authenticated = true, active = true, prewarm = false } = {}) {
   const lifecycle = createInteractionLifecycle();
   lifecycle.setActive(foreground);
   const slots: any[] = [];
@@ -23,6 +23,7 @@ function mount({ foreground = true, authenticated = true } = {}) {
   let effectCursor = 0;
   let pendingEffects: Array<() => void> = [];
   const intervals = new Map<number, () => void>();
+  const timers = new Map<number, () => void>();
   let timerId = 0;
   const requests: Array<{
     signal: AbortSignal;
@@ -66,9 +67,11 @@ function mount({ foreground = true, authenticated = true } = {}) {
     exports, AbortController,
     setInterval: (task: () => void) => { intervals.set(++timerId, task); return timerId; },
     clearInterval: (id: number) => intervals.delete(id),
+    setTimeout: (task: () => void) => { timers.set(++timerId, task); return timerId; },
+    clearTimeout: (id: number) => timers.delete(id),
     require: (name: string) => { assert.ok(name in modules, name); return modules[name]; },
   });
-  const input = { active: true, isAuthenticated: authenticated, sessionScope: 'broker-a/account-1', mode: 2, type: 0, filter: '' };
+  const input = { active, prewarm, isAuthenticated: authenticated, sessionScope: 'broker-a/account-1', mode: 2, type: 0, filter: '' };
   const render = () => {
     cursor = 0;
     effectCursor = 0;
@@ -80,8 +83,10 @@ function mount({ foreground = true, authenticated = true } = {}) {
   };
   render();
   return {
-    lifecycle, requests, intervals, input, render,
+    lifecycle, requests, intervals, timers, input, render,
     tick: () => [...intervals.values()].forEach(task => task()),
+    /** Elapses every pending one-shot delay (the hidden prewarm). */
+    runTimers: () => { const pending = [...timers.values()]; timers.clear(); pending.forEach(task => task()); },
     dispose: () => effects.forEach(effect => effect.cleanup?.()),
   };
 }
@@ -153,6 +158,105 @@ test('hidden account switches release the old cache and never expose another acc
   assert.equal(f.render().serverLogs.length, 0, 'the first visible render has no previous-session rows');
   assert.equal(f.render().serverLogs.length, 0, 'returning to the old account reloads after the scope cache was cleared');
   f.dispose();
+});
+
+test('a hidden retained journal loads once so its first reveal already has rows', async () => {
+  const f = mount({ active: false, prewarm: true });
+  assert.equal(f.requests.length, 0, 'the speculative load waits for its idle delay');
+  assert.equal(f.timers.size, 1);
+  f.runTimers();
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.intervals.size, 0, 'a hidden journal never polls');
+
+  const rows = logs('prewarmed while hidden');
+  f.requests[0].resolve({ logs: rows });
+  await flush();
+  assert.equal(f.render().serverLogs, rows);
+  assert.equal(f.render().scopeHasLoaded, true);
+  assert.equal(f.timers.size, 0, 'a loaded account schedules no further speculative load');
+  assert.equal(f.requests.length, 1);
+
+  // The visit shows the prewarmed rows in its very first render, then refreshes.
+  f.input.active = true;
+  f.input.prewarm = false;
+  const firstVisibleRender = f.render();
+  assert.equal(firstVisibleRender.serverLogs, rows);
+  assert.equal(firstVisibleRender.scopeHasLoaded, true);
+  assert.equal(f.requests.length, 2, 'focus starts exactly one refresh');
+  assert.equal(f.intervals.size, 1);
+  const refreshing = f.render();
+  assert.equal(refreshing.isLoading, false, 'prewarmed rows stay on screen while refreshing');
+  assert.equal(refreshing.isRefreshing, true);
+  assert.equal(refreshing.serverLogs, rows);
+
+  const fresh = logs('fresh after focus');
+  f.requests[1].resolve({ logs: fresh });
+  await flush();
+  assert.equal(f.render().serverLogs, fresh);
+
+  // Hiding again must not start another speculative load for a loaded account.
+  f.input.active = false;
+  f.input.prewarm = true;
+  f.render();
+  assert.equal(f.timers.size, 0);
+  assert.equal(f.intervals.size, 0);
+  assert.equal(f.requests.length, 2);
+  f.dispose();
+});
+
+test('the hidden journal prewarm yields to a visit, the background and signed-out sessions', () => {
+  // A visit before the idle delay cancels the speculative load.
+  const visited = mount({ active: false, prewarm: true });
+  assert.equal(visited.timers.size, 1);
+  visited.input.active = true;
+  visited.input.prewarm = false;
+  visited.render();
+  assert.equal(visited.timers.size, 0);
+  assert.equal(visited.requests.length, 1, 'only the focused load runs');
+  visited.dispose();
+
+  // Backgrounded when the delay elapses: no request, and no polling later.
+  const background = mount({ active: false, prewarm: true, foreground: false });
+  background.runTimers();
+  assert.equal(background.requests.length, 0);
+  background.lifecycle.setActive(true);
+  assert.equal(background.requests.length, 0);
+  assert.equal(background.intervals.size, 0);
+  background.dispose();
+
+  // Signed out: nothing is even scheduled.
+  const signedOut = mount({ active: false, prewarm: true, authenticated: false });
+  assert.equal(signedOut.timers.size, 0);
+  signedOut.dispose();
+
+  // Without the opt-in a hidden screen makes no request at all.
+  const optedOut = mount({ active: false });
+  assert.equal(optedOut.timers.size, 0);
+  assert.equal(optedOut.requests.length, 0);
+  optedOut.dispose();
+});
+
+test('a hidden account switch discards the in-flight prewarm and prewarms the new account', async () => {
+  const f = mount({ active: false, prewarm: true });
+  f.runTimers();
+  assert.equal(f.requests.length, 1);
+
+  f.input.sessionScope = 'broker-b/account-2';
+  f.render();
+  assert.equal(f.requests[0].signal.aborted, true);
+  f.requests[0].resolve({ logs: logs('previous account') });
+  await flush();
+  assert.equal(f.render().serverLogs.length, 0, 'rows of the previous account never appear');
+  assert.equal(f.timers.size, 1, 'the new account gets its own bounded prewarm');
+
+  f.runTimers();
+  assert.equal(f.requests.length, 2);
+  const rows = logs('new account');
+  f.requests[1].resolve({ logs: rows });
+  await flush();
+  assert.equal(f.render().serverLogs, rows);
+  f.dispose();
+  assert.equal(f.timers.size, 0);
 });
 
 test('unauthenticated journal manual refresh never starts a request', () => {

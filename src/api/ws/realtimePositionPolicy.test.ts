@@ -7,6 +7,7 @@ import {
   filterRealtimePositionRows,
   isAuthoritativeRealtimePositionsBatch,
   resolveProtectionChangeHintTickets,
+  rowsReduceKnownPositions,
 } from './realtimePositionPolicy.ts';
 
 const makePositionRow = (identity: Record<string, unknown>, index: number) => ({
@@ -97,6 +98,44 @@ test('explicit full snapshots replace while scoped and default arrays remain inc
     false,
   );
   assert.equal(isAuthoritativeRealtimePositionsBatch(''), false);
+});
+
+test('a row that takes volume off a known position is a reduction; reprices and increases are not', () => {
+  // The gateway sends a partial close as a plain `position_updated` row, the
+  // same event name as a routine reprice, so only the row itself can tell.
+  const ledger = [
+    { id: '5201234', volume: 0.02, side: 'buy' as const },
+    { id: '5201235', volume: 1, side: 'sell' as const },
+  ];
+
+  // Partial close / netting reduction: volume went down.
+  assert.equal(rowsReduceKnownPositions([{ ticket: 5201234, volume: 0.01, side: 'buy' }], ledger), true);
+  assert.equal(rowsReduceKnownPositions([{ position_ticket: '5201235', volume: '0.5' }], ledger), true);
+  assert.equal(rowsReduceKnownPositions([{ ticket: 5201235, volume_lots: 0.99 }], ledger), true);
+  // Netting reversal: the side flipped, whatever the new volume is.
+  assert.equal(rowsReduceKnownPositions([{ ticket: 5201234, volume: 0.05, side: 'SELL' }], ledger), true);
+  // One reduced row is enough in a batch.
+  assert.equal(
+    rowsReduceKnownPositions([
+      { ticket: 5201234, volume: 0.02, price_current: 4050.1, profit: 2.4 },
+      { ticket: 5201235, volume: 0.4 },
+    ], ledger),
+    true,
+  );
+
+  // Routine reprice: same volume, or no volume at all.
+  assert.equal(rowsReduceKnownPositions([{ ticket: 5201234, volume: 0.02, price_current: 4050.1, profit: 2.4 }], ledger), false);
+  assert.equal(rowsReduceKnownPositions([{ ticket: 5201234, price_current: 4050.1, profit: 2.4 }], ledger), false);
+  assert.equal(rowsReduceKnownPositions([{ ticket: 5201234, volume: 0.020000000000000004 }], ledger), false);
+  // Increase: an entry deal only.
+  assert.equal(rowsReduceKnownPositions([{ ticket: 5201234, volume: 0.03, side: 'buy' }], ledger), false);
+  // A position the ledger has never seen cannot have been reduced.
+  assert.equal(rowsReduceKnownPositions([{ ticket: 999, volume: 0.01, side: 'buy' }], ledger), false);
+  // Unreadable fields are not evidence.
+  assert.equal(rowsReduceKnownPositions([{ ticket: 5201234, volume: 'n/a', side: 'deal_sell' }], ledger), false);
+  assert.equal(rowsReduceKnownPositions([{ volume: 0.01 }], ledger), false);
+  assert.equal(rowsReduceKnownPositions([], ledger), false);
+  assert.equal(rowsReduceKnownPositions([{ ticket: 5201234, volume: 0.01 }], []), false);
 });
 
 test('REST mapping remains compatible with valid id-only position rows', () => {

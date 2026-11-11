@@ -13,6 +13,7 @@ import { router } from 'expo-router';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Screen } from '../../ui/components/Screen';
+import { useRetainedRouteContentReady } from '../../ui/components/DeferredRouteMount';
 import { hideSidebarDestination } from '../../ui/components/sidebarDestinationHostController';
 import { useTheme } from '../../ui/theme/useTheme';
 import { GDark, GLight, ThemeColors } from '../../ui/theme/glass';
@@ -29,6 +30,10 @@ import {
   scheduleLanguagePreferenceCommit,
 } from '../../i18n/languageCommit';
 import { safeRouterBack } from '../../utils/navigation';
+
+// Build the language list in the retained host before it is selected, so the
+// Settings row reveals a finished page instead of mounting 15 rows after the tap.
+const INTERFACE_LIST_PREWARM_DELAY_MS = 0;
 
 /**
  * Allows the user to customize the application's UI language.
@@ -101,6 +106,20 @@ export const InterfaceScreenInner = memo(function InterfaceScreenInner({
   const setStoredLanguage = useUserPreferences((s) => s.setLanguage);
   const language = normalizeLanguageCode(storedLanguage);
   const [visualLanguage, setVisualLanguage] = useState<LanguageCode>(language);
+  // Prewarmed while hidden like the other retained destinations. Focus always
+  // wins, so a visit before the idle prewarm still mounts the list in its
+  // first focused render (never a blank body).
+  const retainedListReady = useRetainedRouteContentReady(
+    isScreenFocused, INTERFACE_LIST_PREWARM_DELAY_MS,
+  );
+  const showLanguageList = isScreenFocused || retainedListReady;
+  // The retained list keeps its scroll offset; each visit starts at the top.
+  const languageListRef = useRef<ScrollView>(null);
+  useEffect(() => {
+    if (!isScreenFocused) {
+      languageListRef.current?.scrollTo({ y: 0, animated: false });
+    }
+  }, [isScreenFocused]);
   const styles = useMemo(() => makeStyles(T, isDark, insets.top), [T, isDark, insets.top]);
   const accentColor = T.accent ?? '#2563EB';
   // Section title follows optimistic language without waiting on the store.
@@ -170,11 +189,12 @@ export const InterfaceScreenInner = memo(function InterfaceScreenInner({
         <View style={{ width: 40 }} />
       </View>
 
-      {isScreenFocused ? (
+      {showLanguageList ? (
         <>
           <Text style={styles.sectionLabel}>{sectionLabel}</Text>
 
           <ScrollView
+            ref={languageListRef}
             keyboardShouldPersistTaps="always"
             canCancelContentTouches={false}
             contentContainerStyle={styles.listContent}

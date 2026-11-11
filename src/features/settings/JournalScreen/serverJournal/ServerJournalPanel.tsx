@@ -32,9 +32,12 @@ import {
   JOURNAL_TYPES,
   TIME_RANGES,
   buildJournalTsv,
+  collapseRepeatedJournalRows,
+  countJournalRecords,
   filterJournalRows,
   formatJournalCode,
   formatJournalDateTime,
+  formatJournalMessage,
   formatJournalTableDateTime,
   formatJournalType,
   formatLatency,
@@ -124,6 +127,9 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
 
   const journal = useServerJournal({
     active: isScreenFocused,
+    // This panel only mounts once the retained body is allowed to prewarm, so
+    // the hidden layer may fill its rows once before the first visit.
+    prewarm: !isScreenFocused,
     isAuthenticated,
     sessionScope,
     mode: logMode,
@@ -165,14 +171,16 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
     [isAuthenticated, journal.serverLogs, latencySamples, sessionScope],
   );
 
-  const filteredLogs = useMemo(() => filterJournalRows(reconciledLogs, {
+  // Runs of one repeated line (e.g. "Position history loaded") fold into a
+  // single row, so they cannot push a trade row and its latency off screen.
+  const filteredLogs = useMemo(() => collapseRepeatedJournalRows(filterJournalRows(reconciledLogs, {
     timeRangeHours: timeRange,
     type: logType,
     mode: logMode,
     search,
     responseMatchesRequest: journal.responseMatchesRequest,
     nowMs: Date.now(),
-  }), [journal.responseMatchesRequest, logMode, logType, reconciledLogs, search, timeRange]);
+  })), [journal.responseMatchesRequest, logMode, logType, reconciledLogs, search, timeRange]);
 
   const latestTradeLatencyInfo = useMemo(() => {
     if (!isAuthenticated) return { latencyMs: undefined, text: '—' };
@@ -310,7 +318,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
           {latencyText}
         </Text>
         <Text numberOfLines={1} style={[styles.cell, styles.colMessage, { color: isError ? palette.errorText : toneColor }]}>
-          {item.message}
+          {formatJournalMessage(item)}
         </Text>
       </Pressable>
     );
@@ -327,7 +335,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
     [keyByRow],
   );
 
-  const recordsLabel = `${filteredLogs.length} ${t('records')}`;
+  const recordsLabel = `${countJournalRecords(filteredLogs)} ${t('records')}`;
   const latencySummaryLabel = `${t('Last trade latency')}: ${latestTradeLatencyInfo.text}`;
   const refreshLabel = journal.isLoading ? t('Loading…') : journal.isRefreshing ? t('Refreshing…') : t('Refresh');
   const copyLabel = copyStatus === 'copied' ? t('Copied') : copyStatus === 'error' ? t('Failed') : t('Copy');
@@ -575,7 +583,10 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
             getItemLayout={getItemLayout}
             initialNumToRender={20}
             maxToRenderPerBatch={24}
-            windowSize={7}
+            // Hidden, the retained list keeps only its first screen of rows:
+            // enough for a complete reveal, without holding (and re-theming)
+            // seven screens of rows that nobody is looking at.
+            windowSize={isScreenFocused ? 7 : 1}
             removeClippedSubviews={false}
             nestedScrollEnabled
             onContentSizeChange={() => {
@@ -628,8 +639,16 @@ function JournalRowDetail({
   t: (key: string) => string;
   bottomInset: number;
 }) {
+  // A collapsed run: its own Time is the newest occurrence.
+  const repeatedSince = row.repeat_count !== undefined && row.repeat_count > 1 && row.repeat_since_ms !== undefined
+    ? `${row.repeat_count}× ${t('since')} ${formatJournalTableDateTime({
+      datetime: Math.floor(row.repeat_since_ms / 1000),
+      datetime_ms: row.repeat_since_ms,
+    })}`
+    : undefined;
   const fields: Array<[string, string | undefined]> = [
     ['Time', `${formatJournalTableDateTime(row)} (${formatJournalDateTime(row.datetime)})`],
+    ['Repeated', repeatedSince],
     ['Code', formatJournalCode(row)],
     ['Type', formatJournalType(row)],
     ['Source', row.source],

@@ -28,6 +28,7 @@ import { invalidateSessionQueryRoots } from '../../query/authenticatedQueryScope
 import {
   filterRealtimePositionRows,
   resolveProtectionChangeHintTickets,
+  rowsReduceKnownPositions,
 } from './realtimePositionPolicy';
 import { extractLiveAccountMetrics } from './accountSocket.helpers';
 import {
@@ -48,6 +49,7 @@ import {
   buildTradeSocketSubscriptionMessages,
   classifyPositionEvent,
   isAccountChangingPositionEvent,
+  isEntryOnlyPositionEvent,
   isHistoryChangingPositionEvent,
   isMetricsEventName,
   parseTradeSocketFrame,
@@ -75,6 +77,21 @@ const HISTORY_CACHE_KEYS = [
   'deals',
   'accountDeals',
 ] as const;
+/**
+ * Roots refreshed by an entry-only event (position opened / increased). The
+ * closed-position history is left alone: it cannot change on an entry, its
+ * reload is a multi-request window walk, and the gateway writes a
+ * "Position history loaded" row to the account journal for every request,
+ * which would bury the journal row of the entry itself.
+ */
+const ENTRY_DEAL_CACHE_KEYS = [
+  'deals',
+  'accountDeals',
+] as const;
+type HistoryInvalidationScope = 'all' | 'entry-deals';
+
+const historyInvalidationScopeFor = (eventName: string): HistoryInvalidationScope =>
+  isEntryOnlyPositionEvent(eventName) ? 'entry-deals' : 'all';
 const LIFECYCLE_NON_HISTORY_CACHE_KEYS = [
   'accountSummary',
   'pendingOrders',
@@ -238,6 +255,8 @@ class BrokerRealtimeService {
   private historyInvalidationTimer: ReturnType<typeof setTimeout> | null = null;
   private historyInvalidationInFlight = false;
   private historyInvalidationPending = false;
+  /** The pending batch holds an event that may have closed volume. */
+  private historyInvalidationCoversClosedPositions = false;
   private historyInvalidationEpoch = 0;
   private lastHistoryInvalidationAt = 0;
   private readonly processedTerminalEvents = new Set<string>();
@@ -605,7 +624,7 @@ class BrokerRealtimeService {
       isHistoryChangingPositionEvent(eventName) ||
       isHistoryPayloadEvent(channel, eventName, statusName)
     ) {
-      this.scheduleHistoryQueryInvalidation(identity);
+      this.scheduleHistoryQueryInvalidation(identity, historyInvalidationScopeFor(eventName));
       accepted = true;
     }
     return accepted;
@@ -765,6 +784,9 @@ class BrokerRealtimeService {
     if (hasTerminalPosition) {
       this.schedulePositionsReconciliation(identity);
       this.scheduleHistoryQueryInvalidation(identity);
+    } else if (rowsReduceKnownPositions(acceptedRows, positionsState.positions)) {
+      // A partial close or netting reduction: closed history gained a record.
+      this.scheduleHistoryQueryInvalidation(identity);
     }
 
     // Current positions websocket messages are unversioned hints. They may
@@ -804,6 +826,9 @@ class BrokerRealtimeService {
       );
       if (isTerminalPositionUpdate(acceptedRows[0])) {
         this.schedulePositionsReconciliation(identity);
+        this.scheduleHistoryQueryInvalidation(identity);
+      } else if (rowsReduceKnownPositions(acceptedRows, positionsState.positions)) {
+        // A partial close or netting reduction: closed history gained a record.
         this.scheduleHistoryQueryInvalidation(identity);
       }
       positionsState.upsertPosition(stripUnversionedPositionProtection(acceptedRows[0]));
@@ -897,6 +922,7 @@ class BrokerRealtimeService {
 
   private scheduleHistoryQueryInvalidation(
     identity: ActiveBrokerSessionIdentity,
+    scope: HistoryInvalidationScope = 'all',
   ): void {
     const socket = this.ws;
     const ownerStamp = this.activeOwnerStamp;
@@ -912,6 +938,10 @@ class BrokerRealtimeService {
     }
 
     this.historyInvalidationPending = true;
+    if (scope === 'all') {
+      // One closing event widens the whole coalesced batch.
+      this.historyInvalidationCoversClosedPositions = true;
+    }
     if (this.historyInvalidationTimer || this.historyInvalidationInFlight) {
       return;
     }
@@ -980,15 +1010,20 @@ class BrokerRealtimeService {
       !isActiveBrokerSessionOwnerStampCurrent(ownerStamp)
     ) {
       this.historyInvalidationPending = false;
+      this.historyInvalidationCoversClosedPositions = false;
       return;
     }
 
+    const roots: readonly string[] = this.historyInvalidationCoversClosedPositions
+      ? HISTORY_CACHE_KEYS
+      : ENTRY_DEAL_CACHE_KEYS;
     this.historyInvalidationPending = false;
+    this.historyInvalidationCoversClosedPositions = false;
     this.historyInvalidationInFlight = true;
     this.lastHistoryInvalidationAt = Date.now();
     try {
       await Promise.all(
-        HISTORY_CACHE_KEYS.map((root) => appQueryClient.invalidateQueries(
+        roots.map((root) => appQueryClient.invalidateQueries(
           { queryKey: [root, capture.session.cacheNamespace] },
           { cancelRefetch: true },
         )),
@@ -1017,6 +1052,7 @@ class BrokerRealtimeService {
     }
     this.historyInvalidationInFlight = false;
     this.historyInvalidationPending = false;
+    this.historyInvalidationCoversClosedPositions = false;
     this.lastHistoryInvalidationAt = 0;
   }
 
@@ -1093,11 +1129,12 @@ class BrokerRealtimeService {
       return;
     }
 
-    this.invalidateLifecycleQueryRoots(identity);
+    this.invalidateLifecycleQueryRoots(identity, historyInvalidationScopeFor(eventName));
   }
 
   private invalidateLifecycleQueryRoots(
     identity: ActiveBrokerSessionIdentity,
+    historyScope: HistoryInvalidationScope = 'all',
   ): void {
     const capture = captureActiveBrokerSession();
     if (
@@ -1107,7 +1144,7 @@ class BrokerRealtimeService {
     ) {
       return;
     }
-    this.scheduleHistoryQueryInvalidation(identity);
+    this.scheduleHistoryQueryInvalidation(identity, historyScope);
     void invalidateSessionQueryRoots(
       appQueryClient,
       capture.session.cacheNamespace,

@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mapRawAccount } from '../../../api/accountsMapper';
-import { resolveSavedAccountEnvironmentForDisplay, resolveSettingsAccountEnvironment, SETTINGS_ACCOUNT_ENVIRONMENT_BADGES } from './accountEnvironmentBadge';
+import {
+  resolveAccountEnvironmentBadgeTheme,
+  resolveSavedAccountEnvironmentForDisplay,
+  resolveSettingsAccountEnvironment,
+  SETTINGS_ACCOUNT_ENVIRONMENT_BADGES,
+} from './accountEnvironmentBadge';
 
 const rawAccount = { login: 1001, leverage: 100, balance: 10000, credit: 0, equity: 10000 };
 
@@ -78,5 +83,46 @@ test('saved accounts without identifying evidence show Undefined', () => {
       accountType: 'real', accountEnvironmentSource: source,
     });
     assert.equal(SETTINGS_ACCOUNT_ENVIRONMENT_BADGES[environment].label, 'Undefined');
+  }
+});
+
+test('resolveAccountEnvironmentBadgeTheme uses light surfaces in light theme and preserves dark palette in dark theme', () => {
+  assert.deepEqual(
+    resolveAccountEnvironmentBadgeTheme(SETTINGS_ACCOUNT_ENVIRONMENT_BADGES.demo, 'dark'),
+    { label: 'Demo', color: '#4ADE80', backgroundColor: '#143D28' },
+  );
+  assert.deepEqual(
+    resolveAccountEnvironmentBadgeTheme(SETTINGS_ACCOUNT_ENVIRONMENT_BADGES.demo, 'dark', 'hero'),
+    { label: 'Demo', color: '#4ADE80', backgroundColor: '#143D28' },
+  );
+  assert.deepEqual(
+    resolveAccountEnvironmentBadgeTheme(SETTINGS_ACCOUNT_ENVIRONMENT_BADGES.demo, 'light', 'card'),
+    { label: 'Demo', color: '#15803D', backgroundColor: '#DCFCE7', borderColor: '#BBF7D0' },
+  );
+  assert.deepEqual(
+    resolveAccountEnvironmentBadgeTheme(SETTINGS_ACCOUNT_ENVIRONMENT_BADGES.demo, 'light', 'hero'),
+    {
+      label: 'Demo',
+      color: '#FFFFFF',
+      backgroundColor: 'rgba(255, 255, 255, 0.18)',
+      borderColor: 'rgba(255, 255, 255, 0.28)',
+    },
+  );
+
+  for (const environment of ['demo', 'real', 'contest', 'unknown'] as const) {
+    const badge = SETTINGS_ACCOUNT_ENVIRONMENT_BADGES[environment];
+    const lightCardResolved = resolveAccountEnvironmentBadgeTheme(badge, 'light', 'card');
+    const lightHeroResolved = resolveAccountEnvironmentBadgeTheme(badge, 'light', 'hero');
+    const darkResolved = resolveAccountEnvironmentBadgeTheme(badge, 'dark');
+
+    assert.equal(lightCardResolved.label, badge.label);
+    assert.equal(lightHeroResolved.label, badge.label);
+    assert.equal(darkResolved.label, badge.label);
+    assert.notEqual(lightCardResolved.backgroundColor, darkResolved.backgroundColor);
+    assert.notEqual(lightHeroResolved.backgroundColor, darkResolved.backgroundColor);
+    assert.match(lightCardResolved.backgroundColor, /^#[0-9A-F]{6}$/i);
+    assert.match(lightCardResolved.color, /^#[0-9A-F]{6}$/i);
+    assert.ok(lightCardResolved.borderColor);
+    assert.ok(lightHeroResolved.borderColor);
   }
 });

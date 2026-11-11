@@ -59,7 +59,9 @@ function mount(focused = true, foreground = true) {
     '../../../hooks/useAppForeground': { useAppForeground: () => foreground },
     '../../../ui/components/DeferredRouteMount': { useRetainedRouteContentReady: () => true },
     '../../../ui/theme/useTheme': { useTheme: () => ({}) },
-    '../../../state/themeMode': { useIsDarkTheme: () => false },
+    // The screen resolves its palette from the deferred theme clock.
+    '../../../ui/theme/glass': { GDark: {}, GLight: {} },
+    '../../../state/themeMode': { useIsDarkTheme: () => false, useActiveOrDeferredThemeMode: () => 'light' },
     '../../../state/uiState': { useUIState: () => () => {} },
     '../../../i18n/useTranslation': { useTranslation: () => ({ t: (value: string) => value }) },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },

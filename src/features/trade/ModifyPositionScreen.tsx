@@ -9,7 +9,17 @@ import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  forwardRef,
+  memo,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+} from 'react';
 import { useShallow } from 'zustand/shallow';
 import {
   ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
@@ -348,6 +358,69 @@ const ModifyPositionTickChart = memo(function ModifyPositionTickChart({
   );
 });
 
+type ModifyPositionPickerSheetHostHandle = {
+  open: () => void;
+};
+
+type ModifyPositionPickerSheetHostProps = {
+  actions: ComponentProps<typeof ActionSheet>['actions'];
+};
+
+const MODIFY_POSITION_PICKER_VISUAL_KEY = 'modifyPosition.positionPicker';
+// One shared empty list: a fresh `[]` per render would defeat every memo
+// keyed on the symbol catalog while it is still loading.
+const EMPTY_MARKET_SYMBOLS: string[] = [];
+
+/**
+ * Route-local sheet host for the header dollar menu. It owns only picker
+ * visibility, so opening the menu never reconciles the live quote, tick chart
+ * and SL/TP form, and their 20 fps quote commits never re-render the open
+ * sheet. Presentation and entry motion match the Chart Drawing Tools sheet.
+ */
+const ModifyPositionPickerSheetHost = memo(forwardRef<
+  ModifyPositionPickerSheetHostHandle,
+  ModifyPositionPickerSheetHostProps
+>(function ModifyPositionPickerSheetHost({ actions }, ref) {
+  const { t } = useTranslation();
+  const [positionPickerOpen, setPositionPickerOpen] = useState(false);
+  const open = useCallback(() => setPositionPickerOpen(true), []);
+  const close = useCallback(() => setPositionPickerOpen(false), []);
+
+  useImperativeHandle(ref, () => ({ open }), [open]);
+
+  if (!positionPickerOpen) {
+    return null;
+  }
+
+  return (
+    <ActionSheet
+      visible={positionPickerOpen}
+      onClose={close}
+      title={t('Select Symbol')}
+      searchable
+      compactText
+      searchPlaceholder={t('Search symbols...')}
+      presentation="mt5Plain"
+      // Mount only the opening viewport; the list supplies the rest on scroll.
+      deferOffscreenActions
+      maximumVisibleActionRows={9}
+      detent="large"
+      instantOpen
+      // Same UI-thread slide-up as the Chart Drawing Tools sheet, so the
+      // motion stays smooth while this screen keeps committing live quotes.
+      entryMotion="mt5Slide"
+      immediateHostHideOnClose
+      visualKey={MODIFY_POSITION_PICKER_VISUAL_KEY}
+      runActionAfterClose={false}
+      // Keep the sheet fixed when the search keyboard opens (no rise/jump);
+      // the keyboard just overlays the lower part of the list. Mirrors the
+      // chart symbol picker fix (ChartScreen.native handleOpenSymbolPicker).
+      keepFullHeightOnKeyboard
+      actions={actions}
+    />
+  );
+}));
+
 /**
  * Screen used to adjust the Stop Loss (SL) and Take Profit (TP) parameters for an active, open position.
  */
@@ -449,7 +522,7 @@ export function ModifyPositionScreen({
   const [tpInputText, setTpInputText] = useState<string | null>(null);
   const modifySubmittingRef = useRef(false);
   const [submitMessage, setSubmitMessage] = useState<string | null>(null);
-  const [positionPickerOpen, setPositionPickerOpen] = useState(false);
+  const positionPickerSheetRef = useRef<ModifyPositionPickerSheetHostHandle>(null);
   // Symbol being VIEWED on this sheet (live bid/ask + tick chart). Defaults to
   // the modified position's symbol; the top-right picker can point it at any
   // market symbol without touching the chart tab's symbol. SL/TP editing only
@@ -586,23 +659,25 @@ export function ModifyPositionScreen({
   // symbol re-targets this sheet to an open position on that symbol (tapping
   // the same symbol again cycles through its positions); symbols without an
   // open position are listed but disabled.
-  const { data: marketSymbols = [], isFetching: marketSymbolsFetching } =
-    useMarketSymbols(isScreenFocused || positionPickerOpen);
+  const { data: marketSymbols = EMPTY_MARKET_SYMBOLS, isFetching: marketSymbolsFetching } =
+    useMarketSymbols(isScreenFocused);
 
   /**
    * Opens a modal allowing the user to select a different open position to modify.
    */
   const handleOpenPositionPicker = useCallback(() => {
     runImmediateAction('modifyPosition.positionPicker.open', () => {
-      setPositionPickerOpen(true);
+      // Visibility lives in the memoized sheet host, so this tap mounts only
+      // the sheet instead of re-rendering the whole live screen.
+      positionPickerSheetRef.current?.open();
     });
   }, []);
 
   /**
    * Callback fired when a new position is selected from the picker, updating the screen to modify the chosen position.
+   * The sheet host closes itself once the selected row's action has run.
    */
   const handlePickPosition = useCallback((nextPositionId: string) => {
-    setPositionPickerOpen(false);
     setViewSymbolOverride(null);
     if (!nextPositionId || nextPositionId === String(position?.id ?? '')) {
       return;
@@ -618,15 +693,31 @@ export function ModifyPositionScreen({
    * Navigates the user to the Chart screen to view the price action of the currently selected position's symbol.
    */
   const handlePickViewSymbol = useCallback((candidate: string) => {
-    setPositionPickerOpen(false);
     const normalized = normalizeSymbol(candidate);
     setViewSymbolOverride(normalized && normalized !== positionSymbol ? normalized : null);
   }, [positionSymbol]);
 
+  // Sorted once per symbol catalog. localeCompare is slow on Hermes, so it
+  // must not re-run for every positions socket push.
+  const sortedMarketSymbols = useMemo(
+    () => marketSymbols
+      .map((candidate) => normalizeSymbol(candidate))
+      .filter(Boolean)
+      .sort((a, b) => a.localeCompare(b)),
+    [marketSymbols],
+  );
+  // Picker rows show only these identity fields. Socket pushes replace
+  // `positions` on every P/L tick, so the rows are keyed on what they display
+  // to keep the large action list referentially stable between ticks.
+  const positionPickerRowsKey = positions
+    .map((p) => `${p.id}|${p.symbol}|${p.side}|${p.volume}|${p.openPrice}`)
+    .join(';');
+  const positionPickerRows = useMemo(() => positions, [positionPickerRowsKey]);
+
   const positionPickerActions = useMemo(() => {
     const currentPositionId = String(position?.id ?? '');
-    const positionsBySymbol = new Map<string, typeof positions>();
-    for (const p of positions) {
+    const positionsBySymbol = new Map<string, typeof positionPickerRows>();
+    for (const p of positionPickerRows) {
       const key = normalizeSymbol(p.symbol);
       if (!key) continue;
       const list = positionsBySymbol.get(key);
@@ -649,12 +740,8 @@ export function ModifyPositionScreen({
     };
 
     if (position?.symbol) addSymbol(position.symbol);
-    positions.forEach((p) => addSymbol(p.symbol));
-    marketSymbols
-      .map((candidate) => normalizeSymbol(candidate))
-      .filter(Boolean)
-      .sort((a, b) => a.localeCompare(b))
-      .forEach(addSymbol);
+    positionPickerRows.forEach((p) => addSymbol(p.symbol));
+    sortedMarketSymbols.forEach(addSymbol);
     DEFAULT_CHART_SYMBOLS.forEach(addSymbol);
 
     if (!symbolOptions.length) {
@@ -694,7 +781,7 @@ export function ModifyPositionScreen({
         };
       });
     });
-  }, [decimals, handlePickPosition, handlePickViewSymbol, marketSymbols, marketSymbolsFetching, position?.id, position?.symbol, positions, symbolsMatch, t, viewSymbol]);
+  }, [decimals, handlePickPosition, handlePickViewSymbol, marketSymbolsFetching, position?.id, position?.symbol, positionPickerRows, sortedMarketSymbols, symbolsMatch, t, viewSymbol]);
 
   // A buy closes at the Bid and a sell closes at the Ask — the broker validates
   // SL/TP against that closing price. The client validates only the correct
@@ -1227,6 +1314,11 @@ export function ModifyPositionScreen({
           <Pressable
             style={styles.positionPickerBtn}
             onPress={handleOpenPositionPicker}
+            // Open on touch-down like the order ticket's dollar button; a
+            // release-time open adds the finger's whole press to the delay.
+            activateOnPressIn
+            activateOnTouchStart
+            latencyLabel="modifyPosition.positionPicker.open"
             hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
             unstable_pressDelay={0}
             accessibilityRole="button"
@@ -1620,20 +1712,8 @@ export function ModifyPositionScreen({
         </View>
       ) : null}
 
-      <ActionSheet
-        visible={positionPickerOpen}
-        onClose={() => setPositionPickerOpen(false)}
-        title={t('Select Symbol')}
-        searchable
-        compactText
-        searchPlaceholder={t('Search symbols...')}
-        detent="large"
-        instantOpen
-        runActionAfterClose={false}
-        // Keep the sheet fixed when the search keyboard opens (no rise/jump);
-        // the keyboard just overlays the lower part of the list. Mirrors the
-        // chart symbol picker fix (ChartScreen.native handleOpenSymbolPicker).
-        keepFullHeightOnKeyboard
+      <ModifyPositionPickerSheetHost
+        ref={positionPickerSheetRef}
         actions={positionPickerActions}
       />
     </View>

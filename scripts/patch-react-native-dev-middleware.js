@@ -878,22 +878,26 @@ import React, { memo, useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import * as SplashScreen from 'expo-splash-screen';
 import { renderRootComponent } from 'expo-router/build/renderRootComponent';
-import {
-  X5_STARTUP_SPLASH_PULSE_CYCLE_DURATION_MS,
-  X5StartupSplash,
-} from '../../src/components/X5StartupSplash';
+import { X5StartupSplash } from '../../src/components/X5StartupSplash';
 
 try {
   SplashScreen.hide();
 } catch {}
-
-const splashStartMs = Date.now();
 
 const DeferredAppHost = memo(function DeferredAppHost() {
   const [AppComp, setAppComp] = useState(null);
 
   useEffect(() => {
     const timer = setTimeout(() => {
+      // Start the reads the first screen waits on BEFORE evaluating the app.
+      // Evaluating the route tree blocks this thread far longer than they
+      // take, so they complete underneath it instead of after it.
+      try {
+        require('../../src/services/startupWarmup').startStartupWarmup();
+      } catch (error) {
+        // Never block the launch on an optional head start.
+        console.warn('[Startup] warmup skipped', String(error && error.message));
+      }
       const mod = require('expo-router/build/qualified-entry');
       setAppComp(() => mod.App);
     }, 0);
@@ -904,7 +908,6 @@ const DeferredAppHost = memo(function DeferredAppHost() {
 });
 
 function StartupSplashOverlay() {
-  const [appReady, setAppReady] = useState(false);
   const [splashVisible, setSplashVisible] = useState(true);
 
   useEffect(() => {
@@ -912,23 +915,15 @@ function StartupSplashOverlay() {
       SplashScreen.hide();
     } catch {}
     globalThis.__rtx5BootstrapSplashActive = true;
+    // The app calls this once its first screen has painted. There is no
+    // minimum display time: the logo covers real startup work only.
     globalThis.__rtx5NotifyAppReady = () => {
-      setAppReady(true);
+      setSplashVisible(false);
     };
     return () => {
       globalThis.__rtx5BootstrapSplashActive = false;
     };
   }, []);
-
-  useEffect(() => {
-    if (!appReady) return;
-    const elapsed = Date.now() - splashStartMs;
-    const remaining = Math.max(0, X5_STARTUP_SPLASH_PULSE_CYCLE_DURATION_MS - elapsed);
-    const timer = setTimeout(() => {
-      setSplashVisible(false);
-    }, remaining);
-    return () => clearTimeout(timer);
-  }, [appReady]);
 
   if (!splashVisible) {
     return null;
@@ -938,6 +933,9 @@ function StartupSplashOverlay() {
     View,
     { style: styles.overlay, pointerEvents: 'auto' },
     React.createElement(X5StartupSplash, {
+      // Steady logo: reveal once and hold. The pulse variant fades back to a
+      // dim logo, which then sat on screen for the rest of a slow start.
+      singleSplash: true,
       onLayout: () => {
         try {
           SplashScreen.hide();

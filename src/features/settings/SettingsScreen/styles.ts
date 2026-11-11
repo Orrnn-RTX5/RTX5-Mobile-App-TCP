@@ -88,11 +88,14 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
   },
 
   ribbonContainer: {
-    position: 'absolute', top: -3, right: -55, width: 140, height: 38,
-    justifyContent: 'center', alignItems: 'center', paddingTop: 6,
+    position: 'absolute', top: -2, right: -54, width: 140, height: 38,
+    justifyContent: 'center', alignItems: 'center', paddingTop: 8,
     transform: [{ rotate: '45deg' }], zIndex: 10,
-    shadowColor: '#000', shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.3, shadowRadius: 4, elevation: 4,
+    shadowColor: themeMode === 'light' ? 'transparent' : '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: themeMode === 'light' ? 0 : 0.3,
+    shadowRadius: 4,
+    elevation: themeMode === 'light' ? 0 : 4,
   },
   ribbonText: { fontSize: 12, fontWeight: '600', letterSpacing: 0.4 },
 

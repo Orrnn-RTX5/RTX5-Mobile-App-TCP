@@ -5,6 +5,7 @@ import {
   buildTradeSocketSubscriptionMessages,
   classifyPositionEvent,
   isAccountChangingPositionEvent,
+  isEntryOnlyPositionEvent,
   isHistoryChangingPositionEvent,
   isMetricsEventName,
   parseTradeSocketFrame,
@@ -115,6 +116,30 @@ test('every contract position event maps onto the existing hint/refresh logic', 
   assert.equal(isAccountChangingPositionEvent('margin_call'), true);
   assert.equal(isAccountChangingPositionEvent('swap_applied'), true);
   assert.equal(isAccountChangingPositionEvent('position_update'), false);
+});
+
+test('only an open or an increase is entry-only; anything that can close volume is not', () => {
+  // Entry-only events still change deal history, but never the closed positions.
+  for (const eventName of ['position_opened', 'position.opened', 'Position-Opened', 'position_increased']) {
+    assert.equal(isEntryOnlyPositionEvent(eventName), true, eventName);
+    assert.equal(isHistoryChangingPositionEvent(eventName), true, eventName);
+  }
+  for (const eventName of [
+    'position_closed',
+    'position_partial_close',
+    'position_decreased',
+    'position_reversed',
+    'position_modified',
+    'position_update',
+    'swap_applied',
+    'margin_call',
+    'sl_triggered',
+    'order_filled',
+    'deal_added',
+    '',
+  ]) {
+    assert.equal(isEntryOnlyPositionEvent(eventName), false, eventName);
+  }
 });
 
 test('SL/TP hits are position_closed events with close_reason', () => {

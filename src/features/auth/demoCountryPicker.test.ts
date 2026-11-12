@@ -16,7 +16,7 @@ const compiled = ts.transpileModule(source, {
 
 // Execute the screen's handlers and rendered props without a native runtime.
 // Native sheet visibility/animation contracts are covered by ActionSheet tests.
-function createForm(platform: 'android' | 'ios' = 'android') {
+function createForm(platform: 'android' | 'ios' = 'android', extraProps: Record<string, unknown> = {}) {
   const slots: unknown[] = [];
   let cursor = 0;
   const react = {
@@ -75,7 +75,19 @@ function createForm(platform: 'android' | 'ios' = 'android') {
   };
   const render = () => {
     cursor = 0;
-    tree = exports.DemoAccountScreen!({ ...props });
+    tree = exports.DemoAccountScreen!({ ...props, ...extraProps });
+  };
+  const findAll = (predicate: (element: Element) => boolean): Element[] => {
+    const found: Element[] = [];
+    const visit = (value: unknown) => {
+      if (Array.isArray(value)) { value.forEach(visit); return; }
+      if (!value || typeof value !== 'object' || !('children' in value)) return;
+      const element = value as Element;
+      if (predicate(element)) found.push(element);
+      visit(element.children);
+    };
+    visit(tree);
+    return found;
   };
   const find = (predicate: (element: Element) => boolean): Element => {
     const visit = (value: unknown): Element | undefined => {
@@ -92,6 +104,8 @@ function createForm(platform: 'android' | 'ios' = 'android') {
   return {
     render,
     find,
+    findAll,
+    root: () => tree,
     submitted,
     props,
     labels: () => {
@@ -205,6 +219,32 @@ for (const platform of ['android', 'ios'] as const) {
     register(); assert.equal(form.submitted.length, 1);
   });
 }
+
+test('the display-only preview shows the same fields but takes no input and mounts no pickers', () => {
+  const interactive = createForm();
+  const preview = createForm('android', { preview: true });
+  const inputs = (form: ReturnType<typeof createForm>) => form.findAll(element => element.type === 'TextInput');
+  const labels = (form: ReturnType<typeof createForm>) => form.labels();
+
+  // Same form, field for field, so the launch cover matches the dialog.
+  assert.deepEqual(labels(preview), labels(interactive));
+  assert.equal(inputs(preview).length, inputs(interactive).length);
+  assert.ok(inputs(preview).length >= 7);
+
+  for (const input of inputs(preview)) {
+    assert.equal(input.props.editable, false, `${input.props.accessibilityLabel} must not accept input in the preview`);
+    assert.equal(input.props.importantForAutofill, 'no');
+  }
+  for (const input of inputs(interactive)) {
+    assert.equal(input.props.editable, true);
+    assert.equal(input.props.importantForAutofill, undefined);
+  }
+
+  assert.equal(preview.root().props.pointerEvents, 'none');
+  assert.equal(interactive.root().props.pointerEvents, undefined);
+  assert.equal(preview.findAll(element => element.type === 'ActionSheet').length, 0, 'the preview keeps no hidden pickers');
+  assert.equal(interactive.findAll(element => element.type === 'ActionSheet').length, 2);
+});
 
 test('searching, cancelling and reopening country selection preserves the current choice', () => {
   const form = createForm();

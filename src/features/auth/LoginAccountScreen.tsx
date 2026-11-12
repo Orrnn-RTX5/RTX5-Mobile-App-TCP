@@ -18,6 +18,11 @@ type Props = {
   explanation?: string; error?: string; retryMessage?: string; recoveryUrl?: unknown;
   busy: boolean; hydrating: boolean; disabled: boolean; demoAllowed: boolean;
   onSubmit: () => void; onDemo: () => void; onBack: () => void; onChangeBroker: () => void;
+  /**
+   * Display-only copy for the pre-built launch cover: the fields take no
+   * input or autofill and the page does not follow the keyboard.
+   */
+  preview?: boolean;
 };
 
 /** Previous login and broker-account layouts; transport belongs to GuestFlowHost. */
@@ -67,7 +72,7 @@ export function LoginAccountScreen(props: Props) {
     <Ionicons name={props.remember ? 'checkbox' : 'square-outline'} size={24} color={props.remember ? T.trading.buy.primary : T.textSub} /><Text style={styles.checkboxText}>{t(label)}</Text>
   </Pressable>;
   const input = (key: 'identity' | 'password', style: any) => <TextInput ref={key === 'password' ? passwordInput : undefined} style={style} value={key === 'identity' ? props.identity : props.password} onChangeText={key === 'identity' ? props.onIdentityChange : props.onPasswordChange}
-    accessibilityLabel={t(key === 'identity' ? 'Account login or username' : 'Password')} editable={!props.busy} autoCapitalize="none" autoCorrect={false} spellCheck={false} disableFullscreenUI
+    accessibilityLabel={t(key === 'identity' ? 'Account login or username' : 'Password')} editable={!props.busy && !props.preview} importantForAutofill={props.preview ? 'no' : undefined} autoCapitalize="none" autoCorrect={false} spellCheck={false} disableFullscreenUI
     secureTextEntry={key === 'password' && !showPassword} textContentType={key === 'password' ? 'password' : 'username'} autoComplete={key === 'password' ? 'current-password' : 'username'}
     onFocus={() => focus(key)} returnKeyType={key === 'identity' ? 'next' : 'done'} onSubmitEditing={key === 'identity' ? () => passwordInput.current?.focus() : props.onSubmit} selectionColor={T.accent} cursorColor={T.accent} underlineColorAndroid="transparent" />;
 
@@ -113,7 +118,7 @@ export function LoginAccountScreen(props: Props) {
     const styles = brokerStyles;
     return <Screen><View style={styles.page}>
       <View style={styles.header}><Pressable activateOnPressIn activateOnTouchStart accessibilityRole="button" accessibilityLabel={t('Back')} style={styles.iconBtn} onPress={props.onBack} hitSlop={15}><Ionicons name="arrow-back" size={26} color={T.text} /></Pressable><Text accessibilityRole="header" style={styles.headerTitle} numberOfLines={1}>{props.brokerName}</Text></View>
-      <KeyboardAvoidingView style={styles.container} enabled={Platform.OS !== 'ios'} behavior={Platform.OS === 'ios' ? undefined : 'height'}>
+      <KeyboardAvoidingView style={styles.container} enabled={Platform.OS !== 'ios' && !props.preview} behavior={Platform.OS === 'ios' ? undefined : 'height'}>
         <ScrollView ref={scroll} style={styles.scrollViewport} contentContainerStyle={styles.scrollContent} automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'} keyboardShouldPersistTaps="always" canCancelContentTouches={Platform.OS === 'ios'} keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
           <View style={styles.brokerSummaryCard}><View style={styles.brokerSummaryTop}>
             <View style={styles.brokerLogoMark}>{hasLogo ? <Image source={{ uri: props.logoUrl }} style={styles.brokerLogoImage} resizeMode="contain" onError={() => setLogoFailed(true)} /> : <Text style={styles.brokerLogoText}>{initials}</Text>}</View>

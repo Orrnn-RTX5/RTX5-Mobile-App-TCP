@@ -1184,9 +1184,47 @@ const requestBrokerHealthUrl = (healthUrl: string): Promise<Response> => {
 const isHealthProbeTimeout = (error: unknown): boolean =>
   error instanceof Error && error.name === 'AbortError';
 
+const TCP_BRIDGE_STATUS_TIMEOUT_MS = 1000;
+
+/**
+ * Whether the local bridge already targets this broker (and TCP address, when
+ * known). The bridge answers this read locally, in a few milliseconds. Any
+ * failure or unexpected payload reports false so the caller still switches.
+ */
+async function isTcpBridgeOnBroker(brokerId: string, tcpAddr: string, signal?: AbortSignal): Promise<boolean> {
+  try {
+    const response = await timedFetch('http://127.0.0.1:18404/api/tcp-client/status', {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal,
+    }, {
+      label: 'tcp.status',
+      method: 'GET',
+      endpoint: '/api/tcp-client/status',
+      source: 'broker',
+      timeoutMs: TCP_BRIDGE_STATUS_TIMEOUT_MS,
+    });
+    if (!response.ok) return false;
+    const status: unknown = await response.json();
+    if (!status || typeof status !== 'object') return false;
+    const { broker_id: currentBrokerId, target_tcp: currentTcpAddr } = status as Record<string, unknown>;
+    if (typeof currentTcpAddr !== 'string' || !currentTcpAddr.trim()) return false;
+    if (brokerId && (typeof currentBrokerId !== 'string' || currentBrokerId.trim() !== brokerId)) return false;
+    return !tcpAddr || currentTcpAddr.trim() === tcpAddr;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Switches the local clientcore Binary TCP bridge (`127.0.0.1:18404`) to the
  * selected broker's `.srv` TCP address (`IP:4443`) discovered from Super Admin (`:9100`).
+ *
+ * The bridge's switch always closes and redials both encrypted broker sessions
+ * and clears its cached quotes, even when the target is unchanged. The next
+ * request (for example the login) then waits for that redial, which takes
+ * several network round trips. So a switch is sent only when the bridge
+ * targets a different broker or address.
  */
 export async function switchTcpBroker(
   broker: {
@@ -1211,6 +1249,7 @@ export async function switchTcpBroker(
     (broker.server_ip ? `${broker.server_ip}:${broker.server_port || 4443}` : ''),
   ).trim();
   if (!brokerId && !tcpAddr) return;
+  if (signal?.aborted || await isTcpBridgeOnBroker(brokerId, tcpAddr, signal) || signal?.aborted) return;
   try {
     await timedFetch('http://127.0.0.1:18404/api/tcp-client/switch-broker', {
       method: 'POST',

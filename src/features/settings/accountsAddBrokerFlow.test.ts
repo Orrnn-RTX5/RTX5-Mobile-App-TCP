@@ -71,6 +71,9 @@ function setup() {
     brokerDirectory: { selectableServers: records }, onSelectBroker: undefined,
     shouldIgnoreBrokerRowPress: () => false, cancelBrokerRowPressForScroll: () => {}, toBrokerDetailLaunchSelection,
     SELECTED_BROKER_UNAVAILABLE_MESSAGE: 'Broker unavailable', Alert: { alert: () => { calls.push('alert'); } },
+    // The pre-built Login copy is a visual stand-in only: no copy exists here,
+    // and selection, routing and the session must behave exactly the same.
+    getAuthFlowState, showLoginAccountLaunchCover: () => false, hideLoginAccountLaunchCover: () => false,
   };
   scope.routerInstance = scope.router;
   scope.openBrokerDetail = handler('src/features/settings/BrokersScreen/BrokersScreen.tsx', 'openBrokerDetail', scope);

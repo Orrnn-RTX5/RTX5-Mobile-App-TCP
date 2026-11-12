@@ -41,7 +41,13 @@ import {
 import { useBrokerDirectory } from '../../../query/broker';
 import { selectGuestBroker } from '../../../services/selectGuestBroker';
 import { getPublicBrokerContext } from '../../../state/publicBrokerContext';
-import { openAuthFlow } from '../../trade/authFlowState';
+import { getAuthFlowState, openAuthFlow } from '../../trade/authFlowState';
+import {
+  armLoginAccountLaunchCover,
+  hideLoginAccountLaunchCover,
+  prepareLoginAccountLaunchCover,
+  showLoginAccountLaunchCover,
+} from '../../auth/loginAccountLaunchCoverController';
 import { type ValidatedBrokerServer } from '../../../api/broker';
 import {
   brokersLaunchController,
@@ -73,6 +79,16 @@ import {
 } from './selectedBrokerHealthGate';
 
 const BROKER_ROW_PRESS_CANCEL_MOVE_PX = 14;
+
+// TEMP-BT-START (temporary tap timing, removed before finishing)
+const TEMP_BT_USE_COVER = true;
+const tempBtMark = (label: string) => {
+  const g = globalThis as any;
+  const now = performance.now();
+  if (label === 'tap') g.__btTapAt = now;
+  console.log(`[BT-TIMING] ${label} +${Math.round(now - (g.__btTapAt ?? now))}ms monotonicMs=${Math.round(g.__btTapAt ?? now)}`);
+};
+// TEMP-BT-END
 
 type BrokerRow = BrokerDirectoryRow;
 
@@ -139,6 +155,13 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
     brokerPickerFocusedRef.current = isScreenFocused;
     return () => { brokerPickerFocusedRef.current = false; };
   }, [isScreenFocused]);
+  useEffect(() => {
+    // Only this route opens the Login dialog itself. Inside that dialog the
+    // picker already lives in the dialog's own window, above any root layer.
+    if (!isScreenFocused || onSelectBroker) return undefined;
+    // Keep a pre-built copy of the Login page ready while brokers are listed.
+    return armLoginAccountLaunchCover();
+  }, [isScreenFocused, onSelectBroker]);
   const brokerPressGestureRef = useRef<BrokerPressGesture>({
     start: null,
     handled: false,
@@ -215,11 +238,28 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
     const record = brokerDirectory?.selectableServers.find(row => row.broker_id === selection.brokerId);
     if (!record) return;
     if (onSelectBroker) { onSelectBroker(record); return; }
+    // Selecting the broker re-renders the screens underneath and then builds
+    // the dialog, all in this one turn. Reveal the pre-built copy of this
+    // broker's Login page first, so the tap is answered at once; the dialog
+    // then appears on top of the identical frame.
+    const tempBtShown = TEMP_BT_USE_COVER ? showLoginAccountLaunchCover(record) : 'off'; tempBtMark(`cover revealed=${tempBtShown}`); // TEMP-BT
     void selectGuestBroker(record).then(selected => {
-      if (!selected || !brokerPickerFocusedRef.current || getPublicBrokerContext()?.brokerId !== record.broker_id) return;
+      tempBtMark('broker switch returned'); // TEMP-BT
+      if (!selected || !brokerPickerFocusedRef.current || getPublicBrokerContext()?.brokerId !== record.broker_id) {
+        hideLoginAccountLaunchCover();
+        return;
+      }
       openAuthFlow(undefined, undefined, '/settings/brokers');
+      tempBtMark(`openAuthFlow returned screen=${getAuthFlowState().screen}`); setTimeout(() => tempBtMark('js turn finished'), 0); // TEMP-BT
+      if (getAuthFlowState().screen !== 'choice') {
+        // The broker Login dialog did not open: never strand the copy.
+        hideLoginAccountLaunchCover();
+      }
       hideBrokersLaunch(); hideSidebarDestination();
-    }).catch(error => Alert.alert('Broker unavailable', error.message));
+    }).catch(error => {
+      hideLoginAccountLaunchCover();
+      Alert.alert('Broker unavailable', error.message);
+    });
   };
 
   const recordBrokerRowPressStart = (broker: BrokerRow, event: GestureResponderEvent) => {
@@ -239,6 +279,13 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
       cancelled: false,
       selection,
     };
+    if (!onSelectBroker) {
+      // Fill the hidden Login copy with this broker while the finger is still
+      // down. Nothing is shown and nothing is requested here: the tap reveals
+      // the copy only after the selected server's health gate has passed.
+      const record = brokerDirectory?.selectableServers.find(row => row.broker_id === selection.brokerId);
+      if (record && TEMP_BT_USE_COVER) prepareLoginAccountLaunchCover(record); // TEMP-BT (condition)
+    }
   };
 
   const cancelBrokerRowPressForScroll = () => {
@@ -305,9 +352,11 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
       return;
     }
     const selection = toBrokerDetailLaunchSelection(broker);
+    tempBtMark('tap'); // TEMP-BT
     void selectedBrokerHealthGate.run({
       serverUrl: broker.serverUrl,
       onAvailable: () => {
+        tempBtMark('health gate passed'); // TEMP-BT
         if (!brokerPickerFocusedRef.current) return;
         // Open the broker account form after validating the selected server.
         openBrokerDetail(selection);

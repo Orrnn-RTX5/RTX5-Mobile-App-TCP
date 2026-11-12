@@ -18,6 +18,11 @@ import type { BrokerSessionCommitAuthorization } from '../../services/brokerSess
 import { extractMarketSymbols } from '../../domain/marketSymbols';
 import { normalizeSymbol } from '../../domain/symbols';
 import { DemoAccountScreen } from './DemoAccountScreen';
+import { DemoAccountLaunchCover } from './DemoAccountLaunchCover';
+import { releaseDemoAccountLaunchCoverAfterPresented } from './demoAccountLaunchCoverController';
+import { LoginAccountLaunchCover } from './LoginAccountLaunchCover';
+import { releaseLoginAccountLaunchCoverAfterPresented } from './loginAccountLaunchCoverController';
+import { resolveLoginBrokerPresentation } from './loginBrokerPresentation';
 import { LoginAccountScreen } from './LoginAccountScreen';
 import { GuestBrokerPicker } from '../settings/BrokersScreen/BrokersScreen';
 import { buildBrokerDirectoryRows } from '../settings/BrokersScreen/brokerDirectoryRows';
@@ -38,6 +43,14 @@ function useImmediateField<T>(initial: T) {
   const current = useRef(value);
   const setValue = useCallback((next: T) => { current.current = next; update(next); }, []);
   return [value, setValue, current] as const;
+}
+
+// Whichever pre-built launch copy stood in for the dialog is released once
+// the dialog itself is on screen.
+function releaseLaunchCoversAfterPresented() {
+  console.log(`[BT-TIMING] native dialog shown +${Math.round(performance.now() - ((globalThis as any).__btTapAt ?? performance.now()))}ms`); // TEMP-BT
+  releaseDemoAccountLaunchCoverAfterPresented();
+  releaseLoginAccountLaunchCoverAfterPresented();
 }
 
 export function GuestFlowHost() {
@@ -324,11 +337,8 @@ export function GuestFlowHost() {
   }, [demoBrokerOptions]);
   // Directory labels do not change as credentials are typed or a countdown
   // ticks. Keep their normalization/sort work off those input renders.
-  const selectedRow = useMemo(() => {
-    const selectedRecord = directory.data?.selectableServers.find(row => row.broker_id === flow.context?.brokerId && row.market_api_url === flow.context?.apiBase)
-      ?? directory.data?.selectableServers.find(row => row.broker_id === flow.context?.brokerId);
-    return buildBrokerDirectoryRows(directory.data?.entries).find(row => row.brokerId === selectedRecord?.broker_id && row.serverUrl === selectedRecord?.server_url);
-  }, [directory.data, flow.context?.brokerId, flow.context?.apiBase]);
+  // Shared with the pre-built Login launch copy, which must show the same values.
+  const loginBroker = useMemo(() => resolveLoginBrokerPresentation(directory.data, flow.context), [directory.data, flow.context]);
   const brokerPickerActions = useMemo(() => {
     const servers = directory.data?.selectableServers ?? [];
     if (!servers.length) return [{
@@ -358,10 +368,25 @@ export function GuestFlowHost() {
   const explanation = flow.intent ? `${flow.intent.side?.toUpperCase()} ${flow.intent.symbol} · ${flow.intent.volume} lots. After authentication, you will review an order draft. The order will not be sent automatically.` : undefined;
   const demoPolicy = resolveDemoAccountPolicy(config, flow.context?.name ?? '', registeredAccount?.attempt === flow.attempt ? registeredAccount.metadata : undefined);
   const isTradeChoicePopup = flow.screen === 'choice' && flow.variant === 'login';
+  // What the demo dialog shows on its first render for the selected broker.
+  // The pre-built launch cover uses the same values, so the dialog appears on
+  // top of an identical frame.
+  const coverDemoBroker = demoBrokerOptions.find(broker => broker.brokerId === context?.brokerId);
+  const coverDemoError = localError || (directory.data && !coverDemoBroker?.server ? 'Choose an available broker from the broker list.' : !demoAllowed ? 'Demo signup is disabled. Login and guest browsing are available.' : '');
   return <>
     {/* A constant animation type keeps one native dialog through choice,
         Login, Demo and broker changes, avoiding competing iOS presentations. */}
-    <Modal visible={brokerPickerVisible || visible && (Boolean(context) || flow.screen === 'select-broker')} animationType="none" onRequestClose={brokerPickerVisible ? closeBrokerPicker : close} transparent presentationStyle="overFullScreen" statusBarTranslucent navigationBarTranslucent>
+    {/* Pre-built copy of the Demo Account page, revealed in the tap that opens
+        the demo form and released once this dialog is on screen. */}
+    <DemoAccountLaunchCover available={Boolean(context)} brokerId={context?.brokerId ?? ''} brokerName={coverDemoBroker?.name ?? ''} brokerOptions={demoBrokerOptions}
+      leverage={resolveDemoAccountPolicy(config, context?.name ?? '').leverage} error={coverDemoError}
+      retryMessage={retryAt > now && rateForm === 'demo' ? `Try again in ${Math.ceil((retryAt - now) / 1000)} seconds.` : undefined}
+      termsUrl={config?.terms_url ?? config?.legal?.terms_url} privacyUrl={config?.privacy_url ?? config?.legal?.privacy_url} recoveryUrl={config?.recovery_url} />
+    {/* Pre-built copy of the broker Login page, revealed in the tap that picks
+        a broker on the Brokers screen and released the same way. */}
+    <LoginAccountLaunchCover directory={directory.data} remember={remember} />
+    <Modal visible={brokerPickerVisible || visible && (Boolean(context) || flow.screen === 'select-broker')} animationType="none" onRequestClose={brokerPickerVisible ? closeBrokerPicker : close} transparent presentationStyle="overFullScreen" statusBarTranslucent navigationBarTranslucent
+      onShow={releaseLaunchCoversAfterPresented}>
       {/* This native modal extends behind system bars; its insets differ from the tab navigator's. */}
       <SafeAreaProvider style={{ flex: 1, backgroundColor: isTradeChoicePopup ? 'transparent' : T.bg }}>
       {flow.screen === 'select-broker' && !flow.context ? <GuestBrokerPicker onBack={close} selectionError={localError}
@@ -390,8 +415,8 @@ export function GuestFlowHost() {
         key="login" variant={loginVariant.current}
         choicePopup={isTradeChoicePopup}
         onChooseLogin={() => { showAuthForm('login'); setLocalError(''); }}
-        brokerId={flow.context?.brokerId ?? ''} brokerName={flow.context?.name ?? ''}
-        serverName={selectedRow?.server || flow.context?.name || ''} logoUrl={selectedRow?.logoUrl}
+        brokerId={loginBroker.brokerId} brokerName={loginBroker.brokerName}
+        serverName={loginBroker.serverName} logoUrl={loginBroker.logoUrl}
         identity={identity} password={password} remember={remember}
         onIdentityChange={setIdentity} onPasswordChange={setPassword} onRememberChange={setRemember}
         explanation={explanation} error={localError || flow.error} recoveryUrl={config?.recovery_url}

@@ -73,7 +73,11 @@ import {
   type SidebarHostDestination,
 } from '../../../ui/components/sidebarDestinationHostController';
 import { logoutBrokerSession } from '../../../services/brokerSessionCoordinator';
-import { openAuthFlow } from '../../trade/authFlowState';
+import { getAuthFlowState, openAuthFlow } from '../../trade/authFlowState';
+import {
+  hideDemoAccountLaunchCover,
+  showDemoAccountLaunchCover,
+} from '../../auth/demoAccountLaunchCoverController';
 import { requestOneClickPreferenceChange } from '../../trade/oneClickDisableConfirmation';
 import { pauseLiveQuoteSnapshotNotifications } from '../../quotes/useLiveQuotes';
 import { pauseLiveSymbolQuoteNotifications } from '../../../query/websocket';
@@ -518,7 +522,18 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     const isRegisterRoute = routePath === '/register-entry' || routePath === '/register';
     prepareReadySettingsRoute(routePath);
     if (isRegisterRoute) {
+      // The sign-up form lives in a native dialog that takes roughly a quarter
+      // of a second to build, and nothing for this tap reached the screen
+      // until it was done (measured: ~220ms of no response). Reveal the
+      // pre-built copy of the form first, so the row responds like the
+      // retained destinations (~50ms); the dialog then appears on top of the
+      // identical frame and releases the copy.
+      showDemoAccountLaunchCover();
       openAuthFlow(undefined, 'demo');
+      if (getAuthFlowState().screen !== 'demo') {
+        // The flow did not open (no verified broker yet): never strand the copy.
+        hideDemoAccountLaunchCover();
+      }
       warmRegisterScreen();
       // The sign-up dialog covers Settings without blurring it, so nothing
       // else releases this guard. Holding it for the route-lock window left

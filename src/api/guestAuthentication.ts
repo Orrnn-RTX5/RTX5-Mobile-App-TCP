@@ -89,6 +89,8 @@ export async function authenticateGuest(context: PublicBrokerContext, operation:
       { brokerId: context.brokerId, name: context.name, tcpAddr: context.endpoints.tcpAddr },
       controller.signal,
     );
+    // Cancelled or timed out while the bridge was prepared: never send the login.
+    if (controller.signal.aborted) throw Object.assign(new Error('Authentication was aborted.'), { name: 'AbortError' });
     const response = await timedFetch(`${context.extendedApiBase}/auth/${operation}`, {
       method: 'POST', credentials: 'omit', signal: controller.signal,
       headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Broker-ID': context.brokerId },

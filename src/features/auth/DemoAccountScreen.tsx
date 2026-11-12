@@ -25,6 +25,12 @@ type Props = {
   busy: boolean; hydrating: boolean; disabled: boolean;
   termsUrl?: unknown; privacyUrl?: unknown; recoveryUrl?: unknown;
   onSubmit: () => void; onBack: () => void; onLogin: () => void; onChangeBroker: () => void;
+  /**
+   * Display-only copy for the instant launch cover: the same first frame as
+   * the real form, but it takes no input, keeps no keyboard listeners, mounts
+   * no picker sheets and is invisible to autofill.
+   */
+  preview?: boolean;
 };
 
 /** Previous Demo Account presentation, driven by the shared authentication coordinator. */
@@ -65,10 +71,12 @@ export function DemoAccountScreen(props: Props) {
   };
   useEffect(() => () => { if (focusTimer.current) clearTimeout(focusTimer.current); }, []);
   useEffect(() => {
+    // The hidden preview must not re-render whenever a keyboard opens elsewhere.
+    if (props.preview) return undefined;
     const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
     const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardVisible(false));
     return () => { show.remove(); hide.remove(); };
-  }, []);
+  }, [props.preview]);
   useEffect(() => {
     if (!keyboardVisible) return;
     const frame = requestAnimationFrame(revealFocusedField);
@@ -99,7 +107,8 @@ export function DemoAccountScreen(props: Props) {
   })) : [{ label: t('Broker list unavailable'), disabled: true }], [props.brokerOptions, props.brokerId, props.busy, props.onSelectBroker, t]);
   // Keep the retained picker populated between opens. Clearing its rows during
   // dismissal makes the next country change rebuild the visible list.
-  const countryActions = useMemo(() => PHONE_COUNTRIES.map(country => ({
+  // The display-only preview mounts no picker, so it builds no country rows.
+  const countryActions = useMemo(() => props.preview ? [] : PHONE_COUNTRIES.map(country => ({
     key: country.code,
     label: `${country.flag} ${t(country.name)}`,
     subtitle: phoneCountrySearchDetails(country),
@@ -107,7 +116,7 @@ export function DemoAccountScreen(props: Props) {
     selected: country.code === phoneCountry.code,
     disabled: props.busy || !country.dialCodes.length,
     onPress: () => setPhoneCountry(country),
-  })), [phoneCountry.code, props.busy, t]);
+  })), [phoneCountry.code, props.busy, props.preview, t]);
   const iconColor = isDark ? T.textSub : T.textMuted;
   const accentColor = isDark ? T.accent : T.trading.buy.primary;
   const field = (key: Field, label: string, placeholder: string, value: string, change: (value: string) => void, icon: React.ComponentProps<typeof Ionicons>['name'], secure = false) => {
@@ -147,7 +156,7 @@ export function DemoAccountScreen(props: Props) {
               if (key === 'confirmation') confirmationValue.current = value;
               if (formError) setFormError('');
               change(value);
-            }} editable={!props.busy}
+            }} editable={!props.busy && !props.preview} importantForAutofill={props.preview ? 'no' : undefined}
             onFocus={() => focusField(key)} autoCapitalize={key === 'firstName' || key === 'lastName' ? 'words' : 'none'}
             onBlur={() => { if (focusedField.current === key) focusedField.current = null; }}
             autoCorrect={false} spellCheck={false} disableFullscreenUI secureTextEntry={secure && !visible}
@@ -175,7 +184,7 @@ export function DemoAccountScreen(props: Props) {
       <Text style={styles.selectValue} numberOfLines={1}>{value}</Text>
     </View>
   </View>;
-  return <View style={styles.bg}>
+  return <View style={styles.bg} pointerEvents={props.preview ? 'none' : undefined}>
     <View style={styles.headerRow}>
       <Pressable accessibilityRole="button" accessibilityLabel={t('Back')} onPress={props.onBack} hitSlop={10} activateOnTouchStart latencyLabel="register.back" latencyBudgetMs={50} style={styles.headerBackButton}>
         <Svg width={24} height={24} viewBox="0 0 24 24" pointerEvents="none">
@@ -205,7 +214,7 @@ export function DemoAccountScreen(props: Props) {
                 <Ionicons name="chevron-down" size={14} color={iconColor} />
               </Pressable>
               <View style={styles.phoneCodeDivider} />
-              <TextInput style={styles.input} accessibilityLabel={t('Mobile number')} value={phoneNumber} onChangeText={setPhoneNumber} editable={!props.busy}
+              <TextInput style={styles.input} accessibilityLabel={t('Mobile number')} value={phoneNumber} onChangeText={setPhoneNumber} editable={!props.busy && !props.preview} importantForAutofill={props.preview ? 'no' : undefined}
                 keyboardType="phone-pad" textContentType="telephoneNumber" autoComplete="tel-national" autoCorrect={false} spellCheck={false} autoCapitalize="none" disableFullscreenUI
                 onFocus={() => focusField('phone')} onBlur={() => { if (focusedField.current === 'phone') focusedField.current = null; }}
                 selectionColor={accentColor} cursorColor={accentColor} underlineColorAndroid="transparent" />
@@ -250,9 +259,9 @@ export function DemoAccountScreen(props: Props) {
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
-    <ActionSheet visible={brokerPickerOpen} onClose={() => setBrokerPickerOpen(false)} title={t('Select broker')} searchable searchPlaceholder={t('Search brokers...')} detent="auto" instantOpen entryMotion="instant" runActionAfterClose={false}
-      actions={brokerActions} />
-    <ActionSheet visible={countryPickerOpen} onClose={() => setCountryPickerOpen(false)} title={t('Select country code')} searchable searchPlaceholder={t('Search country or code')}
-      instantOpen entryMotion="instant" immediateHostHideOnClose runActionAfterClose={false} detent="large" deferOffscreenActions actions={countryActions} />
+    {props.preview ? null : <ActionSheet visible={brokerPickerOpen} onClose={() => setBrokerPickerOpen(false)} title={t('Select broker')} searchable searchPlaceholder={t('Search brokers...')} detent="auto" instantOpen entryMotion="instant" runActionAfterClose={false}
+      actions={brokerActions} />}
+    {props.preview ? null : <ActionSheet visible={countryPickerOpen} onClose={() => setCountryPickerOpen(false)} title={t('Select country code')} searchable searchPlaceholder={t('Search country or code')}
+      instantOpen entryMotion="instant" immediateHostHideOnClose runActionAfterClose={false} detent="large" deferOffscreenActions actions={countryActions} />}
   </View>;
 }

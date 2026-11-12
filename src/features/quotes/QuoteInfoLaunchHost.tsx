@@ -1,3 +1,31 @@
+// =============================================================================
+// FILE: QuoteInfoLaunchHost.tsx
+//
+// What this file does:
+// Draws the light "launch shell" screens for Properties (Quote Details) and Market Statistics. It
+// is placed once at the root of the app (in the main layout), above all normal screens, and stays
+// mounted all the time, invisible until needed.
+//
+// How it makes opening instant:
+// - Both shells (one per destination) are always drawn, but hidden (opacity 0).
+// - When the user picks Properties or Market Statistics in the Quotes options sheet, the launch
+//   controller calls this host's "visual applier". It writes a number (0 = none, 1 = Properties, 2
+//   = Market Statistics) straight to the UI thread (the native thread that paints the screen). The
+//   matching shell becomes visible on that same frame, without waiting for React to redraw.
+// - The real, heavy screen then opens behind the shell and hides it once painted (see
+//   quoteInfoLaunchController.ts).
+//
+// It also handles Back while the shell is showing: the on-screen back arrow and the Android
+// hardware back button close the shell, and if the real screen was already opened, it is removed
+// from the navigation stack too.
+//
+// Reanimated words used here: a "shared value" is a value that lives on the UI thread; an
+// "animated style" is a style that reads shared values and updates on the UI thread without a
+// React redraw; a "worklet" is a small function that runs on the UI thread.
+// =============================================================================
+
+// Imports: navigation (expo-router), React hooks, React Native parts, Reanimated (UI-thread values
+// and styles), the shell component, the launch controller and back-navigation helpers.
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { BackHandler, StyleSheet, type ViewProps } from 'react-native';
@@ -18,15 +46,20 @@ import {
   scheduleBackNavigationAfterVisualFrame,
 } from '../../utils/navigation';
 
+// The global object with one extra field: the shared value that says which shell is shown.
 type QuoteInfoLaunchHostGlobal = typeof globalThis & {
   __rtx5QuoteInfoLaunchDestination?: SharedValue<number>;
 };
 
+// Create the shared value once (starting at 0 = nothing shown) and keep it on the global object,
+// so a development hot reload reuses the same value instead of making a new one.
 const hostGlobal = globalThis as QuoteInfoLaunchHostGlobal;
 const quoteInfoLaunchDestination =
   hostGlobal.__rtx5QuoteInfoLaunchDestination ?? makeMutable(0);
 hostGlobal.__rtx5QuoteInfoLaunchDestination = quoteInfoLaunchDestination;
 
+// Turns a destination into the number stored in the shared value: Properties = 1, Market
+// Statistics = 2, none = 0.
 const destinationToIndex = (
   destination: QuoteInfoLaunchDestination | null,
 ) => {
@@ -35,15 +68,22 @@ const destinationToIndex = (
   return 0;
 };
 
+// The "visual applier" given to the launch controller. Shows the shell for a destination, or hides
+// both with null, on the UI thread right away.
 function writeQuoteInfoLaunchDestinationNow(
   destination: QuoteInfoLaunchDestination | null,
 ) {
+  // The number to write.
   const nextValue = destinationToIndex(destination);
   try {
+    // Run a tiny function on the UI thread and wait for it, so the new value is in place before
+    // this tap's frame is painted.
     executeOnUIRuntimeSync((value: number) => {
       'worklet';
       quoteInfoLaunchDestination.value = value;
     })(nextValue);
+  // If writing on the UI thread directly is not possible, log it in development and set the value
+  // the normal way (it then arrives a little later).
   } catch (error) {
     if (typeof __DEV__ !== 'undefined' && __DEV__) {
       console.log('[QuoteInfoLaunch] sync UI write unavailable, using async fallback:', error);
@@ -52,6 +92,7 @@ function writeQuoteInfoLaunchDestinationNow(
   }
 }
 
+// The host component. It draws two stacked layers, one shell per destination.
 /**
  * New-Order-class retained host for Properties and Market Statistics.
  *
@@ -62,15 +103,23 @@ function writeQuoteInfoLaunchDestinationNow(
  * - Full interactive routes load behind the shell after the press paint
  */
 export function QuoteInfoLaunchHost() {
+  // The navigation object, used to go back.
   const router = useRouter();
+  // True while a Back is being handled, so a second fast tap is ignored. useRef = a box that keeps
+  // a value between redraws without causing a redraw.
   const backInFlightRef = useRef(false);
+  // Timer that clears the "Back in progress" flag after a short time.
   const backGuardTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The launch controller's current state (phase, destination, symbol, visible).
+  // useSyncExternalStore = reads a value kept outside React and redraws when it changes.
   const snapshot = useSyncExternalStore(
     quoteInfoLaunchController.subscribe,
     quoteInfoLaunchController.getSnapshot,
     quoteInfoLaunchController.getSnapshot,
   );
 
+  // The outer layer: fully visible and raised above other screens when a shell is shown, otherwise
+  // invisible and lowered. "elevation" is Android's stacking order, "zIndex" the general one.
   // Host visibility — driven purely by UI-thread shared value for the open frame.
   // Root-level elevation must sit above the Stack so open AND back covers work
   // (tabs-level hosts sat under /quotes/* and could not cover on Back).
@@ -82,9 +131,12 @@ export function QuoteInfoLaunchHost() {
       zIndex: visible ? 48 : 0,
     };
   });
+  // The outer layer only catches touches while a shell is shown, so the hidden host never blocks
+  // taps on the screens below.
   const hostAnimatedProps = useAnimatedProps<ViewProps>(() => ({
     pointerEvents: quoteInfoLaunchDestination.value !== 0 ? 'auto' : 'none',
   }));
+  // The Properties layer is visible, on top and touchable only when the value is 1.
   const propertiesAnimatedStyle = useAnimatedStyle(() => ({
     opacity: quoteInfoLaunchDestination.value === 1 ? 1 : 0,
     zIndex: quoteInfoLaunchDestination.value === 1 ? 1 : 0,
@@ -92,6 +144,7 @@ export function QuoteInfoLaunchHost() {
   const propertiesAnimatedProps = useAnimatedProps<ViewProps>(() => ({
     pointerEvents: quoteInfoLaunchDestination.value === 1 ? 'auto' : 'none',
   }));
+  // The Market Statistics layer is visible, on top and touchable only when the value is 2.
   const statisticsAnimatedStyle = useAnimatedStyle(() => ({
     opacity: quoteInfoLaunchDestination.value === 2 ? 1 : 0,
     zIndex: quoteInfoLaunchDestination.value === 2 ? 1 : 0,
@@ -100,22 +153,29 @@ export function QuoteInfoLaunchHost() {
     pointerEvents: quoteInfoLaunchDestination.value === 2 ? 'auto' : 'none',
   }));
 
+  // Goes back from the real screen to the Quotes screen. If the navigation stack is not ready yet
+  // (the real screen was only just pushed), it tries again on the next frames, up to 5 tries in
+  // total. useCallback = keeps the same function between redraws.
   const popRouteWhenReady = useCallback(() => {
     let attempt = 0;
     const tryPop = () => {
+      // The real screen is in the stack: go back (with the Quotes tab as fallback) and stop.
       try {
         if (router.canGoBack()) {
           safeRouterBack(router, '/(tabs)/quotes');
           return;
         }
+      // Navigation is not available (for example during teardown): give up quietly.
       } catch {
         return;
       }
 
+      // Count the try. After 5 tries, stop.
       attempt += 1;
       if (attempt > 4) {
         return;
       }
+      // Try again on the next frame (or after 16 ms when frames are not available).
       if (typeof globalThis.requestAnimationFrame === 'function') {
         globalThis.requestAnimationFrame(tryPop);
       } else {
@@ -126,17 +186,24 @@ export function QuoteInfoLaunchHost() {
     tryPop();
   }, [router]);
 
+  // Handles Back while the shell is visible: hide the shell, and if the real screen was already
+  // opened behind it, remove it from the stack after one painted frame.
   const closeLaunch = useCallback(() => {
     const currentSnapshot = quoteInfoLaunchController.getSnapshot();
+    // No shell on screen, or a Back is already running: do nothing.
     if (!currentSnapshot.visible || backInFlightRef.current) {
       return;
     }
 
+    // Block more Back taps, and remember whether the real screen was already opened.
     backInFlightRef.current = true;
     const navigationStarted = currentSnapshot.navigationStarted;
 
+    // Hide the shell for this launch.
     quoteInfoLaunchController.hide(currentSnapshot.revision);
 
+    // Unblock Back later: after 700 ms when a screen must also be removed from the stack,
+    // otherwise after 100 ms.
     if (backGuardTimerRef.current) {
       clearTimeout(backGuardTimerRef.current);
     }
@@ -145,11 +212,14 @@ export function QuoteInfoLaunchHost() {
       backGuardTimerRef.current = null;
     }, navigationStarted ? 700 : 100);
 
+    // The real screen was already pushed: pop it after the next painted frame.
     if (navigationStarted) {
       scheduleBackNavigationAfterVisualFrame(popRouteWhenReady);
     }
   }, [popRouteWhenReady]);
 
+  // Give the controller this host's show/hide function once, and remove it when the host goes
+  // away. useEffect = runs after the screen is drawn; the function it returns cleans up.
   useEffect(
     () => quoteInfoLaunchController.registerVisualApplier(
       writeQuoteInfoLaunchDestinationNow,
@@ -157,43 +227,55 @@ export function QuoteInfoLaunchHost() {
     [],
   );
 
+  // A new launch has shown the shell: allow Back again.
   useEffect(() => {
     if (snapshot.visible) {
       backInFlightRef.current = false;
     }
   }, [snapshot.visible, snapshot.revision]);
 
+  // When the host goes away, stop the Back guard timer.
   useEffect(() => () => {
     if (backGuardTimerRef.current) {
       clearTimeout(backGuardTimerRef.current);
     }
   }, []);
 
+  // Android hardware back button.
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      // A Back is already running: swallow this press.
       if (backInFlightRef.current) {
         return true;
       }
+      // No shell on screen: let the app handle Back normally.
       if (!quoteInfoLaunchController.isVisible()) {
         return false;
       }
+      // Shell on screen: close it and tell Android the press was handled.
       closeLaunch();
       return true;
     });
     return () => subscription.remove();
   }, [closeLaunch]);
 
+  // Which shell is live. Only the active shell receives live prices and draws its full body.
   // Shell headers stay mounted for the prepared symbol. `active` gates both
   // live ticks and the larger preview body, which is removed again on hide.
   const propertiesActive = snapshot.visible && snapshot.destination === 'properties';
   const statisticsActive = snapshot.visible && snapshot.destination === 'market-statistics';
 
+  // The outer layer covering the whole app. Touch and screen-reader access follow the "visible"
+  // flag, and the animated values give the instant UI-thread show/hide.
   return (
     <Animated.View
       animatedProps={hostAnimatedProps}
+      // React-side copies of the visibility: touches and screen readers are only allowed while a
+      // shell is shown.
       pointerEvents={snapshot.visible ? 'auto' : 'none'}
       accessibilityElementsHidden={!snapshot.visible}
       importantForAccessibility={snapshot.visible ? 'auto' : 'no-hide-descendants'}
+      // Full-screen position, the UI-thread show/hide style, and a higher level while visible.
       style={[
         styles.hostRoot,
         hostAnimatedStyle,
@@ -201,6 +283,7 @@ export function QuoteInfoLaunchHost() {
       ]}
       testID="quote-info-launch-host"
     >
+      {/* Properties layer with its shell. */}
       <Animated.View
         animatedProps={propertiesAnimatedProps}
         pointerEvents={propertiesActive ? 'auto' : 'none'}
@@ -209,6 +292,8 @@ export function QuoteInfoLaunchHost() {
         style={[styles.layer, propertiesAnimatedStyle]}
         testID="quote-info-launch-animated-host"
       >
+        {/* The Properties shell: the prepared symbol, Back closes the launch. The label names the
+            Back tap in the speed measurements. */}
         <QuoteInfoLaunchShell
           active={propertiesActive}
           destination="properties"
@@ -218,6 +303,7 @@ export function QuoteInfoLaunchHost() {
         />
       </Animated.View>
 
+      {/* Market Statistics layer with its shell. */}
       <Animated.View
         animatedProps={statisticsAnimatedProps}
         pointerEvents={statisticsActive ? 'auto' : 'none'}
@@ -225,6 +311,7 @@ export function QuoteInfoLaunchHost() {
         importantForAccessibility={statisticsActive ? 'auto' : 'no-hide-descendants'}
         style={[styles.layer, statisticsAnimatedStyle]}
       >
+        {/* The Market Statistics shell. */}
         <QuoteInfoLaunchShell
           active={statisticsActive}
           destination="market-statistics"
@@ -237,7 +324,10 @@ export function QuoteInfoLaunchHost() {
   );
 }
 
+// Styles for the host.
 const styles = StyleSheet.create({
+  // The outer layer fills the whole screen. Its stacking level puts it above normal route screens
+  // but below the action sheet and the register launch host.
   hostRoot: {
     ...StyleSheet.absoluteFillObject,
     // Root sibling of Stack — above route screens, below ActionSheet (9999)
@@ -245,10 +335,12 @@ const styles = StyleSheet.create({
     elevation: 47,
     zIndex: 47,
   },
+  // A slightly higher stacking level while a shell is visible.
   hostVisible: {
     elevation: 49,
     zIndex: 49,
   },
+  // Each shell layer fills the whole host.
   layer: {
     ...StyleSheet.absoluteFillObject,
   },

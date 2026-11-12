@@ -1,3 +1,20 @@
+// =============================================================================
+// FILE: chartTradeInteractionUtils.test.ts
+//
+// Tests for chartTradeInteractionUtils.ts and a few related pieces of the Chart screen's trading
+// UI. These are the small rules behind:
+// - the draft SL/TP guide lines (stop loss / take profit) placed on a new trade;
+// - the lot field in the chart footer (lot = trade size): typing, plus/minus arrows ("chevrons"),
+//   the lot picker with ranges such as +0.01, +0.1, +0.5;
+// - where the footer trade row and lot editor sit when the phone keyboard opens, on Android and
+//   iOS (they behave differently);
+// - the SL/TP trade sheet on the chart: its height, top position, handle, header and body;
+// - when the chart tap menu (radial menu) may open, and when the bottom tab bar hides.
+// How it checks: most tests run the real helper functions with sample numbers and compare the
+// result. Some tests read component source files as text and search them with regular expressions.
+// =============================================================================
+
+// Test tools, file reading helpers, the SL/TP guide price helper and the helpers under test.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -32,14 +49,22 @@ import {
   shouldShowChartTradeSheetHeader,
 } from './chartTradeInteractionUtils';
 
+// Sample broker lot limits: minimum 0.01, maximum 1 (or 10 for the wide set), step 0.01.
 const lotBounds = { minVolume: 0.01, maxVolume: 1, stepVolume: 0.01 };
 const wideLotBounds = { minVolume: 0.01, maxVolume: 10, stepVolume: 0.01 };
+// Helper: the labels of the lot picker values for a selected range (in steps of 0.01), starting
+// from the smallest lot for increase or the largest for decrease, so no limit cuts the list.
 const activeLotRangeLabels = (selectedMultiplier: number, mode: 'increase' | 'decrease' = 'increase') =>
   buildFooterLotPickerValues(mode === 'increase' ? 0.01 : 10, mode, wideLotBounds, selectedMultiplier)
     .map((option: any) => option.label);
+// Helper: read a project file as text (paths are relative to the project folder).
 const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
 
+// When the user turns on SL or TP for a new trade, the draft line starts at a price the user can
+// see on the chart, on the correct side of the entry.
 test('new SL/TP preview prices stay inside the visible BTC range for buy and sell', () => {
+  // A visible BTC price range, an entry price, and a helper that asks for the draft price with a
+  // default distance of 350 points.
   const visibleRange = { from: 62391.71, to: 62617.34 };
   const entryPrice = 62563.76;
   const roundPrice = (value: number) => Number(value.toFixed(2));
@@ -59,6 +84,8 @@ test('new SL/TP preview prices stay inside the visible BTC range for buy and sel
   const sellSl = resolvePrice('sl', 'sell');
   const sellTp = resolvePrice('tp', 'sell');
 
+  // All four drafts are inside the visible range. Buy: SL below entry, TP above. Sell: the
+  // opposite.
   for (const price of [buySl, buyTp, sellSl, sellTp]) {
     assert.ok(price > visibleRange.from && price < visibleRange.to);
   }
@@ -66,6 +93,8 @@ test('new SL/TP preview prices stay inside the visible BTC range for buy and sel
   assert.ok(sellSl > entryPrice && sellTp < entryPrice);
 });
 
+// The draft line is not placed in the top 15% of the visible range, where its label would be
+// hidden under the chart header.
 test('new SL/TP preview labels reserve the chart header and sheet edge bands', () => {
   const visibleRange = { from: 62461.45, to: 62641.38 };
   const entryPrice = 62605.46;
@@ -84,6 +113,8 @@ test('new SL/TP preview labels reserve the chart header and sheet edge bands', (
   assert.ok(price <= upperSafeBound);
 });
 
+// Without a visible range yet, the draft uses the normal distance (350 points of 0.01 below the
+// entry for a buy SL).
 test('new SL/TP preview price preserves the configured offset until a visible range is available', () => {
   assert.equal(
     resolveVisibleTradeStopPreviewPrice('sl', 62563.76, 'buy', 350, 0.01, null, (value) => Number(value.toFixed(2))),
@@ -91,6 +122,7 @@ test('new SL/TP preview price preserves the configured offset until a visible ra
   );
 });
 
+// When the lot field is confirmed, the text from the confirm event wins over older copies.
 test('resolveFooterLotCommitDraft prefers the latest non-empty override', () => {
   assert.equal(
     resolveFooterLotCommitDraft({
@@ -102,6 +134,7 @@ test('resolveFooterLotCommitDraft prefers the latest non-empty override', () => 
   );
 });
 
+// If the event text is empty, the last typed value (kept in a ref) is used.
 test('resolveFooterLotCommitDraft falls back when the event payload is blank', () => {
   assert.equal(
     resolveFooterLotCommitDraft({
@@ -113,6 +146,7 @@ test('resolveFooterLotCommitDraft falls back when the event payload is blank', (
   );
 });
 
+// Spaces, letters and a double dot are cleaned up before saving.
 test('resolveFooterLotCommitDraft sanitizes invalid characters before commit', () => {
   assert.equal(
     resolveFooterLotCommitDraft({
@@ -124,6 +158,7 @@ test('resolveFooterLotCommitDraft sanitizes invalid characters before commit', (
   );
 });
 
+// Only when every source is empty is the result empty.
 test('resolveFooterLotCommitDraft returns blank only when every source is blank', () => {
   assert.equal(
     resolveFooterLotCommitDraft({
@@ -135,6 +170,8 @@ test('resolveFooterLotCommitDraft returns blank only when every source is blank'
   );
 });
 
+// On iOS the number keyboard has no Done key, so the lot field gets an "Apply" bar above the
+// keyboard. The Chart screen retries focusing the field up to 8 times.
 test('chart footer lot editor has an iOS Apply accessory and stable focus retry', () => {
   const tradeButtonsSource = readSource('src/features/chart/components/ChartTradeButtonsFeature/ChartTradeButtonsFeature.tsx');
   const chartScreenSource = readSource('src/features/chart/ChartScreen.native.tsx');
@@ -151,39 +188,48 @@ test('chart footer lot editor has an iOS Apply accessory and stable focus retry'
   assert.match(chartScreenSource, /const maxAttempts = 8/);
 });
 
+// The quick Buy/Sell buttons always use the fixed buy and sell colors and white price text. They
+// do not flash or animate on price changes, and update the price up to every 16 ms.
 test('chart quick trade buttons keep semantic side colors and terminal prices stable while quotes update', () => {
   const tradeButtonsSource = readSource('src/features/chart/components/ChartTradeButtonsFeature/ChartTradeButtonsFeature.tsx');
   const quoteSource = readSource('src/features/chart/components/ChartTradeButtonsFeature/quoteFallback.ts');
   const chartScreenSource = readSource('src/features/chart/ChartScreen.native.tsx');
+  // Cut out the price text component.
   const priceTextSource = tradeButtonsSource.slice(
     tradeButtonsSource.indexOf('const ChartTradeButtonPriceText = React.memo'),
     tradeButtonsSource.indexOf('export const ChartTradeButtons = React.memo'),
   );
 
+  // The Chart screen passes the theme's buy (blue) and sell colors; the tiles use them directly.
   assert.match(chartScreenSource, /const BLUE = T\.trading\.buy\.primary/);
   assert.match(chartScreenSource, /buyColor=\{BLUE\}/);
   assert.match(chartScreenSource, /sellColor=\{T\.trading\.sell\.primary\}/);
   assert.match(tradeButtonsSource, /const sellTileColor = sellColor;/);
   assert.match(tradeButtonsSource, /const buyTileColor = buyColor;/);
+  // No old code that compared with the previous price or changed colors by direction.
   assert.doesNotMatch(tradeButtonsSource, /previousBidRef|previousAskRef|sellTileVisual|buyTileVisual/);
   assert.doesNotMatch(quoteSource, /resolveChartTradeButtonPriceColor|direction = 'up'|direction = 'down'/);
   assert.doesNotMatch(tradeButtonsSource, /ChartTradeButtonPriceFlash|Animated\.View/);
+  // Price update interval, white text, a memoized price text that splits the price for styling.
   assert.match(tradeButtonsSource, /const TRADE_BUTTON_QUOTE_COMMIT_INTERVAL_MS = 16/);
   assert.match(tradeButtonsSource, /const TRADE_BUTTON_PRICE_TEXT_COLOR = '#FFFFFF'/);
   assert.match(tradeButtonsSource, /const ChartTradeButtonPriceText = React\.memo/);
   assert.match(tradeButtonsSource, /splitFormattedChartTradePrice\(text\)/);
   assert.match(tradeButtonsSource, /baseStyles\.actionBtnPriceTrailingText/);
+  // The price text has no animation or flash code, and is always fully visible.
   assert.doesNotMatch(
     priceTextSource,
     /Animated|Easing|previousTextRef|flashProgress|flashColor|setFlashColor|TRADE_BUTTON_PRICE_(?:UP|DOWN)_FLASH|TRADE_BUTTON_PRICE_FLASH_MS/,
   );
   assert.match(priceTextSource, /<Text[\s\S]*color: TRADE_BUTTON_PRICE_TEXT_COLOR,[\s\S]*opacity: 1/);
+  // Sell shows the bid and Buy shows the ask, and each button has its side color as background.
   assert.match(tradeButtonsSource, /<ChartTradeButtonPriceText text=\{formattedBid\} testID="chart-trade-sell-price-text" compact=\{compactPane\} \/>/);
   assert.match(tradeButtonsSource, /<ChartTradeButtonPriceText text=\{formattedAsk\} testID="chart-trade-buy-price-text" compact=\{compactPane\} \/>/);
   assert.match(tradeButtonsSource, /baseStyles\.chartTradeMarketActionButton,\s*\{ backgroundColor: sellColor \}/);
   assert.match(tradeButtonsSource, /baseStyles\.chartTradeMarketActionButton,\s*\{ backgroundColor: buyColor \}/);
 });
 
+// The floating lot editor sits right on the keyboard, with no extra gap added.
 test('chart footer floating lot dock does not add an extra iOS keyboard gap', () => {
   const chartTradeFeatureSource = readSource('src/features/chart/components/ChartTradeFeature.tsx');
 
@@ -191,6 +237,8 @@ test('chart footer floating lot dock does not add an extra iOS keyboard gap', ()
   assert.doesNotMatch(chartTradeFeatureSource, /footerTradeRowKeyboardOffset \+ tradeFooterDockEditGap/);
 });
 
+// While the lot editor floats above the keyboard, an empty block keeps the normal footer row
+// height, so the layout behind it does not jump.
 test('chart footer keeps inline row height reserved while iOS floating lot dock is active', () => {
   const chartTradeFeatureSource = readSource('src/features/chart/components/ChartTradeFeature.tsx');
 
@@ -200,6 +248,7 @@ test('chart footer keeps inline row height reserved while iOS floating lot dock 
   assert.match(chartTradeFeatureSource, /<View pointerEvents="none" style=\{INLINE_FOOTER_TRADE_ROW_RESERVE_STYLE\} \/>/);
 });
 
+// At the minimum lot, only the minus arrow is disabled.
 test('resolveFooterLotChevronState disables only lot decrease at the minimum volume', () => {
   assert.deepEqual(
     resolveFooterLotChevronState({
@@ -215,6 +264,7 @@ test('resolveFooterLotChevronState disables only lot decrease at the minimum vol
   );
 });
 
+// Same inputs as the test above: at the minimum lot the minus arrow stays disabled.
 test('resolveFooterLotChevronState keeps lot decrease disabled at the minimum when picker exists', () => {
   assert.deepEqual(
     resolveFooterLotChevronState({
@@ -230,6 +280,7 @@ test('resolveFooterLotChevronState keeps lot decrease disabled at the minimum wh
   );
 });
 
+// At the maximum lot, only the plus arrow is disabled.
 test('resolveFooterLotChevronState disables only lot increase at the maximum volume', () => {
   assert.deepEqual(
     resolveFooterLotChevronState({
@@ -245,6 +296,7 @@ test('resolveFooterLotChevronState disables only lot increase at the maximum vol
   );
 });
 
+// Same inputs as the test above: at the maximum lot the plus arrow stays disabled.
 test('resolveFooterLotChevronState keeps lot increase disabled at the maximum when picker exists', () => {
   assert.deepEqual(
     resolveFooterLotChevronState({
@@ -260,6 +312,7 @@ test('resolveFooterLotChevronState keeps lot increase disabled at the maximum wh
   );
 });
 
+// Between the limits both arrows work.
 test('resolveFooterLotChevronState keeps both lot chevrons enabled between min and max', () => {
   assert.deepEqual(
     resolveFooterLotChevronState({
@@ -275,6 +328,7 @@ test('resolveFooterLotChevronState keeps both lot chevrons enabled between min a
   );
 });
 
+// When a lot picker exists, an arrow press opens the picker (even if a direct step also exists).
 test('resolveFooterLotChevronPressBehavior restores picker ranges when a lot picker exists', () => {
   assert.equal(
     resolveFooterLotChevronPressBehavior({
@@ -285,6 +339,7 @@ test('resolveFooterLotChevronPressBehavior restores picker ranges when a lot pic
   );
 });
 
+// With only a picker, the arrow opens the picker.
 test('resolveFooterLotChevronPressBehavior falls back to the lot picker when no direct step exists', () => {
   assert.equal(
     resolveFooterLotChevronPressBehavior({
@@ -295,6 +350,7 @@ test('resolveFooterLotChevronPressBehavior falls back to the lot picker when no 
   );
 });
 
+// With no picker, the arrow changes the lot by one step.
 test('resolveFooterLotChevronPressBehavior falls back to direct step when no lot picker exists', () => {
   assert.equal(
     resolveFooterLotChevronPressBehavior({
@@ -305,6 +361,7 @@ test('resolveFooterLotChevronPressBehavior falls back to direct step when no lot
   );
 });
 
+// The picker's range buttons for increase are +0.01, +0.1 and +0.5.
 test('buildFooterLotPickerQuickAdjustments shows the expected increase range selectors', () => {
   assert.deepEqual(
     buildFooterLotPickerQuickAdjustments(0.01, 'increase', lotBounds).map((option: any) => option.label),
@@ -312,6 +369,7 @@ test('buildFooterLotPickerQuickAdjustments shows the expected increase range sel
   );
 });
 
+// For decrease they are -0.01, -0.1 and -0.5.
 test('buildFooterLotPickerQuickAdjustments mirrors decrease range selectors with negative labels', () => {
   assert.deepEqual(
     buildFooterLotPickerQuickAdjustments(0.01, 'decrease', lotBounds).map((option: any) => option.label),
@@ -319,6 +377,7 @@ test('buildFooterLotPickerQuickAdjustments mirrors decrease range selectors with
   );
 });
 
+// With the +0.01 range chosen, the values go from +0.01 to +0.1 in steps of 0.01.
 test('buildFooterLotPickerValues shows small positive steps after selecting +0.01', () => {
   assert.deepEqual(
     activeLotRangeLabels(1),
@@ -326,6 +385,7 @@ test('buildFooterLotPickerValues shows small positive steps after selecting +0.0
   );
 });
 
+// With the +0.1 range chosen, the values go from +0.1 to +1 in steps of 0.1.
 test('buildFooterLotPickerValues shows the next positive tenth range after selecting +0.1', () => {
   assert.deepEqual(
     activeLotRangeLabels(10),
@@ -333,6 +393,7 @@ test('buildFooterLotPickerValues shows the next positive tenth range after selec
   );
 });
 
+// With the +0.5 range chosen, the values go from +0.5 to +1 in steps of 0.1.
 test('buildFooterLotPickerValues shows the next positive hundredth range after selecting +0.5', () => {
   assert.deepEqual(
     activeLotRangeLabels(50),
@@ -340,6 +401,7 @@ test('buildFooterLotPickerValues shows the next positive hundredth range after s
   );
 });
 
+// For decrease, the small range goes from -0.01 to -0.1.
 test('buildFooterLotPickerValues mirrors the small range for lot decrease', () => {
   assert.deepEqual(
     activeLotRangeLabels(1, 'decrease'),
@@ -347,6 +409,8 @@ test('buildFooterLotPickerValues mirrors the small range for lot decrease', () =
   );
 });
 
+// A decrease value means "current lot minus that amount": 0.1 minus 0.03 gives 0.07, and 1 minus
+// 0.4 gives 0.6.
 test('buildFooterLotPickerValues commits decrease selections as current lot minus selected amount', () => {
   const smallRange = buildFooterLotPickerValues(0.1, 'decrease', wideLotBounds, 1);
   const minusThreeSteps = smallRange.find((option: any) => option.label === '-0.03');
@@ -361,6 +425,8 @@ test('buildFooterLotPickerValues commits decrease selections as current lot minu
   assert.equal(minusFourTenths.value, 0.6);
 });
 
+// At the minimum lot, the decrease list still shows all labels, but each one keeps the minimum lot
+// (0.01) as its value.
 test('buildFooterLotPickerValues shows the negative ladder even when the current lot is already at minimum', () => {
   const options = buildFooterLotPickerValues(0.01, 'decrease', lotBounds, 1);
 
@@ -374,6 +440,7 @@ test('buildFooterLotPickerValues shows the negative ladder even when the current
   );
 });
 
+// For decrease, the tenth range goes from -0.1 to -1.
 test('buildFooterLotPickerValues mirrors the tenth range for lot decrease', () => {
   assert.deepEqual(
     activeLotRangeLabels(10, 'decrease'),
@@ -381,6 +448,7 @@ test('buildFooterLotPickerValues mirrors the tenth range for lot decrease', () =
   );
 });
 
+// For decrease with -0.5 chosen, the values go from -0.5 to -1.
 test('buildFooterLotPickerValues mirrors the hundredth range for lot decrease after selecting -0.5', () => {
   assert.deepEqual(
     activeLotRangeLabels(50, 'decrease'),
@@ -388,6 +456,7 @@ test('buildFooterLotPickerValues mirrors the hundredth range for lot decrease af
   );
 });
 
+// Choosing +0.2 makes the list start at +0.2 and go up to +1.
 test('buildFooterLotPickerValues lets selected positive values become the next active range', () => {
   assert.deepEqual(
     buildFooterLotPickerValues(0.01, 'increase', wideLotBounds, 20)
@@ -396,6 +465,8 @@ test('buildFooterLotPickerValues lets selected positive values become the next a
   );
 });
 
+// The next five tests: on Android, editing the lot always stays in the normal footer row (no
+// floating copy), whatever the keyboard numbers say. Here: no keyboard numbers yet.
 test('resolveFooterTradeRowState keeps Android lot editing in the inline footer before keyboard metrics arrive', () => {
   assert.deepEqual(
     resolveFooterTradeRowState({
@@ -414,6 +485,7 @@ test('resolveFooterTradeRowState keeps Android lot editing in the inline footer 
   );
 });
 
+// Android, editor still opening, no keyboard numbers yet: stays inline.
 test('resolveFooterTradeRowState keeps Android inline editor in place while keyboard metrics are still opening', () => {
   assert.deepEqual(
     resolveFooterTradeRowState({
@@ -432,6 +504,7 @@ test('resolveFooterTradeRowState keeps Android inline editor in place while keyb
   );
 });
 
+// Android, editor opening, keyboard numbers known: still inline.
 test('resolveFooterTradeRowState keeps Android lot editing inline while the keyboard is opening', () => {
   assert.deepEqual(
     resolveFooterTradeRowState({
@@ -450,6 +523,7 @@ test('resolveFooterTradeRowState keeps Android lot editing inline while the keyb
   );
 });
 
+// Android, the keyboard made the app window smaller ("resized host"): still inline.
 test('resolveFooterTradeRowState keeps Android resized-host lot editing in the inline footer', () => {
   assert.deepEqual(
     resolveFooterTradeRowState({
@@ -469,6 +543,7 @@ test('resolveFooterTradeRowState keeps Android resized-host lot editing in the i
   );
 });
 
+// Android, the smaller window already ends at the keyboard top (offset zero): still inline.
 test('resolveFooterTradeRowState keeps Android lot editing inline when the resized window is already docked to the keyboard', () => {
   assert.deepEqual(
     resolveFooterTradeRowState({
@@ -487,6 +562,7 @@ test('resolveFooterTradeRowState keeps Android lot editing inline when the resiz
   );
 });
 
+// On iOS, a focused lot editor shows a floating row at once, before any keyboard numbers arrive.
 test('resolveFooterTradeRowState keeps the iOS floating editor visible without waiting for an Android keyboard event', () => {
   assert.deepEqual(
     resolveFooterTradeRowState({
@@ -505,6 +581,7 @@ test('resolveFooterTradeRowState keeps the iOS floating editor visible without w
   );
 });
 
+// On iOS, the floating row is lifted by the measured part of the keyboard that covers the screen.
 test('resolveFooterTradeRowState uses the measured iOS keyboard overlap for the floating editor', () => {
   assert.deepEqual(
     resolveFooterTradeRowState({
@@ -523,6 +600,7 @@ test('resolveFooterTradeRowState uses the measured iOS keyboard overlap for the 
   );
 });
 
+// On iOS, if that measurement is not ready (zero), the full keyboard height is used.
 test('resolveFooterTradeRowState falls back to iOS keyboard height when dock anchors are not ready', () => {
   assert.deepEqual(
     resolveFooterTradeRowState({
@@ -541,6 +619,7 @@ test('resolveFooterTradeRowState falls back to iOS keyboard height when dock anc
   );
 });
 
+// With the editor closed, there is no floating row, even with the keyboard open.
 test('resolveFooterTradeRowState disables the floating row when the editor is closed', () => {
   assert.deepEqual(
     resolveFooterTradeRowState({
@@ -559,6 +638,8 @@ test('resolveFooterTradeRowState disables the floating row when the editor is cl
   );
 });
 
+// How far from the bottom the floating footer row sits. Android, the keyboard resized the window:
+// only a small lift (12) is needed.
 test('resolveFooterTradeDockBottom keeps Android focused lot editor lifted when the keyboard resizes the host', () => {
   assert.equal(
     resolveFooterTradeDockBottom({
@@ -574,6 +655,7 @@ test('resolveFooterTradeDockBottom keeps Android focused lot editor lifted when 
   );
 });
 
+// Android, the keyboard draws over the window (no resize): lift by the full keyboard height.
 test('resolveFooterTradeDockBottom lifts Android focused lot editor above overlay keyboards', () => {
   assert.equal(
     resolveFooterTradeDockBottom({
@@ -589,6 +671,8 @@ test('resolveFooterTradeDockBottom lifts Android focused lot editor above overla
   );
 });
 
+// Android with an extra avoidance offset given (for the lifted tab bar): that larger value is
+// used.
 test('resolveFooterTradeDockBottom can reserve the lifted tab bar above overlay keyboards', () => {
   assert.equal(
     resolveFooterTradeDockBottom({
@@ -605,6 +689,7 @@ test('resolveFooterTradeDockBottom can reserve the lifted tab bar above overlay 
   );
 });
 
+// A floating row that is not the lot editor uses the reported keyboard offset.
 test('resolveFooterTradeDockBottom keeps normal floating rows on the reported keyboard offset', () => {
   assert.equal(
     resolveFooterTradeDockBottom({
@@ -618,6 +703,7 @@ test('resolveFooterTradeDockBottom keeps normal floating rows on the reported ke
   );
 });
 
+// iOS lot editor: uses the measured keyboard offset.
 test('resolveFooterTradeDockBottom keeps iOS lot editor on the measured keyboard overlap', () => {
   assert.equal(
     resolveFooterTradeDockBottom({
@@ -631,6 +717,7 @@ test('resolveFooterTradeDockBottom keeps iOS lot editor on the measured keyboard
   );
 });
 
+// iOS: the measured overlap (76) wins over the full keyboard height.
 test('resolveFooterTradeDockBottom docks iOS lot editing from measured keyboard overlap', () => {
   assert.equal(
     resolveFooterTradeDockBottom({
@@ -645,6 +732,7 @@ test('resolveFooterTradeDockBottom docks iOS lot editing from measured keyboard 
   );
 });
 
+// iOS with no measured overlap yet: the full keyboard height is used.
 test('resolveFooterTradeDockBottom falls back to iOS keyboard height when offset is still zero', () => {
   assert.equal(
     resolveFooterTradeDockBottom({
@@ -659,6 +747,7 @@ test('resolveFooterTradeDockBottom falls back to iOS keyboard height when offset
   );
 });
 
+// When the footer is shown inline, or the floating row is hidden, there is no lift.
 test('resolveFooterTradeDockBottom returns zero for inline or hidden floating footer states', () => {
   assert.equal(
     resolveFooterTradeDockBottom({
@@ -670,6 +759,7 @@ test('resolveFooterTradeDockBottom returns zero for inline or hidden floating fo
     }),
     0,
   );
+  // Floating row hidden: no lift either.
   assert.equal(
     resolveFooterTradeDockBottom({
       platform: 'android',
@@ -682,6 +772,8 @@ test('resolveFooterTradeDockBottom returns zero for inline or hidden floating fo
   );
 });
 
+// The bottom tab bar hides only when the trade sheet is open and its comment box is focused, so
+// the keyboard has room.
 test('shouldHideChartTabBarForTradeInput hides the bottom menu while the SL/TP comment box is focused', () => {
   assert.equal(
     shouldHideChartTabBarForTradeInput({
@@ -691,6 +783,7 @@ test('shouldHideChartTabBarForTradeInput hides the bottom menu while the SL/TP c
     true,
   );
 
+  // Comment focused but sheet closed, or sheet open but comment not focused: the tab bar stays.
   assert.equal(
     shouldHideChartTabBarForTradeInput({
       showChartTradeSheet: false,
@@ -708,6 +801,8 @@ test('shouldHideChartTabBarForTradeInput hides the bottom menu while the SL/TP c
   );
 });
 
+// Draft SL/TP lines show on the chart when the sheet is folded, not when it is fully expanded (it
+// covers the chart), and also when the sheet is hidden but direct SL/TP protection is on.
 test('chart trade preview stays visible for direct SL/TP while the trade sheet is hidden', () => {
   assert.equal(
     shouldShowChartTradePreviewOnChart({
@@ -725,6 +820,7 @@ test('chart trade preview stays visible for direct SL/TP while the trade sheet i
     false,
   );
 
+  // Sheet hidden: drafts show only while direct protection is on.
   assert.equal(
     shouldShowChartTradePreviewOnChart({
       showChartTradeSheet: false,
@@ -744,7 +840,9 @@ test('chart trade preview stays visible for direct SL/TP while the trade sheet i
   );
 });
 
+// Four taps on the SL/TP toolbar button: open folded, close, open folded, close.
 test('SL/TP toolbar alternates compact open and close on every tap', () => {
+  // Simulate the taps, feeding each result back as the new "visible" state.
   let visible = false;
   const states = ['hidden'];
   const modes = Array.from({ length: 4 }, () => {
@@ -758,7 +856,11 @@ test('SL/TP toolbar alternates compact open and close on every tap', () => {
   assert.deepEqual(states, ['hidden', 'collapsed', 'hidden', 'collapsed', 'hidden']);
 });
 
+// When the sheet is shown above the tab bar ("portal" mode), its host grows by the tab bar height
+// minus the bottom safe area, and the folded sheet is exactly that tall, so it covers the tab bar
+// and starts at the footer divider.
 test('compact Chart sheet replaces only app tabs and starts at the footer divider', () => {
+  // Sample sizes: host 600, tab bar 110, bottom safe area 24.
   const hostHeight = 600;
   const bottomTabBarHeight = 110;
   const safeAreaBottom = 24;
@@ -775,9 +877,11 @@ test('compact Chart sheet replaces only app tabs and starts at the footer divide
     nonPortalHeight: 186,
   });
 
+  // Host 686, folded sheet 86, and the difference is the original host height.
   assert.equal(presentationHostHeight, 686);
   assert.equal(collapsedHeight, 86);
   assert.equal(presentationHostHeight - collapsedHeight, hostHeight);
+  // Without portal mode the host and folded sizes stay as given.
   assert.equal(
     resolveChartTradeSheetPortalHostHeight({
       hostHeight,
@@ -798,6 +902,7 @@ test('compact Chart sheet replaces only app tabs and starts at the footer divide
   );
 });
 
+// The chart tap menu does not open while the lot editor is focused.
 test('chart tap radial menu is suppressed while the footer lot editor is active', () => {
   assert.equal(
     shouldSuppressChartTapMenu({
@@ -812,6 +917,8 @@ test('chart tap radial menu is suppressed while the footer lot editor is active'
   );
 });
 
+// A short block time is set when the lot picker closes. A tap before that time ends (100 is before
+// 150) does not open the chart tap menu, so the closing tap is not taken as a chart tap.
 test('chart tap radial menu is suppressed during the lot picker close tap', () => {
   assert.equal(
     shouldSuppressChartTapMenu({
@@ -826,6 +933,7 @@ test('chart tap radial menu is suppressed during the lot picker close tap', () =
   );
 });
 
+// Once the block time has passed (151 is after 150), the menu may open again.
 test('chart tap radial menu opens only after lot interaction suppression expires', () => {
   assert.equal(
     shouldSuppressChartTapMenu({
@@ -840,6 +948,7 @@ test('chart tap radial menu opens only after lot interaction suppression expires
   );
 });
 
+// With no drawing tool active, a chart tap may open the menu.
 test('chart tap radial menu treats inactive drawing mode as normal chart mode', () => {
   assert.equal(
     shouldSuppressChartTapMenu({
@@ -854,6 +963,7 @@ test('chart tap radial menu treats inactive drawing mode as normal chart mode', 
   );
 });
 
+// With a drawing tool active (here a trend line), taps belong to the tool, so no menu.
 test('chart tap radial menu remains disabled for drawing tools', () => {
   assert.equal(
     shouldSuppressChartTapMenu({
@@ -868,6 +978,8 @@ test('chart tap radial menu remains disabled for drawing tools', () => {
   );
 });
 
+// The tallest the SL/TP sheet may get: host height minus the space kept at the top for the chart
+// toolbar (620 minus 82 gives 538).
 test('resolveChartTradeSheetMaxHeight keeps inline SL/TP sheet below the compact chart toolbar gap', () => {
   assert.equal(
     resolveChartTradeSheetMaxHeight({
@@ -881,6 +993,7 @@ test('resolveChartTradeSheetMaxHeight keeps inline SL/TP sheet below the compact
   );
 });
 
+// A header lift adds room and a visible footer at the bottom takes room (620 plus 72 minus 58).
 test('resolveChartTradeSheetMaxHeight subtracts the inline footer inset so the sheet opens above the footer', () => {
   assert.equal(
     resolveChartTradeSheetMaxHeight({
@@ -894,6 +1007,7 @@ test('resolveChartTradeSheetMaxHeight subtracts the inline footer inset so the s
   );
 });
 
+// In a very small host the result never goes below the folded sheet height.
 test('resolveChartTradeSheetMaxHeight never shrinks below the collapsed height', () => {
   assert.equal(
     resolveChartTradeSheetMaxHeight({
@@ -907,6 +1021,7 @@ test('resolveChartTradeSheetMaxHeight never shrinks below the collapsed height',
   );
 });
 
+// A top gap of 58 keeps the fully open sheet below the toolbar (620 minus 58).
 test('resolveChartTradeSheetMaxHeight keeps expanded SL/TP sheet below the chart toolbar with a visible gap', () => {
   assert.equal(
     resolveChartTradeSheetMaxHeight({
@@ -920,6 +1035,8 @@ test('resolveChartTradeSheetMaxHeight keeps expanded SL/TP sheet below the chart
   );
 });
 
+// The sheet host starts at 70 but the header ends at 194, so the sheet keeps 124 free at its top
+// and starts right under the toolbar.
 test('resolveChartTradeSheetTopInset keeps compact SL/TP sheet below the toolbar when its host overlaps the header', () => {
   assert.equal(
     resolveChartTradeSheetTopInset({
@@ -933,6 +1050,7 @@ test('resolveChartTradeSheetTopInset keeps compact SL/TP sheet below the toolbar
   );
 });
 
+// If the host already starts at the header end, no extra space is kept.
 test('resolveChartTradeSheetTopInset aligns to the divider when the compact host already starts below the toolbar', () => {
   assert.equal(
     resolveChartTradeSheetTopInset({
@@ -946,10 +1064,13 @@ test('resolveChartTradeSheetTopInset aligns to the divider when the compact host
   );
 });
 
+// For both host positions, the top of the fully open sheet lands exactly on the toolbar divider
+// line.
 test('compact SL/TP max height places the expanded sheet exactly on the toolbar divider', () => {
   const dividerY = 194;
   const hostHeight = 620;
 
+  // Work out the top space and the maximum height, then check where the sheet's top edge ends up.
   for (const hostTopOffset of [70, dividerY]) {
     const topInset = resolveChartTradeSheetTopInset({
       isFullscreen: false,
@@ -970,6 +1091,7 @@ test('compact SL/TP max height places the expanded sheet exactly on the toolbar 
   }
 });
 
+// In full-screen chart mode, the top space is the toolbar height plus the gap (92 plus 10).
 test('resolveChartTradeSheetTopInset preserves fullscreen toolbar offsets without compact overlap math', () => {
   assert.equal(
     resolveChartTradeSheetTopInset({
@@ -983,6 +1105,7 @@ test('resolveChartTradeSheetTopInset preserves fullscreen toolbar offsets withou
   );
 });
 
+// Both the top gap and a visible footer are taken off (620 minus 58 minus 58).
 test('resolveChartTradeSheetMaxHeight reserves both the chart heading gap and visible trade footer', () => {
   assert.equal(
     resolveChartTradeSheetMaxHeight({
@@ -996,6 +1119,8 @@ test('resolveChartTradeSheetMaxHeight reserves both the chart heading gap and vi
   );
 });
 
+// In the compact layout the open sheet is not lifted over the toolbar, so its maximum height stays
+// host minus top gap.
 test('resolveChartTradeSheetHeaderLift does not lift expanded SL/TP sheet into the compact toolbar', () => {
   assert.equal(
     resolveChartTradeSheetHeaderLift({
@@ -1017,6 +1142,7 @@ test('resolveChartTradeSheetHeaderLift does not lift expanded SL/TP sheet into t
   );
 });
 
+// In full-screen mode the sheet is not lifted over the top toolbar either.
 test('resolveChartTradeSheetHeaderLift does not move fullscreen sheet into the status toolbar', () => {
   assert.equal(
     resolveChartTradeSheetHeaderLift({
@@ -1028,6 +1154,9 @@ test('resolveChartTradeSheetHeaderLift does not move fullscreen sheet into the s
   );
 });
 
+// While a field in the sheet is focused (keyboard open), the host keeps its height whether the
+// layout says smaller or bigger, so the sheet does not jump. When not frozen, the new height is
+// used.
 test('resolveChartTradeSheetHostHeight freezes both shrink and growth while sheet input is focused', () => {
   assert.equal(
     resolveChartTradeSheetHostHeight({
@@ -1045,6 +1174,7 @@ test('resolveChartTradeSheetHostHeight freezes both shrink and growth while shee
     }),
     620,
   );
+  // Not frozen: the new, bigger height is taken.
   assert.equal(
     resolveChartTradeSheetHostHeight({
       currentHostHeight: 620,
@@ -1055,6 +1185,8 @@ test('resolveChartTradeSheetHostHeight freezes both shrink and growth while shee
   );
 });
 
+// The touch area of the folded sheet is only as tall as the folded sheet, so it does not block
+// taps on the chart above it. When fully open it uses the maximum height.
 test('resolveChartTradeSheetFrameHeight keeps collapsed SL/TP sheet touch frame compact', () => {
   assert.equal(
     resolveChartTradeSheetFrameHeight({
@@ -1074,6 +1206,8 @@ test('resolveChartTradeSheetFrameHeight keeps collapsed SL/TP sheet touch frame 
   );
 });
 
+// How much of the keyboard covers our view. Android: the keyboard top (544) is above the view
+// bottom (620), so 76 is covered.
 test('resolveKeyboardDockOffset prefers real keyboard overlap from screenY on Android', () => {
   assert.equal(
     resolveKeyboardDockOffset({
@@ -1088,6 +1222,7 @@ test('resolveKeyboardDockOffset prefers real keyboard overlap from screenY on An
   );
 });
 
+// Android without position data: keyboard height minus the bottom safe area.
 test('resolveKeyboardDockOffset falls back to keyboard height minus safe bottom on Android', () => {
   assert.equal(
     resolveKeyboardDockOffset({
@@ -1102,6 +1237,7 @@ test('resolveKeyboardDockOffset falls back to keyboard height minus safe bottom 
   );
 });
 
+// iOS with position data: the same overlap rule (76).
 test('resolveKeyboardDockOffset uses real keyboard overlap from screenY on iOS', () => {
   assert.equal(
     resolveKeyboardDockOffset({
@@ -1116,6 +1252,7 @@ test('resolveKeyboardDockOffset uses real keyboard overlap from screenY on iOS',
   );
 });
 
+// iOS without position data: the full keyboard height.
 test('resolveKeyboardDockOffset falls back to full keyboard height on iOS without frame geometry', () => {
   assert.equal(
     resolveKeyboardDockOffset({
@@ -1130,6 +1267,8 @@ test('resolveKeyboardDockOffset falls back to full keyboard height on iOS withou
   );
 });
 
+// Android after the window was resized: the view already ends at the keyboard top, so nothing is
+// covered.
 test('resolveKeyboardDockOffset returns zero when the resized Android container already ends at the keyboard top', () => {
   assert.equal(
     resolveKeyboardDockOffset({
@@ -1144,6 +1283,8 @@ test('resolveKeyboardDockOffset returns zero when the resized Android container 
   );
 });
 
+// An old view bottom (800) from before the resize is limited to the new window height (544), so
+// the result is zero, not a wrong large lift.
 test('resolveKeyboardDockOffset clamps stale Android container geometry to the current resized window height', () => {
   assert.equal(
     resolveKeyboardDockOffset({
@@ -1158,6 +1299,8 @@ test('resolveKeyboardDockOffset clamps stale Android container geometry to the c
   );
 });
 
+// Android "adjust resize" mode makes the app window smaller when the keyboard opens. A big shrink
+// of the chart host (620 to 430) means the window was resized.
 test('resolveKeyboardResizesHost detects Android adjustResize from the measured chart host shrink', () => {
   assert.equal(
     resolveKeyboardResizesHost({
@@ -1172,6 +1315,7 @@ test('resolveKeyboardResizesHost detects Android adjustResize from the measured 
   );
 });
 
+// A small change (620 to 590) is not taken as a resize.
 test('resolveKeyboardResizesHost ignores small layout changes while the Android keyboard is open', () => {
   assert.equal(
     resolveKeyboardResizesHost({
@@ -1186,23 +1330,28 @@ test('resolveKeyboardResizesHost ignores small layout changes while the Android 
   );
 });
 
+// The sheet header shows when folded and hides when fully open.
 test('chart trade sheet header hides only in expanded mode', () => {
   assert.equal(shouldShowChartTradeSheetHeader({ chartTradeSheetMode: 'collapsed' }), true);
   assert.equal(shouldShowChartTradeSheetHeader({ chartTradeSheetMode: 'expanded' }), false);
 });
 
+// The grab handle (the small bar used to drag the sheet) shows when folded or open, not hidden.
 test('chart trade sheet grab handle stays visible while the sheet is open', () => {
   assert.equal(shouldShowChartTradeSheetHandle({ chartTradeSheetMode: 'collapsed' }), true);
   assert.equal(shouldShowChartTradeSheetHandle({ chartTradeSheetMode: 'expanded' }), true);
   assert.equal(shouldShowChartTradeSheetHandle({ chartTradeSheetMode: 'hidden' }), false);
 });
 
+// The sheet's full body is drawn only when fully open, which keeps the folded sheet light.
 test('chart trade sheet body renders only after expanding from compact SL/TP mode', () => {
   assert.equal(shouldRenderChartTradeSheetBody({ chartTradeSheetMode: 'collapsed' }), false);
   assert.equal(shouldRenderChartTradeSheetBody({ chartTradeSheetMode: 'expanded' }), true);
   assert.equal(shouldRenderChartTradeSheetBody({ chartTradeSheetMode: 'hidden' }), false);
 });
 
+// For Market Execution, the sheet hides its own Buy/Sell buttons while the footer (which already
+// has them) stays visible. Without the footer, or for a pending order type, they are shown.
 test('chart trade sheet hides duplicated market execution buttons when the compact footer stays mounted', () => {
   assert.equal(
     shouldShowChartTradeSheetMarketExecutionButtons({
@@ -1211,6 +1360,7 @@ test('chart trade sheet hides duplicated market execution buttons when the compa
     }),
     false,
   );
+  // Footer not visible: the sheet shows its own buttons.
   assert.equal(
     shouldShowChartTradeSheetMarketExecutionButtons({
       chartTradeOrderType: 'Market Execution',
@@ -1218,6 +1368,7 @@ test('chart trade sheet hides duplicated market execution buttons when the compa
     }),
     true,
   );
+  // A pending order type (Buy Limit) always shows the sheet's buttons.
   assert.equal(
     shouldShowChartTradeSheetMarketExecutionButtons({
       chartTradeOrderType: 'Buy Limit',

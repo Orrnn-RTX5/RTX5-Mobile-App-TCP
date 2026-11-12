@@ -1,3 +1,26 @@
+// =============================================================================
+// FILE: chartOverlays.test.ts
+//
+// Tests for chartOverlays.ts, which builds the "overlay payload": the list of trade lines, labels
+// and markers that the app sends to the chart WebView to draw on top of the candles. Overlays
+// include: the entry line of each open position (an open trade), its SL/TP lines (stop loss / take
+// profit), pending order lines (orders waiting for a price), and markers (small arrows or pattern
+// signs on candles). How it checks: it runs the real builder functions with sample candles and
+// positions and checks the lines it returns: ids, prices, colors, line style, label texts and drag
+// keys. Rules protected here:
+// - entry lines sit at the exact broker entry price and use the buy or sell color;
+// - symbol names with broker suffixes (EURUSDm, GBP/USD, XAUUSDpro...) still match the chart;
+// - SL/TP labels show the expected profit/loss with the right sign, while their colors depend only
+//   on the line type (SL red, TP green);
+// - closed positions disappear at once, together with their SL/TP;
+// - profit labels use the same P/L the Trade screen shows (from the server);
+// - live label updates change only the text, never the line position or style;
+// - the "show on chart" switches hide buy trades, sell trades or SL/TP levels;
+// - many positions at the same price each keep their own line.
+// =============================================================================
+
+// Test tools, the overlay functions under test, the pending order line builder, the order type,
+// and the helper that merges position updates (used to simulate an SL/TP hit).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -16,6 +39,8 @@ import { buildPendingOrderLines } from './chartOverlays/lineBuilders';
 import type { LoginOrder } from '../../api/orders';
 import { buildMergedPositions } from '../../state/positionsState.helpers';
 
+// A full set of chart colors. Trade open color, TP color and stop-out (SL) color are the ones most
+// checks look at.
 const TEST_CHART_COLORS = {
   background: '#000000',
   foreground: '#94A3B8',
@@ -31,6 +56,7 @@ const TEST_CHART_COLORS = {
   tradeStopOut: '#DC2626',
 } as const;
 
+// Forty one-minute sample candles with slowly rising prices, alternating up and down candles.
 const candles: ChartOverlayCandle[] = Array.from({ length: 40 }, (_, index) => {
   const open = 1.1 + index * 0.001;
   const close = open + (index % 2 === 0 ? 0.0004 : -0.0002);
@@ -44,9 +70,13 @@ const candles: ChartOverlayCandle[] = Array.from({ length: 40 }, (_, index) => {
   };
 });
 
+// "Show on chart" settings with everything on, and with everything off.
 const BOTH_SIDES = { buyTrade: true, sellTrade: true, slTpLevels: true } as const;
 const NO_SIDES = { buyTrade: false, sellTrade: false, slTpLevels: false } as const;
 
+// For a buy and for a sell position: the entry line is at the exact broker entry price (even
+// though the current price is far away), dashed, in the side color (trade open color for buy, sell
+// color for sell), and tied to the position id so it can be controlled.
 test('BUY and SELL entry controls use a side-colored dotted line at the exact broker entry, independently of live price', () => {
   for (const side of ['buy', 'sell'] as const) {
     const payload = buildChartOverlayPayload({
@@ -65,7 +95,10 @@ test('BUY and SELL entry controls use a side-colored dotted line at the exact br
   }
 });
 
+// Brokers add endings to symbol names. All these variants must reduce to the plain name, so a
+// position on "EURUSDm" still shows on the "EURUSD" chart.
 test('normalizeChartOverlaySymbol strips broker suffix variants consistently', () => {
+  // Suffixes after a dot, underscore or slash, short letter endings, and extra spaces.
   // Separator-based suffixes
   assert.equal(normalizeChartOverlaySymbol('EURUSDm'), 'EURUSD');
   assert.equal(normalizeChartOverlaySymbol('EURUSD.c'), 'EURUSD');
@@ -73,6 +106,7 @@ test('normalizeChartOverlaySymbol strips broker suffix variants consistently', (
   assert.equal(normalizeChartOverlaySymbol('GBP/USD'), 'GBPUSD');
   assert.equal(normalizeChartOverlaySymbol(' GBP / USD.c '), 'GBPUSD');
 
+  // Longer endings glued to the name (pro, std, micro, raw, cent...), also on indices and oil.
   // Concatenated broker suffixes (NO separator)
   assert.equal(normalizeChartOverlaySymbol('GBPUSDpro'), 'GBPUSD');
   assert.equal(normalizeChartOverlaySymbol('GBPUSDe'), 'GBPUSD');
@@ -89,13 +123,18 @@ test('normalizeChartOverlaySymbol strips broker suffix variants consistently', (
   assert.equal(normalizeChartOverlaySymbol('USOILm'), 'USOIL');
   assert.equal(normalizeChartOverlaySymbol('SPX500pro'), 'SPX500');
 
+  // Plain names stay as they are.
   // Plain symbols (no suffix)
   assert.equal(normalizeChartOverlaySymbol('GBPUSD'), 'GBPUSD');
   assert.equal(normalizeChartOverlaySymbol('XAUUSD'), 'XAUUSD');
   assert.equal(normalizeChartOverlaySymbol('BTCUSD'), 'BTCUSD');
 });
 
+// The main case: a EURUSD buy with SL and TP on the EURUSD chart, plus a GBPUSD sell that must not
+// appear there.
 test('buildChartOverlayPayload maps open positions for the chart symbol with their SL/TP', () => {
+  // The builder input: chart symbol, candles, two positions (the first with a broker suffix),
+  // colors and visibility settings.
   const input: Parameters<typeof buildChartOverlayPayload>[0] = {
     chartSymbol: 'EURUSD',
     candles,
@@ -130,6 +169,7 @@ test('buildChartOverlayPayload maps open positions for the chart symbol with the
     liveAccount: null,
     showOnChart: BOTH_SIDES,
   };
+  // Build once with SL/TP dragging allowed (the broker supports changing them).
   const payload = buildChartOverlayPayload({
     accountCurrency: 'USD',
     ...input,
@@ -141,6 +181,8 @@ test('buildChartOverlayPayload maps open positions for the chart symbol with the
     payload.priceLines.map((line: any) => line.id).sort(),
     ['sl-1', 'open-1', 'tp-1'].sort(),
   );
+  // The entry line: thin, dashed, in the trade open color, with the label "BUY 0.20" and the
+  // profit "+42.00 USD", placed on the line itself.
   const openLine = payload.priceLines.find((line: any) => line.id === 'open-1');
   assert.equal(openLine?.lineWidth, 1);
   assert.equal(openLine?.lineStyle, CHART_LINE_STYLE.Dashed);
@@ -151,6 +193,7 @@ test('buildChartOverlayPayload maps open positions for the chart symbol with the
   assert.equal(openLine?.labelSideColor, TEST_CHART_COLORS.tradeOpen);
   assert.equal(openLine?.labelValueColor, TEST_CHART_COLORS.tradeOpen);
   assert.equal(openLine?.labelPlacement, 'line');
+  // The SL and TP lines are thin with labels on the line. TP text is green, SL text is red.
   assert.equal(payload.priceLines.find((line: any) => line.id === 'tp-1')?.lineWidth, 1);
   assert.equal(payload.priceLines.find((line: any) => line.id === 'sl-1')?.lineWidth, 1);
   assert.equal(payload.priceLines.find((line: any) => line.id === 'tp-1')?.labelPlacement, 'line');
@@ -163,12 +206,15 @@ test('buildChartOverlayPayload maps open positions for the chart symbol with the
     payload.priceLines.find((line: any) => line.id === 'sl-1')?.labelValueColor,
     TEST_CHART_COLORS.tradeStopOut,
   );
+  // With dragging allowed, SL and TP get drag keys that name the position and the level.
   assert.equal(payload.priceLines.find((line: any) => line.id === 'tp-1')?.dragKey, buildChartPositionStopDragKey('1', 'tp'));
   assert.equal(payload.priceLines.find((line: any) => line.id === 'sl-1')?.dragKey, buildChartPositionStopDragKey('1', 'sl'));
+  // One entry marker: an up arrow at the entry price (it is a buy).
   assert.equal(payload.markers.length, 1);
   assert.equal(payload.markers[0].price, 1.11111);
   assert.equal(payload.markers[0].shape, 'arrowUp');
 
+  // Built again without permission to drag: SL and TP get no drag keys.
   const lockedPayload = buildChartOverlayPayload(input);
   assert.equal(
     lockedPayload.priceLines.find((line: any) => line.id === 'tp-1')?.dragKey,
@@ -180,7 +226,12 @@ test('buildChartOverlayPayload maps open positions for the chart symbol with the
   );
 });
 
+// The SL/TP label shows what the user would win or lose if that level is hit, plus the distance in
+// points. An SL is not always a loss: if it was moved past the entry, it locks in a profit. The
+// sign must follow the side (buy or sell) and where the level is compared to the entry.
 test('SL/TP projected labels use the position side instead of assuming every SL loses', () => {
+  // Buy with SL above the entry: profit (+). Buy with SL below: loss (-). For a sell it is the
+  // other way round.
   assert.equal(
     formatTpSlOverlayLabel('sl', 'XAUUSD', 'buy', 4053.25, 4057.76, 0.01),
     'SL, + 4.51, 451 points',
@@ -199,6 +250,8 @@ test('SL/TP projected labels use the position side instead of assuming every SL 
   );
 });
 
+// SL and TP keep their own colors (SL red, TP green) even when their expected profit sign is the
+// unusual one. The color shows what the line is; the text shows the money.
 test('SL/TP protection colors stay type-owned when their projected P/L signs are inverted', () => {
   const payload = buildChartOverlayPayload({
     accountCurrency: 'USD',
@@ -227,6 +280,8 @@ test('SL/TP protection colors stay type-owned when their projected P/L signs are
     showOnChart: BOTH_SIDES,
   });
 
+  // The SL here shows a profit but stays red in all its parts; the TP shows a loss but stays
+  // green.
   const slLine = payload.priceLines.find((line) => line.id === 'sl-inverted-protection');
   const tpLine = payload.priceLines.find((line) => line.id === 'tp-inverted-protection');
 
@@ -241,6 +296,9 @@ test('SL/TP protection colors stay type-owned when their projected P/L signs are
   assert.equal(tpLine?.labelValueColor, TEST_CHART_COLORS.tradeTpSl);
 });
 
+// A pending "buy stop limit" order with SL and TP. A stop limit order has two prices: the stop
+// price that triggers it and the limit price used after that. Its stop-limit line, SL line and TP
+// line must each have the label placed on the line.
 test('buildPendingOrderLines anchors pending SL, TP, and stop-limit labels to visible guide lines', () => {
   const lines = buildPendingOrderLines(
     [
@@ -265,6 +323,7 @@ test('buildPendingOrderLines anchors pending SL, TP, and stop-limit labels to vi
     '#EF5350',
   );
 
+  // The stop-limit line is at the limit price with the title "BUY STOP LIMIT 0.10".
   const stopLimitLine = lines.find((line) => line.id === 'order-stop-limit-77');
   assert.equal(stopLimitLine?.price, 4148.9);
   assert.equal(stopLimitLine?.title, 'BUY STOP LIMIT 0.10');
@@ -273,6 +332,8 @@ test('buildPendingOrderLines anchors pending SL, TP, and stop-limit labels to vi
   assert.equal(lines.find((line) => line.id === 'order-sl-77')?.labelPlacement, 'line');
 });
 
+// When a position is gone from the open list (for example its TP was hit), its entry line, SL, TP
+// and marker all disappear.
 test('buildChartOverlayPayload drops a position and its SL/TP once it is no longer active', () => {
   const openPosition = {
     id: 'hit-501',
@@ -288,6 +349,7 @@ test('buildChartOverlayPayload drops a position and its SL/TP once it is no long
     tp: 1.116,
   };
 
+  // While open: entry, SL and TP lines.
   const beforeHit = buildChartOverlayPayload({
     accountCurrency: 'USD',
     chartSymbol: 'EURUSD',
@@ -304,6 +366,7 @@ test('buildChartOverlayPayload drops a position and its SL/TP once it is no long
     ['open-hit-501', 'sl-hit-501', 'tp-hit-501'].sort(),
   );
 
+  // After it is gone: nothing is drawn.
   const afterHit = buildChartOverlayPayload({
     accountCurrency: 'USD',
     chartSymbol: 'EURUSD',
@@ -319,7 +382,10 @@ test('buildChartOverlayPayload drops a position and its SL/TP once it is no long
   assert.deepEqual(afterHit.markers, []);
 });
 
+// A server event says one position hit its SL (or TP). Only that position's lines go away; another
+// position on the same symbol keeps all of its lines.
 test('an exact SL or TP hit removes the full matching overlay while preserving a peer position', () => {
+  // The position that gets hit, and a second "peer" position on the same symbol.
   const hitPosition = {
     id: 'hit-601',
     symbol: 'EURUSD',
@@ -341,6 +407,8 @@ test('an exact SL or TP hit removes the full matching overlay while preserving a
     tp: 1.117,
   };
 
+  // For both events: merge the event into the position list the way the app does, then build the
+  // overlays. Only the peer position and its three lines remain.
   for (const event of ['position.sl_hit', 'position.tp_hit']) {
     const remainingPositions = buildMergedPositions(
       [hitPosition, peerPosition],
@@ -368,11 +436,16 @@ test('an exact SL or TP hit removes the full matching overlay while preserving a
   }
 });
 
+// Three positions with live prices given. The labels must show the P/L the server sent for each
+// position (here a made-up 999), not a value worked out by the chart from the live prices. Buy
+// lines use the trade open color; the sell line uses the sell color.
 test('buildChartOverlayPayload updates open position labels from live bid and ask prices', () => {
   const payload = buildChartOverlayPayload({
     accountCurrency: 'USD',
     chartSymbol: 'BTCUSD',
     candles,
+    // Two buys and one sell on BTC. Each has a server P/L of 999 (plus or minus) that does not
+    // match the live prices on purpose, so the test can tell which value the label uses.
     positions: [
       {
         id: 'buy-live',
@@ -413,27 +486,32 @@ test('buildChartOverlayPayload updates open position labels from live bid and as
     ],
     colors: TEST_CHART_COLORS,
     sellColor: '#EF5350',
+    // Live bid and ask (sell and buy prices) given to the builder.
     liveBid: 61025.3,
     liveAsk: 60950,
     liveAccount: null,
     showOnChart: BOTH_SIDES,
   });
 
+  // Lookup tables from line id to title, color and label parts, to keep the checks short.
   const titleById = new Map(payload.priceLines.map((line: any) => [line.id, line.title]));
   const colorById = new Map(payload.priceLines.map((line: any) => [line.id, line.color]));
   const sideTextById = new Map(payload.priceLines.map((line: any) => [line.id, line.labelSideText]));
   const valueTextById = new Map(payload.priceLines.map((line: any) => [line.id, line.labelValueText]));
   const valueColorById = new Map(payload.priceLines.map((line: any) => [line.id, line.labelValueColor]));
 
+  // First buy: server P/L is negative, shown as is.
   assert.equal(titleById.get('open-buy-live'), 'BUY 0.01, -999.00 USD');
   assert.equal(colorById.get('open-buy-live'), TEST_CHART_COLORS.tradeOpen);
   assert.equal(sideTextById.get('open-buy-live'), 'BUY 0.01');
   assert.equal(valueTextById.get('open-buy-live'), '-999.00 USD');
   assert.equal(valueColorById.get('open-buy-live'), TEST_CHART_COLORS.tradeOpen);
+  // Second buy: server P/L is positive, shown as is. The color does not change with profit.
   assert.equal(titleById.get('open-buy-loss-live'), 'BUY 0.01, +999.00 USD');
   assert.equal(colorById.get('open-buy-loss-live'), TEST_CHART_COLORS.tradeOpen);
   assert.equal(valueTextById.get('open-buy-loss-live'), '+999.00 USD');
   assert.equal(valueColorById.get('open-buy-loss-live'), TEST_CHART_COLORS.tradeOpen);
+  // The sell (with a broker suffix): label and colors in the sell color.
   assert.equal(titleById.get('open-sell-live'), 'SELL 0.02, -999.00 USD');
   assert.equal(colorById.get('open-sell-live'), '#EF5350');
   assert.equal(sideTextById.get('open-sell-live'), 'SELL 0.02');
@@ -441,7 +519,11 @@ test('buildChartOverlayPayload updates open position labels from live bid and as
   assert.equal(valueColorById.get('open-sell-live'), '#EF5350');
 });
 
+// On every price tick the app sends small "patches" that change only the label text of open
+// positions. This is much lighter than rebuilding all lines. The line price, color, style and side
+// text must stay exactly the same, and markers must not change.
 test('per-tick open-position patches update only label values and preserve line geometry', () => {
+  // A BTC buy and a BTC sell (with a broker suffix), each with a small profit from the server.
   const positions = [
     {
       id: 'buy-tick',
@@ -468,6 +550,7 @@ test('per-tick open-position patches update only label values and preserve line 
       openTime: new Date(candles[6].time * 1000).toISOString(),
     },
   ];
+  // The full payload built once, and a copy of each line's fixed parts to compare later.
   const basePayload = buildChartOverlayPayload({
     accountCurrency: 'USD',
     chartSymbol: 'BTCUSD',
@@ -491,6 +574,7 @@ test('per-tick open-position patches update only label values and preserve line 
     labelSideColor: line.labelSideColor,
   }));
 
+  // First tick: build patches from the same positions and apply them.
   const firstPayload = applyChartOpenPositionLabelPatches(
     basePayload,
     buildChartOpenPositionLabelPatches({
@@ -505,6 +589,7 @@ test('per-tick open-position patches update only label values and preserve line 
       showOnChart: BOTH_SIDES,
     }),
   );
+  // Second tick: the server P/L of both positions turns negative.
   const secondPayload = applyChartOpenPositionLabelPatches(
     firstPayload,
     buildChartOpenPositionLabelPatches({
@@ -523,16 +608,19 @@ test('per-tick open-position patches update only label values and preserve line 
     }),
   );
 
+  // The profit text follows the server P/L at each tick.
   assert.equal(firstPayload.priceLines.find((line) => line.id === 'open-buy-tick')?.labelValueText, '+0.10 USD');
   assert.equal(firstPayload.priceLines.find((line) => line.id === 'open-sell-tick')?.labelValueText, '+0.20 USD');
   assert.equal(secondPayload.priceLines.find((line) => line.id === 'open-buy-tick')?.labelValueText, '-0.10 USD');
   assert.equal(secondPayload.priceLines.find((line) => line.id === 'open-sell-tick')?.labelValueText, '-0.20 USD');
+  // The profit text always has the same color as the side text (no red/green flipping).
   for (const line of firstPayload.priceLines) {
     assert.equal(line.labelValueColor, line.labelSideColor);
   }
   for (const line of secondPayload.priceLines) {
     assert.equal(line.labelValueColor, line.labelSideColor);
   }
+  // The fixed parts of every line are unchanged after two ticks.
   assert.deepEqual(
     secondPayload.priceLines.map((line) => ({
       id: line.id,
@@ -546,9 +634,13 @@ test('per-tick open-position patches update only label values and preserve line 
     })),
     geometryBefore,
   );
+  // The markers list is the very same object, so the WebView does not redraw markers.
   assert.equal(secondPayload.markers, basePayload.markers);
 });
 
+// The chart label shows the same P/L as the position row on the Trade screen (the server value
+// with two decimals), even when live prices and contract size are available. Contract size is how
+// many units one lot holds (100,000 for most currency pairs).
 test('per-tick chart labels reuse the Trade row backend PnL and precision', () => {
   const position = {
     id: 'calibrated-tick',
@@ -563,6 +655,8 @@ test('per-tick chart labels reuse the Trade row backend PnL and precision', () =
     openTime: new Date(candles[5].time * 1000).toISOString(),
   };
 
+  // Build the patch for one tick. Its text must match the server P/L, not a value from live
+  // prices.
   const [patch] = buildChartOpenPositionLabelPatches({
       accountCurrency: 'USD',
     chartSymbol: 'EURUSD',
@@ -584,6 +678,9 @@ test('per-tick chart labels reuse the Trade row backend PnL and precision', () =
   assert.equal(patch?.title, 'BUY 0.10, +12.50 USD');
 });
 
+// When the live price is missing or very old ("stale": received long ago), the label falls back to
+// the position's last known P/L, just like the Trade screen. The fake prices 9 and 10 must not be
+// used.
 test('cold or stale chart labels use the same position snapshot fallback as Trade', () => {
   const payload = buildChartOverlayPayload({
     accountCurrency: 'USD',
@@ -605,16 +702,20 @@ test('cold or stale chart labels use the same position snapshot fallback as Trad
     sellColor: '#EF5350',
     liveBid: 9,
     liveAsk: 10,
+    // A live quote received at time 1 (long ago), so it counts as stale.
     liveQuote: { bid: 9, ask: 10, lastReceivedAt: 1 },
     liveAccount: null,
     showOnChart: BOTH_SIDES,
   });
 
+  // The label shows the last known server P/L.
   const line = payload.priceLines.find((item) => item.id === 'open-stale-fallback');
   assert.equal(line?.labelValueText, '+12.50 USD');
   assert.equal(line?.title, 'BUY 0.10, +12.50 USD');
 });
 
+// A sell position is closed at the ask (buy price). Here only the bid is known. The builder must
+// not pretend the bid is the ask; it keeps the server P/L and the sell color.
 test('buildChartOverlayPayload does not substitute bid for a missing sell-side ask', () => {
   const payload = buildChartOverlayPayload({
     accountCurrency: 'USD',
@@ -636,11 +737,13 @@ test('buildChartOverlayPayload does not substitute bid for a missing sell-side a
     ],
     colors: TEST_CHART_COLORS,
     sellColor: '#EF5350',
+    // Only a live bid is given; there is no live ask.
     liveBid: 1.199,
     liveAccount: null,
     showOnChart: BOTH_SIDES,
   });
 
+  // The label keeps the server P/L and every part uses the sell color.
   const openLine = payload.priceLines.find((line: any) => line.id === 'open-sell-one-sided');
   assert.equal(openLine?.title, 'SELL 0.10, -999.00 USD');
   assert.equal(openLine?.color, '#EF5350');
@@ -648,7 +751,9 @@ test('buildChartOverlayPayload does not substitute bid for a missing sell-side a
   assert.equal(openLine?.labelValueColor, '#EF5350');
 });
 
+// The buy and sell switches in "show on chart" decide which positions are drawn.
 test('buildChartOverlayPayload filters open trades by side via the buy/sell toggles', () => {
+  // One buy and one sell (the sell has a broker suffix).
   const positions = [
     {
       id: 'buy-1',
@@ -674,6 +779,7 @@ test('buildChartOverlayPayload filters open trades by side via the buy/sell togg
     },
   ];
 
+  // Only buys on: only the buy line.
   const buyOnly = buildChartOverlayPayload({
     accountCurrency: 'USD',
     chartSymbol: 'EURUSD',
@@ -689,6 +795,7 @@ test('buildChartOverlayPayload filters open trades by side via the buy/sell togg
     ['open-buy-1'],
   );
 
+  // Only sells on: only the sell line.
   const sellOnly = buildChartOverlayPayload({
     accountCurrency: 'USD',
     chartSymbol: 'EURUSD',
@@ -704,6 +811,7 @@ test('buildChartOverlayPayload filters open trades by side via the buy/sell togg
     ['open-sell-1'],
   );
 
+  // Both on: both lines.
   const both = buildChartOverlayPayload({
     accountCurrency: 'USD',
     chartSymbol: 'EURUSD',
@@ -720,7 +828,11 @@ test('buildChartOverlayPayload filters open trades by side via the buy/sell togg
   );
 });
 
+// Candle pattern markers come from the "patterns" drawing tool, not from trades. They must still
+// show when all trade switches are off.
 test('buildChartOverlayPayload still renders pattern markers from the drawing tool regardless of trade toggles', () => {
+  // Change the sample candles so the pattern finder has something to find: a steady rise and one
+  // special candle in the middle.
   const patternCandles = candles.map((candle, index) => ({
     ...candle,
     close: candle.open + index * 0.0003,
@@ -735,6 +847,7 @@ test('buildChartOverlayPayload still renders pattern markers from the drawing to
     low: 1.203,
   };
 
+  // No positions and all trade switches off, but the patterns tool is active.
   const payload = buildChartOverlayPayload({
     accountCurrency: 'USD',
     chartSymbol: 'EURUSD',
@@ -747,10 +860,14 @@ test('buildChartOverlayPayload still renders pattern markers from the drawing to
     activeTool: 'patterns',
   });
 
+  // No trade lines, but at least one pattern marker.
   assert.equal(payload.priceLines.length, 0);
   assert.ok(payload.markers.some((marker: any) => marker.id.startsWith('pattern-')));
 });
 
+// With all trade switches and trade history off, the builder returns one shared empty payload
+// object, whatever the input. Returning the very same object lets the app see that nothing changed
+// and skip sending it to the WebView.
 test('buildChartOverlayPayload returns one shared empty payload when trade sides and history are disabled', () => {
   const baseInput = {
     chartSymbol: 'BTCUSD',
@@ -775,6 +892,7 @@ test('buildChartOverlayPayload returns one shared empty payload when trade sides
     showTradeHistory: false,
   };
 
+  // Two calls with different candles give the exact same object, and it is empty.
   const payloadA = buildChartOverlayPayload(baseInput);
   const payloadB = buildChartOverlayPayload({
     accountCurrency: 'USD',
@@ -786,7 +904,10 @@ test('buildChartOverlayPayload returns one shared empty payload when trade sides
   assert.deepEqual(payloadA, { priceLines: [], markers: [], tradeHistorySegments: [] });
 });
 
+// The same position with SL/TP is drawn fully when all switches are on, and not at all when they
+// are off.
 test('buildChartOverlayPayload shows or hides trades directly from the buy/sell toggles', () => {
+  // A EURUSD buy (with a broker suffix) that has both SL and TP.
   const baseInput = {
     chartSymbol: 'EURUSD',
     candles,
@@ -811,6 +932,7 @@ test('buildChartOverlayPayload shows or hides trades directly from the buy/sell 
     showOnChart: NO_SIDES,
   };
 
+  // Build once with everything shown and once with everything hidden.
   const visiblePayload = buildChartOverlayPayload({
     accountCurrency: 'USD',
     ...baseInput,
@@ -829,6 +951,7 @@ test('buildChartOverlayPayload shows or hides trades directly from the buy/sell 
   assert.equal(hiddenPayload.priceLines.length, 0);
 });
 
+// With the SL/TP switch off, only the entry line of the position is drawn.
 test('buildChartOverlayPayload hides SL/TP levels while keeping visible trade entries', () => {
   const payload = buildChartOverlayPayload({
     accountCurrency: 'USD',
@@ -858,6 +981,8 @@ test('buildChartOverlayPayload hides SL/TP levels while keeping visible trade en
   assert.deepEqual(payload.priceLines.map((line: any) => line.id), ['open-sltp-filter']);
 });
 
+// On the GBPUSD chart, positions on "GBP/USD" and "GBPUSDm" are both drawn, with the SL and TP of
+// the first one.
 test('buildChartOverlayPayload matches all open positions across slash and suffix symbol variants', () => {
   const payload = buildChartOverlayPayload({
     accountCurrency: 'USD',
@@ -901,11 +1026,14 @@ test('buildChartOverlayPayload matches all open positions across slash and suffi
   );
 });
 
+// Ten buys opened at the same price (for example quick repeated taps). Like MT5 (the MetaTrader 5
+// trading app), each one keeps its own line and label instead of being merged into one.
 test('buildChartOverlayPayload keeps each stacked open position line visible', () => {
   const payload = buildChartOverlayPayload({
     accountCurrency: 'USD',
     chartSymbol: 'GBPUSD',
     candles,
+    // Ten positions with the same entry price and different profits.
     positions: Array.from({ length: 10 }, (_unused, index) => ({
       id: `stack-${index + 1}`,
       symbol: 'GBPUSD',
@@ -923,9 +1051,12 @@ test('buildChartOverlayPayload keeps each stacked open position line visible', (
     showOnChart: BOTH_SIDES,
   });
 
+  // Pick the entry lines at that price.
   const stackedLines = payload.priceLines.filter(
     (line: any) => line.id.startsWith('open-') && line.price === 1.34266,
   );
+  // Ten lines with ten different ids, none shows a box on the price axis by itself (the WebView
+  // draws those boxes), and all have their label on the line.
   // MT5-parity: rapid same-price entries remain visible as concentrated
   // labels/lines instead of being hidden by de-duping.
   assert.equal(stackedLines.length, 10);

@@ -1,3 +1,27 @@
+// =============================================================================
+// FILE: chartTradeOrderUtils.ts
+//
+// Rules for the order types in the chart's trade panel. The trade panel opens from the chart and
+// lets the user place a market order (buy or sell now) or a pending order (an order that waits
+// until the price reaches a level). Order types, like in MT5 (MetaTrader 5, the trading server the
+// app talks to):
+// - Market Execution: buy at the ask price or sell at the bid price right now.
+// - Buy Limit: buy later at a LOWER price than now. Sell Limit: sell later at a HIGHER price.
+// - Buy Stop: buy later at a HIGHER price than now. Sell Stop: sell later at a LOWER price.
+// - Buy / Sell Stop Limit: when the price reaches the stop price, a limit order is placed at a
+//   second "stop limit" price.
+// This file has small helpers that the trade panel uses:
+// - order type checks (pending? stop limit? which side? fill policy allowed?),
+// - SL / TP checks (stop loss must be on the losing side of the entry, take profit on the winning
+//   side),
+// - a default stop limit price,
+// - the fill policy to use for a symbol,
+// - a check that a pending order price is valid against the live bid / ask.
+// =============================================================================
+
+/**
+ * All order types offered in the trade panel, in menu order.
+ */
 export const CHART_ORDER_TYPES = [
   'Market Execution',
   'Buy Limit',
@@ -8,10 +32,18 @@ export const CHART_ORDER_TYPES = [
   'Sell Stop Limit',
 ] as const;
 
+/**
+ * One of the order type names above.
+ */
 export type ChartOrderType = (typeof CHART_ORDER_TYPES)[number];
 
+// How the server fills an order when not all the volume (trade size) is available at once:
+// FOK = fill all or cancel, IOC = fill what you can now and cancel the rest, Return = fill what
+// you can and keep the rest waiting, BOC = only place it in the order book.
 type ChartTradeFillPolicyLabel = 'FOK' | 'IOC' | 'Return' | 'BOC';
 
+// Inputs for the pending order check: the order type, the chosen price, the live bid (sell price)
+// and ask (buy price), the size of one price step (point), and the broker's minimum distance.
 type PendingChartTradeValidationInput = {
   orderType: ChartOrderType;
   entryPrice: number;
@@ -22,10 +54,13 @@ type PendingChartTradeValidationInput = {
   minDistance?: number;
 };
 
+// Same inputs plus whether the button was enabled before (no longer used, see below).
 type StablePendingChartTradeValidationInput = PendingChartTradeValidationInput & {
   previouslyEnabled: boolean;
 };
 
+// Inputs for the SL / TP check: trade side, entry price, and both levels with their on / off
+// switch.
 type ChartTradeProtectionValidationInput = {
   side: 'buy' | 'sell';
   entryPrice: number;
@@ -36,12 +71,22 @@ type ChartTradeProtectionValidationInput = {
   pointSize: number;
 };
 
+/**
+ * Result of the SL / TP check: valid, or not valid with a message for the user.
+ */
 export type ChartTradeProtectionValidationResult =
   | { valid: true; message: '' }
   | { valid: false; message: string };
 
+/**
+ * True for every order type that waits for a price (everything except Market Execution).
+ */
 export const isPendingChartOrderType = (orderType: ChartOrderType) => orderType !== 'Market Execution';
 
+/**
+ * True for order types where the fill policy choice applies (market, limit and stop limit; not
+ * plain stop orders).
+ */
 export const supportsChartTradeFillPolicy = (orderType: ChartOrderType) =>
   orderType === 'Market Execution'
   || orderType === 'Buy Limit'
@@ -49,11 +94,18 @@ export const supportsChartTradeFillPolicy = (orderType: ChartOrderType) =>
   || orderType === 'Buy Stop Limit'
   || orderType === 'Sell Stop Limit';
 
+/**
+ * True for Buy Stop Limit and Sell Stop Limit, which need a second price.
+ */
 export const isStopLimitChartOrderType = (
   orderType: ChartOrderType,
 ): orderType is 'Buy Stop Limit' | 'Sell Stop Limit' =>
   orderType === 'Buy Stop Limit' || orderType === 'Sell Stop Limit';
 
+/**
+ * Returns buy or sell for an order type. For Market Execution the side comes from the button the
+ * user pressed.
+ */
 export const getChartOrderSide = (
   orderType: ChartOrderType,
   marketSide: 'buy' | 'sell' = 'buy',
@@ -61,9 +113,15 @@ export const getChartOrderSide = (
   if (orderType === 'Market Execution') {
     return marketSide;
   }
+  // Pending types start with their side in the name ("Sell Limit" means sell).
   return orderType.toLowerCase().startsWith('sell') ? 'sell' : 'buy';
 };
 
+/**
+ * Checks the SL (stop loss) and TP (take profit) prices against the entry price. For a buy: SL
+ * must be below the entry and TP above it. For a sell it is the other way round. Returns a message
+ * for the first problem found.
+ */
 export const validateChartTradeProtectionLevels = ({
   side,
   entryPrice,
@@ -73,17 +131,22 @@ export const validateChartTradeProtectionLevels = ({
   tpPrice,
   pointSize,
 }: ChartTradeProtectionValidationInput): ChartTradeProtectionValidationResult => {
+  // Neither SL nor TP is switched on: nothing to check.
   if (!slEnabled && !tpEnabled) {
     return { valid: true, message: '' };
   }
 
+  // No entry price yet (for example no live price): SL / TP cannot be checked.
   if (!Number.isFinite(entryPrice) || entryPrice <= 0) {
     return { valid: false, message: 'Entry price is required before setting SL/TP.' };
   }
 
+  // A tiny margin (a tenth of one price step) so equal prices count as "not below / not above"
+  // even with rounding errors.
   const epsilon = Math.max(pointSize / 10, 1e-9);
   const hasValidPrice = (price: number) => Number.isFinite(price) && price > 0;
 
+  // Stop loss checks: a real price, on the losing side of the entry.
   if (slEnabled) {
     if (!hasValidPrice(slPrice)) {
       return { valid: false, message: 'Stop Loss price must be greater than 0.' };
@@ -96,6 +159,7 @@ export const validateChartTradeProtectionLevels = ({
     }
   }
 
+  // Take profit checks: a real price, on the winning side of the entry.
   if (tpEnabled) {
     if (!hasValidPrice(tpPrice)) {
       return { valid: false, message: 'Take Profit price must be greater than 0.' };
@@ -108,9 +172,15 @@ export const validateChartTradeProtectionLevels = ({
     }
   }
 
+  // All checks passed.
   return { valid: true, message: '' };
 };
 
+/**
+ * Suggests the second price of a stop limit order when the user picks the entry price. Buy Stop
+ * Limit: the limit price sits below the stop price by the offset. Sell Stop Limit: it sits above.
+ * Other order types or no entry price give 0 (not set).
+ */
 export const resolveDefaultStopLimitPrice = (
   orderType: ChartOrderType,
   entryPrice: number,
@@ -121,37 +191,49 @@ export const resolveDefaultStopLimitPrice = (
     return 0;
   }
 
+  // A negative offset is treated as zero.
   const normalizedOffset = Math.max(0, stopLimitOffset);
   return orderType === 'Buy Stop Limit'
     ? roundPrice(Math.max(0, entryPrice - normalizedOffset))
     : roundPrice(entryPrice + normalizedOffset);
 };
 
+// Turns one fill policy text from the server into one of our four labels. Accepts short and long
+// spellings in any case, with or without spaces, dashes or underscores (for example
+// "fill_or_kill"). Unknown text gives null.
 const normalizeChartTradeFillPolicyLabel = (value: unknown): ChartTradeFillPolicyLabel | null => {
   if (typeof value !== 'string') {
     return null;
   }
 
+  // Lower case without spaces, dashes or underscores, so different spellings look the same.
   const normalized = value.trim().toLowerCase().replace(/[\s_-]+/g, '');
   if (!normalized) {
     return null;
   }
+  // Fill or kill.
   if (normalized === 'fok' || normalized === 'fillorkill') {
     return 'FOK';
   }
+  // Immediate or cancel.
   if (normalized === 'ioc' || normalized === 'immediateorcancel') {
     return 'IOC';
   }
+  // Return (keep the unfilled rest as an order).
   if (normalized === 'return') {
     return 'Return';
   }
+  // Book or cancel.
   if (normalized === 'boc' || normalized === 'bookorcancel') {
     return 'BOC';
   }
   return null;
 };
 
+// Reads one server field that may hold a fill policy. It can be a list, a comma-separated text, or
+// a single value. Returns the first known policy.
 const resolveChartTradeFillPolicyCandidate = (value: unknown): ChartTradeFillPolicyLabel | null => {
+  // A list: check each item in order.
   if (Array.isArray(value)) {
     for (const item of value) {
       const normalized = resolveChartTradeFillPolicyCandidate(item);
@@ -162,6 +244,7 @@ const resolveChartTradeFillPolicyCandidate = (value: unknown): ChartTradeFillPol
     return null;
   }
 
+  // A text like "IOC, FOK": check each part in order.
   if (typeof value === 'string' && value.includes(',')) {
     for (const item of value.split(',')) {
       const normalized = normalizeChartTradeFillPolicyLabel(item);
@@ -172,17 +255,25 @@ const resolveChartTradeFillPolicyCandidate = (value: unknown): ChartTradeFillPol
     return null;
   }
 
+  // A single value.
   return normalizeChartTradeFillPolicyLabel(value);
 };
 
+/**
+ * Picks the fill policy to show and use for a symbol, from the symbol details the server sends.
+ * Different servers use different field names, so several are tried in order. When none is known,
+ * FOK (fill all or cancel) is used.
+ */
 export const resolveChartTradeFillPolicyLabel = (
   meta?: unknown,
 ): ChartTradeFillPolicyLabel => {
+  // Only a real object can hold the fields.
   const metaRecord = typeof meta === 'object' && meta !== null
     ? meta as Record<string, unknown>
     : null;
 
   if (metaRecord) {
+    // Possible field names, in both camelCase and snake_case, single and plural.
     const candidates = [
       metaRecord.fillPolicy,
       metaRecord.fill_policy,
@@ -194,6 +285,7 @@ export const resolveChartTradeFillPolicyLabel = (
       metaRecord.filling_modes,
     ];
 
+    // Use the first field that holds a known policy.
     for (const candidate of candidates) {
       const normalized = resolveChartTradeFillPolicyCandidate(candidate);
       if (normalized) {
@@ -205,6 +297,11 @@ export const resolveChartTradeFillPolicyLabel = (
   return 'FOK';
 };
 
+/**
+ * Checks that a pending order price is on the correct side of the live price and far enough away.
+ * This is the same rule the server uses, so the Place button is only active when the server would
+ * accept the price.
+ */
 export const isPendingChartTradeValid = ({
   orderType,
   entryPrice,
@@ -214,24 +311,33 @@ export const isPendingChartTradeValid = ({
   pointSize,
   minDistance = 0,
 }: PendingChartTradeValidationInput) => {
+  // Not a pending order, or no usable price: not valid.
   if (!isPendingChartOrderType(orderType) || !Number.isFinite(entryPrice) || entryPrice <= 0) {
     return false;
   }
 
+  // Live prices; null while the server has not sent a real price yet.
   const liveBid = Number.isFinite(bid) && bid > 0 ? bid : null;
   const liveAsk = Number.isFinite(ask) && ask > 0 ? ask : null;
+  // A very small margin so rounding errors do not decide the result.
   const epsilon = Math.max(Math.abs(pointSize) * 1e-5, Number.EPSILON * Math.max(1, entryPrice) * 8);
+  // The price gap must be above zero and at least the broker's minimum distance.
   const farEnough = (delta: number) => delta > epsilon && delta + epsilon >= minDistance;
 
   switch (orderType) {
+    // Buy Limit: entry must be below the ask.
     case 'Buy Limit':
       return liveAsk !== null && farEnough(liveAsk - entryPrice);
+    // Sell Limit: entry must be above the bid.
     case 'Sell Limit':
       return liveBid !== null && farEnough(entryPrice - liveBid);
+    // Buy Stop: entry must be above the ask.
     case 'Buy Stop':
       return liveAsk !== null && farEnough(entryPrice - liveAsk);
+    // Sell Stop: entry must be below the bid.
     case 'Sell Stop':
       return liveBid !== null && farEnough(liveBid - entryPrice);
+    // Stop limit orders: same rule as the stop order, plus a real second (limit) price.
     case 'Buy Stop Limit':
       return liveAsk !== null && farEnough(entryPrice - liveAsk) && Number.isFinite(stopLimitPrice) && Number(stopLimitPrice) > 0;
     case 'Sell Stop Limit':
@@ -241,6 +347,11 @@ export const isPendingChartTradeValid = ({
   }
 };
 
+/**
+ * Decides if the pending order Place button is enabled. The "previously enabled" input is ignored
+ * on purpose: the result always comes from the strict check against the latest price, so the
+ * screen never allows a price the server would refuse.
+ */
 export const resolveStablePendingChartTradeEnabled = ({
   orderType,
   entryPrice,

@@ -1,3 +1,15 @@
+// =============================================================================
+// FILE: quoteRowFreshness.test.ts
+//
+// What this test file protects:
+// How fresh a price on a Quotes row is (quoteRowFreshness): "live" (can be traded), "delayed" or
+// "stale" (old). Old or delayed prices must never be tradable, and the row must update itself when
+// a live price gets too old.
+//
+// How it checks: it runs the real functions with a sample price at a fixed time, then reads the
+// Quotes screen source as text to check that the result is used correctly.
+// =============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -8,6 +20,7 @@ import {
   resolveQuoteRowFreshness,
 } from './quoteRowFreshness';
 
+// A fixed "now", and a sample price received one second before it over the live connection.
 const NOW = 1_800_000_000_000;
 
 const freshQuote = {
@@ -20,6 +33,8 @@ const freshQuote = {
   feedTickAt: NOW - 1_000,
 };
 
+// A fresh price is live and tradable only if the price feed also allows trading; with a feed
+// connection problem it is "delayed" and not tradable.
 test('fresh row is live only when both quote and active feed permit execution', () => {
   assert.deepEqual(
     resolveQuoteRowFreshness(freshQuote, { actionsAllowed: true }, NOW),
@@ -34,6 +49,7 @@ test('fresh row is live only when both quote and active feed permit execution', 
   );
 });
 
+// A price 16 seconds old, or a feed that reports old ticks, is "stale" and not tradable.
 test('old local/source timestamps and stale feed health remain stale and non-executable', () => {
   assert.deepEqual(
     resolveQuoteRowFreshness({
@@ -53,6 +69,8 @@ test('old local/source timestamps and stale feed health remain stale and non-exe
   );
 });
 
+// A price from a one-off request (not the live connection) is "delayed". A fresh live price asks
+// for one redraw at the moment it will turn old; an already old one needs none.
 test('snapshot prices are delayed and a fresh websocket row schedules one expiry repaint', () => {
   assert.deepEqual(
     resolveQuoteRowFreshness({
@@ -70,6 +88,9 @@ test('snapshot prices are delayed and a fresh websocket row schedules one expiry
   }, NOW), null);
 });
 
+// The Quotes screen uses these rules, redraws when a price expires, hides the price arrow for
+// non-live prices, shows the change percent next to the symbol (not a freshness badge), keeps the
+// normal card colors and checks the feed before allowing trades.
 test('QuotesScreen keeps freshness safety while showing percentage change beside the symbol', () => {
   const source = readFileSync(resolve(process.cwd(), 'src/features/quotes/QuotesScreen.tsx'), 'utf8');
 

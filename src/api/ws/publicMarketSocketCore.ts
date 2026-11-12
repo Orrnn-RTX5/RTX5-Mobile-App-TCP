@@ -1,294 +1,784 @@
+/**
+ * ============================================================================
+ * FILE: publicMarketSocketCore.ts
+ * ============================================================================
+ *
+ * WHAT THIS FILE DOES (in simple words)
+ *   This is the engine that gives live market data to a GUEST: a user who
+ *   picked a broker but did not log in. It uses two public sockets of that
+ *   broker:
+ *     - the price socket (the feed): live bid and ask prices per symbol,
+ *     - the candle socket: live chart candles per symbol and timeframe.
+ *   Before it connects, it downloads the broker's public catalog with a
+ *   normal web request: the list of symbols, extra facts per symbol (for
+ *   example how many decimals a price has) and the latest known prices.
+ *   It then opens only the sockets that some screen needs, subscribes only
+ *   to the symbols that some screen needs, cleans every price, saves it in
+ *   the trading store and hands it to the screens that listen.
+ *
+ * WHY WE NEED IT
+ *   A guest has no login, so the private broker sockets cannot be used. This
+ *   service uses only public data and sends no login secret of any kind.
+ *   It also has to be careful:
+ *     - stop all work when the app goes to the background,
+ *     - follow a change of broker at once,
+ *     - never let a message from an old socket or an old broker write a
+ *       price into the new one,
+ *     - never show an old price as if it were new.
+ *
+ * WHO USES THIS FILE
+ *   - orrnnDemoPublicMarketSocket.ts : creates the ONE object of this class
+ *     and gives it the app-specific helpers (app on screen? user a guest?).
+ *   - Through that one object: the quotes screen, the chart screen, the live
+ *     price hooks in src/query/websocket.ts and the guest candle hook.
+ *   - publicMarketSocketCore.test.ts : tests it with fake sockets.
+ *
+ * HOW IT WORKS (step by step)
+ *   1. A screen subscribes to a symbol (prices) or to a symbol plus a
+ *      timeframe (candles). The listener is remembered. All remembered
+ *      listeners together are called the "demand".
+ *   2. The service works only when it is "eligible": the app is on screen,
+ *      the user is a guest, a public broker is chosen, and there is demand.
+ *   3. Connect: download the catalog of the chosen broker.
+ *   4. Update the demand: turn each app symbol into the exact symbol name the
+ *      server uses, open the price socket and/or the candle socket when
+ *      needed, or send subscribe / unsubscribe messages on an open socket.
+ *      Newly wanted symbols first get their catalog price, so the screen is
+ *      not empty while it waits for the first live price.
+ *   5. Each message is checked: is it from the current socket and the current
+ *      broker? Prices are cleaned; a price older than the one already shown is
+ *      dropped. Good prices are saved and sent to listeners. Candles are sent
+ *      to candle listeners.
+ *   6. A watch timer runs every 3 seconds. It sends a ping, sends subscribe
+ *      again for symbols the server has not confirmed, restarts a socket that
+ *      has been silent too long, and for candle channels the server has not
+ *      confirmed it loads the last 3 candles with a normal web request.
+ *   7. If a socket closes, everything is stopped and a new try is planned.
+ *      The wait grows each time: 0.75 s, 1.5 s, 3 s, 6 s ... up to 30 s.
+ *   8. When the app goes to the background, the user logs in, or the broker
+ *      changes, everything is stopped. Prices stay on screen but are marked
+ *      "not tradable". A broker change also removes all old prices.
+ *
+ * WORDS YOU WILL SEE
+ *   - guest        : a user who is not logged in.
+ *   - context      : the chosen public broker: its ids and socket addresses.
+ *                    A new context object is made every time the broker
+ *                    changes, so comparing objects tells "still the same?".
+ *   - catalog      : the broker's public list of symbols, symbol facts and
+ *                    latest prices, loaded by a normal web request.
+ *   - wire symbol  : the exact spelling of a symbol on the server (it may
+ *                    have a broker suffix, like a dot and a few letters).
+ *   - demand       : what the screens want right now.
+ *   - ack          : the server's "yes, you are subscribed" answer.
+ *   - lifecycle    : a counter that goes up on every stop. Slow work that
+ *                    started under an older number sees that it is too old
+ *                    and does nothing.
+ *   - readyState   : the socket state: 0 connecting, 1 open, 2 closing,
+ *                    3 closed.
+ *   - ping / pong  : "are you there?" / "yes, I am here" messages.
+ *   - snapshot     : the latest prices taken from the catalog download.
+ *   - poll         : ask again and again with a normal web request.
+ *   - abort        : cancel a web request that is still running.
+ *   - tick         : one price update for one symbol.
+ *   - bid / ask    : the price you can sell at / the price you can buy at.
+ *   - stale        : the price is old; tradable : the price may be used to
+ *                    trade.
+ */
+
+// ----------------------------------------------------------------------------
+// SECTION 1: WHAT THE APP MUST GIVE THIS SERVICE
+// The service does not know React Native or the app stores. The creator
+// passes these helpers in. This keeps the class easy to test with fakes.
+// ----------------------------------------------------------------------------
+
 export type PublicMarketSocketRuntime = {
+  // Is the app on screen when the service is created?
   initialActive: boolean;
+  // Answers "is the user a guest of the chosen broker right now?".
   isGuest: () => boolean;
+  // Calls the listener when the login state or the chosen broker changes.
+  // Returns a function that stops listening.
   subscribeGuest: (listener: () => void) => () => void;
+  // Calls the listener with true (app on screen) or false (in background).
+  // Returns a function that stops listening.
   subscribeVisibility: (listener: (active: boolean) => void) => () => void;
+  // Opens one socket for the given address.
   openSocket: (url: string) => WebSocket;
 };
+
+// ----------------------------------------------------------------------------
+// SECTION 2: IMPORTS
+// ----------------------------------------------------------------------------
+
+// Public market helpers: load the catalog, load candles by web request, find
+// the price rows inside a message, turn an app symbol into the server's
+// spelling, turn a timeframe into one the public server supports, and the
+// shape of the catalog.
 import { getOrrnnDemoPublicMarketCatalog, getOrrnnDemoPublicCandles, getOrrnnDemoPublicQuotePayloads, resolvePublicWireSymbol, resolveOrrnnDemoPublicCandleTimeframe, type OrrnnDemoPublicCatalog } from '../orrnnDemoPublicMarket';
+// Cleans one raw price message into one standard shape, and that shape.
 import { normalizeQuoteTickPayload, type QuoteTickEvent } from './quoteTickNormalizer';
+// Turns any price time (seconds, ms, ...) into milliseconds.
 import { normalizeQuoteTickTimestampToMs } from './quoteTimestamp';
+// Turns a symbol into the app's standard key (upper case, cleaned).
 import { normalizeSymbol } from '../../domain/symbols';
+// Cleans one raw candle message into one standard candle (or nothing).
 import { normalizeLiveCandle } from '../../domain/candles/normalization/candleNormalizer';
+// The shape of one candle as the chart uses it.
 import type { CandleParams } from '../../domain/candles/stream/liveCandleStream';
+// The trading store and two helpers: remove all prices, and mark one price
+// as "not usable for trading" while it stays on screen.
 import { useTradingState, resetQuoteMarketData, markQuoteMarketDataUnavailable } from '../../state/tradingState';
+// The chosen public broker: read it, check it is still the current one,
+// hear when it changes, and its shape.
 import { getPublicBrokerContext, isPublicBrokerContextCurrent, subscribePublicBrokerContext, type PublicBrokerContext } from '../../state/publicBrokerContext';
+// A clock that only moves forward. Used to measure price delay.
 import { quoteLatencyMonotonicNow } from '../../market/quoteLatencyMetrics';
+// Small helpers for the public socket messages (see publicMarketProtocol.ts).
 import { candleChannel, acknowledgedChannels, quoteAcknowledgment } from './publicMarketProtocol';
+// Sets the guest market status the screens show (loading, live, offline...).
 import { setPublicMarketStatus } from '../../state/publicMarketStatus';
+// Tells listening screens "this symbol has no usable price any more".
 import { invalidatePublicQuote } from '../../state/publicQuoteAvailability';
+
+// ----------------------------------------------------------------------------
+// SECTION 3: TYPES USED INSIDE THIS FILE
+// ----------------------------------------------------------------------------
+
+// A function that receives one cleaned price update.
 type QuoteListener = (tick: QuoteTickEvent) => void;
+// A function that receives one cleaned candle (also used by other files).
 export type OrrnnDemoPublicCandleListener = (candle: CandleParams) => void;
+// Everything we remember about one wanted candle stream (one symbol plus one
+// timeframe):
+//   symbol    : the symbol (after checking: the exact server spelling),
+//   tf        : the timeframe,
+//   listeners : the screens that want these candles,
+//   ack       : true when the server confirmed the channel,
+//   rejected  : true when the server refused the channel,
+//   valid     : not checked yet (empty), found in the catalog (true) or not,
+//   controller: cancels the running candle web request, if there is one,
+//   polling   : true while a candle web request is running.
 type CandleDemand = { symbol: string; tf: string; listeners: Set<OrrnnDemoPublicCandleListener>; ack: boolean; rejected: boolean; valid?: boolean; controller?: AbortController; polling?: boolean };
+
+// ----------------------------------------------------------------------------
+// SECTION 4: THE SERVICE CLASS
+// ----------------------------------------------------------------------------
+
 export class PublicMarketSocketService {
+  // -------------------------------------------------------------------------
+  // SECTION 4.1: THE STATE THE SERVICE REMEMBERS
+  // -------------------------------------------------------------------------
+
+  // Price listeners per app symbol key. One symbol can have many listeners.
   private quoteListeners = new Map<string, Set<QuoteListener>>();
+  // Candle demand per key (app symbol key plus timeframe).
   private candleListeners = new Map<string, CandleDemand>();
+  // The price socket, or null when it is not open.
   private feed: WebSocket | null = null;
+  // The candle socket, or null when it is not open.
   private candles: WebSocket | null = null;
+  // The broker this connection was made for, or null when stopped.
   private context: PublicBrokerContext | null = null;
+  // The downloaded catalog, or null when we have none.
   private catalog: OrrnnDemoPublicCatalog | null = null;
+  // For each wanted app symbol: its exact server spelling.
   private wireSymbols = new Map<string, string>();
+  // The server symbols we asked the price socket for (used to find what
+  // was added and what was removed since the last update).
   private demandedWireSymbols = new Set<string>();
+  // The catalog prices, grouped by server symbol. Used to fill the screen
+  // at once when a symbol is newly wanted.
   private snapshotQuotesBySymbol = new Map<string, Record<string, unknown>[]>();
+  // The valid candle demands, found by their channel name.
   private candleChannels = new Map<string, CandleDemand>();
+  // Extra catalog facts per server symbol (for example price decimals).
   private instrumentMetadata = new Map<string, Record<string, unknown>>();
+  // Server symbols that the price socket confirmed (acknowledged).
   private acknowledged = new Set<string>();
+  // True while the app is on screen.
   private active = true;
+  // The 3 second watch timer, or null when it is not running.
   private timer: ReturnType<typeof setInterval> | null = null;
+  // The planned reconnect timer, or null when no reconnect is planned.
   private reconnect: ReturnType<typeof setTimeout> | null = null;
+  // True while the catalog is being downloaded.
   private connecting = false;
+  // Cancels the running catalog download, if there is one.
   private catalogController: AbortController | null = null;
+  // Goes up by one on every stop. Old slow work compares it to see that it
+  // is too old.
   private lifecycle = 0;
+  // How many reconnects in a row were planned. It makes the wait longer.
   private retries = 0;
+  // True after the first good price arrived (for the status text).
   private hasReceivedQuote = false;
+  // When the last price socket message arrived (ms).
   private lastFeedMessage = 0;
+  // When the last candle socket message arrived (ms).
   private lastCandleMessage = 0;
+  // When we last sent a price subscribe request (ms).
   private subscribedAt = 0;
+  // Functions that stop our outside listeners. All are called on dispose.
   private disposers: (() => void)[] = [];
+
+  // -------------------------------------------------------------------------
+  // SECTION 4.2: SET UP
+  // The app helpers are stored as a private, read-only field. Then the
+  // service starts to listen to three outside changes.
+  // -------------------------------------------------------------------------
+
   constructor(private readonly runtime: PublicMarketSocketRuntime) {
+    // Start on screen or in background, as the creator says.
     this.active = runtime.initialActive;
+    // Listen to app on screen / background changes. If nothing really
+    // changed, do nothing. Otherwise store the new state; when the app went
+    // to the background show the offline status; then stop and connect
+    // again (the connect step does nothing while the app is not on screen).
     this.disposers.push(runtime.subscribeVisibility(active => { if (active === this.active) return; this.active = active; if (!active) setPublicMarketStatus('offline'); this.restart(); }));
+    // Listen to broker changes. Stop all old work, forget old retries and the
+    // "first price arrived" flag, remove every old price from the store
+    // (they belong to the old broker), then connect for the new broker.
     this.disposers.push(subscribePublicBrokerContext(() => { this.stop(); this.retries = 0; this.hasReceivedQuote = false; resetQuoteMarketData(); void this.connect(); }));
+    // Listen to login or broker choice changes. Then check the demand again:
+    // a user who logged in is no longer a guest, so the work must stop.
     this.disposers.push(runtime.subscribeGuest(() => this.reconcileDemand()));
   }
+
+  // -------------------------------------------------------------------------
+  // SECTION 4.3: SMALL CHECKS
+  // -------------------------------------------------------------------------
+
+  // Does any screen want prices or candles right now?
   private hasDemand() { return this.quoteListeners.size > 0 || this.candleListeners.size > 0; }
+  // May the service work right now? Only when all four are true: the app is
+  // on screen, the user is a guest, a public broker is chosen, and some
+  // screen wants data.
   private eligible() { return this.active && this.runtime.isGuest() && Boolean(getPublicBrokerContext()) && this.hasDemand(); }
+  // Stop everything, then start a fresh connect.
   private restart() { this.stop(); void this.connect(); }
+
+  // -------------------------------------------------------------------------
+  // SECTION 4.4: MATCH THE SOCKETS TO WHAT THE SCREENS WANT
+  // -------------------------------------------------------------------------
+
+  // A safe wrapper around the demand update below. If the update throws (for
+  // example the phone could not create a socket), stop everything, show the
+  // offline status and plan a new try.
   /** Listener changes update subscriptions in place; they are not transport failures. */
   private reconcileDemand() {
+    // Try the normal update.
     try { this.updateDemand(); }
+    // It failed: stop, show offline, and plan a reconnect.
     catch { this.stop(); setPublicMarketStatus('offline'); this.scheduleReconnect(); }
   }
+  // Brings the sockets and subscriptions in line with the current demand.
   private updateDemand() {
+    // Not allowed to work (background, logged in, no broker, no demand):
+    // stop everything and leave.
     if (!this.eligible()) { this.stop(); return; }
+    // A catalog download or a planned reconnect is already on its way. That
+    // work will call this update again when it is done, so leave now.
     if (this.connecting || this.reconnect) return;
+    // Take local copies of the broker and the catalog.
     const context = this.context;
     const catalog = this.catalog;
+    // No broker, no catalog, or the broker changed since we connected: we
+    // must connect (and download the catalog) first.
     if (!context || !catalog || !isPublicBrokerContextCurrent(context)) { void this.connect(); return; }
+    // Keep the old set of wanted server symbols, to compare with the new one.
     const previous = this.demandedWireSymbols;
+    // Build the symbol table again from zero.
     this.wireSymbols.clear();
+    // For every symbol a screen wants...
     for (const symbol of this.quoteListeners.keys()) {
+      // ...find its exact spelling on the server (null if unknown there).
       const wire = resolvePublicWireSymbol(symbol, catalog);
+      // Remember it only when the server knows the symbol.
       if (wire) this.wireSymbols.set(symbol, wire);
     }
+    // The new set of server symbols we want. Two app symbols can map to the
+    // same server symbol, and a set keeps it only once.
     const next = new Set(this.wireSymbols.values());
+    // Store the new set as the current one.
     this.demandedWireSymbols = next;
+    // Server symbols that were wanted before but not any more.
     const removed = [...previous].filter(symbol => !next.has(symbol));
+    // Server symbols that are newly wanted.
     const added = [...next].filter(symbol => !previous.has(symbol));
+    // For each removed symbol: forget its confirmation and mark its price as
+    // not usable, because no new prices will arrive for it.
     for (const symbol of removed) { this.acknowledged.delete(symbol); this.markUnavailable(symbol); }
+    // No price is wanted at all: close the price socket and forget it.
     if (!next.size) { this.closeSocket(this.feed); this.feed = null; }
+    // Prices are wanted but there is no price socket yet: open one.
     else if (!this.feed) {
+      // Build the price socket address and add the feed broker id to it.
       const url = new URL(context.feedWsBase); url.searchParams.set('broker_id', context.feedBrokerId);
+      // Start both clocks now, so the watch timer gives the new socket time.
       this.subscribedAt = this.lastFeedMessage = Date.now();
+      // Open the socket. Its open handler subscribes to all wanted symbols.
       this.feed = this.open(url.toString(), context, 'feed');
+    // The price socket is already open (state 1): only send the changes.
     } else if (this.feed.readyState === 1) {
+      // Tell the server to stop sending the removed symbols.
       if (removed.length) this.feed.send(JSON.stringify({ type: 'unsubscribe', symbols: removed }));
+      // Ask the server for the added symbols, and note when we asked.
       if (added.length) { this.subscribedAt = Date.now(); this.feed.send(JSON.stringify({ type: 'subscribe', symbols: added })); }
     }
+    // Candle streams that became valid in this update (they must be
+    // subscribed on an already open candle socket).
     const addedCandles: CandleDemand[] = [];
+    // Check every candle demand that was not checked before.
     for (const demand of this.candleListeners.values()) {
+      // Already checked: skip it.
       if (demand.valid !== undefined) continue;
+      // Find the server spelling of its symbol.
       const wire = resolvePublicWireSymbol(demand.symbol, catalog);
+      // Valid only when the server knows the symbol.
       demand.valid = Boolean(wire);
+      // If valid, use the server spelling from now on and note it as new.
       if (wire) { demand.symbol = wire; addedCandles.push(demand); }
     }
+    // Build the channel table again from zero.
     this.candleChannels.clear();
+    // Add every valid candle demand under its channel name.
     for (const demand of this.candleListeners.values()) {
       if (demand.valid) this.candleChannels.set(candleChannel(demand.symbol, demand.tf), demand);
     }
+    // No candles are wanted: close the candle socket and forget it.
     if (!this.candleChannels.size) { this.closeSocket(this.candles); this.candles = null; }
+    // Candles are wanted but there is no candle socket: start its silence
+    // clock now and open it. Its open handler subscribes to every channel.
     else if (!this.candles) { this.lastCandleMessage = Date.now(); this.candles = this.open(context.candleWsBase, context, 'candles'); }
+    // The candle socket exists: subscribe only the newly valid channels.
     else for (const demand of addedCandles) this.sendCandle('subscribe', demand);
     // Seed newly demanded symbols only. Adding a second listener must not scan
     // the broker's entire catalog or replay snapshots over live prices.
     for (const wire of added) {
+      // Send each catalog price of this symbol as a snapshot price.
       for (const row of this.snapshotQuotesBySymbol.get(wire) ?? []) this.publish(row, 'rest_snapshot');
     }
+    // A socket exists but the watch timer is not running: start it (every
+    // 3 seconds).
     if ((this.feed || this.candles) && !this.timer) this.timer = setInterval(() => this.watch(), 3000);
+    // No socket exists but the timer still runs: stop it and forget it.
     else if (!this.feed && !this.candles && this.timer) { clearInterval(this.timer); this.timer = null; }
   }
+
+  // -------------------------------------------------------------------------
+  // SECTION 4.5: CONNECT (DOWNLOAD THE CATALOG FIRST)
+  // This is an arrow function field, so it keeps the right object even when
+  // it is passed around as a plain function.
+  // -------------------------------------------------------------------------
+
   connect = async (): Promise<void> => {
+    // Do nothing when work is not allowed, or when a connect is already
+    // running, or when a socket is already there.
     if (!this.eligible() || this.connecting || this.feed || this.candles) return;
+    // Take the chosen broker (it must exist, the eligible check proved it),
+    // remember it, and mark "connect is running".
     const context = getPublicBrokerContext()!; this.context = context; this.connecting = true;
+    // Show the reconnecting status when we had prices or failures before,
+    // else show the loading status (the very first connect).
     setPublicMarketStatus(this.hasReceivedQuote || this.retries > 0 ? 'reconnecting' : 'loading');
+    // Remember the current stop counter, to notice a stop during the wait.
     const lifecycle = this.lifecycle;
+    // Make a cancel handle for the download and keep it, so a stop can
+    // cancel the download.
     const controller = new AbortController(); this.catalogController = controller;
     try {
+      // Download the catalog of the chosen broker (this takes some time).
       const catalog = await getOrrnnDemoPublicMarketCatalog(controller.signal);
+      // While we waited, something may have changed: work no longer allowed,
+      // another broker chosen, or a stop happened. Then drop this result.
       if (!this.eligible() || !isPublicBrokerContextCurrent(context) || this.context !== context || lifecycle !== this.lifecycle) return;
+      // Keep the catalog.
       this.catalog = catalog;
+      // Index the extra symbol facts by server symbol for fast lookup.
       this.instrumentMetadata = new Map(catalog.instruments.map(row => [String(row.symbol), row]));
+      // Group the catalog prices by server symbol, starting from empty.
       this.snapshotQuotesBySymbol.clear();
       for (const row of catalog.quotes) {
+        // The server symbol of this price row, as text.
         const symbol = String(row.symbol);
+        // The rows we already have for this symbol (or a new empty list).
         const rows = this.snapshotQuotesBySymbol.get(symbol) ?? [];
+        // Add this row and store the list.
         rows.push(row);
         this.snapshotQuotesBySymbol.set(symbol, rows);
       }
+      // The connect step is done. Clear the flag first, because the demand
+      // update below leaves early while it is set.
       this.connecting = false;
+      // Now open the sockets and subscribe for what the screens want.
       this.reconcileDemand();
+    // On failure: only when no stop happened meanwhile, stop everything, show
+    // offline and plan a reconnect. Finally (success or failure): forget the
+    // cancel handle if it is still ours, and clear the running flag if no
+    // stop happened meanwhile.
     } catch { if (lifecycle === this.lifecycle) { this.stop(); setPublicMarketStatus('offline'); this.scheduleReconnect(); } } finally {
       if (this.catalogController === controller) this.catalogController = null;
       if (lifecycle === this.lifecycle) this.connecting = false;
     }
   };
+
+  // -------------------------------------------------------------------------
+  // SECTION 4.6: OPEN ONE SOCKET AND HANDLE ITS EVENTS
+  // The same code serves both kinds of socket. The kind (price feed or
+  // candles) decides how messages are read.
+  // -------------------------------------------------------------------------
+
   private open(url: string, context: PublicBrokerContext, kind: 'feed' | 'candles'): WebSocket {
+    // Ask the app to open the socket.
     const socket = this.runtime.openSocket(url);
+    // A check used by every event below: is this socket still the one we
+    // use? It must be the same broker, the work must still be allowed, and
+    // the stored socket of this kind must be this very socket. Events of an
+    // old socket are ignored this way.
     const current = () => isPublicBrokerContextCurrent(context) && this.context === context && this.eligible() && (kind === 'feed' ? this.feed : this.candles) === socket;
+    // When the socket has opened:
     socket.onopen = () => {
+      // It is an old socket: close it and do nothing else.
       if (!current()) { socket.close(); return; }
+      // The connection works, so the next failure starts with a short wait.
       this.retries = 0;
+      // Price socket: subscribe to all wanted server symbols at once.
       if (kind === 'feed') socket.send(JSON.stringify({ type: 'subscribe', symbols: [...this.wireSymbols.values()] }));
+      // Candle socket: subscribe to every wanted candle channel.
       else for (const demand of this.candleListeners.values()) this.sendCandle('subscribe', demand);
     };
+    // When a message arrives:
     socket.onmessage = event => {
+      // Ignore messages of an old socket.
       if (!current()) return;
+      // Read the message. Text is read as JSON; other data is used as it is.
+      // A broken message is ignored.
       let payload: any; try { payload = typeof event.data === 'string' ? JSON.parse(event.data) : event.data; } catch { return; }
+      // If the message names a broker, it must be our broker (the feed broker
+      // id for the price socket, the broker id for the candle socket).
       if (payload?.broker_id !== undefined && payload.broker_id !== (kind === 'feed' ? context.feedBrokerId : context.brokerId)) return;
+      // ---- Price socket messages ----
       if (kind === 'feed') {
+        // Note the time, so the watch timer knows the socket is alive.
         this.lastFeedMessage = Date.now();
+        // The server asks "are you there?": answer with a pong that carries
+        // the same time value.
         if (payload?.type === 'ping') socket.send(JSON.stringify({ type: 'pong', timestamp: payload.timestamp }));
+        // Is this message a subscribe answer?
         const ack = quoteAcknowledgment(payload);
+        // Yes: remember the accepted symbols as confirmed. For rejected ones,
+        // forget the confirmation and mark their price as not usable.
         if (ack) { for (const symbol of ack.accepted) this.acknowledged.add(symbol); for (const symbol of ack.rejected) { this.acknowledged.delete(symbol); this.markUnavailable(symbol); } }
+        // The server reports an error: no symbol can be trusted now, so mark
+        // every wanted symbol as not usable.
         else if (payload?.type === 'error') {
           for (const wire of this.wireSymbols.values()) this.markUnavailable(wire);
+        // Otherwise it is price data: find every price row in it and publish
+        // each one as a live socket price.
         } else for (const row of getOrrnnDemoPublicQuotePayloads(payload)) this.publish(row, 'websocket');
+      // ---- Candle socket messages ----
       } else {
+        // Note the time, so the watch timer knows the socket is alive.
         this.lastCandleMessage = Date.now();
+        // For every channel the server confirmed in this message...
         for (const channel of acknowledgedChannels(payload)) {
+          // ...find our demand for that channel...
           const demand = this.candleChannels.get(channel);
+          // ...mark it confirmed, not rejected, and cancel any running candle
+          // web request, because live candles will now come by socket.
           if (demand) { demand.ack = true; demand.rejected = false; demand.controller?.abort(); }
         }
+        // The channel name of this message (empty text if it has none).
         const channel = typeof payload?.channel === 'string' ? payload.channel : '';
+        // Find our demand for that channel.
         const demand = this.candleChannels.get(channel);
+        // Not one of our channels: ignore the message.
         if (!demand) return;
+        // The server refused or failed this channel: mark it not confirmed and
+        // rejected, and load the latest candles by web request instead.
         if (payload.type === 'error' || payload.error || payload.action === 'error') { demand.ack = false; demand.rejected = true; void this.poll(demand); return; }
+        // The candle data may sit inside a data field, or be the message itself.
         const data = payload.data ?? payload;
+        // Find the list of candles. It may be under data, under the message,
+        // be the data itself, or be one single candle (then wrap it in a list).
         const rows = Array.isArray(data?.candles) ? data.candles : Array.isArray(payload.candles) ? payload.candles : Array.isArray(data) ? data : [data];
+        // Clean and send each candle to the listeners.
         for (const row of rows) this.publishCandle(demand, row);
       }
     };
+    // Errors need no work here: a close event always follows an error.
     socket.onerror = () => {};
+    // When the socket closes and it is still our socket: stop everything and
+    // plan a reconnect.
     socket.onclose = () => { if (current()) { this.stop(); this.scheduleReconnect(); } };
+    // Give the new socket back to the caller, who stores it.
     return socket;
   }
+
+  // -------------------------------------------------------------------------
+  // SECTION 4.7: SEND PRICES AND CANDLES TO THE APP
+  // -------------------------------------------------------------------------
+
+  // Marks one symbol's price as not usable for trading. The price stays on
+  // screen, and listening screens are told the symbol has no live price.
   private markUnavailable(symbol: string) {
+    // Mark the price in the trading store (shown, but not tradable).
     markQuoteMarketDataUnavailable(symbol);
+    // Tell the guest screens that this symbol's price is no longer valid.
     invalidatePublicQuote(symbol);
   }
+  // Checks, cleans, saves and sends one price row. The transport says where
+  // the row came from: the live socket or the catalog snapshot.
   private publish(payload: unknown, transport: 'websocket' | 'rest_snapshot') {
+    // Not an object: there is nothing to read.
     if (!payload || typeof payload !== 'object') return;
+    // Treat the row as a plain record of named fields.
     const row = payload as Record<string, unknown>;
+    // If the row names a broker, it must be our feed broker.
     if (row.broker_id !== undefined && row.broker_id !== this.context?.feedBrokerId) return;
+    // The server symbol of the row (empty text if missing).
     const raw = String(row.symbol ?? '');
+    // Ignore symbols that no screen wants right now.
     if (!this.demandedWireSymbols.has(raw)) return;
+    // The price the store already holds for this symbol (if any).
     const retained = useTradingState.getState().quotes[normalizeSymbol(raw)];
+    // A catalog price must never replace a price we already have, because
+    // the catalog price is older.
     if (transport === 'rest_snapshot' && retained) return;
+    // The server says it has no price for this symbol: mark it not usable.
     if (row.has_quote === false) { this.markUnavailable(raw); return; }
+    // Clean the row. The catalog facts of the symbol (like decimals) go
+    // first, so fields of the row itself win. If the row has no time, the
+    // current time is used. If cleaning failed (for example no bid or ask,
+    // or ask below bid), drop the row.
     const result = normalizeQuoteTickPayload({ ...this.instrumentMetadata.get(raw), ...row }, Date.now()); if (!result.ok) return;
+    // The price time, in milliseconds (or null if unknown).
     const normalizedTickMs = normalizeQuoteTickTimestampToMs(result.update.timestamp);
+    // When the time came from the feed itself and it is OLDER than the feed
+    // time of the price we already show, this price arrived late. Drop it, so
+    // an old price never replaces a newer one.
     if (result.update.timestampSource === 'feed' && retained?.feedTickAt !== undefined &&
         normalizedTickMs !== null && normalizedTickMs < retained.feedTickAt) return;
+    // We have received at least one good price.
     this.hasReceivedQuote = true;
+    // A live socket price for a confirmed symbol proves the feed is live:
+    // show the live status.
     if (transport === 'websocket' && this.acknowledged.has(raw)) setPublicMarketStatus('live');
+    // A short name for the cleaned update.
     const update = result.update;
+    // Build the final price event. Start from the cleaned update and repeat
+    // symbol, bid and ask so they are always present.
     const tick: QuoteTickEvent = { ...update, symbol: update.symbol, bid: update.bid, ask: update.ask,
+      // The sequence: if the row has a sequence field (under any of its six
+      // names) that is text, keep it as text exactly. Otherwise use the
+      // cleaned sequence. A long digit text could lose digits as a number.
       // Sequence identifiers are opaque even when they consist solely of digits.
       sequence: typeof (row.sequence ?? row.seq ?? row.source_seq ?? row.sourceSeq ?? row.sequenceId ?? row.sourceSequence) === 'string' ? String(row.sequence ?? row.seq ?? row.source_seq ?? row.sourceSeq ?? row.sequenceId ?? row.sourceSequence) : update.sequence,
+      // When we received it (wall clock and forward-only clock), and the
+      // price time (the current time when the price time is unknown).
       receivedAt: Date.now(), receiptMonotonicAt: quoteLatencyMonotonicNow(), timestamp: normalizedTickMs ?? Date.now(),
+      // The feed time only when it really came from the feed, and the source.
       feedTickAt: update.timestampSource === 'feed' ? normalizedTickMs ?? undefined : undefined, transport };
+    // Save the price in the trading store, so every screen can show it. The
+    // decimals are marked as coming from the server when they are known.
     useTradingState.getState().setQuote(raw, { bid: tick.bid, ask: tick.ask, lastTickAt: tick.timestamp, lastReceivedAt: tick.receivedAt, feedTickAt: tick.feedTickAt,
       digits: tick.digits, digitsSource: tick.digits === undefined ? undefined : 'backend', point: tick.point, tickSize: tick.tickSize, sequence: tick.sequence,
       stale: tick.stale, tradable: tick.tradable, degraded: tick.degraded, marketState: tick.marketState, transport });
+    // Give the price to every listener of this symbol, at once.
     this.quoteListeners.get(normalizeSymbol(raw))?.forEach(listener => listener(tick));
   }
+  // Cleans one raw candle row and sends it to the listeners of one demand.
   private publishCandle(demand: CandleDemand, row: any) {
+    // Clean the row. The symbol and timeframe of the demand are added, so the
+    // candle is always tagged correctly.
     const candle = normalizeLiveCandle({ ...row, symbol: demand.symbol, timeframe: demand.tf });
+    // Not a usable candle: drop it.
     if (!candle) return;
+    // Send it to every listener, marked as a live candle.
     demand.listeners.forEach(listener => listener({ ...candle, source: 'live_candle' }));
   }
+  // Sends a subscribe or unsubscribe message for one candle channel.
   private sendCandle(action: 'subscribe' | 'unsubscribe', demand: CandleDemand) {
+    // Only for a valid demand, and only when the candle socket is open.
     if (!demand.valid || this.candles?.readyState !== 1) return;
+    // The channel name for this symbol and timeframe.
     const channel = candleChannel(demand.symbol, demand.tf);
+    // Send it. The channel is given both alone and in a list, because servers
+    // read one or the other.
     this.candles.send(JSON.stringify({ action, channel, channels: [channel] }));
   }
+
+  // -------------------------------------------------------------------------
+  // SECTION 4.8: THE WATCH TIMER AND CANDLE POLLING
+  // -------------------------------------------------------------------------
+
+  // Runs every 3 seconds while a socket exists.
   private watch() {
+    // Work no longer allowed: stop everything and leave.
     if (!this.eligible()) { this.stop(); return; }
+    // The time now, used for all checks below.
     const now = Date.now();
+    // Only while the price socket is open:
     if (this.feed?.readyState === 1) {
+      // Send a ping, so the server and any network box keep the line open.
       this.feed.send(JSON.stringify({ type: 'ping', timestamp: now }));
+      // The wanted symbols that the server has not confirmed yet.
       const missing = [...this.wireSymbols.values()].filter(symbol => !this.acknowledged.has(symbol));
+      // If some are missing and our last request is older than 3 seconds,
+      // ask for those symbols again (the first request may have been lost).
       if (missing.length && now - this.subscribedAt > 3000) this.feed.send(JSON.stringify({ type: 'subscribe', symbols: missing }));
+      // No message for 30 seconds: the socket is probably dead. Restart.
       if (now - this.lastFeedMessage > 30000) { this.restart(); return; }
     }
+    // The candle socket sent nothing for 60 seconds: restart.
     if (this.candles && now - this.lastCandleMessage > 60000) { this.restart(); return; }
+    // For every candle stream the server has not confirmed, load the latest
+    // candles by web request, so the chart still moves.
     for (const demand of this.candleListeners.values()) if (!demand.ack) void this.poll(demand);
   }
+  // Loads the latest 3 candles of one demand by a normal web request.
   private async poll(demand: CandleDemand) {
+    // Skip when the demand is not valid, a request is already running, work
+    // is not allowed, there is no broker, or the socket already confirmed it.
     if (!demand.valid || demand.polling || !this.eligible() || !this.context || demand.ack) return;
+    // Remember the broker and the stop counter, to check them after the wait.
     const context = this.context;
     const lifecycle = this.lifecycle;
+    // A cancel handle for this one request.
     const controller = new AbortController();
+    // Mark "request running" and keep the cancel handle on the demand.
     demand.polling = true; demand.controller = controller;
     try {
+      // Ask the server for the latest 3 candles of this symbol and timeframe.
       const result = await getOrrnnDemoPublicCandles(demand.symbol, demand.tf, 3, controller.signal);
+      // Use the answer only if all of this is still true: not cancelled, still
+      // the newest request of this demand, no stop happened, work is allowed,
+      // same broker, and the demand is still the one for its channel.
       if (!controller.signal.aborted && demand.controller === controller && lifecycle === this.lifecycle &&
           this.eligible() && isPublicBrokerContextCurrent(context) &&
           this.candleChannels.get(candleChannel(demand.symbol, demand.tf)) === demand) {
+        // Clean and send each candle to the listeners.
         for (const row of result.candles) this.publishCandle(demand, row);
       }
+    // A failed request is ignored; the next timer round tries again. Finally,
+    // if this request is still the demand's own, clear the running flag and
+    // the cancel handle (a newer request must keep its own).
     } catch {} finally {
       if (demand.controller === controller) { demand.polling = false; demand.controller = undefined; }
     }
   }
+
+  // -------------------------------------------------------------------------
+  // SECTION 4.9: PLAN A RECONNECT
+  // -------------------------------------------------------------------------
+
   private scheduleReconnect() {
+    // A reconnect is already planned, or work is not allowed: do nothing.
     if (this.reconnect || !this.eligible()) return;
+    // Show the reconnecting status.
     setPublicMarketStatus('reconnecting');
+    // Wait, then clear the timer field and connect again. The wait is 750 ms
+    // doubled for every earlier retry (750, 1500, 3000, ...), never more than
+    // 30 seconds. The retry counter goes up by one after it is read.
     this.reconnect = setTimeout(() => { this.reconnect = null; void this.connect(); }, Math.min(30000, 750 * 2 ** this.retries++));
   }
+
+  // -------------------------------------------------------------------------
+  // SECTION 4.10: WHAT SCREENS CALL (SUBSCRIBE AND UNSUBSCRIBE)
+  // Each subscribe returns a function. Calling that function unsubscribes.
+  // -------------------------------------------------------------------------
+
+  // Listen to live prices of many symbols with one listener.
   subscribeToSymbols(symbols: readonly string[], listener: QuoteListener): () => void {
+    // Turn each symbol into the app's standard key, drop empty ones, and
+    // remove doubles.
     const keys = [...new Set(symbols.map(normalizeSymbol).filter(Boolean))];
+    // For each key: take its listener set (or a new one), add the listener,
+    // and store the set.
     for (const key of keys) { const set = this.quoteListeners.get(key) ?? new Set(); set.add(listener); this.quoteListeners.set(key, set); }
+    // Update sockets and subscriptions for the new demand.
     this.reconcileDemand();
+    // The unsubscribe function: remove the listener from each key, delete a
+    // key that has no listeners left, then update the demand again.
     return () => { for (const key of keys) { const set = this.quoteListeners.get(key); set?.delete(listener); if (!set?.size) this.quoteListeners.delete(key); } this.reconcileDemand(); };
   }
+  // Listen to live prices of one symbol (a short form of the method above).
   subscribeToSymbol(symbol: string, listener: QuoteListener) { return this.subscribeToSymbols([symbol], listener); }
+  // Listen to live candles of one symbol and timeframe.
   subscribeCandle(symbol: string, timeframe: string, listener: OrrnnDemoPublicCandleListener): () => void {
+    // Turn the timeframe into one the public server supports. If it is not
+    // supported, return an unsubscribe function that does nothing.
     const tf = resolveOrrnnDemoPublicCandleTimeframe(timeframe); if (!tf) return () => {};
+    // The key: the standard symbol key and the timeframe, joined by a bar.
     const key = normalizeSymbol(symbol) + '|' + tf;
+    // Reuse the demand for this key, or make a new one (not confirmed, not
+    // rejected, not checked yet).
     const demand = this.candleListeners.get(key) ?? { symbol, tf, listeners: new Set(), ack: false, rejected: false };
+    // Add the listener, store the demand, and update sockets and channels.
     demand.listeners.add(listener); this.candleListeners.set(key, demand); this.reconcileDemand();
+    // The unsubscribe function: remove the listener. When it was the last
+    // one, tell the server to stop this channel, cancel any running candle
+    // request, and delete the demand. Then update the demand again.
     return () => { demand.listeners.delete(listener); if (!demand.listeners.size) { this.sendCandle('unsubscribe', demand); demand.controller?.abort(); this.candleListeners.delete(key); } this.reconcileDemand(); };
   }
+
+  // -------------------------------------------------------------------------
+  // SECTION 4.11: CLEAN UP
+  // -------------------------------------------------------------------------
+
+  // Ends the service for good: stop all work, stop listening to outside
+  // changes, and forget all listeners.
   dispose() { this.stop(); this.disposers.forEach(dispose => dispose()); this.quoteListeners.clear(); this.candleListeners.clear(); }
+  // Closes one socket safely.
   private closeSocket(socket: WebSocket | null) {
+    // No socket: nothing to close.
     if (!socket) return;
+    // Remove all event handlers first, so no late event of this socket can
+    // reach our code.
     socket.onopen = socket.onmessage = socket.onclose = socket.onerror = null;
+    // Close it only when it is open (1) or still connecting (0).
     if (socket.readyState === 1 || socket.readyState === 0) socket.close();
   }
+  // Stops ALL work: sockets, timers, running requests. The listeners are
+  // kept, so a later connect can restore the same demand.
   private stop() {
+    // Raise the stop counter. Every slow job that started before now will see
+    // that it is too old and do nothing.
     this.lifecycle += 1;
+    // If the broker is still the current one and the user is still a guest,
+    // the prices on screen stay but are marked as not usable for trading,
+    // because no live updates will come for now.
     if (this.context && isPublicBrokerContextCurrent(this.context) && this.runtime.isGuest()) {
       for (const wire of this.wireSymbols.values()) this.markUnavailable(wire);
     }
+    // Forget the broker of this connection.
     this.context = null;
     // The API layer owns the bounded catalog cache. A suspended, disposed or
     // private-session transport must not retain a second set of public indexes.
     this.catalog = null;
+    // Forget the symbol table, the symbol facts and the catalog prices.
     this.wireSymbols.clear();
     this.instrumentMetadata.clear();
     this.snapshotQuotesBySymbol.clear();
+    // No connect is running any more.
     this.connecting = false;
+    // Cancel a running catalog download and forget its cancel handle.
     this.catalogController?.abort(); this.catalogController = null;
+    // Stop the watch timer (if any) and forget it.
     if (this.timer) clearInterval(this.timer); this.timer = null;
+    // Cancel a planned reconnect (if any) and forget it.
     if (this.reconnect) clearTimeout(this.reconnect); this.reconnect = null;
+    // Forget all confirmations, the wanted server symbols and the channels.
     this.acknowledged.clear();
     this.demandedWireSymbols.clear();
     this.candleChannels.clear();
+    // Reset each candle demand: not confirmed, must be checked again, cancel
+    // its running request, and clear the request fields.
     for (const demand of this.candleListeners.values()) {
       demand.ack = false; demand.valid = undefined; demand.controller?.abort();
       demand.controller = undefined; demand.polling = false;
     }
+    // Close both sockets and forget them.
     for (const socket of [this.feed, this.candles]) this.closeSocket(socket);
     this.feed = this.candles = null;
   }

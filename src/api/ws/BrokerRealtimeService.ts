@@ -1,12 +1,137 @@
+/**
+ * ============================================================================
+ * FILE: BrokerRealtimeService.ts
+ * ============================================================================
+ *
+ * WHAT THIS FILE DOES (in simple words)
+ *   This is the main TRADING socket of the app. A WebSocket is a connection to
+ *   the server that stays open, so the server can push news to the phone at
+ *   any moment. On this socket the server tells us, in real time, about the
+ *   trading account of the user:
+ *     - open positions (a trade was opened, changed, partly closed, closed),
+ *     - account metrics (balance, equity, margin, free margin, profit),
+ *     - pending orders (an order was placed, changed, cancelled or filled).
+ *   This file opens the socket, keeps it alive, checks every message, and
+ *   writes the news into the app stores, so the screens update by themselves.
+ *
+ * WHY WE NEED IT
+ *   Without it the app would have to ask the server again and again if
+ *   something changed. That is slow and wastes battery and data. With the
+ *   socket, a closed trade or a new balance shows up within a moment.
+ *   Live PRICES are NOT handled here. Prices come only from the separate quote
+ *   feed socket. This file must never write a price or a profit that is
+ *   worked out from a price. Then a price can never come from two places.
+ *
+ * WHO USES THIS FILE
+ *   - app/_layout.tsx : connects after login, pauses the socket when the app
+ *     goes to the background, wakes it up when the app comes back, and
+ *     disconnects on logout.
+ *   - src/services/bootstrapApp.ts : connects while it loads the account data.
+ *   - src/hooks/useTradeFacingData.ts : connects when a trading screen opens.
+ *   - src/services/brokerSessionCoordinator.ts : disconnects when the user
+ *     logs out or switches to another broker or account.
+ *
+ * HOW IT WORKS (step by step)
+ *   1. Somebody asks to connect. The service takes the active broker session
+ *      and makes the list of channels for this account: positions, metrics
+ *      and orders.
+ *   2. It asks the broker API for the exact socket address. The address holds
+ *      the current login token. The address is never built in this file.
+ *   3. When the socket opens, it starts a heartbeat (a small ping message
+ *      every 15 seconds), sends one subscribe message for each channel, and
+ *      asks the server (with a normal one-time request) for a fresh list of
+ *      positions, because news may have been missed while the socket was shut.
+ *   4. Every message is checked first: is it from the current socket, the
+ *      current session and the right account? Then it is sorted:
+ *        - pong / ack       : only proof that the line is alive.
+ *        - order events     : update the pending orders list, tell the user.
+ *        - position events  : update the list of open positions.
+ *        - metrics events   : update balance, equity, margin and so on.
+ *        - closing events   : reload the trade history lists (a bit later and
+ *                             grouped together, see step 6).
+ *   5. Socket messages about positions are only "hints". They may update
+ *      simple fields like the profit, but they may never decide the stop loss
+ *      or the take profit, and they may never delete a position only because
+ *      it is missing from a list. For those things the app asks the server
+ *      again with a normal request ("reconcile"), at most once in 5 seconds.
+ *   6. History reloads are grouped: many events close together give only one
+ *      reload (it waits at least 250 ms, and at least 1 second must pass
+ *      between two reloads).
+ *   7. If the socket closes, the service waits a random time that grows after
+ *      every failure, and opens it again. The retry counter goes back to zero
+ *      only after the line stayed up for 10 seconds AND brought a valid
+ *      message.
+ *   8. If the server rejects the login, or there is no login any more, the
+ *      service stops completely until the next login.
+ *   9. When the login token is renewed, the socket is closed and opened again
+ *      with the new token, because the server checks the token only once,
+ *      at the moment the socket opens.
+ *
+ * WORDS YOU WILL SEE
+ *   - singleton      : a class that has only ONE object for the whole app.
+ *   - channel        : a named topic on the socket, like a radio station.
+ *   - subscribe      : tell the server "send me the messages of this channel".
+ *   - frame          : one message that came over the socket.
+ *   - payload        : the content (the data) inside one message.
+ *   - envelope       : the outer wrapper of a message. It holds the event name
+ *                      and the inner data.
+ *   - event          : one piece of news, for example "position closed".
+ *   - position       : an open trade. Each one has a number called a ticket.
+ *   - pending order  : an order that waits for a price before it becomes a
+ *                      trade.
+ *   - SL / TP        : stop loss / take profit. Prices where the server closes
+ *                      a trade by itself. A hit is called "protection
+ *                      triggered".
+ *   - metrics        : account numbers like balance, equity and margin.
+ *   - session        : one login of one account at one broker.
+ *   - identity       : broker id + account login + session epoch together.
+ *   - session epoch  : a counter that goes up on every login or account
+ *                      switch. It lets us notice that a callback is too old.
+ *   - owner stamp    : the identity plus the server address, the cache name
+ *                      and the version of the login token. It also goes old
+ *                      when only the token is renewed.
+ *   - cache namespace: a name that keeps the saved data of one session apart
+ *                      from the saved data of another session.
+ *   - REST           : normal one-time requests to the server (not the socket).
+ *   - reconcile      : ask REST for the true list and fix the local list.
+ *   - invalidate     : mark saved (cached) data as old so it is loaded again.
+ *   - coalesce       : join many requests that come close together into one.
+ *   - heartbeat      : a small ping message sent again and again so the line
+ *                      stays open.
+ *   - backoff        : the waiting time before a reconnect try.
+ *   - jitter         : a random part of that waiting time.
+ *   - netting        : an account type that keeps only one position for each
+ *                      symbol.
+ *   - optimistic     : the screen changes first, before the server confirms.
+ *   - teardown       : close a socket and remove its event handlers.
+ *   - journal        : the list of trading events the user can read in the app.
+ */
+
+// ----------------------------------------------------------------------------
+// SECTION 1: IMPORTS
+// ----------------------------------------------------------------------------
+
+// The broker API. It gives the exact socket address (with the login token).
 import { brokerApi } from '../brokerApi';
+// Tools that read a pending order event: what happened (placed, filled, ...)
+// and what message to show the user about it.
 import { pendingOrderEventKind, pendingEventNotification } from './pendingOrderEvents';
+// Turns a raw pending order from the server into the shape the app uses.
 import { normalizePendingOrderDto } from '../orders/pendingOrders';
+// The store of pending orders, with tools to add/update or remove one order.
 import { removePendingOrder, upsertPendingOrder, usePendingOrdersState } from '../../state/pendingOrdersState';
+// Shows a short notice to the user about a pending order (for example "filled").
 import { notifyPendingOrder } from '../../state/pendingOrderNotifications';
+// Tells us if the app is on screen ("active") or in the background.
 import { AppState } from 'react-native';
+// The store of live account numbers (balance, equity, margin, ...).
 import { useLiveAccountState } from '../../state/liveAccountState';
+// The store of open positions.
 import { usePositionsState } from '../../state/positionsState';
+// The shared cache of server data. We mark parts of it as old to reload them.
 import { appQueryClient } from '../../state/providers/AppProviders';
+// Tools to read the active broker session and to check if a saved identity
+// or owner stamp is still the current one. Also a way to hear about changes.
 import {
   captureActiveBrokerSession,
   captureActiveBrokerSessionOwnerStamp,
@@ -17,34 +142,51 @@ import {
   type ActiveBrokerSessionIdentity,
   type ActiveBrokerSessionOwnerStamp,
 } from '../../state/activeBrokerSession';
+// Says if a close code means "the server rejected our login".
 import { isSocketAuthenticationFailure } from './socketClosePolicy';
+// Says if a message belongs to our broker, account and session.
 import { payloadMatchesSocketIdentity } from './socketPayloadIdentity';
+// Reconnect maths: is the line really healthy, and how long to wait.
 import {
   hasStableConnectionSucceeded,
   resolveFullJitterBackoffMs,
 } from './reconnectBackoff';
+// Hides secrets (tokens, passwords) before something is written to the log.
 import { redactDiagnosticValue } from '../../utils/securityRedaction';
+// Marks cached data of the current session as old, so it is loaded again.
 import { invalidateSessionQueryRoots } from '../../query/authenticatedQueryScope';
+// Rules for position rows that come over the socket: which rows we accept,
+// which tickets show a stop loss / take profit change, and which rows show
+// that volume left a position.
 import {
   filterRealtimePositionRows,
   resolveProtectionChangeHintTickets,
   rowsReduceKnownPositions,
 } from './realtimePositionPolicy';
+// Reads balance, equity, margin and the other account numbers from a message.
 import { extractLiveAccountMetrics } from './accountSocket.helpers';
+// Tells the "modify position" helper (the screen that edits stop loss and
+// take profit) that the socket saw news, or that the socket subscribed again.
 import {
   notifyModifyPositionSocketHint,
   notifyModifyPositionSocketSubscription,
 } from '../../features/trade/modifyPositionCoordinator';
+// Says if a protected change of positions (like an SL/TP edit) is running now.
 import { hasProtectedPositionsMutation } from '../../state/positionsMutationBarrier';
+// Says if a position row means "this position is finished" (closed).
 import { isTerminalPositionUpdate } from '../../state/positionsState.helpers';
+// Writes rows into the journal: an SL/TP hit, or a confirmed order/close.
 import {
   recordProtectionTriggeredJournalEvent,
   recordTerminalExecutionEvent,
 } from '../../state/terminalJournalState';
+// Reads a "stop loss or take profit was hit" event into one clean shape.
 import {
   normalizeProtectionTriggeredEvent,
   type NormalizedProtectionTriggeredEvent,
 } from './protectionTriggeredEvent';
+// The rules of the trade socket protocol: build subscribe messages, read a
+// frame, sort position events into kinds, and decide when to reopen.
 import {
   buildTradeSocketSubscriptionMessages,
   classifyPositionEvent,
@@ -57,26 +199,50 @@ import {
   shouldCycleTradeSocketForSessionEvent,
 } from './tradeSocketProtocol';
 
+// ----------------------------------------------------------------------------
+// SECTION 2: DEVELOPER LOG
+// ----------------------------------------------------------------------------
+
 /** Recoverable transport diagnostics: dev builds only, console.log (no LogBox toast). */
 const logBrokerRealtimeDiagnostic = (...args: unknown[]): void => {
+  // Only write to the log in a development build, never in the store app.
   if (typeof __DEV__ !== 'undefined' && __DEV__) {
+    // Remove secrets from every value first, then print them.
     console.log(...args.map(redactDiagnosticValue));
   }
 };
 
+// ----------------------------------------------------------------------------
+// SECTION 3: SETTINGS (fixed numbers, names and text patterns)
+// ----------------------------------------------------------------------------
+
+// The waiting window for the first reconnect try: 1 second.
 const RECONNECT_BASE_MS = 1000;
+// The waiting window never grows bigger than 15 seconds.
 const RECONNECT_MAX_MS = 15000;
+// The socket must stay open this long (10 seconds) before we call it healthy
+// and forget the earlier failed tries.
 const STABLE_CONNECTION_MS = 10_000;
+// At most one REST reload of the positions list every 5 seconds.
 const POSITIONS_RECONCILE_COOLDOWN_MS = 5_000;
+// Wait at least 250 ms before a history reload, so events that come close
+// together are joined into one reload.
 const HISTORY_INVALIDATION_COALESCE_MS = 250;
+// At least 1 second must pass between two history reloads.
 const HISTORY_INVALIDATION_COOLDOWN_MS = 1_000;
+// Error texts that mean "there is no valid login at all". When we see one of
+// them, retrying is useless, so the service waits for the next login.
 const AUTH_SESSION_UNAVAILABLE_PATTERN =
   /No authenticated broker session available|Refresh token invalid or expired|No refresh token available/i;
+// The names of the cached lists that hold trade history: closed positions,
+// deals, and the deals of the account. A closing event reloads all three.
 const HISTORY_CACHE_KEYS = [
   'positionHistory',
   'deals',
   'accountDeals',
 ] as const;
+// The smaller list for an event that only opens or grows a position: only
+// the two deal lists. The comment below explains why.
 /**
  * Roots refreshed by an entry-only event (position opened / increased). The
  * closed-position history is left alone: it cannot change on an entry, its
@@ -88,21 +254,39 @@ const ENTRY_DEAL_CACHE_KEYS = [
   'deals',
   'accountDeals',
 ] as const;
+// How wide one history reload is: every history list, or only the deal lists.
 type HistoryInvalidationScope = 'all' | 'entry-deals';
 
+// Picks the reload width for one event name: an event that only opens or
+// grows a position needs only the deal lists; every other event needs all.
 const historyInvalidationScopeFor = (eventName: string): HistoryInvalidationScope =>
   isEntryOnlyPositionEvent(eventName) ? 'entry-deals' : 'all';
+// The names of other cached lists that change when a trade happens: the
+// account summary and the three lists of orders. They are not history lists.
 const LIFECYCLE_NON_HISTORY_CACHE_KEYS = [
   'accountSummary',
   'pendingOrders',
   'ordersByLogin',
   'accountOrders',
 ] as const;
+// We remember at most 500 handled SL/TP events, so a repeated event is not
+// handled twice. Older ones are forgotten so the memory does not grow forever.
 const TERMINAL_EVENT_DEDUPE_LIMIT = 500;
+// Matches event names that speak about deals or history, for example a name
+// with the word deal, deals or history as one of its dotted parts.
 const HISTORY_EVENT_PATTERN = /(^|\.)(deal|deals|history)(\.|$)/;
+// Matches the names of control messages (ack, heartbeat, ping, pong,
+// subscribe and friends). These are not real trading news.
 const SOCKET_CONTROL_EVENT_PATTERN =
   /(^|\.)(ack|heartbeat|ping|pong|subscribe|subscribed|subscription|unsubscribe|unsubscribed)(\.|$)/;
 
+// ----------------------------------------------------------------------------
+// SECTION 4: THE SUBSCRIBE MESSAGES
+// ----------------------------------------------------------------------------
+
+// Builds the subscribe messages for one account: one message for each
+// channel (positions, metrics and orders of that account). The real work is
+// done by the protocol helper; this name is kept for other code to use.
 /**
  * Contract v3: `positions.<login>` and `metrics.<login>` only, one channel per
  * message. `deals.<login>` is dropped; `position_closed` refreshes history instead.
@@ -112,23 +296,39 @@ export const buildBrokerRealtimeSubscriptionMessages = (
 ): ReadonlyArray<Readonly<{ action: 'subscribe'; channel: string }>> =>
   buildTradeSocketSubscriptionMessages(accountLogin);
 
+// ----------------------------------------------------------------------------
+// SECTION 5: SMALL HELPERS
+// These are plain functions. They do not touch the socket or any timer.
+// ----------------------------------------------------------------------------
+
+// Gives back the value as a plain object (a "record") when it is one.
+// Anything else (nothing, a number, a text, a list) gives back null.
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
 
+// Turns any value into text and cuts the spaces at both ends.
+// A missing value becomes an empty text.
 const normalizeChannel = (value: unknown): string => String(value ?? '').trim();
 
+// Cleans an event name so that every spelling looks the same: text, small
+// letters, and every run of underscores or dashes becomes one dot.
+// Example: the names with an underscore and with a dot become equal.
 const normalizeEventName = (value: unknown): string =>
   normalizeChannel(value)
     .toLowerCase()
     .replace(/[_-]+/g, '.');
 
+// Says if a message is about deals or trade history, so the history lists
+// must be reloaded.
 const isHistoryPayloadEvent = (
   channel: string,
   eventName: string,
   statusName: string,
 ): boolean => {
+  // A control message (ack, ping, pong, subscribe, ...) is never history
+  // news, even when the channel name looks like a history channel.
   if (
     SOCKET_CONTROL_EVENT_PATTERN.test(eventName) ||
     SOCKET_CONTROL_EVENT_PATTERN.test(statusName)
@@ -136,6 +336,8 @@ const isHistoryPayloadEvent = (
     return false;
   }
 
+  // It is history news when the channel is a deals or history channel, or
+  // when the event name speaks about deals or history.
   // `deals.*` / `history.*` are no longer subscribed (contract v3) but remain
   // tolerated if a deployment still publishes them.
   return (
@@ -145,222 +347,390 @@ const isHistoryPayloadEvent = (
   );
 };
 
+// Gives back the first value in the list that is a real number.
+// Gives back nothing (undefined) when no value is a real number.
 const numberFrom = (...values: unknown[]): number | undefined => {
+  // Look at the values one by one, in the order they were given.
   for (const value of values) {
     // Skip absent/blank fields BEFORE Number(): Number(null), Number(undefined →
     // NaN handled), and Number('') all coerce to 0, which would record a fake 0
     // (e.g. balance/margin) and mark the metric as "present". Only treat genuine
     // numeric values as found; otherwise fall through to the next candidate.
+    // A missing value: go on to the next one.
     if (value === null || value === undefined) {
       continue;
     }
+    // An empty text (or only spaces): go on to the next one.
     if (typeof value === 'string' && value.trim() === '') {
       continue;
     }
+    // Try to turn the value into a number.
     const numeric = Number(value);
+    // It is a real number (not NaN, not Infinity): this is our answer.
     if (Number.isFinite(numeric)) {
       return numeric;
     }
   }
+  // No value was a real number.
   return undefined;
 };
 
+// Says if an error means "there is no valid login at all" (no session, or
+// the refresh token is missing or expired). Then retrying cannot help.
 const isAuthSessionUnavailable = (error: unknown): boolean => {
+  // Take the error text. A real error object has a message; anything else is
+  // turned into text.
   const message = error instanceof Error ? error.message : String(error ?? '');
+  // Check the text against the list of "no login" error texts.
   return AUTH_SESSION_UNAVAILABLE_PATTERN.test(message);
 };
 
+// Makes a safe copy of a position row from the socket. It removes the
+// stop loss / take profit fields and the status fields. The socket row has
+// no version number, so we cannot trust it for these fields. Only a REST
+// reload may set them. The other fields (price, profit, volume, ...) stay.
 export const stripUnversionedPositionProtection = (
   row: Record<string, unknown>,
 ): Record<string, unknown> => {
+  // Take the unsafe fields out of the row and keep the rest in a new object.
+  // The names with a leading underscore are thrown away on purpose.
   const {
+    // Stop loss and take profit prices (two spellings each).
     price_sl: _priceSl,
     price_tp: _priceTp,
     sl: _sl,
     tp: _tp,
+    // Fields that could say "this position is closed" or change its state.
     status: _status,
     state: _state,
     position_state: _positionState,
     positionStatus: _positionStatus,
+    // Fields that name the event or the kind of row.
     action: _action,
     event: _event,
     type: _type,
+    // Everything else is safe to use.
     ...safe
   } = row;
+  // Give back only the safe fields.
   return safe;
 };
 
+// Finds the position tickets that the "modify position" helper must hear
+// about: tickets whose stop loss / take profit seem to have changed, and
+// tickets of positions that are now finished. Each ticket appears only once.
 const resolvePositionHintTickets = (
   rows: ReadonlyArray<Record<string, unknown>>,
   currentPositions: Parameters<typeof resolveProtectionChangeHintTickets>[1],
 ): Array<string | number> => {
+  // A map from the ticket as text to the ticket itself. Using the text as
+  // the key means the number 5 and the text 5 count as the same ticket.
   const tickets = new Map<string, string | number>();
+  // Add every ticket whose stop loss / take profit seems to have changed.
   for (const ticket of resolveProtectionChangeHintTickets(rows, currentPositions)) {
     tickets.set(String(ticket), ticket);
   }
+  // Also add the ticket of every row that says "this position is finished".
   for (const row of rows) {
+    // Skip rows of positions that are still open.
     if (!isTerminalPositionUpdate(row)) continue;
+    // The ticket can be in one of two fields.
     const ticket = row.ticket ?? row.position_ticket;
+    // Keep it only when it is a text or a number.
     if (typeof ticket === 'string' || typeof ticket === 'number') {
       tickets.set(String(ticket), ticket);
     }
   }
+  // Give back the tickets as a plain list.
   return [...tickets.values()];
 };
 
+// Checks if two identities describe exactly the same session.
+// The left one may be missing (null), then the answer is false.
 const sameIdentity = (
   left: ActiveBrokerSessionIdentity | null,
   right: ActiveBrokerSessionIdentity,
 ): boolean => Boolean(
+  // The left identity must exist.
   left &&
+  // Same broker.
   left.brokerId === right.brokerId &&
+  // Same trading account.
   left.accountLogin === right.accountLogin &&
+  // Same login session (not an older one).
   left.sessionEpoch === right.sessionEpoch,
 );
 
+// Checks if two owner stamps are exactly the same. This is stricter than the
+// identity check: it also compares the server address, the cache name and
+// the version of the login token.
 const sameOwnerStamp = (
   left: ActiveBrokerSessionOwnerStamp | null,
   right: ActiveBrokerSessionOwnerStamp,
 ): boolean => Boolean(
+  // The left stamp must exist.
   left &&
+  // Same broker and same trading account.
   left.brokerId === right.brokerId &&
   left.accountLogin === right.accountLogin &&
+  // Same server address for normal requests.
   left.apiBase === right.apiBase &&
+  // Same cache name, so saved data belongs to the same session.
   left.cacheNamespace === right.cacheNamespace &&
+  // Same login session.
   left.sessionEpoch === right.sessionEpoch &&
+  // Same version of the login token (it changes when the token is renewed).
   left.credentialGeneration === right.credentialGeneration &&
   left.credentialIdentity === right.credentialIdentity,
 );
 
+// ----------------------------------------------------------------------------
+// SECTION 6: THE SERVICE CLASS
+// ----------------------------------------------------------------------------
+
+// The trading socket service. Only one object of it exists (a singleton).
 class BrokerRealtimeService {
+  // -------------------------------------------------------------------------
+  // SECTION 6.1: THE STATE THE SERVICE REMEMBERS
+  // -------------------------------------------------------------------------
+
+  // The one shared object of this class, or null before it is created.
   private static instance: BrokerRealtimeService | null = null;
+  // The current socket, or null when there is none.
   private ws: WebSocket | null = null;
+  // The waiting timer for the next reconnect try, or null when none waits.
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  // A timer that checks, 10 seconds after the open, if the line is healthy.
   private stableConnectionTimer: ReturnType<typeof setTimeout> | null = null;
+  // The repeating timer that sends a ping every 15 seconds, or null.
   private heartbeatInterval: ReturnType<typeof setInterval> | null = null;
+  // How many reconnect tries were made since the last healthy connection.
   private reconnectAttempts = 0;
+  // True when somebody wants the socket. False after logout or a login error.
   private shouldReconnect = false;
+  // True while the app is in the background. It starts as true when the app
+  // is not on screen at the moment this object is created.
   private isSuspended = AppState.currentState !== 'active';
+  // True while we wait for the broker API to give us the socket address.
+  // It stops two open attempts from running at the same time.
   private isOpening = false;
+  // The session that the current socket belongs to, or null.
   private activeIdentity: ActiveBrokerSessionIdentity | null = null;
+  // The owner stamp (session + token version) of the current socket, or null.
   private activeOwnerStamp: ActiveBrokerSessionOwnerStamp | null = null;
+  // The names of the channels we subscribe to (positions, metrics, orders).
   private activeChannels: string[] = [];
+  // The clock time (in ms) when the socket opened. Zero means "not counting".
   private connectedAt = 0;
+  // How many valid messages arrived since the socket opened.
   private acceptedPayloadCount = 0;
+  // The timer of the next REST reload of the positions list, or null.
   private positionsReconcileTimer: ReturnType<typeof setTimeout> | null = null;
+  // The socket, identity and owner stamp that the planned positions reload
+  // belongs to. If one of them changes, the plan is old and is thrown away.
   private positionsReconcileSocket: WebSocket | null = null;
   private positionsReconcileIdentity: ActiveBrokerSessionIdentity | null = null;
   private positionsReconcileOwnerStamp: ActiveBrokerSessionOwnerStamp | null = null;
+  // The clock time (in ms) of the last positions reload. Used for the
+  // 5 second pause between two reloads.
   private lastPositionsReconcileAt = 0;
+  // The timer of the next history reload, or null when none is waiting.
   private historyInvalidationTimer: ReturnType<typeof setTimeout> | null = null;
+  // True while a history reload is running right now.
   private historyInvalidationInFlight = false;
+  // True when a history reload is wanted but has not started yet.
   private historyInvalidationPending = false;
+  // True when the waiting reload must cover ALL history lists (not only the
+  // deal lists), because one of its events may have closed volume.
   /** The pending batch holds an event that may have closed volume. */
   private historyInvalidationCoversClosedPositions = false;
+  // A counter that goes up every time the history work is cancelled. A
+  // timer or reload with an older number knows it is too old and stops.
   private historyInvalidationEpoch = 0;
+  // The clock time (in ms) of the last history reload. Used for the
+  // 1 second pause between two reloads.
   private lastHistoryInvalidationAt = 0;
+  // The keys of the SL/TP events we already handled, so a repeated event is
+  // not handled twice. "readonly" means this set object is never replaced.
   private readonly processedTerminalEvents = new Set<string>();
+  // True when the login token was renewed while we were still waiting for
+  // the socket address. Then the address may hold the old token, and we must
+  // ask again.
   /** Set when credentials rotate while a URL resolution is in flight. */
   private pendingCredentialCycle = false;
 
+  // -------------------------------------------------------------------------
+  // SECTION 6.2: CREATE THE ONE OBJECT AND LISTEN FOR TOKEN RENEWALS
+  // -------------------------------------------------------------------------
+
+  // The constructor is private so nobody can create a second object.
+  // It starts listening to changes of the active broker session.
   private constructor() {
+    // This callback runs on every change of the active session.
     subscribeActiveBrokerSession((event) => {
       // /ws/v2 authenticates only at upgrade time and never re-checks the
       // token. brokerApi's refresh path commits every rotated token through
       // updateActiveBrokerSessionCredentials(), which emits
       // `credentials_updated`; close and reopen with the new token each time.
+      // Do nothing unless this change is a token renewal while the socket is
+      // wanted, and the change names an active session.
       if (!shouldCycleTradeSocketForSessionEvent(event, this.shouldReconnect) || !event.activeSession) {
         return;
       }
+      // Work out the identity of the session named in the change.
       const identity = getActiveBrokerSessionIdentity(event.activeSession);
+      // That session is not the current one any more: do nothing.
       if (!isActiveBrokerSessionCurrent(identity)) {
         return;
       }
+      // Close the socket and open it again with the new token.
       this.reconnect();
     });
   }
 
+  // Gives back the single shared object. It is created on the first call.
   static getInstance(): BrokerRealtimeService {
+    // No object yet: create it now.
     if (!BrokerRealtimeService.instance) {
       BrokerRealtimeService.instance = new BrokerRealtimeService();
     }
+    // Always give back the same object.
     return BrokerRealtimeService.instance;
   }
 
+  // -------------------------------------------------------------------------
+  // SECTION 6.3: PUBLIC CONTROLS (connect, reconnect, stop, pause, continue)
+  // -------------------------------------------------------------------------
+
+  // Public entry: "please make sure the trading socket is connected".
   connect(): void {
+    // Find the current session (it needs a socket address and a login token).
     const identity = this.resolveIdentity();
+    // No usable login: stop everything and wait for the next login.
     if (!identity) {
       this.pauseUntilNextLogin();
       return;
     }
+    // Remember that a connection is wanted from now on.
     this.shouldReconnect = true;
+    // Make the channel list for this account.
     this.activeChannels = this.resolveChannels(identity);
+    // The app is in the background: do not open now. Resume will do it.
     if (this.isSuspended) {
       return;
     }
+    // A socket is already open or opening.
     if (this.ws?.readyState === WebSocket.OPEN || this.ws?.readyState === WebSocket.CONNECTING) {
+      // It is for this same session: only send the subscribe messages
+      // (they are skipped while the socket is still opening) and stop.
       if (sameIdentity(this.activeIdentity, identity)) {
         this.subscribe(identity);
         return;
       }
+      // It is for another session: close it, so two sockets never live
+      // together.
       this.teardownSocket();
     }
+    // Open a new socket for this session. "void" means we do not wait here.
     void this.open(identity);
   }
 
+  // Closes the socket and opens a new one at once. Used after a token renewal,
+  // because the server checks the token only when the socket opens.
   reconnect(): void {
+    // Find the current session.
     const identity = this.resolveIdentity();
+    // No usable login: stop everything and wait for the next login.
     if (!identity) {
       this.pauseUntilNextLogin();
       return;
     }
+    // Mark the connection as wanted (if it was not wanted already).
     if (!this.shouldReconnect) {
       this.shouldReconnect = true;
     }
+    // The app is in the background: do not open now. Resume will do it.
     if (this.isSuspended) {
       return;
     }
+    // An open attempt is already waiting for the socket address. That address
+    // may hold the old token, so mark that the attempt must ask again.
     if (this.isOpening) {
       this.pendingCredentialCycle = true;
     }
+    // Cancel a waiting reconnect try.
     this.clearReconnectTimer();
+    // Close the old socket quietly.
     this.teardownSocket();
+    // Make the channel list for this account again.
     this.activeChannels = this.resolveChannels(identity);
+    // Open a new socket (it asks for a fresh address with the new token).
     void this.open(identity);
   }
 
+  // Full stop. Used on logout and on a broker or account switch.
   disconnect(): void {
+    // Nobody wants the connection any more.
     this.shouldReconnect = false;
+    // Start the retry counter from zero for the next login.
     this.reconnectAttempts = 0;
+    // Forget the channels.
     this.activeChannels = [];
+    // Cancel a waiting reconnect try.
     this.clearReconnectTimer();
+    // Cancel a planned positions reload and forget whom it belonged to.
     this.clearPositionsReconcileTimer(true);
+    // Close the socket.
     this.teardownSocket();
   }
 
+  // Pause. Used when the app goes to the background. The socket is closed to
+  // save battery and data, but the wish to be connected is KEPT, and so are
+  // the saved positions and account numbers. Resume can then rebuild all.
   /** Pause transport work without dropping lifecycle demand or cached state. */
   suspend(): void {
+    // Already paused: nothing to do.
     if (this.isSuspended) return;
+    // Mark the service as paused. Every open attempt checks this flag.
     this.isSuspended = true;
+    // Cancel a waiting reconnect try.
     this.clearReconnectTimer();
+    // Close the socket.
     this.teardownSocket();
   }
 
+  // Continue. Used when the app comes back to the screen.
   /** Resume only the demand that existed before the app left the foreground. */
   resume(): void {
+    // Not paused: nothing to do.
     if (!this.isSuspended) return;
+    // The service is active again.
     this.isSuspended = false;
+    // Nobody wanted the socket before the pause: do not open one now.
     if (!this.shouldReconnect) return;
+    // Find the current session.
     const identity = this.resolveIdentity();
+    // No usable login any more: stop everything and wait for the next login.
     if (!identity) {
       this.pauseUntilNextLogin();
       return;
     }
+    // Make the channel list for this account.
     this.activeChannels = this.resolveChannels(identity);
+    // Open a new socket for this session.
     void this.open(identity);
   }
 
+  // -------------------------------------------------------------------------
+  // SECTION 6.4: OPEN THE SOCKET AND SUBSCRIBE
+  // -------------------------------------------------------------------------
+
+  // Does the real work of opening the socket for one session.
+  // It is "async" because it must wait for the socket address.
   private async open(identity: ActiveBrokerSessionIdentity): Promise<void> {
+    // Stop when any of these is true: nobody wants a connection, the app is
+    // in the background, the session is not the current one any more, or
+    // another attempt is already waiting for the socket address.
     if (
       !this.shouldReconnect ||
       this.isSuspended ||
@@ -370,11 +740,22 @@ class BrokerRealtimeService {
       return;
     }
 
+    // Mark that we are now waiting for the socket address.
     this.isOpening = true;
     try {
+      // Ask the broker API for the exact address. It holds the login token,
+      // so it is asked fresh for every open. This may take a moment, because
+      // the token may need to be renewed first.
       const wsUrl = await brokerApi.getWebSocketUrl();
+      // The wait is over.
       this.isOpening = false;
+      // Take the owner stamp of the session as it is right now.
       const ownerStamp = captureActiveBrokerSessionOwnerStamp();
+      // Things may have changed while we waited. Throw this address away when:
+      // the app went to the background, nobody wants the socket, there is no
+      // owner stamp, the token was renewed meanwhile, the session is not
+      // current any more, or the stamp is for another broker, account or
+      // session.
       if (
         this.isSuspended ||
         !this.shouldReconnect ||
@@ -387,16 +768,26 @@ class BrokerRealtimeService {
         ownerStamp.accountLogin !== identity.accountLogin ||
         ownerStamp.sessionEpoch !== identity.sessionEpoch
       ) {
+        // Look at the session that is current now.
         const current = this.resolveIdentity();
+        // If the socket is still wanted and a session exists, start again
+        // from the top for that session (with a fresh address).
         if (this.shouldReconnect && current) void this.open(current);
+        // The old address must not be used.
         return;
       }
+      // Open the new socket.
       const socket = new WebSocket(wsUrl);
+      // Remember it as the current socket.
       this.ws = socket;
+      // Remember which session and which owner stamp it belongs to.
       this.activeIdentity = identity;
       this.activeOwnerStamp = ownerStamp;
 
+      // ---- EVENT: the socket is open --------------------------------------
       socket.onopen = () => {
+        // Safety check: this must still be the current socket, for the
+        // current session, with the current token. Otherwise close it.
         if (
           this.ws !== socket ||
           !isActiveBrokerSessionCurrent(identity) ||
@@ -405,83 +796,131 @@ class BrokerRealtimeService {
           socket.close();
           return;
         }
+        // Make the channel list for this account again.
         this.activeChannels = this.resolveChannels(identity);
+        // Start counting from now, for the "is it healthy" check. The retry
+        // counter is NOT reset here: an open line alone proves nothing.
         this.connectedAt = Date.now();
         this.acceptedPayloadCount = 0;
+        // Start the regular ping, so the line does not go idle.
         this.startHeartbeat(identity);
+        // Start the 10 second timer that checks if the line is healthy.
         this.startStableConnectionTimer(socket, identity);
+        // Ask the server for every channel. The server forgets all channels
+        // when a socket closes.
         this.subscribe(identity);
+        // News may have been missed while the socket was shut, so plan a
+        // REST reload of the positions list.
         this.schedulePositionsReconciliation(identity);
+        // For the same reason, mark the account summary, order and history
+        // lists as old, so they are loaded again.
         this.invalidateLifecycleQueryRoots(identity);
       };
 
+      // ---- EVENT: a message arrived ---------------------------------------
       socket.onmessage = (event) => {
+        // Ignore a message from an old socket, for an old session, or from
+        // before a token renewal.
         if (
           this.ws !== socket ||
           !isActiveBrokerSessionCurrent(identity) ||
           !isActiveBrokerSessionOwnerStampCurrent(ownerStamp)
         ) return;
         try {
+          // The message is JSON text. Turn it into an object and hand it to
+          // the message handler. The answer says if the message was valid.
           const accepted = this.handleMessage(JSON.parse(event.data as string), identity);
+          // Count only valid messages.
           if (accepted) {
             this.acceptedPayloadCount += 1;
+            // Has the line now been up long enough, with valid messages?
             if (hasStableConnectionSucceeded({
               connectedAt: this.connectedAt,
               now: Date.now(),
               acceptedPayloadCount: this.acceptedPayloadCount,
               stableAfterMs: STABLE_CONNECTION_MS,
             })) {
+              // Yes: the line is healthy, so forget the earlier failed tries.
               this.markConnectionHealthy();
             }
           }
         } catch (error) {
+          // The text was not valid JSON (or handling failed). Note it and go on.
           logBrokerRealtimeDiagnostic('[BrokerRealtime] Failed to parse message', error);
         }
       };
 
+      // ---- EVENT: the socket closed ---------------------------------------
       socket.onclose = (event) => {
+        // A close event of an old socket is not interesting.
         if (this.ws !== socket) return;
+        // Stop the ping and the health timer.
         this.stopHeartbeat();
         this.clearStableConnectionTimer();
+        // Cancel waiting history reloads. They belonged to this socket.
         this.clearHistoryQueryInvalidation();
+        // Forget the socket and whom it belonged to.
         this.ws = null;
         this.activeIdentity = null;
         this.activeOwnerStamp = null;
+        // Reset the health counters.
         this.connectedAt = 0;
         this.acceptedPayloadCount = 0;
+        // Did the server close because it rejected our login?
         if (isSocketAuthenticationFailure(event?.code)) {
+          // Yes: trying again with the same login cannot work. Stop until
+          // the next login.
           this.pauseUntilNextLogin();
           return;
         }
+        // Any other reason: plan a reconnect, but only for the current session.
         if (isActiveBrokerSessionCurrent(identity)) this.scheduleReconnect(identity);
       };
 
+      // ---- EVENT: a connection error --------------------------------------
+      // Nothing is done here on purpose: a close event always follows an
+      // error, and the close handler plans the reconnect.
       socket.onerror = () => {
         // onclose performs reconnect scheduling on React Native.
       };
     } catch (error) {
+      // Asking for the address (or creating the socket) failed.
       this.isOpening = false;
+      // There is no valid login at all: retrying is useless. Stop until the
+      // next login.
       if (isAuthSessionUnavailable(error)) {
         this.pauseUntilNextLogin();
         return;
       }
+      // Any other failure: write a note for developers.
       logBrokerRealtimeDiagnostic('[BrokerRealtime] Connection failed', error);
+      // Plan a reconnect, but only for the current session.
       if (isActiveBrokerSessionCurrent(identity)) this.scheduleReconnect(identity);
     }
   }
 
+  // Reads the "token was renewed while we waited" flag and clears it at the
+  // same time. Gives back true when the flag was set.
   private consumePendingCredentialCycle(): boolean {
+    // Keep the old value.
     const pending = this.pendingCredentialCycle;
+    // Clear the flag, so it is used only once.
     this.pendingCredentialCycle = false;
+    // Give back the old value.
     return pending;
   }
 
+  // Gives back the channel names for the account of this session.
   private resolveChannels(identity: ActiveBrokerSessionIdentity): string[] {
+    // Build the subscribe messages and keep only their channel names.
     return buildBrokerRealtimeSubscriptionMessages(identity.accountLogin)
       .map((message) => message.channel);
   }
 
+  // Sends one subscribe message for every channel, when it is safe to do so.
   private subscribe(identity: ActiveBrokerSessionIdentity): void {
+    // Do nothing when: the socket is not open, there are no channels, the
+    // socket belongs to another session, or the session is not current.
     if (
       this.ws?.readyState !== WebSocket.OPEN ||
       this.activeChannels.length === 0 ||
@@ -491,13 +930,26 @@ class BrokerRealtimeService {
       return;
     }
 
+    // One message for each channel. The server wants one channel per message.
     this.activeChannels.forEach((channel) => {
       this.send({ action: 'subscribe', channel });
     });
+    // Tell the "modify position" helper that a fresh subscription started.
+    // It uses this to know that older position reads may be out of date.
     notifyModifyPositionSocketSubscription();
   }
 
+  // -------------------------------------------------------------------------
+  // SECTION 6.5: HANDLE ONE MESSAGE FROM THE SERVER
+  // -------------------------------------------------------------------------
+
+  // Checks one parsed message, sorts it, and sends it to the right handler.
+  // Gives back true when the message was valid and useful (this counts for
+  // the "is the line healthy" check), false when it was dropped.
   private handleMessage(payload: unknown, identity: ActiveBrokerSessionIdentity): boolean {
+    // Drop the message when: the socket belongs to another session, the
+    // session is not current any more, or the message itself names another
+    // broker, account or session.
     if (
       !sameIdentity(this.activeIdentity, identity) ||
       !isActiveBrokerSessionCurrent(identity) ||
@@ -505,96 +957,157 @@ class BrokerRealtimeService {
     ) {
       return false;
     }
+    // The message must be a plain object.
     const record = asRecord(payload);
+    // It is not (for example a list or a number): drop it.
     if (!record) {
       return false;
     }
 
+    // Find out what kind of message this is (pong, ack, error, event, ...).
     const frame = parseTradeSocketFrame(record);
+    // A pong (answer to our ping) or an ack (answer to a subscribe).
     if (frame.kind === 'pong' || frame.kind === 'ack') {
       // Liveness evidence only; subscriptions need no client-side bookkeeping.
+      // It is valid: it proves the line is alive.
       return true;
     }
+    // The server reports an error on a channel.
     if (frame.kind === 'error') {
+      // Write a note for developers with the channel and the error text.
       logBrokerRealtimeDiagnostic('[BrokerRealtime] Channel error', {
         channel: frame.channel,
         message: frame.message,
       });
+      // An error is not a valid message.
       return false;
     }
+    // Anything that is not an event is unknown to us: drop it.
     if (frame.kind !== 'event') {
       return false;
     }
 
+    // From here on the message is an event. Take its channel name (cleaned)
+    // and its event name.
     const channel = normalizeChannel(frame.channel);
     const eventName = frame.eventName;
+    // The event data as an object. An order event may wrap the order inside
+    // an inner order field; then use that inner part, else the data itself.
     const rawOrderPayload = asRecord(frame.payload);
     const innerOrderPayload = asRecord(rawOrderPayload?.order) ?? rawOrderPayload;
+    // Find out if this is a pending order event, and which one (placed,
+    // modified, cancelled, expired or filled). The status of the order is
+    // also looked at, but only for the orders channel or an event name that
+    // starts with the word pending or order.
     const pendingKind = pendingOrderEventKind(
       eventName,
       channel.startsWith('orders.') || /^(?:pending|order)\./.test(eventName)
         ? (innerOrderPayload?.status ?? rawOrderPayload?.status)
         : undefined,
     );
+    // ---- A PENDING ORDER EVENT (or any message on the orders channel) ----
     if (pendingKind || channel.startsWith('orders.')) {
+      // The owner stamp of the current socket.
       const owner = this.activeOwnerStamp;
+      // No stamp, or the stamp is old (the token was renewed): drop it.
       if (!owner || !isActiveBrokerSessionOwnerStampCurrent(owner)) return false;
+      // The order data from the message.
       const order = innerOrderPayload;
+      // The order names another account: it is not ours, so drop it.
       if (order && order.account_login != null && String(order.account_login) !== owner.accountLogin) return false;
+      // The order number. It can be in one of three fields.
       const ticket = Number(order?.ticket ?? order?.order_ticket ?? order?.id);
+      // We know what happened, we have the order, and the number is a real
+      // whole number above zero: update the pending orders list.
       if (pendingKind && order && Number.isSafeInteger(ticket) && ticket > 0) {
+        // Read the pending orders store.
         const state = usePendingOrdersState.getState();
+        // Find the order as we knew it before, but only when the store holds
+        // the data of this same session.
         const previous = state.cacheNamespace === owner.cacheNamespace ? state.orders.find(row => row.ticket === ticket) : undefined;
+        // The order was placed or changed: add it or update it in the list.
         if (pendingKind === 'placed' || pendingKind === 'modified') {
           try {
+            // Build the full order: start from the old values we knew, put
+            // the new values from the message on top, and mark it as pending.
             upsertPendingOrder(owner, normalizePendingOrderDto({
+              // The old values (only when we knew the order before).
               ...(previous ? {
                 symbol: previous.symbol, type: previous.type, volume: previous.volume,
                 price: previous.price, price_limit: previous.priceLimit, sl: previous.sl, tp: previous.tp,
                 expiry: previous.expiry, time_in_force: previous.timeInForce, time_setup: previous.timeSetup,
               } : {}),
+              // The new values from the message, the clean number, and the
+              // pending status.
               ...order, ticket, status: 'PENDING',
             }, owner.accountLogin));
+            // A message with too few fields cannot be turned into an order.
+            // That is fine: the list reload below fixes it.
           } catch { /* Partial events without a baseline are resolved by the scoped GET below. */ }
         } else {
+          // The order is gone (cancelled, expired or filled): remove it.
           removePendingOrder(owner, ticket);
+          // Build a short notice for the user. Use the old symbol, side and
+          // volume when the message does not carry them.
           const notification = pendingEventNotification(pendingKind, ticket, {
             ...(previous ? { symbol: previous.symbol, side: previous.type, volume: previous.volume } : {}), ...order,
           });
+          // Show the notice. The key (order number + kind) stops the same
+          // notice from being shown twice.
           if (notification) notifyPendingOrder(owner, `${ticket}:${pendingKind}`, notification);
+          // A filled order became a position: reload the positions list.
           if (pendingKind === 'filled') void usePositionsState.getState().refreshPositions(owner.accountLogin);
         }
       }
+      // Mark the three order lists as old so they are loaded again. A filled
+      // order also changes the balance and the history, so mark the account
+      // summary and the three history lists too.
       void invalidateSessionQueryRoots(appQueryClient, owner.cacheNamespace, [
         'pendingOrders', 'ordersByLogin', 'accountOrders',
         ...(pendingKind === 'filled' ? ['accountSummary', 'positionHistory', 'deals', 'accountDeals'] : []),
       ]);
+      // The order message was valid and is fully handled.
       return true;
     }
+    // ---- A CONFIRMATION OF A COMMAND THIS PHONE SENT ----
+    // The event carries the id of an order or close that this phone sent.
     if (frame.clientOrderId) {
       // The terminal's execution confirmation for a command this phone sent:
       // journal it as the Terminal "Order/Close executed" row. Journaling
       // never affects how the event itself is applied below.
       try {
+        // Write the confirmation row into the journal (with its latency).
         recordTerminalExecutionEvent(frame.clientOrderId, eventName, frame.payload);
       } catch {
         // Best-effort diagnostics only.
       }
     }
+    // Pick the data to hand to the position handler: for a nested message
+    // the whole envelope, for an old flat message its data.
     // Nested contract: the envelope is `data` ({event_id, type, data}) and the
     // row(s) live in `data.data`. Flat legacy frames pass their data object.
     const data = frame.nested ? frame.envelope : frame.payload;
+    // The event data as an object, or else the envelope.
     const dataRecord = asRecord(frame.payload) ?? frame.envelope;
+    // The status word of the event, cleaned. Look in the data first, then in
+    // the outer message.
     const statusName =
       normalizeEventName(dataRecord?.status) ||
       normalizeEventName(record.status);
 
+    // Becomes true when one of the handlers below used the message.
     let accepted = false;
+    // Is this an account numbers message? Yes when the channel is a metrics
+    // or account channel, or the event name speaks about metrics or account.
     const isMetricsFrame =
       channel.startsWith('metrics.') ||
       channel.startsWith('account.') ||
       isMetricsEventName(eventName) ||
       eventName.startsWith('account');
+    // ---- A POSITION EVENT ----
+    // Not an account message, and it is about positions: the positions
+    // channel, an event name with the word position, or a known position
+    // event. Hand it to the position handler.
     if (
       !isMetricsFrame &&
       (channel.startsWith('positions.') ||
@@ -604,10 +1117,13 @@ class BrokerRealtimeService {
       accepted = this.handlePositions(data, eventName, identity) || accepted;
     }
 
+    // ---- AN ACCOUNT NUMBERS (METRICS) EVENT ----
     if (isMetricsFrame) {
       // The server sends a metrics snapshot right after subscribe. Fields whose
       // server calculation failed are absent, so the live store keeps the last
       // values instead of receiving fake zeros.
+      // Hand the data to the account handler. The last value says if this is
+      // a full snapshot (all numbers) or only a partial update.
       accepted = this.handleAccount(
         dataRecord ?? record,
         identity,
@@ -617,85 +1133,126 @@ class BrokerRealtimeService {
       ) || accepted;
     }
 
+    // ---- A HISTORY EVENT ----
     // Contract v3 drops `deals.LOGIN`: a closing/partial-closing position
     // event is the history refresh signal. Legacy `deals.`/`history.`
     // envelopes are still tolerated if a deployment publishes them.
+    // The event changes the trade history, or it is an old style deals or
+    // history message: plan a grouped history reload. Its width (all lists,
+    // or only the deal lists) depends on the event name.
     if (
       isHistoryChangingPositionEvent(eventName) ||
       isHistoryPayloadEvent(channel, eventName, statusName)
     ) {
       this.scheduleHistoryQueryInvalidation(identity, historyInvalidationScopeFor(eventName));
+      // The message was useful.
       accepted = true;
     }
+    // Tell the caller if any handler used the message.
     return accepted;
   }
 
+  // -------------------------------------------------------------------------
+  // SECTION 6.6: POSITION EVENTS
+  // -------------------------------------------------------------------------
+
+  // Handles one position message. The data can be a list of rows, a message
+  // that holds a list, an SL/TP hit, a partial close, a close, or one row.
+  // Gives back true when the message was used.
   private handlePositions(
     data: unknown,
     eventName: string,
     identity: ActiveBrokerSessionIdentity,
   ): boolean {
+    // The data is a plain list of position rows: apply them as a batch.
     if (Array.isArray(data)) {
       this.applyRealtimePositionsBatch(data, eventName, identity);
       return true;
     }
 
+    // Otherwise the data must be an object.
     const record = asRecord(data);
+    // It is not: we cannot use it.
     if (!record) {
       return false;
     }
 
+    // Is this a "stop loss or take profit was hit" event? If yes, read it
+    // into one clean shape.
     const protectionTriggered = normalizeProtectionTriggeredEvent(record, eventName);
+    // Yes: it has its own handler.
     if (protectionTriggered) {
       return this.handleProtectionTriggered(protectionTriggered, identity);
     }
 
+    // Does the object hold a list of rows? It can be in one of three fields.
     const positions = record.positions ?? record.items ?? record.data;
+    // Yes: apply the list as a batch. The object itself is passed too, so the
+    // batch can find the event name in it when needed.
     if (Array.isArray(positions)) {
       this.applyRealtimePositionsBatch(positions, eventName, identity, record);
       return true;
     }
 
+    // Sort the event by its name (opened, closed, partial close, ...).
     const positionEventKind = classifyPositionEvent(eventName);
+    // A partial close, or an account level event like a margin call.
     if (positionEventKind === 'partial_close' || positionEventKind === 'account') {
       // position_partial_close rows do not guarantee remaining-volume
       // semantics and margin_call carries account data: reconcile from REST.
+      // So the row is not applied. Plan a REST reload of the positions.
       this.schedulePositionsReconciliation(identity);
+      // And mark the related cached lists as old.
       this.invalidateLifecycleQueries(eventName, identity);
       return true;
     }
 
+    // A position was closed.
     if (positionEventKind === 'closed') {
+      // The closed row is inside the data field, or it is the object itself.
       const closedRow = asRecord(record.data) ?? record;
+      // The close handler used it: we are done. If the row had no usable
+      // ticket, it gives back false and we go on below like a normal row.
       if (this.handlePositionClosed(closedRow, identity)) {
         return true;
       }
     }
 
+    // Copy the event, status, ticket and similar fields from the outer
+    // object. They help when the inner row does not carry them.
     const lifecycleHints = this.getLifecycleHints(record, eventName);
+    // Look for one position row inside the object, in one of three fields.
     const nestedPosition =
       asRecord(record.position) ??
       asRecord(record.item) ??
       asRecord(record.data);
+    // One inner row was found.
     if (nestedPosition) {
+      // Apply it. The inner row wins over the outer hints. The ticket is
+      // taken from the row, or else from the hints.
       this.applyRealtimePositionUpdate({
         ...lifecycleHints,
         ...nestedPosition,
         ticket: nestedPosition.ticket ?? lifecycleHints.ticket,
         position_ticket: nestedPosition.position_ticket ?? lifecycleHints.position_ticket ?? lifecycleHints.ticket,
       }, identity);
+      // Mark the related cached lists as old when the event needs it.
       this.invalidateLifecycleQueries(eventName, identity);
       return true;
     }
 
+    // No inner row: the object itself is the row. Apply it with the hints.
     this.applyRealtimePositionUpdate({
       ...lifecycleHints,
       ...record,
     }, identity);
+    // Mark the related cached lists as old when the event needs it.
     this.invalidateLifecycleQueries(eventName, identity);
     return true;
   }
 
+  // Handles a "position closed" event. Gives back false when the row has no
+  // usable ticket, so the caller can treat it like a normal row instead.
   /**
    * Explicit `position_closed` (manual close, stop-out). SL/TP hits are routed
    * through handleProtectionTriggered first. Netting closes/reversals may keep
@@ -706,138 +1263,209 @@ class BrokerRealtimeService {
     row: Record<string, unknown>,
     identity: ActiveBrokerSessionIdentity,
   ): boolean {
+    // The ticket can be in one of two fields.
     const rawTicket = row.ticket ?? row.position_ticket;
+    // Turn it into clean text when it is a number or a text, else empty text.
     const ticket = typeof rawTicket === 'number' || typeof rawTicket === 'string'
       ? String(rawTicket).trim()
       : '';
+    // A usable ticket has only digits, and not only zeros. Otherwise give up.
     if (!/^\d+$/.test(ticket) || !/[1-9]/.test(ticket)) {
       return false;
     }
+    // Read why the position was closed (stop loss, stop out, netting, ...).
     const closeReason = readPositionCloseReason(row);
+    // On a netting account the same ticket may stay alive after a netting
+    // close or reversal. In every other case the position is really gone,
+    // so remove it from the list now (and finish a close the user started).
     if (closeReason !== 'netting_close' && closeReason !== 'netting_reverse') {
       usePositionsState.getState().finishOptimisticClose(ticket);
     }
+    // Tell the "modify position" helper that this ticket changed.
     notifyModifyPositionSocketHint([rawTicket as string | number], identity.accountLogin);
+    // Plan a REST reload of the positions to get the true list.
     this.schedulePositionsReconciliation(identity);
+    // Mark the account summary, order and history lists as old.
     this.invalidateLifecycleQueryRoots(identity);
     return true;
   }
 
+  // Handles a "stop loss or take profit was hit" event. The position is gone,
+  // so it is removed at once, the journal gets a row, and a REST reload is
+  // planned. A repeated event is ignored.
   private handleProtectionTriggered(
     terminalEvent: NormalizedProtectionTriggeredEvent,
     identity: ActiveBrokerSessionIdentity,
   ): boolean {
+    // The session is not current any more: ignore the event.
     if (!isActiveBrokerSessionCurrent(identity)) {
       return false;
     }
 
+    // Build a key that names this exact event in this exact session:
+    // broker, account, session epoch and the fingerprint of the event,
+    // joined with colons.
     const dedupeKey = [
       identity.brokerId,
       identity.accountLogin,
       identity.sessionEpoch,
       terminalEvent.eventFingerprint,
     ].join(':');
+    // We handled this event already (the server may send it twice): it is
+    // still a valid message, but there is nothing more to do.
     if (this.processedTerminalEvents.has(dedupeKey)) {
       return true;
     }
+    // Remember the event as handled.
     this.processedTerminalEvents.add(dedupeKey);
+    // Too many remembered events: forget the oldest one.
     if (this.processedTerminalEvents.size > TERMINAL_EVENT_DEDUPE_LIMIT) {
+      // A set keeps the order of adding, so the first value is the oldest.
       const oldest = this.processedTerminalEvents.values().next().value;
+      // Remove it (when there is one).
       if (oldest !== undefined) {
         this.processedTerminalEvents.delete(oldest);
       }
     }
 
+    // First remove the position from the list (the server closed it).
     usePositionsState.getState().finishOptimisticClose(terminalEvent.ticket);
+    // Then tell the "modify position" helper that this ticket changed.
     notifyModifyPositionSocketHint(
       [terminalEvent.ticket],
       identity.accountLogin,
     );
+    // Write a row into the journal, so the user can read about the hit.
     recordProtectionTriggeredJournalEvent(
       terminalEvent.journalPayload,
       identity.accountLogin,
     );
+    // Plan a REST reload of the positions to get the true list.
     this.schedulePositionsReconciliation(identity);
+    // Mark the account summary, order and history lists as old.
     this.invalidateLifecycleQueryRoots(identity);
     return true;
   }
 
+  // Applies a list of position rows from the socket. Rows are checked first,
+  // and they are only hints: they never set the stop loss or take profit,
+  // and a position that is missing from the list is NOT removed.
   private applyRealtimePositionsBatch(
     rows: unknown[],
     eventName: string,
     identity: ActiveBrokerSessionIdentity,
     envelope?: Record<string, unknown>,
   ): void {
+    // Read the positions store.
     const positionsState = usePositionsState.getState();
+    // Split the rows into accepted rows and a count of rejected rows. A new
+    // row is accepted only with a believable ticket, so fake rows cannot
+    // create ghost positions.
     const { acceptedRows, rejectedRows } = filterRealtimePositionRows(
       rows,
       positionsState.positions,
     );
+    // Tell the "modify position" helper which tickets seem to have a changed
+    // stop loss / take profit, or are now finished.
     notifyModifyPositionSocketHint(
       resolvePositionHintTickets(acceptedRows, positionsState.positions),
       identity.accountLogin,
     );
+    // Some rows were rejected: we cannot trust the list, so plan a REST reload.
     if (rejectedRows > 0) {
       this.schedulePositionsReconciliation(identity);
     }
+    // Does any accepted row say "this position is finished"?
     const hasTerminalPosition = acceptedRows.some(isTerminalPositionUpdate);
+    // Yes: plan a REST reload of the positions and a reload of all history.
     if (hasTerminalPosition) {
       this.schedulePositionsReconciliation(identity);
       this.scheduleHistoryQueryInvalidation(identity);
     } else if (rowsReduceKnownPositions(acceptedRows, positionsState.positions)) {
+      // No finished row, but some row shows that volume left a known
+      // position (it got smaller, or its side flipped).
       // A partial close or netting reduction: closed history gained a record.
+      // So plan a reload of all history.
       this.scheduleHistoryQueryInvalidation(identity);
     }
 
     // Current positions websocket messages are unversioned hints. They may
     // update live non-protection fields, but cannot confirm SL/TP or delete a
     // ticket by array absence. Only an eligible REST reconciliation may do so.
+    // Write the rows into the store, without their SL/TP and status fields.
     positionsState.applyPositionsSnapshot(
       acceptedRows.map(stripUnversionedPositionProtection),
       identity.accountLogin,
       {
+        // Keep the positions that are not in this list.
         preserveMissingExisting: true,
       },
     );
+    // Mark the related cached lists as old when the event needs it. When the
+    // event name is empty, try to read it from the outer object instead.
     this.invalidateLifecycleQueries(
       eventName || normalizeEventName(envelope?.event ?? envelope?.type ?? envelope?.action),
       identity,
     );
   }
 
+  // Applies one position row from the socket. Same rules as the list: the
+  // row is checked first, and it never sets the stop loss or take profit.
   private applyRealtimePositionUpdate(
     row: Record<string, unknown>,
     identity: ActiveBrokerSessionIdentity,
   ): void {
+    // Read the positions store.
     const positionsState = usePositionsState.getState();
+    // Check the row with the same filter that a list uses.
     const { acceptedRows, rejectedRows } = filterRealtimePositionRows(
       [row],
       positionsState.positions,
     );
+    // The row was rejected: do not apply it. Plan a REST reload instead.
     if (rejectedRows > 0) {
       this.schedulePositionsReconciliation(identity);
       return;
     }
 
+    // The row was accepted.
     if (acceptedRows[0]) {
+      // Tell the "modify position" helper about a changed or finished ticket.
       notifyModifyPositionSocketHint(
         resolvePositionHintTickets(acceptedRows, positionsState.positions),
         identity.accountLogin,
       );
+      // The row says "this position is finished": plan a REST reload of the
+      // positions and a reload of all history.
       if (isTerminalPositionUpdate(acceptedRows[0])) {
         this.schedulePositionsReconciliation(identity);
         this.scheduleHistoryQueryInvalidation(identity);
       } else if (rowsReduceKnownPositions(acceptedRows, positionsState.positions)) {
+        // Not finished, but the row shows that volume left a known position.
         // A partial close or netting reduction: closed history gained a record.
+        // So plan a reload of all history.
         this.scheduleHistoryQueryInvalidation(identity);
       }
+      // Add the row to the store, or update the position it names, without
+      // its SL/TP and status fields.
       positionsState.upsertPosition(stripUnversionedPositionProtection(acceptedRows[0]));
     }
   }
 
+  // -------------------------------------------------------------------------
+  // SECTION 6.7: RELOAD THE POSITIONS LIST FROM REST ("reconcile")
+  // Socket rows are only hints. When something important happens, we ask the
+  // server for the true list with a normal request. Many requests close
+  // together become one, and there is at least 5 seconds between two reloads.
+  // -------------------------------------------------------------------------
+
+  // Plans one REST reload of the positions list for the current socket.
   private schedulePositionsReconciliation(identity: ActiveBrokerSessionIdentity): void {
+    // Take the current socket and its owner stamp. The plan is tied to them.
     const socket = this.ws;
     const ownerStamp = this.activeOwnerStamp;
+    // Do nothing when: there is no socket, there is no stamp, the socket
+    // belongs to another session, or the stamp is old.
     if (
       !socket ||
       !ownerStamp ||
@@ -847,7 +1475,10 @@ class BrokerRealtimeService {
       return;
     }
 
+    // A reload is already planned.
     if (this.positionsReconcileTimer) {
+      // It is for this same socket, session and stamp: it will do the job,
+      // so there is nothing more to plan.
       if (
         this.positionsReconcileSocket === socket &&
         sameIdentity(this.positionsReconcileIdentity, identity) &&
@@ -855,10 +1486,14 @@ class BrokerRealtimeService {
       ) {
         return;
       }
+      // It is for an old socket or session: cancel it.
       clearTimeout(this.positionsReconcileTimer);
       this.positionsReconcileTimer = null;
     }
 
+    // The last plan was for another socket, session or stamp: tie the plan
+    // to the new ones, and forget the time of the last reload (so the new
+    // socket does not have to wait for the 5 second pause).
     if (
       this.positionsReconcileSocket !== socket ||
       !sameIdentity(this.positionsReconcileIdentity, identity) ||
@@ -870,16 +1505,25 @@ class BrokerRealtimeService {
       this.lastPositionsReconcileAt = 0;
     }
 
+    // How long to wait: until 5 seconds have passed since the last reload,
+    // or no wait at all (never below zero).
     const delayMs = Math.max(
       0,
       this.lastPositionsReconcileAt + POSITIONS_RECONCILE_COOLDOWN_MS - Date.now(),
     );
+    // Start the timer for the reload.
     const reconcileTimer = setTimeout(() => {
+      // This timer was replaced or cancelled meanwhile: do nothing.
       if (this.positionsReconcileTimer !== reconcileTimer) {
         return;
       }
+      // The timer has fired, so it is not waiting any more.
       this.positionsReconcileTimer = null;
+      // Find the session that is current now.
       const currentIdentity = this.resolveIdentity();
+      // Check again that nothing changed while we waited: a session exists,
+      // the socket is still the same, the plan is still for this socket, the
+      // session and the stamp are the same, and they are all still current.
       if (
         !currentIdentity ||
         this.ws !== socket ||
@@ -890,6 +1534,7 @@ class BrokerRealtimeService {
         !sameOwnerStamp(this.activeOwnerStamp, ownerStamp) ||
         !isActiveBrokerSessionOwnerStampCurrent(ownerStamp)
       ) {
+        // Something changed: forget the plan and do not reload.
         this.positionsReconcileSocket = null;
         this.positionsReconcileIdentity = null;
         this.positionsReconcileOwnerStamp = null;
@@ -897,21 +1542,30 @@ class BrokerRealtimeService {
         return;
       }
 
+      // Remember when this reload happened, for the 5 second pause.
       this.lastPositionsReconcileAt = Date.now();
+      // An SL/TP edit is running right now. Its helper owns the reload, so we
+      // only give it a hint and let it decide when to read the list.
       if (hasProtectedPositionsMutation()) {
         notifyModifyPositionSocketHint(undefined, identity.accountLogin);
         return;
       }
+      // Ask the server for the true positions list and store it.
       void usePositionsState.getState().refreshPositions(identity.accountLogin);
     }, delayMs);
+    // Remember the timer, so it can be found and cancelled later.
     this.positionsReconcileTimer = reconcileTimer;
   }
 
+  // Cancels a planned positions reload. When asked, it also forgets the
+  // socket, session and stamp of the plan, and the time of the last reload.
   private clearPositionsReconcileTimer(resetIdentity = false): void {
+    // A reload is planned: cancel its timer.
     if (this.positionsReconcileTimer) {
       clearTimeout(this.positionsReconcileTimer);
       this.positionsReconcileTimer = null;
     }
+    // Full reset (used on logout and when the login is gone).
     if (resetIdentity) {
       this.positionsReconcileSocket = null;
       this.positionsReconcileIdentity = null;
@@ -920,12 +1574,25 @@ class BrokerRealtimeService {
     }
   }
 
+  // -------------------------------------------------------------------------
+  // SECTION 6.8: RELOAD THE TRADE HISTORY LISTS (grouped)
+  // The flow has three steps: "schedule" says a reload is wanted, "arm"
+  // starts one waiting timer, and "flush" really marks the lists as old.
+  // Many events close together give only one reload. While a reload runs,
+  // new wishes wait and get one more reload when it ends.
+  // -------------------------------------------------------------------------
+
+  // Says "a history reload is wanted". The width is all history lists by
+  // default, or only the deal lists for an event that opens or grows a trade.
   private scheduleHistoryQueryInvalidation(
     identity: ActiveBrokerSessionIdentity,
     scope: HistoryInvalidationScope = 'all',
   ): void {
+    // Take the current socket and its owner stamp. The reload is tied to them.
     const socket = this.ws;
     const ownerStamp = this.activeOwnerStamp;
+    // Do nothing when: there is no socket, it is not open, there is no stamp,
+    // the socket belongs to another session, or the session or stamp is old.
     if (
       !socket ||
       socket.readyState !== WebSocket.OPEN ||
@@ -937,15 +1604,22 @@ class BrokerRealtimeService {
       return;
     }
 
+    // Remember that a reload is wanted.
     this.historyInvalidationPending = true;
+    // A full width wish makes the whole waiting reload full width, even when
+    // the other events in the group only wanted the deal lists.
     if (scope === 'all') {
       // One closing event widens the whole coalesced batch.
       this.historyInvalidationCoversClosedPositions = true;
     }
+    // A timer is already waiting, or a reload is running: it will pick up
+    // this wish, so there is nothing more to do now.
     if (this.historyInvalidationTimer || this.historyInvalidationInFlight) {
       return;
     }
 
+    // Start the waiting timer. The current cancel counter goes with it, so
+    // the timer can notice later if the work was cancelled meanwhile.
     this.armHistoryQueryInvalidation(
       socket,
       identity,
@@ -954,12 +1628,15 @@ class BrokerRealtimeService {
     );
   }
 
+  // Starts the waiting timer of one history reload.
   private armHistoryQueryInvalidation(
     socket: WebSocket,
     identity: ActiveBrokerSessionIdentity,
     ownerStamp: ActiveBrokerSessionOwnerStamp,
     epoch: number,
   ): void {
+    // Do nothing when: the work was cancelled since (the counter moved on),
+    // no reload is wanted, a timer is already waiting, or a reload is running.
     if (
       epoch !== this.historyInvalidationEpoch ||
       !this.historyInvalidationPending ||
@@ -969,26 +1646,37 @@ class BrokerRealtimeService {
       return;
     }
 
+    // How long to wait: at least 250 ms (to group events), and longer when
+    // the last reload was less than 1 second ago.
     const delayMs = Math.max(
       HISTORY_INVALIDATION_COALESCE_MS,
       this.lastHistoryInvalidationAt + HISTORY_INVALIDATION_COOLDOWN_MS - Date.now(),
     );
+    // Start the timer.
     const invalidationTimer = setTimeout(() => {
+      // This timer was replaced or cancelled meanwhile: do nothing.
       if (this.historyInvalidationTimer !== invalidationTimer) {
         return;
       }
+      // The timer has fired, so it is not waiting any more.
       this.historyInvalidationTimer = null;
+      // Do the reload now. "void" means we do not wait for it here.
       void this.flushHistoryQueryInvalidation(socket, identity, ownerStamp, epoch);
     }, delayMs);
+    // Remember the timer, so it can be found and cancelled later.
     this.historyInvalidationTimer = invalidationTimer;
   }
 
+  // Really does one history reload: it marks the history lists of this
+  // session as old, so the screens load them again.
   private async flushHistoryQueryInvalidation(
     socket: WebSocket,
     identity: ActiveBrokerSessionIdentity,
     ownerStamp: ActiveBrokerSessionOwnerStamp,
     epoch: number,
   ): Promise<void> {
+    // Do nothing when: the work was cancelled since, no reload is wanted any
+    // more, or another reload is already running.
     if (
       epoch !== this.historyInvalidationEpoch ||
       !this.historyInvalidationPending ||
@@ -997,7 +1685,12 @@ class BrokerRealtimeService {
       return;
     }
 
+    // Take a fresh snapshot of the active session.
     const capture = captureActiveBrokerSession();
+    // Check that nothing changed while we waited: a session exists, the socket
+    // is the same and still open, the socket and the active session both
+    // match our session, the stamp is the same, the cache name is the same,
+    // and the session and stamp are still current.
     if (
       !capture ||
       this.ws !== socket ||
@@ -1009,19 +1702,28 @@ class BrokerRealtimeService {
       !isActiveBrokerSessionCurrent(identity) ||
       !isActiveBrokerSessionOwnerStampCurrent(ownerStamp)
     ) {
+      // Something changed: drop the wish, and do not reload.
       this.historyInvalidationPending = false;
       this.historyInvalidationCoversClosedPositions = false;
       return;
     }
 
+    // Pick the lists to reload: all history lists when some event in the
+    // group may have closed volume, else only the two deal lists.
     const roots: readonly string[] = this.historyInvalidationCoversClosedPositions
       ? HISTORY_CACHE_KEYS
       : ENTRY_DEAL_CACHE_KEYS;
+    // The wish is now being served, so clear it and its width.
     this.historyInvalidationPending = false;
     this.historyInvalidationCoversClosedPositions = false;
+    // Mark that a reload is running.
     this.historyInvalidationInFlight = true;
+    // Remember when it started, for the 1 second pause.
     this.lastHistoryInvalidationAt = Date.now();
     try {
+      // Mark every chosen list of this session as old, all at the same time,
+      // and wait until all are done. "Cancel refetch" stops a load that is
+      // already running, because it may bring old data.
       await Promise.all(
         roots.map((root) => appQueryClient.invalidateQueries(
           { queryKey: [root, capture.session.cacheNamespace] },
@@ -1029,33 +1731,53 @@ class BrokerRealtimeService {
         )),
       );
     } catch (error) {
+      // The reload failed. Report it (without secrets).
       console.error(
         '[BrokerRealtime] Failed to invalidate history queries',
         redactDiagnosticValue(error),
       );
     } finally {
+      // This part runs after success and after failure.
+      // The work was cancelled while we waited (for example the socket
+      // closed). The cancel already reset everything, so stop here.
       if (epoch !== this.historyInvalidationEpoch) {
         return;
       }
+      // The reload is no longer running.
       this.historyInvalidationInFlight = false;
+      // New wishes came in while it ran: start one more waiting timer.
       if (this.historyInvalidationPending) {
         this.armHistoryQueryInvalidation(socket, identity, ownerStamp, epoch);
       }
     }
   }
 
+  // Cancels all history reload work. Used when the socket closes or is torn
+  // down, because the work belongs to that socket.
   private clearHistoryQueryInvalidation(): void {
+    // Move the cancel counter on. Any timer or running reload that holds the
+    // old number now knows it is too old.
     this.historyInvalidationEpoch += 1;
+    // Stop the waiting timer, if there is one.
     if (this.historyInvalidationTimer) {
       clearTimeout(this.historyInvalidationTimer);
       this.historyInvalidationTimer = null;
     }
+    // Reset every flag and the time of the last reload.
     this.historyInvalidationInFlight = false;
     this.historyInvalidationPending = false;
     this.historyInvalidationCoversClosedPositions = false;
     this.lastHistoryInvalidationAt = 0;
   }
 
+  // -------------------------------------------------------------------------
+  // SECTION 6.9: ACCOUNT NUMBERS (METRICS)
+  // -------------------------------------------------------------------------
+
+  // Reads balance, equity, margin and the other account numbers from a
+  // message and writes them into the live account store. A full snapshot
+  // replaces all numbers; a partial update changes only the numbers it has.
+  // Gives back true when at least one number was found.
   private handleAccount(
     data: Record<string, unknown>,
     identity: ActiveBrokerSessionIdentity,
@@ -1065,24 +1787,40 @@ class BrokerRealtimeService {
     // nested envelopes, numeric strings, snake/camel aliases, and skips blank
     // fields so a partial event cannot clear a valid metric with a fake zero.
     const extractedMetrics = extractLiveAccountMetrics(data);
+    // The account number: from the message, or else from our own session.
     const login = extractedMetrics?.login ?? numberFrom(identity.accountLogin);
+    // Put the numbers together, with the account number when we have one.
     const metrics = {
       ...(extractedMetrics ?? {}),
       ...(login !== undefined ? { login } : {}),
     };
+    // Nothing was found: the message was of no use.
     if (Object.keys(metrics).length === 0) return false;
+    // A full snapshot of all numbers.
     if (isFullSnapshot) {
       // `metrics_update` carries every metric; one that is missing failed on
       // the server, so keep its last value and flag it stale.
       useLiveAccountState.getState().applyMetricsSnapshot(metrics);
     } else {
+      // A partial update: change only the numbers that came in this message.
       useLiveAccountState.getState().updateMetrics(metrics);
     }
+    // The numbers were stored.
     return true;
   }
 
+  // -------------------------------------------------------------------------
+  // SECTION 6.10: MARK RELATED CACHED LISTS AS OLD AFTER A TRADE EVENT
+  // -------------------------------------------------------------------------
+
+  // Copies the event, status, ticket and a few other fields from an outer
+  // message object. They are added to a position row that lacks them.
   private getLifecycleHints(record: Record<string, unknown>, eventName: string): Record<string, unknown> {
+    // The copied fields go here.
     const hints: Record<string, unknown> = {};
+    // Look at each of these field names: the event, type, action, status and
+    // state fields, the three kinds of ticket, the login and the correlation
+    // id (an id that links a reply to its request).
     for (const key of [
       'event',
       'type',
@@ -1097,24 +1835,33 @@ class BrokerRealtimeService {
       'login',
       'correlation_id',
     ]) {
+      // Copy the field only when the message has it.
       if (record[key] !== undefined) {
         hints[key] = record[key];
       }
     }
+    // The message had no event field: use the event name we already know.
     if (!hints.event && eventName) {
       hints.event = eventName;
     }
+    // Give back the copied fields.
     return hints;
   }
 
+  // Marks the account summary, order and history lists as old, but only for
+  // events that change them (a trade opened, closed, filled, rejected, ...).
   private invalidateLifecycleQueries(
     eventName: string,
     identity: ActiveBrokerSessionIdentity,
   ): void {
+    // Without an event name we cannot tell: do nothing.
     if (!eventName) {
       return;
     }
 
+    // True when the event changes the account: a known account changing
+    // event, a "position finished" event, or a name with one of these words:
+    // partial closed, closed, filled, rejected, SL triggered, TP triggered.
     const shouldInvalidate =
       isAccountChangingPositionEvent(eventName) ||
       isTerminalPositionUpdate({ event: eventName }) ||
@@ -1125,18 +1872,25 @@ class BrokerRealtimeService {
       eventName.includes('sl.triggered') ||
       eventName.includes('tp.triggered');
 
+    // A simple update (for example only a new profit): nothing to reload.
     if (!shouldInvalidate) {
       return;
     }
 
+    // Mark the lists as old. The history width depends on the event name.
     this.invalidateLifecycleQueryRoots(identity, historyInvalidationScopeFor(eventName));
   }
 
+  // Marks the account summary and order lists as old at once, and plans a
+  // grouped history reload. By default the reload covers all history lists.
   private invalidateLifecycleQueryRoots(
     identity: ActiveBrokerSessionIdentity,
     historyScope: HistoryInvalidationScope = 'all',
   ): void {
+    // Take a fresh snapshot of the active session.
     const capture = captureActiveBrokerSession();
+    // Do nothing when there is no session, or the active session is not our
+    // session, or our session is not current.
     if (
       !capture ||
       !sameIdentity(getActiveBrokerSessionIdentity(capture.session), identity) ||
@@ -1144,7 +1898,10 @@ class BrokerRealtimeService {
     ) {
       return;
     }
+    // Plan the grouped history reload with the chosen width.
     this.scheduleHistoryQueryInvalidation(identity, historyScope);
+    // Mark the account summary and the three order lists of this session as
+    // old, so they are loaded again.
     void invalidateSessionQueryRoots(
       appQueryClient,
       capture.session.cacheNamespace,
@@ -1152,7 +1909,16 @@ class BrokerRealtimeService {
     );
   }
 
+  // -------------------------------------------------------------------------
+  // SECTION 6.11: RECONNECT AFTER A FAILURE, AND CLOSE THE SOCKET
+  // -------------------------------------------------------------------------
+
+  // Plans the next open try after the socket closed or failed to open.
+  // There is no limit on the number of tries, but the wait never grows
+  // bigger than 15 seconds.
   private scheduleReconnect(identity: ActiveBrokerSessionIdentity): void {
+    // Do nothing when: nobody wants the socket, the app is in the
+    // background, a try is already waiting, or the session is not current.
     if (
       !this.shouldReconnect ||
       this.isSuspended ||
@@ -1161,58 +1927,90 @@ class BrokerRealtimeService {
     ) {
       return;
     }
+    // Find the session that is current now.
     const currentIdentity = this.resolveIdentity();
+    // There is no usable login, or it is another session: stop everything
+    // and wait for the next login.
     if (!currentIdentity || !sameIdentity(currentIdentity, identity)) {
       this.pauseUntilNextLogin();
       return;
     }
 
+    // Work out a random wait. Its upper limit starts at 1 second and doubles
+    // after every failed try, up to 15 seconds.
     const delay = resolveFullJitterBackoffMs({
       attempt: this.reconnectAttempts,
       baseMs: RECONNECT_BASE_MS,
       capMs: RECONNECT_MAX_MS,
     });
+    // Count this try.
     this.reconnectAttempts += 1;
+    // Start the waiting timer.
     this.reconnectTimer = setTimeout(() => {
+      // The timer has fired, so it is not waiting any more.
       this.reconnectTimer = null;
+      // Open again, unless the app went to the background or the session
+      // changed meanwhile.
       if (!this.isSuspended && isActiveBrokerSessionCurrent(identity)) void this.open(identity);
     }, delay);
   }
 
+  // Cancels the waiting reconnect try, if there is one.
   private clearReconnectTimer(): void {
+    // A try is waiting: stop its timer and forget it.
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
   }
 
+  // Closes the socket quietly, without starting a reconnect.
   private teardownSocket(): void {
+    // Keep a local copy of the socket so we can still close it below.
     const socket = this.ws;
+    // Cancel waiting history reloads. They belonged to this socket.
     this.clearHistoryQueryInvalidation();
+    // Forget the socket and whom it belonged to.
     this.ws = null;
     this.activeIdentity = null;
     this.activeOwnerStamp = null;
+    // Reset the health counters.
     this.connectedAt = 0;
     this.acceptedPayloadCount = 0;
+    // Stop the ping and the health timer.
     this.stopHeartbeat();
     this.clearStableConnectionTimer();
+    // There was no socket: nothing to close.
     if (!socket) {
       return;
     }
+    // Remove all event handlers. This way the close below does not call our
+    // own close handler, which would otherwise plan a reconnect.
     socket.onopen = null;
     socket.onmessage = null;
     socket.onerror = null;
     socket.onclose = null;
+    // Now really close the connection.
     socket.close();
   }
 
+  // -------------------------------------------------------------------------
+  // SECTION 6.12: HEARTBEAT AND THE "IS THE LINE HEALTHY" CHECK
+  // -------------------------------------------------------------------------
+
+  // Starts the ping that is sent every 15 seconds while the socket is open.
   private startHeartbeat(identity: ActiveBrokerSessionIdentity): void {
+    // Stop an older heartbeat first, so there is never more than one.
     this.stopHeartbeat();
+    // Run the code below again and again, every 15 seconds.
     this.heartbeatInterval = setInterval(() => {
+      // The session is not current any more: close the socket quietly.
       if (!isActiveBrokerSessionCurrent(identity)) {
         this.teardownSocket();
         return;
       }
+      // There is no owner stamp, or it is old (the token was renewed):
+      // close the socket quietly.
       if (
         !this.activeOwnerStamp ||
         !isActiveBrokerSessionOwnerStampCurrent(this.activeOwnerStamp)
@@ -1220,24 +2018,37 @@ class BrokerRealtimeService {
         this.teardownSocket();
         return;
       }
+      // All is fine: send a ping. The server answers with a pong.
       this.send({ action: 'ping' });
     }, 15000);
   }
 
+  // Stops the regular ping, if it is running.
   private stopHeartbeat(): void {
+    // The ping timer exists: stop it and forget it.
     if (this.heartbeatInterval) {
       clearInterval(this.heartbeatInterval);
       this.heartbeatInterval = null;
     }
   }
 
+  // Starts a timer that checks, 10 seconds after the open, if the line is
+  // healthy. This covers a quiet line where no new message arrives at the
+  // 10 second mark to trigger the same check in the message handler.
   private startStableConnectionTimer(
     socket: WebSocket,
     identity: ActiveBrokerSessionIdentity,
   ): void {
+    // Stop an older health timer first.
     this.clearStableConnectionTimer();
+    // Start the new one.
     this.stableConnectionTimer = setTimeout(() => {
+      // The timer has fired, so it is not waiting any more.
       this.stableConnectionTimer = null;
+      // The line is healthy when all of these are true: it is still the
+      // current socket, it is open, the app is on screen, the session and the
+      // owner stamp are still current, and the line was up long enough and
+      // brought at least one valid message.
       if (
         this.ws === socket &&
         socket.readyState === WebSocket.OPEN &&
@@ -1254,47 +2065,81 @@ class BrokerRealtimeService {
           stableAfterMs: STABLE_CONNECTION_MS,
         })
       ) {
+        // Healthy: forget the earlier failed tries.
         this.markConnectionHealthy();
       }
     }, STABLE_CONNECTION_MS);
   }
 
+  // Stops the health timer, if it is waiting.
   private clearStableConnectionTimer(): void {
+    // The timer exists: stop it and forget it.
     if (this.stableConnectionTimer) {
       clearTimeout(this.stableConnectionTimer);
       this.stableConnectionTimer = null;
     }
   }
 
+  // The line proved to be healthy. Apart from a full stop (logout or no
+  // login), this is the ONLY place where the retry counter goes back to zero.
   private markConnectionHealthy(): void {
+    // Forget the earlier failed tries, so the next wait starts small again.
     this.reconnectAttempts = 0;
+    // Stop counting: the check is done for this socket.
     this.connectedAt = 0;
     this.acceptedPayloadCount = 0;
+    // The health timer is not needed any more.
     this.clearStableConnectionTimer();
   }
 
+  // -------------------------------------------------------------------------
+  // SECTION 6.13: SMALL HELPERS OF THE CLASS
+  // -------------------------------------------------------------------------
+
+  // Sends one message to the server, but only when the socket is open.
   private send(message: Record<string, unknown>): void {
+    // The socket is open: turn the message object into JSON text and send it.
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(message));
     }
   }
 
+  // Gives back the identity of the active session, or null when there is no
+  // session that can use this socket.
   private resolveIdentity(): ActiveBrokerSessionIdentity | null {
+    // Take a snapshot of the active session (may be missing).
     const capture = captureActiveBrokerSession();
+    // No session, no checked trading socket address, or no login token: the
+    // socket cannot be used, so give back null.
     if (!capture?.session.tradeWsBase || !capture.credentials.accessToken) return null;
+    // Give back the broker, account and session epoch of this session.
     return getActiveBrokerSessionIdentity(capture.session);
   }
 
+  // Full stop until the user logs in again. Used when there is no usable
+  // login, or the server rejected the login.
   private pauseUntilNextLogin(): void {
+    // Nobody wants the socket now. Only a new connect call can change this.
     this.shouldReconnect = false;
+    // Start the retry counter from zero for the next login.
     this.reconnectAttempts = 0;
+    // Forget the channels and the session.
     this.activeChannels = [];
     this.activeIdentity = null;
+    // Cancel a waiting reconnect try.
     this.clearReconnectTimer();
+    // Cancel a planned positions reload and forget whom it belonged to.
     this.clearPositionsReconcileTimer(true);
+    // Stop the health timer.
     this.clearStableConnectionTimer();
+    // Close the socket quietly.
     this.teardownSocket();
   }
 }
 
+// ----------------------------------------------------------------------------
+// SECTION 7: THE SHARED OBJECT
+// ----------------------------------------------------------------------------
+
+// The one object that the rest of the app imports and uses.
 export const brokerRealtimeService = BrokerRealtimeService.getInstance();

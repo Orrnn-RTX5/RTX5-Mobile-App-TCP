@@ -1,9 +1,55 @@
+// =============================================================================
+// FILE: liveChartPreviewAxisDividerScript.ts
+//
+// Script for the live chart preview: draws the thin frame lines around the price area of a chart
+// window (a line at the top, a line at the right next to the price axis, and a line at the bottom
+// above the time axis).
+//
+// The live chart preview (LiveChartPreview.native.tsx) is a second, smaller chart that runs in its
+// own WebView (a small built-in browser that draws the chart with the Lightweight Charts library).
+// The Chart screen uses it for the extra chart windows when the screen is split into several
+// panes. That component pastes this script, and the other preview scripts, into its HTML page. So
+// the script shares the page's globals (chart, chartHost, window._customColors, ...).
+//
+// Why it exists: in "full chart parity" mode (the preview should look exactly like the main chart)
+// the library's own borders are turned off, because they cannot draw a top line and do not look
+// like the main chart. This script draws the 3 lines itself as plain HTML elements.
+//
+// When it runs: the page calls installPreviewAxisDividers after it creates a chart (initChart),
+// calls clearPreviewAxisDividers before it rebuilds the chart, and calls
+// schedulePreviewAxisDividersRefresh after resizes, data changes and color changes. It does
+// nothing when full chart parity is off.
+//
+// Main parts of the script, in order:
+// - Settings and state: the line width and the dark / light default colors (copied in from
+//   ChartScreen.constants), plus the layer element, the 3 line elements, the pending frame and the
+//   "detach" function.
+// - resolvePreviewAxisDividerColor: the user's custom divider color, otherwise the dark or light
+//   theme color.
+// - createPreviewAxisDividerLine, ensurePreviewAxisDividerLayer: create the see-through layer on
+//   top of the chart (it never catches touches) and the 3 line elements, once.
+// - clearPreviewAxisDividers: cancels a pending redraw, removes the listeners and removes the
+//   layer.
+// - applyPreviewAxisDividerLineStyle: places one line element (position, size, color).
+// - renderPreviewAxisDividers: reads the price area size from the right price axis script
+//   (resolvePreviewRightPriceAxisPlotMetrics) and places the top, right and bottom lines.
+// - schedulePreviewAxisDividersRefresh: asks for one redraw on the next animation frame (several
+//   requests in the same frame become one).
+// - installPreviewAxisDividers: starts fresh, listens to finger / mouse moves, wheel and scrolling
+//   of the time axis to redraw the lines, and draws them the first time.
+// - The 4 main functions are also put on window so the page can call them.
+// =============================================================================
+
+// Sizes and colors for the divider lines, shared with the main chart so both look the same.
 import {
   CHART_AXIS_DIVIDER_DARK_COLOR,
   CHART_AXIS_DIVIDER_LIGHT_COLOR,
   CHART_AXIS_DIVIDER_STROKE_WIDTH,
 } from '../ChartScreen.constants';
 
+// The script text (see the file header for its parts). String.raw keeps backslashes in the text as
+// they are. The constant values placed into the text are filled in once, when the app loads this
+// file.
 /**
  * Recreates the full chart's owned three-line axis frame in divided panes.
  * Lightweight Charts' native borders stay disabled in full-parity mode because

@@ -1,7 +1,57 @@
+// =============================================================================
+// FILE: freehandBrushRuntime.ts
+//
+// Drawing tool "Freehand Brush" (tool id "freehand"): a free pen line that follows the finger,
+// like drawing with a pen on the chart. Pink, 3 px wide, with round ends by default.
+//
+// This file is only a JavaScript script stored in a text string. The script runs inside the chart
+// WebView (a small built-in browser that draws the chart with the Lightweight Charts library).
+// drawingTools/runtime/index.ts joins all tool scripts, and plugins/enhancedDrawingToolsString.ts
+// pastes them into the drawing engine. So the script can use the engine's shared helpers
+// (BaseTool, PrimitiveBase, clonePoint, clonePoints, resolveCoordinateFromTime).
+//
+// How the user places it: press and drag. Finger down starts the stroke; every move adds a point
+// (the same point twice in a row is skipped); lifting the finger after a drag finishes the stroke.
+// A stroke needs at least 2 different points. With a mouse: click to start, move, click to end. To
+// keep the drawing light, a stroke keeps at most 512 points: longer strokes are thinned out
+// evenly, always keeping the first and the last point. Editing later (cursor mode): drag the
+// stroke to move it whole. Single points cannot be moved. What is saved: the list of points (time
+// + price, 2 to 512) and the style (color, width, line style, opacity, handle settings).
+//
+// Main parts of the script, in order:
+// - normalizeFreehandStyle: fills in default style values (pink, 3 px, solid) and keeps numbers
+//   inside safe limits. The draft (the stroke while drawing) is always solid and see-through.
+// - freehandDashPattern: turns "dashed" / "dotted" into a dash pattern.
+// - compactFreehandPoints: drops bad and repeated points, then thins the list to the point limit.
+// - createFreehandPrimitive: builds the chart object. Inside it:
+//   FreehandPaneRenderer.draw paints the stroke (a small circle when there is only one point)
+//   and round handles at the first and last point when selected or while drawing;
+//   FreehandPaneView.update turns each point into screen pixels;
+//   FreehandPrimitive keeps the points and state (setVisible, setSelected, setHovered,
+//   updatePoints, getPoints, getGeometry), finds whether the finger is near any part of the stroke
+//   (hitTest, with a wider margin for touch and thick lines), and moves all points by the same
+//   amount while dragged (buildEditPoints).
+// - buildFreehandRecord: builds the object that is saved for a finished stroke.
+// - FreehandBrushTool (startDrawing, stopDrawing, _resetDrawingSession, _appendPoint,
+//   _startPreview, _completeFreehand, _handleClick, _handleMove, remove): collects the points,
+//   updates the live stroke, and hands the finished stroke to the engine (_completeDrawing).
+// - registerEnhancedDrawingTool: registers the tool as "freehand" with the default name "Freehand
+//   Brush", 2 required points and up to 512 points (maxPointCount). createPrimitiveFromRecord
+//   redraws a saved stroke.
+// =============================================================================
+
+// The shape every tool script follows: a tool id plus the script text.
 import type { EnhancedDrawingToolRuntime } from '../types';
 
+/**
+ * Script for the Freehand Brush drawing tool. It is collected by drawingTools/runtime/index.ts and
+ * runs inside the chart WebView, not in the app itself.
+ */
 export const freehandBrushEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
+  // Tool id. It is the same id the script registers, and the id saved with each drawing.
   tool: 'freehand',
+  // The JavaScript text sent to the WebView. Lines inside the text cannot hold comments (that
+  // would change what is sent), so the file header above explains its parts.
   script: `
   function normalizeFreehandStyle(style, draft) {
     var source = style && typeof style === 'object' ? style : {};

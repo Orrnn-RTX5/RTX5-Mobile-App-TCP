@@ -1,4 +1,47 @@
+// =============================================================================
+// FILE: ObjectsScreen.tsx
+//
+// What this file does:
+// The Objects screen, opened from the chart's "More" menu. It manages the drawings (chart objects)
+// on the current chart, like MetaTrader 5 does: trend lines, Fibonacci levels, text, rectangles,
+// Elliott waves, XABCD patterns, long/short position boxes and more.
+//
+// What the user sees and can do:
+// - The home view (from ObjectsHomeView): Add object / Add text / Add text level, the "Locked all"
+//   and "Hidden all" switches, and the list of drawings on this chart.
+// - "Add object" opens a sheet of all drawing tools. Picking one goes back to the chart with that
+//   tool ready to draw.
+// - Tapping a drawing opens a sheet of actions: rename, lock/unlock, edit Fibonacci levels, edit
+//   Elliott waves, edit XABCD ratios, edit risk/reward, edit style, create a price alert, clone,
+//   hide/show, add another of the same kind, delete.
+// - Five editors replace the home view while open (only one at a time): Fibonacci levels, Elliott
+//   waves, XABCD ratios, risk/reward (position plan) and style. The header then shows the editor
+//   name and a check mark that closes it.
+// - A small pop-up to rename a drawing.
+//
+// Every change is saved at once in the user preferences store (the saved drawings per symbol); the
+// chart reads the same store and redraws. When the chart is split into panes ("Chart Windows"),
+// only the drawings of the pane that opened Objects are shown and changed.
+//
+// Fast opening: a display-only copy (ObjectsLaunchPage) covers the screen while this screen loads.
+// Once this screen has drawn itself, it tells the launch controller, which removes the copy.
+//
+// Main pieces, in order:
+// 1. Imports and two small controls: StyleSegmentedControl (a row of joined buttons) and
+//    StyleStepper (minus / value / plus).
+// 2. ObjectsScreen: route values, saved settings, launch cover hand-off, screen state.
+// 3. Drawings for this chart (and pane), the selected drawing and each editor's data.
+// 4. Effects that keep editor state valid and fill the text boxes.
+// 5. Handlers: open/close editors, add tool, delete, hide, lock, rename, clone, price alert, and
+//    all editor changes.
+// 6. Sheet actions, header values, then the layout (JSX) for each editor and the home view, the
+//    two action sheets and the rename pop-up.
+// =============================================================================
+
+// The app's quick-response tappable area, used in place of the normal one.
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
+// Icons, navigation, React, React Native parts, app state stores, theme, translation, navigation
+// helpers, the launch controller, and the drawing helpers and editors from this folder.
 /**
  * Chart Feature UI: ObjectsScreen
  *
@@ -21,7 +64,6 @@ import { useTheme } from '../../../ui/theme/useTheme';
 import { safeRouterBack } from '../../../utils/navigation';
 import { runImmediateAction } from '../../../utils/actionLatency';
 import { scheduleChartActionLaunchCovered } from '../chartActionLaunchController';
-import { TvText, TvTrendLine } from '../components/ChartToolbarIcons';
 import {
   type ChartDrawingKind,
   getChartDrawingBucketKey,
@@ -29,7 +71,6 @@ import {
 import {
   ADD_OBJECT_TOOLS,
   DRAWING_TOOL_META,
-  buildLegacyDrawingDescription,
   type DisplayDrawing,
 } from './drawingMeta';
 import {
@@ -82,7 +123,13 @@ import {
   parsePositionPlanRiskPercent,
   resetPositionPlan,
 } from './positionPlanEditor';
-import { ActionRow, ToggleRow } from './rows';
+import {
+  ObjectsHomeSections,
+  ObjectsScreenHeader,
+  buildObjectsDisplayDrawings,
+  formatObjectsHomeSubtitle,
+} from './ObjectsHomeView';
+import { ToggleRow } from './rows';
 import { makeObjectsScreenStyles, type ObjectsScreenStyles } from './styles';
 import {
   XABCD_PRESETS,
@@ -98,12 +145,16 @@ import {
   type XabcdPresetId,
 } from './xabcdRatioEditor';
 
+// Each tap on the opacity stepper changes opacity by 10%.
 const STYLE_OPACITY_STEP = 0.1;
 
+// Opacity as a percent, for example 0.8 becomes "80%".
 function formatOpacity(value: number) {
   return `${Math.round(value * 100)}%`;
 }
 
+// A row of joined buttons where exactly one is chosen (for example Solid / Dashed / Dotted).
+// Tapping a button reports its value.
 function StyleSegmentedControl<T extends string>({
   options,
   value,
@@ -115,9 +166,11 @@ function StyleSegmentedControl<T extends string>({
   onChange: (value: T) => void;
   styles: ObjectsScreenStyles;
 }) {
+  // The translate function: gives the text in the user's language.
   const { t } = useTranslation();
   return (
     <View style={styles.segmentedControl}>
+      {/* One button per option; the chosen one is highlighted. */}
       {options.map((option) => {
         const active = option.value === value;
         return (
@@ -136,6 +189,7 @@ function StyleSegmentedControl<T extends string>({
   );
 }
 
+// A row with a label and a "minus / value / plus" control, for example for line width.
 function StyleStepper({
   label,
   value,
@@ -151,12 +205,16 @@ function StyleStepper({
 }) {
   return (
     <View style={styles.styleStepperRow}>
+      {/* Label on the left. */}
       <Text style={styles.styleControlLabel}>{label}</Text>
       <View style={styles.stepperControl}>
+        {/* Minus button (with a slightly larger touch area). */}
         <Pressable style={styles.stepperButton} onPress={onDecrease} hitSlop={8}>
           <Ionicons name="remove" size={18} color="#2563EB" />
         </Pressable>
+        {/* Current value in the middle. */}
         <Text style={styles.stepperValue} numberOfLines={1}>{value}</Text>
+        {/* Plus button. */}
         <Pressable style={styles.stepperButton} onPress={onIncrease} hitSlop={8}>
           <Ionicons name="add" size={18} color="#2563EB" />
         </Pressable>
@@ -165,10 +223,13 @@ function StyleStepper({
   );
 }
 
+// The Objects screen component (see the file header).
 /**
  * Screen displaying a list of all active drawing objects (trendlines, fibonacci, etc.) on the current chart symbol.
  */
 export function ObjectsScreen() {
+  // Values passed in the screen's route (address): the launch number of this opening, and which
+  // chart pane opened Objects and whether the chart is split.
   const {
     launchRevision,
     chartWindowPaneId,
@@ -178,6 +239,9 @@ export function ObjectsScreen() {
     chartWindowPaneId?: string;
     chartWindowSplit?: string;
   }>();
+  // Saved user settings and their change functions: the chart symbol, "lock all" and "hide all",
+  // the old name-only drawing list, saved drawings per symbol, and functions to add, remove or
+  // replace drawings. The shallow compare means the screen redraws only when one of these changes.
   const {
     chartSymbol,
     chartLockAll,
@@ -205,21 +269,36 @@ export function ObjectsScreen() {
       removeChartDrawingRecordForSymbol: state.removeChartDrawingRecordForSymbol,
     })),
   );
+  // Translation, plus the shared UI store functions that tell the chart which drawing tool to
+  // start when the user comes back.
   const { t } = useTranslation();
   const queueChartDrawingTool = useUIState((state) => state.queueChartDrawingTool);
   const clearPendingChartDrawingTool = useUIState((state) => state.clearPendingChartDrawingTool);
+  // Theme colours, dark or light mode, safe-area insets (space for status bar and bottom bar).
   const T = useTheme();
   const themeMode = useThemeMode();
   const isDark = themeMode === 'dark';
   const insets = useSafeAreaInsets();
+  // useMemo = remembers a calculated value and only recalculates when the listed inputs change.
+  // Here: the style sheet.
   const styles = useMemo(() => makeObjectsScreenStyles(T, isDark), [T, isDark]);
+  // True while this screen is the one on top.
   const isScreenFocused = useIsFocused();
+  // The launch number as a number, or undefined when the screen was opened another way (then there
+  // is no launch cover to remove).
   const parsedLaunchRevision = Number(launchRevision);
   const resolvedLaunchRevision = Number.isFinite(parsedLaunchRevision)
     ? parsedLaunchRevision
     : undefined;
+  // useRef = a box that keeps a value between redraws without causing a redraw. These remember
+  // whether the screen has been laid out, and for which launch the "cover can go" message was
+  // already sent (so it is sent only once).
   const launchBodyLaidOutRef = useRef(false);
   const scheduledCoverageRevisionRef = useRef<number | null>(null);
+  // useCallback = keeps the same function between redraws so children do not redraw for nothing.
+  // Tells the launch controller that the real screen is now drawn under the launch copy, so the
+  // copy can be removed. Only when all of these are true: the screen is on top, it was opened by a
+  // launch, it has been laid out, and this launch was not reported yet.
   const scheduleLaunchCoverageIfReady = useCallback(() => {
     if (
       !isScreenFocused
@@ -229,40 +308,56 @@ export function ObjectsScreen() {
     ) {
       return;
     }
+    // Remember this launch, then report it.
     scheduledCoverageRevisionRef.current = resolvedLaunchRevision;
     scheduleChartActionLaunchCovered('objects', resolvedLaunchRevision);
   }, [isScreenFocused, resolvedLaunchRevision]);
+  // Called when the screen has been measured and placed for the first time.
   const handleLaunchBodyLayout = useCallback(() => {
     launchBodyLaidOutRef.current = true;
     scheduleLaunchCoverageIfReady();
   }, [scheduleLaunchCoverageIfReady]);
+  // useEffect = runs after the screen is drawn and again when the listed values change. Also try
+  // the report when focus or the launch number changes.
   useEffect(() => {
     scheduleLaunchCoverageIfReady();
   }, [scheduleLaunchCoverageIfReady]);
+  // useState = a value the screen remembers; changing it redraws the screen. Whether the "Add
+  // object" sheet is open, and which drawing the action sheet is for.
   const [showAddObjectSheet, setShowAddObjectSheet] = useState(false);
   const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(null);
+  // Which drawing the style editor is open for (none when closed).
   const [styleEditorDrawingId, setStyleEditorDrawingId] = useState<string | null>(null);
+  // Fibonacci editor: which drawing, which level is selected, and the typed value and label.
   const [fibEditorDrawingId, setFibEditorDrawingId] = useState<string | null>(null);
   const [selectedFibLevelId, setSelectedFibLevelId] = useState<string | null>(null);
   const [fibLevelValueDraft, setFibLevelValueDraft] = useState('');
   const [fibLevelLabelDraft, setFibLevelLabelDraft] = useState('');
+  // Elliott wave editor: which drawing, which point is selected, and the typed label.
   const [elliottEditorDrawingId, setElliottEditorDrawingId] = useState<string | null>(null);
   const [selectedElliottWaveId, setSelectedElliottWaveId] = useState<string | null>(null);
   const [elliottWaveLabelDraft, setElliottWaveLabelDraft] = useState('');
+  // XABCD editor: which drawing, which ratio is selected, and the typed target.
   const [xabcdEditorDrawingId, setXabcdEditorDrawingId] = useState<string | null>(null);
   const [selectedXabcdRatioId, setSelectedXabcdRatioId] = useState<string | null>(null);
   const [xabcdTargetDraft, setXabcdTargetDraft] = useState('');
+  // Risk/reward editor: which drawing, and the typed entry, take profit, stop loss, account size
+  // and risk percent. Typed text is kept separately and only saved when the user leaves the box.
   const [positionEditorDrawingId, setPositionEditorDrawingId] = useState<string | null>(null);
   const [positionEntryDraft, setPositionEntryDraft] = useState('');
   const [positionTargetDraft, setPositionTargetDraft] = useState('');
   const [positionStopDraft, setPositionStopDraft] = useState('');
   const [positionAccountDraft, setPositionAccountDraft] = useState('');
   const [positionRiskPercentDraft, setPositionRiskPercentDraft] = useState('');
+  // Rename pop-up: which drawing, and the typed new name.
   const [renameDrawingId, setRenameDrawingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
 
+  // All saved drawings for this chart's symbol.
   const allChartDrawings = chartDrawingRecordsBySymbol[getChartDrawingBucketKey(chartSymbol)] ?? [];
+  // True when the chart is split into panes and Objects belongs to one pane.
   const chartWindowScoped = chartWindowSplit === 'true' && Boolean(chartWindowPaneId);
+  // The drawings this screen works on: only the pane's drawings when split, else all of them.
   const chartDrawings = useMemo(
     () => (chartWindowScoped
       ? allChartDrawings.filter(
@@ -271,19 +366,26 @@ export function ObjectsScreen() {
       : allChartDrawings),
     [allChartDrawings, chartWindowPaneId, chartWindowScoped],
   );
+  // Saves a new list of drawings. Not split: replace the whole list for the symbol. Split: keep
+  // the other panes' drawings as they are and replace only this pane's drawings (each tagged with
+  // the pane id).
   const setChartDrawingRecordsForSymbol = useCallback((
     symbol: string,
     nextPaneDrawings: typeof chartDrawings,
   ) => {
+    // Not split: save the list as it is.
     if (!chartWindowScoped || !chartWindowPaneId) {
       setAllChartDrawingRecordsForSymbol(symbol, nextPaneDrawings);
       return;
     }
+    // Read the latest saved list directly from the store (not the copy from the last redraw).
     const currentBucket = useUserPreferences.getState()
       .chartDrawingRecordsBySymbol[getChartDrawingBucketKey(symbol)] ?? [];
+    // Drawings of other panes stay unchanged.
     const retained = currentBucket.filter(
       (drawing) => drawing.chartWindowPaneId !== chartWindowPaneId,
     );
+    // Make sure every drawing of this pane carries the pane id.
     const scopedNext = nextPaneDrawings.map((drawing) => ({
       ...drawing,
       chartWindowPaneId,
@@ -291,57 +393,42 @@ export function ObjectsScreen() {
     setAllChartDrawingRecordsForSymbol(symbol, [...retained, ...scopedNext]);
   }, [chartWindowPaneId, chartWindowScoped, setAllChartDrawingRecordsForSymbol]);
 
-  const displayDrawings = useMemo<DisplayDrawing[]>(() => {
-    if (chartDrawings.length > 0) {
-      return chartDrawings.map((drawing) => {
-        const meta = DRAWING_TOOL_META[drawing.kind];
-        const extraText = (drawing.kind === 'text' || drawing.kind === 'textLevel') && drawing.text ? ` | ${drawing.text}` : '';
-        return {
-          id: drawing.id,
-          label: drawing.label,
-          description: `${t(meta.description)}${extraText}`,
-          hidden: drawing.hidden,
-          locked: Boolean(drawing.locked),
-          kind: drawing.kind,
-          text: drawing.text,
-          supportsVisibility: true,
-        };
-      });
-    }
+  // The rows for the drawing list, built the same way as on the launch copy.
+  const displayDrawings = useMemo<DisplayDrawing[]>(
+    () => buildObjectsDisplayDrawings(chartDrawings, legacyChartDrawings, chartWindowScoped, t),
+    [chartDrawings, chartWindowScoped, legacyChartDrawings, t],
+  );
 
-    return (chartWindowScoped ? [] : legacyChartDrawings).map((label) => ({
-      id: label,
-      label,
-      description: t(buildLegacyDrawingDescription(label)),
-      hidden: false,
-      locked: false,
-      kind: null,
-      supportsVisibility: false,
-    }));
-  }, [chartDrawings, chartWindowScoped, legacyChartDrawings, t]);
-
+  // The drawing row the action sheet is open for (none when closed).
   const selectedDrawing = useMemo(
     () => displayDrawings.find((drawing) => drawing.id === selectedDrawingId) ?? null,
     [displayDrawings, selectedDrawingId],
   );
+  // The saved drawing the style editor is open for.
   const styleEditorDrawing = useMemo(
     () => chartDrawings.find((drawing) => drawing.id === styleEditorDrawingId) ?? null,
     [chartDrawings, styleEditorDrawingId],
   );
+  // The saved drawing the Fibonacci editor is open for (only when it really is a Fibonacci
+  // drawing).
   const fibEditorDrawing = useMemo(
     () => chartDrawings.find((drawing) =>
       drawing.id === fibEditorDrawingId && drawingSupportsFibLevelEditor(drawing.kind),
     ) ?? null,
     [chartDrawings, fibEditorDrawingId],
   );
+  // Its levels, sorted by value.
   const fibEditorLevels = useMemo(
     () => getFibLevelEditorLevels(fibEditorDrawing),
     [fibEditorDrawing],
   );
+  // The selected level; the first level when none (or a removed one) is selected.
   const selectedFibLevel = useMemo(
     () => fibEditorLevels.find((level) => level.id === selectedFibLevelId) ?? fibEditorLevels[0] ?? null,
     [fibEditorLevels, selectedFibLevelId],
   );
+  // The saved drawing the Elliott wave editor is open for, its 6 points, the selected point (first
+  // by default) and which preset matches its labels.
   const elliottEditorDrawing = useMemo(
     () => chartDrawings.find((drawing) =>
       drawing.id === elliottEditorDrawingId && drawingSupportsElliottWaveEditor(drawing.kind),
@@ -360,6 +447,8 @@ export function ObjectsScreen() {
     () => getActiveElliottWavePresetId(elliottEditorWaves),
     [elliottEditorWaves],
   );
+  // The saved drawing the XABCD editor is open for, its 3 ratios, the selected ratio (first by
+  // default) and which preset matches its targets.
   const xabcdEditorDrawing = useMemo(
     () => chartDrawings.find((drawing) =>
       drawing.id === xabcdEditorDrawingId && drawingSupportsXabcdRatioEditor(drawing.kind),
@@ -378,6 +467,7 @@ export function ObjectsScreen() {
     () => getActiveXabcdPresetId(xabcdEditorRatios),
     [xabcdEditorRatios],
   );
+  // The saved drawing the risk/reward editor is open for, and all numbers the editor shows.
   const positionEditorDrawing = useMemo(
     () => chartDrawings.find((drawing) =>
       drawing.id === positionEditorDrawingId && drawingSupportsPositionPlanEditor(drawing.kind),
@@ -388,31 +478,38 @@ export function ObjectsScreen() {
     () => getPositionPlanEditorValues(positionEditorDrawing),
     [positionEditorDrawing],
   );
+  // The saved drawing being renamed.
   const renameDrawing = useMemo(
     () => chartDrawings.find((drawing) => drawing.id === renameDrawingId) ?? null,
     [chartDrawings, renameDrawingId],
   );
+  // The saved record of the selected row (old name-only rows have none).
   const selectedDrawingRecord = useMemo(
     () => selectedDrawing?.supportsVisibility
       ? chartDrawings.find((drawing) => drawing.id === selectedDrawing.id) ?? null
       : null,
     [chartDrawings, selectedDrawing],
   );
+  // Pre-filled price alert values when the selected drawing marks one price (horizontal line,
+  // horizontal ray or text level); otherwise none, and the "Create price alert" action is hidden.
   const selectedDrawingPriceAlertDraft = useMemo(
     () => selectedDrawingRecord ? getDrawingObjectPriceAlertDraft(selectedDrawingRecord, chartSymbol) : null,
     [chartSymbol, selectedDrawingRecord],
   );
+  // The current look of the drawing in the style editor.
   const styleEditorValues = useMemo(
     () => styleEditorDrawing ? getDrawingStyleEditorValues(styleEditorDrawing) : null,
     [styleEditorDrawing],
   );
 
+  // The drawing in the style editor was deleted (for example on the chart): close the editor.
   useEffect(() => {
     if (styleEditorDrawingId && !styleEditorDrawing) {
       setStyleEditorDrawingId(null);
     }
   }, [styleEditorDrawing, styleEditorDrawingId]);
 
+  // The drawing in the Fibonacci editor is gone: close the editor and clear its state.
   useEffect(() => {
     if (fibEditorDrawingId && !fibEditorDrawing) {
       setFibEditorDrawingId(null);
@@ -422,6 +519,8 @@ export function ObjectsScreen() {
     }
   }, [fibEditorDrawing, fibEditorDrawingId]);
 
+  // Keep the selected level valid: select the first level when nothing is selected, or follow the
+  // level that the screen falls back to.
   useEffect(() => {
     if (!fibEditorDrawing) {
       return;
@@ -435,6 +534,8 @@ export function ObjectsScreen() {
     }
   }, [fibEditorDrawing, fibEditorLevels, selectedFibLevel, selectedFibLevelId]);
 
+  // When the selected level changes, fill the value and label boxes with its saved values (or
+  // clear them when there is no level).
   useEffect(() => {
     if (!selectedFibLevel) {
       setFibLevelValueDraft('');
@@ -446,6 +547,7 @@ export function ObjectsScreen() {
     setFibLevelLabelDraft(selectedFibLevel.label);
   }, [selectedFibLevel]);
 
+  // The drawing in the Elliott wave editor is gone: close the editor and clear its state.
   useEffect(() => {
     if (elliottEditorDrawingId && !elliottEditorDrawing) {
       setElliottEditorDrawingId(null);
@@ -454,6 +556,7 @@ export function ObjectsScreen() {
     }
   }, [elliottEditorDrawing, elliottEditorDrawingId]);
 
+  // Keep the selected wave point valid, the same way as for Fibonacci levels.
   useEffect(() => {
     if (!elliottEditorDrawing) {
       return;
@@ -467,10 +570,12 @@ export function ObjectsScreen() {
     }
   }, [elliottEditorDrawing, elliottEditorWaves, selectedElliottWave, selectedElliottWaveId]);
 
+  // Fill the label box with the selected point's label.
   useEffect(() => {
     setElliottWaveLabelDraft(selectedElliottWave ? selectedElliottWave.label : '');
   }, [selectedElliottWave]);
 
+  // The drawing in the XABCD editor is gone: close the editor and clear its state.
   useEffect(() => {
     if (xabcdEditorDrawingId && !xabcdEditorDrawing) {
       setXabcdEditorDrawingId(null);
@@ -479,6 +584,7 @@ export function ObjectsScreen() {
     }
   }, [xabcdEditorDrawing, xabcdEditorDrawingId]);
 
+  // Keep the selected ratio valid, the same way as for Fibonacci levels.
   useEffect(() => {
     if (!xabcdEditorDrawing) {
       return;
@@ -492,16 +598,19 @@ export function ObjectsScreen() {
     }
   }, [selectedXabcdRatio, selectedXabcdRatioId, xabcdEditorDrawing, xabcdEditorRatios]);
 
+  // Fill the target box with the selected ratio's target (empty when it has none).
   useEffect(() => {
     setXabcdTargetDraft(selectedXabcdRatio ? formatXabcdTargetValue(selectedXabcdRatio.target) : '');
   }, [selectedXabcdRatio]);
 
+  // The drawing in the risk/reward editor is gone: close the editor.
   useEffect(() => {
     if (positionEditorDrawingId && !positionEditorDrawing) {
       setPositionEditorDrawingId(null);
     }
   }, [positionEditorDrawing, positionEditorDrawingId]);
 
+  // Fill the risk/reward text boxes whenever the plan changes. With no plan, clear them all.
   useEffect(() => {
     if (!positionPlanValues) {
       setPositionEntryDraft('');
@@ -512,15 +621,20 @@ export function ObjectsScreen() {
       return;
     }
 
+    // Entry and take profit always show. The stop shows only when the user set one (otherwise the
+    // box is empty and the automatic stop shows as a hint).
     setPositionEntryDraft(formatPositionPlanNumber(positionPlanValues.entryPrice));
     setPositionTargetDraft(formatPositionPlanNumber(positionPlanValues.targetPrice));
     setPositionStopDraft(positionPlanValues.stopIsCustom ? formatPositionPlanNumber(positionPlanValues.stopPrice) : '');
+    // Account size with 2 decimals. The risk percent box stays empty while it is the default 1%
+    // and no account size is set.
     setPositionAccountDraft(formatPositionPlanNumber(positionPlanValues.accountSize, 2));
     setPositionRiskPercentDraft(positionPlanValues.accountSize !== null || positionPlanValues.riskPercent !== 1
       ? formatPositionPlanNumber(positionPlanValues.riskPercent, 2)
       : '');
   }, [positionPlanValues]);
 
+  // The drawing being renamed is gone: close the rename pop-up.
   useEffect(() => {
     if (renameDrawingId && !renameDrawing) {
       setRenameDrawingId(null);
@@ -528,6 +642,7 @@ export function ObjectsScreen() {
     }
   }, [renameDrawing, renameDrawingId]);
 
+  // Opens the "Add object" sheet at once (the helper also measures how fast the tap was handled).
   /**
    * Opens a bottom sheet action menu allowing the user to select a new drawing tool to add to the chart.
    */
@@ -535,10 +650,12 @@ export function ObjectsScreen() {
     runImmediateAction('chart.objects.addObjectSheet.open', () => setShowAddObjectSheet(true));
   }, []);
 
+  // Close functions for each editor and the rename pop-up. Each clears that editor's state.
   const handleCloseStyleEditor = useCallback(() => {
     setStyleEditorDrawingId(null);
   }, []);
 
+  // Close the Fibonacci editor and forget the selected level and typed text.
   const handleCloseFibLevelEditor = useCallback(() => {
     setFibEditorDrawingId(null);
     setSelectedFibLevelId(null);
@@ -546,27 +663,32 @@ export function ObjectsScreen() {
     setFibLevelLabelDraft('');
   }, []);
 
+  // Close the Elliott wave editor and forget the selected point and typed label.
   const handleCloseElliottWaveEditor = useCallback(() => {
     setElliottEditorDrawingId(null);
     setSelectedElliottWaveId(null);
     setElliottWaveLabelDraft('');
   }, []);
 
+  // Close the XABCD editor and forget the selected ratio and typed target.
   const handleCloseXabcdRatioEditor = useCallback(() => {
     setXabcdEditorDrawingId(null);
     setSelectedXabcdRatioId(null);
     setXabcdTargetDraft('');
   }, []);
 
+  // Close the risk/reward editor (its boxes are cleared by the effect above).
   const handleClosePositionPlanEditor = useCallback(() => {
     setPositionEditorDrawingId(null);
   }, []);
 
+  // Close the rename pop-up and forget the typed name.
   const handleCloseRenameDialog = useCallback(() => {
     setRenameDrawingId(null);
     setRenameDraft('');
   }, []);
 
+  // Close the sheet and clear any tool that was already waiting.
   /**
    * Fired when the user selects a specific drawing tool from the 'Add Object' bottom sheet, activating the tool on the chart.
    */
@@ -574,12 +696,14 @@ export function ObjectsScreen() {
     setShowAddObjectSheet(false);
     clearPendingChartDrawingTool();
 
+    // On the web version there is no drawing chart: only add a named entry to the old list.
     if (Platform.OS === 'web') {
       const selectedTool = DRAWING_TOOL_META[tool];
       addChartDrawing(`${selectedTool.label} ${legacyChartDrawings.length + 1}`);
       return;
     }
 
+    // On the phone: turn off "lock all" and "hide all" so the new drawing can be drawn and seen.
     if (chartLockAll) {
       setChartLockAll(false);
     }
@@ -587,6 +711,8 @@ export function ObjectsScreen() {
       setChartHideAll(false);
     }
 
+    // Ask the chart to start this tool, then go back to the chart (or open it when there is no
+    // screen to go back to).
     queueChartDrawingTool(tool);
     safeRouterBack(router, '/(tabs)/chart');
   }, [
@@ -600,6 +726,7 @@ export function ObjectsScreen() {
     setChartLockAll,
   ]);
 
+  // A saved drawing record: delete it by id.
   /**
    * Deletes the selected drawing object from the chart permanently.
    */
@@ -609,9 +736,11 @@ export function ObjectsScreen() {
       return;
     }
 
+    // An old name-only drawing: delete it by name.
     removeChartDrawing(drawing.label);
   }, [chartDrawings.length, chartSymbol, removeChartDrawing, removeChartDrawingRecordForSymbol]);
 
+  // Old name-only drawings cannot be hidden one by one.
   /**
    * Temporarily hides or shows a specific drawing object without deleting it.
    */
@@ -620,6 +749,7 @@ export function ObjectsScreen() {
       return;
     }
 
+    // Flip the hidden flag of this drawing and save the list.
     const nextDrawings = chartDrawings.map((record) =>
       record.id === drawing.id
         ? { ...record, hidden: !record.hidden }
@@ -628,6 +758,7 @@ export function ObjectsScreen() {
     setChartDrawingRecordsForSymbol(chartSymbol, nextDrawings);
   }, [chartDrawings, chartSymbol, setChartDrawingRecordsForSymbol]);
 
+  // Locks or unlocks a drawing (not possible for old name-only drawings) and closes the sheet.
   const handleToggleDrawingLock = useCallback((drawing: DisplayDrawing) => {
     if (!drawing.supportsVisibility) {
       return;
@@ -640,6 +771,7 @@ export function ObjectsScreen() {
     );
   }, [chartDrawings, chartSymbol, setChartDrawingRecordsForSymbol]);
 
+  // Closes the sheet and opens the rename pop-up with the current name filled in.
   const handleOpenRenameDialog = useCallback((drawing: DisplayDrawing) => {
     if (!drawing.supportsVisibility) {
       return;
@@ -650,7 +782,9 @@ export function ObjectsScreen() {
     setRenameDraft(drawing.label);
   }, []);
 
+  // Saves the new name (cleaned) and closes the pop-up.
   const handleSubmitRename = useCallback(() => {
+    // The drawing no longer exists: just close.
     if (!renameDrawing) {
       handleCloseRenameDialog();
       return;
@@ -670,6 +804,7 @@ export function ObjectsScreen() {
     setChartDrawingRecordsForSymbol,
   ]);
 
+  // Makes a copy of a drawing right after the original, and closes the sheet.
   const handleCloneDrawing = useCallback((drawing: DisplayDrawing) => {
     if (!drawing.supportsVisibility) {
       return;
@@ -682,11 +817,13 @@ export function ObjectsScreen() {
     );
   }, [chartDrawings, chartSymbol, setChartDrawingRecordsForSymbol]);
 
+  // Opens the style editor for a drawing. The tool must support it.
   const handleOpenStyleEditor = useCallback((drawing: DisplayDrawing) => {
     if (!drawing.kind || !drawingSupportsStyleEditor(drawing.kind)) {
       return;
     }
 
+    // Close the sheet and any other editor, so only one editor is open.
     setSelectedDrawingId(null);
     setFibEditorDrawingId(null);
     setElliottEditorDrawingId(null);
@@ -695,6 +832,8 @@ export function ObjectsScreen() {
     setStyleEditorDrawingId(drawing.id);
   }, []);
 
+  // Opens the Fibonacci level editor (only for Fibonacci drawings) and closes the sheet and the
+  // other editors.
   const handleOpenFibLevelEditor = useCallback((drawing: DisplayDrawing) => {
     if (!drawing.kind || !drawingSupportsFibLevelEditor(drawing.kind)) {
       return;
@@ -708,6 +847,7 @@ export function ObjectsScreen() {
     setFibEditorDrawingId(drawing.id);
   }, []);
 
+  // Opens the Elliott wave editor (only for Elliott wave drawings) and closes the others.
   const handleOpenElliottWaveEditor = useCallback((drawing: DisplayDrawing) => {
     if (!drawing.kind || !drawingSupportsElliottWaveEditor(drawing.kind)) {
       return;
@@ -721,6 +861,7 @@ export function ObjectsScreen() {
     setElliottEditorDrawingId(drawing.id);
   }, []);
 
+  // Opens the XABCD ratio editor (only for XABCD drawings) and closes the others.
   const handleOpenXabcdRatioEditor = useCallback((drawing: DisplayDrawing) => {
     if (!drawing.kind || !drawingSupportsXabcdRatioEditor(drawing.kind)) {
       return;
@@ -734,6 +875,7 @@ export function ObjectsScreen() {
     setXabcdEditorDrawingId(drawing.id);
   }, []);
 
+  // Opens the risk/reward editor (only for long/short position drawings) and closes the others.
   const handleOpenPositionPlanEditor = useCallback((drawing: DisplayDrawing) => {
     if (!drawing.kind || !drawingSupportsPositionPlanEditor(drawing.kind)) {
       return;
@@ -747,12 +889,16 @@ export function ObjectsScreen() {
     setPositionEditorDrawingId(drawing.id);
   }, []);
 
+  // Opens the Price Alerts screen with the form already filled from the selected drawing (price,
+  // symbol, condition and message).
   const handleOpenPriceAlertFromDrawing = useCallback(() => {
+    // The drawing cannot become an alert.
     if (!selectedDrawingPriceAlertDraft) {
       return;
     }
 
     setSelectedDrawingId(null);
+    // Go to the alerts screen and pass the values in the address.
     router.push({
       pathname: '/chart/alerts',
       params: {
@@ -766,11 +912,14 @@ export function ObjectsScreen() {
     });
   }, [selectedDrawingPriceAlertDraft]);
 
+  // Applies a style change from the style editor to the open drawing and saves the list.
   const handleUpdateDrawingStyle = useCallback((patch: DrawingStylePatch) => {
+    // No drawing open in the style editor.
     if (!styleEditorDrawing) {
       return;
     }
 
+    // Change only the open drawing and save the whole list.
     const nextDrawings = chartDrawings.map((record) =>
       record.id === styleEditorDrawing.id
         ? applyDrawingStylePatch(record, patch)
@@ -779,7 +928,9 @@ export function ObjectsScreen() {
     setChartDrawingRecordsForSymbol(chartSymbol, nextDrawings);
   }, [chartDrawings, chartSymbol, setChartDrawingRecordsForSymbol, styleEditorDrawing]);
 
+  // Applies a change to one Fibonacci level of the open drawing and saves the list.
   const handleUpdateFibLevel = useCallback((levelId: string, patch: Parameters<typeof applyFibLevelPatch>[2]) => {
+    // No drawing open in the Fibonacci editor.
     if (!fibEditorDrawing) {
       return;
     }
@@ -792,22 +943,26 @@ export function ObjectsScreen() {
     setChartDrawingRecordsForSymbol(chartSymbol, nextDrawings);
   }, [chartDrawings, chartSymbol, fibEditorDrawing, setChartDrawingRecordsForSymbol]);
 
+  // Adds a level to the open Fibonacci drawing and selects the new level.
   const handleAddFibLevel = useCallback(() => {
     if (!fibEditorDrawing) {
       return;
     }
 
+    // Remember the level ids before adding, to find which one is new.
     const currentIds = new Set(fibEditorLevels.map((level) => level.id));
     let nextSelectedLevelId = selectedFibLevelId;
     const nextDrawings = chartDrawings.map((record) => {
       if (record.id !== fibEditorDrawing.id) {
         return record;
       }
+      // Add the level, then find the id that was not there before.
       const next = addFibLevel(record);
       const addedLevel = getFibLevelEditorLevels(next).find((level) => !currentIds.has(level.id));
       nextSelectedLevelId = addedLevel?.id ?? nextSelectedLevelId;
       return next;
     });
+    // Select the new level and save.
     setSelectedFibLevelId(nextSelectedLevelId);
     setChartDrawingRecordsForSymbol(chartSymbol, nextDrawings);
   }, [
@@ -819,7 +974,10 @@ export function ObjectsScreen() {
     setChartDrawingRecordsForSymbol,
   ]);
 
+  // Deletes the selected level and selects the first remaining one. The last level cannot be
+  // deleted (the delete function keeps it).
   const handleRemoveSelectedFibLevel = useCallback(() => {
+    // No drawing or no selected level.
     if (!fibEditorDrawing || !selectedFibLevel) {
       return;
     }
@@ -829,6 +987,7 @@ export function ObjectsScreen() {
       if (record.id !== fibEditorDrawing.id) {
         return record;
       }
+      // Remove the level, then pick the first level left.
       const next = removeFibLevel(record, selectedFibLevel.id);
       nextSelectedLevelId = getFibLevelEditorLevels(next)[0]?.id ?? null;
       return next;
@@ -843,6 +1002,7 @@ export function ObjectsScreen() {
     setChartDrawingRecordsForSymbol,
   ]);
 
+  // Puts back the default levels and selects the first one.
   const handleResetFibLevels = useCallback(() => {
     if (!fibEditorDrawing) {
       return;
@@ -853,6 +1013,7 @@ export function ObjectsScreen() {
       if (record.id !== fibEditorDrawing.id) {
         return record;
       }
+      // Reset, then pick the first level.
       const next = resetFibLevels(record);
       nextSelectedLevelId = getFibLevelEditorLevels(next)[0]?.id ?? null;
       return next;
@@ -861,11 +1022,13 @@ export function ObjectsScreen() {
     setChartDrawingRecordsForSymbol(chartSymbol, nextDrawings);
   }, [chartDrawings, chartSymbol, fibEditorDrawing, setChartDrawingRecordsForSymbol]);
 
+  // Saves the typed level value when the user leaves the box or presses enter.
   const handleCommitFibLevelValue = useCallback(() => {
     if (!selectedFibLevel) {
       return;
     }
 
+    // Not a valid number: put the saved value back in the box.
     const nextValue = parseFibLevelValue(fibLevelValueDraft);
     if (nextValue === null) {
       setFibLevelValueDraft(formatFibLevelValue(selectedFibLevel.value));
@@ -874,6 +1037,7 @@ export function ObjectsScreen() {
     handleUpdateFibLevel(selectedFibLevel.id, { value: nextValue });
   }, [fibLevelValueDraft, handleUpdateFibLevel, selectedFibLevel]);
 
+  // Saves the typed level label. An empty box falls back to the level value as label.
   const handleCommitFibLevelLabel = useCallback(() => {
     if (!selectedFibLevel) {
       return;
@@ -884,7 +1048,9 @@ export function ObjectsScreen() {
     handleUpdateFibLevel(selectedFibLevel.id, { label: nextLabel });
   }, [fibLevelLabelDraft, handleUpdateFibLevel, selectedFibLevel]);
 
+  // Applies a change to one Elliott wave point of the open drawing and saves the list.
   const handleUpdateElliottWave = useCallback((waveId: string, patch: Parameters<typeof applyElliottWavePatch>[2]) => {
+    // No drawing open in the Elliott wave editor.
     if (!elliottEditorDrawing) {
       return;
     }
@@ -897,6 +1063,7 @@ export function ObjectsScreen() {
     setChartDrawingRecordsForSymbol(chartSymbol, nextDrawings);
   }, [chartDrawings, chartSymbol, elliottEditorDrawing, setChartDrawingRecordsForSymbol]);
 
+  // Replaces all wave labels with the chosen preset.
   const handleApplyElliottWavePreset = useCallback((presetId: ElliottWavePresetId) => {
     if (!elliottEditorDrawing) {
       return;
@@ -910,6 +1077,7 @@ export function ObjectsScreen() {
     setChartDrawingRecordsForSymbol(chartSymbol, nextDrawings);
   }, [chartDrawings, chartSymbol, elliottEditorDrawing, setChartDrawingRecordsForSymbol]);
 
+  // Removes custom wave labels (back to 1 to 5).
   const handleResetElliottWaves = useCallback(() => {
     if (!elliottEditorDrawing) {
       return;
@@ -923,6 +1091,7 @@ export function ObjectsScreen() {
     setChartDrawingRecordsForSymbol(chartSymbol, nextDrawings);
   }, [chartDrawings, chartSymbol, elliottEditorDrawing, setChartDrawingRecordsForSymbol]);
 
+  // Saves the typed wave label when the user leaves the box or presses enter.
   const handleCommitElliottWaveLabel = useCallback(() => {
     if (!selectedElliottWave) {
       return;
@@ -931,7 +1100,9 @@ export function ObjectsScreen() {
     handleUpdateElliottWave(selectedElliottWave.id, { label: elliottWaveLabelDraft });
   }, [elliottWaveLabelDraft, handleUpdateElliottWave, selectedElliottWave]);
 
+  // Applies a change to one XABCD ratio of the open drawing and saves the list.
   const handleUpdateXabcdRatio = useCallback((ratioId: string, patch: Parameters<typeof applyXabcdRatioPatch>[2]) => {
+    // No drawing open in the XABCD editor.
     if (!xabcdEditorDrawing) {
       return;
     }
@@ -944,6 +1115,7 @@ export function ObjectsScreen() {
     setChartDrawingRecordsForSymbol(chartSymbol, nextDrawings);
   }, [chartDrawings, chartSymbol, setChartDrawingRecordsForSymbol, xabcdEditorDrawing]);
 
+  // Sets all three targets from the chosen pattern preset.
   const handleApplyXabcdPreset = useCallback((presetId: XabcdPresetId) => {
     if (!xabcdEditorDrawing) {
       return;
@@ -957,6 +1129,7 @@ export function ObjectsScreen() {
     setChartDrawingRecordsForSymbol(chartSymbol, nextDrawings);
   }, [chartDrawings, chartSymbol, setChartDrawingRecordsForSymbol, xabcdEditorDrawing]);
 
+  // Removes all target ratios.
   const handleResetXabcdRatios = useCallback(() => {
     if (!xabcdEditorDrawing) {
       return;
@@ -970,16 +1143,19 @@ export function ObjectsScreen() {
     setChartDrawingRecordsForSymbol(chartSymbol, nextDrawings);
   }, [chartDrawings, chartSymbol, setChartDrawingRecordsForSymbol, xabcdEditorDrawing]);
 
+  // Saves the typed target ratio when the user leaves the box or presses enter.
   const handleCommitXabcdTarget = useCallback(() => {
     if (!selectedXabcdRatio) {
       return;
     }
 
+    // Empty box: remove the target.
     if (xabcdTargetDraft.trim().length === 0) {
       handleUpdateXabcdRatio(selectedXabcdRatio.id, { target: null });
       return;
     }
 
+    // Not a valid number: put the saved target back in the box.
     const nextTarget = parseXabcdTargetValue(xabcdTargetDraft);
     if (nextTarget === null) {
       setXabcdTargetDraft(formatXabcdTargetValue(selectedXabcdRatio.target));
@@ -988,7 +1164,9 @@ export function ObjectsScreen() {
     handleUpdateXabcdRatio(selectedXabcdRatio.id, { target: nextTarget });
   }, [handleUpdateXabcdRatio, selectedXabcdRatio, xabcdTargetDraft]);
 
+  // Applies a change to the risk/reward plan of the open drawing and saves the list.
   const handleUpdatePositionPlan = useCallback((patch: Parameters<typeof applyPositionPlanPatch>[1]) => {
+    // No drawing open in the risk/reward editor.
     if (!positionEditorDrawing) {
       return;
     }
@@ -1001,6 +1179,7 @@ export function ObjectsScreen() {
     setChartDrawingRecordsForSymbol(chartSymbol, nextDrawings);
   }, [chartDrawings, chartSymbol, positionEditorDrawing, setChartDrawingRecordsForSymbol]);
 
+  // Removes the saved plan (stop, account size, risk percent).
   const handleResetPositionPlan = useCallback(() => {
     if (!positionEditorDrawing) {
       return;
@@ -1014,6 +1193,7 @@ export function ObjectsScreen() {
     setChartDrawingRecordsForSymbol(chartSymbol, nextDrawings);
   }, [chartDrawings, chartSymbol, positionEditorDrawing, setChartDrawingRecordsForSymbol]);
 
+  // Saves the typed entry price. An invalid number puts the saved price back in the box.
   const handleCommitPositionEntry = useCallback(() => {
     if (!positionPlanValues) {
       return;
@@ -1027,6 +1207,7 @@ export function ObjectsScreen() {
     handleUpdatePositionPlan({ entryPrice: nextEntry });
   }, [handleUpdatePositionPlan, positionEntryDraft, positionPlanValues]);
 
+  // Saves the typed take profit price. An invalid number puts the saved price back in the box.
   const handleCommitPositionTarget = useCallback(() => {
     if (!positionPlanValues) {
       return;
@@ -1040,16 +1221,19 @@ export function ObjectsScreen() {
     handleUpdatePositionPlan({ targetPrice: nextTarget });
   }, [handleUpdatePositionPlan, positionPlanValues, positionTargetDraft]);
 
+  // Saves the typed stop loss price.
   const handleCommitPositionStop = useCallback(() => {
     if (!positionPlanValues) {
       return;
     }
 
+    // Empty box: go back to the automatic stop (same distance as the target, other side).
     if (positionStopDraft.trim().length === 0) {
       handleUpdatePositionPlan({ stopPrice: null });
       return;
     }
 
+    // Not a valid number: show the saved custom stop again (or nothing).
     const nextStop = parsePositionPlanNumber(positionStopDraft);
     if (nextStop === null) {
       setPositionStopDraft(positionPlanValues.stopIsCustom ? formatPositionPlanNumber(positionPlanValues.stopPrice) : '');
@@ -1058,11 +1242,13 @@ export function ObjectsScreen() {
     handleUpdatePositionPlan({ stopPrice: nextStop });
   }, [handleUpdatePositionPlan, positionPlanValues, positionStopDraft]);
 
+  // Saves the typed account size. Empty removes it; invalid puts the saved value back.
   const handleCommitPositionAccount = useCallback(() => {
     if (!positionPlanValues) {
       return;
     }
 
+    // Empty box: remove the account size.
     if (positionAccountDraft.trim().length === 0) {
       handleUpdatePositionPlan({ accountSize: null });
       return;
@@ -1076,11 +1262,14 @@ export function ObjectsScreen() {
     handleUpdatePositionPlan({ accountSize: nextAccount });
   }, [handleUpdatePositionPlan, positionAccountDraft, positionPlanValues]);
 
+  // Saves the typed risk percent. Empty goes back to the default 1%; invalid puts the saved value
+  // back.
   const handleCommitPositionRiskPercent = useCallback(() => {
     if (!positionPlanValues) {
       return;
     }
 
+    // Empty box: back to the default.
     if (positionRiskPercentDraft.trim().length === 0) {
       handleUpdatePositionPlan({ riskPercent: null });
       return;
@@ -1094,6 +1283,7 @@ export function ObjectsScreen() {
     handleUpdatePositionPlan({ riskPercent: nextRiskPercent });
   }, [handleUpdatePositionPlan, positionPlanValues, positionRiskPercentDraft]);
 
+  // The rows of the "Add object" sheet: one per tool, with its name, coloured icon and tap action.
   const addObjectActions = useMemo(
     () =>
       ADD_OBJECT_TOOLS.map((tool) => {
@@ -1107,13 +1297,16 @@ export function ObjectsScreen() {
     [handleSelectTool, t],
   );
 
+  // The rows of the action sheet for the tapped drawing. Which rows show depends on the drawing.
   const selectedDrawingActions = useMemo(() => {
+    // No drawing tapped: no rows.
     if (!selectedDrawing) {
       return [];
     }
 
     const actions: Array<{ label: string; danger?: boolean; onPress?: () => void }> = [];
 
+    // Saved drawings (not old name-only ones) can be renamed and locked/unlocked.
     if (selectedDrawing.supportsVisibility) {
       actions.push({
         label: t('Rename'),
@@ -1125,6 +1318,7 @@ export function ObjectsScreen() {
       });
     }
 
+    // Fibonacci drawings: "Edit Fibonacci levels".
     if (selectedDrawing.kind && drawingSupportsFibLevelEditor(selectedDrawing.kind)) {
       actions.push({
         label: t('Edit Fibonacci levels'),
@@ -1132,6 +1326,7 @@ export function ObjectsScreen() {
       });
     }
 
+    // Elliott wave drawings: "Edit Elliott waves".
     if (selectedDrawing.kind && drawingSupportsElliottWaveEditor(selectedDrawing.kind)) {
       actions.push({
         label: t('Edit Elliott waves'),
@@ -1139,6 +1334,7 @@ export function ObjectsScreen() {
       });
     }
 
+    // XABCD drawings: "Edit XABCD ratios".
     if (selectedDrawing.kind && drawingSupportsXabcdRatioEditor(selectedDrawing.kind)) {
       actions.push({
         label: t('Edit XABCD ratios'),
@@ -1146,6 +1342,7 @@ export function ObjectsScreen() {
       });
     }
 
+    // Long/short position drawings: "Edit risk / reward".
     if (selectedDrawing.kind && drawingSupportsPositionPlanEditor(selectedDrawing.kind)) {
       actions.push({
         label: t('Edit risk / reward'),
@@ -1153,6 +1350,7 @@ export function ObjectsScreen() {
       });
     }
 
+    // Tools with a style editor: "Edit style".
     if (selectedDrawing.kind && drawingSupportsStyleEditor(selectedDrawing.kind)) {
       actions.push({
         label: t('Edit style'),
@@ -1160,6 +1358,7 @@ export function ObjectsScreen() {
       });
     }
 
+    // Single-price drawings: "Create price alert".
     if (selectedDrawingPriceAlertDraft) {
       actions.push({
         label: t('Create price alert'),
@@ -1167,6 +1366,7 @@ export function ObjectsScreen() {
       });
     }
 
+    // Saved drawings can be cloned and hidden/shown.
     if (selectedDrawing.supportsVisibility) {
       actions.push({
         label: t('Duplicate / clone'),
@@ -1178,6 +1378,7 @@ export function ObjectsScreen() {
       });
     }
 
+    // "Add another ..." starts the same tool again on the chart.
     if (selectedDrawing.kind && ADD_OBJECT_TOOLS.includes(selectedDrawing.kind)) {
       actions.push({
         label: `${t('Add another')} ${t(DRAWING_TOOL_META[selectedDrawing.kind].label)}`,
@@ -1185,6 +1386,7 @@ export function ObjectsScreen() {
       });
     }
 
+    // "Delete" is always last and shown in red.
     actions.push({
       label: t('Delete'),
       danger: true,
@@ -1210,12 +1412,14 @@ export function ObjectsScreen() {
     t,
   ]);
 
+  // Which editor is open (at most one), and whether any editor is open.
   const styleEditorOpen = Boolean(styleEditorDrawing && styleEditorValues);
   const fibLevelEditorOpen = Boolean(fibEditorDrawing);
   const elliottWaveEditorOpen = Boolean(elliottEditorDrawing);
   const xabcdRatioEditorOpen = Boolean(xabcdEditorDrawing);
   const positionPlanEditorOpen = Boolean(positionEditorDrawing && positionPlanValues);
   const editorOpen = styleEditorOpen || fibLevelEditorOpen || elliottWaveEditorOpen || xabcdRatioEditorOpen || positionPlanEditorOpen;
+  // The close function of the open editor (used by Back and by the check mark).
   const closeOpenEditor = fibLevelEditorOpen
     ? handleCloseFibLevelEditor
     : (elliottWaveEditorOpen
@@ -1223,6 +1427,7 @@ export function ObjectsScreen() {
       : (xabcdRatioEditorOpen
         ? handleCloseXabcdRatioEditor
         : (positionPlanEditorOpen ? handleClosePositionPlanEditor : handleCloseStyleEditor)));
+  // The header title of the open editor.
   const editorHeaderTitle = fibLevelEditorOpen
     ? t('Fib levels')
     : (elliottWaveEditorOpen
@@ -1230,6 +1435,7 @@ export function ObjectsScreen() {
       : (xabcdRatioEditorOpen
         ? t('XABCD ratios')
         : (positionPlanEditorOpen ? t('Risk / reward') : t('Style'))));
+  // The name that would be saved after cleaning. Save is disabled when it equals the current name.
   const renameLabelPreview = renameDrawing
     ? sanitizeDrawingObjectLabel(renameDraft, renameDrawing.label)
     : '';
@@ -1237,73 +1443,56 @@ export function ObjectsScreen() {
     ? renameLabelPreview === renameDrawing.label
     : true;
 
+  // The page. Its first layout reports to the launch controller that the launch copy can be
+  // removed.
   return (
     <Screen
       collapsable={false}
       onLayout={handleLaunchBodyLayout}
       style={styles.screen}
     >
-      <View style={[styles.header, { paddingTop: Math.max(insets.top, 0) + 8 }]}>
-        <View style={styles.headerRow}>
-          <Pressable
-            onPress={editorOpen ? closeOpenEditor : () => safeRouterBack(router, '/(tabs)/chart')}
-            activateOnPressIn
-            hitSlop={16}
-            style={styles.headerButton}
-          >
-            <Ionicons name="arrow-back" size={24} color={isDark ? '#F8FAFC' : '#0F172A'} />
-          </Pressable>
-          <Text style={styles.headerTitle} numberOfLines={1}>
-            {editorOpen ? editorHeaderTitle : t('Objects')}
-          </Text>
-          {editorOpen ? (
-            <Pressable
-              onPress={closeOpenEditor}
-              activateOnPressIn
-              activateOnTouchStart
-              unstable_pressDelay={0}
-              hitSlop={16}
-              style={styles.headerButton}
-            >
-              <Ionicons name="checkmark" size={24} color="#3B82F6" />
-            </Pressable>
-          ) : (
-            <Pressable
-              onPress={handleOpenAddObjectSheet}
-              activateOnPressIn
-              activateOnTouchStart
-              unstable_pressDelay={0}
-              hitSlop={16}
-              style={styles.headerButton}
-            >
-              <Ionicons name="add" size={24} color="#3B82F6" />
-            </Pressable>
-          )}
-        </View>
-        <Text style={styles.headerSubtitle} numberOfLines={1}>
-          {fibEditorDrawing?.label ?? elliottEditorDrawing?.label ?? xabcdEditorDrawing?.label ?? positionEditorDrawing?.label ?? styleEditorDrawing?.label ?? `${chartSymbol.replace(/\//g, '')} ${t('chart objects')}`}
-        </Text>
-      </View>
+      {/* Header. With an editor open: the editor name, the drawing name as subtitle, and Back and
+          the check mark both close the editor. Otherwise: "Objects", "<symbol> chart objects", Back
+          returns to the chart and "+" opens the Add object sheet. */}
+      <ObjectsScreenHeader
+        title={editorOpen ? editorHeaderTitle : t('Objects')}
+        subtitle={fibEditorDrawing?.label ?? elliottEditorDrawing?.label ?? xabcdEditorDrawing?.label ?? positionEditorDrawing?.label ?? styleEditorDrawing?.label ?? formatObjectsHomeSubtitle(chartSymbol, t)}
+        action={editorOpen ? 'done' : 'add'}
+        topInset={insets.top}
+        isDark={isDark}
+        styles={styles}
+        onBack={editorOpen ? closeOpenEditor : () => safeRouterBack(router, '/(tabs)/chart')}
+        onAction={editorOpen ? closeOpenEditor : handleOpenAddObjectSheet}
+      />
 
+      {/* Scrolling body. Taps work even while the keyboard is open. It shows exactly one of: the
+          Fibonacci editor, the Elliott wave editor, the XABCD editor, the risk/reward editor, the
+          style editor, or the home view. */}
       <ScrollView
         keyboardShouldPersistTaps="always"
         canCancelContentTouches={Platform.OS === 'ios'}
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 20) + 24 }}
         showsVerticalScrollIndicator={false}
       >
+        {/* Fibonacci level editor. */}
         {fibEditorDrawing ? (
           <>
+            {/* "Levels": one row per level. */}
             <Text style={styles.sectionLabel}>{t('Levels')}</Text>
             <View style={styles.panel}>
               {fibEditorLevels.map((level, index) => {
+                // The level's colour and whether it is the selected one.
                 const color = level.lineColor ?? level.color ?? '#64748B';
                 const selected = selectedFibLevel?.id === level.id;
                 return (
                   <React.Fragment key={level.id}>
+                    {/* Tapping a row selects the level (it gets a tint and a check mark). */}
                     <Pressable
                       style={[styles.fibLevelRow, selected && styles.fibLevelRowSelected]}
                       onPress={() => setSelectedFibLevelId(level.id)}
                     >
+                      {/* Colour dot, level label, and value with percent (for example "0.618 |
+                          61.8%"). */}
                       <View style={styles.rowLeft}>
                         <View style={[styles.fibLevelColorDot, { backgroundColor: color }]} />
                         <View style={styles.rowCopy}>
@@ -1313,6 +1502,8 @@ export function ObjectsScreen() {
                           </Text>
                         </View>
                       </View>
+                      {/* Check mark when selected, and a switch to show or hide this level on the
+                          chart. */}
                       <View style={styles.fibLevelRight}>
                         {selected ? <Ionicons name="checkmark-circle" size={18} color="#2563EB" /> : null}
                         <Switch
@@ -1323,12 +1514,14 @@ export function ObjectsScreen() {
                         />
                       </View>
                     </Pressable>
+                    {/* Divider between rows (not after the last one). */}
                     {index < fibEditorLevels.length - 1 ? <View style={styles.panelDivider} /> : null}
                   </React.Fragment>
                 );
               })}
             </View>
 
+            {/* "Add level" and "Reset" buttons. */}
             <View style={[styles.panel, styles.fibActionPanel]}>
               <Pressable style={styles.fibActionButton} onPress={handleAddFibLevel}>
                 <Ionicons name="add-circle-outline" size={18} color="#2563EB" />
@@ -1341,12 +1534,15 @@ export function ObjectsScreen() {
               </Pressable>
             </View>
 
+            {/* Settings of the selected level. */}
             {selectedFibLevel ? (
               <>
                 <Text style={styles.sectionLabel}>{t('Selected level')}</Text>
                 <View style={styles.panel}>
+                  {/* Value box (numbers only). Saved when the user leaves the box or presses enter. */}
                   <View style={styles.fibInputRow}>
                     <Text style={styles.styleControlLabel}>{t('Value')}</Text>
+                    {/* Number keypad; the text is selected on focus so typing replaces it. */}
                     <TextInput
                       value={fibLevelValueDraft}
                       onChangeText={setFibLevelValueDraft}
@@ -1358,6 +1554,7 @@ export function ObjectsScreen() {
                     />
                   </View>
                   <View style={styles.panelDivider} />
+                  {/* Label box (max 24 characters). Saved the same way. */}
                   <View style={styles.fibInputRow}>
                     <Text style={styles.styleControlLabel}>{t('Label')}</Text>
                     <TextInput
@@ -1372,9 +1569,11 @@ export function ObjectsScreen() {
                   </View>
                 </View>
 
+                {/* "Color": one round swatch per colour; the level's colour has a check mark. */}
                 <Text style={styles.sectionLabel}>{t('Color')}</Text>
                 <View style={[styles.panel, styles.colorSwatchPanel]}>
                   {DRAWING_STYLE_COLOR_SWATCHES.map((color) => {
+                    // Is this swatch the level's current colour?
                     const active = color.toLowerCase() === (selectedFibLevel.lineColor ?? selectedFibLevel.color ?? '').toLowerCase();
                     return (
                       <Pressable
@@ -1388,6 +1587,7 @@ export function ObjectsScreen() {
                         onPress={() => handleUpdateFibLevel(selectedFibLevel.id, { color })}
                         accessibilityLabel={`Set Fibonacci level color ${color}`}
                       >
+                        {/* Check mark, dark on the white swatch and white on the others. */}
                         {active ? (
                           <Ionicons name="checkmark" size={18} color={color === '#FFFFFF' ? '#0F172A' : '#FFFFFF'} />
                         ) : null}
@@ -1396,8 +1596,10 @@ export function ObjectsScreen() {
                   })}
                 </View>
 
+                {/* "Stroke": line width stepper and line type buttons (solid / dashed / dotted). */}
                 <Text style={styles.sectionLabel}>{t('Stroke')}</Text>
                 <View style={[styles.panel, styles.styleControlsPanel]}>
+                  {/* Width: minus and plus change it by 1 (kept between 1 and 5). */}
                   <StyleStepper
                     label={t('Width')}
                     value={`${Number((selectedFibLevel.lineWidth ?? 1).toFixed(2))}px`}
@@ -1410,6 +1612,7 @@ export function ObjectsScreen() {
                     styles={styles}
                   />
                   <View style={styles.panelDivider} />
+                  {/* Line type buttons. */}
                   <View style={styles.styleControlBlock}>
                     <Text style={styles.styleControlLabel}>{t('Pattern')}</Text>
                     <StyleSegmentedControl<DrawingStyleLineStyle>
@@ -1421,8 +1624,11 @@ export function ObjectsScreen() {
                   </View>
                 </View>
 
+                {/* "Labels": switches to show the price and the percent next to this level on the
+                    chart. */}
                 <Text style={styles.sectionLabel}>{t('Labels')}</Text>
                 <View style={styles.panel}>
+                  {/* Show the price next to the level. */}
                   <ToggleRow
                     label={t('Price label')}
                     description={t('Show price beside this level')}
@@ -1432,6 +1638,7 @@ export function ObjectsScreen() {
                     isDark={isDark}
                   />
                   <View style={styles.panelDivider} />
+                  {/* Show the percent next to the level. */}
                   <ToggleRow
                     label={t('Percent label')}
                     description={t('Show percent beside this level')}
@@ -1442,7 +1649,10 @@ export function ObjectsScreen() {
                   />
                 </View>
 
+                {/* Red "Delete selected level" button. Grey and disabled when only one level is
+                    left. */}
                 <View style={styles.panel}>
+                  {/* Delete button; it cannot be pressed when only one level is left. */}
                   <Pressable
                     style={[
                       styles.fibDeleteButton,
@@ -1470,9 +1680,13 @@ export function ObjectsScreen() {
             ) : null}
           </>
         ) : elliottEditorDrawing ? (
+          // Elliott wave editor.
           <>
+            {/* "Wave pattern": the presets. Tapping one sets all labels; the matching preset has a
+                check mark. */}
             <Text style={styles.sectionLabel}>{t('Wave pattern')}</Text>
             <View style={styles.panel}>
+              {/* One row per preset with its name and description. */}
               {ELLIOTT_WAVE_PRESETS.map((preset, index) => {
                 const active = activeElliottPresetId === preset.id;
                 return (
@@ -1495,8 +1709,11 @@ export function ObjectsScreen() {
               })}
             </View>
 
+            {/* "Waves": one row per point with its label and a show/hide switch. Tapping selects
+                it. */}
             <Text style={styles.sectionLabel}>{t('Waves')}</Text>
             <View style={styles.panel}>
+              {/* One row per wave point. */}
               {elliottEditorWaves.map((wave, index) => {
                 const selected = selectedElliottWave?.id === wave.id;
                 return (
@@ -1507,12 +1724,14 @@ export function ObjectsScreen() {
                     >
                       <View style={styles.rowLeft}>
                         <View style={styles.rowCopy}>
+                          {/* Label (or "No label"), and "Origin pivot" or "Wave N pivot" under it. */}
                           <Text style={styles.rowTitle} numberOfLines={1}>{wave.label || t('No label')}</Text>
                           <Text style={styles.rowSubtitle} numberOfLines={1}>
                             {index === 0 ? t('Origin pivot') : t('Wave {index} pivot').replace('{index}', String(index))}
                           </Text>
                         </View>
                       </View>
+                      {/* Check mark when selected, and the show/hide switch for this label. */}
                       <View style={styles.fibLevelRight}>
                         {selected ? <Ionicons name="checkmark-circle" size={18} color="#2563EB" /> : null}
                         <Switch
@@ -1529,6 +1748,7 @@ export function ObjectsScreen() {
               })}
             </View>
 
+            {/* "Reset" button: back to the default labels. */}
             <View style={[styles.panel, styles.fibActionPanel]}>
               <Pressable style={styles.fibActionButton} onPress={handleResetElliottWaves}>
                 <Ionicons name="refresh-outline" size={18} color="#2563EB" />
@@ -1536,12 +1756,14 @@ export function ObjectsScreen() {
               </Pressable>
             </View>
 
+            {/* Label box of the selected point (max 12 characters), saved when the user leaves it. */}
             {selectedElliottWave ? (
               <>
                 <Text style={styles.sectionLabel}>{t('Selected wave')}</Text>
                 <View style={styles.panel}>
                   <View style={styles.fibInputRow}>
                     <Text style={styles.styleControlLabel}>{t('Label')}</Text>
+                    {/* Empty shows "No label" as a hint. */}
                     <TextInput
                       value={elliottWaveLabelDraft}
                       onChangeText={setElliottWaveLabelDraft}
@@ -1558,9 +1780,13 @@ export function ObjectsScreen() {
             ) : null}
           </>
         ) : xabcdEditorDrawing ? (
+          // XABCD ratio editor.
           <>
+            {/* "Harmonic pattern": Gartley, Bat, Butterfly, Crab. Tapping one sets all three
+                targets. */}
             <Text style={styles.sectionLabel}>{t('Harmonic pattern')}</Text>
             <View style={styles.panel}>
+              {/* One row per pattern with its target numbers. */}
               {XABCD_PRESETS.map((preset, index) => {
                 const active = activeXabcdPresetId === preset.id;
                 return (
@@ -1583,9 +1809,13 @@ export function ObjectsScreen() {
               })}
             </View>
 
+            {/* "Leg ratios": one row per ratio with its target and a show/hide switch. Tapping
+                selects it. */}
             <Text style={styles.sectionLabel}>{t('Leg ratios')}</Text>
             <View style={styles.panel}>
+              {/* One row per ratio. */}
               {xabcdEditorRatios.map((ratio, index) => {
+                // Row title and description for this ratio, and "Target 1.272" or "No target".
                 const leg = XABCD_RATIO_LEGS[index];
                 const selected = selectedXabcdRatio?.id === ratio.id;
                 const targetText = ratio.target !== null
@@ -1605,6 +1835,7 @@ export function ObjectsScreen() {
                           </Text>
                         </View>
                       </View>
+                      {/* Check mark when selected, and the show/hide switch for this ratio label. */}
                       <View style={styles.fibLevelRight}>
                         {selected ? <Ionicons name="checkmark-circle" size={18} color="#2563EB" /> : null}
                         <Switch
@@ -1621,6 +1852,7 @@ export function ObjectsScreen() {
               })}
             </View>
 
+            {/* "Reset" button: removes all targets. */}
             <View style={[styles.panel, styles.fibActionPanel]}>
               <Pressable style={styles.fibActionButton} onPress={handleResetXabcdRatios}>
                 <Ionicons name="refresh-outline" size={18} color="#2563EB" />
@@ -1628,12 +1860,14 @@ export function ObjectsScreen() {
               </Pressable>
             </View>
 
+            {/* Target box of the selected ratio (empty means no target), plus a short help text. */}
             {selectedXabcdRatio ? (
               <>
                 <Text style={styles.sectionLabel}>{t('Selected leg')}</Text>
                 <View style={styles.panel}>
                   <View style={styles.fibInputRow}>
                     <Text style={styles.styleControlLabel}>{t('Target')}</Text>
+                    {/* Number keypad; empty shows "No target" as a hint. */}
                     <TextInput
                       value={xabcdTargetDraft}
                       onChangeText={setXabcdTargetDraft}
@@ -1646,6 +1880,8 @@ export function ObjectsScreen() {
                     />
                   </View>
                 </View>
+                {/* Help: the chart shows "measured / target" and turns the label green when they
+                    match. */}
                 <Text style={styles.sectionLabel}>
                   {t('Chart shows measured / target; the label turns green when they match within 0.05')}
                 </Text>
@@ -1653,9 +1889,12 @@ export function ObjectsScreen() {
             ) : null}
           </>
         ) : positionEditorDrawing && positionPlanValues ? (
+          // Risk/reward (position plan) editor.
           <>
+            {/* "Plan summary": direction, risk/reward ratio, reward and risk per unit of price. */}
             <Text style={styles.sectionLabel}>{t('Plan summary')}</Text>
             <View style={styles.panel}>
+              {/* Long or Short. */}
               <View style={styles.fibInputRow}>
                 <Text style={styles.styleControlLabel}>{t('Direction')}</Text>
                 <Text style={styles.rowTitle}>
@@ -1663,11 +1902,13 @@ export function ObjectsScreen() {
                 </Text>
               </View>
               <View style={styles.panelDivider} />
+              {/* Risk/reward ratio, for example "1 : 2.5". */}
               <View style={styles.fibInputRow}>
                 <Text style={styles.styleControlLabel}>{t('Risk : reward')}</Text>
                 <Text style={styles.rowTitle}>{formatPositionPlanRiskReward(positionPlanValues.riskReward)}</Text>
               </View>
               <View style={styles.panelDivider} />
+              {/* Price distance to the take profit, then to the stop loss. */}
               <View style={styles.fibInputRow}>
                 <Text style={styles.styleControlLabel}>{t('Reward / unit')}</Text>
                 <Text style={styles.rowTitle}>{formatPositionPlanNumber(positionPlanValues.rewardPerUnit) || '0'}</Text>
@@ -1677,9 +1918,11 @@ export function ObjectsScreen() {
                 <Text style={styles.styleControlLabel}>{t('Risk / unit')}</Text>
                 <Text style={styles.rowTitle}>{formatPositionPlanNumber(positionPlanValues.riskPerUnit) || '0'}</Text>
               </View>
+              {/* With an account size: money at risk, money to gain and position size. */}
               {positionPlanValues.accountSize !== null ? (
                 <>
                   <View style={styles.panelDivider} />
+                  {/* Money at risk, money to gain (dash when unknown) and position size. */}
                   <View style={styles.fibInputRow}>
                     <Text style={styles.styleControlLabel}>{t('Risk amount')}</Text>
                     <Text style={styles.rowTitle}>{formatPositionPlanNumber(positionPlanValues.riskAmount, 2)}</Text>
@@ -1702,8 +1945,11 @@ export function ObjectsScreen() {
               ) : null}
             </View>
 
+            {/* "Price levels": entry, take profit and stop loss boxes. Each is saved when the user
+                leaves it. The empty stop box shows the automatic 1:1 stop as a hint. */}
             <Text style={styles.sectionLabel}>{t('Price levels')}</Text>
             <View style={styles.panel}>
+              {/* Entry price box. */}
               <View style={styles.fibInputRow}>
                 <Text style={styles.styleControlLabel}>{t('Entry')}</Text>
                 <TextInput
@@ -1717,6 +1963,7 @@ export function ObjectsScreen() {
                 />
               </View>
               <View style={styles.panelDivider} />
+              {/* Take profit price box. */}
               <View style={styles.fibInputRow}>
                 <Text style={styles.styleControlLabel}>{t('Take Profit')}</Text>
                 <TextInput
@@ -1730,6 +1977,7 @@ export function ObjectsScreen() {
                 />
               </View>
               <View style={styles.panelDivider} />
+              {/* Stop loss price box. */}
               <View style={styles.fibInputRow}>
                 <Text style={styles.styleControlLabel}>{t('Stop Loss')}</Text>
                 <TextInput
@@ -1745,8 +1993,10 @@ export function ObjectsScreen() {
               </View>
             </View>
 
+            {/* "Position sizing": optional account size and risk percent (hint "1"). */}
             <Text style={styles.sectionLabel}>{t('Position sizing')}</Text>
             <View style={styles.panel}>
+              {/* Account size box (optional). */}
               <View style={styles.fibInputRow}>
                 <Text style={styles.styleControlLabel}>{t('Account size')}</Text>
                 <TextInput
@@ -1761,6 +2011,7 @@ export function ObjectsScreen() {
                 />
               </View>
               <View style={styles.panelDivider} />
+              {/* Risk percent box. */}
               <View style={styles.fibInputRow}>
                 <Text style={styles.styleControlLabel}>{t('Risk %')}</Text>
                 <TextInput
@@ -1776,6 +2027,7 @@ export function ObjectsScreen() {
               </View>
             </View>
 
+            {/* "Reset plan" button. */}
             <View style={[styles.panel, styles.fibActionPanel]}>
               <Pressable style={styles.fibActionButton} onPress={handleResetPositionPlan}>
                 <Ionicons name="refresh-outline" size={18} color="#2563EB" />
@@ -1783,14 +2035,19 @@ export function ObjectsScreen() {
               </Pressable>
             </View>
 
+            {/* Help text: entry and take profit move the drawing; the stop is automatic until set. */}
             <Text style={styles.sectionLabel}>
               {t('Entry and take profit move the drawing on the chart; stop loss defaults to a 1:1 mirror until set')}
             </Text>
           </>
         ) : styleEditorDrawing && styleEditorValues ? (
+          // Style editor.
           <>
+            {/* "Preview": drawing name, tool name, a colour circle and a sample line in the current
+                colour, width, line type and opacity. */}
             <Text style={styles.sectionLabel}>{t('Preview')}</Text>
             <View style={[styles.panel, styles.stylePreviewPanel]}>
+              {/* Drawing name and tool name, with a circle in the current colour. */}
               <View style={styles.stylePreviewHeader}>
                 <View style={styles.stylePreviewCopy}>
                   <Text style={styles.rowTitle} numberOfLines={1}>{styleEditorDrawing.label}</Text>
@@ -1800,6 +2057,7 @@ export function ObjectsScreen() {
                 </View>
                 <View style={[styles.styleColorPill, { backgroundColor: styleEditorValues.color }]} />
               </View>
+              {/* A sample line drawn with the current colour, width, line type and opacity. */}
               <View style={styles.stylePreviewLineTrack}>
                 <View
                   style={[
@@ -1815,9 +2073,12 @@ export function ObjectsScreen() {
               </View>
             </View>
 
+            {/* "Color": swatches; tapping one recolours the drawing. */}
             <Text style={styles.sectionLabel}>{t('Color')}</Text>
             <View style={[styles.panel, styles.colorSwatchPanel]}>
+              {/* One swatch per colour; the current one has a check mark. */}
               {DRAWING_STYLE_COLOR_SWATCHES.map((color) => {
+                // Is this swatch the drawing's current colour?
                 const active = color.toLowerCase() === styleEditorValues.color.toLowerCase();
                 return (
                   <Pressable
@@ -1839,8 +2100,10 @@ export function ObjectsScreen() {
               })}
             </View>
 
+            {/* "Stroke": width stepper (1 to 8 px) and line type buttons. */}
             <Text style={styles.sectionLabel}>{t('Stroke')}</Text>
             <View style={[styles.panel, styles.styleControlsPanel]}>
+              {/* Width in pixels: minus and plus change it by 1. */}
               <StyleStepper
                 label={t('Width')}
                 value={`${styleEditorValues.width}px`}
@@ -1849,6 +2112,7 @@ export function ObjectsScreen() {
                 styles={styles}
               />
               <View style={styles.panelDivider} />
+              {/* Line type buttons. */}
               <View style={styles.styleControlBlock}>
                 <Text style={styles.styleControlLabel}>{t('Pattern')}</Text>
                 <StyleSegmentedControl<DrawingStyleLineStyle>
@@ -1860,8 +2124,10 @@ export function ObjectsScreen() {
               </View>
             </View>
 
+            {/* "Opacity": stepper in 10% steps (10% to 100%). */}
             <Text style={styles.sectionLabel}>{t('Opacity')}</Text>
             <View style={styles.panel}>
+              {/* Opacity in percent. */}
               <StyleStepper
                 label={t('Opacity')}
                 value={formatOpacity(styleEditorValues.opacity)}
@@ -1875,9 +2141,11 @@ export function ObjectsScreen() {
               />
             </View>
 
+            {/* "Extend": none / left / right / both, only for tools that support it. */}
             {styleEditorValues.supportsExtendMode ? (
               <>
                 <Text style={styles.sectionLabel}>{t('Extend')}</Text>
+                {/* Extend buttons. */}
                 <View style={[styles.panel, styles.styleControlBlock]}>
                   <Text style={styles.styleControlLabel}>{t('Mode')}</Text>
                   <StyleSegmentedControl<DrawingStyleExtendMode>
@@ -1891,130 +2159,26 @@ export function ObjectsScreen() {
             ) : null}
           </>
         ) : (
-          <>
-        <Text style={styles.sectionLabel}>{t('Actions')}</Text>
-        <View style={styles.panel}>
-          <ActionRow
-            label={t('Add object')}
-            description={t('Trend line, fib zone, highlight and more')}
-            accent="#2563EB"
-            Icon={TvTrendLine}
-            onPress={handleOpenAddObjectSheet}
-            showDivider
-            styles={styles}
+          // No editor open: the home view (Actions, Controls, drawing list). Tapping a drawing row
+          // opens its action sheet.
+          <ObjectsHomeSections
+            displayDrawings={displayDrawings}
+            chartLockAll={chartLockAll}
+            chartHideAll={chartHideAll}
             isDark={isDark}
-          />
-          <ActionRow
-            label={t('Add text')}
-            description={t('Place a text label on the chart')}
-            accent="#1D4ED8"
-            Icon={TvText}
-            onPress={() => handleSelectTool('text')}
-            showDivider
             styles={styles}
-            isDark={isDark}
+            t={t}
+            onOpenAddObject={handleOpenAddObjectSheet}
+            onSelectTool={handleSelectTool}
+            onSetLockAll={setChartLockAll}
+            onSetHideAll={setChartHideAll}
+            onSelectDrawing={setSelectedDrawingId}
           />
-          <ActionRow
-            label={t('Add text level')}
-            description={t('Mark a horizontal price level')}
-            accent="#2962FF"
-            Icon={TvText}
-            onPress={() => handleSelectTool('textLevel')}
-            styles={styles}
-            isDark={isDark}
-          />
-        </View>
-
-        <Text style={styles.sectionLabel}>{t('Controls')}</Text>
-        <View style={styles.panel}>
-          <ToggleRow
-            label={t('Locked all')}
-            description={t('Prevent object edits on the chart')}
-            value={chartLockAll}
-            onValueChange={setChartLockAll}
-            styles={styles}
-            isDark={isDark}
-          />
-          <View style={styles.panelDivider} />
-          <ToggleRow
-            label={t('Hidden all')}
-            description={t('Hide every drawing on the chart')}
-            value={chartHideAll}
-            onValueChange={setChartHideAll}
-            styles={styles}
-            isDark={isDark}
-          />
-        </View>
-
-        <View style={styles.objectsHeader}>
-          <Text style={styles.sectionLabel}>{t('Main chart')}</Text>
-          <View style={styles.countBadge}>
-            <Text style={styles.countText}>{displayDrawings.length}</Text>
-          </View>
-        </View>
-
-        {displayDrawings.length === 0 ? (
-          <View style={[styles.panel, styles.emptyPanel]}>
-            <Ionicons name="layers-outline" size={36} color={isDark ? '#334155' : '#94A3B8'} />
-            <Text style={styles.emptyTitle}>{t('No objects on this chart')}</Text>
-            <Text style={styles.emptySubtitle}>{t('Use Add object or Add text to place a new chart object.')}</Text>
-          </View>
-        ) : (
-          <View style={styles.panel}>
-            {displayDrawings.map((drawing, index) => {
-              const meta = drawing.kind ? DRAWING_TOOL_META[drawing.kind] : null;
-              const Icon = meta?.Icon ?? TvTrendLine;
-              const accent = meta?.accent ?? '#64748B';
-              return (
-                <React.Fragment key={drawing.id}>
-                  <Pressable
-                    style={({ pressed }) => [styles.objectRow, pressed && styles.rowPressed]}
-                    onPress={() => setSelectedDrawingId(drawing.id)}
-                  >
-                    <View style={styles.rowLeft}>
-                      <View style={[styles.rowIconWrap, { backgroundColor: `${accent}18` }]}>
-                        <Icon color={accent} />
-                      </View>
-                      <View style={styles.rowCopy}>
-                        <Text style={styles.rowTitle} numberOfLines={1}>{drawing.label}</Text>
-                        <Text style={styles.rowSubtitle} numberOfLines={1}>{drawing.description}</Text>
-                      </View>
-                    </View>
-                    <View style={styles.objectRowRight}>
-                      {drawing.hidden ? (
-                        <View style={styles.hiddenPill}>
-                          <Text style={styles.hiddenPillText}>{t('Hidden')}</Text>
-                        </View>
-                      ) : null}
-                      {drawing.locked ? (
-                        <View style={styles.lockedPill}>
-                          <Text style={styles.lockedPillText}>{t('Locked')}</Text>
-                        </View>
-                      ) : null}
-                      <Ionicons
-                        name={drawing.locked ? 'lock-closed-outline' : (drawing.hidden ? 'eye-off-outline' : 'eye-outline')}
-                        size={18}
-                        color={isDark ? '#64748B' : '#94A3B8'}
-                      />
-                      <Ionicons name="chevron-forward" size={18} color={isDark ? '#475569' : '#94A3B8'} />
-                    </View>
-                  </Pressable>
-                  {index < displayDrawings.length - 1 ? <View style={styles.panelDivider} /> : null}
-                </React.Fragment>
-              );
-            })}
-          </View>
-        )}
-
-        {displayDrawings.length > 0 ? (
-          <Text style={styles.footerHint}>
-            {t('Tap an object row for rename, lock, clone, hide, or delete.')}
-          </Text>
-        ) : null}
-          </>
         )}
       </ScrollView>
 
+      {/* "Add object" sheet: all drawing tools with icons. It opens at once, without animation
+          delay. */}
       <ActionSheet
         visible={showAddObjectSheet}
         onClose={() => setShowAddObjectSheet(false)}
@@ -2026,6 +2190,8 @@ export function ObjectsScreen() {
         actions={addObjectActions}
       />
 
+      {/* Action sheet for the tapped drawing, titled with its name. Closing it clears the
+          selection. */}
       <ActionSheet
         visible={Boolean(selectedDrawing)}
         onClose={() => setSelectedDrawingId(null)}
@@ -2037,6 +2203,8 @@ export function ObjectsScreen() {
         actions={selectedDrawingActions}
       />
 
+      {/* Rename pop-up: a see-through dark background with a card in the middle. The Android back
+          button closes it. */}
       <Modal
         visible={Boolean(renameDrawing)}
         transparent
@@ -2044,16 +2212,21 @@ export function ObjectsScreen() {
         onRequestClose={handleCloseRenameDialog}
         statusBarTranslucent
       >
+        {/* On iPhone the card moves up so the keyboard does not cover it. */}
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={styles.renameModalOverlay}
         >
+          {/* Tapping outside the card closes the pop-up. */}
           <Pressable style={styles.renameModalBackdrop} onPress={handleCloseRenameDialog} />
           <View style={styles.renameModalSheet}>
+            {/* Title and the current name. */}
             <Text style={styles.renameModalTitle}>{t('Rename object')}</Text>
             <Text style={styles.renameModalSubtitle} numberOfLines={1}>
               {renameDrawing?.label ?? t('Chart object')}
             </Text>
+            {/* Name box: opens the keyboard at once, selects the text, max 64 characters, "done"
+                saves. */}
             <TextInput
               value={renameDraft}
               onChangeText={setRenameDraft}
@@ -2066,10 +2239,13 @@ export function ObjectsScreen() {
               placeholderTextColor={isDark ? '#64748B' : '#94A3B8'}
               style={styles.renameInput}
             />
+            {/* Cancel and Save buttons. Save is grey and disabled when the name did not change. */}
             <View style={styles.renameModalActions}>
+              {/* Cancel: close without saving. */}
               <Pressable style={styles.renameModalButton} onPress={handleCloseRenameDialog}>
                 <Text style={styles.renameModalCancelText}>{t('Cancel')}</Text>
               </Pressable>
+              {/* Save: store the new name. */}
               <Pressable
                 style={[styles.renameModalButton, styles.renameModalSaveButton, renameSaveDisabled && styles.renameModalSaveDisabled]}
                 onPress={handleSubmitRename}

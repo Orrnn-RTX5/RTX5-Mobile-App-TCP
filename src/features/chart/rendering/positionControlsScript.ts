@@ -1,3 +1,60 @@
+// =============================================================================
+// FILE: positionControlsScript.ts
+//
+// WHAT THIS FILE IS A piece of plain JavaScript kept as text (POSITION_CONTROLS_WEBVIEW_JS).
+// ChartWebViewHtml.ts pastes it into the chart page, just before the code that draws the trade
+// overlays. It runs inside the chart WebView (a small built-in browser), not in the app, and it
+// only works there:
+// it uses variables and helpers of that page (the current data context key, the keyed overlay
+// nodes, pane size helpers, the chart background colour). Lines inside the text cannot hold
+// comments, so this header is the guide to the script.
+//
+// The script is about a small action bar for each open position (an open trade) on the chart, with
+// buttons for Share, Add, Reverse, TP (take profit), SL (stop loss), Details (side and P/L, profit
+// or loss) and Close. All visible text is set as plain text, never as HTML.
+//
+// HOW IT TALKS TO THE APP
+// - A button press posts a CHART_POSITION_ACTION message (the position data, the action name and a
+//   request number) through the WebView bridge.
+// - The app (useChartPositionControls.ts) answers by calling updatePositionControlState with a
+//   state (pending, success or error) and an optional message. The "source" field says what the
+//   state is about: the button action itself, an SL/TP change ("modification") or another trade
+//   change ("position-mutation").
+// - The chart page also uses this script's request counter for its SL/TP line drag messages.
+//
+// MAP OF THE SCRIPT, IN ORDER
+// - Shared state: the request counter, three maps of positions with a request in flight (button
+//   action, SL/TP change, other trade change), saved states per account and chart, the current
+//   scope key, and finger tracking.
+// - Window listeners for finger down, up and cancel: when two or more fingers were down, button
+//   taps are ignored for 0.5 s, so a pinch on the chart does not press a button.
+// - postPositionControlAction: sends the button action, unless the bar belongs to an old symbol or
+//   account, or the position already has a request in flight. Marks buttons busy.
+// - setPositionControlButtonsBusy: disables or enables the buttons of one position and dims its
+//   bar while busy.
+// - updatePositionControlState: applies a state from the app to the matching bars (same position,
+//   chart generation and session). SL/TP and trade-change states are also saved so a redrawn bar
+//   shows them again. A reply for an older request is ignored. Returns false when the state
+//   belongs to an old data context.
+// - resolvePositionControlPaneBounds: the top and bottom where a bar may show.
+// - installPositionButtonGesture: a button acts only on a clean tap, not after the finger moved
+//   more than 8 px or during a multi-finger touch. A press without a pointer (for example from a
+//   screen reader) skips those two checks. Touch events are stopped at the button so they do not
+//   bubble on to the chart.
+// - resolvePositionControlLayout: bar width and height (a 48 px touch height times the font
+//   scale), and whether the bar is wide enough for all seven buttons.
+// - resolvePricePositionControlTops: centres each bar on its entry price line.
+// - renderPositionControl: builds or updates the bar for one position. It clears in-flight state
+//   when the account, data context or chart generation changed; picks the buttons (only Details
+//   for a group of positions, all seven when wide, otherwise TP, SL, Details and Close); creates
+//   buttons only when that set changed; sets dark or light colours, disabled reasons,
+//   accessibility labels and styles; and draws the background strip plus a thin connector line to
+//   the entry price. A bar that would leave the chart pane is hidden, never moved to a different
+//   price.
+// =============================================================================
+
+// The position action bar script as text. String.raw keeps every backslash exactly as written, so
+// the page receives the same JavaScript that is typed here.
 /** Runs inside the existing chart document. Values are assigned with textContent. */
 export const POSITION_CONTROLS_WEBVIEW_JS = String.raw`
   var positionControlRequestId = 0;

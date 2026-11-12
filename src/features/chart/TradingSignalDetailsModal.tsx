@@ -1,3 +1,22 @@
+// =============================================================================
+// FILE: TradingSignalDetailsModal.tsx
+//
+// A pop-up panel that shows the details of a "Trading Central" trading signal for a symbol.
+// Trading Central is a company that publishes market analysis. A signal here says where the price
+// may go today ("intraday"), with resistance levels (prices it may struggle to go above), support
+// levels (prices it may struggle to fall below) and a pivot (the key middle price). The panel
+// slides up from the bottom and covers 90% of the screen height. It shows:
+// - a close (X) button
+// - a headline, the symbol with its name, price and change
+// - a grey box where a chart picture would go
+// - an "Intraday" badge, the time and a Trading Central logo box
+// - a short summary, "Our preference" text, and the list of levels with dots for strength
+// Only the symbol name comes from the app. All other texts and numbers are fixed sample values
+// written in this file (a design mock-up), not live data. Used by ChartScreen.web.tsx (the web
+// version of the chart screen).
+// =============================================================================
+
+// A faster button than React Native's Pressable, used here under the same name.
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 /**
  * Chart Feature UI: TradingSignalDetailsModal
@@ -6,6 +25,7 @@ import { FastPressable as Pressable } from '../../ui/components/FastPressable';
  * specific intraday resistance/support levels and their associated price pivot points.
  */
 
+// Icons, React, React Native parts, safe area insets (space for system bars), dark mode and theme.
 import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
 import { Image, ScrollView, StyleSheet, Text, View, Platform } from 'react-native';
@@ -13,31 +33,45 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { useTheme } from '../../ui/theme/useTheme';
 
+// visible: show or hide the panel. onClose: called when the user closes it. symbol: the symbol
+// name shown in the panel.
 type Props = {
   visible: boolean;
   onClose: () => void;
   symbol: string;
 };
 
+/**
+ * Pop-up panel with the details of a trading signal. Draws nothing while hidden.
+ */
 export function TradingSignalDetailsModal({ visible, onClose, symbol }: Props) {
+  // Theme colors and dark mode. useMemo remembers the styles and only rebuilds them when the theme
+  // changes. Insets give the space taken by the phone's bottom bar.
   const T = useTheme();
   const isDark = useIsDarkTheme();
   const styles = React.useMemo(() => makeStyles(T, isDark), [T, isDark]);
   const insets = useSafeAreaInsets();
 
+  // Hidden: draw nothing.
   if (!visible) return null;
 
   return (
+    // A dark see-through layer over the whole screen.
     <View style={styles.modalOverlay} pointerEvents="box-none">
+      {/* An invisible full-screen button behind the panel; tapping outside the panel closes it. */}
       {/* Tap-outside-to-dismiss */}
       <Pressable style={StyleSheet.absoluteFillObject} onPress={onClose} />
       
+      {/* The white (or dark) panel with rounded top corners. The bottom padding keeps content above
+          the phone's bottom bar. */}
       <View style={[styles.modalContainer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+          {/* Top row with the close (X) button on the right. */}
           <View style={styles.modalHeader}>
             <Pressable onPress={onClose} style={styles.closeBtn}>
               <Ionicons name="close" size={24} color={T.text} />
             </Pressable>
           </View>
+          {/* The scrolling content of the panel. */}
           <ScrollView
             keyboardShouldPersistTaps="always"
             canCancelContentTouches={Platform.OS === 'ios'}
@@ -45,8 +79,11 @@ export function TradingSignalDetailsModal({ visible, onClose, symbol }: Props) {
             contentContainerStyle={styles.content}
             showsVerticalScrollIndicator={false}
           >
+        {/* Big headline. */}
         <Text style={styles.mainTitle}>Intraday: key resistance at 4895.</Text>
 
+        {/* Symbol row: a coin icon, the symbol name and its full name on the left; price and change
+            on the right. */}
         <View style={styles.symbolHeader}>
           <View style={styles.symbolLeft}>
             <View style={styles.coinIconPlaceholder}>
@@ -57,17 +94,21 @@ export function TradingSignalDetailsModal({ visible, onClose, symbol }: Props) {
               <Text style={styles.symbolDesc}>Gold vs US Dollar</Text>
             </View>
           </View>
+          {/* Price and the change in percent (shown in the down color). */}
           <View style={styles.symbolRight}>
             <Text style={styles.priceText}>4858.00</Text>
             <Text style={styles.changeText}>↓ 0.10%</Text>
           </View>
         </View>
 
+        {/* Grey box where the signal's chart picture would be shown. */}
         {/* Mock Chart Image */}
         <View style={[styles.chartContainer, { justifyContent: 'center', alignItems: 'center', backgroundColor: isDark ? '#1E1E1E' : '#F1F5F9' }]}>
           <Text style={{ color: T.textMuted, fontSize: 14 }}>[Chart Image Placeholder]</Text>
         </View>
 
+        {/* Row with a red "Intraday" badge with a down arrow, the signal time, and a small logo
+            box. */}
         <View style={styles.timestampRow}>
           <View style={styles.intradayBadge}>
             <Ionicons name="arrow-down" size={14} color="#FFF" />
@@ -79,10 +120,12 @@ export function TradingSignalDetailsModal({ visible, onClose, symbol }: Props) {
           </View>
         </View>
 
+        {/* Short summary of the expected move. */}
         <Text style={styles.synopsisText}>
           {symbol} may fall 53.00 - 83.00 USD
         </Text>
 
+        {/* "Our preference": the suggested trade idea. */}
         <View style={styles.preferenceBox}>
           <Text style={styles.preferenceTitle}>Our preference</Text>
           <Text style={styles.preferenceDesc}>
@@ -90,11 +133,14 @@ export function TradingSignalDetailsModal({ visible, onClose, symbol }: Props) {
           </Text>
         </View>
 
+        {/* The price levels from top to bottom: three resistance levels (up color), the last price,
+            the pivot (blue) and three support levels (down color). More dots mean a stronger level. */}
         <View style={styles.levelsList}>
           <LevelRow value="4975.00" label="Resistance" dots={3} color={T.up} />
           <LevelRow value="4940.00" label="Resistance" dots={2} color={T.up} />
           <LevelRow value="4895.00" label="Resistance" dots={1} color={T.up} />
           
+          {/* The last (current) price, between resistance and support. */}
           <View style={styles.currentPriceRow}>
             <Text style={[styles.levelValue, { color: T.text }]}>4858.00</Text>
             <Text style={[styles.levelLabel, { color: T.text }]}>Last</Text>
@@ -106,6 +152,7 @@ export function TradingSignalDetailsModal({ visible, onClose, symbol }: Props) {
           <LevelRow value="4740.00" label="Support" dots={3} color={T.down} />
         </View>
 
+        {/* Empty space at the end of the list. */}
         <View style={{ height: 40 }} />
       </ScrollView>
       </View>
@@ -113,12 +160,15 @@ export function TradingSignalDetailsModal({ visible, onClose, symbol }: Props) {
   );
 }
 
+// One level row: the price, the label (Resistance / Pivot / Support) and 0 to 3 small dots, all in
+// the given color.
 function LevelRow({ value, label, dots, color }: { value: string; label: string; dots?: number; color: string }) {
   return (
     <View style={stylesShared.levelRow}>
       <Text style={[stylesShared.levelValue, { color }]}>{value}</Text>
       <View style={stylesShared.labelGroup}>
         <Text style={[stylesShared.levelLabel, { color }]}>{label}</Text>
+        {/* Draw the dots only when a dot count is given. */}
         {dots && (
           <View style={stylesShared.dotsCont}>
             {Array.from({ length: dots }).map((_, i) => (
@@ -131,7 +181,9 @@ function LevelRow({ value, label, dots, color }: { value: string; label: string;
   );
 }
 
+// Styles for the level rows. They do not depend on the theme, so they are made once.
 const stylesShared = StyleSheet.create({
+  // One row, the price text with a fixed width so labels line up, and the label group.
   levelRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -147,6 +199,7 @@ const stylesShared = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
+  // The label text, the dots row, and one small round dot.
   levelLabel: {
     fontSize: 16,
     fontWeight: '500',
@@ -162,8 +215,10 @@ const stylesShared = StyleSheet.create({
   },
 });
 
+// Styles for the panel. They depend on the theme colors and dark mode.
 function makeStyles(T: any, isDark: boolean) {
   return StyleSheet.create({
+    // The dark layer over the whole screen, drawn above everything; the panel sits at the bottom.
     modalOverlay: {
       ...StyleSheet.absoluteFillObject,
       zIndex: 9999,
@@ -171,12 +226,14 @@ function makeStyles(T: any, isDark: boolean) {
       backgroundColor: 'rgba(0,0,0,0.6)',
       justifyContent: 'flex-end',
     },
+    // The panel: rounded top corners, 90% of the screen height.
     modalContainer: {
       backgroundColor: isDark ? '#1E1E1E' : '#FFFFFF',
       borderTopLeftRadius: 24,
       borderTopRightRadius: 24,
       height: '90%',
     },
+    // The top row with a thin line under it, and the close button.
     modalHeader: {
       alignItems: 'flex-end',
       padding: 16,
@@ -186,12 +243,14 @@ function makeStyles(T: any, isDark: boolean) {
     closeBtn: {
       padding: 4,
     },
+    // The scroll area and its inner padding.
     container: {
       flex: 1,
     },
     content: {
       padding: 20,
     },
+    // The headline text.
     mainTitle: {
       fontSize: 26,
       fontWeight: '700',
@@ -199,6 +258,7 @@ function makeStyles(T: any, isDark: boolean) {
       marginBottom: 24,
       lineHeight: 32,
     },
+    // The symbol row and its left part (icon and names).
     symbolHeader: {
       flexDirection: 'row',
       justifyContent: 'space-between',
@@ -210,6 +270,7 @@ function makeStyles(T: any, isDark: boolean) {
       alignItems: 'center',
       gap: 12,
     },
+    // The round coin icon.
     coinIconPlaceholder: {
       width: 40,
       height: 40,
@@ -218,6 +279,7 @@ function makeStyles(T: any, isDark: boolean) {
       justifyContent: 'center',
       alignItems: 'center',
     },
+    // The symbol name and its full name under it.
     symbolName: {
       fontSize: 20,
       fontWeight: '700',
@@ -228,6 +290,7 @@ function makeStyles(T: any, isDark: boolean) {
       color: T.textMuted,
       marginTop: 2,
     },
+    // The right part: price and change.
     symbolRight: {
       alignItems: 'flex-end',
     },
@@ -242,6 +305,7 @@ function makeStyles(T: any, isDark: boolean) {
       fontWeight: '500',
       marginTop: 2,
     },
+    // The chart picture box and the picture inside it.
     chartContainer: {
       width: '100%',
       aspectRatio: 1.5,
@@ -256,12 +320,14 @@ function makeStyles(T: any, isDark: boolean) {
       width: '100%',
       height: '100%',
     },
+    // The badge / time / logo row.
     timestampRow: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
       marginBottom: 24,
     },
+    // The red "Intraday" badge and its text.
     intradayBadge: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -276,10 +342,12 @@ function makeStyles(T: any, isDark: boolean) {
       fontSize: 12,
       fontWeight: '600',
     },
+    // The time text.
     timeText: {
       fontSize: 14,
       color: T.textMuted,
     },
+    // The small green logo box and its tiny text.
     tcLogoPlaceholder: {
       backgroundColor: T.trading.profit,
       borderRadius: 12,
@@ -295,11 +363,13 @@ function makeStyles(T: any, isDark: boolean) {
       textAlign: 'center',
       lineHeight: 8,
     },
+    // The summary text.
     synopsisText: {
       fontSize: 17,
       color: T.textMuted,
       marginBottom: 16,
     },
+    // The "Our preference" block, its title and text.
     preferenceBox: {
       marginBottom: 24,
     },
@@ -314,6 +384,7 @@ function makeStyles(T: any, isDark: boolean) {
       color: T.text,
       lineHeight: 24,
     },
+    // The list of levels and the current price row.
     levelsList: {
       paddingTop: 8,
     },
@@ -322,6 +393,7 @@ function makeStyles(T: any, isDark: boolean) {
       alignItems: 'center',
       paddingVertical: 12,
     },
+    // Price and label text in the current price row.
     levelValue: {
       width: 90,
       fontSize: 16,

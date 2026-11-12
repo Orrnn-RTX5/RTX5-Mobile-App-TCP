@@ -1,3 +1,53 @@
+// =============================================================================
+// FILE: liveChartPreviewViewportScript.ts
+//
+// Decides which candles a live chart preview window shows at first and keeps the view at the live
+// (newest) edge. It follows the same rules as the main chart, so a split chart window shows about
+// the same number of candles, with the same candle width, as the full Chart screen.
+//
+// The live chart preview (LiveChartPreview.native.tsx) is a second, smaller chart that runs in its
+// own WebView (a small built-in browser that draws the chart with the Lightweight Charts library).
+// The Chart screen uses it for the extra chart windows when the screen is split into several
+// panes. Keeping this logic in its own file keeps the large main chart WebView code from growing.
+//
+// The file has two parts:
+// 1. resolveLiveChartPreviewRecentViewport, normal TypeScript: the same math as the script, so
+//    tests can check the numbers without a WebView.
+// 2. LIVE_CHART_PREVIEW_VIEWPORT_SCRIPT, a script in a text string. The preview component pastes
+//    it into its HTML page, so it shares the page's globals (chart, chartHost,
+//    window._lastChartData, window._chartType, ...).
+//
+// The rules: the number of candles shown depends on the chart width (about 8 px per candle for
+// candles and bars, 42 to 88 candles; about 0.65 px per point for Area charts, 120 to 500 points),
+// never more than the candles loaded. The newest candle sits at the right with a small empty gap
+// after it. The user cannot scroll further right than that gap.
+//
+// Map of the script (part 2), in order:
+// - State: the chart the range listener is bound to, a flag that stops the clamp from reacting to
+//   its own change, the last count sent to the app, and the wanted Area width.
+// - publishPreviewVisibleCandleCount: counts the candles on screen and posts the message
+//   PREVIEW_VISIBLE_CANDLES (count, data context key, generation) to the app, only when the count
+//   changed. The app passes it on (onVisibleCandleCountChange).
+// - getPreviewChartViewportWidth: the chart box width (or the window width).
+// - getPreviewRecentVisibleBars, resolvePreviewDefaultBarSpacing, getPreviewBoundedLiveRightEdge:
+//   the rules above: how many candles, how wide each one is, and where the right edge is.
+// - applyPreviewRecentViewport: applies the candle width and shows the newest candles (falls back
+//   to "fit all" when the library cannot set a range), then reports the count. The page calls it
+//   after loading candles.
+// - clampPreviewVisibleLogicalRangeToLiveEdge: if the user scrolls past the live edge, moves the
+//   view back so the newest candle stays at the right gap; keeps the zoom.
+// - getPreviewVisibleLogicalRangeSnapshot: the current visible range, or nothing.
+// - shouldExpandPreviewAreaAfterPrepend: when older history is added to an Area chart that still
+//   shows the default number of recent points at the live edge, says the view should grow to the
+//   new default instead of keeping the old range.
+// - restorePreviewPrependedHistoryViewport: when older candles are added in front, shifts the
+//   visible range by the number of added candles so the user keeps looking at the same candles.
+// - bindPreviewVisibleLogicalRangeClamp: listens to time-axis scrolling once per chart: clamps at
+//   the live edge, otherwise reports the visible candle count.
+// - resetPreviewViewportBridgeState: clears this state; the page calls it before building a chart.
+// =============================================================================
+
+// Chart size rules shared with the main chart (candles per screen, candle width, right gap).
 import {
   CHART_AREA_TIME_SCALE_MIN_BAR_SPACING,
   CHART_AREA_VISIBLE_BAR_MAX,
@@ -15,43 +65,72 @@ import {
   CHART_TIME_SCALE_FIX_RIGHT_EDGE,
 } from '../ChartScreen.constants';
 
+/**
+ * The first view of a preview window, as worked out by the function below. Readonly means the
+ * values cannot be changed after they are made.
+ */
 export type LiveChartPreviewRecentViewport = Readonly<{
+  // Width of one candle in pixels.
   barSpacing: number;
+  // Left edge of the view as a candle number (logical index; 0 is the oldest candle).
   from: number;
+  // Right edge of the view: just after the newest candle plus the empty gap.
   rightEdge: number;
+  // Same as the right edge.
   to: number;
+  // How many candles fit on the screen.
   visibleBars: number;
 }>;
 
+/**
+ * Works out the first view of a preview window: how many candles to show, how wide each candle is,
+ * and where the view starts and ends. Same math as the script below; tests use this copy. Returns
+ * null when there are no candles.
+ */
 export function resolveLiveChartPreviewRecentViewport(input: Readonly<{
+  // Area charts only: how many points the user wants to see (optional).
   areaVisibleBarTarget?: number;
+  // Chart type, for example "candles", "bars", "line" or "area".
   chartType?: string;
+  // Number of candles loaded.
   dataLength: number;
+  // Chart width in pixels.
   viewportWidth: number;
 }>): LiveChartPreviewRecentViewport | null {
+  // Number of candles as a whole number, never negative.
   const dataLength = Number.isFinite(input.dataLength)
     ? Math.max(0, Math.round(input.dataLength))
     : 0;
+  // No candles loaded yet: there is nothing to show.
   if (dataLength <= 0) return null;
 
+  // Chart width; a bad value counts as 0 (unknown width).
   const viewportWidth = Number.isFinite(input.viewportWidth)
     ? Math.max(0, input.viewportWidth)
     : 0;
+  // The wanted number of Area points, or the Area maximum when none is given.
   const requestedAreaVisibleBars = Number.isFinite(input.areaVisibleBarTarget)
     ? Math.round(input.areaVisibleBarTarget as number)
     : CHART_AREA_VISIBLE_BAR_MAX;
+  // Most candles on screen: for Area the wanted number kept between the Area limits, otherwise the
+  // normal maximum.
   const visibleBarMax = input.chartType === 'area'
     ? Math.min(
       CHART_AREA_VISIBLE_BAR_MAX,
       Math.max(CHART_AREA_VISIBLE_BAR_MIN, requestedAreaVisibleBars),
     )
     : CHART_DEFAULT_VISIBLE_BAR_MAX;
+  // Fewest candles on screen for this chart type.
   const visibleBarMin = input.chartType === 'area'
     ? CHART_AREA_VISIBLE_BAR_MIN
     : CHART_DEFAULT_VISIBLE_BAR_MIN;
+  // Wanted width of one candle (or Area point) in pixels.
   const visibleBarTargetPx = input.chartType === 'area'
     ? CHART_AREA_VISIBLE_BAR_TARGET_PX
     : CHART_DEFAULT_VISIBLE_BAR_TARGET_PX;
+  // How many candles fit: the usable width divided by the wanted candle width, kept between the
+  // minimum and maximum, and never more than the candles loaded. 28 px of the width are left out,
+  // as on the main chart.
   const visibleBars = viewportWidth > 0
     ? Math.min(
       dataLength,
@@ -68,13 +147,17 @@ export function resolveLiveChartPreviewRecentViewport(input: Readonly<{
         ),
       ),
     )
+    // Width not known yet: show the maximum (or all candles when there are fewer).
     : Math.min(dataLength, visibleBarMax);
+  // Width used for the candle width math (chart width minus the same 28 px).
   const usableWidth = viewportWidth > 0
     ? Math.max(
       viewportWidth - 28,
       input.chartType === 'area' ? CHART_AREA_VISIBLE_BAR_TARGET_PX : visibleBars,
     )
     : 0;
+  // Candle width: usable width divided by the candle count, kept between the allowed limits. Falls
+  // back to the default candle width when the width is unknown.
   const barSpacing = usableWidth > 0 && visibleBars > 0
     ? Math.min(
       CHART_DEFAULT_RESET_BAR_SPACING_MAX,
@@ -86,11 +169,14 @@ export function resolveLiveChartPreviewRecentViewport(input: Readonly<{
       ),
     )
     : CHART_DEFAULT_TIME_SCALE_BAR_SPACING;
+  // Right edge: half a candle after the newest one, plus the fixed empty gap on the right.
   const rightEdge = Math.max(0.5, dataLength - 0.5)
     + CHART_DEFAULT_TIME_SCALE_RIGHT_OFFSET;
 
+  // Return the result as a frozen (read-only) object.
   return Object.freeze({
     barSpacing,
+    // Left edge: the visible candle count before the right edge, but not before the first candle.
     from: Math.max(-0.5, rightEdge - visibleBars),
     rightEdge,
     to: rightEdge,
@@ -98,6 +184,8 @@ export function resolveLiveChartPreviewRecentViewport(input: Readonly<{
   });
 }
 
+// The script text (see the file header for its map). The chart constants placed into the text are
+// filled in once, when the app loads this file.
 /**
  * The auxiliary window keeps its own Lightweight Charts instance, but its
  * initial/live-edge time viewport must follow the same contract as the full

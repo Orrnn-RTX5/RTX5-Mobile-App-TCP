@@ -1,3 +1,38 @@
+// =============================================================================
+// FILE: tradeHistory.ts
+//
+// What this file does:
+// Draws the user's trade history on the chart, like MT5 (the MetaTrader 5 trading platform) does:
+// - an arrow at each buy or sell that happened (up arrow for a buy, down arrow for a sell), placed
+//   at the exact price on the candle where it happened;
+// - a thin line from the entry of each finished trade to its exit.
+//
+// Trading words: a deal is one executed buy or sell. An "in" deal opens a trade (entry), an "out"
+// deal closes it (exit). A position is a trade; its ticket is its id number. Volume is the size in
+// lots. One trade can be closed in parts (partial close), so one entry can match several exits.
+//
+// Where the data comes from, in order of trust:
+// 1. Deals (the most exact source). Entries and exits are paired by position ticket and volume.
+// 2. Currently open trades. They keep the entry arrow visible in the short moment after a trade
+//    closes but before the server's history lists both deals.
+// 3. Closed trade rows. They fill in only the trades the deals did not already cover.
+// Many "signature" sets below exist only to avoid drawing the same trade twice from two sources.
+//
+// Events outside the loaded candles are left out; they are never pushed onto the first or last
+// candle.
+//
+// Main pieces, in order:
+// 1. Types, and readers that clean action, entry, ticket and number values from the server.
+// 2. normalizeDealExecutions / normalizeOpenPositionExecutions: turn raw rows into one clean form.
+// 3. pairAtomicDeals: matches each exit with earlier entries of the opposite side.
+// 4. Candle timeline: finds which loaded candle an event belongs to (also for monthly candles).
+// 5. buildExecutionMarker and signature helpers.
+// 6. buildChartTradeHistoryOverlay: puts it all together.
+//
+// Used by the main overlay builder (buildPayload).
+// =============================================================================
+
+// Server data types, time helpers for candles, the symbol cleaner and overlay types.
 import type { Deal } from '../../../api/deals';
 import type { ClosedPosition } from '../../../api/positions';
 import {
@@ -8,9 +43,13 @@ import {
 import { normalizeChartOverlaySymbol } from './symbolUtils';
 import type { ChartOverlayCandle, ChartOverlayMarker, ChartOverlayTradeHistorySegment } from './types';
 
+// A deal is a buy or a sell, and it either opens ("in") or closes ("out") a trade.
 type TradeAction = 'buy' | 'sell';
 type DealEntry = 'in' | 'out';
 
+// One buy or sell in a clean form, whatever source it came from. "identity" is a unique key;
+// sourceTicket is the deal's own number; positionTicket is the trade it belongs to. Time is in
+// Unix seconds.
 type NormalizedDealExecution = {
   identity: string;
   sourceTicket: string | null;
@@ -23,22 +62,30 @@ type NormalizedDealExecution = {
   time: number;
 };
 
+// An entry that is waiting to be matched with exits, and how much of its volume is still open.
 type OpeningLot = {
   execution: NormalizedDealExecution;
   remainingVolume: number;
 };
 
+// One entry paired with one exit: this pair gets a joining line.
 type MatchedExecution = {
   opening: NormalizedDealExecution;
   closing: NormalizedDealExecution;
 };
 
+// The open times of all loaded candles (sorted), the normal length of one candle in seconds, and
+// whether candles are monthly (months have different lengths).
 type CandleTimeline = {
   times: number[];
   expectedDurationSeconds: number;
   isMonthly: boolean;
 };
 
+/**
+ * What the builder needs: chart symbol and timeframe, the loaded candles, the open trades, deals,
+ * closed trade rows and the buy and sell colours.
+ */
 export type BuildChartTradeHistoryOverlayInput = {
   chartSymbol: string;
   chartTimeframe: string;
@@ -50,6 +97,7 @@ export type BuildChartTradeHistoryOverlayInput = {
   sellColor: string;
 };
 
+// The fields read from an open trade. Both app-style names and raw server names are accepted.
 /**
  * Small structural contract used for the currently-open-position fallback.
  * Runtime chart positions use the camelCase fields; raw broker rows may use
@@ -67,26 +115,34 @@ export type ChartTradeHistoryOpenPosition = {
   volume?: number;
 };
 
+/**
+ * The result: arrows and joining lines.
+ */
 export type ChartTradeHistoryOverlay = {
   markers: ChartOverlayMarker[];
   tradeHistorySegments: ChartOverlayTradeHistorySegment[];
 };
 
+// A tiny amount: volumes smaller than this count as zero (avoids rounding noise).
 const VOLUME_EPSILON = 1e-9;
 // Keep overlapping history connectors light enough to read the candles.
 const TRADE_HISTORY_CONNECTOR_LINE_WIDTH = 1;
 
+// A number above zero, or null.
 const toFinitePositiveNumber = (value: unknown): number | null => {
   const numeric = Number(value);
   return Number.isFinite(numeric) && numeric > 0 ? numeric : null;
 };
 
+// A ticket number as whole-number text, or null when it is missing or not above zero.
 const toPositiveIdentifier = (value: unknown): string | null => {
   const numeric = Number(value);
   if (!Number.isFinite(numeric) || numeric <= 0) return null;
   return String(Math.trunc(numeric));
 };
 
+// Reads "buy" or "sell" from the different texts servers send (for example "DEAL_BUY"). Anything
+// else (for example a balance row) gives null.
 const normalizeAction = (value: unknown): TradeAction | null => {
   const normalized = String(value ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_');
   if (normalized === 'buy' || normalized === 'deal_buy') return 'buy';
@@ -94,11 +150,14 @@ const normalizeAction = (value: unknown): TradeAction | null => {
   return null;
 };
 
+// Reads whether a deal opens ("in") or closes ("out") a trade. "Out by" (closing one trade with an
+// opposite one) also counts as closing. Anything else gives null.
 const normalizeEntry = (value: unknown): DealEntry | null => {
   const normalized = String(value ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_');
   if (normalized === 'in' || normalized === 'entry_in' || normalized === 'deal_entry_in') {
     return 'in';
   }
+  // All the ways servers have written "closing deal".
   if (
     normalized === 'out'
     || normalized === 'out_by'
@@ -112,15 +171,19 @@ const normalizeEntry = (value: unknown): DealEntry | null => {
   return null;
 };
 
+// Buy becomes sell and sell becomes buy (a buy trade is closed by a sell deal).
 const oppositeAction = (action: TradeAction): TradeAction =>
   action === 'buy' ? 'sell' : 'buy';
 
+// A number as text for use inside a key.
 const numberIdentity = (value: number): string => {
   // Converting through Number gives equivalent numeric payloads (for example,
   // 1.1000 and 1.1) the same deterministic execution identity.
   return String(value);
 };
 
+// A unique key for a deal: its own ticket when it has one. Otherwise a key made from all its
+// details, so the same deal still gets the same key every time.
 const buildDealIdentity = (
   sourceTicket: string | null,
   positionTicket: string | null,
@@ -131,7 +194,9 @@ const buildDealIdentity = (
   price: number,
   volume: number,
 ): string => {
+  // The deal has its own number: that is enough.
   if (sourceTicket) return `deal-${sourceTicket}`;
+  // No number: join trade ticket, symbol, side, entry/exit, time, price and volume.
   return [
     'deal-no-ticket',
     positionTicket ?? 'no-position',
@@ -144,6 +209,8 @@ const buildDealIdentity = (
   ].join('-');
 };
 
+// Sort order for deals: by time, then by ticket number (deals without a ticket last), then entries
+// before exits, then by key so the order is always the same.
 const compareNormalizedExecutions = (
   left: NormalizedDealExecution,
   right: NormalizedDealExecution,
@@ -156,6 +223,8 @@ const compareNormalizedExecutions = (
   return left.identity.localeCompare(right.identity);
 };
 
+// Turns raw deals into clean executions for this chart's symbol only, removes duplicates and sorts
+// them by time.
 const normalizeDealExecutions = (
   deals: readonly Deal[],
   normalizedChartSymbol: string,
@@ -163,6 +232,7 @@ const normalizeDealExecutions = (
   const uniqueExecutions = new Map<string, NormalizedDealExecution>();
 
   deals.forEach((deal) => {
+    // Read the deal's fields in a forgiving way (servers send different shapes).
     const record = deal as unknown as Record<string, unknown>;
     const symbol = normalizeChartOverlaySymbol(String(record.symbol ?? ''));
     const action = normalizeAction(record.action);
@@ -170,6 +240,8 @@ const normalizeDealExecutions = (
     const volume = toFinitePositiveNumber(record.volume);
     const price = toFinitePositiveNumber(record.price);
     const time = normalizeTimestampToSeconds(record.time);
+    // Skip deals for other symbols and rows that are not real buys or sells (for example deposits)
+    // or that miss a volume, price or time.
     if (
       symbol !== normalizedChartSymbol
       || !action
@@ -181,6 +253,7 @@ const normalizeDealExecutions = (
       return;
     }
 
+    // The deal's number and the trade it belongs to, then its unique key.
     const sourceTicket = toPositiveIdentifier(record.ticket);
     const positionTicket = toPositiveIdentifier(record.position_ticket);
     const identity = buildDealIdentity(
@@ -194,9 +267,11 @@ const normalizeDealExecutions = (
       volume,
     );
 
+    // Keep only the first copy of each deal.
     // Broker pagination can repeat the boundary deal. Keeping a single stable
     // execution prevents duplicate arrows and duplicate connector segments.
     if (!uniqueExecutions.has(identity)) {
+      // Store the clean form of the deal.
       uniqueExecutions.set(identity, {
         identity,
         sourceTicket,
@@ -211,9 +286,12 @@ const normalizeDealExecutions = (
     }
   });
 
+  // All unique deals, oldest first.
   return [...uniqueExecutions.values()].sort(compareNormalizedExecutions);
 };
 
+// Turns the currently open trades of this symbol into clean "in" executions (their entry), so the
+// entry arrow can be drawn even when the deal list does not have it yet.
 const normalizeOpenPositionExecutions = (
   openPositions: readonly ChartTradeHistoryOpenPosition[],
   normalizedChartSymbol: string,
@@ -224,6 +302,7 @@ const normalizeOpenPositionExecutions = (
     const side = normalizeAction(record.side);
     const openPrice = toFinitePositiveNumber(record.openPrice ?? record.price_open);
     const openTime = normalizeTimestampToSeconds(record.openTime ?? record.time_create);
+    // Skip trades of other symbols or without side, open price or open time.
     if (
       symbol !== normalizedChartSymbol
       || !side
@@ -233,7 +312,9 @@ const normalizeOpenPositionExecutions = (
       return null;
     }
 
+    // Build the entry from the trade. It has no deal number of its own.
     const positionTicket = toPositiveIdentifier(record.id ?? record.ticket);
+    // The entry as a clean execution. Volume is 0 when the trade does not say.
     return {
       identity: [
         'position-open',
@@ -253,17 +334,22 @@ const normalizeOpenPositionExecutions = (
       time: openTime,
     };
   })
+  // Drop the skipped trades and sort the rest by time.
   .filter((execution): execution is NormalizedDealExecution => execution !== null)
   .sort(compareNormalizedExecutions);
 
+// Can this waiting entry be closed by this exit? It must still have open volume, the same symbol,
+// and the opposite side. In strict mode both must have the same position ticket.
 const isEligibleOpening = (
   lot: OpeningLot,
   closing: NormalizedDealExecution,
   requireExactPosition: boolean,
 ): boolean => {
+  // Already fully closed, other symbol, or same side: no match.
   if (lot.remainingVolume <= VOLUME_EPSILON) return false;
   if (lot.execution.symbol !== closing.symbol) return false;
   if (lot.execution.action !== oppositeAction(closing.action)) return false;
+  // Strict mode: the exit must name a trade, and it must be this one.
   if (requireExactPosition) {
     return Boolean(
       closing.positionTicket
@@ -275,6 +361,8 @@ const isEligibleOpening = (
   return !closing.positionTicket || !lot.execution.positionTicket;
 };
 
+// Uses up the volume of an exit against waiting entries, oldest first (first in, first out). Each
+// entry touched gives a match. Returns the exit volume still not matched.
 const consumeOpeningLots = (
   openings: OpeningLot[],
   closing: NormalizedDealExecution,
@@ -284,9 +372,11 @@ const consumeOpeningLots = (
 ): number => {
   let remaining = remainingCloseVolume;
   for (const lot of openings) {
+    // The whole exit is matched: stop. Skip entries that are not allowed to match.
     if (remaining <= VOLUME_EPSILON) break;
     if (!isEligibleOpening(lot, closing, requireExactPosition)) continue;
 
+    // Take as much as both have, record the pair, and lower both remaining volumes.
     const matchedVolume = Math.min(remaining, lot.remainingVolume);
     if (matchedVolume <= VOLUME_EPSILON) continue;
     matches.push({ opening: lot.execution, closing });
@@ -296,6 +386,9 @@ const consumeOpeningLots = (
   return remaining;
 };
 
+// Walks through all executions in time order. Entries are kept as waiting lots. Each exit is first
+// matched to entries of the same trade ticket; any rest is matched to entries without a ticket
+// link. Returns the matched pairs and all entries with their left-over volume.
 const pairAtomicDeals = (
   executions: NormalizedDealExecution[],
 ): { matches: MatchedExecution[]; openings: OpeningLot[] } => {
@@ -303,11 +396,13 @@ const pairAtomicDeals = (
   const matches: MatchedExecution[] = [];
 
   executions.forEach((execution) => {
+    // An entry: remember it with its full volume.
     if (execution.entry === 'in') {
       openings.push({ execution, remainingVolume: execution.volume });
       return;
     }
 
+    // An exit: match by ticket first, then the loose rule for any volume still left.
     let remaining = execution.volume;
     if (execution.positionTicket) {
       remaining = consumeOpeningLots(openings, execution, remaining, true, matches);
@@ -320,6 +415,8 @@ const pairAtomicDeals = (
   return { matches, openings };
 };
 
+// Collects the open time of every loaded candle (no duplicates, oldest first) together with the
+// normal candle length for this timeframe.
 const buildCandleTimeline = (
   candles: readonly ChartOverlayCandle[],
   timeframe: string,
@@ -329,6 +426,7 @@ const buildCandleTimeline = (
     .filter((time): time is number => time !== null))]
     .sort((left, right) => left - right);
 
+  // The candle length comes from the timeframe (M1, H1, D1, MN...).
   return {
     times,
     expectedDurationSeconds: getTimeframeSeconds(timeframe),
@@ -336,14 +434,19 @@ const buildCandleTimeline = (
   };
 };
 
+// When a candle normally ends. For most timeframes this is open time plus the candle length.
+// Monthly candles end at the start of the next real calendar month.
 const resolveExpectedCandleEnd = (
   candleTime: number,
   timeline: CandleTimeline,
 ): number => {
+  // Not monthly: fixed length.
   if (!timeline.isMonthly) {
     return candleTime + timeline.expectedDurationSeconds;
   }
 
+  // Find the month start (previous, this or next month) closest to the candle's open time. The
+  // small difference is the broker's time offset.
   // A month is 28..31 days, so a flat 30-day tail boundary can both hide a
   // January-31 execution and incorrectly pull a March execution into February.
   // Infer the broker's small UTC/session offset from the nearest month start,
@@ -356,6 +459,7 @@ const resolveExpectedCandleEnd = (
     Date.UTC(year, month, 1) / 1_000,
     Date.UTC(year, month + 1, 1) / 1_000,
   ];
+  // Pick the closest of the three month starts.
   let nearestMonthStart = candidateMonthStarts[0];
   for (let index = 1; index < candidateMonthStarts.length; index += 1) {
     if (
@@ -366,6 +470,7 @@ const resolveExpectedCandleEnd = (
     }
   }
 
+  // The candle ends at the next month start plus the same offset.
   const nearestDate = new Date(nearestMonthStart * 1_000);
   const nextMonthStart = Date.UTC(
     nearestDate.getUTCFullYear(),
@@ -375,12 +480,17 @@ const resolveExpectedCandleEnd = (
   return nextMonthStart + (candleTime - nearestMonthStart);
 };
 
+// Finds the loaded candle that a buy or sell belongs to and returns its open time. Returns null
+// when the event is outside the loaded candles (too old, or in a gap such as a weekend).
 const alignExecutionToLoadedCandle = (
   executionTime: number,
   timeline: CandleTimeline,
 ): number | null => {
+  // No candles or no valid time.
   if (!timeline.times.length || !Number.isFinite(executionTime)) return null;
 
+  // Binary search (halving the list each step) for the newest candle that opened at or before the
+  // event.
   // Broker sessions are allowed to shift a candle away from the canonical UTC
   // boundary. Find the latest real loaded candle at or before the execution,
   // then verify that the execution is still inside that candle's actual
@@ -398,8 +508,11 @@ const alignExecutionToLoadedCandle = (
       high = middle - 1;
     }
   }
+  // The event happened before the first loaded candle.
   if (candidateIndex < 0) return null;
 
+  // Find where that candle ends: at the next candle when the next one starts at a normal distance,
+  // otherwise at its expected end (so a market gap does not stretch the candle).
   const candleTime = timeline.times[candidateIndex];
   const nextCandleTime = timeline.times[candidateIndex + 1];
   const expectedEnd = resolveExpectedCandleEnd(candleTime, timeline);
@@ -408,7 +521,10 @@ const alignExecutionToLoadedCandle = (
     && nextGap > 0
     && nextGap <= timeline.expectedDurationSeconds * 1.5;
   const candleEnd = hasPlausibleNextBoundary ? nextCandleTime : expectedEnd;
+  // The event is inside this candle.
   if (executionTime < candleEnd) return candleTime;
+  // It is the newest candle: allow some extra time (15 candles or at least 4 hours), because a
+  // fresh trade can arrive before the next candle exists on the chart.
   if (nextCandleTime === undefined && !timeline.isMonthly) {
     // Live executions or broker-clock timestamps can arrive slightly ahead of
     // the latest loaded bar before the next quote tick opens a new candle.
@@ -417,9 +533,12 @@ const alignExecutionToLoadedCandle = (
       return candleTime;
     }
   }
+  // The event falls in a gap between candles: do not draw it.
   return null;
 };
 
+// Builds the arrow for one buy or sell: an up arrow in the buy colour under the price for a buy, a
+// down arrow in the sell colour above the price for a sell.
 const buildExecutionMarker = (
   execution: NormalizedDealExecution,
   role: 'open' | 'close',
@@ -427,6 +546,7 @@ const buildExecutionMarker = (
   buyColor: string,
   sellColor: string,
 ): ChartOverlayMarker => {
+  // The arrow id includes "open" or "close" and the execution key, so it is unique and stable.
   const isBuy = execution.action === 'buy';
   return {
     id: `trade-history-${role}-${execution.identity}`,
@@ -439,6 +559,8 @@ const buildExecutionMarker = (
   };
 };
 
+// Key for a whole trade (side, open time and price, close time and price). Used to see that a
+// closed trade row is the same trade the deals already showed.
 const fallbackTradeSignature = (
   side: TradeAction,
   openTime: number,
@@ -453,6 +575,7 @@ const fallbackTradeSignature = (
   numberIdentity(closePrice),
 ].join('|');
 
+// Key for an entry including its trade ticket.
 const fallbackOpeningSignature = (
   positionTicket: string | null,
   side: TradeAction,
@@ -460,12 +583,14 @@ const fallbackOpeningSignature = (
   openPrice: number,
 ): string => [positionTicket ?? 'no-position', side, openTime, numberIdentity(openPrice)].join('|');
 
+// Key for an entry by side, time and price only (for rows without a ticket).
 const fallbackOpeningLocationSignature = (
   side: TradeAction,
   openTime: number,
   openPrice: number,
 ): string => [side, openTime, numberIdentity(openPrice)].join('|');
 
+// Key for one exit of a trade (ticket, side, close time and price).
 const positionCloseSignature = (
   positionTicket: string,
   side: TradeAction,
@@ -473,6 +598,8 @@ const positionCloseSignature = (
   closePrice: number,
 ): string => [positionTicket, side, closeTime, numberIdentity(closePrice)].join('|');
 
+// Sorts arrows by time, then price, then id; and lines by start time, end time, then id. A fixed
+// order means the same data always gives the same result, so the chart is not redrawn for nothing.
 const sortOverlayResult = (result: ChartTradeHistoryOverlay): ChartTradeHistoryOverlay => ({
   markers: result.markers.sort((left, right) => {
     if (left.time !== right.time) return left.time - right.time;
@@ -481,6 +608,7 @@ const sortOverlayResult = (result: ChartTradeHistoryOverlay): ChartTradeHistoryO
     if (leftPrice !== rightPrice) return leftPrice - rightPrice;
     return left.id.localeCompare(right.id);
   }),
+  // Lines: by start time, then end time, then id.
   tradeHistorySegments: result.tradeHistorySegments.sort((left, right) => {
     if (left.fromTime !== right.fromTime) return left.fromTime - right.fromTime;
     if (left.toTime !== right.toTime) return left.toTime - right.toTime;
@@ -488,6 +616,7 @@ const sortOverlayResult = (result: ChartTradeHistoryOverlay): ChartTradeHistoryO
   }),
 });
 
+// Builds all trade history arrows and joining lines for this chart.
 /**
  * Builds MT5-style execution arrows and dotted entry-to-exit paths.
  *
@@ -506,6 +635,7 @@ export const buildChartTradeHistoryOverlay = ({
   buyColor,
   sellColor,
 }: BuildChartTradeHistoryOverlayInput): ChartTradeHistoryOverlay => {
+  // No candles, no symbol, or no usable candle times: nothing can be placed.
   if (!candles.length) return { markers: [], tradeHistorySegments: [] };
 
   const normalizedChartSymbol = normalizeChartOverlaySymbol(chartSymbol);
@@ -514,17 +644,23 @@ export const buildChartTradeHistoryOverlay = ({
   const timeline = buildCandleTimeline(candles, chartTimeframe);
   if (timeline.times.length === 0) return { markers: [], tradeHistorySegments: [] };
 
+  // The result, plus id sets that stop the same arrow or line from being added twice.
   const result: ChartTradeHistoryOverlay = { markers: [], tradeHistorySegments: [] };
   const markerIds = new Set<string>();
   const segmentIds = new Set<string>();
+  // Sets of keys that remember which entries, exits and whole trades are already covered by deals.
+  // The closed trade rows later check these sets to avoid drawing the same trade again.
   const pairedPositionCloseSignatures = new Set<string>();
   const pairedOpeningSignatures = new Set<string>();
   const pairedOpeningLocationSignatures = new Set<string>();
   const pairedNoTicketOpeningLocationSignatures = new Set<string>();
   const atomicOpeningPositionTickets = new Set<string>();
   const pairedFallbackSignatures = new Set<string>();
+  // Clean deals for this symbol, oldest first.
   const normalizedDeals = normalizeDealExecutions(deals ?? [], normalizedChartSymbol);
 
+  // Remember every entry deal: by its trade ticket when it has one, else by its side, time and
+  // price.
   normalizedDeals.forEach((execution) => {
     if (execution.entry !== 'in') return;
     const locationSignature = fallbackOpeningLocationSignature(
@@ -532,11 +668,13 @@ export const buildChartTradeHistoryOverlay = ({
       execution.time,
       execution.price,
     );
+    // With a ticket: remember the ticket. Without: remember side, time and price.
     if (execution.positionTicket) {
       atomicOpeningPositionTickets.add(execution.positionTicket);
     } else {
       pairedNoTicketOpeningLocationSignatures.add(locationSignature);
     }
+    // Remember the entry by ticket key and by place.
     pairedOpeningSignatures.add(fallbackOpeningSignature(
       execution.positionTicket,
       execution.action,
@@ -546,6 +684,7 @@ export const buildChartTradeHistoryOverlay = ({
     pairedOpeningLocationSignatures.add(locationSignature);
   });
 
+  // Entries from open trades, kept only when the deals do not already contain that entry.
   // Keep the live-position opening as a temporary execution source. This is
   // what preserves the entry arrow during the close handoff when the position
   // disappears before the broker's history endpoint publishes both deals.
@@ -558,13 +697,17 @@ export const buildChartTradeHistoryOverlay = ({
       execution.time,
       execution.price,
     );
+    // A ticket-less entry deal at the same side, time and price exists: skip.
     if (pairedNoTicketOpeningLocationSignatures.has(locationSignature)) {
       return false;
     }
+    // With a ticket: keep only when no entry deal has that ticket. Without: keep only when no
+    // entry deal sits at the same side, time and price.
     return execution.positionTicket
       ? !atomicOpeningPositionTickets.has(execution.positionTicket)
       : !pairedOpeningLocationSignatures.has(locationSignature);
   });
+  // Remember these entries too.
   retainedOpeningExecutions.forEach((execution) => {
     pairedOpeningSignatures.add(fallbackOpeningSignature(
       execution.positionTicket,
@@ -572,15 +715,19 @@ export const buildChartTradeHistoryOverlay = ({
       execution.time,
       execution.price,
     ));
+    // Also by place (side, time and price).
     pairedOpeningLocationSignatures.add(fallbackOpeningLocationSignature(
       execution.action,
       execution.time,
       execution.price,
     ));
   });
+  // Pair all exits with entries (deals plus kept open trade entries), in time order.
   const { matches: atomicMatches, openings: pairedOpeningLots } = pairAtomicDeals(
     [...normalizedDeals, ...retainedOpeningExecutions].sort(compareNormalizedExecutions),
   );
+  // Sort trades into "fully closed" and "still partly open". A trade counts as fully closed only
+  // when every one of its entries has no volume left.
   const fullyClosedPositionTickets = new Set<string>();
   const partiallyOpenPositionTickets = new Set<string>();
   const fullyClosedNoTicketOpeningLocations = new Set<string>();
@@ -588,6 +735,8 @@ export const buildChartTradeHistoryOverlay = ({
   pairedOpeningLots.forEach((lot) => {
     const isFullyClosed =
       lot.execution.volume > VOLUME_EPSILON && lot.remainingVolume <= VOLUME_EPSILON;
+    // Entries with a ticket are grouped by ticket. One open entry is enough to mark it partly
+    // open.
     if (lot.execution.positionTicket) {
       if (isFullyClosed && !partiallyOpenPositionTickets.has(lot.execution.positionTicket)) {
         fullyClosedPositionTickets.add(lot.execution.positionTicket);
@@ -597,11 +746,13 @@ export const buildChartTradeHistoryOverlay = ({
       }
       return;
     }
+    // Entries without a ticket are grouped by side, time and price instead.
     const locationSignature = fallbackOpeningLocationSignature(
       lot.execution.action,
       lot.execution.time,
       lot.execution.price,
     );
+    // Same rule as for tickets: one open entry at this place makes it partly open.
     if (isFullyClosed && !partiallyOpenNoTicketOpeningLocations.has(locationSignature)) {
       fullyClosedNoTicketOpeningLocations.add(locationSignature);
     } else {
@@ -610,12 +761,15 @@ export const buildChartTradeHistoryOverlay = ({
     }
   });
 
+  // An arrow for every deal on a loaded candle, open or closed. Like MT5, the entry arrow shows as
+  // soon as the entry exists; the exit arrow and the line come later.
   // An execution arrow does not depend on the trade being closed. MT5 paints
   // the entry arrow as soon as an entry_in deal exists, then adds the exit
   // arrow and connector later. Pairing below is therefore only responsible
   // for finite entry-to-exit connector geometry.
   normalizedDeals.forEach((execution) => {
     const alignedTime = alignExecutionToLoadedCandle(execution.time, timeline);
+    // The deal is outside the loaded candles: no arrow.
     if (alignedTime === null) return;
     const marker = buildExecutionMarker(
       execution,
@@ -624,15 +778,18 @@ export const buildChartTradeHistoryOverlay = ({
       buyColor,
       sellColor,
     );
+    // Add the arrow only once.
     if (!markerIds.has(marker.id)) {
       markerIds.add(marker.id);
       result.markers.push(marker);
     }
   });
 
+  // Entry arrows for open trades whose entry deal is not in the list yet.
   retainedOpeningExecutions.forEach((execution) => {
     const alignedTime = alignExecutionToLoadedCandle(execution.time, timeline);
     if (alignedTime === null) return;
+    // An "open" arrow on the entry candle, added once.
     const marker = buildExecutionMarker(
       execution,
       'open',
@@ -646,10 +803,14 @@ export const buildChartTradeHistoryOverlay = ({
     }
   });
 
+  // For each matched entry and exit: remember the trade in the key sets, then draw the joining
+  // line.
   atomicMatches.forEach(({ opening, closing }) => {
+    // The candles of the entry and the exit, and the trade's ticket (from either side).
     const openingTime = alignExecutionToLoadedCandle(opening.time, timeline);
     const closingTime = alignExecutionToLoadedCandle(closing.time, timeline);
     const positionTicket = opening.positionTicket ?? closing.positionTicket;
+    // Remember this exit of this trade.
     if (positionTicket) {
       pairedPositionCloseSignatures.add(positionCloseSignature(
         positionTicket,
@@ -658,6 +819,7 @@ export const buildChartTradeHistoryOverlay = ({
         closing.price,
       ));
     }
+    // Remember the entry (with and without ticket) and the whole trade.
     pairedOpeningSignatures.add(fallbackOpeningSignature(
       positionTicket,
       opening.action,
@@ -669,6 +831,7 @@ export const buildChartTradeHistoryOverlay = ({
       opening.time,
       opening.price,
     ));
+    // And the whole trade (entry and exit together).
     pairedFallbackSignatures.add(fallbackTradeSignature(
       opening.action,
       opening.time,
@@ -677,11 +840,14 @@ export const buildChartTradeHistoryOverlay = ({
       closing.price,
     ));
 
+    // Entry or exit is outside the loaded candles: no line (a line must have both ends).
     if (openingTime === null || closingTime === null) return;
 
+    // Add the line once, in the colour of the trade's side (buy or sell).
     const segmentId = `trade-history-segment-${opening.identity}-${closing.identity}`;
     if (segmentIds.has(segmentId)) return;
     segmentIds.add(segmentId);
+    // The line goes from the entry candle and price to the exit candle and price.
     result.tradeHistorySegments.push({
       id: segmentId,
       fromTime: openingTime,
@@ -693,12 +859,15 @@ export const buildChartTradeHistoryOverlay = ({
     });
   });
 
+  // Now the closed trade rows. They only fill in trades the deals did not cover.
   const fallbackRows = new Set<string>();
   (closedPositions ?? []).forEach((position) => {
+    // Read the row in a forgiving way: symbol, side, prices and times.
     const record = position as unknown as Record<string, unknown>;
     const symbol = normalizeChartOverlaySymbol(String(record.symbol ?? ''));
     const side = normalizeAction(record.side);
     const openPrice = toFinitePositiveNumber(record.price_open);
+    // Close price, or the last known price when no close price was sent.
     const closePrice = toFinitePositiveNumber(record.price_close ?? record.price_current);
     const openTime = normalizeTimestampToSeconds(record.time_create);
     // Some broker history adapters expose the terminal close moment only as
@@ -706,10 +875,14 @@ export const buildChartTradeHistoryOverlay = ({
     // ClosedPosition fallback so a valid completed trade is not discarded.
     const rawCloseTime = normalizeTimestampToSeconds(record.time_close)
       ?? normalizeTimestampToSeconds(record.time_update);
+    // A close time up to 60 seconds before the open time is clock noise: use the open time
+    // instead.
     const closeTime =
       rawCloseTime !== null && openTime !== null && rawCloseTime < openTime && openTime - rawCloseTime <= 60
         ? openTime
         : rawCloseTime;
+    // Skip rows for other symbols, rows missing a needed value, and rows closing before they
+    // opened.
     if (
       symbol !== normalizedChartSymbol
       || !side
@@ -722,6 +895,7 @@ export const buildChartTradeHistoryOverlay = ({
       return;
     }
 
+    // The trade's ticket and its keys.
     const positionTicket = toPositiveIdentifier(record.ticket);
     const signature = fallbackTradeSignature(side, openTime, openPrice, closeTime, closePrice);
     const openingLocationSignature = fallbackOpeningLocationSignature(
@@ -729,6 +903,9 @@ export const buildChartTradeHistoryOverlay = ({
       openTime,
       openPrice,
     );
+    // Skip the row when the deals already covered this trade: its ticket is fully closed in the
+    // deals, the same exit was matched, a ticket-less entry at the same place is fully closed, or
+    // the same whole trade was matched.
     if (
       (positionTicket && (
         fullyClosedPositionTickets.has(positionTicket)
@@ -745,6 +922,7 @@ export const buildChartTradeHistoryOverlay = ({
       return;
     }
 
+    // Make unique keys for this row's entry and exit.
     const volume = toFinitePositiveNumber(record.volume) ?? 0;
     const openingIdentity = [
       'closed-open',
@@ -763,11 +941,14 @@ export const buildChartTradeHistoryOverlay = ({
       numberIdentity(volume),
     ].join('-');
     const rowIdentity = `${openingIdentity}|${closingIdentity}`;
+    // The same row came twice: use it once.
     if (fallbackRows.has(rowIdentity)) return;
     fallbackRows.add(rowIdentity);
 
+    // Find the candles of the entry and exit, and build the two executions for the arrows.
     const alignedOpenTime = alignExecutionToLoadedCandle(openTime, timeline);
     const alignedCloseTime = alignExecutionToLoadedCandle(closeTime, timeline);
+    // The entry as an execution, on the trade's own side.
     const openingExecution: NormalizedDealExecution = {
       identity: openingIdentity,
       sourceTicket: null,
@@ -779,6 +960,7 @@ export const buildChartTradeHistoryOverlay = ({
       price: openPrice,
       time: openTime,
     };
+    // The exit is the opposite side (a buy trade is closed by a sell).
     const closingExecution: NormalizedDealExecution = {
       identity: closingIdentity,
       sourceTicket: null,
@@ -791,6 +973,9 @@ export const buildChartTradeHistoryOverlay = ({
       time: closeTime,
     };
 
+    // Is the entry arrow already drawn? With a ticket: only an entry of the same trade (or a
+    // ticket-less entry at the same place) counts, because two trades can open at the same second
+    // and price. Without a ticket: any entry at the same side, time and price counts.
     // A ticketed fallback must only reuse the opening arrow for that exact
     // position. Two independent trades can legitimately open at the same
     // second and price. Location-only reuse is reserved for rows whose broker
@@ -806,6 +991,7 @@ export const buildChartTradeHistoryOverlay = ({
         || pairedNoTicketOpeningLocationSignatures.has(openingLocationSignature)
       )
       : pairedOpeningLocationSignatures.has(openingLocationSignature);
+    // Draw the entry arrow when it is on a loaded candle and not drawn yet.
     if (alignedOpenTime !== null && !openingAlreadyRepresented) {
       const marker = buildExecutionMarker(
         openingExecution,
@@ -814,11 +1000,13 @@ export const buildChartTradeHistoryOverlay = ({
         buyColor,
         sellColor,
       );
+      // Add the arrow once.
       if (!markerIds.has(marker.id)) {
         markerIds.add(marker.id);
         result.markers.push(marker);
       }
     }
+    // Draw the exit arrow when it is on a loaded candle.
     if (alignedCloseTime !== null) {
       const marker = buildExecutionMarker(
         closingExecution,
@@ -827,13 +1015,16 @@ export const buildChartTradeHistoryOverlay = ({
         buyColor,
         sellColor,
       );
+      // Add the arrow once.
       if (!markerIds.has(marker.id)) {
         markerIds.add(marker.id);
         result.markers.push(marker);
       }
     }
+    // A line needs both ends on loaded candles.
     if (alignedOpenTime === null || alignedCloseTime === null) return;
 
+    // Add the joining line once, in the colour of the trade's side.
     const segmentId = `trade-history-segment-${openingIdentity}-${closingIdentity}`;
     if (segmentIds.has(segmentId)) return;
     segmentIds.add(segmentId);
@@ -848,5 +1039,6 @@ export const buildChartTradeHistoryOverlay = ({
     });
   });
 
+  // Return everything in a fixed order.
   return sortOverlayResult(result);
 };

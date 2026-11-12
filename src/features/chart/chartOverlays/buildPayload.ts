@@ -1,3 +1,31 @@
+// =============================================================================
+// FILE: buildPayload.ts
+//
+// What this file does:
+// The main builder for chart overlays. It takes the user's open trades, pending orders, trade
+// history and settings, and returns one payload (all price lines, markers and history segments)
+// that the chart screen sends to the chart WebView to draw over the candles.
+//
+// Trading words: a position is an open trade; a pending order waits for a price; SL/TP are stop
+// loss and take profit prices; P/L is profit/loss; a deal is one executed buy or sell; lots
+// (volume) is the trade size; MT5 is the MetaTrader 5 trading server the app talks to.
+//
+// What is drawn:
+// - One dashed line per open trade on this symbol, at its open price, labelled "BUY 0.10" plus the
+//   live P/L. "Show buy trade" / "Show sell trade" settings decide which sides show.
+// - Its SL and TP lines when the "SL/TP levels" setting is on. They can be draggable.
+// - Pending order lines (from lineBuilders).
+// - Entry/exit arrows and joining lines of finished trades (from tradeHistory). They have their
+//   own setting.
+// - Candle pattern arrows when the patterns drawing tool is active.
+//
+// Main pieces, in order:
+// 1. Input types and small "is this side shown" helpers.
+// 2. buildChartOverlayMarkers: only the candle markers (cached separately by the chart screen).
+// 3. Open trade label patches: a fast path that updates only the P/L text on each price tick.
+// 4. buildChartOverlayPayload: builds the full payload.
+// =============================================================================
+
 /**
  * Top-level overlay-payload builder. Composes per-feature builders into a
  * single deduplicated, sorted `ChartOverlayPayload` for the chart's WebView
@@ -35,6 +63,7 @@ import { buildChartPositionStopDragKey } from './positionStopDragKeys';
 import { buildPendingOrderLines } from './lineBuilders';
 import { resolveLiveChartPnlColor } from './livePnlColors';
 import { normalizeChartOverlaySymbol } from './symbolUtils';
+// Line style codes, shared empty values and overlay types.
 import {
   CHART_LINE_STYLE,
   EMPTY_CHART_OVERLAY_PAYLOAD,
@@ -46,6 +75,9 @@ import {
   type ChartOverlayPriceLine,
 } from './types';
 
+// Everything the full builder needs: chart symbol and candles, trades, orders, history, colours,
+// live prices, account currency, login session data for the line controls, display settings and
+// the active drawing tool.
 type BuildChartOverlayPayloadInput = {
   chartSymbol: string;
   candles: ChartOverlayCandle[];
@@ -56,17 +88,21 @@ type BuildChartOverlayPayloadInput = {
   alerts?: PriceAlert[];
   colors: ChartColorsConfig;
   sellColor: string;
+  // Latest prices: either separate bid/ask numbers or a full quote.
   liveBid?: number | null;
   liveAsk?: number | null;
   liveQuote?: Partial<QuoteItem>;
   liveAccount?: ChartOverlayLiveAccount | null;
   accountCurrency?: string;
+  // Login session data and reasons why trading or modifying is blocked, for the line controls.
   positionControlScope?: ChartPositionScope;
   positionModifyDisabledReason?: string;
   positionTradingDisabledReason?: string;
+  // Text size and number formats for labels.
   fontScale?: number;
   priceDigits?: number;
   volumeStep?: number;
+  // User display settings, timeframe and the active drawing tool.
   showOnChart: ChartShowOnChartSettings;
   /** Independent from open-position Buy/Sell visibility. */
   showTradeHistory?: boolean;
@@ -80,14 +116,17 @@ type BuildChartOverlayPayloadInput = {
   allowPositionStopDragging?: boolean;
 };
 
+// True when the user wants to see buy trades, sell trades, or both.
 const hasEnabledTradeSides = (showOnChart: ChartShowOnChartSettings): boolean =>
   showOnChart.buyTrade || showOnChart.sellTrade;
 
+// True when trades of this side (buy or sell) should show.
 const isTradeSideEnabled = (
   side: 'buy' | 'sell',
   showOnChart: ChartShowOnChartSettings,
 ): boolean => (side === 'buy' ? showOnChart.buyTrade : showOnChart.sellTrade);
 
+// What the marker builder needs: a subset of the full input plus the trade colours.
 type BuildChartOverlayMarkersInput = Pick<
   BuildChartOverlayPayloadInput,
   'chartSymbol' | 'candles' | 'closedPositions' | 'deals' | 'showOnChart' | 'activeTool'
@@ -99,6 +138,8 @@ type BuildChartOverlayMarkersInput = Pick<
   sellColor?: string;
 };
 
+// Builds only the candle markers: pattern arrows (when the patterns tool is on) and trade history
+// arrows (when trade history is on). Returns markers sorted by time.
 /**
  * Build candle-anchored markers independently from quote-driven price lines.
  *
@@ -118,24 +159,29 @@ export const buildChartOverlayMarkers = ({
   buyColor = '#2962FF',
   sellColor = '#F23645',
 }: BuildChartOverlayMarkersInput): ChartOverlayMarker[] => {
+  // Decide which kinds of markers are needed at all.
   const needsPatternMarkers = activeTool === 'patterns';
   // Execution arrows have their own toggle. Open-position Buy/Sell filters
   // must never hide either a still-open entry or completed trade history.
   const needsClosedTradeMarkers =
     showTradeHistory && (positions.length > 0 || closedPositions.length > 0 || deals.length > 0);
+  // Nothing to mark: return the shared empty list so the screen sees "no change".
   if (!needsPatternMarkers && !needsClosedTradeMarkers) {
     return EMPTY_OVERLAY_MARKERS;
   }
 
+  // Clean and sort the candles. No usable candles means nothing to mark.
   const sanitizedCandles = sanitizeCandles(candles);
   if (sanitizedCandles.length === 0) {
     return EMPTY_OVERLAY_MARKERS;
   }
 
+  // Collect markers by id so the same marker is never added twice.
   const markers = new Map<string, ChartOverlayMarker>();
   if (needsPatternMarkers) {
     buildPatternMarkers(sanitizedCandles, activeTool).forEach((marker) => addUniqueMarker(markers, marker));
   }
+  // Add the entry and exit arrows of trades on this symbol.
   if (needsClosedTradeMarkers) {
     buildChartTradeHistoryOverlay({
       chartSymbol,
@@ -146,17 +192,20 @@ export const buildChartOverlayMarkers = ({
       closedPositions,
       buyColor,
       sellColor,
+    // Only the markers are used here; the segments are built elsewhere.
     }).markers.forEach((marker) =>
       addUniqueMarker(markers, marker),
     );
   }
 
+  // No markers made: return the shared empty list. Otherwise return them sorted by time.
   if (markers.size === 0) {
     return EMPTY_OVERLAY_MARKERS;
   }
   return Array.from(markers.values()).sort((left, right) => left.time - right.time);
 };
 
+// Turns off the library's own price-axis label on every line (the chart draws its own boxes).
 // Open-position entry lines stay individually anchored to their broker prices.
 // Both sides use the blue entry guide; side and P/L retain their own text colors.
 // Overlay axis labels stay disabled here because the WebView draws custom
@@ -170,17 +219,24 @@ const applyRightAxisLabelVisibility = (lines: ChartOverlayPriceLine[]): ChartOve
   return lines.map((line) => ({ ...line, axisLabelVisible: false }));
 };
 
+// Colour of an open trade line: the user's "open trade" colour for buys, the sell colour for
+// sells.
 const resolveOpenPositionSideColor = (
   side: 'buy' | 'sell',
   colors: ChartColorsConfig,
   sellColor: string,
 ): string => (side === 'buy' ? colors.tradeOpen || '#2962FF' : sellColor || '#DC2626');
 
+/**
+ * The parts of an open trade line that change with every price tick: the label text and the P/L
+ * text and colour. The line's price never changes here.
+ */
 export type ChartOpenPositionLabelPatch = Pick<
   ChartOverlayPriceLine,
   'id' | 'title' | 'labelValueText' | 'labelValueColor'
 >;
 
+// What the fast label update needs.
 type BuildChartOpenPositionLabelPatchesInput = Pick<
   BuildChartOverlayPayloadInput,
   'chartSymbol' | 'positions' | 'colors' | 'sellColor' | 'liveBid' | 'liveAsk' | 'showOnChart' | 'accountCurrency'
@@ -188,6 +244,8 @@ type BuildChartOpenPositionLabelPatchesInput = Pick<
   liveQuote?: Partial<QuoteItem>;
 };
 
+// Builds the changing label of one open trade, for example "BUY 0.10, +12.50 USD". Returns null
+// when the trade has no id, no volume or no open price.
 const buildOpenPositionLabelPatch = (
   position: PositionItem,
   colors: ChartColorsConfig,
@@ -200,10 +258,14 @@ const buildOpenPositionLabelPatch = (
     return null;
   }
 
+  // The P/L reported by the server for this trade. When that is missing, a second helper reads the
+  // server's profit again in its own way and gives 0 when it finds nothing. Shown with 2 decimals
+  // and the account currency (USD when unknown); a dash only when the number is broken.
   const profit = positionProfitDisplay(position, liveQuote);
   const livePnl = profit.value ?? resolveLivePositionPnl(position, liveQuote);
   const currency = accountCurrency?.trim() || 'USD';
   const labelValueText = `${Number.isFinite(livePnl) ? formatLivePositionPnl(livePnl, 2) : '—'} ${currency}`;
+  // The P/L text uses the same colour as the "BUY 0.10" / "SELL 0.10" text on that line.
   const sideColor = resolveOpenPositionSideColor(position.side, colors, sellColor);
 
   return {
@@ -218,6 +280,9 @@ const buildOpenPositionLabelPatch = (
   };
 };
 
+// Builds only the changing labels of the open trades shown on this chart. The chart screen calls
+// this on every price tick and sends just these small updates, instead of rebuilding and resending
+// all lines.
 /**
  * Builds only the quote-driven fields of open-position labels. This is the
  * per-tick path used by the native Chart bridge; line geometry stays untouched.
@@ -233,10 +298,13 @@ export const buildChartOpenPositionLabelPatches = ({
   showOnChart,
   accountCurrency,
 }: BuildChartOpenPositionLabelPatchesInput): ChartOpenPositionLabelPatch[] => {
+  // The user hid both buy and sell trades: no labels to update.
   if (!hasEnabledTradeSides(showOnChart)) {
     return [];
   }
 
+  // Use the full live quote when given; otherwise build a small one from the live bid and ask
+  // prices (only when at least one of them is a positive number).
   const resolvedLiveQuote = liveQuote ?? (
     (typeof liveBid === 'number' && Number.isFinite(liveBid) && liveBid > 0) ||
       (typeof liveAsk === 'number' && Number.isFinite(liveAsk) && liveAsk > 0)
@@ -247,6 +315,7 @@ export const buildChartOpenPositionLabelPatches = ({
       : undefined
   );
   const normalizedChartSymbol = normalizeChartOverlaySymbol(chartSymbol);
+  // One patch per trade that is on this symbol and on a side the user wants to see.
   return positions.flatMap((position) => {
     if (
       normalizeChartOverlaySymbol(position.symbol) !== normalizedChartSymbol ||
@@ -254,6 +323,7 @@ export const buildChartOpenPositionLabelPatches = ({
     ) {
       return [];
     }
+    // Build the label; trades that cannot get one are left out.
     const patch = buildOpenPositionLabelPatch(
       position,
       colors,
@@ -265,19 +335,24 @@ export const buildChartOpenPositionLabelPatches = ({
   });
 };
 
+// Puts the new labels into an existing payload. Returns the same payload object when nothing
+// changed, so the screen can skip sending it to the chart again.
 /** Applies live text/color patches without changing any overlay line geometry. */
 export const applyChartOpenPositionLabelPatches = (
   payload: ChartOverlayPayload,
   patches: readonly ChartOpenPositionLabelPatch[],
 ): ChartOverlayPayload => {
+  // No updates or no lines: keep the payload as it is.
   if (patches.length === 0 || payload.priceLines.length === 0) {
     return payload;
   }
 
+  // Look up patches by line id.
   const patchById = new Map(patches.map((patch) => [patch.id, patch]));
   let changed = false;
   const priceLines = payload.priceLines.map((line) => {
     const patch = patchById.get(line.id);
+    // No patch for this line, or the text and colour are already the same: keep the line as it is.
     if (
       !patch ||
       (
@@ -289,6 +364,7 @@ export const applyChartOpenPositionLabelPatches = (
       return line;
     }
 
+    // Copy the line with the new label text and colour.
     changed = true;
     return {
       ...line,
@@ -298,9 +374,15 @@ export const applyChartOpenPositionLabelPatches = (
     };
   });
 
+  // A new payload object only when at least one line changed.
   return changed ? { ...payload, priceLines } : payload;
 };
 
+/**
+ * Builds the full overlay payload for the chart: open trade lines with SL/TP, pending order lines,
+ * trade history markers and segments, and pattern markers. Lines are sorted by price and markers
+ * by time. Returns the shared empty payload when there is nothing to draw.
+ */
 export const buildChartOverlayPayload = ({
   chartSymbol,
   candles,
@@ -326,14 +408,18 @@ export const buildChartOverlayPayload = ({
   priceDigits,
   volumeStep,
 }: BuildChartOverlayPayloadInput): ChartOverlayPayload => {
+  // Decide what is needed: trade sides, pattern markers, trade history.
   const needsPatternMarkers = activeTool === 'patterns';
   const showTradeSides = hasEnabledTradeSides(showOnChart);
   const needsTradeHistory =
     showTradeHistory && (positions.length > 0 || closedPositions.length > 0 || deals.length > 0);
+  // Nothing at all to draw: return the shared empty payload.
   if (!showTradeSides && !needsPatternMarkers && !needsTradeHistory && orders.length === 0) {
     return EMPTY_CHART_OVERLAY_PAYLOAD;
   }
 
+  // Clean the chart symbol once, and build a small live quote from bid/ask when no full quote
+  // came.
   const normalizedChartSymbol = normalizeChartOverlaySymbol(chartSymbol);
   const resolvedLiveQuote = liveQuote ?? (
     (typeof liveBid === 'number' && Number.isFinite(liveBid) && liveBid > 0) ||
@@ -354,16 +440,20 @@ export const buildChartOverlayPayload = ({
     )
     : [];
 
+  // Collect lines by id so no line is added twice. First add pending order lines for this symbol.
   const priceLines = new Map<string, ChartOverlayPriceLine>();
   buildPendingOrderLines(
     orders.filter(order => normalizeChartOverlaySymbol(order.symbol) === normalizedChartSymbol),
     colors, sellColor, positionControlScope,
   ).forEach(line => addUniquePriceLine(priceLines, line));
 
+  // Lines for each open trade that is shown.
   symbolPositions.forEach((position) => {
     const parsedPrice = Number(position.openPrice);
+    // A trade without an open price cannot be drawn.
     if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) return;
 
+    // The label with live P/L. Skip the trade when no label can be built.
     const labelPatch = buildOpenPositionLabelPatch(
       position,
       colors,
@@ -372,10 +462,15 @@ export const buildChartOverlayPayload = ({
       accountCurrency,
     );
     if (!labelPatch) return;
+    // Side text such as "BUY 0.10", using the symbol's lot step for the decimals.
     const sideColor = resolveOpenPositionSideColor(position.side, colors, sellColor);
     const sideLabel = `${position.side === 'sell' ? 'SELL' : 'BUY'} ${formatPositionLots(position.volume, volumeStep ?? resolvedLiveQuote?.stepVolume)}`;
+    // Shows an SL/TP price with the symbol's number of decimals when known.
     const digits = priceDigits ?? resolvedLiveQuote?.digits;
     const formatLevel = (price: number) => Number.isInteger(digits) && digits! >= 0 && digits! <= 10 ? price.toFixed(digits) : String(price);
+    // Data for the close/modify control on the line. Only when the chart knows the login session.
+    // Modifying is turned off with a reason when the server forbids it, or when the trade id
+    // cannot be sent safely as a whole number to the modify API.
     const positionControl = positionControlScope?.sessionScope ? {
       ...positionControlScope, symbol: position.symbol, positionId: position.id,
       positionKey: positionControlKey(positionControlScope.sessionScope, position.id, position.symbol),
@@ -385,6 +480,7 @@ export const buildChartOverlayPayload = ({
       fontScale,
     } : undefined;
 
+    // The dashed open trade line at the open price, with the two-part label.
     addUniquePriceLine(priceLines, {
       id: `open-${position.id}`,
       price: parsedPrice,
@@ -393,6 +489,8 @@ export const buildChartOverlayPayload = ({
       lineStyle: CHART_LINE_STYLE.Dashed,
       axisLabelVisible: true,
       title: labelPatch.title,
+      // Two-part label: "BUY 0.10" and the live P/L. The control data lets the chart show its
+      // buttons.
       labelSideText: sideLabel,
       labelValueText: labelPatch.labelValueText,
       labelSideColor: sideColor,
@@ -401,10 +499,14 @@ export const buildChartOverlayPayload = ({
       positionControl,
     });
 
+    // The user wants to see SL/TP levels.
     if (showOnChart.slTpLevels) {
       const tpValue = Number(position.tp);
+      // The trade has a take profit: dashed TP line. Its label shows the projected profit and
+      // points, or just the TP price when that cannot be calculated.
       if (Number.isFinite(tpValue) && tpValue > 0) {
         const tpColor = colors.tradeTpSl || resolveLiveChartPnlColor(1, colors.background, '#4597FF');
+        // Projected profit and points at the TP price (empty when it cannot be calculated).
         const tpPointsValueLabel = formatTpSlOverlayValueLabel(
           position.symbol,
           position.side,
@@ -419,6 +521,7 @@ export const buildChartOverlayPayload = ({
           lineWidth: 1,
           lineStyle: CHART_LINE_STYLE.Dashed,
           axisLabelVisible: false,
+          // Full label with the projection, or "TP" plus the price as a fallback.
           title: tpPointsValueLabel
             ? formatTpSlOverlayLabel(
                 'tp',
@@ -429,12 +532,15 @@ export const buildChartOverlayPayload = ({
                 Number(position.volume),
               )
             : `TP ${formatLevel(tpValue)}`,
+          // Two-part label: "TP" and the projection (or the price).
           labelSideText: 'TP',
           labelValueText: tpPointsValueLabel || formatLevel(tpValue),
           labelSideColor: tpColor,
           labelValueColor: tpColor,
           labelPlacement: 'line',
           positionControl,
+          // The line is draggable only when the caller allows it and trading and modifying are not
+          // blocked.
           ...(allowPositionStopDragging && !positionControl?.modifyDisabledReason && !positionControl?.tradingDisabledReason
             ? { dragKey: buildChartPositionStopDragKey(position.id, 'tp') }
             : {}),
@@ -442,8 +548,10 @@ export const buildChartOverlayPayload = ({
       }
 
       const slValue = Number(position.sl);
+      // The trade has a stop loss: dashed SL line, built the same way as the TP line.
       if (Number.isFinite(slValue) && slValue > 0) {
         const slColor = colors.tradeStopOut || '#F23645';
+        // Projected loss and points at the SL price (empty when it cannot be calculated).
         const slPointsValueLabel = formatTpSlOverlayValueLabel(
           position.symbol,
           position.side,
@@ -458,6 +566,7 @@ export const buildChartOverlayPayload = ({
           lineWidth: 1,
           lineStyle: CHART_LINE_STYLE.Dashed,
           axisLabelVisible: false,
+          // Full label with the projection, or "SL" plus the price as a fallback.
           title: slPointsValueLabel
             ? formatTpSlOverlayLabel(
                 'sl',
@@ -468,12 +577,14 @@ export const buildChartOverlayPayload = ({
                 Number(position.volume),
               )
             : `SL ${formatLevel(slValue)}`,
+          // Two-part label: "SL" and the projection (or the price).
           labelSideText: 'SL',
           labelValueText: slPointsValueLabel || formatLevel(slValue),
           labelSideColor: slColor,
           labelValueColor: slColor,
           labelPlacement: 'line',
           positionControl,
+          // Draggable only when allowed and not blocked, same rule as the TP line.
           ...(allowPositionStopDragging && !positionControl?.modifyDisabledReason && !positionControl?.tradingDisabledReason
             ? { dragKey: buildChartPositionStopDragKey(position.id, 'sl') }
             : {}),
@@ -482,6 +593,7 @@ export const buildChartOverlayPayload = ({
     }
   });
 
+  // Entry/exit arrows and joining lines of trades on this symbol, when trade history is on.
   const historyOverlay = needsTradeHistory
     ? buildChartTradeHistoryOverlay({
       chartSymbol,
@@ -494,6 +606,7 @@ export const buildChartOverlayPayload = ({
       sellColor: sellColor || '#F23645',
     })
     : { markers: [], tradeHistorySegments: [] };
+  // Pattern markers only (trade history is turned off here because it was built just above).
   const patternMarkers = buildChartOverlayMarkers({
     chartSymbol,
     candles,
@@ -502,11 +615,13 @@ export const buildChartOverlayPayload = ({
     activeTool,
     showTradeHistory: false,
   });
+  // Join pattern and history markers, sorted by time (then by id so the order is stable).
   const markers = patternMarkers.length === 0
     ? historyOverlay.markers
     : [...patternMarkers, ...historyOverlay.markers]
       .sort((left, right) => left.time - right.time || left.id.localeCompare(right.id));
 
+  // Lines sorted by price, without library axis labels.
   const result = {
     priceLines: applyRightAxisLabelVisibility(
       Array.from(priceLines.values()).sort((left, right) => left.price - right.price),
@@ -515,6 +630,7 @@ export const buildChartOverlayPayload = ({
     tradeHistorySegments: historyOverlay.tradeHistorySegments,
   };
 
+  // Everything turned out empty: return the shared empty payload.
   if (
     result.priceLines.length === 0
     && result.markers.length === 0

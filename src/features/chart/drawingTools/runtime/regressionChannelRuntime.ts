@@ -1,7 +1,62 @@
+// =============================================================================
+// FILE: regressionChannelRuntime.ts
+//
+// Drawing tool "Regression Channel" (tool id "regressionChannel"): a best-fit trend line through
+// the candle closes between two times, with an upper and a lower line around it and a light fill.
+// The outer lines are 2 standard deviations away by default (a measure of how far the closes
+// usually sit from the best-fit line). The user only picks the time range; the prices of the lines
+// come from the candles, so the channel updates when the candles change.
+//
+// This file is only a JavaScript script stored in a text string. The script runs inside the chart
+// WebView (a small built-in browser that draws the chart with the Lightweight Charts library).
+// drawingTools/runtime/index.ts joins all tool scripts, and plugins/enhancedDrawingToolsString.ts
+// pastes them into the drawing engine. So the script can use the engine's shared helpers
+// (BaseTool, PrimitiveBase, getSeriesData, clonePoint, clonePoints, resolveCoordinateFromTime).
+//
+// How the user places it: 2 points (start and end time). The first tap (or finger down) sets the
+// start. A preview follows the finger. A second tap, or lifting the finger after a drag, sets the
+// end. Both points at the same time and price are ignored. When fewer than 2 candles with a close
+// price lie in the range (for example a line or area chart that has no close values), only a plain
+// line between the 2 points is drawn. Editing later (cursor mode): drag one of the 2 handles to
+// change the range; drag a line to move the whole drawing in time. What is saved: the 2 points
+// (time + price) and the style (colors, width, line style, middle line, fill, number of
+// deviations, handles).
+//
+// Main parts of the script, in order:
+// - normalizeRegressionChannelStyle: fills in default style values (sky blue, 1.6 px, dashed
+//   middle line, light fill, 2 deviations) and keeps numbers inside safe limits.
+// - regressionChannelDashPattern: turns "dashed" / "dotted" into a dash pattern.
+// - computeRegressionChannelModel: collects the candle closes inside the time range, fits a
+//   straight line with the least-squares method (candle number as x, close as y), measures the
+//   spread of the closes around it, and returns the middle, upper and lower prices at both ends.
+// - distanceToRegressionPoint, distanceToRegressionSegment: measure finger distance.
+// - createRegressionChannelPrimitive: builds the chart object. Inside it: drawRegressionLine draws
+//   one line; RegressionChannelPaneRenderer.draw paints the fill, the upper and lower lines, the
+//   middle line and the 2 handles (or the plain fallback line); RegressionChannelPaneView.update
+//   runs the regression and turns all prices into pixels; RegressionChannelPrimitive keeps the 2
+//   points and state (setVisible, setSelected, setHovered, updatePoints, getPoints, getGeometry),
+//   finds what the finger touches (hitTest) and moves one point while it is dragged
+//   (buildEditPoints).
+// - buildRegressionChannelRecord: builds the object that is saved for a finished channel.
+// - RegressionChannelTool (startDrawing, stopDrawing, _resetDrawingSession, _startPreview,
+//   _handleClick, _handleMove, remove): collects the 2 points, moves the preview, and hands the
+//   finished channel to the engine (_completeDrawing).
+// - registerEnhancedDrawingTool: registers the tool as "regressionChannel" with the default name
+//   "Regression Channel" and 2 required points. createPrimitiveFromRecord redraws a saved one.
+// =============================================================================
+
+// The shape every tool script follows: a tool id plus the script text.
 import type { EnhancedDrawingToolRuntime } from '../types';
 
+/**
+ * Script for the Regression Channel drawing tool. It is collected by drawingTools/runtime/index.ts
+ * and runs inside the chart WebView, not in the app itself.
+ */
 export const regressionChannelEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
+  // Tool id. It is the same id the script registers, and the id saved with each drawing.
   tool: 'regressionChannel',
+  // The JavaScript text sent to the WebView. Lines inside the text cannot hold comments (that
+  // would change what is sent), so the file header above explains its parts.
   script: `
   /**
    * Normalizes the style configuration for the Regression Channel, providing defaults for missing values.

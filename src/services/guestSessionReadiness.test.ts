@@ -1,7 +1,15 @@
+// =============================================================================
+// TEST FILE for: guestSessionReadiness.ts
+//
+// RUN IT: node ./scripts/run-tsx-cli.js --test src/services/guestSessionReadiness.test.ts
+// =============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createGuestSessionReadiness } from './guestSessionReadiness';
 
+// TEST 1: not allowed before the erase is proven; afterwards allowed, and
+// each use stops old logins (the counter goes up each time).
 test('guest shortcut requires completed secure cleanup and synchronously invalidates old attempts', () => {
   const readiness = createGuestSessionReadiness();
   let epoch = 0;
@@ -15,6 +23,8 @@ test('guest shortcut requires completed secure cleanup and synchronously invalid
   assert.equal(epoch, 2, 'each selection invalidates even an unqueued old login');
 });
 
+// TEST 2: while any session job is waiting, not allowed. Calling "finished"
+// twice can not hide another waiting job.
 test('a queued restore, logout or commit blocks the shortcut until every mutation completes', () => {
   const readiness = createGuestSessionReadiness();
   readiness.markSecureAuthorityEmpty();
@@ -29,6 +39,8 @@ test('a queued restore, logout or commit blocks the shortcut until every mutatio
   assert.equal(readiness.tryPrepare(input), true);
 });
 
+// TEST 3: an active session, "logged in" settings, or a new saved login all
+// block the quick path.
 test('new credential writes, active sessions or stale authenticated preferences require full cleanup', () => {
   const readiness = createGuestSessionReadiness();
   const input = { hasActiveSession: false, hasAuthenticatedPreferences: false, invalidate: () => assert.fail('must not take fast path') };

@@ -1,7 +1,51 @@
+// =============================================================================
+// FILE: horizontalRayRuntime.ts
+//
+// Drawing tool "Horizontal Ray" (tool id "horizontalRay"): a flat line at one price that starts at
+// the tapped point and runs to the right edge of the chart. A label shows its price. Its default
+// color is sky blue.
+//
+// This file is only a JavaScript script stored in a text string. The script runs inside the chart
+// WebView (a small built-in browser that draws the chart with the Lightweight Charts library).
+// drawingTools/runtime/index.ts joins all tool scripts, and plugins/enhancedDrawingToolsString.ts
+// pastes them into the drawing engine. So the script can use the engine's shared helpers
+// (BaseTool, createLinePrimitive, clonePoint, clonePoints, isFiniteNumber).
+//
+// How the user places it: one tap. The line is finished at once; there is no preview. Inside, the
+// line still has 2 points: the tapped point and a second point a tiny bit later in time at the
+// same price, so the line has a direction (to the right). Editing later: dragging the line or
+// either end moves it to the new price; both points always keep the same price, and the second
+// point always stays after the first in time. What is saved: the 2 points, the style (colors,
+// width, line style, opacity, label colors) and an extend mode that is always "right".
+//
+// Main parts of the script, in order:
+// - normalizeHorizontalRayStyle: fills in default style values (sky blue, 2 px, solid) and keeps
+//   numbers inside safe limits. A draft (preview) is dashed and see-through.
+// - createHorizontalRayPointPair: makes the 2 internal points from one tapped point.
+// - buildHorizontalRayRecord: builds the object that is saved. It makes sure both points have the
+//   same price and that the second point is later than the first.
+// - createHorizontalRayPrimitive: builds the chart object with the shared createLinePrimitive,
+//   with the price as label. Its buildEditPoints function decides how points change while the user
+//   drags the line (keep one price, keep the order in time).
+// - HorizontalRayTool: the tool class, built on the engine's BaseTool. _handleClick turns one tap
+//   into a finished ray and hands it to the engine (_completeDrawing). remove stops listening to
+//   the chart's click events.
+// - registerEnhancedDrawingTool: registers the tool as "horizontalRay" with the default name
+//   "Horizontal Ray" and 2 required points. createPrimitiveFromRecord redraws a saved ray.
+// =============================================================================
+
+// The shape every tool script follows: a tool id plus the script text.
 import type { EnhancedDrawingToolRuntime } from '../types';
 
+/**
+ * Script for the Horizontal Ray drawing tool. It is collected by drawingTools/runtime/index.ts and
+ * runs inside the chart WebView, not in the app itself.
+ */
 export const horizontalRayEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
+  // Tool id. It is the same id the script registers, and the id saved with each drawing.
   tool: 'horizontalRay',
+  // The JavaScript text sent to the WebView. Lines inside the text cannot hold comments (that
+  // would change what is sent), so the file header above explains its parts.
   script: `
   function normalizeHorizontalRayStyle(style, draft) {
     var source = style && typeof style === 'object' ? style : {};

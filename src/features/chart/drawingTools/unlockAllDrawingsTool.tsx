@@ -1,3 +1,15 @@
+// =============================================================================
+// FILE: unlockAllDrawingsTool.tsx
+//
+// Menu entry for the "Unlock All Drawings" command. A command runs once when tapped; it does not
+// draw anything itself. This one unlocks every drawing, including drawings that were locked one by
+// one. It shows in the quick actions sheet (opened by double-tapping empty chart space while
+// drawings exist), and only when some drawing is locked on its own. The drawing tools index file
+// links its key to the real handler.
+// =============================================================================
+
+// React is needed because the icon is written as JSX. The icon comes from the chart toolbar icon
+// set, and the type describes a one-tap command.
 import React from 'react';
 import { TvLock } from '../components/ChartToolbarIcons';
 import type { DrawingToolCommandDefinition } from './types';

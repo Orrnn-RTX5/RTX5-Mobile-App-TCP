@@ -1,3 +1,16 @@
+// =============================================================================
+// FILE: highlightBoxTool.tsx
+//
+// Menu entry for the "Highlight Box" drawing tool (tool id "brush"). The user picks it in the
+// Drawing Tools sheet on the chart screen, then marks an area of the chart. The chart covers that
+// area with a soft colored box to make it stand out. This file only describes the entry: its name,
+// its icon and its tool id. The real drawing code runs inside the chart WebView (a small built-in
+// browser) and lives in the highlight box runtime file. The drawing tools index file collects this
+// entry into the tool lists.
+// =============================================================================
+
+// React is needed because the icon is written as JSX. The icon comes from the chart toolbar icon
+// set, and the type describes a tool the user can pick and then draw with.
 import React from 'react';
 import { TvBrush } from '../components/ChartToolbarIcons';
 import type { SelectableDrawingToolDefinition } from './types';

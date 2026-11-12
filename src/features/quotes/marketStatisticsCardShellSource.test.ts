@@ -1,15 +1,30 @@
+// =============================================================================
+// FILE: marketStatisticsCardShellSource.test.ts
+//
+// What this test file protects:
+// The card look of the Market Statistics screen (the screen with statistics for one symbol).
+//
+// How it checks: it reads the screen's styles file as text, cuts out four card styles and checks
+// that each uses the same card look as the Accounts screen: rounded corners of 16, a 1-point
+// border, and the same shadow values in light and dark mode.
+// =============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
 
+// Reads a project file as text.
 const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
 
+// All four panels must share one card look, and none of the older shadow or border values may come
+// back.
 test('market statistics cards use the accounts live card shell', () => {
   const source = readSource('src/features/quotes/MarketStatisticsScreen/styles.ts');
   const styleNames = ['heroPanel', 'sectionPanel', 'rangePanel', 'sentimentPanel'];
 
   for (const styleName of styleNames) {
+    // Find the start of the style block and the line that closes it, and cut that text out.
     const styleStart = source.indexOf(`${styleName}: {`);
     const styleEnd = source.indexOf('\n    },', styleStart);
     const styleSource = source.slice(styleStart, styleEnd);

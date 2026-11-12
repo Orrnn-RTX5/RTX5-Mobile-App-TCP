@@ -1,3 +1,15 @@
+// =============================================================================
+// FILE: clearDrawingsTool.tsx
+//
+// Menu entry for the "Delete All Drawings" command. A command runs once when tapped; it does not
+// draw anything itself. This one removes every drawing from the chart, so it is marked as
+// dangerous (shown in red). It shows in the left drawing toolbar, at the bottom of the Drawing
+// Tools sheet and in the quick actions sheet. The quick actions sheet hides it when the chart has
+// no drawings. The drawing tools index file links its key to the real handler.
+// =============================================================================
+
+// React is needed because the icon is written as JSX. The icon comes from the chart toolbar icon
+// set, and the type describes a one-tap command.
 import React from 'react';
 import { TvTrash } from '../components/ChartToolbarIcons';
 import type { DrawingToolCommandDefinition } from './types';

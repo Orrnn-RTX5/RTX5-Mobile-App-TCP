@@ -1,4 +1,29 @@
+// =============================================================================
+// FILE: ConfigBody.tsx
+//
+// The main part of the indicator settings screen (like MT5's indicator settings). What the user
+// sees, top to bottom:
+// - a top bar: back arrow, the indicator name, and "Done";
+// - Parameters: one row per setting (for example Period 14, Apply to Close). Number rows open a
+//   small number box; choice rows open a list sheet; yes/no rows have a switch;
+// - Style: one row per drawn line with a small preview of its color, width and dash style. A tap
+//   opens the line style screen;
+// - Levels (only for indicators that allow levels, such as RSI): one row per level line and an
+//   "Add level" row. A tap opens the level screen;
+// - Visualization: switches for "Show in data window" and "All timeframes", and (for indicators
+//   with levels) a fixed minimum / maximum for the indicator's window.
+// All values live in the temporary indicator edit store, which the line style and level screens
+// share, so changes stay when the user moves between those screens. Pieces in order: store values,
+// the number box state, the choice sheet state, saving a typed number, a fallback for the first
+// frame, one function that draws a parameter row, then the screen layout, the number box pop-up
+// and the choice sheet. Used only by the indicator config screen file.
+// =============================================================================
+
+// The app's fast-reacting button.
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
+// Icons, navigation, React state, native pieces, the bottom choice sheet, the screen frame, shared
+// pop-up settings, the row/card building blocks of indicator screens, the temporary edit store, a
+// helper that times taps, the indicator registry, and types.
 /**
  * Inner body of IndicatorConfigScreen — renders parameter rows, style lines,
  * levels, and visualization controls. Extracted from the screen wrapper so
@@ -31,6 +56,11 @@ import {
 import type { useTheme } from '../../../ui/theme/useTheme';
 import type { IndicatorConfigStyles } from './styles';
 
+/**
+ * The body of the indicator settings screen. metaId is the indicator's id; styles, colors, dark
+ * mode and safe-area sizes come from the screen file; onDone runs for both the back arrow and
+ * Done.
+ */
 export function ConfigBody({
   metaId,
   styles,
@@ -46,6 +76,8 @@ export function ConfigBody({
   T: ReturnType<typeof useTheme>;
   onDone: () => void;
 }) {
+  // Read the indicator being edited and its current values, lines, levels and visualization
+  // options from the temporary edit store, plus the functions that change them.
   const meta = useIndicatorEditState((s) => s.meta);
   const values = useIndicatorEditState((s) => s.values);
   const styleLines = useIndicatorEditState((s) => s.styleLines);
@@ -55,6 +87,9 @@ export function ConfigBody({
   const addLevel = useIndicatorEditState((s) => s.addLevel);
   const setVisualization = useIndicatorEditState((s) => s.setVisualization);
 
+  // useState = a value the screen remembers; changing it redraws the screen. Here: the number
+  // being typed in the number box (which setting, its label, the typed text, its decimals, and
+  // whether it is a parameter or the fixed minimum / maximum). null = box closed.
   const [numberEdit, setNumberEdit] = useState<{
     key: string;
     label: string;
@@ -63,16 +98,22 @@ export function ConfigBody({
     target: 'param' | 'fixedMin' | 'fixedMax';
   } | null>(null);
 
+  // The open choice sheet: its title, its choices and what to do with the picked one. null =
+  // closed.
   const [selectSheet, setSelectSheet] = useState<{
     title: string;
     options: Array<{ value: string; label: string }>;
     onPick: (v: string) => void;
   } | null>(null);
 
+  // Saves the number typed in the number box, then closes the box.
   const commitNumber = () => {
+    // The box is not open: nothing to save.
     if (!numberEdit) return;
+    // Read the text as a number. Text that is not a number is ignored (the old value stays).
     const parsed = Number(numberEdit.value);
     if (Number.isFinite(parsed)) {
+      // An indicator parameter: keep it inside the parameter's allowed range before saving.
       if (numberEdit.target === 'param') {
         const paramDef = (meta ?? getIndicatorMeta(metaId))?.parameters.find((p) => p.key === numberEdit.key);
         let nextVal = parsed;
@@ -81,6 +122,7 @@ export function ConfigBody({
           if (paramDef.max !== undefined) nextVal = Math.min(paramDef.max, nextVal);
         }
         setValue(numberEdit.key, nextVal);
+      // The fixed minimum or fixed maximum of the indicator window.
       } else if (numberEdit.target === 'fixedMin') {
         setVisualization({ fixedMin: parsed });
       } else if (numberEdit.target === 'fixedMax') {
@@ -90,10 +132,14 @@ export function ConfigBody({
     setNumberEdit(null);
   };
 
+  // On the very first frame the store may not hold this indicator yet; read it from the registry.
   // Guard: before initialize fires, meta in store may be null. Fall back to registry meta.
   const fallbackMeta = !meta || meta.id !== metaId ? getIndicatorMeta(metaId) : meta;
+  // Unknown indicator: draw nothing.
   if (!fallbackMeta) return null;
 
+  // Use the store's values once it holds this indicator. Before that, show the registry's default
+  // lines, no levels and the default parameter values, so the screen does not flicker.
   // Use store data when ready; otherwise render nothing to avoid flicker.
   const usingStore = meta && meta.id === metaId;
   const displayLines = usingStore ? styleLines : fallbackMeta.styles;
@@ -104,9 +150,12 @@ export function ConfigBody({
     return v;
   })();
 
+  // Draws one parameter row; the kind of parameter decides how it looks and what a tap does.
   const renderParamRow = (param: IndicatorParam) => {
     const current = displayValues[param.key];
     switch (param.kind) {
+      // Number parameter: show the value (with fixed decimals when the parameter has them). A tap
+      // opens the number box.
       case 'number': {
         const display =
           typeof current === 'number'
@@ -114,10 +163,13 @@ export function ConfigBody({
               ? current.toFixed(param.decimals)
               : String(current)
             : String(current);
+        // Row with the setting name on the left and the value on the right.
         return (
           <Row
             label={param.label}
             rightText={display}
+            // A tap opens the number box with the shown value, remembering which setting it is
+            // for.
             onPress={() =>
               setNumberEdit({
                 key: param.key,
@@ -132,21 +184,26 @@ export function ConfigBody({
           />
         );
       }
+      // Choice parameter: "Apply to" (which price to use), "MA method" (kind of moving average) or
+      // an indicator's own list. Show the chosen label; a tap opens the choice sheet.
       case 'applyTo':
       case 'maMethod':
       case 'select': {
+        // Pick the list of choices for this kind of parameter.
         const options =
           param.kind === 'applyTo'
             ? APPLY_TO_OPTIONS
             : param.kind === 'maMethod'
               ? MA_METHOD_OPTIONS
               : param.options;
+        // The choice that matches the current value (its label is shown on the right).
         const currentOption = options.find((o) => o.value === current);
         return (
           <Row
             label={param.label}
             rightText={currentOption?.label ?? String(current)}
             onPress={() =>
+              // Open the sheet at once; the helper also records if the tap was slow.
               runImmediateAction('chart.indicatorConfig.selectSheet.open', () =>
                 setSelectSheet({
                   title: param.label,
@@ -160,12 +217,16 @@ export function ConfigBody({
           />
         );
       }
+      // Yes/no parameter: a switch on the right, no arrow.
       case 'boolean': {
         return (
+          // Row with the setting name and a switch.
           <View style={styles.rowWrap}>
             <Row
               label={param.label}
               rightNode={
+                // The switch saves the new yes/no value at once. Its "on" color is the theme's buy
+                // color.
                 <Switch
                   value={!!current}
                   onValueChange={(v) => setValue(param.key, v)}
@@ -183,13 +244,17 @@ export function ConfigBody({
     }
   };
 
+  // The screen layout.
   return (
     <Screen style={styles.screen}>
+      {/* Moves the content up when the keyboard opens (on iPhone). */}
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={{ flex: 1 }}
       >
+        {/* Top bar, placed below the phone's status bar area. */}
         <View style={[styles.header, { paddingTop: Math.max(insets.top, 0) + 8 }]}>
+          {/* Back arrow: same as Done. */}
           <Pressable
             onPress={() => { onDone(); }}
             activateOnPressIn
@@ -198,20 +263,25 @@ export function ConfigBody({
           >
             <Ionicons name="arrow-back" size={24} color={T.text} />
           </Pressable>
+          {/* The indicator's full name, centered, on one line. */}
           <View style={styles.headerTitleWrap} pointerEvents="none">
             <Text style={styles.headerTitle} numberOfLines={1}>{fallbackMeta.name}</Text>
           </View>
+          {/* "Done" button on the right. */}
           <Pressable onPress={onDone} hitSlop={16} style={styles.headerDoneBtn}>
             <Text style={styles.headerDoneText}>Done</Text>
           </Pressable>
         </View>
 
+        {/* The scrolling list of sections. Taps work even while the keyboard is open. */}
         <ScrollView
           canCancelContentTouches={Platform.OS === 'ios'}
           contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="always"
           showsVerticalScrollIndicator={false}
         >
+          {/* Parameters section, only when the indicator has parameters. A thin line separates
+              rows. */}
           {fallbackMeta.parameters.length > 0 && (
             <>
               <SectionHeader title="Parameters" isDark={isDark} />
@@ -226,13 +296,17 @@ export function ConfigBody({
             </>
           )}
 
+          {/* Style section: one row per drawn line. */}
           <SectionHeader title="Style" isDark={isDark} />
           <Card isDark={isDark}>
             {displayLines.map((line, idx) => (
               <View key={line.key}>
+                {/* Line name with a small preview of the line. A tap opens the line style screen
+                    for this line. */}
                 <Row
                   label={line.name}
                   rightNode={<LinePreview color={line.color} style={line.style} width={line.width} />}
+                  // Open the line style screen and tell it which line to edit.
                   onPress={() =>
                     router.push({
                       pathname: '/chart/indicator-line-style',
@@ -247,15 +321,19 @@ export function ConfigBody({
             ))}
           </Card>
 
+          {/* Levels section, only for indicators that support level lines. */}
           {fallbackMeta.levelsEnabled && (
             <>
               <SectionHeader title="Levels" isDark={isDark} />
               <Card isDark={isDark}>
                 {displayLevels.map((lvl, idx) => (
                   <View key={lvl.id}>
+                    {/* Level value with a preview of its line. A tap opens the level screen for
+                        this level. */}
                     <Row
                       label={String(lvl.value)}
                       rightNode={<LinePreview color={lvl.color} style={lvl.style} width={lvl.width} />}
+                      // Open the level screen and tell it which level to edit.
                       onPress={() =>
                         router.push({
                           pathname: '/chart/indicator-level',
@@ -268,12 +346,17 @@ export function ConfigBody({
                     {idx < displayLevels.length - 1 && <Separator isDark={isDark} />}
                   </View>
                 ))}
+                {/* A line above "Add level" when there are levels. */}
                 {displayLevels.length > 0 && <Separator isDark={isDark} />}
+                {/* "Add level" row: adds a new level to the store and opens it in the level screen. */}
                 <Pressable
+                  // A light highlight while the finger is on the row.
                   style={({ pressed }) => [
                     styles.addRow,
                     pressed && { backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.03)' },
                   ]}
+                  // Add a new level to the store (it returns the new level's id) and open it right
+                  // away.
                   onPress={() => {
                     const id = addLevel();
                     router.push({
@@ -282,6 +365,7 @@ export function ConfigBody({
                     });
                   }}
                 >
+                  {/* Plus icon and "Add level" text in the theme's buy color. */}
                   <Ionicons name="add" size={20} color={T.trading.buy.primary} />
                   <Text style={[styles.addRowText, { color: T.trading.buy.primary }]}>Add level</Text>
                 </Pressable>
@@ -289,11 +373,14 @@ export function ConfigBody({
             </>
           )}
 
+          {/* Visualization section. */}
           <SectionHeader title="Visualization" isDark={isDark} />
           <Card isDark={isDark}>
+            {/* "Show in data window" switch. */}
             <Row
               label="Show in data window"
               rightNode={
+                // Each visualization switch saves its new value at once in the store.
                 <Switch
                   value={viz.showInDataWindow}
                   onValueChange={(v) => setVisualization({ showInDataWindow: v })}
@@ -306,6 +393,7 @@ export function ConfigBody({
               showChevron={false}
             />
             <Separator isDark={isDark} />
+            {/* "All timeframes" switch. */}
             <Row
               label="All timeframes"
               rightNode={
@@ -320,12 +408,17 @@ export function ConfigBody({
               isDark={isDark}
               showChevron={false}
             />
+            {/* Fixed minimum / maximum, only for indicators with levels (those drawn in their own
+                window). */}
             {fallbackMeta.levelsEnabled && (
               <>
                 <Separator isDark={isDark} />
+                {/* "Fixed minimum" switch. When on, a "Minimum" row appears below; a tap opens the
+                    number box. */}
                 <Row
                   label="Fixed minimum"
                   rightNode={
+                    // Turn the fixed minimum on or off.
                     <Switch
                       value={viz.fixedMinEnabled}
                       onValueChange={(v) => setVisualization({ fixedMinEnabled: v })}
@@ -337,9 +430,11 @@ export function ConfigBody({
                   isDark={isDark}
                   showChevron={false}
                 />
+                {/* Only while the fixed minimum is on: the row with its value. */}
                 {viz.fixedMinEnabled && (
                   <>
                     <Separator isDark={isDark} />
+                    {/* Shows the minimum; a tap opens the number box for it. */}
                     <Row
                       label="Minimum"
                       rightText={String(viz.fixedMin)}
@@ -357,9 +452,12 @@ export function ConfigBody({
                   </>
                 )}
                 <Separator isDark={isDark} />
+                {/* "Fixed maximum" switch. When on, a "Maximum" row appears below; a tap opens the
+                    number box. */}
                 <Row
                   label="Fixed maximum"
                   rightNode={
+                    // Turn the fixed maximum on or off.
                     <Switch
                       value={viz.fixedMaxEnabled}
                       onValueChange={(v) => setVisualization({ fixedMaxEnabled: v })}
@@ -371,9 +469,11 @@ export function ConfigBody({
                   isDark={isDark}
                   showChevron={false}
                 />
+                {/* Only while the fixed maximum is on: the row with its value. */}
                 {viz.fixedMaxEnabled && (
                   <>
                     <Separator isDark={isDark} />
+                    {/* Shows the maximum; a tap opens the number box for it. */}
                     <Row
                       label="Maximum"
                       rightText={String(viz.fixedMax)}
@@ -394,10 +494,13 @@ export function ConfigBody({
             )}
           </Card>
 
+          {/* Empty space at the end of the list. */}
           <View style={{ height: 24 }} />
         </ScrollView>
       </KeyboardAvoidingView>
 
+      {/* The number box pop-up. It is open while a number is being edited; the Android back button
+          closes it without saving. */}
       <Modal
         visible={numberEdit !== null}
         transparent
@@ -405,12 +508,17 @@ export function ConfigBody({
         {...OVERLAY_MODAL_PROPS}
         onRequestClose={() => setNumberEdit(null)}
       >
+        {/* Dark background: a tap outside the card closes the box without saving. */}
         <Pressable style={styles.modalBackdrop} onPress={() => setNumberEdit(null)}>
+          {/* The card. Taps on it do not reach the background, so they do not close the box. */}
           <Pressable style={styles.modalCard} onPress={(e) => e.stopPropagation()}>
             <Text style={styles.modalTitle}>{numberEdit?.label}</Text>
+            {/* Number field with a decimal keyboard. It opens focused with the text selected; the
+                keyboard's done key saves. */}
             <TextInput
               style={styles.modalInput}
               value={numberEdit?.value ?? ''}
+              // Keep the typed text in the number box state as the user types.
               onChangeText={(text) =>
                 setNumberEdit((prev) => (prev ? { ...prev, value: text } : prev))
               }
@@ -421,6 +529,7 @@ export function ConfigBody({
               returnKeyType="done"
               placeholderTextColor={isDark ? '#475569' : '#94A3B8'}
             />
+            {/* Cancel (close without saving) and OK (save). */}
             <View style={styles.modalActions}>
               <Pressable style={styles.modalBtn} onPress={() => setNumberEdit(null)}>
                 <Text style={styles.modalBtnText}>Cancel</Text>
@@ -433,12 +542,14 @@ export function ConfigBody({
         </Pressable>
       </Modal>
 
+      {/* The choice sheet for list parameters. Picking a row saves the value and closes the sheet. */}
       <ActionSheet
         visible={selectSheet !== null}
         title={selectSheet?.title}
         onClose={() => setSelectSheet(null)}
         detent="adaptive"
         instantOpen
+        // One sheet row per choice.
         actions={(selectSheet?.options ?? []).map((opt) => ({
           label: opt.label,
           onPress: () => {

@@ -1,3 +1,25 @@
+// =============================================================================
+// FILE: QuoteInfoLaunchShell.tsx
+//
+// What this file does:
+// A light, fast-to-draw copy of the Properties (Quote Details) and Market Statistics screens. It
+// is shown for a moment while the real, heavier screen is built behind it, so the tap feels
+// instant.
+//
+// What the user sees: a top bar with a back arrow and the title, then (only while active) a card
+// with the symbol, its full name and an Open/Closed chip, the SELL/BUY (or BID/ASK) prices, a
+// strip with Change / Points / Spread, and a small table with the day's high, low and open price.
+//
+// Trading words: bid = sell price, ask = buy price, spread = gap between them, points = price
+// steps of the smallest decimal, change = the day's change in percent.
+//
+// Used by: QuoteInfoLaunchHost (the instant cover at the app root), and the Symbol Details and
+// Market Statistics screens (shown until their real body is ready).
+// =============================================================================
+
+// Imports: icons, React, React Native parts, safe-area insets (space for the phone's status
+// bar/notch), symbol cleaning, translation, the fast button, theme colors, price formatters, the
+// live price hook and the instrument name table.
 import { Ionicons } from '@expo/vector-icons';
 import { memo, useMemo, type ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
@@ -18,6 +40,13 @@ import {
 import { getMeta } from './SymbolDetailsScreen/instrumentMeta';
 import { useLiveQuoteSnapshot } from './useLiveQuotes';
 
+// Props of the shell:
+// - active: when true the shell shows live prices and its full body; when false only the top bar
+//   is drawn.
+// - backLatencyLabel: the name of the Back tap in the speed measurements.
+// - destination: Properties or Market Statistics.
+// - onBack: what Back does.
+// - symbol: the symbol to show.
 type QuoteInfoLaunchShellProps = Readonly<{
   /** When true, live tick updates repaint the shell. Off when hidden. */
   active?: boolean;
@@ -27,19 +56,24 @@ type QuoteInfoLaunchShellProps = Readonly<{
   symbol: string;
 }>;
 
+// A real number, or undefined for missing / NaN / Infinity.
 const finiteOrUndefined = (value: number | undefined | null): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 
+// Price text, or "--" when missing.
 const formatPriceOrDash = (value: number | undefined) => formatBackendPrice(value);
 
+// Percent change text such as "+0.25%", or "--".
 const formatPctOrDash = (value: number | undefined) => formatBackendDailyChange(value);
 
+// Points as a whole number with a + sign when not negative (for example "+12"), or "--".
 const formatPointsOrDash = (value: number | undefined) => {
   if (value === undefined) return '--';
   const sign = value >= 0 ? '+' : '';
   return `${sign}${value.toFixed(0)}`;
 };
 
+// All the ready-to-show texts for the shell, plus the change number and whether it is up.
 type LaunchQuoteReadout = Readonly<{
   askText: string;
   bidText: string;
@@ -53,21 +87,31 @@ type LaunchQuoteReadout = Readonly<{
   spreadText: string;
 }>;
 
+// Turns a live price snapshot into the texts the shell shows. Missing values become "--".
 function buildLaunchQuoteReadout(quote: LiveQuoteSnapshot | undefined): LaunchQuoteReadout {
+  // Bid and ask are only shown when both are present.
   const displayable = hasDisplayableLiveQuotePrice(quote);
+  // How many decimals the price has (0 to 8, 5 when unknown).
   const digits = Math.max(0, Math.min(8, Math.floor(quote?.digits ?? 5)));
   const bid = displayable ? finiteOrUndefined(quote?.bid) : undefined;
   const ask = displayable ? finiteOrUndefined(quote?.ask) : undefined;
+  // The day's high and low.
   const high = finiteOrUndefined(quote?.high);
   const low = finiteOrUndefined(quote?.low);
+  // The open price; if missing, the last close; if that is missing too, the current bid.
   const open = finiteOrUndefined(quote?.open) ?? finiteOrUndefined(quote?.close) ?? bid;
+  // The day's change in percent and the spread, as sent by the server.
   const changePct = finiteOrUndefined(quote?.changePct);
   const spread = finiteOrUndefined(quote?.spread);
+  // The size of one point: the smallest price step (for example 0.00001 with 5 decimals).
   const pip = 1 / Math.pow(10, digits);
+  // How many points the bid has moved since the open.
   const points = bid !== undefined && open !== undefined && pip > 0
     ? (bid - open) / pip
     : undefined;
 
+  // Build the texts. "Up" counts a missing change as up. The spread shows at most 2 decimals with
+  // no extra zeros.
   return {
     askText: formatPriceOrDash(ask),
     bidText: formatPriceOrDash(bid),
@@ -84,6 +128,7 @@ function buildLaunchQuoteReadout(quote: LiveQuoteSnapshot | undefined): LaunchQu
   };
 }
 
+// The shell component. memo = skip redrawing when the props did not change.
 /**
  * New-Order-weight launch shell for Properties and Market Statistics.
  * Always cheap to paint: header + bid/ask + three metrics + a short row card.
@@ -96,36 +141,56 @@ export const QuoteInfoLaunchShell = memo(function QuoteInfoLaunchShell({
   onBack,
   symbol,
 }: QuoteInfoLaunchShellProps) {
+  // Clean the symbol (EURUSD when empty) and remove any "/" for display.
   const normalizedSymbol = normalizeSymbol(symbol || 'EURUSD');
   const displaySymbol = normalizedSymbol.replace(/\//g, '');
+  // Space taken by the status bar / notch at the top.
   const insets = useSafeAreaInsets();
+  // Dark or light theme. A hidden shell follows theme changes a little later (240 ms), so
+  // switching theme stays fast.
   const shellThemeMode = useActiveOrDeferredThemeMode(active, 240);
   const isDark = shellThemeMode === 'dark';
+  // Pick the theme colors, the translation function and the styles for that theme. useMemo =
+  // remembers a value until its inputs change.
   const T = isDark ? GDark : GLight;
   const { t } = useTranslation();
   const styles = useMemo(() => makeStyles(T, isDark), [T, isDark]);
+  // The live price for the symbol. It only updates while active, so a hidden shell does not redraw
+  // on every tick.
   const liveQuote = useLiveQuoteSnapshot(normalizedSymbol, active);
+  // The display texts, rebuilt only when the price changes.
   const readout = useMemo(() => buildLaunchQuoteReadout(liveQuote), [liveQuote]);
+  // Title depends on the destination.
   const isProperties = destination === 'properties';
   const title = isProperties ? t('Quote Details') : t('Market Statistics');
+  // The full name of the instrument from the local name table (for example "Gold vs US Dollar";
+  // unknown symbols get "<symbol> Instrument").
   const instrumentName = useMemo(
     () => getMeta(normalizedSymbol).name,
     [normalizedSymbol],
   );
+  // Color for the change numbers: grey when unknown, green when up, red when down.
   const changeAccent = readout.changePct === undefined
     ? T.textSub
     : readout.isUp
       ? T.up
       : T.down;
+  // The market counts as open unless the quote says trading is not allowed. Green chip for open,
+  // red for closed.
   const marketOpen = liveQuote?.tradeAllowed !== false;
   const marketStatusColor = marketOpen ? T.up : T.down;
 
   return (
+    // Whole shell screen.
     <View
       style={styles.root}
       testID={'quote-info-launch-shell-' + destination}
     >
+      {/* Top bar, pushed below the status bar: back arrow, centered title, and an empty box on the
+          right that keeps the title centered. */}
       <View style={[styles.header, { paddingTop: insets.top }]}>
+        {/* Back button. It reacts on touch-down (not on release) for speed, with a large touch area
+            around the icon. */}
         <FastPressable
           onPress={onBack}
           activateOnPressIn
@@ -137,16 +202,24 @@ export const QuoteInfoLaunchShell = memo(function QuoteInfoLaunchShell({
           accessibilityRole="button"
           accessibilityLabel={t('Back')}
         >
+          {/* Back arrow icon. */}
           <Ionicons name="arrow-back" size={24} color={T.text} />
         </FastPressable>
+        {/* Screen title on one line. */}
         <Text style={styles.headerTitle} numberOfLines={1}>{title}</Text>
+        {/* Empty box that balances the back button. */}
         <View style={styles.headerSpacer} />
       </View>
 
+      {/* The body is only drawn while the shell is active; a hidden shell keeps just the top bar. */}
       {active ? (
         <View style={styles.body}>
+        {/* Main card. */}
         <View style={styles.hero}>
+          {/* Symbol row: an icon (document for Properties, chart for Statistics), the symbol and
+              its full name, and the Open/Closed chip. */}
           <View style={styles.instrumentRow}>
+            {/* Small square icon: a document for Properties, a chart for Market Statistics. */}
             <View style={styles.symbolMark}>
               <Ionicons
                 name={isProperties ? 'document-text-outline' : 'stats-chart-outline'}
@@ -154,10 +227,12 @@ export const QuoteInfoLaunchShell = memo(function QuoteInfoLaunchShell({
                 color={T.trading.buy.primary}
               />
             </View>
+            {/* Symbol (for example EURUSD) and its full name below it. */}
             <View style={styles.instrumentCopy}>
               <Text style={styles.symbol}>{displaySymbol}</Text>
               <Text style={styles.instrumentName} numberOfLines={1}>{instrumentName}</Text>
             </View>
+            {/* Open/Closed chip with a colored dot. */}
             <View style={[styles.marketChip, { borderColor: marketStatusColor }]}>
               <View style={[styles.marketDot, { backgroundColor: marketStatusColor }]} />
               <Text style={[styles.marketChipText, { color: marketStatusColor }]}>
@@ -166,14 +241,20 @@ export const QuoteInfoLaunchShell = memo(function QuoteInfoLaunchShell({
             </View>
           </View>
 
+          {/* Price band: the sell (bid) price on the left in red, the buy (ask) price on the right
+              in blue, with a thin line between. Properties says SELL/BUY, Statistics says BID/ASK.
+              Long prices shrink to fit. */}
           <View style={styles.quoteBand}>
+            {/* Left half: sell (bid) label and price. */}
             <View style={styles.quoteSide}>
               <Text style={[styles.quoteLabel, { color: T.down }]}>
                 {isProperties ? t('SELL') : t('BID')}
               </Text>
               <Text style={styles.quoteValue} numberOfLines={1} adjustsFontSizeToFit>{readout.bidText}</Text>
             </View>
+            {/* Thin line between the two prices. */}
             <View style={styles.quoteDivider} />
+            {/* Right half: buy (ask) label and price. */}
             <View style={styles.quoteSide}>
               <Text style={[styles.quoteLabel, { color: T.trading.buy.primary }]}>
                 {isProperties ? t('BUY') : t('ASK')}
@@ -183,26 +264,34 @@ export const QuoteInfoLaunchShell = memo(function QuoteInfoLaunchShell({
           </View>
         </View>
 
+        {/* Strip with three numbers: day change in percent, points moved since the open, and the
+            spread. */}
         <View style={styles.changeStrip}>
+          {/* Day change in percent, colored up/down. */}
           <LaunchMetric
             label={t('Change')}
             value={readout.changeText}
             valueColor={changeAccent}
             styles={styles}
           />
+          {/* Points moved since the open, same color. */}
           <LaunchMetric
             label={t('Points')}
             value={readout.pointsText}
             valueColor={changeAccent}
             styles={styles}
           />
+          {/* Current spread. */}
           <LaunchMetric label={t('Spread')} value={readout.spreadText} styles={styles} />
         </View>
 
+        {/* Small table: "Contract Specification" for Properties, "Session Statistics" for Market
+            Statistics, with the day's high, low and open price. */}
         <LaunchSection
           title={isProperties ? t('Contract Specification') : t('Session Statistics')}
           styles={styles}
         >
+          {/* The day's highest and lowest bid, and the open price (last row, no bottom line). */}
           <LaunchRow label={t('Bid high')} value={readout.highText} styles={styles} />
           <LaunchRow label={t('Bid low')} value={readout.lowText} styles={styles} />
           <LaunchRow label={t('Open price')} value={readout.openText} styles={styles} last />
@@ -213,8 +302,10 @@ export const QuoteInfoLaunchShell = memo(function QuoteInfoLaunchShell({
   );
 });
 
+// The type of the style set, used by the small parts below.
 type LaunchStyles = ReturnType<typeof makeStyles>;
 
+// A titled card that holds rows.
 function LaunchSection({
   children,
   styles,
@@ -225,6 +316,7 @@ function LaunchSection({
   title: string;
 }) {
   return (
+    // Small upper-case title above a bordered card that holds the rows.
     <View style={styles.sectionWrap}>
       <Text style={styles.sectionTitle}>{title}</Text>
       <View style={styles.sectionCard}>{children}</View>
@@ -232,6 +324,7 @@ function LaunchSection({
   );
 }
 
+// One table row: label on the left, value on the right. The last row has no bottom line.
 function LaunchRow({
   label,
   last = false,
@@ -244,6 +337,7 @@ function LaunchRow({
   value: string;
 }) {
   return (
+    // Label on the left, value on the right.
     <View style={[styles.row, last && styles.rowLast]}>
       <Text style={styles.rowLabel}>{label}</Text>
       <Text style={styles.rowValue}>{value}</Text>
@@ -251,6 +345,7 @@ function LaunchRow({
   );
 }
 
+// One number in the strip: small label above, value below in an optional color.
 function LaunchMetric({
   label,
   styles,
@@ -263,6 +358,7 @@ function LaunchMetric({
   valueColor?: string;
 }) {
   return (
+    // Label above, value below. The value color is only changed when one is given.
     <View style={styles.metric}>
       <Text style={styles.metricLabel}>{label}</Text>
       <Text style={[styles.metricValue, valueColor ? { color: valueColor } : null]}>{value}</Text>
@@ -270,19 +366,23 @@ function LaunchMetric({
   );
 }
 
+// Builds all styles for one theme.
 function createQuoteInfoShellStyles(T: ThemeColors, isDark: boolean) {
   return StyleSheet.create({
+    // Back button box.
     backButton: {
       alignItems: 'flex-start',
       height: 44,
       justifyContent: 'center',
       width: 42,
     },
+    // Padding around the body.
     body: {
       paddingBottom: 28,
       paddingHorizontal: 14,
       paddingTop: 12,
     },
+    // The Change / Points / Spread strip: a rounded card with the three numbers in a row.
     changeStrip: {
       backgroundColor: T.glass1,
       borderColor: T.border,
@@ -292,6 +392,7 @@ function createQuoteInfoShellStyles(T: ThemeColors, isDark: boolean) {
       marginTop: 12,
       overflow: 'hidden',
     },
+    // Top bar: a row with a thin line below.
     header: {
       alignItems: 'center',
       backgroundColor: T.bg,
@@ -301,9 +402,11 @@ function createQuoteInfoShellStyles(T: ThemeColors, isDark: boolean) {
       minHeight: 44,
       paddingHorizontal: 10,
     },
+    // Empty box as wide as the back button, so the title stays centered.
     headerSpacer: {
       width: 42,
     },
+    // Centered title text.
     headerTitle: {
       color: T.text,
       flex: 1,
@@ -311,6 +414,7 @@ function createQuoteInfoShellStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '500',
       textAlign: 'center',
     },
+    // The main card: rounded, bordered, with a soft shadow (stronger in dark mode).
     hero: {
       backgroundColor: T.glass1,
       borderColor: T.border,
@@ -322,20 +426,24 @@ function createQuoteInfoShellStyles(T: ThemeColors, isDark: boolean) {
       shadowOpacity: isDark ? 0.22 : 0.07,
       shadowRadius: 20,
     },
+    // Symbol and name texts next to the icon.
     instrumentCopy: {
       flex: 1,
       marginLeft: 10,
     },
+    // Grey full name under the symbol.
     instrumentName: {
       color: T.textSub,
       fontSize: 12,
       marginTop: 2,
     },
+    // The symbol row.
     instrumentRow: {
       alignItems: 'center',
       flexDirection: 'row',
       padding: 14,
     },
+    // The Open/Closed pill with its dot and small upper-case text.
     marketChip: {
       alignItems: 'center',
       borderColor: T.border,
@@ -346,16 +454,19 @@ function createQuoteInfoShellStyles(T: ThemeColors, isDark: boolean) {
       paddingHorizontal: 9,
       paddingVertical: 5,
     },
+    // Small bold upper-case Open/Closed text.
     marketChipText: {
       fontSize: 10,
       fontWeight: '700',
       textTransform: 'uppercase',
     },
+    // Small round dot in the chip.
     marketDot: {
       borderRadius: 3,
       height: 6,
       width: 6,
     },
+    // One number in the strip, its label and its value.
     metric: {
       alignItems: 'center',
       borderRightColor: T.border,
@@ -363,38 +474,46 @@ function createQuoteInfoShellStyles(T: ThemeColors, isDark: boolean) {
       flex: 1,
       paddingVertical: 12,
     },
+    // Grey small upper-case label of a strip number.
     metricLabel: {
       color: T.textSub,
       fontSize: 10,
       fontWeight: '600',
       textTransform: 'uppercase',
     },
+    // Bold value of a strip number.
     metricValue: {
       color: T.text,
       fontSize: 15,
       fontWeight: '700',
       marginTop: 4,
     },
+    // The price band below the symbol row, and the thin line between the two prices.
     quoteBand: {
       backgroundColor: T.glass2,
       borderTopColor: T.border,
       borderTopWidth: StyleSheet.hairlineWidth,
       flexDirection: 'row',
     },
+    // Thin line between the two prices.
     quoteDivider: {
       backgroundColor: T.border,
       width: StyleSheet.hairlineWidth,
     },
+    // SELL/BUY labels, each price half, and the big price text (digits of equal width so they do
+    // not jump).
     quoteLabel: {
       fontSize: 10,
       fontWeight: '700',
       letterSpacing: 0.9,
     },
+    // One price half, centered.
     quoteSide: {
       alignItems: 'center',
       flex: 1,
       paddingVertical: 12,
     },
+    // Big bold price; tabular digits keep every digit the same width so the number does not jump.
     quoteValue: {
       color: T.text,
       fontSize: 23,
@@ -402,10 +521,12 @@ function createQuoteInfoShellStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '700',
       marginTop: 4,
     },
+    // The whole shell fills the screen with the theme background.
     root: {
       backgroundColor: T.bg,
       flex: 1,
     },
+    // Table rows and their label/value texts.
     row: {
       alignItems: 'center',
       borderBottomColor: T.border,
@@ -415,20 +536,24 @@ function createQuoteInfoShellStyles(T: ThemeColors, isDark: boolean) {
       minHeight: 45,
       paddingHorizontal: 14,
     },
+    // Grey row label.
     rowLabel: {
       color: T.textSub,
       fontSize: 13,
       fontWeight: '500',
     },
+    // The last row has no line below it.
     rowLast: {
       borderBottomWidth: 0,
     },
+    // Bold row value with equal-width digits.
     rowValue: {
       color: T.text,
       fontSize: 13,
       fontVariant: ['tabular-nums'],
       fontWeight: '600',
     },
+    // Table card, its small upper-case title, and the space above it.
     sectionCard: {
       backgroundColor: T.glass1,
       borderColor: T.border,
@@ -436,6 +561,7 @@ function createQuoteInfoShellStyles(T: ThemeColors, isDark: boolean) {
       borderWidth: 1,
       overflow: 'hidden',
     },
+    // Small grey upper-case table title.
     sectionTitle: {
       color: T.textSub,
       fontSize: 10,
@@ -444,15 +570,18 @@ function createQuoteInfoShellStyles(T: ThemeColors, isDark: boolean) {
       marginBottom: 7,
       textTransform: 'uppercase',
     },
+    // Space above the table.
     sectionWrap: {
       marginTop: 16,
     },
+    // Symbol text and the square icon box (light blue tint).
     symbol: {
       color: T.text,
       fontSize: 19,
       fontWeight: '700',
       letterSpacing: 0.3,
     },
+    // Square icon box with a light blue tint.
     symbolMark: {
       alignItems: 'center',
       backgroundColor: isDark ? 'rgba(59,130,246,0.14)' : 'rgba(37,99,235,0.08)',
@@ -466,9 +595,12 @@ function createQuoteInfoShellStyles(T: ThemeColors, isDark: boolean) {
   });
 }
 
+// Ready-made style sets for the two standard themes, built once when the file loads.
 const DARK_QUOTE_INFO_SHELL_STYLES = createQuoteInfoShellStyles(GDark, true);
 const LIGHT_QUOTE_INFO_SHELL_STYLES = createQuoteInfoShellStyles(GLight, false);
 
+// Returns the ready-made style set for the standard dark or light theme; builds a new one only for
+// other color sets.
 function makeStyles(T: ThemeColors, isDark: boolean) {
   if (T === GDark && isDark) return DARK_QUOTE_INFO_SHELL_STYLES;
   if (T === GLight && !isDark) return LIGHT_QUOTE_INFO_SHELL_STYLES;

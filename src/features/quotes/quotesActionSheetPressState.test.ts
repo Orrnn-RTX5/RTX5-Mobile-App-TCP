@@ -1,8 +1,30 @@
+// =============================================================================
+// FILE: quotesActionSheetPressState.test.ts
+//
+// What this test file protects:
+// How tapping a symbol on the Quotes screen feels and works. A tap (or long press) on a row opens
+// a menu sheet (New Order, Chart, Properties, Market Statistics, view mode, Hide). The sheet must
+// open at once on a confirmed tap, must not open when the user was really scrolling, must pause
+// live price work while it opens, and the menu choices must open their screens quickly. It also
+// covers the Properties (symbol details) and Market Statistics screens: they first show a light
+// "shell" and then the full screen, and show real point, leverage and swap values.
+//
+// Trading words: a symbol is an instrument such as EURUSD; leverage is how much bigger a trade can
+// be than the money put in (shown as 1:100); swap is the overnight fee or credit; a point is the
+// smallest price step.
+//
+// How it checks: it reads the source of the Quotes screen, the Quotes symbol sheet, the symbol
+// details screen and the Market Statistics screen as text. It cuts out the relevant functions and
+// checks for the expected code pieces in the expected order, and for the absence of older or
+// forbidden ones.
+// =============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
 
+// Small helpers that read each screen's source file as text.
 const readQuotesSource = () =>
   readFileSync(resolve(process.cwd(), 'src/features/quotes/QuotesScreen.tsx'), 'utf8');
 
@@ -15,24 +37,32 @@ const readSymbolDetailsSource = () =>
 const readMarketStatisticsSource = () =>
   readFileSync(resolve(process.cwd(), 'src/features/quotes/MarketStatisticsScreen/MarketStatisticsScreen.tsx'), 'utf8');
 
+// The Quotes symbol sheet uses its own private sheet (not the app's shared one), opens in the same
+// moment as a confirmed tap, and handles press, move, cancel and close correctly.
 test('quote symbol action sheets stay Quotes-private and open synchronously on confirmed taps', () => {
   const source = readQuotesSource();
   const dedicatedSheetSource = readQuotesSymbolActionSheetSource();
+  // The code of one quote row, from its start up to the edit-row component.
   const quoteCardSource = source.slice(
     source.indexOf('const QuoteCard = React.memo'),
     source.indexOf('function EditQuoteRow'),
   );
 
+  // Quotes uses the timed fast action helper and the private sheet's show/hide functions.
   assert.match(source, /import \{ runImmediateAction \} from '\.\.\/\.\.\/utils\/actionLatency'/);
   assert.match(
     source,
     /import \{[\s\S]*hideQuotesSymbolActionSheet,[\s\S]*presentQuotesSymbolActionSheet,[\s\S]*type QuotesSymbolActionSheetConfig,[\s\S]*\} from '\.\/QuotesSymbolActionSheet'/,
   );
+  // The private sheet exports its own config type, show and hide functions and its host, and
+  // follows a small store.
   assert.match(dedicatedSheetSource, /export type QuotesSymbolActionSheetConfig/);
   assert.match(dedicatedSheetSource, /export (?:const|function) presentQuotesSymbolActionSheet/);
   assert.match(dedicatedSheetSource, /export (?:const|function) hideQuotesSymbolActionSheet/);
   assert.match(dedicatedSheetSource, /export const QuotesSymbolActionSheetHost = memo/);
   assert.match(dedicatedSheetSource, /useSyncExternalStore\(subscribe, getSnapshot, getSnapshot\)/);
+  // When the sheet is closed, a fully transparent cover blocks any leftover sheet pixels; showing
+  // publishes the rows at once; and it does not use the shared sheet or the shared UI store.
   assert.match(
     dedicatedSheetSource,
     /<View[\s\S]*style=\{\[localStyles\.host, current\.visible \? null : localStyles\.hiddenHost\]\}[\s\S]*<Reanimated\.View[\s\S]*style=\{\[localStyles\.animatedHost, hostStyle\]\}/,
@@ -53,11 +83,15 @@ test('quote symbol action sheets stay Quotes-private and open synchronously on c
     /from ['"][^'"]*ui\/components\/ActionSheet(?:\/index)?['"]|from ['"][^'"]*state\/uiState['"]|<ActionSheet\b/,
     'the Quotes symbol sheet must not render through the shared ActionSheet or UI store',
   );
+  // Rows can turn off their pressed look, and rows do not fire on touch-down (a tap is only
+  // confirmed on release, so scrolling does not open the sheet).
   assert.match(source, /suppressPressFeedback = false/);
   assert.match(source, /suppressPressFeedback\?: boolean;/);
   assert.match(source, /pressed && !suppressPressFeedback && sc\.cardPressed/);
   assert.doesNotMatch(quoteCardSource, /activateOnPressIn/);
   assert.doesNotMatch(quoteCardSource, /activateOnTouchStart/);
+  // Each row passes press-in, press-out, move, tap and long-press on to the screen, together with
+  // its symbol.
   assert.match(
     source,
     /<QuoteCard[\s\S]*onPressIn=\{handleSymbolPressIn\}[\s\S]*onPressOut=\{handleSymbolPressOut\}[\s\S]*onTouchMove=\{handleSymbolPressMove\}[\s\S]*onPress=\{handleSymbolTap\}[\s\S]*suppressPressFeedback[\s\S]*onLongPress=\{handleSymbolLongPress\}/,
@@ -67,6 +101,7 @@ test('quote symbol action sheets stay Quotes-private and open synchronously on c
   assert.match(quoteCardSource, /const handlePressOut = useCallback\(\(\) => onPressOut\?\.\(symbol\)/);
   assert.doesNotMatch(source, /onPressIn=\{\(\) => handleSymbolTap\(sym\)\}/);
 
+  // Find the prepared tap menus, the prepared long-press menus and the tap handler in the source.
   const tapConfigsStart = source.indexOf('const quoteTapActionSheetConfigs = useMemo');
   const longPressConfigsStart = source.indexOf('const quoteLongPressActionSheetConfigs = useMemo');
   const tapHandlerStart = source.indexOf('const handleSymbolTap = useCallback');
@@ -77,6 +112,8 @@ test('quote symbol action sheets stay Quotes-private and open synchronously on c
   const tapConfigSource = source.slice(tapConfigsStart, longPressConfigsStart);
   const longPressConfigSource = source.slice(longPressConfigsStart, tapHandlerStart);
 
+  // One menu per symbol is built in advance, with the symbol's description, and closing it calls
+  // the shared close handler. The private sheet decides its own look and motion.
   assert.match(tapConfigSource, /new Map<string, QuotesSymbolActionSheetConfig>\(\)/);
   assert.match(tapConfigSource, /quoteSymbols\.forEach\(\(sym\) => \{/);
   assert.match(tapConfigSource, /describeMarketSymbol\(sym\)/);
@@ -90,11 +127,14 @@ test('quote symbol action sheets stay Quotes-private and open synchronously on c
   assert.match(longPressConfigSource, /quoteSymbols\.forEach\(\(sym\) => \{/);
   assert.match(longPressConfigSource, /title: fmt\.symbol\(sym\)/);
   assert.match(longPressConfigSource, /onClose: handleQuotesSymbolSheetClosed/);
+  // Quotes never uses the shared retained sheet functions.
   assert.doesNotMatch(
     source,
     /showQuotesActionSheet|preloadQuotesActionSheet|hideQuotesActionSheet|showScopedActionSheet|preloadScopedActionSheet|\bActionSheetConfig\b|ensureQuoteSheetConfigMounted|scheduleQuoteSheetConfigPaint|parkRetainedActionSheetHostForConfigSwap/,
     'Quotes must not publish symbol sheets through the shared retained host',
   );
+  // Live price updates are paused while the sheet opens (15 seconds at most), and screen
+  // preparation waits 300 ms.
   assert.match(source, /type QuoteSheetOptionOptions = \{[\s\S]*routeChange\?: boolean;[\s\S]*\}/);
   assert.doesNotMatch(source, /quoteSheetRouteActionPending|setQuoteSheetRouteActionPending/);
   assert.match(source, /pauseLiveQuoteSnapshotNotifications/);
@@ -102,22 +142,29 @@ test('quote symbol action sheets stay Quotes-private and open synchronously on c
   assert.match(source, /const QUOTE_SHEET_OPEN_FEED_PAUSE_MS = 15_000/);
   assert.match(source, /const QUOTE_SHEET_DESTINATION_PREP_DELAY_MS = 300/);
   assert.doesNotMatch(source, /quotesSheetVisible/);
+  // Which parts of the live price feed are on, and that rows get live updates only when visible.
   assert.match(source, /const quoteCatalogActive = quoteRouteActive/);
   assert.match(source, /const quoteWatchlistActive = quoteCatalogActive && isLoggedIn/);
   assert.match(source, /const quoteRestFallbackActive = quoteCatalogActive/);
   assert.match(source, /useWatchlistLiveQuotes\(quoteFeedSymbols, quoteStickyFeedActive, \{[\s\S]*restFallbackActive: quoteRestFallbackActive,[\s\S]*\}\)/);
   assert.match(source, /liveUpdatesActive=\{isQuoteRowLive\(quoteStickyFeedActive, sym, index, visibleQuoteSymbols\)\}/);
   assert.match(source, /<TickCounter[\s\S]*active=\{quoteStickyFeedActive\}/);
+  // Pausing the feed also delays any reconnect of the price connection.
   assert.match(source, /const pauseQuoteSheetFeed = useCallback\(\(durationMs = QUOTE_SHEET_OPEN_FEED_PAUSE_MS\) => \{/);
   assert.match(source, /quotesWsService\.deferReconnectForInteraction\?\.\(durationMs\)/);
+  // A finger moving more than 10 points cancels the tap, and a release is checked 160 ms later.
+  // The distance is measured as a straight line.
   assert.match(source, /QUOTE_SHEET_PRESS_CANCEL_MOVE_PX = 10/);
   assert.match(source, /QUOTE_SHEET_PRESS_OUT_CANCEL_DELAY_MS = 160/);
   assert.match(source, /const hasQuoteSheetPressMovedBeyondThreshold = [\s\S]*dx \* dx \+ dy \* dy[\s\S]*QUOTE_SHEET_PRESS_CANCEL_MOVE_PX \* QUOTE_SHEET_PRESS_CANCEL_MOVE_PX/);
+  // Quotes does not depend on the chart screen's preview helpers.
   assert.doesNotMatch(
     source,
     /requestRetainedActionSheetPreview|commitRetainedActionSheetPreview|cancelRetainedActionSheetPreview|scheduleAfterFirstFrame|parkRetainedActionSheetHostForConfigSwap/,
     'Quotes must not depend on Chart/retained-preview reveal ownership',
   );
+  // Press-in only records where the finger went down and pauses the feed; it must never show the
+  // sheet.
   const pressInStart = source.indexOf('const handleSymbolPressIn = useCallback');
   const pressMoveStart = source.indexOf('const handleSymbolPressMove = useCallback');
   const pressInSource = source.slice(pressInStart, pressMoveStart);
@@ -133,9 +180,11 @@ test('quote symbol action sheets stay Quotes-private and open synchronously on c
     /presentQuotesSymbolActionSheet|openQuotesSymbolSheet|showActionSheet|preloadActionSheet/,
     'press-in must not publish sheet state before React confirms onPress',
   );
+  // Moving too far, or releasing without a tap, cancels the press after the short delay.
   assert.match(source, /const handleSymbolPressMove = useCallback[\s\S]*hasQuoteSheetPressMovedBeyondThreshold[\s\S]*cancelSymbolSheetPreview\(gesture\.sequence\)/);
   assert.match(source, /const handleSymbolPressOut = useCallback[\s\S]*setTimeout\(\(\) => \{[\s\S]*cancelSymbolSheetPreview\(sequence\);[\s\S]*\}, QUOTE_SHEET_PRESS_OUT_CANCEL_DELAY_MS\)/);
   assert.doesNotMatch(source, /const armQuoteSheetRetainedPreview|retainedPreviewRevision/);
+  // Cancelling clears the press and resumes the feed; starting to scroll the list also cancels.
   assert.match(
     source,
     /const cancelSymbolSheetPreview = useCallback[\s\S]*gesture\.cancelled = true;[\s\S]*gesture\.start = null;[\s\S]*releaseQuoteSheetFeedPause\(\)/,
@@ -143,16 +192,23 @@ test('quote symbol action sheets stay Quotes-private and open synchronously on c
   );
   assert.match(source, /onScrollBeginDrag=\{\(\) => cancelSymbolSheetPreview\(\)\}/);
   assert.match(source, /onMomentumScrollBegin=\{\(\) => cancelSymbolSheetPreview\(\)\}/);
+  // Resuming the feed lets the price connection reconnect again, also when the screen comes back
+  // into focus.
   assert.match(source, /const releaseQuoteSheetFeedPause = useCallback\(\(\) => \{/);
   assert.match(source, /quotesWsService\.resumeReconnectAfterInteraction\?\.\(\)/);
   assert.match(source, /if \(isScreenFocused\) \{[\s\S]*releaseQuoteSheetFeedPause\(\);/);
+  // Old state flags and old double-frame delays must not come back.
   assert.doesNotMatch(source, /quotesActionSheetOpen|quoteSheetTouchPending|quoteSheetInteractionBusy|quoteVisibleFeedActive/);
   assert.doesNotMatch(source, /scheduleQuoteSheetOptionAction/);
   assert.doesNotMatch(source, /requestAnimationFrame\([\s\S]*requestAnimationFrame\([\s\S]*setTimeout\(action, 0\)/);
+  // Running a menu choice pauses the feed (longer when it changes screen), runs the choice, and
+  // then resets the "close was expected" flag.
   assert.match(
     source,
     /const runQuoteSheetOption = useCallback\(\(action: \(\) => void, options\?: QuoteSheetOptionOptions\) => \{[\s\S]*options\?\.routeChange === true[\s\S]*pauseQuoteSheetFeed\(routeChange \? QUOTE_SHEET_ROUTE_FEED_PAUSE_MS : QUOTE_SHEET_OPTION_FEED_PAUSE_MS\);[\s\S]*quoteSheetOptionCloseExpectedRef\.current = true;[\s\S]*try \{[\s\S]*action\(\);[\s\S]*finally \{[\s\S]*setTimeout\(\(\) => \{[\s\S]*quoteSheetOptionCloseExpectedRef\.current = false;/,
   );
+  // The menu choices react on press-in. The old "Depth of Market" choice is gone. Both view modes
+  // are listed and the current one is marked.
   assert.match(tapConfigSource, /label: t\('New Order'\),[\s\S]*activateOnPressIn: true/);
   assert.match(tapConfigSource, /label: t\('Chart'\),[\s\S]*activateOnPressIn: true/);
   assert.match(tapConfigSource, /label: t\('Properties'\),[\s\S]*activateOnPressIn: true/);
@@ -162,6 +218,8 @@ test('quote symbol action sheets stay Quotes-private and open synchronously on c
   // Both view modes are listed; the active one is marked `selected` so the
   // dedicated Quotes sheet renders it disabled. viewMode === 'table' is the simple view.
   assert.match(tapConfigSource, /label: t\('Simple view mode'\),[\s\S]*selected: quoteViewMode === 'table'[\s\S]*label: t\('Advanced view mode'\),[\s\S]*selected: quoteViewMode === 'list'/);
+  // The long-press menu has Properties and a red "Hide" choice; the tap menu choices open the
+  // right screens for the symbol.
   assert.match(longPressConfigSource, /label: t\('Properties'\), activateOnPressIn: true, onPress: \(\) => goDetail\(sym\)/);
   assert.match(longPressConfigSource, /label: t\('Hide'\),[\s\S]*danger: true/);
   assert.match(tapConfigSource, /label: t\('New Order'\),[\s\S]*onPress: \(\) => openOrderTicketForSymbol\(sym\)/);
@@ -169,23 +227,33 @@ test('quote symbol action sheets stay Quotes-private and open synchronously on c
   // the target symbol before revealing that retained scene.
   assert.match(tapConfigSource, /label: t\('Chart'\),[\s\S]*onPress: \(\) => openChartTabForSymbol\(sym\)/);
   assert.match(tapConfigSource, /label: t\('Market Statistics'\),[\s\S]*onPress: \(\) => openMarketStatisticsForSymbol\(sym\)/);
+  // Properties and Market Statistics: prepare the shell, show it, then move to the real page after
+  // a frame (and hide the shell if moving fails).
   assert.match(
     source,
     /const openQuoteInfoForSymbol = useCallback\([\s\S]*prepareQuoteInfoLaunch\(sym\);[\s\S]*showQuoteInfoLaunch\(destination, sym\);[\s\S]*scheduleQuoteInfoLaunchNavigation\(launchRevision, \(\) => \{[\s\S]*pathname: '\/quotes\/details'[\s\S]*pathname: '\/quotes\/market-statistics'[\s\S]*hideQuoteInfoLaunch\(launchRevision\)[\s\S]*\}, \{ routeChange: true \}\);/,
   );
+  // New Order: show the order ticket shell first, then open the order ticket page for the symbol.
   assert.match(
     source,
     /const openOrderTicketForSymbol = useCallback\(\(sym: string\) => \{[\s\S]*runQuoteSheetOption\(\(\) => \{[\s\S]*prepareOrderTicketLaunch\(sym, 'quotes'\);[\s\S]*const launchRevision = showOrderTicketLaunch\(sym, 'quotes'\);[\s\S]*scheduleOrderTicketLaunchNavigation\(launchRevision, \(\) => \{[\s\S]*router\.push\(\{ pathname: '\/trade\/order-ticket', params: \{ symbol: sym, origin: 'quotes' \} \}\);[\s\S]*\}, \{ routeChange: true \}\);/,
   );
+  // Chart: switch the chart to the symbol and start loading its history first, then show the chart
+  // tab, so the old symbol's chart is never seen.
   assert.match(
     source,
     /const openChartTabForSymbol = useCallback\(\(sym: string\) => \{[\s\S]*const chartTimeframe = prepareChartSymbol\((?:sym|targetSymbol)\);[\s\S]*prefetchChartSelectionHistory\((?:sym|targetSymbol), chartTimeframe\);[\s\S]*const revealRequestedChart = \(\) => \{[\s\S]*const visualRevision = showFastTabVisual\('chart'\);[\s\S]*navigateMountedSidebarTab\('\/chart'\)[\s\S]*router\.push\('\/\(tabs\)\/chart'\)[\s\S]*scheduleQuoteSheetVisualBoundary\(revealRequestedChart\);[\s\S]*\}, \{ routeChange: true \}\);/,
     'the previous-symbol Chart surface must stay hidden until the target symbol reaches the retained tree',
   );
+  // The tap handler looks up the ready menu, ignores taps that moved too far, accepts the tap and
+  // opens the menu.
   assert.match(
     source,
     /const handleSymbolTap = useCallback[\s\S]*quoteTapActionSheetConfigs\.get\(sym\)[\s\S]*hasQuoteSheetPressMovedBeyondThreshold[\s\S]*gesture\.accepted = true[\s\S]*openQuotesSymbolSheet\(\s*config,\s*'quotes\.symbolSheet\.tap\.open',\s*sym,/,
   );
+  // The function that opens the sheet: it must check that this is still the same accepted, not
+  // cancelled press for the same symbol, show the sheet at once, and leave all slower work
+  // (timers, frames, loading data, page changes) for later.
   const openerStart = source.indexOf('const openQuotesSymbolSheet = useCallback');
   const openerEnd = source.indexOf('const clearQuoteSheetPressOutTimer', openerStart);
   const openerSource = source.slice(openerStart, openerEnd);
@@ -206,6 +274,8 @@ test('quote symbol action sheets stay Quotes-private and open synchronously on c
     /currentGesture\.sequence === gestureSequence[\s\S]*currentGesture\.symbol === sym[\s\S]*currentGesture\.accepted[\s\S]*!currentGesture\.cancelled/,
     'a delayed stale gesture must never open over a newer row interaction',
   );
+  // The later preparation of the next screens waits one frame plus 300 ms, can be cancelled, and
+  // only then loads chart history and prepares the order ticket and info shells.
   const preparationStart = source.indexOf('const prepareSymbolDestinationShellsAfterSheetSettle');
   const preparationEnd = source.indexOf('const openQuotesSymbolSheet', preparationStart);
   const preparationSource = source.slice(preparationStart, preparationEnd);
@@ -224,15 +294,18 @@ test('quote symbol action sheets stay Quotes-private and open synchronously on c
     /\bprefetch[A-Z]\w*\(|router\.(?:prefetch|push)|prepareChartSymbol\(|liveCandlesEngine\.prefetchHistory\(|preloadDeferredRouteModule\(|getCandleHistory\(/,
     'query/cache and route work must not run in the sheet-open turn',
   );
+  // Closing the sheet (backdrop or Back) cancels that preparation and resumes live prices.
   assert.match(
     source,
     /const handleQuotesSymbolSheetClosed = useCallback[\s\S]*cancelPendingQuoteSheetDestinationPreparation\(\)[\s\S]*quoteSheetOptionCloseExpectedRef\.current[\s\S]*releaseQuoteSheetFeedPause\(\)/,
     'backdrop and Back dismissal must cancel delayed preparation and resume live Quotes',
   );
+  // Switching the chart symbol only writes the setting when it really changes.
   assert.match(
     source,
     /const prepareChartSymbol = \(symbol: string\) => \{[\s\S]*useUserPreferences\.getState\(\)[\s\S]*preferences\.chartSymbol !== symbol[\s\S]*preferences\.setChartSymbol\(symbol\)[\s\S]*return preferences\.chartTimeframe/,
   );
+  // Long press uses the same opener as a tap, with its own menu.
   assert.match(
     source,
     /const handleSymbolLongPress = useCallback[\s\S]*quoteLongPressActionSheetConfigs\.get\(sym\)[\s\S]*gesture\.accepted = true[\s\S]*openQuotesSymbolSheet\(\s*config,\s*'quotes\.symbolSheet\.longPress\.open',\s*sym,/,
@@ -240,6 +313,7 @@ test('quote symbol action sheets stay Quotes-private and open synchronously on c
   );
   assert.match(source, /onLongPress=\{handleSymbolLongPress\}/);
   assert.match(quoteCardSource, /const handleLongPress = useCallback\(\(\) => onLongPress\(symbol\)/);
+  // Quotes has its own opener and does not import code from the chart screen.
   assert.doesNotMatch(
     source,
     /openChartActionSheetSmoothly|handleOpenMoreMenu|from ['"]\.\.\/chart\/ChartScreen/,
@@ -247,8 +321,13 @@ test('quote symbol action sheets stay Quotes-private and open synchronously on c
   );
 });
 
+// The Properties screen first shows its light shell and builds the full content only when ready;
+// Back reacts on press-in, shows a cover, and goes back after a frame. Full Chart loads the
+// history and switches symbol before showing the chart, and never opens a second copy of the tabs.
 test('quote details paints an exact shell before mounting its focused heavy body', () => {
   const source = readSymbolDetailsSource();
+  // Cut out the back button's code (it must start with the button directly followed by its press
+  // handler).
   const backControlStart = source.indexOf('<Pressable\n            onPress={onBack}');
   const backControlEnd = source.indexOf('</Pressable>', backControlStart);
   const backControlSource = source.slice(backControlStart, backControlEnd);
@@ -274,6 +353,8 @@ test('quote details paints an exact shell before mounting its focused heavy body
   );
 });
 
+// Once built, the Properties content stays built when another screen opens on top of it (for
+// example Price Alerts), and the alert bell reacts on press-in.
 test('quote details keeps its body mounted under a stacked route and opens Price Alerts on touch-down', () => {
   const source = readSymbolDetailsSource();
   const wrapperStart = source.indexOf('export function SymbolDetailsScreen() {');
@@ -302,6 +383,8 @@ test('quote details keeps its body mounted under a stacked route and opens Price
   assert.doesNotMatch(bellSource, /activateOnTouchStart/);
 });
 
+// "Trade Now" shows the order ticket shell first and only then opens the order ticket page; the
+// Properties route itself draws that shell.
 test('quote details Trade Now paints the ticket shell before mounting the heavy ticket route', () => {
   const source = readSymbolDetailsSource();
   const detailsRouteSource = readFileSync(resolve(process.cwd(), 'app/quotes/details.tsx'), 'utf8');
@@ -326,6 +409,8 @@ test('quote details Trade Now paints the ticket shell before mounting the heavy 
   assert.match(coverSource, /if \(!ownsLaunchRef\.current\) \{\s*return null;\s*\}[\s\S]*<OrderTicketLaunchShell[\s\S]*symbol=\{snapshot\.symbol\}/);
 });
 
+// The specification shows the symbol's point and the account's real leverage ("--" when unknown),
+// with no picker.
 test('quote details specification shows point and account leverage', () => {
   const source = readSymbolDetailsSource();
   const contractSpecStart = source.indexOf("<Section title={t('Contract Specification')}");
@@ -355,6 +440,8 @@ test('quote details specification shows point and account leverage', () => {
   assert.doesNotMatch(pricingFees, /onPress|ActionSheet|Select/);
 });
 
+// Swap values come only from the server; when the server sends none, the swap rows are hidden
+// instead of showing a made-up 0.
 test('quote details keeps real swap values visible and hides absent swaps (contract v3)', () => {
   const source = readSymbolDetailsSource();
   const pricingFeesStart = source.indexOf("<Section title={t('Pricing & Fees')}");
@@ -379,6 +466,8 @@ test('quote details keeps real swap values visible and hides absent swaps (contr
   assert.doesNotMatch(pricingFees, /\(q\.swapShort \?\? 0\)\.toFixed\(2\)/);
 });
 
+// Market Statistics follows the same shell-first open and fast Back rules as the Properties
+// screen.
 test('market statistics paints an exact shell before mounting its focused heavy body', () => {
   const source = readMarketStatisticsSource();
   const backControlStart = source.indexOf('<Pressable\n            onPress={onBack}');

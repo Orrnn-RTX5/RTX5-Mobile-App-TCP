@@ -1,3 +1,14 @@
+// =============================================================================
+// FILE: hideSelectedDrawingTool.tsx
+//
+// Menu entry for the "Hide Selected Drawing" command. A command runs once when tapped; it does not
+// draw anything itself. This one hides only the drawing the user has selected; it can be shown
+// again later. It shows in the quick actions sheet (opened by double-tapping empty chart space
+// while drawings exist). The drawing tools index file links its key to the real handler.
+// =============================================================================
+
+// React is needed because the icon is written as JSX. The icon comes from the chart toolbar icon
+// set, and the type describes a one-tap command.
 import React from 'react';
 import { TvHide } from '../components/ChartToolbarIcons';
 import type { DrawingToolCommandDefinition } from './types';

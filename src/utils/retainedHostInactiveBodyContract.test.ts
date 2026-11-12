@@ -18,7 +18,10 @@ test('retained launch shells keep their instant header but drop inactive preview
 
   assert.match(chartHost, /<ChartActionLaunchShell\s+active=\{visualActive\}/);
   assert.match(chartShell, /<View style=\{\[styles\.header/);
-  assert.match(chartShell, /\{active \? \(\s*destination === 'objects' \? \(/);
+  // Objects and Indicators are the exceptions: they keep a display-only copy of their real page
+  // (see objectsLaunchPageSource.test.ts and radialMenuInstantSource.test.ts). The placeholder
+  // bodies still drop. Comment lines may sit between the branch and its first destination.
+  assert.match(chartShell, /\{active \? \(\s*(?:\/\/[^\n]*\n\s*)*destination === 'calculator' \? \(/);
   assert.ok(chartShell.indexOf('<View style={[styles.header') < chartShell.indexOf('{active ? ('));
 
   assert.equal((quoteHost.match(/<QuoteInfoLaunchShell/g) ?? []).length, 2);

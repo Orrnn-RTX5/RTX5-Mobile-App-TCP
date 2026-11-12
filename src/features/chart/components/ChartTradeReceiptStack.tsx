@@ -1,3 +1,18 @@
+// =============================================================================
+// FILE: ChartTradeReceiptStack.tsx
+//
+// A small stack of "receipt" cards that shows each trade the user just sent, for example "EURUSD
+// Buy 0.10 done". Each tap on Buy or Sell adds one card at the bottom of the stack. First the card
+// shows a spinner (the trade is on its way), then a result word: done, placed, check, failed.
+// Finished cards disappear on their own after a short time, or when the user taps them. Main
+// pieces, in order: size constants, small text helpers, one card (ReceiptRow), and the stack
+// (ChartTradeReceiptStack) which is a scrolling list that always shows the newest card. The list
+// of cards lives in a separate "controller" object (chartTradeReceiptStackController.ts), which
+// this file also re-exports. Screens create one controller, feed it trade events, and give it to
+// this component. Used by the chart screen, the order ticket screen and the symbol details screen.
+// =============================================================================
+
+// Imports: React hooks, React Native parts, the fast button, and the receipt controller types.
 import React, { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
@@ -18,15 +33,23 @@ import {
   type ChartTradeReceiptStackController,
 } from './chartTradeReceiptStackController';
 
+// Also offer everything from the controller file here, so screens can import both from one place.
 export * from './chartTradeReceiptStackController';
 
+// Fixed sizes: each card is 32 points high with a 2 point gap. Fixed sizes let the list know where
+// each card is without measuring it, which makes scrolling to the newest card exact.
 const CARD_HEIGHT = 32;
 const CARD_GAP = 2;
 const ITEM_HEIGHT = CARD_HEIGHT + CARD_GAP;
 
+// The small gap drawn between two cards.
 // Keep spacing inside FlatList's measured cells, including virtualized ranges.
 const ReceiptSeparator = () => <View style={styles.separator} />;
 
+/**
+ * Props of the stack: the controller that holds the cards, colors, an optional chart window id (to
+ * show only that window's trades), the width of that window, and the top / bottom space.
+ */
 export type ChartTradeReceiptStackProps = {
   controller: ChartTradeReceiptStackController;
   isDark: boolean;
@@ -40,29 +63,38 @@ export type ChartTradeReceiptStackProps = {
   pendingLabel?: string;
 };
 
+// Turns the trade size in lots into text. Very small sizes get three decimals, others two. A
+// broken number shows as two dashes.
 const formatVolume = (volume: number): string => {
   if (!Number.isFinite(volume)) return '--';
   const precision = Math.abs(volume) < 0.01 ? 3 : 2;
   return volume.toFixed(precision);
 };
 
+// The short result word for a finished trade.
 const terminalLabel = (event: ChartTradeQueueEvent): string => {
   switch (event.status) {
+    // A market trade the server confirmed.
     case 'confirmed':
       return 'done';
+    // A pending order (an order waiting for a price) that the server accepted.
     case 'placed':
       return 'placed';
+    // The answer did not come back clearly. The user should check the trade list.
     case 'unconfirmed':
       return 'check';
     case 'failed':
       return 'failed';
     case 'cancelled':
       return 'cancelled';
+    // Still pending: no word, the card shows a spinner instead.
     default:
       return '';
   }
 };
 
+// One receipt card: symbol, side (Buy / Sell), volume and status. React.memo = skip redrawing when
+// the props did not change.
 const ReceiptRow = React.memo(({
   event,
   isDark,
@@ -78,17 +110,24 @@ const ReceiptRow = React.memo(({
   onDismiss: (queueId: number) => void;
   pendingLabel?: string;
 }) => {
+  // Blue-ish for buy, red-ish for sell (colors come from the screen's theme).
   const sideColor = event.side === 'buy' ? buyColor : sellColor;
   const isPending = event.status === 'pending';
+  // Status color: red for failed, amber for "check", otherwise the side color.
   const statusColor = event.status === 'failed'
     ? '#EF4444'
     : event.status === 'unconfirmed'
       ? '#F59E0B'
       : sideColor;
+  // Some screens show a fixed word such as "sent" instead of the spinner while the trade is
+  // pending.
   const label = isPending && pendingLabel ? pendingLabel : terminalLabel(event);
 
   return (
+    // The whole card is a button: tapping a finished card removes it. It cannot be tapped while
+    // the trade is still pending.
     <Pressable
+      // Screen readers read out the card when it changes, without cutting off other speech.
       accessibilityLiveRegion="polite"
       accessibilityRole={isPending ? 'alert' : 'button'}
       accessibilityLabel={
@@ -98,6 +137,7 @@ const ReceiptRow = React.memo(({
       accessibilityHint={isPending ? undefined : 'Dismiss trade receipt'}
       disabled={isPending}
       onPress={() => onDismiss(event.queueId)}
+      // Card colors for dark or light theme, and a little fade while pressed.
       style={({ pressed }) => [
           styles.card,
           {
@@ -108,6 +148,7 @@ const ReceiptRow = React.memo(({
           pressed && styles.cardPressed,
         ]}
     >
+      {/* Symbol name, with any slash removed (for example "EUR/USD" becomes "EURUSD"). */}
       <Text
         numberOfLines={1}
         style={[styles.symbol, { color: isDark ? '#F8FAFC' : '#0F172A' }]}
@@ -115,10 +156,12 @@ const ReceiptRow = React.memo(({
         {event.symbol.replace(/\//g, '')}
       </Text>
 
+      {/* "Buy" or "Sell" in the side color. */}
       <Text numberOfLines={1} style={[styles.side, { color: sideColor }]}>
         {event.side === 'buy' ? 'Buy' : 'Sell'}
       </Text>
 
+      {/* Trade size in lots. */}
       <Text
         numberOfLines={1}
         style={[styles.volume, { color: isDark ? '#CBD5E1' : '#475569' }]}
@@ -126,6 +169,7 @@ const ReceiptRow = React.memo(({
         {formatVolume(event.volume)}
       </Text>
 
+      {/* Status on the right: a spinner while pending, otherwise the result word. */}
       <View style={styles.statusSlot}>
         {isPending && !pendingLabel ? (
           <ActivityIndicator size="small" color={sideColor} />
@@ -139,8 +183,13 @@ const ReceiptRow = React.memo(({
   );
 });
 
+// Name shown in React developer tools.
 ReceiptRow.displayName = 'ChartTradeReceiptRow';
 
+/**
+ * The stack of receipt cards. It shows the newest card at the bottom and keeps it in view. It
+ * grows with the number of cards up to a maximum height, then scrolls.
+ */
 export const ChartTradeReceiptStack = React.memo(({
   controller,
   isDark,
@@ -152,52 +201,73 @@ export const ChartTradeReceiptStack = React.memo(({
   bottomOffset = 16,
   pendingLabel,
 }: ChartTradeReceiptStackProps) => {
+  // Read the card list from the controller and redraw whenever the controller says it changed.
   const snapshot = useSyncExternalStore(
     controller.subscribe,
     controller.getSnapshot,
     controller.getSnapshot,
   );
+  // useMemo = remembers a calculated value and only recalculates when the listed inputs change. In
+  // split chart view, keep only the cards of trades sent from this chart window.
   const receipts: ChartTradeReceiptSnapshot = useMemo(
     () => chartWindowPaneId
       ? selectChartTradeReceiptSnapshotForPane(snapshot, chartWindowPaneId)
       : snapshot,
     [chartWindowPaneId, snapshot],
   );
+  // useRef = a box that keeps a value between redraws without causing a redraw. Boxes for: the
+  // list itself, the card ids seen last time, a height to scroll to after layout, and the content
+  // height seen last time.
   const listRef = useRef<FlatList<ChartTradeQueueEvent>>(null);
   const previousQueueIdsRef = useRef<ReadonlySet<number>>(new Set());
   const scrollAfterLayoutRef = useRef<number | null>(null);
   const previousContentHeightRef = useRef(0);
+  // useState = a value the component remembers; changing it redraws. Here: the measured free
+  // height.
   const [availableHeight, setAvailableHeight] = useState<number | null>(null);
   const { height: windowHeight, width: windowWidth } = useWindowDimensions();
+  // Tallest the list may be: the free height, and at most about two thirds of the screen (never
+  // less than 160, never more than 680 points).
   const maxListHeight = Math.min(
     availableHeight ?? windowHeight,
     Math.max(160, Math.min(680, windowHeight * 0.68)),
   );
+  // Height of all cards together (no gap after the last one). The list is as tall as its cards,
+  // but not taller than the maximum.
   const contentHeight = Math.max(0, receipts.length * ITEM_HEIGHT - CARD_GAP);
   const listHeight = Math.min(
     maxListHeight,
     contentHeight,
   );
+  // About half the screen wide, between 208 and 238 points.
   // Stay compact while giving the receipt a few more pixels of breathing room.
   const preferredListWidth = Math.min(238, Math.max(208, windowWidth * 0.54));
+  // In a narrow chart window, keep the list a little narrower than the window.
   const listWidth = Number.isFinite(paneWidth) && Number(paneWidth) > 0
     ? Math.min(preferredListWidth, Math.max(1, Number(paneWidth) - 12))
     : preferredListWidth;
 
+  // Runs right after each update, before it is shown. When a new card arrives, jump to show it.
   useLayoutEffect(() => {
+    // A card is new when its id was not in the list last time.
     const newestQueueId = receipts[receipts.length - 1]?.queueId ?? null;
     const isNewReceipt = newestQueueId !== null
       && !previousQueueIdsRef.current.has(newestQueueId);
     previousQueueIdsRef.current = new Set(receipts.map((receipt) => receipt.queueId));
+    // A new card arrived. Remember the new height so we can scroll again once the list has really
+    // grown (see the content size handler below).
     if (isNewReceipt) {
       scrollAfterLayoutRef.current = contentHeight !== previousContentHeightRef.current
         ? contentHeight : null;
+      // All cards fit: stay at the top. Otherwise jump to the end so the newest card shows.
       if (contentHeight <= listHeight && typeof listRef.current?.scrollToOffset === 'function') {
         listRef.current.scrollToOffset({ offset: 0, animated: false });
       } else {
         listRef.current?.scrollToEnd({ animated: false });
         listRef.current?.scrollToOffset?.({ offset: Math.max(0, contentHeight - listHeight), animated: false });
       }
+    // No new card, but the height changed (a card was removed). Update the waiting scroll target,
+    // and go back to the top when everything fits again.
     } else if (contentHeight !== previousContentHeightRef.current) {
       if (scrollAfterLayoutRef.current !== null) {
         scrollAfterLayoutRef.current = contentHeight;
@@ -209,7 +279,11 @@ export const ChartTradeReceiptStack = React.memo(({
     previousContentHeightRef.current = contentHeight;
   }, [receipts, contentHeight, listHeight]);
 
+  // useCallback = keeps the same function between redraws so children do not redraw for nothing.
+  // Called when the list's content changes size. Finishes the "show the newest card" scroll.
   const handleContentSizeChange = useCallback((_width: number, height: number) => {
+    // Not waiting for a scroll, or the size is not the expected new size yet (the list may still
+    // report the old rows). Just stay at the top if everything fits.
     // Native content size may still reflect the previous rows during commit.
     // Follow a new receipt once it has laid out, without delaying its display.
     if (
@@ -221,6 +295,7 @@ export const ChartTradeReceiptStack = React.memo(({
       }
       return;
     }
+    // The list has its new size. Clear the waiting mark and scroll to the newest card.
     scrollAfterLayoutRef.current = null;
     if (height <= listHeight && typeof listRef.current?.scrollToOffset === 'function') {
       listRef.current.scrollToOffset({ offset: 0, animated: false });
@@ -230,6 +305,7 @@ export const ChartTradeReceiptStack = React.memo(({
     }
   }, [listHeight]);
 
+  // When the list box itself is laid out or resized, show the top if all fits, else the end.
   const handleListLayout = useCallback(() => {
     if (contentHeight <= listHeight && typeof listRef.current?.scrollToOffset === 'function') {
       listRef.current.scrollToOffset({ offset: 0, animated: false });
@@ -239,11 +315,13 @@ export const ChartTradeReceiptStack = React.memo(({
     }
   }, [contentHeight, listHeight]);
 
+  // Measure the free height of the outer box. Only store it when it really changed.
   const handleHostLayout = useCallback((event: LayoutChangeEvent) => {
     const height = Math.max(0, event.nativeEvent.layout.height);
     setAvailableHeight(current => current === height ? current : height);
   }, []);
 
+  // How the list draws one card. Tapping a card removes it through the controller.
   const renderItem = useCallback<ListRenderItem<ChartTradeQueueEvent>>(({ item }) => (
     <ReceiptRow
       event={item}
@@ -255,14 +333,18 @@ export const ChartTradeReceiptStack = React.memo(({
     />
   ), [buyColor, controller.dismiss, isDark, sellColor, pendingLabel]);
 
+  // No trades sent recently: draw nothing.
   if (receipts.length === 0) return null;
 
   return (
+    // Outer box that spans the screen width between the top and bottom space. Touches outside the
+    // cards pass through to the chart below.
     <View
       pointerEvents="box-none"
       style={[styles.host, { top: topOffset, bottom: bottomOffset }]}
       onLayout={handleHostLayout}
     >
+      {/* Scrolling list of cards. FlatList only draws the cards that are near the screen. */}
       <FlatList
         ref={listRef}
         data={receipts}
@@ -270,6 +352,7 @@ export const ChartTradeReceiptStack = React.memo(({
         renderItem={renderItem}
         ItemSeparatorComponent={ReceiptSeparator}
         keyExtractor={(item) => String(item.queueId)}
+        // Tell the list each card's size and place up front (the last card has no gap after it).
         getItemLayout={(_data, index) => ({
           length: index < receipts.length - 1 ? ITEM_HEIGHT : CARD_HEIGHT,
           offset: ITEM_HEIGHT * index,
@@ -279,13 +362,17 @@ export const ChartTradeReceiptStack = React.memo(({
         onContentSizeChange={handleContentSizeChange}
         onLayout={handleListLayout}
         style={{ width: listWidth, height: listHeight, maxHeight: '100%', flexGrow: 0 }}
+        // Draw all cards at once, even during a burst of many trades, so none appear late or
+        // blank.
         initialNumToRender={Math.max(32, receipts.length)}
         maxToRenderPerBatch={Math.max(32, receipts.length)}
         updateCellsBatchingPeriod={0}
         windowSize={21}
         removeClippedSubviews={false}
+        // Allow scrolling, and show the scroll bar, only when the cards do not all fit.
         scrollEnabled={contentHeight > listHeight}
         showsVerticalScrollIndicator={contentHeight > listHeight}
+        // Taps on cards work even while the keyboard is open.
         keyboardShouldPersistTaps="always"
       />
     </View>
@@ -294,7 +381,9 @@ export const ChartTradeReceiptStack = React.memo(({
 
 ChartTradeReceiptStack.displayName = 'ChartTradeReceiptStack';
 
+// Styles of the stack.
 const styles = StyleSheet.create({
+  // Outer box laid over the screen; cards gather at the bottom center.
   host: {
     position: 'absolute',
     right: 0,
@@ -302,13 +391,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'flex-end',
   },
+  // Cards stacked top to bottom.
   listContent: {
     flexDirection: 'column',
   },
+  // The gap between cards.
   separator: {
     height: CARD_GAP,
     flexShrink: 0,
   },
+  // One receipt card: thin border, rounded corners, a row layout and a soft shadow.
   card: {
     height: CARD_HEIGHT,
     flexShrink: 0,
@@ -322,9 +414,11 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
     elevation: 3,
   },
+  // Slight fade while the card is pressed.
   cardPressed: {
     opacity: 0.72,
   },
+  // Symbol text; it takes the free space on the left.
   symbol: {
     flex: 1,
     minWidth: 0,
@@ -340,18 +434,21 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     textAlign: 'center',
   },
+  // Lot size, right aligned with digits of equal width.
   volume: {
     width: 42,
     fontSize: 11,
     fontVariant: ['tabular-nums'],
     textAlign: 'right',
   },
+  // Fixed slot on the right for the spinner or status word.
   statusSlot: {
     width: 48,
     marginLeft: 8,
     alignItems: 'flex-end',
     justifyContent: 'center',
   },
+  // Status word, always written in small letters.
   status: {
     fontSize: 11,
     fontWeight: '700',

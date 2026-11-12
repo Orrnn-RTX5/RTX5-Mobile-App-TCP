@@ -1,7 +1,70 @@
+// =============================================================================
+// FILE: longPositionRuntime.ts
+//
+// Drawing tool "Position" for a long (buy) trade idea (tool id "prediction"). It plans a trade on
+// the chart: an entry price, a target price (take profit) and a stop price (stop loss). This file
+// also holds the shared risk / reward drawing used by the long and the short position tools
+// (createRiskRewardPositionPrimitive; the short tool lives in shortPositionRuntime.ts).
+//
+// What a saved position looks like: a green "reward" zone from the entry to the target, a red
+// "risk" zone from the entry to the stop, a solid entry line, and 3 small labels:
+// "Long RR 2.00" on the entry line (reward divided by risk), "Target <price> (<change>)" and "Stop
+// <price> (<change>)". If no stop price is saved, the stop is placed at the same distance from the
+// entry as the target, on the other side (a 1:1 plan).
+//
+// This file is only a JavaScript script stored in a text string. The script runs inside the chart
+// WebView (a small built-in browser that draws the chart with the Lightweight Charts library).
+// drawingTools/runtime/index.ts joins all tool scripts, and plugins/enhancedDrawingToolsString.ts
+// pastes them into the drawing engine. So the script can use the engine's shared helpers
+// (BaseTool, BoxTool, PrimitiveBase, clonePoints, formatDelta, formatCrosshairPrice, ...).
+//
+// How the user places it: 2 points, with the engine's general box tool (BoxTool). The first tap
+// (or finger down) is the entry, the second tap (or lifting the finger after a drag) is the
+// target. While drawing, a green box with the label "Long +0.0050 (0.45%)" (price change and
+// percent from entry to target) follows the finger. Note: the object created right after drawing
+// is that simple box; the risk / reward look above is used when a saved position is drawn again
+// from its record (createPrimitiveFromRecord). Editing later (cursor mode): drag the entry or the
+// target handle to move that point; drag the zones to move the whole position. What is saved: the
+// 2 points (entry, target) and the style. A record may also hold a "position" plan: stopPrice,
+// accountSize and riskPercent (set elsewhere in the app).
+//
+// Main parts of the script, in order:
+// - buildLongPositionLabel: the "Long <change> (<percent>)" text used while drawing.
+// - normalizeLongPositionStyle: fills in default style values (green fill and border, dark green
+//   label) and keeps numbers inside safe limits.
+// - resolvePositionPlanConfig: reads the saved plan (stop price, account size, risk percent) and
+//   drops values that are missing or not positive.
+// - resolvePositionPlanStop: the stop price to use: the saved one, or the 1:1 mirror of the
+//   target.
+// - resolvePositionPlanRiskReward: reward divided by risk; empty when the risk is not positive.
+// - formatPositionPlanPrice, distanceToPositionPoint: format a price for a label, and measure
+//   finger distance.
+// - createRiskRewardPositionPrimitive: builds the shared risk / reward chart object for "long" or
+//   "short". Inside it: positionLabelText builds the "Long RR x" / "Short RR x" text;
+//   drawPositionBubble draws one rounded label; PositionPaneRenderer.draw paints both zones, the
+//   entry line, the 3 labels and (when selected or hovered) the 2 handles; PositionPaneView.update
+//   turns entry, target and stop into screen pixels; RiskRewardPositionPrimitive keeps the points
+//   and state (setVisible, setSelected, setHovered, setPoints, updatePoints, getPoints,
+//   getGeometry), finds what the finger touches (hitTest:
+//   entry, target or the zone area) and moves one point while it is dragged (buildEditPoints).
+// - registerEnhancedDrawingTool: registers the tool as "prediction" with the default name
+//   "Position" and 2 required points. createTool makes a green BoxTool with the long label;
+//   createPrimitiveFromRecord redraws a saved position as a long risk / reward plan.
+// =============================================================================
+
+// The shape every tool script follows: a tool id plus the script text.
 import type { EnhancedDrawingToolRuntime } from '../types';
 
+/**
+ * Script for the long Position drawing tool, plus the risk / reward drawing that the short
+ * position tool reuses. It is collected by drawingTools/runtime/index.ts and runs inside the chart
+ * WebView, not in the app itself.
+ */
 export const longPositionEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
+  // Tool id. It is the same id the script registers, and the id saved with each drawing.
   tool: 'prediction',
+  // The JavaScript text sent to the WebView. Lines inside the text cannot hold comments (that
+  // would change what is sent), so the file header above explains its parts.
   script: `
   function buildLongPositionLabel(p1, p2) {
     var delta = p2.price - p1.price;

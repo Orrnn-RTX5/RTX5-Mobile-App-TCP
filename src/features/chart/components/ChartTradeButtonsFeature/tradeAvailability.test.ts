@@ -1,3 +1,16 @@
+// =============================================================================
+// FILE: tradeAvailability.test.ts
+//
+// Tests when the chart Buy and Sell buttons are turned off. They are off when the chart shows an
+// old symbol, or when the quote (current bid/ask, the sell/buy price) cannot be used for a trade
+// because it is old (stale) or degraded. A fresh quote keeps them on, also for guests, so a guest
+// tap can open the login prompt.
+//
+// How it checks: it runs the real helpers with sample settings and sample quotes and compares the
+// results.
+// =============================================================================
+
+// Test tools, the "quote is too old" time limit, and the two helpers under test.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MARKET_QUOTE_STALE_AFTER_MS } from '../../../../market/quotePolicy';
@@ -6,6 +19,7 @@ import {
   resolveChartTradeQuoteAvailability,
 } from './tradeAvailability';
 
+// A fixed "now" time, and a fresh quote from the live feed received 100 ms ago.
 const NOW = 1_800_000_000_000;
 const freshPublicQuote = {
   bid: 1.101,
@@ -15,6 +29,8 @@ const freshPublicQuote = {
   feedTickAt: NOW - 100,
 };
 
+// Rule: even with One Click Trading off (taps open the ticket), the buttons are off when the quote
+// is not usable.
 test('one-click off still disables Buy and Sell when symbol data is stale', () => {
   assert.equal(resolveChartTradeActionDisabled({
     isCurrentChartSymbol: true,
@@ -23,6 +39,7 @@ test('one-click off still disables Buy and Sell when symbol data is stale', () =
   }), true);
 });
 
+// Rule: with One Click Trading on, the buttons are off without a usable quote.
 test('one-click market disables Buy and Sell without an executable quote', () => {
   assert.equal(resolveChartTradeActionDisabled({
     isCurrentChartSymbol: true,
@@ -31,6 +48,7 @@ test('one-click market disables Buy and Sell without an executable quote', () =>
   }), true);
 });
 
+// Rule: the right symbol with a usable quote keeps the buttons on.
 test('current symbol with a fresh executable quote stays enabled', () => {
   assert.equal(resolveChartTradeActionDisabled({
     isCurrentChartSymbol: true,
@@ -39,6 +57,8 @@ test('current symbol with a fresh executable quote stays enabled', () => {
   }), false);
 });
 
+// Rule: when the drawn chart still shows an old symbol, the buttons are off, so a tap cannot trade
+// the wrong symbol.
 test('a stale rendered chart symbol cannot launch or execute a trade', () => {
   assert.equal(resolveChartTradeActionDisabled({
     isCurrentChartSymbol: false,
@@ -47,6 +67,8 @@ test('a stale rendered chart symbol cannot launch or execute a trade', () => {
   }), true);
 });
 
+// Rule: for a guest, a fresh quote is allowed and its bid and ask are returned, so the tap can
+// open the login prompt.
 test('fresh public chart quotes stay enabled so Buy/Sell can open the auth prompt', () => {
   assert.deepEqual(resolveChartTradeQuoteAvailability({
     quote: freshPublicQuote,
@@ -55,6 +77,8 @@ test('fresh public chart quotes stay enabled so Buy/Sell can open the auth promp
   }), { allowed: true, bid: 1.101, ask: 1.102 });
 });
 
+// Rule: a quote marked stale, marked degraded, or older than the limit (given in ms or in seconds)
+// is not allowed.
 test('public and split chart controls reject explicit stale or degraded symbol payloads', () => {
   for (const quote of [
     { ...freshPublicQuote, stale: true },

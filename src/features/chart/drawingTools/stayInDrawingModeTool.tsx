@@ -1,3 +1,16 @@
+// =============================================================================
+// FILE: stayInDrawingModeTool.tsx
+//
+// Menu entry for the "Stay in Drawing Mode" switch. A command runs once when tapped; it does not
+// draw anything itself. When this mode is on, the picked drawing tool stays active after each
+// drawing, so the user can draw many shapes in a row. When it is off, the chart goes back to
+// normal after one drawing. Its label and highlight follow the current state. It shows in the left
+// drawing toolbar and at the bottom of the Drawing Tools sheet. The drawing tools index file links
+// its key to the real handler.
+// =============================================================================
+
+// React is needed because the icon is written as JSX. The icon comes from the chart toolbar icon
+// set, and the type describes a one-tap command.
 import React from 'react';
 import { TvStayInDrawingMode } from '../components/ChartToolbarIcons';
 import type { DrawingToolCommandDefinition } from './types';

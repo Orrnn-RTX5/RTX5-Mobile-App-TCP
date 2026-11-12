@@ -1,7 +1,22 @@
+// =============================================================================
+// FILE: styles.ts
+//
+// Styles for the Price Alerts screen and its alert rows. They depend on the theme and dark mode,
+// so a function builds them. Groups in order: screen and top bar, section titles, cards, form
+// fields, the Above/Below buttons, form error, the "Set Alert" button, row separators, alert rows,
+// the "Triggered" badge, and the empty-state box.
+// =============================================================================
+
+// StyleSheet builds the style objects; the theme type gives the color names.
 import { StyleSheet } from 'react-native';
 import type { ThemeColors } from '../../../ui/theme/glass';
 
+/**
+ * Builds the styles for the given theme colors and dark mode.
+ */
 export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
+  // Shared colors: screen, card, raised background, border, divider, section text and badge
+  // background. Dark mode uses theme colors; light mode uses fixed light colors.
   const screenBg = T.bg;
   const cardBg = isDark ? T.glass2 : '#FFFFFF';
   const raisedBg = isDark ? T.glass1 : '#F8FAFC';
@@ -11,8 +26,10 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
   const triggeredBadgeBg = isDark ? raisedBg : '#F1F5F9';
 
   return StyleSheet.create({
+    // The whole screen, and a helper that fills the remaining space.
     screen: { flex: 1, backgroundColor: screenBg },
     flex1: { flex: 1 },
+    // Top bar: a 48-point row with a thin line under it.
     header: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -22,11 +39,14 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
       borderBottomColor: divider,
       backgroundColor: screenBg,
     },
+    // Back button area and the centered title.
     headerBtn: { width: 40, height: 48, alignItems: 'center', justifyContent: 'center' },
     headerTitle: { flex: 1, fontSize: 17, fontWeight: '500', textAlign: 'center', letterSpacing: 0.2 },
 
+    // Small space at the top of the scrolling content.
     scrollContent: { paddingTop: 8 },
 
+    // Section title row ("NEW ALERT", "MY ALERTS") with its icon, and the small bold title text.
     sectionHeader: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -42,6 +62,7 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
       color: sectionText,
     },
 
+    // Rounded card with a border, used for the form and the alert list.
     card: {
       backgroundColor: cardBg,
       borderRadius: 14,
@@ -51,6 +72,7 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
       overflow: 'hidden',
     },
 
+    // One form row: label on the left, field on the right.
     /* Form fields */
     fieldRow: {
       flexDirection: 'row',
@@ -60,6 +82,7 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
       paddingHorizontal: 16,
       minHeight: 52,
     },
+    // Field label, and the field text aligned right with even-width digits.
     fieldLabel: { fontSize: 15, fontWeight: '500', minWidth: 80 },
     fieldInput: {
       flex: 1,
@@ -69,6 +92,7 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
       fontVariant: ['tabular-nums'],
     },
 
+    // The Above / Below buttons and their text.
     conditionToggle: { flexDirection: 'row', gap: 8 },
     conditionPill: {
       paddingHorizontal: 14,
@@ -80,6 +104,7 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
     },
     conditionPillText: { fontSize: 13, fontWeight: '700' },
 
+    // Form error row and its text.
     errorRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -89,6 +114,7 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
     },
     errorText: { fontSize: 13, fontWeight: '500' },
 
+    // The "Set Alert" button (also used for Retry) and its white text.
     createBtn: {
       margin: 12,
       borderRadius: 10,
@@ -98,8 +124,10 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
     },
     createBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700', letterSpacing: 0.3 },
 
+    // Thin line between rows, starting a little in from the left.
     separator: { height: StyleSheet.hairlineWidth, backgroundColor: divider, marginLeft: 16 },
 
+    // One alert row: icon, details and trash button side by side.
     /* Alert list rows */
     alertRow: {
       flexDirection: 'row',
@@ -108,6 +136,7 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
       paddingHorizontal: 14,
       gap: 12,
     },
+    // The rounded direction icon box.
     alertIcon: {
       width: 38,
       height: 38,
@@ -116,6 +145,7 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'center',
       flexShrink: 0,
     },
+    // Text part of a row: symbol line, condition, note, time and the trash button padding.
     alertBody: { flex: 1, gap: 2 },
     alertTopRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     alertSymbol: { fontSize: 15, fontWeight: '700', letterSpacing: 0.3 },
@@ -124,6 +154,7 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
     alertTime: { fontSize: 11, fontWeight: '500', fontVariant: ['tabular-nums'], marginTop: 2 },
     deleteBtn: { padding: 6 },
 
+    // The small "Triggered" badge and its upper-case text.
     triggeredBadge: {
       backgroundColor: triggeredBadgeBg,
       borderRadius: 4,
@@ -138,6 +169,7 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
       letterSpacing: 0.5,
     },
 
+    // Box shown when there are no alerts or an error, and its texts.
     /* Empty state */
     emptyCard: {
       marginHorizontal: 16,
@@ -154,4 +186,7 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
   });
 }
 
+/**
+ * The type of the built styles, so the row component can accept them.
+ */
 export type PriceAlertsStyles = ReturnType<typeof makePriceAlertsStyles>;

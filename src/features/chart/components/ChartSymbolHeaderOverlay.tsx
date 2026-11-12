@@ -1,3 +1,16 @@
+// =============================================================================
+// FILE: ChartSymbolHeaderOverlay.tsx
+//
+// The small header in the top left corner of a chart window: the symbol name (for example EURUSD),
+// a small category badge (Forex, Metals...), the full name ("Euro vs US Dollar") and the O / H / L
+// / C values of the newest candle (open, high, low, close prices). Tapping the header opens the
+// symbol picker so the user can change the symbol. In "compact" mode (narrow split windows) it
+// shows only the short symbol name. Used by AuxiliaryChartPane (the second chart window). The OHLC
+// colors are also exported for other chart headers.
+// =============================================================================
+
+// Imports: translations, theme colors, icons, React, the candle type, symbol name helpers, the
+// fast button and the price formatter.
 import { useTranslation } from '../../../i18n/useTranslation';
 import { GDark, GLight } from '../../../ui/theme/glass';
 import { Ionicons } from '@expo/vector-icons';
@@ -12,9 +25,14 @@ import {
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { formatBackendPrice } from '../../../utils/backendPrice';
 
+// Colors for the High value (green) and the Low value (red).
 export const CHART_OHLC_HIGH_COLOR = GDark.trading.profit;
 export const CHART_OHLC_LOW_COLOR = '#F23645';
 
+/**
+ * Props: the symbol, the newest candle (or null), digits, theme, which parts to show, compact
+ * mode, the tap callback and a test id.
+ */
 export type ChartSymbolHeaderOverlayProps = Readonly<{
   symbol: string;
   candle: PreviewSourceCandle | null;
@@ -27,6 +45,10 @@ export type ChartSymbolHeaderOverlayProps = Readonly<{
   testID?: string;
 }>;
 
+/**
+ * Symbol name and OHLC values shown over the top left of a chart. memo = skip redrawing when the
+ * props did not change.
+ */
 export const ChartSymbolHeaderOverlay = memo(function ChartSymbolHeaderOverlay({
   symbol,
   candle,
@@ -37,16 +59,24 @@ export const ChartSymbolHeaderOverlay = memo(function ChartSymbolHeaderOverlay({
   onSymbolPress,
   testID = 'chart-symbol-header-overlay',
 }: ChartSymbolHeaderOverlayProps) {
+  // Function that translates texts into the user's language.
   const { t } = useTranslation();
+  // Show the symbol without slashes (EUR/USD becomes EURUSD).
   const displaySymbol = symbol.replace(/\//g, '');
+  // Full name and category of the symbol, worked out only when the symbol changes. useMemo =
+  // remembers a calculated value and only recalculates when the listed inputs change.
   const fullName = useMemo(() => resolveChartSymbolFullName(symbol), [symbol]);
   const category = useMemo(() => resolveChartSymbolCategory(symbol), [symbol]);
+  // Text colors for dark and light mode: main text, muted text, badge border.
   const neutralColor = isDark ? '#FFFFFF' : '#0F172A';
   const mutedColor = isDark ? '#94A3B8' : '#64748B';
   const borderColor = isDark ? '#334155' : '#CBD5E1';
+  // Turns a price into display text in the same format the server uses.
   const formatValue = (value: number | null | undefined) => (
     formatBackendPrice(value)
   );
+  // The four values to show, each with its letter and color: Open and Close in the normal text
+  // color, High in green, Low in red.
   const ohlcItems = [
     { label: 'O', value: formatValue(candle?.open), color: neutralColor },
     { label: 'H', value: formatValue(candle?.high), color: isDark ? CHART_OHLC_HIGH_COLOR : GLight.trading.profit },
@@ -55,20 +85,26 @@ export const ChartSymbolHeaderOverlay = memo(function ChartSymbolHeaderOverlay({
   ];
 
   return (
+    // The whole header is one button. It can only be tapped when a tap callback is given.
     <Pressable
       style={[styles.root, compact && styles.rootCompact]}
       onPress={onSymbolPress}
       disabled={!onSymbolPress}
       accessibilityRole={onSymbolPress ? 'button' : undefined}
       accessible
+      // Text read aloud by screen readers: the symbol and the four prices, or "No market data".
       accessibilityLabel={`${displaySymbol}. ${showOHLC && candle ? `${t('Open')} ${formatValue(candle.open)}, ${t('High')} ${formatValue(candle.high)}, ${t('Low')} ${formatValue(candle.low)}, ${t('Close')} ${formatValue(candle.close)}.` : t('No market data')}`}
       accessibilityHint={onSymbolPress ? t('Select symbol') : undefined}
       testID={testID}
+      // React on the first touch, with a slightly larger touch area.
       activateOnPressIn
       hitSlop={8}
     >
+      {/* Symbol part, only when the user turned the ticker on. */}
       {showTicker ? (
         <View style={styles.symbolTapTarget} testID={`${testID}-symbol`}>
+          {/* First line: symbol name, a small down arrow (only when tappable) and the category
+              badge. */}
           <View style={styles.symbolRow}>
             <Text
               style={[styles.symbolText, compact && styles.symbolTextCompact, { color: neutralColor }]}
@@ -78,6 +114,8 @@ export const ChartSymbolHeaderOverlay = memo(function ChartSymbolHeaderOverlay({
               {displaySymbol}
             </Text>
             {onSymbolPress ? <Ionicons name="chevron-down" size={10} color={neutralColor} /> : null}
+            {/* Category badge (for example "Forex"), hidden in compact mode or when the category is
+                unknown. */}
             {!compact && category ? (
               <View style={[styles.categoryBadge, { borderColor }]}>
                 <Text style={[styles.categoryText, { color: mutedColor }]} numberOfLines={1}>
@@ -86,6 +124,7 @@ export const ChartSymbolHeaderOverlay = memo(function ChartSymbolHeaderOverlay({
               </View>
             ) : null}
           </View>
+          {/* Second line: the full name of the symbol, hidden in compact mode. */}
           {!compact ? (
             <Text style={[styles.fullNameText, { color: mutedColor }]} numberOfLines={1} adjustsFontSizeToFit>
               {fullName}
@@ -94,6 +133,8 @@ export const ChartSymbolHeaderOverlay = memo(function ChartSymbolHeaderOverlay({
         </View>
       ) : null}
 
+      {/* O / H / L / C row. Hidden in compact mode or when the user turned OHLC off. The row wraps
+          to a new line when it does not fit. */}
       {showOHLC && !compact ? (
         <View style={styles.ohlcRow} testID={`${testID}-ohlc`}>
           {ohlcItems.map((item) => (
@@ -108,7 +149,9 @@ export const ChartSymbolHeaderOverlay = memo(function ChartSymbolHeaderOverlay({
   );
 });
 
+// Styles of the header.
 const styles = StyleSheet.create({
+  // Outer box with small padding; less vertical padding in compact mode.
   root: {
     minWidth: 0,
     paddingHorizontal: 7,
@@ -118,6 +161,7 @@ const styles = StyleSheet.create({
   rootCompact: {
     paddingVertical: 3,
   },
+  // Symbol block and its first line (name, arrow, badge in one row).
   symbolTapTarget: {
     minWidth: 0,
     alignSelf: 'flex-start',
@@ -128,6 +172,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 2,
   },
+  // Symbol name text; smaller and bolder in compact mode.
   symbolText: {
     flexShrink: 1,
     fontSize: 13,
@@ -139,6 +184,7 @@ const styles = StyleSheet.create({
     lineHeight: 13,
     fontWeight: '700',
   },
+  // Small rounded badge with a thin border for the category.
   categoryBadge: {
     flexShrink: 0,
     marginLeft: 4,
@@ -151,6 +197,7 @@ const styles = StyleSheet.create({
     fontSize: 8,
     fontWeight: '600',
   },
+  // Full name text under the symbol.
   fullNameText: {
     minWidth: 0,
     marginTop: 1,
@@ -158,6 +205,7 @@ const styles = StyleSheet.create({
     lineHeight: 14,
     fontWeight: '500',
   },
+  // The OHLC row: items in a line with small gaps, wrapping when there is no room.
   ohlcRow: {
     minWidth: 0,
     marginTop: 1,
@@ -167,11 +215,14 @@ const styles = StyleSheet.create({
     columnGap: 4,
     rowGap: 1,
   },
+  // One "letter: value" pair that never shrinks.
   ohlcPair: {
     flexShrink: 0,
     flexDirection: 'row',
     alignItems: 'center',
   },
+  // Gray letter (O, H, L, C) and the colored value next to it. Numbers use equal widths so they do
+  // not jump when the price changes.
   ohlcLabel: {
     color: '#64748B',
     fontSize: 10,

@@ -1,3 +1,18 @@
+// =============================================================================
+// FILE: quoteInfoLaunchController.test.ts
+//
+// What this test file protects:
+// The controller that makes the symbol "Properties" and "Market Statistics" screens open instantly
+// from Quotes (quoteInfoLaunchController). On a tap it first shows a ready-made "shell" (a light
+// copy of the screen) at once, then moves to the real page after one drawn frame, and hides the
+// shell once the real page covers it.
+//
+// How it checks: it runs the real controller. Some tests make a fresh controller and record every
+// show/hide it asks the screen to do; others use the app's shared controller with a fake "next
+// frame" function so the test decides when a frame happens. One test reads the controller source
+// as text.
+// =============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -8,9 +23,14 @@ import {
   scheduleQuoteInfoLaunchNavigation,
 } from './quoteInfoLaunchController';
 
+// The full open cycle: prepare for a symbol (names are stored in upper case), show the shell,
+// start the page move only for the current opening, hide the shell only when the right page covers
+// it, then finish. A later Back must not hide the shell a second time.
 test('quote-info launch controller prepares both exact shells and tracks route coverage', () => {
   const controller = createQuoteInfoLaunchController();
   const visualEvents: Array<string | null> = [];
+  // Record every fast show/hide request; registering reports the current state once, so the list
+  // is cleared right after.
   const unregisterVisual = controller.registerVisualApplier((destination) => {
     visualEvents.push(destination);
   });
@@ -41,6 +61,8 @@ test('quote-info launch controller prepares both exact shells and tracks route c
   unregisterVisual();
 });
 
+// The shared controller carries a version number, so after a code reload an old controller with
+// outdated logic is not reused.
 test('quote-info launch singleton is versioned so a cleared bundle cannot reuse stale logic', () => {
   const source = readFileSync(
     resolve(process.cwd(), 'src/features/quotes/quoteInfoLaunchController.ts'),
@@ -51,9 +73,12 @@ test('quote-info launch singleton is versioned so a cleared bundle cannot reuse 
   assert.match(source, /__rtx5QuoteInfoLaunchControllerVersion = QUOTE_INFO_LAUNCH_CONTROLLER_VERSION/);
 });
 
+// If the user closes the shell before the page move happens, the page move never runs.
 test('closing the quote-info shell cancels scheduled native navigation', async () => {
   const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'requestAnimationFrame');
   let frameQueue: Array<(timestamp: number) => void> = [];
+  // Replace the "next frame" function with a queue the test controls; the original is put back at
+  // the end.
   Object.defineProperty(globalThis, 'requestAnimationFrame', {
     configurable: true,
     value: (callback: (timestamp: number) => void) => {
@@ -63,6 +88,7 @@ test('closing the quote-info shell cancels scheduled native navigation', async (
   });
 
   try {
+    // Open the shell, schedule the page move, then close the shell straight away.
     const revision = quoteInfoLaunchController.show('properties', 'EURUSD');
     let navigations = 0;
     scheduleQuoteInfoLaunchNavigation(revision, () => {
@@ -75,11 +101,13 @@ test('closing the quote-info shell cancels scheduled native navigation', async (
       frameQueue = [];
       callbacks.forEach((callback) => callback(0));
     };
+    // Wait a moment so any scheduled work has had a chance to run.
     await new Promise((resolve) => setTimeout(resolve, 10));
 
     assert.equal(navigations, 0);
     assert.equal(quoteInfoLaunchController.isVisible(), false);
   } finally {
+    // Always close the shared controller and put back the real frame function.
     quoteInfoLaunchController.hide();
     if (originalDescriptor) {
       Object.defineProperty(globalThis, 'requestAnimationFrame', originalDescriptor);
@@ -89,6 +117,8 @@ test('closing the quote-info shell cancels scheduled native navigation', async (
   }
 });
 
+// When the user goes back, the shell can be shown again over the page (even after it was hidden as
+// covered) and then hidden again.
 test('quote-info back cover re-reveals the shell and marks navigation started', () => {
   const controller = createQuoteInfoLaunchController();
   const visualEvents: Array<string | null> = [];
@@ -114,6 +144,8 @@ test('quote-info back cover re-reveals the shell and marks navigation started', 
   unregisterVisual();
 });
 
+// The page move waits for one drawn frame: nothing happens before the frame, and exactly one page
+// move after it.
 test('quote-info launch navigation starts after one paint frame', async () => {
   const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'requestAnimationFrame');
   let frameQueue: Array<(timestamp: number) => void> = [];
@@ -126,6 +158,7 @@ test('quote-info launch navigation starts after one paint frame', async () => {
   });
 
   try {
+    // Open the shell and schedule the page move; it must not have run yet.
     const revision = quoteInfoLaunchController.show('market-statistics', 'XAUUSD');
     let navigations = 0;
     scheduleQuoteInfoLaunchNavigation(revision, () => {
@@ -133,6 +166,7 @@ test('quote-info launch navigation starts after one paint frame', async () => {
     });
 
     assert.equal(navigations, 0);
+    // Run the queued frame callbacks, as if one frame had been drawn.
     const callbacks = frameQueue;
     frameQueue = [];
     callbacks.forEach((callback) => callback(0));

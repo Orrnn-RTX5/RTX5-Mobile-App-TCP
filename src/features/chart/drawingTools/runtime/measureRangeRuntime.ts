@@ -1,7 +1,46 @@
+// =============================================================================
+// FILE: measureRangeRuntime.ts
+//
+// Drawing tool "Scale", the measure tool (tool id "measure"): a light grey box between two points
+// with a label that shows how far the price moved and how long it took, for example "+12.5000
+// (+0.42%) / 8 bars / 2h".
+//
+// This file is only a JavaScript script stored in a text string. The script runs inside the chart
+// WebView (a small built-in browser that draws the chart with the Lightweight Charts library).
+// drawingTools/runtime/index.ts joins all tool scripts, and plugins/enhancedDrawingToolsString.ts
+// pastes them into the drawing engine. So the script can use the engine's shared helpers (BoxTool,
+// createBoxPrimitive, formatDelta, formatDuration, formatCrosshairPercent, isFiniteNumber).
+//
+// How the user places it: 2 points, using the engine's shared box tool. The first tap sets one
+// corner and a fainter preview box follows the finger, with a live label. The second tap (or
+// lifting the finger after a drag) sets the other corner. What is saved: the 2 points and the box
+// style (fill, border, opacity, label colors).
+//
+// Main parts of the script, in order:
+// - formatMeasurePercent: the price change in percent of the first price. Empty when a price is
+//   missing or the first price is 0 (cannot divide by 0).
+// - formatMeasureBars: how many candles (bars) lie between the two points, for example "8 bars".
+//   Empty when the bar positions are not known.
+// - formatMeasureLabel: joins the parts into one label: price change, percent, bars and time.
+// - normalizeMeasureRangeStyle: fills in default style values (grey, thin solid border) and keeps
+//   numbers inside safe limits. It also accepts older field names (color, width, lineStyle).
+// - registerEnhancedDrawingTool: registers the tool as "measure" with the default name "Scale" and
+//   2 required points. createTool makes a shared BoxTool with grey colors and the label builder
+//   above. createPrimitiveFromRecord redraws a saved box with its label.
+// =============================================================================
+
+// The shape every tool script follows: a tool id plus the script text.
 import type { EnhancedDrawingToolRuntime } from '../types';
 
+/**
+ * Script for the measure ("Scale") drawing tool. It is collected by drawingTools/runtime/index.ts
+ * and runs inside the chart WebView, not in the app itself.
+ */
 export const measureRangeEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
+  // Tool id. It is the same id the script registers, and the id saved with each drawing.
   tool: 'measure',
+  // The JavaScript text sent to the WebView. Lines inside the text cannot hold comments (that
+  // would change what is sent), so the file header above explains its parts.
   script: `
   /**
    * Helper function: formatMeasurePercent.

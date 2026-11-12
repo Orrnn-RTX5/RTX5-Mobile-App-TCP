@@ -1,8 +1,31 @@
+// =============================================================================
+// FILE: chartTradeSheet.ts
+//
+// Small rule functions for the trade controls at the bottom of the chart screen. The chart has a
+// Sell / Lot / Buy row under the chart ("footer trade row"). The lot field in that row can be
+// edited with the keyboard ("footer lot editor"). The chart also has a trade sheet that slides up
+// from the bottom (with SL/TP = stop loss / take profit and other order settings). The sheet has
+// three modes: hidden, collapsed (a compact strip) and expanded (tall). These functions decide,
+// from plain numbers and flags:
+// - where the Sell/Lot/Buy row sits when the keyboard is open (it differs on Android and iPhone);
+// - whether the bottom tab bar, the SL/TP preview lines, the sheet's header, handle, body and
+//   market buy/sell buttons are shown;
+// - what the SL/TP toolbar button does, and when a tap on the chart must not open the chart menu;
+// - how tall the sheet may be in each mode, and how far below the top it must stop.
+// Many values are measured on the screen and can be 0, negative or not a number for one frame, so
+// almost every function first turns bad numbers into 0. No React and no styles here: the chart
+// screen and the chart trade components call these functions, and unit tests check them with
+// sample numbers.
+// =============================================================================
+
 /**
  * Pure resolvers for the chart trade sheet's visibility, height, and tap-menu
  * suppression rules. All input/output is plain data — no React, no styles.
  */
 
+// Inputs for placing the Sell/Lot/Buy row: the platform, whether the lot field has focus or is
+// opening, whether the trade sheet is open, the keyboard height, how much the keyboard covers the
+// row ("dock offset"), and whether the keyboard shrinks the whole screen (Android "resize" mode).
 type FooterTradeRowStateInput = {
   platform: string;
   footerLotEditorFocused: boolean;
@@ -13,6 +36,8 @@ type FooterTradeRowStateInput = {
   keyboardResizesHost?: boolean;
 };
 
+// Inputs for the row's distance from the bottom while the lot field is edited, plus optional gaps
+// per platform (normally the defaults below).
 type FooterTradeDockBottomInput = {
   platform: string;
   footerLotEditorFocused: boolean;
@@ -27,17 +52,20 @@ type FooterTradeDockBottomInput = {
   iosFocusedLotEditorEditGap?: number;
 };
 
+// Inputs for hiding the bottom tab bar while the trade comment field is typed in.
 type ChartTradeInlineInputVisibilityInput = {
   showChartTradeSheet: boolean;
   chartTradeCommentFocused: boolean;
 };
 
+// Inputs for showing the planned trade's SL/TP lines on the chart.
 type ChartTradePreviewVisibilityInput = {
   showChartTradeSheet: boolean;
   chartTradeSheetMode: 'hidden' | 'collapsed' | 'expanded';
   directProtectionActive?: boolean;
 };
 
+// The sheet's mode: hidden, collapsed or expanded. Used by the header, handle and body rules.
 type ChartTradeSheetHeaderVisibilityInput = {
   chartTradeSheetMode: 'hidden' | 'collapsed' | 'expanded';
 };
@@ -50,11 +78,14 @@ type ChartTradeSheetBodyVisibilityInput = {
   chartTradeSheetMode: 'hidden' | 'collapsed' | 'expanded';
 };
 
+// Inputs for showing the sheet's own Sell/Buy buttons.
 type ChartTradeSheetMarketExecutionButtonsVisibilityInput = {
   chartTradeOrderType: string;
   showInlineFooterWhileSheetOpen: boolean;
 };
 
+// Inputs for blocking the chart's tap menu: the active drawing tool, lot field and lot picker
+// state, and an optional "block until" time.
 type ChartTapMenuSuppressionInput = {
   activeTool: string;
   footerLotEditorFocused: boolean;
@@ -64,6 +95,7 @@ type ChartTapMenuSuppressionInput = {
   now?: number;
 };
 
+// Sizes used to work out the tallest the sheet may be.
 type ChartTradeSheetMaxHeightInput = {
   collapsedHeight: number;
   hostHeight: number;
@@ -72,6 +104,7 @@ type ChartTradeSheetMaxHeightInput = {
   bottomInset: number;
 };
 
+// Sizes used when the sheet is drawn in a layer above the app's bottom tab bar (the "portal").
 type ChartTradeSheetPortalHostHeightInput = {
   hostHeight: number;
   bottomTabBarHeight: number;
@@ -79,6 +112,7 @@ type ChartTradeSheetPortalHostHeightInput = {
   portalEnabled: boolean;
 };
 
+// Sizes used to work out the compact sheet height.
 type ChartTradeSheetCollapsedHeightInput = {
   bottomTabBarHeight: number;
   safeAreaBottom: number;
@@ -86,12 +120,14 @@ type ChartTradeSheetCollapsedHeightInput = {
   nonPortalHeight: number;
 };
 
+// Sizes for an old "header lift" setting (now always 0, see below).
 type ChartTradeSheetHeaderLiftInput = {
   topInset: number;
   compactHeaderHeight: number;
   isFullscreen: boolean;
 };
 
+// Sizes used to work out how far below the top the tall sheet must stop.
 type ChartTradeSheetTopInsetInput = {
   isFullscreen: boolean;
   toolbarBottomInset: number;
@@ -100,22 +136,35 @@ type ChartTradeSheetTopInsetInput = {
   hostTopOffset: number;
 };
 
+// The last measured and the newly measured height of the area that holds the sheet, and whether
+// the height must stay fixed for now.
 type ChartTradeSheetHostHeightInput = {
   currentHostHeight: number;
   nextHostHeight: number;
   freezeHostHeight: boolean;
 };
 
+// The sheet's mode and its compact and tallest heights.
 type ChartTradeSheetFrameHeightInput = {
   chartTradeSheetMode: 'hidden' | 'collapsed' | 'expanded';
   collapsedHeight: number;
   maxHeight: number;
 };
 
+/**
+ * Default gaps in screen points: on Android the row sits 12 above the bottom while the lot field
+ * is edited; no extra gap above an Android keyboard; an iPhone edit gap that is kept but no longer
+ * used.
+ */
 export const ANDROID_FOCUSED_LOT_EDITOR_BOTTOM_GAP = 12;
 export const ANDROID_KEYBOARD_OVERLAY_DOCK_GAP = 0;
 export const IOS_FOCUSED_LOT_EDITOR_EDIT_GAP = 45;
 
+/**
+ * Decides how the Sell/Lot/Buy row behaves while the lot field is edited. Returns: whether to
+ * mount a separate floating row, whether it is visible now, and how many points to lift it so the
+ * keyboard does not cover it.
+ */
 export function resolveFooterTradeRowState({
   platform,
   footerLotEditorFocused,
@@ -125,17 +174,24 @@ export function resolveFooterTradeRowState({
   keyboardDockOffset,
   keyboardResizesHost = false,
 }: FooterTradeRowStateInput) {
+  // On Android the normal row stays in place and moves with the keyboard itself, so no floating
+  // copy.
   const shouldUseInlineFooterForAndroidLotEditor = platform === 'android';
+  // A floating row is used only while the lot field has focus, the trade sheet is closed, and the
+  // phone is not Android.
   const shouldMountFloatingFooterTradeRow =
     footerLotEditorFocused &&
     !showChartTradeSheet &&
     !shouldUseInlineFooterForAndroidLotEditor;
+  // Clean the measured numbers: anything not positive counts as 0.
   const resolvedKeyboardDockOffset =
     keyboardDockOffset > 0 ? Math.max(0, keyboardDockOffset) : 0;
   const resolvedKeyboardVisibleHeight =
     Number.isFinite(keyboardVisibleHeight) && keyboardVisibleHeight > 0
       ? keyboardVisibleHeight
       : 0;
+  // The floating row shows at once on iPhone; on Android it would wait until the keyboard is
+  // measured.
   const isFloatingFooterTradeRowVisible =
     shouldMountFloatingFooterTradeRow &&
     (
@@ -143,6 +199,8 @@ export function resolveFooterTradeRowState({
       resolvedKeyboardDockOffset > 0 ||
       resolvedKeyboardVisibleHeight > 0
     );
+  // How far up to move the row: the measured overlap, or on iPhone the keyboard height if the
+  // overlap is not measured yet.
   // iOS often reports keyboard height a frame before dock-anchor geometry.
   // Prefer measured dock overlap; fall back to keyboard height so Sell/Lot/Buy
   // still lifts instead of sitting under the keyboard at bottom: 0.
@@ -150,6 +208,8 @@ export function resolveFooterTradeRowState({
     resolvedKeyboardDockOffset > 0
       ? resolvedKeyboardDockOffset
       : (platform === 'ios' ? resolvedKeyboardVisibleHeight : 0);
+  // Lift only a visible floating row, and not on Android when the keyboard already shrinks the
+  // screen.
   const footerTradeRowKeyboardOffset =
     isFloatingFooterTradeRowVisible &&
     measuredKeyboardLift > 0 &&
@@ -161,6 +221,7 @@ export function resolveFooterTradeRowState({
   void footerLotEditorOpening;
   void keyboardResizesHost;
 
+  // The three results for the chart screen.
   return {
     shouldMountFloatingFooterTradeRow,
     isFloatingFooterTradeRowVisible,
@@ -168,6 +229,9 @@ export function resolveFooterTradeRowState({
   };
 }
 
+/**
+ * How many points above the bottom the floating Sell/Lot/Buy row should sit.
+ */
 export function resolveFooterTradeDockBottom({
   platform,
   footerLotEditorFocused,
@@ -181,10 +245,12 @@ export function resolveFooterTradeDockBottom({
   androidKeyboardOverlayDockGap = ANDROID_KEYBOARD_OVERLAY_DOCK_GAP,
   iosFocusedLotEditorEditGap = IOS_FOCUSED_LOT_EDITOR_EDIT_GAP,
 }: FooterTradeDockBottomInput) {
+  // No floating row, or the row is part of the normal layout: no offset needed.
   if (!showFloatingFooterTradeRow || showInlineFooterDock) {
     return 0;
   }
 
+  // Clean the measured numbers: anything not positive counts as 0.
   const normalizedKeyboardOffset =
     Number.isFinite(footerTradeRowKeyboardOffset) && footerTradeRowKeyboardOffset > 0
       ? footerTradeRowKeyboardOffset
@@ -198,7 +264,10 @@ export function resolveFooterTradeDockBottom({
       ? footerKeyboardAvoidanceOffset
       : 0;
 
+  // Android while the lot field is edited.
   if (platform === 'android' && footerLotEditorFocused) {
+    // The keyboard floats over the screen (it does not shrink it): lift the row by the largest
+    // known keyboard measure, minus the optional gap.
     if (!keyboardResizesHost) {
       const overlayKeyboardLift = Math.max(
         normalizedKeyboardOffset,
@@ -209,9 +278,12 @@ export function resolveFooterTradeDockBottom({
         return Math.max(0, overlayKeyboardLift - Math.max(0, androidKeyboardOverlayDockGap));
       }
     }
+    // Otherwise (the screen already shrinks, or nothing is measured yet) keep a small fixed gap.
     return Math.max(0, androidFocusedLotEditorBottomGap);
   }
 
+  // iPhone: lift by the measured overlap, or by the keyboard height while the overlap is still
+  // unknown.
   if (platform === 'ios') {
     void iosFocusedLotEditorEditGap;
     // Prefer measured dock offset; fall back to keyboard height so the trade
@@ -222,9 +294,14 @@ export function resolveFooterTradeDockBottom({
     return Math.max(0, iosLift);
   }
 
+  // Other platforms: lift by the measured overlap.
   return normalizedKeyboardOffset;
 }
 
+/**
+ * Hide the bottom tab bar while the trade sheet is open and the user types in its comment field,
+ * so the keyboard has room.
+ */
 export function shouldHideChartTabBarForTradeInput({
   showChartTradeSheet,
   chartTradeCommentFocused,
@@ -232,6 +309,10 @@ export function shouldHideChartTabBarForTradeInput({
   return showChartTradeSheet && chartTradeCommentFocused;
 }
 
+/**
+ * Show the planned trade's SL/TP lines on the chart when SL/TP editing on the chart is active, or
+ * when the trade sheet is open in its compact mode (the chart is still visible above it).
+ */
 export function shouldShowChartTradePreviewOnChart({
   showChartTradeSheet,
   chartTradeSheetMode,
@@ -243,6 +324,8 @@ export function shouldShowChartTradePreviewOnChart({
   );
 }
 
+// What the SL/TP toolbar button does: close the sheet when it is open, otherwise open it in
+// compact mode.
 /** The official toolbar control alternates one compact open with one close. */
 export function resolveChartSltpToolbarTapMode(
   showChartTradeSheet: boolean,
@@ -250,6 +333,9 @@ export function resolveChartSltpToolbarTapMode(
   return showChartTradeSheet ? 'hidden' : 'collapsed';
 }
 
+/**
+ * True when a tap on the chart must not open the chart's tap menu.
+ */
 export function shouldSuppressChartTapMenu({
   activeTool,
   footerLotEditorFocused,
@@ -258,16 +344,21 @@ export function shouldSuppressChartTapMenu({
   suppressUntil,
   now,
 }: ChartTapMenuSuppressionInput) {
+  // Use the given time (tests pass one) or the real clock.
   const resolvedNow =
     typeof now === 'number' && Number.isFinite(now)
       ? now
       : Date.now();
+  // The "block until" time; missing means no block.
   const resolvedSuppressUntil =
     typeof suppressUntil === 'number' && Number.isFinite(suppressUntil)
       ? suppressUntil
       : 0;
+  // A real drawing tool is picked: the tap is meant for drawing.
   const drawingToolSelected = activeTool !== 'none' && activeTool !== 'crosshair';
 
+  // Block the menu while drawing, while the lot field is focused or opening, while the lot picker
+  // is open, or until the "block until" time has passed.
   return (
     drawingToolSelected ||
     footerLotEditorFocused ||
@@ -277,6 +368,10 @@ export function shouldSuppressChartTapMenu({
   );
 }
 
+/**
+ * The tallest the trade sheet may be: the space between the top limit and the bottom, but never
+ * less than the compact height.
+ */
 export function resolveChartTradeSheetMaxHeight({
   collapsedHeight,
   hostHeight,
@@ -284,6 +379,7 @@ export function resolveChartTradeSheetMaxHeight({
   headerLift,
   bottomInset,
 }: ChartTradeSheetMaxHeightInput) {
+  // Clean every size: anything not positive counts as 0.
   const normalizedCollapsedHeight =
     Number.isFinite(collapsedHeight) && collapsedHeight > 0
       ? collapsedHeight
@@ -305,12 +401,15 @@ export function resolveChartTradeSheetMaxHeight({
       ? bottomInset
       : 0;
 
+  // Free height plus the header lift, and at least the compact height.
   return Math.max(
     normalizedCollapsedHeight,
     normalizedHostHeight - normalizedTopInset - normalizedBottomInset + normalizedHeaderLift,
   );
 }
 
+// The height of the area the sheet may use. When the sheet is drawn in the layer above the app's
+// bottom tab bar, that area also includes the tab bar (without the phone's system bar area).
 /**
  * Extends a compact Chart-owned sheet through app-tab pixels only. The portal
  * itself stops at the system safe-area boundary, so expanded top geometry does
@@ -325,10 +424,12 @@ export function resolveChartTradeSheetPortalHostHeight({
   const normalizedHostHeight = Number.isFinite(hostHeight) && hostHeight > 0
     ? hostHeight
     : 0;
+  // Normal drawing (full-screen chart): just the measured area.
   if (!portalEnabled) {
     return normalizedHostHeight;
   }
 
+  // Add the tab bar part that the sheet covers.
   return normalizedHostHeight + resolveChartTradeSheetCollapsedHeight({
     bottomTabBarHeight,
     safeAreaBottom,
@@ -337,6 +438,7 @@ export function resolveChartTradeSheetPortalHostHeight({
   });
 }
 
+// The height of the compact sheet.
 /**
  * The normal compact sheet replaces only the app-owned bottom-menu pixels.
  * Its portal stops above the system navigation safe area, so using the same
@@ -349,6 +451,7 @@ export function resolveChartTradeSheetCollapsedHeight({
   portalEnabled,
   nonPortalHeight,
 }: ChartTradeSheetCollapsedHeightInput) {
+  // Without the layer (full-screen chart), use the fixed height given by the caller.
   const normalizedNonPortalHeight = Number.isFinite(nonPortalHeight) && nonPortalHeight > 0
     ? nonPortalHeight
     : 0;
@@ -356,6 +459,8 @@ export function resolveChartTradeSheetCollapsedHeight({
     return normalizedNonPortalHeight;
   }
 
+  // With the layer, the compact sheet takes exactly the place of the app's bottom tab bar, minus
+  // the phone's system bar area at the very bottom.
   const normalizedTabBarHeight = Number.isFinite(bottomTabBarHeight) && bottomTabBarHeight > 0
     ? bottomTabBarHeight
     : 0;
@@ -365,6 +470,10 @@ export function resolveChartTradeSheetCollapsedHeight({
   return Math.max(0, normalizedTabBarHeight - normalizedSafeAreaBottom);
 }
 
+/**
+ * Always 0 now. The top limit already keeps the tall sheet below the toolbar; an extra lift would
+ * let it slide into the chart header.
+ */
 export function resolveChartTradeSheetHeaderLift(input: ChartTradeSheetHeaderLiftInput) {
   void input;
   // The expanded sheet now reserves its toolbar boundary through topInset.
@@ -372,6 +481,10 @@ export function resolveChartTradeSheetHeaderLift(input: ChartTradeSheetHeaderLif
   return 0;
 }
 
+/**
+ * How far below the top of its area the tall sheet must stop: below the full-screen toolbar, below
+ * the part of the chart header that overlaps the area, plus a small gap.
+ */
 export function resolveChartTradeSheetTopInset({
   isFullscreen,
   toolbarBottomInset,
@@ -379,6 +492,7 @@ export function resolveChartTradeSheetTopInset({
   compactHeaderHeight,
   hostTopOffset,
 }: ChartTradeSheetTopInsetInput) {
+  // Clean every size: anything not positive counts as 0.
   const normalizedToolbarBottomInset =
     Number.isFinite(toolbarBottomInset) && toolbarBottomInset > 0
       ? toolbarBottomInset
@@ -395,6 +509,8 @@ export function resolveChartTradeSheetTopInset({
     Number.isFinite(hostTopOffset) && hostTopOffset > 0
       ? hostTopOffset
       : 0;
+  // In the normal (not full-screen) chart, the header may reach into the sheet's area; keep clear
+  // of that part.
   const compactHostOverlapInset =
     !isFullscreen
       ? Math.max(0, normalizedCompactHeaderHeight - normalizedHostTopOffset)
@@ -403,6 +519,9 @@ export function resolveChartTradeSheetTopInset({
   return normalizedToolbarBottomInset + compactHostOverlapInset + normalizedTopGap;
 }
 
+/**
+ * Chooses the height to remember for the area that holds the sheet after a new measurement.
+ */
 export function resolveChartTradeSheetHostHeight({
   currentHostHeight,
   nextHostHeight,
@@ -417,22 +536,30 @@ export function resolveChartTradeSheetHostHeight({
       ? nextHostHeight
       : 0;
 
+  // The new measurement is not usable: keep the old height.
   if (normalizedNextHeight <= 0) {
     return normalizedCurrentHeight;
   }
 
+  // While the user types (keyboard open), the area shrinks; keep the old height so the sheet does
+  // not jump.
   if (freezeHostHeight && normalizedCurrentHeight > 0) {
     return normalizedCurrentHeight;
   }
 
+  // Otherwise take the new height.
   return normalizedNextHeight;
 }
 
+/**
+ * The height of the sheet's frame for its current mode.
+ */
 export function resolveChartTradeSheetFrameHeight({
   chartTradeSheetMode,
   collapsedHeight,
   maxHeight,
 }: ChartTradeSheetFrameHeightInput) {
+  // Clean both sizes: anything not positive counts as 0.
   const normalizedCollapsedHeight =
     Number.isFinite(collapsedHeight) && collapsedHeight > 0
       ? collapsedHeight
@@ -442,33 +569,48 @@ export function resolveChartTradeSheetFrameHeight({
       ? maxHeight
       : 0;
 
+  // Compact mode: the compact height, but never taller than the tallest allowed.
   if (chartTradeSheetMode === 'collapsed') {
     return normalizedMaxHeight > 0
       ? Math.min(normalizedMaxHeight, normalizedCollapsedHeight)
       : normalizedCollapsedHeight;
   }
 
+  // Expanded (and hidden) mode: the tallest allowed, at least the compact height.
   return Math.max(normalizedCollapsedHeight, normalizedMaxHeight);
 }
 
+/**
+ * The small header is shown in hidden and compact mode, not in expanded mode.
+ */
 export function shouldShowChartTradeSheetHeader({
   chartTradeSheetMode,
 }: ChartTradeSheetHeaderVisibilityInput) {
   return chartTradeSheetMode !== 'expanded';
 }
 
+/**
+ * The drag handle is shown whenever the sheet is open (compact or expanded).
+ */
 export function shouldShowChartTradeSheetHandle({
   chartTradeSheetMode,
 }: ChartTradeSheetHandleVisibilityInput) {
   return chartTradeSheetMode !== 'hidden';
 }
 
+/**
+ * The full order form is built only in expanded mode.
+ */
 export function shouldRenderChartTradeSheetBody({
   chartTradeSheetMode,
 }: ChartTradeSheetBodyVisibilityInput) {
   return chartTradeSheetMode === 'expanded';
 }
 
+/**
+ * Show the sheet's own Sell/Buy buttons unless the order is a market order and the normal
+ * Sell/Lot/Buy row is already shown next to the open sheet (no need for two sets of buttons).
+ */
 export function shouldShowChartTradeSheetMarketExecutionButtons({
   chartTradeOrderType,
   showInlineFooterWhileSheetOpen,

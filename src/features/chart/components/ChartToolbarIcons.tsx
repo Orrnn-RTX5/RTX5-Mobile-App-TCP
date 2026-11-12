@@ -1,3 +1,19 @@
+// =============================================================================
+// FILE: ChartToolbarIcons.tsx
+//
+// Small vector icons (SVG) used around the chart. Each icon is a tiny component that takes a color
+// (and sometimes a size) and draws lines, circles and shapes in a fixed 24, 28 or 20 unit box. SVG
+// = vector drawing, so the icons stay sharp at any size. Groups of icons, in order:
+// - Chart header icons: trade clock (show trades / SL-TP), one-click trading lightning, crosshair.
+// - Drawing tool icons (28 unit box, 26 points on screen): trend line, horizontal / vertical
+//   lines, rays, channels, positions, Fibonacci, brush, shapes, text, measure, magnet, zoom, lock,
+//   hide, trash, layers, candles, undo / redo, pitchfork, Gann fan, Elliott wave, XABCD and
+//   others. The drawing tool definitions (drawingTools folder) and the Objects list use them.
+// - Radial menu icons (20 unit box, 18 points on screen): objects, shapes, pencil, settings, plus,
+//   one-click and indicators, used by the round tap menu and the drawing sidebar "+" button.
+// SL / TP = stop loss / take profit. Fibonacci = levels traders draw between two prices.
+// =============================================================================
+
 /**
  * Chart Feature UI: ChartToolbarIcons
  * 
@@ -6,13 +22,19 @@
  */
 
 import React from 'react';
+// SVG drawing parts: Path (free shape), Circle, Rect (box), Line, Polyline (connected lines).
 import Svg, { Path, Circle, Rect, Line, Polyline, G, Defs, LinearGradient, Stop } from 'react-native-svg';
 
+// Default size of icons in the chart header.
 export const CHART_HEADER_ICON_SIZE = 22;
 // Pencil and menu-dot font glyphs need a smaller size to visually balance
 // with the crosshair and clock SVGs in the header.
 export const CHART_HEADER_GLYPH_SIZE = 18;
 
+/**
+ * Clock icon in the chart header: a ring split in two halves with clock hands. Blue when its
+ * feature is on (active).
+ */
 export const TvTradeClock = ({
   color = '#0F172A',
   size = CHART_HEADER_ICON_SIZE,
@@ -22,6 +44,7 @@ export const TvTradeClock = ({
   size?: number;
   active?: boolean;
 }) => {
+  // Use blue when active, otherwise the given color.
   const iconColor = active ? '#2962FF' : color;
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
@@ -47,8 +70,12 @@ export const TvTradeClock = ({
   );
 };
 
+// Older name for the same clock icon, kept so other code can still use it.
 export const TvSlTpIcon = TvTradeClock;
 
+/**
+ * Lightning icon for one-click trading in the chart header. Blue when one-click trading is on.
+ */
 export const TvOneClick = ({
   color,
   size = CHART_HEADER_ICON_SIZE,
@@ -61,6 +88,7 @@ export const TvOneClick = ({
   const iconColor = active ? '#2962FF' : color;
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      {/* The filled lightning bolt. */}
       <Path
         d="M13.6 2.6L5.6 13.4H11.7L10.4 21.4L18.4 10.6H12.3L13.6 2.6Z"
         fill={iconColor}
@@ -73,8 +101,12 @@ export const TvOneClick = ({
   );
 };
 
+/**
+ * Crosshair icon (the cross that shows price and time under the finger).
+ */
 export const TvCrosshair = ({ color, size = 26, strokeWidth = 2, active = false }: { color: string; size?: number; strokeWidth?: number; active?: boolean }) => (
   <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    {/* When active: a full cross with small arrow heads on all four ends. */}
     {active ? (
       <Path
         d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"
@@ -83,6 +115,7 @@ export const TvCrosshair = ({ color, size = 26, strokeWidth = 2, active = false 
         strokeLinecap="round"
         strokeLinejoin="round"
       />
+    // When not active: four short lines with a gap and a dot in the middle.
     ) : (
       <>
         <Path
@@ -97,6 +130,9 @@ export const TvCrosshair = ({ color, size = 26, strokeWidth = 2, active = false 
   </Svg>
 );
 
+/**
+ * Trend line tool: a slanted line with a dot at each end.
+ */
 export const TvTrendLine = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Line x1="7" y1="21" x2="21" y2="7" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
@@ -105,6 +141,9 @@ export const TvTrendLine = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Horizontal line tool: a flat line with a dot in the middle.
+ */
 export const TvHorizontalLine = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Line x1="5" y1="14" x2="23" y2="14" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
@@ -112,6 +151,9 @@ export const TvHorizontalLine = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Horizontal ray tool: a flat line that starts at a dot and ends with an arrow to the right.
+ */
 export const TvHorizontalRay = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Line x1="7" y1="14" x2="22" y2="14" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
@@ -120,6 +162,9 @@ export const TvHorizontalRay = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Vertical line tool: an up-down line with a dot in the middle.
+ */
 export const TvVerticalLine = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Line x1="14" y1="5" x2="14" y2="23" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
@@ -127,6 +172,9 @@ export const TvVerticalLine = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Ray tool: a slanted line from a dot, with an arrow at the far end.
+ */
 export const TvRay = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Line x1="7" y1="20" x2="20" y2="8" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
@@ -135,6 +183,9 @@ export const TvRay = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Extended line tool: a slanted line with arrows at both ends and two dots on it.
+ */
 export const TvExtendedLine = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Line x1="5" y1="21" x2="23" y2="7" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
@@ -145,6 +196,9 @@ export const TvExtendedLine = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Arrow marker tool: a slanted arrow pointing up and right.
+ */
 export const TvArrowMarker = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Line x1="7" y1="21" x2="20" y2="8" stroke={color} strokeWidth="1.7" strokeLinecap="round" />
@@ -153,6 +207,9 @@ export const TvArrowMarker = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Parallel channel tool: two parallel slanted lines with a dashed middle line and three dots.
+ */
 export const TvParallelChannel = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Path d="M7 19l11-11" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
@@ -164,6 +221,9 @@ export const TvParallelChannel = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Short position tool: a box split in two with a down arrow (a sell trade plan).
+ */
 export const TvShortPosition = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Rect x="9" y="7" width="10" height="14" rx="1" stroke={color} strokeWidth="1.5" />
@@ -172,6 +232,10 @@ export const TvShortPosition = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Fibonacci retracement tool: three horizontal levels (top and bottom dashed) joined by a dashed
+ * line.
+ */
 export const TvFib = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Line x1="6" y1="8" x2="22" y2="8" stroke={color} strokeWidth="1.5" strokeDasharray="2 2" />
@@ -183,6 +247,9 @@ export const TvFib = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Fibonacci extension tool: four levels with a dashed slanted line from the top to the bottom.
+ */
 export const TvFibExtension = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Line x1="6" y1="8" x2="22" y2="8" stroke={color} strokeWidth="1.4" />
@@ -195,6 +262,9 @@ export const TvFibExtension = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Paint brush icon, used by the highlight box tool.
+ */
 export const TvBrush = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Path d="M18.5 5.5c1 1 2.5 3.5 1 5l-5.5 5.5c-2 2-5 3.5-7.5 3.5 0-2 1.5-5 3.5-7.5l5.5-5.5c1.5-1.5 4-2 5-1z" stroke={color} strokeWidth="1.5" strokeLinejoin="round" />
@@ -202,8 +272,12 @@ export const TvBrush = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Freehand drawing tool: a wavy line with a small pen tip.
+ */
 export const TvFreehandBrush = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
+    {/* The wavy line drawn by the pen. */}
     <Path
       d="M5.5 18.5c2.2-4 4.2-5.4 6-4.2 1.8 1.2 1.4 4.6 4 4.9 2.4.3 4.2-2.1 6.8-7.2"
       stroke={color}
@@ -211,11 +285,15 @@ export const TvFreehandBrush = ({ color }: { color: string }) => (
       strokeLinecap="round"
       strokeLinejoin="round"
     />
+    {/* The pen body and its tip. */}
     <Path d="M18.6 5.6l3.8 3.8-4.2 4.2-3.8-3.8 4.2-4.2z" stroke={color} strokeWidth="1.4" strokeLinejoin="round" />
     <Path d="M15 10.2l-1.6 4.4 4.4-1.6" stroke={color} strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
   </Svg>
 );
 
+/**
+ * Rectangle tool: a box with a light fill inside and dots on two corners.
+ */
 export const TvRectangle = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Rect x="6" y="8" width="16" height="12" rx="1.5" stroke={color} strokeWidth="1.5" />
@@ -225,6 +303,9 @@ export const TvRectangle = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Ellipse tool: a lightly filled oval with a dot on each side.
+ */
 export const TvEllipse = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Path
@@ -239,6 +320,9 @@ export const TvEllipse = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Patterns tool: a zig-zag line with a dot on every point.
+ */
 export const TvPatterns = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Polyline points="7,21 11,8 14,18 18,10 21,21" stroke={color} strokeWidth="1.5" strokeLinejoin="round" />
@@ -250,6 +334,10 @@ export const TvPatterns = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Prediction icon: a box split in two with a short line in the middle. Used by the long position
+ * tool (a buy trade plan).
+ */
 export const TvPrediction = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Rect x="9" y="7" width="10" height="14" rx="1" stroke={color} strokeWidth="1.5" />
@@ -258,11 +346,16 @@ export const TvPrediction = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Take profit / stop loss icon: two level lines, a blue up arrow (profit) and a red down arrow
+ * (loss).
+ */
 export const TvTpSl = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Path d="M8 9h10" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
     <Path d="M8 19h10" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
     <Path d="M14 6v16" stroke={color} strokeWidth="1.1" strokeLinecap="round" strokeDasharray="2 2" opacity="0.35" />
+    {/* Fixed colors: blue for the take profit level, red for the stop loss level. */}
     <Circle cx="8" cy="9" r="1.6" fill="#2962FF" />
     <Circle cx="8" cy="19" r="1.6" fill="#F23645" />
     <Path d="M20 12V6M20 6l-2.5 2.5M20 6l2.5 2.5" stroke="#2962FF" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
@@ -270,6 +363,9 @@ export const TvTpSl = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Smiley face icon, used by the sticker tool.
+ */
 export const TvSmiley = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Circle cx="14" cy="14" r="8" stroke={color} strokeWidth="1.5" />
@@ -279,12 +375,18 @@ export const TvSmiley = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Text tool: a large letter T.
+ */
 export const TvText = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Path d="M6 7h16M14 7v15M11 22h6M6 7v3M22 7v3" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
   </Svg>
 );
 
+/**
+ * Measure tool: a tilted ruler with tick marks.
+ */
 export const TvMeasure = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Rect x="5" y="8" width="18" height="12" rx="2" transform="rotate(-30 5 8)" stroke={color} strokeWidth="1.5" />
@@ -294,6 +396,9 @@ export const TvMeasure = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Magnet mode icon: a U-shaped magnet. In magnet mode new points snap to candle prices.
+ */
 export const TvMagnet = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Path d="M8 7v7c0 3.314 2.686 6 6 6s6-2.686 6-6V7" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
@@ -304,6 +409,9 @@ export const TvMagnet = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Zoom icon: a magnifying glass with a plus sign.
+ */
 export const TvZoom = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Circle cx="12" cy="12" r="6" stroke={color} strokeWidth="1.5" />
@@ -313,6 +421,9 @@ export const TvZoom = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Pencil icon.
+ */
 export const TvPencil = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Path d="M19.5 5.5l3 3-13 13-4.5 1 1-4.5 13-13z" stroke={color} strokeWidth="1.5" strokeLinejoin="round" />
@@ -320,6 +431,9 @@ export const TvPencil = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Lock icon: a padlock. Used for "lock all drawings" (drawings cannot be moved).
+ */
 export const TvLock = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Rect x="7" y="12" width="14" height="10" rx="2" stroke={color} strokeWidth="1.5" />
@@ -328,6 +442,10 @@ export const TvLock = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * "Stay in drawing mode" icon: a pencil with a small padlock. When on, the tool stays selected
+ * after one drawing.
+ */
 export const TvStayInDrawingMode = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Path d="M16 5l4 4-8 8-4 1 1-4 8-8z" stroke={color} strokeWidth="1.5" strokeLinejoin="round" />
@@ -337,6 +455,9 @@ export const TvStayInDrawingMode = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Hide icon: an eye with a small brush. Used for "hide all drawings".
+ */
 export const TvHide = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Path d="M4 13c0 0 4-6 10-6s10 6 10 6-3 5-7.5 5.8" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
@@ -346,12 +467,19 @@ export const TvHide = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Trash can icon. Used for "remove all drawings".
+ */
 export const TvTrash = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Path d="M5 8h18M11 5h6M8 8v14a2 2 0 002 2h8a2 2 0 002-2V8M12 12v6M16 12v6" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
   </Svg>
 );
 
+/**
+ * Layers icon: three stacked flat sheets. Used for "Objects" (the list of drawings and
+ * indicators).
+ */
 export const TvLayers = ({ color, size = 26 }: { color: string; size?: number }) => (
   <Svg width={size} height={size} viewBox="0 0 28 28" fill="none">
     <Path d="M14 6l-8 4 8 4 8-4-8-4z" stroke={color} strokeWidth="1.5" strokeLinejoin="round" />
@@ -359,6 +487,9 @@ export const TvLayers = ({ color, size = 26 }: { color: string; size?: number })
   </Svg>
 );
 
+/**
+ * Candles icon: two candlesticks, each a box with a wick above and below.
+ */
 export const TvCandles = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Rect x="8" y="10" width="4" height="8" rx="0.5" stroke={color} strokeWidth="1.5" />
@@ -370,6 +501,9 @@ export const TvCandles = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * "fx" letters icon. Used for "Select symbol" in the radial menu.
+ */
 export const TvFx = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Path d="M9 20V14M9 14h3M9 14C9 8 13 8 13 8" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
@@ -377,9 +511,11 @@ export const TvFx = ({ color }: { color: string }) => (
   </Svg>
 );
 
+// Tile windows icon (split the chart into two windows), used in the radial menu.
 /** MT5-style chart-window layout icon: two offset, overlapping panes. */
 export const TvTileWindows = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
+    {/* The back window: an open frame behind. */}
     <Path
       d="M6 18V7h14v3M6 18h3"
       stroke={color}
@@ -387,10 +523,14 @@ export const TvTileWindows = ({ color }: { color: string }) => (
       strokeLinecap="round"
       strokeLinejoin="round"
     />
+    {/* The front window: a full box in front. */}
     <Rect x="9" y="10" width="13" height="11" rx="0.8" stroke={color} strokeWidth="1.6" />
   </Svg>
 );
 
+/**
+ * Grid icon: four small squares in a 2 by 2 grid.
+ */
 export const TvGrid4 = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Rect x="6" y="6" width="6" height="6" rx="1" stroke={color} strokeWidth="1.5" />
@@ -400,6 +540,9 @@ export const TvGrid4 = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Undo icon: an arrow turning back to the left.
+ */
 export const TvUndo = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Path d="M10 10l-4 4 4 4" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
@@ -407,6 +550,9 @@ export const TvUndo = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Redo icon: an arrow turning to the right.
+ */
 export const TvRedo = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Path d="M18 10l4 4-4 4" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
@@ -414,12 +560,18 @@ export const TvRedo = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * A plain square outline.
+ */
 export const TvSaveSquare = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Rect x="7" y="7" width="14" height="14" rx="2" stroke={color} strokeWidth="1.5" />
   </Svg>
 );
 
+/**
+ * Pitchfork tool (Andrews' pitchfork): a fork shape with three prongs and a handle.
+ */
 export const TvPitchfork = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Path d="M12 9V8c0-1.1.9-2 2-2s2 .9 2 2v1" stroke={color} strokeWidth="1.5" />
@@ -430,6 +582,9 @@ export const TvPitchfork = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Gann fan tool: several lines fanning out from one corner point at different angles.
+ */
 export const TvGannFan = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Path d="M7 21H23" stroke={color} strokeWidth="1.3" />
@@ -443,6 +598,9 @@ export const TvGannFan = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Regression channel tool: a solid middle line between two dashed lines, with scattered dots.
+ */
 export const TvRegressionChannel = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Path d="M6 9L22 5" stroke={color} strokeWidth="1.2" strokeDasharray="2 2" opacity={0.7} />
@@ -455,8 +613,12 @@ export const TvRegressionChannel = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Elliott wave tool: a rising zig-zag line with a dot at each turn.
+ */
 export const TvElliottWave = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
+    {/* The wave line, then a dot on each turning point. */}
     <Polyline
       points="5,20 9,13 12,16 17,7 20,10 23,4"
       stroke={color}
@@ -473,8 +635,12 @@ export const TvElliottWave = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * XABCD pattern tool: a zig-zag of five points with dashed lines joining some of them.
+ */
 export const TvXabcd = ({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
+    {/* The zig-zag through the five points X, A, B, C, D. */}
     <Polyline
       points="5,7 12,21 17,9 21,19 24,6"
       stroke={color}
@@ -483,6 +649,7 @@ export const TvXabcd = ({ color }: { color: string }) => (
       strokeLinejoin="round"
       fill="none"
     />
+    {/* Faint dashed lines between the pattern points, then a dot on each point. */}
     <Path d="M5 7L17 9" stroke={color} strokeWidth="1" strokeDasharray="2 2" opacity={0.6} />
     <Path d="M17 9L24 6" stroke={color} strokeWidth="1" strokeDasharray="2 2" opacity={0.6} />
     <Circle cx="5" cy="7" r="1.4" fill={color} />
@@ -493,8 +660,12 @@ export const TvXabcd = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Radial menu icon for Objects: three stacked layers, drawn smaller and thinner.
+ */
 export const TvRadialObjects = ({ color }: { color: string }) => (
   <Svg width="18" height="18" viewBox="0 0 20 20" fill="none">
+    {/* Top layer (a flat diamond). */}
     <Path
       d="M10 3.6L4.1 6.8L10 10L15.9 6.8L10 3.6Z"
       stroke={color}
@@ -502,6 +673,7 @@ export const TvRadialObjects = ({ color }: { color: string }) => (
       strokeLinejoin="round"
       fill="none"
     />
+    {/* Middle layer edge. */}
     <Path
       d="M4.6 10.2L10 13.2L15.4 10.2"
       stroke={color}
@@ -510,6 +682,7 @@ export const TvRadialObjects = ({ color }: { color: string }) => (
       strokeLinejoin="round"
       fill="none"
     />
+    {/* Bottom layer edge. */}
     <Path
       d="M4.6 13.5L10 16.4L15.4 13.5"
       stroke={color}
@@ -521,8 +694,12 @@ export const TvRadialObjects = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Radial menu icon for shapes: a bracket, a circle and a triangle.
+ */
 export const TvRadialShapes = ({ color }: { color: string }) => (
   <Svg width="18" height="18" viewBox="0 0 20 20" fill="none">
+    {/* Left bracket. */}
     <Path
       d="M6 3.5 H2.5 V16.5 H6"
       stroke={color}
@@ -531,6 +708,7 @@ export const TvRadialShapes = ({ color }: { color: string }) => (
       strokeLinejoin="round"
       fill="none"
     />
+    {/* Circle at the top right. */}
     <Circle
       cx="13"
       cy="7"
@@ -539,6 +717,7 @@ export const TvRadialShapes = ({ color }: { color: string }) => (
       strokeWidth="1.35"
       fill="none"
     />
+    {/* Triangle at the bottom right. */}
     <Path
       d="M13 10 L8 17 L18 17 Z"
       stroke={color}
@@ -549,8 +728,12 @@ export const TvRadialShapes = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Radial menu icon for Drawing tools: a pencil.
+ */
 export const TvRadialPencil = ({ color }: { color: string }) => (
   <Svg width="18" height="18" viewBox="0 0 20 20" fill="none">
+    {/* Pencil body and tip. */}
     <Path
       d="M5 13.9L4.2 16L6.3 15.2L14.8 6.7L13.5 5.4L5 13.9Z"
       stroke={color}
@@ -559,6 +742,7 @@ export const TvRadialPencil = ({ color }: { color: string }) => (
       strokeLinejoin="round"
       fill="none"
     />
+    {/* Eraser end at the top of the pencil. */}
     <Path
       d="M12.7 4.8L14 3.5C14.5 3 15.2 3 15.7 3.5L16.7 4.5C17.2 5 17.2 5.7 16.7 6.2L15.4 7.5"
       stroke={color}
@@ -567,6 +751,7 @@ export const TvRadialPencil = ({ color }: { color: string }) => (
       strokeLinejoin="round"
       fill="none"
     />
+    {/* Line that separates the eraser from the body. */}
     <Path
       d="M11.9 6.9L15.2 10.2"
       stroke={color}
@@ -577,17 +762,26 @@ export const TvRadialPencil = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Radial menu settings icon: three slider lines, each with a round knob.
+ */
 export const TvRadialSettings = ({ color }: { color: string }) => (
   <Svg width="18" height="18" viewBox="0 0 20 20" fill="none">
+    {/* The three slider lines. */}
     <Line x1="3.5" y1="5.5" x2="16.5" y2="5.5" stroke={color} strokeWidth="1.4" strokeLinecap="round" />
     <Line x1="3.5" y1="10" x2="16.5" y2="10" stroke={color} strokeWidth="1.4" strokeLinecap="round" />
     <Line x1="3.5" y1="14.5" x2="16.5" y2="14.5" stroke={color} strokeWidth="1.4" strokeLinecap="round" />
+    {/* The white knobs on the sliders. */}
     <Circle cx="7.5" cy="5.5" r="1.6" fill="#FFFFFF" stroke={color} strokeWidth="1.3" />
     <Circle cx="12.5" cy="10" r="1.6" fill="#FFFFFF" stroke={color} strokeWidth="1.3" />
     <Circle cx="8.5" cy="14.5" r="1.6" fill="#FFFFFF" stroke={color} strokeWidth="1.3" />
   </Svg>
 );
 
+/**
+ * Plus icon used on the blue "+" button of the drawing sidebar. It is drawn from short line pieces
+ * that together make a plus sign.
+ */
 export const TvRadialPlus = ({ color }: { color: string }) => (
   <Svg width="18" height="18" viewBox="0 0 20 20" fill="none">
     <Line x1="10" y1="3.6" x2="10" y2="7.4" stroke={color} strokeWidth="1.4" strokeLinecap="round" />
@@ -599,6 +793,9 @@ export const TvRadialPlus = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Radial menu one-click trading icon: an outlined lightning bolt.
+ */
 export const TvRadialOneClick = ({ color }: { color: string }) => (
   <Svg width="18" height="18" viewBox="0 0 20 20" fill="none">
     <Path
@@ -612,6 +809,9 @@ export const TvRadialOneClick = ({ color }: { color: string }) => (
   </Svg>
 );
 
+/**
+ * Radial menu icon for Indicators: a small price line chart.
+ */
 export const TvRadialIndicators = ({ color }: { color: string }) => (
   <Svg width="18" height="18" viewBox="0 0 20 20" fill="none">
     <Path d="M2.5 12.1H4.9L6.9 8.1L8.9 13.2L11.1 9.6L13.2 10.2L17.5 6.5" stroke={color} strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />

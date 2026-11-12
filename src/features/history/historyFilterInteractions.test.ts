@@ -1,3 +1,17 @@
+// =============================================================================
+// FILE: historyFilterInteractions.test.ts
+//
+// What this test file protects:
+// What happens when the user taps things on the History Filter screen: choosing a period, picking
+// custom days and pressing Apply, and that History reloads its data when the user comes back to
+// it.
+//
+// How it checks: it reads the real source code of the filter screen and of the user preferences
+// store, cuts out the tap handlers and the two "save filter" actions, and runs them in a small
+// sandbox with fake screen state. This tests the real code without starting React Native. The last
+// test does the same with the reload code of the History screen.
+// =============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -7,9 +21,12 @@ import ts from 'typescript';
 import * as dateUtils from './HistoryFilterScreen/dateUtils';
 import * as dateRange from './historyDateRange';
 
+// The cut-out functions, by name, turned into plain JavaScript.
 // Execute the actual UI handlers and preference actions without loading native
 // modules. Setter changes are visible on the next interaction, like a render.
 const expressions = new Map<string, string>();
+// Read each file, walk through its code tree, and keep the code of the five functions this test
+// needs.
 for (const file of ['src/features/history/HistoryFilterScreen/HistoryFilterScreen.tsx', 'src/state/userPreferences/store.ts']) {
   const source = readFileSync(resolve(process.cwd(), file), 'utf8');
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.ES2020, true, ts.ScriptKind.TSX);
@@ -25,14 +42,20 @@ for (const file of ['src/features/history/HistoryFilterScreen/HistoryFilterScree
   visit(tree);
 }
 
+// Builds a fake filter screen: saved preferences, a log of every save, the screen's draft state
+// (calendar open, start and end day) and a counter for "go back".
 function createFilter() {
   const preferences = { historyRange: 'All time', historyFromMs: null as number | null, historyToMs: null as number | null };
   const writes: typeof preferences[] = [];
   const draft = { isCustom: false, startDate: null as string | null, endDate: null as string | null };
   let backCount = 0;
+  // The real "save period" and "save custom dates" actions, connected to the fake preferences.
+  // Every save is recorded.
   const actions = Object.fromEntries(['setHistoryRange', 'setHistoryDateRange'].map(name => [name, runInNewContext(expressions.get(name)!, {
     set: (patch: Partial<typeof preferences>) => { Object.assign(preferences, patch); writes.push({ ...preferences }); },
   })]));
+  // Runs one real tap handler with the current fake state. State changes become visible on the
+  // next call, like a redraw on a real screen.
   const invoke = (name: string, ...args: unknown[]) => {
     const callback = runInNewContext(expressions.get(name)!, {
       ...dateUtils, ...dateRange, ...preferences, ...draft, ...actions,
@@ -50,6 +73,8 @@ function createFilter() {
   return { preferences, writes, draft, invoke, backCount: () => backCount };
 }
 
+// Tapping any normal period saves it in one single write, clears the old custom dates and goes
+// back to History once.
 test('each time-period choice clears previous custom dates atomically and returns to History', () => {
   for (const preset of dateUtils.PRESETS.filter(preset => preset !== 'Custom')) {
     const filter = createFilter();
@@ -61,6 +86,9 @@ test('each time-period choice clears previous custom dates atomically and return
   }
 });
 
+// Tapping "Custom" only opens the calendar (nothing saved). Apply does nothing until a day is
+// picked. With one day picked, Apply saves that whole day (from 00:00 to 23:59:59.999) and goes
+// back.
 test('Custom waits for a date, then applies a single full day and returns to History', () => {
   const filter = createFilter();
   filter.invoke('handlePresetPress', 'Custom');
@@ -77,6 +105,8 @@ test('Custom waits for a date, then applies a single full day and returns to His
   assert.equal(filter.backCount(), 1);
 });
 
+// Picking the later day first and the earlier day second still saves the right range, in one
+// write.
 test('Custom accepts dates in reverse order and preserves both dates in one update', () => {
   const filter = createFilter();
   filter.invoke('handlePresetPress', 'Custom');
@@ -89,12 +119,18 @@ test('Custom accepts dates in reverse order and preserves both dates in one upda
   assert.equal(filter.backCount(), 1);
 });
 
+// History must reload its three lists each time loading becomes active again (after the tab is
+// shown, or the app comes back to the foreground), and only then.
 test('History refetches after deferred focus activation and after foreground resume', () => {
   const source = readFileSync(resolve(process.cwd(), 'src/features/history/HistoryScreen.tsx'), 'utf8');
+  // Cut the reload code out of the History screen source.
   const effect = source.slice(source.indexOf('  const wasFocusedRef ='), source.indexOf('  const accountLoginStr ='));
   assert.ok(effect.includes('useEffect'));
   const ref = { current: false };
   const refreshes = { positions: 0, deals: 0, orders: 0 };
+  // Play a sequence of redraws: hidden, shown but not yet active, active twice, inactive (app in
+  // background), active again. Two of these are "became active", so each list must reload exactly
+  // twice.
   for (const [focused, active] of [[false, false], [true, false], [true, true], [true, true], [true, false], [true, true]]) {
     runInNewContext(effect, {
       isScreenFocused: focused, historyDataActive: active,

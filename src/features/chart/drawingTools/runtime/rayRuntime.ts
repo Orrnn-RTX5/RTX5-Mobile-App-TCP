@@ -1,7 +1,46 @@
+// =============================================================================
+// FILE: rayRuntime.ts
+//
+// Drawing tool "Ray" (tool id "ray"): a line that starts at one point, goes through a second point
+// and then keeps going to the right edge of the chart. It looks like a trend line in a cyan color,
+// and it also shows the price difference label of a trend line.
+//
+// This file is only a JavaScript script stored in a text string. The script runs inside the chart
+// WebView (a small built-in browser that draws the chart with the Lightweight Charts library).
+// drawingTools/runtime/index.ts joins all tool scripts, and plugins/enhancedDrawingToolsString.ts
+// pastes them into the drawing engine. So the script can use the engine's shared helpers
+// (BaseTool, clonePoint, clonePoints) and createTrendLinePrimitive from trendLineRuntime.ts.
+//
+// How the user places it: 2 points. The first tap (or finger down) sets the start point. A dashed
+// preview follows the finger. A second tap, or lifting the finger after a drag, sets the second
+// point (the direction). Both points at the same time and price are ignored. Editing later (cursor
+// mode): drag either end, or drag the line to move it whole, like a trend line. What is saved: the
+// 2 points (time + price), the style (cyan colors by default, plus any style values given) and
+// extendMode, which is always "right".
+//
+// Main parts of the script, in order:
+// - buildRayRecord: builds the object that is saved, with the cyan default colors.
+// - createRayPrimitive: builds the chart object by reusing the trend line object with the extend
+//   mode forced to "right".
+// - RayTool (startDrawing, stopDrawing, _resetDrawingSession, _startPreview, _handleClick,
+//   _handleMove, _completeRay, remove): collects the 2 points, moves the preview, and hands the
+//   finished ray to the engine (_completeDrawing).
+// - registerEnhancedDrawingTool: registers the tool as "ray" with the default name "Ray" and 2
+//   required points. createPrimitiveFromRecord redraws a saved ray.
+// =============================================================================
+
+// The shape every tool script follows: a tool id plus the script text.
 import type { EnhancedDrawingToolRuntime } from '../types';
 
+/**
+ * Script for the Ray drawing tool. It is collected by drawingTools/runtime/index.ts and runs
+ * inside the chart WebView, not in the app itself.
+ */
 export const rayEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
+  // Tool id. It is the same id the script registers, and the id saved with each drawing.
   tool: 'ray',
+  // The JavaScript text sent to the WebView. Lines inside the text cannot hold comments (that
+  // would change what is sent), so the file header above explains its parts.
   script: `
   /**
    * Builds a serialized record object representing the current state of the drawing tool for persistence.

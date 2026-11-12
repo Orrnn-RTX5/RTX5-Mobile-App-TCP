@@ -1,7 +1,59 @@
+// =============================================================================
+// FILE: gannFanRuntime.ts
+//
+// Drawing tool "Gann Fan" (tool id "gannFan"): a fan of 10 straight rays that all start at one
+// point and run to the edge of the chart. The main "1x1" ray goes through the second point; the
+// other rays are steeper or flatter copies of it (price:time ratios 1:8, 1:4, 1:3, 1:2, 2:1, 3:1,
+// 4:1, 8:1, plus one flat ray). The 1x1 ray is drawn a bit thicker. Default color is yellow.
+//
+// This file is only a JavaScript script stored in a text string. The script runs inside the chart
+// WebView (a small built-in browser that draws the chart with the Lightweight Charts library).
+// drawingTools/runtime/index.ts joins all tool scripts, and plugins/enhancedDrawingToolsString.ts
+// pastes them into the drawing engine. So the script can use the engine's shared helpers
+// (BaseTool, PrimitiveBase, clonePoint, clonePoints, resolveCoordinateFromTime).
+//
+// How the user places it: 2 points. The first tap (or finger down) sets the fan start. A light
+// preview fan follows the finger. A second tap, or lifting the finger after a drag, sets the
+// second point (it fixes the 1x1 angle). Both points at the same time and price are ignored.
+// Editing later (cursor mode): drag one of the 2 points to change the start or the angle; drag any
+// ray to move the whole fan. What is saved: the 2 points (time + price) and the style (color,
+// width, line style, opacity, handle settings; handles are hidden when not selected).
+//
+// Main parts of the script, in order:
+// - GANN_FAN_RATIOS: the list of price:time ratios, one per ray; the 1x1 ray is marked "primary".
+// - normalizeGannFanStyle: fills in default style values (yellow, 1.4 px, solid, handles off) and
+//   keeps numbers inside safe limits.
+// - gannFanDashPattern: turns "dashed" / "dotted" into a dash pattern.
+// - resolveGannFanRayEnd: stretches a ray from the start point far enough to leave the chart.
+// - resolveGannFanRays: builds all rays on screen from the 2 point pixels (scales the 1x1 step by
+//   each ratio). Returns nothing when both points are on the same pixel.
+// - distanceToGannFanPoint, distanceToGannFanSegment: measure finger distance.
+// - createGannFanPrimitive: builds the chart object. Inside it:
+//   GannFanPaneRenderer.draw paints all rays (clipped to the chart area) and the 2 handles when
+//   selected or while drawing; GannFanPaneView.update turns the 2 points into screen pixels;
+//   GannFanPrimitive keeps the 2 points and state (setVisible, setSelected, setHovered,
+//   updatePoints, getPoints, getGeometry), finds what the finger touches (hitTest: a point or
+//   any ray), and moves one point while it is dragged (buildEditPoints).
+// - buildGannFanRecord: builds the object that is saved for a finished fan.
+// - GannFanTool (startDrawing, stopDrawing, _resetDrawingSession, _startPreview, _handleClick,
+//   _handleMove, remove): collects the 2 points, moves the preview, and hands the finished fan to
+//   the engine (_completeDrawing).
+// - registerEnhancedDrawingTool: registers the tool as "gannFan" with the default name "Gann Fan"
+//   and 2 required points. createPrimitiveFromRecord redraws a saved fan.
+// =============================================================================
+
+// The shape every tool script follows: a tool id plus the script text.
 import type { EnhancedDrawingToolRuntime } from '../types';
 
+/**
+ * Script for the Gann Fan drawing tool. It is collected by drawingTools/runtime/index.ts and runs
+ * inside the chart WebView, not in the app itself.
+ */
 export const gannFanEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
+  // Tool id. It is the same id the script registers, and the id saved with each drawing.
   tool: 'gannFan',
+  // The JavaScript text sent to the WebView. Lines inside the text cannot hold comments (that
+  // would change what is sent), so the file header above explains its parts.
   script: `
   /**
    * Standard Gann angle ratios expressed as price:time. The 1x1 line runs

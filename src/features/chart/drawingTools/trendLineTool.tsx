@@ -1,3 +1,16 @@
+// =============================================================================
+// FILE: trendLineTool.tsx
+//
+// Menu entry for the "Trend Line" drawing tool (tool id "trendline"). The user picks it in the
+// left drawing toolbar or the Drawing Tools sheet on the chart screen, then taps two points. A
+// straight line is drawn between them. This file only describes the entry: its name, its icon and
+// its tool id. The real drawing code runs inside the chart WebView (a small built-in browser) and
+// lives in the trend line runtime file. The drawing tools index file collects this entry into the
+// tool lists.
+// =============================================================================
+
+// React is needed because the icon is written as JSX. The icon comes from the chart toolbar icon
+// set, and the type describes a tool the user can pick and then draw with.
 import React from 'react';
 import { TvTrendLine } from '../components/ChartToolbarIcons';
 import type { SelectableDrawingToolDefinition } from './types';

@@ -1,3 +1,19 @@
+// =============================================================================
+// FILE: singleClickMarketTrade.test.ts
+//
+// Tests what happens when the user taps Buy or Sell on the chart, with the "One Click Trading"
+// setting on or off.
+// - One Click ON: the tap sends a market order (an order filled at the current price) at once.
+// - One Click OFF: the tap opens the Order Ticket screen and sends nothing.
+//
+// How it checks: it reads the real tap handlers (from the chart trade handler hook, and from the
+// web chart screen) with the TypeScript parser, turns them into plain JavaScript, and runs them in
+// a sandbox with fake app parts. The fakes record every order sent and every screen opened. Both
+// chart button styles are tested: the compact one and the MT5 market one (MetaTrader 5 look).
+// =============================================================================
+
+// Test tools, the sandbox runner, the TypeScript parser, and the real helpers the handlers use
+// (trade action, market order payload, immediate dispatch, order intent id).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
@@ -7,8 +23,10 @@ import { buildChartMarketOrderPayload, getChartTradeAction } from '../../chartTr
 import { dispatchChartTradeImmediately } from './chartTradeDispatch';
 import { createMarketOrderIntentId } from '../../../../api/orders/marketOrderInFlight';
 
+// The chart trade handler hook, read as a syntax tree.
 const file = ts.createSourceFile('useTradeHandler.ts', readFileSync(
   'src/features/chart/components/ChartTradeButtonsFeature/useTradeHandler.ts', 'utf8'), ts.ScriptTarget.Latest, true);
+// Finds a variable by name in a source file and returns the code of its value. Fails if missing.
 function callback(name: string, sourceFile = file) {
   let expression: ts.Expression | undefined;
   const visit = (node: ts.Node) => {
@@ -18,10 +36,18 @@ function callback(name: string, sourceFile = file) {
   visit(sourceFile); assert.ok(expression, name);
   return expression.getText(sourceFile);
 }
+// Builds a test setup for one setting and one button style. It loads the real execute and tap
+// handlers with fake parts and returns the tap function plus the recorded orders, messages and
+// screen changes. Overrides replace single fakes for one test.
 function harness(oneClickAccepted: boolean, variant: 'compact' | 'mt5-market', overrides: Record<string, unknown> = {}) {
+  // Records: sent orders, result messages, opened screens, and sides with an order still waiting.
+  // The fake settings say EURUSD is on the chart and a login token exists.
   const orders: any[] = [], feedback: any[] = [], navigation: any[] = [];
   const pendingSides = new Set<string>();
   const state = { oneClickAccepted, chartSymbol: 'EURUSD', accountDetails: { credentials: { accessToken: 'test-only' } } };
+  // Fake values and functions the handlers expect: 0.01 lot of EURUSD, a fresh quote (bid 1.1, ask
+  // 1.1002), a trading login, no locks, and recorders for orders and screen changes. Each sent
+  // order marks its side as waiting, like a real request in flight.
   const scope: any = {
     oneClickAccepted, variant, symbol: 'EURUSD', lotSize: 0.01, pointSize: 0.00001,
     comment: '', stopLossPrice: undefined, takeProfitPrice: undefined, protectionDraftId: undefined,
@@ -44,6 +70,7 @@ function harness(oneClickAccepted: boolean, variant: 'compact' | 'mt5-market', o
     classifyTradingError: () => ({ title: 'Error', message: 'Error' }), reportAcceptedTradeResult() {},
     ...overrides,
   };
+  // Load the real execute and tap handlers into the sandbox with these fakes.
   const exports: any = {};
   runInNewContext(ts.transpileModule(`const executeTrade = ${callback('executeTrade')}; exports.press = ${callback('handleTrade')};`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
@@ -51,6 +78,8 @@ function harness(oneClickAccepted: boolean, variant: 'compact' | 'mt5-market', o
   return { press: exports.press, orders, feedback, navigation, scope, state, pendingSides };
 }
 
+// Rule: with One Click ON, one tap sends one order in the same call, with the right side, lot size
+// and symbol, and opens no screen and shows no error.
 test('one Buy/Sell tap dispatches immediately in both chart variants with One Click ON', () => {
   for (const variant of ['compact', 'mt5-market'] as const) {
     const h = harness(true, variant);
@@ -64,6 +93,8 @@ test('one Buy/Sell tap dispatches immediately in both chart variants with One Cl
   }
 });
 
+// Rule: ten fast taps send ten orders, even while earlier ones are still waiting. Each order has
+// its own id, so the server can tell them apart.
 test('native chart keeps every distinct Buy/Sell click while earlier requests are pending', () => {
   for (const variant of ['compact', 'mt5-market'] as const) for (const side of ['buy', 'sell']) {
     const h = harness(true, variant);
@@ -75,6 +106,9 @@ test('native chart keeps every distinct Buy/Sell click while earlier requests ar
   }
 });
 
+// Rule: with One Click OFF the tap opens the Order Ticket for that symbol and side and sends
+// nothing. Turning the setting on later never replays the old tap; only the next tap sends. The
+// setting is read at tap time, so a change made after setup is used.
 test('One Click OFF immediately opens the ticket without submitting, including after settings change', () => {
   for (const variant of ['compact', 'mt5-market'] as const) for (const side of ['buy', 'sell'] as const) {
     for (const initiallyEnabled of [false, true]) {
@@ -92,6 +126,9 @@ test('One Click OFF immediately opens the ticket without submitting, including a
   }
 });
 
+// Rule: the SL/TP (stop loss / take profit) and the comment chosen on the chart are kept. With One
+// Click ON they go into the order (comment trimmed). With One Click OFF they go to the Order
+// Ticket as screen parameters.
 test('selected chart protection and comment survive both direct execution and ticket navigation', () => {
   for (const enabled of [false, true]) {
     const h = harness(enabled, 'compact', {
@@ -115,6 +152,8 @@ test('selected chart protection and comment survive both direct execution and ti
   }
 });
 
+// Rule: when the user is a guest and the login prompt opens, nothing is sent and no screen opens,
+// whatever the setting is.
 test('guest authentication still runs before order dispatch in either preference mode', () => {
   for (const enabled of [false, true]) {
     const h = harness(enabled, 'compact', { requestOrrnnDemoTradeAuth: () => true });
@@ -124,7 +163,10 @@ test('guest authentication still runs before order dispatch in either preference
   }
 });
 
+// Rule: no order is sent when the chart is a preview with trading off, the lot size is zero, the
+// quote is not allowed (for example too old), or there is no trading login.
 test('disabled previews, invalid lot size, stale quotes and missing login cannot submit through the direct path', () => {
+  // Break one thing at a time, load the handlers again with that change, and tap Buy.
   for (const blocked of ['preview', 'lot', 'quote', 'login']) {
     const h = harness(true, 'compact');
     if (blocked === 'preview') h.scope.executionDisabledRef.current = true;
@@ -141,10 +183,15 @@ test('disabled previews, invalid lot size, stale quotes and missing login cannot
   }
 });
 
+// Rule (web version): with the setting OFF the tap opens the Order Ticket without reading the
+// quote. With it ON the tap sends one order at the current quote, and ten taps send ten orders
+// with ten different ids.
 test('web Buy/Sell opens the ticket when OFF and executes directly when ON', () => {
+  // The web chart screen, read as a syntax tree.
   const webFile = ts.createSourceFile('ChartScreen.web.tsx', readFileSync(
     'src/features/chart/ChartScreen.web.tsx', 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   for (const enabled of [false, true]) for (const side of ['buy', 'sell'] as const) {
+    // Fake setting, recorders, a counter of quote reads, and the fake parts the web handler needs.
     const state = { oneClickAccepted: enabled };
     const orders: any[] = [], navigation: any[] = [];
     let quoteReads = 0;
@@ -160,6 +207,7 @@ test('web Buy/Sell opens the ticket when OFF and executes directly when ON', () 
       captureActiveBrokerSessionProvenance: () => ({ identity: { accountLogin: '123' } }),
       resolveTradingLogin: () => 123, placeOrder: (order: any) => orders.push(order),
     };
+    // Load the real web tap handler and tap once.
     const press = runInNewContext(ts.transpileModule(`(${callback('handleTrade', webFile)})`, {
       compilerOptions: { target: ts.ScriptTarget.ES2022 },
     }).outputText, scope);
@@ -167,6 +215,7 @@ test('web Buy/Sell opens the ticket when OFF and executes directly when ON', () 
     assert.equal(orders.length, enabled ? 1 : 0);
     assert.equal(quoteReads, enabled ? 1 : 0, 'ticket navigation must not wait for quote processing');
     assert.deepEqual(navigation, enabled ? [] : [{ pathname: '/trade/order-ticket', params: { symbol: 'EURUSD', side, origin: 'chart' } }]);
+    // With the setting ON, nine more taps must each send a new order.
     if (enabled) {
       assert.equal(orders[0].side, side);
       for (let tap = 1; tap < 10; tap++) press(side);

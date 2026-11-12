@@ -1,3 +1,31 @@
+// =============================================================================
+// FILE: historyMoney.ts
+//
+// What this file does:
+// Money maths for the History screens: it adds up profit, swap, commission and fee of closed
+// trades and finds deposits, withdrawals and credit, so the summary at the top of History and the
+// Net Profit/Loss screen can show totals.
+//
+// Trading words used here: a deal is one executed buy or sell; a closed position is a finished
+// trade; P/L means profit/loss; swap is the overnight fee or credit for keeping a trade open;
+// commission and fee are what the broker charges. Costs arrive as negative numbers.
+//
+// Main pieces, in order:
+// 1. Small readers that pick a number or text from server records with changing field names.
+// 2. resolveClosedPositionNetProfit: net P/L of one closed trade.
+// 3. resolveDealBalanceOperation: tells whether a deal row is a deposit/withdrawal instead of a
+//    trade.
+// 4. calculateHistoryMoneySummary: totals for the History summary (older way).
+// 5. calculateHistoryFinancialSummary: totals from deals and balance operations (newer way).
+// 6. filterHistoryByPeriodAndSymbol: keeps only records inside a date range and for one symbol.
+// 7. formatHistoryBalanceMetric: the account balance as display text.
+//
+// Used by: the History screen and the Net Profit/Loss screen.
+// =============================================================================
+
+// Types for deals, closed trades and balance operations, plus shared helpers that read numbers
+// from server data, format money with the account's decimals and read account values (balance
+// etc.).
 import type { Deal } from '../../api/deals';
 import type { ClosedPosition } from '../../api/positions';
 import {
@@ -12,13 +40,17 @@ import {
 } from '../../utils/accountCurrency';
 import { resolveTradeAccountMetrics } from '../../utils/accountMetrics';
 
+// A plain object read from the server, with any fields.
 type JsonRecord = Record<string, unknown>;
 
+// Field names the servers have used for each money value. They are tried in this order and the
+// first one that holds a real number wins.
 const NET_PROFIT_KEYS = ['netPnl', 'net_pnl', 'net_profit'];
 const PROFIT_KEYS = ['profit', 'pnl', 'pl', 'close_profit', 'closed_profit'];
 const SWAP_KEYS = ['swap', 'swaps'];
 const COMMISSION_KEYS = ['commission', 'commissions'];
 const FEE_KEYS = ['fee', 'fees'];
+// Text fields that may say what kind of row this is (for example "deposit" or "deal_balance").
 const BALANCE_OPERATION_TEXT_KEYS = [
   'action',
   'entry',
@@ -29,6 +61,7 @@ const BALANCE_OPERATION_TEXT_KEYS = [
   'category',
   'reason',
 ];
+// Fields that may hold the amount of a deposit or withdrawal.
 const BALANCE_OPERATION_AMOUNT_KEYS = [
   'amount',
   'balance_change',
@@ -38,9 +71,16 @@ const BALANCE_OPERATION_AMOUNT_KEYS = [
   'value',
   'money',
 ];
+// Words that mark a row as money moving in or out of the account (not a trade).
 const BALANCE_OPERATION_PATTERN = /\b(balance|deposit|withdraw|withdrawal|fund|funding|cash)\b/;
+// Words that mark money going out of the account.
 const WITHDRAWAL_PATTERN = /\b(withdraw|withdrawal)\b/;
 
+/**
+ * Totals for the History summary: swap, commission and net P/L of closed trades, and the deposit.
+ * "depositSource" tells how the deposit was found: from real deposit rows, or estimated as balance
+ * minus closed P/L when the server sent no deposit rows.
+ */
 export type HistoryMoneySummary = {
   closedSwap: number;
   closedCommission: number;
@@ -49,20 +89,26 @@ export type HistoryMoneySummary = {
   depositSource: 'balance-operations' | 'balance-minus-closed-pnl';
 };
 
+/**
+ * A deal row that moved money in or out of the account. Withdrawals have a negative amount.
+ */
 export type DealBalanceOperation = {
   amount: number;
   kind: 'deposit' | 'withdrawal' | 'balance';
 };
 
+// True for a plain object (not null, not a list).
 function isRecord(value: unknown): value is JsonRecord {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }
 
+// Reads a real number from a number or from text such as "12.5". Anything else gives undefined.
 function toFiniteNumber(value: unknown): number | undefined {
   if (typeof value === 'number' && Number.isFinite(value)) {
     return value;
   }
 
+  // Text that is not empty: try to read it as a number.
   if (typeof value === 'string' && value.trim() !== '') {
     const parsed = Number(value.trim());
     if (Number.isFinite(parsed)) {
@@ -73,6 +119,7 @@ function toFiniteNumber(value: unknown): number | undefined {
   return undefined;
 }
 
+// Returns the first real number found under any of the given field names.
 function pickFiniteNumber(source: JsonRecord, keys: string[]): number | undefined {
   for (const key of keys) {
     const value = toFiniteNumber(source[key]);
@@ -84,6 +131,8 @@ function pickFiniteNumber(source: JsonRecord, keys: string[]): number | undefine
   return undefined;
 }
 
+// Joins the values of the given fields into one lower-case text, for word searches. Empty values
+// are skipped.
 function pickText(source: JsonRecord, keys: string[]): string {
   return keys
     .map((key) => source[key])
@@ -93,13 +142,16 @@ function pickText(source: JsonRecord, keys: string[]): string {
     .join(' ');
 }
 
+// Reads net P/L, swap and commission for one closed trade.
 function resolveClosedPositionMoney(position: ClosedPosition): {
   netProfit: number;
   swap: number;
   commission: number;
 } {
+  // Read the trade as a plain object so any field name can be tried.
   const source = position as unknown as JsonRecord;
   const netProfit = pickFiniteNumber(source, NET_PROFIT_KEYS);
+  // The server already sent a net P/L: trust it and only read swap and commission next to it.
   if (netProfit !== undefined) {
     return {
       netProfit,
@@ -108,6 +160,7 @@ function resolveClosedPositionMoney(position: ClosedPosition): {
     };
   }
 
+  // No net value from the server: read each part (missing parts count as 0) and add them below.
   const profit = pickFiniteNumber(source, PROFIT_KEYS) ?? 0;
   const swap = pickFiniteNumber(source, SWAP_KEYS) ?? 0;
   const commission = pickFiniteNumber(source, COMMISSION_KEYS) ?? 0;
@@ -122,15 +175,25 @@ function resolveClosedPositionMoney(position: ClosedPosition): {
   };
 }
 
+/**
+ * Net P/L of one closed trade (profit plus swap, commission and fee).
+ */
 export function resolveClosedPositionNetProfit(position: ClosedPosition): number {
   return resolveClosedPositionMoney(position).netProfit;
 }
 
+/**
+ * Decides whether a deal row is a deposit, a withdrawal or another balance change. Returns null
+ * for normal trades and for rows that cannot be read, so trades are never counted as deposits.
+ */
 export function resolveDealBalanceOperation(deal: unknown): DealBalanceOperation | null {
+  // Not an object: cannot be a balance row.
   if (!isRecord(deal)) {
     return null;
   }
 
+  // A plain buy/sell that opened or closed a trade, with no extra type fields, is clearly a trade.
+  // Skip it early.
   if (
     (deal.action === 'deal_buy' || deal.action === 'deal_sell') &&
     (deal.entry === 'entry_in' || deal.entry === 'entry_out') &&
@@ -144,6 +207,7 @@ export function resolveDealBalanceOperation(deal: unknown): DealBalanceOperation
     return null;
   }
 
+  // Collect the row's type words and look for balance words such as "deposit".
   // Deposits and withdrawals are account-ledger operations, not buy/sell
   // trade executions. Only classify rows with explicit balance-operation
   // markers so ordinary closed trades are never counted as deposits.
@@ -152,16 +216,21 @@ export function resolveDealBalanceOperation(deal: unknown): DealBalanceOperation
     BALANCE_OPERATION_PATTERN.test(operationText) ||
     operationText.includes('deal_balance');
 
+  // No balance word found: this is not a deposit or withdrawal.
   if (!isBalanceOperation) {
     return null;
   }
 
+  // Read the amount of money moved.
   const amount = pickFiniteNumber(deal, BALANCE_OPERATION_AMOUNT_KEYS);
 
+  // A balance row without a readable amount is ignored.
   if (amount === undefined) {
     return null;
   }
 
+  // Some servers mark a withdrawal by its type word but send a positive amount. Make it negative
+  // so it lowers the total.
   if (WITHDRAWAL_PATTERN.test(operationText) && amount > 0) {
     return {
       amount: -amount,
@@ -169,16 +238,20 @@ export function resolveDealBalanceOperation(deal: unknown): DealBalanceOperation
     };
   }
 
+  // Otherwise the sign decides: above 0 is a deposit, below 0 a withdrawal, 0 a plain balance row.
   return {
     amount,
     kind: amount > 0 ? 'deposit' : amount < 0 ? 'withdrawal' : 'balance',
   };
 }
 
+// Adds up all positive balance rows (money put into the account). Returns null when the deals hold
+// no balance rows at all, so the caller can use an estimate.
 function calculateDepositFromBalanceOperations(deals: Deal[]): number | null {
   let sawBalanceOperation = false;
   let depositTotal = 0;
 
+  // Check every deal; skip trades, count only money paid in.
   deals.forEach((deal) => {
     const operation = resolveDealBalanceOperation(deal);
     if (operation === null) {
@@ -191,9 +264,14 @@ function calculateDepositFromBalanceOperations(deals: Deal[]): number | null {
     }
   });
 
+  // At least one balance row was found: return the total (even if it is 0).
   return sawBalanceOperation ? depositTotal : null;
 }
 
+/**
+ * Builds the History summary totals: swap, commission and net P/L of all closed trades, plus the
+ * total deposit.
+ */
 export function calculateHistoryMoneySummary({
   closedPositions,
   deals,
@@ -207,6 +285,7 @@ export function calculateHistoryMoneySummary({
   let closedCommission = 0;
   let totalClosedPnl = 0;
 
+  // Add up the money values of every closed trade.
   closedPositions.forEach((position) => {
     const money = resolveClosedPositionMoney(position);
     closedSwap += money.swap;
@@ -214,8 +293,10 @@ export function calculateHistoryMoneySummary({
     totalClosedPnl += money.netProfit;
   });
 
+  // Try to find the deposit from real deposit rows in the deals.
   const depositFromDeals = calculateDepositFromBalanceOperations(deals);
 
+  // Deposit rows were found: use their total.
   if (depositFromDeals !== null) {
     return {
       closedSwap,
@@ -226,6 +307,8 @@ export function calculateHistoryMoneySummary({
     };
   }
 
+  // No deposit rows: estimate the deposit as balance minus closed P/L. A missing balance counts as
+  // 0.
   // Fallback for broker payloads that omit balance-operation rows. This keeps
   // the old display behavior. It is only an estimate because withdrawals or
   // history-range filters can make balance - closed P/L differ from deposits.
@@ -238,6 +321,11 @@ export function calculateHistoryMoneySummary({
   };
 }
 
+/**
+ * Totals shown on the Net Profit/Loss summary. Each value is null when its source data was not
+ * loaded, so the screen can show "unknown" instead of a wrong 0. "profit" is the net value;
+ * "grossProfit" is the profit before costs.
+ */
 export interface HistoryFinancialSummary {
   profit: number | null;
   grossProfit: number | null;
@@ -249,6 +337,8 @@ export interface HistoryFinancialSummary {
   withdrawal: number | null;
 }
 
+// Deal types that are not trades (money moves, credit, bonuses, corrections) or that were
+// canceled. These are left out of the trade totals.
 const CASH_OR_CANCELED_DEAL_TYPES = new Set([
   'balance',
   'deal_balance',
@@ -262,6 +352,7 @@ const CASH_OR_CANCELED_DEAL_TYPES = new Set([
   'cancelled',
 ]);
 
+// Deal types that are real buy or sell trades. "0" and "1" are the number codes for buy and sell.
 const VALID_DEAL_TYPES = new Set([
   'buy',
   'sell',
@@ -271,15 +362,20 @@ const VALID_DEAL_TYPES = new Set([
   '1',
 ]);
 
+// True when a row is a real buy/sell trade that should count toward the profit totals.
 const isTradingDealRecord = (deal: any): boolean => {
   if (!deal || typeof deal !== 'object') return false;
+  // Rows the app copied in from orders or closed positions are not deals; skip them to avoid
+  // counting the same money twice.
   if (deal.historySource === 'order' || deal.historySource === 'closed-position') {
     return false;
   }
+  // Canceled rows never moved money.
   if (deal.canceled === true || deal.cancelled === true) {
     return false;
   }
 
+  // Read the type, entry and status as lower-case text so they can be compared.
   const rawType = deal.type ?? deal.action;
   const normalizedType = String(rawType ?? '')
     .trim()
@@ -291,6 +387,7 @@ const isTradingDealRecord = (deal: any): boolean => {
     .trim()
     .toLowerCase();
 
+  // Any of them says "cash move" or "canceled": not a trade.
   if (
     CASH_OR_CANCELED_DEAL_TYPES.has(normalizedType) ||
     CASH_OR_CANCELED_DEAL_TYPES.has(normalizedEntry) ||
@@ -299,10 +396,12 @@ const isTradingDealRecord = (deal: any): boolean => {
     return false;
   }
 
+  // The row has a type: it counts only if that type is buy or sell.
   if (rawType !== undefined && rawType !== null && normalizedType !== '') {
     return VALID_DEAL_TYPES.has(normalizedType);
   }
 
+  // No type at all: count it only if it carries some money value.
   return (
     readBackendNumber(deal.profit) !== undefined ||
     readBackendNumber(deal.commission) !== undefined ||
@@ -311,6 +410,10 @@ const isTradingDealRecord = (deal: any): boolean => {
   );
 };
 
+/**
+ * Adds up trade totals from the deals and cash totals from the balance operations. Totals stay
+ * null when their list is missing, meaning "not loaded yet".
+ */
 export function calculateHistoryFinancialSummary(
   deals: readonly any[] | null | undefined,
   balanceOperations?: readonly (BalanceLedgerOperation | Record<string, unknown>)[] | null,
@@ -321,6 +424,7 @@ export function calculateHistoryFinancialSummary(
   let swap: number | null = null;
   let fee: number | null = null;
 
+  // Deals are loaded: start every trade total at 0 and add each trade.
   if (Array.isArray(deals)) {
     profit = 0;
     grossProfit = 0;
@@ -329,7 +433,10 @@ export function calculateHistoryFinancialSummary(
     fee = 0;
 
     for (const deal of deals) {
+      // Skip deposits, credit, canceled rows and other non-trade rows.
       if (!isTradingDealRecord(deal)) continue;
+      // Read this trade's profit and costs; missing values count as 0. Some servers call swap
+      // "storage".
       const dealProfit = readBackendNumber(deal.profit) ?? 0;
       const dealCommission = readBackendNumber(deal.commission) ?? 0;
       const dealSwap = readBackendNumber(deal.swap ?? deal.storage) ?? 0;
@@ -339,6 +446,7 @@ export function calculateHistoryFinancialSummary(
       commission += dealCommission;
       swap += dealSwap;
       fee += dealFee;
+      // Net profit includes all costs (costs are negative numbers).
       profit += dealProfit + dealCommission + dealSwap + dealFee;
     }
   }
@@ -347,12 +455,14 @@ export function calculateHistoryFinancialSummary(
   let deposit: number | null = null;
   let withdrawal: number | null = null;
 
+  // Balance operations are loaded: add up credit, deposits and withdrawals.
   if (Array.isArray(balanceOperations)) {
     credit = 0;
     deposit = 0;
     withdrawal = 0;
 
     for (const rawOp of balanceOperations) {
+      // Clean up the raw row; rows that cannot be read are skipped.
       const op = normalizeBalanceLedgerOperation(rawOp);
       if (!op) continue;
       if (op.type === 'credit') {
@@ -360,11 +470,13 @@ export function calculateHistoryFinancialSummary(
       } else if (op.type === 'deposit') {
         deposit += op.amount;
       } else if (op.type === 'withdrawal') {
+        // Withdrawals are always added as negative amounts, whatever sign the server used.
         withdrawal += -Math.abs(op.amount);
       }
     }
   }
 
+  // Hand back all totals; any that could not be worked out are still null.
   return {
     profit,
     grossProfit,
@@ -377,12 +489,16 @@ export function calculateHistoryFinancialSummary(
   };
 }
 
+// Reads a record's time in milliseconds. It tries several time fields. Numbers below 100 billion
+// are taken as seconds and multiplied by 1000. Text dates are read with the built-in date reader.
+// Returns null when there is no usable time.
 const normalizeRecordTimestampMs = (record: any): number | null => {
   const raw = record?.timestamp ?? record?.time ?? record?.created_at ?? record?.time_close;
   const num = readBackendNumber(raw);
   if (num !== undefined && num > 0) {
     return num < 1e11 ? num * 1000 : num;
   }
+  // Not a number: try reading it as date text.
   if (typeof raw === 'string' && raw.trim()) {
     const parsed = Date.parse(raw.trim());
     if (Number.isFinite(parsed) && parsed > 0) return parsed;
@@ -390,6 +506,11 @@ const normalizeRecordTimestampMs = (record: any): number | null => {
   return null;
 };
 
+/**
+ * Keeps only the deals and balance operations inside the date range, and only the deals of the
+ * chosen symbol. Balance operations are never filtered by symbol, because deposits and withdrawals
+ * do not belong to a symbol.
+ */
 export function filterHistoryByPeriodAndSymbol<
   TDeal extends Record<string, any>,
   TBalanceOp extends Record<string, any>,
@@ -403,6 +524,8 @@ export function filterHistoryByPeriodAndSymbol<
   deals: TDeal[];
   balanceOperations: TBalanceOp[];
 } {
+  // The symbol to filter by, in upper case. Empty text, "ALL" and "ALL SYMBOLS" mean no symbol
+  // filter.
   const normalizedSymbol =
     typeof input.symbol === 'string' &&
     input.symbol.trim() !== '' &&
@@ -411,19 +534,25 @@ export function filterHistoryByPeriodAndSymbol<
       ? input.symbol.trim().toUpperCase()
       : null;
 
+  // True when a record's time is inside the date range.
   const isWithinPeriod = (record: any): boolean => {
+    // No date range: keep everything.
     if (input.fromMs == null && input.toMs == null) return true;
     const tsMs = normalizeRecordTimestampMs(record);
+    // A record with no time cannot be placed in a range, so it is hidden.
     if (tsMs === null) return false;
+    // Before the start of the range: hide it.
     if (typeof input.fromMs === 'number' && Number.isFinite(input.fromMs) && tsMs < input.fromMs) {
       return false;
     }
+    // After the end of the range: hide it.
     if (typeof input.toMs === 'number' && Number.isFinite(input.toMs) && tsMs > input.toMs) {
       return false;
     }
     return true;
   };
 
+  // Deals must be inside the range and, when a symbol is chosen, have that symbol.
   // Date/Period filter filters BOTH deals and balanceOperations.
   // Symbol filter filters ONLY deals (never balanceOperations).
   const filteredDeals = input.deals.filter((deal) => {
@@ -437,6 +566,7 @@ export function filterHistoryByPeriodAndSymbol<
     return true;
   });
 
+  // Balance operations only need to be inside the range.
   const filteredBalanceOperations = input.balanceOperations.filter((op) => isWithinPeriod(op));
 
   return {
@@ -445,8 +575,13 @@ export function filterHistoryByPeriodAndSymbol<
   };
 }
 
+/**
+ * The account balance as text, with the account currency's number of decimals. Returns empty text
+ * when the balance is not known yet.
+ */
 export function formatHistoryBalanceMetric(account: unknown): string {
   const metrics = resolveTradeAccountMetrics(account);
+  // Balance not loaded yet: show nothing instead of a wrong number.
   if (metrics.balance === null) {
     return METRIC_UNAVAILABLE;
   }

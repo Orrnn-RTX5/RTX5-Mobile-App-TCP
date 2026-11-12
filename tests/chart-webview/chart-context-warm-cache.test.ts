@@ -224,9 +224,12 @@ test('warm activation uses cached precision and clears old-context presentation 
     /readCachedChartContextSnapshot\([\s\S]*requestedDataContextSig,[\s\S]*seriesType[\s\S]*cachedDisplayDecimals = cachedSnapshot\.displayDecimals[\s\S]*targetDisplayDecimals =[\s\S]*cachedDisplayDecimals[\s\S]*requestedDisplayDecimals/,
     'cached target precision must win over the caller fallback',
   );
+  // A switch to another account or symbol removes every outgoing decoration and must not rebuild
+  // the outgoing overlays. Only a timeframe change on the same account and symbol keeps its price
+  // lines (see chart-timeframe-switch-presentation.test.ts).
   assert.match(
     activationBody,
-    /clearChartContextPresentationForActivation\(\);[\s\S]*setDisplayDecimals\(targetDisplayDecimals\);[\s\S]*updateChartData\(cachedSnapshot\.data, \{[\s\S]*resetVisibleRange: true,[\s\S]*suppressContextOverlayRebuild: true,[\s\S]*dataContextSig: requestedDataContextSig,[\s\S]*paintToken: requestedPaintToken/,
+    /var keepSymbolPresentation =[\s\S]*requestedSymbolScope !== ''[\s\S]*chartContextSymbolScope\(lastInitDataContextSig\)[\s\S]*if \(keepSymbolPresentation\) \{\s*clearChartTimeframePresentationForActivation\(\);\s*\} else \{\s*clearChartContextPresentationForActivation\(\);\s*\}[\s\S]*setDisplayDecimals\(targetDisplayDecimals\);[\s\S]*updateChartData\(cachedSnapshot\.data, \{[\s\S]*resetVisibleRange: true,[\s\S]*suppressContextOverlayRebuild: !keepSymbolPresentation,[\s\S]*dataContextSig: requestedDataContextSig,[\s\S]*paintToken: requestedPaintToken/,
     'warm activation must reset context presentation and use the normal full replacement path',
   );
   assert.match(
@@ -284,8 +287,11 @@ test('first timeframe visit activates prepared exact history before selection co
   let allowPaint = true;
   const activate = new Function('cache', 'events', 'replies', 'apply', `
     var series = {}, _pendingInit = false, seriesType = 'candles', lastDisplayDecimals = 2;
+    var lastInitDataContextSig = '';
     var rememberCachedChartContextSnapshot = cache.remember;
     var readCachedChartContextSnapshot = cache.read;
+    function chartContextSymbolScope(dataContextSig) {${extractFunctionBody(source, 'chartContextSymbolScope')}}
+    function clearChartTimeframePresentationForActivation() { events.push('clear-timeframe'); }
     function clearChartContextPresentationForActivation() { events.push('clear'); }
     function setDisplayDecimals() { events.push('precision'); }
     function updateChartData(data, options) { events.push('paint'); return apply(data, options); }

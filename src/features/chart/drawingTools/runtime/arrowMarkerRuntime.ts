@@ -1,7 +1,52 @@
+// =============================================================================
+// FILE: arrowMarkerRuntime.ts
+//
+// Drawing tool "Arrow / Marker" (tool id "arrow"): a straight line from a start point to an end
+// point, with an open "V" arrow head at the end point. Use it to point at a candle or a move.
+//
+// This file is only a JavaScript script stored in a text string. The script runs inside the chart
+// WebView (a small built-in browser that draws the chart with the Lightweight Charts library).
+// drawingTools/runtime/index.ts joins all tool scripts, and plugins/enhancedDrawingToolsString.ts
+// pastes them into the drawing engine. So the script can use the engine's shared helpers
+// (BaseTool, createLinePrimitive, clonePoints, isFiniteNumber, registerEnhancedDrawingTool).
+//
+// How the user places it: 2 points. The first tap (or finger down) sets the start point. A dashed
+// preview arrow follows the finger. A second tap, or lifting the finger after a drag, sets the end
+// point (where the head is). Both points at the same time and price are ignored. Editing later
+// (cursor mode): drag either end, or drag the line to move it whole. The shared line object
+// (createLinePrimitive in the engine) handles this. What is saved: the 2 points (time + price) and
+// the style (color, width, line style, opacity, arrow head length and width). The engine sends the
+// saved list to the app (DRAWINGS_CHANGED).
+//
+// Main parts of the script, in order:
+// - normalizeArrowMarkerStyle: fills in default style values (orange line, 2 px) and keeps every
+//   number inside safe limits. A draft (the preview while drawing) is dashed and see-through.
+// - buildArrowMarkerRecord: builds the object that is saved for a finished arrow.
+// - decorateArrowMarkerPrimitive: wraps the normal line drawing so that, after the line is drawn,
+//   the arrow head is drawn on top. Marks the object so it is wrapped only once.
+// - drawArrowMarkerHead: draws the two short head strokes at the end point, pointing along the
+//   line. It uses the same selected / hover / normal color as the line.
+// - createArrowMarkerPrimitive: builds the chart object: a plain line (never extended) plus the
+//   head.
+// - ArrowMarkerTool (with startDrawing, stopDrawing, _resetDrawingSession, _startPreview,
+//   _handleClick, _handleMove, _completeArrowMarker, remove): the tool that collects the 2 points,
+//   moves the preview, and hands the finished arrow to the engine (_completeDrawing).
+// - registerEnhancedDrawingTool: registers the tool as "arrow" with the default name "Arrow /
+//   Marker" and 2 required points. createPrimitiveFromRecord redraws a saved arrow.
+// =============================================================================
+
+// The shape every tool script follows: a tool id plus the script text.
 import type { EnhancedDrawingToolRuntime } from '../types';
 
+/**
+ * Script for the Arrow / Marker drawing tool. It is collected by drawingTools/runtime/index.ts and
+ * runs inside the chart WebView, not in the app itself.
+ */
 export const arrowMarkerEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
+  // Tool id. It is the same id the script registers, and the id saved with each drawing.
   tool: 'arrow',
+  // The JavaScript text sent to the WebView. Lines inside the text cannot hold comments (that
+  // would change what is sent), so the file header above explains its parts.
   script: `
   function normalizeArrowMarkerStyle(style, draft) {
     var source = style && typeof style === 'object' ? style : {};

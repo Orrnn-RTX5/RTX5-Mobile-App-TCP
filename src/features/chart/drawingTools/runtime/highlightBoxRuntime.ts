@@ -1,7 +1,72 @@
+// =============================================================================
+// FILE: highlightBoxRuntime.ts
+//
+// Drawing tool "Highlight" (tool id "brush"): a filled, rounded box that marks a price zone over a
+// time span, for example a supply or demand zone. The box can show a small label with its name,
+// zone type and price range (for example "Highlight SUPPLY 1.0850-1.0900"). This file also holds
+// the shared box drawing code: the Rectangle tool (rectangleRuntime.ts) draws its box with
+// createHighlightBoxPrimitive from here.
+//
+// This file is only a JavaScript script stored in a text string. The script runs inside the chart
+// WebView (a small built-in browser that draws the chart with the Lightweight Charts library).
+// drawingTools/runtime/index.ts joins all tool scripts, and plugins/enhancedDrawingToolsString.ts
+// pastes them into the drawing engine. So the script can use the engine's shared helpers
+// (BaseTool, PrimitiveBase, clonePoints, roundRectPath, formatCrosshairPrice, ...).
+//
+// How the user places it: 2 points = 2 opposite corners. The first tap (or finger down) sets one
+// corner. A light preview box follows the finger. A second tap, or lifting the finger after a
+// drag, sets the other corner. Both points at the same time and price are ignored. Editing later
+// (cursor mode): dragging one of the 8 round handles (corners and side middles) resizes the box;
+// dragging the body or border moves the whole box. What is saved: the 2 corner points (time +
+// price), the style, extendMode (none / left / right / both: stretch the box to the chart edge),
+// zoneType (supply, demand, range, session, neutral, custom), extendUntil, and alertMetadata (zone
+// top / bottom / times and the alert events a zone could support, such as "enter-zone"). The
+// finished box always gets the name "Highlight".
+//
+// Main parts of the script, in order:
+// - normalizeHighlightExtendMode, normalizeHighlightLineStyle, highlightDashPattern,
+//   normalizeHighlightZoneType, normalizeHighlightExtendUntil: small helpers that turn unknown
+//   values into safe defaults, and turn "dashed" / "dotted" into a dash pattern.
+// - normalizeHighlightStyle: fills in default style values (blue fill and border, rounded corners,
+//   label on, price range on, handles on) and keeps numbers inside safe limits.
+// - resolveHighlightBounds: finds the left / right time and the low / high price of the 2 points.
+// - buildHighlightZoneMetadata, normalizeHighlightAlertMetadata: build the zone description that
+//   is saved for price alerts. Saved alert data is kept as it is.
+// - normalizeHighlightRecord: cleans a whole saved record (style, zone, flags) before drawing.
+// - resolveHighlightRenderBox: turns the 2 corner pixels into the box on screen, stretched to the
+//   left or right edge when extendMode asks for it.
+// - drawHighlightHandle, distanceToHighlightPoint, buildHighlightLabel: draw one round handle,
+//   measure finger distance, and build the label text.
+// - createHighlightBoxPrimitive: builds the chart object. Inside it:
+//   HighlightBoxPaneRenderer.draw paints the fill, border, label and handles (clipped to the
+//   chart area); HighlightBoxPaneView.update turns time / price into screen pixels;
+//   HighlightBoxPrimitive keeps the 2 points and state (setVisible, setSelected, setHovered,
+//   updatePoints, getPoints, getLogicalBounds, getHandleCoordinates, getGeometry), finds what the
+//   finger touches (hitTest: a handle, the border or the body), and computes resized corners when
+//   a handle is dragged (buildEditPoints).
+// - buildHighlightBoxRecord: builds the object that is saved for a finished box.
+// - HighlightBoxTool (startDrawing, stopDrawing, _resetDrawingSession, _startPreview,
+//   _handleClick, _handleMove, _completeHighlightBox, remove): collects the 2 corners, moves the
+//   preview, and hands the finished box to the engine (_completeDrawing).
+// - registerEnhancedDrawingTool: registers the tool as "brush" with the default name "Highlight"
+//   and 2 required points. createPrimitiveFromRecord redraws a saved box.
+// =============================================================================
+
+// The shape every tool script follows: a tool id plus the script text.
 import type { EnhancedDrawingToolRuntime } from '../types';
 
+/**
+ * Script for the Highlight (zone box) drawing tool, plus the box drawing code that the Rectangle
+ * tool reuses. It is collected by drawingTools/runtime/index.ts and runs inside the chart WebView,
+ * not in the app itself.
+ */
 export const highlightBoxEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
+  // Tool id. It is the same id the script registers, and the id saved with each drawing. Note: the
+  // id is "brush" even though the tool is shown as "Highlight" (the freehand pen uses the id
+  // "freehand").
   tool: 'brush',
+  // The JavaScript text sent to the WebView. Lines inside the text cannot hold comments (that
+  // would change what is sent), so the file header above explains its parts.
   script: `
   /**
    * Helper function: normalizeHighlightExtendMode.

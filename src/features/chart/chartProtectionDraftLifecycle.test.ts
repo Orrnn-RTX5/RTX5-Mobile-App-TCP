@@ -1,3 +1,15 @@
+// =============================================================================
+// FILE: chartProtectionDraftLifecycle.test.ts
+//
+// Tests for chartProtectionDraftLifecycle.ts. A "protection draft" is the SL/TP (stop loss / take
+// profit) the user prepares on the chart before a Market Execution order (buy or sell now). Each
+// draft gets a unique id. The app follows the draft through sending, broker answer and
+// "reconciled" (the position list really shows the result), and only then clears it. How it
+// checks: it runs the real functions: id creation, the one-sender lock, the small event channels
+// (subscribe / publish / unsubscribe), and the reconcile check.
+// =============================================================================
+
+// Test tools and the draft lifecycle functions under test.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -13,6 +25,7 @@ import {
   type ChartProtectionDraftExecutionEvent,
 } from './chartProtectionDraftLifecycle';
 
+// Two ids made for the same session and symbol are different, and both start with that scope.
 test('chart protection draft ids remain unique within one chart session scope', () => {
   const first = createChartProtectionDraftId('broker:login:XAUUSD');
   const second = createChartProtectionDraftId('broker:login:XAUUSD');
@@ -21,6 +34,7 @@ test('chart protection draft ids remain unique within one chart session scope', 
   assert.match(first, /^broker:login:XAUUSD:/);
 });
 
+// Only one send can hold a draft at a time. After it is released, it can be taken again.
 test('only one Market Execution submission can own a protection draft', () => {
   const draftId = createChartProtectionDraftId('broker:login:XAUUSD');
 
@@ -31,6 +45,8 @@ test('only one Market Execution submission can own a protection draft', () => {
   releaseChartProtectionDraftSubmission(draftId);
 });
 
+// A listener gets the "draft sent" event with the trimmed draft id. After unsubscribing it gets
+// nothing more.
 test('chart protection submission events identify the exact draft and unsubscribe', () => {
   const draftIds: string[] = [];
   const unsubscribe = subscribeChartProtectionDraftSubmission((draftId) => {
@@ -44,6 +60,8 @@ test('chart protection submission events identify the exact draft and unsubscrib
   assert.deepEqual(draftIds, ['draft-1']);
 });
 
+// On a netting account (one position per symbol, new orders change it), the position already
+// existed before the order. Seeing it unchanged does not prove the order worked.
 test('pre-existing ticket presence does not confirm an unconfirmed netting submission', () => {
   const position = {
     symbol: 'XAUUSD',
@@ -54,8 +72,10 @@ test('pre-existing ticket presence does not confirm an unconfirmed netting submi
     tp: 4060,
     openTime: '2026-07-24T00:00:00.000Z',
   } as const;
+  // Take a "signature" (a short summary) of the position before sending.
   const baselineSignature = buildChartProtectionPositionSignature(position);
 
+  // Unchanged position: not reconciled. Volume grew from 1 to 2: reconciled.
   assert.equal(
     hasChartProtectionDraftReconciled({
       baselineSignature,
@@ -74,6 +94,8 @@ test('pre-existing ticket presence does not confirm an unconfirmed netting submi
   );
 });
 
+// Without a baseline, a position for the ticket appearing counts as reconciled. The ticket showing
+// up in closed history also counts.
 test('new-ticket presence or exact terminal history reconciles the draft', () => {
   const position = {
     symbol: 'XAUUSD',
@@ -98,6 +120,8 @@ test('new-ticket presence or exact terminal history reconciles the draft', () =>
   );
 });
 
+// A listener gets the "draft executed" event with trimmed draft id and ticket. After unsubscribing
+// it gets nothing more.
 test('chart protection execution events are exact-draft and unsubscribe cleanly', () => {
   const events: ChartProtectionDraftExecutionEvent[] = [];
   const unsubscribe = subscribeChartProtectionDraftExecution((event) => {

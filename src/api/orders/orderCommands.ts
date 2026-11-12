@@ -1,3 +1,21 @@
+// =================================================================================================
+// FILE: orderCommands.ts
+//
+// WHAT THIS FILE DOES (in simple words)
+// Sometimes the server does not finish a market order at once. Instead it answers "202 order
+// accepted" together with an ID (the "client_order_id"). The app must then ask the server again and
+// again: "is this order finished yet?". Asking again and again is called "polling". This file does
+// that polling and reads the final answer: the order was filled, or it was rejected.
+//
+// THE RULES (from the backend contract, section 6.1)
+//   - Ask every 500 ms.
+//   - Stop after 30 seconds. If the order is still not final, the app shows "Confirmation Pending"
+//     and checks the positions list instead.
+//   - One single question may take at most 10 seconds.
+//
+// USED BY: placeMarketOrder.ts.
+// =================================================================================================
+
 /**
  * Asynchronous trade-command confirmation (backend contract v3, section 6.1).
  *
@@ -13,38 +31,61 @@
  * If nothing is final after 30 s the caller shows "Confirmation Pending" and
  * reconciles through `GET /positions/{login}`.
  */
+// apiClient sends a request to the trading server. It adds the server address and the login token
+// for us.
 import { apiClient } from '../apiClient';
+// Error helpers: the special "confirmation pending" error code, the function that builds the normal
+// app error, and the type of that error.
 import {
   ORDER_CONFIRMATION_PENDING_CODE,
   createTradingApiError,
   type TradingApiError,
 } from '../tradingErrors';
 
+// Wait 500 ms between two questions.
 export const ORDER_COMMAND_POLL_INTERVAL_MS = 500;
+// Stop asking after 30 seconds (30_000 ms; the "_" only makes the number easier to read).
 export const ORDER_COMMAND_POLL_TIMEOUT_MS = 30_000;
+// One single question may take at most 10 seconds. This stops one slow answer from using up the
+// whole 30 seconds.
 /** Per-poll HTTP budget; a single slow poll must not eat the whole window. */
 export const ORDER_COMMAND_POLL_REQUEST_TIMEOUT_MS = 10_000;
 
+// A plain object whose fields are not known yet ("field name -> any value").
 type UnknownRecord = Record<string, unknown>;
 
+// Helper: return the value as an object when it is a real object (not empty and not a list).
+// Otherwise return null.
 const asRecord = (value: unknown): UnknownRecord | null =>
   value && typeof value === 'object' && !Array.isArray(value)
     ? (value as UnknownRecord)
     : null;
 
+// Helper: return text without spaces around it and in lower-case letters. Anything that is not text
+// becomes empty text.
 const lower = (value: unknown): string =>
   typeof value === 'string' ? value.trim().toLowerCase() : '';
 
+// Is this the "order accepted, still working on it" answer? Yes when the HTTP status is 202, or
+// when the body says type "order_accepted" or status "accepted".
 /** True for the `202 order_accepted` envelope (status code or body shape). */
 export const isOrderAcceptedResponse = (httpStatus: number, body: unknown): boolean => {
+  // Status 202 alone is enough.
   if (httpStatus === 202) return true;
+  // Otherwise look inside the body.
   const record = asRecord(body);
+  // No body object: it is not the "accepted" answer.
   if (!record) return false;
+  // Check the two body fields.
   return lower(record.type) === 'order_accepted' || lower(record.status) === 'accepted';
 };
 
+// The final result of an order. It is one of two shapes:
 export type OrderCommandFinalResult =
+  // "filled": the order was executed. "data" holds the fill details from the server.
   | Readonly<{ kind: 'filled'; data: UnknownRecord }>
+  // "rejected": the order was refused. It holds the error code, the message, and "retryable" (true
+  // when trying again may work).
   | Readonly<{
     kind: 'rejected';
     code: string;
@@ -52,30 +93,44 @@ export type OrderCommandFinalResult =
     retryable: boolean;
   }>;
 
+// Reads ONE polling answer. It returns the final result, or null when the order is not final yet.
 /**
  * Parses one poll body. Returns null while the command is not final yet
  * (accepted / queued / unknown shape).
  */
 export const parseOrderCommandResult = (value: unknown): OrderCommandFinalResult | null => {
+  // The answer must be an object. Otherwise it is not final.
   const record = asRecord(value);
   if (!record) return null;
+  // Read the answer type in lower-case.
   const type = lower(record.type);
+  // The order was executed.
   if (type === 'order_filled') {
+    // Take the fill details. Use an empty object when they are missing.
     const data = asRecord(record.data) ?? {};
+    // Return a frozen (read-only) "filled" result.
     return Object.freeze({ kind: 'filled', data });
   }
+  // The order was refused.
   if (type === 'order_rejected') {
+    // Take the error details. Use an empty object when they are missing.
     const error = asRecord(record.error) ?? {};
+    // The error code: the code inside the error details first; if there is none, the "error" field
+    // when it is text; otherwise "ORDER_REJECTED". It is always written in capital letters.
     const code = typeof error.code === 'string' && error.code.trim()
       ? error.code.trim().toUpperCase()
       : typeof record.error === 'string' && record.error.trim()
         ? record.error.trim().toUpperCase()
         : 'ORDER_REJECTED';
+    // The message: the message inside the error details first, then the top-level message,
+    // otherwise a standard sentence.
     const message = typeof error.message === 'string' && error.message.trim()
       ? error.message.trim()
       : typeof record.message === 'string' && record.message.trim()
         ? record.message.trim()
         : 'The order was rejected by the trading server.';
+    // Return a frozen "rejected" result. "retryable" is true only when the server said exactly
+    // true.
     return Object.freeze({
       kind: 'rejected',
       code,
@@ -83,9 +138,12 @@ export const parseOrderCommandResult = (value: unknown): OrderCommandFinalResult
       retryable: error.retryable === true,
     });
   }
+  // Any other type (for example "order_accepted") means: not final yet.
   return null;
 };
 
+// Turns a "rejected" result into the normal app error (HTTP status 400), so the screens can show it
+// like any other order error.
 /** Converts a final rejection into the shared trading error type. */
 export const createOrderCommandRejectedError = (
   result: Extract<OrderCommandFinalResult, { kind: 'rejected' }>,
@@ -95,6 +153,8 @@ export const createOrderCommandRejectedError = (
   retryable: result.retryable,
 });
 
+// Builds the error used when 30 seconds have passed without a final answer. The screens show it as
+// "Confirmation Pending". It keeps the order ID, so the order can still be found later.
 /** App-local error surfaced as "Confirmation Pending" by classifyTradingError. */
 export const createOrderConfirmationPendingError = (
   clientOrderId: string,
@@ -104,49 +164,74 @@ export const createOrderConfirmationPendingError = (
   client_order_id: clientOrderId,
 });
 
+// What one polling request gives back: the HTTP status and the body.
 export type OrderCommandPollResponse = Readonly<{ status: number; body: unknown }>;
 
+// The settings for polling. Only the first two are needed; the others have default values (tests
+// pass their own).
 export type PollOrderCommandOptions = Readonly<{
+  // The order ID from the server's "accepted" answer.
   clientOrderId: string;
+  // The trading account number.
   accountLogin: string | number;
+  // Optional check that runs between the steps. It throws an error to stop polling (for example
+  // when the user logged out).
   /** Throws (for example StaleBrokerSessionError) to abort polling. */
   assertCurrent?: () => void;
+  // Optional: a custom function that does one polling request.
   fetchCommand?: (path: string) => Promise<OrderCommandPollResponse>;
+  // Optional: a custom "wait" function.
   sleep?: (ms: number) => Promise<void>;
+  // Optional: a custom clock that returns the time in milliseconds.
   now?: () => number;
+  // Optional: a different waiting time between questions.
   intervalMs?: number;
+  // Optional: a different total time limit.
   timeoutMs?: number;
 }>;
 
+// The polling result: "filled", "rejected", or "pending" (no final answer before the time limit).
 export type PollOrderCommandOutcome =
   | OrderCommandFinalResult
   | Readonly<{ kind: 'pending' }>;
 
+// Builds the address to ask, for example "/order-commands/order-abc?account_login=200074".
+// encodeURIComponent makes the values safe to use inside an address.
 export const buildOrderCommandPath = (
   clientOrderId: string,
   accountLogin: string | number,
 ): string =>
   `/order-commands/${encodeURIComponent(clientOrderId)}?account_login=${encodeURIComponent(String(accountLogin))}`;
 
+// The normal way to ask the server once.
 const defaultFetchCommand = async (path: string): Promise<OrderCommandPollResponse> => {
+  // Send a GET request with the 10-second limit.
   const response = await apiClient(path, {
     method: 'GET',
     headers: { accept: 'application/json' },
     timeoutMs: ORDER_COMMAND_POLL_REQUEST_TIMEOUT_MS,
   });
+  // Read the body as JSON. If the body is not valid JSON, use null.
   let body: unknown = null;
   try {
     body = await response.json();
   } catch {
     body = null;
   }
+  // Give back the status and the body.
   return { status: response.status, body };
 };
 
+// The normal "wait": a promise that finishes after "ms" milliseconds.
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => {
   setTimeout(resolve, ms);
 });
 
+// -------------------------------------------------------------------------------------------------
+// The polling loop
+// -------------------------------------------------------------------------------------------------
+// Keeps asking until there is a final answer or the time is up. Network errors, "404 not found yet"
+// and "not final" answers do not stop it. Only the "assertCurrent" check can stop it early.
 /**
  * Polls until the command is final or the window closes. Transport errors,
  * `404 ORDER_COMMAND_NOT_FOUND` (not yet visible) and non-final bodies keep
@@ -155,35 +240,50 @@ const defaultSleep = (ms: number) => new Promise<void>((resolve) => {
 export const pollOrderCommand = async (
   options: PollOrderCommandOptions,
 ): Promise<PollOrderCommandOutcome> => {
+  // Use the given helpers, or the normal ones.
   const fetchCommand = options.fetchCommand ?? defaultFetchCommand;
   const sleep = options.sleep ?? defaultSleep;
   const now = options.now ?? Date.now;
   const intervalMs = options.intervalMs ?? ORDER_COMMAND_POLL_INTERVAL_MS;
   const timeoutMs = options.timeoutMs ?? ORDER_COMMAND_POLL_TIMEOUT_MS;
+  // The address to ask.
   const path = buildOrderCommandPath(options.clientOrderId, options.accountLogin);
+  // The moment polling must stop: now + time limit.
   const deadline = now() + timeoutMs;
 
+  // Repeat until the deadline.
   while (now() < deadline) {
+    // Stop at once when the session is not current any more.
     options.assertCurrent?.();
+    // The answer of this round (none yet).
     let response: OrderCommandPollResponse | null = null;
     try {
+      // Ask the server.
       response = await fetchCommand(path);
     } catch (error) {
+      // The request failed (for example there is no network). First check the session again...
       options.assertCurrent?.();
+      // ...stop polling when the error says that the login session changed...
       if (error && typeof error === 'object' && (error as { name?: string }).name === 'StaleBrokerSessionError') {
         throw error;
       }
+      // ...otherwise wait (never past the deadline) and try again.
       const remaining = deadline - now();
       if (remaining > 0) await sleep(Math.min(intervalMs, remaining));
       continue;
     }
+    // There is an answer. Check the session again first.
     options.assertCurrent?.();
     // Only an explicit order_filled / order_rejected body is final, whatever
     // the HTTP status; everything else (404 not yet visible, 5xx) keeps polling.
+    // Is the answer final?
     const result = parseOrderCommandResult(response.body);
+    // Yes: return it.
     if (result) return result;
+    // No: wait (never past the deadline) and ask again.
     const remaining = deadline - now();
     if (remaining > 0) await sleep(Math.min(intervalMs, remaining));
   }
+  // Time is up without a final answer: return "pending".
   return Object.freeze({ kind: 'pending' });
 };

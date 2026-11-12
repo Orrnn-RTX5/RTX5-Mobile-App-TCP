@@ -1,7 +1,54 @@
+// =============================================================================
+// FILE: horizontalLineRuntime.ts
+//
+// Drawing tool "Horizontal Line" (tool id "horizontalLine"): a flat line at one price that runs
+// across the whole chart, from the left edge to the right edge. A finished line shows its price in
+// a small label. Traders use it to mark support / resistance levels.
+//
+// This file is only a JavaScript script stored in a text string. The script runs inside the chart
+// WebView (a small built-in browser that draws the chart with the Lightweight Charts library).
+// drawingTools/runtime/index.ts joins all tool scripts, and plugins/enhancedDrawingToolsString.ts
+// pastes them into the drawing engine. So the script can use the engine's shared helpers
+// (BaseTool, createLinePrimitive, clonePoint, clonePoints, isFiniteNumber).
+//
+// How the user places it: 1 tap. The tap sets the price; the line is finished at once (there is no
+// preview step). Inside, the line still has 2 points: the tapped point and a helper point one
+// second later at the same price. This gives the shared line object a direction to extend in.
+// Editing later (cursor mode): dragging the line or an end moves the price; the 2 points always
+// keep the same price, so the line stays flat. What is saved: the 2 points (time + price, same
+// price), the style (color, width, line style, opacity, label colors) and extendMode, which is
+// always "both".
+//
+// Main parts of the script, in order:
+// - normalizePriceLineStyle: fills in default style values (teal, 1.8 px, solid) and keeps numbers
+//   inside safe limits. A draft is dashed and see-through. Takes the default color as an input, so
+//   other price-line tools can reuse it.
+// - offsetPriceLinePoint: copies a point and moves it by a time step and a price step.
+// - createHorizontalLinePointPair: builds the tapped point plus the helper point described above.
+// - buildHorizontalLineRecord: builds the object that is saved. It adds the helper point when only
+//   one point is given and forces both points to the same price.
+// - createHorizontalLinePrimitive: builds the chart object with the shared line object, extended
+//   both ways, with the price label. It also adds buildEditPoints, which keeps the line flat while
+//   it is dragged.
+// - HorizontalLineTool (startDrawing, _handleClick, remove): one tap creates and finishes the line
+//   and hands it to the engine (_completeDrawing).
+// - registerEnhancedDrawingTool: registers the tool as "horizontalLine" with the default name
+//   "Horizontal Line" and 2 required points (the helper point counts). createPrimitiveFromRecord
+//   redraws a saved line.
+// =============================================================================
+
+// The shape every tool script follows: a tool id plus the script text.
 import type { EnhancedDrawingToolRuntime } from '../types';
 
+/**
+ * Script for the Horizontal Line drawing tool. It is collected by drawingTools/runtime/index.ts
+ * and runs inside the chart WebView, not in the app itself.
+ */
 export const horizontalLineEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
+  // Tool id. It is the same id the script registers, and the id saved with each drawing.
   tool: 'horizontalLine',
+  // The JavaScript text sent to the WebView. Lines inside the text cannot hold comments (that
+  // would change what is sent), so the file header above explains its parts.
   script: `
   /**
    * Normalizes the style configuration for the drawing tool, providing defaults for missing values.

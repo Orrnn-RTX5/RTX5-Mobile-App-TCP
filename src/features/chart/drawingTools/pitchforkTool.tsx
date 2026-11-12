@@ -1,3 +1,16 @@
+// =============================================================================
+// FILE: pitchforkTool.tsx
+//
+// Menu entry for the "Pitchfork" drawing tool (Andrews' Pitchfork). The user picks it in the
+// Drawing Tools sheet on the chart screen, then taps three points. The chart draws a middle line
+// from the first point and two parallel side lines through the others. This file only describes
+// the entry: its name, its icon and its tool id. The real drawing code runs inside the chart
+// WebView (a small built-in browser) and lives in the pitchfork runtime file. The drawing tools
+// index file collects this entry into the tool lists.
+// =============================================================================
+
+// React is needed because the icon is written as JSX. The icon comes from the chart toolbar icon
+// set, and the type describes a tool the user can pick and then draw with.
 import React from 'react';
 import { TvPitchfork } from '../components/ChartToolbarIcons';
 import type { SelectableDrawingToolDefinition } from './types';

@@ -1,6 +1,117 @@
+// =============================================================================
+// FILE: enhancedDrawingToolsString.ts
+//
+// The drawing-tools engine of the chart, as one JavaScript script stored in a text string. The
+// chart is drawn inside a WebView (a small built-in browser) with the Lightweight Charts library,
+// and this script runs inside that WebView. It handles everything the user draws on the chart
+// (trend lines, Fibonacci levels, boxes, text levels, ...), the crosshair / inspection cursor,
+// touch gestures for drawing and editing, selection, lock / hide and undo / redo, and it reports
+// the list of drawings back to the app so the app can save it.
+//
+// When it is sent: the text goes into a script tag of the chart page, both in the main chart
+// (rendering/ChartWebViewHtml.ts) and in the live chart preview of split chart windows
+// (preview/LiveChartPreview.native.tsx). The script runs inside its own function, so its helpers
+// stay private; its only global result is window.DrawingToolsManager. The page creates one manager
+// per chart from it, giving it the chart and its main price series. Two other scripts are pasted
+// into the text: the price formatter (formatValueBasedPrice, from utils/backendPrice) at the top,
+// and all per-tool scripts (drawingTools/runtime, joined by its index.ts) in the middle. Each tool
+// script uses the helpers above it and registers its tool.
+//
+// How the app and the script talk:
+// - App to script: the page calls public manager methods, such as setActiveTool,
+//   setSerializedDrawings (load saved drawings), undoDrawingAction / redoDrawingAction,
+//   removeSelectedDrawing, setSelectedDrawingLocked / Hidden, setDrawingsLocked / Hidden,
+//   setStayInDrawingMode, removeAllDrawings, applyTextRecordEdit, setCrosshairConfig,
+//   refreshCrosshairData, setShowObjectDescriptions and remove.
+// - Script to app, through safeNotify (it adds the chart window pane id when one is set):
+//   DRAWINGS_CHANGED (all drawings as plain data, can undo / redo, selected id),
+//   TOOL_ACTIVE_CHANGED (which tool is armed), CHART_CROSSHAIR_CANDLE (open / high / low / close /
+//   volume of the candle under the cursor), DRAWING_TEXT_EDIT_REQUEST (show the app's text box),
+//   DRAWING_ACTION_MENU_REQUEST (double tap on a drawing) and DRAWING_QUICK_ACTIONS_REQUEST
+//   (double tap on empty chart while drawings exist: undo / redo / lock / hide / delete).
+// - The engine sets window.__rtx5SuppressChartTapUntil so the page ignores its own chart tap menu
+//   for a moment after the engine used a tap.
+//
+// Main parts of the script, in order:
+// 1. Small helpers: safeNotify, clampNumber, isFiniteNumber, distanceBetweenPoints,
+//    distanceToSegment.
+// 2. Time / screen helpers: getSeriesData, estimateNumericTimeStep, resolveTimeScaleIndex,
+//    resolveLogicalFromTime, resolveCoordinateFromTime, resolveTimeFromCoordinate. They turn a
+//    time into a screen x and back, also between candles and past the last candle (by guessing the
+//    candle step), so drawings can sit in the empty space on the right.
+// 3. Label formatting: formatCrosshairPrice, formatCrosshairTime, formatInspectionTime,
+//    formatCrosshairPercent, formatCrosshairVolume, formatInspectionDuration, formatDelta,
+//    roundRectPath (rounded box for canvas labels) and similar helpers.
+// 4. Tool registry: registerEnhancedDrawingTool stores each tool spec (kind, default name,
+//    required / maximum points, createTool, createPrimitiveFromRecord); defaultLabel makes names
+//    such as "Trend Line 3"; clonePoint(s) / cloneSerializable copy data; hasTouchSupport.
+// 5. PrimitiveBase: base of every drawn object ("primitive" = an object the library asks to paint
+//    itself on the chart canvas).
+// 6. Shared drawing objects: createLinePrimitive (line with optional extension, handles, label and
+//    hit testing), createPolylinePrimitive, createBoxPrimitive, createPointLabelPrimitive (text
+//    bubble) and createPitchforkPrimitive.
+// 7. Base tools: BaseTool (start / stop drawing; _resolvePoint turns a tap into time and price,
+//    with the magnet snap; _completeDrawing registers the finished drawing, then either stays
+//    ready for the next one ("stay in drawing mode") or finishes the tool), BoxTool (generic
+//    2-point box, used by the position and measure tools) and LabelTool (generic 1-tap label).
+// 8. The per-tool scripts from drawingTools/runtime.
+// 9. AdvancedDrawingToolsManager, the engine. The constructor sets up the state, makes one tool
+//    object per registered tool, listens to chart cursor moves and clicks, keys and time axis
+//    scrolling, and binds the touch bridge. Its methods, roughly in order:
+//    - Pinch: _isPinchActive, _markPinch, _rollbackPinchStartedDrawing. When a second finger lands
+//      (a zoom), what the first finger started is undone and the crosshair is not shown or locked.
+//    - Touch bridge: _bindTouchBridge / _unbindTouchBridge listen on the chart box; pointer events
+//      become touch-like events (_buildPointerTouchEvent, _handlePointerStart / Move / End).
+//    - Crosshair overlay (HTML over the chart): _ensureCrosshairOverlay builds guide lines, axis
+//      labels, OHLC tooltip, LOCK badge and ruler; _resolveNearestOhlcSnapPrice is the magnet snap
+//      to open / high / low / close; _resolveCrosshairState works out one cursor position;
+//      _renderCrosshairOverlay paints it (at most once per frame) and _notifyCrosshairCandle tells
+//      the app. In the "regular inspector" (crosshair tool, not Area) the cursor starts in the
+//      middle, moves relative to the finger and snaps to candle centers; a tap sets a ruler anchor
+//      that measures price change, percent, bars and time, and the next tap leaves the crosshair
+//      (_renderCrosshairRuler, _handleRegularCrosshairTap). On Area charts the cursor sits on the
+//      nearest line point; otherwise a tap locks / unlocks it. Ctrl / Cmd / Alt turns the magnet
+//      off for a moment, Escape leaves tools, Delete removes the selected drawing
+//      (_handleKeyDown).
+//    - Touch handling (_handleTouchStart / Move / End / Cancel): in crosshair mode a touch can
+//      drag-edit a drawing, open a text edit, or move the cursor. With no tool drawing, a double
+//      tap asks for the drawing menu or the quick actions. With a drawing tool armed, finger down
+//      sets the first point, dragging moves the preview and lifting the finger sets the next
+//      point; tools without a preview get one tap = one point. _buildSyntheticPointerParam turns a
+//      finger position into chart time and price.
+//    - Text editing: _commitTextRecordValue, _beginTextRecordEdit (the app's own text box on
+//      phones, otherwise an input box over the label), _endTextRecordEdit, applyTextRecordEdit.
+//    - _applyChartInteractionMode: while drawing, drag-editing or in crosshair mode, the library's
+//      own scrolling and zooming is off so the chart does not move under the finger.
+//    - Records (one record = one drawing plus its saved data): visibility, hover and selection
+//      (_applyRecordPresentationVisibility, _setHoveredRecord, _selectRecord,
+//      _removeSelectedRecord).
+//    - Drag-editing: _hitTestEditableDrawingAtPoint asks each drawing (newest first) which part
+//      was touched; _beginLineEdit, _buildEditedLinePoints (the tool's own buildEditPoints rule,
+//      else move one end or the whole drawing), _updateLineEdit (one update per frame),
+//      _endLineEdit (keep or undo, add an undo step). Locked drawings can be selected but not
+//      moved.
+//    - Saving and undo: _sanitizeSerializedRecord (drops unknown kinds or too few points),
+//      _serializeRecordForHost, _pushUndoSnapshot / _pushRedoSnapshot (up to 50 steps),
+//      _restoreRecordsFromSnapshot, undoDrawingAction, redoDrawingAction, _emitDrawingsChanged.
+//    - Badges: small chips over selected or locked drawings (_refreshDrawingBadges).
+//    - Public commands: registerDrawing (adds a finished drawing with the current symbol and
+//      timeframe), setActiveTool, finishDrawingTool, the lock / hide / select commands,
+//      setSerializedDrawings, removeAllDrawings, zoomToFit, remove, and setShowObjectDescriptions
+//      (turn drawing labels on or off).
+// 10. window.DrawingToolsManager is set to the manager class.
+// =============================================================================
+
+// Imports: all per-tool scripts joined into one text, and the price formatter script for WebViews.
+// Both are pasted into the engine text below.
 import { ENHANCED_DRAWING_TOOLS_RUNTIME_JS } from '../drawingTools/runtime';
 import { VALUE_BASED_PRICE_WEBVIEW_JS } from '../../../utils/backendPrice';
 
+/**
+ * The drawing-tools engine script (see the file header for a map of its parts). It is sent to the
+ * chart WebView inside a script tag by ChartWebViewHtml.ts and LiveChartPreview.native.tsx. The
+ * two scripts placed into the text are filled in once, when the app loads this file.
+ */
 export const ENHANCED_DRAWING_TOOLS_JS = `
 (function () {
   ${VALUE_BASED_PRICE_WEBVIEW_JS}

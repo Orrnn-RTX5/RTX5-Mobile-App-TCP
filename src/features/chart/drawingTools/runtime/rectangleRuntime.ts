@@ -1,7 +1,51 @@
+// =============================================================================
+// FILE: rectangleRuntime.ts
+//
+// Drawing tool "Rectangle" (tool id "rectangle"): a plain box between two opposite corners, with a
+// grey border and a light grey fill. No label and no price range by default. It reuses the box
+// drawing code of the Highlight tool (createHighlightBoxPrimitive in highlightBoxRuntime.ts), only
+// with its own default style.
+//
+// This file is only a JavaScript script stored in a text string. The script runs inside the chart
+// WebView (a small built-in browser that draws the chart with the Lightweight Charts library).
+// drawingTools/runtime/index.ts joins all tool scripts, and plugins/enhancedDrawingToolsString.ts
+// pastes them into the drawing engine. So the script can use the engine's shared helpers
+// (BaseTool, clonePoints, isFiniteNumber) and the Highlight helpers.
+//
+// How the user places it: 2 points = 2 opposite corners. The first tap (or finger down) sets one
+// corner. A light preview box follows the finger. A second tap, or lifting the finger after a
+// drag, sets the other corner. Both points at the same time and price are ignored. Editing later
+// works like the Highlight box: drag a handle to resize, drag the body to move. What is saved: the
+// 2 corner points (time + price), the style (fill, border color / width / style, opacity, corner
+// radius, label settings, handle settings) and extendMode (stretch the box to the left / right
+// chart edge). The finished box always gets the name "Rectangle".
+//
+// Main parts of the script, in order:
+// - normalizeRectangleStyle: fills in default style values (slate grey border 1.5 px, light fill,
+//   square corners, label off, price range always off) and keeps numbers inside safe limits. A
+//   draft (the preview while drawing) is lighter.
+// - normalizeRectangleRecord: cleans a saved record (style, extend mode, flags) before drawing.
+// - buildRectangleRecord: builds the object that is saved for a finished rectangle.
+// - RectangleTool (startDrawing, stopDrawing, _resetDrawingSession, _startPreview, _handleClick,
+//   _handleMove, _completeRectangle, remove): collects the 2 corners, moves the preview, and hands
+//   the finished box to the engine (_completeDrawing).
+// - registerEnhancedDrawingTool: registers the tool as "rectangle" with the default name
+//   "Rectangle" and 2 required points. createPrimitiveFromRecord redraws a saved rectangle with
+//   the rectangle style applied first.
+// =============================================================================
+
+// The shape every tool script follows: a tool id plus the script text.
 import type { EnhancedDrawingToolRuntime } from '../types';
 
+/**
+ * Script for the Rectangle drawing tool. It is collected by drawingTools/runtime/index.ts and runs
+ * inside the chart WebView, not in the app itself.
+ */
 export const rectangleEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
+  // Tool id. It is the same id the script registers, and the id saved with each drawing.
   tool: 'rectangle',
+  // The JavaScript text sent to the WebView. Lines inside the text cannot hold comments (that
+  // would change what is sent), so the file header above explains its parts.
   script: `
   function normalizeRectangleStyle(style, draft) {
     var source = style && typeof style === 'object' ? style : {};

@@ -1,7 +1,62 @@
+// =============================================================================
+// FILE: liveChartPreviewCountdownScript.ts
+//
+// Script for the live chart preview: shows the live price badge on the right price axis with a
+// candle countdown under it (the time left until the current candle closes, for example "04:59" on
+// M5). The badge sits at the height of the live price and uses the live price color.
+//
+// The live chart preview (LiveChartPreview.native.tsx) is a second, smaller chart that runs in its
+// own WebView (a small built-in browser that draws the chart with the Lightweight Charts library).
+// The Chart screen uses it for the extra chart windows when the screen is split into several
+// panes. That component pastes this script, and the other preview scripts, into its HTML page. So
+// the script shares the page's globals (chart, series, chartHost, ...).
+//
+// Why it works this way: the one-second countdown runs inside the WebView. The app only sends
+// changes (symbol / timeframe, on / off, live price); React never redraws a chart once per second.
+// Two "contexts" are tracked: the one the app asked for, and the one whose candles are painted.
+// The badge is shown only when both match (same data context key and generation number), so a
+// candle left over from the old symbol can never drive the countdown of a newly chosen pane.
+//
+// When it runs: the app calls setPreviewCandleCountdown (put on window by the page) when the
+// timeframe, the live price or the on / off setting changes. The page calls
+// setPreviewCountdownSeriesContext after it loads candles and updatePreviewCountdownSeriesTick
+// after each live candle update.
+//
+// Main parts of the script, in order:
+// - The shared price formatter (formatValueBasedPrice, pasted in from utils/backendPrice), the
+//   fixed length in seconds of each timeframe, the badge sizes, and the state variables.
+// - normalizePreviewCandleCountdownTimeframe: turns many timeframe spellings ("5m", "M5", "5",
+//   "5MIN", "1MO", ...) into one name such as M5 or MN; unknown names give no countdown.
+// - normalizePreviewCountdownBarTimeSeconds: reads a candle time as whole seconds (also accepts
+//   milliseconds).
+// - resolvePreviewCountdownBucketStartSeconds, resolvePreviewCountdownCloseTimeMs: find when the
+//   current candle started and when it closes (calendar month for MN, Monday start for W1, UTC day
+//   for D1, fixed steps for the rest).
+// - previewCountdownContextsMatch, getPreviewCandleCountdownRemainingSeconds: check that the asked
+//   and painted contexts match, then compute the seconds left (never more than one candle).
+// - padPreviewCountdownUnit, formatPreviewCandleCountdown: format the time left, as minutes and
+//   seconds for short timeframes and H1, as hours:minutes:seconds for H4 and longer.
+// - clearPreviewLivePriceBadge, resolvePreviewRightPriceScaleAxisMetrics,
+//   renderPreviewLivePriceBadge: remove the badge; measure the right price axis; create or update
+//   the badge (price row + countdown row) over the axis, kept inside the chart height. The badge
+//   is removed when the countdown is off, there is no live price, or the context does not match.
+// - stopPreviewCandleCountdownTicker, scheduleNextPreviewCandleCountdownTick: a timer that fires
+//   just after each new second, redraws the badge (skipped while the page is hidden) and plans the
+//   next tick; it stops by itself when the context changes.
+// - setPreviewCountdownSeriesContext, updatePreviewCountdownSeriesTick: remember which candles are
+//   painted and the time of the last candle.
+// - setPreviewCandleCountdown: the entry point from the app: stores the new settings, restarts the
+//   timer and redraws the badge. Returns whether the timeframe is supported.
+// =============================================================================
+
+// Imports: the price formatter script for WebViews, the fixed candle length per timeframe, and the
+// smallest width of the right price axis (used when the axis width cannot be measured).
 import { VALUE_BASED_PRICE_WEBVIEW_JS } from '../../../utils/backendPrice';
 import { CHART_CANDLE_COUNTDOWN_FIXED_SECONDS } from '../chartCandleCountdown';
 import { CHART_RIGHT_PRICE_SCALE_MINIMUM_WIDTH } from '../ChartScreen.constants';
 
+// The script text (see the file header for its parts). String.raw keeps backslashes in the text as
+// they are. The imported values are filled in once, when the app loads this file.
 /**
  * WebView-local split-chart countdown runtime.
  *

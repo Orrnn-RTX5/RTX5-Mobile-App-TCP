@@ -1,3 +1,23 @@
+// =============================================================================
+// FILE: ChartTapRadialMenu.tsx
+//
+// The round "radial" menu that opens where the user taps on the chart, like in the MetaTrader 5
+// (MT5) app. It is a colored ring centered on the tap point:
+// - On the right part of the ring: the timeframes M1, M5, M15, M30, H1, H4, D1, W1, MN. (M1 =
+//   1-minute candles, H1 = 1-hour candles, D1 = daily, W1 = weekly, MN = monthly.)
+// - On the left part: icons for Tile windows (split chart), Objects, Drawing tools, Chart options,
+//   Select symbol and Indicators.
+// Tapping a timeframe or icon runs the matching action; tapping outside the ring or in its empty
+// middle closes the menu. The user can also drag the menu around by its ring. The menu opens with
+// a short "grow and turn" animation copied from MT5. To open fast, the native Chart screen keeps
+// this menu always mounted and only hides it (see-through, not touchable) between taps, so each
+// open costs no new layout work. Main pieces, in order: sizes and animation constants, the
+// timeframe list, position helpers, styles, the component (position state, open animation, drag
+// handling, the ring and its items), and the memo wrapper that is exported.
+// =============================================================================
+
+// Imports: the fast button, icons, React, React Native animation and touch tools, the custom chart
+// icons for the ring, and translations.
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
@@ -11,18 +31,44 @@ import {
 } from './ChartToolbarIcons';
 import { useTranslation } from '../../../i18n/useTranslation';
 
+/**
+ * The tap point on the chart (x, y in screen points) and, when known, the price at that point.
+ */
 export type ChartTapMenuAnchor = {
   x: number;
   y: number;
   price?: number | null;
 };
 
+/**
+ * Size of the chart area the menu must stay inside.
+ */
 export type ChartTapMenuBounds = {
   width: number;
   height: number;
 };
 
+/**
+ * What the chart screen can ask the menu to do directly, without waiting for a redraw.
+ */
+export type ChartTapRadialMenuHandle = {
+  /**
+   * Hides the open ring on the native side in this same touch, before any redraw. Returns true
+   * when it was open; false when it was already closed or already hidden this way.
+   */
+  hideNow: () => boolean;
+  /**
+   * Shows the ring at this tap point on the native side and starts its opening animation in this
+   * same touch, before the chart screen redraws for the open. Returns false when the chart screen
+   * already has the menu open.
+   */
+  showNow: (anchor: ChartTapMenuAnchor) => boolean;
+};
+
+// Props: the tap point, shown or hidden, the chart area size, the current timeframe, colors,
+// theme, one callback for closing and for each menu choice, and a ref for hideNow.
 type ChartTapRadialMenuProps = {
+  ref?: React.Ref<ChartTapRadialMenuHandle>;
   anchor: ChartTapMenuAnchor | null;
   visible: boolean;
   bounds: ChartTapMenuBounds;
@@ -41,18 +87,24 @@ type ChartTapRadialMenuProps = {
   onOpenScaleControls: () => void;
 };
 
+// Ring size: the whole menu is 224 points wide and the colored ring is 36 points thick.
 // Keep the visible ring compact without shrinking its touch targets; the
 // separate hitSlop values below preserve comfortable taps on every option.
 const CHART_TAP_MENU_SIZE = 224;
 const CHART_TAP_RING_WIDTH = 36;
 const CHART_TAP_TIMEFRAME_HEIGHT = 30;
+// Distance from the center to the middle of the ring. Timeframes and icons sit on this circle.
 const CHART_TAP_OUTER_ITEM_RADIUS = CHART_TAP_MENU_SIZE / 2 - CHART_TAP_RING_WIDTH / 2;
 const CHART_TAP_ACTION_RADIUS = CHART_TAP_OUTER_ITEM_RADIUS;
+// Keep at least this much space between the menu and the edge of the chart area.
 const CHART_TAP_MENU_PADDING = 10;
+// Right after opening, ignore "close" taps for this short time (see the backdrop tap handler).
 const CHART_TAP_MENU_DISMISS_GRACE_MS = 32;
+// Open animation: lasts 165 ms, starts at half size and turned back by 90 degrees.
 const CHART_TAP_MENU_OPEN_DURATION_MS = 165;
 const CHART_TAP_MENU_OPEN_SCALE_FROM = 0.5;
 const CHART_TAP_MENU_OPEN_ROTATION_FROM_DEG = -90;
+// Points in time (ms) where the size of the menu was measured on MT5 during its opening.
 // These sampled stops reproduce the measured MT5 grow-and-turn entrance.
 // One native progress value keeps scale and rotation perfectly synchronized.
 const CHART_TAP_MENU_OPEN_SCALE_TIMESTAMPS_MS = [
@@ -66,9 +118,11 @@ const CHART_TAP_MENU_OPEN_SCALE_TIMESTAMPS_MS = [
   115,
   CHART_TAP_MENU_OPEN_DURATION_MS,
 ];
+// The same points as a share of the whole animation (0 = start, 1 = end).
 const CHART_TAP_MENU_OPEN_SCALE_PROGRESS_STOPS = CHART_TAP_MENU_OPEN_SCALE_TIMESTAMPS_MS.map(
   (timestampMs) => timestampMs / CHART_TAP_MENU_OPEN_DURATION_MS,
 );
+// The menu size at each of those points: from half size up to full size.
 const CHART_TAP_MENU_OPEN_SCALE_STOPS = [
   CHART_TAP_MENU_OPEN_SCALE_FROM,
   0.6,
@@ -80,6 +134,7 @@ const CHART_TAP_MENU_OPEN_SCALE_STOPS = [
   1,
   1,
 ];
+// Points in time (ms) where the turn of the menu was measured on MT5.
 const CHART_TAP_MENU_OPEN_ROTATION_TIMESTAMPS_MS = [
   0,
   16,
@@ -92,9 +147,11 @@ const CHART_TAP_MENU_OPEN_ROTATION_TIMESTAMPS_MS = [
   133,
   CHART_TAP_MENU_OPEN_DURATION_MS,
 ];
+// The same points as a share of the whole animation.
 const CHART_TAP_MENU_OPEN_ROTATION_PROGRESS_STOPS = CHART_TAP_MENU_OPEN_ROTATION_TIMESTAMPS_MS.map(
   (timestampMs) => timestampMs / CHART_TAP_MENU_OPEN_DURATION_MS,
 );
+// The turn angle at each point: from 90 degrees back to straight.
 const CHART_TAP_MENU_OPEN_ROTATION_STOPS = [
   `${CHART_TAP_MENU_OPEN_ROTATION_FROM_DEG}deg`,
   '-51deg',
@@ -107,13 +164,18 @@ const CHART_TAP_MENU_OPEN_ROTATION_STOPS = [
   '-2deg',
   '0deg',
 ];
+// Extra touch area around icons and around timeframe labels.
 // Large enough for fingers on the ring, but not so large that neighbors collide.
 const CHART_TAP_ACTION_HIT_SLOP = { top: 14, bottom: 14, left: 14, right: 14 } as const;
 const CHART_TAP_TIMEFRAME_HIT_SLOP = { top: 12, bottom: 12, left: 10, right: 10 } as const;
+// The finger must move more than 12 points before the menu treats it as a drag. Smaller moves stay
+// normal taps.
 // Drag claim must stay looser than a normal tap — capture:true used to steal
 // Android presses from timeframe labels before onPress could fire.
 const CHART_TAP_MENU_DRAG_CLAIM_PX = 12;
 
+// The timeframes on the ring: name, angle (degrees, clockwise from the top) and label width. They
+// run from the upper left (M1) around the right side to the lower left (MN).
 const TIMEFRAME_ITEMS: Array<{ key: string; angle: number; width: number }> = [
   { key: 'M1', angle: 312, width: 38 },
   { key: 'M5', angle: 336, width: 38 },
@@ -126,11 +188,14 @@ const TIMEFRAME_ITEMS: Array<{ key: string; angle: number; width: number }> = [
   { key: 'MN', angle: 144, width: 40 },
 ];
 
+// Keeps a number between a lowest and a highest value.
 /**
  * Helper to restrict a value within a given min and max range.
  */
 const clampValue = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
 
+// Moves the menu center inward when a tap is too close to an edge, so the whole ring stays
+// visible. If the chart is smaller than the menu, the center sticks to the first allowed position.
 /**
  * Ensures the radial menu does not render partially off-screen by clamping its center
  * position relative to the container boundaries and its padding.
@@ -145,6 +210,7 @@ const clampMenuCenter = (value: number, containerSize: number) =>
     ),
   );
 
+// Works out where to place an item on the ring from its angle and distance from the center.
 /**
  * Calculates the absolute (left, top) pixel position of a radial menu item
  * given its angle and distance (radius) from the center.
@@ -155,19 +221,23 @@ const getRadialItemPosition = (
   itemWidth: number,
   itemHeight: number = itemWidth,
 ) => {
+  // Turn "degrees from the top" into the angle math uses (radians, counted from the right).
   const radians = ((angleFromTop - 90) * Math.PI) / 180;
   const center = CHART_TAP_MENU_SIZE / 2;
+  // Top left corner of the item, so that the item's middle lands on the ring.
   return {
     left: center + Math.cos(radians) * radius - itemWidth / 2,
     top: center + Math.sin(radians) * radius - itemHeight / 2,
   };
 };
 
+// Turns each timeframe label along the ring, but flips it when it would be upside down.
 /**
  * Calculates the proper rotation angle for text items on the radial ring
  * so they remain readable (not upside-down).
  */
 const getRadialTextRotation = (angleFromTop: number) => {
+  // Use angles between -180 and 180 degrees, then flip anything beyond 90 degrees either way.
   let rotation = angleFromTop <= 180 ? angleFromTop : angleFromTop - 360;
   if (rotation > 90) {
     rotation -= 180;
@@ -178,16 +248,20 @@ const getRadialTextRotation = (angleFromTop: number) => {
   return `${rotation}deg`;
 };
 
+// Builds the menu styles. Only the shadow strength depends on dark or light mode.
 const createStyles = (isDark: boolean) =>
   StyleSheet.create({
+    // Full-size layer over the chart that holds the menu, drawn above the chart.
     layer: {
       ...StyleSheet.absoluteFillObject,
       zIndex: 40,
       elevation: 120,
     },
+    // Hidden layer: fully see-through (it stays mounted, see the file note).
     layerHidden: {
       opacity: 0,
     },
+    // The square box of the menu. Its top and left are set from the tap point.
     menu: {
       position: 'absolute',
       top: 0,
@@ -200,6 +274,7 @@ const createStyles = (isDark: boolean) =>
       elevation: 121,
       backgroundColor: 'transparent',
     },
+    // The part that grows and turns during the opening animation.
     menuContent: {
       width: CHART_TAP_MENU_SIZE,
       height: CHART_TAP_MENU_SIZE,
@@ -207,6 +282,7 @@ const createStyles = (isDark: boolean) =>
       justifyContent: 'center',
       backgroundColor: 'transparent',
     },
+    // The colored ring: a circle with a thick border and an empty middle.
     ring: {
       position: 'absolute',
       width: CHART_TAP_MENU_SIZE,
@@ -215,6 +291,7 @@ const createStyles = (isDark: boolean) =>
       borderWidth: CHART_TAP_RING_WIDTH,
       backgroundColor: 'transparent',
     },
+    // One timeframe label box on the ring.
     timeframeItem: {
       position: 'absolute',
       height: CHART_TAP_TIMEFRAME_HEIGHT,
@@ -224,6 +301,7 @@ const createStyles = (isDark: boolean) =>
       zIndex: 24,
       elevation: 16,
     },
+    // White timeframe text with a light shadow so it reads well on the ring color.
     timeframeText: {
       color: '#FFFFFF',
       fontSize: 13,
@@ -241,9 +319,11 @@ const createStyles = (isDark: boolean) =>
       // Text must not compete for the press responder.
       pointerEvents: 'none',
     },
+    // The current timeframe is shown fully opaque.
     timeframeTextActive: {
       opacity: 1,
     },
+    // One icon box on the ring.
     actionItem: {
       position: 'absolute',
       width: 30,
@@ -253,6 +333,7 @@ const createStyles = (isDark: boolean) =>
       zIndex: 22,
       elevation: 14,
     },
+    // A big round blue button style for the middle of the ring, with its label style below.
     centerAction: {
       position: 'absolute',
       width: 66,
@@ -276,6 +357,7 @@ const createStyles = (isDark: boolean) =>
       fontWeight: '600',
       letterSpacing: 0.4,
     },
+    // The empty middle of the ring. Tapping it closes the menu.
     innerDismissArea: {
       position: 'absolute',
       width: CHART_TAP_MENU_SIZE - CHART_TAP_RING_WIDTH * 2,
@@ -289,16 +371,19 @@ const createStyles = (isDark: boolean) =>
     },
   });
 
+// Build both style sets once when the app loads, not on every redraw.
 const DARK_RADIAL_STYLES = createStyles(true);
 const LIGHT_RADIAL_STYLES = createStyles(false);
 
+// The radial menu itself. It is exported at the end of the file wrapped in memo.
 /**
  * Renders an MT5-style interactive radial menu at a specific tap location on the chart.
  * This menu allows quick access to timeframes, drawing tools, objects, and settings.
  */
 function ChartTapRadialMenuComponent({
+  ref,
   anchor,
-  visible,
+  visible: visibleProp,
   bounds,
   activeTimeframe,
   accentColor,
@@ -313,7 +398,9 @@ function ChartTapRadialMenuComponent({
   onOpenSymbolPicker,
   onOpenScaleControls,
 }: ChartTapRadialMenuProps) {
+  // Function that translates texts into the user's language.
   const { t } = useTranslation();
+  // Pick the dark or light styles and read the chart area size.
   const styles = isDark ? DARK_RADIAL_STYLES : LIGHT_RADIAL_STYLES;
   const containerWidth = bounds.width;
   const containerHeight = bounds.height;
@@ -321,8 +408,26 @@ function ChartTapRadialMenuComponent({
   // keep that retained native layer at a harmless center fallback.
   const anchorX = anchor?.x ?? containerWidth / 2;
   const anchorY = anchor?.y ?? containerHeight / 2;
+  // Translated word used in screen reader labels.
   const timeframeMenuLabel = t('Timeframes');
+  // The open whose ring hideNow already hid on the native side. Drawing the layer as closed for
+  // that same open keeps React in step with the native view until the chart screen closes the
+  // menu itself. A new tap is a new anchor object, so it shows the menu again.
+  const [nativeHiddenAnchor, setNativeHiddenAnchor] = React.useState<ChartTapMenuAnchor | null>(null);
+  // Shown = the chart screen says open, and hideNow has not already hidden this same open.
+  const visible = visibleProp && anchor !== nativeHiddenAnchor;
+  // Link to the full-size layer, so hideNow can hide it directly.
+  const layerRef = React.useRef<View>(null);
+  // The open the chart screen still has (null while closed), read by hideNow.
+  const parentOpenAnchorRef = React.useRef<ChartTapMenuAnchor | null>(null);
+  parentOpenAnchorRef.current = visibleProp ? anchor : null;
+  // True while hideNow has hidden the native layer and React may still have it drawn as open.
+  const nativeLayerHiddenRef = React.useRef(false);
+  // The open that showNow already put on screen, so the opening effect does not restart it.
+  const nativeOpenedAnchorRef = React.useRef<ChartTapMenuAnchor | null>(null);
 
+  // Turns a wanted center point into the menu's top left corner, kept inside the chart area.
+  // useCallback = keeps the same function between redraws so children do not redraw for nothing.
   const resolveMenuPosition = React.useCallback(
     (centerX: number, centerY: number) => {
       const clampedCenterX = clampMenuCenter(centerX, containerWidth);
@@ -335,22 +440,36 @@ function ChartTapRadialMenuComponent({
     [containerHeight, containerWidth],
   );
 
+  // Menu position for the current tap point.
   const computeAnchorPosition = React.useCallback(() => (
     resolveMenuPosition(anchorX, anchorY)
   ), [anchorX, anchorY, resolveMenuPosition]);
 
+  // Where the menu is now (changes on open and after a drag). useState = a value the screen
+  // remembers; changing it redraws the screen.
   const [menuPosition, setMenuPosition] = React.useState(computeAnchorPosition);
+  // Link to the menu view, so a drag can move it directly without a redraw. useRef = a box that
+  // keeps a value between redraws without causing a redraw.
   const menuViewRef = React.useRef<View>(null);
+  // Latest position (always up to date, even mid-drag) and the position when the drag started.
   const menuPositionRef = React.useRef(menuPosition);
   const dragOriginRef = React.useRef(menuPosition);
+  // Time from which a backdrop tap may close the menu.
   const dismissReadyAtRef = React.useRef(Date.now() + CHART_TAP_MENU_DISMISS_GRACE_MS);
+  // The tap point the menu was last placed for ("hidden" while closed).
   // Track the retained layer's real open cycle separately from ordinary parent
   // renders, and make delayed work cancellable when a newer tap opens it again.
   const lastAnchorKeyRef = React.useRef('hidden');
+  // Whether the menu was already open, so we can tell a new open from a normal redraw.
   const wasVisibleRef = React.useRef(false);
+  // Waiting frame jobs that can be cancelled: one saves the drag position, one resets the
+  // animation.
   const syncFrameRef = React.useRef<number | null>(null);
   const hiddenResetFrameRef = React.useRef<number | null>(null);
+  // Animation value for the opening: goes from 0 (start) to 1 (fully open).
   const entranceProgress = React.useRef(new Animated.Value(0)).current;
+  // Size of the menu during the opening, taken from the measured MT5 size points. useMemo =
+  // remembers a calculated value and only recalculates when the listed inputs change.
   const entranceScale = React.useMemo(
     () => entranceProgress.interpolate({
       inputRange: CHART_TAP_MENU_OPEN_SCALE_PROGRESS_STOPS,
@@ -358,6 +477,7 @@ function ChartTapRadialMenuComponent({
     }),
     [entranceProgress],
   );
+  // Turn angle of the menu during the opening, taken from the measured MT5 angle points.
   const entranceRotation = React.useMemo(
     () => entranceProgress.interpolate({
       inputRange: CHART_TAP_MENU_OPEN_ROTATION_PROGRESS_STOPS,
@@ -365,6 +485,8 @@ function ChartTapRadialMenuComponent({
     }),
     [entranceProgress],
   );
+  // Plays the opening animation. It runs on the native side (useNativeDriver), so it stays smooth
+  // even when the JavaScript thread is busy with the chart.
   const startEntranceAnimation = React.useCallback(() => {
     Animated.timing(entranceProgress, {
       toValue: 1,
@@ -374,6 +496,7 @@ function ChartTapRadialMenuComponent({
       useNativeDriver: true,
     }).start();
   }, [entranceProgress]);
+  // Cancels a waiting "reset the animation after hiding" job, if there is one.
   const cancelHiddenResetFrame = React.useCallback(() => {
     if (hiddenResetFrameRef.current !== null) {
       cancelAnimationFrame(hiddenResetFrameRef.current);
@@ -381,27 +504,39 @@ function ChartTapRadialMenuComponent({
     }
   }, []);
 
+  // One text key for "this tap point in this chart size".
   // Resolve a changed anchor during render so the retained menu cannot flash
   // at the previous tap position while the layout effect catches up.
   const anchorKey = `${anchorX}:${anchorY}:${containerWidth}:${containerHeight}`;
+  // Use the new tap position right away when the menu opens at a new point, otherwise keep the
+  // latest known position (for example after a drag).
   const renderedMenuPosition = visible && lastAnchorKeyRef.current !== anchorKey
     ? computeAnchorPosition()
     : menuPositionRef.current;
 
+  // Moves the menu to a new top left corner (kept inside the chart area). Used while dragging. The
+  // last argument says whether to save the position in screen state at once (drag finished).
   const applyMenuPosition = React.useCallback(
-    (left: number, top: number, commitToState = false) => {
+    (left: number, top: number, commitToState: boolean | 'nativeOnly' = false) => {
       const nextPosition = resolveMenuPosition(
         left + CHART_TAP_MENU_SIZE / 2,
         top + CHART_TAP_MENU_SIZE / 2,
       );
+      // Remember the newest position.
       menuPositionRef.current = nextPosition;
       // Move the native view immediately during a drag. React state is synced
       // at most once per frame so dragging does not queue a render per event.
       menuViewRef.current?.setNativeProps({
         style: { top: nextPosition.top, left: nextPosition.left },
       });
+      // Native-only (showNow): the chart screen's open render brings React to this same position.
+      if (commitToState === 'nativeOnly') {
+        return nextPosition;
+      }
+      // Drag finished: save the final position now.
       if (commitToState) {
         setMenuPosition(nextPosition);
+      // Still dragging: save the position on the next frame, at most once per frame.
       } else if (syncFrameRef.current === null) {
         syncFrameRef.current = requestAnimationFrame(() => {
           syncFrameRef.current = null;
@@ -413,12 +548,15 @@ function ChartTapRadialMenuComponent({
     [resolveMenuPosition],
   );
 
+  // Clean-up when the menu is removed from the screen. useLayoutEffect = like useEffect, but runs
+  // right after layout, before the screen is painted.
   // If the retained component itself unmounts, stop its native animation and
   // cancel every queued hidden reset or drag-position state update.
   React.useLayoutEffect(() => {
     return () => {
       entranceProgress.stopAnimation();
       cancelHiddenResetFrame();
+      // Also cancel a waiting drag position save.
       if (syncFrameRef.current !== null) {
         cancelAnimationFrame(syncFrameRef.current);
         syncFrameRef.current = null;
@@ -426,15 +564,22 @@ function ChartTapRadialMenuComponent({
     };
   }, [cancelHiddenResetFrame, entranceProgress]);
 
+  // Runs when the menu is shown, hidden or its tap point changes. It places the menu and starts
+  // the opening animation once per open.
   React.useLayoutEffect(() => {
+    // Menu hidden: forget that it was open and its last tap point, so the next tap is a fresh
+    // open.
     if (!visible) {
       wasVisibleRef.current = false;
       lastAnchorKeyRef.current = 'hidden';
       return;
     }
+    // Menu visible: stop any waiting reset from an earlier close, then check if this is a new
+    // open.
     cancelHiddenResetFrame();
     const isOpening = !wasVisibleRef.current;
     wasVisibleRef.current = true;
+    // New tap point or new chart size: work out and remember the new menu position.
     if (lastAnchorKeyRef.current !== anchorKey) {
       lastAnchorKeyRef.current = anchorKey;
       const nextPosition = computeAnchorPosition();
@@ -445,12 +590,19 @@ function ChartTapRadialMenuComponent({
     if (!isOpening) {
       return;
     }
+    // A new open: start the short "ignore close taps" time, and play the opening from the start.
     dismissReadyAtRef.current = Date.now() + CHART_TAP_MENU_DISMISS_GRACE_MS;
+    // showNow already started this same open on the native side: keep that animation running.
+    if (nativeOpenedAnchorRef.current === anchor) {
+      nativeOpenedAnchorRef.current = null;
+      return;
+    }
     entranceProgress.setValue(0);
     // The first visible render already has the final tap position. Start the
     // native clock now so busy chart JS cannot freeze the starting pose.
     startEntranceAnimation();
   }, [
+    anchor,
     anchorKey,
     cancelHiddenResetFrame,
     computeAnchorPosition,
@@ -477,21 +629,108 @@ function ChartTapRadialMenuComponent({
     return cancelHiddenResetFrame;
   }, [cancelHiddenResetFrame, entranceProgress, visible]);
 
+  // Hides the open ring on the native side right now, then lets React catch up. Tapping an
+  // option used to keep the ring on screen until the whole chart screen had redrawn (about
+  // 100 to 150 ms on a phone); the chosen sheet or page waited for that redraw too.
+  const hideLayerNow = React.useCallback(() => {
+    const openAnchor = parentOpenAnchorRef.current;
+    // Closed: nothing to hide.
+    if (openAnchor === null) {
+      return false;
+    }
+    // Already hidden for this open (for example by the option tap itself): still open for the
+    // chart screen, so tell it the close may wait.
+    if (nativeLayerHiddenRef.current) {
+      return true;
+    }
+    nativeLayerHiddenRef.current = true;
+    layerRef.current?.setNativeProps({
+      style: [styles.layer, styles.layerHidden],
+      pointerEvents: 'none',
+      accessibilityElementsHidden: true,
+      importantForAccessibility: 'no-hide-descendants',
+    });
+    setNativeHiddenAnchor(openAnchor);
+    return true;
+  }, [styles]);
+
+  // Shows the ring at the tap point right now and starts its opening animation. Before, nothing
+  // appeared until the whole chart screen had redrawn for the open (about 170 ms on a phone).
+  const showLayerNow = React.useCallback((nextAnchor: ChartTapMenuAnchor) => {
+    // Already open for the chart screen: its own render owns this.
+    if (parentOpenAnchorRef.current !== null) {
+      return false;
+    }
+    const position = resolveMenuPosition(nextAnchor.x, nextAnchor.y);
+    applyMenuPosition(position.left, position.top, 'nativeOnly');
+    // A close one frame ago may still want to reset the animation; this open wins.
+    cancelHiddenResetFrame();
+    nativeOpenedAnchorRef.current = nextAnchor;
+    dismissReadyAtRef.current = Date.now() + CHART_TAP_MENU_DISMISS_GRACE_MS;
+    layerRef.current?.setNativeProps({
+      style: [styles.layer, { opacity: 1 }],
+      pointerEvents: 'box-none',
+      accessibilityElementsHidden: false,
+      importantForAccessibility: 'auto',
+    });
+    entranceProgress.setValue(0);
+    startEntranceAnimation();
+    return true;
+  }, [
+    applyMenuPosition,
+    cancelHiddenResetFrame,
+    entranceProgress,
+    resolveMenuPosition,
+    startEntranceAnimation,
+    styles,
+  ]);
+
+  // Lets the chart screen call hideNow and showNow through its ref.
+  React.useImperativeHandle(
+    ref,
+    () => ({ hideNow: hideLayerNow, showNow: showLayerNow }),
+    [hideLayerNow, showLayerNow],
+  );
+
+  // Keeps the native layer in step after hideNow. Once React draws the layer as closed, the two
+  // agree. If a new tap opened the menu again before that redraw, React still has the layer
+  // drawn as open and sends no change, so show the native layer again here.
+  React.useLayoutEffect(() => {
+    if (!nativeLayerHiddenRef.current) {
+      return;
+    }
+    nativeLayerHiddenRef.current = false;
+    if (!visible) {
+      return;
+    }
+    layerRef.current?.setNativeProps({
+      style: [styles.layer, { opacity: 1 }],
+      pointerEvents: 'box-none',
+      accessibilityElementsHidden: false,
+      importantForAccessibility: 'auto',
+    });
+  }, [anchor, nativeHiddenAnchor, styles, visible]);
+
+  // Touch handler for dragging the menu by its ring. PanResponder = React Native's tool for
+  // following a finger as it moves.
   const panResponder = React.useMemo(
     () =>
       PanResponder.create({
         // Never claim the initial touch — children (timeframes/actions) own taps.
         onStartShouldSetPanResponder: () => false,
         onStartShouldSetPanResponderCapture: () => false,
+        // Take over only when the finger has clearly moved (a drag), not for a tap.
         onMoveShouldSetPanResponder: (_event, gestureState) =>
           Math.abs(gestureState.dx) > CHART_TAP_MENU_DRAG_CLAIM_PX
           || Math.abs(gestureState.dy) > CHART_TAP_MENU_DRAG_CLAIM_PX,
         // Do not capture moves: capturing cancelled FastPressable presses on
         // Android before timeframe onPress could run.
         onMoveShouldSetPanResponderCapture: () => false,
+        // Drag starts: remember where the menu was.
         onPanResponderGrant: () => {
           dragOriginRef.current = menuPositionRef.current;
         },
+        // While dragging: move the menu by the finger distance.
         onPanResponderMove: (_event, gestureState) => {
           applyMenuPosition(
             dragOriginRef.current.left + gestureState.dx,
@@ -499,6 +738,7 @@ function ChartTapRadialMenuComponent({
             false,
           );
         },
+        // Finger lifted: place the menu and save the final position.
         onPanResponderRelease: (_event, gestureState) => {
           applyMenuPosition(
             dragOriginRef.current.left + gestureState.dx,
@@ -506,6 +746,7 @@ function ChartTapRadialMenuComponent({
             true,
           );
         },
+        // The drag was taken over by something else: still save where the menu is.
         onPanResponderTerminate: (_event, gestureState) => {
           applyMenuPosition(
             dragOriginRef.current.left + gestureState.dx,
@@ -519,7 +760,9 @@ function ChartTapRadialMenuComponent({
     [applyMenuPosition],
   );
 
+  // Called when the user taps outside the ring or in its empty middle. Closes the menu.
   const handleBackdropPress = React.useCallback(() => {
+    // This is still the end of the tap that opened the menu: do not close it.
     // Ignore the chart tap that opened the menu if Android delivers its release
     // to the newly visible backdrop; later taps dismiss normally.
     if (Date.now() < dismissReadyAtRef.current) {
@@ -528,13 +771,18 @@ function ChartTapRadialMenuComponent({
     onDismiss();
   }, [onDismiss]);
 
+  // Shared tap handler for every timeframe and icon on the ring.
   // Stop the item press from reaching the chart/backdrop, then delegate to a
   // destination handler that closes the retained layer before opening new UI.
   const handleActionItemPress = React.useCallback((event: any, onPress: () => void) => {
     event.stopPropagation?.();
+    // The ring disappears in this same touch; the option's own work follows.
+    hideLayerNow();
     onPress();
-  }, []);
+  }, [hideLayerNow]);
 
+  // The icons on the left part of the ring: name, angle, box size, screen reader label, how to
+  // draw the icon and what happens on tap.
   const actionItems: Array<{
     key: string;
     angle: number;
@@ -543,6 +791,7 @@ function ChartTapRadialMenuComponent({
     render: (color: string) => React.ReactNode;
     onPress: () => void;
   }> = [
+    // Tile windows: split the chart into two windows.
     {
       key: 'windows',
       angle: 288,
@@ -551,6 +800,7 @@ function ChartTapRadialMenuComponent({
       render: (color) => <TvTileWindows color={color} />,
       onPress: onOpenChartWindows,
     },
+    // Objects: the list of drawings and indicators on the chart.
     {
       key: 'objects',
       angle: 264,
@@ -559,6 +809,7 @@ function ChartTapRadialMenuComponent({
       render: (color) => <TvLayers color={color} />,
       onPress: onOpenObjects,
     },
+    // Drawing tools.
     {
       key: 'draw',
       angle: 240,
@@ -567,6 +818,7 @@ function ChartTapRadialMenuComponent({
       render: (color) => <TvRadialPencil color={color} />,
       onPress: onOpenDrawingTools,
     },
+    // Chart options (scale and display settings).
     {
       key: 'scale',
       angle: 216,
@@ -575,6 +827,7 @@ function ChartTapRadialMenuComponent({
       onPress: onOpenScaleControls,
       render: (color) => <Ionicons name="options-outline" size={22} color={color} />,
     },
+    // Select symbol.
     {
       key: 'symbol',
       angle: 192,
@@ -583,6 +836,7 @@ function ChartTapRadialMenuComponent({
       render: (color) => <TvFx color={color} />,
       onPress: onOpenSymbolPicker,
     },
+    // Indicators.
     {
       key: 'indicators',
       angle: 168,
@@ -592,21 +846,29 @@ function ChartTapRadialMenuComponent({
       onPress: onOpenIndicators,
     },
   ];
+  // What the menu draws.
   // Keep this native subtree mounted between taps. Opacity, pointer events and
   // accessibility hide it without paying a mount/layout cost on the next tap.
   return (
+    // Full-size layer over the chart. When hidden it is see-through, ignores touches and is hidden
+    // from screen readers. When shown, only its children take touches.
     <View
+      ref={layerRef}
       style={[styles.layer, !visible && styles.layerHidden]}
       pointerEvents={visible ? 'box-none' : 'none'}
       accessibilityElementsHidden={!visible}
       importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}
+      // Keep this view as a real native view (Android may otherwise merge it away).
       collapsable={false}
     >
+      {/* Invisible backdrop over the whole chart: a touch anywhere outside the ring closes the
+          menu. */}
       <Pressable
         style={StyleSheet.absoluteFillObject}
         onPressIn={handleBackdropPress}
         unstable_pressDelay={0}
       />
+      {/* The menu box at the tap point. The drag handler is attached here. */}
       <View
         ref={menuViewRef}
         collapsable={false}
@@ -619,6 +881,7 @@ function ChartTapRadialMenuComponent({
         ]}
         {...panResponder.panHandlers}
       >
+        {/* The part that grows and turns during the opening. */}
         {/* Animate the complete ring and its icons as one Android hardware
             texture. Transform-only motion avoids an extra fade/compositing pass
             and keeps every option synchronized with the measured MT5 curve. */}
@@ -635,8 +898,10 @@ function ChartTapRadialMenuComponent({
             },
           ]}
         >
+          {/* The colored ring in the accent color. */}
           <View style={[styles.ring, { borderColor: accentColor }]} />
 
+          {/* The empty middle of the ring. */}
           {/* Tapping inside the empty inner circle dismisses the menu. Without
               this, the ring's containing View absorbs the touch but the
               panResponder only claims drags — so taps in the centre fall into
@@ -647,6 +912,7 @@ function ChartTapRadialMenuComponent({
             unstable_pressDelay={0}
           />
 
+          {/* One button per timeframe, placed on the ring and turned to follow it. */}
           {TIMEFRAME_ITEMS.map((item) => {
             const position = getRadialItemPosition(
               item.angle,
@@ -654,6 +920,7 @@ function ChartTapRadialMenuComponent({
               item.width,
               CHART_TAP_TIMEFRAME_HEIGHT,
             );
+            // Mark the timeframe the chart uses now.
             const isActive = String(activeTimeframe ?? '').toUpperCase() === item.key;
             return (
               <Pressable
@@ -666,6 +933,7 @@ function ChartTapRadialMenuComponent({
                 onPress={(event) => handleActionItemPress(event, () => onSelectTimeframe(item.key))}
                 activateOnPressIn
                 activateOnTouchStart
+                // Bigger touch area than the label, and no press delay.
                 hitSlop={CHART_TAP_TIMEFRAME_HIT_SLOP}
                 unstable_pressDelay={0}
                 style={[
@@ -677,6 +945,7 @@ function ChartTapRadialMenuComponent({
                   },
                 ]}
               >
+                {/* The timeframe name. */}
                 <Text
                   style={[
                     styles.timeframeText,
@@ -689,7 +958,9 @@ function ChartTapRadialMenuComponent({
             );
           })}
 
+          {/* One button per icon on the left part of the ring. */}
           {actionItems.map((item) => {
+            // Icon box size (30 points when the item does not set one) and its place on the ring.
             const itemBoxSize = item.boxSize ?? 30;
             const position = getRadialItemPosition(
               item.angle,
@@ -708,6 +979,7 @@ function ChartTapRadialMenuComponent({
                 unstable_pressDelay={0}
                 style={[styles.actionItem, position, { width: itemBoxSize, height: itemBoxSize }]}
               >
+                {/* Draw the icon in the muted color. */}
                 {item.render(mutedColor)}
               </Pressable>
             );
@@ -718,6 +990,8 @@ function ChartTapRadialMenuComponent({
   );
 }
 
+// The radial menu, used by the native Chart screen. React.memo = skip redrawing when the props did
+// not change.
 // ChartScreen updates continuously with live prices. Skip unchanged radial
 // props so unrelated parent renders cannot disturb the entrance animation.
 export const ChartTapRadialMenu = React.memo(ChartTapRadialMenuComponent);

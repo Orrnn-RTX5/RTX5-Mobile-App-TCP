@@ -1,3 +1,27 @@
+// =============================================================================
+// FILE: liveQuoteSnapshot.ts
+//
+// What this file does:
+// Defines the "live quote snapshot": the newest known price data for one symbol (EURUSD, XAUUSD,
+// ...), and the rules for building it and updating it when a new tick arrives.
+//
+// Trading words: bid = the price you can sell at, ask = the price you can buy at, spread = the gap
+// between them (in points), tick = one price update from the server, digits = how many decimals
+// the price shows.
+//
+// Main pieces, in order:
+// - The snapshot type and the "stale after" time.
+// - Small checks: when was the quote last updated, is it fresh, does it have a price to show.
+// - buildInitialLiveQuoteSnapshot: makes the first snapshot from a quote already saved in app
+//   state.
+// - applyLiveQuoteTickToSnapshot: merges one incoming tick into the previous snapshot.
+//
+// Used by: useLiveQuotes.ts (the in-memory price store) and the screens that check freshness. This
+// file only does calculations; it stores nothing.
+// =============================================================================
+
+// Imports: time and symbol cleaning helpers, the quote and tick types, and helpers for price
+// change, spread, digits and volume.
 import { normalizeQuoteTickTimestampToMs } from '../../api/ws/quoteTimestamp';
 import type { QuoteTickEvent } from '../../api/ws/quoteTickNormalizer';
 import { normalizeSymbol } from '../../domain/symbols';
@@ -7,48 +31,78 @@ import { calculateQuoteSpreadPoints, resolveQuoteDisplayDigits } from '../../uti
 import { resolveBackendQuoteVolume } from '../../utils/quoteVolume';
 import { MARKET_QUOTE_STALE_AFTER_MS } from '../../market/quotePolicy';
 
+// A price with no update for this long (the app-wide market rule, 15 seconds) counts as stale (too
+// old to trust).
 export const LIVE_QUOTE_STALE_MS = MARKET_QUOTE_STALE_AFTER_MS;
 
+/**
+ * The newest price data for one symbol. All normal quote fields are optional, plus:
+ * - symbol: the cleaned symbol name (always present).
+ * - dailyOpen / previousClose: the day's opening price and yesterday's closing price, when the
+ *   server sends them.
+ * - updateSeq: a number that grows with every accepted update, so a newer snapshot can be told
+ *   apart.
+ */
 export type LiveQuoteSnapshot = Partial<QuoteItem> & {
   symbol: string;
   dailyOpen?: number;
   previousClose?: number;
   updateSeq?: number;
+  // A last-known volume that is only shown on screen until the real one arrives.
   // Last-known backend volume restored from disk on cold open. Display-only
   // fallback shown until the live REST volume lands; deliberately kept separate
   // from volume/volumeSource so it never feeds the refetch logic.
   cachedVolume?: number;
 };
 
+// Turns a value into a real number, or undefined. Accepts numbers and number text ("1.0845").
+// Rejects empty text, NaN and Infinity.
 const toFiniteNumber = (value: unknown): number | undefined => {
+  // Already a normal number: use it.
   if (typeof value === 'number' && Number.isFinite(value)) {
     return value;
   }
 
+  // Non-empty text: try to read it as a number.
   if (typeof value === 'string' && value.trim() !== '') {
     const parsed = Number(value);
     return Number.isFinite(parsed) ? parsed : undefined;
   }
 
+  // Anything else (null, objects, empty text) is not a number.
   return undefined;
 };
 
+/**
+ * Returns the time (milliseconds) the quote was last updated, used to judge how fresh it is.
+ * Prefers the time the app received it; if that is missing, uses the market's tick time. Returns
+ * undefined when neither is known.
+ */
 export const getQuoteFreshnessAnchor = (
   quote: Partial<QuoteItem> | undefined,
 ): number | undefined => {
+  // The time this phone received the last update.
   const lastReceivedAt = toFiniteNumber(quote?.lastReceivedAt);
   if (lastReceivedAt !== undefined) {
     return lastReceivedAt;
   }
 
+  // Fallback: the time of the last tick.
   return toFiniteNumber(quote?.lastTickAt);
 };
 
+/**
+ * True when the quote has both a bid and an ask and was updated within the stale time (15
+ * seconds).
+ */
 export const hasFreshLiveQuote = (
   quote: Partial<QuoteItem> | undefined,
   now = Date.now(),
 ): boolean => {
+  // When the quote was last updated.
   const freshnessAnchor = getQuoteFreshnessAnchor(quote);
+  // Fresh only when all are true: a quote exists, it has a bid and an ask, its update time is
+  // known, and that time is not older than the stale limit.
   return (
     !!quote &&
     toFiniteNumber(quote.bid) !== undefined &&
@@ -58,6 +112,10 @@ export const hasFreshLiveQuote = (
   );
 };
 
+/**
+ * True when the quote has both a bid and an ask number, no matter how old. Used to decide whether
+ * a price can be shown at all.
+ */
 export const hasDisplayableLiveQuotePrice = (
   quote: Partial<QuoteItem> | undefined,
 ): boolean =>
@@ -65,29 +123,42 @@ export const hasDisplayableLiveQuotePrice = (
   toFiniteNumber(quote.bid) !== undefined &&
   toFiniteNumber(quote.ask) !== undefined;
 
+/**
+ * Builds the first snapshot for a symbol from a quote that is already saved in the app's trading
+ * state. Returns undefined when the symbol is empty or there is no saved quote.
+ */
 export const buildInitialLiveQuoteSnapshot = (
   rawSymbol: string,
   liveQuote?: Partial<QuoteItem>,
 ): LiveQuoteSnapshot | undefined => {
+  // Clean the symbol name (upper case, no spaces or "/").
   const symbol = normalizeSymbol(rawSymbol);
+  // Empty symbol: nothing to build.
   if (!symbol) {
     return undefined;
   }
 
+  // No saved quote for this symbol yet: nothing to build.
   if (!liveQuote) {
     return undefined;
   }
 
+  // Start from the saved quote, with the cleaned symbol name.
   const merged = {
     ...liveQuote,
     symbol,
   };
+  // Work out how many decimals to show.
   // Spread is a display calculation from bid/ask; volume is backend-owned.
   // This avoids trusting stale spread fields or mock volume after live ticks.
   const digits = resolveQuoteDisplayDigits(symbol, merged.bid, merged.digits, merged.point);
+  // Recalculate the spread from bid and ask, instead of trusting an old saved spread value.
   const spread = calculateQuoteSpreadPoints(merged.bid, merged.ask, digits);
+  // Keep the volume only if it is a real value from the server.
   const volume = resolveBackendQuoteVolume({ incoming: liveQuote?.volume, previous: liveQuote });
 
+  // The finished snapshot. The volume source is marked "backend" only when a volume is present,
+  // and the spread is only set when it could be calculated.
   return {
     ...merged,
     digits,
@@ -97,6 +168,12 @@ export const buildInitialLiveQuoteSnapshot = (
   };
 };
 
+/**
+ * Merges one incoming tick into the previous snapshot and returns the new snapshot. If the tick is
+ * not usable (wrong symbol, missing price, or ask lower than bid), the previous snapshot is
+ * returned unchanged, so a bad tick never replaces a good price. Fields the tick does not carry
+ * (high, low, open, ...) keep their previous values.
+ */
 export const applyLiveQuoteTickToSnapshot = (
   rawSymbol: string,
   previous: LiveQuoteSnapshot | undefined,
@@ -104,47 +181,70 @@ export const applyLiveQuoteTickToSnapshot = (
   updateSeq: number,
   now = Date.now(),
 ): LiveQuoteSnapshot | undefined => {
+  // The symbol this snapshot is for, and the symbol the tick says it is for.
   const requestedSymbol = normalizeSymbol(rawSymbol);
   const tickSymbol = normalizeSymbol(tick.symbol);
+  // Use the requested symbol, or the tick's own symbol if none was given.
   const symbol = requestedSymbol || tickSymbol;
+  // No symbol at all, or the tick belongs to a different symbol: ignore the tick.
   if (!symbol || (tickSymbol && tickSymbol !== symbol)) {
     return previous;
   }
 
+  // Read the new sell and buy prices.
   const bid = toFiniteNumber(tick.bid);
   const ask = toFiniteNumber(tick.ask);
+  // A price is missing, or the buy price is below the sell price (impossible in a real market):
+  // ignore the tick.
   if (bid === undefined || ask === undefined || ask < bid) {
     return previous;
   }
 
+  // The snapshot the tick is merged into (may be undefined for the first tick).
   const base = previous;
+  // When the phone received the tick, in milliseconds (or "now" if unknown).
   const receivedAt = normalizeQuoteTickTimestampToMs(tick.receivedAt) ?? now;
+  // The market's own time for the tick, if the feed sent one.
   const feedTickAt = normalizeQuoteTickTimestampToMs(tick.feedTickAt);
+  // The tick's time: the market time when known, otherwise the receive time.
   const lastTickAt = feedTickAt ?? receivedAt;
+  // How many decimals to show. Uses the tick's value, or the previous one when the tick has none.
   const digits = resolveQuoteDisplayDigits(
     symbol,
     bid,
     tick.digits ?? base?.digits,
     tick.point ?? base?.point,
   );
+  // Did the sell price and buy price change? Used to remember the previous prices for the up/down
+  // color.
   const bidChanged = base?.bid !== bid;
   const askChanged = base?.ask !== ask;
+  // Did the price change at all compared with the last snapshot?
   const priceChanged = hasQuotePriceChange(base, tick);
+  // Yesterday's close and today's open, only when this tick carries them.
   const previousClose = toFiniteNumber(tick.previousClose);
   const dailyOpen = toFiniteNumber(tick.dailyOpen);
+  // The open price: the day's open, else the tick's open, else the previous value.
   const open = dailyOpen ?? toFiniteNumber(tick.open) ?? base?.open;
+  // The day's high and low: the tick's value, else keep the previous value.
   const high = toFiniteNumber(tick.high) ?? base?.high;
   const low = toFiniteNumber(tick.low) ?? base?.low;
+  // Volume: the tick's value if it has one, else the previous server value.
   // Live tick volume is optional. If the feed omits it, keep only a previous
   // backend-sourced value; never replace it with built-in quote defaults.
   const volume = resolveBackendQuoteVolume({ incoming: tick.volume, previous: base });
+  // Spread in points, calculated from the new bid and ask (falls back to the previous spread, then
+  // 0).
   const spread = calculateQuoteSpreadPoints(bid, ask, digits) ?? base?.spread ?? 0;
 
+  // Build the new snapshot: start with every previous field, then overwrite with the new values.
   return {
     ...(base || {}),
     symbol,
     bid,
     ask,
+    // When a price changed, keep the old price as "previous", so the row can color the change up
+    // (green) or down (red). Otherwise keep the older "previous" value.
     prevBid: bidChanged ? base?.bid : base?.prevBid,
     prevAsk: askChanged ? base?.ask : base?.prevAsk,
     digits,
@@ -152,29 +252,40 @@ export const applyLiveQuoteTickToSnapshot = (
     high,
     low,
     open,
+    // The last traded price, else the previous one.
     close: toFiniteNumber(tick.last) ?? base?.close,
     volume,
+    // Mark the volume as server data only when there is a volume.
     volumeSource: volume === undefined ? undefined : 'backend',
     // Daily change is backend-owned; missing data must not become a derived percentage.
     changePct: toFiniteNumber(tick.changePct),
+    // Times: the market tick time (or the previous one), the tick time, and the receive time.
     feedTickAt: feedTickAt ?? base?.feedTickAt,
     lastTickAt,
     lastReceivedAt: receivedAt,
+    // The time the price last really moved. It stays the same when a tick repeats the same price.
     lastPriceChangedAt: priceChanged ? receivedAt : base?.lastPriceChangedAt,
     previousClose,
     dailyOpen,
+    // Where the price came from and which server is in charge of it, kept from before when
+    // missing.
     source: tick.source ?? base?.source,
     authority: tick.authority ?? base?.authority,
+    // Status flags from this tick: how it arrived (websocket or REST), stale, tradable, market
+    // state (for example open or closed), degraded (lower quality) and why. They are not carried
+    // over, so they always describe the newest tick.
     transport: tick.transport,
     stale: tick.stale,
     tradable: tick.tradable,
     marketState: tick.marketState,
     degraded: tick.degraded,
     degradationReason: tick.degradationReason,
+    // Identity and age information sent with the tick.
     sequence: tick.sequence,
     tickId: tick.tickId,
     ageMs: tick.ageMs,
     ageSec: tick.ageSec,
+    // The new update number from the store.
     updateSeq,
   } as LiveQuoteSnapshot;
 };

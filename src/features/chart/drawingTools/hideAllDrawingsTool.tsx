@@ -1,3 +1,15 @@
+// =============================================================================
+// FILE: hideAllDrawingsTool.tsx
+//
+// Menu entry for the "Hide All Drawings" / "Show All Drawings" switch. A command runs once when
+// tapped; it does not draw anything itself. This one switches all drawings between hidden and
+// visible without deleting them. Its label and highlight follow the current state. It shows in the
+// left drawing toolbar, at the bottom of the Drawing Tools sheet and in the quick actions sheet.
+// The drawing tools index file links its key to the real handler.
+// =============================================================================
+
+// React is needed because the icon is written as JSX. The icon comes from the chart toolbar icon
+// set, and the type describes a one-tap command.
 import React from 'react';
 import { TvHide } from '../components/ChartToolbarIcons';
 import type { DrawingToolCommandDefinition } from './types';

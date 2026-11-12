@@ -1,3 +1,62 @@
+// =============================================================================
+// FILE: ChartScreen.native.tsx
+//
+// What this file is:
+// The main Chart screen on phones (Android and iOS). It shows the price chart for one symbol
+// (EURUSD, XAUUSD, ...), the toolbar above it, the Sell / lot / Buy buttons, the trade sheet for
+// placing orders, drawing tools, split-screen "chart windows", and the lines for open positions,
+// pending orders, SL/TP (stop loss / take profit) and price alerts.
+//
+// How the chart is drawn:
+// The chart itself is not drawn by React Native. It is an HTML page (built in the rendering
+// folder) running inside a WebView, a small built-in browser, using the Lightweight Charts
+// library. This file sends data and commands to that page by calling global functions in it, and
+// the page sends JSON messages back (chart ready, candles painted, line dragged, user tapped, and
+// so on). This two-way message channel is called "the bridge" in the comments.
+//
+// How the file is organised (top to bottom):
+// 1. Imports, then module constants: the WebView page, how often the screen redraws for live
+//    prices, colours, timing limits for start-up, the watchdog and recovery, and small helpers
+//    (live tick payloads, empty lists, filters that keep only drawings that belong to this chart).
+// 2. The live O/H/L/C row: a tiny row that listens to live candles by itself, so each price tick
+//    redraws only that row and not the whole screen.
+// 3. The inner screen component: one very large component that holds the whole screen. In order:
+//    a. Activity flags (is the screen visible, is the chart running), login, position polling,
+//       user preferences, chart colours, and split-screen chart windows.
+//    b. Server data: symbols, instrument details, market status, live quotes, positions, closed
+//       trades, deals, pending orders, alerts and the account summary.
+//    c. Footer lot editing, the trade receipt stack, and the SL/TP draft life cycle.
+//    d. Trade sheet state: keyboard handling, sheet geometry, drag gesture, order inputs (type,
+//       price, expiration, comment, lots), margin estimates, placing pending orders.
+//    e. Drawing tools, the round tap menu, chart area resize and recovery.
+//    f. Candles: history plus live updates, closed-market rules, cleaned candles, price decimals,
+//       bid/ask for trading and display, the selected open position and its SL/TP.
+//    g. Drag messages for SL/TP and order preview lines, and the preview lines sent to the chart.
+//    h. Switching symbol / timeframe / data source ("context"): a cache of recently painted charts
+//       lets the WebView show cached candles at once instead of rebuilding.
+//    i. Menus and launchers: chart type, drawing tools sheet, settings, Objects, Calculator,
+//       Analytics and Specification screens.
+//    j. Chart options pushed to the WebView: separators, theme, crosshair, scrolling.
+//    k. Loading / error / "No market data" states, then the bridge itself: building the chart, the
+//       live price painter (batched once per frame), full data sync with paint tokens the WebView
+//       must confirm, and a watchdog that resends or rebuilds when painting stalls.
+//    l. Overlays: trade history arrows, position / order / alert / SL-TP lines and live P/L
+//       labels.
+//    m. The JSX: header toolbar, Sell / lot / Buy row, chart windows layout, the WebView with its
+//       message handler, the symbol header, menus, receipts and pop-ups.
+// 4. The exported screen at the very bottom: decides when the chart is active and whether market
+//    data may be loaded, then draws the inner screen component.
+//
+// Tip: the file is long, so use the editor's search. The comments above each block say what it
+// does and why; many tests read this file as text, so keep comment wording plain.
+// =============================================================================
+
+// Imports. This screen uses a very long list of helpers. They are grouped roughly like this:
+// position controls on the chart, the WebView bridge, theme colors, React and React Native,
+// gestures and animations, chart menus and drawing tools, trade buttons and trade sheets, live
+// price and candle feeds, server queries (orders, positions, deals, alerts), trade rules, chart
+// overlays (lines and markers drawn on the chart), split-window support, and constants. The fast
+// press button is imported under the name "Pressable" so it replaces the normal one.
 import { useChartPositionControls } from './useChartPositionControls';
 import { positionControlKey } from './chartPositionControls';
 import { validatePositionLevelChange } from '../trade/positionLevelValidation';
@@ -21,8 +80,11 @@ import { AppMenuIcon } from '../../ui/components/AppMenuIcon';
 import { useIsFocused } from '@react-navigation/native';
 import { useAuthMarketDemandAllowed } from '../trade/useAuthMarketVisibility';
 import { router, useFocusEffect } from 'expo-router';
+// React hooks and React Native building blocks. The lines just above bring icons and navigation
+// (the router and "is this screen focused").
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Alert, AppState, type AppStateStatus, Dimensions, Keyboard, PanResponder, Platform, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
+// Calendar for picking a date, gestures, and Reanimated (animations that run on the UI thread).
 import { Calendar } from 'react-native-calendars';
 import { Gesture } from 'react-native-gesture-handler';
 import Animated, {
@@ -32,21 +94,28 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
+// Safe area sizes (notch, home bar) and small hooks that delay, latch or defer on/off flags.
+// "Latched" means: once true, it stays true, so the chart WebView is not rebuilt on every visit.
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDeferredActiveFlag } from '../../hooks/useDeferredActiveFlag';
 import { useLatchedFlag } from '../../hooks/useLatchedFlag';
 import { useNextFrameValue } from '../../hooks/useNextFrameValue';
 import { useChartSurfaceStartupBoot } from './useChartSurfaceStartupBoot';
+// Chart menus: the round menu that opens when you tap the chart, and the timeframe picker (M1, M5,
+// H1 ...).
 import {
   ChartTapRadialMenu,
   type ChartTapMenuAnchor,
   type ChartTapMenuBounds,
+  type ChartTapRadialMenuHandle,
 } from './components/ChartTapRadialMenu';
 import { ChartTimeframePickerOverlay } from './components/ChartTimeframePickerSheet';
 import {
   hideChartTimeframePicker,
   showChartTimeframePicker,
 } from './chartTimeframePickerController';
+// Drawing tools (trend lines, Fibonacci, text and so on): the sidebar, the action sheets and the
+// text editing overlay.
 import {
   ChartDrawingToolsSidebar,
 } from './components/ChartDrawingToolsFeature';
@@ -61,6 +130,9 @@ import {
   type TextLevelEditRequest,
 } from './drawingTools/TextLevelEditOverlay';
 import type { FixedHorizontalGridPlotArea } from './components/ChartFixedHorizontalGridOverlay';
+// Trading on the chart: the inline footer, the trade overlay, the live Buy/Sell buttons, the
+// "investor" read-only mode (a login that may look but not trade) and the receipt cards that
+// appear after a trade.
 import {
   ChartTradeInlineFooter,
   ChartTradeOverlayLayer,
@@ -80,6 +152,8 @@ import {
   createChartTradeReceiptStackController,
   type ChartTradeQueueEvent,
 } from './components/ChartTradeReceiptStack';
+// Screen frame, the broker feed warning banner, action sheet preview helpers, the side drawer and
+// translations.
 import { LiveOrderTickExecutionGraph } from '../trade/OrderTickExecutionGraph';
 import { Screen } from '../../ui/components/Screen';
 import { BrokerFeedHealthBanner } from '../../market/BrokerFeedHealthBanner';
@@ -90,6 +164,7 @@ import {
 } from '../../ui/components/ActionSheet/retainedActionSheetVisualController';
 import { openSidebarDrawerImmediately, scheduleAfterSidebarOpenVisual } from '../../ui/components/sidebarDrawerController';
 import { useTranslation } from '../../i18n/useTranslation';
+// User preferences (chart type, colors, display settings) and the light/dark theme.
 import {
   type ChartDisplaySettings,
   type ChartTradeVolumeDisplayMode,
@@ -102,12 +177,17 @@ import {
   registerImmediateThemeVisualApplier,
   useActiveOrDeferredThemeMode,
 } from '../../state/themeMode';
+// Shared UI state, number and price formatting, and theme helpers.
 import { useUIState } from '../../state/uiState';
 import { fmt } from '../../utils/format';
 import { formatBackendPrice } from '../../utils/backendPrice';
 import { redactSensitiveString } from '../../utils/securityRedaction';
 import { useTheme } from '../../ui/theme/useTheme';
 import { resolveBottomTabBarHeight } from '../../ui/layout/bottomTabBar';
+// Candle (bar) data and live feeds. A candle is one bar of the chart: open, high, low and close
+// prices for one time period. Prices arrive over websockets (live connections that push each
+// change). The "ORRNN demo public market" is a price feed for guests who browse a broker without
+// logging in.
 import { useLiveCandles } from '../../domain/candles/hooks/useLiveCandles';
 import { INITIAL_HISTORY_LIMIT, liveCandlesEngine } from '../../api/ws/liveCandlesEngine';
 import { quotesWsService, type QuoteTickEvent } from '../../api/ws/quotesSocket';
@@ -117,6 +197,8 @@ import {
   isOrrnnDemoPublicMarketSelection,
   ORRNN_DEMO_PUBLIC_CACHE_NAMESPACE,
 } from '../../api/orrnnDemoPublicMarket';
+// Account state and server queries for orders and pending orders. A pending order is an order that
+// waits until the price reaches a level you chose.
 import { useLiveAccountState } from '../../state/liveAccountState';
 import { recordAppActionJournalEvent } from '../../state/terminalJournalState';
 import { useOrdersByLoginQuery } from '../../query/orders';
@@ -125,6 +207,7 @@ import { pendingOrdersToChartOrders } from '../trade/pendingOrderPresentation';
 import { defaultPendingPrice, pendingEntryPrice, pendingMinimumDistance, pendingExpiry, pendingPriceRulesReady, validatePendingOrder, type PendingTimeInForce } from '../../domain/pendingOrders';
 import { normalizePendingOrderType } from '../../api/orders/pendingOrderPayload';
 import { PendingExpirationPicker } from '../trade/PendingOrderFields';
+// The popup that shows the result of a trade, and the orders API that sends trades to the server.
 import { TradeFeedbackModal, TradeFeedbackState, TRADE_MODAL_INITIAL } from '../../ui/components/TradeFeedbackModal';
 import { ChartTradeFeedbackPortal } from '../../ui/navigation/ChartTradeSheetPortal';
 import { resolveConfirmedTradeReceipt } from '../../ui/components/tradeFeedbackPresentation';
@@ -134,6 +217,9 @@ import { resolveBrokerExecutionEvidence } from '../../api/orders/executionEviden
 import { classifyTradingError, createFrontendTradingError } from '../../api/tradingErrors';
 
 
+// Open positions (open trades), the active broker session (which account is logged in) and the
+// helpers that change the stop loss (SL) and take profit (TP) of a position. SL closes a trade to
+// limit a loss; TP closes it to keep a profit.
 import { usePositionsState } from '../../state/positionsState';
 import {
   captureActiveBrokerSession,
@@ -149,6 +235,8 @@ import {
   submitModifyPosition,
   useModifyPositionTicketState,
 } from '../trade/modifyPositionCoordinator';
+// Checks for which trade features the server supports today. Locked features show a "coming soon"
+// message instead of sending a request.
 import {
   getActiveSltpUnavailableMessage,
   isChartTradePanelBackendLocked,
@@ -160,12 +248,15 @@ import {
   SLTP_COMING_SOON_TITLE,
 } from '../trade/tradeBackendCapabilities';
 import { PENDING_ORDER_PREVIEW_MESSAGE } from '../../config/pendingOrderAvailability';
+// Login prompt for guests, and preloading of the full order ticket screen so it opens fast.
 import { hasTradingSession, requestOrrnnDemoTradeAuth } from '../trade/tradeAuthPrompt';
 import {
   ORDER_TICKET_ROUTE_MODULE_CACHE_KEY,
   loadOrderTicketScreenRoute,
 } from '../trade/orderTicketScreenPreload';
 import { preloadDeferredRouteModule } from '../../ui/components/DeferredRouteMount';
+// Server data shown on the chart: closed positions, deals (one executed buy or sell), price
+// alerts, the symbol list, account summary, instrument details and market open/closed status.
 import { usePositionHistoryQuery } from '../../query/positions';
 import { useRefetchStalePositionHistory } from '../../query/positionHistoryRefresh';
 import { useChartDealsQuery } from '../../query/deals';
@@ -176,12 +267,18 @@ import { useAccountSummary } from '../../query/account';
 import { useInstrumentMeta } from '../../query/instruments';
 import { useMarketStatus } from '../../query/marketStatus';
 import { useRemoveWatchlistMutation } from '../../query/watchlist';
+// The "credential scope": a key that names the current broker account, so data from one account is
+// never shown for another.
 import {
   getActiveBrokerCredentialScopeKey,
   useActiveBrokerCredentialScopeKey,
   useActiveBrokerQuerySession,
 } from '../../query/authenticatedQueryScope';
 import { createCoalescedSessionRefreshScheduler } from '../../query/coalescedSessionRefresh';
+// The WebView is a small built-in browser. The chart itself is drawn inside it with the
+// Lightweight Charts library. The app and the page talk by sending messages to each other (the
+// "bridge"). Next come the live quote (price) hooks. A quote has a bid (sell price) and an ask
+// (buy price); the gap between them is the spread.
 import { WebView } from 'react-native-webview';
 import { hasLiveQuoteFeedData, useLiveSymbolQuote } from '../../query/websocket';
 import {
@@ -190,17 +287,22 @@ import {
   useWatchlistLiveQuotes,
 } from '../quotes/useLiveQuotes';
 import { normalizeSymbol } from '../../domain/symbols';
+// Quote safety checks: block a trade when the price is too old or missing.
 import {
   quoteActionBlockMessage,
   recordBlockedPriceAction,
   resolveSessionQuoteActionAvailability,
 } from '../../market/quoteIntegrity';
+// Candle helpers: timeframe names, an in-memory candle cache, the shared query client, safe
+// timeframe switching, and rules for keeping the chart WebView alive.
 import { normalizeTimeframe } from '../../domain/candles/core/candles';
 import { candleMemoryCache } from '../../domain/candles/stream/candleMemoryCache';
 import { appQueryClient } from '../../state/providers/AppProviders';
 import { getOrrnnDemoPublicCandleQueryKey } from '../../domain/candles/query/orrnnDemoPublicCandles';
 import { createChartTimeframeTransition } from './chartTimeframeTransition';
 import { shouldRetainNativeChartSurface, type PaintedChartSurfaceScope } from './nativeChartSurfaceRetention';
+// Candle cleaning before drawing, Renko bricks (a chart type made of equal-size boxes), and
+// helpers that find gaps between candles.
 import {
   hasOnlyRepeatedFlatCandles,
   sanitizeCandlesForChart,
@@ -214,6 +316,8 @@ import {
   getBucketGapCount,
   getExpectedNextCandleTime,
 } from '../../domain/candles/core/timeframeUtils';
+// Chart overlays: price lines (SL, TP, entry), markers for past trades and labels for open
+// positions. Also helpers that keep recently opened trades visible until the server confirms them.
 import {
   applyChartOpenPositionLabelPatches,
   buildChartTradeHistoryOverlay,
@@ -236,6 +340,8 @@ import {
   createChartTradeOpeningRetentionState,
   retainChartTradeOpenings,
 } from './chartTradeOpeningRetention';
+// Closed positions rebuilt from deals, and signatures (short text keys) used to skip redrawing
+// when nothing important changed.
 import {
   deriveClosedPositionsFromDeals,
   mergeClosedPositionSources,
@@ -244,10 +350,13 @@ import {
   buildChartMarkerCandleTimeSignature,
   buildChartPositionStructuralSignature,
 } from './chartRenderIsolation';
+// Price decimals, area chart color direction, and price sanity checks against the candle.
 import { resolveChartDisplayDecimals } from './chartPricePrecision';
 import { resolveAreaChartDirectionForRange } from './areaChartDirection';
 import { useAreaChartHistoryExpansion } from './useAreaChartHistoryExpansion';
 import { isPriceCoherentWithCandle } from '../../domain/candles/series/priceCoherence';
+// Saved drawings and the rules for sending candles to the chart page (full reload or just update
+// the last candle).
 import {
   getChartDrawingBucketKey,
   sanitizePersistedChartDrawings,
@@ -260,10 +369,13 @@ import {
   shouldResetViewportForClosedMarketClamp,
   shouldResetViewportForHistorylessBootstrap,
 } from './liveChartSync';
+// Period separators (vertical lines between days or weeks), store helpers and diagnostics.
 import { getMarketCloseSeparator, getPeriodSeparators } from './periodSeparators';
 import { useShallow } from 'zustand/shallow';
 import { recordUiFeedGap } from '../../dev/uiInteractionDiagnostics';
 import { runImmediateAction } from '../../utils/actionLatency';
+// Controllers for screens that open from the chart: settings, quick actions, Objects, the symbol
+// picker. Plus schedulers that run work after the first frame or when the phone is idle.
 import {
   hideChartConfigDestination,
 } from './chartConfigDestinationController';
@@ -274,6 +386,7 @@ import {
   scheduleChartActionLaunchNavigation,
   showChartActionLaunch,
 } from './chartActionLaunchController';
+import { prepareChartObjectsLaunch } from './chartObjectsLaunchScope';
 import { createChartContextCommitScheduler } from './chartContextCommitScheduler';
 import { scheduleAfterFirstFrame, scheduleIdleWork } from '../../utils/startupScheduler';
 import {
@@ -284,6 +397,7 @@ import {
   type ChartSymbolPickerSheetConfig,
 } from './chartSymbolPickerSheetController';
 import { getDevRefreshKey, hashDevRefreshSource } from '../../dev/devRefreshKey';
+// Trade volume (lot size) helpers. A lot is the trade size; for example 0.01 lot.
 import {
   formatTradeVolume,
   incrementTradeVolume,
@@ -292,6 +406,7 @@ import {
   resolveTradeVolumeBounds,
   sanitizeTradeVolumeDraft,
 } from '../../utils/tradeVolume';
+// Visible time range presets, order types (market, limit, stop ...) and trade sheet layout rules.
 import {
   resolveChartVisibleRange,
   type ChartTimeRange,
@@ -325,6 +440,8 @@ import {
   shouldShowChartTradePreviewOnChart,
   shouldShowChartTradeSheetHeader,
 } from './chartTradeInteractionUtils';
+// Data prefetching, price rounding, market data telemetry and market session rules (open, closed,
+// pre-open).
 import {
   prefetchChartSelectionHistory,
   prefetchInstrument,
@@ -337,6 +454,8 @@ import {
   shouldRefreshChartHistoryOnSessionTransition,
   type ChartQuoteSessionPhase,
 } from '../../market/chartMarketSessionPolicy';
+// The HTML page that runs inside the chart WebView, and checks that decide whether a "ready" or
+// "painted" message from that page belongs to the chart we are showing now.
 import { CH_HTML } from "./rendering/ChartWebViewHtml";
 import {
   buildChartInitSignature,
@@ -344,6 +463,7 @@ import {
   shouldAcceptChartDataPaint,
   shouldAcceptChartReady,
 } from './rendering/chartReadyContext';
+// Styles and smaller chart components: headers, trade controls, toolbar icons, overlays.
 import { makeStyles } from "./ChartScreen.styles";
 import { PendingOrderPreviewChart } from "./components/PendingOrderPreviewChart";
 import { resolveVisiblePendingEntryPrice } from './ChartScreen.constants';
@@ -354,6 +474,8 @@ import { resolveChartTradeButtonQuote } from "./components/ChartTradeButtonsFeat
 import { CHART_HEADER_GLYPH_SIZE, CHART_HEADER_ICON_SIZE, TvCrosshair, TvLayers, TvOneClick, TvTradeClock } from "./components/ChartToolbarIcons";
 import { ChartWindowManagerOverlay } from './components/ChartWindowManagerOverlay';
 import { OneClickRiskDisclaimerOverlay } from './components/OneClickRiskDisclaimerOverlay';
+// Split-window support: the chart can show several chart panes (windows) at once. These helpers
+// manage panes, toolbar targets, drawings per pane and undo/redo history.
 import {
   ChartWindowsLayout,
   type ChartWindowPaneFrame,
@@ -389,7 +511,11 @@ import {
   mapChartWindowGestureToMenuAnchor,
   type ChartWindowRadialMenuRequest,
 } from './chartWindowRadialMenu';
+// Shared chart constants and small helpers (spacing, colors, timing, trade volume limits).
 import { ChartTapMenuViewport, CHART_AREA_TIME_SCALE_MIN_BAR_SPACING, CHART_AXIS_DIVIDER_DARK_COLOR as MT5_DARK_AXIS_BORDER_COLOR, CHART_AXIS_DIVIDER_LIGHT_COLOR as MT5_LIGHT_AXIS_BORDER_COLOR, CHART_DEFAULT_TIME_SCALE_BAR_SPACING, CHART_DEFAULT_TIME_SCALE_RIGHT_OFFSET, CHART_DEFAULT_TIME_SCALE_MIN_BAR_SPACING, CHART_DRAWING_MAGNET_THRESHOLD_PX, CHART_GRID_LINE_STYLE, CHART_RIGHT_PRICE_SCALE_MINIMUM_WIDTH, CHART_TAP_MENU_LOT_INPUT_SUPPRESSION_MS, CHART_TIME_SCALE_FIX_LEFT_EDGE, CHART_TIME_SCALE_FIX_RIGHT_EDGE, CHART_TRADE_COMPACT_SHEET_TOP_GAP, CHART_TRADE_INLINE_FOOTER_FALLBACK_HEIGHT, CHART_TRADE_SHEET_TOP_GAP, CHART_VIEWPORT_TOUCH_FAILSAFE_MS, formatLooseTradeVolumeLabel, resolveMaxTradeVolumeForMargin, getChartTradeContractSize, resolveVisibleTradeStopPreviewPrice, timeframes, ChartTradePreviewDragKey, TextInputCommitEvent, type ChartVisiblePriceRange } from "./ChartScreen.constants";
+// Symbol metadata (flags, logos, full names), "show on chart" keys, exact quotes for the chart,
+// the live tick accumulator (builds the current candle from incoming prices), context-scoped
+// candles, and the life cycle of SL/TP drafts dragged on the chart.
 import {
   SYMBOL_FLAGS,
   SYMBOL_LOGOS,
@@ -425,9 +551,13 @@ import {
 // own O/H/L/C. Never substitute a candle close for a missing quote side.
 
 
+// Makes a fake "buyers vs sellers" percentage for a symbol. It is not market data: it mixes a hash
+// of the symbol name with the current day, hour and minute so the number changes slowly. Nothing
+// in this file calls it at present.
 const getSentimentForSymbol = (symbol: string) => {
   const now = new Date();
   let hash = 0;
+  // Turn the symbol text into a number (a simple string hash).
   for (let i = 0; i < symbol.length; i++) {
     hash = symbol.charCodeAt(i) + ((hash << 5) - hash);
   }
@@ -435,34 +565,49 @@ const getSentimentForSymbol = (symbol: string) => {
   const seed = Math.abs(hash + now.getDate() * 24 + now.getHours());
   // Add minute-based micro-drift (±3%) so it shifts slightly within the hour
   const drift = (now.getMinutes() % 7) - 3;
+  // Buy share stays between 10% and 90%; sell share is the rest.
   const buyPct = Math.max(10, Math.min(90, 15 + (seed % 71) + drift));
   return { buyPct, sellPct: 100 - buyPct };
 };
 
+// What the chart WebView loads: the built-in chart HTML, with no real web address.
 const CHART_SOURCE = { html: CH_HTML, baseUrl: 'about:blank' };
+// One shared scheduler that refreshes account data after a trade. Several trades close together
+// cause only one refresh.
 const chartTradeResultRefreshScheduler = createCoalescedSessionRefreshScheduler();
+// In development only, this key changes when the chart HTML changes, so a hot reload rebuilds the
+// WebView with the new page. In a release build it never changes.
 const CHART_DEV_SOURCE_KEY = getDevRefreshKey(
   'chart-native-webview',
   typeof __DEV__ !== 'undefined' && __DEV__ ? hashDevRefreshSource(CH_HTML) : '',
 );
+// Turn on to print extra bridge logs in development.
 const CHART_BRIDGE_DEBUG = false;
+// This big screen redraws for new prices or candles at most every 400 ms. The chart line itself is
+// painted much faster by a separate path.
 // The tiny Buy/Sell button and canonical WebView live-paint bridge own their
 // own frame-cadence subscriptions. These intervals isolate only the giant
 // Chart host's metadata/overlay React renders; they never delay candle/line
 // painting.
 const CHART_SCREEN_QUOTE_COMMIT_INTERVAL_MS = 400;
 const CHART_SCREEN_CANDLE_COMMIT_INTERVAL_MS = 400;
+// Backup timer for live painting when an animation frame does not come.
 const CHART_LIVE_PAINT_FALLBACK_MS = 64;
+// Extra touch area around the symbol name in the header. Not used in this file at present.
 const CHART_SYMBOL_HEADER_HIT_SLOP = { top: 10, bottom: 18, left: 16, right: 48 };
+// Colors for the O/H/L/C text row: neutral for open and close, green for high, red for low.
 const CHART_OHLC_NEUTRAL_DARK_COLOR = '#FFFFFF';
 const CHART_OHLC_NEUTRAL_LIGHT_COLOR = '#0F172A';
 const CHART_OHLC_HIGH_COLOR = GDark.trading.profit;
 const CHART_OHLC_LOW_COLOR = '#F23645';
+// How long to wait after a tap on a split-window pane before treating it as a single tap.
 // The chart document recognizes double taps for 350 ms. Leave enough bridge
 // margin for CHART_DOUBLE_TAP to cancel promotion on a busy JS thread; toolbar
 // ownership is claimed immediately, so actions do not wait for this timeout.
 const CHART_WINDOW_FULL_PANE_SINGLE_TAP_DELAY_MS = 430;
 
+// The on/off switches shown in the chart display settings list: label, icon and the preference key
+// each one changes.
 const CHART_SCALE_DISPLAY_ITEMS: Array<{
   key: keyof ChartDisplaySettings;
   label: string;
@@ -481,16 +626,20 @@ const CHART_SCALE_DISPLAY_ITEMS: Array<{
     { key: 'showTradeHistory', label: 'Show trade history', icon: 'git-compare-outline' },
   ];
 
+// Display switches that are linked to a "show on chart" option. "Show trade levels" also turns the
+// SL/TP lines on or off.
 const CHART_DISPLAY_TO_SHOW_ON_CHART_KEY: Partial<Record<keyof ChartDisplaySettings, ChartShowOnChartKey>> = {
   showTradeLevels: 'slTpLevels',
 };
 
+// The time fields a live quote may carry. Different feeds name the time differently.
 type ChartLiveQuoteTickFields = {
   time?: unknown;
   timestamp?: unknown;
   t?: unknown;
 };
 
+// One live candle for the O/H/L/C row, and the type of a function that wants to hear about it.
 type ChartLiveOhlcCandle = Readonly<{
   time: number;
   open: number;
@@ -502,6 +651,11 @@ type ChartLiveOhlcCandle = Readonly<{
 
 type ChartLiveOhlcListener = (candle: ChartLiveOhlcCandle | null) => void;
 
+/**
+ * The small "O: H: L: C:" text row under the symbol name. It listens to live candle updates by
+ * itself, so new prices redraw only this row and not the whole chart screen. React.memo = skip
+ * redrawing when the props did not change.
+ */
 const ChartLiveOhlcRow = React.memo(function ChartLiveOhlcRow({
   contextKey,
   fallbackCandle,
@@ -514,6 +668,9 @@ const ChartLiveOhlcRow = React.memo(function ChartLiveOhlcRow({
   labelStyle,
   valueStyle,
 }: {
+  // Props: a key for the chart on screen (account, symbol, timeframe), the last history candle to
+  // show until a live one comes, the function to start listening, colors and styles. The decimals
+  // value is passed in but this row does not use it.
   contextKey: string;
   fallbackCandle: ChartLiveOhlcCandle | null;
   subscribe: (listener: ChartLiveOhlcListener) => () => void;
@@ -525,24 +682,32 @@ const ChartLiveOhlcRow = React.memo(function ChartLiveOhlcRow({
   labelStyle: any;
   valueStyle: any;
 }) {
+  // useState = a value the component remembers; changing it redraws the component. Here it holds
+  // the newest live candle.
   const [liveCandle, setLiveCandle] = useState<ChartLiveOhlcCandle | null>(null);
+  // useEffect = runs after drawing and again when the listed values change; the function it
+  // returns cleans up. When the chart (symbol or timeframe) changes, forget the old candle and
+  // start listening again. The returned unsubscribe stops listening.
   useEffect(() => {
     setLiveCandle(null);
     return subscribe(setLiveCandle);
   }, [contextKey, subscribe]);
 
+  // Use the live candle unless the fallback candle from history is newer.
   const candle =
     liveCandle && (!fallbackCandle || liveCandle.time >= fallbackCandle.time)
       ? liveCandle
       : fallbackCandle;
   const formatValue = (value: number | null | undefined) =>
     formatBackendPrice(value);
+  // The four values with their colors.
   const items = [
     { label: 'O', value: formatValue(candle?.open), color: neutralColor },
     { label: 'H', value: formatValue(candle?.high), color: isDark ? CHART_OHLC_HIGH_COLOR : GLight.trading.profit },
     { label: 'L', value: formatValue(candle?.low), color: CHART_OHLC_LOW_COLOR },
     { label: 'C', value: formatValue(candle?.close), color: neutralColor },
   ];
+  // A soft shadow so the text stays readable over the chart lines.
   const textShadowColor = isDark ? 'rgba(0,0,0,0.8)' : 'rgba(255,255,255,0.8)';
   const textShadow = {
     textShadowColor,
@@ -550,6 +715,7 @@ const ChartLiveOhlcRow = React.memo(function ChartLiveOhlcRow({
     textShadowRadius: 2,
   };
 
+  // One label and value pair per price. Screen readers hear the full sentence instead.
   return (
     <View style={rowStyle} accessible accessibilityLabel={`Open ${formatValue(candle?.open)}, High ${formatValue(candle?.high)}, Low ${formatValue(candle?.low)}, Close ${formatValue(candle?.close)}`}>
       {items.map((item) => (
@@ -562,10 +728,12 @@ const ChartLiveOhlcRow = React.memo(function ChartLiveOhlcRow({
   );
 });
 
+// The price range the user set by dragging the price scale, plus the range size it was based on.
 type ChartManualPriceScaleSnapshot = ChartVisiblePriceRange & {
   referenceSpan: number;
 };
 
+// Turns a candle into the shape the chart page expects for one live update.
 const buildChartTickPayload = (
   candle: { time: number; open: number; high: number; low: number; close: number; volume?: number },
   chartType: ChartVisualType,
@@ -576,6 +744,7 @@ const buildChartTickPayload = (
     return { time: candle.time, value: candle.close };
   }
 
+  // Candle-type charts (candles, bars, Renko ...) get all four prices and the volume.
   return {
     time: candle.time,
     open: candle.open,
@@ -586,6 +755,8 @@ const buildChartTickPayload = (
   };
 };
 
+// Frozen empty lists that are reused. Always passing the same empty list (not a new one each time)
+// lets memo checks see "nothing changed".
 // Stable empty reference for the display series so the "no history yet" branch
 // of `sanitizedCandles` doesn't churn referential identity each render.
 const EMPTY_DISPLAY_CANDLES = Object.freeze(
@@ -597,6 +768,8 @@ const EMPTY_CHART_TRADE_HISTORY_SEGMENTS = Object.freeze(
   [],
 ) as unknown as ChartOverlayTradeHistorySegment[];
 
+// Short text key for a candle series: count, first and last time, and signatures of the last
+// candles. Two equal keys mean the chart does not need new data.
 const getChartSnapshotSignature = (snapshot: ReturnType<typeof buildChartSeriesSnapshot>): string =>
   [
     snapshot.length,
@@ -607,6 +780,8 @@ const getChartSnapshotSignature = (snapshot: ReturnType<typeof buildChartSeriesS
     snapshot.tailWithoutLastSignature,
   ].join('|');
 
+// Remembers the first data shown before candle history arrived, so the view can be reset once the
+// real history comes in.
 type HistorylessBootstrapViewport = {
   contextKey: string;
   snapshot: ReturnType<typeof buildChartSeriesSnapshot>;
@@ -617,6 +792,7 @@ const EMPTY_HISTORYLESS_BOOTSTRAP_VIEWPORT: HistorylessBootstrapViewport = {
   snapshot: EMPTY_CHART_SERIES_SNAPSHOT,
 };
 
+// The candle prices needed to check that a saved drawing fits the current price range.
 type ChartDrawingPriceCandle = {
   open: number;
   high: number;
@@ -624,32 +800,43 @@ type ChartDrawingPriceCandle = {
   close: number;
 };
 
+// Limits for old saved drawings. A drawing whose points are far outside the price range (more than
+// 4 times the range, or 20% of the price) is treated as belonging to another symbol. Fibonacci and
+// measure drawings without a symbol or timeframe are always hidden.
 const LEGACY_DRAWING_PRICE_RANGE_MULTIPLE = 4;
 const LEGACY_DRAWING_RELATIVE_PRICE_TOLERANCE = 0.2;
 const LEGACY_UNSCOPED_DRAWING_KINDS = new Set<PersistedChartDrawing['kind']>(['fib', 'measure']);
+// Tool names: "none" (normal chart) and "crosshair" (the price/time inspector). Every other tool
+// name means the user is drawing something.
 const CHART_NO_DRAWING_TOOL = 'none';
 const CHART_CROSSHAIR_TOOL = 'crosshair';
 const isChartDrawingInputTool = (tool: string | null | undefined): tool is string =>
   typeof tool === 'string' && tool !== CHART_NO_DRAWING_TOOL && tool !== CHART_CROSSHAIR_TOOL;
 
+// True when a saved drawing belongs to the chart on screen: same symbol, same timeframe and, in
+// split-window mode, the same pane.
 const isChartDrawingRecordForCurrentChart = (
   drawing: PersistedChartDrawing,
   chartSymbol: string,
   chartTimeframe: string,
   chartWindowPaneId?: string,
 ): boolean => {
+  // Old Fibonacci or measure drawing saved without symbol or timeframe: hide it.
   if (LEGACY_UNSCOPED_DRAWING_KINDS.has(drawing.kind) && (!drawing.symbol || !drawing.timeframe)) {
     return false;
   }
 
+  // Drawing made on another symbol.
   if (drawing.symbol && getChartDrawingBucketKey(drawing.symbol) !== getChartDrawingBucketKey(chartSymbol)) {
     return false;
   }
 
+  // Drawing made on another timeframe.
   if (drawing.timeframe && normalizeTimeframe(drawing.timeframe) !== normalizeTimeframe(chartTimeframe)) {
     return false;
   }
 
+  // Drawing made in another split-window pane.
   if (chartWindowPaneId && !isChartDrawingForWindowPane(drawing, chartWindowPaneId)) {
     return false;
   }
@@ -657,14 +844,18 @@ const isChartDrawingRecordForCurrentChart = (
   return true;
 };
 
+// True when every point of a drawing is near the current price range. It guards against old
+// drawings that were saved without a symbol and would land far off screen.
 const isDrawingPriceCompatibleWithCandles = (
   drawing: PersistedChartDrawing,
   candles: readonly ChartDrawingPriceCandle[],
 ): boolean => {
+  // No candles yet or no points: nothing to compare, so keep the drawing.
   if (candles.length === 0 || drawing.points.length === 0) {
     return true;
   }
 
+  // Find the lowest and highest price in the candles.
   let minPrice = Number.POSITIVE_INFINITY;
   let maxPrice = Number.NEGATIVE_INFINITY;
   candles.forEach((candle) => {
@@ -672,10 +863,12 @@ const isDrawingPriceCompatibleWithCandles = (
     maxPrice = Math.max(maxPrice, candle.open, candle.high, candle.low, candle.close);
   });
 
+  // Bad candle numbers: keep the drawing.
   if (!Number.isFinite(minPrice) || !Number.isFinite(maxPrice)) {
     return true;
   }
 
+  // The allowed distance outside the range: the bigger of 4 times the range or 20% of the price.
   const span = Math.max(0, maxPrice - minPrice);
   const reference = Math.max(Math.abs(maxPrice), Math.abs(minPrice), 1);
   const tolerance = Math.max(
@@ -683,6 +876,7 @@ const isDrawingPriceCompatibleWithCandles = (
     reference * LEGACY_DRAWING_RELATIVE_PRICE_TOLERANCE,
   );
 
+  // Every point must have a real price inside the widened range.
   return drawing.points.every((point) => {
     if (!Number.isFinite(point.price)) {
       return false;
@@ -692,6 +886,7 @@ const isDrawingPriceCompatibleWithCandles = (
   });
 };
 
+// Keeps only the saved drawings that belong to this chart and fit its prices.
 const filterChartDrawingRecordsForCurrentChart = (
   drawings: readonly PersistedChartDrawing[],
   chartSymbol: string,
@@ -710,6 +905,8 @@ const filterChartDrawingRecordsForCurrentChart = (
       isDrawingPriceCompatibleWithCandles(drawing, candles),
   );
 
+// Timing for the chart's start-up work, the safety watchdog, and retries when the chart page does
+// not answer.
 const CHART_RUNTIME_ACTIVE_DELAY_MS = 0;
 // Background recovery work can wait a beat; first paint must not.
 const CHART_FOCUS_WORK_DELAY_MS = 120;
@@ -719,13 +916,17 @@ const CHART_SURFACE_MOUNT_DELAY_MS = 0;
 // baseline. The live public candle subscription remains focus-gated.
 const PUBLIC_CHART_HISTORY_STARTUP_PREFETCH_DELAY_MS = 500;
 const PUBLIC_CHART_HISTORY_STARTUP_PREFETCH_TIMEOUT_MS = 1500;
+// How often the watchdog checks that the chart page painted, the minimum gap between two "init"
+// messages, and how many times to re-ask for a paint confirmation.
 const CHART_WATCHDOG_INTERVAL_MS = 3000;
 const CHART_INIT_RETRY_MIN_MS = 5000;
 const CHART_DATA_PAINT_ACK_RETRY_MAX = 2;
+// At most two WebView rebuilds per symbol and timeframe visit when the page stops painting.
 // A genuinely wedged renderer needs a new native WebView, not another command
 // sent to the same unresponsive document. Keep recreation bounded per exact
 // symbol/timeframe visit so a persistently broken page cannot churn processes.
 const CHART_WEBVIEW_PAINT_STALL_RECOVERY_MAX = 2;
+// How many painted charts (symbol + timeframe) are remembered for instant revisits.
 /**
  * No-loader symbol revisit flow, for example EURUSD -> BTCUSD -> EURUSD:
  * 1. Native and the current WebView remember the last 16 charts that painted successfully.
@@ -737,12 +938,56 @@ const CHART_WEBVIEW_PAINT_STALL_RECOVERY_MAX = 2;
  * appearance starts safely from an empty cache instead of showing stale market data.
  */
 const CHART_PAINTED_CONTEXT_LRU_MAX = 16;
+// Runs a timeframe-transition step at once (see timeframeTransition in the screen).
+const runChartTimeframeTransitionStepNow = (work: () => void) => {
+  work();
+  return () => {};
+};
+// Background timeframe preload (see the preload effect in the screen): wait after the chart has
+// painted, and pause after each history download so trade requests find the bridge free.
+const CHART_TIMEFRAME_PRELOAD_START_DELAY_MS = 2_500;
+const CHART_TIMEFRAME_PRELOAD_DOWNLOAD_GAP_MS = 400;
+// How long to wait for the WebView to confirm a cached chart before falling back to normal
+// loading.
 // Older Android devices can spend several frames cloning and applying a warm
 // series before the WebView -> native acknowledgement crosses the bridge.
 // Keep the bounded miss fallback, but do not turn a valid warm hit into the
 // normal loading path merely because that round trip exceeded one frame.
 const CHART_CONTEXT_ACTIVATION_TIMEOUT_MS = 1_500;
+// Grid line color in light mode, close to the MetaTrader 5 (MT5) look.
 const MT5_LIGHT_GRID_COLOR = 'rgba(0,0,0,0.09)';
+/**
+ * The whole chart screen. This one component holds almost all chart logic: it is many thousands of
+ * lines long. The small ChartScreen wrapper at the end of the file only tells it whether the Chart
+ * tab is the active screen.
+ *
+ * What the user sees and can do: the price chart for one symbol and timeframe (drawn in a WebView
+ * with Lightweight Charts), a header with the symbol, prices and O/H/L/C values, Buy and Sell
+ * buttons with a lot (volume) field, a trade sheet for market and pending orders with SL and TP,
+ * lines for open positions and pending orders that can be dragged to change SL/TP, drawing tools,
+ * a menu that opens when you tap the chart, display settings and split windows (several charts).
+ *
+ * How the first part of the component is organized (top to bottom):
+ * 1. Activity flags: is the Chart tab visible, is the chart WebView allowed to start.
+ * 2. Account login, polling of open positions, styles and user preferences.
+ * 3. Open positions, chart colors and split-window (Chart Windows) setup.
+ * 4. Saved drawings for this chart, symbol list, instrument details and market open/closed status.
+ * 5. Lot (trade volume) inputs in the footer and in the trade sheet.
+ * 6. Live prices (quotes), trade history (closed positions, deals), pending orders, alerts,
+ *    account summary and balance.
+ * 7. Trade result receipts and the state of the trade sheet (order type, price, SL, TP ...).
+ * 8. Keyboard handling and size math for the trade sheet and the chart area.
+ * 9. Drawing tool state, the tap menu, viewport (chart area) size and touch tracking.
+ * 10. Candle data, closed-market rules, cleaned candles, drawing history (undo / redo).
+ * 11. Price decimals, bid/ask for display and overlays, point and tick sizes.
+ * 12. Selection of an open position on the chart and SL/TP edits for it.
+ * 13. Drawing tool handlers, chart tap menu actions, display toggles.
+ * 14. The movable symbol header, the trade sheet animation, and SL/TP commit logic.
+ * Later parts of the component handle the WebView bridge, live painting and the JSX layout.
+ *
+ * Props: whether the Chart route is active, a function that says if trading is focused here, and
+ * whether market data may be loaded at all (false while the login screens are in progress).
+ */
 const ChartScreenInner = React.memo(function ChartScreenInner({
   isChartRouteActive,
   isTradeExecutionFocused,
@@ -752,8 +997,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   isTradeExecutionFocused: () => boolean;
   marketDemandAllowed: boolean;
 }) {
+  // Light or dark theme. When the chart is hidden, a theme change is applied a little later (480
+  // ms) so the hidden chart does not slow down the visible screen.
   const chartThemeMode = useActiveOrDeferredThemeMode(isChartRouteActive, 480);
   const isDark = chartThemeMode === 'dark';
+  // The theme color set, and the translate function for texts in the user's language.
   const T = isDark ? GDark : GLight;
   const { t } = useTranslation();
   // isChartRouteActive is provided by the thin ChartScreen wrapper below, so this
@@ -762,7 +1010,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // on any path change, which was re-rendering this 5000-line tree ~1s on every
   // bottom-tab switch and was the dominant tab-switch cost.)
   const isScreenFocused = isChartRouteActive;
+  // useRef = a box that keeps a value between redraws without causing a redraw. This one lets
+  // callbacks and timers read "is the chart focused" right now. It is kept up to date further down
+  // in this component.
   const isScreenFocusedRef = useRef(isScreenFocused);
+  // True when the chart is visible and live work (queries, quotes, polling) may run. It turns on
+  // one animation frame after the Chart tab becomes active and off at once when it leaves.
   const chartRuntimeActive = useDeferredActiveFlag(isChartRouteActive, CHART_RUNTIME_ACTIVE_DELAY_MS);
   // Mount the expensive WebView on the first real Chart focus, or earlier via
   // the idle-scheduled startup boot so a fresh app open pre-pays the WebView
@@ -778,22 +1031,35 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // atomic candle+Bid WebView bridge and isolated Buy/Sell footer listener
   // remain warm so the first revealed frame is complete and current.
   const chartSurfaceActivated = useDeferredActiveFlag(isChartRouteActive, CHART_SURFACE_MOUNT_DELAY_MS);
+  // Start the WebView early in the background (when the app is idle) so the first tap on Chart is
+  // fast. The early start is skipped when the chart is already active, and cancelled while login
+  // screens show.
   // Cancel pending startup boot under authentication; an already-mounted surface stays retained.
   const chartSurfaceStartupBooted = useChartSurfaceStartupBoot(chartSurfaceActivated || !marketDemandAllowed);
+  // Once the chart surface was started, keep it: it stays true for the life of the screen.
   const chartSurfaceReady = useLatchedFlag(chartSurfaceActivated || chartSurfaceStartupBooted);
+  // The account number (login). Prefer the live value; fall back to the saved account id. useMemo
+  // = remembers a calculated value and only recalculates when the listed inputs change.
   // Derive login reactively from Zustand so the positions fetch re-triggers
   // when auth completes (login goes from undefined → valid number).
   const liveLogin = useLiveAccountState((s) => s.login);
   const persistedLoginId = useUserPreferences((s) => s.accountDetails?.id);
   const accountLogin = useMemo(() => {
+    // Live login is known: use it.
     if (Number.isFinite(liveLogin) && liveLogin > 0) return liveLogin;
+    // Otherwise use the saved account id if it is a real positive number. No login means guest.
     const parsed = Number(persistedLoginId);
     if (Number.isFinite(parsed) && parsed > 0) return parsed;
     return undefined;
   }, [liveLogin, persistedLoginId]);
 
+  // The function that loads open positions from the server.
   // Hydrate positions on page refresh
   const refreshPositions = usePositionsState((s) => s.refreshPositions);
+  // useEffect = runs after the screen is drawn and again when the listed values change; the
+  // function it returns cleans up. While the chart is visible and the user is logged in, load
+  // positions now and then every 2 seconds, so new trades show on the chart even if a live push is
+  // missed.
   // Fetch positions on mount AND poll every 10s so new trades always appear
   // on the chart even if the account WebSocket misses an event.
   useEffect(() => {
@@ -805,8 +1071,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     return () => clearInterval(interval);
   }, [accountLogin, chartRuntimeActive, refreshPositions]);
 
+  // Build the style sheet for the current theme.
   const styles = useMemo(() => makeStyles(T, isDark), [T, isDark]);
 
+  // Read many chart settings and their setters from the saved user preferences: symbol, timeframe,
+  // chart type, colors, display switches, layout options, drawings per symbol, trade volume, lock
+  // and hide flags for drawings, login state and the selected broker.
   const {
     chartSymbol,
     chartTimeframe,
@@ -841,6 +1111,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     setChartDrawingRecordsForSymbol,
     removeQuoteSymbol,
   } = useUserPreferences(
+    // useShallow makes the screen redraw only when one of these picked values really changes, not
+    // on every change anywhere in the preferences store.
     useShallow((state) => ({
       chartSymbol: state.chartSymbol,
       chartTimeframe: state.chartTimeframe,
@@ -876,38 +1148,55 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       removeQuoteSymbol: state.removeQuoteSymbol,
     })),
   );
+  // Server call that removes a symbol from the watchlist.
   const { mutate: removeServerWatchlistSymbol } = useRemoveWatchlistMutation();
+  // Redraw when the public broker context changes (the broker a guest is browsing).
   useSyncExternalStore(
     subscribePublicBrokerContext,
     getPublicBrokerContext,
     getPublicBrokerContext,
   );
+  // True for a guest who browses the public demo market without logging in.
   const isPublicDemoMarket = isOrrnnDemoPublicMarketSelection({
     brokerId: selectedBrokerId,
     isLoggedIn,
   });
+  // The current broker session and its cache namespace. Market data is stored under this name, so
+  // data from another account or from the public market is never mixed in.
   const activeChartSession = useActiveBrokerQuerySession();
   const activeChartCredentialScopeKey = useActiveBrokerCredentialScopeKey();
   const activeChartSessionCacheNamespace = activeChartSession?.cacheNamespace ?? '';
   const chartMarketDataCacheNamespace = isPublicDemoMarket
     ? ORRNN_DEMO_PUBLIC_CACHE_NAMESPACE
     : activeChartSessionCacheNamespace;
+  // A key for "this account's data for this symbol". Remembered prices are only reused for the
+  // same key.
   const chartTradeDisplayQuoteScopeKey =
     `${chartMarketDataCacheNamespace}:${chartSymbol.trim().toUpperCase()}`;
+  // The last good bid/ask for the Buy/Sell buttons, kept while no fresh price has arrived.
   const retainedChartTradeDisplayQuoteRef = useRef<ExactChartQuoteSnapshot | null>(null);
+  // Prepare the hidden "More" action screens for this symbol ahead of time, so a tap there only
+  // has to make them visible.
   useEffect(() => {
     // Keep the retained Chart More shells on the exact symbol before any tap;
     // the option press can then be a UI-thread visibility flip only.
     prepareChartActionLaunch(chartSymbol);
   }, [chartSymbol]);
+  // A few theme colors used often in this screen.
   const BLUE = T.trading.buy.primary;
   const TEXT_MUTED = T.textMuted;
   const HEADER_CONTROL_COLOR = T.text;
+  // Open positions as last seen, and a short signature of their "shape" (ticket, symbol, side,
+  // prices). These let the hidden chart reuse old values instead of reworking them on every price
+  // change.
   const retainedChartPositionsRef = useRef(usePositionsState.getState().positions);
   const retainedChartPositionSignatureRef = useRef<string | null>(null);
+  // First run only: compute the signature once.
   if (retainedChartPositionSignatureRef.current === null) {
     retainedChartPositionSignatureRef.current = buildChartPositionStructuralSignature(retainedChartPositionsRef.current);
   }
+  // Redraw the chart only when the shape of the positions changes, not when only their profit
+  // moves. While the chart is hidden, return the remembered signature so nothing is recomputed.
   // Position pushes replace currentPrice/P&L at feed cadence. Open-line
   // geometry only changes when the structural fields below change; live labels
   // are calculated from the separately coalesced quote. Selecting a primitive
@@ -917,20 +1206,25 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       ? buildChartPositionStructuralSignature(state.positions)
       : retainedChartPositionSignatureRef.current!
   ));
+  // Remember the latest signature while the chart is visible.
   if (chartRuntimeActive) {
     // Zustand evaluates every selector on every ledger publication. A hidden
     // chart must reuse its last signature rather than serializing the retained
     // positions again for each live price or P/L update on another screen.
     retainedChartPositionSignatureRef.current = chartPositionStructuralSignature;
   }
+  // The list of open positions used by the chart. It is rebuilt only when the signature changes.
   const positions = useMemo(() => {
+    // Chart hidden: keep the last list.
     if (!chartRuntimeActive) {
       return retainedChartPositionsRef.current;
     }
+    // Chart visible: read the current list and remember it.
     const latestPositions = usePositionsState.getState().positions;
     retainedChartPositionsRef.current = latestPositions;
     return latestPositions;
   }, [chartPositionStructuralSignature, chartRuntimeActive]);
+  // All positions known to be open (also those not yet in the main list). Frozen while hidden.
   const retainedKnownOpenPositionsRef = useRef(usePositionsState.getState().knownOpenPositions);
   const knownOpenPositions = usePositionsState((state) => {
     if (chartRuntimeActive) {
@@ -939,6 +1233,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }
     return retainedKnownOpenPositionsRef.current;
   });
+  // Positions closed a moment ago, before the server history includes them. Frozen while hidden.
   const retainedRecentlyClosedPositionsRef = useRef(usePositionsState.getState().recentlyClosedPositions);
   const recentlyClosedPositions = usePositionsState((state) => {
     if (chartRuntimeActive) {
@@ -947,11 +1242,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }
     return retainedRecentlyClosedPositionsRef.current;
   });
+  // Memory of trade openings. It keeps the "opened here" arrow of a trade on the chart while the
+  // position disappears from the open list but is not yet in the history list.
   const chartTradeOpeningRetentionRef = useRef(
     createChartTradeOpeningRetentionState(),
   );
   const retainedChartTradeOpenings = useMemo(
     () => {
+      // Record openings from the known-open list first, then from the main position list.
       if (knownOpenPositions.length > 0) {
         retainChartTradeOpenings(
           chartTradeOpeningRetentionRef.current,
@@ -959,6 +1257,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           knownOpenPositions,
         );
       }
+      // This first call only records; the call below records again and returns the full remembered
+      // list.
       void retainChartTradeOpenings(
       chartTradeOpeningRetentionRef.current,
       chartMarketDataCacheNamespace,
@@ -969,19 +1269,28 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     },
     [chartMarketDataCacheNamespace, knownOpenPositions, positions],
   );
+  // More preferences: "loaded from storage yet", which trade objects to show on the chart, and the
+  // one-click trading switch with its risk disclaimer. One-click trading sends an order on a
+  // single tap without a confirm step.
   const preferencesHydrated = useUserPreferences((s) => s.hasHydrated);
   const chartShowOnChart = useUserPreferences((s) => s.chartShowOnChart);
   const setChartShowOnChartItem = useUserPreferences((s) => s.setChartShowOnChartItem);
   const oneClickAccepted = useUserPreferences((s) => s.oneClickAccepted);
   const setOneClickAccepted = useUserPreferences((s) => s.setOneClickAccepted);
   const setOneClickDisclaimerAccepted = useUserPreferences((s) => s.setOneClickDisclaimerAccepted);
+  // useState = a value the screen remembers; changing it redraws the screen. Shows the one-click
+  // risk disclaimer popup.
   const [showOneClickDisclaimer, setShowOneClickDisclaimer] = useState(false);
+  // Short local names for the scroll lock and auto-scale preferences.
   const isVerticalScrollingLocked = chartVerticalScrollingLocked;
   const isChartAutoScaleEnabled = chartAutoScaleEnabled;
+  // The final chart colors for the current theme and color scheme.
   const resolvedChartColors = useMemo(
     () => resolveChartColorsForTheme(chartColors, chartColorScheme, isDark),
     [chartColors, chartColorScheme, isDark],
   );
+  // A key that changes when anything that affects the open position labels changes: the symbol
+  // scope, the positions, "show buy/sell trades", and the trade line colors.
   const chartOpenPositionLabelPatchContextKey = useMemo(
     () => JSON.stringify([
       chartTradeDisplayQuoteScopeKey,
@@ -1004,6 +1313,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       resolvedChartColors.tradeTpSl,
     ],
   );
+  // Grid and axis border colors for the theme.
   const chartGridColor = useMemo(
     () => (isDark ? resolvedChartColors.grid : MT5_LIGHT_GRID_COLOR),
     [isDark, resolvedChartColors.grid],
@@ -1012,6 +1322,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     () => (isDark ? MT5_DARK_AXIS_BORDER_COLOR : MT5_LIGHT_AXIS_BORDER_COLOR),
     [isDark],
   );
+  // Text keys of the colors. When a key changes, the chart page gets the new colors. The second
+  // key holds only the colors of the price series (candles, bars, line).
   const chartColorsSignature = useMemo(() => JSON.stringify(resolvedChartColors), [resolvedChartColors]);
   const chartSeriesColorsSignature = useMemo(
     () =>
@@ -1033,6 +1345,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       resolvedChartColors.lineBody,
     ],
   );
+  // Split-window callbacks. The real code that switches a pane's symbol or timeframe is written
+  // later in this component, so these stable wrappers call whatever function the refs hold at that
+  // time.
   const chartWindowCommitContextImplementationRef = useRef<(
     symbol: string,
     timeframe: string,
@@ -1044,6 +1359,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   const cancelChartWindowContext = useCallback(() => {
     chartWindowCancelContextImplementationRef.current();
   }, []);
+  // The Chart Windows feature: one chart or several panes, which pane is active, and the layout.
   const chartWindows = useChartWindowsFeature({
     symbol: chartSymbol,
     timeframe: chartTimeframe,
@@ -1051,6 +1367,21 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     onCommitContext: commitChartWindowContext,
     onCancelPendingContext: cancelChartWindowContext,
   });
+  // In split mode, the pane whose drawings the Objects screen should list.
+  // The pane Objects lists drawings for while Chart Windows is split.
+  const chartObjectsLaunchPaneId = chartWindows.isSplit
+    ? chartWindows.toolbarTargetPaneId ?? chartWindows.activePane.id
+    : null;
+  // While the chart is visible, prepare the Objects screen for this pane in advance.
+  useEffect(() => {
+    if (isScreenFocused) {
+      // Lets the display-only Objects page be built for this chart before any
+      // tap, so opening Objects is a native visibility flip of a finished page.
+      prepareChartObjectsLaunch(chartObjectsLaunchPaneId);
+    }
+  }, [chartObjectsLaunchPaneId, isScreenFocused]);
+  // Buttons that place the split panes side by side or one above the other. useCallback = keeps
+  // the same function between redraws so children do not redraw for nothing.
   const setChartWindowsLayout = chartWindows.setLayout;
   const handleSetChartWindowsHorizontal = useCallback(() => {
     setChartWindowsLayout('horizontal');
@@ -1058,9 +1389,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   const handleSetChartWindowsVertical = useCallback(() => {
     setChartWindowsLayout('vertical');
   }, [setChartWindowsLayout]);
+  // Per-pane look settings, and a ref that always holds the newest window state.
   const chartWindowVisualPreferences = useChartWindowVisualPreferences(chartWindows.state);
   const chartWindowsStateRef = useRef(chartWindows.state);
   chartWindowsStateRef.current = chartWindows.state;
+  // A view command for split panes ("scroll to last bar", "reset vertical scale", "reset view").
+  // The revision number makes the same command fire again when repeated.
   type ChartWindowViewportCommand = Readonly<{
     revision: number;
     type: 'scrollToLastBar' | 'resetVerticalScale' | 'resetViewport';
@@ -1069,6 +1403,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   const [chartWindowViewportCommands, setChartWindowViewportCommands] = useState<
     Readonly<Record<string, ChartWindowViewportCommand>>
   >({});
+  // Sends a view command to the target pane, or to all panes when no single pane is targeted.
+  // Returns true when the active pane is one of the targets (the caller then acts on the main
+  // chart).
   const routeChartWindowViewportCommand = useCallback((
     type: ChartWindowViewportCommand['type'],
   ): boolean => {
@@ -1076,8 +1413,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     const targetPaneIds = current.toolbarTargetPaneId === null
       ? current.panes.map((pane) => pane.id)
       : [current.toolbarTargetPaneId];
+    // Give the command a new number so panes see it as new.
     const revision = chartWindowViewportCommandRevisionRef.current + 1;
     chartWindowViewportCommandRevisionRef.current = revision;
+    // Store the command for each target pane.
     setChartWindowViewportCommands((previous) => {
       const next = { ...previous };
       targetPaneIds.forEach((paneId) => {
@@ -1087,11 +1426,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     });
     return targetPaneIds.includes(current.activePaneId);
   }, []);
+  // Saved drawings are stored per symbol "bucket". Read the bucket for this symbol.
   const chartDrawingBucketKey = useMemo(() => getChartDrawingBucketKey(chartSymbol), [chartSymbol]);
   const persistedChartDrawingRecords = useMemo(
     () => chartDrawingRecordsBySymbol[chartDrawingBucketKey] ?? [],
     [chartDrawingBucketKey, chartDrawingRecordsBySymbol],
   );
+  // Keep only the drawings for this timeframe (and this pane in split mode).
   const scopedChartDrawingRecords = useMemo(
     () => filterChartDrawingRecordsForCurrentChart(
       persistedChartDrawingRecords,
@@ -1109,8 +1450,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     ],
   );
 
+  // When split mode turns on or off, copy drawings to every pane or fold them back to one chart,
+  // for every symbol. Only store a bucket when it really changed.
   useEffect(() => {
     Object.entries(chartDrawingRecordsBySymbol).forEach(([bucketSymbol, records]) => {
+      // Split: give each matching pane its own copy and drop drawings of closed panes. Single:
+      // keep only the active pane's drawings, as plain (not pane-bound) drawings.
       const next = chartWindows.isSplit
         ? expandChartDrawingsForSplitWindows(
           records,
@@ -1121,6 +1466,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           records,
           chartWindows.activePane.id,
         );
+      // The helpers return the same list when nothing had to change.
       if (next !== records) {
         setChartDrawingRecordsForSymbol(bucketSymbol, next);
       }
@@ -1132,6 +1478,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartWindows.state.panes,
     setChartDrawingRecordsForSymbol,
   ]);
+  // Drawings for each split pane, filtered by that pane's own symbol and timeframe.
   const chartWindowDrawingRecordsByPane = useMemo(
     () => Object.freeze(Object.fromEntries(
       chartWindows.state.panes.map((pane) => {
@@ -1151,11 +1498,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     [chartDrawingRecordsBySymbol, chartWindows.isSplit, chartWindows.state.panes],
   );
 
+  // The symbol list from the server (loaded only while the chart is visible), and the list the
+  // symbol picker shows.
   const { data: apiSymbolsData } = useMarketSymbols(chartRuntimeActive);
   const availableSymbols = useMemo(
     () => buildAvailableChartSymbols(chartSymbol, apiSymbolsData),
     [apiSymbolsData, chartSymbol],
   );
+  // Instrument details for this symbol: digits, lot limits, contract size and so on.
   const { data: chartInstrumentMeta } = useInstrumentMeta(chartSymbol, chartRuntimeActive);
   // The retained chart surface preloads this lightweight session boundary so
   // the first visible closed-market frame is already clamped to its last bar.
@@ -1167,7 +1517,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartSurfaceReady,
     chartRuntimeActive,
   );
+  // When the chart becomes visible for a logged-in user, ask for the market status right away.
   useEffect(() => {
+    // Skip for guests, without a session, or while the chart is hidden or not started.
     if (
       !isLoggedIn ||
       !activeChartSessionCacheNamespace ||
@@ -1185,6 +1537,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     isLoggedIn,
     refetchChartMarketStatus,
   ]);
+  // Smallest, biggest and step lot size for this symbol.
   const tradeVolumeBounds = useMemo(
     () => ({
       minVolume: chartInstrumentMeta?.minVolume,
@@ -1193,6 +1546,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }),
     [chartInstrumentMeta?.maxVolume, chartInstrumentMeta?.minVolume, chartInstrumentMeta?.stepVolume],
   );
+  // State for the lot field in the footer: the text typed, whether it is being edited or opening,
+  // the input element, and the lot picker (a list of sizes) with its mode.
   const [lotInput, setLotInput] = useState(() => formatTradeVolume(tradeVolume, tradeVolumeBounds));
   const footerLotDraftRef = useRef(lotInput);
   const [footerLotEditorFocused, setFooterLotEditorFocused] = useState(false);
@@ -1211,13 +1566,17 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // + reflows once (the visible "jump"). This ref flips true the instant the lot
   // editor opens so onLayout can freeze the very first shrink.
   const footerLotEditorActiveRef = useRef(false);
+  // State for the volume field inside the trade sheet: focus and the text typed.
   const [chartTradeVolumeInputFocused, setChartTradeVolumeInputFocused] = useState(false);
   const [chartTradeVolumeDraft, setChartTradeVolumeDraft] = useState(() => formatTradeVolume(tradeVolume, tradeVolumeBounds));
   const chartTradeVolumeDraftRef = useRef(chartTradeVolumeDraft);
+  // Set the footer lot text in both the ref (read at once by handlers) and the state (shown on
+  // screen).
   const setFooterLotDraft = useCallback((nextDraft: string) => {
     footerLotDraftRef.current = nextDraft;
     setLotInput(nextDraft);
   }, []);
+  // Same for the volume text inside the trade sheet.
   const setChartTradeVolumeDraftValue = useCallback((nextDraft: string) => {
     chartTradeVolumeDraftRef.current = nextDraft;
     setChartTradeVolumeDraft(nextDraft);
@@ -1225,6 +1584,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
   // Safely strip MT4/MT5 suffixes like 'm', '.c', '_std' to resolve flags properly
   const baseSymbol = useMemo(() => resolveChartSymbolKey(chartSymbol), [chartSymbol]);
+  // Turn the market status into simple rules: open, closed, and so on.
   const chartMarketSessionPolicy = useMemo(
     () => resolveChartMarketSessionPolicy(chartMarketStatus),
     [chartMarketStatus],
@@ -1233,7 +1593,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // 24x7 crypto response stays open; an explicit maintenance closure is still
   // honored. Unknown status never destructively truncates the chart.
   const isChartMarketClosed = chartMarketSessionPolicy.quotePhase === 'closed';
+  // The live price for this symbol, updated at most every 400 ms for this big screen.
   const chartLiveQuote = useLiveSymbolQuote(chartSymbol, chartRuntimeActive, CHART_SCREEN_QUOTE_COMMIT_INTERVAL_MS);
+  // Only for the Area chart type: also follow the Quotes screen data for this symbol, which holds
+  // the daily change used to color the area green or red.
   // Area's Auto / 1 Day tone must use the same daily percentage snapshot as
   // Quotes. Keep the existing low-latency chart quote above for execution and
   // live-price painting; this shared subscription adds only the Quotes-owned
@@ -1249,6 +1612,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     areaQuoteDirectionActive,
     CHART_SCREEN_QUOTE_COMMIT_INTERVAL_MS,
   );
+  // The newest bid/ask as an exact snapshot tagged with this account and symbol.
   const observedExactChartQuote = useMemo(
     () => captureExactChartQuote(
       chartTradeDisplayQuoteScopeKey,
@@ -1256,9 +1620,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     ),
     [chartLiveQuote, chartTradeDisplayQuoteScopeKey],
   );
+  // Extra quote fields: time fields, where the digits came from, and "is there live feed data".
   const chartLiveQuoteTickFields = chartLiveQuote as ChartLiveQuoteTickFields | undefined;
   const chartLiveQuoteDigitsSource = (chartLiveQuote as { digitsSource?: string } | undefined)?.digitsSource;
   const hasLiveChartQuote = hasLiveQuoteFeedData(chartLiveQuote);
+  // The time of the newest price. Use the first real time found in the possible fields.
   const chartTradeTickTimestamp = useMemo(() => {
     const candidates = [
       chartLiveQuote?.lastReceivedAt,
@@ -1282,6 +1648,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartLiveQuoteTickFields?.time,
     chartLiveQuoteTickFields?.timestamp,
   ]);
+  // Closed positions (trade history) for this account, loaded only while the chart is visible.
   const { data: closedPositionsData } = usePositionHistoryQuery(accountLogin, {
     enabled: chartRuntimeActive,
   });
@@ -1290,12 +1657,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // and bury the order's own journal row under "Position history loaded".
   const refetchClosedPositions = useRefetchStalePositionHistory();
   const rawClosedPositions = closedPositionsData ?? EMPTY_CHART_QUERY_ROWS;
+  // Deals are single executed buys and sells.
   // Deal rows are the atomic executions. They let the chart place each arrow
   // at the broker-confirmed entry/exit time and price, including partial closes.
   const { data: chartDealsData, refetch: refetchChartDeals } = useChartDealsQuery(accountLogin, {
     enabled: chartRuntimeActive,
   });
   const chartDeals = chartDealsData ?? EMPTY_CHART_QUERY_ROWS;
+  // Closed positions rebuilt from deals, then merged with the server history and with positions
+  // closed a moment ago. Together they draw the past trade arrows on the chart.
   const derivedChartClosedPositions = useMemo(
     () => deriveClosedPositionsFromDeals(chartDeals),
     [chartDeals],
@@ -1307,8 +1677,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     ),
     [derivedChartClosedPositions, rawClosedPositions, recentlyClosedPositions],
   );
+  // Pending orders, turned into the shape the chart uses for their lines.
   const { data: activePendingOrders, refetch: refetchOrders } = usePendingOrdersQuery(chartRuntimeActive);
   const orders = useMemo(() => pendingOrdersToChartOrders(activePendingOrders), [activePendingOrders]);
+  // Price alerts, and the account summary.
   const { data: alertsData, refetch: refetchAlerts } = useAlertsQuery({
     enabled: chartRuntimeActive,
   });
@@ -1317,6 +1689,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     accountLogin ? String(accountLogin) : undefined,
     { enabled: chartRuntimeActive },
   );
+  // The account balance shown in the trade sheet. While hidden, keep the last value so balance
+  // changes on other screens do not redraw the chart.
   // Equity/margin change with every position tick but are not consumed by the
   // current overlay builder. Balance is the only live account value rendered in
   // the trade sheet and normally changes only after an execution.
@@ -1328,15 +1702,21 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     retainedChartBalanceRef.current = liveAccountBalance;
   }
 
+  // Keep the lot size valid for this symbol and keep both lot text fields in sync with it.
   useEffect(() => {
     const normalized = normalizeTradeVolume(tradeVolume, tradeVolumeBounds);
+    // The saved lot is outside the limits or not on a step: store the fixed value; this runs
+    // again.
     if (Math.abs(normalized - tradeVolume) > 0.000001) {
       setTradeVolume(normalized);
       return;
     }
+    // Update the footer text, but never while the user is typing or while a wrong value is on
+    // show.
     if (!footerLotEditorFocused && !footerLotInvalid) {
       setFooterLotDraft(formatTradeVolume(normalized, tradeVolumeBounds));
     }
+    // Update the trade sheet text unless the user is typing there.
     if (!chartTradeVolumeInputFocused) {
       setChartTradeVolumeDraftValue(formatTradeVolume(normalized, tradeVolumeBounds));
     }
@@ -1351,6 +1731,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     tradeVolumeBounds,
   ]);
 
+  // Sets a new lot size: fix it to the symbol's limits, save it, show it in both lot fields, and
+  // clear any "invalid lot" warning.
   const updateTradeVolume = useCallback(
     (nextVolume: number | string) => {
       const normalized = normalizeTradeVolume(nextVolume, tradeVolumeBounds);
@@ -1361,14 +1743,17 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     },
     [setChartTradeVolumeDraftValue, setFooterLotDraft, setTradeVolume, tradeVolumeBounds],
   );
+  // Picks the lot text to save: the passed text, else the newest typed text, else the shown text.
   const resolveFooterLotCommitDraft = useCallback((draftOverride?: string) => resolveFooterLotCommitDraftValue({
     draftOverride,
     draftRef: footerLotDraftRef.current,
     currentDraft: lotInput,
   }), [lotInput]);
+  // Saves the lot the user typed in the footer field.
   const commitLotDraft = useCallback((draftOverride?: string) => {
     const nextDraft = resolveFooterLotCommitDraft(draftOverride);
 
+    // The field is empty: show the saved lot again and clear the warning.
     if (!nextDraft.trim()) {
       // Use the freshest committed lot from the store, not the closure's
       // captured `tradeVolume` — otherwise rapid commits can revert the
@@ -1378,6 +1763,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       setFooterLotInvalid(false);
       return;
     }
+    // The typed lot is not allowed (wrong step or out of range): keep the text, mark it red, and
+    // block trading until the user fixes it. This copies MT5 behavior.
     if (!isValidTradeVolume(nextDraft, tradeVolumeBounds)) {
       // MT5 parity: don't silently snap a non-step / out-of-range lot. Keep the
       // typed value visible and flagged; trading stays blocked until it's valid.
@@ -1386,8 +1773,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       setFooterLotInvalid(true);
       return;
     }
+    // The typed lot is valid: save it.
     updateTradeVolume(nextDraft);
   }, [resolveFooterLotCommitDraft, setFooterLotDraft, tradeVolumeBounds, updateTradeVolume]);
+  // Opens (or closes, when tapped again) the lot picker list. Saves the typed text first and hides
+  // the keyboard.
   const handleOpenFooterLotPicker = useCallback((mode: FooterLotPickerMode = 'absolute') => {
     commitLotDraft();
     setFooterLotEditorFocused(false);
@@ -1395,9 +1785,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     Keyboard.dismiss();
     setFooterLotPickerMode((current) => (current === mode ? null : mode));
   }, [commitLotDraft]);
+  // Closes the lot picker.
   const handleCloseFooterLotPicker = useCallback(() => {
     setFooterLotPickerMode(null);
   }, []);
+  // The user picked a lot from the list: save it. The plain list closes after a pick.
   const handleSelectFooterLot = useCallback(
     (nextVolume: number) => {
       updateTradeVolume(nextVolume);
@@ -1406,27 +1798,34 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     [updateTradeVolume],
   );
 
+  // The user types in the lot field: keep only characters that can form a number.
   const handleFooterLotDraftChange = useCallback((text: string) => {
     setFooterLotDraft(sanitizeTradeVolumeDraft(text));
   }, [setFooterLotDraft]);
+  // Until this time, a "lost focus" event on the lot field is ignored (see the iOS note above).
   // Suppress the synthetic blur that fires when iOS swaps the lot TextInput
   // from the inline footer into the floating dock (unmount → remount). Without
   // this, blur immediately ends the session so the user can't type and the
   // Sell/Lot/Buy dock never stays above the keyboard.
   const suppressFooterLotBlurUntilRef = useRef(0);
+  // The lot field got focus: the editing session starts.
   const handleFocusFooterLotEditor = useCallback(() => {
     // Engage the chart freeze synchronously (before the keyboard resize lands).
     footerLotEditorActiveRef.current = true;
+    // On iOS, ignore "lost focus" for 0.9 s while the field moves into the floating dock.
     if (Platform.OS === 'ios') {
       suppressFooterLotBlurUntilRef.current = Date.now() + 900;
     }
+    // Close the picker and put the saved lot (or the wrong text still on show) into the field.
     setFooterLotPickerMode(null);
     setFooterLotDraft(
       footerLotInvalid ? footerLotInvalidDisplay : formatTradeVolume(tradeVolume, tradeVolumeBounds),
     );
+    // On Android, mark the editor as "opening" until the keyboard has settled.
     setFooterLotEditorOpening(Platform.OS === 'android');
     setFooterLotEditorFocused(true);
   }, [footerLotInvalid, footerLotInvalidDisplay, setFooterLotDraft, tradeVolume, tradeVolumeBounds]);
+  // Ends the lot editing session: save the text and reset all editing flags.
   const finishFooterLotEditor = useCallback((draftOverride?: string) => {
     // Always prefer the ref (latest typed value) when no explicit override given
     commitLotDraft(draftOverride ?? footerLotDraftRef.current);
@@ -1435,7 +1834,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     setFooterLotEditorOpening(false);
     setFooterLotEditorFocused(false);
   }, [commitLotDraft]);
+  // The lot field lost focus.
   const handleBlurFooterLotEditor = useCallback(() => {
+    // The field is moving to the dock (iOS): give focus back to the new field instead of ending.
     if (
       footerLotEditorActiveRef.current
       && Date.now() < suppressFooterLotBlurUntilRef.current
@@ -1446,6 +1847,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       });
       return;
     }
+    // Wait one frame. If a new field took focus, or the ignore time is still running, keep
+    // editing; otherwise end the session and save.
     // Defer one frame so a handoff remount can reclaim focus before we commit.
     requestAnimationFrame(() => {
       const input = footerLotEditorInputRef.current as (TextInput & { isFocused?: () => boolean }) | null;
@@ -1461,13 +1864,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }
     });
   }, [finishFooterLotEditor]);
+  // Editing ended by the system: save the final text.
   const handleEndFooterLotEditor = useCallback((event: TextInputCommitEvent) => {
     finishFooterLotEditor(event.nativeEvent.text);
   }, [finishFooterLotEditor]);
+  // The user pressed Done on the keyboard: save and hide the keyboard.
   const handleSubmitFooterLotEditor = useCallback((event?: TextInputCommitEvent) => {
     finishFooterLotEditor(event?.nativeEvent.text);
     Keyboard.dismiss();
   }, [finishFooterLotEditor]);
+  // The small up/down arrows: one lot step up or down.
   const handleStepFooterLotEditor = useCallback((direction: -1 | 1) => {
     // Read the latest committed lot from the store rather than the closure's
     // captured `tradeVolume`. Without this, two rapid chevron presses both
@@ -1477,6 +1883,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     const nextVolume = incrementTradeVolume(latestVolume, direction, tradeVolumeBounds);
     updateTradeVolume(nextVolume);
   }, [tradeVolumeBounds, updateTradeVolume]);
+  // The lot text shown when not editing. While editing, show the typed text instead.
   const committedLotDisplay = useMemo(
     () => formatTradeVolume(tradeVolume, tradeVolumeBounds),
     [tradeVolume, tradeVolumeBounds],
@@ -1485,6 +1892,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     ? lotInput || committedLotDisplay
     : committedLotDisplay;
 
+  // The controller for the stack of small trade receipt cards. It is created once and lives
+  // outside React, so many fast receipt updates do not redraw this heavy screen.
   const chartTradeReceiptStackControllerRef = useRef<ReturnType<
     typeof createChartTradeReceiptStackController
   > | null>(null);
@@ -1492,34 +1901,44 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartTradeReceiptStackControllerRef.current = createChartTradeReceiptStackController();
   }
   const chartTradeReceiptStackController = chartTradeReceiptStackControllerRef.current;
+  // When the chart screen is removed, stop pending refreshes and clear the receipts.
   useEffect(() => () => {
     // The external controller keeps 50-100+ receipt updates out of this heavy
     // chart component's render cycle. Clear its timers when the chart unmounts.
     chartTradeResultRefreshScheduler.cancel(chartTradeReceiptStackController);
     chartTradeReceiptStackController.clear();
   }, [chartTradeReceiptStackController]);
+  // The trade result popup state (success, error, details).
   const [tradeFeedback, setTradeFeedbackState] = useState<TradeFeedbackState>(TRADE_MODAL_INITIAL);
+  // Show a trade result only while trading on this screen is in focus. Trades still finish in the
+  // background when the user has moved to another tab; only the popup is skipped.
   const setTradeFeedback = useCallback((feedback: TradeFeedbackState) => {
     // Requests still reconcile after a tab change; only their Chart-owned
     // popup is suppressed. Use immediate focus, before the heavy chart renders.
     if (isTradeExecutionFocused()) setTradeFeedbackState(feedback);
   }, [isTradeExecutionFocused]);
+  // Close the popup, and close it automatically when the user leaves the chart.
   const handleTradeFeedbackClose = useCallback(() => setTradeFeedbackState(TRADE_MODAL_INITIAL), []);
   useEffect(() => {
     if (!isScreenFocused) handleTradeFeedbackClose();
   }, [handleTradeFeedbackClose, isScreenFocused]);
+  // Handles the result of a trade sent from the chart.
   const handleChartTradeResult = useCallback((
     feedback: TradeFeedbackState,
     suppressConfirmedReceipt = false,
   ) => {
+    // Errors always show the popup.
     if (feedback.type !== 'success') {
       setTradeFeedback(feedback);
       return;
     }
 
+    // Success shows the popup unless a receipt card already shows this trade.
     if (!suppressConfirmedReceipt) {
       setTradeFeedback(feedback);
     }
+    // Refresh history, deals and pending orders after a successful trade. Several trades close
+    // together share one refresh per account.
     if (chartRuntimeActive) {
       // Market-order reconciliation is already owner-bound from before POST.
       // Coalesce only the dependent history/summary refreshes. Trade POSTs and
@@ -1544,10 +1963,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     refetchOrders,
     setTradeFeedback,
   ]);
+  // The compact receipt for a fill confirmed by the broker, which closes by itself after a moment.
   // Only a broker-confirmed fill belongs in the compact chart receipt. Errors
   // and incomplete success responses continue through the detailed root modal.
   const chartTradeReceipt = resolveConfirmedTradeReceipt(tradeFeedback);
   useConfirmedTradeReceiptAutoDismiss(tradeFeedback, handleTradeFeedbackClose);
+  // State of the trade sheet (the panel for placing an order from the chart): open or not, order
+  // type, entry price, stop-limit price, and SL / TP on/off and prices.
   const [showSignalDetails, setShowSignalDetails] = useState(false);
   const [showChartTradeSheet, setShowChartTradeSheet] = useState(false);
   const [chartTradeOrderType, setChartTradeOrderType] = useState<ChartOrderType>('Market Execution');
@@ -1557,11 +1979,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   const [chartTradeSlPrice, setChartTradeSlPrice] = useState(0);
   const [chartTradeTpEnabled, setChartTradeTpEnabled] = useState(false);
   const [chartTradeTpPrice, setChartTradeTpPrice] = useState(0);
+  // "Direct protection": the SL/TP toolbar button lets the user place SL and TP lines on the chart
+  // for a new market order. These refs track that draft: which pane owns it, its id, the ticket it
+  // waits for, and the position "signatures" before sending (to see when the position changed).
   const [chartDirectProtectionActive, setChartDirectProtectionActive] = useState(false);
   const chartDirectProtectionOwnerPaneIdRef = useRef<string | null>(null);
   const chartProtectionDraftIdRef = useRef<string | null>(null);
   const chartProtectionAwaitingTicketRef = useRef<string | null>(null);
   const chartProtectionBaselineSignaturesRef = useRef<Record<string, string>>({});
+  // More trade sheet state: order comment, expiration (for pending orders), the price stepper
+  // popup and the "sending pending order" flag with a lock against double taps.
   const [chartTradeComment, setChartTradeComment] = useState('');
   const [chartTradeCommentFocused, setChartTradeCommentFocused] = useState(false);
   const [chartTradeExpiration, setChartTradeExpiration] = useState<'GTC' | 'Today' | 'Date and Time' | 'Date'>('GTC');
@@ -1571,13 +1998,19 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   const [chartStepperEditor, setChartStepperEditor] = useState<{ kind: 'price' | 'stopLimitPrice' | 'tp' | 'sl' | 'volume' } | null>(null);
   const [chartPendingOrderSubmitting, setChartPendingOrderSubmitting] = useState(false);
   const chartPendingSubmitLockRef = useRef(false);
+  // Receipt ids for pending orders count down from -1.
   // Market receipts use positive IDs; pending placement owns a separate range.
   const nextPendingReceiptIdRef = useRef(-1);
+  // A counter whose only job is to force a redraw, so the price-age check is done again.
   const [, refreshChartPendingQuoteGuard] = useState(0);
+  // How SL/TP are entered (price, pips or money), SL/TP locks, and the sheet position (hidden,
+  // collapsed or expanded).
   const [chartTradeStopUnit, setChartTradeStopUnit] = useState<'Price' | 'Pips' | 'Currency'>('Price');
   const [chartTradeSlLocked, setChartTradeSlLocked] = useState(false);
   const [chartTradeTpLocked, setChartTradeTpLocked] = useState(false);
   const [chartTradeSheetMode, setChartTradeSheetMode] = useState<'hidden' | 'collapsed' | 'expanded'>('hidden');
+  // Sizes measured on screen: keyboard height, how far to move the dock above the keyboard, and
+  // the size and position of the area that holds the trade sheet, the footer and the toolbar.
   const [keyboardVisibleHeight, setKeyboardVisibleHeight] = useState(0);
   const [keyboardDockOffset, setKeyboardDockOffset] = useState(0);
   const [chartTradeSheetHostHeight, setChartTradeSheetHostHeight] = useState(0);
@@ -1587,13 +2020,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   const [chartTradeInlineFooterHeight, setChartTradeInlineFooterHeight] = useState(0);
   const [chartTradeTopToolbarBottomOffset, setChartTradeTopToolbarBottomOffset] = useState(0);
   const [chartTradeCompactHeaderHeight, setChartTradeCompactHeaderHeight] = useState(0);
+  // Ends the SL/TP draft and turns SL and TP off.
   const clearChartDirectProtectionDraft = useCallback((expectedDraftId?: string) => {
+    // A newer draft has already replaced the one asked for: do nothing.
     if (
       expectedDraftId &&
       chartProtectionDraftIdRef.current !== expectedDraftId
     ) {
       return;
     }
+    // Free the draft so it can be sent again, then reset every draft value.
     const currentDraftId = chartProtectionDraftIdRef.current;
     if (currentDraftId) {
       releaseChartProtectionDraftSubmission(currentDraftId);
@@ -1608,6 +2044,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     setChartTradeTpEnabled(false);
     setChartTradeTpPrice(0);
   }, []);
+  // When the draft is sent, store a signature of each open position. A later change in a signature
+  // shows that the server applied the new SL/TP.
   const captureChartProtectionDraftBaseline = useCallback((draftId: string) => {
     if (chartProtectionDraftIdRef.current !== draftId) {
       return;
@@ -1619,22 +2057,27 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       ]),
     );
   }, []);
+  // Called when the server answers for an SL/TP draft.
   const applyChartProtectionDraftExecution = useCallback((
     event: ChartProtectionDraftExecutionEvent,
   ) => {
+    // The answer is for an older draft: ignore it.
     if (
       !event.draftId ||
       chartProtectionDraftIdRef.current !== event.draftId
     ) {
       return;
     }
+    // The broker confirmed: the draft lines are no longer needed.
     if (event.executionConfirmed) {
       clearChartDirectProtectionDraft(event.draftId);
       return;
     }
+    // No ticket number: keep waiting.
     if (!event.ticket) {
       return;
     }
+    // Remember the ticket. If the position already looks different from before, the draft is done.
     chartProtectionAwaitingTicketRef.current = event.ticket;
     const currentPosition = usePositionsState.getState().positions.find(
       (position) => String(position.id) === event.ticket,
@@ -1649,11 +2092,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       clearChartDirectProtectionDraft(event.draftId);
     }
   }, [clearChartDirectProtectionDraft]);
+  // Handles a trade result, then updates the SL/TP draft if this trade carried one.
   const handleChartTradeExecutionResult = useCallback((
     feedback: TradeFeedbackState,
     suppressConfirmedReceipt = false,
   ) => {
     handleChartTradeResult(feedback, suppressConfirmedReceipt);
+    // Nothing more to do for errors, or when no draft is active or linked.
     if (
       feedback.type !== 'success' ||
       !chartDirectProtectionActive ||
@@ -1674,6 +2119,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartDirectProtectionActive,
     handleChartTradeResult,
   ]);
+  // Handles one update from the trade queue: update the receipt stack, then the result. A
+  // confirmed fill already has its receipt card, so no popup is shown for it.
   const handleChartTradeQueueEvent = useCallback((event: ChartTradeQueueEvent) => {
     chartTradeReceiptStackController.applyEvent(event);
     if (!event.feedback) {
@@ -1687,12 +2134,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       event.status === 'confirmed',
     );
   }, [chartTradeReceiptStackController, handleChartTradeExecutionResult]);
+  // Listen for draft answers and draft submissions from other parts of the app.
   useEffect(() => (
     subscribeChartProtectionDraftExecution(applyChartProtectionDraftExecution)
   ), [applyChartProtectionDraftExecution]);
   useEffect(() => (
     subscribeChartProtectionDraftSubmission(captureChartProtectionDraftBaseline)
   ), [captureChartProtectionDraftBaseline]);
+  // Shared UI state: full-screen chart, inline input, tab bar lift for the keyboard, and the
+  // action sheets (menus that slide up from the bottom).
   const isChartExpanded = useUIState((s) => s.isChartFullscreen);
   const setIsChartExpanded = useUIState((s) => s.setChartFullscreen);
   const setChartInlineInputActive = useUIState((s) => s.setChartInlineInputActive);
@@ -1701,8 +2151,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   const hideChartActionSheet = useUIState((s) => s.hideChartActionSheet);
   const preloadScopedActionSheet = useUIState((s) => s.preloadScopedActionSheet);
   const hideActionSheet = useUIState((s) => s.hideActionSheet);
+  // Safe area sizes and the screen size.
   const safeInsets = useSafeAreaInsets();
   const { width: screenWidth, height: screenHeight, fontScale } = useWindowDimensions();
+  // While the trade sheet is open for a pending order, check the price age every second. A price
+  // can get old without any new redraw, so this keeps the "can place order" state correct.
   useEffect(() => {
     if (!chartRuntimeActive || !showChartTradeSheet || !isPendingChartOrderType(chartTradeOrderType)) {
       return;
@@ -1714,6 +2167,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     const timer = setInterval(() => refreshChartPendingQuoteGuard((revision) => revision + 1), 1_000);
     return () => clearInterval(timer);
   }, [chartRuntimeActive, chartTradeOrderType, showChartTradeSheet]);
+  // Is the live price fresh enough to place a pending order? If not, use 0 for bid and ask, which
+  // keeps the pending order button blocked.
   const chartPendingQuoteAvailability = resolveSessionQuoteActionAvailability(chartLiveQuote, Date.now());
   const chartPendingLiveBid = chartPendingQuoteAvailability.allowed
     ? chartPendingQuoteAvailability.bid
@@ -1721,14 +2176,19 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   const chartPendingLiveAsk = chartPendingQuoteAvailability.allowed
     ? chartPendingQuoteAvailability.ask
     : 0;
+  // Opens the side menu at once, and closes any open action sheet after the menu is visible.
   const handleOpenSidebar = useCallback(() => {
     openSidebarDrawerImmediately();
     scheduleAfterSidebarOpenVisual(hideActionSheet);
   }, [hideActionSheet]);
+  // Space the keyboard covers above the safe area, plus a small gap. 0 when the keyboard is
+  // hidden.
   const keyboardInset = useMemo(
     () => (keyboardVisibleHeight > 0 ? Math.max(0, keyboardVisibleHeight - safeInsets.bottom + 12) : 0),
     [keyboardVisibleHeight, safeInsets.bottom],
   );
+  // Android only: true when the system already made the screen shorter for the keyboard while the
+  // user edits the lot. Then the app must not lift the footer a second time.
   const androidFooterHostResizedForKeyboard = useMemo(() => {
     return resolveKeyboardResizesHost({
       platform: Platform.OS,
@@ -1745,7 +2205,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     keyboardVisibleHeight,
     showChartTradeSheet,
   ]);
+  // How far to lift the tab bar and the Buy/Lot/Sell row above the keyboard on Android while the
+  // lot field is edited.
   const chartTabBarKeyboardLift = useMemo(() => {
+    // No lift on iOS, when the lot field is not being edited or is still opening, when the trade
+    // sheet is open, when the system already resized the screen, or when the keyboard is hidden.
     if (
       Platform.OS !== 'android' ||
       !footerLotEditorFocused ||
@@ -1765,6 +2229,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     keyboardVisibleHeight,
     showChartTradeSheet,
   ]);
+  // Height of the bottom tab bar on the Chart tab for this screen size and font size.
   const chartBottomTabBarHeight = useMemo(
     () => resolveBottomTabBarHeight({
       safeAreaBottom: safeInsets.bottom,
@@ -1775,6 +2240,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }),
     [safeInsets.bottom, screenHeight, screenWidth, fontScale],
   );
+  // Total lift for the footer: the keyboard lift plus the tab bar height (0 when there is no
+  // lift).
   const footerKeyboardAvoidanceOffset = useMemo(() => {
     if (chartTabBarKeyboardLift <= 0) {
       return 0;
@@ -1782,6 +2249,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
     return chartTabBarKeyboardLift + chartBottomTabBarHeight;
   }, [chartBottomTabBarHeight, chartTabBarKeyboardLift]);
+  // How far the floating dock must move up so it sits right above the keyboard. Uses the keyboard
+  // top edge and the bottom of the footer row (or of the trade area) measured on screen.
   const resolveKeyboardDockOffsetForFrame = useCallback((coords?: { height?: number; screenY?: number | null }) => {
     const liveWindowHeight = Dimensions.get('window').height;
     return resolveKeyboardDockOffset({
@@ -1793,6 +2262,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       safeAreaBottom: safeInsets.bottom,
     });
   }, [safeInsets.bottom]);
+  // Measures where the trade area is on screen (left, top, height) and stores it. Calls the
+  // callback when done, also when there is nothing to measure.
   const measureChartTradeHostFrame = useCallback((onMeasured?: () => void) => {
     if (!chartTradeHostRef.current) {
       onMeasured?.();
@@ -1800,12 +2271,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }
 
     chartTradeHostRef.current.measureInWindow((_x, y, _width, height) => {
+      // Store the left edge, only if it changed (avoids a redraw).
       if (Number.isFinite(_x)) {
         const nextLeftOffset = Math.max(0, Math.round(_x));
         setChartTradeSheetHostLeftOffset((current) => (
           current === nextLeftOffset ? current : nextLeftOffset
         ));
       }
+      // Store the top edge and height. While the user types in the trade sheet (comment, lot, or
+      // the keyboard is up), keep the old height so the sheet does not jump when the keyboard
+      // shrinks the area.
       if (Number.isFinite(y) && Number.isFinite(height) && height > 0) {
         const nextTopOffset = Math.max(0, Math.round(y));
         const nextHostHeight = Math.max(0, Math.round(height));
@@ -1822,6 +2297,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             freezeHostHeight,
           })
         ));
+        // Remember the bottom edge for the keyboard dock math.
         chartTradeHostBottomRef.current = y + height;
       }
       onMeasured?.();
@@ -1832,6 +2308,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     keyboardVisibleHeight,
     showChartTradeSheet,
   ]);
+  // Measures the bottom edge of the Buy/Lot/Sell row.
   const measureFooterTradeRowAnchorFrame = useCallback((onMeasured?: () => void) => {
     if (!footerTradeRowAnchorRef.current) {
       onMeasured?.();
@@ -1845,16 +2322,19 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       onMeasured?.();
     });
   }, []);
+  // Measures both, one after the other, then calls the callback.
   const measureKeyboardDockAnchors = useCallback((onMeasured?: () => void) => {
     measureChartTradeHostFrame(() => {
       measureFooterTradeRowAnchorFrame(onMeasured);
     });
   }, [measureChartTradeHostFrame, measureFooterTradeRowAnchorFrame]);
+  // Recalculates the dock lift. Small changes under 2 pixels are ignored to avoid extra redraws.
   const recomputeKeyboardDockOffset = useCallback((frameOverride?: { height: number; screenY: number | null }) => {
     const nextDockOffset = resolveKeyboardDockOffsetForFrame(frameOverride ?? keyboardFrameRef.current);
     setKeyboardDockOffset((prev) => (Math.abs(prev - nextDockOffset) < 2 ? prev : nextDockOffset));
     return nextDockOffset;
   }, [resolveKeyboardDockOffsetForFrame]);
+  // Reads the current keyboard size and top edge from React Native, when the platform offers it.
   const readKeyboardMetricsFrame = useCallback(() => {
     const keyboardController = Keyboard as typeof Keyboard & {
       metrics?: () => { height?: number; screenY?: number } | undefined;
@@ -1865,6 +2345,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       screenY: typeof metrics?.screenY === 'number' ? metrics.screenY : null,
     };
   }, []);
+  // Reads the keyboard size now (without waiting for a keyboard event), stores it and updates the
+  // dock lift. Returns the numbers so the caller can use them at once.
   const syncKeyboardHeightFromMetrics = useCallback(() => {
     const metrics = readKeyboardMetricsFrame();
     keyboardFrameRef.current = {
@@ -1873,6 +2355,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     };
     const nextDockOffset = recomputeKeyboardDockOffset(keyboardFrameRef.current);
 
+    // Only update the stored keyboard height when the keyboard is really up.
     if (metrics.height > 0 || nextDockOffset > 0) {
       setKeyboardVisibleHeight((prev) => (Math.abs(prev - metrics.height) < 2 ? prev : metrics.height));
     }
@@ -1882,11 +2365,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       dockOffset: nextDockOffset,
     };
   }, [readKeyboardMetricsFrame, recomputeKeyboardDockOffset]);
+  // Smallest height of the full-screen chart: the measured trade area, or the screen minus safe
+  // areas.
   const fullscreenChartMinHeight = Math.max(
     1,
     chartTradeSheetHostHeight || screenHeight - safeInsets.top - safeInsets.bottom,
   );
+  // In normal (not full-screen) mode, the trade sheet is drawn in a "portal": a layer above the
+  // app's bottom tab bar, so the compact sheet can cover the tab bar.
   const chartTradeSheetPortalEnabled = !isChartExpanded;
+  // Collapsed sheet height. With the portal it equals the tab bar area; without it, 186 pixels.
   // Expanded/fullscreen geometry still needs enough room for the complete
   // pinned chrome. The normal compact state replaces exactly the app-menu
   // area beneath the Sell/Lot/Buy divider.
@@ -1897,10 +2385,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     portalEnabled: chartTradeSheetPortalEnabled,
     nonPortalHeight: chartTradeSheetFullChromeMinimumHeight,
   });
+  // Top padding for the full-screen toolbar and for the normal chart header (below the notch).
   const fullscreenToolbarTouchBuffer = 18;
   const fullscreenToolbarTopPadding = safeInsets.top + fullscreenToolbarTouchBuffer;
   const chartHeaderTopPadding = (Platform.OS === 'web' ? 0 : Math.max(safeInsets.top, 0)) + 6;
+  // Android only: the chart height to use while the lot field is edited and the footer is lifted.
+  // The chart is given a fixed height so it does not shrink and redraw under the keyboard.
   const focusedLotChartViewportHeight = useMemo(() => {
+    // 0 means "no fixed height": not Android, not editing the lot, trade sheet open, or no lift.
     if (
       Platform.OS !== 'android' ||
       !footerLotEditorFocused ||
@@ -1910,14 +2402,17 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return 0;
     }
 
+    // Header height: measured, or a guess if not measured yet.
     const headerHeight =
       chartTradeCompactHeaderHeight > 0
         ? chartTradeCompactHeaderHeight
         : chartHeaderTopPadding + 84;
+    // Full height of the area below the header.
     const hostViewportHeight =
       chartTradeSheetHostHeight > 0
         ? chartTradeSheetHostHeight
         : Math.max(0, screenHeight - headerHeight);
+    // Space taken at the bottom by the keyboard lift, the tab bar and the footer row.
     const keyboardReserve =
       chartTabBarKeyboardLift > 0
         ? chartTabBarKeyboardLift + Math.max(safeInsets.bottom, 0)
@@ -1933,6 +2428,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       bottomNavigationReserve +
       inlineFooterHeight;
 
+    // What is left is the chart height (at least 1 pixel).
     return Math.max(1, Math.round(hostViewportHeight - reservedBottomStack));
   }, [
     chartBottomTabBarHeight,
@@ -1946,6 +2442,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     screenHeight,
     showChartTradeSheet,
   ]);
+  // Where the top of the trade sheet may go: below the full-screen toolbar, or below the compact
+  // header in normal mode, plus a small gap.
   const fullscreenChartTradeSheetTopInset = fullscreenToolbarTopPadding + 36;
   const chartTradeSheetToolbarBottomInset =
     isChartExpanded && chartTradeTopToolbarBottomOffset > 0
@@ -1963,35 +2461,45 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     compactHeaderHeight: chartTradeCompactHeaderHeight,
     hostTopOffset: chartTradeSheetHostTopOffset,
   });
+  // Height of the area that holds the sheet. Before it is measured, use a guess from the screen
+  // size.
   const chartTradeSheetFallbackHostHeight = Math.max(
     chartTradeSheetFullChromeMinimumHeight + 180,
     screenHeight - Math.max(safeInsets.top, 0),
   );
   const resolvedChartTradeSheetHostHeight =
     chartTradeSheetHostHeight > 0 ? chartTradeSheetHostHeight : chartTradeSheetFallbackHostHeight;
+  // With the portal, the sheet area also covers the tab bar, so it is that much taller.
   const chartTradeSheetPresentationHostHeight = resolveChartTradeSheetPortalHostHeight({
     hostHeight: resolvedChartTradeSheetHostHeight,
     bottomTabBarHeight: chartBottomTabBarHeight,
     safeAreaBottom: safeInsets.bottom,
     portalEnabled: chartTradeSheetPortalEnabled,
   });
+  // Extra lift for the sheet header. The helper returns 0 today; the top inset already reserves
+  // room.
   const chartTradeSheetHeaderLift = resolveChartTradeSheetHeaderLift({
     topInset: chartTradeSheetTopInset,
     compactHeaderHeight: chartTradeCompactHeaderHeight,
     isFullscreen: isChartExpanded,
   });
+  // Fixed to false: there is only one Buy/Lot/Sell row, and the open sheet starts below or covers
+  // it.
   // Keep one canonical Sell/Lot/Buy row in the Chart layout. The compact
   // portaled sheet begins at its lower divider; expanded mode can cover it
   // without mounting the duplicate footer branch below.
   const showInlineFooterWhileChartTradeSheetOpen = false;
+  // Leaving full screen: forget the measured full-screen toolbar edge.
   useEffect(() => {
     if (!isChartExpanded) {
       setChartTradeTopToolbarBottomOffset(0);
     }
   }, [isChartExpanded]);
+  // Space kept free under the sheet for the footer. Always 0 because of the flag above.
   const chartTradeSheetBottomInset = !isChartExpanded && showInlineFooterWhileChartTradeSheetOpen
     ? (chartTradeInlineFooterHeight > 0 ? chartTradeInlineFooterHeight : CHART_TRADE_INLINE_FOOTER_FALLBACK_HEIGHT)
     : 0;
+  // Tallest the sheet can be: the area height minus the top and bottom insets (never below 186).
   const chartTradeSheetMaxHeight = resolveChartTradeSheetMaxHeight({
     collapsedHeight: chartTradeSheetFullChromeMinimumHeight,
     hostHeight: chartTradeSheetPresentationHostHeight,
@@ -1999,13 +2507,18 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     headerLift: chartTradeSheetHeaderLift,
     bottomInset: chartTradeSheetBottomInset,
   });
+  // How far the sheet is pushed down in each state: 0 when expanded, enough to show only the
+  // collapsed part when collapsed, and fully off screen (plus 18) when hidden.
   const chartTradeSheetExpandedTranslateY = 0;
   const chartTradeSheetCollapsedTranslateY = Math.max(0, chartTradeSheetMaxHeight - chartTradeSheetCollapsedHeight);
   const chartTradeSheetHiddenTranslateY = chartTradeSheetMaxHeight + 18;
+  // Top position of the drawing tools sheet in full screen and normal mode.
   const fullscreenDrawingToolsSheetTopInset = fullscreenToolbarTopPadding + 72;
   const drawingToolsSheetTopInset = isChartExpanded
     ? fullscreenDrawingToolsSheetTopInset + 24
     : safeInsets.top + 80;
+  // Handles to on-screen elements: the chart scroll view, the trade area, the footer row, the
+  // trade sheet scroll views, the order type tab rows and the comment field.
   const chartScrollRef = useRef<ScrollView>(null);
   const chartTradeHostRef = useRef<View>(null);
   const footerTradeRowAnchorRef = useRef<View>(null);
@@ -2013,44 +2526,68 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   const chartTradeTypeTabsOverlayScrollRef = useRef<ScrollView>(null);
   const chartTradeTypeTabsInlineScrollRef = useRef<ScrollView>(null);
   const chartTradeCommentInputRef = useRef<TextInput>(null);
+  // True while the user presses the comment's submit button, so the "lost focus" event that
+  // follows is ignored.
   const chartTradeCommentSubmitIntentRef = useRef(false);
+  // Last scroll position of the sheet, the last keyboard size and top edge, and the measured
+  // bottom edges of the trade area and the footer row (used for the keyboard dock math).
   const chartTradeSheetScrollOffsetRef = useRef(0);
   const keyboardFrameRef = useRef<{ height: number; screenY: number | null }>({ height: 0, screenY: null });
   const chartTradeHostBottomRef = useRef<number | null>(null);
   const footerTradeRowAnchorBottomRef = useRef<number | null>(null);
+  // The chosen chart tool: "none", "crosshair", or a drawing tool name.
   // Area is an inspection-first chart: arm the existing mobile crosshair on
   // restore as well as on picker selection, so its price probe is immediately
   // available without making the user discover a separate drawing-tool step.
   const [activeTool, setActiveTool] = useState<string>(() => (
     chartVisualType === 'area' ? CHART_CROSSHAIR_TOOL : CHART_NO_DRAWING_TOOL
   ));
+  // The pane where the Area chart turned on the crosshair by itself (null if the user chose it).
   // Only the crosshair armed automatically by Area belongs to this lifecycle.
   // A crosshair the trader explicitly selects stays manual and therefore must
   // survive a later switch back to candles/line.
   const areaAutoInspectorOwnerPaneIdRef = useRef<string | null>(
     chartVisualType === 'area' ? chartWindows.activePane.id : null,
   );
+  // True while a drawing tool waits for the user to touch the chart, and the pane that owns the
+  // tool.
   const [chartDrawingInputActive, setChartDrawingInputActive] = useState(false);
   const chartDrawingToolOwnerPaneIdRef = useRef<string | null>(null);
+  // The round tap menu: where it opens (null = closed), when it opened, its size limits and the
+  // on-screen frame of the chart. In split mode, also the frame of the other pane.
   const [chartTapMenuAnchor, setChartTapMenuAnchor] = useState<ChartTapMenuAnchor | null>(null);
+  // Link to the round menu, so a close can hide it at once (see closeChartTapMenu).
+  const chartTapRadialMenuRef = useRef<null | ChartTapRadialMenuHandle>(null);
+  // The menu's position read by callbacks, and the position whose close waits for a cached
+  // timeframe switch (see handleTimeframeSelect and flushDeferredChartTapMenuClose).
+  const chartTapMenuAnchorRef = useRef<ChartTapMenuAnchor | null>(chartTapMenuAnchor);
+  chartTapMenuAnchorRef.current = chartTapMenuAnchor;
+  const deferredChartTapMenuCloseRef = useRef<ChartTapMenuAnchor | null>(null);
   const chartTapMenuOpenedAtRef = useRef<number | null>(null);
   const [chartTapMenuBounds, setChartTapMenuBounds] = useState<ChartTapMenuBounds>({ width: 0, height: 0 });
   const [chartTapMenuViewport, setChartTapMenuViewport] = useState<ChartTapMenuViewport>({ x: 0, y: 0, width: 0, height: 0 });
   const [auxiliaryChartPaneViewport, setAuxiliaryChartPaneViewport] = useState<ChartWindowPaneFrame | null>(null);
+  // A tap menu request on a split pane that waits until that pane has become the active one.
   // Split-pane selection commits asynchronously. Keep the original gesture
   // pending until its pane, symbol, timeframe, account scope, and bounds agree.
   const [pendingChartWindowRadialMenu, setPendingChartWindowRadialMenu] = useState<Readonly<{
     request: ChartWindowRadialMenuRequest;
     token: number;
   }> | null>(null);
+  // Counter for those requests, plus "is split mode on" and "which pane the toolbar acts on".
   const chartWindowRadialMenuTokenRef = useRef(0);
   const chartWindowSplitModeRef = useRef(false);
   const chartWindowToolbarTargetPaneIdRef = useRef<string | null>(null);
+  // The plot area reported by the chart page. Only the setter is kept; setting it still redraws.
   const [, setChartPlotArea] = useState<FixedHorizontalGridPlotArea | null>(null);
+  // The price range now visible on the chart, and the range the user set by hand (if any).
   const chartVisiblePriceRangeRef = useRef<ChartVisiblePriceRange | null>(null);
   const chartManualPriceScaleRef = useRef<ChartManualPriceScaleSnapshot | null>(null);
+  // Drawing options: "sticky" keeps the drawing tool on after one drawing; "magnet" snaps drawing
+  // points to candle prices.
   const [stickyDrawingMode, setStickyDrawingMode] = useState(false);
   const [drawingMagnetMode, setDrawingMagnetMode] = useState(false);
+  // In split mode each pane keeps its own sticky and magnet options.
   type ChartWindowDrawingControls = Readonly<{
     sticky: boolean;
     magnet: boolean;
@@ -2061,13 +2598,17 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   const chartWindowDrawingControlsRef = useRef(chartWindowDrawingControls);
   const lastDrawingControlsActivePaneIdRef = useRef(chartWindows.activePane.id);
   chartWindowDrawingControlsRef.current = chartWindowDrawingControls;
+  // useLayoutEffect = like useEffect but runs before the screen is shown. Keeps the per-pane
+  // options in line with the panes that exist now.
   useLayoutEffect(() => {
     const paneIds = new Set(chartWindows.state.panes.map((pane) => pane.id));
     const next: Record<string, ChartWindowDrawingControls> = {};
+    // Every pane keeps its options; a new pane starts with the current options.
     chartWindows.state.panes.forEach((pane) => {
       next[pane.id] = chartWindowDrawingControlsRef.current[pane.id]
         ?? Object.freeze({ sticky: stickyDrawingMode, magnet: drawingMagnetMode });
     });
+    // Store the new map only when a pane was added or removed.
     const needsReconcile =
       Object.keys(chartWindowDrawingControlsRef.current).some((paneId) => !paneIds.has(paneId))
       || chartWindows.state.panes.some(
@@ -2079,6 +2620,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       setChartWindowDrawingControls(frozen);
     }
 
+    // The user moved to another pane: show that pane's sticky and magnet options.
     if (lastDrawingControlsActivePaneIdRef.current !== chartWindows.activePane.id) {
       lastDrawingControlsActivePaneIdRef.current = chartWindows.activePane.id;
       const controls = next[chartWindows.activePane.id]
@@ -2092,6 +2634,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     drawingMagnetMode,
     stickyDrawingMode,
   ]);
+  // Changes sticky or magnet for the toolbar's target pane, or for all panes when none is
+  // targeted.
   const updateChartWindowDrawingControls = useCallback((
     patch: Partial<ChartWindowDrawingControls>,
   ) => {
@@ -2113,20 +2657,27 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return frozen;
     });
   }, [drawingMagnetMode, stickyDrawingMode]);
+  // The open "edit text" popup for a text drawing (null = closed).
   const [textLevelEditRequest, setTextLevelEditRequest] = useState<TextLevelEditRequest | null>(null);
-  const [chartViewportTouchActive, setChartViewportTouchActive] = useState(false);
-  // React state drives gesture UI; this ref changes synchronously so duplicate
-  // native and WebView touch messages can be coalesced before another render.
+  // True while a finger is on the chart. Kept in a ref only: nothing on screen depends on it, and
+  // the React state that used to mirror it redrew this whole screen at every touch start and end
+  // (about 100 ms each on a phone), which also held back the tap menu. The ref changes
+  // synchronously so duplicate native and WebView touch messages can be coalesced.
   const chartViewportTouchActiveRef = useRef(false);
+  // A drawing tool or command chosen on another screen, waiting to be applied here.
   const pendingChartDrawingTool = useUIState((s) => s.pendingChartDrawingTool);
   const clearPendingChartDrawingTool = useUIState((s) => s.clearPendingChartDrawingTool);
   const pendingChartCommand = useUIState((s) => s.pendingChartCommand);
   const clearPendingChartCommand = useUIState((s) => s.clearPendingChartCommand);
+  // The chart takes all touches (the page does not scroll) in full screen, with the crosshair, or
+  // while drawing.
   const shouldCaptureChartGestures =
     isChartExpanded || activeTool === CHART_CROSSHAIR_TOOL || chartDrawingInputActive || Boolean(pendingChartDrawingTool);
 
+  // The chart WebView. Code here sends commands to the page with its inject function.
   const webViewRef = useRef<WebView>(null);
 
+  // Close the timeframe picker when the user leaves the chart.
   // The retained overlay is independent of ChartScreen state. Clear it when
   // Chart blurs so a half-open picker never covers Quotes/Trade after a tab swap.
   useEffect(() => {
@@ -2135,15 +2686,21 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }
   }, [isScreenFocused]);
 
+  // A request to the chart page to send its current drawings before the Objects screen opens. The
+  // id makes sure an old answer is not used.
   const nextObjectsDrawingSyncRequestIdRef = useRef(0);
   const pendingObjectsDrawingSyncRef = useRef<{
     onReady: () => void;
     requestId: number;
   } | null>(null);
+  // The chart area element, and copies of its sizes kept in refs for quick reads.
   const chartViewportRef = useRef<View>(null);
   const chartTapMenuBoundsRef = useRef<ChartTapMenuBounds>({ width: 0, height: 0 });
   const chartTapMenuViewportRef = useRef<ChartTapMenuViewport>({ x: 0, y: 0, width: 0, height: 0 });
+  // Until this time, taps on the chart do not open the tap menu.
   const chartTapMenuSuppressUntilRef = useRef(0);
+  // Chart size bookkeeping: last size sent to the page, a size waiting to be sent, and handles of
+  // scheduled frames and timers for resizing, recovery and touch release.
   const lastChartViewportSizeRef = useRef({ width: 0, height: 0 });
   const pendingChartViewportSizeRef = useRef<{ width: number; height: number } | null>(null);
   const chartViewportResizeFrameRef = useRef<number | null>(null);
@@ -2152,19 +2709,26 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   const chartViewportRecoveryTokenRef = useRef(0);
   const chartViewportTouchReleaseFrameRef = useRef<number | null>(null);
   const chartViewportTouchFailsafeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // useSharedValue = a Reanimated value that animations read on the UI thread. How far the trade
+  // sheet is pushed down, and where a drag started.
   const chartTradeSheetTranslateY = useSharedValue(chartTradeSheetHiddenTranslateY);
   const chartTradeSheetDragStartY = useSharedValue(chartTradeSheetCollapsedTranslateY);
+  // The last visible sheet position, to return there.
   const chartTradeSheetLastVisibleOffsetRef = useRef(chartTradeSheetCollapsedTranslateY);
+  // Sends the waiting chart size to the page.
   const flushChartViewportResize = useCallback((force: boolean = false) => {
     const pending = pendingChartViewportSizeRef.current;
+    // No new size waiting.
     if (!pending) {
       return;
     }
     const current = lastChartViewportSizeRef.current;
+    // The page already has this size.
     if (!force && current.width === pending.width && current.height === pending.height) {
       return;
     }
     lastChartViewportSizeRef.current = pending;
+    // Ask the page to resize the chart, if the page has that function yet.
     webViewRef.current?.injectJavaScript(`
       if (typeof resizeChartViewport === 'function') {
         resizeChartViewport(${pending.width}, ${pending.height});
@@ -2172,12 +2736,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       true;
     `);
   }, []);
+  // Asks the page to fully rebuild its drawing surface at this size. Used when a resize was not
+  // enough (for example after the chart was hidden).
   const recoverChartViewportSurface = useCallback((width: number, height: number) => {
     const nextWidth = Math.round(width);
     const nextHeight = Math.round(height);
     if (!webViewRef.current) {
       return;
     }
+    // Ignore sizes that are not real.
     if (!Number.isFinite(nextWidth) || !Number.isFinite(nextHeight) || nextWidth <= 0 || nextHeight <= 0) {
       return;
     }
@@ -2190,13 +2757,17 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       true;
     `);
   }, []);
+  // Plans a resize of the chart page. Sizes from many layout events are collected and only the
+  // last one is sent.
   const scheduleChartViewportResize = useCallback((width: number, height: number, force: boolean = false) => {
     const nextWidth = Math.round(width);
     const nextHeight = Math.round(height);
     if (!Number.isFinite(nextWidth) || !Number.isFinite(nextHeight) || nextWidth <= 0 || nextHeight <= 0) {
       return;
     }
+    // Remember the newest size.
     pendingChartViewportSizeRef.current = { width: nextWidth, height: nextHeight };
+    // Forced: drop any planned resize and send on the next frame, even if the size did not change.
     if (force) {
       if (chartViewportResizeFrameRef.current !== null) {
         cancelAnimationFrame(chartViewportResizeFrameRef.current);
@@ -2212,6 +2783,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       });
       return;
     }
+    // Normal: cancel planned frames and wait two frames, so the layout can settle first.
     if (chartViewportResizeFrameRef.current !== null) {
       cancelAnimationFrame(chartViewportResizeFrameRef.current);
     }
@@ -2226,23 +2798,29 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       });
     });
   }, [flushChartViewportResize]);
+  // A finger touched the chart.
   const handleChartViewportTouchStart = useCallback(() => {
+    // Cancel a planned "touch ended" from the previous touch.
     if (chartViewportTouchReleaseFrameRef.current !== null) {
       cancelAnimationFrame(chartViewportTouchReleaseFrameRef.current);
       chartViewportTouchReleaseFrameRef.current = null;
     }
+    // Safety timer: if no "touch end" ever arrives, mark the touch as ended after a while.
     if (chartViewportTouchFailsafeTimerRef.current) {
       clearTimeout(chartViewportTouchFailsafeTimerRef.current);
     }
     chartViewportTouchFailsafeTimerRef.current = setTimeout(() => {
       chartViewportTouchFailsafeTimerRef.current = null;
       chartViewportTouchActiveRef.current = false;
-      setChartViewportTouchActive(false);
     }, CHART_VIEWPORT_TOUCH_FAILSAFE_MS);
+    // The user was busy with the lot field or picker: this tap only closes it, so block the tap
+    // menu for a short time.
     if (footerLotEditorFocused || footerLotEditorOpening || footerLotPickerMode !== null) {
       chartTapMenuSuppressUntilRef.current = Date.now() + CHART_TAP_MENU_LOT_INPUT_SUPPRESSION_MS;
       setChartTapMenuAnchor(null);
     }
+    // Without the trade sheet open, a touch on the chart closes the lot picker and ends lot
+    // editing.
     if (!showChartTradeSheet) {
       if (footerLotPickerMode !== null) {
         setFooterLotPickerMode(null);
@@ -2252,10 +2830,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         Keyboard.dismiss();
       }
     }
+    // Mark the touch as active.
     chartViewportTouchActiveRef.current = true;
-    setChartViewportTouchActive((current) => (current ? current : true));
   }, [finishFooterLotEditor, footerLotEditorFocused, footerLotEditorOpening, footerLotPickerMode, showChartTradeSheet]);
+  // The finger left the chart.
   const handleChartViewportTouchEnd = useCallback(() => {
+    // The same release can be reported twice (native and the page); handle only the first one.
     // Native onTouchEnd and the WebView bridge can report the same release.
     // Leave the first release frame armed when the duplicate arrives.
     if (!chartViewportTouchActiveRef.current) {
@@ -2268,12 +2848,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       clearTimeout(chartViewportTouchFailsafeTimerRef.current);
       chartViewportTouchFailsafeTimerRef.current = null;
     }
+    // Clear the touch state on the next frame.
     chartViewportTouchActiveRef.current = false;
     chartViewportTouchReleaseFrameRef.current = requestAnimationFrame(() => {
       chartViewportTouchReleaseFrameRef.current = null;
-      setChartViewportTouchActive(false);
     });
   }, []);
+  // Clears the touch state at once when the tap menu opens, and cancels the planned release frame
+  // and safety timer.
   // Settle touch state immediately on radial open. Otherwise a queued release
   // frame or failsafe render can interrupt the retained menu's entrance.
   const settleChartViewportTouchForRadialOpen = useCallback(() => {
@@ -2286,8 +2868,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       chartViewportTouchFailsafeTimerRef.current = null;
     }
     chartViewportTouchActiveRef.current = false;
-    setChartViewportTouchActive(false);
   }, []);
+  // Copy the tap menu limits and chart frame into refs so callbacks can read the newest values.
   useEffect(() => {
     chartTapMenuBoundsRef.current = chartTapMenuBounds;
   }, [chartTapMenuBounds]);
@@ -2295,8 +2877,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartTapMenuViewportRef.current = chartTapMenuViewport;
   }, [chartTapMenuViewport]);
 
+  // Measures the chart area on screen on the next frame and stores it. If the measure fails, the
+  // last known frame is kept. Calls the callback with the result.
   const syncChartViewportFrame = useCallback((onMeasured?: (viewport: ChartTapMenuViewport) => void) => {
     requestAnimationFrame(() => {
+      // The chart area is not on screen: answer with the last known frame.
       if (!chartViewportRef.current) {
         onMeasured?.(chartTapMenuViewportRef.current);
         return;
@@ -2310,6 +2895,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           ? { x, y, width, height }
           : chartTapMenuViewportRef.current;
         chartTapMenuViewportRef.current = nextViewport;
+        // Only redraw when the frame really changed.
         setChartTapMenuViewport((current) =>
           current.x === nextViewport.x &&
             current.y === nextViewport.y &&
@@ -2322,6 +2908,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       });
     });
   }, []);
+  // Stops a running recovery. Raising the token makes any waiting step stop itself.
   const cancelChartViewportRecovery = useCallback(() => {
     chartViewportRecoveryTokenRef.current += 1;
     if (chartViewportRecoveryFrameRef.current !== null) {
@@ -2329,6 +2916,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       chartViewportRecoveryFrameRef.current = null;
     }
   }, []);
+  // Fixes a chart that was drawn at a wrong size. It measures the chart area and forces a resize
+  // on several frames in a row. After the last pass it also asks the page to rebuild its surface.
   const requestChartViewportRecovery = useCallback((passes: number = 4) => {
     const initialBounds = chartTapMenuBoundsRef.current;
 
@@ -2336,6 +2925,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     const token = chartViewportRecoveryTokenRef.current;
     let passesRemaining = Math.max(0, Math.round(passes));
 
+    // One pass. Stop if a newer recovery has started.
     const runRecoveryPass = () => {
       if (chartViewportRecoveryTokenRef.current !== token) {
         return;
@@ -2347,6 +2937,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           return;
         }
 
+        // Use the measured size; if it is 0, fall back to the last known layout size.
         const fallbackWidth = fallbackBounds.width > 0 ? fallbackBounds.width : initialBounds.width;
         const fallbackHeight = fallbackBounds.height > 0 ? fallbackBounds.height : initialBounds.height;
         const resizeWidth = viewport.width > 0 ? viewport.width : fallbackWidth;
@@ -2355,6 +2946,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           return;
         }
 
+        // Force the resize. On the last pass, rebuild the surface; otherwise plan one more pass.
         scheduleChartViewportResize(resizeWidth, resizeHeight, true);
         if (passesRemaining <= 0) {
           recoverChartViewportSurface(resizeWidth, resizeHeight);
@@ -2369,6 +2961,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
     chartViewportRecoveryFrameRef.current = requestAnimationFrame(runRecoveryPass);
   }, [cancelChartViewportRecovery, recoverChartViewportSurface, scheduleChartViewportResize, syncChartViewportFrame]);
+  // At start-up the layout can change several times. Run recovery now and again after 0.18, 0.65,
+  // 1.4 and 2.6 seconds. Returns a function that cancels the timers.
   const scheduleChartViewportColdStartRecovery = useCallback(() => {
     requestChartViewportRecovery(6);
     const recoveryTimers = [180, 650, 1400, 2600].map((delayMs) =>
@@ -2381,6 +2975,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       recoveryTimers.forEach((timer) => clearTimeout(timer));
     };
   }, [requestChartViewportRecovery]);
+  // When the screen is removed, cancel every planned frame and timer.
   useEffect(() => () => {
     cancelChartViewportRecovery();
     if (chartViewportResizeFrameRef.current !== null) {
@@ -2400,6 +2995,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       chartViewportTouchFailsafeTimerRef.current = null;
     }
   }, [cancelChartViewportRecovery]);
+  // Entering or leaving full screen: drop planned resizes and forget the measured trade area
+  // height, so everything is measured again for the new layout.
   useEffect(() => {
     if (chartViewportResizeFrameRef.current !== null) {
       cancelAnimationFrame(chartViewportResizeFrameRef.current);
@@ -2413,6 +3010,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     pendingChartViewportSizeRef.current = null;
     setChartTradeSheetHostHeight(0);
   }, [cancelChartViewportRecovery, isChartExpanded]);
+  // When the chart area layout size changes, measure it on screen and resize the page.
   useEffect(() => {
     const { width, height } = chartTapMenuBounds;
     if (width <= 0 || height <= 0) {
@@ -2427,6 +3025,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     });
     return () => cancelAnimationFrame(frame);
   }, [chartTapMenuBounds.height, chartTapMenuBounds.width, scheduleChartViewportResize, syncChartViewportFrame]);
+  // Also run a recovery for full-screen changes and for chart area size changes.
   useEffect(() => {
     requestChartViewportRecovery(4);
     return cancelChartViewportRecovery;
@@ -2437,6 +3036,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     cancelChartViewportRecovery,
     requestChartViewportRecovery,
   ]);
+  // Each time the chart becomes visible again (and the surface exists), run the start-up recovery.
+  // The kept WebView may have missed layout changes while hidden.
   useEffect(() => {
     if (!isScreenFocused || !chartRuntimeActive || !chartSurfaceReady) {
       return;
@@ -2457,6 +3058,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     isScreenFocused,
     scheduleChartViewportColdStartRecovery,
   ]);
+  // Candle data for this symbol and timeframe: history from the server plus live updates. It also
+  // gives functions to load older candles (paginate) and to reload, and loading/error flags.
+  // Updates reach this screen at most every 400 ms.
   const chartDataActive = chartRuntimeActive;
   const {
     candles,
@@ -2471,6 +3075,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartDataActive,
     CHART_SCREEN_CANDLE_COMMIT_INTERVAL_MS,
   );
+  // Area charts show more bars. After the first history paint, this loads older candles (at most
+  // twice) and returns how many bars the Area chart should show.
   const areaVisibleBarTarget = useAreaChartHistoryExpansion({
     active: chartDataActive,
     chartType: chartVisualType,
@@ -2482,6 +3088,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     historyLoading: chartDataLoading,
     paginate,
   });
+  // Market open/closed tracking. The key names "this account, symbol and timeframe". The ref keeps
+  // the last seen market phase and the time the session closed.
   const chartMarketLifecycleContextKey =
     `${chartMarketDataCacheNamespace}:${chartSymbol}:${chartTimeframe}`;
   const chartMarketLifecycleRef = useRef<{
@@ -2489,10 +3097,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     quotePhase: ChartQuoteSessionPhase;
     sessionClose: number | null;
   }>({ contextKey: '', quotePhase: 'unknown', sessionClose: null });
+  // Set while the history is reloaded after the market opened again. It remembers whether loading
+  // has started yet.
   const [chartReopenHistoryRepair, setChartReopenHistoryRepair] = useState<{
     contextKey: string;
     sawLoading: boolean;
   } | null>(null);
+  // Did the market just go from closed to open for the same chart? This is checked during the
+  // redraw itself, so the closed-market rules still apply in the very first frame after reopening.
   const previousChartMarketLifecycle = chartMarketLifecycleRef.current;
   const detectedChartMarketReopen =
     previousChartMarketLifecycle.contextKey === chartMarketLifecycleContextKey &&
@@ -2500,9 +3112,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       previousChartMarketLifecycle.quotePhase,
       chartMarketSessionPolicy.quotePhase,
     );
+  // "Reopening" lasts until the fresh history has loaded.
   const isChartMarketReopening =
     detectedChartMarketReopen ||
     chartReopenHistoryRepair?.contextKey === chartMarketLifecycleContextKey;
+  // While closed or reopening, candles are cut at the session close time and flat filler candles
+  // at the end are removed. When reopening, the old close time is used.
   const shouldApplyClosedCandlePolicy = isChartMarketClosed || isChartMarketReopening;
   const closedCandlePolicySessionClose = isChartMarketClosed
     ? chartMarketSessionPolicy.sessionClose
@@ -2511,6 +3126,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       ? previousChartMarketLifecycle.sessionClose
       : null;
 
+  // After each redraw, store the new market phase and start a history reload when the market has
+  // just reopened.
   useEffect(() => {
     const previous = chartMarketLifecycleRef.current;
     const sameContext = previous.contextKey === chartMarketLifecycleContextKey;
@@ -2521,6 +3138,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         chartMarketSessionPolicy.quotePhase,
       );
 
+    // Remember the phase. The close time is kept while closed, kept during a reopen, else cleared.
     chartMarketLifecycleRef.current = {
       contextKey: chartMarketLifecycleContextKey,
       quotePhase: chartMarketSessionPolicy.quotePhase,
@@ -2532,14 +3150,17 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             : null,
     };
 
+    // The user switched symbol, timeframe or account: drop a repair that belongs to another chart.
     if (!sameContext) {
       setChartReopenHistoryRepair((current) =>
         current?.contextKey === chartMarketLifecycleContextKey ? current : null,
       );
       return;
     }
+    // Nothing to do unless the market just reopened.
     if (!isReopen) return;
 
+    // Mark the repair and reload the history. The old (closed) view stays on screen meanwhile.
     // Keep the already-sanitized closed view on screen while one fresh REST
     // history baseline replaces any hidden weekend placeholder rows. Live Bid
     // and Buy/Sell prices continue through the separate exact-quote path.
@@ -2555,8 +3176,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     refreshChartHistory,
   ]);
 
+  // Follows the reload after a reopen until it has finished.
   useEffect(() => {
+    // No repair for this chart.
     if (chartReopenHistoryRepair?.contextKey !== chartMarketLifecycleContextKey) return;
+    // Loading has started: note it.
     if (chartDataLoading && !chartReopenHistoryRepair.sawLoading) {
       setChartReopenHistoryRepair({
         contextKey: chartMarketLifecycleContextKey,
@@ -2564,6 +3188,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       });
       return;
     }
+    // Loading started and has now finished without error: the repair is done. Stop cutting candles
+    // at the old close time.
     if (
       chartReopenHistoryRepair.sawLoading &&
       !chartDataLoading &&
@@ -2580,12 +3206,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartMarketLifecycleContextKey,
     chartReopenHistoryRepair,
   ]);
+  // Closed market with only flat candles (open = high = low = close, repeated): this means the
+  // loaded history is just filler. Load older history once per chart and session close.
   const closedMarketFlatBackfillRef = useRef({ contextKey: '', requested: false });
   const closedMarketFlatBackfillContextKey = `${chartMarketDataCacheNamespace}:${chartSymbol}:${chartTimeframe}:${typeof chartMarketSessionPolicy.sessionClose === 'number' && Number.isFinite(chartMarketSessionPolicy.sessionClose)
     ? chartMarketSessionPolicy.sessionClose
     : 'missing-session-close'
     }`;
+  // Decide whether to load older candles for a closed market showing only flat candles.
   useEffect(() => {
+    // Market is open: reset the "already tried" mark.
     if (!isChartMarketClosed) {
       if (closedMarketFlatBackfillRef.current.contextKey) {
         closedMarketFlatBackfillRef.current = { contextKey: '', requested: false };
@@ -2593,6 +3223,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
 
+    // New chart or new session close: allow one new try.
     if (closedMarketFlatBackfillRef.current.contextKey !== closedMarketFlatBackfillContextKey) {
       closedMarketFlatBackfillRef.current = {
         contextKey: closedMarketFlatBackfillContextKey,
@@ -2601,6 +3232,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }
 
     const backfillState = closedMarketFlatBackfillRef.current;
+    // Skip when hidden, still loading, already tried, the first page is not full, or the candles
+    // are not all flat.
     if (
       !chartDataActive ||
       chartDataLoading ||
@@ -2611,6 +3244,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
 
+    // Updates reach this screen late (they are batched), so ask the candle engine directly whether
+    // it is still loading.
     // React notifications are throttled, so re-check the engine synchronously
     // before consuming this context's one automatic backfill attempt.
     const streamState = liveCandlesEngine.getState(chartSymbol, chartTimeframe);
@@ -2618,6 +3253,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
 
+    // Use up the one try and load the older page.
     backfillState.requested = true;
     paginate();
   }, [
@@ -2630,6 +3266,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     isChartMarketClosed,
     paginate,
   ]);
+  // The candles cleaned for drawing: sorted, without duplicates or bad rows, and with the
+  // closed-market rules applied when needed. Empty list when there are no candles.
   const sanitizedBackendCandles = useMemo(
     () => (
       candles.length > 0
@@ -2649,14 +3287,19 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       shouldApplyClosedCandlePolicy,
     ],
   );
+  // Reads the newest candles straight from the candle engine (not the slower React copy), cleaned
+  // the same way. Used when the chart page must be filled right now.
   const readRenderableCanonicalCandles = useCallback(() => {
+    // Guest public market: the candle engine is not used, so use the React copy.
     if (isPublicDemoMarket) {
       return sanitizedBackendCandles;
     }
     const canonicalCandles = liveCandlesEngine.getCandles(chartSymbol, chartTimeframe);
+    // The engine has nothing yet: use the React copy.
     if (canonicalCandles.length === 0) {
       return sanitizedBackendCandles;
     }
+    // Market open: engine candles as they are.
     if (!shouldApplyClosedCandlePolicy) {
       return canonicalCandles;
     }
@@ -2674,6 +3317,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     sanitizedBackendCandles,
     shouldApplyClosedCandlePolicy,
   ]);
+  // The drawings to show on this chart, also checked against the current price range. The
+  // signature below is a text copy used to see when the drawings changed.
   const chartDrawingRecords = useMemo(
     () =>
       filterChartDrawingRecordsForCurrentChart(
@@ -2693,6 +3338,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     ],
   );
   const chartDrawingSignature = useMemo(() => JSON.stringify(chartDrawingRecords), [chartDrawingRecords]);
+  // The selected drawing and whether undo / redo are possible (both reported by the chart page).
+  // In split mode, undo / redo history is kept here per pane.
   // Selection + history state reported live by the WebView drawing engine.
   const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(null);
   const [drawingHistoryState, setDrawingHistoryState] = useState({ canRedo: false, canUndo: false });
@@ -2700,6 +3347,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     Record<string, ChartWindowDrawingHistory>
   >({});
 
+  // Split mode only: work out whether undo or redo is possible for the panes the toolbar acts on.
   useLayoutEffect(() => {
     if (!chartWindows.isSplit) return;
     const targetPanes = chartWindows.toolbarTargetPaneId === null
@@ -2707,9 +3355,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       : chartWindows.state.panes.filter(
         (pane) => pane.id === chartWindows.toolbarTargetPaneId,
       );
+    // For each target pane: find its drawings, bring its history up to date with them, and combine
+    // the "can undo" and "can redo" answers.
     const availability = targetPanes.reduce(
       (combined, pane) => {
         const bucket = chartDrawingRecordsBySymbol[getChartDrawingBucketKey(pane.symbol)] ?? [];
+        // The active pane uses the drawings already filtered above; other panes filter their
+        // bucket.
         const paneDrawings = pane.id === chartWindows.activePane.id
           ? chartDrawingRecords
           : bucket.filter(
@@ -2718,6 +3370,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
               && isChartDrawingForWindowPane(drawing, pane.id)
             ),
           );
+        // Each pane + symbol + timeframe has its own history. Bring it in line with the drawings
+        // that exist now and store it.
         const historyKey = getChartWindowDrawingHistoryKey(
           pane.id,
           pane.symbol,
@@ -2728,6 +3382,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           paneDrawings,
         );
         chartWindowDrawingHistoriesRef.current[historyKey] = history;
+        // Undo (or redo) is possible when it is possible in at least one target pane.
         const paneAvailability = getChartWindowDrawingHistoryAvailability(history);
         return {
           canUndo: combined.canUndo || paneAvailability.canUndo,
@@ -2736,6 +3391,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       },
       { canUndo: false, canRedo: false },
     );
+    // Only redraw when the answers changed.
     setDrawingHistoryState((current) => (
       current.canUndo === availability.canUndo && current.canRedo === availability.canRedo
         ? current
@@ -2750,6 +3406,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartWindows.toolbarTargetPaneId,
   ]);
 
+  // Split mode: undo, redo or clear drawings in the target panes, then save the result. Returns
+  // false in single-chart mode, so the caller uses the chart page's own history instead.
   const applyChartWindowDrawingHistoryAction = useCallback((
     action: 'clear' | 'redo' | 'undo',
   ): boolean => {
@@ -2760,6 +3418,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         ? currentWindowState.panes.map((pane) => pane.id)
         : [currentWindowState.toolbarTargetPaneId],
     );
+    // Read the saved drawings now. Changes are collected per symbol bucket before saving.
     const persistedBuckets = useUserPreferences.getState().chartDrawingRecordsBySymbol;
     const pendingBuckets = new Map<
       string,
@@ -2768,6 +3427,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     const targetAvailability = { canUndo: false, canRedo: false };
     let changed = false;
 
+    // For each target pane: find its drawings and its history.
     currentWindowState.panes.forEach((pane) => {
       if (!targetPaneIds.has(pane.id)) return;
       const bucketKey = getChartDrawingBucketKey(pane.symbol);
@@ -2781,6 +3441,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           && isChartDrawingForWindowPane(drawing, pane.id)
         ),
       );
+      // Bring this pane's history in line with its saved drawings before changing it.
       const historyKey = getChartWindowDrawingHistoryKey(
         pane.id,
         pane.symbol,
@@ -2790,6 +3451,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         chartWindowDrawingHistoriesRef.current[historyKey],
         paneDrawings,
       );
+      // Undo, redo, or "clear" (recorded as a change to an empty list, so it can be undone).
       const transition = action === 'undo'
         ? undoChartWindowDrawingHistory(alignedHistory)
         : action === 'redo'
@@ -2803,15 +3465,18 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             };
           })();
 
+      // Store the new history and update the undo / redo answers.
       chartWindowDrawingHistoriesRef.current[historyKey] = transition.history;
       const paneAvailability = getChartWindowDrawingHistoryAvailability(transition.history);
       targetAvailability.canUndo ||= paneAvailability.canUndo;
       targetAvailability.canRedo ||= paneAvailability.canRedo;
+      // Nothing changed for this pane.
       if (!transition.changed) {
         pendingBuckets.set(bucketKey, bucket);
         return;
       }
 
+      // Put the pane's new drawings into its symbol bucket.
       changed = true;
       bucket.drawings = replaceChartWindowPaneDrawings(
         bucket.drawings,
@@ -2821,11 +3486,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       pendingBuckets.set(bucketKey, bucket);
     });
 
+    // Nothing changed anywhere: only refresh the undo / redo buttons.
     if (!changed) {
       setDrawingHistoryState(targetAvailability);
       return true;
     }
 
+    // Save every changed bucket and clear the selection.
     pendingBuckets.forEach(({ symbol, drawings }) => {
       setChartDrawingRecordsForSymbol(symbol, drawings);
     });
@@ -2833,6 +3500,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     setDrawingHistoryState(targetAvailability);
     return true;
   }, [setChartDrawingRecordsForSymbol]);
+  // Facts used by the drawing menus: any drawings, the selected one, any hidden, any locked.
   const hasChartDrawings = chartDrawingRecords.length > 0;
   const selectedDrawingRecord = useMemo(
     () => (selectedDrawingId
@@ -2848,20 +3516,26 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     () => chartDrawingRecords.some((record) => record.locked === true),
     [chartDrawingRecords],
   );
+  // The four prices of the last candle, used to guess how many decimals prices have.
   const latestChartPrecisionPrices = useMemo(() => {
     const latest = sanitizedBackendCandles[sanitizedBackendCandles.length - 1];
     return latest ? [latest.open, latest.high, latest.low, latest.close] : [];
   }, [sanitizedBackendCandles]);
+  // True when the live bid/ask "fit" the last candle (they are near its prices). A price that does
+  // not fit may come from a wrong symbol or scale, so its digit info is not trusted.
   const hasCoherentLiveChartQuote = useMemo(() => {
+    // No live price yet.
     if (!hasLiveChartQuote) {
       return false;
     }
 
     const latestBackendCandle = sanitizedBackendCandles[sanitizedBackendCandles.length - 1];
+    // No candle to compare with: trust the price.
     if (!latestBackendCandle) {
       return true;
     }
 
+    // Keep only real, positive bid and ask values; all of them must fit the candle.
     const quotePrices = [chartLiveQuote?.bid, chartLiveQuote?.ask].filter(
       (price): price is number => typeof price === 'number' && Number.isFinite(price) && price > 0,
     );
@@ -2872,6 +3546,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
     return quotePrices.every((price) => isPriceCoherentWithCandle(latestBackendCandle, price));
   }, [chartLiveQuote?.ask, chartLiveQuote?.bid, hasLiveChartQuote, sanitizedBackendCandles]);
+  // How many decimals to show for prices. Uses instrument details first, then the live price info
+  // (only if it fits the candle), then the candle prices themselves.
   const rawDisplayDecimals = useMemo(() => {
     return resolveChartDisplayDecimals({
       instrumentDigits: chartInstrumentMeta?.digits,
@@ -2900,6 +3576,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     hasCoherentLiveChartQuote,
     latestChartPrecisionPrices,
   ]);
+  // The latched decimals: key (account + symbol + timeframe), value, and "settled" (real candles
+  // were seen).
   // Stabilize price precision per symbol/timeframe. When the broker doesn't
   // expose stable instrument digits, resolveChartDisplayDecimals() infers them
   // from live tick prices, which jitter bar-to-bar (e.g. BTCUSD alternating
@@ -2918,6 +3596,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // symbol. The same symbol can legitimately use different digits elsewhere.
   const displayDecimalsKey =
     `${chartMarketDataCacheNamespace}::${chartSymbol}::${chartTimeframe}`;
+  // New chart, or not settled yet: take the newest value. Once candles exist the value is frozen
+  // until the chart changes.
   if (
     displayDecimalsLatchRef.current.key !== displayDecimalsKey ||
     !displayDecimalsLatchRef.current.settled
@@ -2929,6 +3609,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     };
   }
   const displayDecimals = displayDecimalsLatchRef.current.value;
+  // The cleaned candles, using the shared empty list when there are none.
   const sanitizedCandles = useMemo(
     () => {
       if (sanitizedBackendCandles.length === 0) {
@@ -2938,6 +3619,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     },
     [sanitizedBackendCandles],
   );
+  // Bid and ask from the live feed only (0 when missing). Used for trading checks, never candle
+  // prices.
   const { bid: chartBid, ask: chartAsk } = useMemo(
     () =>
       resolveChartTradeButtonQuote({
@@ -2946,6 +3629,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }),
     [chartLiveQuote?.ask, chartLiveQuote?.bid, hasLiveChartQuote],
   );
+  // The last good bid/ask remembered for this account and symbol (null if it is for another one).
   const retainedChartTradeDisplayQuote =
     readExactChartQuoteForScope(
       chartTradeDisplayQuoteScopeKey,
@@ -2956,6 +3640,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // freshness gate inside ChartTradeButtons, never these retained values.
   const chartTradeFooterFallbackBid = retainedChartTradeDisplayQuote?.bid ?? 0;
   const chartTradeFooterFallbackAsk = retainedChartTradeDisplayQuote?.ask ?? 0;
+  // Bid for the profit labels on the chart: the live bid, else the trading bid, else none.
   // Trade P/L labels should follow the fresh quote feed even when candle
   // history is still catching up. Display precision stays guarded by
   // hasCoherentLiveChartQuote above so bad quote metadata cannot churn chart
@@ -2977,6 +3662,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     },
     [chartBid, chartLiveQuote?.bid, hasLiveChartQuote],
   );
+  // Same for the ask.
   const overlayLiveAsk = useMemo(
     () => {
       const liveAsk =
@@ -2994,6 +3680,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     },
     [chartAsk, chartLiveQuote?.ask, hasLiveChartQuote],
   );
+  // The tick size (smallest price step) used to round SL/TP prices. Only a tick size the server
+  // sent on purpose is used; otherwise SL/TP are not snapped to a step.
   const chartProtectionTickSize = useMemo(() => {
     // `normalizeInstrumentMetaPayload` currently falls back from tickSize to
     // point. The modify contract only authorizes an explicitly returned
@@ -3002,6 +3690,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     const rawInstrumentTickSize = (
       chartInstrumentMeta as (Record<string, unknown> & { tick_size?: unknown }) | undefined
     )?.tick_size;
+    // Take the first one that is a real positive number.
     const candidates = [rawInstrumentTickSize, chartLiveQuote?.tickSize];
     for (const candidate of candidates) {
       if (
@@ -3014,10 +3703,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }
     return undefined;
   }, [chartInstrumentMeta, chartLiveQuote?.tickSize]);
+  // One "point" (the smallest shown price step) from the decimals: 2 decimals means 0.01.
   const chartPointSize = useMemo(() => {
     if (displayDecimals <= 0) return 1;
     return Math.pow(10, -displayDecimals);
   }, [displayDecimals]);
+  // The point size used by the crosshair ruler to count points between two prices. It comes from
+  // the broker. null clears the old symbol's value on the kept chart page.
   const chartCrosshairPointSize = useMemo(() => {
     // The ruler counts broker points, which can differ from the trade tick size.
     const candidates = [
@@ -3032,6 +3724,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     // Clear the previous symbol's metadata on the retained chart surface.
     return null;
   }, [chartInstrumentMeta?.point, chartLiveQuote?.point, hasCoherentLiveChartQuote]);
+  // Default distances from the current price for new lines: the pending order price, the SL/TP
+  // distance, and the stop-limit gap. Bitcoin and gold/silver use fixed values; other symbols use
+  // a number of points.
   const chartPendingOffset = useMemo(() => {
     if (baseSymbol.includes('BTC')) return 250;
     if (baseSymbol.includes('XAU') || baseSymbol.includes('XAG')) return 1.5;
@@ -3047,6 +3742,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     if (baseSymbol.includes('XAU') || baseSymbol.includes('XAG')) return 0.75;
     return Math.max(chartPointSize * 35, chartPendingOffset / 2);
   }, [baseSymbol, chartPendingOffset, chartPointSize]);
+  // Rounds a trade price to the tick size (if known) and to the shown decimals.
   const roundTradePrice = useCallback(
     (value: number) => {
       return roundOrderTicketPrice(
@@ -3057,6 +3753,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     },
     [chartProtectionTickSize, displayDecimals],
   );
+  // A starting price for a new SL or TP line: a set distance from the entry price, moved if needed
+  // so the line can be seen inside the visible price range.
   const resolveChartVisibleStopPreviewPrice = useCallback((
     kind: 'sl' | 'tp',
     entryPrice: number,
@@ -3070,6 +3768,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartVisiblePriceRangeRef.current,
     roundTradePrice,
   ), [chartPointSize, chartStopOffset, roundTradePrice]);
+  // Open positions on this chart's symbol. It reads the newest list plus the chart's list, without
+  // counting a position twice.
   const chartMatchingPositionCandidates = useMemo(() => {
     const normalizedChartSymbol = normalizeChartOverlaySymbol(chartSymbol);
     const latestPositions = usePositionsState.getState().positions;
@@ -3083,19 +3783,27 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return normalizeChartOverlaySymbol(position.symbol) === normalizedChartSymbol;
     });
   }, [chartSymbol, positions]);
+  // The open position the user tapped on the chart (by ticket number), a symbol whose selection is
+  // no longer valid, and SL/TP prices being dragged right now (key = position and level).
   const [selectedChartPositionTicket, setSelectedChartPositionTicket] = useState<string | null>(null);
   const [invalidatedChartPositionSymbol, setInvalidatedChartPositionSymbol] = useState<string | null>(null);
   const [chartPositionStopDragPreviews, setChartPositionStopDragPreviews] = useState<
     Record<string, number>
   >({});
+  // The symbol in the form used by overlays, and whether the server allows changing SL/TP of an
+  // existing position.
   const normalizedChartPositionSymbol = normalizeChartOverlaySymbol(chartSymbol);
   const existingPositionModifyBackendLocked = isExistingPositionModifyBackendLocked();
+  // When positions or history change, check whether a sent SL/TP draft has now taken effect.
   useEffect(() => {
     const awaitingTicket = chartProtectionAwaitingTicketRef.current;
     const draftId = chartProtectionDraftIdRef.current;
+    // No draft is waiting for a ticket.
     if (!awaitingTicket || !draftId) {
       return;
     }
+    // The draft is done when the position was closed, or when the position now looks different
+    // from before the draft was sent. Then the draft lines are removed.
     const terminalTicketObserved = closedPositions.some(
       (position) => String(position.ticket) === awaitingTicket,
     );
@@ -3112,14 +3820,18 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       clearChartDirectProtectionDraft(draftId);
     }
   }, [clearChartDirectProtectionDraft, closedPositions, positions]);
+  // The selected open position itself (null if it no longer exists).
   const selectedChartPosition = selectedChartPositionTicket
     ? chartMatchingPositionCandidates.find(
       (position) => String(position.id) === selectedChartPositionTicket,
     ) ?? null
     : null;
+  // The selected position has disappeared (closed, or hit its SL or TP).
   useEffect(() => {
     if (!selectedChartPositionTicket) return;
     if (selectedChartPosition) return;
+    // Do not jump to another position on the same symbol. Mark this symbol as "selection lost"
+    // while other positions still exist, then clear the selection and every SL/TP value.
     // Never let a closed/SL-hit/TP-hit ticket fall back to generic preview
     // lines or silently retarget another same-symbol position. If no
     // same-symbol position remains, release the invalidation so the next
@@ -3143,6 +3855,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     selectedChartPosition,
     selectedChartPositionTicket,
   ]);
+  // On a new symbol, a new account session or a logout: reset all position selection, SL/TP
+  // values, the SL/TP draft and drag previews.
   useEffect(() => {
     setSelectedChartPositionTicket(null);
     setInvalidatedChartPositionSymbol(null);
@@ -3154,6 +3868,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     setChartTradeSlLocked(false);
     setChartTradeTpLocked(false);
     setChartDirectProtectionActive(false);
+    // Free a draft that was still waiting.
     if (chartProtectionDraftIdRef.current) {
       releaseChartProtectionDraftSubmission(chartProtectionDraftIdRef.current);
     }
@@ -3162,14 +3877,17 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartProtectionBaselineSignaturesRef.current = {};
     chartDirectProtectionOwnerPaneIdRef.current = null;
     setChartPositionStopDragPreviews({});
+    // After a logout, also close the trade sheet.
     if (!isLoggedIn) {
       setShowChartTradeSheet(false);
       setChartTradeSheetMode('hidden');
     }
   }, [activeChartSessionCacheNamespace, isLoggedIn, normalizedChartPositionSymbol]);
+  // Remove drag previews for positions that are no longer open.
   useEffect(() => {
     setChartPositionStopDragPreviews((current) => {
       const keys = Object.keys(current);
+      // No previews: keep the same object (no redraw).
       if (keys.length === 0) {
         return current;
       }
@@ -3182,10 +3900,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           return !!target && activePositionIds.has(target.positionId);
         }),
       );
+      // Only replace the object when something was removed.
       return Object.keys(next).length === keys.length ? current : next;
     });
   }, [positions]);
+  // When exactly one position is open on this symbol, select it by its ticket number.
   useEffect(() => {
+    // Skip while an SL/TP draft is active, when something is already selected, after the selection
+    // was lost on this symbol, or when there are zero or several positions.
     if (
       chartDirectProtectionActive ||
       selectedChartPositionTicket ||
@@ -3206,6 +3928,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     selectedChartPositionTicket,
   ]);
 
+  // The position whose SL/TP the trade sheet edits: only the selected one, never a guess.
   const resolveSingleChartPositionStopTarget = useCallback(() => {
     if (selectedChartPosition) {
       return selectedChartPosition;
@@ -3216,9 +3939,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     () => resolveSingleChartPositionStopTarget(),
     [resolveSingleChartPositionStopTarget],
   );
+  // State of a running "change SL/TP" request for the selected ticket (busy, error, wait time).
   const chartModifyTicketState = useModifyPositionTicketState(
     selectedChartPositionTicket,
   );
+  // The server may say "try again after a while". This timer redraws the screen when that wait is
+  // over, so the controls unlock by themselves.
   const [chartModifyRateLimitClock, setChartModifyRateLimitClock] = useState(() => Date.now());
   useEffect(() => {
     const retryAfterUntil = chartModifyTicketState.retryAfterUntil ?? 0;
@@ -3230,24 +3956,29 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     );
     return () => clearTimeout(timer);
   }, [chartModifyTicketState.retryAfterUntil]);
+  // True while the server's wait time is still running.
   const chartModifyRateLimited =
     (chartModifyTicketState.retryAfterUntil ?? 0) > chartModifyRateLimitClock;
+  // The newest request state in a ref for callbacks, and the last diagnostics key sent.
   const chartModifyTicketStateRef = useRef(chartModifyTicketState);
   const lastModifyChartRepaintTelemetryRef = useRef('');
   useLayoutEffect(() => {
     chartModifyTicketStateRef.current = chartModifyTicketState;
   }, [chartModifyTicketState]);
+  // The user tapped an open position on the chart: select it and load its SL and TP.
   const handleSelectChartPositionTicket = useCallback((ticket: string | number) => {
     const normalizedTicket = String(ticket);
     const target = chartMatchingPositionCandidates.find(
       (position) => String(position.id) === normalizedTicket,
     );
+    // That position is gone: mark the selection as lost.
     if (!target) {
       setInvalidatedChartPositionSymbol(normalizedChartPositionSymbol);
       return;
     }
     setSelectedChartPositionTicket(normalizedTicket);
     setInvalidatedChartPositionSymbol(null);
+    // Use the position's SL and TP (rounded when a tick size is known). 0 means "not set".
     const currentSl = Number(target.sl);
     const currentTp = Number(target.tp);
     const nextSl = currentSl > 0
@@ -3266,14 +3997,20 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     normalizedChartPositionSymbol,
     roundTradePrice,
   ]);
+  // True when SL/TP actions on this chart are about existing positions (any are open, one is
+  // selected, or the selection was just lost).
   const hasChartExistingPositionProtectionContext =
     chartMatchingPositionCandidates.length > 0 ||
     !!selectedChartPositionTicket ||
     invalidatedChartPositionSymbol === normalizedChartPositionSymbol;
+  // The trade sheet's SL/TP edit an existing position (not a new order) when no draft is active
+  // and the order type is a market order.
   const chartStopsTargetExistingPosition =
     !chartDirectProtectionActive &&
     !isPendingChartOrderType(chartTradeOrderType) &&
     hasChartExistingPositionProtectionContext;
+  // Is setting SL/TP blocked by the server for this kind of action? Pending orders, existing
+  // positions and new market orders each have their own switch.
   const isChartTradeProtectionBackendLocked = useCallback(
     (orderType: ChartOrderType = chartTradeOrderType) => {
       if (isPendingChartOrderType(orderType)) {
@@ -3289,6 +4026,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       hasChartExistingPositionProtectionContext,
     ],
   );
+  // Shows the "SL/TP coming soon" message.
   const showChartProtectionCapabilityFeedback = useCallback(() => {
     setTradeFeedback({
       visible: true,
@@ -3297,18 +4035,24 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       message: getActiveSltpUnavailableMessage(),
     });
   }, []);
+  // A starting price for a new pending order of the given type.
   const resolveDefaultPendingPrice = useCallback(
     (orderType: ChartOrderType) => {
       const currentQuoteAvailability = resolveSessionQuoteActionAvailability(chartLiveQuote, Date.now());
+      // No fresh price: 0 (no price).
       if (!currentQuoteAvailability.allowed) {
         return 0;
       }
 
       const { bid, ask } = currentQuoteAvailability;
+      // Known pending type: use the shared rule (it respects digits, tick size and the minimum
+      // stop distance).
       const type = normalizePendingOrderType(orderType);
       if (type) return defaultPendingPrice(type, bid, ask, {
         digits: displayDecimals, tickSize: chartProtectionTickSize ?? undefined, stopsLevel: chartInstrumentMeta?.stopsLevel,
       });
+      // Backup rule: limits are placed on the "better" side of the price, stops on the other side,
+      // by the default distance.
       switch (orderType) {
         case 'Buy Limit':
           return roundTradePrice(ask - chartPendingOffset);
@@ -3327,10 +4071,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     [chartLiveQuote, chartPendingOffset, roundTradePrice, displayDecimals, chartProtectionTickSize, chartInstrumentMeta?.stopsLevel],
   );
 
+  // Runs a piece of JavaScript inside the chart page. The "true" at the end is required by the
+  // WebView.
   const injectChartScript = useCallback((script: string) => {
     webViewRef.current?.injectJavaScript(`${script} true;`);
   }, []);
 
+  // The user saved new text in the "edit text" popup: close it and give the text to the drawing on
+  // the chart page.
   const handleCommitTextLevelEdit = useCallback((recordId: string, text: string) => {
     setTextLevelEditRequest(null);
     injectChartScript(
@@ -3338,6 +4086,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     );
   }, []);
 
+  // The user cancelled the popup: close it and tell the page to keep the old text.
   const handleCancelTextLevelEdit = useCallback((recordId: string) => {
     setTextLevelEditRequest(null);
     injectChartScript(
@@ -3345,10 +4094,26 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     );
   }, []);
 
+  // Closes the round tap menu. The ring is hidden on the native side first, so it disappears in
+  // this same touch. Before, it stayed on screen until this whole screen had redrawn for the
+  // close (about 100 to 150 ms on a phone). The redraw itself still happens now, in the same
+  // turn: sheets that open in several frame steps (symbol picker) need it out of the way first.
   const closeChartTapMenu = useCallback(() => {
+    chartTapRadialMenuRef.current?.hideNow();
     setChartTapMenuAnchor(null);
   }, []);
+  // Finishes a tap menu close that a cached timeframe switch held back (see
+  // handleTimeframeSelect): the ring is already hidden, this only clears its state. A menu the
+  // user opened again in the meantime stays open.
+  const flushDeferredChartTapMenuClose = useCallback(() => {
+    const deferredAnchor = deferredChartTapMenuCloseRef.current;
+    if (deferredAnchor === null) return;
+    deferredChartTapMenuCloseRef.current = null;
+    setChartTapMenuAnchor((currentAnchor) => (currentAnchor === deferredAnchor ? null : currentAnchor));
+  }, []);
 
+  // Close the tap menu when a tool is chosen, and when the symbol, timeframe, chart type or
+  // full-screen mode changes.
   useEffect(() => {
     if (activeTool !== CHART_NO_DRAWING_TOOL) {
       closeChartTapMenu();
@@ -3359,38 +4124,48 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     closeChartTapMenu();
   }, [chartSymbol, chartTimeframe, chartVisualType, isChartExpanded, closeChartTapMenu]);
 
+  // Chooses a chart tool ("none", "crosshair" or a drawing tool) and tells the chart page.
   const handleSetTool = useCallback((
     tool: string,
     options?: Readonly<{ areaAutoInspector?: boolean }>,
   ) => {
     closeChartTapMenu();
+    // A drawing tool starts drawing at once, unless all drawings are locked.
     const nextDrawingInputActive = !chartLockAll && isChartDrawingInputTool(tool);
+    // Remember whether the Area chart turned the crosshair on by itself, and in which pane.
     const areaAutoInspector = options?.areaAutoInspector === true && tool === CHART_CROSSHAIR_TOOL;
     areaAutoInspectorOwnerPaneIdRef.current = areaAutoInspector
       ? chartWindows.activePane.id
       : null;
+    // Remember which pane the tool belongs to (none when the tool is turned off).
     chartDrawingToolOwnerPaneIdRef.current = tool === CHART_NO_DRAWING_TOOL
       ? null
       : areaAutoInspector
         ? chartWindows.activePane.id
         : chartWindowToolbarTargetPaneIdRef.current;
+    // Store the tool and send it to the chart page.
     setActiveTool(tool);
     setChartDrawingInputActive(nextDrawingInputActive);
     injectChartScript(`setDrawingTool(${JSON.stringify(tool)}, { startDrawing: ${nextDrawingInputActive} });`);
   }, [chartLockAll, chartWindows.activePane.id, closeChartTapMenu, injectChartScript, setChartDrawingInputActive]);
 
+  // The Area chart turns the crosshair on by itself (it is meant for reading prices). These refs
+  // remember the last state, and a pane that still waits to get the crosshair.
   const areaInspectorLifecycleRef = useRef({
     hydrated: preferencesHydrated,
     paneId: chartWindows.activePane.id,
     visualType: chartVisualType,
   });
   const pendingAreaAutoInspectorPaneIdRef = useRef<string | null>(null);
+  // Turns the automatic Area crosshair on or off when the chart type, the active pane, or the
+  // loading of preferences changes.
   useLayoutEffect(() => {
     const previous = areaInspectorLifecycleRef.current;
     const activePaneId = chartWindows.activePane.id;
     const paneChanged = previous.paneId !== activePaneId;
     const hydrationCompleted = !previous.hydrated && preferencesHydrated;
     const pendingForActivePane = pendingAreaAutoInspectorPaneIdRef.current === activePaneId;
+    // A waiting request for another pane is dropped.
     if (
       pendingAreaAutoInspectorPaneIdRef.current !== null
       && !pendingForActivePane
@@ -3398,6 +4173,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       pendingAreaAutoInspectorPaneIdRef.current = null;
     }
 
+    // Right after a pane switch, take the chart type from that pane's own settings.
     // During pane promotion, the pane-local snapshot is authoritative for the
     // render in which useChartWindowVisualPreferences is still committing it
     // back to the persisted global store.
@@ -3405,12 +4181,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       ? chartWindowVisualPreferences[activePaneId]?.chartVisualType ?? chartVisualType
       : chartVisualType;
     const visualTypeChanged = previous.visualType !== activePaneVisualType;
+    // Store the new state for the next check.
     areaInspectorLifecycleRef.current = {
       hydrated: preferencesHydrated,
       paneId: activePaneId,
       visualType: activePaneVisualType,
     };
 
+    // Do nothing until preferences are loaded, or when nothing relevant changed.
     if (
       !preferencesHydrated
       || (!paneChanged && !hydrationCompleted && !visualTypeChanged && !pendingForActivePane)
@@ -3418,11 +4196,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
 
+    // The chart is Area: make sure the crosshair is on.
     if (activePaneVisualType === 'area') {
+      // The user already chose the crosshair by hand: leave it alone.
       const manualCrosshairAlreadyActive =
         activeTool === CHART_CROSSHAIR_TOOL
         && areaAutoInspectorOwnerPaneIdRef.current === null;
       if (manualCrosshairAlreadyActive) {
+        // After a pane switch the old pane's tool will be released soon; mark this pane so the
+        // Area crosshair is turned on once that happened.
         if (
           paneChanged
           && shouldReleaseChartWindowOwnedAction(
@@ -3438,6 +4220,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         }
         return;
       }
+      // The automatic crosshair is already on for this pane.
       if (
         activeTool === CHART_CROSSHAIR_TOOL
         && areaAutoInspectorOwnerPaneIdRef.current === activePaneId
@@ -3445,11 +4228,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         pendingAreaAutoInspectorPaneIdRef.current = null;
         return;
       }
+      // Turn on the automatic crosshair.
       pendingAreaAutoInspectorPaneIdRef.current = null;
       handleSetTool(CHART_CROSSHAIR_TOOL, { areaAutoInspector: true });
       return;
     }
 
+    // The chart is not Area. If the automatic crosshair belongs to this pane (or the pane just
+    // left), turn it off. A crosshair the user chose by hand stays.
     pendingAreaAutoInspectorPaneIdRef.current = null;
     const autoInspectorOwnerPaneId = areaAutoInspectorOwnerPaneIdRef.current;
     const autoInspectorOwnerIsAffected =
@@ -3472,20 +4258,26 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     preferencesHydrated,
   ]);
 
+  // Deletes all drawings on this chart.
   const handleClearDrawings = useCallback(() => {
+    // Stop any drawing tool.
     closeChartTapMenu();
     areaAutoInspectorOwnerPaneIdRef.current = null;
     pendingAreaAutoInspectorPaneIdRef.current = null;
     chartDrawingToolOwnerPaneIdRef.current = null;
     setActiveTool(CHART_NO_DRAWING_TOOL);
     setChartDrawingInputActive(false);
+    // Normally an empty drawing list from the chart page is ignored, to protect saved drawings.
+    // Here an empty list is expected, so allow it once and reset the sync bookkeeping.
     allowNextEmptyDrawingSyncRef.current = true;
     hasAcceptedNonEmptyWebViewDrawingsRef.current = false;
     lastWebViewDrawingSignatureRef.current = '';
     lastInjectedDrawingSyncRef.current = { signature: '', epoch: -1 };
+    // Split mode: clear through the per-pane history (so it can be undone).
     if (applyChartWindowDrawingHistoryAction('clear')) {
       return;
     }
+    // Single chart: clear the saved list and the page.
     setChartDrawingRecordsForSymbol(chartSymbol, []);
     injectChartScript('clearDrawings();');
   }, [
@@ -3497,6 +4289,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     setChartDrawingRecordsForSymbol,
   ]);
 
+  // Undo the last drawing change: per-pane history in split mode, otherwise the chart page's
+  // history.
   const handleUndoDrawing = useCallback(() => {
     closeChartTapMenu();
     allowNextEmptyDrawingSyncRef.current = true;
@@ -3508,6 +4302,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     injectChartScript('undoDrawingAction();');
   }, [applyChartWindowDrawingHistoryAction, closeChartTapMenu, injectChartScript]);
 
+  // Redo the last undone drawing change, in the same way.
   const handleRedoDrawing = useCallback(() => {
     closeChartTapMenu();
     allowNextEmptyDrawingSyncRef.current = true;
@@ -3519,6 +4314,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     injectChartScript('redoDrawingAction();');
   }, [applyChartWindowDrawingHistoryAction, closeChartTapMenu, injectChartScript]);
 
+  // Turns "stay in drawing mode" on or off (for the target panes and the chart page).
   const handleToggleStickyMode = useCallback(() => {
     closeChartTapMenu();
     const next = !stickyDrawingMode;
@@ -3532,6 +4328,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     updateChartWindowDrawingControls,
   ]);
 
+  // Turns magnet mode on or off (drawing points snap to candle prices).
   const handleToggleMagnetMode = useCallback(() => {
     closeChartTapMenu();
     const next = !drawingMagnetMode;
@@ -3545,10 +4342,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     updateChartWindowDrawingControls,
   ]);
 
+  // Locks or unlocks all drawings.
   const handleToggleLock = useCallback(() => {
     closeChartTapMenu();
     const next = !chartLockAll;
     setChartLockAll(next);
+    // Locking also stops any drawing tool.
     if (next) {
       areaAutoInspectorOwnerPaneIdRef.current = null;
       pendingAreaAutoInspectorPaneIdRef.current = null;
@@ -3558,10 +4357,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       injectChartScript('setDrawingsLocked(true);');
       return;
     }
+    // Unlocking also unlocks drawings that were locked one by one.
     // Unlock All also releases individually locked drawings.
     injectChartScript('unlockAllDrawings();');
   }, [chartLockAll, closeChartTapMenu, injectChartScript, setChartDrawingInputActive]);
 
+  // Hides or shows all drawings.
   const handleToggleHide = useCallback(() => {
     closeChartTapMenu();
     const next = !chartHideAll;
@@ -3569,6 +4370,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     injectChartScript(`setDrawingsHidden(${next});`);
   }, [chartHideAll, closeChartTapMenu, injectChartScript]);
 
+  // Resets the zoom. In split mode the command goes to the target panes; the main chart page is
+  // told directly only when the active pane is one of them.
   const handleZoomTool = useCallback(() => {
     closeChartTapMenu();
     if (routeChartWindowViewportCommand('resetViewport')) {
@@ -3576,6 +4379,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }
   }, [closeChartTapMenu, injectChartScript, routeChartWindowViewportCommand]);
 
+  // Asks "Delete all drawings?" before deleting.
   const handleRequestDeleteAllDrawings = useCallback(() => {
     closeChartTapMenu();
     Alert.alert(
@@ -3588,50 +4392,60 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     );
   }, [closeChartTapMenu, handleClearDrawings, t]);
 
+  // "Select" mode is the crosshair tool.
   const handleSelectDrawingMode = useCallback(() => {
     // Crosshair mode is the chart's selection/edit mode: tapping a drawing
     // selects it, dragging edits it, empty taps deselect.
     handleSetTool('crosshair');
   }, [handleSetTool]);
 
+  // Deletes the selected drawing (this may leave an empty list, so allow it once).
   const handleDeleteSelectedDrawing = useCallback(() => {
     closeChartTapMenu();
     allowNextEmptyDrawingSyncRef.current = true;
     injectChartScript('removeSelectedDrawing();');
   }, [closeChartTapMenu, injectChartScript]);
 
+  // Locks or unlocks the selected drawing.
   const handleToggleSelectedDrawingLock = useCallback(() => {
     closeChartTapMenu();
     const next = !(selectedDrawingRecord?.locked === true);
     injectChartScript(`setSelectedDrawingLocked(${next});`);
   }, [closeChartTapMenu, injectChartScript, selectedDrawingRecord]);
 
+  // Hides the selected drawing.
   const handleHideSelectedDrawing = useCallback(() => {
     closeChartTapMenu();
     injectChartScript('setSelectedDrawingHidden(true);');
   }, [closeChartTapMenu, injectChartScript]);
 
+  // Shows all drawings again.
   const handleShowAllDrawings = useCallback(() => {
     closeChartTapMenu();
     setChartHideAll(false);
     injectChartScript('setDrawingsHidden(false);');
   }, [closeChartTapMenu, injectChartScript]);
 
+  // Unlocks all drawings.
   const handleUnlockAllDrawings = useCallback(() => {
     closeChartTapMenu();
     setChartLockAll(false);
     injectChartScript('unlockAllDrawings();');
   }, [closeChartTapMenu, injectChartScript]);
 
+  // Removes the selection.
   const handleDeselectDrawing = useCallback(() => {
     closeChartTapMenu();
     injectChartScript('clearDrawingSelection();');
   }, [closeChartTapMenu, injectChartScript]);
 
+  // Opens a small menu for one drawing (title = the drawing's name): delete, deselect, hide, lock
+  // or unlock.
   // Compact per-drawing menu the engine requests when the user double-taps a
   // drawing on the chart. Dismissing it keeps the drawing unchanged.
   const openSelectedDrawingActionSheet = useCallback(
     (request: { label: string; locked: boolean }) => {
+      // Build the menu items. Each one first closes the menu, then runs its action.
       const actions = dismissBeforeDrawingToolsSelection(
         createSelectedDrawingActionSheetActions({
           dangerIconColor: T.trading.sell.primary,
@@ -3647,6 +4461,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         }),
         hideChartActionSheet,
       );
+      // Show it in the plain MT5 style, sliding in at once.
       showChartActionSheet({
         actions,
         compactText: true,
@@ -3671,6 +4486,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     ],
   );
 
+  // Opens the "Drawing Tools" shortcut menu: undo, redo, lock, hide, magnet, sticky, delete and so
+  // on. Only when the chart has drawings.
   // Shortcut sheet the engine requests when the user double-taps empty chart
   // space while drawings exist: just the drawing-management commands, with the
   // same handlers and conditional state as the full Drawing Tools sheet.
@@ -3678,6 +4495,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     if (!hasChartDrawings) {
       return;
     }
+    // Build the menu items from the current drawing state.
     const actions = dismissBeforeDrawingToolsSelection(
       createDrawingQuickActionsSheetActions({
         canRedoDrawing: drawingHistoryState.canRedo,
@@ -3711,6 +4529,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }),
       hideChartActionSheet,
     );
+    // Show the menu.
     showChartActionSheet({
       actions,
       compactText: true,
@@ -3754,6 +4573,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     t,
   ]);
 
+  // Closes the tap menu. A close right after it opened (within 450 ms) is really the second tap of
+  // a double tap, so open the drawing shortcut menu, as a double tap would (single chart only).
   // The radial opens on the FIRST tap of a chart double-tap, and its backdrop
   // then swallows the second tap before the WebView can see it. A dismissal
   // that arrives right after opening therefore IS the double-tap — surface the
@@ -3771,6 +4592,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }
   }, [closeChartTapMenu, hasChartDrawings, openDrawingQuickActionsSheet]);
 
+  // Locks or unlocks moving the chart up and down.
   const handleToggleVerticalScrollingLock = () => {
     closeChartTapMenu();
     const next = !isVerticalScrollingLocked;
@@ -3778,6 +4600,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     injectChartScript(`setVerticalScrollingLocked(${next});`);
   };
 
+  // Asks the chart page to scroll to the newest candle.
   const executeScrollToLastBar = useCallback(() => {
     injectChartScript(`
       try {
@@ -3790,6 +4613,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     `);
   }, [injectChartScript]);
 
+  // Tap menu action "scroll to last bar": close the menus, then scroll (in split mode, through the
+  // target panes).
   const handleScrollToLastBar = () => {
     runImmediateAction('chart.radial.scrollToLastBar', () => {
       hideActionSheet();
@@ -3800,6 +4625,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     });
   };
 
+  // Forgets the price range the user set by hand and asks the page to reset the price scale.
   const executeResetVerticalScale = useCallback(() => {
     chartManualPriceScaleRef.current = null;
     injectChartScript(`
@@ -3811,6 +4637,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     `);
   }, [injectChartScript]);
 
+  // Tap menu action "reset vertical scale".
   const handleResetVerticalScale = () => {
     runImmediateAction('chart.radial.resetVerticalScale', () => {
       hideActionSheet();
@@ -3821,6 +4648,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     });
   };
 
+  // Turns auto-scale on or off. Turning it on also forgets the price range set by hand.
   const handleToggleChartAutoScale = () => {
     runImmediateAction('chart.radial.toggleAutoScale', () => {
       hideActionSheet();
@@ -3834,6 +4662,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     });
   };
 
+  // Moves the one-click trading panel to the bottom or back.
   const handleToggleOneClickPanelAtBottom = () => {
     runImmediateAction('chart.radial.toggleOneClickPanelAtBottom', () => {
       hideActionSheet();
@@ -3842,6 +4671,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     });
   };
 
+  // Is a display switch on? Switches linked to "show on chart" read that setting instead.
   const getChartDisplayActionEnabled = useCallback(
     (key: keyof ChartDisplaySettings) => {
       const linkedShowOnChartKey = CHART_DISPLAY_TO_SHOW_ON_CHART_KEY[key];
@@ -3853,6 +4683,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     [chartDisplay, chartShowOnChart],
   );
 
+  // Flips a display switch from the menu. A linked "show on chart" setting is flipped too.
   const handleToggleChartDisplayAction = useCallback(
     (key: keyof ChartDisplaySettings) => {
       runImmediateAction(`chart.radial.toggleDisplay.${key}`, () => {
@@ -3875,12 +4706,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     ],
   );
 
+  // Is the "movable header" option on?
   // ── Movable symbol/OHLC header (3-dot menu opt-in) ──────────────────
   // Trade markers near the top of the chart can sit under the symbol
   // dropdown + OHLC readout. With the option enabled, holding the header
   // for a moment arms a drag so the trader can park it anywhere inside
   // the chart viewport. A plain tap still opens the symbol picker.
   const isSymbolHeaderMovable = chartDisplay.movableSymbolHeader === true;
+  // Header drag state: how far the header was moved, whether a drag is armed (after a long press),
+  // the drag start, the hold timer, the header size and height, and a short "ignore taps" time.
   const [chartSymbolHeaderOffset, setChartSymbolHeaderOffset] = useState({ x: 0, y: 0 });
   const [isChartSymbolHeaderDragArmed, setIsChartSymbolHeaderDragArmed] = useState(false);
   const chartSymbolHeaderOffsetRef = useRef({ x: 0, y: 0 });
@@ -3890,10 +4724,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   const chartSymbolHeaderSizeRef = useRef({ width: 0, height: 0 });
   const [chartSymbolHeaderHeight, setChartSymbolHeaderHeight] = useState(0);
   const chartSymbolHeaderTapSuppressUntilRef = useRef(0);
+  // Hold the header for 0.55 s to start a drag. The header's normal spot is 8 px from the left and
+  // 16 px from the top.
   const CHART_SYMBOL_HEADER_HOLD_MS = 550;
   const CHART_SYMBOL_HEADER_BASE_LEFT = 8;
   const CHART_SYMBOL_HEADER_BASE_TOP = 16;
 
+  // Stops the hold countdown.
   const clearChartSymbolHeaderHoldTimer = useCallback(() => {
     if (chartSymbolHeaderHoldTimerRef.current !== null) {
       clearTimeout(chartSymbolHeaderHoldTimerRef.current);
@@ -3901,8 +4738,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }
   }, []);
 
+  // Ends a drag (or a hold that did not become a drag).
   const disarmChartSymbolHeaderDrag = useCallback(() => {
     clearChartSymbolHeaderHoldTimer();
+    // A drag was armed: ignore taps for 0.4 s so lifting the finger does not open the symbol
+    // picker.
     if (chartSymbolHeaderDragArmedRef.current) {
       // Swallow the tap that ends a hold/drag so it cannot open the picker.
       chartSymbolHeaderTapSuppressUntilRef.current = Date.now() + 400;
@@ -3911,27 +4751,33 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     setIsChartSymbolHeaderDragArmed(false);
   }, [clearChartSymbolHeaderHoldTimer]);
 
+  // Moves the header, but keeps it inside the chart area.
   const applyChartSymbolHeaderOffset = useCallback((nextX: number, nextY: number) => {
     const bounds = chartTapMenuBoundsRef.current;
     const size = chartSymbolHeaderSizeRef.current;
     let x = nextX;
     let y = nextY;
+    // Limit left and right (only when both sizes are known).
     if (bounds.width > 0 && size.width > 0) {
       const minX = -CHART_SYMBOL_HEADER_BASE_LEFT;
       const maxX = Math.max(minX, bounds.width - size.width - CHART_SYMBOL_HEADER_BASE_LEFT);
       x = Math.min(maxX, Math.max(minX, x));
     }
+    // Limit top and bottom.
     if (bounds.height > 0 && size.height > 0) {
       const minY = -CHART_SYMBOL_HEADER_BASE_TOP;
       const maxY = Math.max(minY, bounds.height - size.height - CHART_SYMBOL_HEADER_BASE_TOP);
       y = Math.min(maxY, Math.max(minY, y));
     }
+    // Store the new position; redraw only if it changed.
     chartSymbolHeaderOffsetRef.current = { x, y };
     setChartSymbolHeaderOffset((current) => (
       current.x === x && current.y === y ? current : { x, y }
     ));
   }, []);
 
+  // The hold time has passed: the header can now be dragged. It shows this visually (bigger and
+  // dimmed); the chart screen never vibrates the phone.
   const armChartSymbolHeaderDrag = useCallback(() => {
     chartSymbolHeaderHoldTimerRef.current = null;
     chartSymbolHeaderDragArmedRef.current = true;
@@ -3940,6 +4786,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     setIsChartSymbolHeaderDragArmed(true);
   }, []);
 
+  // The option was turned off: end any drag and put the header back in its corner.
   useEffect(() => {
     if (!isSymbolHeaderMovable) {
       // Disabling the option parks the header back at its default corner.
@@ -3949,12 +4796,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }
   }, [disarmChartSymbolHeaderDrag, isSymbolHeaderMovable]);
 
+  // Touch handlers for dragging the header (only when the option is on). PanResponder is React
+  // Native's tool for following a finger.
   const chartSymbolHeaderPanHandlers = useMemo(() => {
     if (!isSymbolHeaderMovable) {
       return {};
     }
     return PanResponder.create({
       onStartShouldSetPanResponder: () => false,
+      // Each touch starts the hold countdown but does not take the touch, so a quick tap still
+      // opens the symbol picker.
       onStartShouldSetPanResponderCapture: () => {
         // Start (or restart) the hold countdown for this touch without
         // claiming it — a quick tap must keep opening the symbol picker.
@@ -3962,26 +4813,32 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         chartSymbolHeaderHoldTimerRef.current = setTimeout(armChartSymbolHeaderDrag, CHART_SYMBOL_HEADER_HOLD_MS);
         return false;
       },
+      // Take over the finger's movement only once the drag is armed.
       onMoveShouldSetPanResponder: () => chartSymbolHeaderDragArmedRef.current,
       onMoveShouldSetPanResponderCapture: (_event, gestureState) => {
         if (chartSymbolHeaderDragArmedRef.current) {
           return true;
         }
+        // The finger moved before the hold time ended: it is a normal swipe, so cancel the
+        // countdown.
         if (Math.abs(gestureState.dx) + Math.abs(gestureState.dy) > 12) {
           // Finger slid before the hold completed — normal press semantics.
           clearChartSymbolHeaderHoldTimer();
         }
         return false;
       },
+      // Drag starts: remember where the header was.
       onPanResponderGrant: () => {
         chartSymbolHeaderDragOriginRef.current = chartSymbolHeaderOffsetRef.current;
       },
+      // Follow the finger.
       onPanResponderMove: (_event, gestureState) => {
         applyChartSymbolHeaderOffset(
           chartSymbolHeaderDragOriginRef.current.x + gestureState.dx,
           chartSymbolHeaderDragOriginRef.current.y + gestureState.dy,
         );
       },
+      // Finger lifted: place the header there and end the drag.
       onPanResponderRelease: (_event, gestureState) => {
         applyChartSymbolHeaderOffset(
           chartSymbolHeaderDragOriginRef.current.x + gestureState.dx,
@@ -3989,6 +4846,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         );
         disarmChartSymbolHeaderDrag();
       },
+      // Another view took the touch: end the drag. Once dragging, the header never gives the touch
+      // away.
       onPanResponderTerminate: () => {
         disarmChartSymbolHeaderDrag();
       },
@@ -4002,7 +4861,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     isSymbolHeaderMovable,
   ]);
 
+  // Finger lifted from the header button.
   const handleChartSymbolHeaderPressOut = useCallback(() => {
+    // Lifted before the hold time: just stop the countdown. Otherwise end the drag.
     // The inner Pressable owns the touch until a drag steals it; its
     // press-out is the reliable "finger lifted before arming" signal.
     if (!chartSymbolHeaderDragArmedRef.current) {
@@ -4012,6 +4873,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }
   }, [clearChartSymbolHeaderHoldTimer, disarmChartSymbolHeaderDrag]);
 
+  // The sheet's push-down distance for each state (expanded, collapsed, hidden).
   const resolveChartTradeSheetTranslateY = useCallback(
     (mode: 'hidden' | 'collapsed' | 'expanded') => {
       if (mode === 'expanded') {
@@ -4029,6 +4891,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     ],
   );
 
+  // Puts the trade sheet fully away: off screen, mode "hidden", not shown. The next open starts
+  // from the collapsed position.
   const finalizeChartTradeSheetHide = useCallback(() => {
     chartTradeSheetLastVisibleOffsetRef.current = chartTradeSheetCollapsedTranslateY;
     chartTradeSheetDragStartY.value = chartTradeSheetCollapsedTranslateY;
@@ -4044,15 +4908,19 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartTradeSheetTranslateY,
   ]);
 
+  // After a drag, store where the sheet stopped. Near the collapsed position counts as
+  // "collapsed", anything higher as "expanded".
   const commitChartTradeSheetOffset = useCallback((offset: number) => {
     chartTradeSheetLastVisibleOffsetRef.current = offset;
     setChartTradeSheetMode(offset >= chartTradeSheetCollapsedTranslateY - 12 ? 'collapsed' : 'expanded');
   }, [chartTradeSheetCollapsedTranslateY]);
 
+  // Moves the trade sheet to a state: hidden, collapsed or expanded.
   const snapTradeSheet = useCallback((mode: 'hidden' | 'collapsed' | 'expanded', instant = false) => {
     const target = resolveChartTradeSheetTranslateY(mode);
     chartTradeSheetDragStartY.value = target;
 
+    // Instant (toolbar taps): jump straight to the final place with no animation.
     // Toolbar taps reveal the pre-mounted panel at its final position in the
     // same turn. Dragging and the expand control retain their existing motion.
     if (instant) {
@@ -4067,12 +4935,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
 
+    // Hide with a short slide (0.18 s). If the sheet is not shown anyway, just finish at once.
     if (mode === 'hidden') {
       if (!showChartTradeSheet) {
         finalizeChartTradeSheetHide();
         return;
       }
 
+      // When the slide ends, finish hiding. runOnJS calls back from the animation thread into the
+      // normal JavaScript thread.
       chartTradeSheetTranslateY.value = withTiming(target, { duration: 180 }, (finished) => {
         if (finished) {
           runOnJS(finalizeChartTradeSheetHide)();
@@ -4081,6 +4952,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
 
+    // Opening: the sheet is already built while the chart is focused, so just make it visible
+    // below the screen, then let it spring up.
     // Sheet is pre-mounted while Chart is focused — opening only flips
     // visibility + spring. Avoid an extra rAF so SL/TP lands in the press turn.
     if (!showChartTradeSheet) {
@@ -4088,6 +4961,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       setShowChartTradeSheet(true);
     }
 
+    // Spring animation to the target without overshoot.
     chartTradeSheetLastVisibleOffsetRef.current = target;
     setChartTradeSheetMode(mode);
     chartTradeSheetTranslateY.value = withSpring(target, {
@@ -4106,6 +4980,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     showChartTradeSheet,
   ]);
 
+  // Entry price for an order type: the default pending price, or the ask for a buy and the bid for
+  // a sell.
   const resolveChartTradeEntryPrice = useCallback((orderType: ChartOrderType) => {
     if (isPendingChartOrderType(orderType)) {
       return resolveDefaultPendingPrice(orderType);
@@ -4114,6 +4990,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     return roundTradePrice(side === 'buy' ? chartAsk : chartBid);
   }, [chartAsk, chartBid, resolveDefaultPendingPrice, roundTradePrice]);
 
+  // Fills the trade sheet with fresh prices for an order type: entry price, stop-limit price, SL,
+  // TP, expiration and comment.
   const resetChartTradePanelLevels = useCallback((
     orderType: ChartOrderType = chartTradeOrderType,
     options: Readonly<{
@@ -4121,27 +4999,36 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       positionTargetOverride?: typeof chartTradePositionStopTarget;
     }> = {},
   ) => {
+    // The position being edited: the one passed in, none for pending orders, else the selected
+    // one.
     const positionTarget = options.positionTargetOverride !== undefined
       ? options.positionTargetOverride
       : isPendingChartOrderType(orderType)
         ? null
         : resolveSingleChartPositionStopTarget();
+    // Use the position's side and open price, or the order type's side and a fresh entry price.
     const side = positionTarget?.side ?? getChartOrderSide(orderType);
     const entryPrice = positionTarget ? roundTradePrice(Number(positionTarget.openPrice)) : resolveChartTradeEntryPrice(orderType);
+    // Does the position already have an SL or TP?
     const positionSl = Number(positionTarget?.sl);
     const positionTp = Number(positionTarget?.tp);
     const hasPositionSl = Number.isFinite(positionSl) && positionSl > 0;
     const hasPositionTp = Number.isFinite(positionTp) && positionTp > 0;
+    // SL/TP drafts can only be turned on for market orders, and only when asked.
     const pending = isPendingChartOrderType(orderType);
     const enableProtectionDrafts = !pending && options.enableProtectionDrafts === true;
     setChartTradePrice(entryPrice);
     setChartTradeStopLimitPrice(
       resolveDefaultStopLimitPrice(orderType, entryPrice, chartStopLimitOffset, roundTradePrice),
     );
+    // SL and TP are on when asked for or when the position has them. Their prices are the
+    // position's values, or a visible starting distance from the entry. Pending orders start with
+    // none.
     setChartTradeSlEnabled(enableProtectionDrafts || hasPositionSl);
     setChartTradeTpEnabled(enableProtectionDrafts || hasPositionTp);
     setChartTradeSlPrice(pending ? 0 : hasPositionSl ? roundTradePrice(positionSl) : resolveChartVisibleStopPreviewPrice('sl', entryPrice, side));
     setChartTradeTpPrice(pending ? 0 : hasPositionTp ? roundTradePrice(positionTp) : resolveChartVisibleStopPreviewPrice('tp', entryPrice, side));
+    // Pending orders start as "good till cancelled" with no end date. The comment is cleared.
     if (pending) { setChartPendingTimeInForce('GTC'); setChartPendingExpiry(null); }
     setChartTradeComment('');
     setChartTradeCommentFocused(false);
@@ -4155,10 +5042,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     roundTradePrice,
   ]);
 
+  // The SL/TP toolbar button. The first tap opens the compact trade panel; a second tap closes it.
   const activateDirectChartProtection = useCallback(() => {
     const orderType: ChartOrderType = 'Market Execution';
     const nextSheetMode = resolveChartSltpToolbarTapMode(showChartTradeSheet);
 
+    // Second tap: close the panel, the tap menu and the lot editor, and hide the keyboard.
     if (nextSheetMode === 'hidden') {
       snapTradeSheet(nextSheetMode, true);
       closeChartTapMenu();
@@ -4172,6 +5061,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
 
+    // The panel was last used for a pending order: start a new Buy Limit draft.
     // Reopening a pending panel starts a fresh Buy Limit draft at the visible
     // chart center. A hidden Market Execution protection draft keeps its own
     // lifecycle and any SL/TP levels that the user already enabled.
@@ -4181,6 +5071,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         enableProtectionDrafts: false,
         positionTargetOverride: null,
       });
+    // No SL/TP draft yet: start a new one for a market order. It never attaches to an existing
+    // position, and no line appears until the user taps the SL or TP chip.
     } else if (!chartDirectProtectionActive) {
       // New market protection must never guess an existing same-symbol ticket
       // or create a guide before the user explicitly taps the SL or TP chip.
@@ -4197,13 +5089,17 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         enableProtectionDrafts: false,
         positionTargetOverride: null,
       });
+      // Make sure SL/TP lines are shown on the chart.
       setChartShowOnChartItem('slTpLevels', true);
       setChartDirectProtectionActive(true);
     }
+    // Show the panel at once.
     // Match MT5: first tap shows the compact panel over the app tab bar. A
     // second toolbar tap follows the early branch above and closes it.
     snapTradeSheet(nextSheetMode, true);
 
+    // Cleanup that can wait one frame: close the tap menu, the lot picker and editor, and the
+    // keyboard.
     const finalizeActivationWork = () => {
       closeChartTapMenu();
       setFooterLotPickerMode(null);
@@ -4214,6 +5110,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }
       Keyboard.dismiss();
     };
+    // Run it on the next frame, so the panel appears first. Without frames, run it right after.
     if (typeof globalThis.requestAnimationFrame === 'function') {
       globalThis.requestAnimationFrame(finalizeActivationWork);
     } else {
@@ -4233,14 +5130,18 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     snapTradeSheet,
   ]);
 
+  // Toolbar handler for the SL/TP button.
   const handleActivateDirectChartProtection = useCallback((
     confirmation: ChartWindowToolbarTargetConfirmation,
   ) => {
+    // Not logged in (for example just logged out): do nothing.
     // A retained toolbar callback must also respect logout before the UI paints.
     if (!hasTradingSession()) return;
+    // Remember which split pane owns this action.
     chartDirectProtectionOwnerPaneIdRef.current =
       resolveChartWindowCommandOwnerPaneId(confirmation);
     runImmediateAction('chart.sltp.direct', () => {
+      // The server does not support the trade panel yet: do nothing.
       // The panel provides pending entry independently of market SL/TP. It
       // reopens pending drafts or starts market protection without targeting
       // an existing same-symbol position; each trade action keeps its guard.
@@ -4252,20 +5153,27 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   }, [activateDirectChartProtection]);
 
 
+  // The user picked an order type tab in the trade sheet (Market Execution, Buy Limit, Sell Stop
+  // ...). runImmediateAction runs the work at once and records how fast it was.
   const handleChartTradeOrderTypeSelect = useCallback((orderType: ChartOrderType) => {
     runImmediateAction(`chart.tradeSheet.orderType.${orderType}`, () => {
+      // The server does not support this order type yet: ignore the tap.
       // Draft selection is independent from backend placement availability.
       if (isPendingOrderTypeBackendLocked(orderType)) {
         return;
       }
+      // Tapping the already chosen Market tab during an SL/TP draft does nothing, so an open
+      // position cannot take over the new-order draft.
       // Market Execution is already the active context for the toolbar SL/TP
       // flow. Treat a tap on that selected tab as a no-op so an existing
       // same-symbol position cannot take over the new-order draft.
       if (chartDirectProtectionActive && orderType === 'Market Execution') {
         return;
       }
+      // End any SL/TP draft and switch the type.
       clearChartDirectProtectionDraft();
       setChartTradeOrderType(orderType);
+      // Fill in fresh prices: entry, stop-limit, and starting SL and TP.
       const side = getChartOrderSide(orderType);
       const nextEntry = resolveChartTradeEntryPrice(orderType);
       setChartTradePrice(nextEntry);
@@ -4274,11 +5182,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       );
       setChartTradeSlPrice(resolveChartVisibleStopPreviewPrice('sl', nextEntry, side));
       setChartTradeTpPrice(resolveChartVisibleStopPreviewPrice('tp', nextEntry, side));
+      // Pending orders start with SL and TP off and "good till cancelled".
       if (isPendingChartOrderType(orderType)) {
         setChartTradeSlEnabled(false); setChartTradeSlPrice(0);
         setChartTradeTpEnabled(false); setChartTradeTpPrice(0);
         setChartPendingTimeInForce('GTC'); setChartPendingExpiry(null);
       }
+      // Keep the sheet where it is; only scroll its content back to the top.
       // Don't force-expand on tab switch — keep the sheet at its current
       // snap position so the tabs stay in place and only the content changes.
       // Reset the scroll position so the new tab's content starts at the top.
@@ -4295,6 +5205,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartTradeSheetScrollRef,
   ]);
 
+  // Sends new SL and TP prices for an existing open position to the server (after many checks).
+  // Returns true when the request was sent (or nothing had to change), false when it was blocked.
+  // onSettled runs when the request has finished.
   const commitChartPositionStopLevels = useCallback(
     (
       positionId: string | number,
@@ -4302,6 +5215,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       requestedTpRaw: number,
       onSettled?: () => void,
     ) => {
+      // A guest without a trading login: the login prompt is shown instead.
       if (requestOrrnnDemoTradeAuth({
         kind: 'position-action',
         symbol: chartSymbol,
@@ -4309,6 +5223,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       })) {
         return false;
       }
+      // The server does not support changing SL/TP yet: show "coming soon".
       if (isExistingPositionModifyBackendLocked()) {
         setTradeFeedback({
           visible: true,
@@ -4318,6 +5233,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         });
         return false;
       }
+      // No fresh live price: block the change, log it, and tell the user.
       const quoteAvailability = resolveSessionQuoteActionAvailability(chartLiveQuote, Date.now());
       if (!quoteAvailability.allowed) {
         recordBlockedPriceAction('chart_native_price_action', quoteAvailability);
@@ -4330,6 +5246,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         return false;
       }
 
+      // Take a snapshot of the current login session. If the user switches account later, the
+      // answer to this request is ignored.
       const sessionCapture = captureActiveBrokerSession();
       if (!sessionCapture) {
         return false;
@@ -4341,13 +5259,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       const isModifySessionCurrent = () =>
         isModifyPositionSessionKeyCurrent(modifySessionKey);
 
+      // Bad or zero values mean "no SL" or "no TP".
       const requestedSlCandidate =
         Number.isFinite(requestedSlRaw) && requestedSlRaw > 0 ? requestedSlRaw : 0;
       const requestedTpCandidate =
         Number.isFinite(requestedTpRaw) && requestedTpRaw > 0 ? requestedTpRaw : 0;
+      // Find the position in the newest list.
       const positionKey = String(positionId);
       const latestPositions = usePositionsState.getState().positions;
       const position = latestPositions.find((item) => String(item.id) === positionKey);
+      // The position is gone (closed): show an error.
       if (!position) {
         const feedback = createFrontendTradingError(
           'Position Not Found',
@@ -4356,6 +5277,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         setTradeFeedback({ visible: true, type: 'error', title: feedback.title, message: feedback.message });
         return false;
       }
+      // The server asked to wait before trying again for this ticket.
       const ticketMutationState = getModifyPositionTicketState(position.id);
       if ((ticketMutationState.retryAfterUntil ?? 0) > Date.now()) {
         setTradeFeedback({
@@ -4366,8 +5288,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         });
         return false;
       }
+      // The position's current SL and TP (0 = none).
       const previousSl = Number(position.sl) > 0 ? Number(position.sl) : 0;
       const previousTp = Number(position.tp) > 0 ? Number(position.tp) : 0;
+      // A new SL/TP price needs the broker's tick size to round it. Without it, refuse.
       if (
         !chartProtectionTickSize &&
         (
@@ -4387,6 +5311,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         });
         return false;
       }
+      // Round the new prices to the tick size. Without a tick size, keep the old values.
       const requestedSl = chartProtectionTickSize
         ? (requestedSlCandidate > 0 ? roundTradePrice(requestedSlCandidate) : 0)
         : (requestedSlCandidate > 0 ? previousSl : 0);
@@ -4394,9 +5319,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         ? (requestedTpCandidate > 0 ? roundTradePrice(requestedTpCandidate) : 0)
         : (requestedTpCandidate > 0 ? previousTp : 0);
 
+      // Check the levels against the price the position would close at: bid for a buy, ask for a
+      // sell.
       const validationReferencePrice = position.side === 'buy'
         ? quoteAvailability.bid
         : quoteAvailability.ask;
+      // Broker rules: the minimum distance from the price (stops level) and the "frozen" zone near
+      // the price where changes are not allowed (freeze level). Take the first error.
       const brokerLevelError = (['sl', 'tp'] as const).map(role => validatePositionLevelChange({
         side: position.side, role, proposed: role === 'sl' ? requestedSl : requestedTp,
         previous: role === 'sl' ? previousSl : previousTp, marketPrice: validationReferencePrice,
@@ -4407,6 +5336,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         setTradeFeedback({ visible: true, type: 'error', title: 'Invalid SL/TP', message: brokerLevelError });
         return false;
       }
+      // Side rules: for a buy the SL must be below and the TP above the price; the opposite for a
+      // sell.
       const validation = validateChartTradeProtectionLevels({
         side: position.side,
         entryPrice: validationReferencePrice,
@@ -4422,6 +5353,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         return false;
       }
 
+      // Investor (read-only) logins may not change SL/TP.
       // Investor (read-only) login: SL/TP line edits are not allowed.
       if (isActiveSessionInvestorReadOnly()) {
         const feedback = createFrontendTradingError(INVESTOR_READ_ONLY_TITLE, INVESTOR_READ_ONLY_MESSAGE);
@@ -4429,6 +5361,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         return false;
       }
 
+      // The position must belong to the account that is logged in now.
       if (
         !accountLogin ||
         String(accountLogin) !== sessionCapture.session.accountLogin ||
@@ -4442,11 +5375,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         return false;
       }
 
+      // Nothing changed: report success without asking the server.
       if (requestedSl === previousSl && requestedTp === previousTp) {
         onSettled?.();
         return true;
       }
 
+      // Send the change. A failure while sending shows the error.
       let submission: ReturnType<typeof submitModifyPosition>;
       try {
         submission = submitModifyPosition({
@@ -4469,18 +5404,22 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         return false;
       }
 
+      // Handle the server's final answer (ignored if the user switched account meanwhile).
       void submission
         .then((result) => {
           if (!isModifySessionCurrent()) {
             return;
           }
+          // Saved: refresh the account summary.
           if (result.status === 'saved') {
             void refetchAccountSummary();
             return;
           }
+          // A newer change replaced this one, or the session changed: say nothing.
           if (result.status === 'superseded' || result.status === 'session_changed') {
             return;
           }
+          // The server refused: show its reason.
           if (result.status === 'rejected' && result.error) {
             const feedback = classifyTradingError(result.error, { action: 'modify-position' });
             setTradeFeedback({
@@ -4491,6 +5430,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             });
             return;
           }
+          // Other outcomes: position gone, changed on another device, wait required, or unknown
+          // result.
           const message = result.status === 'position_unavailable'
             ? 'The selected position is no longer available in the latest broker position list.'
             : result.status === 'changed_elsewhere'
@@ -4505,6 +5446,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             message,
           });
         })
+        // Always tell the caller the request has finished.
         .finally(() => {
           if (isModifySessionCurrent()) {
             onSettled?.();
@@ -4525,6 +5467,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     ],
   );
 
+  // Sends the trade sheet's SL/TP for an existing position. Not used for pending orders.
   const commitChartTradeSheetStopsForPosition = useCallback(
     (position: typeof chartTradePositionStopTarget, nextSl: number, nextTp: number) => {
       if (!position || isPendingChartOrderType(chartTradeOrderType)) {
@@ -4535,9 +5478,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     [chartTradeOrderType, commitChartPositionStopLevels],
   );
 
+  // The "add SL/TP" button in the trade sheet: turn on both SL and TP lines.
   const handleEnableChartTradeStops = useCallback(() => {
     if (!hasTradingSession()) return;
     runImmediateAction('chart.tradeSheet.enableStops', () => {
+      // Is the SL/TP feature for this case blocked by the server? Then show "coming soon".
       const isDirectMarketProtection =
         chartDirectProtectionActive &&
         !isPendingChartOrderType(chartTradeOrderType);
@@ -4548,6 +5493,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         showChartProtectionCapabilityFeedback();
         return;
       }
+      // During an SL/TP draft for a new market order, SL and TP are turned on one by one with
+      // their own chips. Here just expand the sheet.
       // The toolbar Market Execution flow is intentionally controlled by the
       // individual SL and TP chips. Never let the combined legacy action turn
       // both guides on for this mode.
@@ -4555,10 +5502,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         snapTradeSheet('expanded');
         return;
       }
+      // The position to edit (none for pending orders).
       const positionTarget =
         isPendingChartOrderType(chartTradeOrderType)
           ? null
           : resolveSingleChartPositionStopTarget();
+      // Positions exist on this symbol but none is selected: ask the user to pick one first.
       if (
         !isPendingChartOrderType(chartTradeOrderType) &&
         chartMatchingPositionCandidates.length > 0 &&
@@ -4572,6 +5521,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         });
         return;
       }
+      // Editing a position needs the broker tick size.
       if (positionTarget && !chartProtectionTickSize) {
         setTradeFeedback({
           visible: true,
@@ -4581,18 +5531,23 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         });
         return;
       }
+      // The price SL and TP are measured from: the pending entry, the position's open price, or
+      // the current market price.
       const baseEntry = isPendingChartOrderType(chartTradeOrderType)
         ? pendingEntryPrice(normalizePendingOrderType(chartTradeOrderType) ?? '', chartTradePrice, chartTradeStopLimitPrice)
         : positionTarget
           ? roundTradePrice(Number(positionTarget.openPrice))
           : resolveChartTradeEntryPrice(chartTradeOrderType);
       const side = positionTarget?.side ?? getChartOrderSide(chartTradeOrderType);
+      // Keep SL and TP prices that are already set; otherwise start at a visible default distance.
       const nextSl = chartTradeSlEnabled && chartTradeSlPrice > 0
         ? chartTradeSlPrice
         : resolveChartVisibleStopPreviewPrice('sl', baseEntry, side);
       const nextTp = chartTradeTpEnabled && chartTradeTpPrice > 0
         ? chartTradeTpPrice
         : resolveChartVisibleStopPreviewPrice('tp', baseEntry, side);
+      // Turn both on, make sure the lines are shown, send them for a position, and expand the
+      // sheet.
       setChartTradeSlEnabled(true);
       setChartTradeSlPrice(nextSl);
       setChartTradeTpEnabled(true);
@@ -4624,22 +5579,33 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     snapTradeSheet,
   ]);
 
+  // Turns the SL (stop loss) or TP (take profit) switch in the trade sheet on or off. When a level
+  // is turned on it gets a sensible start price near the visible chart range. The change is also
+  // sent on for an existing position, if the sheet is editing one.
   const handleToggleChartTradeStopLevel = useCallback((kind: 'sl' | 'tp') => {
+    // Nothing to do when the user is not signed in to a trading account.
     if (!hasTradingSession()) return;
+    // "Direct" mode: the user started SL/TP from the chart toolbar for a new market order, so the
+    // levels belong to the new order and not to an open position.
     const isDirectMarketProtection =
       chartDirectProtectionActive &&
       !isPendingChartOrderType(chartTradeOrderType);
+    // Ask whether the server allows SL/TP for this kind of order right now.
     const protectionBackendLocked = isDirectMarketProtection
       ? isNewMarketOrderProtectionBackendLocked()
       : isChartTradeProtectionBackendLocked(chartTradeOrderType);
+    // SL/TP is not available yet for this case: show the "coming soon" message and stop.
     if (protectionBackendLocked) {
       showChartProtectionCapabilityFeedback();
       return;
     }
+    // The open position (trade) whose SL/TP we edit. Pending orders and direct mode have none.
     const positionTarget =
       isPendingChartOrderType(chartTradeOrderType) || isDirectMarketProtection
         ? null
         : resolveSingleChartPositionStopTarget();
+    // There are open positions on this symbol but the user has not picked one:
+    // ask them to pick the exact ticket first, so we never change the wrong trade.
     if (
       !isDirectMarketProtection &&
       !isPendingChartOrderType(chartTradeOrderType) &&
@@ -4654,7 +5620,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       });
       return;
     }
+    // True when this tap turns the level on (it was off before).
     const isEnabling = kind === 'sl' ? !chartTradeSlEnabled : !chartTradeTpEnabled;
+    // The broker has not sent the price step (tick size) for this symbol yet. Without it we cannot
+    // round the price correctly, so we wait.
     if (positionTarget && isEnabling && !chartProtectionTickSize) {
       setTradeFeedback({
         visible: true,
@@ -4664,22 +5633,31 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       });
       return;
     }
+    // The price the SL/TP is measured from: the pending order price, the position's open price, or
+    // the current market price for a new market order.
     const baseEntry = isPendingChartOrderType(chartTradeOrderType)
       ? pendingEntryPrice(normalizePendingOrderType(chartTradeOrderType) ?? '', chartTradePrice, chartTradeStopLimitPrice)
       : positionTarget
         ? roundTradePrice(Number(positionTarget.openPrice))
         : resolveChartTradeEntryPrice(chartTradeOrderType);
+    // Buy or sell decides on which side of the entry price SL and TP go.
     const side = positionTarget?.side ?? getChartOrderSide(chartTradeOrderType);
+    // A starting price for the level that is still inside the visible part of the chart.
     const nextPrice = resolveChartVisibleStopPreviewPrice(kind, baseEntry, side);
+    // Current SL and TP values; 0 means "not set".
     const currentSl = chartTradeSlEnabled && chartTradeSlPrice > 0 ? chartTradeSlPrice : 0;
     const currentTp = chartTradeTpEnabled && chartTradeTpPrice > 0 ? chartTradeTpPrice : 0;
 
+    // Stop loss switch.
     if (kind === 'sl') {
+      // SL was on: turn it off and send "no SL" while keeping the TP.
       if (chartTradeSlEnabled) {
         setChartTradeSlEnabled(false);
         commitChartTradeSheetStopsForPosition(positionTarget, 0, currentTp);
         return;
       }
+      // SL was off: turn it on at the start price, make sure SL/TP lines are shown on the chart,
+      // and send the new SL together with the current TP.
       setChartTradeSlEnabled(true);
       setChartTradeSlPrice(nextPrice);
       setChartShowOnChartItem('slTpLevels', true);
@@ -4687,15 +5665,18 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
 
+    // Take profit switch. TP was on: turn it off and keep the SL.
     if (chartTradeTpEnabled) {
       setChartTradeTpEnabled(false);
       commitChartTradeSheetStopsForPosition(positionTarget, currentSl, 0);
       return;
     }
+    // TP was off: turn it on at the start price, show the lines and send it with the current SL.
     setChartTradeTpEnabled(true);
     setChartTradeTpPrice(nextPrice);
     setChartShowOnChartItem('slTpLevels', true);
     commitChartTradeSheetStopsForPosition(positionTarget, currentSl, nextPrice);
+  // Inputs this handler reads. React makes a new copy of the handler when one of them changes.
   }, [
     chartStopOffset,
     chartDirectProtectionActive,
@@ -4717,11 +5698,17 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     setChartShowOnChartItem,
     showChartProtectionCapabilityFeedback,
   ]);
+  // Places a pending order (an order that waits until the price reaches a level, such as Buy Limit
+  // or Sell Stop) from the trade sheet. It checks everything first, then sends the order to the
+  // server and shows a small receipt popup with the result.
   const handleSubmitPendingTradeFromSheet = useCallback(() => {
+    // The server does not support this pending order type yet: do nothing.
     // Recheck placement availability before capturing the active trading session.
     if (isPendingOrderPlacementBackendLocked(chartTradeOrderType)) {
       return;
     }
+    // On the public demo market (user not signed in) this opens the sign-in prompt instead of
+    // trading. It returns true when it did that, and then we stop here.
     if (requestOrrnnDemoTradeAuth({
       kind: 'pending-order',
       symbol: chartSymbol,
@@ -4730,11 +5717,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     })) {
       return;
     }
+    // An order is already being sent: ignore double taps.
     if (chartPendingOrderSubmitting || chartPendingSubmitLockRef.current) {
       return;
     }
 
+    // The real work. It runs async (it waits for the server) so the tap itself returns at once.
     const submitPendingOrder = async () => {
+      // The sheet is set to a market order, not a pending one: show an error.
       if (!isPendingChartOrderType(chartTradeOrderType)) {
         const feedback = createFrontendTradingError(
           'Order Type Error',
@@ -4744,7 +5734,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         return;
       }
 
+      // Check that we have a fresh live price (bid/ask = sell/buy price) for this symbol.
       const currentQuoteAvailability = resolveSessionQuoteActionAvailability(chartLiveQuote, Date.now());
+      // The price is missing or too old (market closed, connection lost): record it and show
+      // "Market Data Unavailable".
       if (!currentQuoteAvailability.allowed) {
         recordBlockedPriceAction('chart_native_market_order', currentQuoteAvailability);
         const feedback = createFrontendTradingError(
@@ -4755,12 +5748,17 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         return;
       }
 
+      // Buy or sell, and the pending type in the server's naming (for example "buy_limit").
       const side = getChartOrderSide(chartTradeOrderType);
       const pendingType = normalizePendingOrderType(chartTradeOrderType);
+      // We still miss the symbol's price precision (digits) or minimum stop distance, so the price
+      // rules cannot be checked yet.
       if (!pendingPriceRulesReady({ digits: chartInstrumentMeta?.digits, stopsLevel: chartInstrumentMeta?.stopsLevel })) {
         handleChartTradeResult({ visible: true, type: 'error', title: 'Symbol Details Unavailable', message: 'Wait for the symbol price precision and stop distance to load.', side });
         return;
       }
+      // Check the pending price, the stop-limit price and SL/TP against the broker rules (right
+      // side of the market, far enough away, correct step). Returns an error text or nothing.
       const pendingError = pendingType ? validatePendingOrder({
         type: pendingType, price: roundTradePrice(chartTradePrice), priceLimit: roundTradePrice(chartTradeStopLimitPrice),
         sl: chartTradeSlEnabled ? roundTradePrice(chartTradeSlPrice) : null,
@@ -4768,16 +5766,21 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         bid: currentQuoteAvailability.bid, ask: currentQuoteAvailability.ask,
         digits: displayDecimals, tickSize: chartProtectionTickSize ?? undefined, stopsLevel: chartInstrumentMeta?.stopsLevel,
       }) : 'Select a pending order type.';
+      // A rule was broken: show the exact reason and stop.
       if (pendingError) {
         handleChartTradeResult({ visible: true, type: 'error', title: 'Invalid Pending Order', message: pendingError, side });
         return;
       }
+      // Work out when the order expires (GTC = good till cancelled, today, or a chosen date). A
+      // bad date throws an error, which we show to the user.
       let pendingExpiryValue: number | null;
       try { pendingExpiryValue = pendingExpiry(chartPendingTimeInForce, chartPendingExpiry); }
       catch (error) {
         handleChartTradeResult({ visible: true, type: 'error', title: 'Invalid Expiration', message: (error as Error).message, side });
         return;
       }
+      // A second, simpler check that the entry and stop-limit prices make sense against the
+      // current bid/ask.
       if (!isPendingChartTradeValid({
         orderType: chartTradeOrderType,
         entryPrice: chartTradePrice,
@@ -4794,6 +5797,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         return;
       }
 
+      // When the server supports SL/TP on pending orders, check the SL/TP levels too.
       const pendingProtectionBackendLocked = isPendingOrderProtectionBackendLocked();
       if (!pendingProtectionBackendLocked) {
         const protectionValidation = validateChartTradeProtectionLevels({
@@ -4805,6 +5809,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           tpPrice: chartTradeTpPrice,
           pointSize: chartProtectionTickSize ?? 0,
         });
+        // SL or TP is on the wrong side of the entry price or too close: show why.
         if (!protectionValidation.valid) {
           const feedback = createFrontendTradingError('Invalid SL/TP', protectionValidation.message);
           handleChartTradeResult({ visible: true, type: 'error', title: feedback.title, message: feedback.message, side });
@@ -4812,6 +5817,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         }
       }
 
+      // The user must be signed in (have an access token) to place orders.
       const accountState = useUserPreferences.getState();
       if (!accountState.accountDetails?.credentials?.accessToken) {
         const feedback = createFrontendTradingError(
@@ -4822,6 +5828,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         return;
       }
 
+      // Take a snapshot of the current broker session (which broker and account we trade on). If
+      // the user switches account while the request runs, we can tell the answer is old.
       const pendingOrderSessionCapture = captureActiveBrokerSession();
       if (!pendingOrderSessionCapture) {
         const feedback = createFrontendTradingError(
@@ -4831,12 +5839,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         handleChartTradeResult({ visible: true, type: 'error', title: feedback.title, message: feedback.message });
         return;
       }
+      // Small helper that answers "is that captured session still the active one?".
       const pendingOrderSessionProvenance = getActiveBrokerSessionProvenance(
         pendingOrderSessionCapture.session,
       );
       const isPendingOrderSessionCurrent = () =>
         isActiveBrokerSessionProvenanceCurrent(pendingOrderSessionProvenance);
 
+      // The trading account number. It must exist, match the captured session and the session must
+      // still be current; otherwise ask the user to choose an account.
       const tradingLogin = resolveTradingLogin();
       if (
         !tradingLogin ||
@@ -4851,6 +5862,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         return;
       }
 
+      // The lot size (volume) must be a positive number.
       const volume = Number(tradeVolume);
       if (!Number.isFinite(volume) || volume <= 0) {
         const feedback = createFrontendTradingError(
@@ -4861,6 +5873,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         return;
       }
 
+      // Build the request body for the server. Optional parts (stop-limit price, SL, TP, comment)
+      // are only added when they are set. The order type is sent in lower case with underscores,
+      // for example "buy_stop_limit".
       const trimmedComment = chartTradeComment.trim();
       const payload = {
         account_login: tradingLogin,
@@ -4872,9 +5887,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         tickSize: chartProtectionTickSize ?? undefined,
         time_in_force: chartPendingTimeInForce,
         expiry: pendingExpiryValue,
+        // Stop-limit price only for Stop Limit orders.
         ...(isStopLimitChartOrderType(chartTradeOrderType) && chartTradeStopLimitPrice > 0
           ? { stopLimitPrice: chartTradeStopLimitPrice }
           : {}),
+        // SL and TP only when they are on and the server supports them for pending orders.
         ...(!pendingProtectionBackendLocked && chartTradeSlEnabled && chartTradeSlPrice > 0
           ? { price_sl: chartTradeSlPrice }
           : {}),
@@ -4882,11 +5899,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           ? { price_tp: chartTradeTpPrice }
           : {}),
         ...(trimmedComment ? { comment: trimmedComment } : {}),
+        // Order type in server form, for example "Buy Limit" becomes "buy_limit".
         type: chartTradeOrderType.toLowerCase().replace(/\s+/g, '_'),
       };
 
+      // Lock against a second submit while this one is running.
       if (chartPendingSubmitLockRef.current) return;
       chartPendingSubmitLockRef.current = true;
+      // The small receipt row shown on the chart while the order is sent. Pending orders use
+      // negative ids so they never clash with market order receipts.
       const receipt: ChartTradeQueueEvent = {
         queueId: nextPendingReceiptIdRef.current--,
         status: 'pending',
@@ -4895,19 +5916,23 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         volume,
         chartWindowPaneId: chartWindows.activePane.id,
       };
+      // Updates the receipt row with the final result and shows the result message.
       const reportPendingResult = (feedback: TradeFeedbackState, status: 'placed' | 'failed' | 'unconfirmed') => {
         // Cleanup/unmount must not resurrect a receipt from an old chart.
         if (!chartTradeReceiptStackController.getSnapshot().some(row => row.queueId === receipt.queueId)) return;
         chartTradeReceiptStackController.applyEvent({ ...receipt, status, feedback });
         handleChartTradeResult(feedback, status === 'placed');
       };
+      // Send the order now, during the tap, then show the receipt and the busy state.
       try {
         // Start transport in this tap, then show the same compact popup as One Click.
         const request = ordersApi.placePendingOrder(payload);
         chartTradeReceiptStackController.applyEvent(receipt);
         setChartPendingOrderSubmitting(true);
         const data = await request;
+        // The user switched account or signed out meanwhile: ignore this old answer.
         if (!isPendingOrderSessionCurrent()) return;
+        // The server answered but says the order was rejected: turn that into a clear error.
         if (['rejected', 'failed', 'error'].includes((data.status ?? '').toLowerCase())) {
           const feedback = classifyTradingError(
             { status: 400, data: { message: data.comment || `Server returned status: ${data.status}` } },
@@ -4923,6 +5948,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           return;
         }
 
+        // Read the order ticket number and price from the answer, if the broker sent them. With a
+        // ticket we say "placed"; without one we say "submitted, not yet confirmed".
         const pendingOrderEvidence = resolveBrokerExecutionEvidence(data);
         const hasBrokerOrderTicket = pendingOrderEvidence.ticket !== undefined;
         reportPendingResult({
@@ -4937,6 +5964,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             : 'The broker accepted the request without returning an order ticket. Verify it in Orders before acting on it.',
           side,
           symbol: chartSymbol,
+          // Show the ticket number and price in the receipt only when the broker sent them.
           ...(pendingOrderEvidence.ticket !== undefined
             ? { ticket: String(pendingOrderEvidence.ticket) }
             : {}),
@@ -4945,19 +5973,26 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             : {}),
           volume,
         }, hasBrokerOrderTicket ? 'placed' : 'unconfirmed');
+        // Shrink the trade sheet after a successful submit.
         snapTradeSheet('collapsed');
+        // Reload orders, account summary and positions in the background. We do not wait for them,
+        // so the receipt is not delayed.
         // Account/chart reconciliation cannot delay the broker's placement receipt.
         void Promise.allSettled([
           refetchOrders(),
           refetchAccountSummary(),
           refreshPositions(String(tradingLogin)),
         ]);
+      // The request failed (network or server error). Turn it into a readable message. Secret
+      // values are removed from the raw server text before it is shown.
       } catch (error: any) {
         if (!isPendingOrderSessionCurrent()) return;
         const feedback = classifyTradingError(error, { action: 'place-order' });
         const rawMsg = redactSensitiveString(
           String(error?.response?.data?.message || error?.response?.data?.error || error?.data?.message || ''),
         );
+        // A clear rejection or rate limit counts as "failed". Anything else (for example a
+        // timeout) is "unconfirmed", because the order may still have reached the broker.
         reportPendingResult({
           visible: true,
           type: 'error',
@@ -4966,6 +6001,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           side,
         }, feedback.status !== 202 && (feedback.kind === 'backend-rejection' || feedback.kind === 'rate-limit')
           ? 'failed' : 'unconfirmed');
+      // Always release the lock and the busy state. If the session changed, drop the receipt.
       } finally {
         chartPendingSubmitLockRef.current = false;
         if (!isPendingOrderSessionCurrent()) chartTradeReceiptStackController.dismiss(receipt.queueId);
@@ -4973,9 +6009,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }
     };
 
+    // Start the submit right away; the wrapper only measures how fast the tap was handled.
     runImmediateAction('chart.tradeSheet.pending.submit', () => {
       void submitPendingOrder();
     });
+  // Values the submit handler reads; it is rebuilt when one of them changes.
   }, [
     chartLiveQuote,
     chartTradeReceiptStackController,
@@ -5004,12 +6042,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     snapTradeSheet,
     tradeVolume,
   ]);
+  // Switches the trade sheet between its small (collapsed) and full (expanded) size.
   const handleToggleChartTradeSheetMode = useCallback(() => {
     snapTradeSheet(chartTradeSheetMode === 'expanded' ? 'collapsed' : 'expanded');
   }, [chartTradeSheetMode, snapTradeSheet]);
+  // The choices in the "Expiration" menu of a pending order: GTC (good till cancelled), Today,
+  // Date and Time, or Date. useMemo keeps the list until the colour or language changes.
   const chartTradeExpirationActions = useMemo(
     () => [
       {
+        // Each row: an icon, a translated label, and the choice it saves when tapped.
         icon: <Ionicons name="infinite-outline" size={20} color={TEXT_MUTED} />,
         label: t('GTC'),
         onPress: () => setChartTradeExpiration('GTC'),
@@ -5032,11 +6074,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     ],
     [TEXT_MUTED, t],
   );
+  // Opens the expiration menu. First it closes the lot picker, leaves the comment box and hides
+  // the keyboard so nothing covers the menu.
   const handleOpenChartExpirationMenu = useCallback(() => {
     runImmediateAction('chart.tradeSheet.expiration.open', () => {
       setFooterLotPickerMode(null);
       setChartTradeCommentFocused(false);
       Keyboard.dismiss();
+      // Show the menu in the plain MT5 style, with icons, opened instantly.
       showChartActionSheet({
         presentation: 'mt5Plain',
         showActionIcons: true,
@@ -5047,6 +6092,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       });
     });
   }, [chartTradeExpirationActions, showChartActionSheet]);
+  // The user tapped the comment box: open the sheet fully so the box is visible, then focus it.
   const handleFocusChartTradeComment = useCallback(() => {
     runImmediateAction('chart.tradeSheet.comment.focus', () => {
       if (chartTradeSheetMode !== 'expanded') {
@@ -5055,12 +6101,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       setChartTradeCommentFocused(true);
     });
   }, [chartTradeSheetMode, snapTradeSheet]);
+  // The comment box lost focus.
   const handleBlurChartTradeComment = useCallback(() => {
+    // The user pressed "done" on the keyboard; the submit handler takes care of it.
     if (chartTradeCommentSubmitIntentRef.current) {
       chartTradeCommentSubmitIntentRef.current = false;
       return;
     }
 
+    // Android can drop focus by itself when the sheet moves. While the sheet is open we put the
+    // focus back on the next frame, so the keyboard does not close by surprise.
     if (Platform.OS === 'android' && showChartTradeSheet) {
       requestAnimationFrame(() => {
         chartTradeCommentInputRef.current?.focus();
@@ -5068,8 +6118,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
 
+    // Normal case: the comment box is no longer active.
     setChartTradeCommentFocused(false);
   }, [showChartTradeSheet]);
+  // The user pressed "done" in the order comment box: remove extra spaces, leave the box and hide
+  // the keyboard.
   const handleSubmitChartTradeComment = useCallback(() => {
     chartTradeCommentSubmitIntentRef.current = false;
     const nextComment = chartTradeComment.trim();
@@ -5079,15 +6132,21 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     setChartTradeCommentFocused(false);
     Keyboard.dismiss();
   }, [chartTradeComment]);
+  // Called just before the keyboard "done" is handled, so the blur handler knows the focus loss
+  // was on purpose and does not grab the focus back.
   const handlePrepareChartTradeCommentSubmit = useCallback(() => {
     chartTradeCommentSubmitIntentRef.current = true;
   }, []);
+  // Saves what the user types in the comment box. The server allows at most 50 characters.
   const handleChangeChartTradeComment = useCallback((text: string) => {
     setChartTradeComment(text.slice(0, 50));
   }, []);
+  // Remembers how far the trade sheet content is scrolled (used by the sheet drag gesture).
   const handleChartTradeSheetScroll = useCallback((offsetY: number) => {
     chartTradeSheetScrollOffsetRef.current = offsetY;
   }, []);
+  // Opens the +/- stepper editor for the lot size (volume). If the user was typing a lot, that
+  // text is saved first so the stepper starts from it.
   const handleOpenChartTradeVolumeStepper = useCallback(() => {
     setChartTradeVolumeInputFocused(false);
     const nextDraft = resolveFooterLotCommitDraftValue({
@@ -5099,58 +6158,75 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }
     runImmediateAction('chart.tradeSheet.stepper.volume', () => setChartStepperEditor({ kind: 'volume' }));
   }, [chartTradeVolumeDraft, updateTradeVolume]);
+  // The user tapped the lot text box: fill it with the current lot, nicely formatted.
   const handleFocusChartTradeVolumeInput = useCallback(() => {
     setChartTradeVolumeDraftValue(formatTradeVolume(tradeVolume, tradeVolumeBounds));
     setChartTradeVolumeInputFocused(true);
   }, [setChartTradeVolumeDraftValue, tradeVolume, tradeVolumeBounds]);
+  // While typing, keep only characters that can form a lot number.
   const handleChartTradeVolumeDraftChange = useCallback((text: string) => {
     setChartTradeVolumeDraftValue(sanitizeTradeVolumeDraft(text));
   }, [setChartTradeVolumeDraftValue]);
+  // Saves the typed lot as the real trade volume. The text from the input event wins over the
+  // remembered draft when given.
   const commitChartTradeVolumeDraft = useCallback((draftOverride?: string) => {
     const nextDraft = resolveFooterLotCommitDraftValue({
       draftOverride,
       draftRef: chartTradeVolumeDraftRef.current,
       currentDraft: chartTradeVolumeDraft,
     });
+    // The box was left empty: put the last saved lot back in the box instead.
     if (!nextDraft.trim()) {
       const latestVolume = useUserPreferences.getState().tradeVolume;
       setChartTradeVolumeDraftValue(formatTradeVolume(latestVolume, tradeVolumeBounds));
       return;
     }
+    // Store the lot; it is rounded to the broker's allowed step and range.
     updateTradeVolume(nextDraft);
   }, [chartTradeVolumeDraft, setChartTradeVolumeDraftValue, tradeVolumeBounds, updateTradeVolume]);
+  // The lot box lost focus: save it and leave edit mode.
   const handleBlurChartTradeVolumeDraft = useCallback(() => {
     commitChartTradeVolumeDraft();
     setChartTradeVolumeInputFocused(false);
   }, [commitChartTradeVolumeDraft]);
+  // Editing ended (for example the keyboard closed): save the final text.
   const handleEndChartTradeVolumeDraft = useCallback((event: TextInputCommitEvent) => {
     commitChartTradeVolumeDraft(event.nativeEvent.text);
   }, [commitChartTradeVolumeDraft]);
+  // Keyboard "done" in the lot box: save and leave edit mode.
   const handleSubmitChartTradeVolumeDraft = useCallback((event?: TextInputCommitEvent) => {
     commitChartTradeVolumeDraft(event?.nativeEvent.text);
     setChartTradeVolumeInputFocused(false);
   }, [commitChartTradeVolumeDraft]);
+  // Open the +/- editor for the pending order price.
   const handleOpenChartTradePriceStepper = useCallback(() => {
     runImmediateAction('chart.tradeSheet.stepper.price', () => setChartStepperEditor({ kind: 'price' }));
   }, []);
+  // Open the +/- editor for the stop-limit price (the limit price used by Stop Limit orders).
   const handleOpenChartTradeStopLimitPriceStepper = useCallback(() => {
     runImmediateAction('chart.tradeSheet.stepper.stopLimitPrice', () => setChartStepperEditor({ kind: 'stopLimitPrice' }));
   }, []);
+  // Choose how SL/TP are shown: as a price, as a distance in pips, or as money.
   const handleSelectChartTradeStopUnit = useCallback((unit: 'Price' | 'Pips' | 'Currency') => {
     runImmediateAction(`chart.tradeSheet.stopUnit.${unit}`, () => setChartTradeStopUnit(unit));
   }, []);
+  // Opens the +/- editor for SL or TP. When that level is not set yet, it first gets a start price
+  // near the entry, so the editor does not open at zero.
   const handleOpenChartTradeStopStepper = useCallback((kind: 'sl' | 'tp') => {
     if (!hasTradingSession()) return;
     const enabled = kind === 'sl' ? chartTradeSlEnabled : chartTradeTpEnabled;
     const currentPrice = kind === 'sl' ? chartTradeSlPrice : chartTradeTpPrice;
+    // The level is off or has no valid price yet: work out a start price.
     if (!enabled || !Number.isFinite(currentPrice) || currentPrice <= 0) {
       const isDirectMarketProtection =
         chartDirectProtectionActive &&
         !isPendingChartOrderType(chartTradeOrderType);
+      // The open position being edited, if any (none for pending orders and direct mode).
       const positionTarget =
         isPendingChartOrderType(chartTradeOrderType) || isDirectMarketProtection
           ? null
           : resolveSingleChartPositionStopTarget();
+      // Measure from the pending price, the position's open price or the market price.
       const baseEntry = isPendingChartOrderType(chartTradeOrderType)
         ? pendingEntryPrice(normalizePendingOrderType(chartTradeOrderType) ?? '', chartTradePrice, chartTradeStopLimitPrice)
         : positionTarget
@@ -5158,12 +6234,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           : resolveChartTradeEntryPrice(chartTradeOrderType);
       const side = positionTarget?.side ?? getChartOrderSide(chartTradeOrderType);
       const nextPrice = resolveChartVisibleStopPreviewPrice(kind, baseEntry, side);
+      // Put the start price into the SL or TP field.
       if (kind === 'sl') {
         setChartTradeSlPrice(nextPrice);
       } else {
         setChartTradeTpPrice(nextPrice);
       }
     }
+    // Now open the editor.
     runImmediateAction(`chart.tradeSheet.stepper.${kind}`, () => setChartStepperEditor({ kind }));
   }, [
     chartDirectProtectionActive,
@@ -5179,25 +6257,31 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     resolveSingleChartPositionStopTarget,
     roundTradePrice,
   ]);
+  // Small wrappers so the SL and TP buttons each get a ready-made handler.
   const handleOpenChartTradeSlStepper = useCallback(() => {
     handleOpenChartTradeStopStepper('sl');
   }, [handleOpenChartTradeStopStepper]);
   const handleOpenChartTradeTpStepper = useCallback(() => {
     handleOpenChartTradeStopStepper('tp');
   }, [handleOpenChartTradeStopStepper]);
+  // The small - and + buttons next to SL or TP. Each tap moves the level one price step down (-1)
+  // or up (+1).
   const handleStepChartTradeStopLevel = useCallback((kind: 'sl' | 'tp', direction: -1 | 1) => {
     if (!hasTradingSession()) return;
     const isDirectMarketProtection =
       chartDirectProtectionActive &&
       !isPendingChartOrderType(chartTradeOrderType);
+    // The open position being edited, if any.
     const positionTarget =
       isPendingChartOrderType(chartTradeOrderType) || isDirectMarketProtection
         ? null
         : resolveSingleChartPositionStopTarget();
     const enabled = kind === 'sl' ? chartTradeSlEnabled : chartTradeTpEnabled;
     const currentPrice = kind === 'sl' ? chartTradeSlPrice : chartTradeTpPrice;
+    // Size of one step: the broker tick size, or 10 points, or 0.1 as a last fallback.
     const step = chartProtectionTickSize > 0 ? chartProtectionTickSize : (chartPointSize > 0 ? chartPointSize * 10 : 0.1);
     let nextPrice: number;
+    // The level was not set: the first tap places it at a start price near the entry.
     if (!enabled || !Number.isFinite(currentPrice) || currentPrice <= 0) {
       const baseEntry = isPendingChartOrderType(chartTradeOrderType)
         ? pendingEntryPrice(normalizePendingOrderType(chartTradeOrderType) ?? '', chartTradePrice, chartTradeStopLimitPrice)
@@ -5206,11 +6290,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           : resolveChartTradeEntryPrice(chartTradeOrderType);
       const side = positionTarget?.side ?? getChartOrderSide(chartTradeOrderType);
       nextPrice = resolveChartVisibleStopPreviewPrice(kind, baseEntry, side);
+    // The level was set: move it one step, but never below one step (prices stay positive).
     } else {
       nextPrice = roundTradePrice(Math.max(step, currentPrice + direction * step));
     }
+    // No usable price could be found: do nothing.
     if (!Number.isFinite(nextPrice) || nextPrice <= 0) return;
+    // Make sure SL/TP lines are visible on the chart so the user sees the change.
     setChartShowOnChartItem('slTpLevels', true);
+    // Turn the SL on with the new price. For an open position, also send the change (with the
+    // current TP) to the server.
     if (kind === 'sl') {
       setChartTradeSlEnabled(true);
       setChartTradeSlPrice(nextPrice);
@@ -5218,6 +6307,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         const currentTp = chartTradeTpEnabled && chartTradeTpPrice > 0 ? chartTradeTpPrice : 0;
         commitChartTradeSheetStopsForPosition(positionTarget, nextPrice, currentTp);
       }
+    // Same for TP (sent together with the current SL).
     } else {
       setChartTradeTpEnabled(true);
       setChartTradeTpPrice(nextPrice);
@@ -5226,6 +6316,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         commitChartTradeSheetStopsForPosition(positionTarget, currentSl, nextPrice);
       }
     }
+  // Inputs of the step handler; it is rebuilt when one of them changes.
   }, [
     chartDirectProtectionActive,
     chartPointSize,
@@ -5244,30 +6335,38 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     roundTradePrice,
     setChartShowOnChartItem,
   ]);
+  // Called when the user confirms a value in the +/- stepper editor. What it changes depends on
+  // which field the editor was opened for.
   const handleCommitChartStepperValue = useCallback((next: number) => {
     const kind = chartStepperEditor?.kind;
+    // Pending order price: round it to the price step and keep it if it is positive.
     if (kind === 'price') {
       const nextPrice = roundTradePrice(next);
       if (Number.isFinite(nextPrice) && nextPrice > 0) setChartTradePrice(nextPrice);
       return;
     }
+    // Stop-limit price: same rule.
     if (kind === 'stopLimitPrice') {
       const nextPrice = roundTradePrice(next);
       if (Number.isFinite(nextPrice) && nextPrice > 0) setChartTradeStopLimitPrice(nextPrice);
       return;
     }
+    // Lot size: stored through the normal volume rules (step and limits).
     if (kind === 'volume') {
       updateTradeVolume(next);
       return;
     }
+    // No editor is open: nothing to save.
     if (kind !== 'sl' && kind !== 'tp') {
       return;
     }
 
+    // SL or TP: round the price and ignore zero or invalid numbers.
     const nextPrice = roundTradePrice(next);
     if (!Number.isFinite(nextPrice) || nextPrice <= 0) {
       return;
     }
+    // Find which trade the level belongs to: a new order (direct or pending) or an open position.
     const isDirectMarketProtection =
       chartDirectProtectionActive &&
       !isPendingChartOrderType(chartTradeOrderType);
@@ -5275,6 +6374,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       isPendingChartOrderType(chartTradeOrderType) || isDirectMarketProtection
         ? null
         : resolveSingleChartPositionStopTarget();
+    // Several positions exist on this symbol but none is picked: ask the user to pick one.
     if (
       !isDirectMarketProtection &&
       !isPendingChartOrderType(chartTradeOrderType) &&
@@ -5290,9 +6390,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
 
+    // Current SL/TP (0 = not set). The level not being edited is sent unchanged.
     const currentSl = chartTradeSlEnabled && chartTradeSlPrice > 0 ? chartTradeSlPrice : 0;
     const currentTp = chartTradeTpEnabled && chartTradeTpPrice > 0 ? chartTradeTpPrice : 0;
     setChartShowOnChartItem('slTpLevels', true);
+    // Save the new SL (or TP below) and send it on for the position when there is one.
     if (kind === 'sl') {
       setChartTradeSlEnabled(true);
       setChartTradeSlPrice(nextPrice);
@@ -5302,6 +6404,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     setChartTradeTpEnabled(true);
     setChartTradeTpPrice(nextPrice);
     commitChartTradeSheetStopsForPosition(positionTarget, currentSl, nextPrice);
+  // Inputs of the stepper save handler; it is rebuilt when one of them changes.
   }, [
     chartDirectProtectionActive,
     chartMatchingPositionCandidates.length,
@@ -5317,24 +6420,32 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     setChartShowOnChartItem,
     updateTradeVolume,
   ]);
+  // Lock buttons next to SL and TP. A locked level does not move when the entry moves.
   const handleToggleChartTradeSlLock = useCallback(() => {
     runImmediateAction('chart.tradeSheet.sl.lockToggle', () => setChartTradeSlLocked((value) => !value));
   }, []);
   const handleToggleChartTradeTpLock = useCallback(() => {
     runImmediateAction('chart.tradeSheet.tp.lockToggle', () => setChartTradeTpLocked((value) => !value));
   }, []);
+  // Listens to the phone keyboard opening and closing. The chart needs the keyboard height to move
+  // the lot box and the trade row above the keyboard. useEffect runs after drawing; the function
+  // it returns removes the listeners.
   useEffect(() => {
+    // iOS tells us before the keyboard moves ("will"); Android only tells us after ("did").
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    // iOS-only helper that animates layout changes together with the keyboard.
     const scheduleKeyboardLayoutAnimation =
       (Keyboard as typeof Keyboard & { scheduleLayoutAnimation?: (event: unknown) => void }).scheduleLayoutAnimation;
 
+    // The keyboard is opening.
     const showSub = Keyboard.addListener(showEvent, (event) => {
       // Let the keyboard layout animation run on iOS so keyboard-driven resize glides.
       // On Android, keyboardDidShow fires after the IME transition completes.
       if (Platform.OS === 'ios') {
         scheduleKeyboardLayoutAnimation?.(event);
       }
+      // Is the keyboard used by a pop-up sheet (for example the symbol search)?
       // When a global action sheet (e.g. the symbol picker's search field) owns
       // the keyboard, stop here. The chart's own keyboardVisibleHeight reflow +
       // dock-offset remeasure run on the same frame the sheet resizes to clear
@@ -5344,14 +6455,18 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         isChartSymbolPickerSheetActive() ||
         ui.actionSheet !== null ||
         (ui.actionSheetScope != null && ui.scopedActionSheets[ui.actionSheetScope] !== null);
+      // Then the sheet handles it and the chart must not move its own layout.
       if (actionSheetOwnsKeyboard) {
         return;
       }
+      // Remember the keyboard height and its top edge on the screen.
       const nextHeight = Math.max(0, event.endCoordinates.height);
       keyboardFrameRef.current = {
         height: nextHeight,
         screenY: typeof event.endCoordinates.screenY === 'number' ? event.endCoordinates.screenY : null,
       };
+      // Save the height, then measure where the trade row sits and work out how far it must move
+      // up to sit just above the keyboard.
       setKeyboardVisibleHeight(nextHeight);
       measureKeyboardDockAnchors(() => {
         setFooterLotEditorOpening(false);
@@ -5359,6 +6474,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       });
     });
 
+    // The keyboard is closing: reset the height and the offset so the layout goes back.
     const hideSub = Keyboard.addListener(hideEvent, (event) => {
       if (event && Platform.OS === 'ios') {
         scheduleKeyboardLayoutAnimation?.(event);
@@ -5369,12 +6485,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       setFooterLotEditorOpening(false);
     });
 
+    // Remove both listeners when the screen goes away.
     return () => {
       showSub.remove();
       hideSub.remove();
     };
   }, [measureKeyboardDockAnchors, recomputeKeyboardDockOffset]);
+  // When the comment box should have focus and the trade sheet is open, focus it. It waits two
+  // frames so the sheet has finished its layout first.
   useEffect(() => {
+    // Comment box not active or sheet closed: nothing to do.
     if (!chartTradeCommentFocused || !showChartTradeSheet) {
       return;
     }
@@ -5386,40 +6506,51 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     return () => cancelAnimationFrame(frame);
   }, [chartTradeCommentFocused, showChartTradeSheet]);
 
+  // Puts the keyboard focus into the footer lot box (the lot field between Sell and Buy at the
+  // bottom of the chart) when the user starts editing it. Android sometimes ignores the first
+  // focus call, so it tries again up to 8 times, 80 ms apart.
   useEffect(() => {
+    // Only when the footer lot editor is active and the trade sheet is closed.
     if (!footerLotEditorFocused || showChartTradeSheet) {
       return;
     }
+    // State for the retry loop. "cancelled" stops it when the effect is cleaned up.
     let cancelled = false;
     let frame: number | null = null;
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
     let attempts = 0;
     const maxAttempts = 8;
 
+    // One focus attempt.
     const focusLotInput = () => {
       if (cancelled) {
         return;
       }
 
       const input = footerLotEditorInputRef.current;
+      // Already focused: just read the keyboard size and stop.
       if (input?.isFocused?.()) {
         syncKeyboardHeightFromMetrics();
         return;
       }
 
+      // Try to focus and read the keyboard size.
       attempts += 1;
       input?.focus();
       syncKeyboardHeightFromMetrics();
 
+      // Still not focused: try again a bit later.
       if (attempts < maxAttempts && !input?.isFocused?.()) {
         timeoutId = setTimeout(focusLotInput, 80);
       }
     };
 
+    // First attempt after two frames, when the editor is on the screen.
     frame = requestAnimationFrame(() => {
       requestAnimationFrame(focusLotInput);
     });
 
+    // Stop all pending retries.
     return () => {
       cancelled = true;
       if (frame !== null) {
@@ -5430,6 +6561,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }
     };
   }, [footerLotEditorFocused, showChartTradeSheet, syncKeyboardHeightFromMetrics]);
+  // Android: the "opening" state of the footer lot editor ends once the screen has resized for the
+  // keyboard.
   useEffect(() => {
     if (
       Platform.OS !== 'android' ||
@@ -5443,7 +6576,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       setFooterLotEditorOpening(false);
     }
   }, [androidFooterHostResizedForKeyboard, footerLotEditorOpening, showChartTradeSheet]);
+  // Android: after the lot box gets focus, keep measuring every frame until the keyboard is really
+  // visible (up to 24 frames). The keyboard events can come late on some phones.
   useEffect(() => {
+    // Only on Android, while the footer lot editor is active, the sheet is closed and the trade
+    // row has not been moved above the keyboard yet.
     if (
       Platform.OS !== 'android' ||
       !footerLotEditorFocused ||
@@ -5453,10 +6590,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
 
+    // Retry loop state.
     let cancelled = false;
     let rafId: number | null = null;
     let attempts = 0;
 
+    // Measure the layout and keyboard; stop when the keyboard shows or after 24 tries.
     const syncUntilKeyboardVisible = () => {
       if (cancelled) {
         return;
@@ -5473,6 +6612,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       });
     };
 
+    // Start on the next frame; stop the loop on cleanup.
     rafId = requestAnimationFrame(syncUntilKeyboardVisible);
 
     return () => {
@@ -5482,7 +6622,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }
     };
   }, [footerLotEditorFocused, keyboardDockOffset, measureKeyboardDockAnchors, showChartTradeSheet, syncKeyboardHeightFromMetrics]);
+  // Android: once the keyboard is up, keep re-measuring for up to 16 frames until the trade row
+  // position stops changing (the keyboard animation may still be running).
   useEffect(() => {
+    // Only on Android with the footer lot editor active, the sheet closed and a keyboard that is
+    // already visible and has moved the row.
     if (
       Platform.OS !== 'android' ||
       !footerLotEditorFocused ||
@@ -5493,10 +6637,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
 
+    // Retry loop state.
     let cancelled = false;
     let rafId: number | null = null;
     let attempts = 0;
 
+    // Measure again until the offset is settled or the try limit is reached.
     const syncUntilDockSettles = () => {
       if (cancelled) {
         return;
@@ -5513,6 +6659,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       });
     };
 
+    // Start on the next frame; stop the loop on cleanup.
     rafId = requestAnimationFrame(syncUntilDockSettles);
 
     return () => {
@@ -5529,6 +6676,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     showChartTradeSheet,
     syncKeyboardHeightFromMetrics,
   ]);
+  // While editing the footer lot, keep the chart page scrolled to the top so the lot row does not
+  // jump when the keyboard height changes.
   // Do not auto-abort lot editing just because keyboard metrics are briefly 0.
   // That race closed the editor (and hid Sell/Lot/Buy) right as the keyboard
   // was opening. Commit only via blur/submit/chart-tap/finishFooterLotEditor.
@@ -5544,17 +6693,22 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     return () => cancelAnimationFrame(frame);
   }, [footerLotEditorFocused, keyboardVisibleHeight, showChartTradeSheet]);
 
+  // Opening the trade sheet closes the footer lot editor and picker; closing the sheet clears the
+  // comment focus state.
   useEffect(() => {
+    // Sheet opened: close the footer lot tools so only one editor is active.
     if (showChartTradeSheet) {
       setFooterLotPickerMode(null);
       setFooterLotEditorFocused(false);
       setFooterLotEditorOpening(false);
       return;
     }
+    // Sheet closed: the comment box is no longer active.
     setChartTradeCommentFocused(false);
     chartTradeCommentSubmitIntentRef.current = false;
   }, [showChartTradeSheet]);
 
+  // Every time the trade sheet opens, scroll its content back to the top.
   useEffect(() => {
     if (!showChartTradeSheet) {
       return;
@@ -5566,7 +6720,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     return () => cancelAnimationFrame(frame);
   }, [showChartTradeSheet]);
 
+  // Places the trade sheet at the right height when it is shown or hidden. The sheet slides up and
+  // down by changing its vertical offset (translateY):
+  // a bigger offset means lower on the screen.
   useEffect(() => {
+    // Sheet hidden: move it fully off the bottom and reset the remembered position to "collapsed"
+    // for the next time it opens.
     if (!showChartTradeSheet || chartTradeSheetMode === 'hidden') {
       chartTradeSheetLastVisibleOffsetRef.current = chartTradeSheetCollapsedTranslateY;
       chartTradeSheetTranslateY.value = chartTradeSheetHiddenTranslateY;
@@ -5574,10 +6733,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
 
+    // Sheet shown: return to where the user left it, kept between fully expanded and collapsed.
     const nextTranslateY = Math.min(
       chartTradeSheetCollapsedTranslateY,
       Math.max(chartTradeSheetExpandedTranslateY, chartTradeSheetLastVisibleOffsetRef.current),
     );
+    // Move the sheet there and use it as the start point of the next drag.
     chartTradeSheetTranslateY.value = nextTranslateY;
     chartTradeSheetDragStartY.value = nextTranslateY;
   }, [
@@ -5591,20 +6752,27 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     showChartTradeSheet,
   ]);
 
+  // Animated style that moves the trade sheet up and down. It runs on the UI thread (Reanimated),
+  // so dragging stays smooth even when JavaScript is busy.
   const chartTradeSheetAnimatedStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: chartTradeSheetTranslateY.value }],
   }));
 
+  // Drag gesture on the trade sheet header: the user can pull the sheet up, push it down, or swipe
+  // it away. The callbacks inside run on the UI thread.
   const chartTradeSheetDragGesture = useMemo(
     () =>
       Gesture.Pan()
         // Slightly larger activation so body ScrollView vertical scrolls are
         // not stolen by the sheet-drag pan on the header region.
         .activeOffsetY([-10, 10])
+        // A mostly sideways move is not a sheet drag.
         .failOffsetX([-20, 20])
+        // Finger down: remember where the sheet was.
         .onBegin(() => {
           chartTradeSheetDragStartY.value = chartTradeSheetTranslateY.value;
         })
+        // Finger moves: follow the finger, but never above fully expanded or below fully hidden.
         .onUpdate((event) => {
           chartTradeSheetTranslateY.value = Math.min(
             chartTradeSheetHiddenTranslateY,
@@ -5614,8 +6782,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             ),
           );
         })
+        // Finger lifted: decide where the sheet stops.
         .onEnd((event) => {
           const current = chartTradeSheetTranslateY.value;
+          // Dragged clearly below the collapsed size, or flicked down fast: close the sheet.
+          // runOnJS calls the normal JavaScript function from the UI thread.
           const hideOffsetThreshold = chartTradeSheetCollapsedTranslateY + 24;
 
           if (
@@ -5626,6 +6797,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             return;
           }
 
+          // Otherwise stay at the dragged height, kept between expanded and collapsed.
           // Preserve the exact visible height chosen by the drag. Only the
           // narrow below-collapsed dismissal band settles back to collapsed.
           const restingOffset = Math.min(
@@ -5633,15 +6805,19 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             Math.max(chartTradeSheetExpandedTranslateY, current),
           );
 
+          // Settle there with a short spring animation that does not overshoot.
           chartTradeSheetTranslateY.value = withSpring(restingOffset, {
             damping: 30,
             stiffness: 320,
             mass: 0.7,
             overshootClamping: true,
           });
+          // Remember the new place and tell the screen if the sheet now counts as collapsed or
+          // expanded.
           chartTradeSheetDragStartY.value = restingOffset;
           runOnJS(commitChartTradeSheetOffset)(restingOffset);
         })
+        // Gesture over (also when cancelled): the next drag starts from the current place.
         .onFinalize(() => {
           chartTradeSheetDragStartY.value = chartTradeSheetTranslateY.value;
         }),
@@ -5656,27 +6832,38 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     ],
   );
 
+  // Facts about the order the trade sheet is building right now. A pending order (Buy Limit, Sell
+  // Stop, ...) also shows a preview line on the chart.
   const isPendingChartOrder = isPendingChartOrderType(chartTradeOrderType);
   const chartPendingPreviewActive = showChartTradeSheet && isPendingChartOrder;
   // Keep one stable sheet shell across Market Execution and every pending tab.
   // Only the order-specific content should change when the user switches tabs.
   const useMtPendingTradeSheetLayout = false;
+  // Stop Limit orders have a second price (the limit price).
   const isStopLimitChartOrder = isStopLimitChartOrderType(chartTradeOrderType);
   // Keep auxiliary order metadata visible on every chart trade tab so
   // Market Execution and all pending-order variants share one consistent form.
   const showChartTradeExpiration = true;
   const showChartTradeComment = true;
+  // Buy or sell side of the order type.
   const chartTradeSheetSide = getChartOrderSide(chartTradeOrderType);
+  // Price the order would open at: the pending price, or the live ask for a buy and the live bid
+  // for a sell (buy at ask, sell at bid).
   const chartTradeEntryPrice = isPendingChartOrder
     ? pendingEntryPrice(normalizePendingOrderType(chartTradeOrderType) ?? '', chartTradePrice, chartTradeStopLimitPrice)
     : chartTradeSheetSide === 'buy'
       ? chartAsk
       : chartBid;
+  // Can the server take SL/TP on a new market order yet?
   const newMarketOrderProtectionBackendLocked =
     isNewMarketOrderProtectionBackendLocked();
+  // SL/TP editing is blocked when signed out, or when the server does not support it for this kind
+  // of order.
   const chartProtectionBackendLocked = !isLoggedIn || (chartDirectProtectionActive
     ? newMarketOrderProtectionBackendLocked
     : isChartTradeProtectionBackendLocked(chartTradeOrderType));
+  // In direct mode (SL/TP chosen on the chart for the next market order), these are the SL and TP
+  // to attach to that order. Otherwise they are left out.
   const directMarketStopLossPrice =
     chartDirectProtectionActive &&
       !newMarketOrderProtectionBackendLocked &&
@@ -5689,9 +6876,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       chartTradeTpEnabled
       ? chartTradeTpPrice
       : undefined;
+  // Id of the current direct SL/TP draft, so an old order result can be matched to it.
   const directMarketProtectionDraftId = chartDirectProtectionActive
     ? chartProtectionDraftIdRef.current ?? undefined
     : undefined;
+  // Checks if the SL and TP in the sheet are on the correct side of the entry and far enough away.
+  // When SL/TP is blocked, there is nothing to check, so it counts as valid.
   const chartTradeProtectionValidation = useMemo(() => (
     chartProtectionBackendLocked
       ? { valid: true as const, message: '' as const }
@@ -5714,18 +6904,25 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartTradeTpEnabled,
     chartTradeTpPrice,
   ]);
+  // Whether the "Place" button for a pending order is on. It is kept "stable" so it does not blink
+  // on and off with every small price tick near the limit.
   const [stablePendingTradePlaceButtonEnabled, setStablePendingTradePlaceButtonEnabled] = useState(true);
   const pendingTradeValidationConfigKeyRef = useRef<string | null>(null);
 
+  // Recalculates the stable on/off state of the pending "Place" button when prices change.
   useEffect(() => {
+    // Market order: the pending check does not apply, so reset it.
     if (!isPendingChartOrder) {
       pendingTradeValidationConfigKeyRef.current = null;
       setStablePendingTradePlaceButtonEnabled(true);
       return;
     }
 
+    // When the user changed the order (type or prices), start fresh from the plain check. When
+    // only the market moved, the previous state is kept unless the change is clear.
     const nextConfigKey = `${chartTradeOrderType}:${chartTradePrice}:${chartTradeStopLimitPrice}`;
     const shouldResetFromRawValidity = pendingTradeValidationConfigKeyRef.current !== nextConfigKey;
+    // Plain check: is the pending price on the allowed side of bid/ask and far enough away?
     const rawValidity = isPendingChartTradeValid({
       orderType: chartTradeOrderType,
       entryPrice: chartTradePrice,
@@ -5736,6 +6933,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       minDistance: pendingMinimumDistance({ digits: displayDecimals, stopsLevel: chartInstrumentMeta?.stopsLevel }),
     });
 
+    // Apply the stable rule (with a small tolerance) on top of the previous state.
     setStablePendingTradePlaceButtonEnabled((previouslyEnabled) =>
       resolveStablePendingChartTradeEnabled({
         orderType: chartTradeOrderType,
@@ -5749,6 +6947,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }),
     );
 
+    // Remember which order setup this result belongs to.
     pendingTradeValidationConfigKeyRef.current = nextConfigKey;
   }, [
     chartPendingLiveAsk,
@@ -5762,6 +6961,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartInstrumentMeta?.stopsLevel,
   ]);
 
+  // The pending "Place" button is greyed out when: the server does not support the type, an order
+  // is being sent, there is no fresh price, the price is not valid, or SL/TP are wrong.
   const disablePendingTradePlaceButton = isPendingChartOrder
     ? isPendingOrderPlacementBackendLocked(chartTradeOrderType)
     || chartPendingOrderSubmitting
@@ -5769,24 +6970,32 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     || !stablePendingTradePlaceButtonEnabled
     || !chartTradeProtectionValidation.valid
     : false;
+  // Main button colour: blue for buy, the sell colour (red) for sell.
   const chartTradeCtaColor = chartTradeSheetSide === 'buy' ? BLUE : T.trading.sell.primary;
+  // Rough margin (money the broker holds while the trade is open) for 1 lot:
+  // contract size times price divided by the account leverage (100 if unknown).
   const chartTradeMarginPerLot = useMemo(() => {
     const leverage = accountSummary?.leverage || 100;
     const contractSize = getChartTradeContractSize(chartSymbol);
     const referencePrice = chartTradeEntryPrice > 0 ? chartTradeEntryPrice : chartAsk;
+    // No price yet: we cannot estimate.
     if (!Number.isFinite(referencePrice) || referencePrice <= 0) {
       return 0;
     }
     return (contractSize * referencePrice) / leverage;
   }, [accountSummary?.leverage, chartAsk, chartSymbol, chartTradeEntryPrice]);
+  // Rough margin for the chosen lot size.
   const chartTradeMarginEstimate = useMemo(() => {
     if (!Number.isFinite(chartTradeMarginPerLot) || chartTradeMarginPerLot <= 0) {
       return 0;
     }
     return tradeVolume * chartTradeMarginPerLot;
   }, [chartTradeMarginPerLot, tradeVolume]);
+  // The user drags a preview line of the new order on the chart (entry, stop-limit, SL or TP).
+  // This saves the dragged price in the trade sheet.
   const applyChartTradePreviewDragPrice = useCallback(
     (dragKey: ChartTradePreviewDragKey, rawPrice: number) => {
+      // Ignore it when neither the trade sheet nor direct SL/TP mode is open, or the price is bad.
       if (
         (!showChartTradeSheet && !chartDirectProtectionActive) ||
         !Number.isFinite(rawPrice) ||
@@ -5795,30 +7004,37 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         return;
       }
 
+      // Round to the symbol's price step.
       const nextPrice = roundTradePrice(rawPrice);
       if (!Number.isFinite(nextPrice) || nextPrice <= 0) {
         return;
       }
 
+      // Which line was dragged. Each case only applies when that line makes sense right now, and
+      // only saves when the value really changed (to avoid needless redraws).
       switch (dragKey) {
+        // Entry line: only pending orders have a movable entry price.
         case 'entry':
           if (!isPendingChartOrder) {
             return;
           }
           setChartTradePrice((current) => (current === nextPrice ? current : nextPrice));
           return;
+        // Stop-limit line: only for Stop Limit orders.
         case 'stopLimit':
           if (!isStopLimitChartOrder) {
             return;
           }
           setChartTradeStopLimitPrice((current) => (current === nextPrice ? current : nextPrice));
           return;
+        // SL line: only when SL is turned on.
         case 'sl':
           if (!chartTradeSlEnabled) {
             return;
           }
           setChartTradeSlPrice((current) => (current === nextPrice ? current : nextPrice));
           return;
+        // TP line: only when TP is turned on.
         case 'tp':
           if (!chartTradeTpEnabled) {
             return;
@@ -5837,19 +7053,28 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       showChartTradeSheet,
     ],
   );
+  // Latest copies of the drag previews and of the selected position, kept in refs so the callbacks
+  // below always read current values without being rebuilt.
   const chartPositionStopPreviewValuesRef = useRef(chartPositionStopDragPreviews);
   chartPositionStopPreviewValuesRef.current = chartPositionStopDragPreviews;
   const chartPositionStopSelectionRef = useRef({ id: String(chartTradePositionStopTarget?.id ?? ''), symbol: chartSymbol });
   chartPositionStopSelectionRef.current = { id: String(chartTradePositionStopTarget?.id ?? ''), symbol: chartSymbol };
+  // Removes the temporary "being dragged" price of an open position's SL or TP line. If an
+  // expected price is given, it only removes it when it still matches, so a newer drag of the same
+  // line is not wiped out by an older request finishing.
   const clearChartPositionStopDragPreview = useCallback((
     dragKey: string,
     expectedPrice?: number,
   ) => {
+    // A newer drag replaced this one: keep it.
     const currentPrice = chartPositionStopPreviewValuesRef.current[dragKey];
     if (expectedPrice !== undefined && currentPrice !== expectedPrice) return;
+    // Drop the preview from the ref copy.
     const remainingPreviews = { ...chartPositionStopPreviewValuesRef.current };
     delete remainingPreviews[dragKey];
     chartPositionStopPreviewValuesRef.current = remainingPreviews;
+    // If this position is the one shown in the trade sheet, put its real broker SL/TP back into
+    // the sheet fields (the drag did not stick or has finished).
     const target = parseChartPositionStopDragKey(dragKey);
     if (target && chartPositionStopSelectionRef.current.id === target.positionId) {
       const position = usePositionsState.getState().positions.find(row => String(row.id) === target.positionId);
@@ -5859,6 +7084,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         else { setChartTradeTpPrice(brokerLevel); setChartTradeTpEnabled(brokerLevel > 0); }
       }
     }
+    // Remove the preview from screen state too, with the same "newer drag wins" rule.
     setChartPositionStopDragPreviews((current) => {
       if (!Object.prototype.hasOwnProperty.call(current, dragKey)) {
         return current;
@@ -5876,17 +7102,22 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return next;
     });
   }, []);
+  // The user let go of an open position's SL or TP line after dragging it. Sends the new level to
+  // the server; the other level stays as it is.
   const commitChartPositionStopDrag = useCallback(
     (target: ChartPositionStopDragTarget, rawPrice: number) => {
       const dragKey = buildChartPositionStopDragKey(target.positionId, target.kind);
       const nextPrice = roundTradePrice(rawPrice);
+      // Bad price: just drop the preview.
       if (!Number.isFinite(nextPrice) || nextPrice <= 0) {
         clearChartPositionStopDragPreview(dragKey);
         return;
       }
 
+      // Find the position again from the latest data; it may have been closed meanwhile.
       const latestPositions = usePositionsState.getState().positions;
       const position = latestPositions.find((item) => String(item.id) === target.positionId);
+      // The position is gone: tell the user and drop the preview.
       if (!position) {
         const feedback = createFrontendTradingError(
           'Position Not Found',
@@ -5897,10 +7128,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         return;
       }
 
+      // Keep the level that was not dragged, change the dragged one.
       const previousSl = Number(position.sl) > 0 ? Number(position.sl) : 0;
       const previousTp = Number(position.tp) > 0 ? Number(position.tp) : 0;
       const requestedSl = target.kind === 'sl' ? nextPrice : previousSl;
       const requestedTp = target.kind === 'tp' ? nextPrice : previousTp;
+      // Send the change. When the request finishes, the preview is removed and the real level from
+      // the broker shows. If the request was not even started, remove it now.
       const accepted = commitChartPositionStopLevels(
         position.id,
         requestedSl,
@@ -5918,12 +7152,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       roundTradePrice,
     ],
   );
+  // Handles drag messages from the chart WebView for an open position's SL or TP line. Returns
+  // true when the message was about such a line (handled here), false otherwise.
   const handleChartPositionStopDragMessage = useCallback(
     (msg: any) => {
+      // Not a position SL/TP drag: let other handlers take it.
       const target = parseChartPositionStopDragKey(msg?.dragKey);
       if (!target) {
         return false;
       }
+      // Changing positions is not allowed now: swallow the message and change nothing.
       // A stale WebView payload may still contain a position drag key from
       // before a broker/capability transition. Consume it without changing
       // local state or reaching the mutation path while modification is locked.
@@ -5931,6 +7169,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         return true;
       }
 
+      // Drag started: close direct SL/TP mode and the tap menu, and select this position in the
+      // trade sheet.
       if (msg?.phase === 'start') {
         clearChartDirectProtectionDraft();
         closeChartTapMenu();
@@ -5940,19 +7180,23 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }
 
       const phase = msg?.phase;
+      // Drag cancelled: drop the preview.
       if (phase === 'cancel') {
         clearChartPositionStopDragPreview(buildChartPositionStopDragKey(target.positionId, target.kind));
         return true;
       }
+      // Unknown phase: ignore.
       if (phase !== 'start' && phase !== 'move' && phase !== 'end') {
         return true;
       }
 
+      // Ignore messages without a valid price.
       const nextPrice = typeof msg?.price === 'number' ? msg.price : NaN;
       if (!Number.isFinite(nextPrice) || nextPrice <= 0) {
         return true;
       }
 
+      // Store the rounded price as the preview, so the line and label show it while dragging.
       const roundedNextPrice = roundTradePrice(nextPrice);
       const dragPreviewKey = buildChartPositionStopDragKey(
         target.positionId,
@@ -5965,6 +7209,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       ));
       chartPositionStopPreviewValuesRef.current = { ...chartPositionStopPreviewValuesRef.current, [dragPreviewKey]: roundedNextPrice };
 
+      // If the trade sheet shows this position, update its SL/TP field live as well.
       if (String(chartTradePositionStopTarget?.id) === target.positionId) {
         if (target.kind === 'sl') {
           setChartTradeSlEnabled(true);
@@ -5975,6 +7220,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         }
       }
 
+      // Finger lifted: send the new level to the server.
       if (phase === 'end') {
         commitChartPositionStopDrag(target, nextPrice);
       }
@@ -5993,20 +7239,26 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       selectedChartPositionTicket,
     ],
   );
+  // Handles drag messages from the chart WebView for the preview lines of a new order (entry,
+  // stop-limit, SL, TP).
   const handleChartTradePreviewDragMessage = useCallback(
     (msg: any) => {
       const dragKey = msg?.dragKey;
+      // Not one of our lines: ignore.
       if (dragKey !== 'entry' && dragKey !== 'stopLimit' && dragKey !== 'sl' && dragKey !== 'tp') {
         return;
       }
+      // SL/TP cannot be used right now: ignore SL/TP drags.
       if ((dragKey === 'sl' || dragKey === 'tp') && chartProtectionBackendLocked) {
         return;
       }
 
+      // A drag starts: close the tap menu so it does not cover the line.
       if (msg?.phase === 'start') {
         closeChartTapMenu();
       }
 
+      // Ignore bad prices and unknown phases, then save the dragged price.
       const nextPrice = typeof msg?.price === 'number' ? msg.price : NaN;
       if (!Number.isFinite(nextPrice) || nextPrice <= 0) {
         return;
@@ -6021,8 +7273,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     },
     [applyChartTradePreviewDragPrice, chartProtectionBackendLocked, closeChartTapMenu],
   );
+  // Free margin and balance of the account. The server may send names in camelCase or snake_case,
+  // so both are read. The live balance wins when we have it.
   const accountFreeMargin = Number((accountSummary as any)?.freeMargin ?? (accountSummary as any)?.free_margin ?? 0);
   const accountBalance = Number(liveAccountBalance > 0 ? liveAccountBalance : ((accountSummary as any)?.balance ?? 0));
+  // Largest lot size the free margin allows, and the same number as display text.
   const chartTradeMaxVolume = useMemo(
     () => resolveMaxTradeVolumeForMargin(accountFreeMargin, chartTradeMarginPerLot, tradeVolumeBounds),
     [accountFreeMargin, chartTradeMarginPerLot, tradeVolumeBounds],
@@ -6031,23 +7286,28 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     () => (chartTradeMaxVolume > 0 ? formatLooseTradeVolumeLabel(chartTradeMaxVolume, tradeVolumeBounds) : '0'),
     [chartTradeMaxVolume, tradeVolumeBounds],
   );
+  // Fixed switches: the floating comment editor is turned off, so it has no offset.
   // The comment editor is always inline inside the trade sheet ScrollView.
   // No floating/detached comment editor – the ScrollView auto-scrolls to
   // keep the focused TextInput visible, and keyboard compensation keeps
   // the trade sheet at its full height on Android.
   const showFloatingChartTradeCommentEditor = false;
   const floatingChartTradeCommentOffset = 0;
+  // Trade sheet open and a text box or keyboard is active: freeze the sheet host height.
   // Freeze host/viewport height while the lot keyboard or trade sheet inputs
   // are active so the horizontal candle chart does not blink/shrink on either
   // platform (Android adjustResize + iOS keyboard layout animation).
   const shouldFreezeChartTradeSheetHostHeight =
     showChartTradeSheet &&
     (chartTradeCommentFocused || footerLotEditorFocused || keyboardVisibleHeight > 0);
+  // Footer lot editor in use (or keyboard up) with the sheet closed: freeze the chart size.
   const shouldFreezeFooterLotChartViewport =
     !showChartTradeSheet &&
     (footerLotEditorFocused || footerLotEditorOpening || keyboardVisibleHeight > 0);
+  // Either case means: do not resize the chart while the keyboard comes and goes.
   const shouldFreezeChartViewportResize =
     shouldFreezeChartTradeSheetHostHeight || shouldFreezeFooterLotChartViewport;
+  // Fixed height for the sheet layer while frozen; 0 means "fill the parent as normal".
   // When the keyboard is visible and the freeze is active, give the overlay
   // layer an explicit fixed height equal to the frozen host height. This
   // makes the layer independent of parent bounds (which shrink due to
@@ -6057,12 +7317,17 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     shouldFreezeChartTradeSheetHostHeight && chartTradeSheetPresentationHostHeight > 0
       ? chartTradeSheetPresentationHostHeight
       : 0;
+  // No extra space is kept for a footer dock under the sheet.
   const chartTradeSheetFooterDockReserve = 0;
+  // Space at the bottom of the sheet content: safe area (phone edge or home bar), plus room for
+  // the keyboard when it is open.
   const chartTradeSheetContentBottomPadding = (
     safeInsets.bottom +
     chartTradeSheetFooterDockReserve +
     (keyboardInset > 0 ? keyboardInset + 16 : 14)
   );
+  // Where the floating footer trade row (Sell / lot / Buy) goes while the lot keyboard is open:
+  // whether to mount it, whether it is visible, and how far above the keyboard it sits.
   const {
     shouldMountFloatingFooterTradeRow,
     isFloatingFooterTradeRowVisible,
@@ -6076,24 +7341,32 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     keyboardDockOffset,
     keyboardResizesHost: androidFooterHostResizedForKeyboard,
   });
+  // Hide the bottom tab bar while the user types a comment in the trade sheet.
   const shouldHideChartTabBarForInlineInput = shouldHideChartTabBarForTradeInput({
     showChartTradeSheet,
     chartTradeCommentFocused,
   });
+  // Animated empty space that keeps room for the floating trade row, so the chart under it does
+  // not jump. A shared value lives on the UI thread and can be animated there.
   const floatingFooterTradeReserveHeight = useSharedValue(0);
   const floatingFooterTradeReserveAnimatedStyle = useAnimatedStyle(() => ({
     minHeight: floatingFooterTradeReserveHeight.value,
   }));
+  // While the footer lot editor is in use, keep the chart area at its last measured height.
   const frozenFooterLotChartViewportStyle =
     shouldFreezeFooterLotChartViewport && chartTapMenuBounds.height > 0
       ? { minHeight: chartTapMenuBounds.height }
       : null;
+  // Account currency, used for money values (USD when unknown).
   const accountCurrency = accountSummary?.currency || 'USD';
+  // The volume field can show the lot size or the margin needed in money. This picks the text and
+  // the small mode label for it.
   const isChartTradeMarginMode = chartTradeVolumeDisplayMode === 'margin';
   const chartTradeVolumePrimaryDisplay = isChartTradeMarginMode
     ? `${fmt.price(chartTradeMarginEstimate)} ${accountCurrency}`
     : passiveLotDisplay;
   const chartTradeVolumeModeLabel = isChartTradeMarginMode ? 'Margin' : 'Lots';
+  // Tap on the mode label: switch between "Lots" and "Margin". The choice is saved.
   const handleToggleChartTradeVolumeDisplayMode = useCallback(() => {
     runImmediateAction('chart.tradeSheet.volumeDisplay.toggle', () => {
       const nextMode: ChartTradeVolumeDisplayMode =
@@ -6103,6 +7376,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       setChartTradeVolumeDisplayMode(nextMode);
     });
   }, [chartTradeVolumeDisplayMode, setChartTradeVolumeDisplayMode]);
+  // Units offered for SL/TP. Market orders get Price and Pips; pending orders also get Currency.
   const chartTradeStopUnitOptions = useMemo(() => {
     if (!isPendingChartOrder) {
       return [
@@ -6117,17 +7391,21 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       { key: 'Currency' as const, label: 'Currency' },
     ];
   }, [isPendingChartOrder]);
+  // If the user switches to a market order while "Currency" was chosen, fall back to Price.
   useEffect(() => {
     if (!isPendingChartOrder && chartTradeStopUnit === 'Currency') {
       setChartTradeStopUnit('Price');
     }
   }, [chartTradeStopUnit, isPendingChartOrder]);
+  // If the comment field is hidden, also clear its focus state.
   useEffect(() => {
     if (!showChartTradeComment) {
       setChartTradeCommentFocused(false);
       chartTradeCommentSubmitIntentRef.current = false;
     }
   }, [showChartTradeComment]);
+  // Tell the app layout that a text input on the chart is active, so it can hide the tab bar. On
+  // cleanup (or screen exit) this is turned off again.
   // When expiration visibility toggles off (e.g. order type changed), no need
   // to call hideActionSheet() — the global sheet manages its own lifecycle.
   useEffect(() => {
@@ -6136,12 +7414,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       setChartInlineInputActive(false);
     };
   }, [setChartInlineInputActive, shouldHideChartTabBarForInlineInput]);
+  // Tell the app layout how far to lift the tab bar for the keyboard (0 on cleanup).
   useEffect(() => {
     setChartTabBarKeyboardLift(chartTabBarKeyboardLift);
     return () => {
       setChartTabBarKeyboardLift(0);
     };
   }, [chartTabBarKeyboardLift, setChartTabBarKeyboardLift]);
+  // Grow or shrink the reserved space for the floating trade row with a short animation.
   useEffect(() => {
     floatingFooterTradeReserveHeight.value = withTiming(
       isFloatingFooterTradeRowVisible ? CHART_TRADE_INLINE_FOOTER_FALLBACK_HEIGHT : 0,
@@ -6150,15 +7430,20 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       },
     );
   }, [floatingFooterTradeReserveHeight, isFloatingFooterTradeRowVisible]);
+  // Show the new order's preview lines (entry, SL, TP) on the chart when the trade sheet or direct
+  // SL/TP mode is open.
   const showChartTradePreviewLinesOnChart = shouldShowChartTradePreviewOnChart({
     showChartTradeSheet,
     chartTradeSheetMode,
     directProtectionActive: chartDirectProtectionActive,
   });
+  // Whether the sheet's header row is shown for the current sheet size.
   const showChartTradeSheetHeader = shouldShowChartTradeSheetHeader({
     chartTradeSheetMode,
   });
+  // SL/TP text labels follow the same rule as the preview lines.
   const showChartTradeStopLabelsOnChart = showChartTradePreviewLinesOnChart;
+  // Text on the pending entry line, for example "BUY LIMIT 0.10" (type and lot size).
   const chartTradePreviewEntryLabel = useMemo(() => {
     if (!showChartTradePreviewLinesOnChart || !isPendingChartOrder) {
       return '';
@@ -6166,30 +7451,41 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
     return `${chartTradeOrderType.toUpperCase()} ${formatTradeVolume(tradeVolume, tradeVolumeBounds)}`.trim();
   }, [chartTradeOrderType, isPendingChartOrder, showChartTradePreviewLinesOnChart, tradeVolume, tradeVolumeBounds]);
+  // Builds the preview lines for the order being prepared in the trade sheet. These lines are sent
+  // to the chart WebView and drawn on top of the candles. The user can drag them.
   const chartTradePreviewLines = useMemo<ChartOverlayPriceLine[]>(() => {
+    // No preview wanted: no lines.
     if (!showChartTradePreviewLinesOnChart) {
       return [];
     }
 
+    // No valid entry price yet (for example no live price): draw nothing.
     const entryPrice = chartTradeEntryPrice;
     if (!Number.isFinite(entryPrice) || entryPrice <= 0) {
       return [];
     }
 
     const previewLines: ChartOverlayPriceLine[] = [];
+    // Entry line colour: sell colour for sell orders, blue for buy orders.
     const pendingEntryColor = chartTradeSheetSide === 'sell'
       ? T.trading.sell.primary
       : BLUE;
+    // When an open position is selected (and we are not in direct mode), the SL/TP preview belongs
+    // to that position.
     const previewPositionTarget = chartDirectProtectionActive
       ? null
       : chartTradePositionStopTarget;
     const previewSide = previewPositionTarget?.side ?? chartTradeSheetSide;
+    // If that position already has an SL or TP, its own lines are drawn elsewhere, so we do not
+    // draw a second preview line for it.
     const positionHasSl =
       !isPendingChartOrder &&
       Number(previewPositionTarget?.sl) > 0;
     const positionHasTp =
       !isPendingChartOrder &&
       Number(previewPositionTarget?.tp) > 0;
+    // Drag key for each line: none when SL/TP is blocked (line cannot be dragged), a
+    // position-specific key for an open position, or a plain "sl"/"tp" for a new order.
     const chartTradeSlDragKey = chartProtectionBackendLocked
       ? undefined
       : previewPositionTarget
@@ -6201,6 +7497,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         ? buildChartPositionStopDragKey(previewPositionTarget.id, 'tp')
         : 'tp';
 
+    // Pending order: dashed entry line at the trigger price, draggable.
     if (isPendingChartOrderType(chartTradeOrderType)) {
       const pendingTriggerPrice =
         Number.isFinite(chartTradePrice) && chartTradePrice > 0
@@ -6219,6 +7516,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       });
     }
 
+    // Stop Limit order: a second dashed line for the limit price, draggable.
     if (isStopLimitChartOrder && Number.isFinite(chartTradeStopLimitPrice) && chartTradeStopLimitPrice > 0) {
       previewLines.push({
         id: 'chart-trade-stop-limit-preview',
@@ -6235,7 +7533,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       });
     }
 
+    // TP is on: solid line in the TP colour, with a label such as "TP" and the expected profit at
+    // that price.
     if (!positionHasTp && chartTradeTpEnabled && Number.isFinite(chartTradeTpPrice) && chartTradeTpPrice > 0) {
+      // Expected result at TP for this lot size (shown next to the "TP" tag).
       const tpValueLabel = formatTpSlOverlayValueLabel(
         chartSymbol,
         previewSide,
@@ -6243,7 +7544,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         chartTradeTpPrice,
         tradeVolume,
       );
+      // TP colour from the user's chart colours, or the normal profit colour.
       const tpColor = resolvedChartColors.tradeTpSl || T.trading.profit;
+      // The TP line: fixed id, price, colour, thin solid line, no label on the price axis.
       previewLines.push({
         id: 'chart-trade-tp-preview',
         price: chartTradeTpPrice,
@@ -6251,6 +7554,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         lineWidth: 1,
         lineStyle: CHART_LINE_STYLE.Solid,
         axisLabelVisible: false,
+        // Full label text, plus the "TP" tag and the value shown in two parts on the line.
         title: showChartTradeStopLabelsOnChart
           ? formatTpSlOverlayLabel(
             'tp',
@@ -6267,16 +7571,20 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           : undefined,
         labelSideColor: tpColor,
         labelValueColor: tpColor,
+        // The label sits on the line itself.
         labelPlacement: 'line',
         // The ticker/OHLC overlay occupies the top ~78 CSS px of the native
         // WebView. Keep only this draft label readable there; persisted trade
         // labels continue to follow their exact price coordinate off-screen.
         labelMinTop: chartDisplay.showTicker || chartDisplay.showOHLC ? 78 : undefined,
+        // Lets the user drag the TP line (no key = not draggable).
         dragKey: chartTradeTpDragKey,
       });
     }
 
+    // SL is on: solid line in the stop colour (red by default), with "SL" and the expected loss.
     if (!positionHasSl && chartTradeSlEnabled && Number.isFinite(chartTradeSlPrice) && chartTradeSlPrice > 0) {
+      // Expected result at SL for this lot size (shown next to the "SL" tag).
       const slValueLabel = formatTpSlOverlayValueLabel(
         chartSymbol,
         previewSide,
@@ -6284,7 +7592,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         chartTradeSlPrice,
         tradeVolume,
       );
+      // SL colour from the user's chart colours, or red.
       const slColor = resolvedChartColors.tradeStopOut || '#F23645';
+      // The SL line, built like the TP line above.
       previewLines.push({
         id: 'chart-trade-sl-preview',
         price: chartTradeSlPrice,
@@ -6302,6 +7612,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             tradeVolume,
           )
           : '',
+        // "SL" tag and value, only when labels are shown.
         labelSideText: showChartTradeStopLabelsOnChart ? 'SL' : undefined,
         labelValueText: showChartTradeStopLabelsOnChart
           ? slValueLabel
@@ -6309,12 +7620,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         labelSideColor: slColor,
         labelValueColor: slColor,
         labelPlacement: 'line',
+        // Keep the label below the ticker/OHLC text at the top of the chart.
         labelMinTop: chartDisplay.showTicker || chartDisplay.showOHLC ? 78 : undefined,
+        // Lets the user drag the SL line (no key = not draggable).
         dragKey: chartTradeSlDragKey,
       });
     }
 
+    // All lines for the chart.
     return previewLines;
+  // Inputs of the preview lines; they are rebuilt when one of these changes.
   }, [
     BLUE,
     T.text,
@@ -6343,10 +7658,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     tradeVolume,
     tradeVolumeBounds,
   ]);
+  // With split chart windows (several charts on the screen), decide which pane shows the
+  // direct-mode SL/TP lines: only the pane that started it, and only if it shows this symbol.
   const chartWindowProtectionPriceLinesByPane = useMemo(() => {
     const protectionLines = chartTradePreviewLines.filter(
       (line) => line.id === 'chart-trade-sl-preview' || line.id === 'chart-trade-tp-preview',
     );
+    // Not in direct mode or no SL/TP lines: no pane gets lines.
     if (!chartDirectProtectionActive || protectionLines.length === 0) {
       return Object.freeze({});
     }
@@ -6369,13 +7687,19 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartWindows.state.panes,
   ]);
 
+  // Chart style chosen by the user (candles, bars, line, area...).
   const chartType = chartVisualType;
+  // The "data context": which data source, symbol and timeframe the chart shows. When this text
+  // changes, the chart must show other candles.
   const chartDataContextSig = useMemo(
     () => `${chartMarketDataCacheNamespace}:${chartSymbol}:${normalizeTimeframe(chartTimeframe)}`,
     [chartMarketDataCacheNamespace, chartSymbol, chartTimeframe],
   );
+  // Latest data source name, readable from callbacks without rebuilding them.
   const chartMarketDataCacheNamespaceRef = useRef(chartMarketDataCacheNamespace);
   chartMarketDataCacheNamespaceRef.current = chartMarketDataCacheNamespace;
+  // A price range the user set by hand belongs to one symbol only. When the context changes,
+  // forget it so the new symbol's candles are not off-screen.
   const chartManualPriceScaleContextSigRef = useRef(chartDataContextSig);
   if (chartManualPriceScaleContextSigRef.current !== chartDataContextSig) {
     // A numeric price window belongs to one exact market-data context. Keeping
@@ -6384,6 +7708,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartManualPriceScaleContextSigRef.current = chartDataContextSig;
     chartManualPriceScaleRef.current = null;
   }
+  // A counter that goes up each time the data context changes. Late answers for an old context can
+  // be recognised by their old number and ignored.
   const chartDataContextEpochRef = useRef({ contextKey: chartDataContextSig, epoch: 0 });
   if (chartDataContextEpochRef.current.contextKey !== chartDataContextSig) {
     chartDataContextEpochRef.current = {
@@ -6392,9 +7718,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     };
   }
   const chartDataContextEpoch = chartDataContextEpochRef.current.epoch;
+  // Date range picker of the chart: whether it is open, the chosen range ("auto" = normal view)
+  // and the custom date the user picked.
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [activeDateRange, setActiveDateRange] = useState<ChartTimeRange>('auto');
   const [customDateValue, setCustomDateValue] = useState<Date | null>(null);
+  // For the area chart style: is the price up or down over the chosen range? This picks the green
+  // or red fill colour.
   const areaChartDirection = useMemo(
     () => resolveAreaChartDirectionForRange({
       range: activeDateRange,
@@ -6410,28 +7740,45 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       sanitizedCandles,
     ],
   );
+  // Short key for the chosen range, so the WebView knows when the range really changed.
   const areaDirectionRangeKey = activeDateRange === 'custom'
     ? `custom:${customDateValue?.getTime() ?? 'unset'}`
     : activeDateRange;
+  // State of the chart WebView (the small built-in browser that draws the chart). "Ready" means
+  // the page has loaded and can take messages. The "generation" number goes up each time the
+  // WebView is created again (for example after a crash), so messages for an old WebView can be
+  // told apart.
   const [webViewReady, setWebViewReady] = useState(false);
   const [chartWebViewGeneration, setChartWebViewGeneration] = useState(0);
   const chartWebViewGenerationRef = useRef(chartWebViewGeneration);
   chartWebViewGenerationRef.current = chartWebViewGeneration;
+  // True while a crashed WebView is being rebuilt.
   const pendingChartWebViewRecoveryRef = useRef(false);
   const lastRecoveredChartWebViewGenerationRef = useRef<number | null>(null);
+  // Short text that describes the chart's look (style, colours...). Used to tell if a cached chart
+  // picture still matches.
   const chartVisualShellSigRef = useRef('');
+  // Contexts (symbol + timeframe + source) the WebView has already drawn, with the look and number
+  // format they were drawn with. Switching back to one of these can be instant. LRU = the oldest
+  // unused entries are dropped first.
   const paintedChartContextLruRef = useRef(new Map<string, {
     generation: number;
     visualShellSig: string;
     displayDecimals: number;
   }>());
+  // The context the WebView has already switched to ahead of the React state (a "warm" switch), so
+  // the normal replace step can skip a second full redraw.
   const preactivatedChartContextRef = useRef({
     dataContextSig: '',
     paintToken: '',
     generation: -1,
     visualShellSig: '',
   });
+  // Counter for switch requests; a newer request makes older ones void.
   const chartContextActivationRequestRevisionRef = useRef(0);
+  // A switch to another symbol or timeframe that was sent to the WebView and is waiting for its
+  // "done" answer. It holds what was asked for, a safety timer, and the function to call when the
+  // switch is finished (true) or failed (false).
   const pendingChartContextActivationRef = useRef<{
     requestId: number;
     symbol: string;
@@ -6447,29 +7794,47 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     timeout: ReturnType<typeof setTimeout>;
     commit: (activated: boolean) => void;
   } | null>(null);
+  // Context whose normal full candle replacement was put on hold while a warm switch runs.
   const deferredChartContextFullReplacementRef = useRef('');
+  // Bumping this number re-runs the normal candle replacement effect.
   const [chartContextReplacementReplayRevision, setChartContextReplacementReplayRevision] =
     useState(0);
+  // The real "warm switch" function, filled in further below. A ref is used so code above it can
+  // already call it.
   const requestWarmChartContextActivationImplementationRef = useRef<(
     nextSymbol: string,
     nextTimeframe: string,
     commit: (activated: boolean) => void,
   ) => boolean>(() => false);
+  // Helper that keeps the current chart on screen until the chart for the new timeframe is ready
+  // to paint (with a 10 second safety limit). Created once. Its first step (the WebView's cached
+  // swap) runs in the tap itself: the radial ring is hidden natively, so nothing on screen needs a
+  // frame first, and the WebView can switch while this screen redraws for the tap.
   const timeframeTransition = useMemo(
-    () => createChartTimeframeTransition<ReturnType<typeof sanitizeCandlesForChart>>(scheduleAfterFirstFrame),
+    () => createChartTimeframeTransition<ReturnType<typeof sanitizeCandlesForChart>>(
+      runChartTimeframeTransitionStepNow,
+    ),
     [],
   );
+  // The real "change timeframe smoothly" function, filled in further below.
   const requestChartTimeframeTransitionRef = useRef<(
     nextSymbol: string,
     nextTimeframe: string,
   ) => boolean>(() => false);
+  // Cancels a symbol/timeframe switch that is still waiting for the WebView.
   const cancelPendingChartContextActivation = useCallback(() => {
+    // A tap menu close held back for the cancelled switch happens now.
+    flushDeferredChartTapMenuClose();
+    // Stop the timeframe helper and void older requests.
     timeframeTransition.cancel();
     chartContextActivationRequestRevisionRef.current += 1;
+    // Take the waiting switch, if any, and stop its safety timer.
     const pending = pendingChartContextActivationRef.current;
     pendingChartContextActivationRef.current = null;
     if (pending) {
       clearTimeout(pending.timeout);
+      // If the normal candle replacement was on hold for this switch, release it and run it again,
+      // so the chart is never left without data.
       if (
         deferredChartContextFullReplacementRef.current === pending.sourceDataContextSig
       ) {
@@ -6482,17 +7847,22 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         }
       }
     }
+    // Forget any context the WebView switched to early; the normal flow takes over again.
     preactivatedChartContextRef.current = {
       dataContextSig: '',
       paintToken: '',
       generation: -1,
       visualShellSig: '',
     };
-  }, [timeframeTransition]);
+  }, [flushDeferredChartTapMenuClose, timeframeTransition]);
+  // Asks "should the normal full candle redraw for this context wait?". It waits when a switch
+  // away from exactly this context is already on its way to the WebView, so an old redraw cannot
+  // overtake the switch. The redraw is noted and run again later if needed.
   const shouldDeferOutgoingChartContextFullReplacement = useCallback((
     dataContextSig: string,
   ) => {
     const pending = pendingChartContextActivationRef.current;
+    // No switch is waiting, or it starts from another context: redraw normally.
     if (!pending || pending.sourceDataContextSig !== dataContextSig) {
       return false;
     }
@@ -6502,25 +7872,38 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     deferredChartContextFullReplacementRef.current = dataContextSig;
     return true;
   }, []);
+  // Tracks retries when the WebView got candles but did not paint them (a "stall"), per context.
   const chartWebViewPaintStallRecoveryRef = useRef({
     dataContextSig: '',
     dataContextEpoch: -1,
     attemptCount: 0,
   });
+  // Chart drawing state:
+  // - canvas ready: the chart library inside the WebView has created its chart;
+  // - recovery exhausted: we tried to rebuild a broken chart too many times and gave up;
+  // - painted once: real candles were drawn at least one time;
+  // - last painted context and epoch: which symbol/timeframe the visible candles belong to.
   const [chartCanvasReady, setChartCanvasReady] = useState(false);
   const [chartSurfaceRecoveryExhausted, setChartSurfaceRecoveryExhausted] = useState(false);
   const [hasPaintedChartOnce, setHasPaintedChartOnce] = useState(false);
   const [lastPaintedChartDataContextSig, setLastPaintedChartDataContextSig] = useState('');
   const [lastPaintedChartDataContextEpoch, setLastPaintedChartDataContextEpoch] = useState(-1);
+  // Which context the WebView last confirmed it painted.
   const lastConfirmedChartSurfaceRef = useRef<PaintedChartSurfaceScope | null>(null);
+  // Used before the Objects page opens (the list of drawings on the chart). It asks the WebView to
+  // save its current drawings first, so the list is up to date. Returns false when the chart is
+  // not ready (then the caller uses saved data as is).
   const requestChartDrawingSyncForObjects = useCallback((onReady: () => void) => {
     if (!webViewRef.current || !webViewReady || !chartCanvasReady) {
       return false;
     }
 
+    // Give each request a number and remember who to call back when it is done.
     const requestId = nextObjectsDrawingSyncRequestIdRef.current + 1;
     nextObjectsDrawingSyncRequestIdRef.current = requestId;
     pendingObjectsDrawingSyncRef.current = { onReady, requestId };
+    // Run a small script inside the WebView: publish the drawings, then always post the
+    // "DRAWINGS_SYNCED_FOR_OBJECTS" message back with the same number.
     webViewRef.current.injectJavaScript(`
       try {
         if (typeof publishSerializedDrawings === 'function') {
@@ -6536,6 +7919,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }
       true;
     `);
+    // Safety net: if the WebView does not answer within 700 ms, continue anyway, so the Objects
+    // page never waits forever.
     setTimeout(() => {
       const pendingRequest = pendingObjectsDrawingSyncRef.current;
       if (!pendingRequest || pendingRequest.requestId !== requestId) {
@@ -6547,15 +7932,19 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     return true;
   }, [chartCanvasReady, webViewReady]);
 
+  // True when there are cleaned candles (price bars) to show.
   const hasCandles = sanitizedCandles.length > 0;
+  // Latest candles, kept in a ref for the time range function below.
   const timeRangeCandlesRef = useRef(sanitizedCandles);
   useEffect(() => {
     timeRangeCandlesRef.current = sanitizedCandles;
   }, [sanitizedCandles]);
+  // Newest candle, for the O/H/L/C row (open, high, low, close prices) above the chart.
   // Keep the O/H/L/C row tied to the newest live candle under the symbol picker.
   // Crosshair messages can point at an older inspected candle, so they should not
   // hold this header row back while bid/ask ticks are moving.
   const chartMetaLiveLastCandle = sanitizedCandles.length > 0 ? sanitizedCandles[sanitizedCandles.length - 1] : null;
+  // No candles in screen state yet: read them straight from the shared candle store instead.
   // The retained WebView can already be painting the canonical engine while
   // the focus-gated React snapshot above is still empty on the first Chart
   // reveal. Read the same engine snapshot as a render-time fallback so the
@@ -6564,26 +7953,35 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     !chartMetaLiveLastCandle && chartMarketDataCacheNamespace
       ? readRenderableCanonicalCandles()
       : EMPTY_DISPLAY_CANDLES;
+  // Pick the newest candle from the store, and use the live one when we have it.
   const chartMetaCanonicalLastCandle = chartMetaCanonicalCandles.length > 0
     ? chartMetaCanonicalCandles[chartMetaCanonicalCandles.length - 1]
     : null;
   const chartMetaLastCandle = chartMetaLiveLastCandle ?? chartMetaCanonicalLastCandle;
+  // Grey text colour of the O/H/L/C row for the dark or light theme.
   const chartMetaNeutralColor = isDark ? CHART_OHLC_NEUTRAL_DARK_COLOR : CHART_OHLC_NEUTRAL_LIGHT_COLOR;
+  // Which optional parts are on: the O/H/L/C row, the volume pane under the chart, and the drawing
+  // toolbar (only in full screen mode).
   // Always reserve the row when enabled so it never pops in after the first
   // candle. Renko hides it because a price brick does not represent one
   // source timeframe's open/high/low/close values.
   const showChartMetaRow = chartDisplay.showOHLC && chartType !== 'renko';
   const showChartVolumePane = chartViewportShowVolumePane;
   const showChartDrawingToolbar = isChartExpanded && chartViewportShowDrawingToolbar;
+  // Candles used to place markers on the chart (trade arrows, patterns): server candles first,
+  // then the chart candles, then the store copy.
   const overlayCandles = sanitizedBackendCandles.length > 0
     ? sanitizedBackendCandles
     : sanitizedCandles.length > 0
       ? sanitizedCandles
       : chartMetaCanonicalCandles;
+  // Short text built from the candle times only (not their prices).
   const overlayMarkerCandleTimeSignature = useMemo(
     () => buildChartMarkerCandleTimeSignature(overlayCandles),
     [overlayCandles],
   );
+  // Keep the same candle list for markers until a candle time changes. Price ticks inside the
+  // current candle then do not rebuild all trade markers.
   const retainedOverlayMarkerCandlesRef = useRef({
     signature: '',
     candles: EMPTY_DISPLAY_CANDLES,
@@ -6594,25 +7992,32 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       candles: overlayCandles,
     };
   }
+  // The pattern tool needs fresh prices; other markers use the kept list.
   // Pattern recognition consumes OHLC bodies and may update with the forming
   // candle. Closed-trade markers consume only candle times, so retain their
   // input through close/high/low ticks within the same bucket.
   const overlayMarkerCandles = activeTool === 'patterns'
     ? overlayCandles
     : retainedOverlayMarkerCandlesRef.current.candles;
+  // Moves the chart to show a chosen time range: "auto" (recent candles), "all" (all loaded
+  // candles) or a preset/custom range. It runs small scripts in the WebView. Optionally it also
+  // resets the price scale (vertical axis).
   const applyNativeTimeRange = useCallback((
     range: ChartTimeRange,
     nextCustomDateValue?: Date | null,
     resetPriceScale = false,
   ) => {
+    // Forget the price range the user set by hand.
     if (resetPriceScale) {
       chartManualPriceScaleRef.current = null;
     }
     const visibleCandles = timeRangeCandlesRef.current;
+    // Chart not ready or no candles yet: nothing to move.
     if (!webViewReady || !chartCanvasReady || visibleCandles.length === 0) {
       return;
     }
 
+    // "Auto": show the recent candles (the chart's own helper, or fit all and jump to now).
     if (range === 'auto') {
       injectChartScript(`
         try {
@@ -6632,6 +8037,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
 
+    // "All": reset zoom and fit every loaded candle on the screen.
     if (range === 'all') {
       injectChartScript(`
         try {
@@ -6652,11 +8058,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
 
+    // Other ranges: work out the start and end time; give up if the range has no candles.
     const visibleRange = resolveChartVisibleRange(range, visibleCandles, nextCustomDateValue ?? customDateValue);
     if (!visibleRange) {
       return;
     }
 
+    // Show exactly that time window in the chart.
     injectChartScript(`
         try {
           if (typeof window.__rtx5ResetTimeScale === 'function') {
@@ -6676,6 +8084,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   }, [chartCanvasReady, customDateValue, webViewReady]);
 
 
+  // The user picked a date in the date picker: remember it, close the picker and move the chart to
+  // that date.
   const handleCustomDateRange = useCallback((selectedDate: Date) => {
     setCustomDateValue(selectedDate);
     setActiveDateRange('custom');
@@ -6683,6 +8093,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     applyNativeTimeRange('custom', selectedDate);
   }, [applyNativeTimeRange]);
 
+  // "Reset chart" action: close menus, then reset zoom and price scale. With split chart windows
+  // the command goes to the target pane(s); this chart only resets itself when it is one of them.
   const handleResetChartViewport = useCallback(() => {
     runImmediateAction('chart.viewport.reset', () => {
       hideActionSheet();
@@ -6699,6 +8111,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     hideActionSheet,
     routeChartWindowViewportCommand,
   ]);
+  // Clears small chart editors (tap menu, lot picker, lot editor, comment) before a pop-up menu
+  // opens.
   const resetChartActionSheetContext = useCallback(() => {
     closeChartTapMenu();
     setFooterLotPickerMode(null);
@@ -6708,31 +8122,41 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     // Android. Defer it so it never blocks showActionSheet on the same frame.
     setTimeout(() => Keyboard.dismiss(), 0);
   }, [closeChartTapMenu]);
+  // Same clean-up, but after the next frame is drawn, so the menu opens first.
   const scheduleChartActionSheetContextReset = useCallback(() => {
     scheduleAfterFirstFrame(resetChartActionSheetContext);
   }, [resetChartActionSheetContext]);
+  // Start loading old candles (history) for a symbol and timeframe ahead of time.
   const prefetchChartTimeframeHistory = useCallback((nextSymbol: string, nextTimeframe: string) => {
     return liveCandlesEngine.prefetchHistory(nextSymbol, nextTimeframe);
   }, []);
+  // Load the history again for the chart that is already shown (user picked the same one).
   const refreshSelectedChartHistory = useCallback((nextSymbol: string, nextTimeframe: string) => {
     void liveCandlesEngine.prefetchHistory(nextSymbol, nextTimeframe);
     liveCandlesEngine.refreshHistoryForContext(nextSymbol, nextTimeframe);
   }, []);
+  // Remembers which chart history was already preloaded at start-up, to do it only once.
   const startupChartPrefetchKeyRef = useRef('');
 
+  // Start-up warm-up: load the saved chart's candle history early, so the first visit to the Chart
+  // tab shows candles faster.
   useEffect(() => {
+    // Wait until market data may be loaded and the saved settings have been read.
     if (!marketDemandAllowed || !preferencesHydrated || !chartSymbol || !chartTimeframe) {
       return undefined;
     }
 
     const normalizedTimeframe = normalizeTimeframe(chartTimeframe);
+    // Public demo market (not signed in): load the history once, when the phone is idle.
     if (isPublicDemoMarket) {
       const startupPrefetchKey =
         `${ORRNN_DEMO_PUBLIC_CACHE_NAMESPACE}:${chartSymbol}:${normalizedTimeframe}`;
+      // Already done for this symbol and timeframe.
       if (startupChartPrefetchKeyRef.current === startupPrefetchKey) {
         return undefined;
       }
 
+      // Run later when the app is idle. The returned function cancels it on clean-up.
       // This is a one-shot, shared REST warm-up only. It does not attach the
       // public candle socket or wake the retained Chart React tree behind
       // Quotes; the focused hook consumes the cached baseline synchronously.
@@ -6750,6 +8174,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       );
     }
 
+    // Signed-in case: we need a broker session and a chart selection.
     if (
       !isLoggedIn ||
       !activeChartSessionCacheNamespace ||
@@ -6759,6 +8184,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return undefined;
     }
 
+    // Only once per session, symbol and timeframe.
     const startupPrefetchKey =
       `${activeChartSessionCacheNamespace}:${chartSymbol}:${normalizedTimeframe}`;
     if (startupChartPrefetchKeyRef.current === startupPrefetchKey) {
@@ -6766,6 +8192,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }
     startupChartPrefetchKeyRef.current = startupPrefetchKey;
 
+    // Load now. A failure only logs in debug builds; the chart loads again normally later.
     // Prefetch chart history as soon as the Chart tree mounts (not after an
     // extra paint frame) so the first Chart visit has candles ready sooner.
     void prefetchChartTimeframeHistory(chartSymbol, normalizedTimeframe).catch((error) => {
@@ -6789,10 +8216,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     prefetchChartTimeframeHistory,
   ]);
 
+  // Helper that starts the data request for a new symbol at once, but changes the saved symbol
+  // (which redraws this big screen) one frame later, after the tap has been drawn.
   const chartContextCommitScheduler = useMemo(
     () => createChartContextCommitScheduler(),
     [],
   );
+  // Timer for a UI clean-up after a symbol change, and a function to cancel it.
   const pendingSymbolUiResetTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelPendingSymbolUiReset = useCallback(() => {
     const timeout = pendingSymbolUiResetTimeoutRef.current;
@@ -6801,6 +8231,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       clearTimeout(timeout);
     }
   }, []);
+  // Runs when the Chart tab gains or loses focus in the navigator. On focus, mark the screen as
+  // focused at once (the prop arrives one frame later). On blur, cancel every symbol or timeframe
+  // switch that is still waiting.
   useFocusEffect(
     useCallback(() => {
       // This focus signal is immediate; the prop intentionally reaches the
@@ -6819,6 +8252,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       marketDemandAllowed,
     ]),
   );
+  // Same clean-up when the focus prop turns off, when the broker session changes, and when the
+  // screen goes away.
   useEffect(() => {
     if (!isScreenFocused) {
       cancelPendingChartContextActivation();
@@ -6838,8 +8273,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     isScreenFocused,
   ]);
 
+  // Switches the chart to another symbol and/or timeframe. Loading starts as early as possible;
+  // the saved choice is changed after that, so the user sees the change quickly.
   const warmChartContextAndCommit = useCallback(
     (nextSymbol: string, nextTimeframe: string) => {
+      // Same symbol, new timeframe: try the smooth timeframe switch first (keeps the current chart
+      // until the new one is ready). Stop if it took over.
       if (
         nextSymbol === chartSymbol
         && nextTimeframe !== chartTimeframe
@@ -6847,6 +8286,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       ) {
         return;
       }
+      // Public demo market: start the candle request, then save the new symbol and timeframe.
       if (isPublicDemoMarket) {
         chartContextCommitScheduler.cancelPending();
         const preferences = useUserPreferences.getState();
@@ -6859,18 +8299,22 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           // instead of starting only after that render.
           void prefetchChartSelectionHistory(nextSymbol, nextTimeframe);
         }
+        // Only write values that really change.
         if (preferences.chartSymbol !== nextSymbol) {
           preferences.setChartSymbol(nextSymbol);
         }
         if (preferences.chartTimeframe !== nextTimeframe) {
           preferences.setChartTimeframe(nextTimeframe);
         }
+        // The user picked the chart that is already shown: just reload its history.
         if (!selectionChanged) {
           refreshChartHistory();
         }
         return;
       }
 
+      // Signed in, same symbol: change only the timeframe (after starting the history load), or
+      // reload the history when nothing changed.
       if (nextSymbol === chartSymbol) {
         chartContextCommitScheduler.cancelPending();
         if (nextTimeframe !== chartTimeframe) {
@@ -6882,9 +8326,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         return;
       }
 
+      // New symbol, signed in: note the current broker session, so we can tell if it changes
+      // before the switch is saved.
       const expectedCacheNamespace =
         captureActiveBrokerSession()?.session.cacheNamespace
         ?? activeChartSessionCacheNamespace;
+      // Step 1 (now): start loading candles and symbol details. Step 2 (next frame): save the new
+      // symbol and timeframe.
       chartContextCommitScheduler.request({
         prepare: () => {
           // Give the authenticated request a real dispatch turn before the
@@ -6892,6 +8340,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           void prefetchChartSelectionHistory(nextSymbol, nextTimeframe);
           void prefetchInstrument(nextSymbol);
         },
+        // Skip saving if the chart lost focus or the user switched account meanwhile.
         commit: () => {
           const currentSession = captureActiveBrokerSession();
           const currentCacheNamespace = currentSession?.session.cacheNamespace ?? '';
@@ -6902,6 +8351,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             return;
           }
 
+          // Save the new symbol and timeframe (only the parts that changed). This redraws the
+          // chart.
           const preferences = useUserPreferences.getState();
           if (preferences.chartSymbol !== nextSymbol) {
             preferences.setChartSymbol(nextSymbol);
@@ -6912,6 +8363,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         },
       });
     },
+    // Inputs of the switch function; it is rebuilt when one of them changes.
     [
       activeChartSessionCacheNamespace,
       chartContextCommitScheduler,
@@ -6924,20 +8376,28 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       setChartTimeframe,
     ],
   );
+  // When the broker's symbol list arrives, swap the saved symbol for the broker's exact name
+  // (brokers can add suffixes such as ".m"). If the broker does not have it, a fallback such as
+  // XAUUSD (gold) or EURUSD is used.
   useEffect(() => {
     if (!chartRuntimeActive) return;
     const nextSymbol = resolveBrokerChartSymbol(chartSymbol, apiSymbolsData);
     if (nextSymbol) warmChartContextAndCommit(nextSymbol, chartTimeframe);
   }, [apiSymbolsData, chartRuntimeActive, chartSymbol, chartTimeframe, warmChartContextAndCommit]);
 
+  // Called when the WebView says it has already drawn the new symbol/timeframe from its cache. Now
+  // we save the new choice right away, so the header and the chart change in the same moment.
   const commitPreactivatedChartContext = useCallback((
     nextSymbol: string,
     nextTimeframe: string,
   ) => {
+    // Drop any slower switch that was still waiting.
     chartContextCommitScheduler.cancelPending();
+    // The user left the chart meanwhile: do not change anything.
     if (!isScreenFocusedRef.current) {
       return;
     }
+    // Signed in: the broker session must still be the one the chart was drawn for.
     if (!isPublicDemoMarket) {
       const currentCacheNamespace =
         captureActiveBrokerSession()?.session.cacheNamespace ?? '';
@@ -6949,6 +8409,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }
     }
 
+    // Save the symbol and timeframe (only the parts that changed).
     // The WebView has already synchronously setData() for this exact cache key.
     // Commit the paired header/query context in this same ACK turn; routing it
     // through the normal after-frame scheduler would expose the new chart under
@@ -6962,24 +8423,32 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }
   }, [chartContextCommitScheduler, isPublicDemoMarket]);
 
+  // Fill in the functions the chart windows feature calls (it was created before them):
+  // how to switch the chart to a pane's symbol/timeframe and how to cancel that switch.
   chartWindowCommitContextImplementationRef.current = warmChartContextAndCommit;
   chartWindowCancelContextImplementationRef.current = () => {
     cancelPendingChartContextActivation();
     chartContextCommitScheduler.cancelPending();
   };
+  // Latest split-screen state and toolbar target pane, for callbacks that read refs.
   chartWindowSplitModeRef.current = chartWindows.isSplit;
   chartWindowToolbarTargetPaneIdRef.current = chartWindows.toolbarTargetPaneId;
+  // Function that opens the symbol picker for a confirmed pane; filled in later.
   const confirmedPaneSymbolPickerRef = useRef<() => void>(() => { });
 
+  // When the active chart pane changes, end actions that belonged to the old pane. useLayoutEffect
+  // runs before the screen is painted, so the user never sees the old state.
   useLayoutEffect(() => {
     const activePaneId = chartWindows.activePane.id;
     const protectionOwnerPaneId = chartDirectProtectionOwnerPaneIdRef.current;
+    // Direct SL/TP mode was started in another pane: close it and hide the trade sheet.
     if (shouldReleaseChartWindowOwnedAction(protectionOwnerPaneId, activePaneId)) {
       clearChartDirectProtectionDraft();
       snapTradeSheet('hidden');
     }
 
     const drawingOwnerPaneId = chartDrawingToolOwnerPaneIdRef.current;
+    // A drawing tool was picked in another pane: switch the tool off here and in the WebView.
     if (shouldReleaseChartWindowOwnedAction(drawingOwnerPaneId, activePaneId)) {
       chartDrawingToolOwnerPaneIdRef.current = null;
       setActiveTool(CHART_NO_DRAWING_TOOL);
@@ -6998,6 +8467,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     snapTradeSheet,
   ]);
 
+  // Tell the chart page inside the WebView whether the screen is split into several charts.
   useLayoutEffect(() => {
     if (!webViewReady || !webViewRef.current) return;
     injectChartScript(
@@ -7005,6 +8475,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     );
   }, [chartWindows.isSplit, injectChartScript, webViewReady]);
 
+  // Opens the chart windows manager (choose one, two or more charts on the screen). Other menus
+  // and the trade sheet are closed first.
   const handleOpenChartWindows = useCallback(() => {
     closeChartTapMenu();
     hideChartTimeframePicker();
@@ -7013,17 +8485,22 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartWindows.openManager();
   }, [chartWindows.openManager, closeChartTapMenu, hideActionSheet, snapTradeSheet]);
 
+  // The user tapped a pane in split mode: make it the active one.
   const handleSelectChartWindowPane = useCallback((paneId: string) => {
+    // Cancel a radial menu (the round tap menu) that was waiting to open, and close the tap menu.
     chartWindowRadialMenuTokenRef.current += 1;
     setPendingChartWindowRadialMenu(null);
     closeChartTapMenu();
     const currentState = chartWindowsStateRef.current;
+    // That pane is already active and is the toolbar target: nothing to do.
     if (
       currentState.activePaneId === paneId
       && currentState.toolbarTargetPaneId === paneId
     ) {
       return;
     }
+    // Select the pane. Once confirmed, switch the main chart data to that pane's symbol and
+    // timeframe when they differ.
     // This callback is intentionally selection-only. A toolbar press can land
     // during the single-vs-double-tap delay; closing sheets here would dismiss
     // the timeframe, SL/TP, Drawing Tools, or More UI that press just opened.
@@ -7034,6 +8511,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     });
   }, [chartSymbol, chartTimeframe, chartWindows.selectPaneFromTap, closeChartTapMenu, warmChartContextAndCommit]);
 
+  // Cancels a radial menu request that is waiting to open. With a token, only that exact request
+  // is cancelled (a newer one survives).
   const cancelPendingChartWindowRadialMenu = useCallback((expectedToken?: number) => {
     if (
       expectedToken === undefined
@@ -7046,6 +8525,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     ));
   }, []);
 
+  // A long press or tap in a split pane asks for the radial menu. The pane is selected first; the
+  // menu opens only after the selection is confirmed.
   const handleOpenChartWindowPaneRadialMenu = useCallback((
     request: ChartWindowRadialMenuRequest,
   ) => {
@@ -7055,13 +8536,17 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     hideChartTimeframePicker();
     hideActionSheet();
     snapTradeSheet('hidden');
+    // The gesture was made under another signed-in account: ignore it.
     if (request.gesture.ownerCredentialScopeKey !== getActiveBrokerCredentialScopeKey()) {
       cancelPendingChartWindowRadialMenu();
       return;
     }
+    // New request number; older requests become harmless.
     const token = chartWindowRadialMenuTokenRef.current + 1;
     chartWindowRadialMenuTokenRef.current = token;
     setPendingChartWindowRadialMenu(null);
+    // After the pane is selected, check that the request is still the newest, the account is the
+    // same and the pane matches; then mark the menu as waiting to open.
     chartWindows.selectPaneFromTap(request.paneId, (confirmedPane, confirmedContext) => {
       if (
         chartWindowRadialMenuTokenRef.current !== token
@@ -7073,9 +8558,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           getActiveBrokerCredentialScopeKey(),
         )
       ) {
+        // Something no longer matches: drop this request.
         cancelPendingChartWindowRadialMenu(token);
         return;
       }
+      // All good: the effect below opens the menu after this selection is drawn.
       setPendingChartWindowRadialMenu(Object.freeze({ request, token }));
     });
   }, [
@@ -7086,9 +8573,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     snapTradeSheet,
   ]);
 
+  // Opens a waiting radial menu once the pane selection has been drawn.
   useEffect(() => {
     const pending = pendingChartWindowRadialMenu;
     if (!pending) return;
+    // Cancel it when it is outdated, the chart is not focused, the screen is no longer split, the
+    // account changed, or the active pane no longer matches the request.
     if (
       pending.token !== chartWindowRadialMenuTokenRef.current
       || !isScreenFocused
@@ -7104,6 +8594,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       cancelPendingChartWindowRadialMenu(pending.token);
       return;
     }
+    // Cancel it too when the tap menu must not open now (a drawing tool or the lot editor is in
+    // use, or the menu was closed a moment ago).
     if (shouldSuppressChartTapMenu({
       activeTool,
       footerLotEditorFocused,
@@ -7115,10 +8607,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
 
+    // On the next frame, measure the whole chart area.
     // Measure the current full chart viewport after selection has committed,
     // then translate the pane-local tap into the menu's full-screen bounds.
     const frame = requestAnimationFrame(() => {
       syncChartViewportFrame((viewport) => {
+        // Check again that nothing changed while we waited.
         if (
           pending.token !== chartWindowRadialMenuTokenRef.current
           || !isScreenFocusedRef.current
@@ -7127,6 +8621,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           cancelPendingChartWindowRadialMenu(pending.token);
           return;
         }
+        // The active pane must still exist, the screen must still be split, and the pane must
+        // still match the request.
         const currentState = chartWindowsStateRef.current;
         const currentPane = currentState.panes.find(
           (pane) => pane.id === currentState.activePaneId,
@@ -7148,6 +8644,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           cancelPendingChartWindowRadialMenu(pending.token);
           return;
         }
+        // Turn the tap point inside the pane into a point on the full chart area.
         const nextBounds = {
           width: viewport.width,
           height: viewport.height,
@@ -7156,10 +8653,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           pending.request.gesture,
           nextBounds,
         );
+        // The point is outside the chart: no menu.
         if (!nextAnchor) {
           cancelPendingChartWindowRadialMenu(pending.token);
           return;
         }
+        // Save the chart area size, note when the menu opened, and open it at the tap point.
         chartTapMenuBoundsRef.current = nextBounds;
         setChartTapMenuBounds((current) => (
           current.width === nextBounds.width && current.height === nextBounds.height
@@ -7168,6 +8667,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         ));
         chartTapMenuOpenedAtRef.current = Date.now();
         setChartTapMenuAnchor(nextAnchor);
+        // The request is done.
         setPendingChartWindowRadialMenu((current) => (
           current?.token === pending.token ? null : current
         ));
@@ -7190,18 +8690,23 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     syncChartViewportFrame,
   ]);
 
+  // Leaving the chart or leaving split mode cancels any waiting radial menu.
   useEffect(() => {
     if (isScreenFocused && chartWindows.isSplit) return;
     cancelPendingChartWindowRadialMenu();
   }, [cancelPendingChartWindowRadialMenu, chartWindows.isSplit, isScreenFocused]);
 
+  // A change of signed-in account also cancels it and closes the tap menu.
   useEffect(() => {
     cancelPendingChartWindowRadialMenu();
     closeChartTapMenu();
   }, [activeChartCredentialScopeKey, cancelPendingChartWindowRadialMenu, closeChartTapMenu]);
 
+  // The user picked a timeframe (M1, M5, H1, D1...). It applies to the toolbar target pane, or to
+  // all panes when there is no target.
   const handleTimeframeSelect = useCallback((nextTimeframe: string) => {
     runImmediateAction(`chart.timeframe.${nextTimeframe}`, () => {
+      // Stop any switch still running and close the timeframe picker.
       cancelPendingChartContextActivation();
       hideChartTimeframePicker();
       const targetPanes = chartWindows.toolbarTargetPaneId === null
@@ -7209,17 +8714,34 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         : chartWindows.state.panes.filter(
           (pane) => pane.id === chartWindows.toolbarTargetPaneId,
         );
+      // Same timeframe as now: just close the menus.
       if (targetPanes.every((pane) => pane.timeframe === nextTimeframe)) {
         closeChartTapMenu();
         hideActionSheet();
         return;
       }
 
-      closeChartTapMenu();
+      // Close menus, go back to the normal "auto" time range, and change the timeframe. The ring
+      // disappears on the native side at once. Its state closes here too, except when the WebView
+      // is about to swap in a chart it already holds for this timeframe: then it closes together
+      // with that swap's own update (settleChartContextActivation). So the screen redraws once,
+      // and the WebView's answer does not wait behind a separate redraw for the closing ring.
+      const tapMenuAnchorAtSelect = chartTapMenuAnchorRef.current;
+      chartTapRadialMenuRef.current?.hideNow();
       hideActionSheet();
       setActiveDateRange('auto');
       setCustomDateValue(null);
       chartWindows.updateToolbarTargetContext({ timeframe: nextTimeframe });
+      const cachedSwitch = pendingChartContextActivationRef.current;
+      if (
+        tapMenuAnchorAtSelect !== null
+        && cachedSwitch !== null
+        && cachedSwitch.timeframe === normalizeTimeframe(nextTimeframe)
+      ) {
+        deferredChartTapMenuCloseRef.current = tapMenuAnchorAtSelect;
+      } else {
+        closeChartTapMenu();
+      }
     });
   }, [
     cancelPendingChartContextActivation,
@@ -7230,11 +8752,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     hideActionSheet,
   ]);
 
+  // The user picked a symbol in the symbol picker. It tries the fastest way first: show the chart
+  // the WebView already drew for that symbol before. If that is not possible it falls back to the
+  // normal loading path.
   const handleSymbolSelect = useCallback((nextSymbol: string) => {
     runImmediateAction(`chart.symbol.${nextSymbol}`, () => {
+      // Cancel any older switch and any UI clean-up still waiting.
       cancelPendingChartContextActivation();
       cancelPendingSymbolUiReset();
       chartContextCommitScheduler.cancelPending();
+      // Same symbol as now: just close the menus.
       if (nextSymbol === chartSymbol) {
         chartContextCommitScheduler.cancelPending();
         hideActionSheet();
@@ -7242,6 +8769,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         return;
       }
 
+      // Signed in: start the candle request and the symbol details request now.
       // Start the authenticated selected-symbol request before any retained
       // sheet or Chart state update can monopolize this JS turn. Broker auth
       // resolves through promises, so one task boundary lets fetch dispatch
@@ -7250,6 +8778,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         void prefetchChartSelectionHistory(nextSymbol, chartTimeframe);
         void prefetchInstrument(nextSymbol);
       }
+      // Ask the WebView to show its cached chart for this symbol. When it answers, save the choice
+      // at once (cache hit) or use the normal path (cache miss or timeout).
       // Before changing the selected symbol, try to show its previously painted
       // chart. A cache hit stays visible; a miss or timeout uses the normal
       // history-loading path below.
@@ -7264,17 +8794,22 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           warmChartContextAndCommit(nextSymbol, chartTimeframe);
         },
       );
+      // The WebView could not even try: use the normal path now.
       if (!activationPending) {
         warmChartContextAndCommit(nextSymbol, chartTimeframe);
       }
+      // Close the menus and reset the time range on the next turn, unless the user left the chart
+      // or switched account in the meantime.
       const expectedCacheNamespace =
         captureActiveBrokerSession()?.session.cacheNamespace
         ?? activeChartSessionCacheNamespace;
       const timeout = setTimeout(() => {
+        // A newer symbol pick replaced this clean-up.
         if (pendingSymbolUiResetTimeoutRef.current !== timeout) {
           return;
         }
         pendingSymbolUiResetTimeoutRef.current = null;
+        // The chart lost focus or the account changed: leave the screen as it is.
         const currentCacheNamespace =
           captureActiveBrokerSession()?.session.cacheNamespace
           ?? '';
@@ -7284,13 +8819,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         ) {
           return;
         }
+        // Close the menus and go back to the normal "auto" time range for the new symbol.
         hideActionSheet();
         closeChartTapMenu();
         setActiveDateRange('auto');
         setCustomDateValue(null);
       }, 0);
+      // Remember the timer so a newer pick or leaving the chart can cancel it.
       pendingSymbolUiResetTimeoutRef.current = timeout;
     });
+  // Inputs of the symbol handler; it is rebuilt when one of them changes.
   }, [
     activeChartSessionCacheNamespace,
     cancelPendingChartContextActivation,
@@ -7305,6 +8843,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     warmChartContextAndCommit,
   ]);
 
+  // One row per available symbol in the picker, with the full name as subtitle (for example
+  // "EURUSD" / "Euro vs US Dollar").
   const symbolPickerActions = useMemo(
     () => availableSymbols.map((sym) => ({
       label: sym,
@@ -7314,10 +8854,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     [availableSymbols, handleSymbolSelect],
   );
 
+  // Key that changes when the picker content changes, so the preloaded picker is rebuilt.
   const symbolPickerVisualKey = useMemo(
     () => `chart.symbolPicker:${t('Select Symbol')}:${availableSymbols.join('|')}`,
     [availableSymbols, t],
   );
+  // Settings for the symbol picker sheet: searchable, MT5 look, large size, at most 9 rows drawn
+  // at first, fast slide-in, and it stays full height when the keyboard opens.
   const symbolPickerActionSheetConfig = useMemo<ChartSymbolPickerSheetConfig>(
     () => ({
       title: t('Select Symbol'),
@@ -7345,18 +8888,23 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     [symbolPickerActions, symbolPickerVisualKey, t],
   );
 
+  // While the chart is focused, prepare things ahead so later taps open instantly. When it loses
+  // focus, hide the symbol picker.
   useEffect(() => {
     if (!isScreenFocused) {
       hideChartSymbolPickerSheet();
       return;
     }
+    // Build the symbol picker in a hidden host.
     // Mount the exact searchable rows in the dedicated hidden host so radial,
     // trade-sheet, and symbol-header taps can start the native slide instantly.
     preloadChartSymbolPickerSheet(symbolPickerActionSheetConfig);
+    // Prepare the New Order screen and its data for this symbol.
     // Warm the New Order shell so one-click-off Buy/Sell paints instantly with
     // origin=chart (back returns to Chart, not Quotes/Trade).
     prepareOrderTicketLaunch(chartSymbol, 'chart');
     prefetchOrderTicketData(resolveTradingLoginString(), chartSymbol);
+    // Load the code of heavy screens early: order ticket, indicators, objects, calculator.
     // Preload the full ticket module so the post-paint router.push is a thin mount.
     void preloadDeferredRouteModule(
       ORDER_TICKET_ROUTE_MODULE_CACHE_KEY,
@@ -7378,6 +8926,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     symbolPickerActionSheetConfig,
   ]);
 
+  // Opens the symbol picker for the active chart, then clears small chart editors after the next
+  // frame.
   const openSymbolPickerForActivePane = useCallback(() => {
     runImmediateAction('chart.symbolPicker.open', () => {
       // Every completed interaction leaves a fresh hidden native host behind,
@@ -7389,9 +8939,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     scheduleChartActionSheetContextReset,
     symbolPickerActionSheetConfig,
   ]);
+  // Fill in the "open picker" function used after a pane is confirmed.
   confirmedPaneSymbolPickerRef.current = openSymbolPickerForActivePane;
 
+  // Tap on the symbol name at the top of the chart: open the symbol picker.
   const handleOpenSymbolPicker = useCallback(() => {
+    // The user just dragged the symbol header to move it; that ends with a tap event too, which
+    // must not open the picker.
     // A hold-drag of the movable symbol header ends with the same tap event;
     // it must reposition the header, not open the picker.
     if (
@@ -7405,6 +8959,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     openSymbolPickerForActivePane,
   ]);
 
+  // Tap on the symbol name of one pane in split mode: close other menus, select that pane, switch
+  // the chart data to it if needed, then open the symbol picker for it.
   const handleOpenChartWindowPaneSymbolPicker = useCallback((paneId: string) => {
     closeChartTapMenu();
     hideChartTimeframePicker();
@@ -7432,6 +8988,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     warmChartContextAndCommit,
   ]);
 
+  // Opens the timeframe picker (M1, M5, H1...). The picker is already built and hidden, so it only
+  // has to be shown.
   const handleOpenTimeframePicker = useCallback(() => {
     runImmediateAction('chart.timeframePicker.open', () => {
       // Paint the retained overlay immediately — do not re-render ChartScreen
@@ -7440,6 +8998,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       hideActionSheet();
       closeChartTapMenu();
       scheduleChartActionSheetContextReset();
+      // When the phone is idle, start loading the history of the other timeframes, so whichever
+      // the user picks can show quickly.
       scheduleIdleWork(() => {
         timeframes.forEach((tf) => {
           if (tf !== chartTimeframe) {
@@ -7457,15 +9017,20 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     scheduleChartActionSheetContextReset,
   ]);
 
+  // The user picked a chart style (candles, hollow candles, renko, line, area).
   const handleSelectChartType = useCallback((nextType: ChartVisualType) => {
     runImmediateAction(`chart.chartType.select.${nextType}`, () => {
       closeChartTapMenu();
+      // Area chart: turn on the crosshair (price/time reader) automatically, and note that this
+      // picker turned it on, unless the user had already chosen it.
       if (nextType === 'area') {
         // Preserve an explicitly selected crosshair. Only mark the tool as
         // auto-owned when this picker actually had to arm Area inspection.
         if (activeTool !== CHART_CROSSHAIR_TOOL) {
           handleSetTool(CHART_CROSSHAIR_TOOL, { areaAutoInspector: true });
         }
+      // Leaving the area chart: turn off the crosshair only if this picker turned it on for this
+      // pane. A crosshair the user chose stays on.
       } else if (
         chartType === 'area'
         && activeTool === CHART_CROSSHAIR_TOOL
@@ -7475,6 +9040,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         // pane. A manually selected crosshair remains active on other types.
         handleSetTool(CHART_NO_DRAWING_TOOL);
       }
+      // Save the new style and close the menu.
       setChartVisualType(nextType);
       hideActionSheet();
     });
@@ -7488,6 +9054,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     setChartVisualType,
   ]);
 
+  // Rows of the "Chart Type" menu. The current style shows "Current" and a blue icon.
   const chartTypePickerActions = useMemo(
     // Area and Renko are first-class persisted chart types and use the same
     // picker/action flow as the original candle, hollow, and line choices.
@@ -7510,6 +9077,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     [BLUE, TEXT_MUTED, chartType, handleSelectChartType, t],
   );
 
+  // Opens the "Chart Type" menu, then clears small chart editors after the next frame.
   const handleOpenChartTypePicker = useCallback(() => {
     runImmediateAction('chart.chartType.open', () => {
       showChartActionSheet({
@@ -7524,11 +9092,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     });
   }, [chartTypePickerActions, scheduleChartActionSheetContextReset, showChartActionSheet, t]);
 
+  // Opens the Objects page (the list of drawings on this chart). A ready-made copy of the page is
+  // shown at once; the real navigation follows a frame later. The pane id tells the page which
+  // chart window's drawings to list.
   const handleOpenObjectsScreen = useCallback(() => {
     runImmediateAction('chart.objects.open', () => {
       const launchRevision = showChartActionLaunch('objects', chartSymbol);
       const chartWindowPaneId = chartWindows.toolbarTargetPaneId
         ?? chartWindows.activePane.id;
+      // Go to the real Objects route. If navigation fails, hide the ready-made copy again.
       const navigateToObjects = () => {
         scheduleChartActionLaunchNavigation(launchRevision, () => {
           try {
@@ -7547,10 +9119,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         });
       };
       closeChartTapMenu();
+      // First let the WebView save its latest drawings; navigation runs when that is done.
       if (requestChartDrawingSyncForObjects(navigateToObjects)) {
         return;
       }
 
+      // The chart is not ready to sync: go now with the saved drawings.
       navigateToObjects();
     });
   }, [
@@ -7562,6 +9136,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     requestChartDrawingSyncForObjects,
   ]);
 
+  // Opens the details pop-up of the trading signal shown on the chart.
   const handleOpenSignalDetails = useCallback(() => {
     runImmediateAction('chart.signalDetails.open', () => {
       closeChartTapMenu();
@@ -7569,8 +9144,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     });
   }, [closeChartTapMenu]);
 
+  // Rows of the "Drawing Tools" menu: every tool (lines, shapes, text...) plus actions such as
+  // undo, redo, hide all, lock all, magnet mode and delete. Each row closes the menu before its
+  // action runs.
   const drawingToolsActions = useMemo(
     () => dismissBeforeDrawingToolsSelection(
+      // Build the rows from the current drawing state (undo/redo possible, drawings present,
+      // hidden, locked, selected) and the handlers for each action.
       createDrawingToolsActionSheetActions({
         canRedoDrawing: drawingHistoryState.canRedo,
         canUndoDrawing: drawingHistoryState.canUndo,
@@ -7601,8 +9181,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         selectedDrawingLocked: selectedDrawingRecord?.locked === true,
         stickyDrawingMode,
       }),
+      // The function that closes the menu before a row's action runs.
       hideChartActionSheet,
     ),
+    // Inputs of the menu rows; they are rebuilt when one of these changes.
     [
       TEXT_MUTED,
       T.trading.sell.primary,
@@ -7635,6 +9217,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     ],
   );
 
+  // Key that changes when anything visible in the Drawing Tools menu changes (switch states,
+  // undo/redo, language), so the preloaded menu is rebuilt only then.
   const drawingToolsVisualKey = useMemo(
     () => [
       'chart.drawingTools',
@@ -7658,6 +9242,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     ],
   );
 
+  // Settings for the Drawing Tools sheet: searchable, MT5 look, large size, 12 rows drawn at first
+  // (the rest when scrolling), slide-in like the More menu, and it keeps its height when the
+  // search keyboard opens.
   const drawingToolsActionSheetConfig = useMemo<Parameters<typeof showChartActionSheet>[0]>(
     () => ({
       title: t('Drawing Tools'),
@@ -7690,11 +9277,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     [drawingToolsActions, drawingToolsSheetTopInset, drawingToolsVisualKey, t],
   );
 
+  // While the chart is focused, build the Drawing Tools menu in a hidden slot, so it can open
+  // instantly.
   useEffect(() => {
     if (!isScreenFocused) return;
     preloadScopedActionSheet('chart', drawingToolsActionSheetConfig);
   }, [drawingToolsActionSheetConfig, isScreenFocused, preloadScopedActionSheet]);
 
+  // Other chart menus share that hidden slot. When one of them closes, put the Drawing Tools menu
+  // back in it. The returned function stops listening.
   useEffect(() => {
     if (!isScreenFocused) return undefined;
 
@@ -7711,17 +9302,22 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     });
   }, [drawingToolsActionSheetConfig, isScreenFocused, preloadScopedActionSheet]);
 
+  // Opens the Drawing Tools menu. Remembers which chart pane asked, so a tool picked later is used
+  // in that pane.
   const handleOpenDrawingTools = useCallback((
     confirmation: ChartWindowToolbarTargetConfirmation,
   ) => {
     chartDrawingToolOwnerPaneIdRef.current =
       resolveChartWindowCommandOwnerPaneId(confirmation);
     runImmediateAction('chart.drawingTools.open', () => {
+      // The normal way to open the menu through React state.
       const adoptDrawingToolsSheet = () => {
         closeChartTapMenu();
         showChartActionSheet(drawingToolsActionSheetConfig);
         scheduleChartActionSheetContextReset();
       };
+      // Fast way: show the hidden, already built menu right now. If that works, do the slower
+      // React update after the next frame.
       // The exact Drawing Tools config is already mounted by the preload
       // effect. Reveal those native pixels in the touch-start turn. Defer the
       // heavier Zustand/React adoption until those queued native props have
@@ -7736,6 +9332,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         return;
       }
 
+      // The hidden menu was not ready (very fast tap): open it the normal way.
       cancelRetainedActionSheetPreview(retainedRevision);
       // A faster-than-preload tap still opens correctly through React.
       adoptDrawingToolsSheet();
@@ -7748,6 +9345,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     showChartActionSheet,
   ]);
 
+  // Opens the chart settings panel. It is already mounted and is only made visible, so it opens in
+  // the same tap.
   const handleOpenSettingsScreen = useCallback(() => {
     runImmediateAction('chart.settings.open', () => {
       closeChartTapMenu();
@@ -7757,6 +9356,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     });
   }, [closeChartTapMenu]);
 
+  // Switches the chart between normal and full screen.
   const handleToggleChartExpanded = useCallback(() => {
     runImmediateAction('chart.expand.toggle', () => {
       const nextExpanded = !isChartExpanded;
@@ -7770,8 +9370,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
    * This is triggered from the chart's more (3-dot) menu.
    */
   const handleChartMoreRemoveFromFavorites = useCallback(() => {
+    // Close the menu and remove the symbol from the local favourites list.
     hideActionSheet();
     removeQuoteSymbol(chartSymbol);
+    // Signed in: also remove it from the watchlist saved on the server.
     if (isLoggedIn) {
       removeServerWatchlistSymbol(chartSymbol);
     }
@@ -7787,6 +9389,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
    * Action handler for opening the Trading Calculator screen for the current symbol.
    */
   const handleOpenChartTradingCalculator = useCallback(() => {
+    // Show the ready-made calculator page at once, then navigate to the real route a frame later.
+    // On a navigation error, hide the ready-made page again.
     runImmediateAction('chart.calculator.open', () => {
       const launchRevision = showChartActionLaunch('calculator', chartSymbol);
       scheduleChartActionLaunchNavigation(launchRevision, () => {
@@ -7806,6 +9410,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
    * Action handler for opening the Analytics screen for the current symbol.
    */
   const handleOpenChartAnalytics = useCallback(() => {
+    // Same quick-launch pattern for the Analytics page.
     runImmediateAction('chart.analytics.open', () => {
       const launchRevision = showChartActionLaunch('analytics', chartSymbol);
       scheduleChartActionLaunchNavigation(launchRevision, () => {
@@ -7825,6 +9430,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
    * Action handler for opening the Contract Specification screen for the current symbol.
    */
   const handleOpenChartSpecification = useCallback(() => {
+    // Same quick-launch pattern for the Contract Specification page.
     runImmediateAction('chart.specification.open', () => {
       const launchRevision = showChartActionLaunch('specification', chartSymbol);
       scheduleChartActionLaunchNavigation(launchRevision, () => {
@@ -7840,6 +9446,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     });
   }, [chartSymbol]);
 
+  // Icon for the "Chart Type" row of the More menu; it matches the current chart style.
   // Keep the More-menu icon aligned with the currently selected visual type.
   const chartTypeIconName =
     chartType === 'renko'
@@ -7859,6 +9466,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
    */
   const chartMoreActions = useMemo(
     () => [
+      // Opens the chart settings panel. It reacts on finger down (press in) for speed.
       {
         label: t('Chart Preferences'),
         icon: <Ionicons name="options-outline" size={20} color={TEXT_MUTED} />,
@@ -7868,6 +9476,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           handleOpenSettingsScreen();
         },
       },
+      // Enters or leaves full screen mode.
       {
         label: t(isChartExpanded ? 'Exit fullscreen' : 'Fullscreen'),
         icon: <Ionicons name={isChartExpanded ? 'contract-outline' : 'expand-outline'} size={20} color={TEXT_MUTED} />,
@@ -7911,6 +9520,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         label: t('Chart Type'),
         icon: <Ionicons name={chartTypeIconName} size={20} color={TEXT_MUTED} />,
         onPress: () => {
+          // Open the Chart Type menu on the next frame, after the More menu has closed.
           requestAnimationFrame(handleOpenChartTypePicker);
         },
       },
@@ -7959,6 +9569,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         onPress: handleOpenChartSpecification,
       },
     ],
+    // Inputs of the More menu rows; they are rebuilt when one of these changes.
     [
       TEXT_MUTED,
       chartDisplay.movableSymbolHeader,
@@ -7984,18 +9595,25 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     ],
   );
 
+  // Rows of the "Chart settings" menu opened from the radial (round) tap menu:
+  // scroll to the newest candle, reset the vertical scale, auto-scale, lock vertical movement, put
+  // the One Click panel at the bottom, plus display switches. A "muted" row shows that the switch
+  // is currently on.
   const chartScaleActions = useMemo(
     () => [
+      // Jump to the newest candle.
       {
         label: t('Scroll to last bar'),
         icon: <Ionicons name="arrow-forward-outline" size={20} color={TEXT_MUTED} />,
         onPress: handleScrollToLastBar,
       },
+      // Reset the vertical (price) zoom.
       {
         label: t('Reset vertical scale'),
         icon: <Ionicons name="refresh-outline" size={20} color={TEXT_MUTED} />,
         onPress: handleResetVerticalScale,
       },
+      // Auto-scale on/off: the price axis follows the visible candles.
       {
         label: t('Auto-scale'),
         icon: (
@@ -8008,6 +9626,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         muted: isChartAutoScaleEnabled,
         onPress: handleToggleChartAutoScale,
       },
+      // Lock or unlock moving the chart up and down with the finger.
       {
         label: t('Vertical movement'),
         icon: (
@@ -8020,12 +9639,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         muted: !isVerticalScrollingLocked,
         onPress: handleToggleVerticalScrollingLock,
       },
+      // Move the One Click Sell/Buy panel to the bottom of the chart, or back to the top.
       {
         label: t('One Click panel at the bottom'),
         icon: <Ionicons name="trail-sign-outline" size={20} color={TEXT_MUTED} />,
         muted: chartOneClickPanelAtBottom,
         onPress: handleToggleOneClickPanelAtBottom,
       },
+      // One row per display switch in the shared list (for example price lines or labels).
       ...CHART_SCALE_DISPLAY_ITEMS.map((item) => {
         const enabled = getChartDisplayActionEnabled(item.key);
         return {
@@ -8036,6 +9657,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         };
       }),
     ],
+    // Inputs of the menu rows; they are rebuilt when one of these changes.
     [
       TEXT_MUTED,
       chartOneClickPanelAtBottom,
@@ -8052,6 +9674,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     ],
   );
 
+  // Opens the "Chart settings" menu with the rows above.
   const handleOpenChartScaleMenu = useCallback(() => {
     runImmediateAction('chart.radial.scaleMenu.open', () => {
       closeChartTapMenu();
@@ -8073,6 +9696,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     showChartActionSheet,
     t,
   ]);
+  // The radial menu gets one handler that never changes; it calls the latest real handler through
+  // this ref. So the radial menu does not redraw on every chart update.
   // Scale actions rebuild the real handler as chart state changes. Keep the
   // prop passed to React.memo stable while this ref calls the latest handler.
   const latestHandleOpenChartScaleMenuRef = useRef(handleOpenChartScaleMenu);
@@ -8081,6 +9706,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     latestHandleOpenChartScaleMenuRef.current();
   }, []);
 
+  // Opens the More (3-dot) menu with the rows of the chart More list.
   const handleOpenMoreMenu = useCallback(() => {
     runImmediateAction('chart.moreMenu.open', () => {
       showChartActionSheet({
@@ -8096,6 +9722,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     });
   }, [chartMoreActions, scheduleChartActionSheetContextReset, showChartActionSheet]);
 
+  // Crosshair button: turns the crosshair (a cross that shows price and time under the finger) on
+  // or off. When turned on, it belongs to the pane that asked for it.
   const handleToggleChartCrosshair = useCallback((
     confirmation: ChartWindowToolbarTargetConfirmation,
   ) => {
@@ -8109,20 +9737,25 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       : resolveChartWindowCommandOwnerPaneId(confirmation);
   }, [activeTool, clearPendingChartDrawingTool, handleSetTool]);
 
+  // Connects each top toolbar button to its handler. In split mode the router first makes sure the
+  // action runs for the right pane (the toolbar target).
   const routeChartWindowToolbarAction = useChartWindowToolbarRouter(
     chartWindows.runOnToolbarTarget,
     {
       crosshair: handleToggleChartCrosshair,
       timeframe: handleOpenTimeframePicker,
       sltp: handleActivateDirectChartProtection,
+      // One Click trading button (trade with one tap, no confirmation screen).
       oneClick: () => {
         runImmediateAction('chart.oneClick.toggle', () => {
           const currentState = useUserPreferences.getState();
+          // First time: show the risk notice instead of turning it on.
           if (!currentState.oneClickDisclaimerAccepted) {
             setOneClickDisclaimerAccepted(true);
             setShowOneClickDisclaimer(true);
             return;
           }
+          // Later taps simply switch One Click trading on or off.
           setOneClickAccepted(!currentState.oneClickAccepted);
         });
       },
@@ -8132,6 +9765,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     },
   );
 
+  // Radial menu "Objects": close the radial menu, then open the Objects page.
   // Stable callbacks prevent live chart renders from invalidating the
   // pre-mounted radial menu's props in the middle of its entrance. Every
   // handler also closes that full-screen retained layer before opening a sheet
@@ -8140,40 +9774,57 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     closeChartTapMenu();
     handleOpenObjectsScreen();
   }, [closeChartTapMenu, handleOpenObjectsScreen]);
+  // Radial menu "Drawing tools": close it, then open the tools for the right pane.
   const handleRadialOpenDrawingTools = useCallback(() => {
     closeChartTapMenu();
     routeChartWindowToolbarAction('drawings');
   }, [closeChartTapMenu, routeChartWindowToolbarAction]);
+  // Radial menu "Indicators": close it and go to the Indicators page.
   const handleRadialOpenIndicators = useCallback(() => {
     closeChartTapMenu();
     runImmediateAction('chart.indicators.open', () => {
-      try {
-        router.push('/chart/indicators');
-      } catch {
-        // Route may already be mid-transition; radial is closed.
-      }
+      // Show the pre-built display-only Indicators page in this touch; the real route opens
+      // underneath it one frame later and removes it once laid out. The route push used to be the
+      // first visible change, about 350 ms after the tap.
+      // The Indicators page shows no symbol, so the launch keeps the one it already has.
+      const launchRevision = showChartActionLaunch('indicators', '');
+      scheduleChartActionLaunchNavigation(launchRevision, () => {
+        try {
+          router.push('/chart/indicators');
+        } catch {
+          // Route may already be mid-transition; radial is closed.
+          hideChartActionLaunch(launchRevision);
+        }
+      });
     });
   }, [closeChartTapMenu, router]);
+  // Radial menu "Symbol": close it and open the symbol picker.
   const handleRadialOpenSymbolPicker = useCallback(() => {
     closeChartTapMenu();
     handleOpenSymbolPicker();
   }, [closeChartTapMenu, handleOpenSymbolPicker]);
 
+  // When the market for this symbol is closed, build a dotted vertical line that marks where
+  // trading stopped.
   const marketCloseSeparatorPayload = useMemo(() => {
+    // Market open: no such line.
     if (!isChartMarketClosed) {
       return [];
     }
 
+    // Find the candle at the session close time sent by the server.
     const sessionClose = chartMarketSessionPolicy.sessionClose;
     const separator = getMarketCloseSeparator(
       sanitizedCandles,
       chartTimeframe,
       sessionClose,
     );
+    // Found: use it.
     if (separator) {
       return [separator];
     }
 
+    // The server gave no close time: mark the last candle as the stop point.
     // Some broker adapters confirm a close without returning session_close.
     // Once the frozen REST suffix is removed, mark the remaining final candle
     // as the visible stop point instead of inventing a wall-clock boundary.
@@ -8187,6 +9838,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     return [];
   }, [chartMarketSessionPolicy.sessionClose, chartTimeframe, isChartMarketClosed, sanitizedCandles]);
 
+  // Look of the period separator lines (thin grey dotted vertical lines between days, weeks...).
+  // They are on when the user wants them or when the market-close line exists.
   // Calendar/session separators belong to a time axis. They would be
   // misleading on Renko's price-driven brick sequence, so omit them there.
   const periodSeparatorOptions = useMemo(() => ({
@@ -8198,18 +9851,23 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     dashPattern: '1 5',
   }), [chartDisplay.periodSeparators, chartType, isDark, marketCloseSeparatorPayload.length]);
 
+  // The list of separator lines to draw (time and position of each).
   const periodSeparatorPayload = useMemo(
     () => {
+      // Renko bricks are not tied to time, so no separators.
       if (chartType === 'renko') {
         return [];
       }
+      // Normal day/week/month separators for this timeframe.
       const baseSeparators = getPeriodSeparators(sanitizedCandles, chartTimeframe, {
         periodSeparators: chartDisplay.periodSeparators,
       });
+      // No market-close line: the normal list is enough.
       if (marketCloseSeparatorPayload.length === 0) {
         return baseSeparators;
       }
 
+      // Add the market-close line without duplicates, then sort by candle position.
       const seen = new Set(baseSeparators.map((separator) => `${separator.time}:${separator.type}`));
       const merged = [...baseSeparators];
       for (const separator of marketCloseSeparatorPayload) {
@@ -8224,18 +9882,24 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     [chartDisplay.periodSeparators, chartTimeframe, chartType, marketCloseSeparatorPayload, sanitizedCandles],
   );
 
+  // Text form of options plus lines, so the WebView is only updated when they change.
   const periodSeparatorPayloadSignature = useMemo(
     () => JSON.stringify({ options: periodSeparatorOptions, separators: periodSeparatorPayload }),
     [periodSeparatorOptions, periodSeparatorPayload],
   );
 
+  // Main options for the chart library (Lightweight Charts) inside the WebView:
+  // colours, grid, axis behaviour, touch handling, price scale, our custom crosshair, the area
+  // chart view and the separators. Rebuilt only when an input changes.
   const chartOptions = useMemo(() => ({
+    // Background, text colour and font size; the library's logo is hidden.
     layout: {
       background: { color: resolvedChartColors.background },
       textColor: resolvedChartColors.foreground,
       attributionLogo: false,
       fontSize: 11,
     },
+    // The library's own grid is invisible; our own grid layer (custom colours below) draws it.
     grid: {
       vertLines: {
         color: 'transparent',
@@ -8246,11 +9910,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         style: CHART_GRID_LINE_STYLE,
       },
     },
+    // The library's crosshair is hidden too; our custom crosshair is used instead.
     crosshair: {
       mode: 2,
       vertLine: { visible: false, labelVisible: false, color: 'transparent', width: 0 },
       horzLine: { visible: false, labelVisible: false, color: 'transparent', width: 0 },
     },
+    // Time axis (bottom): show times but not seconds, default zoom and spacing, keep the view on
+    // the newest candle when a new one starts.
     timeScale: {
       borderVisible: false,
       borderColor: 'transparent',
@@ -8265,12 +9932,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       fixLeftEdge: CHART_TIME_SCALE_FIX_LEFT_EDGE,
       fixRightEdge: CHART_TIME_SCALE_FIX_RIGHT_EDGE,
     },
+    // Scrolling: sideways drag moves the chart; up/down drag is left to our own code.
     handleScroll: {
       mouseWheel: true,
       pressedMouseMove: true,
       horzTouchDrag: true,
       vertTouchDrag: false,
     },
+    // Zooming: pinch and mouse wheel; dragging the time axis zooms time.
     handleScale: {
       mouseWheel: true,
       pinch: true,
@@ -8278,6 +9947,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       // same MT5-style anchored curve without competing library transforms.
       axisPressedMouseMove: { time: true, price: false },
     },
+    // Price axis (right side).
     rightPriceScale: {
       visible: true,
       borderVisible: false,
@@ -8286,6 +9956,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       autoScale: isChartAutoScaleEnabled,
       entireTextOnly: false,
       minimumWidth: CHART_RIGHT_PRICE_SCALE_MINIMUM_WIDTH,
+      // Space at the bottom of the price area. When the volume pane is shown (not for line, area
+      // or renko), the lower 32% is kept free for volume bars.
       scaleMargins: {
         top: 0,
         // Close-only Line/Area and price-only Renko do not use the lower
@@ -8299,6 +9971,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             : 0,
       },
     },
+    // Colours for candles, bars and line, grid (transparent when the grid is hidden) and the axis
+    // divider line.
     customColors: {
       candlesUptrend: resolvedChartColors.candlesUptrend,
       candlesDowntrend: resolvedChartColors.candlesDowntrend,
@@ -8309,6 +9983,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       grid: chartDisplay.showGrid ? chartGridColor : 'transparent',
       axisDivider: chartAxisBorderColor,
     },
+    // Settings of our own crosshair: symbol, timeframe, point size for distance measuring, colours
+    // of the line, label and tooltip, up/down colours, and "magnet" snapping to the nearest
+    // open/high/low/close price when magnet mode is on.
     customCrosshair: {
       symbol: chartSymbol,
       timeframe: chartTimeframe,
@@ -8329,6 +10006,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         thresholdPx: CHART_DRAWING_MAGNET_THRESHOLD_PX,
       },
     },
+    // How many bars the area chart should show.
     areaViewport: {
       visibleBars: areaVisibleBarTarget,
     },
@@ -8349,9 +10027,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     resolvedChartColors,
     showChartVolumePane,
   ]);
+  // The crosshair part alone; it is pushed to the WebView separately (see below).
   const chartCustomCrosshairConfig = chartOptions.customCrosshair;
 
+  // Repaints the chart in the dark or light theme at once, in the same tap that changed the theme,
+  // without rebuilding the whole chart (scroll and zoom stay as they are).
   const applyImmediateChartVisualTheme = useCallback((mode: ThemeMode) => {
+    // Colours for the new theme: background, text, grid, axis line and separator lines.
     const nextIsDark = mode === 'dark';
     const nextColors = resolveChartColorsForTheme(chartColors, chartColorScheme, nextIsDark);
     const nextBackgroundColor = nextColors.background;
@@ -8374,15 +10056,19 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       },
     };
 
+    // First change the background of the WebView box itself, so there is no flash of the old
+    // colour around the chart.
     // The WebView itself is a native surface, so repaint its host and DOM in
     // the press turn instead of waiting for React plus the full chart rebuild.
     const immediateWebViewHost = webViewRef.current as unknown as {
       setNativeProps?: (props: { style: { backgroundColor: string } }) => void;
     } | null;
     immediateWebViewHost?.setNativeProps?.({ style: { backgroundColor: nextBackgroundColor } });
+    // The chart page is not loaded yet; it will get the right colours when it starts.
     if (!webViewReady) {
       return;
     }
+    // Ask the chart page to apply the new colours in place.
     injectChartScript(`
       if (typeof window.applyChartVisualTheme === 'function') {
         window.applyChartVisualTheme(${JSON.stringify(payload)});
@@ -8398,9 +10084,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     webViewReady,
   ]);
 
+  // Latest theme, readable inside effects without re-running them.
   const isDarkRef = useRef(isDark);
   isDarkRef.current = isDark;
 
+  // Register the repaint function with the theme store, so a theme switch can call it directly.
+  // Also apply the current theme once now (covers start-up and a WebView that became ready after
+  // the theme was chosen). The returned function unregisters it.
   useLayoutEffect(() => {
     const unregister = registerImmediateThemeVisualApplier(applyImmediateChartVisualTheme);
     // This also covers hydration and a WebView becoming ready after the theme
@@ -8409,13 +10099,18 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     return unregister;
   }, [applyImmediateChartVisualTheme]);
 
+  // Bumping this number forces the overlays (trade lines, markers) to be sent again.
   const [overlaySyncRevision, setOverlaySyncRevision] = useState(0);
+  // Counts how many times the chart page reported "ready".
   // Monotonic counter — incremented every time the WebView confirms
   // CHART_READY.  Used as a dependency in the overlay effect so it
   // always re-fires after a chart (re-)initialization, even when the
   // overlay payload itself hasn't changed.
   const [chartReadyEpoch, setChartReadyEpoch] = useState(0);
+  // Sends the crosshair settings to the drawing manager inside the WebView whenever they change or
+  // the chart (re)starts.
   useEffect(() => {
+    // Chart not ready yet: nothing to send.
     if (!webViewReady || !chartCanvasReady || !webViewRef.current) {
       return;
     }
@@ -8439,6 +10134,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     injectChartScript,
     webViewReady,
   ]);
+  // Latest overlay data (price lines, markers, closed trade segments) to push on "ready".
   // Keep the latest overlay payload in a ref so the onMessage handler
   // can push it immediately on CHART_READY without waiting for the
   // React effect cycle — this eliminates the "flash of missing lines"
@@ -8448,22 +10144,34 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     markers: [],
     tradeHistorySegments: [],
   });
+  // Latest small label updates for open positions (live P/L text), with the context they belong
+  // to.
   const latestChartOpenPositionLabelPatchesRef = useRef<{
     contextKey: string;
     patches: ChartOpenPositionLabelPatch[];
   }>({ contextKey: '', patches: [] });
+  // Drawing sync bookkeeping between the app and the WebView:
+  // - the latest saved drawings and their text signature;
+  // - the signature the WebView last reported, and the last one we sent (with its epoch);
+  // - whether an empty drawing list from the WebView may be accepted (for "delete all");
+  // - whether the WebView has ever sent a non-empty list for this symbol.
   const drawingSignatureRef = useRef(chartDrawingSignature);
   const drawingRecordsRef = useRef(chartDrawingRecords);
   const lastWebViewDrawingSignatureRef = useRef('');
   const lastInjectedDrawingSyncRef = useRef({ signature: '', epoch: -1 });
   const allowNextEmptyDrawingSyncRef = useRef(false);
   const hasAcceptedNonEmptyWebViewDrawingsRef = useRef(chartDrawingRecords.length > 0);
+  // Keep the refs up to date on every draw.
   drawingSignatureRef.current = chartDrawingSignature;
   drawingRecordsRef.current = chartDrawingRecords;
+  // When the symbol's drawing bucket or the number of drawings changes, reset the "empty list"
+  // rules for the new state.
   useEffect(() => {
     allowNextEmptyDrawingSyncRef.current = false;
     hasAcceptedNonEmptyWebViewDrawingsRef.current = chartDrawingRecords.length > 0;
   }, [chartDrawingBucketKey, chartDrawingRecords.length]);
+  // Signature of the chart "shell": chart style plus series colours. When it changes the chart
+  // page must be rebuilt; other changes are applied in place.
   // Timeframe changes, volume pane toggles, grid visibility, and light/dark theme switches reuse this shell; series/color-scheme changes rebuild it.
   // Grid visibility is deliberately not part of this signature: the WebView
   // shows/hides its grid layer in place through applyChartVisualTheme (see
@@ -8473,16 +10181,22 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     () => `${chartType}-${chartSeriesColorsSignature}`,
     [chartType, chartSeriesColorsSignature],
   );
+  // A new symbol or a new shell gets a fresh chance to recover from a broken chart.
   useEffect(() => {
     setChartSurfaceRecoveryExhausted(false);
   }, [chartDataContextSig, currentSig]);
+  // Keep the latest shell signature in a ref.
   chartVisualShellSigRef.current = currentSig;
+  // Loading screen timers: after 0.5 s the spinner may show, after 10 s we give up waiting and may
+  // show "No market data".
   // Loading overlay: quote/live-only data stays concealed until committed
   // history is confirmed painted. The 10 s fallback may expose the native
   // no-data state, but it must never uncover an unconfirmed history WebView.
   const [loadingDelayPassed, setLoadingDelayPassed] = useState(false);
   const [loadingFallback, setLoadingFallback] = useState(false);
+  // True when real history candles are loaded and can be drawn.
   const candlesAvailable = chartHasHistoryCandles && sanitizedCandles.length > 0;
+  // The WebView has already painted exactly this symbol, timeframe and context.
   // Returning to a healthy retained chart stays instant. If Android has
   // discarded/reloaded the WebView process, this becomes false and starts a
   // fresh bounded recovery window for the same symbol/timeframe.
@@ -8490,15 +10204,20 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     hasPaintedChartOnce
     && lastPaintedChartDataContextSig === chartDataContextSig
     && lastPaintedChartDataContextEpoch === chartDataContextEpoch;
+  // Or the WebView switched to this context early from its cache, in the same WebView and with the
+  // same look.
   const preactivatedChartContext = preactivatedChartContextRef.current;
   const hasPreactivatedCurrentChartContext =
     preactivatedChartContext.dataContextSig === chartDataContextSig
     && preactivatedChartContext.generation === chartWebViewGeneration
     && preactivatedChartContext.visualShellSig === chartVisualShellSigRef.current;
+  // Either way, the chart on screen is good to show as it is (no loading cover needed).
   const hasUsableRetainedChart =
     (hasPaintedCurrentChartContext || hasPreactivatedCurrentChartContext)
     && webViewReady
     && chartCanvasReady;
+  // Android only: during a timeframe change, keep showing the chart that was last confirmed until
+  // the new one has painted.
   const retainPreviousChartSurface = shouldRetainNativeChartSurface(
     Platform.OS,
     webViewReady && chartCanvasReady,
@@ -8507,12 +10226,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     { symbol: chartSymbol, timeframe: chartTimeframe, cacheNamespace: chartMarketDataCacheNamespace,
       generation: chartWebViewGeneration, visualShellSig: currentSig },
   );
+  // The timeframe that is really visible right now (the old one while it is kept).
   const visibleChartTimeframe = retainPreviousChartSurface
     ? lastConfirmedChartSurfaceRef.current!.timeframe
     : chartTimeframe;
+  // Starts the two loading timers again for each new symbol, timeframe or chart style.
   useEffect(() => {
     setLoadingDelayPassed(false);
     setLoadingFallback(false);
+    // Hidden chart, or the chart is already fine: no timers needed.
     // Hidden hot tabs should not age into "No market data" before the user
     // opens Chart. Healthy retained charts also need no fallback timer. If the
     // WebView is later lost, hasUsableRetainedChart flips false and arms a new
@@ -8520,7 +10242,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     if (!chartRuntimeActive || hasUsableRetainedChart) {
       return undefined;
     }
+    // Short delay before the spinner, so quick loads do not flash it.
     const delayTmr = setTimeout(() => setLoadingDelayPassed(true), 500);
+    // Long safety limit of 10 seconds.
     // Bumped 3 s → 10 s. The previous 3 s fallback was firing on slow first
     // REST loads (cold network, demo broker handshake) and showing the
     // "No market data available" screen even though the candle stream was
@@ -8539,14 +10263,18 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartType,
     hasUsableRetainedChart,
   ]);
+  // Asks for the overlays to be sent to the chart again.
   const requestOverlaySync = useCallback(() => {
     setOverlaySyncRevision((revision) => revision + 1);
   }, []);
+  // Reloads everything shown on top of the chart: positions, pending orders, closed trades, deals,
+  // price alerts and the account summary. Only while the chart is active.
   const refreshShowOnChartSources = useCallback(() => {
     if (!chartRuntimeActive) {
       return;
     }
     requestOverlaySync();
+    // Positions need the account number; the other lists are reloaded in the background.
     if (accountLogin) {
       refreshPositions(String(accountLogin));
     }
@@ -8566,6 +10294,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     requestOverlaySync,
     chartRuntimeActive,
   ]);
+  // When the Chart tab gets focus, reload the overlay data and re-check the chart size a few
+  // times, once the phone is idle. Leaving the tab cancels this.
   useFocusEffect(
     useCallback(() => {
       if (!chartRuntimeActive) {
@@ -8586,6 +10316,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       };
     }, [cancelChartViewportRecovery, chartRuntimeActive, refreshShowOnChartSources, requestChartViewportRecovery]),
   );
+  // When the app comes back from the background and the chart is focused, do the same.
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active' && isScreenFocused) {
@@ -8596,18 +10327,26 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
     return () => subscription.remove();
   }, [isScreenFocused, refreshShowOnChartSources, requestChartViewportRecovery]);
+  // Error state: loading failed and there are no candles, or the chart page stopped answering
+  // after all recovery tries.
   const hasChartDataError = Boolean(
     (chartDataError && !candlesAvailable) || chartSurfaceRecoveryExhausted,
   );
+  // Error text to show.
   const chartDisplayError = chartSurfaceRecoveryExhausted
     ? t('Chart renderer did not respond. Switch symbols to retry.')
     : chartDataError;
+  // No candles and no error: show loading right away.
   const shouldShowImmediateHistoryLoading = !candlesAvailable && !hasChartDataError;
+  // "Loading" means: no error, the chart or candles are not ready yet, the spinner may show, and
+  // the 10 s limit has not passed.
   const isLoading =
     !hasChartDataError &&
     (!chartCanvasReady || !candlesAvailable || chartDataLoading) &&
     (shouldShowImmediateHistoryLoading || loadingDelayPassed) &&
     !loadingFallback;
+  // The loading cover over the chart. Never on Android (it keeps the old chart instead), never
+  // when a good chart is already shown, and never on error.
   // Android has no loading cover: retain confirmed timeframe candles until the
   // replacement paints. iOS keeps its initial-load indicator. Neither platform
   // exposes an unconfirmed quote-only bootstrap as completed chart history.
@@ -8617,23 +10356,30 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     (!loadingFallback || candlesAvailable) &&
     !hasChartDataError &&
     (!chartSurfaceReady || isLoading || candlesAvailable);
+  // "No market data": no candles, not loading, no error, and the 10 s limit has passed.
   const isError = hasChartDataError;
   const isNoMarketData = !candlesAvailable && !isLoading && !isError && loadingFallback;
 
+  // Which symbol/timeframe was already reported to the Journal.
   // Field diagnostics: a chart that still has no drawable history after the
   // 10 s fallback records what it saw in the Journal (Settings > Journal,
   // Network), once per symbol/timeframe visit, so a screenshot identifies the
   // failing stage without device logs.
   const chartNoHistoryJournalKeyRef = useRef('');
+  // After 10 s without candles, write one line to the in-app Journal with what the chart saw
+  // (mode, loading, error, counts, WebView state), so support can find the cause.
   useEffect(() => {
+    // Only when the chart is active, the 10 s limit passed and there is still nothing to show.
     if (!chartRuntimeActive || !loadingFallback || candlesAvailable || hasUsableRetainedChart) {
       return;
     }
     const journalKey = `${chartSymbol}:${chartTimeframe}`;
+    // Report each symbol/timeframe only once per visit.
     if (chartNoHistoryJournalKeyRef.current === journalKey) {
       return;
     }
     chartNoHistoryJournalKeyRef.current = journalKey;
+    // Write the Journal line; a failure here must never break the chart.
     try {
       recordAppActionJournalEvent({
         source: 'Network',
@@ -8666,6 +10412,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     sanitizedCandles.length,
     webViewReady,
   ]);
+  // Once candles arrive, allow a new report for a later failed visit.
   useEffect(() => {
     if (candlesAvailable) {
       // A later visit to the same symbol/timeframe may report again.
@@ -8673,20 +10420,28 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }
   }, [candlesAvailable]);
 
+  // Sends all drawing and scroll settings to the chart page whenever one of them changes:
+  // lock all, hide all, stay in drawing mode, magnet, vertical scroll lock, auto-scale, object
+  // descriptions and the current drawing tool.
   useEffect(() => {
+    // Chart not ready: the settings are sent later.
     if (!webViewReady || !chartCanvasReady) return;
+    // The tool belongs to another chart pane: do not use it here.
     const drawingOwnerMismatch = shouldReleaseChartWindowOwnedAction(
       chartDrawingToolOwnerPaneIdRef.current,
       chartWindows.activePane.id,
     );
+    // With everything locked or another pane owning the tool, send "no tool".
     const bridgedTool = chartLockAll || drawingOwnerMismatch
       ? CHART_NO_DRAWING_TOOL
       : activeTool;
+    // Start drawing right away only when the user is in drawing input mode with a real tool.
     const shouldStartDrawing =
       !chartLockAll
       && !drawingOwnerMismatch
       && chartDrawingInputActive
       && isChartDrawingInputTool(bridgedTool);
+    // Call the matching functions in the chart page.
     injectChartScript(`
       window.__rtx5ChartWindowPaneId = ${JSON.stringify(chartWindows.activePane.id)};
       setDrawingsLocked(${chartLockAll});
@@ -8716,6 +10471,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartType,
   ]);
 
+  // Keeps a chosen time range (not "auto") on screen after new candles, a new timeframe or a chart
+  // restart.
   useEffect(() => {
     if (!hasCandles || !webViewReady || !chartCanvasReady) {
       return;
@@ -8726,6 +10483,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     applyNativeTimeRange(activeDateRange, customDateValue);
   }, [activeDateRange, applyNativeTimeRange, chartCanvasReady, chartReadyEpoch, chartTimeframe, customDateValue, hasCandles, webViewReady]);
 
+  // Area chart: tell the chart page if the price went up or down over the chosen range, so it uses
+  // the right fill colour.
   useEffect(() => {
     if (!webViewReady || chartType !== 'area') {
       return;
@@ -8748,17 +10507,22 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     webViewReady,
   ]);
 
+  // A drawing tool picked elsewhere (for example in the Drawing Tools menu) waits in the app
+  // state. Once the chart is ready, switch to it here and in the WebView, then clear it.
   useEffect(() => {
     if (!pendingChartDrawingTool || !chartCanvasReady || !webViewReady) {
       return;
     }
 
+    // Real drawing tools start drawing input; others (like the crosshair) do not.
     const nextDrawingInputActive = isChartDrawingInputTool(pendingChartDrawingTool);
+    // The automatic area crosshair no longer owns the tool; the toolbar target pane does.
     areaAutoInspectorOwnerPaneIdRef.current = null;
     pendingAreaAutoInspectorPaneIdRef.current = null;
     chartDrawingToolOwnerPaneIdRef.current = chartWindows.toolbarTargetPaneId;
     setActiveTool(pendingChartDrawingTool);
     setChartDrawingInputActive(nextDrawingInputActive);
+    // Tell the chart page to use the tool, then clear the waiting request.
     injectChartScript(`setDrawingTool(${JSON.stringify(pendingChartDrawingTool)}, { startDrawing: ${nextDrawingInputActive} });`);
     clearPendingChartDrawingTool();
   }, [
@@ -8769,11 +10533,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     clearPendingChartDrawingTool,
   ]);
 
+  // Runs a chart command that was requested from somewhere else in the app (for example "scroll to
+  // last bar" or "reset vertical scale"), once the chart is ready.
   useEffect(() => {
+    // No command waiting, or the chart is not ready yet.
     if (!pendingChartCommand || !chartCanvasReady || !webViewReady) {
       return;
     }
 
+    // Each command is routed to the target chart pane(s); this chart runs it only when it is one
+    // of them.
     if (pendingChartCommand === 'scrollToLastBar') {
       if (routeChartWindowViewportCommand('scrollToLastBar')) {
         executeScrollToLastBar();
@@ -8784,6 +10553,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }
     }
 
+    // The command is done (or not for this chart): remove it.
     clearPendingChartCommand();
   }, [
     pendingChartCommand,
@@ -8795,6 +10565,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     clearPendingChartCommand,
   ]);
 
+  // Bridge bookkeeping (all refs, so changing them never redraws the screen):
+  // - the latest candles and the context they belong to;
+  // - whether the chart page has been initialised;
+  // - the watchdog timer that re-sends data when the page does not answer;
+  // - signatures of the last data sent and last attempt, to avoid sending the same twice.
   // ─────────────────────────────────────────────────────────────────
   //   Self-healing chart bridge
   //
@@ -8813,6 +10588,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   const watchdogRef = useRef<NodeJS.Timeout | null>(null);
   const lastInitSigRef = useRef('');
   const lastInitAttemptSigRef = useRef('');
+  // What was last sent to start the chart, for which context, and when.
   const lastInitDispatchRef = useRef({
     signature: '',
     configSig: '',
@@ -8820,9 +10596,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     dataContextEpoch: -1,
     at: 0,
   });
+  // Latest data context, readable from timers and callbacks.
   const chartDataContextSigRef = useRef(chartDataContextSig);
   chartDataContextSigRef.current = chartDataContextSig;
+  // Timer for selecting a pane after a single tap in split mode.
   const pendingFullPaneSelectionTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Stops that timer.
   const cancelPendingFullPaneSelection = useCallback(() => {
     const timeout = pendingFullPaneSelectionTimeoutRef.current;
     if (timeout !== null) {
@@ -8830,13 +10609,18 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       pendingFullPaneSelectionTimeoutRef.current = null;
     }
   }, []);
+  // A single tap on a split pane selects it, but only after a short wait (430 ms), because the tap
+  // may turn out to be the first half of a double tap.
   const scheduleFullPaneSelection = useCallback((expectedDataContextSig: string) => {
     cancelPendingFullPaneSelection();
     const expectedPaneId = chartWindowsStateRef.current.activePaneId;
+    // Make this pane the toolbar target right away.
     chartWindows.claimToolbarTarget(expectedPaneId);
     pendingFullPaneSelectionTimeoutRef.current = setTimeout(() => {
       pendingFullPaneSelectionTimeoutRef.current = null;
       const currentState = chartWindowsStateRef.current;
+      // After the wait, select the pane only if nothing changed (still focused, still split, same
+      // active pane, same symbol/timeframe).
       if (
         !isScreenFocusedRef.current
         || currentState.panes.length <= 1
@@ -8853,13 +10637,18 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     handleSelectChartWindowPane,
   ]);
 
+  // Leaving split mode or leaving the screen cancels a waiting pane selection.
   useEffect(() => {
     if (!chartWindows.isSplit) {
       cancelPendingFullPaneSelection();
     }
     return cancelPendingFullPaneSelection;
   }, [cancelPendingFullPaneSelection, chartWindows.isSplit]);
+  // Paint tracking: every candle data push gets a token. The chart page answers with the token
+  // after it has drawn, so we know the data is really on screen.
   const chartDataPaintRevisionRef = useRef(0);
+  // The push that is still waiting for its "painted" answer: token, context, whether it proves the
+  // chart is usable, a script to resend it, start time and retry counts.
   const pendingChartDataPaintRef = useRef({
     token: '',
     dataContextSig: '',
@@ -8869,24 +10658,34 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     ackRetryCount: 0,
     lastAckRetryAt: 0,
   });
+  // Short summary of the candle series last sent, used to send only what changed.
   const renderedSeriesSnapshotRef = useRef(EMPTY_CHART_SERIES_SNAPSHOT);
   // One source candle can rebuild or add several Renko bricks without changing
   // candle count. Track the transformed output separately so it reloads fully.
   const renderedRenkoSeriesSnapshotRef = useRef(EMPTY_CHART_SERIES_SNAPSHOT);
   const renderedRenkoSeriesKeyRef = useRef('');
+  // Context of the series the chart page is drawing.
   const renderedDataContextSigRef = useRef('');
+  // Live price line state: the last price sent and a counter so old updates are ignored.
   const lastInjectedLiveQuoteSignatureRef = useRef('');
   const livePaintRevisionRef = useRef(0);
+  // Function that paints the newest live tick; filled in later.
   const paintCanonicalLiveTickRef = useRef<(allowUnchangedSnapshot?: boolean) => void>(() => { });
+  // Builds the forming candle from live Bid prices between server candle updates.
   const chartLiveTickAccumulatorRef = useRef<ChartLiveTickAccumulator | null>(null);
+  // View settings used while the chart shows only live prices and no history yet.
   const historylessBootstrapViewportRef = useRef<HistorylessBootstrapViewport>(
     EMPTY_HISTORYLESS_BOOTSTRAP_VIEWPORT,
   );
+  // Latest live O/H/L/C candle and the small components that listen to it (the O/H/L/C row), so
+  // they update without redrawing this big screen.
   const chartLiveOhlcSnapshotRef = useRef<{
     contextKey: string;
     candle: ChartLiveOhlcCandle | null;
   }>({ contextKey: '', candle: null });
   const chartLiveOhlcListenersRef = useRef(new Map<string, Set<ChartLiveOhlcListener>>());
+  // Renko bricks from another symbol, timeframe or chart style must not be compared with the new
+  // ones, so forget them when the key changes.
   const renderedRenkoSeriesKey = `${chartDataContextSig}:${chartType}`;
   // Never compare synthetic bricks across a symbol/account/timeframe or after
   // leaving Renko; those outputs may have unrelated lengths and fractional times.
@@ -8894,6 +10693,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     renderedRenkoSeriesKeyRef.current = renderedRenkoSeriesKey;
     renderedRenkoSeriesSnapshotRef.current = EMPTY_CHART_SERIES_SNAPSHOT;
   }
+  // The context changed during this draw: drop the old candles, the live candle builder and the
+  // live O/H/L/C value at once, so nothing from the old symbol leaks into the new one.
   // A retained ChartScreen survives active-window symbol changes. Reset the
   // fallback series synchronously during render so READY/init callbacks in the
   // same commit can never seed the new Bid accumulator from the old symbol.
@@ -8904,16 +10705,20 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     historylessBootstrapViewportRef.current = EMPTY_HISTORYLESS_BOOTSTRAP_VIEWPORT;
     chartLiveOhlcSnapshotRef.current = { contextKey: chartDataContextSig, candle: null };
   }
+  // Remember these candles as the latest ones for the current context.
   const retainCurrentChartCandles = useCallback((nextCandles: typeof sanitizedCandles) => {
     candlesRefContextSigRef.current = chartDataContextSig;
     candlesRef.current = nextCandles;
   }, [chartDataContextSig]);
+  // Store the live candle and tell every listener of this context about it.
   const publishChartLiveOhlc = useCallback((candle: ChartLiveOhlcCandle | null) => {
     chartLiveOhlcSnapshotRef.current = { contextKey: chartDataContextSig, candle };
     chartLiveOhlcListenersRef.current.get(chartDataContextSig)?.forEach((listener) => {
       listener(candle);
     });
   }, [chartDataContextSig]);
+  // Lets a component listen to the live candle of the current context. It gets the current value
+  // at once. The returned function stops listening.
   const subscribeChartLiveOhlc = useCallback((listener: ChartLiveOhlcListener) => {
     let listeners = chartLiveOhlcListenersRef.current.get(chartDataContextSig);
     if (!listeners) {
@@ -8930,6 +10735,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }
     };
   }, [chartDataContextSig]);
+  // Feeds a new live Bid price into the forming candle (updates high, low and close, or starts a
+  // new candle when a new time bucket begins), then tells the listeners.
   const accumulateCurrentChartBid = useCallback((
     exactQuote: ExactChartQuoteSnapshot,
     canonicalCandles: readonly { time: number; open: number; high: number; low: number; close: number; volume: number }[],
@@ -8944,13 +10751,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     publishChartLiveOhlc(next?.candle ?? null);
     return next;
   }, [chartDataContextSig, chartTimeframe, publishChartLiveOhlc]);
+  // Do we have real history candles (not only candles built from live prices)?
   const resolveHasCanonicalHistoryCandles = useCallback(() => {
     if (chartHasHistoryCandles) {
       return true;
     }
+    // Public demo: true when the server sent candles.
     if (isPublicDemoMarket) {
       return sanitizedBackendCandles.length > 0;
     }
+    // Signed in: ask the shared candle engine whether any candle came from history or is closed.
     const engineCandles = liveCandlesEngine.getCandles(chartSymbol, chartTimeframe);
     return engineCandles.some(
       (candle) =>
@@ -8965,8 +10775,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     isPublicDemoMarket,
     sanitizedBackendCandles.length,
   ]);
+  // Reads the candles to draw now: the stored candles plus the forming live candle.
   const readCurrentProjectedChartCandles = useCallback(() => {
     const canonicalCandles = readRenderableCanonicalCandles();
+    // Candles from the store, or the remembered ones if they belong to this exact context.
     const baseCandles = resolveContextScopedChartCandles(
       chartDataContextSig,
       canonicalCandles,
@@ -8976,16 +10788,20 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       },
     );
     const hasCanonicalHistoryCandles = resolveHasCanonicalHistoryCandles();
+    // The latest live price for exactly this symbol and data source.
     const exactQuote = readExactChartQuoteForScope(
       chartTradeDisplayQuoteScopeKey,
       retainedChartTradeDisplayQuoteRef.current,
     );
+    // Market closed: no forming live candle.
     if (isChartMarketClosed) {
       chartLiveTickAccumulatorRef.current = null;
       publishChartLiveOhlc(null);
+    // Market open: add the live Bid to the forming candle.
     } else if (exactQuote) {
       accumulateCurrentChartBid(exactQuote, baseCandles);
     }
+    // Merge the forming candle into the list (replace the last one or add a new one).
     const projection = projectChartLiveTickCandles(
       baseCandles,
       chartLiveTickAccumulatorRef.current,
@@ -9001,11 +10817,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     readRenderableCanonicalCandles,
     resolveHasCanonicalHistoryCandles,
   ]);
+  // When the candles became available and how many, to measure how long painting takes.
   const chartCandleFrontendPaintRef = useRef<{
     availableAt: number;
     length: number;
     signature: string;
   } | null>(null);
+  // When the chart became visible (null while hidden).
   // The retained Chart tab receives candles while hidden behind another tab or
   // with the app backgrounded, and the WebView only paints once it is shown.
   // Paint latency is therefore measured from when the chart became visible,
@@ -9013,6 +10831,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   const chartVisibleSinceRef = useRef<number | null>(
     isScreenFocused && AppState.currentState === 'active' ? Date.now() : null,
   );
+  // Keep that time up to date when the tab focus or app state (foreground/background) changes.
   useEffect(() => {
     const syncChartVisibility = (appState: AppStateStatus) => {
       const visible = isScreenFocused && appState === 'active';
@@ -9026,6 +10845,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     const subscription = AppState.addEventListener('change', syncChartVisibility);
     return () => subscription.remove();
   }, [isScreenFocused]);
+  // Creates a new paint token for a candle data push and remembers it as waiting.
   const issueChartDataPaintToken = useCallback((
     dataContextSig: string,
     confirmsUsableChart: boolean,
@@ -9033,6 +10853,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartDataPaintRevisionRef.current += 1;
     const token = `${dataContextSig}:${chartDataPaintRevisionRef.current}`;
     const pendingPaint = pendingChartDataPaintRef.current;
+    // A repeat push for the same usable chart keeps the first start time and retry counts, so the
+    // timeout is measured from the first try.
     const startedAt =
       confirmsUsableChart
         && pendingPaint.confirmsUsableChart
@@ -9055,6 +10877,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     };
     return token;
   }, []);
+  // Saves the script of a push so it can be sent again if the "painted" answer does not come.
   const retainChartDataPaintRetryScript = useCallback((
     paintToken: string,
     retryScript: string,
@@ -9063,6 +10886,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
     const pendingPaint = pendingChartDataPaintRef.current;
+    // A newer push replaced it: do not store.
     if (pendingPaint.token !== paintToken) {
       return;
     }
@@ -9071,17 +10895,21 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       retryScript,
     };
   }, []);
+  // After the chart page confirms it has drawn the candles, record how long it took from the
+  // moment the data was there (or the chart became visible, if later).
   const recordConfirmedChartFrontendPaint = useCallback(() => {
     const frontendPaint = chartCandleFrontendPaintRef.current;
     if (!frontendPaint) {
       return;
     }
     const visibleSince = chartVisibleSinceRef.current;
+    // Drawn while hidden: there is nothing to measure.
     if (visibleSince === null) {
       // Painted while hidden: nobody waited on it, so there is no latency.
       chartCandleFrontendPaintRef.current = null;
       return;
     }
+    // Record the time in the app's performance log; warn in debug builds above 3 seconds.
     const frontendMs = Date.now() - Math.max(frontendPaint.availableAt, visibleSince);
     recordUiFeedGap(
       'chart.candles.frontend.paint',
@@ -9096,6 +10924,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartCandleFrontendPaintRef.current = null;
   }, [chartSymbol, chartTimeframe]);
 
+  // Removes the live price line (the current Bid line) from the chart, for one context or in
+  // general. The WebView may already be gone, so errors are ignored.
   const clearRenderedMarketPriceLines = useCallback((dataContextSig?: string) => {
     lastInjectedLiveQuoteSignatureRef.current = '';
     const requestedContextSig = dataContextSig?.trim() ?? '';
@@ -9124,7 +10954,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }
   }, []);
 
+  // Forgets everything we know about what the chart page has drawn. Used when the WebView is lost
+  // or rebuilt, so the next push sends everything again.
   const resetChartBridgeState = useCallback(() => {
+    // No confirmed painted chart and no finished start any more.
     lastConfirmedChartSurfaceRef.current = null;
     chartInitializedRef.current = false;
     lastInitSigRef.current = '';
@@ -9136,6 +10969,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       dataContextEpoch: -1,
       at: 0,
     };
+    // No candle push is waiting for a "painted" answer.
     pendingChartDataPaintRef.current = {
       token: '',
       dataContextSig: '',
@@ -9145,25 +10979,29 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       ackRetryCount: 0,
       lastAckRetryAt: 0,
     };
+    // Nothing counts as drawn: series, Renko bricks, context and live price line all start empty.
     renderedSeriesSnapshotRef.current = EMPTY_CHART_SERIES_SNAPSHOT;
     renderedRenkoSeriesSnapshotRef.current = EMPTY_CHART_SERIES_SNAPSHOT;
     renderedDataContextSigRef.current = '';
     lastInjectedLiveQuoteSignatureRef.current = '';
     livePaintRevisionRef.current = 0;
+    // Also end any finger-on-chart state and mark the chart canvas as not ready.
     if (chartViewportTouchFailsafeTimerRef.current) {
       clearTimeout(chartViewportTouchFailsafeTimerRef.current);
       chartViewportTouchFailsafeTimerRef.current = null;
     }
     chartViewportTouchActiveRef.current = false;
-    setChartViewportTouchActive(false);
     setChartCanvasReady(false);
     setChartPlotArea(null);
     chartVisiblePriceRangeRef.current = null;
   }, []);
+  // Called when the phone killed the WebView's browser process (often because of low memory). The
+  // WebView is then created again with a new generation number.
   const handleChartWebViewProcessLoss = useCallback((
     platformName: 'Android' | 'iOS',
     failedGeneration: number,
   ) => {
+    // The same loss can be reported twice: rebuild each WebView only once.
     // Native teardown/recycling can report the same dead content process more
     // than once. Recreate each failed WebView generation at most once.
     if (lastRecoveredChartWebViewGenerationRef.current === failedGeneration) {
@@ -9173,9 +11011,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     if (typeof __DEV__ !== 'undefined' && __DEV__) {
       console.log(`[CHART WEBVIEW] ${platformName} render process terminated.`);
     }
+    // Forget the old page and mark the WebView as not ready.
     resetChartBridgeState();
     setWebViewReady(false);
 
+    // Chart tab not visible: wait and rebuild when the user comes back, so we do not load the big
+    // chart page in the background under the same memory pressure.
     // A terminated native renderer cannot be reused. Recreate the WebView by
     // key, but never parse the large chart document behind another active tab
     // under the same memory pressure that killed it.
@@ -9184,14 +11025,18 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
 
+    // Chart visible: rebuild the WebView now.
     pendingChartWebViewRecoveryRef.current = false;
     setChartWebViewGeneration((generation) => generation + 1);
   }, [isScreenFocused, resetChartBridgeState]);
+  // Called when the chart page got candles but did not confirm drawing them in time. Rebuilds the
+  // WebView, a limited number of times. Returns true when a rebuild started.
   const recoverChartWebViewAfterPaintStall = useCallback((
     failedDataContextSig: string,
     failedDataContextEpoch: number,
     failedGeneration: number,
   ) => {
+    // The timeout belongs to an old symbol, old context or an already rebuilt WebView: ignore.
     // Ignore a timeout owned by a context/generation that React has already
     // replaced. Native process-loss callbacks share the generation guard so a
     // simultaneous timeout cannot schedule a second remount.
@@ -9203,12 +11048,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return false;
     }
 
+    // How many rebuilds were already tried for this context.
     const previousRecovery = chartWebViewPaintStallRecoveryRef.current;
     const attemptCount =
       previousRecovery.dataContextSig === failedDataContextSig
         && previousRecovery.dataContextEpoch === failedDataContextEpoch
         ? previousRecovery.attemptCount
         : 0;
+    // Too many tries: stop waiting and show a clear renderer error instead of an endless spinner.
     if (attemptCount >= CHART_WEBVIEW_PAINT_STALL_RECOVERY_MAX) {
       // The exact replacement and two fresh renderer generations have all
       // failed. End this visit in an explicit renderer error instead of
@@ -9226,6 +11073,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return false;
     }
 
+    // Count this try, forget the old page and mark the WebView as not ready.
     chartWebViewPaintStallRecoveryRef.current = {
       dataContextSig: failedDataContextSig,
       dataContextEpoch: failedDataContextEpoch,
@@ -9235,6 +11083,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     resetChartBridgeState();
     setWebViewReady(false);
 
+    // Same rule as above: rebuild only while the chart is visible.
     // Match native process-loss recovery: never allocate and parse a replacement
     // chart surface behind another active tab.
     if (!isScreenFocusedRef.current) {
@@ -9246,6 +11095,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     setChartWebViewGeneration((generation) => generation + 1);
     return true;
   }, [resetChartBridgeState]);
+  // When the chart becomes visible again and a rebuild is waiting, do it now.
   useEffect(() => {
     if (!isScreenFocused || !pendingChartWebViewRecoveryRef.current) {
       return;
@@ -9255,6 +11105,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     setChartWebViewGeneration((generation) => generation + 1);
   }, [isScreenFocused]);
 
+  // Each time new candles arrive, remember them (with the live candle) for this context. In debug
+  // builds the counts are also logged.
   useEffect(() => {
     const { projection } = readCurrentProjectedChartCandles();
     retainCurrentChartCandles(projection.candles);
@@ -9274,12 +11126,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }
   }, [chartSymbol, chartTimeframe, readCurrentProjectedChartCandles, retainCurrentChartCandles, sanitizedCandles]);
 
+  // Renko charts use bricks of a fixed price size instead of time candles. This reads the broker's
+  // tick size, sent as tick_size by some servers.
   // Time-based modes keep canonical backend timestamps. Renko maps the same
   // validated history onto a synthetic price-brick axis before crossing the
   // WebView bridge.
   const renkoExplicitInstrumentTickSize = (
     chartInstrumentMeta as (Record<string, unknown> & { tick_size?: unknown }) | undefined
   )?.tick_size;
+  // Smallest price step for Renko bricks: the first valid value from the broker data or the live
+  // price, else one unit of the last shown decimal.
   // Use the broker's real price grid when available; displayed decimal precision
   // is only the final fallback for rounding the automatic ATR brick size.
   const renkoMinimumPriceIncrement = useMemo(
@@ -9302,6 +11158,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       renkoExplicitInstrumentTickSize,
     ],
   );
+  // Brick size for this chart, worked out from the candles (based on ATR, the average price
+  // range). It is cached so the bricks do not change size with every update.
   const resolveCachedRenkoBrickSize = useCallback((sourceCandles: typeof sanitizedCandles) => {
     return resolveStableRenkoBrickSize({
       scopeKey: chartMarketDataCacheNamespace,
@@ -9318,12 +11176,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     displayDecimals,
     renkoMinimumPriceIncrement,
   ]);
+  // Turns candles into the data format the chart library needs for the current style.
   const buildMappedData = useCallback((sourceCandles: typeof sanitizedCandles) => {
     const cleaned = sourceCandles;
+    // No candles: nothing to draw.
     if (cleaned.length === 0) {
       return [];
     }
 
+    // Renko: first turn the whole candle history into bricks.
     // Renko must transform the complete chronological path before mapping.
     // Line/Area instead keep source times and reduce each candle to its close.
     const renderedCandles = chartType === 'renko'
@@ -9331,14 +11192,17 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         brickSize: resolveCachedRenkoBrickSize(cleaned),
       })
       : cleaned;
+    // Build one data point per candle (or brick).
     const result: any[] = [];
 
     for (let i = 0; i < renderedCandles.length; i++) {
       const c = renderedCandles[i];
+      // Line and area charts need only the time and the close price.
       // Lightweight Charts' LineSeries and AreaSeries require `{time, value}`;
       // candle, hollow, bars, and transformed Renko retain the OHLC shape.
       if (chartType === 'line' || chartType === 'area') {
         result.push({ time: c.time, value: c.close });
+      // Candles, hollow candles, bars and Renko need open, high, low, close and volume.
       } else {
         result.push({
           time: c.time,
@@ -9356,16 +11220,24 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       // collapse — matching MT5/TradingView. Fabricating flat bars here would
       // render zero-height dashes that read as broken whitespace.
     }
+    // The data is ready to send to the WebView.
     return result;
   }, [chartType, resolveCachedRenkoBrickSize]);
 
+  // Remembers that the chart for one "data context" (account + symbol + timeframe) is now drawn in
+  // the WebView. It is saved in a short "recently painted" list (an LRU list: the oldest entry is
+  // dropped when it is full), so a quick switch back to this symbol and timeframe can reuse the
+  // candles the WebView already holds instead of loading them again.
   const markChartContextPainted = useCallback((
     dataContextSig: string,
     paintedDisplayDecimals: number = displayDecimals,
   ) => {
+    // No context key given: nothing to remember.
     if (!dataContextSig) {
       return;
     }
+    // Note which symbol, timeframe, account, WebView instance and chart look are really on screen
+    // now. While a new chart is loading, this confirmed chart can stay visible.
     lastConfirmedChartSurfaceRef.current = {
       symbol: chartSymbol,
       timeframe: chartTimeframe,
@@ -9373,6 +11245,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       generation: chartWebViewGeneration,
       visualShellSig: currentSig,
     };
+    // Move this context to the "newest" end of the list (remove, then add again), together with
+    // the WebView instance number, the chart look and the price decimals it was drawn with.
     const lru = paintedChartContextLruRef.current;
     lru.delete(dataContextSig);
     lru.set(dataContextSig, {
@@ -9380,6 +11254,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       visualShellSig: currentSig,
       displayDecimals: paintedDisplayDecimals,
     });
+    // Keep the list short: drop the oldest entries while there are too many.
     while (lru.size > CHART_PAINTED_CONTEXT_LRU_MAX) {
       const oldestKey = lru.keys().next().value as string | undefined;
       if (!oldestKey) {
@@ -9388,9 +11263,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       lru.delete(oldestKey);
     }
   }, [chartWebViewGeneration, currentSig, displayDecimals, chartSymbol, chartTimeframe, chartMarketDataCacheNamespace]);
+  // Checks that a waiting "warm switch" (see below) still makes sense: the chart screen is still
+  // visible, and the symbol/timeframe, WebView instance, chart look and account did not change
+  // since the switch started.
   const isChartContextActivationScopeCurrent = useCallback((
     pending: NonNullable<typeof pendingChartContextActivationRef.current>,
   ) => {
+    // Something changed while we waited: the switch is out of date.
     if (
       !isScreenFocusedRef.current
       || pending.sourceDataContextSig !== chartDataContextSigRef.current
@@ -9400,13 +11279,21 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     ) {
       return false;
     }
+    // The public demo feed (user not logged in) has no broker session to compare, so it is still
+    // valid.
     if (!pending.brokerSessionScoped) {
       return true;
     }
+    // Logged-in account: the active broker session must still be the same account.
     return (
       captureActiveBrokerSession()?.session.cacheNamespace ?? ''
     ) === pending.cacheNamespace;
   }, []);
+  // "Warm switch": asks the WebView to show another symbol or timeframe from candles it already
+  // keeps in memory (or from candles passed in as prepared data), without rebuilding the whole
+  // chart. Returns false when this is not possible (nothing cached, WebView not ready); the caller
+  // then loads the chart the normal way. The commit function is called later with true when the
+  // WebView confirms the switch, or with false when it failed or took too long.
   // Reuse a cached chart only when it belongs to the current WebView, chart
   // appearance, and broker session. This prevents stale charts after a remount,
   // chart-type/theme change, or account switch.
@@ -9416,12 +11303,17 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     commit: (activated: boolean) => void,
     preparedData?: ReturnType<typeof buildMappedData>,
   ): boolean => {
+    // Build the key of the target: account + symbol + timeframe.
     const normalizedNextTimeframe = normalizeTimeframe(nextTimeframe);
     const targetDataContextSig =
       `${chartMarketDataCacheNamespace}:${nextSymbol}:${normalizedNextTimeframe}`;
+    // With fresh prepared candles, the target counts as cached for the current WebView and look.
+    // Otherwise look it up in the recently painted list.
     const cachedContext = preparedData?.length
       ? { generation: chartWebViewGeneration, visualShellSig: currentSig, displayDecimals }
       : paintedChartContextLruRef.current.get(targetDataContextSig);
+    // Give up when the target was never painted, was painted in an older WebView or with another
+    // chart type or colors, or the chart in the WebView is not fully ready yet.
     if (
       !cachedContext
       || cachedContext.generation !== chartWebViewGeneration
@@ -9434,36 +11326,52 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return false;
     }
 
+    // Stop the timer of an older warm switch; this new request replaces it.
     // Callers cancel older intent before requesting activation. Do not cancel
     // the timeframe transition that is preparing this exact replacement.
     const previousActivation = pendingChartContextActivationRef.current;
     if (previousActivation) clearTimeout(previousActivation.timeout);
+    // A unique "paint token" and request number for this switch. The WebView sends them back, so a
+    // late answer to an older tap can be recognized and ignored.
     chartDataPaintRevisionRef.current += 1;
     const paintToken = `${targetDataContextSig}:${chartDataPaintRevisionRef.current}`;
     const requestId = chartContextActivationRequestRevisionRef.current + 1;
     chartContextActivationRequestRevisionRef.current = requestId;
+    // Remember what was on screen when the switch started, and the account it belongs to.
     const sourceDataContextSig = chartDataContextSigRef.current;
     const cacheNamespace = chartMarketDataCacheNamespace;
+    // For a logged-in account the broker session must also stay the same until the WebView
+    // answers.
     const brokerSessionScoped = !isPublicDemoMarket;
 
+    // Runs when the WebView did not answer in time (or the message could not be sent): forget this
+    // switch, remove the target from the cached list, and let the caller load the chart the normal
+    // way.
     const commitFallback = () => {
       const pending = pendingChartContextActivationRef.current;
+      // A newer switch replaced this one, or it was already settled: do nothing.
       if (!pending || pending.requestId !== requestId) {
         return;
       }
       pendingChartContextActivationRef.current = null;
       clearTimeout(pending.timeout);
+      flushDeferredChartTapMenuClose();
+      // If the full reload of the old chart was held back for this switch, release it again.
       if (
         deferredChartContextFullReplacementRef.current === pending.sourceDataContextSig
       ) {
         deferredChartContextFullReplacementRef.current = '';
       }
       paintedChartContextLruRef.current.delete(targetDataContextSig);
+      // Only fall back while the user is still on the same chart setup.
       if (isChartContextActivationScopeCurrent(pending)) {
         commit(false);
       }
     };
+    // Safety timer: no answer in time means the fallback runs.
     const timeout = setTimeout(commitFallback, CHART_CONTEXT_ACTIVATION_TIMEOUT_MS);
+    // Store everything about this waiting switch, so the WebView's answer can be checked and
+    // settled later.
     pendingChartContextActivationRef.current = {
       requestId,
       symbol: nextSymbol,
@@ -9481,9 +11389,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     };
 
     try {
+      // For another symbol, the old confirmed chart can no longer stand in for the new one.
       if (lastConfirmedChartSurfaceRef.current?.symbol !== nextSymbol) {
         lastConfirmedChartSurfaceRef.current = null;
       }
+      // Run a small script inside the WebView. It shows the cached candles and answers with a
+      // "context activated" message. If the WebView page has no such function (an older page), it
+      // answers at once with "not found" (hit = false).
       webViewRef.current.injectJavaScript(`
         if (typeof window.activateCachedChartContext === 'function') {
           window.activateCachedChartContext(
@@ -9507,9 +11419,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         }
         true;
       `);
+    // Sending failed (for example the WebView was just closed): fall back right away.
     } catch (_activationInjectError) {
       commitFallback();
     }
+    // The request was sent; the answer comes later through the WebView message handler.
     return true;
   }, [
     chartCanvasReady,
@@ -9517,21 +11431,59 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartWebViewGeneration,
     currentSig,
     displayDecimals,
+    flushDeferredChartTapMenuClose,
     isChartContextActivationScopeCurrent,
     isPublicDemoMarket,
     webViewReady,
   ]);
+  // Publish the newest version through a ref (a box that keeps a value between redraws), so code
+  // written earlier in this screen can call it.
   requestWarmChartContextActivationImplementationRef.current =
     requestWarmChartContextActivation;
+  // Reads a timeframe's candles that are already in memory, cleaned the same way as the normal
+  // path (including the closed-market rules), keeping only the newest ones the chart starts with.
+  // Used by the timeframe switch and by the background timeframe preload below.
+  const readChartTimeframeSwitchHistory = (nextSymbol: string, nextTimeframe: string) => {
+    // The live candles engine only counts when it holds real history, not just live ticks.
+    const engineCandles = liveCandlesEngine.getCandles(nextSymbol, nextTimeframe);
+    const engineHasHistory = engineCandles.some(
+      c => c.source === 'history' || c.source === 'rest' || c.closed === true,
+    );
+    // Public demo feed: read the demo query cache. Logged in: the engine's history, or else the
+    // in-memory candle cache.
+    const source = isPublicDemoMarket
+      ? appQueryClient.getQueryData<ReturnType<typeof sanitizeCandlesForChart>>(
+        getOrrnnDemoPublicCandleQueryKey(nextSymbol, nextTimeframe),
+      ) ?? []
+      : engineHasHistory ? engineCandles : candleMemoryCache.get(nextSymbol, nextTimeframe);
+    return sanitizeCandlesForChart(source, {
+      timeframe: nextTimeframe,
+      pruneSyntheticFlatLiveTail: shouldApplyClosedCandlePolicy,
+      closedMarketSessionClose: shouldApplyClosedCandlePolicy ? closedCandlePolicySessionClose : undefined,
+    }).slice(-INITIAL_HISTORY_LIMIT);
+  };
+  // Newest versions for the preload effect, which must not restart on every redraw.
+  const readChartTimeframeSwitchHistoryRef = useRef(readChartTimeframeSwitchHistory);
+  readChartTimeframeSwitchHistoryRef.current = readChartTimeframeSwitchHistory;
+  const buildMappedDataRef = useRef(buildMappedData);
+  buildMappedDataRef.current = buildMappedData;
+  // Smooth timeframe change on the same symbol (for example M1 to H1): the current chart stays on
+  // screen until the new timeframe's candles are ready, then the WebView swaps them in one step.
+  // Returns false when this is not possible, and the caller switches the normal way.
   requestChartTimeframeTransitionRef.current = (nextSymbol, nextTimeframe) => {
+    // Not possible when no chart is drawn yet, the symbol is different, the chart type is Renko
+    // (its bricks do not depend on time), or the chart is not set up.
     if (
       !hasUsableRetainedChart || nextSymbol !== chartSymbol
       || chartType === 'renko' || !chartInitializedRef.current
     ) return false;
+    // Remember the current setup, to detect later whether the user changed something meanwhile.
     const sourceContext = chartDataContextSig;
     const cacheNamespace = chartMarketDataCacheNamespace;
     const generation = chartWebViewGeneration;
     const shell = currentSig;
+    // True while the screen is visible and nothing changed: same symbol/timeframe, account,
+    // WebView instance, chart look and (when logged in) the same broker session.
     const isCurrent = () => (
       isScreenFocusedRef.current
       && sourceContext === chartDataContextSigRef.current
@@ -9540,33 +11492,27 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       && shell === chartVisualShellSigRef.current
       && (isPublicDemoMarket || captureActiveBrokerSession()?.session.cacheNamespace === cacheNamespace)
     );
-    const readTargetHistory = () => {
-      const engineCandles = liveCandlesEngine.getCandles(nextSymbol, nextTimeframe);
-      const engineHasHistory = engineCandles.some(
-        c => c.source === 'history' || c.source === 'rest' || c.closed === true,
-      );
-      const source = isPublicDemoMarket
-        ? appQueryClient.getQueryData<ReturnType<typeof sanitizeCandlesForChart>>(
-          getOrrnnDemoPublicCandleQueryKey(nextSymbol, nextTimeframe),
-        ) ?? []
-        : engineHasHistory ? engineCandles : candleMemoryCache.get(nextSymbol, nextTimeframe);
-      return sanitizeCandlesForChart(source, {
-        timeframe: nextTimeframe,
-        pruneSyntheticFlatLiveTail: shouldApplyClosedCandlePolicy,
-        closedMarketSessionClose: shouldApplyClosedCandlePolicy ? closedCandlePolicySessionClose : undefined,
-      }).slice(-INITIAL_HISTORY_LIMIT);
-    };
+    // Reads the target timeframe's candles that are already in memory.
+    const readTargetHistory = () => readChartTimeframeSwitchHistory(nextSymbol, nextTimeframe);
+    // Start the transition helper. Order of steps: first try the WebView's own cache; if that
+    // misses, prepare the history (from memory, or download it) and send it with the switch;
+    // finally commit the new timeframe as the selected one.
     timeframeTransition.request({
       isCurrent,
+      // Step 1: the WebView may already have painted this timeframe before.
       activateCached: settle => requestWarmChartContextActivation(nextSymbol, nextTimeframe, settle),
+      // Step 2: get the target candles. Download them only when memory has none, and drop the
+      // result when the user moved on in the meantime.
       prepare: async () => {
         const cached = readTargetHistory();
         if (cached.length > 0) return cached;
         await prefetchChartSelectionHistory(nextSymbol, nextTimeframe);
         return isCurrent() ? readTargetHistory() : [];
       },
+      // Step 3: send the prepared candles to the WebView inside the same switch message.
       activatePrepared: (history, settle) => history.length > 0
         && requestWarmChartContextActivation(nextSymbol, nextTimeframe, settle, buildMappedData(history)),
+      // Last step: make the new symbol/timeframe the selected one (header, data requests).
       commit: activated => {
         // Cancel the activation before a timeout fallback commits normal state.
         // Late bridge replies must never override this or a newer picker tap.
@@ -9574,14 +11520,136 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         commitPreactivatedChartContext(nextSymbol, nextTimeframe);
       },
     });
+    // The transition started; it finishes later.
     return true;
   };
+  // Background preload of the other timeframes of this symbol, so a timeframe tap (radial menu or
+  // picker) is an instant swap inside the WebView instead of waiting for candles to download and
+  // be sent over. Once the current chart has painted and the phone is idle, each other timeframe's
+  // candles are made ready in memory (one download at a time, only when memory has none) and
+  // stored in the WebView's snapshot cache without being shown. The switch then finds them in its
+  // first step (activateCached), exactly like a timeframe that was already shown before. Any
+  // change of symbol, timeframe, account, WebView or chart look stops it. Orders use the same
+  // local bridge as these downloads, so the preload starts a few seconds after the chart settles
+  // and leaves a pause after each download.
+  const chartTimeframePreloadReady =
+    isScreenFocused
+    && webViewReady
+    && chartCanvasReady
+    && chartType !== 'renko'
+    && lastPaintedChartDataContextSig === chartDataContextSig;
+  useEffect(() => {
+    if (!chartTimeframePreloadReady) {
+      return undefined;
+    }
+    const symbol = chartSymbol;
+    const cacheNamespace = chartMarketDataCacheNamespace;
+    const generation = chartWebViewGeneration;
+    const visualShellSig = currentSig;
+    const decimals = displayDecimals;
+    const currentTimeframe = normalizeTimeframe(chartTimeframe);
+    const queue = timeframes
+      .map((timeframe) => normalizeTimeframe(timeframe))
+      .filter((timeframe, index, list) => (
+        Boolean(timeframe) && timeframe !== currentTimeframe && list.indexOf(timeframe) === index
+      ));
+    let cancelled = false;
+    let cancelScheduled: (() => void) | null = null;
+    const stillCurrent = () => (
+      !cancelled
+      && isScreenFocusedRef.current
+      && chartMarketDataCacheNamespaceRef.current === cacheNamespace
+      && chartWebViewGenerationRef.current === generation
+      && chartVisualShellSigRef.current === visualShellSig
+      && chartInitializedRef.current
+      && Boolean(webViewRef.current)
+    );
+    const storeInWebView = (
+      dataContextSig: string,
+      history: ReturnType<typeof sanitizeCandlesForChart>,
+    ) => {
+      const webView = webViewRef.current;
+      if (!webView) return;
+      webView.injectJavaScript(`
+        if (typeof window.cacheChartContextSnapshot === 'function') {
+          window.cacheChartContextSnapshot(
+            ${JSON.stringify(dataContextSig)},
+            ${decimals},
+            ${JSON.stringify(buildMappedDataRef.current(history))}
+          );
+        }
+        true;
+      `);
+      // Same bookkeeping as a painted context. If the WebView could not store it, the switch
+      // gets a cache miss and simply loads the timeframe the normal way.
+      const lru = paintedChartContextLruRef.current;
+      lru.delete(dataContextSig);
+      lru.set(dataContextSig, { generation, visualShellSig, displayDecimals: decimals });
+      while (lru.size > CHART_PAINTED_CONTEXT_LRU_MAX) {
+        const oldestKey = lru.keys().next().value as string | undefined;
+        if (!oldestKey) break;
+        lru.delete(oldestKey);
+      }
+    };
+    const scheduleNext = (delayMs: number) => {
+      if (cancelled) return;
+      cancelScheduled = scheduleIdleWork(preloadNext, { delayMs, timeoutMs: delayMs + 1500 });
+    };
+    function preloadNext() {
+      cancelScheduled = null;
+      if (!stillCurrent()) return;
+      const timeframe = queue.shift();
+      if (!timeframe) return;
+      const dataContextSig = `${cacheNamespace}:${symbol}:${timeframe}`;
+      // Already in the WebView for this WebView and chart look: nothing to do.
+      const known = paintedChartContextLruRef.current.get(dataContextSig);
+      if (known && known.generation === generation && known.visualShellSig === visualShellSig) {
+        scheduleNext(0);
+        return;
+      }
+      const inMemory = readChartTimeframeSwitchHistoryRef.current(symbol, timeframe);
+      if (inMemory.length > 0) {
+        storeInWebView(dataContextSig, inMemory);
+        scheduleNext(120);
+        return;
+      }
+      // Download it first (one at a time), then store it if nothing changed meanwhile.
+      void prefetchChartSelectionHistory(symbol, timeframe)
+        .catch(() => undefined)
+        .then(() => {
+          if (!stillCurrent()) return;
+          const loaded = readChartTimeframeSwitchHistoryRef.current(symbol, timeframe);
+          if (loaded.length > 0) {
+            storeInWebView(dataContextSig, loaded);
+          }
+          scheduleNext(CHART_TIMEFRAME_PRELOAD_DOWNLOAD_GAP_MS);
+        });
+    }
+    // Start after the chart settles, so its own first frames and requests come first.
+    scheduleNext(CHART_TIMEFRAME_PRELOAD_START_DELAY_MS);
+    return () => {
+      cancelled = true;
+      cancelScheduled?.();
+      cancelScheduled = null;
+    };
+  }, [
+    chartMarketDataCacheNamespace,
+    chartSymbol,
+    chartTimeframe,
+    chartTimeframePreloadReady,
+    chartWebViewGeneration,
+    currentSig,
+    displayDecimals,
+  ]);
+  // Handles the WebView's "context activated" answer to a warm switch.
   const settleChartContextActivation = useCallback((message: Record<string, unknown>) => {
     const pending = pendingChartContextActivationRef.current;
+    // Read the answer's fields safely; a wrong type becomes "no match".
     const requestId = typeof message.requestId === 'number' ? message.requestId : -1;
     const dataContextSig =
       typeof message.dataContextSig === 'string' ? message.dataContextSig : '';
     const paintToken = typeof message.paintToken === 'string' ? message.paintToken : '';
+    // The answer does not belong to the switch we are waiting for.
     if (
       !pending
       || requestId !== pending.requestId
@@ -9593,22 +11661,29 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
 
+    // It matches: the switch is no longer waiting. Stop its timer and release any held-back
+    // reload. A tap menu close held back for this switch joins this same update.
     pendingChartContextActivationRef.current = null;
     clearTimeout(pending.timeout);
+    flushDeferredChartTapMenuClose();
     if (
       deferredChartContextFullReplacementRef.current === pending.sourceDataContextSig
     ) {
       deferredChartContextFullReplacementRef.current = '';
     }
+    // The user changed something while we waited: ignore the answer.
     if (!isChartContextActivationScopeCurrent(pending)) {
       return;
     }
+    // The WebView did not have the cached candles: forget the entry and let the caller load
+    // normally.
     if (message.hit !== true) {
       paintedChartContextLruRef.current.delete(pending.dataContextSig);
       pending.commit(false);
       return;
     }
 
+    // Success: mark the target as the newest painted context.
     const lru = paintedChartContextLruRef.current;
     lru.delete(pending.dataContextSig);
     lru.set(pending.dataContextSig, {
@@ -9616,12 +11691,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       visualShellSig: pending.visualShellSig,
       displayDecimals: pending.displayDecimals,
     });
+    // Remember that the WebView already shows this context, so the normal reload code does not
+    // paint it a second time.
     preactivatedChartContextRef.current = {
       dataContextSig: pending.dataContextSig,
       paintToken: pending.paintToken,
       generation: pending.generation,
       visualShellSig: pending.visualShellSig,
     };
+    // This symbol/timeframe is now the confirmed chart on screen.
     lastConfirmedChartSurfaceRef.current = {
       symbol: pending.symbol,
       timeframe: pending.timeframe,
@@ -9629,12 +11707,17 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       generation: pending.generation,
       visualShellSig: pending.visualShellSig,
     };
+    // Count the chart as painted for the new context (this removes the loading cover), then commit
+    // the new selection.
     renderedDataContextSigRef.current = pending.dataContextSig;
     setHasPaintedChartOnce(true);
     setLastPaintedChartDataContextSig(pending.dataContextSig);
     pending.commit(true);
+    // Draw the newest live price on the new chart right away.
     paintCanonicalLiveTickRef.current(true);
-  }, [isChartContextActivationScopeCurrent]);
+  }, [flushDeferredChartTapMenuClose, isChartContextActivationScopeCurrent]);
+  // A new WebView instance or a new chart type/colors makes every cached chart useless: clear the
+  // list and cancel any waiting switch.
   useEffect(() => {
     paintedChartContextLruRef.current.clear();
     cancelPendingChartContextActivation();
@@ -9643,18 +11726,25 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartWebViewGeneration,
     currentSig,
   ]);
+  // Timing diagnostics: when a new set of candles arrives, note the time. When the WebView later
+  // confirms the paint, the delay from "data ready" to "drawn" is measured from this time.
   useEffect(() => {
     const lastCandle = sanitizedCandles[sanitizedCandles.length - 1];
+    // No candles: nothing to time.
     if (!lastCandle) {
       chartCandleFrontendPaintRef.current = null;
       return;
     }
 
+    // A short text that identifies this exact candle set (context, chart look, count and the last
+    // candle's prices).
     const signature = `${chartDataContextSig}:${currentSig}:${sanitizedCandles.length}:${lastCandle.time}:${lastCandle.open}:${lastCandle.high}:${lastCandle.low}:${lastCandle.close}`;
+    // Same candles as before: keep the first arrival time.
     if (chartCandleFrontendPaintRef.current?.signature === signature) {
       return;
     }
 
+    // New candles: start the clock now.
     chartCandleFrontendPaintRef.current = {
       availableAt: Date.now(),
       length: sanitizedCandles.length,
@@ -9662,11 +11752,18 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     };
   }, [chartDataContextSig, currentSig, sanitizedCandles]);
 
+  // Runs when the chart type or series colors change. The chart in the WebView must then be built
+  // again, so every "already built / already painted" record is reset and the next data push runs
+  // a full init.
   useEffect(() => {
+    // Only when the look really differs from the one the chart was last built with.
     // Config changed — previous CHART_READY is stale.
     if (lastInitSigRef.current !== currentSig) {
+      // Whose price lines to remove: the context on screen, or else the one last sent for init.
       const renderedContextToClear =
         renderedDataContextSigRef.current || lastInitDispatchRef.current.dataContextSig;
+      // Mark the chart as not built, and forget the last init request and any paint waiting for a
+      // reply.
       chartInitializedRef.current = false;
       lastInitAttemptSigRef.current = '';
       lastInitDispatchRef.current = {
@@ -9685,11 +11782,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         ackRetryCount: 0,
         lastAckRetryAt: 0,
       };
+      // Forget which candles the WebView holds, so the next update sends the full series.
       renderedSeriesSnapshotRef.current = EMPTY_CHART_SERIES_SNAPSHOT;
       renderedRenkoSeriesSnapshotRef.current = EMPTY_CHART_SERIES_SNAPSHOT;
       renderedDataContextSigRef.current = '';
       lastInjectedLiveQuoteSignatureRef.current = '';
       historylessBootstrapViewportRef.current = EMPTY_HISTORYLESS_BOOTSTRAP_VIEWPORT;
+      // Remove old live price lines, hide the chart until it is ready again, and forget the plot
+      // size and the visible price range.
       clearRenderedMarketPriceLines(renderedContextToClear);
       setChartCanvasReady(false);
       setChartPlotArea(null);
@@ -9697,15 +11797,20 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }
   }, [clearRenderedMarketPriceLines, currentSig]);
 
+  // Runs when the account, symbol or timeframe changes: reset the paint state for the new context.
   useEffect(() => {
+    // A warm switch may already have painted exactly this context; then it stays "painted" and
+    // keeps its price lines.
     const preactivatedMatch =
       preactivatedChartContextRef.current.dataContextSig === chartDataContextSig;
     const renderedContextToClear =
       renderedDataContextSigRef.current || lastInitDispatchRef.current.dataContextSig;
+    // Otherwise remove the old context's price lines; the new chart must be painted first.
     if (!preactivatedMatch) {
       clearRenderedMarketPriceLines(renderedContextToClear);
     }
     renderedDataContextSigRef.current = preactivatedMatch ? chartDataContextSig : '';
+    // No paint is waiting for a reply any more.
     pendingChartDataPaintRef.current = {
       token: '',
       dataContextSig: '',
@@ -9715,23 +11820,32 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       ackRetryCount: 0,
       lastAckRetryAt: 0,
     };
+    // Start the forming live candle again from nothing, and clear the live open/high/low/close
+    // values shown in the chart header.
     chartLiveTickAccumulatorRef.current = null;
     publishChartLiveOhlc(null);
+    // Forget which drawings were last sent, so the new symbol's drawings are sent again. Also
+    // forget the visible price range.
     lastInjectedDrawingSyncRef.current = { signature: '', epoch: -1 };
     lastWebViewDrawingSignatureRef.current = '';
     chartVisiblePriceRangeRef.current = null;
   }, [chartDataContextSig, clearRenderedMarketPriceLines, publishChartLiveOhlc]);
 
+  // Keeps the countdown to the next candle (shown under the live price) in step with the selected
+  // timeframe, and turns it on or off.
   // The retained WebView intentionally survives symbol/timeframe switches.
   // Push the selected timeframe through a strict bridge setter so a normal
   // candle countdown cannot keep an old interval. Renko is price-driven, not
   // time-driven, so it deliberately has no expiry time below the live price.
   useEffect(() => {
+    // WebView page not loaded yet: nothing to send.
     if (!webViewRef.current || !webViewReady) {
       return;
     }
 
     try {
+      // Tell the WebView the timeframe; whether the countdown is shown (live price line on, not
+      // Renko); and whether it ticks (chart in use, market open, a live price is known).
       webViewRef.current.injectJavaScript(`
         if (typeof setCandleCountdownTimeframe === 'function') {
           setCandleCountdownTimeframe(
@@ -9762,12 +11876,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     webViewReady,
   ]);
 
+  // Tells the WebView to pause or resume its timers. "Active" only while the chart screen is in
+  // use and the app is in the foreground. AppState is React Native's report of foreground
+  // ("active") or background.
   // Retain the chart document and live data, but stop its housekeeping clocks
   // when another screen is visible or the app is in the background.
   useEffect(() => {
     const webView = webViewRef.current;
     if (!webView || !webViewReady) return;
     let disposed = false;
+    // Send the active/paused flag to the WebView; do nothing after cleanup.
     const syncRuntime = (state: AppStateStatus) => {
       if (disposed) return;
       const active = chartRuntimeActive && (state == null || state === 'active');
@@ -9778,8 +11896,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         `);
       } catch (_error) { /* The retained WebView may have been disposed. */ }
     };
+    // Send it now, and again every time the app goes to the background or comes back.
     syncRuntime(AppState.currentState);
     const subscription = AppState.addEventListener('change', syncRuntime);
+    // Cleanup (chart hidden or WebView replaced): stop listening and pause the WebView's timers.
     return () => {
       disposed = true;
       subscription.remove();
@@ -9792,24 +11912,36 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     };
   }, [chartRuntimeActive, chartWebViewGeneration, webViewReady]);
 
+  // Builds the whole chart in the WebView with one initChart call: options, chart type, all
+  // candles, price decimals and the volume pane flag. With force = true it is sent even if the
+  // same init was just sent.
   // Core init function — safe to call repeatedly.
   // The WebView's initChart tears down any existing chart and rebuilds.
   const sendInit = useCallback((force: boolean = false) => {
+    // WebView page not loaded yet: wait for its "ready" message.
     if (!webViewRef.current || !webViewReady) return;
 
+    // The chart is already built with this look: live candle updates do the rest.
     // Once the current chart config is already live, incremental candle sync
     // handles backend candle updates. Avoid re-mapping the full merged series on
     // every tick just to discover init is already current.
     if (currentSig === lastInitSigRef.current && chartInitializedRef.current) return;
 
+    // Read the current candles (the forming candle is updated from the newest live price) and keep
+    // a copy.
     const { projection, hasHistoryCandles } = readCurrentProjectedChartCandles();
     const data = projection.candles;
     retainCurrentChartCandles(data);
+    // A key for this init: context number, context, chart look and a short summary of the candles.
+    // The same key means exactly the same init.
     const initSnapshot = buildChartSeriesSnapshot(data);
     const initAttemptSig = buildChartInitSignature(
       chartDataContextEpoch,
       `${chartDataContextSig}:${currentSig}:${getChartSnapshotSignature(initSnapshot)}`,
     );
+    // True when an init for the same setup was sent a moment ago and is not confirmed yet. An
+    // earlier init made from live prices only (no history yet) does not block the first init with
+    // real history.
     const now = Date.now();
     const recentInitInFlight =
       !chartInitializedRef.current &&
@@ -9817,12 +11949,19 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       lastInitDispatchRef.current.dataContextSig === chartDataContextSig &&
       lastInitDispatchRef.current.dataContextEpoch === chartDataContextEpoch &&
       now - lastInitDispatchRef.current.at < CHART_INIT_RETRY_MIN_MS;
+    // Do not send another init so soon, unless forced.
     if (!force && recentInitInFlight) return;
+    // Exactly this init was already sent: skip it.
     if (!force && initAttemptSig === lastInitAttemptSigRef.current) return;
 
+    // Turn the candles into the shape the chart library wants for the chosen chart type.
     const mapped = data.length > 0 ? buildMappedData(data) : [];
+    // A price range the user set by dragging the price axis; it is put back after the rebuild.
     const retainedManualPriceScale = chartManualPriceScaleRef.current;
 
+    // The script for the WebView: set the broker's price step, build the chart, put back the
+    // user's price range, and draw the period separators (dotted lines between periods such as
+    // days).
     const js = `
       var retainedManualPriceScale = ${JSON.stringify(retainedManualPriceScale)};
       if(typeof setBrokerPriceStep === 'function') setBrokerPriceStep(${JSON.stringify(chartProtectionTickSize ?? 0)});
@@ -9836,13 +11975,17 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       true;
     `;
     try {
+      // Send the script to the WebView.
       webViewRef.current.injectJavaScript(js);
+      // The chart was built from live prices only (no history yet). Remember it, so the later init
+      // with real history is not blocked and the view can be adjusted when history arrives.
       if (!hasHistoryCandles && initSnapshot.length > 0) {
         historylessBootstrapViewportRef.current = {
           contextKey: chartDataContextSig,
           snapshot: initSnapshot,
         };
       }
+      // Remember what was sent and when, for the repeat checks above.
       lastInitAttemptSigRef.current = initAttemptSig;
       lastInitDispatchRef.current = {
         signature: initAttemptSig,
@@ -9854,12 +11997,17 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     } catch (_e) { /* WebView may have been disposed */ }
   }, [webViewReady, currentSig, chartDataContextSig, chartDataContextEpoch, chartOptions, chartType, displayDecimals, buildMappedData, readCurrentProjectedChartCandles, retainCurrentChartCandles, showChartVolumePane, periodSeparatorOptions, periodSeparatorPayload]);
 
+  // Send the init whenever the candles or the chart setup change; sendInit skips repeats by
+  // itself.
   // Effect 1 — request initChart whenever data or config changes.
   useEffect(() => {
     sendInit();
   }, [readRenderableCanonicalCandles, sanitizedCandles, sendInit]);
 
+  // Send the number of price decimals (for example 5 for EURUSD, 2 for XAUUSD) when it changes or
+  // when the chart was rebuilt.
   useEffect(() => {
+    // Chart not built yet: the init already carries the decimals.
     if (!webViewRef.current || !chartInitializedRef.current || !chartCanvasReady) {
       return;
     }
@@ -9876,7 +12024,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }
   }, [chartCanvasReady, chartReadyEpoch, displayDecimals]);
 
+  // Show or hide the volume pane (small bars under the candles) when the setting changes or the
+  // chart was rebuilt.
   useEffect(() => {
+    // Chart not built yet: the init already carries this flag.
     if (!webViewRef.current || !webViewReady || !chartInitializedRef.current || !chartCanvasReady) {
       return;
     }
@@ -9893,6 +12044,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }
   }, [chartCanvasReady, chartReadyEpoch, showChartVolumePane, webViewReady]);
 
+  // Live price painter (see the important note below). It listens to live prices ("quotes") and
+  // live candle changes for the selected symbol, and sends the forming candle and the live Bid
+  // line to the WebView together in one message. Bid = the sell price; the chart is drawn from Bid
+  // prices.
   /**
    * IMPORTANT LIVE-CANDLE / LIVE-PRICE-LINE CONTRACT — DO NOT CHANGE, REMOVE,
    * SPLIT, OR DELAY THIS BLOCK WITHOUT RE-VERIFYING BOTH ITEMS TOGETHER.
@@ -9909,6 +12064,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
    * the old frozen or mismatched live-price-line problem.
    */
   useEffect(() => {
+    // Do nothing while market data is not allowed (for example during login), the chart surface is
+    // not mounted yet, or a logged-in user has no active broker session yet. The public demo feed
+    // (logged out) needs no session.
     if (
       !marketDemandAllowed ||
       !chartSurfaceReady ||
@@ -9917,12 +12075,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
 
+    // Paint planning state. Many prices can arrive every second, so paints are grouped: only the
+    // newest state is painted, at most about once per screen frame.
     let livePaintFrame: number | null = null;
     let livePaintTimer: ReturnType<typeof setTimeout> | null = null;
     let livePaintPending = false;
     let pendingAllowUnchangedSnapshot = false;
     let disposed = false;
 
+    // Cancels a planned paint (both the next-frame request and the backup timer).
     const cancelLivePaintSchedule = () => {
       if (livePaintFrame !== null) {
         try {
@@ -9940,6 +12101,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }
     };
 
+    // Start from the newest live price already known for this symbol, when it is newer than the
+    // kept one.
     const cachedExactQuote = captureExactChartQuote(
       chartTradeDisplayQuoteScopeKey,
       getCurrentLiveQuoteSnapshot(chartSymbol) as ExactChartQuoteInput | undefined,
@@ -9951,31 +12114,42 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       );
     }
 
+    // Paints the forming candle and the live Bid line in one step. With allowUnchangedSnapshot =
+    // true it also paints when the candles did not change (for example after returning to the
+    // screen).
     const paintCanonicalLiveTick = (allowUnchangedSnapshot = false) => {
+      // Read the current candles from the main candle store and the newest checked live price.
       const canonicalCandles = readRenderableCanonicalCandles();
       const hasCanonicalHistoryCandles = resolveHasCanonicalHistoryCandles();
       const exactQuote = readExactChartQuoteForScope(
         chartTradeDisplayQuoteScopeKey,
         retainedChartTradeDisplayQuoteRef.current,
       );
+      // Market closed: there is no forming live candle. Otherwise apply the live Bid to the
+      // forming candle.
       if (isChartMarketClosed) {
         chartLiveTickAccumulatorRef.current = null;
         publishChartLiveOhlc(null);
       } else if (exactQuote) {
         accumulateCurrentChartBid(exactQuote, canonicalCandles);
       }
+      // The candles with the last one replaced by the live-updated forming candle.
       const projection = projectChartLiveTickCandles(
         canonicalCandles,
         chartLiveTickAccumulatorRef.current,
         chartDataContextSig,
       );
       const renderableCandles = projection.candles;
+      // Nothing to draw yet.
       if (renderableCandles.length === 0) {
         return;
       }
 
+      // Keep a copy of what is about to be shown.
       retainCurrentChartCandles(renderableCandles);
 
+      // Do not paint before the chart is built and visible, or while the WebView still shows
+      // another symbol or timeframe (the full-data code below must paint that first).
       if (
         !webViewRef.current ||
         !chartInitializedRef.current ||
@@ -9985,8 +12159,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         return;
       }
 
+      // Compare with what the WebView already holds, to choose between a small update and a full
+      // reload.
       const previousSnapshot = renderedSeriesSnapshotRef.current;
       const nextSnapshot = buildChartSeriesSnapshot(renderableCandles);
+      // Renko only: build the bricks and compare them with the bricks on screen.
       // A single live source candle may create, replace, or remove multiple
       // synthetic bricks. Diff that transformed sequence independently and use
       // a full reload whenever it is not a safe one-brick incremental update.
@@ -9999,11 +12176,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       const renkoUpdateMode = mappedRenkoData
         ? getChartSeriesUpdateMode(renderedRenkoSeriesSnapshotRef.current, nextRenkoSnapshot)
         : 'noop';
+      // Market closed and the newest candle moved back in time (a temporary live candle was
+      // removed): the visible range must be reset.
       const resetForClosedMarketClamp = shouldResetViewportForClosedMarketClamp(
         previousSnapshot,
         nextSnapshot,
         isChartMarketClosed,
       );
+      // The chart was first drawn from live prices only, and real history has now arrived: reset
+      // the view so the history fits.
       const pendingHistorylessBootstrap = historylessBootstrapViewportRef.current;
       const resetForHistorylessBootstrap = shouldResetViewportForHistorylessBootstrap(
         pendingHistorylessBootstrap.contextKey,
@@ -10012,23 +12193,30 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         nextSnapshot,
         hasCanonicalHistoryCandles,
       );
+      // A full paint with real history is already on its way and waits for the WebView's reply.
       const usableHistoryPaintAlreadyPending =
         resetForHistorylessBootstrap
         && pendingChartDataPaintRef.current.confirmsUsableChart
         && pendingChartDataPaintRef.current.dataContextSig === chartDataContextSig
         && pendingChartDataPaintRef.current.token.length > 0;
+      // Do not send a second one now.
       if (usableHistoryPaintAlreadyPending) {
         // The accepted acknowledgement replays the newest retained live tick.
         // Do not replace the reset-owning token while its paint is in flight.
         return;
       }
+      // The chart was empty and now gets its first candles: reset the view too.
       const resetForInitialEmptyCanvas =
         previousSnapshot.length === 0 && nextSnapshot.length > 0;
+      // Any one of these reasons resets the visible range.
       const resetVisibleRange =
         resetForClosedMarketClamp ||
         resetForHistorylessBootstrap ||
         resetForInitialEmptyCanvas;
+      // "incremental" = only the last candle changed or one new candle was added; "full_reload" =
+      // older candles changed too; "noop" = nothing changed.
       const updateMode = getChartSeriesUpdateMode(renderedSeriesSnapshotRef.current, nextSnapshot);
+      // Nothing to paint (or an unknown mode), and no forced paint was asked for: stop.
       if (
         updateMode !== 'incremental' &&
         updateMode !== 'full_reload' &&
@@ -10037,14 +12225,19 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         return;
       }
 
+      // The candle to update in the WebView: the last brick for Renko, otherwise the last candle.
       const canonicalLastCandle = renderableCandles[renderableCandles.length - 1];
       const lastCandle = mappedRenkoData
         ? mappedRenkoData[mappedRenkoData.length - 1]
         : canonicalLastCandle;
+      // Safety check: there must be a last candle.
       if (!canonicalLastCandle || !lastCandle) {
         return;
       }
 
+      // Price of the live line. With a live quote: the forming candle's close (or the raw Bid when
+      // the candle was not built from it). Without a quote: the last close, when the line is
+      // turned on.
       // The accumulator made this forming close from the exact backend Bid.
       // The line must use that accepted close so a frame can never show two
       // different live generations like the pre-fix recordings did.
@@ -10053,9 +12246,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         : (chartDisplay.showLivePriceLine && Number.isFinite(canonicalLastCandle?.close)
           ? canonicalLastCandle.close
           : null);
+      // Show the line only when its setting is on and a price exists.
       const shouldShowExactBidLine =
         chartDisplay.showLivePriceLine && exactBidLine !== null;
+      // A growing number for this paint, so the WebView can tell newer paints from older ones.
       const revision = livePaintRevisionRef.current + 1;
+      // The live update: the last candle, the context it belongs to, and the live line price and
+      // visibility.
       const liveUpdate = {
         candle: buildChartTickPayload(lastCandle, chartType),
         dataContextSig: chartDataContextSig,
@@ -10067,18 +12264,25 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
       try {
         let fullReloadScript = '';
+        // A full reload is needed (older candles changed, Renko bricks changed, or real history
+        // replaced live-only data): all candles go first in the same script.
         if (
           updateMode === 'full_reload'
           || renkoUpdateMode === 'full_reload'
           || resetForHistorylessBootstrap
         ) {
+          // A warm switch away from this chart is waiting for its answer: hold the reload back so
+          // it cannot overtake the switch inside the WebView.
           if (shouldDeferOutgoingChartContextFullReplacement(chartDataContextSig)) {
             return;
           }
+          // A paint token: the WebView confirms the paint with it, and the app resends when no
+          // reply comes.
           issuedPaintToken = issueChartDataPaintToken(
             chartDataContextSig,
             hasCanonicalHistoryCandles,
           );
+          // Script part that replaces all candles; the zoom is kept unless the view must be reset.
           fullReloadScript = `
             if (typeof updateChartData === 'function') {
               updateChartData(${JSON.stringify(mappedRenkoData ?? buildMappedData(renderableCandles))}, {
@@ -10091,6 +12295,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           `;
         }
 
+        // The full paint script: optional reload first, then the live candle and line update.
         const chartPaintTransaction = `
           ${fullReloadScript}
           if (typeof updateLiveTick === 'function') {
@@ -10098,26 +12303,35 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           }
           true;
         `;
+        // Keep the script, so it can be sent again if the WebView does not confirm it.
         if (issuedPaintToken) {
           retainChartDataPaintRetryScript(issuedPaintToken, chartPaintTransaction);
         }
+        // Send it.
         webViewRef.current.injectJavaScript(chartPaintTransaction);
+        // Painted from live prices only: remember it, so the view is reset when real history
+        // arrives.
         if (!hasCanonicalHistoryCandles) {
           historylessBootstrapViewportRef.current = {
             contextKey: chartDataContextSig,
             snapshot: nextSnapshot,
           };
         }
+        // Remember what the WebView now shows.
         livePaintRevisionRef.current = revision;
         renderedSeriesSnapshotRef.current = nextSnapshot;
         if (mappedRenkoData) {
           renderedRenkoSeriesSnapshotRef.current = nextRenkoSnapshot;
         }
+        // Remember the line state that was sent: "off" (setting off), "na" (no price) or the price
+        // text.
         lastInjectedLiveQuoteSignatureRef.current = !chartDisplay.showLivePriceLine
           ? 'off'
           : exactBidLine === null
             ? 'na'
             : formatBackendPrice(exactBidLine);
+      // Sending failed: drop the paint token that waits for a reply, unless it is the one that
+      // confirms the first usable chart.
       } catch (_e) {
         if (
           pendingChartDataPaintRef.current.token === issuedPaintToken
@@ -10136,6 +12350,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }
     };
 
+    // Runs the planned paint now (called by the next frame or by the backup timer, whichever is
+    // first).
     const flushCanonicalLivePaint = () => {
       cancelLivePaintSchedule();
       if (disposed || !livePaintPending) return;
@@ -10145,13 +12361,17 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       paintCanonicalLiveTick(allowUnchangedSnapshot);
     };
 
+    // Plans a paint. Many calls before it runs collapse into one paint.
     const scheduleCanonicalLivePaint = (allowUnchangedSnapshot = false) => {
       if (disposed) return;
       livePaintPending = true;
       pendingAllowUnchangedSnapshot =
         pendingAllowUnchangedSnapshot || allowUnchangedSnapshot;
+      // A paint is already planned; it will use the newest data anyway.
       if (livePaintFrame !== null || livePaintTimer !== null) return;
 
+      // Backup timer, plus the normal next-frame request (requestAnimationFrame = run just before
+      // the next screen frame).
       // Keep only the latest transaction under high-TPS feeds. rAF is the fast
       // path; the simultaneous timeout guarantees hidden/background Android
       // frames cannot strand the host bridge forever.
@@ -10167,8 +12387,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         livePaintFrame = null;
       }
     };
+    // Let other code (warm switch, price observer) ask for a paint.
     paintCanonicalLiveTickRef.current = scheduleCanonicalLivePaint;
 
+    // Paint once right now.
     // Route resume and visibility-setting changes repaint one complete
     // candle+Bid transaction immediately. This avoids exposing a current
     // horizontal line against an older retained candle while waiting for the
@@ -10176,6 +12398,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     livePaintPending = true;
     pendingAllowUnchangedSnapshot = true;
     flushCanonicalLivePaint();
+    // Logged in: repaint whenever the live candles engine changes this symbol's candles. The
+    // public demo feed has no engine subscription here.
     const releaseCandleConsumer = isPublicDemoMarket
       ? () => { }
       : liveCandlesEngine.subscribe(
@@ -10183,23 +12407,29 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         chartTimeframe,
         scheduleCanonicalLivePaint,
       );
+    // Handles every live price (tick) that arrives.
     const retainLatestChartTradeDisplayQuote = (tick: QuoteTickEvent) => {
+      // A price for another symbol: ignore it.
       if (normalizeSymbol(tick.symbol) !== normalizeSymbol(chartSymbol)) {
         return;
       }
+      // Logged in: ignore prices that arrive after the user switched to another account.
       if (!isPublicDemoMarket) {
         const capture = captureActiveBrokerSession();
         if (!capture || capture.session.cacheNamespace !== activeChartSessionCacheNamespace) {
           return;
         }
       }
+      // Turn the tick into a checked quote; skip unusable ticks.
       const exactQuote = captureExactChartQuote(chartTradeDisplayQuoteScopeKey, tick);
       if (!exactQuote) return;
+      // Apply the Bid to the forming candle (not while the market is closed).
       const canonicalCandles = readRenderableCanonicalCandles();
       const previousAccumulator = chartLiveTickAccumulatorRef.current;
       const nextAccumulator = isChartMarketClosed
         ? previousAccumulator
         : accumulateCurrentChartBid(exactQuote, canonicalCandles);
+      // Nothing changed (same candle state and the same Bid): no paint needed.
       if (
         nextAccumulator === previousAccumulator &&
         previousAccumulator &&
@@ -10207,9 +12437,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       ) {
         return;
       }
+      // Keep the new price and plan a paint.
       retainedChartTradeDisplayQuoteRef.current = exactQuote;
       scheduleCanonicalLivePaint(true);
     };
+    // Subscribe to live prices for this symbol: the public demo socket when logged out, the normal
+    // quotes socket when logged in. This also tells the server that the app needs this symbol's
+    // prices.
     const releaseQuoteDemand = isPublicDemoMarket
       ? orrnnDemoPublicMarketSocket.subscribeToSymbol(
         chartSymbol,
@@ -10219,6 +12453,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         chartSymbol,
         retainLatestChartTradeDisplayQuote,
       );
+    // Cleanup (symbol changed, chart hidden ...): stop planned paints, stop the price and candle
+    // subscriptions, and turn the paint request into a no-op if it is still this one.
     return () => {
       disposed = true;
       cancelLivePaintSchedule();
@@ -10256,6 +12492,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     shouldDeferOutgoingChartContextFullReplacement,
   ]);
 
+  // Another price source (an observer that also gets snapshots from the server) may know a newer
+  // price. When it is strictly newer than the kept one, use it and repaint.
   useEffect(() => {
     if (!observedExactChartQuote) return;
     const current = retainedChartTradeDisplayQuoteRef.current;
@@ -10270,11 +12508,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
   // Effect 2 — keep full history/replacement data aligned with the WebView.
 
+  // Full data sync: handles big changes such as new history, older candles loaded while scrolling,
+  // or a new symbol/timeframe, by sending the whole candle list. Small live changes are left to
+  // the live price painter above.
   useEffect(() => {
+    // Chart not built yet: the init sends the candles.
     if (!webViewRef.current || !chartInitializedRef.current || !chartCanvasReady) {
       return;
     }
 
+    // Read the newest candles for this context.
     // The React notification is intentionally isolated at 400 ms, so always
     // read the engine's current series when a full replacement is required.
     // This prevents history/pagination paint from overwriting a newer live tick
@@ -10288,6 +12531,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         candles: candlesRef.current,
       },
     );
+    // Apply the newest live Bid to the forming candle, as the live painter does (none while the
+    // market is closed).
     const hasCanonicalHistoryCandles = resolveHasCanonicalHistoryCandles();
     const replacementExactQuote = readExactChartQuoteForScope(
       chartTradeDisplayQuoteScopeKey,
@@ -10305,14 +12550,19 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       chartDataContextSig,
     );
     const renderableCandles = replacementProjection.candles;
+    // True when the WebView still shows another account, symbol or timeframe.
     const contextChanged = renderedDataContextSigRef.current !== chartDataContextSig;
+    // Android keeps showing the old chart while the new one has no history yet.
     if (retainPreviousChartSurface && !hasCanonicalHistoryCandles) {
       // An empty/quote-only target must not erase the confirmed Android canvas.
       // Its header keeps the painted timeframe until exact history replaces it.
       return;
     }
+    // No candles yet for the new context.
     if (renderableCandles.length === 0) {
+      // The WebView still shows the old symbol: empty it.
       if (contextChanged) {
+        // Paint token for the empty paint; it does not count as a usable chart.
         const emptyPaintToken = issueChartDataPaintToken(chartDataContextSig, false);
         try {
           // Clear the old symbol while new history loads, so stale candles
@@ -10325,8 +12575,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             });
             true;
           `);
+          // No confirmed chart is on screen any more; the WebView now belongs to the new context.
           lastConfirmedChartSurfaceRef.current = null;
           renderedDataContextSigRef.current = chartDataContextSig;
+        // Sending failed: forget the empty paint that waits for a reply.
         } catch (_e) {
           if (pendingChartDataPaintRef.current.token === emptyPaintToken) {
             pendingChartDataPaintRef.current = {
@@ -10342,13 +12594,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           /* WebView may have been disposed */
         }
       }
+      // The WebView holds no candles now.
       renderedSeriesSnapshotRef.current = EMPTY_CHART_SERIES_SNAPSHOT;
       renderedRenkoSeriesSnapshotRef.current = EMPTY_CHART_SERIES_SNAPSHOT;
       return;
     }
 
+    // Keep a copy of the candles and compare them with what the WebView shows.
     retainCurrentChartCandles(renderableCandles); const previousSnapshot = renderedSeriesSnapshotRef.current;
     const nextSnapshot = buildChartSeriesSnapshot(renderableCandles);
+    // Renko: compare the bricks too.
     // History refreshes use the same transformed-output diff as the live path;
     // comparing only source candles would miss Renko path rewrites.
     const mappedRenkoData = chartType === 'renko'
@@ -10360,6 +12615,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     const renkoUpdateMode = mappedRenkoData
       ? getChartSeriesUpdateMode(renderedRenkoSeriesSnapshotRef.current, nextRenkoSnapshot)
       : 'noop';
+    // Same view-reset reasons as in the live painter: closed-market trim, first real history after
+    // a live-only start, first candles on an empty chart.
     const resetForClosedMarketClamp = shouldResetViewportForClosedMarketClamp(
       previousSnapshot,
       nextSnapshot,
@@ -10375,6 +12632,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     );
     const resetForInitialEmptyCanvas =
       previousSnapshot.length === 0 && nextSnapshot.length > 0;
+    // A full paint with real history already waits for its reply: do not send another one.
     const usableHistoryPaintAlreadyPending =
       resetForHistorylessBootstrap
       && pendingChartDataPaintRef.current.confirmsUsableChart
@@ -10383,10 +12641,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     if (usableHistoryPaintAlreadyPending) {
       return;
     }
+    // A new context always needs a full reload; otherwise compare the snapshots.
     const updateMode = contextChanged
       ? 'full_reload'
       : getChartSeriesUpdateMode(renderedSeriesSnapshotRef.current, nextSnapshot);
 
+    // Developer log only (debug builds with bridge logging turned on).
     if (typeof __DEV__ !== 'undefined' && __DEV__ && CHART_BRIDGE_DEBUG) {
       console.log('[CHART-BRIDGE] candle_sync_mode', {
         symbol: chartSymbol,
@@ -10397,6 +12657,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       });
     }
 
+    // Only a small change: the live painter handles it.
     if (
       (updateMode === 'noop' || updateMode === 'incremental')
       && renkoUpdateMode !== 'full_reload'
@@ -10410,6 +12671,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
     let didInject = false;
     let issuedPaintToken = '';
+    // The live line price to restore together with the new candles: the forming close (or the
+    // Bid), or the last close without a quote; none when the line is turned off.
     const replacementLastCandle = renderableCandles[renderableCandles.length - 1] ?? null;
     const replacementLivePrice =
       chartDisplay.showLivePriceLine && replacementLastCandle
@@ -10422,20 +12685,26 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     const replacementLiveRevision = livePaintRevisionRef.current + 1;
 
     try {
+      // A full reload is needed.
       if (
         updateMode === 'full_reload'
         || renkoUpdateMode === 'full_reload'
         || resetForHistorylessBootstrap
       ) {
+        // The candles in the chart library's shape.
         const mapped = mappedRenkoData ?? buildMappedData(renderableCandles);
         if (mapped.length > 0) {
+          // A warm switch is waiting for its answer: hold the reload back.
           if (shouldDeferOutgoingChartContextFullReplacement(chartDataContextSig)) {
             return;
           }
+          // Token the WebView sends back when painted. It counts as a "usable chart" only with
+          // real history.
           issuedPaintToken = issueChartDataPaintToken(
             chartDataContextSig,
             hasCanonicalHistoryCandles,
           );
+          // Developer log only.
           if (typeof __DEV__ !== 'undefined' && __DEV__ && CHART_BRIDGE_DEBUG) {
             console.log('[CHART-BRIDGE] inject_updateChartData', {
               symbol: chartSymbol,
@@ -10443,6 +12712,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
               count: mapped.length,
             });
           }
+          // Script: replace all candles (reset the view for a new context or the reasons above,
+          // otherwise keep the zoom), and put the live line back in the same step.
           const chartPaintTransaction = `
             updateChartData(${JSON.stringify(mapped)}, {
               resetVisibleRange: ${contextChanged || resetForClosedMarketClamp || resetForHistorylessBootstrap || resetForInitialEmptyCanvas},
@@ -10460,12 +12731,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             }
             true;
           `;
+          // Keep the script for a resend. The old confirmed chart stops counting, unless Android
+          // keeps it shown.
           retainChartDataPaintRetryScript(issuedPaintToken, chartPaintTransaction);
           if (!retainPreviousChartSurface) lastConfirmedChartSurfaceRef.current = null;
+          // Send it.
           webViewRef.current.injectJavaScript(chartPaintTransaction);
           didInject = true;
         }
       }
+    // Sending failed: drop the waiting token, unless it confirms the first usable chart.
     } catch (_e) {
       if (
         pendingChartDataPaintRef.current.token === issuedPaintToken
@@ -10483,7 +12758,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }
     }
 
+    // Sent: remember what the WebView now shows (candles, bricks, context, live line state).
     if (didInject) {
+      // Live-only data: remember it, so real history later resets the view.
       if (!hasCanonicalHistoryCandles) {
         historylessBootstrapViewportRef.current = {
           contextKey: chartDataContextSig,
@@ -10527,7 +12804,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     shouldDeferOutgoingChartContextFullReplacement,
   ]);
 
+  // Send the period separators again whenever they change or the chart was rebuilt.
   useEffect(() => {
+    // WebView page not loaded yet.
     if (!webViewRef.current || !webViewReady) {
       return;
     }
@@ -10542,7 +12821,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     } catch (_e) { /* WebView may have been disposed */ }
   }, [webViewReady, chartReadyEpoch, periodSeparatorOptions, periodSeparatorPayload, periodSeparatorPayloadSignature]);
 
+  // Show or hide the "last price" line (a thin line at the forming candle's close, blue or red by
+  // candle direction), following the chart display setting.
   useEffect(() => {
+    // Chart not built yet.
     if (!webViewRef.current || !chartInitializedRef.current || !chartCanvasReady) {
       return;
     }
@@ -10561,21 +12843,29 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }
   }, [chartCanvasReady, chartDisplay.showLastPriceLine, chartReadyEpoch]);
 
+  // Watchdog (a repeating safety check while the chart is in use). It resends a chart paint that
+  // the WebView never confirmed, rebuilds the chart page when paints keep failing, and resends the
+  // init when the chart never reported it was built.
   // Recover both a missing CHART_READY and a lost data-paint acknowledgement.
   // A timeout may retry or rebuild the chart, but never reveal it by itself.
   useEffect(() => {
+    // Chart not in use (another screen is shown): stop the watchdog.
     if (!chartRuntimeActive) {
       if (watchdogRef.current) clearInterval(watchdogRef.current);
       return;
     }
 
+    // Only one watchdog at a time.
     if (watchdogRef.current) clearInterval(watchdogRef.current);
 
     watchdogRef.current = setInterval(() => {
+      // WebView page not loaded yet: its own "ready" message starts the chart.
       if (!webViewReady) {
         return;
       }
 
+      // True when a paint that makes the chart usable (real history for the current context) has
+      // waited too long for its reply, and the last resend was also long enough ago.
       const now = Date.now();
       const pendingPaint = pendingChartDataPaintRef.current;
       const hasTimedOutCurrentUsablePaint =
@@ -10590,7 +12880,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           || now - pendingPaint.lastAckRetryAt >= CHART_WATCHDOG_INTERVAL_MS
         );
 
+      // The paint was lost or is stuck.
       if (hasTimedOutCurrentUsablePaint) {
+        // Resends are left: send the same paint script again.
         if (
           pendingPaint.ackRetryCount < CHART_DATA_PAINT_ACK_RETRY_MAX
           && pendingPaint.retryScript.length > 0
@@ -10600,6 +12892,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             // Android silently dropped the original command there is nothing in
             // the WebView to acknowledge until setData runs successfully.
             webViewRef.current?.injectJavaScript(pendingPaint.retryScript);
+            // Count this resend (only if no newer paint replaced it meanwhile).
             if (pendingChartDataPaintRef.current.token === pendingPaint.token) {
               pendingChartDataPaintRef.current = {
                 ...pendingPaint,
@@ -10607,6 +12900,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                 lastAckRetryAt: now,
               };
             }
+          // Sending failed: still count the try, so the retry limit is reached.
           } catch (_e) {
             if (pendingChartDataPaintRef.current.token === pendingPaint.token) {
               pendingChartDataPaintRef.current = {
@@ -10619,9 +12913,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           return;
         }
 
+        // All resends used up: rebuild the WebView page for this context (developer log first).
         if (typeof __DEV__ !== 'undefined' && __DEV__ && CHART_BRIDGE_DEBUG) {
           console.log('[CHART WATCHDOG] paint acknowledgement missing, recreating chart surface');
         }
+        // Recreate the chart WebView for this context.
         recoverChartWebViewAfterPaintStall(
           pendingPaint.dataContextSig,
           chartDataContextEpochRef.current.epoch,
@@ -10630,6 +12926,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         return;
       }
 
+      // The chart never confirmed that it was built: send the init again (forced).
       if (!chartInitializedRef.current) {
         if (typeof __DEV__ !== 'undefined' && __DEV__ && CHART_BRIDGE_DEBUG) {
           console.log('[CHART WATCHDOG] chart not confirmed, re-sending initChart');
@@ -10638,6 +12935,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }
     }, CHART_WATCHDOG_INTERVAL_MS);
 
+    // Cleanup: stop the watchdog.
     return () => {
       if (watchdogRef.current) clearInterval(watchdogRef.current);
     };
@@ -10649,7 +12947,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     sendInit,
   ]);
 
+  // Trade history drawn on the chart: arrows where the user's trades opened and closed, and lines
+  // joining each entry to its exit. Built from open positions, deals (executed buys and sells) and
+  // closed positions. useMemo remembers the result until its inputs change.
   const tradeHistoryOverlay = useMemo(() => {
+    // Nothing to show before the saved settings are loaded, for Renko charts, or when the "show
+    // trade history" setting is off.
     // Execution times belong to canonical timeframe candles. Renko bricks use
     // synthetic times, so showing history there would point at the wrong brick.
     if (
@@ -10663,6 +12966,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       };
     }
 
+    // Build the arrows and lines for this symbol and timeframe; buys use the trade color, sells
+    // the red sell color.
     return buildChartTradeHistoryOverlay({
       chartSymbol,
       chartTimeframe,
@@ -10686,11 +12991,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     retainedChartTradeOpenings,
     resolvedChartColors.tradeOpen,
   ]);
+  // All markers on the candles: pattern-tool markers plus the trade history arrows.
   const overlayMarkers = useMemo(() => {
+    // No markers before settings load, or on Renko charts.
     if (!preferencesHydrated || chartType === 'renko') {
       return EMPTY_CHART_OVERLAY_MARKERS;
     }
 
+    // Markers from the "patterns" tool (candle patterns found on the chart).
     // Pattern-tool markers remain separate from account history. Passing an
     // empty closed list prevents the legacy close-dot path from duplicating
     // the exact entry/exit arrows built above.
@@ -10701,12 +13009,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       showOnChart: chartShowOnChart,
       activeTool,
     });
+    // Only one kind of marker: use it as it is.
     if (patternMarkers.length === 0) {
       return tradeHistoryOverlay.markers;
     }
     if (tradeHistoryOverlay.markers.length === 0) {
       return patternMarkers;
     }
+    // Both kinds: join them and sort by time (then by id, for a stable order).
     return [...patternMarkers, ...tradeHistoryOverlay.markers]
       .sort((left, right) => left.time - right.time || left.id.localeCompare(right.id));
   }, [
@@ -10718,12 +13028,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     preferencesHydrated,
     tradeHistoryOverlay.markers,
   ]);
+  // Tell the WebView the broker's smallest price step (tick size), used when the user drags price
+  // lines, whenever it or the chart changes.
   useEffect(() => {
     if (!webViewReady || !chartCanvasReady || !webViewRef.current) return;
     webViewRef.current.injectJavaScript(
       `if(typeof setBrokerPriceStep==='function')setBrokerPriceStep(${JSON.stringify(chartProtectionTickSize ?? 0)});true;`,
     );
   }, [chartCanvasReady, chartProtectionTickSize, chartWebViewGeneration, chartDataContextSig, webViewReady]);
+  // A counter that goes up every time the context, chart look or WebView instance changes.
+  // Position buttons drawn by an older chart can then be recognized and ignored.
   const positionControlGenerationRef = useRef({ context: '', visualShell: '', webViewGeneration: -1, generation: 0 });
   if (positionControlGenerationRef.current.context !== chartDataContextSig
     || positionControlGenerationRef.current.visualShell !== currentSig
@@ -10732,12 +13046,17 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       generation: positionControlGenerationRef.current.generation + 1 };
   }
   const positionControlGeneration = positionControlGenerationRef.current.generation;
+  // The "scope" of the position controls: account session, context, chart counter and symbol.
+  // Every action sent by the WebView must carry the same scope to be accepted.
   const chartPositionControlScope = useMemo(() => ({
     sessionScope: activeChartSessionCacheNamespace,
     dataContextSig: chartDataContextSig,
     chartGeneration: positionControlGeneration,
     symbol: chartSymbol,
   }), [activeChartSessionCacheNamespace, chartDataContextSig, positionControlGeneration, chartSymbol]);
+  // Handles the controls drawn on open-position lines in the chart (for example close or change
+  // SL/TP). The WebView only sends the user's intent; this hook checks it and runs the real trade
+  // action in the app, then sends the result back to the line.
   const chartPositionControls = useChartPositionControls({
     scope: chartPositionControlScope, active: isScreenFocused && chartCanvasReady && webViewReady,
     quote: chartLiveQuote, currency: accountSummary?.currency,
@@ -10746,17 +13065,25 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     inject: (script) => webViewRef.current?.injectJavaScript(script),
     feedback: (title, message) => setTradeFeedback({ visible: true, type: 'error', title, message }),
   });
+  // The highest point a position line's label may reach, so it stays below the symbol header at
+  // the top of the chart (when that header is shown).
   // Keep price-anchored position controls clear of the native ticker/OHLC overlay.
   // Use its measured height so larger text and compact panes retain clearance.
   const chartPositionControlMinTop = chartDisplay.showTicker || showChartMetaRow
     ? Math.ceil(CHART_SYMBOL_HEADER_BASE_TOP + (chartSymbolHeaderHeight || 54 * fontScale) + 8)
     : 0;
+  // All horizontal price lines drawn over the chart: open positions, SL/TP (stop loss / take
+  // profit), pending orders (orders waiting for a price), alerts, the Ask line and the new-order
+  // preview lines.
   const overlayPriceLines = useMemo(
     () => {
+      // Saved settings not loaded yet: show only the new-order preview lines.
       if (!preferencesHydrated) {
         return chartTradePreviewLines;
       }
 
+      // Build the lines for positions, orders and alerts, with live prices, account currency,
+      // decimals and the rules for dragging and disabling actions.
       // Candle/history markers are built by the static memo above. This payload
       // call is intentionally price-lines-only, so quote/P&L commits cannot scan
       // closed history or sort the full candle series.
@@ -10783,24 +13110,31 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         fontScale,
 
       });
+      // Open-position lines with controls get the minimum label height, to keep them below the
+      // header.
       const headerSafePriceLines = basePayload.priceLines.map((line) => (
         line.positionControl && line.id.startsWith('open-')
           ? { ...line, labelMinTop: chartPositionControlMinTop }
           : line
       ));
+      // "Show Ask line" is on and a live Ask (buy price) is known: add a dashed red Ask line.
       if (chartDisplay.showAskPriceLine && hasLiveChartQuote && overlayLiveAsk !== null && overlayLiveAsk > 0) {
         headerSafePriceLines.push({ id: 'live-ask', price: overlayLiveAsk, color: T.trading.sell.primary,
           lineWidth: 1, lineStyle: 2, axisLabelVisible: false, labelPlacement: 'line',
           title: `ASK @ ${overlayLiveAsk.toFixed(displayDecimals)}` });
       }
+      // While the user drags an SL or TP line, show it at the dragged price with an updated label.
       const basePriceLines = Object.keys(chartPositionStopDragPreviews).length === 0
         ? headerSafePriceLines
         : headerSafePriceLines.map((line) => {
+          // Lines that cannot be dragged stay as they are.
           if (!line.dragKey) {
             return line;
           }
+          // The dragged price and which position and which level (SL or TP) the line belongs to.
           const previewPrice = chartPositionStopDragPreviews[line.dragKey];
           const target = parseChartPositionStopDragKey(line.dragKey);
+          // No usable dragged price for this line: keep it unchanged.
           if (
             !target ||
             !Number.isFinite(previewPrice) ||
@@ -10808,14 +13142,18 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           ) {
             return line;
           }
+          // Find the position to get its open price.
           const position = positions.find(
             (item) => String(item.id) === target.positionId,
           );
           const entryPrice = Number(position?.openPrice);
+          // Position gone or without an open price: keep the line unchanged.
           if (!position || !Number.isFinite(entryPrice) || entryPrice <= 0) {
             return line;
           }
 
+          // Label text for the dragged level (for example the distance or money result), or just
+          // the price when that cannot be worked out.
           const pointsValueLabel = formatTpSlOverlayValueLabel(
             position.symbol,
             position.side,
@@ -10824,6 +13162,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             Number(position.volume),
           );
           const valueLabel = pointsValueLabel || previewPrice.toFixed(displayDecimals);
+          // The same line, moved to the dragged price, with new label texts.
           return {
             ...line,
             price: previewPrice,
@@ -10843,10 +13182,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           };
         });
 
+      // No new-order preview lines: done.
       if (chartTradePreviewLines.length === 0) {
         return basePriceLines;
       }
 
+      // Preview lines that belong to an existing position (its SL/TP being edited) get that
+      // position's control scope, so their buttons work.
       const scopedPreviewLines = chartTradePreviewLines.map(line => {
         const target = parseChartPositionStopDragKey(line.dragKey);
         if (!target) return line;
@@ -10858,6 +13200,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           modifyDisabledReason:existingPositionModifyBackendLocked ? getActiveSltpUnavailableMessage() : undefined,
         } };
       });
+      // Join all lines and sort them by price.
       return [...basePriceLines, ...scopedPreviewLines]
         .sort((left, right) => left.price - right.price);
     },
@@ -10886,11 +13229,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       T.trading.sell.primary,
     ],
   );
+  // Everything that is drawn over the candles, in one object for the WebView.
   const overlayPayload = useMemo(() => ({
     priceLines: overlayPriceLines,
     markers: overlayMarkers,
     tradeHistorySegments: tradeHistoryOverlay.tradeHistorySegments,
   }), [overlayMarkers, overlayPriceLines, tradeHistoryOverlay.tradeHistorySegments]);
+  // A short text of the line labels only. Open-position lines leave out their value text, because
+  // their live profit/loss changes all the time and is patched separately.
   const overlayLabelSignature = useMemo(
     () => JSON.stringify(overlayPriceLines.map((line) => (
       line.id.startsWith('open-')
@@ -10910,6 +13256,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     ))),
     [overlayPriceLines],
   );
+  // Text that changes only when a line's place or look changes, not its live label values.
   // Geometry-only signature (no live P/L text). Injecting the full overlay on
   // every bid/ask tick forced DOM label wipe/rebuild and made the horizontal
   // trade lines blink after place-order.
@@ -10928,6 +13275,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }))),
     [overlayPriceLines],
   );
+  // Same idea for the markers.
   const overlayMarkerGeometrySignature = useMemo(
     () => JSON.stringify(overlayMarkers.map((marker) => ({
       id: marker.id,
@@ -10941,6 +13289,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }))),
     [overlayMarkers],
   );
+  // Same idea for the trade history lines.
   const overlayTradeHistoryGeometrySignature = useMemo(
     () => JSON.stringify(tradeHistoryOverlay.tradeHistorySegments.map((segment) => ({
       id: segment.id,
@@ -10953,6 +13302,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }))),
     [tradeHistoryOverlay.tradeHistorySegments],
   );
+  // All three together: when this text changes, the overlay must be sent again in full.
   const overlayGeometrySignature = useMemo(
     () => `${overlayPriceLineGeometrySignature}|${overlayMarkerGeometrySignature}|${overlayTradeHistoryGeometrySignature}`,
     [
@@ -10962,10 +13312,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     ],
   );
 
+  // Updates only the live profit/loss text on the open-position labels for a new price, without
+  // redrawing the lines. Sending the full overlay on every price made the lines blink.
   // ── DEBUG: Log overlay payload every time it changes ──
   // Keep the ref in sync so the onMessage CHART_READY handler can
   // immediately push the latest overlay without waiting for the effect.
   const applyLiveChartTradeOverlayQuote = useCallback((quote: ChartTradeOverlayLiveQuote) => {
+    // Work out the new label texts from the newest positions and the new Bid/Ask.
     const latestPositions = usePositionsState.getState().positions;
     const patches = buildChartOpenPositionLabelPatches({
       chartSymbol,
@@ -10978,14 +13331,17 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       accountCurrency: accountSummary?.currency,
       showOnChart: chartShowOnChart,
     });
+    // Keep the newest label texts, so a rebuilt overlay can reuse them.
     latestChartOpenPositionLabelPatchesRef.current = {
       contextKey: chartOpenPositionLabelPatchContextKey,
       patches,
     };
+    // No open positions on this symbol: nothing to update.
     if (patches.length === 0) {
       return;
     }
 
+    // Apply the texts to the kept overlay; stop when nothing changed.
     const currentPayload = overlayPayloadRef.current;
     const nextPayload = applyChartOpenPositionLabelPatches(currentPayload, patches);
     if (nextPayload === currentPayload) {
@@ -10993,10 +13349,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }
     overlayPayloadRef.current = nextPayload;
 
+    // Chart not ready: the kept overlay is sent later in full.
     if (!webViewRef.current || !webViewReady || !chartCanvasReady) {
       return;
     }
     try {
+      // Send only the new label texts to the WebView.
       webViewRef.current.injectJavaScript(`
         if (typeof updateOverlayTradeLabelValues === 'function') {
           updateOverlayTradeLabelValues(
@@ -11022,8 +13380,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     webViewReady,
   ]);
 
+  // Keeps the overlay box in step with the newest overlay. useLayoutEffect runs right after the
+  // screen is updated but before it is shown.
   useLayoutEffect(() => {
     const latestPatches = latestChartOpenPositionLabelPatchesRef.current;
+    // Symbol, positions or colors changed: the old label texts no longer fit, so start clean.
     if (latestPatches.contextKey !== chartOpenPositionLabelPatchContextKey) {
       latestChartOpenPositionLabelPatchesRef.current = {
         contextKey: chartOpenPositionLabelPatchContextKey,
@@ -11032,16 +13393,21 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       overlayPayloadRef.current = overlayPayload;
       return;
     }
+    // Same setup: keep the newest live label texts on top of the rebuilt overlay.
     overlayPayloadRef.current = applyChartOpenPositionLabelPatches(
       overlayPayload,
       latestPatches.patches,
     );
   }, [chartOpenPositionLabelPatchContextKey, overlayPayload]);
+  // Drawings sync: sends the saved drawings (trend lines, shapes, text ...) for this symbol and
+  // the selected drawing tool to the WebView, so the chart shows what the app has stored.
   useEffect(() => {
+    // Wait until the screen is visible, saved settings are loaded and the chart is ready.
     if (!isScreenFocused || !preferencesHydrated || !webViewReady || !chartCanvasReady || !webViewRef.current) {
       return;
     }
 
+    // These exact drawings were already sent to the current chart build: nothing to do.
     const alreadySyncedForCurrentChart =
       lastInjectedDrawingSyncRef.current.signature === chartDrawingSignature &&
       lastInjectedDrawingSyncRef.current.epoch === chartReadyEpoch;
@@ -11050,6 +13416,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
 
+    // The drawings just came FROM the WebView (the user drew or moved something there). The
+    // WebView already shows them, so sending them back would only cause extra work; just mark them
+    // as synced.
     const signatureCameFromWebView =
       lastWebViewDrawingSignatureRef.current === chartDrawingSignature &&
       lastInjectedDrawingSyncRef.current.epoch === chartReadyEpoch;
@@ -11059,6 +13428,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
 
+    // With split chart windows, a drawing tool belongs to the pane where it was chosen. If another
+    // pane is active now, or "lock all" is on, the WebView gets no drawing tool.
     const drawingOwnerMismatch = shouldReleaseChartWindowOwnedAction(
       chartDrawingToolOwnerPaneIdRef.current,
       chartWindows.activePane.id,
@@ -11066,12 +13437,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     const bridgedTool = chartLockAll || drawingOwnerMismatch
       ? CHART_NO_DRAWING_TOOL
       : activeTool;
+    // Start drawing right away only when the user is actively in drawing mode with a real drawing
+    // tool.
     const shouldStartDrawing =
       !chartLockAll
       && !drawingOwnerMismatch
       && chartDrawingInputActive
       && isChartDrawingInputTool(bridgedTool);
 
+    // Tell the WebView the active pane, whether to show drawing descriptions, the full drawings
+    // list and the drawing tool to use.
     webViewRef.current.injectJavaScript(`
       window.__rtx5ChartWindowPaneId = ${JSON.stringify(chartWindows.activePane.id)};
       if (typeof setShowObjectDescriptions === 'function') {
@@ -11085,6 +13460,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }
       true;
     `);
+    // Remember what was sent and for which chart build.
     lastInjectedDrawingSyncRef.current = { signature: chartDrawingSignature, epoch: chartReadyEpoch };
   }, [
     activeTool,
@@ -11101,14 +13477,18 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     webViewReady,
   ]);
 
+  // Sends the whole overlay (price lines, markers, trade history lines) to the WebView. This runs
+  // only when the shape of the overlay changes, not on every live price.
   // ── Chart Overlays Bridge ───────────────────────────────────────
   // Geometry inject (new/close trade, SL/TP price change) — rare.
   // Depends on geometry signature only so live P/L text does not re-push.
   useEffect(() => {
+    // Chart not in use or not ready yet.
     if (!chartRuntimeActive || !webViewReady || !chartCanvasReady || !webViewRef.current) {
       return;
     }
 
+    // Use the kept overlay (it already holds the newest live label texts).
     const latestPayload = overlayPayloadRef.current ?? overlayPayload;
     const js = `
       if (typeof setChartOverlays === 'function') {
@@ -11119,19 +13499,24 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }
       true;
     `;
+    // Send it.
     webViewRef.current.injectJavaScript(js);
+    // Diagnostics after the user changed a position's SL/TP: log once that the chart was redrawn
+    // with the saved (or server-corrected) levels.
     const modifyState = chartModifyTicketStateRef.current;
     const selectedTicket = selectedChartPositionTicket;
     const eligibleRepaintPhase =
       modifyState.phase === 'saved' ||
       modifyState.phase === 'changed_elsewhere' ||
       modifyState.phase === 'position_unavailable';
+    // Only for a selected position whose change was finished and confirmed by a server update.
     if (
       selectedTicket &&
       eligibleRepaintPhase &&
       modifyState.latestEligibleSequence >= modifyState.reconciliationFloorSequence &&
       modifyState.latestEligibleSequence > 0
     ) {
+      // Log each finished change only once.
       const telemetryKey = [
         selectedTicket,
         modifyState.latestEligibleSequence,
@@ -11153,6 +13538,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }
     }
 
+    // Nothing drawn over the chart: no need for the repeat below.
     const hasOverlayContent =
       (latestPayload.priceLines?.length ?? 0) > 0
       || (latestPayload.markers?.length ?? 0) > 0
@@ -11161,6 +13547,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
 
+    // Self-repair: every 5 seconds send the overlay again, in case the WebView lost it (for
+    // example after a reload of its page).
     // Self-heal only on geometry path (not on every P/L tick).
     const resyncInterval = setInterval(() => {
       if (!webViewRef.current) {
@@ -11178,6 +13566,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       `);
     }, 5000);
 
+    // Cleanup: stop the repeat.
     return () => clearInterval(resyncInterval);
     // overlayPayload intentionally omitted: geometry signature is the gate.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -11195,12 +13584,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     selectedChartPositionTicket,
   ]);
 
+  // Sends only the label texts of the overlay again when they change (for example a new SL value).
+  // Live profit/loss texts are updated faster through the live label path instead.
   // Structural/fallback label sync. Live open-position P/L bypasses this
   // parent effect through ChartTradeOverlayLiveBridge at zero-delay cadence.
   useEffect(() => {
+    // Chart not in use or not ready yet.
     if (!chartRuntimeActive || !webViewReady || !chartCanvasReady || !webViewRef.current) {
       return;
     }
+    // No lines and no markers: nothing to label.
     const latestPayload = overlayPayloadRef.current;
     if (!latestPayload?.priceLines?.length && !latestPayload?.markers?.length) {
       return;
@@ -11228,16 +13621,25 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     webViewReady,
   ]);
 
+  // Values used by the drawing code below: the symbol without slashes, its full name (for example
+  // "Euro vs US Dollar") and its category.
   const displaySymbol = chartSymbol.replace(/\//g, '');
   const symbolName = resolveChartSymbolFullName(chartSymbol);
   const symbolCategory = resolveChartSymbolCategory(chartSymbol);
+  // Show the Sell / lot / Buy footer when quick trading buttons are on, or while the SL/TP panel
+  // is open.
   const showChartMarketExecutionFooter =
     chartDisplay.showQuickTradingButtons || chartDirectProtectionActive;
+  // True when the chart is split into windows stacked on top of each other (each window is short).
   const compactVerticalChartWindow =
     chartWindows.isSplit && chartWindows.state.layout === 'vertical';
+  // A drawing tool is chosen: the pencil button in the header turns blue.
   const isDrawingToolActive = isChartDrawingInputTool(activeTool) || isChartDrawingInputTool(pendingChartDrawingTool);
   const compactHeaderDrawingIconColor = isDrawingToolActive ? BLUE : HEADER_CONTROL_COLOR;
+  // The SL/TP button is locked when the user is not logged in or the server does not allow it now.
   const chartSlTpBackendLocked = !isLoggedIn || isChartTradePanelBackendLocked();
+  // Small confirmation bar shown after a trade is placed from the chart: symbol, side (Buy/Sell),
+  // lots and a "done" button. The colored left edge is blue for Buy and red for Sell.
   // Shared by two mount points: inline in the chart layer (normal flow) and
   // through ChartTradeFeedbackPortal while the SL/TP trade sheet is open, so
   // the confirmation is visible ABOVE the sheet where the trade was placed.
@@ -11246,6 +13648,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       pointerEvents="box-none"
       style={styles.chartTradeReceiptHost}
     >
+      {/* Screen readers announce the confirmation once it appears (polite alert). */}
       <View
         accessibilityLiveRegion="polite"
         accessibilityRole="alert"
@@ -11262,9 +13665,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           },
         ]}
       >
+        {/* Symbol name. */}
         <Text style={styles.chartTradeReceiptSymbol} numberOfLines={1}>
           {receipt.symbol}
         </Text>
+        {/* Side text (Buy or Sell) in the side color. */}
         <Text
           style={[
             styles.chartTradeReceiptSide,
@@ -11278,9 +13683,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         >
           {receipt.sideAccessibilityLabel}
         </Text>
+        {/* Volume in lots (a lot is the trade size unit). */}
         <Text style={styles.chartTradeReceiptVolume} numberOfLines={1}>
           {receipt.volumeLabel}
         </Text>
+        {/* "done" button: closes the confirmation. */}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Dismiss trade confirmation"
@@ -11295,8 +13702,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       </View>
     </View>
   );
+  // Toolbar buttons in the chart header: crosshair, timeframe, SL/TP, One-Click trading, drawing
+  // tools and "more". Each tap goes through the chart-windows router, so with split windows it
+  // acts on the selected pane.
   const renderCompactHeaderToolbar = () => (
     <>
+      {/* Crosshair button: shows a cursor on the chart to read the price and time under the finger. */}
       <View style={styles.compactHeaderToolbarSlot}>
         <Pressable
           testID="chart-crosshair-toggle"
@@ -11318,6 +13729,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           />
         </Pressable>
       </View>
+      {/* Timeframe button: shows the timeframe on screen (M1, H1 ...) and opens the timeframe
+          picker. */}
       <View style={styles.compactHeaderToolbarSlot}>
         <Pressable
           accessibilityRole="button"
@@ -11333,6 +13746,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         </Pressable>
       </View>
 
+      {/* SL/TP button: opens the panel to place a market trade with stop loss / take profit. It
+          shows a small lock and is disabled when SL/TP is not allowed. It reacts as soon as the
+          finger touches it, to feel instant. */}
       <View style={styles.compactHeaderToolbarSlot}>
         <Pressable
           accessibilityRole="button"
@@ -11357,12 +13773,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             color={chartDirectProtectionActive ? BLUE : HEADER_CONTROL_COLOR}
             active={chartDirectProtectionActive}
           />
+          {/* Lock icon when locked. */}
           {chartSlTpBackendLocked ? (
             <Ionicons name="lock-closed" size={10} color={HEADER_CONTROL_COLOR} />
           ) : null}
         </Pressable>
       </View>
 
+      {/* One-Click button: turns one-tap trading on or off (blue when on). The first time, a
+          disclaimer is shown instead. */}
       <View style={styles.compactHeaderToolbarSlot}>
         <Pressable
           accessibilityRole="button"
@@ -11382,6 +13801,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         </Pressable>
       </View>
 
+      {/* Pencil button: opens the drawing tools. */}
       <View style={styles.compactHeaderToolbarSlot}>
         <Pressable
           accessibilityRole="button"
@@ -11394,6 +13814,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           <Ionicons name="pencil-outline" size={CHART_HEADER_GLYPH_SIZE} color={compactHeaderDrawingIconColor} allowFontScaling={false} />
         </Pressable>
       </View>
+      {/* Three-dots button: opens the "more chart actions" menu. */}
       <View style={styles.compactHeaderToolbarSlot}>
         <Pressable
           accessibilityRole="button"
@@ -11408,6 +13829,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       </View>
     </>
   );
+  // Top part of the trade sheet: the symbol (tap to pick another symbol) and the live Bid/Ask
+  // prices with the daily change.
   const renderChartTradeSheetTopHeader = () => (
     <View
       style={[
@@ -11415,6 +13838,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         useMtPendingTradeSheetLayout && styles.chartTradeSheetHeaderPending,
       ]}
     >
+      {/* Symbol button: symbol, a small arrow and the full name below it. */}
       <View style={styles.chartTradeSheetSymbolBlock}>
         <Pressable
           style={styles.chartTradeSheetSymbolButton}
@@ -11436,6 +13860,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           </Text>
         </Pressable>
       </View>
+      {/* Live Sell (Bid) and Buy (Ask) prices and the daily change in percent. */}
       <LiveQuotePairHeader
         bid={chartBid}
         ask={chartAsk}
@@ -11445,14 +13870,19 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       />
     </View>
   );
+  // Drag area at the top of the trade sheet: a handle (tap to expand or shrink the sheet) and
+  // quick chips to turn SL and TP on or off, plus an expand button.
   const renderChartTradeSheetDragHeader = () => (
     <View
+      // Keep this view as a real native view (Android may otherwise remove it), so it can be
+      // measured and dragged.
       collapsable={false}
       style={[
         styles.chartTradeSheetDragRegion,
         useMtPendingTradeSheetLayout && styles.chartTradeSheetDragRegionPending,
       ]}
     >
+      {/* The handle bar. */}
       <Pressable
         style={styles.chartTradeSheetHandleWrap}
         onPress={handleToggleChartTradeSheetMode}
@@ -11460,8 +13890,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       >
         <View style={styles.chartTradeSheetHandle} />
       </Pressable>
+      {/* The quick action chips. */}
       <View style={[styles.chartTradeQuickBar, styles.chartTradeQuickBarActionsOnly]}>
         <View style={styles.chartTradeQuickActions}>
+          {/* "SL" chip: turn the stop loss on or off (highlighted when on). Disabled when SL/TP is
+              locked. */}
           <Pressable
             style={[
               styles.chartTradeQuickChip,
@@ -11482,6 +13915,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
               SL
             </Text>
           </Pressable>
+          {/* "TP" chip: turn the take profit on or off. */}
           <Pressable
             style={[
               styles.chartTradeQuickChip,
@@ -11502,6 +13936,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
               TP
             </Text>
           </Pressable>
+          {/* Expand button: an arrow, or a down arrow when the sheet is already expanded. */}
           <Pressable
             style={styles.chartTradeQuickExpandButton}
             onPress={handleToggleChartTradeSheetMode}
@@ -11518,11 +13953,19 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     </View>
   );
 
+  // Turned off: old hidden copies of the trade sheet are not mounted, because building them on
+  // every SL/TP tap slowed down the real panel.
   // These compatibility copies are display-none. Mounting their complete
   // editors/graphs on each SL/TP tap delays the real, already-mounted panel.
   const mountHiddenInlineTradeSheet = false;
+  // The trade layer over the chart, built once here and placed in the screen below. It holds the
+  // trade sheet (market order with SL/TP, pending orders, changing an existing position's SL/TP),
+  // the floating Sell / lot / Buy row and the lot picker. All values and handlers it needs are
+  // passed in as grouped props.
   const chartTradeOverlayLayer = (
     <ChartTradeOverlayLayer
+      // The building blocks it uses: live price header, Buy/Sell buttons, the small pending-order
+      // preview chart, the volume slider and the footer lot picker.
       components={{
         LiveQuotePairHeader,
         LiveTradeButtons: ChartTradeButtons,
@@ -11530,6 +13973,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         ChartTradeVolumeSlider,
         ChartFooterLotPicker,
       }}
+      // Shared styles, theme flag and colors (blue for Buy, red for Sell).
       styles={styles}
       isDark={isDark}
       colors={{
@@ -11537,6 +13981,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         textMuted: TEXT_MUTED,
         sellPrimary: T.trading.sell.primary,
       }}
+      // Data for the sheet's symbol header: symbol, full name, live Bid/Ask, daily change and
+      // decimals.
       symbolHeader={{
         displaySymbol,
         symbolName,
@@ -11545,11 +13991,18 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         changePct: chartLiveQuote?.changePct,
         displayDecimals,
       }}
+      // Everything about the trade sheet: whether it is mounted and visible, its size and
+      // animation, the order type and volume, account margin and balance, entry/SL/TP prices and
+      // locks, pending order expiry and comment, the candles for the preview chart, and the result
+      // callbacks.
       sheet={{
+        // Keep the sheet mounted while the chart screen is visible, so it can be shown instantly.
         // Keep the Market Execution SL/TP panel warm so the toolbar can reveal
         // it immediately without mounting work on the tap frame.
         mountChartTradeSheet: isScreenFocused,
         showChartTradeSheet,
+        // "Portal" settings: the sheet is drawn in a separate layer above the screen (not when the
+        // chart is expanded to full screen).
         chartTradeSheetPortalEnabled,
         chartTradeSheetPortalKeepMounted: isScreenFocused && chartTradeSheetPortalEnabled,
         chartTradeSheetPortalVisible:
@@ -11557,8 +14010,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         chartTradeSheetPortalTop: chartTradeSheetHostTopOffset,
         chartTradeSheetPortalBottom: Math.max(0, safeInsets.bottom),
         showHiddenInlineTradeSheet: mountHiddenInlineTradeSheet,
+        // Keep the normal Sell / lot / Buy footer visible under the open sheet when this layout
+        // asks for it.
         showInlineFooterWhileSheetOpen: showInlineFooterWhileChartTradeSheetOpen && !isChartExpanded && showChartTradeSheet,
         showInlineFooterDockWhileSheetOpen: false,
+        // Sheet size, animation, drag gesture and scroll boxes.
         chartTradeSheetFrozenLayerHeight,
         chartTradeSheetCollapsedHeight,
         chartTradeSheetMaxHeight,
@@ -11573,6 +14029,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         chartTradeSheetScrollRef,
         chartTradeTypeTabsOverlayScrollRef,
         chartTradeTypeTabsInlineScrollRef,
+        // Order type and volume: the lot size, its limits and how it is shown (as lots or as the
+        // margin it needs).
         chartTradeOrderType,
         passiveLotDisplay,
         tradeVolume,
@@ -11582,11 +14040,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         chartTradeVolumeDraft,
         chartTradeVolumePrimaryDisplay,
         chartTradeVolumeModeLabel,
+        // Money values shown in the sheet, already formatted: estimated margin (money the broker
+        // holds for the trade), free margin and balance.
         chartTradeMarginEstimate: fmt.price(chartTradeMarginEstimate),
         chartTradeMaxVolumeDisplay,
         accountFreeMargin: fmt.price(accountFreeMargin),
         accountBalance: fmt.price(accountBalance),
         accountCurrency,
+        // Order prices and SL/TP settings.
         chartTradePrice,
         chartTradeStopLimitPrice,
         chartPendingOrderSubmitting,
@@ -11595,23 +14056,31 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         chartTradeSlPrice,
         chartTradeTpEnabled,
         chartTradeTpPrice,
+        // For changing the SL/TP of an open position: the open positions on this symbol, the
+        // chosen one, and the state of the change request.
         chartPositionCandidates: chartMatchingPositionCandidates,
         chartSelectedPositionTicket: selectedChartPositionTicket,
+        // The chosen position is no longer valid for this symbol (for example it was closed).
         chartPositionSelectionInvalid:
           invalidatedChartPositionSymbol === normalizedChartPositionSymbol,
         chartModifyTicketState,
         chartModifyRateLimited,
         chartStopsTargetExistingPosition,
+        // SL/TP panel for a new market order (opened from the SL/TP toolbar button) and its locks
+        // and prices.
         chartDirectProtectionActive,
         chartProtectionBackendLocked,
         newMarketOrderProtectionBackendLocked,
         directMarketStopLossPrice,
         directMarketTakeProfitPrice,
         directMarketProtectionDraftId,
+        // Units for typing SL/TP (price, pips, and for pending orders also money) and the
+        // per-level locks.
         chartTradeStopUnitOptions,
         chartTradeStopUnit,
         chartTradeSlLocked,
         chartTradeTpLocked,
+        // Pending order expiry and comment fields.
         showChartTradeExpiration,
         chartTradeExpiration,
         chartPendingTimeInForce,
@@ -11620,21 +14089,27 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         showFloatingChartTradeCommentEditor,
         chartTradeComment,
         chartTradeCommentInputRef,
+        // Price steps, the place button state and its color.
         chartTradeEntryPrice,
         chartPointSize,
         chartProtectionTickSize,
         disablePendingTradePlaceButton,
         chartPendingPreviewActive,
         chartTradeCtaColor,
+        // Candles and live prices for the small preview chart inside the sheet.
         candles: sanitizedCandles,
         chartSymbol,
         chartWindowPaneId: chartWindows.activePane.id,
         chartBid,
         chartAsk,
         chartTradeTickTimestamp,
+        // Called with the result of a trade sent from the sheet, and with queue events while it is
+        // being sent.
         onTradeResult: handleChartTradeExecutionResult,
         onTradeQueueEvent: handleChartTradeQueueEvent,
       }}
+      // The floating Sell / lot / Buy row and the lot picker: when they show, how they move above
+      // the keyboard, and the lot being typed.
       footer={{
         showFloatingFooterTradeRow: shouldMountFloatingFooterTradeRow,
         floatingFooterTradeRowVisible: isFloatingFooterTradeRowVisible,
@@ -11649,6 +14124,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         footerLotEditorInputRef,
         floatingChartTradeCommentOffset,
       }}
+      // Every user action inside the trade layer, linked to the screen's handlers: pick symbol,
+      // expand the sheet, SL/TP on/off, order type, volume input and steppers, price steppers,
+      // dragging prices on the preview chart, SL/TP locks and units, expiry, comment, placing the
+      // pending order, and the footer lot editor.
       handlers={{
         onOpenSymbolPicker: handleOpenSymbolPicker,
         onToggleSheetMode: handleToggleChartTradeSheetMode,
@@ -11665,6 +14144,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         onChangeTradeVolume: updateTradeVolume,
         onOpenPriceStepper: handleOpenChartTradePriceStepper,
         onOpenStopLimitPriceStepper: handleOpenChartTradeStopLimitPriceStepper,
+        // Dragging a price line on the preview chart moves the entry price, but not while the
+        // order is being sent.
         onDragPrice: (price: number) => { if (!chartPendingSubmitLockRef.current) applyChartTradePreviewDragPrice('entry', price); },
         onDragStopLimitPrice: (price: number) => { if (!chartPendingSubmitLockRef.current) applyChartTradePreviewDragPrice('stopLimit', price); },
         onEnableStops: handleEnableChartTradeStops,
@@ -11676,6 +14157,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         onToggleTpLock: handleToggleChartTradeTpLock,
         onStepStopLevel: handleStepChartTradeStopLevel,
         onOpenExpirationMenu: handleOpenChartExpirationMenu,
+        // New expiry choice for a pending order (for example "good till cancelled" or a date).
         onChangePendingExpiration: (mode: PendingTimeInForce, expiry: number | null) => {
           setChartPendingTimeInForce(mode); setChartPendingExpiry(expiry);
         },
@@ -11691,6 +14173,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         onLotDraftBlur: handleBlurFooterLotEditor,
         onLotDraftEndEditing: handleEndFooterLotEditor,
         onLotDraftSubmit: handleSubmitFooterLotEditor,
+        // Minus and plus buttons change the lot by one step.
         onDecreaseLot: () => handleStepFooterLotEditor(-1),
         onIncreaseLot: () => handleStepFooterLotEditor(1),
         onCloseFooterLotPicker: handleCloseFooterLotPicker,
@@ -11698,6 +14181,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }}
     />
   );
+  // Where to place the trade confirmation bar: over the chart area (its measured position,
+  // relative to the trade sheet's layer). Only when the chart area has been measured.
   const chartTradeReceiptViewportReady =
     chartTapMenuViewport.width > 0 && chartTapMenuViewport.height > 0;
   const chartTradeReceiptViewportStyle = chartTradeReceiptViewportReady
@@ -11708,6 +14193,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       height: Math.round(chartTapMenuViewport.height),
     }
     : null;
+  // With split chart windows, a trade can be placed from another (not active) pane. Then the
+  // confirmation is placed over that pane, if it still exists and the chart is not in full-screen
+  // mode for one pane.
   const auxiliaryTradeReceiptViewportReady =
     chartWindows.isSplit
     && auxiliaryChartPaneViewport !== null
@@ -11716,6 +14204,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       (pane) => pane.id === auxiliaryChartPaneViewport.paneId,
     )
     && !(isChartExpanded && chartWindows.toolbarTargetPaneId !== null);
+  // Position and size of that pane, relative to the trade sheet's layer.
   const auxiliaryTradeReceiptViewportStyle = auxiliaryTradeReceiptViewportReady
     && auxiliaryChartPaneViewport
     ? {
@@ -11732,17 +14221,27 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }
     : null;
 
+  // What the chart screen draws, from top to bottom: the header (menu button and toolbar), a
+  // broker feed warning, then the chart area. The chart area holds the inline Sell / lot / Buy
+  // row, the chart windows with the drawing tools sidebar and the chart WebView (plus loading and
+  // error covers), the symbol header and live O/H/L/C row, the tap menu, and the trade sheets,
+  // pickers and confirmations on top.
   return (
     <Screen style={styles.screen} noBottomInset>
+      {/* Invisible helper: on every live price it updates the profit/loss text on the open-position
+          lines, without redrawing this big screen. The key resets it when the account or symbol
+          changes. */}
       <ChartTradeOverlayLiveBridge
         key={chartTradeDisplayQuoteScopeKey}
         active={chartRuntimeActive && chartCanvasReady && webViewReady}
         symbol={chartSymbol}
         onQuote={applyLiveChartTradeOverlayQuote}
       />
+      {/* Header bar at the top of the screen. */}
       <View style={styles.headerWrapper}>
         <View
           style={[styles.compactHeader, { paddingTop: chartHeaderTopPadding }]}
+          // Measure the header height; the trade sheet uses it to place itself below the header.
           onLayout={(event) => {
             const nextHeight = Math.max(0, Math.round(event.nativeEvent.layout.height));
             if (nextHeight > 0) {
@@ -11750,6 +14249,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             }
           }}
         >
+          {/* Menu button (three lines): opens the side menu (sidebar). On Android it opens as soon
+              as the finger touches it, to feel instant. */}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={t('Open menu')}
@@ -11763,11 +14264,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             <AppMenuIcon color={HEADER_CONTROL_COLOR} />
           </Pressable>
 
+          {/* The toolbar buttons can scroll sideways when the screen is too narrow. */}
           <ScrollView
             horizontal
             style={styles.compactHeaderActionsViewport}
             contentContainerStyle={styles.compactHeaderActionsContent}
             showsHorizontalScrollIndicator={false}
+            // Taps work even while the keyboard is open.
             keyboardShouldPersistTaps="always"
           >
             {renderCompactHeaderToolbar()}
@@ -11775,17 +14278,23 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         </View>
       </View>
 
+      {/* Small warning banner when the broker's price feed has a problem, with a retry button.
+          Hidden when the feed is healthy. */}
       <BrokerFeedHealthBanner
         compact
         latencyLabel="chart.feedHealth.retry"
         style={{ marginHorizontal: 10, marginBottom: 6 }}
       />
 
+      {/* Main area under the header. It holds the chart, the trade footer and the trade sheet. */}
       <View
         ref={chartTradeHostRef}
         style={styles.flex1}
+        // Measure this area. The trade sheet and the keyboard handling need its height.
         onLayout={(event) => {
           const nextHeight = Math.max(0, Math.round(event.nativeEvent.layout.height));
+          // On Android the area shrinks when the keyboard opens. Remember its height only while no
+          // keyboard or text field is open, so the "normal" height is known.
           const shouldRecordKeyboardFreeHostHeight =
             Platform.OS !== 'android' ||
             (
@@ -11801,6 +14310,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             ));
           }
 
+          // Height available for the trade sheet; it may be kept fixed while the sheet is moving
+          // so it does not jump.
           setChartTradeSheetHostHeight((current) => {
             return resolveChartTradeSheetHostHeight({
               currentHostHeight: current,
@@ -11808,6 +14319,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
               freezeHostHeight: shouldFreezeChartTradeSheetHostHeight,
             });
           });
+          // On the next frame, measure where the footer is and move it above the keyboard if
+          // needed.
           requestAnimationFrame(() => {
             measureKeyboardDockAnchors(() => {
               recomputeKeyboardDockOffset();
@@ -11815,6 +14328,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           });
         }}
       >
+        {/* Container for the chart and footer. Scrolling is turned off: only the chart inside the
+            WebView handles pan and zoom. It still reports position changes so the chart's place on
+            screen stays known. */}
         <ScrollView
           // Keep the symbol header and trade footer at fixed screen positions.
           // Only the WebView chart handles pan/zoom; enabling this parent between
@@ -11827,6 +14343,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             !isChartExpanded && styles.chartScrollContentCompactLocked,
             isChartExpanded && { minHeight: fullscreenChartMinHeight },
           ]}
+          // Settings that stop this container from scrolling, bouncing or stealing touches from
+          // the chart.
           nestedScrollEnabled
           scrollEnabled={false}
           bounces={false}
@@ -11834,11 +14352,19 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           alwaysBounceVertical={false}
           keyboardShouldPersistTaps="always"
           scrollEventThrottle={16}
+          // Keep the stored chart position on screen up to date.
           onScroll={() => syncChartViewportFrame()}
         >
+          {/* Sell / lot / Buy row ABOVE the chart. Shown only with a single chart window, not in
+              full screen, when quick trading is on and the user did not move the panel to the
+              bottom. */}
           {!chartWindows.isSplit && !isChartExpanded && showChartMarketExecutionFooter && !chartOneClickPanelAtBottom && (
+            // Live Sell and Buy buttons with the lot size between them. It sends market orders
+            // (with the SL/TP from the SL/TP panel when it is open) and lets the user type or step
+            // the lot size.
             <ChartTradeInlineFooter
               LiveTradeButtons={ChartTradeButtons}
+              // Buttons are disabled while a pending order is being previewed on the chart.
               executionDisabled={chartPendingPreviewActive}
               styles={styles}
               animatedStyle={floatingFooterTradeReserveAnimatedStyle}
@@ -11846,20 +14372,28 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
               isDark={isDark}
               buyColor={BLUE}
               sellColor={T.trading.sell.primary}
+              // On Android, hide this row while the floating copy of it (shown above the keyboard)
+              // is visible.
               hideInlineTradeRow={Platform.OS === 'android' && isFloatingFooterTradeRowVisible}
               showFloatingFooterTradeRow={shouldMountFloatingFooterTradeRow}
               chartSymbol={chartSymbol}
               chartWindowPaneId={chartWindows.activePane.id}
               displayDecimals={displayDecimals}
+              // The lot size and its broker limits (smallest, largest, step).
               tradeVolume={tradeVolume}
               tradeVolumeBounds={tradeVolumeBounds}
               comment={chartTradeComment}
+              // SL/TP prices from the SL/TP panel, sent together with a market order when that
+              // panel is open.
               stopLossPrice={directMarketStopLossPrice}
               takeProfitPrice={directMarketTakeProfitPrice}
               protectionDraftId={directMarketProtectionDraftId}
+              // The symbol's smallest price step, used to check the SL/TP prices.
               pointSize={chartProtectionTickSize ?? 0}
               onTradeResult={handleChartTradeExecutionResult}
               onTradeQueueEvent={handleChartTradeQueueEvent}
+              // Lot editor: start typing a lot, open the lot picker, the typed text and its
+              // handlers, and the minus/plus buttons.
               onEditLot={handleFocusFooterLotEditor}
               onOpenLotEditor={handleOpenFooterLotPicker}
               isLotEditing={footerLotEditorFocused}
@@ -11871,11 +14405,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
               onLotDraftSubmit={handleSubmitFooterLotEditor}
               onDecreaseLot={() => handleStepFooterLotEditor(-1)}
               onIncreaseLot={() => handleStepFooterLotEditor(1)}
+              // Shows the lot as invalid (for example outside the broker's limits).
               lotInvalid={footerLotInvalid}
               invalidLotDisplay={footerLotInvalidDisplay}
+              // Listen to live prices only while the chart is in use; the fallback prices are
+              // shown until then.
               active={chartRuntimeActive}
               fallbackBid={chartTradeFooterFallbackBid}
               fallbackAsk={chartTradeFooterFallbackAsk}
+              // Measure the row height and its position on screen.
               onLayout={(event) => {
                 const nextHeight = Math.max(0, Math.round(event.nativeEvent.layout.height));
                 if (nextHeight > 0) {
@@ -11885,6 +14423,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
               }}
             />
           )}
+          {/* Chart windows: one chart, or two charts side by side / stacked (split view). The main
+              chart below is its child; the extra pane is drawn by this layout. Each pane can have
+              its own symbol, look, drawings, price lines and a small trade row. */}
           <ChartWindowsLayout
             state={chartWindows.state}
             visualPreferencesByPane={chartWindowVisualPreferences}
@@ -11895,26 +14436,35 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             isScreenFocused={isScreenFocused}
             isDark={isDark}
             lotSize={tradeVolume}
+            // Show the small Sell / Buy row in each pane when quick trading is on and not in full
+            // screen.
             showTradeRow={!isChartExpanded && showChartMarketExecutionFooter}
             executionDisabled={chartPendingPreviewActive}
             lotInvalid={footerLotInvalid}
             invalidLotDisplay={footerLotInvalidDisplay}
             isTradeExecutionFocused={isTradeExecutionFocused}
             radialMenuOpen={chartTapMenuAnchor !== null}
+            // In full screen with a chosen pane, show only that pane.
             showOnlyActivePane={
               isChartExpanded && chartWindows.toolbarTargetPaneId !== null
             }
+            // Pane events: make a pane the toolbar target, select it, open its tap menu or symbol
+            // picker, and report its position on screen.
             onClaimPane={chartWindows.claimToolbarTarget}
             onSelectPane={handleSelectChartWindowPane}
             onOpenPaneRadialMenu={handleOpenChartWindowPaneRadialMenu}
             onOpenPaneSymbolPicker={handleOpenChartWindowPaneSymbolPicker}
             onAuxiliaryPaneFrameChange={setAuxiliaryChartPaneViewport}
+            // Trades placed from a pane use the same result handling and lot editor as the main
+            // chart.
             onTradeResult={handleChartTradeExecutionResult}
             onTradeQueueEvent={handleChartTradeQueueEvent}
             onOpenLotEditor={handleOpenFooterLotPicker}
             onDecreaseLot={() => handleStepFooterLotEditor(-1)}
             onIncreaseLot={() => handleStepFooterLotEditor(1)}
           >
+            {/* Box of the main chart. In full screen it gets a minimum height; while the lot editor
+                is open its height is fixed so the chart does not jump. */}
             <View
               style={[
                 styles.chartContainer,
@@ -11925,16 +14475,20 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                 },
               ]}
             >
+              {/* Row: drawing tools sidebar on the left, the chart on the right. */}
               <View
                 style={[
                   styles.chartContainerRow,
                   frozenFooterLotChartViewportStyle && styles.chartContainerRowFrozen,
                 ]}
               >
+                {/* Vertical drawing toolbar (when turned on): choose a tool, undo/redo, magnet,
+                    sticky mode, lock all, hide all, zoom and clear drawings. */}
                 <ChartDrawingToolsSidebar
                   activeTool={activeTool}
                   chartHideAll={chartHideAll}
                   chartLockAll={chartLockAll}
+                  // Sidebar colors: blue for the active tool, chart background and border colors.
                   colors={{
                     blue: BLUE,
                     textMuted: TEXT_MUTED,
@@ -11942,6 +14496,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                     border: chartAxisBorderColor,
                     separator: chartAxisBorderColor,
                   }}
+                  // Current settings (magnet, full screen, theme) and the actions behind each
+                  // sidebar button.
                   drawingMagnetMode={drawingMagnetMode}
                   isChartExpanded={isChartExpanded}
                   isDark={isDark}
@@ -11955,34 +14511,47 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                   onToggleStickyMode={handleToggleStickyMode}
                   onUndoDrawing={handleUndoDrawing}
                   onZoomTool={handleZoomTool}
+                  // The sidebar is shown only when the drawing toolbar setting is on.
                   showDrawingToolbar={showChartDrawingToolbar}
                   stickyDrawingMode={stickyDrawingMode}
                 />
+                {/* The chart viewport: the area that holds the WebView and the covers drawn over
+                    it. */}
                 <View
                   ref={chartViewportRef}
                   style={[
                     styles.chartViewport,
                     frozenFooterLotChartViewportStyle,
+                    // With split windows and the tap menu open, lift this pane above its neighbour
+                    // so the round menu is not cut off.
                     // Only a split chart needs this lift so the radial can cross
                     // its sibling pane. Avoid restacking the undivided WebView.
                     chartWindows.isSplit
                     && chartTapMenuAnchor !== null
                     && { overflow: 'visible', zIndex: 80, elevation: 80 },
                   ]}
+                  // Track whether a finger is on the chart right now (a safety timer resets it if
+                  // the end event is lost).
                   onTouchStart={handleChartViewportTouchStart}
                   onTouchEnd={handleChartViewportTouchEnd}
                   onTouchCancel={handleChartViewportTouchEnd}
+                  // When the chart area changes size, tell the WebView its new size.
                   onLayout={(event) => {
                     const { width, height } = event.nativeEvent.layout;
+                    // Not laid out yet.
                     if (width <= 0 || height <= 0) {
                       return;
                     }
+                    // While another screen is shown, only the very first size is taken (so a
+                    // hidden chart starts with a usable size).
                     const needsInitialBackgroundBounds =
                       lastChartViewportSizeRef.current.width <= 0 ||
                       lastChartViewportSizeRef.current.height <= 0;
                     if (!isScreenFocused && !needsInitialBackgroundBounds) {
                       return;
                     }
+                    // While the keyboard or lot editor makes the area smaller for a moment, keep
+                    // the old size so the chart does not squeeze and jump back.
                     const freezeViewportResize =
                       (shouldFreezeChartViewportResize || footerLotEditorActiveRef.current) &&
                       lastChartViewportSizeRef.current.height > 0 &&
@@ -11990,13 +14559,18 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                     if (freezeViewportResize) {
                       return;
                     }
+                    // Store the size for the tap menu and resize the chart in the WebView.
                     setChartTapMenuBounds({ width, height });
                     scheduleChartViewportResize(width, height, true);
+                    // Also update the stored chart position on screen.
                     if (isScreenFocused) {
                       syncChartViewportFrame();
                     }
                   }}
                 >
+                  {/* Loading cover: a spinner and "Loading chart data..." until real candles are
+                      painted (the rule that decides it never shows it on Android). Touches pass
+                      through it. */}
                   {shouldShowChartLoadingOverlay && (
                     <View pointerEvents="none" style={styles.chartOverlay}>
                       <ActivityIndicator size="large" color={BLUE} />
@@ -12004,6 +14578,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                     </View>
                   )}
 
+                  {/* Error cover: "Unable to load chart" with the reason, a Retry button (hidden
+                      after rebuilds of the chart failed too often) and a "Select Symbol" button. */}
                   {chartSurfaceReady && isError && !isLoading && (
                     <View pointerEvents="box-none" style={styles.chartOverlay}>
                       <Ionicons name="cloud-offline-outline" size={36} color={TEXT_MUTED} />
@@ -12022,6 +14598,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                     </View>
                   )}
 
+                  {/* "No market data available" cover: the server sent no candles for this symbol.
+                      Buttons to retry or pick another symbol. */}
                   {chartSurfaceReady && isNoMarketData && !isError && (
                     <View pointerEvents="box-none" style={styles.chartOverlay}>
                       <Ionicons name="analytics-outline" size={36} color={TEXT_MUTED} />
@@ -12038,11 +14616,19 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                     </View>
                   )}
 
+                  {/* The chart itself: a WebView (a small built-in browser) that runs the
+                      Lightweight Charts library. It is mounted only once the chart surface is ready
+                      (first visit or early start-up boot), then kept. */}
                   {chartSurfaceReady ? (
                     <WebView
+                      // Changing the key creates a brand new WebView. The generation number goes
+                      // up when the old one crashed or had to be rebuilt.
                       key={`${CHART_DEV_SOURCE_KEY}:${chartWebViewGeneration}`}
                       ref={webViewRef}
+                      // The chart page (HTML and script) loaded into the WebView.
                       source={CHART_SOURCE}
+                      // The chart stays invisible (opacity 0) until a usable chart is painted, or
+                      // while Android keeps the previous chart on screen.
                       style={{
                         flex: 1,
                         backgroundColor: resolvedChartColors.background,
@@ -12051,8 +14637,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                         // hidden until exact history has painted.
                         opacity: hasUsableRetainedChart || retainPreviousChartSurface ? 1 : 0,
                       }}
+                      // While an old chart is only kept on screen as a placeholder, it does not
+                      // take touches.
                       pointerEvents={retainPreviousChartSurface ? 'none' : 'auto'}
+                      // Draw with the graphics chip on Android for smooth panning.
                       androidLayerType="hardware"
+                      // The page itself must not scroll; the chart handles its own gestures.
                       scrollEnabled={false}
                       // Keep Android's parent ScrollView from cancelling an
                       // axis drag after the WebView has claimed the gesture.
@@ -12062,11 +14652,18 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                       bounces={false}
                       showsVerticalScrollIndicator={false}
                       showsHorizontalScrollIndicator={false}
+                      // Loading rules: only the local chart page may be opened; JavaScript is on;
+                      // caching is off in development so changes show up.
                       originWhitelist={['*']}
                       onShouldStartLoadWithRequest={allowLocalChartNavigation}
                       javaScriptEnabled={true}
                       cacheEnabled={!__DEV__}
+                      // Do not let Android recolor the page in dark mode; the chart has its own
+                      // colors.
                       forceDarkOn={false}
+                      // The page starts loading (first load or reload): forget all cached charts
+                      // and pending switches, reset the bridge state and mark the WebView as not
+                      // ready.
                       onLoadStart={() => {
                         paintedChartContextLruRef.current.clear();
                         cancelPendingChartContextActivation();
@@ -12078,19 +14675,31 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                         resetChartBridgeState();
                         setWebViewReady(false);
                       }}
+                      // iOS killed the WebView's browser process (often low memory): recover by
+                      // building a new WebView.
                       onContentProcessDidTerminate={() => {
                         handleChartWebViewProcessLoss('iOS', chartWebViewGeneration);
                       }}
+                      // Android lost the WebView's browser process: same recovery.
                       onRenderProcessGone={() => {
                         handleChartWebViewProcessLoss('Android', chartWebViewGeneration);
                       }}
+                      // Messages from the chart page to the app (the "bridge"). Each message has a
+                      // type; the main ones say: warm switch done, page loaded, chart built,
+                      // candles drawn, drawing changes, chart taps and gestures, and
+                      // position/order line actions.
                       onMessage={(event) => {
                         try {
+                          // Read and check the message; unknown or broken messages are ignored.
                           const msg = parseChartBridgeMessage(event.nativeEvent.data);
                           if (!msg) return;
+                          // Answer to a warm symbol/timeframe switch.
                           if (msg.type === 'CHART_CONTEXT_ACTIVATED') {
                             settleChartContextActivation(msg);
+                          // The chart page finished loading.
                           } else if (msg.type === 'READY') {
+                            // Start from a clean state: forget what was drawn and what drawings
+                            // were synced, close any open text edit, then mark the WebView ready.
                             // WebView loaded — reset state and mark ready.
                             // The watchdog + Effect 1 will push initChart as soon as data exists.
                             resetChartBridgeState();
@@ -12100,15 +14709,21 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                             hasAcceptedNonEmptyWebViewDrawingsRef.current = drawingRecordsRef.current.length > 0;
                             setTextLevelEditRequest(null);
                             setWebViewReady(true);
+                            // Chart visible: make sure the chart gets its correct size again.
                             if (isScreenFocused) {
                               requestChartViewportRecovery(2);
                             }
+                          // The chart page says it built the chart (answer to the init call).
                           } else if (msg.type === 'CHART_READY') {
+                            // Read which init this answer belongs to.
                             const readyInitSignature = typeof msg.initSignature === 'string' ? msg.initSignature : '';
                             const readyConfigSig = typeof msg.configSig === 'string' ? msg.configSig : '';
                             const readyDataContextSig =
                               typeof msg.dataContextSig === 'string' ? msg.dataContextSig : '';
                             const readyDataContextEpoch = readChartInitContextEpoch(readyInitSignature);
+                            // Accept the answer only if it matches the current chart look and
+                            // context and the last init sent; otherwise it is a late answer to an
+                            // older init.
                             const latestInitDispatch = lastInitDispatchRef.current;
                             if (!shouldAcceptChartReady(
                               {
@@ -12127,6 +14742,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                                 dataContextEpoch: latestInitDispatch.dataContextEpoch,
                               },
                             )) {
+                              // Developer log for an ignored old answer.
                               if (typeof __DEV__ !== 'undefined' && __DEV__ && CHART_BRIDGE_DEBUG) {
                                 console.log('[CHART-BRIDGE] ignore_stale_chart_ready', {
                                   readyInitSignature,
@@ -12144,6 +14760,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                               }
                               return;
                             }
+                            // The chart is built with the current look; the canvas may now be
+                            // used.
                             // WebView shell is ready.  Keep the startup loader
                             // until a non-empty candle series is actually
                             // painted, otherwise slow REST history briefly shows
@@ -12151,7 +14769,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                             chartInitializedRef.current = true;
                             lastInitSigRef.current = currentSig;
                             setChartCanvasReady(true);
+                            // The new chart has no live line yet.
                             lastInjectedLiveQuoteSignatureRef.current = '';
+                            // Send the saved drawings to the freshly built chart right away.
                             try {
                               const drawingsToReplay = chartDrawingRecords;
                               if (webViewRef.current) {
@@ -12172,6 +14792,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                                 };
                               }
                             } catch (_) { }
+                            // Values for the first paint after the chart was built.
                             // Fast path: if initChart already seeded this exact
                             // sanitized series, skip the duplicate full reload.
                             // Otherwise paint retained candles for the READY race.
@@ -12180,6 +14801,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                             let readyVisibleLivePrice: number | null = null;
                             const readyLiveRevision = livePaintRevisionRef.current + 1;
                             try {
+                              // Read the current candles with the live forming candle.
                               const {
                                 exactQuote: readyExactQuote,
                                 projection: readyProjection,
@@ -12187,10 +14809,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                               } = readCurrentProjectedChartCandles();
                               const readyCandles = readyProjection.candles;
                               const readyLastCandle = readyCandles[readyCandles.length - 1] ?? null;
+                              // Live line price: the forming close, only when the line is on and a
+                              // live quote exists.
                               readyVisibleLivePrice =
                                 chartDisplay.showLivePriceLine && readyExactQuote && readyLastCandle
                                   ? readyLastCandle.close
                                   : null;
+                              // Keep a copy and compare with the live-only start (see the live
+                              // painter).
                               retainCurrentChartCandles(readyCandles);
                               const readySnapshot = buildChartSeriesSnapshot(readyCandles);
                               const pendingHistorylessBootstrap = historylessBootstrapViewportRef.current;
@@ -12201,11 +14827,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                                 readySnapshot,
                                 readyHasHistoryCandles,
                               );
+                              // A full history paint already waits for its reply.
                               const usableHistoryPaintAlreadyPending =
                                 resetForHistorylessBootstrap
                                 && pendingChartDataPaintRef.current.confirmsUsableChart
                                 && pendingChartDataPaintRef.current.dataContextSig === chartDataContextSig
                                 && pendingChartDataPaintRef.current.token.length > 0;
+                              // There are candles to show.
                               if (readyCandles.length > 0 && webViewRef.current) {
                                 // READY can race the normal data effect. Prepare the
                                 // Renko output here too so its first confirmed paint
@@ -12213,11 +14841,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                                 const readyMappedRenkoData = chartType === 'renko'
                                   ? buildMappedData(readyCandles)
                                   : null;
+                                // The init key for exactly these candles.
                                 const readySnapshotInitSignature = buildChartInitSignature(
                                   chartDataContextEpochRef.current.epoch,
                                   `${chartDataContextSig}:${currentSig}:${getChartSnapshotSignature(readySnapshot)}`,
                                 );
+                                // Fast path: the init already drew exactly these candles, so no
+                                // second paint is needed.
                                 if (readyInitSignature === readySnapshotInitSignature) {
+                                  // Built from live prices only: remember it for the later history
+                                  // paint; otherwise clear that note.
                                   if (!readyHasHistoryCandles) {
                                     historylessBootstrapViewportRef.current = {
                                       contextKey: chartDataContextSig,
@@ -12226,8 +14859,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                                   } else {
                                     historylessBootstrapViewportRef.current = EMPTY_HISTORYLESS_BOOTSTRAP_VIEWPORT;
                                   }
+                                  // The WebView now shows these candles for this context.
                                   renderedSeriesSnapshotRef.current = readySnapshot;
                                   renderedDataContextSigRef.current = chartDataContextSig;
+                                  // With real history the chart is usable: record it as painted,
+                                  // clear any warm-switch note for it, reset the rebuild counter
+                                  // and remove the loading cover.
                                   if (readyHasHistoryCandles) {
                                     markChartContextPainted(chartDataContextSig);
                                     if (
@@ -12241,11 +14878,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                                         visualShellSig: '',
                                       };
                                     }
+                                    // The paint worked, so the counter of WebView rebuilds for
+                                    // this context starts again from zero.
                                     chartWebViewPaintStallRecoveryRef.current = {
                                       dataContextSig: chartDataContextSig,
                                       dataContextEpoch: chartDataContextEpochRef.current.epoch,
                                       attemptCount: 0,
                                     };
+                                    // Mark the context as painted: this removes the loading cover.
                                     setChartSurfaceRecoveryExhausted(false);
                                     setHasPaintedChartOnce(true);
                                     setLastPaintedChartDataContextSig(chartDataContextSig);
@@ -12254,17 +14894,25 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                                     );
                                     chartReadyConfirmedCurrentSnapshotPaint = true;
                                   }
+                                // The init drew other candles (newer data arrived meanwhile): send
+                                // the current candles as a full paint, unless a history paint is
+                                // already on its way.
                                 } else if (!usableHistoryPaintAlreadyPending) {
                                   const mapped = readyMappedRenkoData ?? buildMappedData(readyCandles);
+                                  // Reset the view when the chart was empty before, or when real
+                                  // history replaces a live-only start.
                                   const resetForReadyEmptyCanvas =
                                     renderedSeriesSnapshotRef.current.length === 0
                                     && readySnapshot.length > 0;
                                   const readyResetVisibleRange =
                                     resetForHistorylessBootstrap || resetForReadyEmptyCanvas;
+                                  // Paint token for this paint; it confirms a usable chart only
+                                  // with real history.
                                   readyPaintToken = issueChartDataPaintToken(
                                     chartDataContextSig,
                                     readyHasHistoryCandles,
                                   );
+                                  // Script: replace the candles and set the live line in one step.
                                   const readyChartPaintTransaction = `
                                    updateChartData(${JSON.stringify(mapped)}, {
                                      preserveVisibleLogicalSpan: ${!readyResetVisibleRange},
@@ -12281,25 +14929,33 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                                     }
                                     true;
                                   `;
+                                  // Keep the script for a resend, then send it.
                                   retainChartDataPaintRetryScript(
                                     readyPaintToken,
                                     readyChartPaintTransaction,
                                   );
                                   webViewRef.current.injectJavaScript(readyChartPaintTransaction);
+                                  // Live-only data: remember it so real history later resets the
+                                  // view.
                                   if (!readyHasHistoryCandles) {
                                     historylessBootstrapViewportRef.current = {
                                       contextKey: chartDataContextSig,
                                       snapshot: readySnapshot,
                                     };
                                   }
+                                  // Remember what the WebView now shows.
                                   livePaintRevisionRef.current = readyLiveRevision;
                                   renderedSeriesSnapshotRef.current = readySnapshot;
                                   renderedDataContextSigRef.current = chartDataContextSig;
                                 }
+                                // Renko: remember the bricks shown, as the base for later
+                                // comparisons.
                                 renderedRenkoSeriesSnapshotRef.current = readyMappedRenkoData
                                   ? buildChartSeriesSnapshot(readyMappedRenkoData)
                                   : EMPTY_CHART_SERIES_SNAPSHOT;
                               }
+                            // Something failed: drop the waiting paint token unless it confirms
+                            // the first usable chart.
                             } catch (_) {
                               if (
                                 pendingChartDataPaintRef.current.token === readyPaintToken
@@ -12316,14 +14972,19 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                                 };
                               }
                             }
+                            // Timing diagnostics for the fast path.
                             if (chartReadyConfirmedCurrentSnapshotPaint) {
                               recordConfirmedChartFrontendPaint();
                             }
+                            // Count this chart build, then ask for the chart size to be checked
+                            // again a few times.
                             // Bump epoch so the overlay effect always re-fires
                             // after every (re-)initialization, even when the
                             // payload itself hasn't changed.
                             setChartReadyEpoch((c) => c + 1);
                             requestChartViewportRecovery(4);
+                            // Send the overlay (price lines, markers) and the live line straight
+                            // away.
                             // Immediately push the latest overlay so lines appear
                             // without waiting for the next React effect cycle.
                             try {
@@ -12332,9 +14993,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                                 markers: [],
                                 tradeHistorySegments: [],
                               };
+                              // The live line state that is being sent: the price text, "na" (no
+                              // price) or "off".
                               const nextMarketLineSignature =
                                 readyVisibleLivePrice !== null ? formatBackendPrice(readyVisibleLivePrice) : chartDisplay.showLivePriceLine ? 'na' : 'off';
                               if (webViewRef.current) {
+                                // Overlay and live line script.
                                 webViewRef.current.injectJavaScript(`
                             if (typeof setChartOverlays === 'function') {
                               setChartOverlays(
@@ -12351,15 +15015,20 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                             }
                             true;
                           `);
+                                // Remember what was sent.
                                 livePaintRevisionRef.current = readyLiveRevision;
                                 lastInjectedLiveQuoteSignatureRef.current = nextMarketLineSignature;
                               }
                             } catch (_) { }
+                          // The chart page confirms it drew a batch of candles (it returns the
+                          // paint token it got).
                           } else if (msg.type === 'CHART_DATA_PAINTED') {
+                            // Read the context and paint token from the message.
                             const paintedDataContextSig =
                               typeof msg.dataContextSig === 'string' ? msg.dataContextSig : '';
                             const paintToken = typeof msg.paintToken === 'string' ? msg.paintToken : '';
                             const pendingPaint = pendingChartDataPaintRef.current;
+                            // Ignore confirmations for an older paint or another context.
                             if (!shouldAcceptChartDataPaint(
                               {
                                 paintToken,
@@ -12371,6 +15040,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                               },
                               chartDataContextSigRef.current,
                             )) {
+                              // Developer log for an ignored confirmation.
                               if (typeof __DEV__ !== 'undefined' && __DEV__ && CHART_BRIDGE_DEBUG) {
                                 console.log('[CHART-BRIDGE] ignore_stale_data_paint', {
                                   paintToken,
@@ -12383,6 +15053,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                               return;
                             }
 
+                            // This paint did not have real history (an empty chart or live prices
+                            // only): accept the confirmation but keep the loading cover.
                             if (!pendingPaint.confirmsUsableChart) {
                               // Empty-series clears and quote-only bootstrap paints
                               // are valid bridge acknowledgements, but neither may
@@ -12398,7 +15070,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                               };
                               return;
                             }
+                            // The candles the app sent for this context.
                             const paintedCandles = candlesRef.current;
+                            // The app's copy is not up to date yet: keep waiting; the watchdog
+                            // asks again later.
                             if (
                               candlesRefContextSigRef.current !== paintedDataContextSig
                               || paintedCandles.length === 0
@@ -12409,6 +15084,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                               // context's candle ref has caught up.
                               return;
                             }
+                            // The paint is confirmed: nothing waits any more, and the rebuild
+                            // counter starts again from zero.
                             pendingChartDataPaintRef.current = {
                               token: '',
                               dataContextSig: '',
@@ -12423,6 +15100,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                               dataContextEpoch: chartDataContextEpochRef.current.epoch,
                               attemptCount: 0,
                             };
+                            // Real history is now shown, so the "live-only start" note is not
+                            // needed any more.
                             if (
                               historylessBootstrapViewportRef.current.contextKey
                               === paintedDataContextSig
@@ -12430,6 +15109,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                               historylessBootstrapViewportRef.current =
                                 EMPTY_HISTORYLESS_BOOTSTRAP_VIEWPORT;
                             }
+                            // Remember what the WebView now shows (candles, and the bricks for
+                            // Renko).
                             renderedSeriesSnapshotRef.current =
                               buildChartSeriesSnapshot(paintedCandles);
                             // The acknowledgement reports source-context paint; save
@@ -12437,6 +15118,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                             renderedRenkoSeriesSnapshotRef.current = chartType === 'renko'
                               ? buildChartSeriesSnapshot(buildMappedData(paintedCandles))
                               : EMPTY_CHART_SERIES_SNAPSHOT;
+                            // Record the context as painted (for warm switches) and clear any
+                            // warm-switch note for it.
                             renderedDataContextSigRef.current = paintedDataContextSig;
                             markChartContextPainted(paintedDataContextSig);
                             if (
@@ -12450,19 +15133,25 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                                 visualShellSig: '',
                               };
                             }
+                            // Mark the chart as painted: this removes the loading cover and shows
+                            // the chart.
                             setChartSurfaceRecoveryExhausted(false);
                             setHasPaintedChartOnce(true);
                             setLastPaintedChartDataContextSig(paintedDataContextSig);
                             setLastPaintedChartDataContextEpoch(
                               chartDataContextEpochRef.current.epoch,
                             );
+                            // Timing diagnostics: how long the paint took.
                             recordConfirmedChartFrontendPaint();
                             // The quote can win the cold-load race before candles.
                             // Replay it after the WebView confirms this exact
                             // context, even if a closed market sends no next tick.
                             paintCanonicalLiveTickRef.current(true);
+                          // The user wants to edit the text of a drawing (for example a level
+                          // label): open the text editor for it.
                           } else if (msg.type === 'DRAWING_TEXT_EDIT_REQUEST') {
                             const recordId = typeof msg.recordId === 'string' ? msg.recordId : '';
+                            // No drawing given: ignore.
                             if (!recordId) {
                               return;
                             }
@@ -12470,9 +15159,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                               recordId,
                               text: typeof msg.text === 'string' ? msg.text : 'Level',
                             });
+                          // Open the quick actions sheet for drawings (and close the tap menu).
                           } else if (msg.type === 'DRAWING_QUICK_ACTIONS_REQUEST') {
                             closeChartTapMenu();
                             openDrawingQuickActionsSheet();
+                          // Open the action sheet for the selected drawing, with its name and
+                          // whether it is locked.
                           } else if (msg.type === 'DRAWING_ACTION_MENU_REQUEST') {
                             closeChartTapMenu();
                             openSelectedDrawingActionSheet({
@@ -12482,7 +15174,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                                   : t('Drawing'),
                               locked: msg.locked === true,
                             });
+                          // The user added, moved, changed or deleted drawings in the chart page.
+                          // Save the new list in the app.
                           } else if (msg.type === 'DRAWINGS_CHANGED') {
+                            // Ignore it while the chart is not fully built with the current look,
+                            // or when it comes from a pane that is not the active one.
                             if (
                               !chartInitializedRef.current ||
                               !chartCanvasReady ||
@@ -12495,12 +15191,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                               return;
                             }
 
+                            // Which drawing is selected now (none if empty).
                             const nextSelectedDrawingId =
                               typeof msg.selectedDrawingId === 'string' && msg.selectedDrawingId
                                 ? msg.selectedDrawingId
                                 : null;
                             setSelectedDrawingId((previous) =>
                               (previous === nextSelectedDrawingId ? previous : nextSelectedDrawingId));
+                            // Clean the list and keep only drawings that belong to this symbol,
+                            // timeframe and pane.
                             const sanitizedNextDrawings = filterChartDrawingRecordsForCurrentChart(
                               sanitizePersistedChartDrawings(msg.drawings),
                               chartSymbol,
@@ -12508,6 +15207,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                               sanitizedBackendCandles,
                               chartWindows.isSplit ? chartWindows.activePane.id : undefined,
                             );
+                            // With split windows, tag every drawing with the active pane.
                             const nextDrawings = chartWindows.isSplit
                               ? sanitizedNextDrawings.map((drawing) => ({
                                 ...drawing,
@@ -12515,20 +15215,25 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                               }))
                               : sanitizedNextDrawings;
                             const nextSignature = JSON.stringify(nextDrawings);
+                            // Compare with the drawings the app already has.
                             const nativeDrawingRecords = drawingRecordsRef.current;
                             const nativeDrawingSignature = drawingSignatureRef.current;
                             const hasNativeOrAcceptedDrawings =
                               nativeDrawingRecords.length > 0 ||
                               hasAcceptedNonEmptyWebViewDrawingsRef.current;
+                            // An empty list while the app has drawings, without the user clearing
+                            // them: probably a fresh page that has not loaded them yet.
                             const unexpectedEmptyWebViewPayload =
                               nextDrawings.length === 0 &&
                               hasNativeOrAcceptedDrawings &&
                               !allowNextEmptyDrawingSyncRef.current;
 
+                            // Ignore it so saved drawings are not wiped by mistake.
                             if (unexpectedEmptyWebViewPayload) {
                               return;
                             }
 
+                            // Split windows: the app keeps the undo/redo history per pane itself.
                             if (chartWindows.isSplit) {
                               const historyKey = getChartWindowDrawingHistoryKey(
                                 chartWindows.activePane.id,
@@ -12539,6 +15244,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                                 chartWindowDrawingHistoriesRef.current[historyKey],
                                 nativeDrawingRecords,
                               );
+                              // Add a history step only when the drawings really changed.
                               const history = nextSignature === nativeDrawingSignature
                                 ? alignedHistory
                                 : recordChartWindowDrawingChange(alignedHistory, nextDrawings);
@@ -12546,6 +15252,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                               setDrawingHistoryState(
                                 getChartWindowDrawingHistoryAvailability(history),
                               );
+                            // Single chart: the chart page keeps the undo/redo history and reports
+                            // whether undo or redo is possible.
                             } else {
                               const nextCanUndo = msg.canUndo === true;
                               const nextCanRedo = msg.canRedo === true;
@@ -12555,7 +15263,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                                 : { canRedo: nextCanRedo, canUndo: nextCanUndo }));
                             }
 
+                            // Remember that this list came from the page, so it is not sent back
+                            // to it.
                             lastWebViewDrawingSignatureRef.current = nextSignature;
+                            // Note whether the page has accepted drawings, for the empty-list
+                            // guard above.
                             if (nextDrawings.length > 0) {
                               allowNextEmptyDrawingSyncRef.current = false;
                               hasAcceptedNonEmptyWebViewDrawingsRef.current = true;
@@ -12564,6 +15276,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                               hasAcceptedNonEmptyWebViewDrawingsRef.current = false;
                             }
 
+                            // Save the changed drawings in the stored settings (for split windows,
+                            // only this pane's part of the symbol's list is replaced).
                             if (nextSignature !== nativeDrawingSignature) {
                               if (chartWindows.isSplit) {
                                 const currentBucket = useUserPreferences.getState()
@@ -12580,6 +15294,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                                 setChartDrawingRecordsForSymbol(chartSymbol, nextDrawings);
                               }
                             }
+                          // The page sent its newest drawings for the Objects list: run the
+                          // waiting callback that opens it.
                           } else if (msg.type === 'DRAWINGS_SYNCED_FOR_OBJECTS') {
                             const pendingRequest = pendingObjectsDrawingSyncRef.current;
                             if (
@@ -12589,13 +15305,17 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                               pendingObjectsDrawingSyncRef.current = null;
                               pendingRequest.onReady();
                             }
+                          // The page reports a finger down or up on the chart.
                           } else if (msg.type === 'CHART_TOUCH_STATE') {
                             if (msg.active) {
                               handleChartViewportTouchStart();
                             } else {
                               handleChartViewportTouchEnd();
                             }
+                          // The page changed the active tool (for example a drawing finished):
+                          // update the app's tool state.
                           } else if (msg.type === 'TOOL_ACTIVE_CHANGED') {
+                            // From a pane that is not the active one: ignore.
                             if (
                               chartWindows.isSplit
                               && msg.chartWindowPaneId !== chartWindows.activePane.id
@@ -12605,23 +15325,37 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                             const nextActiveTool = typeof msg.tool === 'string'
                               ? msg.tool
                               : CHART_NO_DRAWING_TOOL;
+                            // No tool: the tool no longer belongs to any pane.
                             if (nextActiveTool === CHART_NO_DRAWING_TOOL) {
                               chartDrawingToolOwnerPaneIdRef.current = null;
                             }
                             setActiveTool(nextActiveTool);
                             setChartDrawingInputActive(msg.drawingActive === true);
+                          // The user tapped the control on a pending order line: open that pending
+                          // order's screen.
                           } else if (msg.type === 'CHART_PENDING_ORDER_ACTION') {
+                            // Only for a message from the current account, context and chart
+                            // build.
                             if (msg.sessionScope !== activeChartSessionCacheNamespace || msg.dataContextSig !== chartDataContextSig
                               || msg.chartGeneration !== positionControlGeneration) return;
+                            // Find the order by its ticket (order number) on this symbol.
                             const pending = activePendingOrders.find(order => order.ticket === Number(msg.ticket)
                               && normalizeSymbol(order.symbol) === normalizeSymbol(chartSymbol));
                             if (pending) router.push({ pathname: '/trade/pending-order', params: {
                               ticket: String(pending.ticket), accountScope: activeChartSessionCacheNamespace,
                             } });
+                          // The user used a control on an open-position line: the position
+                          // controls hook checks it and runs it.
                           } else if (msg.type === 'CHART_POSITION_ACTION') {
                             chartPositionControls.handle(msg);
+                          // The user drags a trade line (an SL/TP of a position or a preview line
+                          // of a new order).
                           } else if (msg.type === 'CHART_TRADE_LINE_DRAG') {
+                            // From an older chart context: ignore.
                             if (msg.dataContextSig !== chartDataContextSigRef.current) return;
+                            // Dragging a position's SL/TP is not allowed now: if the message
+                            // really belongs to this line and chart, remove its drag preview, then
+                            // stop.
                             if (typeof msg.dragKey === 'string' && msg.dragKey.startsWith('position-stop:')
                               && !chartPositionControls.validateDrag(msg)) {
                               const target = parseChartPositionStopDragKey(msg.dragKey);
@@ -12633,15 +15367,23 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                               }
                               return;
                             }
+                            // Position SL/TP drag first; otherwise it is a new-order preview line
+                            // drag.
                             if (!handleChartPositionStopDragMessage(msg)) {
                               handleChartTradePreviewDragMessage(msg);
                             }
+                          // The user scrolled to the oldest candle: load older history.
                           } else if (msg.type === 'ON_PAGINATE_HISTORY') {
                             paginate();
+                          // A single tap on the chart: open or close the round tap menu at that
+                          // spot.
                           } else if (msg.type === 'CHART_TAP') {
+                            // From an older chart context: ignore.
                             if (msg.dataContextSig !== chartDataContextSigRef.current) {
                               return;
                             }
+                            // Split windows: a single tap selects the pane after a short wait (it
+                            // may be the start of a double tap).
                             // Undivided charts keep their established single-tap
                             // radial. In divided mode the full pane waits for the
                             // explicit CHART_DOUBLE_TAP emitted by its WebView.
@@ -12649,6 +15391,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                               scheduleFullPaneSelection(msg.dataContextSig);
                               return;
                             }
+                            // Do not open the menu while a drawing tool or the lot editor is in
+                            // use, or just after the menu was closed.
                             if (shouldSuppressChartTapMenu({
                               activeTool,
                               footerLotEditorFocused,
@@ -12659,11 +15403,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                               setChartTapMenuAnchor(null);
                               return;
                             }
+                            // Tap position inside the chart; ignore broken values.
                             const x = typeof msg.x === 'number' ? msg.x : NaN;
                             const y = typeof msg.y === 'number' ? msg.y : NaN;
                             if (!Number.isFinite(x) || !Number.isFinite(y)) {
                               return;
                             }
+                            // Where the menu opens, and the chart price at that point (empty when
+                            // the page sent none).
                             // CHART_TAP coordinates are already viewport-local.
                             // Use them immediately without a measure/rAF delay, so
                             // taps anywhere open at their own clamped position.
@@ -12672,6 +15419,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                               y,
                               price: typeof msg.price === 'number' && Number.isFinite(msg.price) ? msg.price : null,
                             };
+                            // Remember when the menu opened. Below: if the menu is closed, first
+                            // settle the touch state; then open the menu, or close it if it is
+                            // already open.
                             chartTapMenuOpenedAtRef.current = Date.now();
                             // A valid tap opens the hidden radial here; the next
                             // valid chart tap toggles the already-open radial off.
@@ -12680,17 +15430,24 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                               // CHART_TAP. Apply both changes together so another
                               // render cannot interrupt the radial entrance.
                               settleChartViewportTouchForRadialOpen();
+                              // Show the ring and start its opening on the native side now;
+                              // this screen's redraw for the open follows.
+                              chartTapRadialMenuRef.current?.showNow(nextAnchor);
                             }
                             setChartTapMenuAnchor((currentAnchor) => (
                               currentAnchor ? null : nextAnchor
                             ));
+                          // A double tap on the chart: only used with split windows.
                           } else if (msg.type === 'CHART_DOUBLE_TAP') {
+                            // From an older chart context, or not split: ignore.
                             if (msg.dataContextSig !== chartDataContextSigRef.current) {
                               return;
                             }
                             if (!chartWindows.isSplit) {
                               return;
                             }
+                            // Cancel the waiting single-tap selection and make this pane the
+                            // toolbar target.
                             cancelPendingFullPaneSelection();
                             // Double tap owns the pane for every radial action as
                             // well. Previously the full engine could retain null
@@ -12699,6 +15456,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                             chartWindows.claimToolbarTarget(
                               chartWindowsStateRef.current.activePaneId,
                             );
+                            // Do not open the menu while a drawing tool or the lot editor is in
+                            // use, or just after the menu was closed.
                             if (shouldSuppressChartTapMenu({
                               activeTool,
                               footerLotEditorFocused,
@@ -12709,11 +15468,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                               setChartTapMenuAnchor(null);
                               return;
                             }
+                            // Tap position inside the chart; ignore broken values.
                             const x = typeof msg.x === 'number' ? msg.x : NaN;
                             const y = typeof msg.y === 'number' ? msg.y : NaN;
                             if (!Number.isFinite(x) || !Number.isFinite(y)) {
                               return;
                             }
+                            // Where the menu opens and the chart price at that point.
                             const nextAnchor = {
                               x,
                               y,
@@ -12721,14 +15482,22 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                                 ? msg.price
                                 : null,
                             };
+                            // Update the stored chart position on screen first, then open the
+                            // menu.
                             chartTapMenuOpenedAtRef.current = Date.now();
                             syncChartViewportFrame(() => {
                               setChartTapMenuAnchor(nextAnchor);
                             });
+                          // The chart page reports its layout: the visible price range, a price
+                          // range the user fixed by dragging the price axis, and the plot area
+                          // (the part where candles are drawn).
                           } else if (msg.type === 'CHART_GEOMETRY') {
+                            // Price values only count for the current context.
                             if (msg.dataContextSig === chartDataContextSigRef.current) {
                               const rangeFrom = msg.priceRange?.from;
                               const rangeTo = msg.priceRange?.to;
+                              // Keep the visible price range (lowest and highest price on screen),
+                              // or nothing when the values are broken.
                               chartVisiblePriceRangeRef.current =
                                 typeof rangeFrom === 'number'
                                   && Number.isFinite(rangeFrom)
@@ -12740,9 +15509,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                                     to: Math.max(rangeFrom, rangeTo),
                                   }
                                   : null;
+                              // The price range the user set by hand, kept so it can be put back
+                              // after the chart is rebuilt.
                               const manualRangeFrom = msg.manualPriceScale?.from;
                               const manualRangeTo = msg.manualPriceScale?.to;
                               const manualReferenceSpan = msg.manualPriceScale?.referenceSpan;
+                              // A valid manual range: keep it, with its reference span (its size
+                              // when it was set).
                               if (
                                 typeof manualRangeFrom === 'number'
                                 && Number.isFinite(manualRangeFrom)
@@ -12762,10 +15535,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                                       ? manualReferenceSpan
                                       : to - from,
                                 };
+                              // No manual range (auto scale is on).
                               } else {
                                 chartManualPriceScaleRef.current = null;
                               }
                             }
+                            // The plot area in pixels, only when all four numbers are valid.
                             const nextPlotArea =
                               msg.plotArea
                                 && typeof msg.plotArea.left === 'number'
@@ -12786,6 +15561,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                                 }
                                 : null;
 
+                            // Store it, but keep the old object when nothing changed, so the
+                            // screen does not redraw for nothing.
                             setChartPlotArea((current) => {
                               if (
                                 current
@@ -12799,12 +15576,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                               }
                               return nextPlotArea;
                             });
+                          // The chart page reported an error.
                           } else if (msg.type === 'ERROR') {
                             // Recoverable: the watchdog auto-retries, so this is a
                             // dev-only diagnostic (console.log, no LogBox toast).
                             if (typeof __DEV__ !== 'undefined' && __DEV__) {
                               console.log('[CHART WEBVIEW ERROR]', msg.message);
                             }
+                            // Errors while building or filling the chart: mark it as not built,
+                            // forget what was drawn, check the size again and send the init again
+                            // at once.
                             const bridgeErrorMessage = typeof msg.message === 'string' ? msg.message : '';
                             if (/initChart|updateChartData|flushPendingTick|series not initialized|recoverChartSurface/.test(bridgeErrorMessage)) {
                               chartInitializedRef.current = false;
@@ -12825,20 +15606,28 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                               sendInit(true);
                             }
                           }
+                        // A broken message must never crash the screen.
                         } catch (_e) { }
                       }}
                     />
                   ) : null}
+                  {/* Symbol header over the top-left of the chart: symbol name, category badge,
+                      full name, "Market Closed" note and the live O/H/L/C (open, high, low, close)
+                      row. Tap it to pick another symbol. When allowed, the user can drag it to
+                      another place. */}
                   {(chartDisplay.showTicker || showChartMetaRow) && (
                     <View
                       style={[
                         styles.chartOverlaySymbolSection,
+                        // Move the header by the offset the user dragged it to.
                         isSymbolHeaderMovable && {
                           transform: [
                             { translateX: chartSymbolHeaderOffset.x },
                             { translateY: chartSymbolHeaderOffset.y },
                           ],
                         },
+                        // While a drag is armed (after a long press), the header is a bit
+                        // see-through and slightly bigger.
                         isChartSymbolHeaderDragArmed && {
                           opacity: 0.75,
                           transform: [
@@ -12848,14 +15637,19 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                           ],
                         },
                       ]}
+                      // Remember the header size; position line labels stay below it.
                       onLayout={(event) => {
                         const { width, height } = event.nativeEvent.layout;
                         chartSymbolHeaderSizeRef.current = { width, height };
                         setChartSymbolHeaderHeight((current) => current === height ? current : height);
                       }}
+                      // Touch handlers that let the user drag the header.
                       {...chartSymbolHeaderPanHandlers}
                     >
                       <View style={[styles.symbolSection, { minHeight: 'auto' }]}>
+                        {/* Tap target that opens the symbol picker. When the header can be moved,
+                            the picker opens on release instead of on touch, so a drag does not open
+                            it. */}
                         <Pressable
                           accessibilityRole="button"
                           accessibilityLabel={t('Select Symbol')}
@@ -12868,8 +15662,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                           unstable_pressDelay={0}
                         >
                           <View style={styles.symbolSectionContent}>
+                            {/* "Show ticker" setting on: symbol name and details. */}
                             {chartDisplay.showTicker ? (
                               <>
+                                {/* Symbol name with a small down arrow, and the category badge (for
+                                    example Forex) when there is room. */}
                                 <View style={styles.symbolNameRow}>
                                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
                                     <Text style={[styles.symbolText, { opacity: 0.9, textShadowColor: isDark ? 'rgba(0,0,0,0.8)' : 'rgba(255,255,255,0.8)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 2 }]} numberOfLines={1} adjustsFontSizeToFit>{displaySymbol}</Text>
@@ -12882,6 +15679,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                                   </View>
                                 </View>
 
+                                {/* Full symbol name, plus "Market Closed" when the market is closed
+                                    (hidden in short stacked windows). */}
                                 {!compactVerticalChartWindow ? <View style={styles.symbolMetaRow}>
                                   <Text style={[styles.symbolSubText, { textShadowColor: isDark ? 'rgba(0,0,0,0.8)' : 'rgba(255,255,255,0.8)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 2 }]} numberOfLines={1} adjustsFontSizeToFit>
                                     {symbolName}{isChartMarketClosed ? ` · ${t('Market Closed')}` : ''}
@@ -12889,6 +15688,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                                 </View> : null}
                               </>
                             ) : null}
+                            {/* Live O/H/L/C row of the current candle. It listens to the live
+                                candle by itself, so price changes do not redraw this whole screen.
+                                The key gives a fresh row for each context. */}
                             {showChartMetaRow && !compactVerticalChartWindow && (
                               <ChartLiveOhlcRow
                                 key={chartDataContextSig}
@@ -12909,16 +15711,22 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                       </View>
                     </View>
                   )}
+                  {/* Round tap menu that opens where the user tapped the chart. It offers
+                      timeframes, chart windows, objects (drawings list), drawing tools, indicators,
+                      symbol picker and scale controls. It gets the tap position (no position =
+                      closed), the chart area size and the current timeframe to highlight. */}
                   {/* Keep the radial mounted between taps so Android can reuse
                     its native layer; `visible` hides input and accessibility. */}
                   <ChartTapRadialMenu
                     anchor={chartTapMenuAnchor}
                     visible={chartTapMenuAnchor !== null}
+                    ref={chartTapRadialMenuRef}
                     bounds={chartTapMenuBounds}
                     activeTimeframe={chartTimeframe}
                     accentColor={BLUE}
                     mutedColor="#FFFFFF"
                     isDark={isDark}
+                    // What each menu item opens.
                     onDismiss={handleChartTapMenuDismiss}
                     onSelectTimeframe={handleTimeframeSelect}
                     onOpenChartWindows={handleOpenChartWindows}
@@ -12928,9 +15736,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                     onOpenSymbolPicker={handleRadialOpenSymbolPicker}
                     onOpenScaleControls={handleRadialOpenChartScaleMenu}
                   />
+                  {/* Trade confirmation bar over the chart after a trade, while no trade sheet is
+                      open (the sheet shows its own copy above it). */}
                   {chartTradeReceipt && !showChartTradeSheet
                     ? renderChartTradeReceiptBar(chartTradeReceipt)
                     : null}
+                  {/* Timeframe picker drawn over the chart (opened from the timeframe button), with
+                      the timeframes the server supports. */}
                   <ChartTimeframePickerOverlay
                     activeTimeframe={chartTimeframe}
                     supportedTimeframes={timeframes}
@@ -12944,6 +15756,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
               </View>
             </View>
 
+            {/* Old inline copy of the trade sheet, always hidden (display none). The switch above
+                is off, so this block is never mounted; the real sheet is in the trade overlay
+                layer. Kept for compatibility. */}
             {mountHiddenInlineTradeSheet && !chartWindows.isSplit && !isChartExpanded && showChartTradeSheet && (
               <View
                 style={[
@@ -12951,6 +15766,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                   { display: 'none', paddingBottom: 0 },
                 ]}
               >
+                {/* Animated sheet frame (Animated.View = a view whose style can move smoothly). */}
                 <Animated.View
                   style={[
                     { display: 'none' },
@@ -12967,8 +15783,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                       useMtPendingTradeSheetLayout && styles.chartTradeSheetPending,
                     ]}
                   >
+                    {/* Drag handle with SL/TP chips, then the symbol and live price header. */}
                     {renderChartTradeSheetDragHeader()}
                     {renderChartTradeSheetTopHeader()}
+                    {/* Order type tabs (Market Execution, Buy Limit, Sell Stop ...) in a sideways
+                        scrolling row. */}
                     <ScrollView
                       ref={chartTradeTypeTabsInlineScrollRef}
                       horizontal
@@ -12985,9 +15804,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                         useMtPendingTradeSheetLayout && styles.chartTradeTypeTabsPending,
                       ]}
                     >
+                      {/* One tab per order type; the selected one is highlighted. */}
                       {CHART_ORDER_TYPES.map((option) => {
                         const active = option === chartTradeOrderType;
                         return (
+                          // One tab; tapping it selects that order type.
                           <Pressable
                             key={option}
                             hitSlop={{ top: 6, bottom: 6, left: 0, right: 0 }}
@@ -13015,6 +15836,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                         );
                       })}
                     </ScrollView>
+                    {/* Scrolling body of the sheet. The keyboard closes when the user drags it,
+                        except while the comment is being typed. */}
                     <ScrollView
                       canCancelContentTouches={Platform.OS === 'ios'}
                       ref={undefined}
@@ -13028,17 +15851,22 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                       keyboardShouldPersistTaps="always"
                       keyboardDismissMode={chartTradeCommentFocused ? 'none' : Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
                       scrollEventThrottle={16}
+                      // Remember how far the body is scrolled.
                       onScroll={(event) => {
                         chartTradeSheetScrollOffsetRef.current = event.nativeEvent.contentOffset.y;
                       }}
                     >
                       <View style={[styles.chartTradeSheetBody, useMtPendingTradeSheetLayout && styles.chartTradeSheetBodyPending]}>
+                        {/* Volume card: a text field for the volume with a stepper button, and on
+                            the right a switch between showing lots or margin. */}
                         <View
                           style={[styles.chartTradeVolumeCard, useMtPendingTradeSheetLayout && styles.chartTradeVolumeCardPending]}
                         >
                           <View style={[styles.chartTradeVolumeSide, useMtPendingTradeSheetLayout && styles.chartTradeVolumeSidePending]}>
                             <Text style={[styles.chartTradeCardLabel, useMtPendingTradeSheetLayout && styles.chartTradeCardLabelPending]}>{t('Volume')}</Text>
                             <View style={styles.chartTradeVolumeValueGroup}>
+                              {/* Volume field: shows the typed text while editing, otherwise the
+                                  formatted volume. */}
                               <TextInput
                                 style={[
                                   styles.chartTradeVolumeInput,
@@ -13057,6 +15885,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                                 placeholder={passiveLotDisplay}
                                 placeholderTextColor="#94A3B8"
                               />
+                              {/* Up/down button that opens the volume stepper. */}
                               <Pressable
                                 style={[
                                   styles.chartTradeStepperLaunchButton,
@@ -13078,6 +15907,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                             </View>
                           </View>
                           <View style={styles.chartTradeVolumeDivider} />
+                          {/* Tap to switch the volume display between lots and margin. */}
                           <Pressable
                             style={[styles.chartTradeVolumeUnitSide, useMtPendingTradeSheetLayout && styles.chartTradeVolumeUnitSidePending]}
                             onPress={(event) => {
@@ -13087,6 +15917,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                             hitSlop={8}
                             unstable_pressDelay={0}
                           >
+                            {/* Current mode name ("Lots" or "Margin") with small up/down arrows. */}
                             <Text
                               style={[styles.chartTradeCardValue, useMtPendingTradeSheetLayout && styles.chartTradeCardValuePending]}
                               numberOfLines={1}
@@ -13108,6 +15939,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                           </Pressable>
                         </View>
 
+                        {/* Slider to change the volume within the broker's limits. */}
                         <ChartTradeVolumeSlider
                           styles={styles}
                           value={tradeVolume}
@@ -13115,6 +15947,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                           onChange={updateTradeVolume}
                         />
 
+                        {/* Info row: lots and max lots (in margin mode) or the estimated margin (in
+                            lots mode), then balance and free margin. */}
                         <View style={[styles.chartTradeMetaRow, useMtPendingTradeSheetLayout && styles.chartTradeMetaRowPending]}>
                           {isChartTradeMarginMode ? (
                             <Text
@@ -13137,6 +15971,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                           </Text>
                         </View>
 
+                        {/* Pending orders only: the order price card. Tap it to open the price
+                            stepper, or drag on the value to change the price (not while the order
+                            is being sent). */}
                         {isPendingChartOrderType(chartTradeOrderType) && (
                           <Pressable
                             style={[
@@ -13147,6 +15984,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                             onPress={() => runImmediateAction('chart.tradeSheet.stepper.price', () => setChartStepperEditor({ kind: 'price' }))}
                             unstable_pressDelay={0}
                           >
+                            {/* "Price" label, then the draggable price value (dashes when no price
+                                is set) and its stepper button. */}
                             <Text style={[styles.chartTradeCardLabel, useMtPendingTradeSheetLayout && styles.chartTradeCardLabelPending]}>{t('Price')}</Text>
                             <PriceDragControl style={styles.chartTradeVolumeValueGroup} label={t('Price')}
                               value={chartTradePrice} step={chartProtectionTickSize ?? chartPointSize * 10} decimals={displayDecimals} enabled={!chartPendingOrderSubmitting}
@@ -13160,6 +15999,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                               >
                                 {chartTradePrice > 0 ? formatBackendPrice(chartTradePrice) : '--'}
                               </Text>
+                              {/* Up/down button that opens the price stepper. */}
                               <Pressable
                                 style={[
                                   styles.chartTradeStepperLaunchButton,
@@ -13181,6 +16021,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                           </Pressable>
                         )}
 
+                        {/* Stop-limit orders only: a second price card for the limit price used
+                            after the stop price is reached. */}
                         {isStopLimitChartOrder && (
                           <Pressable
                             style={[
@@ -13194,6 +16036,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                             }
                             unstable_pressDelay={0}
                           >
+                            {/* "Stop Limit Price" label, then the draggable limit price (dashes
+                                when not set). */}
                             <Text style={[styles.chartTradeCardLabel, useMtPendingTradeSheetLayout && styles.chartTradeCardLabelPending]}>
                               {t('Stop Limit Price')}
                             </Text>
@@ -13209,6 +16053,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                               >
                                 {chartTradeStopLimitPrice > 0 ? formatBackendPrice(chartTradeStopLimitPrice) : '--'}
                               </Text>
+                              {/* Up/down button that opens the stop-limit price stepper. */}
                               <Pressable
                                 style={[
                                   styles.chartTradeStepperLaunchButton,
@@ -13231,6 +16076,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                           </Pressable>
                         )}
 
+                        {/* "Add / Edit Stop Levels" button: turns on SL/TP for this order. */}
                         <Pressable
                           style={[styles.chartTradeStopButton, useMtPendingTradeSheetLayout && styles.chartTradeStopButtonPending]}
                           onPress={handleEnableChartTradeStops}
@@ -13249,12 +16095,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                           </View>
                         </Pressable>
 
+                        {/* SL/TP block, shown when at least one of them is on. */}
                         {(chartTradeSlEnabled || chartTradeTpEnabled) && (
                           <View style={styles.chartTradeStopsBlock}>
+                            {/* Unit tabs for the SL/TP values (price, pips, money). */}
                             <View style={styles.chartTradeStopUnitRow}>
                               {chartTradeStopUnitOptions.map((unit) => {
                                 const active = chartTradeStopUnit === unit.key;
                                 return (
+                                  // One unit tab; tapping it switches the unit.
                                   <Pressable
                                     key={unit.key}
                                     style={[styles.chartTradeStopUnitTab, active && styles.chartTradeStopUnitTabActive]}
@@ -13266,7 +16115,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                                 );
                               })}
                             </View>
+                            {/* Two cards side by side: Stop Loss and Take Profit. Tap a card to
+                                open its stepper. */}
                             <View style={styles.chartTradeStopPairRow}>
+                              {/* Stop Loss card: red down icon, label and price (dashes when off). */}
                               <Pressable
                                 style={[
                                   styles.chartTradeStopPairCard,
@@ -13282,6 +16134,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                                   <View style={[styles.chartTradeStopPairBadge, styles.chartTradeStopPairBadgeSl]}>
                                     <Ionicons name="trending-down-outline" size={16} color="#EF4444" />
                                   </View>
+                                  {/* In pips mode a lock button for the SL value is shown (blue
+                                      closed lock when locked). */}
                                   {chartTradeStopUnit === 'Pips' && (
                                     <Pressable
                                       hitSlop={8}
@@ -13301,6 +16155,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                                     </Pressable>
                                   )}
                                 </View>
+                                {/* "Stop Loss" label and its price (greyed dashes when SL is off). */}
                                 <Text style={styles.chartTradeStopPairLabel} numberOfLines={1}>{t('Stop Loss')}</Text>
                                 <Text
                                   style={[
@@ -13313,6 +16168,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                                   {chartTradeSlEnabled ? formatBackendPrice(chartTradeSlPrice) : '--'}
                                 </Text>
                               </Pressable>
+                              {/* Take Profit card: green up icon, label and price. */}
                               <Pressable
                                 style={[
                                   styles.chartTradeStopPairCard,
@@ -13328,6 +16184,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                                   <View style={[styles.chartTradeStopPairBadge, styles.chartTradeStopPairBadgeTp]}>
                                     <Ionicons name="trending-up-outline" size={16} color={T.trading.profit} />
                                   </View>
+                                  {/* Lock button for the TP value (pips mode only). */}
                                   {chartTradeStopUnit === 'Pips' && (
                                     <Pressable
                                       hitSlop={8}
@@ -13347,6 +16204,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                                     </Pressable>
                                   )}
                                 </View>
+                                {/* "Take Profit" label and its price (greyed dashes when TP is
+                                    off). */}
                                 <Text style={styles.chartTradeStopPairLabel} numberOfLines={1}>{t('Take Profit')}</Text>
                                 <Text
                                   style={[
@@ -13363,6 +16222,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                           </View>
                         )}
 
+                        {/* Expiry: a full picker for pending orders, otherwise a row that opens the
+                            expiration menu. */}
                         {showChartTradeExpiration && isPendingChartOrder ? (
                           <PendingExpirationPicker value={chartPendingTimeInForce} expiry={chartPendingExpiry}
                             onChange={(mode, expiry) => { setChartPendingTimeInForce(mode); setChartPendingExpiry(expiry); }} />
@@ -13378,11 +16239,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                             <Ionicons name="swap-vertical" size={12} color={BLUE} />
                           </Pressable>
                         ) : null}
+                        {/* Order comment: while typing, an inline text field with a check button;
+                            otherwise a row that shows the comment (or "Add comment") and starts
+                            editing on tap. */}
                         {showChartTradeComment ? (
                           <View style={[styles.chartTradeCommentBlock, useMtPendingTradeSheetLayout && styles.chartTradeCommentBlockPending]}>
                             {chartTradeCommentFocused && !showFloatingChartTradeCommentEditor ? (
                               <View style={styles.chartTradeCommentEditorInlineRow}>
                                 <View style={styles.chartTradeCommentEditorInlineInputWrap}>
+                                  {/* Comment field: opens the keyboard at once; the comment is cut
+                                      to the allowed length. */}
                                   <TextInput
                                     ref={chartTradeCommentInputRef}
                                     autoFocus
@@ -13399,7 +16265,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                                     onSubmitEditing={handleSubmitChartTradeComment}
                                   />
                                 </View>
+                                {/* Check button: saves the comment; disabled while the comment is
+                                    empty. */}
                                 <Pressable
+                                  // Note the submit intent as soon as the finger touches the check
+                                  // button. The text field then loses focus, and the blur handler
+                                  // sees this note and does not close the editor before the press
+                                  // is handled.
                                   onPressIn={() => {
                                     chartTradeCommentSubmitIntentRef.current = true;
                                   }}
@@ -13417,6 +16289,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                                   />
                                 </Pressable>
                               </View>
+                            // Not editing: a row with the "Comment:" label and the comment (or a
+                            // grey "Add comment"). Tap to edit.
                             ) : (
                               <Pressable
                                 style={[
@@ -13451,6 +16325,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                           </View>
                         ) : null}
 
+                        {/* Market order: live Sell and Buy buttons. SL/TP are sent only for a new
+                            order (not when they target an existing position) and only when allowed. */}
                         {chartTradeOrderType === 'Market Execution' ? (
                           <ChartTradeButtons
                             symbol={chartSymbol}
@@ -13459,6 +16335,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                             lotSize={tradeVolume}
                             volumeBounds={tradeVolumeBounds}
                             comment={chartTradeComment}
+                            // SL and TP are sent only for a new order: not when the SL/TP target
+                            // an existing position, and not when the server blocks them.
                             stopLossPrice={
                               !chartStopsTargetExistingPosition &&
                                 !newMarketOrderProtectionBackendLocked &&
@@ -13475,6 +16353,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                             }
                             protectionDraftId={directMarketProtectionDraftId}
                             pointSize={chartProtectionTickSize ?? 0}
+                            // Button look like the MT5 market order screen; live prices only while
+                            // the chart is in use.
                             variant='mt5-market'
                             active={chartRuntimeActive}
                             fallbackBid={chartTradeFooterFallbackBid}
@@ -13485,13 +16365,19 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                             buyColor={BLUE}
                             sellColor={T.trading.sell.primary}
                           />
+                        // Pending order: a note when placing pending orders is not available, and
+                        // the "Place ..." button.
                         ) : (
                           <>
+                            {/* Note shown when the server does not allow placing this pending order
+                                type yet. */}
                             {isPendingOrderPlacementBackendLocked(chartTradeOrderType) ? (
                               <Text style={styles.chartTradeMetaText}>
                                 {t(PENDING_ORDER_PREVIEW_MESSAGE)}
                               </Text>
                             ) : null}
+                            {/* Place button: in the order color, grey and disabled when the order
+                                cannot be placed. */}
                             <Pressable
                               style={[
                                 styles.chartTradePlaceButton,
@@ -13506,6 +16392,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                               accessibilityRole="button"
                               accessibilityState={{ disabled: disablePendingTradePlaceButton }}
                             >
+                              {/* Button text, for example "Place Buy Limit". */}
                               <Text
                                 style={[
                                   styles.chartTradePlaceButtonText,
@@ -13518,6 +16405,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                             </Pressable>
                           </>
                         )}
+                        {/* Small live graph of the Bid (blue) and Ask (red) ticks while the sheet
+                            is open. */}
                         <LiveOrderTickExecutionGraph
                           symbol={chartSymbol}
                           bid={chartBid}
@@ -13536,16 +16425,22 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                 </Animated.View>
               </View>
             )}
+            {/* Sell / lot / Buy row BELOW the chart. Used with split windows, or when the user
+                moved the one-click panel to the bottom. Not in full screen. */}
             {!isChartExpanded && showChartMarketExecutionFooter && (chartWindows.isSplit || chartOneClickPanelAtBottom) && (
               <ChartTradeInlineFooter
                 LiveTradeButtons={ChartTradeButtons}
                 executionDisabled={chartPendingPreviewActive}
                 styles={styles}
+                // With split windows there is no floating copy above the keyboard, so these
+                // keyboard helpers are switched off.
                 animatedStyle={chartWindows.isSplit ? undefined : floatingFooterTradeReserveAnimatedStyle}
                 containerRef={footerTradeRowAnchorRef}
                 isDark={isDark}
                 buyColor={BLUE}
                 sellColor={T.trading.sell.primary}
+                // On Android with one chart, hide this row while its floating copy above the
+                // keyboard is shown.
                 hideInlineTradeRow={!chartWindows.isSplit && Platform.OS === 'android' && isFloatingFooterTradeRowVisible}
                 showFloatingFooterTradeRow={!chartWindows.isSplit && shouldMountFloatingFooterTradeRow}
                 chartSymbol={chartSymbol}
@@ -13554,12 +16449,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                 tradeVolume={tradeVolume}
                 tradeVolumeBounds={tradeVolumeBounds}
                 comment={chartTradeComment}
+                // SL/TP from the SL/TP panel, sent with a market order while that panel is open.
                 stopLossPrice={directMarketStopLossPrice}
                 takeProfitPrice={directMarketTakeProfitPrice}
                 protectionDraftId={directMarketProtectionDraftId}
                 pointSize={chartProtectionTickSize ?? 0}
                 onTradeResult={handleChartTradeExecutionResult}
                 onTradeQueueEvent={handleChartTradeQueueEvent}
+                // Lot editor handlers, the same as for the row above the chart.
                 onEditLot={handleFocusFooterLotEditor}
                 onOpenLotEditor={handleOpenFooterLotPicker}
                 isLotEditing={footerLotEditorFocused}
@@ -13571,12 +16468,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                 onLotDraftSubmit={handleSubmitFooterLotEditor}
                 onDecreaseLot={() => handleStepFooterLotEditor(-1)}
                 onIncreaseLot={() => handleStepFooterLotEditor(1)}
+                // Invalid lot display, live price listening and fallback prices.
                 lotInvalid={footerLotInvalid}
                 invalidLotDisplay={footerLotInvalidDisplay}
                 active={chartRuntimeActive}
                 fallbackBid={chartTradeFooterFallbackBid}
                 fallbackAsk={chartTradeFooterFallbackAsk}
+                // Smaller row for short, stacked windows.
                 compactPane={chartWindows.isSplit && chartWindows.state.layout === 'vertical'}
+                // Measure the row height and its place on screen.
                 onLayout={(event) => {
                   const nextHeight = Math.max(0, Math.round(event.nativeEvent.layout.height));
                   if (nextHeight > 0) {
@@ -13586,6 +16486,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                 }}
               />
             )}
+            {/* Bottom Sell / lot / Buy row kept visible while the trade sheet is open (panel at the
+                bottom, quick trading on, and this layout asks for it). It has no floating keyboard
+                copy. */}
             {!isChartExpanded && chartDisplay.showQuickTradingButtons && chartOneClickPanelAtBottom && showChartTradeSheet && showInlineFooterWhileChartTradeSheetOpen ? (
               <ChartTradeInlineFooter
                 LiveTradeButtons={ChartTradeButtons}
@@ -13596,6 +16499,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                 isDark={isDark}
                 buyColor={BLUE}
                 sellColor={T.trading.sell.primary}
+                // This copy never has a floating keyboard copy.
                 showFloatingFooterTradeRow={false}
                 chartSymbol={chartSymbol}
                 chartWindowPaneId={chartWindows.activePane.id}
@@ -13603,12 +16507,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                 tradeVolume={tradeVolume}
                 tradeVolumeBounds={tradeVolumeBounds}
                 comment={chartTradeComment}
+                // SL/TP from the SL/TP panel, as in the rows above.
                 stopLossPrice={directMarketStopLossPrice}
                 takeProfitPrice={directMarketTakeProfitPrice}
                 protectionDraftId={directMarketProtectionDraftId}
                 pointSize={chartProtectionTickSize ?? 0}
                 onTradeResult={handleChartTradeExecutionResult}
                 onTradeQueueEvent={handleChartTradeQueueEvent}
+                // Lot editor handlers, the same as above.
                 onEditLot={handleFocusFooterLotEditor}
                 onOpenLotEditor={handleOpenFooterLotPicker}
                 isLotEditing={footerLotEditorFocused}
@@ -13622,6 +16528,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                 onIncreaseLot={() => handleStepFooterLotEditor(1)}
                 lotInvalid={footerLotInvalid}
                 invalidLotDisplay={footerLotInvalidDisplay}
+                // Live prices only while the chart is in use.
                 active={chartRuntimeActive}
                 fallbackBid={chartTradeFooterFallbackBid}
                 fallbackAsk={chartTradeFooterFallbackAsk}
@@ -13636,6 +16543,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             ) : null}
           </ChartWindowsLayout>
         </ScrollView>
+        {/* Small stacked cards over the main chart, one per recent trade (a spinner while the order
+            is still being sent). Shown when no trade sheet is open. */}
         {!showChartTradeSheet && chartTradeReceiptViewportStyle ? (
           <View
             pointerEvents="box-none"
@@ -13651,6 +16560,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             />
           </View>
         ) : null}
+        {/* The same cards over the other pane when the trade came from that pane in split view. */}
         {!showChartTradeSheet
           && auxiliaryTradeReceiptViewportStyle
           && auxiliaryChartPaneViewport ? (
@@ -13672,6 +16582,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             />
           </View>
         ) : null}
+        {/* The trade layer built above: the trade sheet and the floating trade row. */}
         {chartTradeOverlayLayer}
       </View>
 
@@ -13679,8 +16590,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
 
 
+      {/* Number stepper pop-up for price, stop-limit price, take profit, stop loss or volume. The
+          title, start value, step, decimals and limits depend on which value is edited. */}
       <ChartStepperModal
         visible={chartStepperEditor !== null}
+        // Title: the name of the value being edited.
         title={
           chartStepperEditor?.kind === 'price'
             ? t('Price')
@@ -13694,6 +16608,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                     ? t('Volume')
                     : ''
         }
+        // Start value: the current value (for the price, the live Bid when no price is set yet).
         initial={
           chartStepperEditor?.kind === 'price'
             ? chartTradePrice || chartPendingLiveBid
@@ -13707,16 +16622,19 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
                     ? tradeVolume
                     : 0
         }
+        // Step: the broker's volume step for volume, the price step (tick size) for prices.
         step={
           chartStepperEditor?.kind === 'volume'
             ? (resolveTradeVolumeBounds(tradeVolumeBounds).stepVolume ?? 0.01)
             : (chartProtectionTickSize ?? chartPointSize * 10)
         }
+        // Decimals: the volume's decimals for volume, the symbol's price decimals for prices.
         decimals={
           chartStepperEditor?.kind === 'volume'
             ? resolveTradeVolumeBounds(tradeVolumeBounds).decimals
             : Math.max(displayDecimals, 0)
         }
+        // Minimum and maximum apply only to the volume.
         min={
           chartStepperEditor?.kind === 'volume'
             ? resolveTradeVolumeBounds(tradeVolumeBounds).minVolume
@@ -13727,9 +16645,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             ? resolveTradeVolumeBounds(tradeVolumeBounds).maxVolume
             : undefined
         }
+        // Volume and order prices can also be typed; SL/TP only with the arrows. Prices show a
+        // price readout.
         editable={chartStepperEditor?.kind === 'volume' || chartStepperEditor?.kind === 'price' || chartStepperEditor?.kind === 'stopLimitPrice'}
         priceReadout={chartStepperEditor?.kind !== 'volume'}
         styles={styles}
+        // Close without saving, or save the chosen value.
         onClose={() => setChartStepperEditor(null)}
         onCommit={handleCommitChartStepperValue}
       />
@@ -13742,12 +16663,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
 
 
+      {/* Calendar pop-up to choose a custom start date for the chart's time range. Tapping outside
+          closes it. */}
       {showDatePicker && (
         <Pressable
           style={styles.calendarOverlay}
           onPress={() => setShowDatePicker(false)}
         >
           <View style={styles.calendarContainer}>
+            {/* Picking a day sets the custom range; future days cannot be picked. Colors follow the
+                app theme. */}
             <Calendar
               onDayPress={(day: any) => {
                 handleCustomDateRange(new Date(day.timestamp));
@@ -13770,6 +16695,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         </Pressable>
       )}
 
+      {/* Pop-up to edit the text of a drawing (opened by the chart page's text edit request). */}
       <TextLevelEditOverlay
         accentColor={BLUE}
         isDark={isDark}
@@ -13778,6 +16704,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         onCommit={handleCommitTextLevelEdit}
       />
 
+      {/* Chart windows manager: open a new window, choose windows to remove, switch between
+          side-by-side and stacked layout, and reorder windows. */}
       <ChartWindowManagerOverlay
         visible={chartWindows.managerVisible}
         panes={chartWindows.state.panes}
@@ -13793,14 +16721,18 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         onMovePane={chartWindows.movePane}
       />
 
+      {/* Risk warning shown the first time the user turns on One-Click trading (trades open with a
+          single tap, without a confirmation). */}
       <OneClickRiskDisclaimerOverlay
         visible={showOneClickDisclaimer}
         isDark={isDark}
+        // Cancel: the warning counts as seen, but One-Click stays off.
         onCancel={() => {
           setOneClickDisclaimerAccepted(true);
           setShowOneClickDisclaimer(false);
           setOneClickAccepted(false);
         }}
+        // Accept: the warning counts as seen and One-Click is turned on.
         onAccept={() => {
           setOneClickDisclaimerAccepted(true);
           setOneClickAccepted(true);
@@ -13808,12 +16740,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         }}
       />
 
+      {/* Trade feedback: the receipt cards, the receipt bar and the result dialog. */}
       {/* While the SL/TP trade sheet is open (it portals over this screen),
           route the result dialog and the compact receipt through the elevated
           feedback portal so they appear ON the sheet where Buy/Sell was
           pressed. With the sheet closed they render inline exactly as before. */}
       <ChartTradeFeedbackPortal enabled={showChartTradeSheet}>
         <>
+          {/* Receipt cards shown on top of the open sheet, kept away from its top and bottom edges
+              (sheet open only). */}
           {showChartTradeSheet ? (
             <ChartTradeReceiptStack
               controller={chartTradeReceiptStackController}
@@ -13826,9 +16761,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
               bottomOffset={104}
             />
           ) : null}
+          {/* Receipt bar above the open sheet. */}
           {chartTradeReceipt && showChartTradeSheet
             ? renderChartTradeReceiptBar(chartTradeReceipt)
             : null}
+          {/* Success/error dialog for a trade. It stays closed while a receipt bar is shown
+              instead. */}
           <TradeFeedbackModal
             state={chartTradeReceipt ? TRADE_MODAL_INITIAL : tradeFeedback}
             onClose={handleTradeFeedbackClose}
@@ -13840,6 +16778,18 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   );
 });
 
+// The Chart screen used by the app's navigation (the Chart tab). This thin wrapper works out when
+// the chart is "active" and passes that to the big chart component, so the big component only
+// redraws when the chart becomes active or inactive, not on every tab switch. Steps inside:
+// 1. Is the Chart tab the visible screen?
+// 2. Is market data allowed? It is not while a login or authentication screen covers the app.
+// 3. Keep an up-to-date "chart in use right now" value in a ref, and a function that reads it.
+//    Trade code calls that function to decide whether to show its result pop-up on this screen
+//    (after a tab switch it is not shown).
+// 4. The same value one frame later (next-frame value): the tab switch is drawn first, and the
+//    heavy chart update follows on the next frame.
+// 5. Draw the big chart component with the active flag, the trade focus check and the market data
+//    permission.
 // Thin wrapper: derive the chart-active boolean from the path here so the heavy
 // memoized component above does not reconcile on every bottom-tab switch. Only a
 // change in isChartRouteActive (entering/leaving the chart) re-renders it.

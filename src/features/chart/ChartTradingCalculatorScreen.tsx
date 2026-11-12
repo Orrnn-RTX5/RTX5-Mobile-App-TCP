@@ -1,3 +1,21 @@
+// =============================================================================
+// FILE: ChartTradingCalculatorScreen.tsx
+//
+// The trading "Calculator" screen for one symbol. The user opens it from the chart's More menu. It
+// lets them try out a trade without placing it:
+// choose Buy or Sell, the volume (trade size in lots), and optional open and close prices. The
+// screen then shows what that trade would need and give:
+// required margin (money the broker holds while the trade is open), free margin, maximum lots,
+// spread (gap between the buy and sell price), swap per day (overnight fee or credit), pip value
+// (money per small price step) and P/L (profit or loss). Margin and profit are calculated by the
+// server, so they use the real account leverage and symbol rules. Spread and swap are worked out
+// on the phone from the live price and symbol details. Fast opening: when the user taps the menu
+// item, a placeholder ("launch cover") shows at once. When this screen has been laid out, it tells
+// the launch controller, which removes the cover. Main pieces, in order: imports, money format
+// helpers, the screen component, makeStyles.
+// =============================================================================
+
+// FastPressable is the app's quick-reacting touchable, used here under the usual name Pressable.
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 /**
  * Chart Feature UI: ChartTradingCalculatorScreen
@@ -6,6 +24,8 @@ import { FastPressable as Pressable } from '../../ui/components/FastPressable';
  * based on entry price, stop-loss, take-profit, and leverage before placing a trade.
  */
 
+// Imports: icons, navigation, React, data hooks (symbol details, live prices, server calculators,
+// account details), theme, translation, and small number helpers for the inputs.
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
@@ -27,10 +47,12 @@ import { parsePositiveDecimalInput } from '../../utils/decimalInput';
 import { resolveCalculatorPriceStep, stepCalculatorInput } from './calculatorInput';
 import { scheduleChartActionLaunchCovered } from './chartActionLaunchController';
 
+// Money with 2 decimals and the currency, or a dash when the value is missing.
 // Format helpers — return "—" when an input is missing so the UI never shows
 // a misleading hardcoded number.
 const fmtMoney = (n: number | undefined, currency: string) =>
   n === undefined || !Number.isFinite(n) ? '—' : `${n.toFixed(2)} ${currency}`;
+// Pip value with 4 decimals (it is often a small number), or a dash.
 const fmtPipValue = (n: number | undefined, currency: string) =>
   n === undefined || !Number.isFinite(n) ? '—' : `${n.toFixed(4)} ${currency}`;
 
@@ -38,22 +60,33 @@ const fmtPipValue = (n: number | undefined, currency: string) =>
  * A fully featured trading calculator tool. Allows the user to simulate trades, calculating required margin, pip value, spread cost, and projected profits based on lot size and entry/exit prices.
  */
 export function ChartTradingCalculatorScreen() {
+  // Read the symbol and the launch number from the route (page address).
   const { launchRevision, symbol } = useLocalSearchParams<{
     launchRevision?: string;
     symbol: string;
   }>();
+  // Theme, translation, dark mode, safe area sizes (space for notch and home bar), styles, and
+  // whether this screen is the one in front. useMemo = remembers a calculated value and only
+  // recalculates when the listed inputs change.
   const T = useTheme();
   const { t } = useTranslation();
   const isDark = useIsDarkTheme();
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => makeStyles(T, isDark), [T, isDark]);
   const isScreenFocused = useIsFocused();
+  // The launch number the chart passed when it opened this screen. It is missing when the screen
+  // was opened another way; then there is no placeholder to remove.
   const parsedLaunchRevision = Number(launchRevision);
   const resolvedLaunchRevision = Number.isFinite(parsedLaunchRevision)
     ? parsedLaunchRevision
     : undefined;
+  // useRef = a box that keeps a value between redraws without causing a redraw. One box says "the
+  // body has been laid out", the other remembers which launch was already reported.
   const launchBodyLaidOutRef = useRef(false);
   const scheduledCoverageRevisionRef = useRef<number | null>(null);
+  // Tells the launch controller that the real screen now covers the placeholder, but only once,
+  // and only when the screen is in front, has a launch number and has been laid out. useCallback =
+  // keeps the same function between redraws so children do not redraw for nothing.
   const scheduleLaunchCoverageIfReady = useCallback(() => {
     if (
       !isScreenFocused
@@ -63,35 +96,49 @@ export function ChartTradingCalculatorScreen() {
     ) {
       return;
     }
+    // Remember this launch, then ask the controller to remove the placeholder after the next
+    // frames.
     scheduledCoverageRevisionRef.current = resolvedLaunchRevision;
     scheduleChartActionLaunchCovered('calculator', resolvedLaunchRevision);
   }, [isScreenFocused, resolvedLaunchRevision]);
+  // Called when the screen body gets its size on screen.
   const handleLaunchBodyLayout = useCallback(() => {
     launchBodyLaidOutRef.current = true;
     scheduleLaunchCoverageIfReady();
   }, [scheduleLaunchCoverageIfReady]);
+  // useEffect = runs after the screen is drawn and again when the listed values change. Also try
+  // when focus or the launch number changes.
   useEffect(() => {
     scheduleLaunchCoverageIfReady();
   }, [scheduleLaunchCoverageIfReady]);
 
+  // The symbol to calculate for. Gold is the fallback.
   const currentSymbol = symbol || 'XAU/USD';
 
+  // Load the symbol details and the live price, only while the screen is in front.
   // Real broker meta + live market quote
   const { data: meta } = useInstrumentMeta(currentSymbol, isScreenFocused);
   const liveQuotes = useMarketData([currentSymbol], isScreenFocused);
   const liveQuote = liveQuotes[currentSymbol];
 
+  // Live bid (sell price) and ask (buy price). The mid price is halfway between them, or whichever
+  // one is known.
   const liveBid = typeof liveQuote?.bid === 'number' ? liveQuote.bid : undefined;
   const liveAsk = typeof liveQuote?.ask === 'number' ? liveQuote.ask : undefined;
   const liveMid = liveBid !== undefined && liveAsk !== undefined
     ? (liveBid + liveAsk) / 2
     : (liveBid ?? liveAsk);
 
+  // useState = a value the screen remembers; changing it redraws the screen. The user's inputs:
+  // buy or sell, volume in lots, and the open and close prices as typed text. Empty price text
+  // means "use the market price".
   const [side, setSide] = useState<'buy' | 'sell'>('buy');
   const [lotSize, setLotSize] = useState('0.01');
   const [openPrice, setOpenPrice] = useState('');
   const [closePrice, setClosePrice] = useState('');
 
+  // The minus / plus buttons next to the volume. Moves by one volume step of the symbol and stays
+  // between the symbol's minimum and maximum volume.
   /**
    * Increments or decrements the simulated lot size, clamping it within the symbol's allowed min/max trade volume limits.
    */
@@ -99,28 +146,41 @@ export function ChartTradingCalculatorScreen() {
     setLotSize((prev) => {
       const step = meta?.stepVolume || 0.01;
       return stepCalculatorInput(prev, amount < 0 ? -1 : 1, step,
+        // If the text is not a usable number, keep it as it is.
         meta?.minVolume || step, meta?.minVolume || step, meta?.maxVolume || Infinity) ?? prev;
     });
   };
 
+  // The logged-in trading account and its details (for leverage: how many times the broker
+  // multiplies your money; 1:100 means 1 dollar controls 100 dollars).
   // ── Resolve inputs ──────────────────────────────────────────────────────
   const accountLogin = resolveTradingLogin();
   const { data: account } = useAccountDetails(accountLogin, isScreenFocused);
   const leverage = account?.leverage;
+  // Volume as a number; 0 when the text is not a valid positive number.
   const lots = parsePositiveDecimalInput(lotSize) ?? 0;
+  // Market prices for this side: a buy opens at the ask and closes at the bid; a sell is the
+  // reverse.
   const marketOpen = (side === 'buy' ? liveAsk : liveBid) ?? liveMid;
   const marketClose = (side === 'buy' ? liveBid : liveAsk) ?? liveMid;
+  // Prices used in the calculation: the typed price, or the market price when the box is empty.
   const effectiveOpen = openPrice.trim() ? parsePositiveDecimalInput(openPrice) : marketOpen;
   const effectiveClose = closePrice.trim() ? parsePositiveDecimalInput(closePrice) : marketClose;
+  // The smallest price step of the symbol, used by the price minus / plus buttons.
   const priceStep = resolveCalculatorPriceStep(meta);
+  // Price minus / plus buttons: move the open or close price by one step. If the box is empty,
+  // start from the market price.
   const adjustPrice = (field: 'open' | 'close', direction: -1 | 1) => {
     const setter = field === 'open' ? setOpenPrice : setClosePrice;
     const fallback = field === 'open' ? marketOpen : marketClose;
     setter((previous) => stepCalculatorInput(previous, direction, priceStep, fallback) ?? previous);
   };
+  // Rough pip size when the symbol has no price step: 0.01 for Yen pairs, 0.0001 for others.
   const pipMultiplier = currentSymbol.includes('JPY') ? 100 : 10000;
+  // Currency shown next to money values.
   const profitCurrency = meta?.profitCurrency || 'USD';
 
+  // Ask the server for the margin. Only when there is an account and a volume above zero.
   // ── Server-side margin calculation ──────────────────────────────────────
   // POST /api/v2/calculate/margin — uses actual account leverage and broker specs.
   // Replaces the old hardcoded formula: (lots * contractSize * price) / 2000.
@@ -130,6 +190,7 @@ export function ChartTradingCalculatorScreen() {
       : null,
   );
 
+  // Ask the server for the profit. Only when there is a volume and both prices.
   // ── Server-side profit calculation ──────────────────────────────────────
   // POST /api/v2/calculate/profit — accurate currency conversion and contract math.
   // Replaces the old formula: (close - open) * lots * contractSize * sign.
@@ -145,6 +206,7 @@ export function ChartTradingCalculatorScreen() {
       : null,
   );
 
+  // Spread in price steps (points): the gap between ask and bid divided by one step.
   // ── Derived display values ───────────────────────────────────────────────
   // Use server results where available; fall back to local meta for spread/swap
   // which aren't part of the calculator endpoints.
@@ -152,23 +214,30 @@ export function ChartTradingCalculatorScreen() {
   const spread = liveBid !== undefined && liveAsk !== undefined && effectivePriceStep > 0
     ? Math.abs(liveAsk - liveBid) / effectivePriceStep
     : undefined;
+  // Swap per day = volume times the symbol's swap for this side. It stays "not a number" (and is
+  // hidden) when the server sends no swap values.
   const swapPerDay = lots > 0
     ? lots * ((side === 'buy' ? meta?.swapLong : meta?.swapShort) ?? NaN)
     : undefined;
 
+  // Values from the server answers. Pip value can come from either answer.
   // Server values (preferred)
   const margin = marginResult?.required_margin;
   const pipValue = marginResult?.pip_value ?? profitResult?.pip_value;
   const profitLoss = profitResult?.profit;
 
   return (
+    // The whole screen. collapsable false and onLayout tell us when the body has a size, for the
+    // launch cover.
     <Screen
       collapsable={false}
       onLayout={handleLaunchBodyLayout}
       style={styles.screen}
     >
+      {/* Top bar, pushed below the phone's status bar. */}
       <View style={[styles.header, { paddingTop: Math.max(insets.top, 0) + 8 }]}>
         <View style={styles.headerRow}>
+          {/* Back arrow: goes back to the chart. It reacts on touch-down so it feels instant. */}
           <Pressable
             onPress={() => safeRouterBack(router, '/(tabs)/chart')}
             activateOnPressIn
@@ -177,26 +246,31 @@ export function ChartTradingCalculatorScreen() {
           >
             <Ionicons name="arrow-back" size={24} color={isDark ? '#F8FAFC' : '#0F172A'} />
           </Pressable>
+          {/* Title in the middle: "Calculator · SYMBOL". */}
           <View style={styles.headerTitleWrap} pointerEvents="none">
             <Text style={styles.headerTitle} numberOfLines={1} adjustsFontSizeToFit>
               {t('Calculator')} · {currentSymbol}
             </Text>
           </View>
+          {/* Empty box the same size as the back arrow, so the title stays centred. */}
           <View style={styles.headerBackBtn} />
         </View>
       </View>
+      {/* Scrollable body. */}
       <ScrollView
         keyboardShouldPersistTaps="always"
         canCancelContentTouches={Platform.OS === 'ios'} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         
         {/* Segmented Control */}
         <View style={styles.segmentContainer}>
+          {/* Buy button. */}
           <Pressable
             style={[styles.segmentBtn, side === 'buy' && styles.segmentBtnActive]}
             onPress={() => setSide('buy')}
           >
             <Text style={[styles.segmentText, side === 'buy' && styles.segmentTextActive]}>{t('Buy')}</Text>
           </Pressable>
+          {/* Sell button. */}
           <Pressable
             style={[styles.segmentBtn, side === 'sell' && styles.segmentBtnActive]}
             onPress={() => setSide('sell')}
@@ -207,22 +281,27 @@ export function ChartTradingCalculatorScreen() {
 
         {/* Form Inputs */}
         <View style={styles.inputSection}>
+          {/* Volume box with minus and plus buttons; the user can also type a number. */}
           <Text style={styles.inputLabel}>{t('Volume, lots')}</Text>
           <View style={styles.inputBox}>
+            {/* Minus: one volume step down. */}
             <Pressable onPress={() => adjustLotSize(-0.01)} style={styles.stepperBtn}>
               <Ionicons name="remove" size={20} color={T.textMuted} />
             </Pressable>
+            {/* The volume as typed text, with a number keyboard. */}
             <TextInput
               style={styles.textInput}
               value={lotSize}
               onChangeText={setLotSize}
               keyboardType="numeric"
             />
+            {/* Plus: one volume step up. */}
             <Pressable onPress={() => adjustLotSize(0.01)} style={styles.stepperBtn}>
               <Ionicons name="add" size={20} color={T.textMuted} />
             </Pressable>
           </View>
 
+          {/* Account leverage, shown as "1:100". Read only; a dash when unknown. */}
           <Text style={[styles.inputLabel, { marginTop: 16 }]}>{t('Leverage')}</Text>
           <View style={styles.dropdownBox}>
             <Text style={styles.dropdownText}>
@@ -230,17 +309,21 @@ export function ChartTradingCalculatorScreen() {
             </Text>
           </View>
 
+          {/* "Open at" label with a Clear link that goes back to the market price. */}
           <View style={styles.labelRow}>
             <Text style={styles.inputLabel}>{t('Open at')}</Text>
             <Pressable onPress={() => setOpenPrice('')}>
               <Text style={styles.clearText}>{t('Clear')}</Text>
             </Pressable>
           </View>
+          {/* Open price box with minus and plus. The buttons are off when the symbol has no price
+              step. When empty, the box shows the current market price as a hint. */}
           <View style={styles.inputBox}>
             <Pressable style={styles.stepperBtn} onPress={() => adjustPrice('open', -1)} disabled={priceStep === undefined}
               accessibilityLabel={t('Decrease open price')}>
               <Ionicons name="remove" size={20} color={T.textMuted} />
             </Pressable>
+            {/* The typed open price. */}
             <TextInput
               style={styles.textInput}
               value={openPrice}
@@ -249,23 +332,27 @@ export function ChartTradingCalculatorScreen() {
               placeholder={liveMid ? `${t('Market price')} (${formatBackendPrice(liveMid)})` : t('Market price')}
               placeholderTextColor={T.textMuted}
             />
+            {/* Plus: one price step up. */}
             <Pressable style={styles.stepperBtn} onPress={() => adjustPrice('open', 1)} disabled={priceStep === undefined}
               accessibilityLabel={t('Increase open price')}>
               <Ionicons name="add" size={20} color={T.textMuted} />
             </Pressable>
           </View>
 
+          {/* "Close at" label with a Clear link. */}
           <View style={styles.labelRow}>
             <Text style={styles.inputLabel}>{t('Close at')}</Text>
             <Pressable onPress={() => setClosePrice('')}>
               <Text style={styles.clearText}>{t('Clear')}</Text>
             </Pressable>
           </View>
+          {/* Close price box with minus and plus buttons. */}
           <View style={styles.inputBox}>
             <Pressable style={styles.stepperBtn} onPress={() => adjustPrice('close', -1)} disabled={priceStep === undefined}
               accessibilityLabel={t('Decrease close price')}>
               <Ionicons name="remove" size={20} color={T.textMuted} />
             </Pressable>
+            {/* The typed close price. Empty means the market close price is used. */}
             <TextInput
               style={styles.textInput}
               value={closePrice}
@@ -274,6 +361,7 @@ export function ChartTradingCalculatorScreen() {
               placeholder="0.000"
               placeholderTextColor={T.textMuted}
             />
+            {/* Plus: one price step up. */}
             <Pressable style={styles.stepperBtn} onPress={() => adjustPrice('close', 1)} disabled={priceStep === undefined}
               accessibilityLabel={t('Increase close price')}>
               <Ionicons name="add" size={20} color={T.textMuted} />
@@ -281,6 +369,8 @@ export function ChartTradingCalculatorScreen() {
           </View>
         </View>
 
+        {/* Results table. Each row: a label, a value and an info icon. Commission is not known yet,
+            so it always shows a dash. */}
         {/* Summary Table — values from POST /api/v2/calculate/margin and /profit */}
         <View style={styles.summaryTable}>
           {[
@@ -288,6 +378,7 @@ export function ChartTradingCalculatorScreen() {
             { key: 'Free Margin', label: t('Free Margin'), value: fmtMoney(marginResult?.free_margin, profitCurrency) },
             { key: 'Max Lots', label: t('Max Lots'), value: marginResult?.max_lots != null ? marginResult.max_lots.toFixed(2) : '—' },
             { key: 'Commission', label: t('Commission'), value: '—' },
+            // The swap row only appears when the symbol has swap values.
             // Contract v3 instruments carry no swap_* fields; hide instead of '—'.
             ...(swapPerDay !== undefined && Number.isFinite(swapPerDay)
               ? [{ key: 'Swap / day', label: t('Swap / day'), value: fmtMoney(swapPerDay, profitCurrency) }]
@@ -295,17 +386,20 @@ export function ChartTradingCalculatorScreen() {
             { key: 'Spread', label: t('Spread'), value: spread !== undefined ? `${spread.toFixed(1)} ${t('pts')}` : '—' },
             { key: 'Pip Value', label: t('Pip Value'), value: fmtPipValue(pipValue, profitCurrency) },
             { key: 'P/L', label: t('P/L'), value: fmtMoney(profitLoss, profitCurrency) },
+          // Draw each result row, with a thin line between rows.
           ].map((item, i, arr) => (
             <React.Fragment key={item.key}>
               <View style={styles.summaryRow}>
                 <Text style={styles.summaryLabel}>{item.label}</Text>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  {/* P/L is green for profit and red for loss. */}
                   <Text style={[
                     styles.summaryValue,
                     item.key === 'P/L' && profitLoss !== undefined
                       ? { color: profitLoss >= 0 ? T.trading.buy.primary : T.trading.sell.primary, fontWeight: '700' }
                       : {},
                   ]}>
+                    {/* While the server is still calculating, show "…" instead of a dash. */}
                     {item.key !== 'Commission' && (marginFetching || profitFetching) && item.value === '—' ? '…' : item.value}
                   </Text>
                   <Ionicons name="information-circle-outline" size={20} color={T.textMuted} />
@@ -316,6 +410,8 @@ export function ChartTradingCalculatorScreen() {
           ))}
         </View>
 
+        {/* Note at the bottom: these are previews; the real values are set when the order is
+            filled. */}
         {/* Footer Warning */}
         <View style={styles.footerWarning}>
           <Ionicons name="information-circle-outline" size={24} color={isDark ? T.text : '#000'} style={{ marginTop: 2 }} />
@@ -329,8 +425,10 @@ export function ChartTradingCalculatorScreen() {
   );
 }
 
+// Styles for the screen. Colors depend on the theme and dark mode.
 function makeStyles(T: ThemeColors, isDark: boolean) {
   return StyleSheet.create({
+    // Screen background and the top bar with its thin bottom line.
     screen: {
       backgroundColor: T.bg,
     },
@@ -341,17 +439,20 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderBottomColor: isDark ? 'rgba(255,255,255,0.08)' : '#E3E8F0',
       backgroundColor: T.bg,
     },
+    // Top bar row, the square back button area, and the centred title.
     headerRow: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
     },
+    // Square tap area for the back arrow (also used for the empty spacer).
     headerBackBtn: {
       width: 32,
       height: 32,
       alignItems: 'center',
       justifyContent: 'center',
     },
+    // Title area in the middle, and the title text.
     headerTitleWrap: {
       flex: 1,
       alignItems: 'center',
@@ -364,10 +465,12 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '500',
       letterSpacing: 0.3,
     },
+    // Space inside the scroll area.
     scrollContent: {
       padding: 16,
       paddingBottom: 40,
     },
+    // Buy / Sell switch: its frame, each half, and the chosen half.
     segmentContainer: {
       flexDirection: 'row',
       backgroundColor: isDark ? '#1E1E1E' : '#FFFFFF',
@@ -377,15 +480,18 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderColor: isDark ? 'rgba(255,255,255,0.08)' : '#E2E8F0',
       marginBottom: 20,
     },
+    // Each half of the switch takes half the width.
     segmentBtn: {
       flex: 1,
       paddingVertical: 10,
       alignItems: 'center',
       borderRadius: 6,
     },
+    // The chosen half gets a slightly different background.
     segmentBtnActive: {
       backgroundColor: isDark ? '#2C2C2E' : '#F1F5F9', // subtle background for active
     },
+    // Switch text: grey normally, darker and bolder when chosen.
     segmentText: {
       fontSize: 15,
       color: T.textMuted,
@@ -395,9 +501,11 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       color: T.text,
       fontWeight: '600',
     },
+    // The input area, the label row with the Clear link, and the labels.
     inputSection: {
       marginBottom: 24,
     },
+    // Label on the left, Clear link on the right.
     labelRow: {
       flexDirection: 'row',
       justifyContent: 'space-between',
@@ -405,16 +513,19 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       marginTop: 16,
       marginBottom: 8,
     },
+    // Small grey label above each input.
     inputLabel: {
       fontSize: 14,
       color: isDark ? '#94A3B8' : '#334155',
       marginBottom: 8,
     },
+    // "Clear" link text.
     clearText: {
       fontSize: 14,
       color: T.trading.buy.primary,
       fontWeight: '500',
     },
+    // Box around an input with its minus and plus buttons.
     inputBox: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -424,11 +535,13 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       backgroundColor: isDark ? '#1E1E1E' : '#FFFFFF',
       overflow: 'hidden',
     },
+    // Minus / plus button area, and the number text in the middle.
     stepperBtn: {
       padding: 14,
       justifyContent: 'center',
       alignItems: 'center',
     },
+    // The number text in the middle of an input box.
     textInput: {
       flex: 1,
       textAlign: 'center',
@@ -436,6 +549,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       color: T.text,
       paddingVertical: 14,
     },
+    // Box that shows the leverage.
     dropdownBox: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -447,22 +561,26 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       paddingVertical: 14,
       paddingHorizontal: 16,
     },
+    // Leverage text.
     dropdownText: {
       fontSize: 16,
       color: T.text,
     },
+    // Results table, one row, and the label and value texts.
     summaryTable: {
       backgroundColor: isDark ? '#1E1E1E' : '#F8FAFC',
       borderRadius: 12,
       padding: 16,
       marginBottom: 24,
     },
+    // One result row: label left, value right.
     summaryRow: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
       paddingVertical: 12,
     },
+    // Result label and value texts.
     summaryLabel: {
       fontSize: 15,
       color: T.text,
@@ -473,10 +591,12 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       color: T.textMuted,
       fontWeight: '500',
     },
+    // Thin line between result rows.
     separator: {
       height: 1,
       backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.04)',
     },
+    // Grey note box at the bottom and its text.
     footerWarning: {
       flexDirection: 'row',
       backgroundColor: isDark ? '#1E1E1E' : '#F1F5F9',
@@ -485,6 +605,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'flex-start',
       gap: 12,
     },
+    // Note text; it takes the rest of the row and wraps.
     footerWarningText: {
       flex: 1,
       fontSize: 14,

@@ -1,3 +1,29 @@
+// =============================================================================
+// FILE: drawingPersistence.ts
+//
+// The saved format of chart drawings, and the code that cleans drawing data before it is saved or
+// loaded. A drawing is a shape the user puts on the chart: a trend line, a horizontal line, a
+// Fibonacci tool, a rectangle, text, a long/short position box and so on. Drawings are made inside
+// the chart WebView (a small built-in browser that draws the chart). The WebView sends them to the
+// app as data, and the app saves them on the phone per symbol (for example EURUSD). Data from the
+// WebView or from old saved versions may be broken or incomplete. So every field is checked: wrong
+// types are dropped, numbers must be real numbers, texts are trimmed, and a drawing without enough
+// points is thrown away. This keeps bad data from breaking the chart. Main pieces, in order:
+// - types: drawing kinds, times, points, style options, level lines, Fibonacci levels, Elliott
+//   waves, XABCD ratios, position plans, zones, alert data, and the full drawing record
+// - lookup tables: the list of kinds, how many points each kind needs, default names
+// - sanitize helpers: one per part of a drawing (point, text, style, levels, waves...)
+// - getChartDrawingBucketKey: the save "bucket" (folder) name for a symbol
+// - default labels, and sanitizePersistedChartDrawings: cleans a whole list of drawings
+// Used by the user settings store (state/userPreferences), ChartScreen.native.tsx and
+// chartWindowDrawingScope.ts.
+// =============================================================================
+
+/**
+ * Every kind of drawing tool the chart supports. Some names: fib = Fibonacci retracement,
+ * prediction = long position box, shortPosition = short position box, xabcd = harmonic pattern,
+ * smiley = sticker, measure = price/time ruler.
+ */
 export type ChartDrawingKind =
   | 'trendline'
   | 'arrow'
@@ -26,6 +52,9 @@ export type ChartDrawingKind =
   | 'smiley'
   | 'measure';
 
+/**
+ * A time on the chart as saved: a number (seconds), a text, or a calendar day (year/month/day).
+ */
 export type SerializedChartTime =
   | number
   | string
@@ -35,6 +64,10 @@ export type SerializedChartTime =
       day: number;
     };
 
+/**
+ * One anchor point of a drawing: its time and price, plus optional extra data (exact time in
+ * milliseconds, candle position, and which chart pane it sits in).
+ */
 export type PersistedChartDrawingPoint = {
   time: SerializedChartTime;
   price: number;
@@ -43,7 +76,14 @@ export type PersistedChartDrawingPoint = {
   paneId?: string;
 };
 
+/**
+ * All look options a drawing may have: line colors, width and style, fill and border, label colors
+ * and position, handles (the small circles to drag), fonts, and which parts to show. Every field
+ * is optional; each tool uses only some of them.
+ */
 export type PersistedDrawingStyle = {
+  // Main line: colors (normal, selected, under the finger), width, style and opacity, and the size
+  // of an arrow head.
   color?: string;
   selectedColor?: string;
   hoverColor?: string;
@@ -52,6 +92,7 @@ export type PersistedDrawingStyle = {
   opacity?: number;
   arrowHeadLength?: number;
   arrowHeadWidth?: number;
+  // Inside fill and border.
   fillColor?: string;
   previewFillColor?: string;
   borderColor?: string;
@@ -59,28 +100,34 @@ export type PersistedDrawingStyle = {
   borderStyle?: 'solid' | 'dashed' | 'dotted';
   selectedBorderColor?: string;
   hoverBorderColor?: string;
+  // Handle fill, label colors and background.
   handleFillColor?: string;
   labelBackgroundColor?: string;
   labelTextColor?: string;
   labelColor?: string;
   backgroundColor?: string;
+  // Switches for border, background, fill and label.
   showBorder?: boolean;
   showBackground?: boolean;
   showFill?: boolean;
   showLabel?: boolean;
+  // Other line and text options: colors, font size, font family and weight, line width.
   lineColor?: string;
   textColor?: string;
   fontSize?: number;
   fontFamily?: string;
   fontWeight?: number | string;
   lineWidth?: number;
+  // The anchor line (a guide line some tools draw from their first point).
   anchorLineColor?: string;
   anchorLineWidth?: number;
   anchorLineStyle?: 'solid' | 'dashed' | 'dotted';
+  // Fill see-through amount, label background, and the middle line of channels and boxes.
   fillOpacity?: number;
   labelBackground?: string;
   midlineColor?: string;
   midlineStyle?: 'solid' | 'dashed' | 'dotted';
+  // Switches for the extra labels and parts of measuring and Fibonacci tools.
   showLevelLabels?: boolean;
   showPriceLabels?: boolean;
   showPercentLabels?: boolean;
@@ -93,6 +140,7 @@ export type PersistedDrawingStyle = {
   showAnchorLine?: boolean;
   showLabels?: boolean;
   showHandles?: boolean;
+  // Size, border and color of the drag handles, and the corner radius.
   handleSize?: number;
   handleRadius?: number;
   selectedHandleRadius?: number;
@@ -100,9 +148,11 @@ export type PersistedDrawingStyle = {
   handleBorderWidth?: number;
   handleColor?: string;
   borderRadius?: number;
+  // Inner padding of text boxes and whether the anchor dot is shown.
   paddingX?: number;
   paddingY?: number;
   showAnchor?: boolean;
+  // Text alignment, where the label sits, and whether labels avoid covering each other.
   align?: 'left' | 'center' | 'right';
   labelPosition?:
     | 'left'
@@ -117,6 +167,10 @@ export type PersistedDrawingStyle = {
   avoidLabelOverlap?: boolean;
 };
 
+/**
+ * The line under a "Text Level" drawing: on/off, how far it extends (left, right, both, none),
+ * color, width, line style and opacity.
+ */
 export type PersistedTextLevelLineStyle = {
   enabled: boolean;
   extendMode: 'none' | 'left' | 'right' | 'both';
@@ -126,8 +180,15 @@ export type PersistedTextLevelLineStyle = {
   opacity: number;
 };
 
+/**
+ * Where the text of a "Text Level" sits along its line.
+ */
 export type PersistedTextLevelLabelPosition = 'left' | 'right' | 'center' | 'anchor' | 'price-axis';
 
+/**
+ * The meaning of a "Text Level" (entry, stop loss, take profit, support, resistance, daily open,
+ * session high/low...). It sets the default look.
+ */
 export type PersistedTextLevelType =
   | 'neutral'
   | 'entry'
@@ -143,11 +204,18 @@ export type PersistedTextLevelType =
   | 'sessionHigh'
   | 'sessionLow';
 
+/**
+ * How far the label was dragged from its default place, in pixels.
+ */
 export type PersistedTextLevelLabelOffset = {
   x: number;
   y: number;
 };
 
+/**
+ * The meaning of a highlight box (supply, demand, support, resistance, order block, fair value
+ * gap, liquidity, or neutral).
+ */
 export type PersistedHighlightBoxZoneType =
   | 'neutral'
   | 'supply'
@@ -158,12 +226,19 @@ export type PersistedHighlightBoxZoneType =
   | 'fairValueGap'
   | 'liquidity';
 
+/**
+ * How far a highlight box extends to the right: not at all, to the right edge, until price touches
+ * it, or until a candle closes through it.
+ */
 export type PersistedHighlightBoxExtendUntil =
   | 'none'
   | 'right'
   | 'price-touch'
   | 'candle-close-through';
 
+/**
+ * Free-form alert data stored with a drawing: plain values, lists or nested objects (like JSON).
+ */
 export type PersistedDrawingAlertMetadata =
   | null
   | boolean
@@ -172,6 +247,10 @@ export type PersistedDrawingAlertMetadata =
   | PersistedDrawingAlertMetadata[]
   | { [key: string]: PersistedDrawingAlertMetadata };
 
+/**
+ * One Fibonacci level line (for example 0.618): its value, on/off, label, colors, line look and
+ * whether to show the price and percent.
+ */
 export type PersistedFibLevel = {
   id: string;
   value: number;
@@ -187,24 +266,36 @@ export type PersistedFibLevel = {
   showPercent?: boolean;
 };
 
+/**
+ * One Elliott Wave point label (for example "1", "2", "A") and whether it is shown.
+ */
 export type PersistedElliottWave = {
   id: string;
   label: string;
   visible: boolean;
 };
 
+/**
+ * One ratio of an XABCD harmonic pattern: its target value (or none) and whether it is shown.
+ */
 export type PersistedXabcdRatio = {
   id: string;
   target: number | null;
   visible: boolean;
 };
 
+/**
+ * The risk plan of a long/short position drawing: stop price, account size and risk in percent.
+ */
 export type PersistedPositionPlan = {
   stopPrice: number | null;
   accountSize: number | null;
   riskPercent: number | null;
 };
 
+/**
+ * A colored zone between two Fibonacci values (used for the "golden pocket" and "OTE" zones).
+ */
 export type PersistedFibZoneRange = {
   enabled: boolean;
   from: number;
@@ -214,6 +305,16 @@ export type PersistedFibZoneRange = {
   showLabel?: boolean;
 };
 
+/**
+ * One saved drawing. The main fields:
+ * - id, kind, label (name in the list), hidden, locked, selected
+ * - symbol and timeframe it belongs to; paneId: chart pane (main price or indicator pane)
+ * - chartWindowPaneId: which split-chart window owns it (see chartWindowDrawingScope.ts)
+ * - points: its anchor points; text; style
+ * - tool-specific extras: level line, Fibonacci levels and zones, waves, ratios, position plan,
+ *   extend options, zone type, alert data
+ * - createdAt / updatedAt: times in milliseconds
+ */
 export type PersistedChartDrawing = {
   id: string;
   kind: ChartDrawingKind;
@@ -223,10 +324,12 @@ export type PersistedChartDrawing = {
   paneId?: string;
   /** Split-chart window owner. `paneId` above remains the chart-series pane. */
   chartWindowPaneId?: string;
+  // Name, hidden flag, anchor points and text.
   label: string;
   hidden: boolean;
   points: PersistedChartDrawingPoint[];
   text?: string;
+  // Look, and the options of "Text Level" drawings.
   style?: PersistedDrawingStyle;
   levelLine?: PersistedTextLevelLineStyle;
   labelPosition?: PersistedTextLevelLabelPosition;
@@ -235,6 +338,8 @@ export type PersistedChartDrawing = {
   showPriceAxisLabel?: boolean;
   levelType?: PersistedTextLevelType;
   followLastPrice?: boolean;
+  // Tool-specific parts: Fibonacci levels, Elliott waves, XABCD ratios, the position risk plan,
+  // extend options, highlight box options and alert data.
   levels?: PersistedFibLevel[];
   waves?: PersistedElliottWave[];
   ratios?: PersistedXabcdRatio[];
@@ -243,17 +348,25 @@ export type PersistedChartDrawing = {
   zoneType?: PersistedHighlightBoxZoneType;
   extendUntil?: PersistedHighlightBoxExtendUntil;
   alertMetadata?: PersistedDrawingAlertMetadata;
+  // Fibonacci options: reversed direction, and the two special zones.
   reverse?: boolean;
   goldenPocket?: PersistedFibZoneRange;
   oteZone?: PersistedFibZoneRange;
+  // Locked (cannot be moved), selected, and created / last changed times.
   locked?: boolean;
   selected?: boolean;
   createdAt?: number;
   updatedAt?: number;
 };
 
+/**
+ * All saved drawings, grouped by symbol bucket.
+ */
 export type PersistedChartDrawingsBySymbol = Record<string, PersistedChartDrawing[]>;
 
+/**
+ * The list of all valid drawing kinds, used to reject unknown kinds.
+ */
 export const CHART_DRAWING_KINDS: ChartDrawingKind[] = [
   'trendline',
   'arrow',
@@ -283,6 +396,8 @@ export const CHART_DRAWING_KINDS: ChartDrawingKind[] = [
   'measure',
 ];
 
+// How many points each kind needs at least (for example a trend line needs 2, text needs 1, an
+// Elliott wave needs 6). A saved drawing with fewer points is dropped.
 const REQUIRED_POINT_COUNT: Record<ChartDrawingKind, number> = {
   trendline: 2,
   arrow: 2,
@@ -312,6 +427,7 @@ const REQUIRED_POINT_COUNT: Record<ChartDrawingKind, number> = {
   measure: 2,
 };
 
+// The default name of each kind, used when a drawing has no name (a number is added after it).
 const DEFAULT_DRAWING_LABELS: Record<ChartDrawingKind, string> = {
   trendline: 'Trend Line',
   arrow: 'Arrow / Marker',
@@ -341,27 +457,35 @@ const DEFAULT_DRAWING_LABELS: Record<ChartDrawingKind, string> = {
   measure: 'Scale',
 };
 
+// Most kinds keep only their needed points; freehand drawings may keep up to 512 points.
 const MAX_POINT_COUNT: Partial<Record<ChartDrawingKind, number>> = {
   freehand: 512,
 };
 
+// True when the value is one of the known drawing kinds.
 function isChartDrawingKind(value: unknown): value is ChartDrawingKind {
   return typeof value === 'string' && CHART_DRAWING_KINDS.includes(value as ChartDrawingKind);
 }
 
+// True when the value is a usable chart time: a real number, a non-empty text, or a year/month/day
+// object with whole numbers.
 function isSerializedChartTime(value: unknown): value is SerializedChartTime {
+  // A number must be real (not NaN or infinity).
   if (typeof value === 'number') {
     return Number.isFinite(value);
   }
 
+  // A text must not be empty.
   if (typeof value === 'string') {
     return value.trim().length > 0;
   }
 
+  // Anything else that is not an object is not a time.
   if (!value || typeof value !== 'object') {
     return false;
   }
 
+  // A day object needs whole numbers for year, month and day.
   const candidate = value as Partial<Record<'year' | 'month' | 'day', unknown>>;
   return (
     Number.isInteger(candidate.year) &&
@@ -370,16 +494,20 @@ function isSerializedChartTime(value: unknown): value is SerializedChartTime {
   );
 }
 
+// Cleans one point. Returns null when it has no usable time or price.
 function sanitizeDrawingPoint(value: unknown): PersistedChartDrawingPoint | null {
+  // Not an object: not a point.
   if (!value || typeof value !== 'object') {
     return null;
   }
 
   const candidate = value as Partial<PersistedChartDrawingPoint>;
+  // The time and the price are required.
   if (!isSerializedChartTime(candidate.time) || typeof candidate.price !== 'number' || !Number.isFinite(candidate.price)) {
     return null;
   }
 
+  // Keep the optional extras only when they are valid; the pane id is trimmed.
   return {
     time: candidate.time,
     price: candidate.price,
@@ -389,11 +517,15 @@ function sanitizeDrawingPoint(value: unknown): PersistedChartDrawingPoint | null
   };
 }
 
+// Cleans the text of a text drawing so it is safe to show: removes HTML tags, control characters
+// and angle brackets, joins spaces, and keeps at most 120 characters.
 function sanitizeDrawingText(value: unknown): string | undefined {
+  // Not text: no text.
   if (typeof value !== 'string') {
     return undefined;
   }
 
+  // Apply each clean-up step in turn.
   const text = value
     .replace(/<[^>]*>/g, '')
     .replace(/[\u0000-\u001F\u007F]/g, ' ')
@@ -401,16 +533,23 @@ function sanitizeDrawingText(value: unknown): string | undefined {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 120);
+  // Nothing left after cleaning: no text.
   return text.length > 0 ? text : undefined;
 }
 
+// Cleans the style options. Each option is copied only when it has the right type (text for
+// colors, real numbers for sizes, true/false for show options, and only the allowed words for line
+// styles, alignments and label positions). Returns nothing when no option is valid.
 function sanitizeDrawingStyle(value: unknown): PersistedDrawingStyle | undefined {
+  // No style object.
   if (!value || typeof value !== 'object') {
     return undefined;
   }
 
+  // Start with an empty style and add each valid option.
   const candidate = value as Partial<PersistedDrawingStyle>;
   const style: PersistedDrawingStyle = {};
+  // Line colors, width, line style, opacity and arrow head size.
   if (typeof candidate.color === 'string') style.color = candidate.color;
   if (typeof candidate.selectedColor === 'string') style.selectedColor = candidate.selectedColor;
   if (typeof candidate.hoverColor === 'string') style.hoverColor = candidate.hoverColor;
@@ -421,6 +560,7 @@ function sanitizeDrawingStyle(value: unknown): PersistedDrawingStyle | undefined
   if (typeof candidate.opacity === 'number' && Number.isFinite(candidate.opacity)) style.opacity = candidate.opacity;
   if (typeof candidate.arrowHeadLength === 'number' && Number.isFinite(candidate.arrowHeadLength)) style.arrowHeadLength = candidate.arrowHeadLength;
   if (typeof candidate.arrowHeadWidth === 'number' && Number.isFinite(candidate.arrowHeadWidth)) style.arrowHeadWidth = candidate.arrowHeadWidth;
+  // Fill, border and handle colors.
   if (typeof candidate.fillColor === 'string') style.fillColor = candidate.fillColor;
   if (typeof candidate.previewFillColor === 'string') style.previewFillColor = candidate.previewFillColor;
   if (typeof candidate.borderColor === 'string') style.borderColor = candidate.borderColor;
@@ -431,6 +571,7 @@ function sanitizeDrawingStyle(value: unknown): PersistedDrawingStyle | undefined
   if (typeof candidate.selectedBorderColor === 'string') style.selectedBorderColor = candidate.selectedBorderColor;
   if (typeof candidate.hoverBorderColor === 'string') style.hoverBorderColor = candidate.hoverBorderColor;
   if (typeof candidate.handleFillColor === 'string') style.handleFillColor = candidate.handleFillColor;
+  // Label and background colors, and on/off switches for border, background, fill and label.
   if (typeof candidate.labelBackgroundColor === 'string') style.labelBackgroundColor = candidate.labelBackgroundColor;
   if (typeof candidate.labelTextColor === 'string') style.labelTextColor = candidate.labelTextColor;
   if (typeof candidate.labelColor === 'string') style.labelColor = candidate.labelColor;
@@ -439,16 +580,19 @@ function sanitizeDrawingStyle(value: unknown): PersistedDrawingStyle | undefined
   if (typeof candidate.showBackground === 'boolean') style.showBackground = candidate.showBackground;
   if (typeof candidate.showFill === 'boolean') style.showFill = candidate.showFill;
   if (typeof candidate.showLabel === 'boolean') style.showLabel = candidate.showLabel;
+  // Line and text color, and font size, family and weight.
   if (typeof candidate.lineColor === 'string') style.lineColor = candidate.lineColor;
   if (typeof candidate.textColor === 'string') style.textColor = candidate.textColor;
   if (typeof candidate.fontSize === 'number' && Number.isFinite(candidate.fontSize)) style.fontSize = candidate.fontSize;
   if (typeof candidate.fontFamily === 'string') style.fontFamily = candidate.fontFamily;
+  // Font weight may be a number (like 600) or text (like "bold").
   if (
     (typeof candidate.fontWeight === 'number' && Number.isFinite(candidate.fontWeight)) ||
     typeof candidate.fontWeight === 'string'
   ) {
     style.fontWeight = candidate.fontWeight;
   }
+  // Line width, the anchor line, fill opacity, label background, and the middle line.
   if (typeof candidate.lineWidth === 'number' && Number.isFinite(candidate.lineWidth)) style.lineWidth = candidate.lineWidth;
   if (typeof candidate.anchorLineColor === 'string') style.anchorLineColor = candidate.anchorLineColor;
   if (typeof candidate.anchorLineWidth === 'number' && Number.isFinite(candidate.anchorLineWidth)) style.anchorLineWidth = candidate.anchorLineWidth;
@@ -461,6 +605,8 @@ function sanitizeDrawingStyle(value: unknown): PersistedDrawingStyle | undefined
   if (candidate.midlineStyle === 'solid' || candidate.midlineStyle === 'dashed' || candidate.midlineStyle === 'dotted') {
     style.midlineStyle = candidate.midlineStyle;
   }
+  // On/off switches for labels, prices, percents, ranges, bar count, middle line, zones and
+  // handles.
   if (typeof candidate.showLevelLabels === 'boolean') style.showLevelLabels = candidate.showLevelLabels;
   if (typeof candidate.showPriceLabels === 'boolean') style.showPriceLabels = candidate.showPriceLabels;
   if (typeof candidate.showPercentLabels === 'boolean') style.showPercentLabels = candidate.showPercentLabels;
@@ -473,6 +619,7 @@ function sanitizeDrawingStyle(value: unknown): PersistedDrawingStyle | undefined
   if (typeof candidate.showAnchorLine === 'boolean') style.showAnchorLine = candidate.showAnchorLine;
   if (typeof candidate.showLabels === 'boolean') style.showLabels = candidate.showLabels;
   if (typeof candidate.showHandles === 'boolean') style.showHandles = candidate.showHandles;
+  // Handle sizes and colors, corner radius, inner padding and the anchor switch.
   if (typeof candidate.handleSize === 'number' && Number.isFinite(candidate.handleSize)) style.handleSize = candidate.handleSize;
   if (typeof candidate.handleRadius === 'number' && Number.isFinite(candidate.handleRadius)) style.handleRadius = candidate.handleRadius;
   if (typeof candidate.selectedHandleRadius === 'number' && Number.isFinite(candidate.selectedHandleRadius)) style.selectedHandleRadius = candidate.selectedHandleRadius;
@@ -483,9 +630,11 @@ function sanitizeDrawingStyle(value: unknown): PersistedDrawingStyle | undefined
   if (typeof candidate.paddingX === 'number' && Number.isFinite(candidate.paddingX)) style.paddingX = candidate.paddingX;
   if (typeof candidate.paddingY === 'number' && Number.isFinite(candidate.paddingY)) style.paddingY = candidate.paddingY;
   if (typeof candidate.showAnchor === 'boolean') style.showAnchor = candidate.showAnchor;
+  // Text alignment: only left, center or right.
   if (candidate.align === 'left' || candidate.align === 'center' || candidate.align === 'right') {
     style.align = candidate.align;
   }
+  // Label position: only the listed places are allowed.
   if (
     candidate.labelPosition === 'left' ||
     candidate.labelPosition === 'right' ||
@@ -499,21 +648,28 @@ function sanitizeDrawingStyle(value: unknown): PersistedDrawingStyle | undefined
   ) {
     style.labelPosition = candidate.labelPosition;
   }
+  // Move labels so they do not cover each other.
   if (typeof candidate.avoidLabelOverlap === 'boolean') style.avoidLabelOverlap = candidate.avoidLabelOverlap;
 
+  // No valid option found: no style at all.
   return Object.keys(style).length > 0 ? style : undefined;
 }
 
+// Cleans one Fibonacci level. The value is required; a missing id becomes "fib_1", "fib_2"...; a
+// missing label becomes the value as text; a missing "visible" counts as shown.
 function sanitizeFibLevel(value: unknown, index: number): PersistedFibLevel | null {
+  // Not an object: drop it.
   if (!value || typeof value !== 'object') {
     return null;
   }
 
   const candidate = value as Partial<PersistedFibLevel>;
+  // No real level value: drop it.
   if (typeof candidate.value !== 'number' || !Number.isFinite(candidate.value)) {
     return null;
   }
 
+  // Copy each optional look field only when it has the right type.
   return {
     id: typeof candidate.id === 'string' && candidate.id.trim().length > 0 ? candidate.id.trim() : `fib_${index + 1}`,
     value: candidate.value,
@@ -530,6 +686,7 @@ function sanitizeFibLevel(value: unknown, index: number): PersistedFibLevel | nu
   };
 }
 
+// Cleans a list of Fibonacci levels, dropping broken ones. An empty result means "no list".
 function sanitizeFibLevels(value: unknown): PersistedFibLevel[] | undefined {
   if (!Array.isArray(value)) {
     return undefined;
@@ -541,12 +698,15 @@ function sanitizeFibLevels(value: unknown): PersistedFibLevel[] | undefined {
   return levels.length > 0 ? levels : undefined;
 }
 
+// Cleans one Elliott Wave label. The label text is required; a missing id becomes "wave_1"...
 function sanitizeElliottWave(value: unknown, index: number): PersistedElliottWave | null {
+  // Not an object: drop it.
   if (!value || typeof value !== 'object') {
     return null;
   }
 
   const candidate = value as Partial<PersistedElliottWave>;
+  // No label text: drop it.
   if (typeof candidate.label !== 'string') {
     return null;
   }
@@ -558,6 +718,7 @@ function sanitizeElliottWave(value: unknown, index: number): PersistedElliottWav
   };
 }
 
+// Cleans a list of Elliott Wave labels. An empty result means "no list".
 function sanitizeElliottWaves(value: unknown): PersistedElliottWave[] | undefined {
   if (!Array.isArray(value)) {
     return undefined;
@@ -569,7 +730,10 @@ function sanitizeElliottWaves(value: unknown): PersistedElliottWave[] | undefine
   return waves.length > 0 ? waves : undefined;
 }
 
+// Cleans one XABCD ratio. A missing id becomes "ratio_1"...; the target must be above zero, or it
+// becomes "no target".
 function sanitizeXabcdRatio(value: unknown, index: number): PersistedXabcdRatio | null {
+  // Not an object: drop it.
   if (!value || typeof value !== 'object') {
     return null;
   }
@@ -584,6 +748,7 @@ function sanitizeXabcdRatio(value: unknown, index: number): PersistedXabcdRatio 
   };
 }
 
+// Cleans a list of XABCD ratios. An empty result means "no list".
 function sanitizeXabcdRatios(value: unknown): PersistedXabcdRatio[] | undefined {
   if (!Array.isArray(value)) {
     return undefined;
@@ -595,13 +760,16 @@ function sanitizeXabcdRatios(value: unknown): PersistedXabcdRatio[] | undefined 
   return ratios.length > 0 ? ratios : undefined;
 }
 
+// Returns a number above zero, capped at the given maximum, or null.
 function sanitizePositionPlanNumber(value: unknown, max: number): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
     ? Math.min(value, max)
     : null;
 }
 
+// Cleans the risk plan of a position drawing. Risk percent is capped at 100.
 function sanitizePositionPlan(value: unknown): PersistedPositionPlan | undefined {
+  // No plan object.
   if (!value || typeof value !== 'object') {
     return undefined;
   }
@@ -614,12 +782,15 @@ function sanitizePositionPlan(value: unknown): PersistedPositionPlan | undefined
   };
 }
 
+// Cleans a Fibonacci zone. Both ends must be real numbers; a missing "enabled" counts as on.
 function sanitizeFibZoneRange(value: unknown): PersistedFibZoneRange | undefined {
+  // No zone object.
   if (!value || typeof value !== 'object') {
     return undefined;
   }
 
   const candidate = value as Partial<PersistedFibZoneRange>;
+  // A zone without two real end values is dropped.
   if (
     typeof candidate.from !== 'number' ||
     !Number.isFinite(candidate.from) ||
@@ -639,10 +810,12 @@ function sanitizeFibZoneRange(value: unknown): PersistedFibZoneRange | undefined
   };
 }
 
+// Keeps the extend mode only when it is none, left, right or both.
 function sanitizeExtendMode(value: unknown): PersistedChartDrawing['extendMode'] | undefined {
   return value === 'none' || value === 'left' || value === 'right' || value === 'both' ? value : undefined;
 }
 
+// Keeps the text level label position only when it is one of the allowed places.
 function sanitizeTextLevelLabelPosition(value: unknown): PersistedTextLevelLabelPosition | undefined {
   return value === 'left' ||
     value === 'right' ||
@@ -653,6 +826,7 @@ function sanitizeTextLevelLabelPosition(value: unknown): PersistedTextLevelLabel
     : undefined;
 }
 
+// Keeps the text level type only when it is one of the known meanings.
 function sanitizeTextLevelType(value: unknown): PersistedTextLevelType | undefined {
   return value === 'neutral' ||
     value === 'entry' ||
@@ -671,7 +845,9 @@ function sanitizeTextLevelType(value: unknown): PersistedTextLevelType | undefin
     : undefined;
 }
 
+// Cleans the label offset; a missing or broken x or y becomes 0.
 function sanitizeTextLevelLabelOffset(value: unknown): PersistedTextLevelLabelOffset | undefined {
+  // No offset object.
   if (!value || typeof value !== 'object') {
     return undefined;
   }
@@ -682,7 +858,10 @@ function sanitizeTextLevelLabelOffset(value: unknown): PersistedTextLevelLabelOf
   return { x, y };
 }
 
+// Cleans the line of a text level and fills in defaults: on, extends right, blue, width 1 to 6,
+// solid unless dashed or dotted, opacity between 0 and 1 (default 0.9).
 function sanitizeTextLevelLineStyle(value: unknown): PersistedTextLevelLineStyle | undefined {
+  // No line style object.
   if (!value || typeof value !== 'object') {
     return undefined;
   }
@@ -702,6 +881,7 @@ function sanitizeTextLevelLineStyle(value: unknown): PersistedTextLevelLineStyle
   };
 }
 
+// Keeps the highlight box zone type only when it is one of the known types.
 function sanitizeHighlightBoxZoneType(value: unknown): PersistedChartDrawing['zoneType'] | undefined {
   return (
     value === 'neutral' ||
@@ -715,6 +895,7 @@ function sanitizeHighlightBoxZoneType(value: unknown): PersistedChartDrawing['zo
   ) ? value : undefined;
 }
 
+// Keeps the highlight box "extend until" option only when it is one of the known options.
 function sanitizeHighlightBoxExtendUntil(value: unknown): PersistedChartDrawing['extendUntil'] | undefined {
   return (
     value === 'none' ||
@@ -724,15 +905,20 @@ function sanitizeHighlightBoxExtendUntil(value: unknown): PersistedChartDrawing[
   ) ? value : undefined;
 }
 
+// Cleans free-form alert data, going into lists and objects. It keeps only JSON-like values:
+// null, text, true/false, real numbers, lists and objects with non-empty keys.
 function sanitizeAlertMetadata(value: unknown): PersistedDrawingAlertMetadata | undefined {
+  // Simple values are kept as they are.
   if (value === null || typeof value === 'string' || typeof value === 'boolean') {
     return value;
   }
 
+  // Numbers only when they are real (not NaN or infinity).
   if (typeof value === 'number') {
     return Number.isFinite(value) ? value : undefined;
   }
 
+  // Lists: clean each item and drop the unusable ones.
   if (Array.isArray(value)) {
     const items = value
       .map((item) => sanitizeAlertMetadata(item))
@@ -740,10 +926,12 @@ function sanitizeAlertMetadata(value: unknown): PersistedDrawingAlertMetadata | 
     return items;
   }
 
+  // Anything else that is not an object (for example a function) is dropped.
   if (!value || typeof value !== 'object') {
     return undefined;
   }
 
+  // Objects: clean each value, trim each key, and drop empty keys and unusable values.
   const sanitized: { [key: string]: PersistedDrawingAlertMetadata } = {};
   Object.entries(value as Record<string, unknown>).forEach(([key, item]) => {
     const trimmedKey = key.trim();
@@ -753,37 +941,53 @@ function sanitizeAlertMetadata(value: unknown): PersistedDrawingAlertMetadata | 
     }
   });
 
+  // An empty object counts as no data.
   return Object.keys(sanitized).length > 0 ? sanitized : undefined;
 }
 
+/**
+ * Returns the save "bucket" name for a symbol: the app's standard symbol key, or "DEFAULT" when
+ * the symbol is empty. Drawings are saved per bucket.
+ */
 export function getChartDrawingBucketKey(symbol: string): string {
   const trimmed = normalizeSymbol(symbol);
   return trimmed.length > 0 ? trimmed : 'DEFAULT';
 }
 
+/**
+ * Returns a default name such as "Trend Line 3". A broken number becomes 1.
+ */
 export function getDefaultChartDrawingLabel(kind: ChartDrawingKind, index: number): string {
   const baseLabel = DEFAULT_DRAWING_LABELS[kind];
   const safeIndex = Number.isInteger(index) && index > 0 ? index : 1;
   return `${baseLabel} ${safeIndex}`;
 }
 
+/**
+ * Returns the names of the given drawings, in order.
+ */
 export function getChartDrawingLabels(drawings: PersistedChartDrawing[]): string[] {
   return drawings.map((drawing) => drawing.label);
 }
 
+// Cleans one whole drawing. Returns null when it is not an object, has an unknown kind, or has too
+// few valid points. index is its place in the list, used for default names and ids.
 function sanitizePersistedChartDrawing(
   value: unknown,
   index: number,
 ): PersistedChartDrawing | null {
+  // Not an object: drop it.
   if (!value || typeof value !== 'object') {
     return null;
   }
 
   const candidate = value as Partial<PersistedChartDrawing>;
+  // Unknown kind (for example from a newer or broken version): drop it.
   if (!isChartDrawingKind(candidate.kind)) {
     return null;
   }
 
+  // Clean the points and keep at most the allowed number for this kind.
   const requiredPointCount = REQUIRED_POINT_COUNT[candidate.kind];
   const maxPointCount = Math.max(requiredPointCount, MAX_POINT_COUNT[candidate.kind] ?? requiredPointCount);
   const points = Array.isArray(candidate.points)
@@ -793,21 +997,28 @@ function sanitizePersistedChartDrawing(
         .slice(0, maxPointCount)
     : [];
 
+  // Too few good points to draw the shape: drop it.
   if (points.length < requiredPointCount) {
     return null;
   }
 
+  // Use the saved name, or a default name like "Rectangle 2".
   const label = typeof candidate.label === 'string' && candidate.label.trim().length > 0
     ? candidate.label.trim()
     : getDefaultChartDrawingLabel(candidate.kind, index + 1);
 
+  // Use the saved id, or make one from the kind and position, like "rectangle_2".
   const id = typeof candidate.id === 'string' && candidate.id.trim().length > 0
     ? candidate.id.trim()
     : `${candidate.kind}_${index + 1}`;
 
+  // Build the clean drawing: trimmed texts, cleaned parts, and true/false values for hidden,
+  // reverse, locked and selected. Optional parts that are broken become missing.
   return {
     id,
     kind: candidate.kind,
+    // Text fields are kept only when not empty, and trimmed: tool type, symbol, timeframe, chart
+    // pane and split-window owner.
     type: typeof candidate.type === 'string' && candidate.type.trim().length > 0 ? candidate.type.trim() : undefined,
     symbol: typeof candidate.symbol === 'string' && candidate.symbol.trim().length > 0 ? candidate.symbol.trim() : undefined,
     timeframe: typeof candidate.timeframe === 'string' && candidate.timeframe.trim().length > 0 ? candidate.timeframe.trim() : undefined,
@@ -815,18 +1026,22 @@ function sanitizePersistedChartDrawing(
     chartWindowPaneId: typeof candidate.chartWindowPaneId === 'string' && candidate.chartWindowPaneId.trim().length > 0
       ? candidate.chartWindowPaneId.trim()
       : undefined,
+    // Name, hidden flag and the cleaned points.
     label,
     hidden: Boolean(candidate.hidden),
     points,
+    // Text, style and the "Text Level" options.
     text: sanitizeDrawingText(candidate.text),
     style: sanitizeDrawingStyle(candidate.style),
     levelLine: sanitizeTextLevelLineStyle(candidate.levelLine),
     labelPosition: sanitizeTextLevelLabelPosition(candidate.labelPosition),
     labelOffset: sanitizeTextLevelLabelOffset(candidate.labelOffset),
+    // Switches for price labels and for following the last price.
     showPrice: typeof candidate.showPrice === 'boolean' ? candidate.showPrice : undefined,
     showPriceAxisLabel: typeof candidate.showPriceAxisLabel === 'boolean' ? candidate.showPriceAxisLabel : undefined,
     levelType: sanitizeTextLevelType(candidate.levelType),
     followLastPrice: typeof candidate.followLastPrice === 'boolean' ? candidate.followLastPrice : undefined,
+    // Tool-specific parts, each cleaned by its own helper.
     levels: sanitizeFibLevels(candidate.levels),
     waves: sanitizeElliottWaves(candidate.waves),
     ratios: sanitizeXabcdRatios(candidate.ratios),
@@ -835,9 +1050,11 @@ function sanitizePersistedChartDrawing(
     zoneType: sanitizeHighlightBoxZoneType(candidate.zoneType),
     extendUntil: sanitizeHighlightBoxExtendUntil(candidate.extendUntil),
     alertMetadata: sanitizeAlertMetadata(candidate.alertMetadata),
+    // Fibonacci options.
     reverse: Boolean(candidate.reverse),
     goldenPocket: sanitizeFibZoneRange(candidate.goldenPocket),
     oteZone: sanitizeFibZoneRange(candidate.oteZone),
+    // Locked and selected flags, and the created / changed times.
     locked: Boolean(candidate.locked),
     selected: Boolean(candidate.selected),
     createdAt: typeof candidate.createdAt === 'number' && Number.isFinite(candidate.createdAt) ? candidate.createdAt : undefined,
@@ -845,6 +1062,10 @@ function sanitizePersistedChartDrawing(
   };
 }
 
+/**
+ * Cleans a whole list of drawings (from the WebView or from storage) and drops broken ones.
+ * Anything that is not a list gives an empty list.
+ */
 export function sanitizePersistedChartDrawings(value: unknown): PersistedChartDrawing[] {
   if (!Array.isArray(value)) {
     return [];
@@ -854,4 +1075,6 @@ export function sanitizePersistedChartDrawings(value: unknown): PersistedChartDr
     .map((item, index) => sanitizePersistedChartDrawing(item, index))
     .filter((item): item is PersistedChartDrawing => item !== null);
 }
+// The app's standard symbol key maker, used by getChartDrawingBucketKey above. (Imports are loaded
+// before the file runs, so placing it at the end still works.)
 import { normalizeSymbol } from '../../domain/symbols';

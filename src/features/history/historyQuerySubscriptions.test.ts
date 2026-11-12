@@ -1,3 +1,18 @@
+// =============================================================================
+// FILE: historyQuerySubscriptions.test.ts
+//
+// What this test file protects:
+// That the History tab does no data work while it is hidden or the app is in the background, but
+// shows the latest data at once when the user opens it.
+//
+// How it checks: it reads the History screen source, finds the four data hook calls (closed
+// positions, deals, orders, account summary) and runs them with fake hooks to see which "enabled"
+// and "subscribed" options they get. It also runs a real TanStack Query client (the data cache
+// library) to prove that an unsubscribed screen does no work when the cache changes. Last, it
+// loads the real account and order hook files with fake libraries to check they pass the
+// "subscribed" option through.
+// =============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -6,6 +21,7 @@ import test from 'node:test';
 import ts from 'typescript';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
 
+// Read the History screen and collect the text of every call to the four data hooks.
 const historySource = readFileSync(resolve(process.cwd(), 'src/features/history/HistoryScreen.tsx'), 'utf8');
 const hookNames = ['usePositionHistoryQuery', 'useAccountDealsQuery', 'useOrdersByLoginQuery', 'useAccountSummary'];
 const tree = ts.createSourceFile('HistoryScreen.tsx', historySource, ts.ScriptTarget.ES2020, true, ts.ScriptKind.TSX);
@@ -15,8 +31,11 @@ const visit = (node: ts.Node) => {
   ts.forEachChild(node, visit);
 };
 visit(tree);
+// Cut out the lines that decide when History listens and loads.
 const activitySource = historySource.slice(historySource.indexOf('  const appForeground ='), historySource.indexOf('  // Cached data shows instantly'));
 
+// For every mix of "tab visible", "app in foreground" and "delay passed": all four hooks listen
+// only when visible and in the foreground, and load only when the delay has also passed.
 test('all four history observers subscribe on visible focus before deferred fetching, and stop hidden/background notifications', () => {
   assert.equal(calls.length, 4);
   for (const focused of [true, false]) for (const foreground of [true, false]) for (const ready of [true, false]) {
@@ -27,6 +46,7 @@ test('all four history observers subscribe on visible focus before deferred fetc
       useDeferredActiveFlag: (active: boolean) => active && ready,
       accountLogin: 42, accountLoginString: '42', positionHistoryRange: {},
     };
+    // Fake hooks that just record the options they were given.
     for (const hook of hookNames) context[hook] = (first: unknown, second?: unknown) => observed.push((second ?? first) as any);
     runInNewContext(activitySource + '\n' + calls.map(call => `${call};`).join('\n'), context);
     assert.equal(observed.length, 4);
@@ -37,6 +57,9 @@ test('all four history observers subscribe on visible focus before deferred fetc
   }
 });
 
+// Turning loading off is not enough: a listening screen is still told about every cache change.
+// Once it stops listening, 100 cache changes cause no work at all, and when it listens again it
+// reads the newest data straight away.
 test('unsubscribed history observer does no work for 100 shared-cache changes and adopts the latest rows on focus', () => {
   const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, retry: false } } });
   const queryKey = ['history', 'broker-a/account-1'];
@@ -50,14 +73,18 @@ test('unsubscribed history observer does no work for 100 shared-cache changes an
   const observer = new QueryObserver(client, options);
   let notifications = 0;
   const unsubscribe = observer.subscribe(() => { notifications++; });
+  // While still listening, a cache change does notify the screen (this is why History must stop
+  // listening when hidden).
   client.setQueryData(queryKey, [2]);
   assert.ok(notifications > 0, 'enabled=false alone still notifies the retained screen');
   unsubscribe();
   const before = computations;
   const beforeNotifications = notifications;
+  // After unsubscribing: 100 changes, and no extra calculations or notifications.
   for (let i = 0; i < 100; i++) client.setQueryData(queryKey, [i]);
   assert.equal(computations, before);
   assert.equal(notifications, beforeNotifications);
+  // Reading again (like the first redraw when the tab opens) gives the newest value, 99.
   const latest = observer.getOptimisticResult(client.defaultQueryOptions(options));
   assert.equal(latest.data, 99, 'first focused render reads the current cache, not the old detached snapshot');
   assert.equal(computations, before + 1);
@@ -65,6 +92,8 @@ test('unsubscribed history observer does no work for 100 shared-cache changes an
   client.clear();
 });
 
+// The account summary and order hooks pass the "subscribed" option on unchanged, keep loading off
+// when asked, and do not poll on a timer.
 test('account and order query hooks forward explicit subscription control without changing other consumers', () => {
   for (const [file, hooks] of [
     ['account', ['useAccountSummary']], ['orders', ['useOrdersByLoginQuery', 'useAccountOrdersQuery']],
@@ -72,6 +101,8 @@ test('account and order query hooks forward explicit subscription control withou
     const source = readFileSync(resolve(process.cwd(), `src/query/${file}.ts`), 'utf8');
     const exports: Record<string, (...args: any[]) => any> = {};
     const stubs = new Proxy({}, { get: () => () => {} });
+    // Run the hook file with fake versions of the query library and the session helpers, so each
+    // hook just returns the options it would use.
     runInNewContext(ts.transpileModule(source, {
       compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
     }).outputText, {

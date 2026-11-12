@@ -1,7 +1,22 @@
+// =============================================================================
+// FILE: useChartSurfaceStartupBoot.ts
+//
+// React hook that starts the chart early, in the background, soon after the app opens. The chart
+// is drawn in a WebView (a small built-in browser) that is slow to start. If it only started when
+// the user first taps the Chart tab, that tap felt slow. This hook says "start now" about one
+// second after the saved settings are loaded and the phone is not busy, even while the user is on
+// another tab. Then the first visit to Chart can show the chart at once. It only starts the
+// WebView; live data work still waits until the Chart screen is really used. The long note above
+// the constants explains the full reasoning. Used by ChartScreen.native.tsx to decide if the chart
+// WebView may be mounted.
+// =============================================================================
+
+// React hooks, the saved user settings store, and a helper that runs work when the phone is idle.
 import { useEffect, useState } from 'react';
 import { useUserPreferences } from '../../state/userPreferences';
 import { scheduleIdleWork } from '../../utils/startupScheduler';
 
+// Wait at least 1 second; if the phone never becomes idle, run anyway after at most 3 seconds.
 /**
  * Idle-scheduled startup boot for the chart WebView surface.
  *
@@ -33,15 +48,27 @@ import { scheduleIdleWork } from '../../utils/startupScheduler';
 export const CHART_SURFACE_STARTUP_BOOT_DELAY_MS = 1000;
 const CHART_SURFACE_STARTUP_BOOT_IDLE_TIMEOUT_MS = 3000;
 
+/**
+ * Returns true once the chart WebView may start in the background. surfaceAlreadyActivated: true
+ * when the early start is not needed (for example the user already opened Chart).
+ */
 export function useChartSurfaceStartupBoot(surfaceAlreadyActivated: boolean): boolean {
+  // True once the saved settings (like the last chart symbol and timeframe) are loaded from disk.
   const preferencesHydrated = useUserPreferences((state) => state.hasHydrated);
+  // useState is a value the hook remembers; changing it redraws. True once the early start fired.
   const [startupBooted, setStartupBooted] = useState(false);
 
+  // useEffect runs after the screen is drawn and again when the listed values change; the function
+  // it returns cleans up (here it cancels a waiting start).
   useEffect(() => {
+    // Nothing to schedule: already started, the user already opened Chart, or settings not loaded
+    // yet.
     if (startupBooted || surfaceAlreadyActivated || !preferencesHydrated) {
       return undefined;
     }
 
+    // Plan the start for when the phone is idle (after the delay). The returned cancel function
+    // runs if the inputs change first.
     return scheduleIdleWork(
       () => setStartupBooted(true),
       {
@@ -51,5 +78,6 @@ export function useChartSurfaceStartupBoot(surfaceAlreadyActivated: boolean): bo
     );
   }, [preferencesHydrated, startupBooted, surfaceAlreadyActivated]);
 
+  // Tell the caller if the chart may start now.
   return startupBooted;
 }

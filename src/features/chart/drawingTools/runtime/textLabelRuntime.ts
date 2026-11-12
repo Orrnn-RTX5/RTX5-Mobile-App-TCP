@@ -1,7 +1,40 @@
+// =============================================================================
+// FILE: textLabelRuntime.ts
+//
+// Drawing tool "Text Label" (tool id "text"): a small blue tag with text pinned to one price and
+// time on the chart. A new label shows the text "TXT".
+//
+// This file is only a JavaScript script stored in a text string. The script runs inside the chart
+// WebView (a small built-in browser that draws the chart with the Lightweight Charts library).
+// drawingTools/runtime/index.ts joins all tool scripts, and plugins/enhancedDrawingToolsString.ts
+// pastes them into the drawing engine. So the script can use the engine's shared helpers
+// (LabelTool, createPointLabelPrimitive, isFiniteNumber).
+//
+// How the user places it: one tap, using the engine's shared label tool. The label appears at once
+// where the user tapped. What is saved: the point, the text and the style (background, text and
+// anchor colors, font size, opacity).
+//
+// Main parts of the script, in order:
+// - normalizeTextLabelStyle: fills in default style values (blue background, white text, font size
+//   11) and keeps numbers inside safe limits. It also accepts older field names (color for the
+//   text color, anchorLineColor for the anchor color).
+// - registerEnhancedDrawingTool: registers the tool as "text" with the default name "Text" and 1
+//   required point. createTool makes a shared LabelTool with the "TXT" text and blue colors.
+//   createPrimitiveFromRecord redraws a saved label; a missing text falls back to "TXT".
+// =============================================================================
+
+// The shape every tool script follows: a tool id plus the script text.
 import type { EnhancedDrawingToolRuntime } from '../types';
 
+/**
+ * Script for the Text Label drawing tool. It is collected by drawingTools/runtime/index.ts and
+ * runs inside the chart WebView, not in the app itself.
+ */
 export const textLabelEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
+  // Tool id. It is the same id the script registers, and the id saved with each drawing.
   tool: 'text',
+  // The JavaScript text sent to the WebView. Lines inside the text cannot hold comments (that
+  // would change what is sent), so the file header above explains its parts.
   script: `
   function normalizeTextLabelStyle(style) {
     var source = style && typeof style === 'object' ? style : {};

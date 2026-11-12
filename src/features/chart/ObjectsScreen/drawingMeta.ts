@@ -1,3 +1,19 @@
+// =============================================================================
+// FILE: drawingMeta.ts
+//
+// What this file does:
+// Fixed information about every chart drawing tool (trend line, Fibonacci, rectangle, text...):
+// its name, a short description, its icon and its accent colour. The Objects screen uses it for
+// the "Add object" list and for the rows of drawings that are already on the chart.
+//
+// Main pieces, in order:
+// 1. Types: tool information, and one drawing row as the list shows it.
+// 2. DRAWING_TOOL_META: the information for each tool.
+// 3. ADD_OBJECT_TOOLS: the order of tools in the "Add object" list.
+// 4. buildLegacyDrawingDescription: a description for old drawings saved only as a name.
+// =============================================================================
+
+// Icon components for each drawing tool (they look like the TradingView icons).
 /**
  * Static metadata for chart drawing tools — labels, descriptions, icon
  * components, and accent colors. Drives both the Add Object sheet and the
@@ -32,8 +48,15 @@ import {
 } from '../components/ChartToolbarIcons';
 import type { ChartDrawingKind } from '../drawingPersistence';
 
+/**
+ * The type of an icon component (all tool icons have the same props).
+ */
 export type DrawingIconComponent = typeof TvTrendLine;
 
+/**
+ * Fixed information about one drawing tool: its kind, display name, short description, icon and
+ * accent colour.
+ */
 export type DrawingToolMeta = {
   key: ChartDrawingKind;
   label: string;
@@ -42,6 +65,11 @@ export type DrawingToolMeta = {
   accent: string;
 };
 
+/**
+ * One drawing as a row in the Objects list: id, name, description, hidden and locked flags, the
+ * drawing kind (null for old name-only drawings), the text of text drawings, and whether it can be
+ * hidden one by one (old name-only drawings cannot).
+ */
 export type DisplayDrawing = {
   id: string;
   label: string;
@@ -53,6 +81,8 @@ export type DisplayDrawing = {
   supportsVisibility: boolean;
 };
 
+// Name, description, icon and colour for every tool kind. "prediction" is the long position
+// (risk/reward) box; "smiley" is a sticker; "measure" measures a price and time range.
 export const DRAWING_TOOL_META: Record<ChartDrawingKind, DrawingToolMeta> = {
   trendline: { key: 'trendline', label: 'Trend line', description: 'Two-point line', Icon: TvTrendLine, accent: '#2563EB' },
   arrow: { key: 'arrow', label: 'Arrow / Marker', description: 'Directional marker', Icon: TvArrowMarker, accent: '#F97316' },
@@ -82,6 +112,7 @@ export const DRAWING_TOOL_META: Record<ChartDrawingKind, DrawingToolMeta> = {
   measure: { key: 'measure', label: 'Scale', description: 'Price / time range', Icon: TvMeasure, accent: '#475569' },
 };
 
+// The tools offered in the "Add object" list, in display order.
 export const ADD_OBJECT_TOOLS: ChartDrawingKind[] = [
   'trendline',
   'arrow',
@@ -111,12 +142,18 @@ export const ADD_OBJECT_TOOLS: ChartDrawingKind[] = [
   'measure',
 ];
 
+/**
+ * Description for an old drawing that was saved only as a name (for example "Trend line 2"):
+ * finds the tool whose name the label starts with. "Chart object" when none matches.
+ */
 export function buildLegacyDrawingDescription(label: string): string {
   const normalized = label.trim();
+  // Empty name: use the general description.
   if (!normalized) {
     return 'Chart object';
   }
 
+  // Find a tool whose name is at the start of the label (case does not matter).
   const knownMeta = Object.values(DRAWING_TOOL_META).find((item) =>
     normalized.toLowerCase().startsWith(item.label.toLowerCase()),
   );

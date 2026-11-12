@@ -1,3 +1,15 @@
+// =============================================================================
+// FILE: historyMoney.test.ts
+//
+// What this test file protects:
+// The money maths of the History screens (historyMoney): net profit of a closed trade, the deposit
+// total, and telling deposits and withdrawals apart from trades.
+//
+// How it checks: it runs the real functions with small hand-made closed trades and deals and
+// compares the numbers. P/L means profit/loss; swap, commission and fee are costs sent as negative
+// numbers.
+// =============================================================================
+
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
@@ -9,6 +21,7 @@ import {
   resolveDealBalanceOperation,
 } from './historyMoney';
 
+// Builds a sample closed trade with zero money values; each test sets only the fields it needs.
 function makeClosedPosition(overrides: Partial<ClosedPosition> & Record<string, unknown>): ClosedPosition {
   return {
     ticket: 1,
@@ -28,6 +41,7 @@ function makeClosedPosition(overrides: Partial<ClosedPosition> & Record<string, 
   } as ClosedPosition;
 }
 
+// Builds a sample deal (one executed buy or sell) in the same way.
 function makeDeal(overrides: Partial<Deal> & Record<string, unknown>): Deal {
   return {
     ticket: 1,
@@ -50,6 +64,7 @@ function makeDeal(overrides: Partial<Deal> & Record<string, unknown>): Deal {
   } as Deal;
 }
 
+// Net profit = profit + swap + commission + fee, each counted once (10 - 0.5 - 0.25 - 0.05 = 9.2).
 test('resolveClosedPositionNetProfit includes swap, commission, and fee once', () => {
   const position = makeClosedPosition({
     profit: 10,
@@ -61,6 +76,7 @@ test('resolveClosedPositionNetProfit includes swap, commission, and fee once', (
   assert.equal(Number(resolveClosedPositionNetProfit(position).toFixed(2)), 9.2);
 });
 
+// When the broker already sends a net profit, that value is used as it is.
 test('resolveClosedPositionNetProfit prefers broker-provided net profit when present', () => {
   const position = makeClosedPosition({
     net_profit: 8.75,
@@ -72,6 +88,8 @@ test('resolveClosedPositionNetProfit prefers broker-provided net profit when pre
   assert.equal(resolveClosedPositionNetProfit(position), 8.75);
 });
 
+// A deposit row in the deals gives the exact deposit, and the closed-trade totals add up
+// correctly.
 test('calculateHistoryMoneySummary reads exact deposit from balance-operation deals', () => {
   const closedPositions = [
     makeClosedPosition({ profit: -10, swap: -1, commission: -2 }),
@@ -94,6 +112,7 @@ test('calculateHistoryMoneySummary reads exact deposit from balance-operation de
   assert.equal(summary.totalClosedPnl, -13);
 });
 
+// A withdrawal (even with a positive amount) is not counted as money paid in.
 test('calculateHistoryMoneySummary does not count withdrawals as deposits', () => {
   const summary = calculateHistoryMoneySummary({
     closedPositions: [],
@@ -107,6 +126,8 @@ test('calculateHistoryMoneySummary does not count withdrawals as deposits', () =
   assert.equal(summary.deposit, 0);
 });
 
+// Without any deposit rows, the deposit is estimated as balance minus closed P/L (9947 + 53 =
+// 10000).
 test('calculateHistoryMoneySummary keeps old fallback when deposit ledger rows are absent', () => {
   const closedPositions = [
     makeClosedPosition({ profit: -50, swap: -1, commission: -2 }),
@@ -125,6 +146,8 @@ test('calculateHistoryMoneySummary keeps old fallback when deposit ledger rows a
   assert.equal(summary.deposit, 10_000);
 });
 
+// A normal trade whose comment happens to contain the word "deposit" is still a trade, not a
+// deposit.
 test('calculateHistoryMoneySummary does not treat normal trade comments as deposits', () => {
   const summary = calculateHistoryMoneySummary({
     closedPositions: [],
@@ -138,6 +161,7 @@ test('calculateHistoryMoneySummary does not treat normal trade comments as depos
   assert.equal(summary.deposit, 10_020);
 });
 
+// A balance row with a positive amount is a deposit.
 test('resolveDealBalanceOperation classifies deposit rows without treating them as trades', () => {
   const operation = resolveDealBalanceOperation(
     makeDeal({ action: 'deal_balance', entry: 'balance', symbol: '', profit: 10_000 }),
@@ -149,6 +173,7 @@ test('resolveDealBalanceOperation classifies deposit rows without treating them 
   });
 });
 
+// A withdrawal sent with a positive amount is turned into a negative amount (money going out).
 test('resolveDealBalanceOperation classifies positive withdrawal amounts as negative cash flow', () => {
   const operation = resolveDealBalanceOperation(
     makeDeal({ action: 'withdrawal', entry: 'balance', symbol: '', amount: 250, profit: 250 }),

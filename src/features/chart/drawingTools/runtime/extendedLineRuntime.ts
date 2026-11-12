@@ -1,7 +1,49 @@
+// =============================================================================
+// FILE: extendedLineRuntime.ts
+//
+// Drawing tool "Extended Line" (tool id "extendedLine"): a straight line through two points that
+// continues past both points to the edges of the chart. Its default color is purple.
+//
+// This file is only a JavaScript script stored in a text string. The script runs inside the chart
+// WebView (a small built-in browser that draws the chart with the Lightweight Charts library).
+// drawingTools/runtime/index.ts joins all tool scripts, and plugins/enhancedDrawingToolsString.ts
+// pastes them into the drawing engine. So the script can use the engine's shared helpers
+// (BaseTool, clonePoint, clonePoints) and the trend line script's createTrendLinePrimitive.
+//
+// How the user places it: 2 points. The first tap (or finger down) sets the first point and a
+// dashed preview line appears. The preview follows the finger. A second tap, or lifting the finger
+// after a drag, sets the second point. A second point at the same time and price as the first is
+// ignored. Nothing is saved until the second point is set. What is saved: the 2 points (time +
+// price), the style colors, and an extend mode that is always "both".
+//
+// Main parts of the script, in order:
+// - buildExtendedLineRecord: builds the object that is saved for a finished line (purple colors
+//   unless a style is given, extend mode "both", not locked, visible, not selected, times).
+// - createExtendedLinePrimitive: makes the chart object. It reuses the trend line's drawing code
+//   and forces the line to extend both ways.
+// - ExtendedLineTool: the tool class, built on the engine's BaseTool. On phones the engine feeds
+//   touches to it; otherwise it listens to the chart's own click and move events. startDrawing /
+//   stopDrawing / _resetDrawingSession clear the points and the preview. _removePreview takes the
+//   preview off the chart. _sameLogicalPoint tells if two points are equal. _startPreview shows
+//   the dashed preview at the first point. _handleClick stores the first point or finishes the
+//   line. _handleMove moves the preview end with the finger. _completeExtendedLine builds the
+//   final line and hands it to the engine (_completeDrawing). remove stops listening.
+// - registerEnhancedDrawingTool: registers the tool as "extendedLine" with the default name
+//   "Extended Line" and 2 required points. createPrimitiveFromRecord redraws a saved line.
+// =============================================================================
+
+// The shape every tool script follows: a tool id plus the script text.
 import type { EnhancedDrawingToolRuntime } from '../types';
 
+/**
+ * Script for the Extended Line drawing tool. It is collected by drawingTools/runtime/index.ts and
+ * runs inside the chart WebView, not in the app itself.
+ */
 export const extendedLineEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
+  // Tool id. It is the same id the script registers, and the id saved with each drawing.
   tool: 'extendedLine',
+  // The JavaScript text sent to the WebView. Lines inside the text cannot hold comments (that
+  // would change what is sent), so the file header above explains its parts.
   script: `
   function buildExtendedLineRecord(points, style) {
     var now = Date.now();

@@ -1,3 +1,18 @@
+// =============================================================================
+// FILE: quoteFallback.test.ts
+//
+// Tests which prices the chart Buy and Sell buttons use. Bid is the sell price and ask is the buy
+// price. There are two helpers:
+// - The trade price: used to send an order. It must come from the live price feed (websocket).
+//   Older prices from the chart candles are never used for a real trade.
+// - The display price: only shown on the buttons. It may use the chart's prices while the live
+//   feed is still starting, so the buttons do not look empty.
+//
+// How it checks: it runs the real helpers with sample prices and compares the results. A result of
+// zero means "no usable price", and the button shows a placeholder.
+// =============================================================================
+
+// Test tools and the two price helpers under test.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -6,6 +21,7 @@ import {
   resolveChartTradeButtonQuote,
 } from './quoteFallback';
 
+// Rule: when live prices exist, the trade price uses them and ignores the fallback prices.
 test('resolveChartTradeButtonQuote prefers live websocket bid and ask', () => {
   assert.deepEqual(
     resolveChartTradeButtonQuote({
@@ -18,6 +34,8 @@ test('resolveChartTradeButtonQuote prefers live websocket bid and ask', () => {
   );
 });
 
+// Rule: with no live price, the trade price is zero even if chart prices exist. A trade must never
+// be sent at an old price.
 test('resolveChartTradeButtonQuote rejects candle fallback prices while websocket quote is unavailable', () => {
   assert.deepEqual(
     resolveChartTradeButtonQuote({
@@ -30,6 +48,7 @@ test('resolveChartTradeButtonQuote rejects candle fallback prices while websocke
   );
 });
 
+// Rule: zero, negative or missing prices are not usable, so the result is zero.
 test('resolveChartTradeButtonQuote keeps placeholders when neither source has usable prices', () => {
   assert.deepEqual(
     resolveChartTradeButtonQuote({
@@ -42,6 +61,8 @@ test('resolveChartTradeButtonQuote keeps placeholders when neither source has us
   );
 });
 
+// Rule: the display price uses the chart prices while live prices are missing, and switches to the
+// live prices as soon as they exist.
 test('display quote may use chart bid/ask fallbacks so tiles stay bright while live warms', () => {
   assert.deepEqual(
     resolveChartTradeButtonDisplayQuote({
@@ -63,6 +84,7 @@ test('display quote may use chart bid/ask fallbacks so tiles stay bright while l
   );
 });
 
+// Rule: both helpers return zero prices instead of crashing when they get no input at all.
 test('quote resolvers never throw when input is null or undefined', () => {
   assert.deepEqual(resolveChartTradeButtonQuote(undefined), { bid: 0, ask: 0 });
   assert.deepEqual(resolveChartTradeButtonQuote(null), { bid: 0, ask: 0 });

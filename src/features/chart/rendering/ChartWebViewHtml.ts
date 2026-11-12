@@ -1,10 +1,175 @@
+// =============================================================================
+// FILE: ChartWebViewHtml.ts
+//
+// WHAT THIS FILE IS The complete web page that draws the trading chart on the Chart screen, kept
+// as one long text constant (CH_HTML). ChartScreen.native.tsx gives it to a WebView (a small
+// built-in browser) as its HTML source. Almost everything between the backticks is HTML, CSS and
+// JavaScript that runs INSIDE the WebView, not in the app. The chart is drawn by the Lightweight
+// Charts library. Lines inside the text cannot hold comments without changing the page, so this
+// header is the guide to it. The only TypeScript here is the imports and the constant. When this
+// module loads, every gap in the text is filled once: whole scripts are pasted in and shared
+// numbers are copied in. Tests read this file as text and look for exact function names and code,
+// so renaming things inside the page can break them.
+//
+// WORDS USED BELOW symbol: a market such as EURUSD. timeframe: candle size (M1, H1...). Bid: the
+// sell price; the chart shows one live Bid line and no Ask (buy price) line. position: an open
+// trade. pending order: an order waiting for a price. SL / TP: stop loss / take profit. P/L:
+// profit or loss. MT5: MetaTrader 5, whose chart behaviour this page copies. data context: a text
+// key for broker + account + symbol + timeframe; most commands and messages carry it, so a late
+// message for an old symbol is ignored.
+//
+// HOW THE APP AND THE PAGE TALK (the "bridge")
+// - App to page: the app runs small scripts with injectJavaScript that call global functions of
+//   the page (initChart, updateLiveTick...). The page has no message listener.
+// - Page to app: the page posts a JSON message with a "type" field through the WebView bridge.
+//   ChartScreen.native.tsx reads it in onMessage after chartWebViewBoundary.ts checks it.
+//
+// PAGE LAYOUT, TOP TO BOTTOM
+// 1. Head: four pasted scripts: the price formatter (formatValueBasedPrice), the Lightweight
+//    Charts library (global LightweightCharts), the RTX5 custom candle series
+//    (addRTX5CustomCandlestickSeries) and the drawing tools (DrawingToolsManager). Then CSS for
+//    dashed and dotted trade lines, trade labels, price axis labels and SVG layers.
+// 2. Body: the chart div where the library draws, and three SVG layers: the moving grid, the
+//    period separators and the axis divider lines.
+// 3. One big script with all the logic. Its main parts, in order:
+//
+// a. Start check and shared state. If the library did not load, it sends ERROR at once. Then
+//    variables (chart, series, last prices, gesture flags, timers) and tuning numbers. The MT5
+//    price-axis drag math (resolveMt5PriceScaleDragRange) is pasted in here.
+// b. Pane size and background: resolvePrimaryPaneMetrics measures the candle area and axes;
+//    updateChartPaneBackgroundLayer paints the colour behind the candles.
+// c. Right price axis labels. The page paints its own HTML price labels over the library's axis;
+//    these are what the user normally sees (the code calls them "fallback").
+//    resolveRightPriceScaleFallbackTicks picks round prices about 30 px apart and
+//    renderFallbackRightPriceScaleLabels draws them. getRightPriceScaleNativeLabelHealth reads
+//    canvas pixels to check the library's axis; recoverRightPriceScaleLayout repairs it.
+//    postChartReadyWhenPriceScaleHealthy sends CHART_READY once the axis looks right (or after a
+//    few tries).
+// d. SVG grid and lines: updateMovingVerticalGrid (grid that moves with the candles),
+//    setPeriodSeparators and updatePeriodSeparators (dotted day or session borders),
+//    updateChartAxisDividers (lines between plot and axes). During a gesture only a transform is
+//    shifted (the TransformOnly functions) to stay fast.
+// e. Vertical price range. resolvePriceRangeFromBars, resolveRobustVisiblePriceRange (ignores a
+//    few wild bars) and buildOverlayAwareAutoscaleInfo (the library's autoscale hook) choose the
+//    visible prices. healCollapsedPriceScaleRange and schedulePriceScaleHealthCheck repair a
+//    squashed or stale range. A range the user set by hand is "manual":
+//    rememberManualVerticalPanRange, applyManualVerticalPanLockedRange, restoreManualPriceScale,
+//    clearManualPriceScaleState. resetChartVerticalScale returns to autoscale;
+//    setChartAutoScaleEnabled is the Auto-scale switch from Chart Preferences.
+// f. Messages to the app: postReady, postChartReady, postChartDataPainted,
+//    postChartContextActivated, postChartGeometry (plot area and price range), postChartTap and
+//    postChartDoubleTap (with the price under the finger), postChartTouchState (finger down or
+//    up). suspendChartTouchInteractions / restoreChartTouchInteractions switch the library's own
+//    scroll and zoom off and on.
+// g. Gesture deferral. While a finger moves, heavy work waits (deferHorizontalGestureDomWork,
+//    deferVerticalGestureDomWork, scheduleOverlayDomRefresh). scheduleVisibleRangeIdleWork does
+//    one full update when scrolling stops and asks for older history near the left end.
+// h. Touch handling. bindChartTapListeners adds pointer and touch listeners. onPointerDown,
+//    onPointerMove, onPointerUp and onPointerCancel decide what a touch is:
+//    - tap, or double tap (resets autoscale; in split-window mode it goes to the app instead),
+//    - horizontal scroll (left to the library),
+//    - vertical pan of the candles (beginVerticalPan, applyVerticalPanAt, endVerticalPan;
+//      startVerticalPanGlide keeps it moving after a fling),
+//    - drag on the right price axis to zoom prices (beginRightPriceScaleGesture,
+//      applyRightPriceScaleGestureAt; a double tap on the axis resets it),
+//    - two-finger vertical pinch (beginMultiTouchVerticalPriceScale),
+//    - drag of an SL, TP or pending order line (beginTradeLineDrag, continueTradeLineDrag,
+//      finishTradeLineDrag).
+// i. Errors and logs: postError sends ERROR, postWebViewOverlayLog sends OVERLAY_LOG.
+// j. Time axis and live edge. applyRecentViewport shows the latest bars at the default zoom,
+//    resetTimeScaleDefaults restores spacing, followLiveRightEdge keeps the newest candle in view,
+//    restorePrependedHistoryViewport keeps the view still when older bars are added.
+//    requestHistoryPaginationForVisibleRange sends ON_PAGINATE_HISTORY near the oldest bar (at
+//    most once per 0.8 s). Some helpers are also globals with an __rtx5 prefix.
+// k. Prices, dates, theme. makePriceFormat and setDisplayDecimals set decimals per symbol;
+//    formatChartTickMark writes time axis text from the backend candle time; applyChartVisualTheme
+//    changes light or dark colours without a rebuild. The area chart colour follows the selected
+//    period's performance (resolveAreaSeriesDirection, setAreaDirectionOverride,
+//    refreshAreaSeriesDirection).
+// l. Building the chart. initChart runs once per symbol, timeframe or chart type change. It waits
+//    one frame, then the inner build function retries while the WebView has no size, removes the
+//    old chart, creates a new one, adds the series (line, area, bars, or the RTX5 custom candles
+//    for candles, hollow candles and Renko), loads data, adds the lower pane and the drawing tools
+//    manager, re-applies trade overlays and the live line, and reports CHART_READY.
+//    resizeChartViewport and a ResizeObserver resize it. recoverChartSurface repaints or rebuilds
+//    a chart that went blank (for example after returning from background).
+// m. Lower "move bars" pane: each bar is as tall as its candle body (open to close); it is not
+//    traded volume. ensureMoveBarsSeries, removeMoveBarsSeries, setVolumePaneVisible.
+// n. Candle data. mapForSeries and sanitizeSeriesData clean and sort candles. updateChartData
+//    replaces the whole history and answers CHART_DATA_PAINTED for a paint token. During a
+//    rebuild, queuePendingChartDataReplacement keeps the newest one for later. The last 16
+//    symbol/timeframe data sets stay cached (rememberCachedChartContextSnapshot), so
+//    activateCachedChartContext can show a symbol at once on a switch; it answers
+//    CHART_CONTEXT_ACTIVATED.
+// o. Live ticks. updateLiveTick is the main path: one candle plus the live Bid line, applied
+//    together with a revision number so old ticks are dropped. updateTick is an older narrow path.
+//    Only the newest tick is kept; flushPendingTick applies it on the next frame
+//    (schedulePendingTickFlush adds a 64 ms timer in case no frame comes). applyTickUpdate updates
+//    the forming bar.
+// p. Live price line and badges. setLivePriceLine and setLivePriceLineForContext draw the Bid
+//    line; refreshDirectionPriceLine tints lines by candle direction. The right-axis badges are
+//    HTML: renderMarketPriceScaleBadges (live price plus countdown) and
+//    renderMoveDirectionOverlayBadge (value for the lower pane).
+// q. Candle countdown (time left in the current candle, under the live price):
+//    setCandleCountdownTimeframe, setCandleCountdownActive (off for Renko),
+//    setCandleCountdownLiveDataActive, getCandleCountdownRemainingSeconds. It freezes when no
+//    live tick came for 3.5 s.
+// r. Drawing tool commands (setDrawingTool, clearDrawings, undo, redo, setSerializedDrawings,
+//    lock, hide, magnet, text edit) only forward to the drawing tools manager, which sends its own
+//    messages (for example DRAWINGS_CHANGED).
+// s. Trade overlays ("Position / Trade Level Lines"). setChartOverlays receives price lines
+//    (entry, SL, TP, pending orders), markers and trade history segments. applyOverlayPayload
+//    recreates library lines and markers only when the set of lines changed, else it only
+//    refreshes labels. refreshOverlayDomLabels draws HTML labels, dotted lines and right-axis
+//    price boxes, reusing nodes by key (upsertOverlayDomNode) so nothing blinks on ticks.
+//    repositionTradeOverlayDomNodes only moves nodes while scrolling. renderTradeHistorySegmentDom
+//    joins an opening and a closing deal with a line and thin arrows. Fast paths:
+//    updateOverlayTradeLabelValues (P/L text only), updateOverlayTradeLabels. Older entry points:
+//    setPriceLines, updatePositionLines.
+// t. Dragging SL, TP and pending lines. postChartTradeLineDrag sends CHART_TRADE_LINE_DRAG with a
+//    phase (start, move, end, cancel); moves go out about every 96 ms at most. The magnifier
+//    (renderTradeLineMagnifier) is a round zoom lens beside the finger.
+//    renderPendingOrderDraftAdornment draws the ring handle on a pending line. Tapping a pending
+//    order label sends CHART_PENDING_ORDER_ACTION.
+// u. Position controls: the script from positionControlsScript.ts is pasted here. It holds helpers
+//    for a per-position action bar and updatePositionControlState, which the app calls with the
+//    result of a position action. The SL/TP drag message reuses its request counter.
+// v. Watchdog and timers. startOverlayResync runs every 4 s: if gesture flags stayed set over 3 s
+//    with no finger down (a lost touch-up event), it clears them and redraws overlays; it also
+//    re-applies overlays when the line count on the chart does not match the payload.
+//    setChartRuntimeActive and the page visibility event start and stop this timer and the
+//    countdown timer, so a hidden chart does no work.
+// w. The end puts every command on the global window object (the full list of commands the app may
+//    call) and calls postReady, which sends READY so the app may call initChart.
+//
+// MESSAGES THE PAGE SENDS (type field) READY, CHART_READY, CHART_DATA_PAINTED,
+// CHART_CONTEXT_ACTIVATED, CHART_GEOMETRY, CHART_TAP, CHART_DOUBLE_TAP, CHART_TOUCH_STATE,
+// ON_PAGINATE_HISTORY, CHART_TRADE_LINE_DRAG, CHART_PENDING_ORDER_ACTION, CHART_POSITION_ACTION
+// (position controls), ERROR, OVERLAY_LOG. Drawing messages come from the pasted drawing tools
+// script.
+// =============================================================================
+
+// Every import below is used only to fill gaps in the page text. Most of them are plain JavaScript
+// stored as text, pasted into the page so it runs inside the WebView. This one is the script for
+// the action bar and status of each open position on the chart.
 import { POSITION_CONTROLS_WEBVIEW_JS } from './positionControlsScript';
+// Small price formatter script, so prices in the page are written like in the rest of the app.
 import { VALUE_BASED_PRICE_WEBVIEW_JS } from "../../../utils/backendPrice";
+// The whole Lightweight Charts library as one text string (made by a build script). Pasting it in
+// means the page loads nothing from the internet.
 import { LIGHTWEIGHT_CHARTS_JS } from "./lightweightChartsBundle";
+// Our own candle drawing code, so wicks and bodies stay sharp and centred on phone screens.
 import { RTX5_CUSTOM_CANDLESTICK_SERIES_WEBVIEW_JS } from "../../../domain/candles/rendering/customCandlestickSeriesWebView";
+// The drawing tools (trend lines, Fibonacci, text and more) and their manager.
 import { ENHANCED_DRAWING_TOOLS_JS } from "../plugins/enhancedDrawingToolsString";
+// Shared chart numbers: area line width, how many bars to show, bar spacing, grid spacing, axis
+// widths, candle opacity and magnet distance. They are copied into the page as numbers, so the app
+// and the page use the same values.
 import { CHART_AREA_LINE_WIDTH, CHART_AREA_TIME_SCALE_MIN_BAR_SPACING, CHART_AREA_VISIBLE_BAR_MAX, CHART_AREA_VISIBLE_BAR_MIN, CHART_AREA_VISIBLE_BAR_TARGET_PX, CHART_AXIS_DIVIDER_STROKE_WIDTH, CHART_BEARISH_CANDLE_RENDER_OPACITY, CHART_CANDLE_RENDER_OPACITY, CHART_DEFAULT_VISIBLE_BAR_MAX, CHART_DEFAULT_VISIBLE_BAR_TARGET_PX, CHART_DEFAULT_VISIBLE_BAR_MIN, CHART_DEFAULT_TIME_SCALE_BAR_SPACING, CHART_DEFAULT_RESET_BAR_SPACING_MAX, CHART_DEFAULT_RESET_BAR_SPACING_MIN, CHART_DEFAULT_TIME_SCALE_RIGHT_OFFSET, CHART_DEFAULT_TIME_SCALE_MIN_BAR_SPACING, CHART_DRAWING_MAGNET_THRESHOLD_PX, CHART_GRID_DASH_PATTERN, CHART_GRID_FIRST_INTERIOR_HORIZONTAL_OFFSET, CHART_GRID_HORIZONTAL_LINE_COUNT, CHART_GRID_HORIZONTAL_SPACING, CHART_GRID_STROKE_WIDTH, CHART_GRID_VERTICAL_SPACING, CHART_RIGHT_PRICE_SCALE_MINIMUM_WIDTH, CHART_TIME_SCALE_FIX_LEFT_EDGE, CHART_TIME_SCALE_FIX_RIGHT_EDGE } from "../ChartScreen.constants";
+// Length of one candle in seconds for each timeframe, used by the countdown under the live price.
 import { CHART_CANDLE_COUNTDOWN_FIXED_SECONDS } from "../chartCandleCountdown";
+// Numbers and a small script for the MT5-style price axis drag (zooming prices by dragging the
+// right axis up or down).
 import {
   MT5_PRICE_SCALE_BOUND_OCTAVES,
   MT5_PRICE_SCALE_MAX_DRAG_OCTAVES,
@@ -12,12 +177,17 @@ import {
   MT5_PRICE_SCALE_OCTAVES_PER_PLOT,
   MT5_PRICE_SCALE_GESTURE_WEBVIEW_JS,
 } from "../mt5PriceScaleGesture";
+// Height, font size and weight of the right price axis labels, shared with other chart code.
 import {
   CHART_PRICE_SCALE_LABEL_FONT_SIZE,
   CHART_PRICE_SCALE_LABEL_FONT_WEIGHT,
   CHART_PRICE_SCALE_LABEL_HEIGHT,
 } from "../chartPriceScaleTypography";
 
+/**
+ * The full HTML page for the chart WebView, built once when this module loads.
+ * ChartScreen.native.tsx uses it as the WebView source. See the file header for a map of the page.
+ */
 export const CH_HTML = `
 <!DOCTYPE html>
 <html>
@@ -8286,6 +8456,11 @@ export const CH_HTML = `
             }
           }
 
+          // Same series: its trade lines survive setData, so take them off before the rebuild
+          // below draws them again (otherwise untracked copies stay behind).
+          for (var recoveredLineIndex = 0; recoveredLineIndex < _positionLinesArr.length; recoveredLineIndex++) {
+            try { series.removePriceLine(_positionLinesArr[recoveredLineIndex]); } catch (_recoveredLineError) {}
+          }
           _positionLinesArr = [];
           // Lightweight Charts keeps the marker primitive attached across a
           // same-series setData. Retain its handle so the next changed/empty
@@ -9168,8 +9343,15 @@ export const CH_HTML = `
             try { moveBarsSeries.setData(mapMoveBarsData(lastRawSeriesData)); } catch (_mb) {}
           }
 
-          // CRITICAL BUGFIX: setData natively obliterates all PriceLines previously bound to the series!
-          // We must explicitly reconstruct the dynamic trade overlays immediately after setting chart data.
+          // Rebuild the trade overlay lines right after the new data. Lightweight Charts 5 keeps
+          // price lines through setData, so the lines drawn so far are taken off the series first:
+          // only forgetting them would leave untracked copies behind (a ghost line that stays
+          // after its position closes or its SL/TP moves).
+          if (series) {
+            for (var staleLineIndex = 0; staleLineIndex < _positionLinesArr.length; staleLineIndex++) {
+              try { series.removePriceLine(_positionLinesArr[staleLineIndex]); } catch (_staleLineError) {}
+            }
+          }
           _positionLinesArr = [];
           // Do not drop the live marker handle here: setData preserves the
           // primitive and dropping only our reference would make it impossible
@@ -9254,6 +9436,41 @@ export const CH_HTML = `
         }
       }
 
+      // The account and symbol part of a context key ("account:symbol:timeframe"). The timeframe
+      // is always the last part, so everything before the last ':' names the account and symbol.
+      function chartContextSymbolScope(dataContextSig) {
+        var contextSig = typeof dataContextSig === 'string' ? dataContextSig : '';
+        var separator = contextSig.lastIndexOf(':');
+        return separator > 0 ? contextSig.slice(0, separator) : '';
+      }
+
+      // Cached timeframe change on the same account and symbol (for example M1 to M5). Positions,
+      // pending orders, SL/TP lines and the live price are prices, true on every timeframe, so
+      // they stay on screen through the swap instead of blinking off until native sends them
+      // again: updateChartData draws the kept lines again right after setData. Only what is tied
+      // to bar times (trade markers and trade-history arrows) and the drawings (native filters
+      // them per timeframe) are removed; native sends the new timeframe's set after the switch.
+      function clearChartTimeframePresentationForActivation() {
+        frozenCandleCountdownRemainingSeconds = null;
+        pendingHorizontalOverlayApply = false;
+        pendingVerticalOverlayApply = false;
+        verticalGestureDomWorkPending = false;
+        var keptPriceLines =
+          _overlayPayload && Array.isArray(_overlayPayload.priceLines)
+            ? _overlayPayload.priceLines
+            : [];
+        _overlayPayload = { priceLines: keptPriceLines, markers: [], tradeHistorySegments: [] };
+        clearOverlayMarkers();
+        if (
+          window._drawingManager &&
+          typeof window._drawingManager.setSerializedDrawings === 'function'
+        ) {
+          try {
+            window._drawingManager.setSerializedDrawings([]);
+          } catch (_drawingTimeframeClearError) {}
+        }
+      }
+
       // Warm symbol switch: remove the old symbol's overlays, apply the target
       // symbol's cached candles and price precision, then report success only
       // after setData succeeds. Native changes the selected symbol after this reply.
@@ -9322,12 +9539,23 @@ export const CH_HTML = `
               ? cachedDisplayDecimals
               : requestedDisplayDecimals;
 
-          clearChartContextPresentationForActivation();
+          // Only the timeframe changes (same account and symbol): keep the price lines on screen.
+          // Any other switch first removes every decoration of the outgoing context.
+          var requestedSymbolScope = chartContextSymbolScope(requestedDataContextSig);
+          var keepSymbolPresentation =
+            requestedSymbolScope !== '' &&
+            requestedSymbolScope === chartContextSymbolScope(lastInitDataContextSig);
+          if (keepSymbolPresentation) {
+            clearChartTimeframePresentationForActivation();
+          } else {
+            clearChartContextPresentationForActivation();
+          }
           setDisplayDecimals(targetDisplayDecimals);
           var didApplyCachedSnapshot = updateChartData(cachedSnapshot.data, {
             preserveVisibleLogicalSpan: false,
             resetVisibleRange: true,
-            suppressContextOverlayRebuild: true,
+            // A timeframe-only switch draws its kept price lines again right after setData.
+            suppressContextOverlayRebuild: !keepSymbolPresentation,
             dataContextSig: requestedDataContextSig,
             paintToken: requestedPaintToken,
           });
@@ -9355,6 +9583,31 @@ export const CH_HTML = `
             requestedPaintToken,
             false
           );
+          return false;
+        }
+      }
+
+      // Background timeframe preload: store a prepared context in the snapshot
+      // cache WITHOUT showing it, so a later switch to it is a plain cache hit
+      // in activateCachedChartContext. The context on screen is never written
+      // here: its own snapshot follows the live chart after every paint.
+      function cacheChartContextSnapshot(dataContextSig, displayDecimals, preparedData) {
+        try {
+          var contextSig = typeof dataContextSig === 'string' ? dataContextSig : '';
+          if (
+            !contextSig ||
+            contextSig === lastInitDataContextSig ||
+            !series ||
+            _pendingInit ||
+            !Array.isArray(preparedData) ||
+            preparedData.length === 0
+          ) {
+            return false;
+          }
+          return rememberCachedChartContextSnapshot(
+            contextSig, seriesType, preparedData, displayDecimals
+          );
+        } catch (_contextPreloadError) {
           return false;
         }
       }
@@ -13002,6 +13255,7 @@ export const CH_HTML = `
       window.refreshAreaSeriesDirection = refreshAreaSeriesDirection;
       window.updateChartData = updateChartData;
       window.activateCachedChartContext = activateCachedChartContext;
+      window.cacheChartContextSnapshot = cacheChartContextSnapshot;
       window.updateTick = updateTick;
       window.updateLiveTick = updateLiveTick;
       window.setDisplayDecimals = setDisplayDecimals;

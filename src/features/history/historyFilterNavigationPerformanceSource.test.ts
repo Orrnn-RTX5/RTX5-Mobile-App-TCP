@@ -1,11 +1,27 @@
+// =============================================================================
+// FILE: historyFilterNavigationPerformanceSource.test.ts
+//
+// What this test file protects:
+// That the History date filter opens and closes instantly, and that its calendar stays accessible
+// and safe.
+//
+// How it checks: it reads source files as text (History screen, filter host, filter controller,
+// filter screen and the root layout) and checks that the fast-open setup is still in place: the
+// clock button reacts on the first touch, the filter is shown by revealing an always-present layer
+// instead of moving to a new page, and the back button just hides that layer.
+// =============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
 
+// Reads a project file as text.
 const readSource = (path: string) =>
   readFileSync(resolve(process.cwd(), path), 'utf8');
 
+// The clock button must open the filter layer on touch-down, without a page change, and the layer
+// must be placed in the root layout.
 test('History clock opens its retained filter host on touch-down (chart-options class)', () => {
   const source = readSource('src/features/history/HistoryScreen.tsx');
   const hostSource = readSource('src/features/history/HistoryFilterHost.tsx');
@@ -13,6 +29,7 @@ test('History clock opens its retained filter host on touch-down (chart-options 
     'src/features/history/historyFilterHostController.ts',
   );
   const rootSource = readSource('app/_layout.tsx');
+  // Find the clock button in the History source and take the text around it.
   const clockStart = source.indexOf('latencyLabel="history.range.open"');
   const clockSource = source.slice(
     Math.max(0, clockStart - 240),
@@ -20,6 +37,8 @@ test('History clock opens its retained filter host on touch-down (chart-options 
   );
 
   assert.notEqual(clockStart, -1);
+  // Opening the filter goes through the timed fast action and shows the host layer, and does not
+  // push a new page.
   assert.match(
     source,
     /const openHistoryFilter = useCallback\(\(\) => \{[\s\S]*runImmediateAction\('history\.filter\.open'[\s\S]*showHistoryFilterHost\(\);/,
@@ -31,10 +50,13 @@ test('History clock opens its retained filter host on touch-down (chart-options 
     ),
     /router\.push\(['"]\/history\/filter['"]\)/,
   );
+  // The clock button opens the filter and reacts on the very first touch with no delay.
   assert.match(clockSource, /onPress=\{openHistoryFilter\}/);
   assert.match(clockSource, /activateOnPressIn/);
   assert.match(clockSource, /activateOnTouchStart/);
   assert.match(clockSource, /unstable_pressDelay=\{0\}/);
+  // The host builds the filter screen in hosted mode, changes the native view directly, the
+  // controller shows it at once, and the root layout includes the host.
   assert.match(
     hostSource,
     /HistoryFilterScreen[\s\S]*hosted[\s\S]*onHostedBack=\{closeHost\}/,
@@ -46,6 +68,8 @@ test('History clock opens its retained filter host on touch-down (chart-options 
   assert.match(rootSource, /<HistoryFilterHost \/>/);
 });
 
+// The filter's back button reacts on the first touch and, when hosted, only hides the layer. The
+// route version of the filter also opens without animation.
 test('History filter backs on touch-down via hosted hide (no stack pop lag)', () => {
   const rootSource = readSource('app/_layout.tsx');
   const filterSource = readSource(
@@ -70,6 +94,8 @@ test('History filter backs on touch-down via hosted hide (no stack pop lag)', ()
   );
 });
 
+// Periods are radio buttons with a "checked" state, future days are disabled, the next-month arrow
+// and the Apply button can be disabled, and the chosen start and end dates are shown.
 test('History filter keeps accessible selections and prevents future dates', () => {
   const filterSource = readSource(
     'src/features/history/HistoryFilterScreen/HistoryFilterScreen.tsx',

@@ -1,5 +1,64 @@
+// =============================================================================
+// FILE: liveChartPreviewTradeOverlayScript.ts
+//
+// Script for the live chart preview: draws the trade lines of a chart window as plain HTML on top
+// of the chart. These are the lines for open positions (open trades), pending orders (orders
+// waiting for a price), SL / TP (stop loss / take profit) and the chart trade previews. Each line
+// gets a horizontal line, a text label and a price box on the right price axis. The label is
+// either one title, or two parts sent by the app: a side part (for example "BUY 0.03") and a value
+// part (for example the P/L, profit or loss), shown as "side, value".
+//
+// The live chart preview (LiveChartPreview.native.tsx) is a second, smaller chart that runs in its
+// own WebView (a small built-in browser that draws the chart with the Lightweight Charts library).
+// The Chart screen uses it for the extra chart windows when the screen is split into several
+// panes. That component pastes this script, and the other preview scripts, into its HTML page. So
+// the script shares the page's globals (chart, series, chartHost, ...) and the helpers of the
+// right price axis script (resolvePreviewRightPriceAxisPlotMetrics,
+// resolvePreviewRightPriceAxisColors).
+//
+// Why HTML and not the library's price lines: library price lines take part in autoscale (they
+// would stretch the price range) and can show only one plain title. This layer does not change the
+// price range, and it can show the two-part label and the outlined price box like the main chart.
+// Lines whose price is outside the visible price area are not drawn.
+//
+// When it runs: the page's setPriceLines passes every line to setPreviewTradeOverlayLines; lines
+// this script handles are drawn here, the others still become normal library price lines. The page
+// calls installPreviewTradeOverlayRenderer after it creates a chart (full chart parity mode) and
+// clearPreviewTradeOverlayRenderer before it rebuilds the chart.
+//
+// Main parts of the script, in order:
+// - The shared price formatter (formatValueBasedPrice), the state (lines, layer, one element per
+//   key, pending frame, detach function) and the label / box sizes.
+// - isPreviewTradeOverlayLine: decides if a line belongs here: a positive price and either an id
+//   that starts with a trade prefix (open position, order entry, stop-limit, order SL / TP, SL /
+//   TP, chart trade) or a label placed on the line.
+// - isPreviewOpenPositionLine, shouldRenderPreviewTradePriceBox: open positions get a thinner line
+//   and a centered label; most trade lines also get a price box on the axis.
+// - resolvePreviewOpenPositionLabelLane: where the open position label sits (a lane up to 164 px
+//   wide, a little in from the left).
+// - ensurePreviewTradeOverlayLayer, upsertPreviewTradeOverlayNode, prunePreviewTradeOverlayNodes:
+//   one see-through layer that never catches touches; one reused element per line / label / box
+//   key; elements whose key is gone are removed.
+// - resolvePreviewTradeOverlayMetrics: the price axis and price area size (with a guess when the
+//   right price axis script cannot measure it).
+// - applyPreviewTradeLabelText: writes a simple title, or the two-part label "side, value" with
+//   its own colors (open positions get a small background behind the text).
+// - renderPreviewTradeOverlays: finds the screen height of each line, stacks the labels of
+//   non-position lines so they do not overlap and stay inside the chart, then draws each line,
+//   label and price box, and removes leftovers.
+// - schedulePreviewTradeOverlayRefresh: asks for one redraw on the next animation frame.
+// - setPreviewTradeOverlayLines: keeps only the trade lines and asks for a redraw.
+// - clearPreviewTradeOverlayRenderer, installPreviewTradeOverlayRenderer: remove everything; or
+//   listen to finger / mouse moves, wheel and time axis scrolling so the lines follow the chart.
+// - The main functions are also put on window so the page can call them.
+// =============================================================================
+
+// The price formatter script for WebViews, so prices look the same as on the main chart.
 import { VALUE_BASED_PRICE_WEBVIEW_JS } from '../../../utils/backendPrice';
 
+// The script text (see the file header for its parts). String.raw keeps backslashes in the text
+// (for example in the id patterns) as they are. The formatter script is filled in once, when the
+// app loads this file.
 /**
  * Autoscale-safe trade overlays for divided panes.
  *

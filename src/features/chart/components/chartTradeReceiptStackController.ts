@@ -1,5 +1,25 @@
+// =============================================================================
+// FILE: chartTradeReceiptStackController.ts
+//
+// The data side of the trade receipt cards (the small "EURUSD Buy 0.10 done" cards that appear
+// after the user taps Buy or Sell). It has no screen code. It holds the list of cards and changes
+// it when trade events arrive: a new trade adds a card, a status change updates its card in place,
+// and a cancelled trade removes it. Finished cards are removed by themselves after one second.
+// Main pieces, in order: the event types, a filter for one chart window, the pure "apply one
+// event" function, a remove function, and createChartTradeReceiptStackController, which builds the
+// small store object that screens use. The trade buttons send the events;
+// ChartTradeReceiptStack.tsx draws the cards. Screens (chart, order ticket, market receipts hook)
+// create one controller each.
+// =============================================================================
+
+// The "buy" or "sell" type.
 import type { TradeSide } from '../../../domain/tradeSide';
 
+/**
+ * Stage of one sent trade: pending (on its way), confirmed (market trade done), placed (pending
+ * order accepted), failed, unconfirmed (the result is not clear, the user should check), or
+ * cancelled (it was never sent).
+ */
 export type ChartTradeQueueStatus =
   | 'pending'
   | 'confirmed'
@@ -8,6 +28,8 @@ export type ChartTradeQueueStatus =
   | 'unconfirmed'
   | 'cancelled';
 
+// The full result of a trade, as shown in the trade result message (title, text, side, symbol,
+// ticket number, price, volume, time...).
 /**
  * Structural counterpart of the chart trade feedback payload. Keeping this
  * type local lets the queue UI stay independent from ChartScreen and the
@@ -30,6 +52,10 @@ export type ChartTradeQueueFeedback = {
   chartWindowPaneId?: string;
 };
 
+/**
+ * One trade event. "queueId" is a number given to each tap, so all later updates find the same
+ * card.
+ */
 export type ChartTradeQueueEvent = {
   queueId: number;
   status: ChartTradeQueueStatus;
@@ -41,8 +67,15 @@ export type ChartTradeQueueEvent = {
   feedback?: ChartTradeQueueFeedback;
 };
 
+/**
+ * The current list of cards, oldest first. It is never changed in place; each change makes a new
+ * list.
+ */
 export type ChartTradeReceiptSnapshot = readonly ChartTradeQueueEvent[];
 
+/**
+ * In split chart view, keep only the cards of trades sent from one chart window.
+ */
 export function selectChartTradeReceiptSnapshotForPane(
   snapshot: ChartTradeReceiptSnapshot,
   chartWindowPaneId: string,
@@ -52,11 +85,15 @@ export function selectChartTradeReceiptSnapshotForPane(
   );
 }
 
+// A finished card stays on screen for one second.
 const TERMINAL_DISMISS_MS = 1_000;
 
+// True for the final stages (the trade will not change any more).
 const isTerminalStatus = (status: ChartTradeQueueStatus): boolean =>
   status === 'confirmed' || status === 'placed' || status === 'failed' || status === 'unconfirmed';
 
+// Returns the new card list after one event. It returns the same list object when nothing really
+// changed, so the screen does not redraw for nothing.
 /**
  * Applies a queue event without mutating the previous snapshot. New trades are
  * appended in click order, while status changes keep each receipt in its row.
@@ -66,28 +103,36 @@ export function reduceChartTradeReceiptStack(
   snapshot: ChartTradeReceiptSnapshot,
   event: ChartTradeQueueEvent,
 ): ChartTradeReceiptSnapshot {
+  // Find the card for this trade, if it already exists.
   const existingIndex = snapshot.findIndex((entry) => entry.queueId === event.queueId);
 
+  // The trade was cancelled before it was sent: remove its card (if there is one).
   if (event.status === 'cancelled') {
     if (existingIndex < 0) return snapshot;
     return snapshot.filter((entry) => entry.queueId !== event.queueId);
   }
 
+  // A new trade: add its card at the end, in the order the user tapped.
   if (existingIndex < 0) {
     return [...snapshot, event];
   }
 
+  // An update for an existing card: merge the new values into it.
   const current = snapshot[existingIndex];
   const updated: ChartTradeQueueEvent = {
     ...current,
     ...event,
+    // The card stays with the chart window where the user tapped, even if a later answer says
+    // otherwise.
     // Queue ownership belongs to the initiating tap. A later broker response
     // must not migrate its receipt after pane promotion or a symbol change.
     chartWindowPaneId:
       current.chartWindowPaneId ?? event.chartWindowPaneId,
+    // Keep the old result details when the event brings none.
     feedback: event.feedback ?? current.feedback,
   };
 
+  // Nothing visible changed: keep the same list.
   if (
     current.status === updated.status
     && current.side === updated.side
@@ -99,11 +144,15 @@ export function reduceChartTradeReceiptStack(
     return snapshot;
   }
 
+  // Copy the list and put the updated card in the same row.
   const next = snapshot.slice();
   next[existingIndex] = updated;
   return next;
 }
 
+/**
+ * Returns the list without one card. Returns the same list when the card is not there.
+ */
 export function removeChartTradeReceipt(
   snapshot: ChartTradeReceiptSnapshot,
   queueId: number,
@@ -113,6 +162,10 @@ export function removeChartTradeReceipt(
   return snapshot.filter((entry) => entry.queueId !== queueId);
 }
 
+/**
+ * The store object screens use: subscribe to changes, read the list, apply an event, remove one
+ * card, remove all cards, and shut down.
+ */
 export type ChartTradeReceiptStackController = {
   subscribe: (listener: () => void) => () => void;
   getSnapshot: () => ChartTradeReceiptSnapshot;
@@ -122,29 +175,41 @@ export type ChartTradeReceiptStackController = {
   dispose: () => void;
 };
 
+/**
+ * Optional timings: how long a finished card stays, and (if set) how long a pending card may stay.
+ */
 export type ChartTradeReceiptStackControllerOptions = {
   terminalDismissMs?: number;
   pendingDismissMs?: number;
 };
 
+/**
+ * Builds a new receipt store. It keeps the list, the listeners, and one removal timer per card.
+ */
 export function createChartTradeReceiptStackController(
   options: ChartTradeReceiptStackControllerOptions = {},
 ): ChartTradeReceiptStackController {
+  // Use the given times when they are valid numbers. Without a pending time, pending cards stay
+  // until their trade finishes.
   const terminalDismissMs = Number.isFinite(options.terminalDismissMs)
     ? Math.max(0, Number(options.terminalDismissMs))
     : TERMINAL_DISMISS_MS;
   const pendingDismissMs = Number.isFinite(options.pendingDismissMs)
     ? Math.max(0, Number(options.pendingDismissMs))
     : null;
+  // Functions to call after each change, the removal timers by card id, the current list, and a
+  // flag set after shut down.
   const listeners = new Set<() => void>();
   const dismissTimers = new Map<number, ReturnType<typeof setTimeout>>();
   let snapshot: ChartTradeReceiptSnapshot = [];
   let disposed = false;
 
+  // Tell every listener that the list changed.
   const emit = () => {
     listeners.forEach((listener) => listener());
   };
 
+  // Stop the removal timer of one card, if it has one.
   const clearDismissTimer = (queueId: number) => {
     const timer = dismissTimers.get(queueId);
     if (!timer) return;
@@ -152,6 +217,7 @@ export function createChartTradeReceiptStackController(
     dismissTimers.delete(queueId);
   };
 
+  // Remove one card now (after a tap or when its timer ends).
   const dismiss = (queueId: number) => {
     clearDismissTimer(queueId);
     if (disposed) return;
@@ -161,6 +227,7 @@ export function createChartTradeReceiptStackController(
     emit();
   };
 
+  // Start (or restart) the timer that removes one card later.
   const scheduleDismiss = (queueId: number, delayMs = terminalDismissMs) => {
     clearDismissTimer(queueId);
     const timer = setTimeout(() => {
@@ -171,27 +238,34 @@ export function createChartTradeReceiptStackController(
   };
 
   return {
+    // Add a listener. Returns a function that removes it again. Does nothing after shut down.
     subscribe(listener) {
       if (disposed) return () => undefined;
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    // Return the current list.
     getSnapshot() {
       return snapshot;
     },
+    // Handle one trade event.
     applyEvent(event) {
       if (disposed) return;
 
+      // A pending card must not vanish by itself, so stop any old timer for it.
       if (event.status === 'pending' && pendingDismissMs === null) {
         clearDismissTimer(event.queueId);
       }
 
+      // Update the list and tell listeners only when it really changed.
       const next = reduceChartTradeReceiptStack(snapshot, event);
       if (next !== snapshot) {
         snapshot = next;
         emit();
       }
 
+      // Then set the timer: none for cancelled cards (already removed), the pending time if one is
+      // set, or the normal short time for finished trades.
       if (event.status === 'cancelled') {
         clearDismissTimer(event.queueId);
       } else if (event.status === 'pending' && pendingDismissMs !== null) {
@@ -201,6 +275,7 @@ export function createChartTradeReceiptStackController(
       }
     },
     dismiss,
+    // Remove all cards and stop all timers (for example when the account changes).
     clear() {
       dismissTimers.forEach((timer) => clearTimeout(timer));
       dismissTimers.clear();
@@ -208,6 +283,7 @@ export function createChartTradeReceiptStackController(
       snapshot = [];
       emit();
     },
+    // Shut the store down for good: stop timers, forget listeners and cards.
     dispose() {
       if (disposed) return;
       disposed = true;

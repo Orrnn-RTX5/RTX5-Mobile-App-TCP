@@ -1,3 +1,19 @@
+// =============================================================================
+// FILE: liveQuoteSnapshot.test.ts
+//
+// What this test file protects:
+// How one live price record ("snapshot") of a symbol is built and updated from price ticks
+// (liveQuoteSnapshot). A tick is one price update from the server with bid (sell price) and ask
+// (buy price). The snapshot also keeps the spread (ask minus bid, in points), daily change, volume
+// and timing.
+//
+// The main rules: never show a made-up price, change percent or volume; only use what the server
+// sent; mark when the price really moved; ignore ticks for a different instrument.
+//
+// How it checks: it runs the real functions with hand-made ticks and compares the resulting
+// snapshots.
+// =============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -8,6 +24,8 @@ import {
   hasFreshLiveQuote,
 } from './liveQuoteSnapshot';
 
+// Without a server price there is no snapshot at all. With one, the snapshot holds exactly that
+// price, 5 decimals for EURUSD and a spread of 20 points.
 test('initial snapshot never injects a mock/spec price', () => {
   assert.equal(buildInitialLiveQuoteSnapshot('EURUSD'), undefined);
   assert.deepEqual(
@@ -16,6 +34,8 @@ test('initial snapshot never injects a mock/spec price', () => {
   );
 });
 
+// A price first loaded by a one-off server request may be marked "not tradable". A live tick from
+// the price connection (websocket) replaces that, so the price becomes tradable again.
 test('a websocket tick replaces REST non-tradable provenance instead of carrying it forward', () => {
   const previous = buildInitialLiveQuoteSnapshot('EURUSD', {
     bid: 1.1,
@@ -39,6 +59,8 @@ test('a websocket tick replaces REST non-tradable provenance instead of carrying
   assert.equal(next?.degraded, undefined);
 });
 
+// The daily change percent comes only from the server. A value of 0 is kept as 0; a missing value
+// stays missing (it is not worked out from the previous close).
 test('live quote snapshots use only backend change percent, including explicit zero', () => {
   const explicit = applyLiveQuoteTickToSnapshot('EURUSD', undefined, {
     symbol: 'EURUSD',
@@ -72,6 +94,8 @@ test('live quote snapshots use only backend change percent, including explicit z
   assert.equal(missing?.changePct, undefined);
 });
 
+// When the server's change percent is missing or not a real number, the snapshot has no change
+// percent. It does not keep the old one or calculate one; the prices themselves are still updated.
 test('missing or invalid backend daily change never falls back to previous close, open or old snapshots', () => {
   const previous = buildInitialLiveQuoteSnapshot('XAUUSD', {
     bid: 100, ask: 100.1, open: 90, changePct: 42,
@@ -89,6 +113,8 @@ test('missing or invalid backend daily change never falls back to previous close
   }
 });
 
+// A repeated tick with the same prices still counts as "received now" (so the price stays fresh),
+// but the "price last changed" time stays the same.
 test('applyLiveQuoteTickToSnapshot refreshes duplicate backend snapshots', () => {
   const first = applyLiveQuoteTickToSnapshot(
     'EURUSD',
@@ -119,6 +145,7 @@ test('applyLiveQuoteTickToSnapshot refreshes duplicate backend snapshots', () =>
   assert.equal(first.updateSeq, 1);
   assert.equal(hasFreshLiveQuote(first, 1777410001000), true);
 
+  // The same prices again, received two seconds later.
   const duplicate = applyLiveQuoteTickToSnapshot(
     'EURUSD',
     first,
@@ -142,6 +169,8 @@ test('applyLiveQuoteTickToSnapshot refreshes duplicate backend snapshots', () =>
   assert.equal(duplicate.updateSeq, 2);
 });
 
+// When the price moves, the old bid and ask are kept (used to color the row up or down) and the
+// "price changed" time is updated. The symbol name is stored in upper case.
 test('applyLiveQuoteTickToSnapshot tracks previous bid ask on real price movement', () => {
   const first = applyLiveQuoteTickToSnapshot(
     'GBPUSD.c',
@@ -155,6 +184,7 @@ test('applyLiveQuoteTickToSnapshot tracks previous bid ask on real price movemen
     },
     1,
   );
+  // A second tick with different prices.
   const moved = applyLiveQuoteTickToSnapshot(
     'GBPUSD.c',
     first,
@@ -174,6 +204,8 @@ test('applyLiveQuoteTickToSnapshot tracks previous bid ask on real price movemen
   assert.equal(moved.prevAsk, 1.35193);
   assert.equal(moved.lastPriceChangedAt, 1777410003000);
 
+  // A tick for a similar but different broker symbol (no ".c" ending) is ignored; the snapshot is
+  // returned unchanged.
   const differentBrokerInstrument = applyLiveQuoteTickToSnapshot(
     'GBPUSD.c',
     moved,
@@ -189,6 +221,8 @@ test('applyLiveQuoteTickToSnapshot tracks previous bid ask on real price movemen
   assert.equal(differentBrokerInstrument, moved);
 });
 
+// The spread is worked out from the shown bid and ask (20 points for EURUSD, 23 for gold), not
+// taken from the server's spread field.
 test('applyLiveQuoteTickToSnapshot derives spread from displayed bid ask instead of feed spread', () => {
   const eurusd = applyLiveQuoteTickToSnapshot(
     'EURUSD',
@@ -223,6 +257,8 @@ test('applyLiveQuoteTickToSnapshot derives spread from displayed bid ask instead
   assert.equal(xauusd?.spread, 23);
 });
 
+// No volume from the server means no volume shown. A server volume, even 0, is used and marked as
+// coming from the server, and it is kept when later ticks do not include volume.
 test('applyLiveQuoteTickToSnapshot uses backend volume only and does not invent mock volume', () => {
   const withoutBackendVolume = applyLiveQuoteTickToSnapshot(
     'EURUSD',
@@ -241,6 +277,7 @@ test('applyLiveQuoteTickToSnapshot uses backend volume only and does not invent 
   assert.equal(withoutBackendVolume?.volume, undefined);
   assert.equal(withoutBackendVolume?.volumeSource, undefined);
 
+  // Next tick carries a server volume of 0.
   const withBackendVolume = applyLiveQuoteTickToSnapshot(
     'EURUSD',
     withoutBackendVolume,
@@ -259,6 +296,7 @@ test('applyLiveQuoteTickToSnapshot uses backend volume only and does not invent 
   assert.equal(withBackendVolume?.volume, 0);
   assert.equal(withBackendVolume?.volumeSource, 'backend');
 
+  // Third tick has no volume: the last server volume is kept.
   const carriedBackendVolume = applyLiveQuoteTickToSnapshot(
     'EURUSD',
     withBackendVolume,
@@ -277,6 +315,7 @@ test('applyLiveQuoteTickToSnapshot uses backend volume only and does not invent 
   assert.equal(carriedBackendVolume?.volumeSource, 'backend');
 });
 
+// A price received 46 seconds ago is no longer "fresh", but it can still be shown on screen.
 test('hasDisplayableLiveQuotePrice keeps stale snapshots renderable when prices exist', () => {
   const staleNow = 1777410100000;
   const staleSnapshot = {
@@ -290,6 +329,7 @@ test('hasDisplayableLiveQuotePrice keeps stale snapshots renderable when prices 
   assert.equal(hasDisplayableLiveQuotePrice(staleSnapshot), true);
 });
 
+// Nothing to show when there is no snapshot, no ask price, or an ask that is not a real number.
 test('hasDisplayableLiveQuotePrice rejects snapshots without valid bid ask prices', () => {
   assert.equal(hasDisplayableLiveQuotePrice(undefined), false);
   assert.equal(hasDisplayableLiveQuotePrice({ symbol: 'EURUSD', bid: 1.17121 }), false);

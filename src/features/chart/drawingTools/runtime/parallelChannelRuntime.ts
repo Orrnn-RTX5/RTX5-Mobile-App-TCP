@@ -1,7 +1,61 @@
+// =============================================================================
+// FILE: parallelChannelRuntime.ts
+//
+// Drawing tool "Parallel Channel" (tool id "parallelChannel"): two parallel lines with a light
+// fill between them and a dashed middle line. Traders use it to mark a price channel (a trend that
+// moves between an upper and a lower line). By default the lines run on to the right edge.
+//
+// This file is only a JavaScript script stored in a text string. The script runs inside the chart
+// WebView (a small built-in browser that draws the chart with the Lightweight Charts library).
+// drawingTools/runtime/index.ts joins all tool scripts, and plugins/enhancedDrawingToolsString.ts
+// pastes them into the drawing engine. So the script can use the engine's shared helpers
+// (BaseTool, PrimitiveBase, clonePoint, clonePoints, resolveCoordinateFromTime).
+//
+// How the user places it: 3 taps. Taps 1 and 2 set the first (base) line. Tap 3 sets how far away
+// the second line is: the second line is the base line shifted by the distance from point 1 to
+// point 3. There is no preview while placing; the channel appears after the 3rd tap. Editing later
+// (cursor mode): drag one of the 3 handles to move that point. Touching a line or the middle line
+// selects the channel; for that part buildEditPoints returns the points unchanged. What is saved:
+// the 3 points (time + price), the style (line color / width / style, middle line color / style,
+// fill color and strength, show middle line, show fill, handles) and extendMode (none, left, right
+// or both; "right" by default).
+//
+// Main parts of the script, in order:
+// - normalizeParallelChannelStyle: fills in default style values (teal lines 1.6 px, grey dashed
+//   middle line, light teal fill) and keeps numbers inside safe limits.
+// - normalizeParallelChannelExtendMode: keeps only the known values, otherwise "right".
+// - parallelChannelDashPattern: turns "dashed" / "dotted" into a dash pattern.
+// - pointOnChannelLineAtX: the point on a line at a given screen x.
+// - resolveParallelChannelSegments: computes, on screen, the base line, the shifted line, the
+//   middle line and the fill shape, stretched to the chart edges as extendMode asks. A vertical
+//   base line (both points at the same x) is handled as a special case.
+// - drawParallelChannelLine, distanceToParallelChannelPoint, distanceToParallelChannelSegment:
+//   draw one line, and measure finger distance.
+// - createParallelChannelPrimitive: builds the chart object. Inside it:
+//   ParallelChannelPaneRenderer.draw paints the fill, both lines, the middle line and the 3
+//   handles (clipped to the chart area); ParallelChannelPaneView.update turns the 3 points into
+//   screen pixels; ParallelChannelPrimitive keeps the points and state (setVisible, setSelected,
+//   setHovered, updatePoints, getPoints, getGeometry), finds what the finger touches (hitTest:
+//   "p1" / "p2" / "p3" or "body" for a line) and moves the dragged point (buildEditPoints).
+// - buildParallelChannelRecord: builds the object that is saved for a finished channel.
+// - ParallelChannelTool (startDrawing, stopDrawing, _handleClick, remove): collects 3 taps and
+//   then hands the finished channel to the engine (_completeDrawing).
+// - registerEnhancedDrawingTool: registers the tool as "parallelChannel" with the default name
+//   "Parallel Channel" and 3 required points. createPrimitiveFromRecord redraws a saved channel.
+// =============================================================================
+
+// The shape every tool script follows: a tool id plus the script text.
 import type { EnhancedDrawingToolRuntime } from '../types';
 
+/**
+ * Script for the Parallel Channel drawing tool. It is collected by drawingTools/runtime/index.ts
+ * and runs inside the chart WebView, not in the app itself.
+ */
 export const parallelChannelEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
+  // Tool id. It is the same id the script registers, and the id saved with each drawing.
   tool: 'parallelChannel',
+  // The JavaScript text sent to the WebView. Lines inside the text cannot hold comments (that
+  // would change what is sent), so the file header above explains its parts.
   script: `
   /**
    * Normalizes the style configuration for the drawing tool, providing defaults for missing values.

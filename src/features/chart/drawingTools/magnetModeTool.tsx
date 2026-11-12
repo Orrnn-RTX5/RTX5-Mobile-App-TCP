@@ -1,3 +1,15 @@
+// =============================================================================
+// FILE: magnetModeTool.tsx
+//
+// Menu entry for the "Enable Magnet" / "Disable Magnet" switch. A command runs once when tapped;
+// it does not draw anything itself. When magnet mode is on, the points the user taps while drawing
+// jump to the nearest open, high, low or close price of a candle. Its label and highlight follow
+// the current state. It shows in the left drawing toolbar and at the bottom of the Drawing Tools
+// sheet. The drawing tools index file links its key to the real handler.
+// =============================================================================
+
+// React is needed because the icon is written as JSX. The icon comes from the chart toolbar icon
+// set, and the type describes a one-tap command.
 import React from 'react';
 import { TvMagnet } from '../components/ChartToolbarIcons';
 import type { DrawingToolCommandDefinition } from './types';

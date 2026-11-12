@@ -1,3 +1,87 @@
+// =============================================================================
+// FILE: liveChartPreviewPriceScaleScript.ts
+//
+// Script for the live chart preview: the up / down behavior of the price scale, done the way MT5
+// (the MetaTrader 5 trading app) does it. With it the user can:
+// - drag up / down on the right price axis to stretch or squeeze the prices (the price under the
+//   finger stays in place); double tap the axis to go back to automatic scaling;
+// - drag the chart body up / down to move the prices (and left / right to scroll in time); a quick
+//   flick keeps gliding and slows down by itself;
+// - pinch with two fingers spread vertically to stretch or squeeze the prices.
+// Each manual change turns off the library's auto-scale and keeps the chosen price range.
+//
+// The live chart preview (LiveChartPreview.native.tsx) is a second, smaller chart that runs in its
+// own WebView (a small built-in browser that draws the chart with the Lightweight Charts library).
+// The Chart screen uses it for the extra chart windows when the screen is split into several
+// panes. That component pastes this script, and the other preview scripts, into its HTML page. So
+// the script shares the page's globals (chart, series, chartHost, ...). The page still owns chart
+// creation, candle data, the live price badge and the pane tap / double tap handling; this script
+// owns only the touch handling and the manual price range. Every pane has its own WebView, so two
+// panes can be moved and scaled on their own.
+//
+// How the page and the app use it: the page calls installPreviewPriceScaleInteractions after it
+// creates a chart and detachPreviewPriceScaleInteractions / resetPreviewPriceScale before it
+// rebuilds it. setPreviewChartAutoScaleEnabled and setPreviewVerticalScrollingLocked follow the
+// app's "Auto-scale" and "lock vertical scrolling" settings: when either is on, the user cannot
+// move the prices up / down. The page asks shouldSuppressPreviewPaneTap before it reports a pane
+// tap, so a price-scale gesture is never also treated as "select this pane". Other preview scripts
+// use normalizePreviewPriceScaleRange, getPreviewRightPriceScaleApi and
+// resolvePreviewPriceScaleHostMetrics from here.
+//
+// Main parts of the script, in order:
+// - Settings (from ChartScreen.constants and mt5PriceScaleGesture.ts): smallest axis width, how
+//   strongly a drag zooms ("octaves" = doublings of the price range), drag and pan start
+//   distances, double-tap time and distance, how long pane taps are ignored after a gesture, glide
+//   speeds.
+// - The shared MT5 drag formula (resolveMt5PriceScaleDragRange), pasted in from
+//   mt5PriceScaleGesture.ts, then the state: auto-scale and lock flags, the manual range, the
+//   running axis drag / body pan / glide / pinch, the last axis tap and the pointers on screen.
+// - normalizePreviewPriceScaleRange, getPreviewRightPriceScaleApi,
+//   resolvePreviewPriceScaleHostMetrics: clean a price range (low first), get the right price
+//   scale, and measure the chart box and the axis position on the page.
+// - isPreviewRightPriceScaleGesturePoint, suppressPreviewPriceScalePaneTap,
+//   shouldSuppressPreviewPaneTap: is a finger on the price axis; block pane taps for a short time.
+// - resolvePreviewPriceScaleStartRange: the price range to start from (manual range, else the
+//   visible range, else measured from the screen).
+// - refreshPreviewPriceScaleBadge: redraws the live price badge, the axis labels and the trade
+//   lines after the price range changes.
+// - rememberPreviewManualPriceScale, applyPreviewManualPriceScaleRange,
+//   getPreviewManualPriceScaleSnapshot, restorePreviewManualPriceScale,
+//   reapplyPreviewManualPriceScale: store, apply (auto-scale off), copy and re-apply the manual
+//   range. The "reference span" remembers the original range size for the zoom limits.
+// - stopPreviewPriceScaleGlide, applyPreviewPriceAutoScaleState, enablePreviewPriceAutoScale,
+//   resetPreviewPriceScale: stop gliding; switch auto-scale; forget the manual range.
+// - setPreviewChartAutoScaleEnabled, setPreviewVerticalScrollingLocked,
+//   isPreviewVerticalPriceMovementBlocked: follow the app settings described above.
+// - applyPreviewPriceScaleInteractionOptions: chart options: the library may scroll and zoom in
+//   time, but never moves prices itself (this script does that).
+// - resolvePreviewPriceScaleMinimumSpan: the smallest price range allowed, so the axis still shows
+//   sensible steps at the instrument's smallest price step.
+// - beginPreviewAxisPriceScaleGesture, movePreviewAxisPriceScaleGesture,
+//   consumePreviewAxisDoubleTap, finishPreviewAxisPriceScaleGesture: the right-axis drag. Small
+//   drags zoom gently and longer drags ramp up to full speed; a tap that is a double tap resets to
+//   auto-scale.
+// - beginPreviewBodyPricePan, movePreviewBodyPricePan, startPreviewPriceScaleGlide,
+//   finishPreviewBodyPricePan: moving the chart body (prices up / down, time left / right), with
+//   the finger speed measured for the glide after release.
+// - stopPreviewPriceScaleEvent, resolvePreviewPriceScaleEventPoint, clearPreviewBodyPanPending:
+//   small event helpers.
+// - resolvePreviewActivePinchPair, beginPreviewMultiTouchVerticalScale,
+//   movePreviewMultiTouchVerticalScale, beginPreviewPriceScalePinch: two-finger gestures. A pinch
+//   that is mostly horizontal is left to the library (time zoom); a mostly vertical pinch scales
+//   the prices around the point between the fingers.
+// - isPreviewBottomTimeScaleGesturePoint: is a finger on the time axis (left to the library).
+// - onPreviewPriceScaleInputStart, onPreviewPriceScaleInputMove, onPreviewPriceScaleInputEnd:
+//   decide which gesture a touch starts (axis drag, body pan after 6 px of vertical movement,
+//   pinch) and drive or finish it.
+// - installPreviewPriceScaleInteractions, detachPreviewPriceScaleInteractions: add or remove the
+//   pointer (or touch) listeners on the chart box and clear all gesture state.
+// - notifyPreviewPriceScaleResized: after a resize, re-applies options and the manual range.
+// - The public functions are also put on window so the page can call them.
+// =============================================================================
+
+// Imports: the smallest width of the right price axis, and the MT5 price-scale drag settings plus
+// the drag formula script from mt5PriceScaleGesture.ts.
 import { CHART_RIGHT_PRICE_SCALE_MINIMUM_WIDTH } from '../ChartScreen.constants';
 import {
   MT5_PRICE_SCALE_BOUND_OCTAVES,
@@ -7,6 +91,9 @@ import {
   MT5_PRICE_SCALE_OCTAVES_PER_PLOT,
 } from '../mt5PriceScaleGesture';
 
+// The script text (see the file header for its parts). String.raw keeps backslashes in the text as
+// they are. The imported values and the formula script are filled in once, when the app loads this
+// file.
 /**
  * MT5-style vertical price-scale behavior for the lightweight auxiliary chart.
  *

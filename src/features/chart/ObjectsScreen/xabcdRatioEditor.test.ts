@@ -1,3 +1,19 @@
+// =============================================================================
+// FILE: xabcdRatioEditor.test.ts
+//
+// Tests for the XABCD ratio editor helpers (xabcdRatioEditor.ts). An XABCD drawing is a "harmonic
+// pattern": five connected points named X, A, B, C and D. Each leg (AB, BC, CD) can show a ratio,
+// and the user can set a target ratio for it. Famous patterns (presets) such as Gartley, Crab or
+// Bat use fixed target ratios. The Objects screen lets the user set a target per leg, hide a leg,
+// pick a preset or reset.
+//
+// How it checks: it runs the real helper functions on a sample five-point drawing and compares the
+// results. Nothing is drawn on screen. It protects these rules: only XABCD drawings use the
+// editor, the default is "measure only" (no targets), one edit changes only one leg, presets and
+// reset work, and typed targets are read and shown the same way every time.
+// =============================================================================
+
+// Node's built-in test runner and strict assert helpers, plus the editor functions under test.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { PersistedChartDrawing } from '../drawingPersistence';
@@ -12,6 +28,7 @@ import {
   resetXabcdRatios,
 } from './xabcdRatioEditor';
 
+// A sample XABCD drawing: five points (X, A, B, C, D) with prices going up and down.
 const baseXabcd: PersistedChartDrawing = {
   id: 'xabcd_1',
   kind: 'xabcd',
@@ -26,12 +43,15 @@ const baseXabcd: PersistedChartDrawing = {
   ],
 };
 
+// Only XABCD drawings may open this editor, not Elliott wave or fib drawings.
 test('xabcd ratio editor is limited to xabcd drawings', () => {
   assert.equal(drawingSupportsXabcdRatioEditor('xabcd'), true);
   assert.equal(drawingSupportsXabcdRatioEditor('elliottWave'), false);
   assert.equal(drawingSupportsXabcdRatioEditor('fib'), false);
 });
 
+// A new drawing has three legs (AB, BC, CD), all visible and with no target. The chart then only
+// shows the measured ratio. No preset is marked as active.
 test('xabcd ratio editor resolves default measured-only legs', () => {
   const ratios = getXabcdRatioEditorRatios(baseXabcd);
   assert.equal(ratios.length, 3);
@@ -40,6 +60,8 @@ test('xabcd ratio editor resolves default measured-only legs', () => {
   assert.equal(getActiveXabcdPresetId(ratios), null);
 });
 
+// Setting a target on the AB leg (and hiding it) must not touch the other legs. The edit time is
+// saved. Setting the target to empty again removes it.
 test('applyXabcdRatioPatch updates the selected leg only', () => {
   const updated = applyXabcdRatioPatch(baseXabcd, 'ratio_ab', { target: 0.618, visible: false }, 12345);
 
@@ -54,6 +76,8 @@ test('applyXabcdRatioPatch updates the selected leg only', () => {
   assert.equal(getXabcdRatioEditorRatios(cleared)[0]?.target, null);
 });
 
+// The Gartley preset sets its known targets and is shown as active. A second preset (Crab)
+// replaces it. Reset removes all saved targets so every leg is "measure only" again.
 test('xabcd presets apply harmonic targets and reset restores measured-only', () => {
   const gartley = applyXabcdRatioPreset(baseXabcd, 'gartley', 10);
   assert.deepEqual(gartley.ratios?.map((ratio) => ratio.target), [0.618, 0.618, 1.272]);
@@ -69,6 +93,8 @@ test('xabcd presets apply harmonic targets and reset restores measured-only', ()
   assert.ok(getXabcdRatioEditorRatios(reset).every((ratio) => ratio.target === null));
 });
 
+// Typed targets: spaces are allowed, values are rounded to three decimals and capped at 10, and
+// zero, negative or non-number text gives no target. Numbers are shown without extra zeros.
 test('xabcd target parsing and formatting are stable', () => {
   assert.equal(parseXabcdTargetValue(' 1.618 '), 1.618);
   assert.equal(parseXabcdTargetValue('0.6182'), 0.618);
@@ -81,6 +107,8 @@ test('xabcd target parsing and formatting are stable', () => {
   assert.equal(formatXabcdTargetValue(null), '');
 });
 
+// For a drawing that is not XABCD, the helpers return no legs and give back the same drawing
+// unchanged.
 test('xabcd ratio editor ignores non-xabcd drawings', () => {
   const trendline: PersistedChartDrawing = { ...baseXabcd, id: 'trend_1', kind: 'trendline' };
   assert.deepEqual(getXabcdRatioEditorRatios(trendline), []);

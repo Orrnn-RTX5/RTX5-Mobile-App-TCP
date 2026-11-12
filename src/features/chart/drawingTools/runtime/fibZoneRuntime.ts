@@ -1,7 +1,73 @@
+// =============================================================================
+// FILE: fibZoneRuntime.ts
+//
+// Drawing tool "Fibonacci Retracement" (tool id "fib"): horizontal level lines between two prices
+// at the Fibonacci ratios 0, 0.236, 0.382, 0.5, 0.618, 0.786 and 1, with light color bands between
+// the levels and a dashed line joining the two points. Each level can show a label such as "0.618
+// 61.8% 1.08520" (ratio, percent, price). Traders use it to guess where a price move may pull back
+// to. This file also holds the shared Fibonacci drawing code: the Fibonacci Extension tool
+// (fibExtensionRuntime.ts) draws with createFibZonePrimitive from here.
+//
+// This file is only a JavaScript script stored in a text string. The script runs inside the chart
+// WebView (a small built-in browser that draws the chart with the Lightweight Charts library).
+// drawingTools/runtime/index.ts joins all tool scripts, and plugins/enhancedDrawingToolsString.ts
+// pastes them into the drawing engine. So the script can use the engine's shared helpers
+// (BaseTool, PrimitiveBase, clonePoints, roundRectPath, formatCrosshairPrice, ...).
+//
+// How the user places it: 2 points. The first tap (or finger down) sets the first point. A light
+// preview with all levels follows the finger. A second tap, or lifting the finger after a drag,
+// sets the second point. Both points at the same time and price are ignored. Level price = first
+// price + (second price - first price) x ratio. So level 0 sits at the first point's price and
+// level 1 at the second point's price. Editing later (cursor mode): drag one of the 2 round
+// handles to move that point; drag a level line, the area between the levels or the dashed line to
+// move the whole drawing. What is saved: the 2 points (time + price), the list of levels (ratio,
+// label, colors, line width / style, fill, show price / percent), the style, extendMode (stretch
+// the levels to the left / right chart edge), and two optional highlighted zones: "Golden Pocket"
+// (0.618-0.65) and "OTE" (0.62-0.79). Both zones are off by default.
+//
+// Main parts of the script, in order:
+// - normalizeFibExtendMode, normalizeFibLineStyle, fibDashPattern: turn unknown values into safe
+//   defaults, and "dashed" / "dotted" into a dash pattern.
+// - calculateFibPrice: the level price formula shown above.
+// - createDefaultFibLevels: the 7 default levels (0 and 1 in blue and a bit thicker).
+// - normalizeFibLevel, normalizeFibLevels: clean each saved level, using the default level at the
+//   same position for missing values, and drop levels without a number.
+// - normalizeFibStyle: fills in default style values (grey lines, labels on the right, fills on,
+//   labels kept from overlapping) and keeps numbers inside safe limits.
+// - normalizeFibZoneConfig, normalizeFibRecord: clean the Golden Pocket / OTE settings and a whole
+//   saved record before drawing.
+// - buildFibLabel, resolveFibRenderRange, drawFibHandle, distanceToFibPoint, distanceToFibSegment:
+//   build one level label, find the left / right edge of the levels on screen (stretched to the
+//   chart edge when asked), draw a handle, and measure finger distance.
+// - createFibZonePrimitive: builds the chart object. Inside it:
+//   FibZonePaneRenderer.draw paints, in order: the color bands, the special zones
+//   (_drawSpecialZone), the level lines, the dashed anchor line, the level labels (pushed apart
+//   so they do not overlap and kept inside the chart), and the 2 handles;
+//   FibZonePaneView.update turns the points and each level price into screen pixels;
+//   FibZonePrimitive keeps the 2 points and state (setVisible, setSelected, updatePoints,
+//   getPoints, getLevelPrices) and finds what the finger touches (hitTest).
+// - buildFibZoneRecord: builds the object that is saved for a finished drawing.
+// - FibZoneTool (startDrawing, stopDrawing, _resetDrawingSession, _startPreview, _handleClick,
+//   _handleMove, _completeFibZone, remove): collects the 2 points, moves the preview, and hands
+//   the finished drawing to the engine (_completeDrawing). The preview uses the same price math as
+//   the final drawing, so the preview prices match what is saved.
+// - registerEnhancedDrawingTool: registers the tool as "fib" with the default name "Fibonacci
+//   Retracement" and 2 required points. createPrimitiveFromRecord redraws a saved one.
+// =============================================================================
+
+// The shape every tool script follows: a tool id plus the script text.
 import type { EnhancedDrawingToolRuntime } from '../types';
 
+/**
+ * Script for the Fibonacci Retracement drawing tool, plus the Fibonacci drawing code that the
+ * Fibonacci Extension tool reuses. It is collected by drawingTools/runtime/index.ts and runs
+ * inside the chart WebView, not in the app itself.
+ */
 export const fibZoneEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
+  // Tool id. It is the same id the script registers, and the id saved with each drawing.
   tool: 'fib',
+  // The JavaScript text sent to the WebView. Lines inside the text cannot hold comments (that
+  // would change what is sent), so the file header above explains its parts.
   script: `
   /**
    * Helper function: normalizeFibExtendMode.

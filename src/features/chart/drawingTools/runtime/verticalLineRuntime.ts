@@ -1,7 +1,48 @@
+// =============================================================================
+// FILE: verticalLineRuntime.ts
+//
+// Drawing tool "Vertical Line" (tool id "verticalLine"): an up-and-down line at one time that goes
+// through the whole height of the chart. Its default color is indigo.
+//
+// This file is only a JavaScript script stored in a text string. The script runs inside the chart
+// WebView (a small built-in browser that draws the chart with the Lightweight Charts library).
+// drawingTools/runtime/index.ts joins all tool scripts, and plugins/enhancedDrawingToolsString.ts
+// pastes them into the drawing engine. So the script can use the engine's shared helpers
+// (BaseTool, createLinePrimitive, normalizePriceLineStyle, clonePoint, clonePoints).
+//
+// How the user places it: one tap. The line is finished at once; there is no preview. Inside, the
+// line still has 2 points at the same time: the tapped point and a second point one price unit
+// higher, so the line has a direction (up and down). Editing later: dragging the line or either
+// end moves it to the new time; both points always keep the same time. What is saved: the 2
+// points, the line style (colors, width, line style, opacity) and an extend mode that is always
+// "both".
+//
+// Main parts of the script, in order:
+// - createVerticalLinePointPair: makes the 2 internal points from one tapped point.
+// - buildVerticalLineRecord: builds the object that is saved. It makes sure both points share the
+//   same time and uses the shared price-line style with indigo as the default color.
+// - createVerticalLinePrimitive: builds the chart object with the shared createLinePrimitive (no
+//   label). Its buildEditPoints function decides how points change while the user drags the line:
+//   the time follows the finger and both points keep that one time.
+// - VerticalLineTool: the tool class, built on the engine's BaseTool. _handleClick turns one tap
+//   into a finished line and hands it to the engine (_completeDrawing). remove stops listening to
+//   the chart's click events.
+// - registerEnhancedDrawingTool: registers the tool as "verticalLine" with the default name
+//   "Vertical Line" and 2 required points. createPrimitiveFromRecord redraws a saved line.
+// =============================================================================
+
+// The shape every tool script follows: a tool id plus the script text.
 import type { EnhancedDrawingToolRuntime } from '../types';
 
+/**
+ * Script for the Vertical Line drawing tool. It is collected by drawingTools/runtime/index.ts and
+ * runs inside the chart WebView, not in the app itself.
+ */
 export const verticalLineEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
+  // Tool id. It is the same id the script registers, and the id saved with each drawing.
   tool: 'verticalLine',
+  // The JavaScript text sent to the WebView. Lines inside the text cannot hold comments (that
+  // would change what is sent), so the file header above explains its parts.
   script: `
   /**
    * Creates an initial pair of points required to form the base shape of the drawing.

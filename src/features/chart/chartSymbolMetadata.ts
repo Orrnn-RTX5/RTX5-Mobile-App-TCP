@@ -1,8 +1,31 @@
+// =============================================================================
+// FILE: chartSymbolMetadata.ts
+//
+// Names, groups, flags and logos for trading symbols on the chart. A symbol is the short market
+// name the broker uses, such as EURUSD (Euro against US Dollar), XAUUSD (gold in US Dollars) or
+// US30 (an index). Brokers often add extra letters (EURUSDm, EURUSD.pro...), so names are first
+// cleaned into a "key". This file answers three questions for a symbol:
+// - What is its clean key? (resolveChartSymbolKey)
+// - Which group does it belong to: FOREX, METAL, CRYPTO, ENERGY, COMMODITY or INDEX?
+//   (resolveChartSymbolCategory)
+// - What is its readable full name, for example "Euro / US Dollar"? (resolveChartSymbolFullName)
+// It also holds lookup tables: currency names, metal names, extra instrument names, flag codes and
+// logo links, and the default list of chart symbols. Used by the chart's symbol picker (subtitle
+// under each symbol) and the chart header.
+// =============================================================================
+
+// Import: the shared check for crypto symbols (Bitcoin, Ethereum...).
 import { isCryptoSymbol } from '../../domain/symbols';
 
+// Cleans a broker symbol name into a simple key, so the tables below can find it.
 const normalizeChartSymbolKey = (symbol: string): string => {
+  // Upper case, and only letters and digits (removes dots, dashes, spaces).
   const compact = symbol.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  // Remove account-type words that brokers add at the end (micro, pro, raw, standard, cent,
+  // ECN...).
   const withoutNamedSuffix = compact.replace(/(?:MICRO|PRO|RAW|STD|STP|CENT|ECN)$/i, '');
+  // Six letters plus one extra letter, like EURUSDM: if the extra letter is a common broker mark
+  // (C, E or M), drop it to get the plain pair.
   if (withoutNamedSuffix.length > 6 && /^[A-Z]{6}[A-Z]$/.test(withoutNamedSuffix)) {
     const suffix = withoutNamedSuffix.slice(-1);
     if (suffix === 'C' || suffix === 'E' || suffix === 'M') {
@@ -12,6 +35,7 @@ const normalizeChartSymbolKey = (symbol: string): string => {
   return withoutNamedSuffix;
 };
 
+// Readable names for the 3-letter currency codes, used to build pair names like "Euro / Yen".
 const CURRENCY_NAMES: Record<string, string> = {
   AUD: 'Australian Dollar',
   BRL: 'Brazilian Real',
@@ -44,6 +68,7 @@ const CURRENCY_NAMES: Record<string, string> = {
 // Quotes-screen classifier (QuotesScreen.tsx FX_CODES).
 const FX_CODES = new Set(Object.keys(CURRENCY_NAMES));
 
+// Precious metal codes: XAU gold, XAG silver, XPD palladium, XPT platinum.
 // Precious metals keyed by their 3-letter base, plus long-form aliases some
 // brokers use. Matched regardless of the quote currency (XAUUSD, XAUEUR, …).
 const METAL_NAMES: Record<string, string> = {
@@ -53,6 +78,7 @@ const METAL_NAMES: Record<string, string> = {
   XPT: 'Platinum',
 };
 
+// Long metal names that some brokers use as the symbol (GOLD, SILVER...).
 const METAL_ALIASES: Record<string, string> = {
   GOLD: 'Gold',
   SILVER: 'Silver',
@@ -60,6 +86,7 @@ const METAL_ALIASES: Record<string, string> = {
   PLATINUM: 'Platinum',
 };
 
+// A CFD is a contract that follows the price of something (oil, an index...) without owning it.
 // Energy CFDs (oil, gas). Checked before the generic index/commodity buckets.
 const ENERGY_KEY_RE = /(?:USOIL|UKOIL|BRENT|WTI|NATGAS|NGAS|OIL|GAS)/;
 
@@ -94,6 +121,8 @@ const EXTENDED_SYMBOL_NAMES: Record<string, string> = {
   COPPER: 'Copper',
 };
 
+// Returns the metal name for a key, or null when it is not a metal. First looks at the 3-letter
+// code at the start (XAU...), then at the long names (GOLD...).
 const resolveMetalName = (key: string): string | null => {
   const metalCode = key.slice(0, 3);
   if (METAL_NAMES[metalCode]) {
@@ -103,9 +132,13 @@ const resolveMetalName = (key: string): string | null => {
   return alias ? METAL_ALIASES[alias] : null;
 };
 
+// True for a currency pair: exactly six letters, and both halves are known currencies.
 const isForexPairKey = (key: string): boolean =>
   /^[A-Z]{6}$/.test(key) && FX_CODES.has(key.slice(0, 3)) && FX_CODES.has(key.slice(3));
 
+/**
+ * Two country flag codes (base, quote) for common currency pairs, shown as a flag icon.
+ */
 export const SYMBOL_FLAGS: Record<string, [string, string]> = {
   EURUSD: ['eu', 'us'],
   GBPUSD: ['gb', 'us'],
@@ -119,11 +152,17 @@ export const SYMBOL_FLAGS: Record<string, [string, string]> = {
   AUDJPY: ['au', 'jp'],
 };
 
+/**
+ * Web image links for symbols that show a logo instead of flags.
+ */
 export const SYMBOL_LOGOS: Record<string, string> = {
   BTCUSD: 'https://assets.coingecko.com/coins/images/1/small/bitcoin.png',
   XAUUSD: 'https://assets.coingecko.com/coins/images/10481/small/tether-gold.png',
 };
 
+/**
+ * Full names of the built-in symbols. These are also the default chart symbols.
+ */
 export const SYMBOL_NAMES: Record<string, string> = {
   AUDCAD: 'Australian Dollar / Canadian Dollar',
   AUDCHF: 'Australian Dollar / Swiss Franc',
@@ -146,8 +185,14 @@ export const SYMBOL_NAMES: Record<string, string> = {
   XPTUSD: 'Platinum / US Dollar',
 };
 
+/**
+ * The fallback list of chart symbols, used before the broker's own list is loaded.
+ */
 export const DEFAULT_CHART_SYMBOLS: readonly string[] = Object.freeze(Object.keys(SYMBOL_NAMES));
 
+/**
+ * Fixed groups for some symbols. These win over the guessing rules below.
+ */
 export const SYMBOL_CATEGORY: Record<string, string> = {
   BTCUSD: 'CRYPTO',
   ETHUSD: 'CRYPTO',
@@ -157,10 +202,18 @@ export const SYMBOL_CATEGORY: Record<string, string> = {
   XPTUSD: 'METAL',
 };
 
+/**
+ * Returns the clean key of a symbol (for example EURUSD for "eurusd.m").
+ */
 export const resolveChartSymbolKey = (symbol: string): string => normalizeChartSymbolKey(symbol);
 
+/**
+ * Returns the group of a symbol (FOREX, METAL, CRYPTO, ENERGY, COMMODITY, INDEX), or null when no
+ * rule matches.
+ */
 export const resolveChartSymbolCategory = (symbol: string): string | null => {
   const key = normalizeChartSymbolKey(symbol);
+  // Empty name: no group.
   if (!key) {
     return null;
   }
@@ -171,6 +224,7 @@ export const resolveChartSymbolCategory = (symbol: string): string | null => {
     return knownCategory;
   }
 
+  // Two known currencies: a currency pair.
   // Order matters: FX and precious metals are matched before the broader
   // crypto/energy/commodity/index buckets so a 6-letter pair can never be
   // misread as something else.
@@ -178,22 +232,27 @@ export const resolveChartSymbolCategory = (symbol: string): string | null => {
     return 'FOREX';
   }
 
+  // Gold, silver, palladium or platinum.
   if (resolveMetalName(key)) {
     return 'METAL';
   }
 
+  // A crypto coin.
   if (isCryptoSymbol(key)) {
     return 'CRYPTO';
   }
 
+  // Oil or gas.
   if (ENERGY_KEY_RE.test(key)) {
     return 'ENERGY';
   }
 
+  // Other goods such as copper, coffee or wheat.
   if (COMMODITY_KEY_RE.test(key)) {
     return 'COMMODITY';
   }
 
+  // A stock index. Most index names contain a digit (US30, NAS100, GER40).
   if (/\d/.test(key) || INDEX_KEY_RE.test(key)) {
     return 'INDEX';
   }
@@ -201,12 +260,18 @@ export const resolveChartSymbolCategory = (symbol: string): string | null => {
   return null;
 };
 
+/**
+ * Returns a readable name for a symbol, such as "Euro / US Dollar" or "Gold / Euro". Falls back to
+ * the clean key when nothing better is known.
+ */
 export const resolveChartSymbolFullName = (symbol: string): string => {
   const key = normalizeChartSymbolKey(symbol);
+  // Nothing usable after cleaning: show the name as given.
   if (!key) {
     return symbol;
   }
 
+  // A name from one of the two tables wins.
   const knownName = SYMBOL_NAMES[key] ?? EXTENDED_SYMBOL_NAMES[key];
   if (knownName) {
     return knownName;
@@ -215,6 +280,8 @@ export const resolveChartSymbolFullName = (symbol: string): string => {
   // Metals quoted in any currency (XAUUSD, XAUEUR, GOLD, …).
   const metalName = resolveMetalName(key);
   if (metalName) {
+    // Find where the metal part ends, so the rest is the quote currency. With a currency: "Gold /
+    // Euro". Without one (just GOLD): "Gold Spot".
     const metalPrefix = METAL_NAMES[key.slice(0, 3)]
       ? key.slice(0, 3)
       : Object.keys(METAL_ALIASES).find((name) => key.startsWith(name)) ?? '';
@@ -222,11 +289,13 @@ export const resolveChartSymbolFullName = (symbol: string): string => {
     return quote ? `${metalName} / ${CURRENCY_NAMES[quote] ?? quote}` : `${metalName} Spot`;
   }
 
+  // Six letters: treat it as a currency pair and name each half (unknown codes stay as codes).
   if (/^[A-Z]{6}$/.test(key)) {
     const base = key.slice(0, 3);
     const quote = key.slice(3);
     return `${CURRENCY_NAMES[base] ?? base} / ${CURRENCY_NAMES[quote] ?? quote}`;
   }
 
+  // No rule matched: show the clean key.
   return key;
 };

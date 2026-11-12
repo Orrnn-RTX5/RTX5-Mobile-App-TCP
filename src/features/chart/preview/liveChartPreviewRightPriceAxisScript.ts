@@ -1,3 +1,51 @@
+// =============================================================================
+// FILE: liveChartPreviewRightPriceAxisScript.ts
+//
+// Script for the live chart preview: draws the price labels on the right price axis itself, as
+// plain HTML text, so they use exactly the same font size and font weight as the main chart.
+// Lightweight Charts lets the app set the axis font size but not the font weight, so a small layer
+// of our own is placed over the axis.
+//
+// The live chart preview (LiveChartPreview.native.tsx) is a second, smaller chart that runs in its
+// own WebView (a small built-in browser that draws the chart with the Lightweight Charts library).
+// The Chart screen uses it for the extra chart windows when the screen is split into several
+// panes. That component pastes this script, and the other preview scripts, into its HTML page. So
+// the script shares the page's globals and the price scale helpers of
+// liveChartPreviewPriceScaleScript.ts (resolvePreviewPriceScaleHostMetrics,
+// normalizePreviewPriceScaleRange, getPreviewRightPriceScaleApi).
+//
+// The layer never catches touches: the chart keeps full control of scaling gestures. It is redrawn
+// at most once per animation frame. It works only in "full chart parity" mode (the preview should
+// look exactly like the main chart) and only when candles are loaded.
+//
+// When it runs: the page calls installPreviewRightPriceAxis after it creates a chart (initChart)
+// and clearPreviewRightPriceAxis before it rebuilds the chart; other code calls
+// schedulePreviewRightPriceAxisRefresh when the price range may have changed.
+//
+// Main parts of the script, in order:
+// - The shared price formatter (formatValueBasedPrice, pasted in from utils/backendPrice), the
+//   label height / font size / font weight (from chartPriceScaleTypography), the wanted gap
+//   between labels (30 px), the smallest and largest number of labels (7 and 30), and the state.
+// - resolvePreviewRightPriceAxisColors: the chart background and text colors from the chart
+//   options, so the labels match the theme.
+// - resolvePreviewRightPriceAxisPlotMetrics: where the price axis starts, how wide it is, and how
+//   tall the price area is (chart height minus the time axis). The axis divider script uses it
+//   too.
+// - resolvePreviewRightPriceAxisRange: the lowest and highest price that fit in the price area
+//   (half a label away from the edges); falls back to the library's visible price range.
+// - ensurePreviewRightPriceAxisLayer, clearPreviewRightPriceAxis: create the see-through layer
+//   once; remove it together with its listeners and any pending redraw.
+// - renderPreviewRightPriceAxis: paints a background block over the axis and then evenly spaced
+//   price labels from the top price to the bottom price (reversed when the scale is upside down).
+//   It reuses label elements and hides the ones not needed.
+// - schedulePreviewRightPriceAxisRefresh: asks for one redraw on the next animation frame.
+// - installPreviewRightPriceAxis: starts fresh, listens to finger / mouse moves, wheel and time
+//   axis scrolling to redraw the labels, and draws them the first time.
+// - The 4 main functions are also put on window so the page can call them.
+// =============================================================================
+
+// Imports: the price formatter script for WebViews, and the label sizes and font weight that the
+// main chart's price axis uses.
 import { VALUE_BASED_PRICE_WEBVIEW_JS } from '../../../utils/backendPrice';
 import {
   CHART_PRICE_SCALE_LABEL_FONT_SIZE,
@@ -5,6 +53,8 @@ import {
   CHART_PRICE_SCALE_LABEL_HEIGHT,
 } from '../chartPriceScaleTypography';
 
+// The script text (see the file header for its parts). String.raw keeps backslashes in the text as
+// they are. The imported values are filled in once, when the app loads this file.
 /**
  * Draws the divided chart's visible right-axis labels with the exact typography
  * used by the full chart. Lightweight Charts exposes axis font size, but not

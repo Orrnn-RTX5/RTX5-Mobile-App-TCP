@@ -1,10 +1,24 @@
+// =============================================================================
+// FILE: runtimeQuoteIntegritySource.test.ts
+//
+// What this test file protects:
+// That real (logged-in) price code never uses made-up test prices, and that prices from one-off
+// server requests (REST) are loaded once and can never be traded.
+//
+// How it checks: it reads several source files as text and checks that they do not import or
+// mention the mock price data, do not poll on a repeating timer, and mark one-off prices as not
+// tradable.
+// =============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
 
+// Reads a project file as text.
 const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
 
+// None of these price files may import the mock quotes or use the mock price names.
 test('authenticated quote runtime paths do not import or merge mock quote values', () => {
   const paths = [
     'src/query/websocket.ts',
@@ -22,6 +36,8 @@ test('authenticated quote runtime paths do not import or merge mock quote values
   }
 });
 
+// No repeating timers for one-off price requests, and such prices are marked as one-off and not
+// tradable.
 test('REST quote repair is one-shot and explicitly non-executable', () => {
   const querySource = readSource('src/query/websocket.ts');
   const watchlistSource = readSource('src/features/quotes/useLiveQuotes.ts');

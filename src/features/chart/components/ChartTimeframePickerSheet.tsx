@@ -1,3 +1,19 @@
+// =============================================================================
+// FILE: ChartTimeframePickerSheet.tsx
+//
+// The timeframe picker: a centered card over a dark background with buttons for each timeframe,
+// grouped as Minutes (M1, M5, M15, M30), Hours (H1, H4) and Days (D1, W1, MN). A timeframe is the
+// time each candle covers (M1 = 1 minute, H4 = 4 hours, D1 = 1 day, W1 = 1 week, MN = 1 month).
+// The user opens it from the timeframe button of the chart toolbar. The current timeframe is
+// highlighted; tapping another one switches the chart. For speed the overlay is always mounted
+// under the chart and only made visible or hidden. A small controller
+// (chartTimeframePickerController) shows or hides it by changing the native view directly, so
+// opening it does not make the big Chart screen redraw. Used by the native Chart screen and the
+// Chart properties screen in Settings. Main pieces, in order: types, the timeframe groups, a
+// helper that builds the same choices as bottom sheet rows, the overlay component, and its styles.
+// =============================================================================
+
+// Imports: the fast button, React hooks, the Android back button, and the picker controller.
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { BackHandler, StyleSheet, Text, View } from 'react-native';
@@ -7,11 +23,14 @@ import {
   useChartTimeframePickerVisible,
 } from '../chartTimeframePickerController';
 
+// One group of timeframes with its title.
 type TimeframePickerGroup = {
   title: string;
   options: readonly string[];
 };
 
+// One row for a bottom sheet list: label, small text under it, selected / disabled and the tap
+// action.
 type TimeframePickerActionSheetAction = {
   label: string;
   subtitle?: string;
@@ -21,12 +40,16 @@ type TimeframePickerActionSheetAction = {
   onPress?: () => void;
 };
 
+// Input for building the rows: the current timeframe, the timeframes the server supports, and what
+// to do when one is chosen.
 type CreateTimeframePickerActionSheetActionsOptions = {
   activeTimeframe: string;
   supportedTimeframes: readonly string[];
   onSelect: (timeframe: string) => void;
 };
 
+// Props of the overlay: the controller (a shared default one when not given), current and
+// supported timeframes, colors, theme and the choose callback.
 type ChartTimeframePickerOverlayProps = {
   controller?: ChartTimeframePickerController;
   activeTimeframe: string;
@@ -38,8 +61,10 @@ type ChartTimeframePickerOverlayProps = {
   onSelect: (timeframe: string) => void;
 };
 
+// Card color in dark mode.
 const CHART_DARK_PANEL_BACKGROUND = '#1E1E1E';
 
+// The three groups of timeframes in the order they appear in the picker.
 /**
  * Categorizes the available chart timeframes into Minutes, Hours, and Days for organized rendering in the picker.
  */
@@ -61,16 +86,23 @@ export const TIMEFRAME_PICKER_GROUPS: readonly TimeframePickerGroup[] = [
   },
 ];
 
+/**
+ * Turns the timeframe groups into rows for a bottom sheet list. Unsupported timeframes are shown
+ * but disabled; the current one is marked "Current".
+ */
 export function createTimeframePickerActionSheetActions({
   activeTimeframe,
   supportedTimeframes,
   onSelect,
 }: CreateTimeframePickerActionSheetActionsOptions): TimeframePickerActionSheetAction[] {
+  // A set makes "is this timeframe supported?" a fast check.
   const supportedSet = new Set(supportedTimeframes);
 
+  // Go through every group and every timeframe in it, making one flat list of rows.
   return TIMEFRAME_PICKER_GROUPS.flatMap((group) =>
     group.options.map((timeframe) => {
       const supported = supportedSet.has(timeframe);
+      // The row is the current timeframe of the chart.
       const active = supported && timeframe === activeTimeframe;
 
       return {
@@ -80,12 +112,15 @@ export function createTimeframePickerActionSheetActions({
         disabled: !supported,
         // The grid is non-scrollable and compact, so taps should commit immediately.
         activateOnPressIn: true,
+        // Only supported, not-current timeframes do something when tapped.
         onPress: supported && !active ? () => onSelect(timeframe) : undefined,
       };
     }),
   );
 }
 
+// The always-mounted timeframe picker overlay (see the file note above). memo = skip redrawing
+// when the props did not change.
 /**
  * Retained centered timeframe grid. Stays mounted under the chart so open/close
  * is a native opacity flip — never a mount of this tree, and never a
@@ -101,16 +136,26 @@ export const ChartTimeframePickerOverlay = memo(function ChartTimeframePickerOve
   mutedColor,
   onSelect,
 }: ChartTimeframePickerOverlayProps) {
+  // Whether the controller says the picker is open. Changing it redraws this overlay only.
   const visible = useChartTimeframePickerVisible(controller);
+  // Link to the outer view so the controller can show or hide it directly. useRef = a box that
+  // keeps a value between redraws without causing a redraw.
   const hostRef = useRef<View>(null);
+  // Fast lookup of supported timeframes, rebuilt only when the list changes. useMemo = remembers a
+  // calculated value and only recalculates when the listed inputs change.
   const supportedSet = useMemo(() => new Set(supportedTimeframes), [supportedTimeframes]);
+  // Styles built from the current colors and theme.
   const styles = useMemo(
     () => makeTimeframePickerStyles({ accentColor, isDark, textColor, mutedColor }),
     [accentColor, isDark, mutedColor, textColor],
   );
+  // Keep the latest styles in a ref so the function below always uses the newest ones.
   const stylesRef = useRef(styles);
   stylesRef.current = styles;
 
+  // Shows or hides the overlay by changing the native view at once, without waiting for React. It
+  // also turns touches on or off. The controller calls this function. useCallback = keeps the same
+  // function between redraws so children do not redraw for nothing.
   const applyVisibilityNow = useCallback((isVisible: boolean) => {
     const currentStyles = stylesRef.current;
     hostRef.current?.setNativeProps({
@@ -122,69 +167,92 @@ export const ChartTimeframePickerOverlay = memo(function ChartTimeframePickerOve
     });
   }, []);
 
+  // Give the function above to the controller when the overlay appears, and take it back when the
+  // overlay goes away (the register call returns the "take back" function). useLayoutEffect = runs
+  // right after layout, before the screen is painted.
   useLayoutEffect(
     () => controller.registerApplier(applyVisibilityNow),
     [applyVisibilityNow, controller],
   );
 
+  // While the picker is open, the Android back button closes it instead of leaving the screen.
+  // useEffect = runs after the screen is drawn and again when the listed values change; the
+  // function it returns cleans up.
   useEffect(() => {
+    // Picker closed: no need to catch the back button.
     if (!visible) {
       return undefined;
     }
 
+    // Close the picker and tell Android the back press is handled.
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       controller.hide();
       return true;
     });
 
+    // Stop listening when the picker closes or the overlay goes away.
     return () => subscription.remove();
   }, [controller, visible]);
 
+  // Closes the picker (used by a tap on the dark background).
   const handleClose = useCallback(() => {
     controller.hide();
   }, [controller]);
 
   return (
+    // Full-screen overlay: dark see-through background with the card in the middle. Hidden
+    // overlays are see-through and ignore touches.
     <View
       ref={hostRef}
+      // Keep this as a real native view so it can be changed directly (Android may merge it away).
       collapsable={false}
       pointerEvents={visible ? 'auto' : 'none'}
       style={[styles.overlay, visible ? styles.overlayVisible : styles.overlayHidden]}
     >
+      {/* Invisible button over the whole background: a tap outside the card closes the picker. */}
       <Pressable
         style={StyleSheet.absoluteFillObject}
         onPress={handleClose}
         activateOnPressIn
+        // Name used when the app measures how fast taps react.
         latencyLabel="chart.timeframePicker.backdrop"
         unstable_pressDelay={0}
       />
+      {/* The card with one block per group. */}
       <View style={styles.card}>
         {TIMEFRAME_PICKER_GROUPS.map((group) => {
+          // Only show timeframes the server supports. A group with none left is not shown at all.
           const options = group.options.filter((timeframe) => supportedSet.has(timeframe));
           if (options.length === 0) return null;
 
           return (
+            // Group title (Minutes, Hours, Days) and a centered, wrapping grid of timeframe
+            // buttons.
             <View key={group.title} style={styles.group}>
               <Text style={styles.groupTitle}>{group.title}</Text>
               <View style={styles.optionGrid}>
                 {options.map((timeframe) => {
+                  // The current timeframe gets the accent color and cannot be tapped.
                   const active = timeframe === activeTimeframe;
                   return (
                     <Pressable
                       key={timeframe}
                       accessibilityRole="button"
                       accessibilityState={{ selected: active }}
+                      // Normal, current (filled) or pressed (highlighted border) look.
                       style={({ pressed }) => [
                         styles.option,
                         active && styles.optionActive,
                         pressed && !active && styles.optionPressed,
                       ]}
+                      // Choose this timeframe. The choice happens on the first touch for speed.
                       onPress={active ? undefined : () => onSelect(timeframe)}
                       activateOnPressIn={!active}
                       disabled={active}
                       latencyLabel={`chart.timeframePicker.${timeframe}`}
                       unstable_pressDelay={0}
                     >
+                      {/* The timeframe name, white on the current one. */}
                       <Text style={[styles.optionText, active && styles.optionTextActive]}>{timeframe}</Text>
                     </Pressable>
                   );
@@ -198,6 +266,7 @@ export const ChartTimeframePickerOverlay = memo(function ChartTimeframePickerOve
   );
 });
 
+// Builds the picker styles from the accent color, theme and text colors.
 const makeTimeframePickerStyles = ({
   accentColor,
   isDark,
@@ -209,6 +278,7 @@ const makeTimeframePickerStyles = ({
   textColor: string;
   mutedColor: string;
 }) => StyleSheet.create({
+  // Full-screen layer that centers the card, with a dark see-through background.
   overlay: {
     ...StyleSheet.absoluteFillObject,
     zIndex: 80,
@@ -221,12 +291,14 @@ const makeTimeframePickerStyles = ({
     paddingHorizontal: 12,
     backgroundColor: isDark ? 'rgba(0,0,0,0.58)' : 'rgba(15,23,42,0.36)',
   },
+  // Fully visible or fully see-through. The controller switches between these two.
   overlayVisible: {
     opacity: 1,
   },
   overlayHidden: {
     opacity: 0,
   },
+  // The card: rounded, thin border, white or dark gray, and no shadow at all.
   card: {
     width: '90%',
     maxWidth: 366,
@@ -243,10 +315,12 @@ const makeTimeframePickerStyles = ({
     shadowRadius: 0,
     elevation: 0,
   },
+  // Space under each group.
   group: {
     alignItems: 'center',
     marginBottom: 18,
   },
+  // Bold, centered group title.
   groupTitle: {
     color: textColor,
     fontSize: 16,
@@ -255,6 +329,7 @@ const makeTimeframePickerStyles = ({
     textAlign: 'center',
     marginBottom: 14,
   },
+  // Buttons in rows that wrap, centered, with even gaps.
   optionGrid: {
     width: '100%',
     flexDirection: 'row',
@@ -262,6 +337,7 @@ const makeTimeframePickerStyles = ({
     justifyContent: 'center',
     gap: 14,
   },
+  // One timeframe button: small rounded box with a light gray (or faint white) background.
   option: {
     width: 54,
     height: 38,
@@ -272,14 +348,17 @@ const makeTimeframePickerStyles = ({
     borderColor: isDark ? 'rgba(148,163,184,0.14)' : 'transparent',
     backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : '#EEEEEE',
   },
+  // Look while the finger is on a button.
   optionPressed: {
     borderColor: isDark ? 'rgba(255,255,255,0.15)' : accentColor,
     backgroundColor: isDark ? 'rgba(255,255,255,0.10)' : '#E8F1FF',
   },
+  // The current timeframe: filled with the accent color.
   optionActive: {
     borderColor: isDark ? 'transparent' : accentColor,
     backgroundColor: accentColor,
   },
+  // Timeframe text, and white text for the current one.
   optionText: {
     color: isDark ? mutedColor : '#2F343D',
     fontSize: 13,

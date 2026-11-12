@@ -1,3 +1,15 @@
+// =============================================================================
+// FILE: drawingObjectActions.test.ts
+//
+// Tests the actions the user can run on one drawing from the Objects screen (the screen that lists
+// the lines and shapes drawn on a chart): rename, lock / unlock, make a copy (clone), and create a
+// price alert from a price-level drawing.
+//
+// How it checks: it runs the real action helpers on a sample trend line (and a few other sample
+// drawings) and checks the returned records.
+// =============================================================================
+
+// Test tools, the saved drawing type, and the action helpers under test.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { PersistedChartDrawing } from '../drawingPersistence';
@@ -10,6 +22,8 @@ import {
   toggleDrawingObjectLock,
 } from './drawingObjectActions';
 
+// A sample selected, unlocked red trend line with two points, a dotted style and both-way
+// extension.
 const baseDrawing: PersistedChartDrawing = {
   id: 'trend_1',
   kind: 'trendline',
@@ -32,11 +46,15 @@ const baseDrawing: PersistedChartDrawing = {
   updatedAt: 20,
 };
 
+// Rule: a new name loses outer spaces, angle brackets and line breaks. An empty name gets the
+// fallback name.
 test('sanitizeDrawingObjectLabel trims unsafe labels and falls back when empty', () => {
   assert.equal(sanitizeDrawingObjectLabel('  My <Level>\nName  ', 'Fallback'), 'My Level Name');
   assert.equal(sanitizeDrawingObjectLabel('   ', 'Fallback'), 'Fallback');
 });
 
+// Rule: renaming changes only the chosen drawing, cleans the name, and saves the change time. The
+// other drawing keeps its name.
 test('renameDrawingObjectRecord updates only the selected object label', () => {
   const drawings = [
     baseDrawing,
@@ -50,6 +68,8 @@ test('renameDrawingObjectRecord updates only the selected object label', () => {
   assert.equal(renamed[1]?.label, 'Trend Line 2');
 });
 
+// Rule: lock turns the drawing locked and unselected and saves the time. Doing it again unlocks
+// it.
 test('toggleDrawingObjectLock flips per-object lock and clears selected state', () => {
   const [locked] = toggleDrawingObjectLock([baseDrawing], 'trend_1', 12345);
 
@@ -62,6 +82,8 @@ test('toggleDrawingObjectLock flips per-object lock and clears selected state', 
   assert.equal(unlocked?.updatedAt, 12346);
 });
 
+// Rule: a copy is added after the original with a new id, the name plus "Copy", the same points,
+// style and lock, not selected, and new times. Changing the copy does not change the original.
 test('cloneDrawingObjectRecord inserts an exact drawing clone with unique id and label', () => {
   const cloned = cloneDrawingObjectRecord([baseDrawing], 'trend_1', 12345);
 
@@ -76,10 +98,13 @@ test('cloneDrawingObjectRecord inserts an exact drawing clone with unique id and
   assert.equal(cloned[1]?.createdAt, 12345);
   assert.equal(cloned[1]?.updatedAt, 12345);
 
+  // Change a point of the copy: the original point must stay the same (a deep copy, not shared
+  // data).
   cloned[1]!.points[0]!.price = 999;
   assert.equal(baseDrawing.points[0]?.price, 100);
 });
 
+// Rule: if a copy with that id and name already exists, the new copy gets a number added to both.
 test('cloneDrawingObjectRecord avoids duplicate clone names and ids', () => {
   const existingClone: PersistedChartDrawing = {
     ...baseDrawing,
@@ -93,7 +118,11 @@ test('cloneDrawingObjectRecord avoids duplicate clone names and ids', () => {
   assert.equal(cloned[1]?.label, 'Trend Line 1 Copy 2');
 });
 
+// Rule: only drawings that mark one price (horizontal line, horizontal ray, text level) can start
+// a price alert; a trend line cannot. The alert draft gets the drawing's price, an "above"
+// condition, a message from the drawing name, and the symbol in clean upper case without a slash.
 test('price alert drafts are created only from supported price-level objects', () => {
+  // Three sample price-level drawings: a horizontal line, a text level, and a horizontal ray.
   const horizontalLine: PersistedChartDrawing = {
     ...baseDrawing,
     id: 'horizontal_1',
@@ -123,11 +152,14 @@ test('price alert drafts are created only from supported price-level objects', (
     ],
   };
 
+  // The three price-level drawings support alerts, the trend line does not.
   assert.equal(drawingSupportsPriceAlert(horizontalLine), true);
   assert.equal(drawingSupportsPriceAlert(horizontalRay), true);
   assert.equal(drawingSupportsPriceAlert(textLevel), true);
   assert.equal(drawingSupportsPriceAlert(baseDrawing), false);
 
+  // The alert draft for each drawing, with the symbol cleaned (for example "eur/usd" becomes
+  // EURUSD).
   assert.deepEqual(getDrawingObjectPriceAlertDraft(horizontalLine, 'eur/usd'), {
     condition: 'above',
     drawingId: 'horizontal_1',

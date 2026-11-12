@@ -1,10 +1,26 @@
+// =============================================================================
+// FILE: addSymbolFolderIconsSource.test.ts
+//
+// What this test file protects:
+// The look and grouping of the folders on the Quotes "Add symbol" screen (Forex, Metals, Crypto,
+// Indices, Commodities, Other).
+//
+// How it checks: it reads the Quotes screen source code as text and checks that the expected code
+// pieces are present (or absent): one plain icon per market folder, a catch-all "Other" folder so
+// no symbol is lost, and calm badge colors.
+// =============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
 
+// Reads a project file as text.
 const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
 
+// Each folder shows one single-color icon for its market (flame for commodities, bitcoin for
+// crypto, earth for forex, bar chart for indices, diamond for metals) instead of the old folder
+// icon or text code pills.
 test('add symbol category rows use professional monochrome market logos', () => {
   const source = readSource('src/features/quotes/QuotesScreen.tsx');
 
@@ -25,6 +41,9 @@ test('add symbol category rows use professional monochrome market logos', () => 
   assert.doesNotMatch(source, /code: 'BTC'/);
 });
 
+// Every broker symbol ends up in exactly one folder: crypto is recognised by the shared helper,
+// and anything that does not fit goes to "Other". The "Other" folder only shows when it has
+// symbols.
 test('add symbol tree never drops an unclassified broker symbol', () => {
   const source = readSource('src/features/quotes/QuotesScreen.tsx');
 
@@ -43,6 +62,8 @@ test('add symbol tree never drops an unclassified broker symbol', () => {
   assert.match(source, /other: \{[\s\S]*?icon: 'apps'/);
 });
 
+// The count chips, breadcrumb and add buttons use the calm slate/blue colors (green once a symbol
+// is added), not the older purple accent colors.
 test('add symbol navigation and count chips use restrained badge colors', () => {
   const source = readSource('src/features/quotes/QuotesScreen.tsx');
 

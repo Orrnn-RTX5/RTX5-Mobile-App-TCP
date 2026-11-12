@@ -1,11 +1,28 @@
+// =============================================================================
+// FILE: chartWindowInteractionIntegrationSource.test.ts
+//
+// Tests that the split chart feature (two charts on one screen, called panes) is wired together
+// correctly across many files. Each pane must keep its own drawings, its own menu commands, its
+// own trade lines, and its own undo / redo, and a late tap must not undo a toolbar action.
+//
+// How it checks: it reads the source files as plain text and searches for the key calls and props
+// that connect the parts. It does not run the screen.
+//
+// Files read: the native chart screen, the split layout, the second (auxiliary) pane, the live
+// chart preview, the Objects screen, the split windows controller, and the drawing history.
+// =============================================================================
+
+// Test tools and the file reading helpers.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
 
+// Reads a project file as text. Paths start from the project folder.
 const readSource = (relativePath: string) =>
   readFileSync(resolve(process.cwd(), relativePath), 'utf8');
 
+// All source files this test searches, read once.
 const screenSource = readSource('src/features/chart/ChartScreen.native.tsx');
 const layoutSource = readSource('src/features/chart/components/ChartWindowsLayout.tsx');
 const auxiliarySource = readSource('src/features/chart/components/AuxiliaryChartPane.tsx');
@@ -14,6 +31,9 @@ const objectsSource = readSource('src/features/chart/ObjectsScreen/ObjectsScreen
 const controllerSource = readSource('src/features/chart/useChartWindowsFeature.ts');
 const historySource = readSource('src/features/chart/chartWindowDrawingHistory.ts');
 
+// Rule: when the screen is split, drawings are copied per pane, and when it joins again they are
+// merged back. The main chart shows only the active pane's drawings and ignores drawing messages
+// from another pane. The second pane gets its own drawings and shows them locked (read-only).
 test('pane-owned drawings are restored independently and rendered read-only in the inactive pane', () => {
   assert.match(screenSource, /expandChartDrawingsForSplitWindows\(/);
   assert.match(screenSource, /collapseChartDrawingsToSingleWindow\(/);
@@ -26,6 +46,8 @@ test('pane-owned drawings are restored independently and rendered read-only in t
     screenSource,
     /chartWindows\.isSplit[\s\S]*msg\.chartWindowPaneId !== chartWindows\.activePane\.id/,
   );
+  // The layout passes each second pane its own drawings, and the preview draws them with the
+  // drawing tools inside its WebView (a small built-in browser) with editing locked.
   assert.match(layoutSource, /drawings=\{drawingsByPane\?\.\[auxiliaryPane\.id\] \?\? \[\]\}/);
   assert.match(auxiliarySource, /drawings=\{drawings\}/);
   assert.match(previewSource, /new window\.DrawingToolsManager\(chart, series\)/);
@@ -33,6 +55,8 @@ test('pane-owned drawings are restored independently and rendered read-only in t
   assert.match(previewSource, /manager\.setDrawingsLocked\(true\)/);
 });
 
+// Rule: the Objects screen (the list of drawings) knows which pane opened it. Its edits change
+// only that pane's drawings and keep the other pane's drawings when saving.
 test('Objects edits remain inside the pane that opened the More action', () => {
   assert.match(screenSource, /chartWindowPaneId,[\s\S]*chartWindowSplit: String\(chartWindows\.isSplit\)/);
   assert.match(objectsSource, /drawing\.chartWindowPaneId === chartWindowPaneId/);
@@ -40,6 +64,8 @@ test('Objects edits remain inside the pane that opened the More action', () => {
   assert.match(objectsSource, /setAllChartDrawingRecordsForSymbol\(symbol, \[\.\.\.retained, \.\.\.scopedNext\]\)/);
 });
 
+// Rule: menu commands like "scroll to last bar" or "reset view", and the SL/TP guide lines (stop
+// loss / take profit), are sent to the right pane, and the preview knows these commands.
 test('imperative More commands and protection guides reach the targeted preview panes', () => {
   assert.match(screenSource, /routeChartWindowViewportCommand/);
   assert.match(screenSource, /viewportCommandsByPane=\{chartWindowViewportCommands\}/);
@@ -51,6 +77,8 @@ test('imperative More commands and protection guides reach the targeted preview 
   assert.match(previewSource, /commandType === 'resetViewport'/);
 });
 
+// Rule: open trades (positions) are passed down to every second pane. Each pane builds its trade
+// lines from its own symbol and its own live bid/ask (sell/buy) prices, and shows them.
 test('persisted positions reach every matching-symbol auxiliary pane with its local quote', () => {
   assert.match(screenSource, /<ChartWindowsLayout[\s\S]*positions=\{positions\}/);
   assert.match(layoutSource, /<AuxiliaryChartPane[\s\S]*positions=\{positions\}/);
@@ -65,6 +93,9 @@ test('persisted positions reach every matching-symbol auxiliary pane with its lo
   );
 });
 
+// Rule: when the user moves to another pane that shows the same chart, the controller waits one
+// screen frame before it confirms the toolbar target. This lets the new pane finish its update so
+// the toolbar does not read old state.
 test('same-context pane promotion waits one frame before reading pane-local menu state', () => {
   assert.match(controllerSource, /const confirmToolbarTargetAfterPaneCommit/);
   assert.match(
@@ -73,7 +104,11 @@ test('same-context pane promotion waits one frame before reading pane-local menu
   );
 });
 
+// Rule: a tap that selects the pane which is already active does nothing. Selecting a pane never
+// closes the timeframe picker, the action menu or the trade panel. A repeated selection while a
+// change is still waiting is ignored. So a late tap cannot cancel what the user just opened.
 test('a delayed single tap cannot dismiss or replace an immediate toolbar action', () => {
+  // Cut out the pane selection handler from the chart screen.
   const selectionStart = screenSource.indexOf(
     'const handleSelectChartWindowPane = useCallback',
   );
@@ -91,6 +126,8 @@ test('a delayed single tap cannot dismiss or replace an immediate toolbar action
   );
 });
 
+// Rule: undo / redo use the per-pane drawing history, the zoom tool resets only the target pane,
+// and the chart restores the chosen drawing tool after loading saved drawings.
 test('split drawing undo redo zoom and tool restoration are pane aware', () => {
   assert.match(historySource, /getChartWindowDrawingHistoryKey/);
   assert.match(historySource, /undoChartWindowDrawingHistory/);
@@ -107,6 +144,8 @@ test('split drawing undo redo zoom and tool restoration are pane aware', () => {
   );
 });
 
+// Rule: removing the symbol from favorites removes it on the phone, and also from the server
+// watchlist when the user is logged in.
 test('Remove from favorites updates both local and authenticated server state', () => {
   assert.match(screenSource, /removeQuoteSymbol\(chartSymbol\)/);
   assert.match(screenSource, /if \(isLoggedIn\) \{[\s\S]*removeServerWatchlistSymbol\(chartSymbol\)/);

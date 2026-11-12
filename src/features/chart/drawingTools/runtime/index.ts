@@ -1,3 +1,18 @@
+// =============================================================================
+// FILE: index.ts
+//
+// Collects the chart-side code of every drawing tool. Each runtime file in this folder holds one
+// tool's script as text. Those scripts run inside the chart WebView (a small built-in browser that
+// draws the chart with the Lightweight Charts library), not in the app itself. This file:
+// 1. imports and re-exports every tool's runtime entry;
+// 2. lists them all in one array, in a fixed order;
+// 3. joins all their scripts into one long script text.
+// plugins/enhancedDrawingToolsString.ts pastes that joined text into the chart drawing engine,
+// right after the shared helpers (BaseTool, BoxTool, LabelTool and others). There each script
+// registers its tool with the engine, so the engine can create it when the user picks the tool.
+// =============================================================================
+
+// The shape of one runtime entry (tool id + script), and every tool's runtime entry.
 import type { EnhancedDrawingToolRuntime } from '../types';
 import { arrowMarkerEnhancedDrawingToolRuntime } from './arrowMarkerRuntime';
 import { crosshairEnhancedDrawingToolRuntime } from './crosshairRuntime';
@@ -27,6 +42,7 @@ import { trendLineEnhancedDrawingToolRuntime } from './trendLineRuntime';
 import { verticalLineEnhancedDrawingToolRuntime } from './verticalLineRuntime';
 import { xabcdEnhancedDrawingToolRuntime } from './xabcdRuntime';
 
+// Re-export every entry so the drawing tools index file can offer them to the rest of the app.
 export { arrowMarkerEnhancedDrawingToolRuntime } from './arrowMarkerRuntime';
 export { crosshairEnhancedDrawingToolRuntime } from './crosshairRuntime';
 export { ellipseEnhancedDrawingToolRuntime } from './ellipseRuntime';
@@ -55,6 +71,11 @@ export { trendLineEnhancedDrawingToolRuntime } from './trendLineRuntime';
 export { verticalLineEnhancedDrawingToolRuntime } from './verticalLineRuntime';
 export { xabcdEnhancedDrawingToolRuntime } from './xabcdRuntime';
 
+/**
+ * All tool scripts, in the order they are joined. Scripts may use each other's helpers (for
+ * example the extended line uses the trend line's drawing code), because they all end up in one
+ * script inside the WebView.
+ */
 export const ENHANCED_DRAWING_TOOL_RUNTIMES: EnhancedDrawingToolRuntime[] = [
   crosshairEnhancedDrawingToolRuntime,
   trendLineEnhancedDrawingToolRuntime,
@@ -85,7 +106,11 @@ export const ENHANCED_DRAWING_TOOL_RUNTIMES: EnhancedDrawingToolRuntime[] = [
   measureRangeEnhancedDrawingToolRuntime,
 ];
 
+/**
+ * All tool scripts joined into one text, one after another.
+ */
 export const ENHANCED_DRAWING_TOOLS_RUNTIME_JS = ENHANCED_DRAWING_TOOL_RUNTIMES
   .map((runtime) => runtime.script)
+  // Skip empty scripts (the crosshair has none).
   .filter((script) => script.trim().length > 0)
   .join('\n');

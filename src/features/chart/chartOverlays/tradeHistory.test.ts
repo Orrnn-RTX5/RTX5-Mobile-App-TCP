@@ -1,3 +1,27 @@
+// =============================================================================
+// FILE: tradeHistory.test.ts
+//
+// Tests for tradeHistory.ts, which draws the user's past trades on the chart: an arrow where a
+// trade was opened, an arrow where it was closed, and a thin connector line between them. Data
+// sources, from best to fallback:
+// - deals: single executed buys or sells from the server ("entry in" opens, "entry out" closes),
+//   linked to their position by a position ticket (the position's id number);
+// - closed positions: one row per closed trade, used when deals are missing or late;
+// - open positions: give the entry arrow while the deal history has not arrived yet.
+// How it checks: it runs the real builder with small hand-made deals, closed positions and
+// candles, and compares the markers (arrows) and connector segments exactly. Rules protected here:
+// - arrows sit at the exact trade price, on the candle that contains the trade time;
+// - arrow shape and color follow the side of each execution; the connector uses the opening side;
+// - the entry arrow stays the same when the trade closes;
+// - deals win over fallbacks without duplicates, and broker symbol suffixes still match;
+// - partial closes are matched first-in first-out (FIFO) when no ticket links them;
+// - times in seconds, milliseconds, microseconds or nanoseconds all work;
+// - an event outside the loaded candles is not drawn at the chart edge;
+// - non-trade rows, other symbols and incomplete rows are skipped.
+// =============================================================================
+
+// Test tools, the deal and closed position types, timeframe helpers, the candle type and the
+// builder under test.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Deal } from '../../../api/deals';
@@ -10,10 +34,12 @@ import {
 import type { ChartOverlayCandle } from './types';
 import { buildChartTradeHistoryOverlay } from './tradeHistory';
 
+// A base time in seconds (a whole minute), plus fixed buy and sell colors.
 const BASE = 1_800_000_000;
 const BUY_COLOR = '#2563EB';
 const SELL_COLOR = '#EF4444';
 
+// Helper: a candle at the given time. The prices do not matter for these tests.
 const candle = (time: number): ChartOverlayCandle => ({
   time,
   open: 1.1,
@@ -22,6 +48,8 @@ const candle = (time: number): ChartOverlayCandle => ({
   close: 1.15,
 });
 
+// Helper: a sample deal (by default an EURUSD buy that opens position 100, five seconds after the
+// base time). Each test changes only the fields it needs.
 const deal = (overrides: Partial<Deal>): Deal => ({
   ticket: 1,
   order_ticket: 1,
@@ -42,6 +70,8 @@ const deal = (overrides: Partial<Deal>): Deal => ({
   ...overrides,
 });
 
+// Helper: a sample closed EURUSD buy (position 100) opened in the first minute and closed in the
+// second, with a profit.
 const closedPosition = (overrides: Partial<ClosedPosition>): ClosedPosition => ({
   ticket: 100,
   account_login: 200156,
@@ -58,6 +88,8 @@ const closedPosition = (overrides: Partial<ClosedPosition>): ClosedPosition => (
   ...overrides,
 });
 
+// Helper: run the builder on an M1 EURUSD chart with three one-minute candles and no trades. Each
+// test passes only what it changes.
 const build = (
   overrides: Partial<Parameters<typeof buildChartTradeHistoryOverlay>[0]> = {},
 ) => buildChartTradeHistoryOverlay({
@@ -71,9 +103,11 @@ const build = (
   ...overrides,
 });
 
+// A buy opened and then closed by a sell. "Atomic" means it comes from single deal records.
 test('atomic buy deal uses exact prices, execution-side arrows, and opening-side segment color', () => {
   const result = build({
     deals: [
+      // The closing deal's time is given in milliseconds on purpose, to show it is understood too.
       deal({ ticket: 11, position_ticket: 501, time: BASE + 5, price: 1.10101 }),
       deal({
         ticket: 12,
@@ -86,6 +120,8 @@ test('atomic buy deal uses exact prices, execution-side arrows, and opening-side
     ],
   });
 
+  // Entry: buy-colored up arrow below the price on the first candle. Exit: sell-colored down arrow
+  // above the price on the third candle. Both at the exact deal prices.
   assert.deepEqual(result.markers, [
     {
       id: 'trade-history-open-deal-11',
@@ -106,6 +142,7 @@ test('atomic buy deal uses exact prices, execution-side arrows, and opening-side
       size: 2,
     },
   ]);
+  // One thin connector from entry to exit, in the buy color (the side that opened the trade).
   assert.deepEqual(result.tradeHistorySegments, [{
     id: 'trade-history-segment-deal-11-deal-12',
     fromTime: BASE,
@@ -117,6 +154,8 @@ test('atomic buy deal uses exact prices, execution-side arrows, and opening-side
   }]);
 });
 
+// While a sell is open, only its entry arrow is drawn. When it closes, that same arrow stays
+// exactly as it was, and an exit arrow and a connector are added.
 test('an entry arrow appears before close, then remains while close arrow and connector are added', () => {
   const openingDeal = deal({
     ticket: 13,
@@ -126,6 +165,7 @@ test('an entry arrow appears before close, then remains while close arrow and co
     time: BASE + 5,
     price: 1.1042,
   });
+  // Open only: one sell-colored down arrow above the price, no connector.
   const opened = build({ deals: [openingDeal] });
 
   assert.equal(opened.markers.length, 1);
@@ -140,6 +180,7 @@ test('an entry arrow appears before close, then remains while close arrow and co
     size: 2,
   });
 
+  // After the closing buy deal arrives: two arrows and one thin connector.
   const closed = build({
     deals: [
       openingDeal,
@@ -165,11 +206,15 @@ test('an entry arrow appears before close, then remains while close arrow and co
   assert.equal(closed.tradeHistorySegments[0].lineWidth, 1);
 });
 
+// For every timeframe (M1 to MN), an open trade gives one arrow on its candle, and a closed one
+// gives two arrows (the exit on the next candle) and one connector.
 test('still-open and completed trades map correctly on every supported timeframe', () => {
   SUPPORTED_TIMEFRAMES.forEach((timeframe, index) => {
+    // Pick a candle start for this timeframe and the start of the next candle.
     const bucketStart = getBucketStart(BASE + index * 12_345, timeframe);
     assert.notEqual(bucketStart, null, timeframe);
     const nextBucketStart = getExpectedNextCandleTime(bucketStart!, timeframe);
+    // A buy deal just after the first candle opens and a sell deal just after the next one opens.
     const openExecution = deal({
       ticket: 100 + index * 2,
       position_ticket: 700 + index,
@@ -189,11 +234,13 @@ test('still-open and completed trades map correctly on every supported timeframe
       candles: [candle(bucketStart!), candle(nextBucketStart)],
     };
 
+    // Open only: one arrow on the first candle and no connector.
     const opened = build({ ...timeframeInput, deals: [openExecution] });
     assert.equal(opened.markers.length, 1, `${timeframe} open arrow`);
     assert.equal(opened.markers[0].time, bucketStart, `${timeframe} open candle`);
     assert.equal(opened.tradeHistorySegments.length, 0, `${timeframe} open connector`);
 
+    // Closed: two arrows, the exit on the next candle, and one connector.
     const closed = build({ ...timeframeInput, deals: [openExecution, closeExecution] });
     assert.equal(closed.markers.length, 2, `${timeframe} completed arrows`);
     assert.equal(
@@ -205,6 +252,8 @@ test('still-open and completed trades map correctly on every supported timeframe
   });
 });
 
+// Right after a trade is opened, the deal history may not have the deal yet. The open position
+// (here with a broker suffix) already gives the entry arrow.
 test('currently-open position supplies the entry arrow while deal history is still delayed', () => {
   const result = build({
     openPositions: [{
@@ -224,6 +273,8 @@ test('currently-open position supplies the entry arrow while deal history is sti
   assert.deepEqual(result.tradeHistorySegments, []);
 });
 
+// When both the open position and its opening deal are known, only the deal's arrow is drawn, not
+// two arrows.
 test('atomic opening deal replaces the matching open-position fallback without duplication', () => {
   const result = build({
     openPositions: [{
@@ -248,6 +299,8 @@ test('atomic opening deal replaces the matching open-position fallback without d
   assert.equal(result.markers[0].id, 'trade-history-open-deal-15');
 });
 
+// The position was open (arrow from the open position). Then only the close deal arrives. The
+// original entry arrow must stay, and the connector joins it to the exit.
 test('retained opening stays visible and connects when only the close deal has arrived', () => {
   const retainedOpening = {
     id: '505',
@@ -270,6 +323,7 @@ test('retained opening stays visible and connects when only the close deal has a
     })],
   });
 
+  // The entry arrow is unchanged, and the connector goes from the entry price to the exit price.
   const openingMarker = whileOpen.markers[0];
   assert.equal(whileOpen.markers.length, 1);
   assert.deepEqual(
@@ -283,6 +337,8 @@ test('retained opening stays visible and connects when only the close deal has a
   assert.equal(afterClose.tradeHistorySegments[0].toPrice, 1.106);
 });
 
+// A sell opened and closed within the same minute: both ends of the connector are on that one
+// candle. The connector is in the sell color; entry is a down arrow, exit an up arrow.
 test('sell entry and buy exit in the same candle share one candle time', () => {
   const result = build({
     deals: [
@@ -313,10 +369,13 @@ test('sell entry and buy exit in the same candle share one candle time', () => {
   assert.equal(result.markers.find((marker) => marker.id.endsWith('22'))?.shape, 'arrowUp');
 });
 
+// The same trade is known from deals and from a closed position row. Only the deal arrows are
+// drawn. The symbols are written in several broker styles and still match the chart.
 test('atomic deal pair takes precedence over the matching closed-position fallback', () => {
   const result = build({
     chartSymbol: ' EUR/USD.pro ',
     deals: [
+      // The close uses the short action and entry names ("sell", "out"), which are also accepted.
       deal({ ticket: 31, position_ticket: 701, symbol: 'EURUSDm' }),
       deal({
         ticket: 32,
@@ -336,6 +395,7 @@ test('atomic deal pair takes precedence over the matching closed-position fallba
   assert.ok(result.markers.every((marker) => marker.id.includes('deal-')));
 });
 
+// Index and oil symbols with a broker suffix (US30m, GER40m, USOILm) match their chart symbol.
 test('broker suffix matching covers short index and commodity symbols', () => {
   const symbolCases = [
     ['US30', 'US30m'],
@@ -343,6 +403,7 @@ test('broker suffix matching covers short index and commodity symbols', () => {
     ['USOIL', 'USOILm'],
   ] as const;
 
+  // For each symbol: an open and a close deal give two arrows and one connector.
   symbolCases.forEach(([chartSymbol, brokerSymbol], index) => {
     const positionTicket = 750 + index;
     const result = build({
@@ -370,6 +431,8 @@ test('broker suffix matching covers short index and commodity symbols', () => {
   });
 });
 
+// Currency, gold, crypto, index and oil symbols with many suffix styles all match. The matching
+// does not depend on a fixed list of currency pairs.
 test('still-open arrows are symbol-scoped without a forex-only instrument list', () => {
   const symbolCases = [
     ['EURUSD', 'EURUSDm'],
@@ -380,6 +443,7 @@ test('still-open arrows are symbol-scoped without a forex-only instrument list',
     ['USOIL', 'USOILstd'],
   ] as const;
 
+  // For each symbol: one opening deal gives one arrow and no connector.
   symbolCases.forEach(([chartSymbol, brokerSymbol], index) => {
     const result = build({
       chartSymbol,
@@ -394,6 +458,8 @@ test('still-open arrows are symbol-scoped without a forex-only instrument list',
   });
 });
 
+// Deals without tickets: two buys (0.4 and 0.6 lots) and two partial sells (0.5 each). Exits are
+// matched to entries in time order (first in, first out), splitting where needed.
 test('no-ticket partial exits consume same-symbol opening lots in deterministic FIFO order', () => {
   const inputDeals = [
     deal({ ticket: 0, position_ticket: 0, volume: 0.4, time: BASE + 1, price: 1.11 }),
@@ -418,10 +484,13 @@ test('no-ticket partial exits consume same-symbol opening lots in deterministic 
     }),
   ];
 
+  // The input order must not matter: reversed input gives the same result.
   const forward = build({ deals: inputDeals });
   const reversed = build({ deals: [...inputDeals].reverse() });
 
   assert.deepEqual(reversed, forward);
+  // Four arrows (one per deal) and three connectors: the first exit closes 0.4 of the first buy
+  // and 0.1 of the second; the second exit closes the rest of the second buy.
   assert.equal(forward.markers.length, 4, 'each execution gets one marker despite split matching');
   assert.equal(forward.tradeHistorySegments.length, 3);
   assert.deepEqual(
@@ -430,6 +499,8 @@ test('no-ticket partial exits consume same-symbol opening lots in deterministic 
   );
 });
 
+// When deals carry position tickets, exits join their own position, even if a time-order match
+// would pair them differently.
 test('position ticket matching wins over global FIFO matching', () => {
   const result = build({
     deals: [
@@ -454,12 +525,15 @@ test('position ticket matching wins over global FIFO matching', () => {
     ],
   });
 
+  // Position 801 goes from 1.11 to 1.14, position 802 from 1.12 to 1.13.
   assert.deepEqual(
     result.tradeHistorySegments.map((segment) => [segment.fromPrice, segment.toPrice]),
     [[1.11, 1.14], [1.12, 1.13]],
   );
 });
 
+// MT5 (the MetaTrader 5 trading server) has a "close by" exit, where one position closes another.
+// Its entry name is also understood as an exit, with the exact closing price.
 test('MT5 close-by exit aliases still produce the exact closing arrow', () => {
   const result = build({
     deals: [
@@ -479,6 +553,8 @@ test('MT5 close-by exit aliases still produce the exact closing arrow', () => {
   assert.equal(result.markers.find((marker) => marker.id.endsWith('442'))?.price, 1.13);
 });
 
+// The deal feed shows only a partial exit (half the lots). The closed position row fills in the
+// rest: two exit arrows and two connectors, but still only one entry arrow.
 test('closed fallback completes a position when the atomic deal feed has only a partial exit', () => {
   const result = build({
     deals: [
@@ -511,6 +587,8 @@ test('closed fallback completes a position when the atomic deal feed has only a 
   assert.equal(result.markers.filter((marker) => marker.id.includes('close')).length, 2);
 });
 
+// Two different positions opened at the same second and price (one from deals, one from a closed
+// row) are not merged: each keeps its own entry arrow and connector.
 test('different tickets opened at the same second and price keep separate opening arrows', () => {
   const result = build({
     deals: [
@@ -537,6 +615,8 @@ test('different tickets opened at the same second and price keep separate openin
   assert.equal(result.tradeHistorySegments.length, 2);
 });
 
+// One sell position closed in two parts gives two closed rows with the same ticket. It must give
+// one entry arrow, two exit arrows and two connectors, all in the sell color.
 test('closed positions provide exact fallback arrows and one opening arrow for partial-close rows', () => {
   const result = build({
     closedPositions: [
@@ -565,14 +645,17 @@ test('closed positions provide exact fallback arrows and one opening arrow for p
   assert.equal(result.markers.filter((marker) => marker.id.includes('closed-close')).length, 2);
   assert.equal(result.tradeHistorySegments.length, 2);
   assert.ok(result.tradeHistorySegments.every((segment) => segment.color === SELL_COLOR));
+  // The sell entry arrow points down, sits above the price, at the exact entry price.
   const opening = result.markers.find((marker) => marker.id.includes('closed-open'));
   assert.equal(opening?.shape, 'arrowDown');
   assert.equal(opening?.position, 'atPriceTop');
   assert.equal(opening?.price, 1.15);
 });
 
+// Servers send times in different units. All four units must land on the right candle.
 test('seconds, milliseconds, microseconds, and nanoseconds normalize to loaded candle seconds', () => {
   const multipliers = [1, 1_000, 1_000_000, 1_000_000_000];
+  // Each unit gets its own candle and a closed trade inside it.
   multipliers.forEach((multiplier, index) => {
     const offset = index * 60;
     const result = build({
@@ -589,6 +672,8 @@ test('seconds, milliseconds, microseconds, and nanoseconds normalize to loaded c
   });
 });
 
+// A trade is placed on the candle that contains its time. A trade from before the first loaded
+// candle is not drawn at all (it is not moved to a later candle).
 test('events align only to a loaded containing candle and never to a later candle', () => {
   const contained = build({
     candles: [candle(BASE + 5)],
@@ -603,6 +688,8 @@ test('events align only to a loaded containing candle and never to a later candl
   assert.deepEqual(futureOnly, { markers: [], tradeHistorySegments: [] });
 });
 
+// Some brokers start their candles at shifted times (here 5 seconds for M1, 5 hours for D1). A
+// trade is placed on the broker candle that really contains it, not on the standard slot.
 test('shifted broker candles contain executions across canonical M1 and D1 boundaries', () => {
   const shiftedM1 = build({
     candles: [candle(BASE + 5), candle(BASE + 65)],
@@ -614,6 +701,7 @@ test('shifted broker candles contain executions across canonical M1 and D1 bound
   assert.equal(shiftedM1.tradeHistorySegments[0]?.fromTime, BASE + 5);
   assert.equal(shiftedM1.tradeHistorySegments[0]?.toTime, BASE + 5);
 
+  // D1 case: the trade opens and closes inside the same shifted day candle.
   const day = 24 * 60 * 60;
   const shiftedD1 = build({
     chartTimeframe: 'D1',
@@ -627,11 +715,13 @@ test('shifted broker candles contain executions across canonical M1 and D1 bound
   assert.equal(shiftedD1.tradeHistorySegments[0]?.toTime, BASE + 5 * 60 * 60);
 });
 
+// Monthly candles use real calendar months, and a broker time shift is respected.
 test('monthly tail candle uses its real calendar boundary and preserves broker offset', () => {
   const januaryStart = Date.UTC(2026, 0, 1) / 1_000;
   const februaryStart = Date.UTC(2026, 1, 1) / 1_000;
   const marchStart = Date.UTC(2026, 2, 1) / 1_000;
 
+  // A trade on 31 January belongs to the January candle.
   const january31 = build({
     chartTimeframe: 'MN',
     candles: [candle(januaryStart)],
@@ -644,6 +734,7 @@ test('monthly tail candle uses its real calendar boundary and preserves broker o
   assert.equal(january31.markers.length, 2);
   assert.equal(january31.tradeHistorySegments[0]?.fromTime, januaryStart);
 
+  // A trade in March is not drawn on the February candle (it is past its end).
   const afterFebruary = build({
     chartTimeframe: 'MN',
     candles: [candle(februaryStart)],
@@ -655,6 +746,8 @@ test('monthly tail candle uses its real calendar boundary and preserves broker o
   });
   assert.deepEqual(afterFebruary, { markers: [], tradeHistorySegments: [] });
 
+  // The broker's January candle starts 5 hours late. A trade 4 hours after the standard start of
+  // February is still inside that shifted January candle.
   const fiveHourBrokerShift = 5 * 60 * 60;
   const fourHourBrokerOffset = 4 * 60 * 60;
   const shiftedJanuary = build({
@@ -676,6 +769,8 @@ test('monthly tail candle uses its real calendar boundary and preserves broker o
   );
 });
 
+// The entry time is before the first loaded candle. Its arrow is not drawn at the chart's left
+// edge; only the exit arrow is drawn, with no connector.
 test('an endpoint outside the loaded candle range is not snapped to the chart edge', () => {
   const result = build({
     candles: [candle(BASE + 60), candle(BASE + 120)],
@@ -697,6 +792,8 @@ test('an endpoint outside the loaded candle range is not snapped to the chart ed
   assert.equal(result.tradeHistorySegments.length, 0);
 });
 
+// A balance deal (money in or out, not a trade), other symbols, a zero price, and closed rows
+// without a close price or close time all produce nothing.
 test('non-trade actions, incomplete close rows, and other symbols are skipped', () => {
   const result = build({
     deals: [
@@ -714,6 +811,7 @@ test('non-trade actions, incomplete close rows, and other symbols are skipped', 
   assert.deepEqual(result, { markers: [], tradeHistorySegments: [] });
 });
 
+// If a closed row has no close time, its last update time is used as the close time.
 test('closed-position fallback uses time_update when time_close is omitted', () => {
   const result = build({
     closedPositions: [closedPosition({
@@ -728,6 +826,7 @@ test('closed-position fallback uses time_update when time_close is omitted', () 
   assert.equal(result.tradeHistorySegments[0]?.toTime, BASE + 60);
 });
 
+// Some brokers send zero as "no value" (a sentinel). Zero is treated like a missing close time.
 test('closed-position fallback uses time_update when time_close is a broker sentinel', () => {
   const result = build({
     closedPositions: [closedPosition({
@@ -741,6 +840,7 @@ test('closed-position fallback uses time_update when time_close is a broker sent
   assert.equal(result.tradeHistorySegments[0]?.toTime, BASE + 60);
 });
 
+// If a closed row has no close price, its last current price is used as the exit price.
 test('closed-position fallback accepts terminal price_current when price_close is omitted', () => {
   const result = build({
     closedPositions: [closedPosition({
@@ -755,6 +855,8 @@ test('closed-position fallback accepts terminal price_current when price_close i
   assert.equal(result.tradeHistorySegments[0]?.toPrice, 1.2345);
 });
 
+// Twelve closed trades give 24 arrows and 12 connectors. An old limit of eight markers must not
+// come back.
 test('history is bounded by loaded candles but is not truncated to the legacy eight-marker limit', () => {
   const rows = Array.from({ length: 12 }, (_, index) => closedPosition({
     ticket: 2_000 + index,
@@ -769,6 +871,7 @@ test('history is bounded by loaded candles but is not truncated to the legacy ei
   assert.equal(result.tradeHistorySegments.length, 12);
 });
 
+// The same deals sent twice still give two arrows and one connector.
 test('duplicate atomic records do not duplicate markers or segments', () => {
   const opening = deal({ ticket: 71, position_ticket: 1201 });
   const closing = deal({
@@ -785,7 +888,11 @@ test('duplicate atomic records do not duplicate markers or segments', () => {
   assert.equal(result.tradeHistorySegments.length, 1);
 });
 
+// A trade closed a few seconds after the last loaded candle ended, before the next candle exists.
+// It must still be drawn on the last candle, and later deal records (newer server format "v3",
+// without position tickets) must not create duplicates.
 test('freshly closed trade on the live tail stays visible before next candle opens and reconciles cleanly when v3 deals arrive', () => {
+  // The open position as last seen, and the closed row that was added at once when it closed.
   const retainedOpening = {
     id: '1501',
     symbol: 'EURUSD',
@@ -808,6 +915,7 @@ test('freshly closed trade on the live tail stays visible before next candle ope
     time_update: BASE + 185,
   });
 
+  // Before deals arrive: two arrows, one connector, ending on the last loaded candle.
   const beforeDealsArrive = build({
     openPositions: [retainedOpening],
     closedPositions: [optimisticClosed],
@@ -817,6 +925,7 @@ test('freshly closed trade on the live tail stays visible before next candle ope
   assert.equal(beforeDealsArrive.tradeHistorySegments[0]?.fromTime, BASE + 60);
   assert.equal(beforeDealsArrive.tradeHistorySegments[0]?.toTime, BASE + 120);
 
+  // After deals arrive: still two arrows and one connector, now ending at the deal's exact price.
   // When v3 deals arrive (without position_ticket and with broker close time),
   // the trade stays visible and does not duplicate arrows or connector segments.
   const afterV3DealsArrive = build({

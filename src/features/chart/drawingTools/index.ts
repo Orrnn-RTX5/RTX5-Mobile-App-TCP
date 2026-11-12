@@ -1,3 +1,27 @@
+// =============================================================================
+// FILE: index.ts
+//
+// The main entry point of the drawing tools folder. Other code imports drawing tools from here.
+//
+// What it holds, in order:
+// 1. Imports of every tool and command entry (one small file each in this folder).
+// 2. Re-exports, so callers can import any tool, type or chart-side runtime from this one place.
+// 3. Tool lists: the short list for the left drawing toolbar, the full list for the Drawing Tools
+//    sheet, and the list of all commands.
+// 4. The groups of buttons shown in the left drawing toolbar.
+// 5. A table that links every command name to the function that runs it.
+// 6. Builders for two menus (action sheets) on the chart screen:
+//    - the full Drawing Tools sheet: undo/redo, then all drawing tools, then utility commands;
+//    - the quick actions sheet, opened by double-tapping empty chart space while drawings exist:
+//      only commands that manage existing drawings.
+//
+// Words used: a "selectable" tool is one the user picks and then draws with; a "command" runs once
+// on tap (undo, lock all...). The real drawing code runs inside the chart WebView (a small
+// built-in browser) and lives in the runtime folder. Used by the chart screen and the chart
+// drawing toolbar component.
+// =============================================================================
+
+// Every tool and command entry, one per file, plus the shared types and the label helper.
 import { arrowMarkerDrawingTool } from './arrowMarkerTool';
 import { clearDrawingsDrawingToolAction } from './clearDrawingsTool';
 import { crosshairDrawingTool } from './crosshairTool';
@@ -51,6 +75,7 @@ import type {
 } from './types';
 import { resolveDrawingToolCommandLabel } from './types';
 
+// Re-export the shared types and helpers so callers need only this one import path.
 export type {
   DrawingToolCommandHandlers,
   DrawingToolCommandDefinition,
@@ -65,11 +90,13 @@ export type {
   SelectableDrawingToolDefinition,
 } from './types';
 export { resolveDrawingToolCommandLabel } from './types';
+// The builder for the menu of one selected drawing.
 export {
   createSelectedDrawingActionSheetActions,
 } from './selectedDrawingActionSheet';
 export type { SelectedDrawingActionSheetConfig } from './selectedDrawingActionSheet';
 
+// Re-export every single tool and command entry.
 export { arrowMarkerDrawingTool } from './arrowMarkerTool';
 export { clearDrawingsDrawingToolAction } from './clearDrawingsTool';
 export { crosshairDrawingTool } from './crosshairTool';
@@ -111,6 +138,8 @@ export { unlockAllDrawingsToolAction } from './unlockAllDrawingsTool';
 export { verticalLineDrawingTool } from './verticalLineTool';
 export { xabcdDrawingTool } from './xabcdTool';
 export { zoomToFitDrawingToolAction } from './zoomToFitTool';
+// Re-export the chart-side code of every tool (runs inside the chart WebView), and the joined
+// script that holds all of it.
 export {
   arrowMarkerEnhancedDrawingToolRuntime,
   crosshairEnhancedDrawingToolRuntime,
@@ -143,6 +172,10 @@ export {
   xabcdEnhancedDrawingToolRuntime,
 } from './runtime';
 
+/**
+ * The main drawing tools, in display order. They appear in the left drawing toolbar and at the top
+ * of the tool part of the Drawing Tools sheet.
+ */
 export const DRAWING_TOOL_OPTIONS: SelectableDrawingToolDefinition[] = [
   crosshairDrawingTool,
   trendLineDrawingTool,
@@ -154,6 +187,9 @@ export const DRAWING_TOOL_OPTIONS: SelectableDrawingToolDefinition[] = [
   longPositionDrawingTool,
 ];
 
+/**
+ * All drawing tools in the Drawing Tools sheet: the main tools first, then the extra ones.
+ */
 export const DRAWING_SHEET_OPTIONS: SelectableDrawingToolDefinition[] = [
   ...DRAWING_TOOL_OPTIONS,
   horizontalLineDrawingTool,
@@ -177,6 +213,9 @@ export const DRAWING_SHEET_OPTIONS: SelectableDrawingToolDefinition[] = [
   measureRangeDrawingTool,
 ];
 
+/**
+ * Every command, in the order the menus show them.
+ */
 export const DRAWING_TOOL_COMMANDS: DrawingToolCommandDefinition[] = [
   undoDrawingToolAction,
   redoDrawingToolAction,
@@ -194,7 +233,9 @@ export const DRAWING_TOOL_COMMANDS: DrawingToolCommandDefinition[] = [
   clearDrawingsDrawingToolAction,
 ];
 
+// Commands shown at the top of the Drawing Tools sheet: undo and redo.
 const HISTORY_COMMAND_KEYS = new Set<DrawingToolCommandKey>(['undoDrawing', 'redoDrawing']);
+// Commands shown at the bottom of the Drawing Tools sheet.
 // The classic Drawing Tools sheet keeps its original roster and order; the
 // selection-management commands are reachable through the double-tap quick
 // menu on the chart instead.
@@ -207,11 +248,16 @@ const CLASSIC_UTILITY_COMMAND_KEYS = new Set<DrawingToolCommandKey>([
   'clearDrawings',
 ]);
 
+/**
+ * The buttons of the left drawing toolbar on the chart, in groups. A thin line separates groups.
+ */
 export const DRAWING_TOOL_SIDEBAR_GROUPS: DrawingToolSidebarGroup[] = [
+  // Group 1: the main drawing tools.
   {
     key: 'main-tools',
     entries: DRAWING_TOOL_OPTIONS.map((definition) => ({ kind: 'selectable', definition })),
   },
+  // Group 2: undo and redo.
   {
     key: 'history',
     entries: [
@@ -219,6 +265,7 @@ export const DRAWING_TOOL_SIDEBAR_GROUPS: DrawingToolSidebarGroup[] = [
       { kind: 'command', definition: redoDrawingToolAction },
     ],
   },
+  // Group 3: the measure tool, zoom to fit and magnet mode.
   {
     key: 'measure-and-zoom',
     entries: [
@@ -227,6 +274,7 @@ export const DRAWING_TOOL_SIDEBAR_GROUPS: DrawingToolSidebarGroup[] = [
       { kind: 'command', definition: magnetModeDrawingToolAction },
     ],
   },
+  // Group 4: switches that change how drawings behave (stay in drawing mode, lock all, hide all).
   {
     key: 'drawing-state',
     entries: [
@@ -235,6 +283,7 @@ export const DRAWING_TOOL_SIDEBAR_GROUPS: DrawingToolSidebarGroup[] = [
       { kind: 'command', definition: hideAllDrawingsDrawingToolAction },
     ],
   },
+  // Group 5: delete all drawings, kept apart at the end because it is destructive.
   {
     key: 'destructive',
     entries: [
@@ -243,6 +292,8 @@ export const DRAWING_TOOL_SIDEBAR_GROUPS: DrawingToolSidebarGroup[] = [
   },
 ];
 
+// The functions the caller must or may give, one per command. Some are optional because not every
+// screen offers every command.
 type DrawingToolCommandHandlerConfig = Pick<
   DrawingToolsActionSheetConfig,
   | 'onClearDrawings'
@@ -261,13 +312,16 @@ type DrawingToolCommandHandlerConfig = Pick<
   | 'onZoomTool'
 >;
 
+// A function that does nothing, used when the caller gave no handler for a command.
 const noopDrawingToolCommand = () => undefined;
 
+// Builds the table that links every command name to the function that runs it.
 function createDrawingToolCommandHandlers(
   config: DrawingToolCommandHandlerConfig,
 ): DrawingToolCommandHandlers {
   return {
     clearDrawings: config.onClearDrawings,
+    // Commands for a selected drawing do nothing when the caller did not give a handler.
     deleteSelectedDrawing: config.onDeleteSelectedDrawing ?? noopDrawingToolCommand,
     hideAllDrawings: config.onToggleHide,
     hideSelectedDrawing: config.onHideSelectedDrawing ?? noopDrawingToolCommand,
@@ -275,6 +329,8 @@ function createDrawingToolCommandHandlers(
     lockSelectedDrawing: config.onToggleSelectedDrawingLock ?? noopDrawingToolCommand,
     redoDrawing: config.onRedoDrawing,
     selectDrawing: config.onSelectDrawingMode ?? noopDrawingToolCommand,
+    // "Show all" and "Unlock all" fall back to the hide-all and lock-all switches when the caller
+    // has no special handler for them.
     showAllDrawings: config.onShowAllDrawings ?? config.onToggleHide,
     stayInDrawingMode: config.onToggleStickyMode,
     toggleMagnetMode: config.onToggleMagnetMode,
@@ -284,17 +340,27 @@ function createDrawingToolCommandHandlers(
   };
 }
 
+/**
+ * Public version of the handler table builder, used by the left drawing toolbar.
+ */
 export function createDrawingToolsCommandHandlers(
   config: DrawingToolCommandHandlerConfig,
 ): DrawingToolCommandHandlers {
   return createDrawingToolCommandHandlers(config);
 }
 
+/**
+ * Builds the rows of the full Drawing Tools sheet: undo and redo first, then every drawing tool,
+ * then the utility commands (zoom, magnet, stay in drawing mode, lock all, hide all, delete all).
+ */
 export function createDrawingToolsActionSheetActions(
   config: DrawingToolsActionSheetConfig,
 ): DrawingToolsActionSheetAction[] {
+  // Grey icons and red icons for dangerous rows, unless the caller gives other colors.
   const iconColor = config.iconColor ?? '#64748B';
   const dangerIconColor = config.dangerIconColor ?? '#DC2626';
+  // Copy only the drawing state out of the settings. Commands use it to pick their label and to
+  // decide if they are greyed out.
   const commandState: DrawingToolsCommandState = {
     canRedoDrawing: config.canRedoDrawing,
     canUndoDrawing: config.canUndoDrawing,
@@ -308,7 +374,10 @@ export function createDrawingToolsActionSheetActions(
     selectedDrawingLocked: config.selectedDrawingLocked,
     stickyDrawingMode: config.stickyDrawingMode,
   };
+  // Which function each command runs.
   const commandHandlers = createDrawingToolCommandHandlers(config);
+  // Turns one command into a menu row: red when dangerous, greyed out when the command says so,
+  // with its icon, its current label and its handler.
   const buildCommandAction = (definition: DrawingToolCommandDefinition): DrawingToolsActionSheetAction => ({
     danger: definition.danger,
     disabled: definition.isDisabled ? definition.isDisabled(commandState) === true : undefined,
@@ -316,6 +385,7 @@ export function createDrawingToolsActionSheetActions(
     label: resolveDrawingToolCommandLabel(definition, commandState),
     onPress: commandHandlers[definition.key],
   });
+  // Pick the undo/redo commands and the utility commands, keeping their list order.
   const historyCommands = DRAWING_TOOL_COMMANDS.filter(
     (definition) => HISTORY_COMMAND_KEYS.has(definition.key),
   );
@@ -323,8 +393,10 @@ export function createDrawingToolsActionSheetActions(
     (definition) => CLASSIC_UTILITY_COMMAND_KEYS.has(definition.key),
   );
 
+  // The final row order: undo/redo, all drawing tools, then utility commands.
   return [
     ...historyCommands.map(buildCommandAction),
+    // Each drawing tool row tells the chart screen which tool id was picked.
     ...DRAWING_SHEET_OPTIONS.map((definition) => ({
       icon: definition.renderIcon(iconColor),
       label: definition.actionLabel,
@@ -334,6 +406,7 @@ export function createDrawingToolsActionSheetActions(
   ];
 }
 
+// Commands offered in the quick actions sheet.
 // Drawing-management commands only — the shortcut sheet opened by
 // double-tapping empty chart space while at least one drawing exists. The
 // full Drawing Tools sheet (with the tool catalog) stays available as-is.
@@ -351,11 +424,17 @@ const QUICK_ACTION_COMMAND_KEYS = new Set<DrawingToolCommandKey>([
   'clearDrawings',
 ]);
 
+/**
+ * Builds the rows of the quick actions sheet. It holds only commands that manage existing drawings
+ * (undo, select, lock, hide, delete...), and leaves out rows that make no sense right now.
+ */
 export function createDrawingQuickActionsSheetActions(
   config: DrawingToolsActionSheetConfig,
 ): DrawingToolsActionSheetAction[] {
+  // Grey icons and red icons for dangerous rows, unless the caller gives other colors.
   const iconColor = config.iconColor ?? '#64748B';
   const dangerIconColor = config.dangerIconColor ?? '#DC2626';
+  // The current drawing state, used for labels, hiding and greying out rows.
   const commandState: DrawingToolsCommandState = {
     canRedoDrawing: config.canRedoDrawing,
     canUndoDrawing: config.canUndoDrawing,
@@ -369,10 +448,15 @@ export function createDrawingQuickActionsSheetActions(
     selectedDrawingLocked: config.selectedDrawingLocked,
     stickyDrawingMode: config.stickyDrawingMode,
   };
+  // Which function each command runs.
   const commandHandlers = createDrawingToolCommandHandlers(config);
+  // Keep only the quick-action commands...
   return DRAWING_TOOL_COMMANDS
     .filter((definition) => QUICK_ACTION_COMMAND_KEYS.has(definition.key))
+    // ...drop the ones that should be hidden now (for example "Show All" when nothing is
+    // hidden)...
     .filter((definition) => !definition.isVisible || definition.isVisible(commandState))
+    // ...and turn each one into a menu row.
     .map((definition) => ({
       danger: definition.danger,
       disabled: definition.isDisabled ? definition.isDisabled(commandState) === true : undefined,

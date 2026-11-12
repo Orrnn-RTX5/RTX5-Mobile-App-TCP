@@ -1,7 +1,52 @@
+// =============================================================================
+// FILE: trendLineRuntime.ts
+//
+// Drawing tool "Trend Line" (tool id "trendline"): a straight line between two points on the
+// chart. A finished line shows a small label with the price difference between its two ends (for
+// example "+0.0012"). The line can be stretched past its ends to the left, right or both.
+//
+// This file is only a JavaScript script stored in a text string. The script runs inside the chart
+// WebView (a small built-in browser that draws the chart with the Lightweight Charts library).
+// drawingTools/runtime/index.ts joins all tool scripts, and plugins/enhancedDrawingToolsString.ts
+// pastes them into the drawing engine. So the script can use the engine's shared helpers
+// (BaseTool, createLinePrimitive, clonePoints, formatDelta, isFiniteNumber).
+//
+// How the user places it: 2 points. The first tap (or finger down) sets the first point. A dashed
+// preview line follows the finger. A second tap, or lifting the finger after a drag, sets the
+// second point. Both points at the same time and price are ignored. Editing later (cursor mode):
+// drag either end to move that end, or drag the line to move it whole. The engine and the shared
+// line object handle this; this file adds nothing for it. What is saved: the 2 points (time +
+// price), the style (color, selected / hover color, width, line style, opacity, label colors) and
+// extendMode (none / left / right / both).
+//
+// Main parts of the script, in order:
+// - normalizeTrendLineExtendMode: keeps only the known extend values, otherwise "none".
+// - normalizeTrendLineStyle: fills in default style values (blue, 2 px, solid) and keeps numbers
+//   inside safe limits. A draft (the preview while drawing) is dashed and see-through.
+// - buildTrendLinePrimitiveOptions: turns a record into the options of the shared line object,
+//   including the price difference label (no label while drawing).
+// - createTrendLinePrimitive: builds the chart object with the shared createLinePrimitive.
+// - buildTrendLineRecord: builds the object that is saved for a finished line.
+// - TrendLineTool (startDrawing, stopDrawing, _resetDrawingSession, _startPreview, _handleClick,
+//   _handleMove, _completeTrendLine, remove): collects the 2 points, moves the preview, and hands
+//   the finished line to the engine (_completeDrawing). Only the preview changes while the finger
+//   moves; nothing is saved until the second point is set.
+// - registerEnhancedDrawingTool: registers the tool as "trendline" with the default name "Trend
+//   Line" and 2 required points. createPrimitiveFromRecord redraws a saved line.
+// =============================================================================
+
+// The shape every tool script follows: a tool id plus the script text.
 import type { EnhancedDrawingToolRuntime } from '../types';
 
+/**
+ * Script for the Trend Line drawing tool. It is collected by drawingTools/runtime/index.ts and
+ * runs inside the chart WebView, not in the app itself.
+ */
 export const trendLineEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
+  // Tool id. It is the same id the script registers, and the id saved with each drawing.
   tool: 'trendline',
+  // The JavaScript text sent to the WebView. Lines inside the text cannot hold comments (that
+  // would change what is sent), so the file header above explains its parts.
   script: `
   /**
    * Helper function: normalizeTrendLineExtendMode.

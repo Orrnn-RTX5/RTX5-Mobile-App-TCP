@@ -1,3 +1,21 @@
+// =============================================================================
+// FILE: chartTradeReceiptStackController.test.ts
+//
+// Tests the receipt stack controller of the chart. When the user taps Buy or Sell, each trade gets
+// a receipt row (a small bar: pending with a spinner, then confirmed, failed or unconfirmed). Many
+// fast taps make a stack of rows. The controller keeps that list and closes rows on timers.
+//
+// How it checks: it runs the real reducer (a function that takes the list and one event and
+// returns the new list) and the real controller with many sample events. For the timer tests it
+// swaps the global timer functions for fakes, so the test can fire each timer by hand. One test
+// also reads the controller source as text to make sure there is no size limit.
+//
+// Rules protected: no row is ever dropped by a limit; rows stay in tap order; each event changes
+// only its own row and keeps the other row objects the same; timers close only their own row and
+// are all cleared when the controller is thrown away.
+// =============================================================================
+
+// Test tools, the file reading helpers, and the controller, reducer and types under test.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -10,9 +28,11 @@ import {
   type ChartTradeReceiptSnapshot,
 } from './chartTradeReceiptStackController';
 
+// Number of fast trades for the stress tests, and one fixed fill time shared by all results.
 const RAPID_TRADE_COUNT = 100;
 const SHARED_EXECUTED_AT = '2026-08-08T12:34:56.789Z';
 
+// A "pending" event: a 0.01 lot Bitcoin (BTCUSD) sell just sent, with its queue id.
 const pendingEvent = (queueId: number): ChartTradeQueueEvent => ({
   queueId,
   status: 'pending',
@@ -21,6 +41,8 @@ const pendingEvent = (queueId: number): ChartTradeQueueEvent => ({
   volume: 0.01,
 });
 
+// One success result used for every confirmed trade. All use the same ticket on purpose, to prove
+// rows are matched by queue id and not by ticket.
 const sharedConfirmedFeedback: ChartTradeQueueFeedback = {
   visible: true,
   type: 'success',
@@ -33,12 +55,14 @@ const sharedConfirmedFeedback: ChartTradeQueueFeedback = {
   executionConfirmed: true,
 };
 
+// A "confirmed" event for a queue id, with the shared success result.
 const confirmedEvent = (queueId: number): ChartTradeQueueEvent => ({
   ...pendingEvent(queueId),
   status: 'confirmed',
   feedback: sharedConfirmedFeedback,
 });
 
+// Builds a list with the given number of pending rows, added one by one in tap order.
 const buildPendingSnapshot = (count = RAPID_TRADE_COUNT): ChartTradeReceiptSnapshot => {
   let snapshot: ChartTradeReceiptSnapshot = [];
   for (let queueId = 1; queueId <= count; queueId += 1) {
@@ -47,9 +71,12 @@ const buildPendingSnapshot = (count = RAPID_TRADE_COUNT): ChartTradeReceiptSnaps
   return snapshot;
 };
 
+// Returns just the queue ids of the rows, in order.
 const queueIds = (snapshot: ChartTradeReceiptSnapshot): number[] =>
   snapshot.map((entry) => entry.queueId);
 
+// Rule: 100 fast trades give 100 rows, all different, the first tap at the top and the newest at
+// the bottom.
 test('100 rapid pending trades are never truncated and remain in click order from top to bottom', () => {
   const snapshot = buildPendingSnapshot();
   const ids = queueIds(snapshot);
@@ -61,10 +88,13 @@ test('100 rapid pending trades are never truncated and remain in click order fro
   assert.deepEqual(ids, Array.from({ length: RAPID_TRADE_COUNT }, (_, index) => index + 1));
 });
 
+// Rule: results that arrive newest first still update the right rows, and the row order never
+// changes. Every row ends up confirmed with its own data.
 test('100 out-of-order confirmations settle by queue identity without changing click order', () => {
   let snapshot = buildPendingSnapshot();
   const originalOrder = queueIds(snapshot);
 
+  // Confirm from the last trade back to the first, checking the order after each step.
   for (let queueId = RAPID_TRADE_COUNT; queueId >= 1; queueId -= 1) {
     snapshot = reduceChartTradeReceiptStack(snapshot, confirmedEvent(queueId));
     assert.deepEqual(queueIds(snapshot), originalOrder, `confirmation ${queueId} must update its existing row`);
@@ -82,10 +112,14 @@ test('100 out-of-order confirmations settle by queue identity without changing c
   }
 });
 
+// Rule: closing three rows by hand removes only those three. The other 97 stay in order as the
+// very same objects, so their list items do not redraw.
 test('arbitrary dismissals remove only their queue IDs and leave the other 97 unchanged', () => {
   const controller = createChartTradeReceiptStackController();
   const dismissedIds = new Set([3, 51, 88]);
 
+  // Fill the controller with 100 rows, close three of them, and compare before and after. The
+  // controller is always thrown away at the end, even if a check fails.
   try {
     for (let queueId = 1; queueId <= RAPID_TRADE_COUNT; queueId += 1) {
       controller.applyEvent(pendingEvent(queueId));
@@ -112,6 +146,8 @@ test('arbitrary dismissals remove only their queue IDs and leave the other 97 un
   }
 });
 
+// Rule: a "cancelled" event (for example from an old login session) removes its row only, and the
+// other rows stay the same objects.
 test('cancelled removes exactly its pending receipt', () => {
   const before = buildPendingSnapshot(5);
   const cancelled = reduceChartTradeReceiptStack(before, {
@@ -130,8 +166,11 @@ test('cancelled removes exactly its pending receipt', () => {
   }
 });
 
+// Rule: a failed result and an unconfirmed result (sent, but no proof it was filled) each update
+// only their own row, keep the order, and leave the other rows untouched.
 test('failed and unconfirmed events update only their exact queue IDs', () => {
   const pending = buildPendingSnapshot(5);
+  // Sample error results: one refused by the broker, one not confirmed.
   const failedFeedback: ChartTradeQueueFeedback = {
     visible: true,
     type: 'error',
@@ -147,6 +186,7 @@ test('failed and unconfirmed events update only their exact queue IDs', () => {
     executionConfirmed: false,
   };
 
+  // Row 2 fails and row 4 is unconfirmed.
   const withFailure = reduceChartTradeReceiptStack(pending, {
     ...pendingEvent(2),
     status: 'failed',
@@ -172,7 +212,11 @@ test('failed and unconfirmed events update only their exact queue IDs', () => {
   }
 });
 
+// Rule: each finished row (confirmed, failed, unconfirmed) gets its own close timer. A timer
+// closes only its row. Throwing the controller away clears all timers and empties the list, and a
+// late timer then does nothing.
 test('terminal timers independently dismiss only their own rows and dispose cleanly', () => {
+  // Keep the real timer functions so they can be put back at the end.
   const originalSetTimeout = globalThis.setTimeout;
   const originalClearTimeout = globalThis.clearTimeout;
   const scheduled = new Map<number, {
@@ -182,6 +226,7 @@ test('terminal timers independently dismiss only their own rows and dispose clea
   }>();
   let nextTimerId = 1;
 
+  // Fake timer start: saves the callback and delay under a new id instead of waiting.
   globalThis.setTimeout = ((callback: (...args: any[]) => void, delay?: number) => {
     const timerId = nextTimerId;
     nextTimerId += 1;
@@ -192,17 +237,20 @@ test('terminal timers independently dismiss only their own rows and dispose clea
     });
     return timerId as unknown as ReturnType<typeof setTimeout>;
   }) as typeof setTimeout;
+  // Fake timer stop: marks the saved timer as cleared.
   globalThis.clearTimeout = ((timer: ReturnType<typeof setTimeout>) => {
     const scheduledTimer = scheduled.get(Number(timer));
     if (scheduledTimer) scheduledTimer.cleared = true;
   }) as typeof clearTimeout;
 
   try {
+    // A controller that closes finished rows after 7 ms, with four pending rows.
     const controller = createChartTradeReceiptStackController({ terminalDismissMs: 7 });
     for (let queueId = 1; queueId <= 4; queueId += 1) {
       controller.applyEvent(pendingEvent(queueId));
     }
 
+    // Finish rows 1, 2 and 3 in three ways. Each gets one timer of 7 ms.
     controller.applyEvent(confirmedEvent(1));
     controller.applyEvent({
       ...pendingEvent(2),
@@ -218,12 +266,15 @@ test('terminal timers independently dismiss only their own rows and dispose clea
     assert.equal(scheduled.size, 3);
     assert.deepEqual([...scheduled.values()].map((timer) => timer.delay), [7, 7, 7]);
 
+    // Fire timer 2 then timer 1: only their own rows disappear.
     scheduled.get(2)?.callback();
     assert.deepEqual(queueIds(controller.getSnapshot()), [1, 3, 4]);
 
     scheduled.get(1)?.callback();
     assert.deepEqual(queueIds(controller.getSnapshot()), [3, 4]);
 
+    // Finish row 4 too, then throw the controller away: the list is empty and open timers are
+    // cleared.
     controller.applyEvent(confirmedEvent(4));
     assert.equal(scheduled.size, 4);
     controller.dispose();
@@ -232,15 +283,19 @@ test('terminal timers independently dismiss only their own rows and dispose clea
     assert.equal(scheduled.get(3)?.cleared, true, 'queue 3 timer must be cleared on dispose');
     assert.equal(scheduled.get(4)?.cleared, true, 'queue 4 timer must be cleared on dispose');
 
+    // Firing the old timers after that changes nothing.
     scheduled.get(3)?.callback();
     scheduled.get(4)?.callback();
     assert.deepEqual(controller.getSnapshot(), [], 'disposed callbacks must be harmless');
+  // Always put the real timer functions back.
   } finally {
     globalThis.setTimeout = originalSetTimeout;
     globalThis.clearTimeout = originalClearTimeout;
   }
 });
 
+// Rule: the controller code has no "keep only the first N rows" cut and no constant named like a
+// maximum or limit for receipts or trades. It only copies the full list.
 test('controller source has no receipt-count cap or truncating slice', () => {
   const source = readFileSync(
     resolve(process.cwd(), 'src/features/chart/components/chartTradeReceiptStackController.ts'),
@@ -259,7 +314,11 @@ test('controller source has no receipt-count cap or truncating slice', () => {
   assert.match(source, /const next = snapshot\.slice\(\);/);
 });
 
+// Rule: with a pending close time set, each new row starts a 1 second timer at once, so a row can
+// never stay forever. When the result arrives, the pending timer is replaced with a new full 1
+// second timer. Rows then close one by one in tap order.
 test('pendingDismissMs starts each popup 1s timer on click and never leaves popups stuck', () => {
+  // Same fake timers as above.
   const originalSetTimeout = globalThis.setTimeout;
   const originalClearTimeout = globalThis.clearTimeout;
   const scheduled = new Map<number, {
@@ -284,6 +343,7 @@ test('pendingDismissMs starts each popup 1s timer on click and never leaves popu
   }) as typeof clearTimeout;
 
   try {
+    // A controller with 1 second for pending rows and 1 second for finished rows, and two taps.
     const controller = createChartTradeReceiptStackController({
       pendingDismissMs: 1_000,
       terminalDismissMs: 1_000,
@@ -293,6 +353,7 @@ test('pendingDismissMs starts each popup 1s timer on click and never leaves popu
     assert.equal(scheduled.size, 2);
     assert.deepEqual([...scheduled.values()].map((t) => t.delay), [1_000, 1_000]);
 
+    // Row 1 is confirmed: its pending timer is cleared and a new 1 second timer starts.
     // Confirming within the 1s window replaces the pending timer with a full 1s terminal timer.
     controller.applyEvent(confirmedEvent(1));
     assert.equal(scheduled.size, 3);
@@ -300,6 +361,7 @@ test('pendingDismissMs starts each popup 1s timer on click and never leaves popu
     assert.equal(scheduled.get(3)?.delay, 1_000);
     assert.equal(controller.getSnapshot()[0]?.status, 'confirmed');
 
+    // Fire the timers in tap order: row 1 goes, then row 2 goes.
     // Expiring in click sequence removes popups one by one after 1 second.
     scheduled.get(3)?.callback();
     assert.deepEqual(queueIds(controller.getSnapshot()), [2]);

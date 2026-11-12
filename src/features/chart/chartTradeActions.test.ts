@@ -1,8 +1,20 @@
+// =============================================================================
+// FILE: chartTradeActions.test.ts
+//
+// Tests for the function that builds the request body ("payload") for a market order sent from the
+// chart (buy or sell now at the current price). SL/TP = stop loss / take profit. How it checks: it
+// runs the real builder and compares the exact object it returns with the field names the trading
+// API expects.
+// =============================================================================
+
+// Test tools and the payload builder under test.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { buildChartMarketOrderPayload } from './chartTradeActions.ts';
 
+// With SL and TP set, they are sent in the API's SL and TP fields, with the account, symbol, side,
+// volume and comment.
 test('chart market order payload includes enabled SL and TP prices', () => {
   assert.deepEqual(
     buildChartMarketOrderPayload({
@@ -26,6 +38,8 @@ test('chart market order payload includes enabled SL and TP prices', () => {
   );
 });
 
+// An SL of zero, a missing TP and an empty comment are left out of the payload completely, so the
+// server does not get empty values. The account number may also be given as text.
 test('chart market order payload omits disabled SL and TP prices', () => {
   assert.deepEqual(
     buildChartMarketOrderPayload({

@@ -1,7 +1,62 @@
+// =============================================================================
+// FILE: ellipseRuntime.ts
+//
+// Drawing tool "Circle / Ellipse" (tool id "ellipse"): an oval that fits inside the box between
+// two opposite corners, with a purple border and a light purple fill. Use it to circle an area of
+// the chart. A label is possible but off by default.
+//
+// This file is only a JavaScript script stored in a text string. The script runs inside the chart
+// WebView (a small built-in browser that draws the chart with the Lightweight Charts library).
+// drawingTools/runtime/index.ts joins all tool scripts, and plugins/enhancedDrawingToolsString.ts
+// pastes them into the drawing engine. So the script can use the engine's shared helpers
+// (BaseTool, PrimitiveBase, clonePoints, roundRectPath) and some Highlight helpers from
+// highlightBoxRuntime.ts (normalizeHighlightLineStyle, highlightDashPattern, drawHighlightHandle,
+// distanceToHighlightPoint).
+//
+// How the user places it: 2 points = 2 opposite corners of the box around the oval. The first tap
+// (or finger down) sets one corner. A light preview oval follows the finger. A second tap, or
+// lifting the finger after a drag, sets the other corner. Both points at the same time and price
+// are ignored. Editing later (cursor mode): dragging one of the 8 round handles (corners and side
+// middles of the box) resizes the oval; dragging inside it or its border moves the whole oval.
+// What is saved: the 2 corner points (time + price) and the style (fill, border color / width /
+// style, opacity, label settings, handle settings). The finished oval always gets the name "Circle
+// / Ellipse".
+//
+// Main parts of the script, in order:
+// - normalizeEllipseStyle: fills in default style values (purple, 1.5 px border, label off,
+//   handles on) and keeps numbers inside safe limits. A draft (the preview) is lighter.
+// - normalizeEllipseRecord: cleans a saved record (style, flags) before drawing; never extended.
+// - resolveEllipseRenderBox: the box on screen between the 2 corner pixels.
+// - drawEllipsePath: draws the oval shape; falls back to a circle when the browser has no ellipse
+//   drawing function.
+// - buildEllipseLabel: the label text, only when the label is turned on.
+// - createEllipsePrimitive: builds the chart object. Inside it:
+//   EllipsePaneRenderer.draw paints the fill, border, optional label and handles (clipped to the
+//   chart area); EllipsePaneView.update turns time / price into screen pixels;
+//   EllipsePrimitive keeps the 2 points and state (setVisible, setSelected, setHovered,
+//   updatePoints, getPoints, getLogicalBounds, getHandleCoordinates, getGeometry), finds what the
+//   finger touches using the oval shape (hitTest: a handle, the border or the inside), and
+//   computes resized corners when a handle is dragged (buildEditPoints).
+// - buildEllipseRecord: builds the object that is saved for a finished oval.
+// - EllipseTool (startDrawing, stopDrawing, _resetDrawingSession, _startPreview, _handleClick,
+//   _handleMove, _completeEllipse, remove): collects the 2 corners, moves the preview, and hands
+//   the finished oval to the engine (_completeDrawing).
+// - registerEnhancedDrawingTool: registers the tool as "ellipse" with the default name "Circle /
+//   Ellipse" and 2 required points. createPrimitiveFromRecord redraws a saved oval.
+// =============================================================================
+
+// The shape every tool script follows: a tool id plus the script text.
 import type { EnhancedDrawingToolRuntime } from '../types';
 
+/**
+ * Script for the Circle / Ellipse drawing tool. It is collected by drawingTools/runtime/index.ts
+ * and runs inside the chart WebView, not in the app itself.
+ */
 export const ellipseEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
+  // Tool id. It is the same id the script registers, and the id saved with each drawing.
   tool: 'ellipse',
+  // The JavaScript text sent to the WebView. Lines inside the text cannot hold comments (that
+  // would change what is sent), so the file header above explains its parts.
   script: `
   function normalizeEllipseStyle(style, draft) {
     var source = style && typeof style === 'object' ? style : {};

@@ -1,3 +1,22 @@
+// =============================================================================
+// FILE: livePnlColors.ts
+//
+// What this file does:
+// Picks the colour of the live P/L (profit/loss) number shown on the line of an open trade on the
+// chart. Profit is blue, loss is red, zero uses a neutral colour.
+//
+// There are two shades of each colour: one made for dark chart backgrounds and one for light
+// backgrounds. The file measures the contrast of both shades against the real chart background
+// colour (the same contrast maths used by accessibility rules) and picks the easier one to read.
+//
+// Main pieces, in order:
+// 1. LIVE_CHART_PNL_COLORS: the four colours.
+// 2. Colour readers: turn "#RRGGBB", "#RGB", "rgb(...)" or "black"/"white" into red, green, blue.
+// 3. Brightness and contrast maths.
+// 4. resolveLiveChartPnlColor: the function the overlay builders call.
+// =============================================================================
+
+// App theme colours (the light theme profit colour is reused here).
 /**
  * High-contrast semantic colors reserved for the live open-position P/L value.
  *
@@ -7,6 +26,7 @@
  */
 import { GDark, GLight } from '../../../ui/theme/glass';
 
+// Profit and loss colours: one pair for dark backgrounds, one pair for light backgrounds.
 export const LIVE_CHART_PNL_COLORS = {
   darkCanvas: {
     profit: '#5CA8FF',
@@ -18,15 +38,20 @@ export const LIVE_CHART_PNL_COLORS = {
   },
 } as const;
 
+// A colour as three numbers from 0 to 255.
 type RgbColor = readonly [red: number, green: number, blue: number];
 
+// Reads a hex colour such as "#1E90FF" or "#FFF". A trailing transparency part is ignored. Returns
+// null when the text is not a hex colour.
 const parseHexColor = (color: string): RgbColor | null => {
   const match = color.trim().match(/^#([\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i);
   if (!match) return null;
 
+  // Drop the transparency digit(s) and keep only the colour digits.
   const value = match[1].length === 4
     ? match[1].slice(0, 3)
     : match[1].slice(0, 6);
+  // Short form: each digit is doubled ("F" means "FF").
   if (value.length === 3) {
     return [
       Number.parseInt(`${value[0]}${value[0]}`, 16),
@@ -35,6 +60,7 @@ const parseHexColor = (color: string): RgbColor | null => {
     ];
   }
 
+  // Long form: two digits per colour.
   return [
     Number.parseInt(value.slice(0, 2), 16),
     Number.parseInt(value.slice(2, 4), 16),
@@ -42,6 +68,8 @@ const parseHexColor = (color: string): RgbColor | null => {
   ];
 };
 
+// Reads "rgb(r, g, b)" or "rgba(r, g, b, a)". Returns null when the text is not in that form or a
+// number is out of range.
 const parseRgbColor = (color: string): RgbColor | null => {
   const match = color.trim().match(
     /^rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)(?:\s*,\s*(?:\d+(?:\.\d+)?|\.\d+)\s*)?\)$/i,
@@ -55,6 +83,7 @@ const parseRgbColor = (color: string): RgbColor | null => {
   return [channels[0], channels[1], channels[2]];
 };
 
+// Reads any colour text this file understands (black, white, hex or rgb).
 const parseCssColor = (color: string): RgbColor | null => {
   const normalized = color.trim().toLowerCase();
   if (normalized === 'black') return [0, 0, 0];
@@ -62,6 +91,7 @@ const parseCssColor = (color: string): RgbColor | null => {
   return parseHexColor(normalized) ?? parseRgbColor(normalized);
 };
 
+// Turns one screen colour value into real light strength (standard sRGB formula).
 const toLinearChannel = (channel: number): number => {
   const normalized = channel / 255;
   return normalized <= 0.04045
@@ -69,18 +99,21 @@ const toLinearChannel = (channel: number): number => {
     : ((normalized + 0.055) / 1.055) ** 2.4;
 };
 
+// How bright a colour looks to the eye, from 0 (black) to 1 (white). Green counts most.
 const getRelativeLuminance = (color: RgbColor): number => (
   0.2126 * toLinearChannel(color[0])
   + 0.7152 * toLinearChannel(color[1])
   + 0.0722 * toLinearChannel(color[2])
 );
 
+// Contrast between two colours, from 1 (same) to 21 (black on white). Higher is easier to read.
 const getContrastRatio = (left: RgbColor, right: RgbColor): number => {
   const brighter = Math.max(getRelativeLuminance(left), getRelativeLuminance(right));
   const darker = Math.min(getRelativeLuminance(left), getRelativeLuminance(right));
   return (brighter + 0.05) / (darker + 0.05);
 };
 
+// Of the two candidate colours, returns the one with more contrast against the background.
 const pickCanvasContrastColor = (
   background: string,
   darkCanvasColor: string,
@@ -89,6 +122,7 @@ const pickCanvasContrastColor = (
   const parsedBackground = parseCssColor(background);
   const parsedDarkCanvasColor = parseCssColor(darkCanvasColor);
   const parsedLightCanvasColor = parseCssColor(lightCanvasColor);
+  // A colour could not be read (unknown format): fall back to the dark-background colour.
   if (!parsedBackground || !parsedDarkCanvasColor || !parsedLightCanvasColor) {
     return darkCanvasColor;
   }
@@ -99,13 +133,20 @@ const pickCanvasContrastColor = (
     : lightCanvasColor;
 };
 
+/**
+ * Colour for a live profit/loss value on the chart. Profit gives blue, loss gives red, each in the
+ * shade that is easiest to read on the given chart background. Zero or a missing value gives the
+ * neutral colour passed in.
+ */
 export const resolveLiveChartPnlColor = (
   pnl: number,
   chartBackground: string,
   neutralColor: string,
 ): string => {
+  // No profit and no loss yet (or no number): use the neutral colour.
   if (pnl === 0 || !Number.isFinite(pnl)) return neutralColor;
 
+  // Choose the profit pair or the loss pair.
   const semanticColors = pnl > 0
     ? {
         darkCanvas: LIVE_CHART_PNL_COLORS.darkCanvas.profit,
@@ -116,6 +157,7 @@ export const resolveLiveChartPnlColor = (
         lightCanvas: LIVE_CHART_PNL_COLORS.lightCanvas.loss,
       };
 
+  // Then pick the shade that reads best on this background.
   return pickCanvasContrastColor(
     chartBackground,
     semanticColors.darkCanvas,

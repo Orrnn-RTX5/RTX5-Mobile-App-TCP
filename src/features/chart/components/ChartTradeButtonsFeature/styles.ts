@@ -1,22 +1,40 @@
+// =============================================================================
+// FILE: styles.ts
+//
+// Styles of the chart Buy / Sell bar (ChartTradeButtons): the SELL and BUY tiles, the lot box in
+// the middle (arrows, value, text field, iPhone "Apply" bar) and the big "mt5-market" buttons.
+// Groups, in order:
+// - baseStyles: sizes and layout used in both light and dark mode.
+// - lightStyles / darkStyles: only the colors that differ between the two modes.
+// - textBaseStyles: text styles for the lot value, lot field and "Apply" button.
+// The row height constant is also used by the split chart window and the chart trade feature.
+// =============================================================================
+
 import { StyleSheet } from 'react-native';
 
+// Height of the Buy / Sell row in points (it grows with a bigger system text size).
 export const COMPACT_TRADE_FOOTER_ROW_HEIGHT = 40;
 
+// Layout styles for both light and dark mode.
 export const baseStyles = StyleSheet.create({
+  // "mt5-market" style: a row of two big rounded buttons, always laid out left to right.
   chartTradeMarketActionRow: { flexDirection: 'row', direction: 'ltr', gap: 12, marginTop: 2 },
   chartTradeMarketActionButton: {
     flex: 1, minHeight: 48, borderRadius: 8,
     alignItems: 'center', justifyContent: 'center',
     paddingHorizontal: 10, paddingVertical: 6,
   },
+  // A light white border while an order of this side is on its way.
   // Busy cue without dimming the whole tile (dimming reads as blink/shrink).
   chartTradeMarketActionButtonBusy: {
     borderWidth: 2,
     borderColor: 'rgba(255,255,255,0.55)',
   },
+  // Faded look for an invalid lot, and a stronger fade for disabled buttons.
   // Invalid lot: keep height/layout; only reduce opacity slightly.
   actionBtnLotInvalid: { opacity: 0.7 },
   chartTradeActionButtonDisabled: { opacity: 0.5 },
+  // "mt5-market" texts: the side name (upper case) and the "lots · price" line under it.
   chartTradeMarketActionTitle: {
     color: '#FFFFFF', fontSize: 12, fontWeight: '700',
     letterSpacing: 0.2, textTransform: 'uppercase', textAlign: 'center',
@@ -26,6 +44,7 @@ export const baseStyles = StyleSheet.create({
     marginTop: 1, fontVariant: ['tabular-nums'], textAlign: 'center',
     opacity: 0.95,
   },
+  // The normal Buy / Sell row: three parts side by side, gray lines on top and bottom.
   tradeControlsRow: {
     flexDirection: 'row', direction: 'ltr', alignItems: 'stretch',
     marginBottom: 0, gap: 0, paddingLeft: 0, paddingRight: 0,
@@ -33,15 +52,18 @@ export const baseStyles = StyleSheet.create({
     overflow: 'visible',
     borderTopWidth: 1, borderBottomWidth: 1, borderColor: '#9E9E9E',
   },
+  // Slot that holds the SELL or BUY tile; both share the free width equally.
   actionButtonSlot: {
     flex: 1, minWidth: 0, alignItems: 'stretch', alignSelf: 'stretch',
     height: COMPACT_TRADE_FOOTER_ROW_HEIGHT, overflow: 'hidden',
   },
+  // The SELL / BUY tile itself: fills its slot, square corners, content centered.
   actionBtn: {
     width: '100%', height: '100%', alignSelf: 'stretch', borderRadius: 0, minHeight: COMPACT_TRADE_FOOTER_ROW_HEIGHT, minWidth: 0,
     paddingHorizontal: 6, paddingVertical: 2, borderWidth: 1,
     justifyContent: 'center', alignItems: 'center', position: 'relative',
   },
+  // The lot box slot in the middle: about 172 points wide, 82 in compact mode.
   actionLotSlot: {
     width: 172, minWidth: 164, maxWidth: 184, flexShrink: 0,
     alignSelf: 'stretch', height: COMPACT_TRADE_FOOTER_ROW_HEIGHT, overflow: 'hidden',
@@ -49,16 +71,20 @@ export const baseStyles = StyleSheet.create({
   actionLotSlotCompact: {
     width: 82, minWidth: 82, maxWidth: 82,
   },
+  // The lot box: arrow, value, arrow in one row with a border.
   actionLotControl: {
     flexDirection: 'row', alignItems: 'center', width: '100%', height: '100%',
     borderRadius: 0, borderWidth: 1, overflow: 'hidden',
   },
+  // Blue bottom line while the user types a lot size.
   actionLotControlEditing: { borderBottomWidth: 1, borderBottomColor: '#2563EB' },
+  // The lot value button in the middle of the box.
   actionLotPill: {
     flex: 1, minWidth: 0, height: '100%', paddingHorizontal: 4,
     alignItems: 'center', justifyContent: 'center', backgroundColor: 'transparent',
     position: 'relative', zIndex: 3, elevation: 3,
   },
+  // The down / up arrow buttons (narrower in compact mode, faded when disabled).
   actionLotAdjustButton: {
     width: 32, height: '100%', alignItems: 'center', justifyContent: 'center',
     position: 'relative', zIndex: 2, elevation: 2,
@@ -67,7 +93,9 @@ export const baseStyles = StyleSheet.create({
     width: 22,
   },
   actionLotAdjustButtonDisabled: { opacity: 0.35 },
+  // Hides the arrow icons of the real buttons when the overlay copy is shown on top.
   actionLotUnderlayIconHidden: { opacity: 0 },
+  // The picture-only overlay of arrows and lot value, drawn on top of the lot box.
   actionLotCommittedOverlay: {
     ...StyleSheet.absoluteFillObject,
     flexDirection: 'row',
@@ -77,6 +105,7 @@ export const baseStyles = StyleSheet.create({
     elevation: 20,
     backgroundColor: 'transparent',
   },
+  // Arrow box and value area inside that overlay.
   actionLotCommittedIconBox: {
     width: 32,
     height: '100%',
@@ -87,13 +116,16 @@ export const baseStyles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
   },
+  // Fully see-through text (takes space but cannot be seen).
   actionLotDisplayGhost: {
     opacity: 0,
   },
+  // Box around the lot text field while typing.
   actionLotInputWrap: {
     flex: 1, height: '100%', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4,
     position: 'relative', zIndex: 3, elevation: 3,
   },
+  // The iPhone bar above the keyboard, and its "Apply" button on the right.
   actionLotKeyboardAccessory: {
     minHeight: 44,
     paddingHorizontal: 12,
@@ -108,11 +140,14 @@ export const baseStyles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  // Small side label ("SELL" / "BUY") pinned to the top left corner of a tile.
   actionBtnHeader: {
     position: 'absolute', top: 2, left: 6, zIndex: 1,
     flexDirection: 'row', justifyContent: 'flex-start', alignItems: 'center',
   },
   actionBtnLabelTitle: { color: '#FFFFFF', fontSize: 9, fontWeight: '600', letterSpacing: 0.2 },
+  // Big white price on a tile, with a soft shadow. Digits have equal widths so the price does not
+  // jump when it changes.
   actionBtnPriceText: {
     width: '100%',
     color: '#FFFFFF',
@@ -127,14 +162,17 @@ export const baseStyles = StyleSheet.create({
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 1.5,
   },
+  // Narrower overlay arrow box in compact mode.
   actionLotCommittedIconBoxCompact: {
     width: 22,
   },
+  // Smaller price text in compact mode.
   actionBtnPriceTextCompact: {
     fontSize: 11,
     lineHeight: 18,
     paddingHorizontal: 1,
   },
+  // The bigger last two digits of the price.
   actionBtnPriceTrailingText: {
     fontSize: 23,
     lineHeight: 25,
@@ -144,6 +182,7 @@ export const baseStyles = StyleSheet.create({
   },
 });
 
+// Light mode colors: white lot box, gray borders, dark text.
 export const lightStyles = StyleSheet.create({
   tradeControlsRow: { borderColor: '#9E9E9E' },
   actionLotSlot: { backgroundColor: '#FFFFFF' },
@@ -156,6 +195,7 @@ export const lightStyles = StyleSheet.create({
   actionLotKeyboardAccessory: { backgroundColor: '#F8FAFC', borderTopColor: '#CBD5E1' },
 });
 
+// Dark mode colors: dark gray lot box, dark borders, light text.
 export const darkStyles = StyleSheet.create({
   tradeControlsRow: { borderColor: '#334155' },
   actionLotSlot: { backgroundColor: '#1F2937' },
@@ -168,7 +208,9 @@ export const darkStyles = StyleSheet.create({
   actionLotKeyboardAccessory: { backgroundColor: '#1E1E1E', borderTopColor: '#334155' },
 });
 
+// Text styles shared by both modes.
 export const textBaseStyles = StyleSheet.create({
+  // Bold lot value text, drawn above the buttons.
   actionLotValue: {
     minWidth: 0,
     fontSize: 15,
@@ -181,11 +223,13 @@ export const textBaseStyles = StyleSheet.create({
     zIndex: 4,
     elevation: 4,
   },
+  // Lot text field text.
   actionLotInput: {
     width: '100%', fontSize: 15, lineHeight: 20, fontWeight: '700',
     fontVariant: ['tabular-nums'], textAlign: 'center', paddingVertical: 0,
     includeFontPadding: false,
   },
+  // Blue "Apply" text.
   actionLotKeyboardAccessoryButtonText: {
     color: '#2563EB',
     fontSize: 16,

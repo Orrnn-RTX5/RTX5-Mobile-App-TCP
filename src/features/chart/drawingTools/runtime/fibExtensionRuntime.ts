@@ -1,7 +1,53 @@
+// =============================================================================
+// FILE: fibExtensionRuntime.ts
+//
+// Drawing tool "Fibonacci Extension" (tool id "fibExtension"): like the Fibonacci Retracement, but
+// with levels that go past the second point: 0, 0.618, 1, 1.272, 1.414, 1.618, 2 and 2.618.
+// Traders use it to guess where a price move may end. By default the levels are stretched to the
+// right edge of the chart. The main levels (0, 1, 1.618, 2.618) are orange and a bit thicker.
+//
+// This file is only a JavaScript script stored in a text string. The script runs inside the chart
+// WebView (a small built-in browser that draws the chart with the Lightweight Charts library).
+// drawingTools/runtime/index.ts joins all tool scripts, and plugins/enhancedDrawingToolsString.ts
+// pastes them into the drawing engine. So the script can use the engine's shared helpers
+// (BaseTool, clonePoint, clonePoints) and the Fibonacci helpers of fibZoneRuntime.ts
+// (createFibZonePrimitive, normalizeFibLevels, normalizeFibStyle, normalizeFibExtendMode).
+//
+// How the user places it: 2 points. The first tap (or finger down) sets the first point. A light
+// preview with all levels follows the finger. A second tap, or lifting the finger after a drag,
+// sets the second point. Both points at the same time and price are ignored. Level price = first
+// price + (second price - first price) x ratio, the same formula as the retracement, so ratios
+// above 1 land beyond the second point. Editing later (cursor mode): works like the retracement
+// (drag a handle or the whole drawing). What is saved: the 2 points (time + price), the list of
+// levels, the style and extendMode ("right" by default). Golden Pocket and OTE zones are saved as
+// off.
+//
+// Main parts of the script, in order:
+// - createDefaultFibExtensionLevels: the 8 default extension levels with their colors, line widths
+//   and fills (levels above 1 get a light orange fill).
+// - buildFibExtensionRecord: builds the object that is saved. It uses the default levels when none
+//   are given.
+// - createFibExtensionPrimitive: builds the chart object by cleaning the record and drawing it
+//   with the shared Fibonacci object (createFibZonePrimitive).
+// - FibExtensionTool (startDrawing, stopDrawing, _resetDrawingSession, _startPreview,
+//   _handleClick, _handleMove, _completeFibExtension, remove): collects the 2 points, moves the
+//   preview, and hands the finished drawing to the engine (_completeDrawing).
+// - registerEnhancedDrawingTool: registers the tool as "fibExtension" with the default name
+//   "Fibonacci Extension" and 2 required points. createPrimitiveFromRecord redraws a saved one.
+// =============================================================================
+
+// The shape every tool script follows: a tool id plus the script text.
 import type { EnhancedDrawingToolRuntime } from '../types';
 
+/**
+ * Script for the Fibonacci Extension drawing tool. It is collected by
+ * drawingTools/runtime/index.ts and runs inside the chart WebView, not in the app itself.
+ */
 export const fibExtensionEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
+  // Tool id. It is the same id the script registers, and the id saved with each drawing.
   tool: 'fibExtension',
+  // The JavaScript text sent to the WebView. Lines inside the text cannot hold comments (that
+  // would change what is sent), so the file header above explains its parts.
   script: `
   /**
    * Helper function: createDefaultFibExtensionLevels.

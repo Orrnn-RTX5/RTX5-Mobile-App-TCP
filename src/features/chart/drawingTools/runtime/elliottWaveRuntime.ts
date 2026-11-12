@@ -1,7 +1,59 @@
+// =============================================================================
+// FILE: elliottWaveRuntime.ts
+//
+// Drawing tool "Elliott Wave" (tool id "elliottWave"): a zig-zag line through 6 turning points
+// that marks a five-wave Elliott move. The first point is the start (no label); points 2 to 6 get
+// the labels "1" to "5" in small boxes, placed above a point that went up and below a point that
+// went down. Each point also has a small dot.
+//
+// This file is only a JavaScript script stored in a text string. The script runs inside the chart
+// WebView (a small built-in browser that draws the chart with the Lightweight Charts library).
+// drawingTools/runtime/index.ts joins all tool scripts, and plugins/enhancedDrawingToolsString.ts
+// pastes them into the drawing engine. So the script can use the engine's shared helpers
+// (BaseTool, PrimitiveBase, clonePoints, roundRectPath, resolveCoordinateFromTime).
+//
+// How the user places it: 6 taps, one per turning point. There is no rubber-band line: after each
+// tap the preview shows the points placed so far. The 6th tap finishes the drawing. Editing later
+// (cursor mode): drag one point's handle to move only that point; drag a line part to move the
+// whole wave. What is saved: the 6 points (time + price) and the style (color, width, line style,
+// opacity, label colors, handle settings). A saved record may also hold a "waves" list (set
+// elsewhere in the app) that renames or hides single labels.
+//
+// Main parts of the script, in order:
+// - ELLIOTT_WAVE_LABELS: the default labels: empty for the start point, then "1" to "5".
+// - normalizeElliottWaveLabels: applies the saved "waves" list on top of the default labels (a
+//   hidden wave gets an empty label).
+// - normalizeElliottWaveStyle: fills in default style values (indigo, 1.8 px, solid) and keeps
+//   numbers inside safe limits.
+// - elliottWaveDashPattern, distanceToElliottPoint, distanceToElliottSegment: turn the line style
+//   into a dash pattern, and measure finger distance to a point or a line part.
+// - createElliottWavePrimitive: builds the chart object. Inside it:
+//   ElliottWavePaneRenderer.draw paints the zig-zag, the dots, the labels and the handles;
+//   ElliottWavePaneView.update turns each point into screen pixels;
+//   ElliottWavePrimitive keeps the points and state (setVisible, setSelected, setHovered,
+//   setPoints, updatePoints, getPoints, getGeometry), finds what the finger touches (hitTest:
+//   "p1" to "p6" for a point, "body" for a line part), and moves one point while it is dragged
+//   (buildEditPoints).
+// - buildElliottWaveRecord: builds the object that is saved for a finished wave.
+// - ElliottWaveTool (startDrawing, stopDrawing, _resetDrawingSession, _removePreview,
+//   _syncPreview, _handleClick, remove): adds a point on each tap, updates the preview, and on the
+//   6th point hands the finished wave to the engine (_completeDrawing).
+// - registerEnhancedDrawingTool: registers the tool as "elliottWave" with the default name
+//   "Elliott Wave" and 6 required points. createPrimitiveFromRecord redraws a saved wave.
+// =============================================================================
+
+// The shape every tool script follows: a tool id plus the script text.
 import type { EnhancedDrawingToolRuntime } from '../types';
 
+/**
+ * Script for the Elliott Wave drawing tool. It is collected by drawingTools/runtime/index.ts and
+ * runs inside the chart WebView, not in the app itself.
+ */
 export const elliottWaveEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
+  // Tool id. It is the same id the script registers, and the id saved with each drawing.
   tool: 'elliottWave',
+  // The JavaScript text sent to the WebView. Lines inside the text cannot hold comments (that
+  // would change what is sent), so the file header above explains its parts.
   script: `
   /**
    * Wave pivot labels for a five-wave Elliott impulse sequence. Index 0 is the

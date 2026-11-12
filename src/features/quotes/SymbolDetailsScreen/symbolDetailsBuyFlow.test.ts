@@ -1,3 +1,18 @@
+// =============================================================================
+// FILE: symbolDetailsBuyFlow.test.ts
+//
+// What this test file protects:
+// What happens when the user taps Buy or Sell on the symbol details (Properties) screen. With "One
+// Click" trading on, the order is sent at once and each result shows in its own small popup
+// ("receipt"). With One Click off, the order ticket screen opens instead and nothing is sent.
+// Without a usable price, no order is sent.
+//
+// How it checks: it reads the details screen source, cuts out the real Buy/Sell handler, and runs
+// it in a sandbox where everything it uses is a small fake that records what happened (order
+// requests, page moves, alerts). The receipt popups use the real receipt helpers. The last test
+// reads the source as text.
+// =============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
@@ -7,6 +22,7 @@ import { createMarketOrderIntentId } from '../../../api/orders/marketOrderInFlig
 import { createMarketTradeReceiptCallbacks } from '../../trade/marketTradeReceiptCallbacks';
 import { createChartTradeReceiptStackController } from '../../chart/components/chartTradeReceiptStackController';
 
+// Read the details screen and find the Buy/Sell handler in its code tree.
 const source = readFileSync('src/features/quotes/SymbolDetailsScreen/SymbolDetailsScreen.tsx', 'utf8');
 const file = ts.createSourceFile('SymbolDetailsScreen.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 let handler: ts.Expression | undefined;
@@ -16,12 +32,17 @@ const visit = (node: ts.Node) => {
 };
 visit(file); assert.ok(handler);
 
+// Builds one test setup: One Click on or off, and whether the current price allows trading. It
+// returns the handler plus the recorded requests, events, alerts, page moves and receipts.
 function harness(enabled: boolean, quoteAllowed = true) {
   const requests: any[] = [], events: string[] = [], alerts: any[] = [];
   const state = { oneClickAccepted: enabled, tradeVolume: 0.01 };
   const navigation: any[] = [];
   const receipts = createChartTradeReceiptStackController({ terminalDismissMs: 0 });
   let nextReceiptId = 1;
+  // Everything the handler uses, replaced by fakes: a BTCUSD symbol with size limits, the price
+  // check, the logged-in account 123, the order sender (records each request), receipt creation,
+  // alerts, navigation and data prefetch.
   const scope = {
     symbol: 'BTCUSD', oneClickAccepted: enabled, isPending: false,
     tradeTapLockRef: { current: false }, q: { minVolume: 0.01, maxVolume: 10 }, liveQuote: {},
@@ -41,12 +62,16 @@ function harness(enabled: boolean, quoteAllowed = true) {
     router: { navigate: (route: unknown) => { events.push('navigation'); navigation.push(JSON.parse(JSON.stringify(route))); } },
     prefetchOrderTicketData: () => { events.push('prefetch'); },
   };
+  // Turn the handler into plain JavaScript and run it with the fakes above.
   const press = runInNewContext(ts.transpileModule(`(${handler!.getText(file)})`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText, scope);
   return { press, requests, events, alerts, state, navigation, receipts };
 }
 
+// With One Click on, each tap sends one order at once (10 fast taps give 10 orders, each with its
+// own id), and each fill result shows its exact ticket and price in its own receipt, even when
+// results arrive in reverse order. No alert, no page move.
 test('quote-details Buy/Sell dispatches immediately with One Click ON and displays the exact fill', () => {
   for (const side of ['buy', 'sell']) {
     const h = harness(true);
@@ -57,6 +82,7 @@ test('quote-details Buy/Sell dispatches immediately with One Click ON and displa
     assert.equal(h.requests.length, 10);
     assert.equal(new Set(h.requests.map(request => request.payload.frontendIntentId)).size, 10);
     assert.equal(h.receipts.getSnapshot().length, 10);
+    // The server answers each order as filled, newest first.
     for (let index = 9; index >= 0; index--) {
       const callbacks = h.requests[index].callbacks;
       callbacks.onSuccess({ status: 'filled', position_ticket: `900719925474099${index}`, price: 81621.851234 + index });
@@ -73,6 +99,8 @@ test('quote-details Buy/Sell dispatches immediately with One Click ON and displa
   }
 });
 
+// With One Click off, no order is sent; the order ticket page opens for the symbol and side, and
+// only then is its data loaded.
 test('One Click OFF opens quote-details order ticket before prefetch without submitting', () => {
   for (const initiallyEnabled of [false, true]) for (const side of ['buy', 'sell']) {
     const h = harness(initiallyEnabled, false);
@@ -84,6 +112,7 @@ test('One Click OFF opens quote-details order ticket before prefetch without sub
   }
 });
 
+// Without a usable price, One Click does not send anything; it shows one alert instead.
 test('a missing quote cannot execute a direct order with One Click ON', () => {
   const stale = harness(true, false);
   stale.press('buy');
@@ -93,6 +122,8 @@ test('a missing quote cannot execute a direct order with One Click ON', () => {
   assert.ok(!stale.events.includes('navigation'));
 });
 
+// The Buy and Sell buttons react on the first touch with no delay, and the handler does not use a
+// timer to unlock taps.
 test('quote-details trade actions activate on touch-down without a timer-based reset', () => {
   for (const side of ['buy', 'sell']) {
     const start = source.indexOf(`onPress={() => handleTrade('${side}')}`);

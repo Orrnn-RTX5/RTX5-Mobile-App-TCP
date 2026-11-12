@@ -1,7 +1,74 @@
+// =============================================================================
+// FILE: textLevelRuntime.ts
+//
+// Drawing tool "Text Level" (tool id "textLevel"): a price level with a text label. It draws a
+// horizontal line at one price (by default from the tapped point to the right edge) and a blue
+// label box such as "Level 1.08520" (the text plus the price). The price can also be shown on the
+// right price axis. The user can type their own text into the label.
+//
+// This file is only a JavaScript script stored in a text string. The script runs inside the chart
+// WebView (a small built-in browser that draws the chart with the Lightweight Charts library).
+// drawingTools/runtime/index.ts joins all tool scripts, and plugins/enhancedDrawingToolsString.ts
+// pastes them into the drawing engine. So the script can use the engine's shared helpers
+// (BaseTool, PrimitiveBase, clonePoint, cloneSerializable, roundRectPath, formatCrosshairPrice).
+//
+// How the user places it: 1 tap. The tap sets the price (and the start of the line); the level is
+// finished at once with the text "Level", and it is selected. Right after that the engine opens a
+// text editor (the record asks for it with editAfterCreate). On the phone the engine asks the app
+// to show its own text box (message DRAWING_TEXT_EDIT_REQUEST). Editing later (cursor mode): drag
+// the line to change only the price; drag the small anchor dot to move time and price; drag the
+// label to move only the label on screen (its offset), not the price. Tapping the label without
+// moving, or double tapping it, opens the text editor again. What is saved: 1 point (time +
+// price), the text (plain text, max 120 characters), the label style, the level line settings
+// (on/off, extend mode, color, width, style, opacity), label position and offset, show price, show
+// price-axis label, level type (support, resistance, entry, stopLoss, takeProfit, ...), follow
+// last price, and alert data (events such as "crosses-above" that an alert on this level could
+// use).
+//
+// Main parts of the script, in order:
+// - normalizeTextLevelLineStyle, normalizeTextLevelExtendMode, normalizeTextLevelPosition,
+//   normalizeTextLevelType, normalizeTextLevelOffset: turn unknown values into safe defaults.
+// - sanitizeTextLevelText: removes HTML-like parts and control characters, joins spaces, uses
+//   "Level" when empty, and cuts the text at 120 characters.
+// - normalizeTextLevelStyle, normalizeTextLevelLine, normalizeTextLevelRecord: fill in defaults
+//   for the label style, the line and the whole record.
+// - textLevelDashPattern: turns "dashed" / "dotted" into a dash pattern.
+// - getTextLevelRenderPrice: the price to show: the saved price, or the last candle close when
+//   "follow last price" is on.
+// - buildTextLevelDisplayText, estimateTextLevelLabelSize, resolveTextLevelLabelBox,
+//   resolveTextLevelLineRange: build the label text, guess its size, place the label box (left,
+//   right, center, at the anchor, or near the price axis, plus the drag offset, kept on screen),
+//   and find where the line starts and ends.
+// - createTextLevelPrimitive: builds the chart object. Inside it:
+//   TextLevelPriceAxisView shows the price tag on the right price axis;
+//   TextLevelPaneRenderer.draw paints the line, the label box and text, the optional anchor dot
+//   and a handle when selected; TextLevelPaneView.update turns time / price into pixels;
+//   TextLevelPrimitive keeps the point and state (setVisible, setSelected, setHovered,
+//   updateText, updatePoints, setFallbackPaneSize), supports label dragging (beginEdit, endEdit,
+//   buildEditPoints), gives the engine what it needs to save and edit (getSerializableState,
+//   getGeometry, getTextEditGeometry, getTextEditStyle) and finds what the finger touches
+//   (hitTest: "label", "line" or "anchor").
+// - buildTextLevelAlertMetadata: the alert data described above.
+// - buildTextLevelRecord: builds the object that is saved for a new level.
+// - TextLevelTool (_handleClick, remove): one tap creates the level, adds the current symbol and
+//   timeframe, and hands it to the engine (_completeDrawing) with the name "Text Level". Only time
+//   and price are saved; pixels are worked out again on every draw.
+// - registerEnhancedDrawingTool: registers the tool as "textLevel" with the default name "Text
+//   Level" and 1 required point. createPrimitiveFromRecord redraws a saved level.
+// =============================================================================
+
+// The shape every tool script follows: a tool id plus the script text.
 import type { EnhancedDrawingToolRuntime } from '../types';
 
+/**
+ * Script for the Text Level drawing tool. It is collected by drawingTools/runtime/index.ts and
+ * runs inside the chart WebView, not in the app itself.
+ */
 export const textLevelEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
+  // Tool id. It is the same id the script registers, and the id saved with each drawing.
   tool: 'textLevel',
+  // The JavaScript text sent to the WebView. Lines inside the text cannot hold comments (that
+  // would change what is sent), so the file header above explains its parts.
   script: `
   /**
    * Normalizes the style configuration for the drawing tool, providing defaults for missing values.

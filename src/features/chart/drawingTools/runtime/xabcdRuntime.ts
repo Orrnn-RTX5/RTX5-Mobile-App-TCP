@@ -1,7 +1,65 @@
+// =============================================================================
+// FILE: xabcdRuntime.ts
+//
+// Drawing tool "XABCD Harmonic" (tool id "xabcd"): a harmonic price pattern through 5 turning
+// points named X, A, B, C and D. It draws the zig-zag X-A-B-C-D, two lightly filled triangles
+// (X-A-B and B-C-D), dashed helper lines X-B and B-D, a letter label at each point, and the leg
+// ratios (for example "0.618") in small boxes. Traders compare these ratios with the ratios of
+// known patterns (Gartley, Bat, ...).
+//
+// This file is only a JavaScript script stored in a text string. The script runs inside the chart
+// WebView (a small built-in browser that draws the chart with the Lightweight Charts library).
+// drawingTools/runtime/index.ts joins all tool scripts, and plugins/enhancedDrawingToolsString.ts
+// pastes them into the drawing engine. So the script can use the engine's shared helpers
+// (BaseTool, PrimitiveBase, clonePoint, clonePoints, roundRectPath, resolveCoordinateFromTime).
+//
+// How the user places it: 5 taps, one per point (X, then A, B, C, D). There is no rubber-band
+// line: after each tap the preview shows the points placed so far. The 5th tap finishes it. Fills,
+// helper lines and ratios appear only when all 5 points exist. The 3 ratios: AB/XA (shown on the
+// X-B line), BC/AB (between A and C) and CD/BC (on the B-D line). Each ratio is the size of one
+// price move divided by the size of the move before it. A saved record may also hold a target for
+// each ratio; then the box shows "measured / target" and turns green when the measured ratio is
+// within 0.05 of the target. Editing later (cursor mode): drag one point's handle to move only
+// that point; drag a line to move the whole pattern. What is saved: the 5 points (time + price)
+// and the style (colors, width, line style, fill, show ratios, label colors, handles). A record
+// may also hold a "ratios" list (targets and visibility, set elsewhere in the app).
+//
+// Main parts of the script, in order:
+// - XABCD_VERTEX_LABELS: the point names X, A, B, C, D.
+// - XABCD_RATIO_TOLERANCE: how close a ratio must be to its target to count as a match (0.05).
+// - normalizeXabcdRatios: reads the saved ratio targets and visibility for the 3 legs.
+// - normalizeXabcdStyle: fills in default style values (pink lines 1.8 px, light pink fill, ratios
+//   on, handles on) and keeps numbers inside safe limits.
+// - xabcdDashPattern, xabcdRetracement, formatXabcdRatio: dash pattern, the leg ratio formula, and
+//   ratio text with 3 decimals.
+// - distanceToXabcdPoint, distanceToXabcdSegment: measure finger distance.
+// - createXabcdPrimitive: builds the chart object. Inside it: drawXabcdRatioLabel draws one ratio
+//   box; XabcdPaneRenderer.draw paints the triangles, helper lines, zig-zag, dots, ratio boxes,
+//   letter labels (above a point that went up, below one that went down) and handles;
+//   XabcdPaneView.update turns each point into pixels; XabcdPrimitive keeps the points and state
+//   (setVisible, setSelected, setHovered, setPoints, updatePoints, getPoints, getGeometry), finds
+//   what the finger touches (hitTest: "p1" to "p5" or a line) and moves one point while it is
+//   dragged (buildEditPoints).
+// - buildXabcdRecord: builds the object that is saved for a finished pattern.
+// - XabcdTool (startDrawing, stopDrawing, _resetDrawingSession, _removePreview, _syncPreview,
+//   _handleClick, remove): adds a point on each tap, updates the preview, and on the 5th point
+//   hands the finished pattern to the engine (_completeDrawing).
+// - registerEnhancedDrawingTool: registers the tool as "xabcd" with the default name "XABCD
+//   Harmonic" and 5 required points. createPrimitiveFromRecord redraws a saved pattern.
+// =============================================================================
+
+// The shape every tool script follows: a tool id plus the script text.
 import type { EnhancedDrawingToolRuntime } from '../types';
 
+/**
+ * Script for the XABCD Harmonic drawing tool. It is collected by drawingTools/runtime/index.ts and
+ * runs inside the chart WebView, not in the app itself.
+ */
 export const xabcdEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
+  // Tool id. It is the same id the script registers, and the id saved with each drawing.
   tool: 'xabcd',
+  // The JavaScript text sent to the WebView. Lines inside the text cannot hold comments (that
+  // would change what is sent), so the file header above explains its parts.
   script: `
   var XABCD_VERTEX_LABELS = ['X', 'A', 'B', 'C', 'D'];
 

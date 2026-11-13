@@ -25,8 +25,17 @@ test('language preference paints the tick before the app-wide language commit', 
   assert.match(commitSource, /requestAnimationFrame/);
   assert.match(commitSource, /setTimeout\(runCommit, 0\)/);
   assert.match(source, /selected=\{item\.code === visualLanguage\}/);
-  assert.match(source, /onPress=\{\(\) => onSelect\(code\)\}[\s\S]*activateOnPressIn[\s\S]*activateOnTouchStart/);
   assert.match(source, /const LanguageRow = memo\(function LanguageRow/);
+  assert.match(source, /onPress=\{\(\) => onSelect\(code\)\}/);
+  // Rows sit in a ScrollView: a swipe that starts on a row must scroll, not
+  // pick that language. So rows fire on release, never on touch-down.
+  const rowSource = source.slice(
+    source.indexOf('const LanguageRow = memo(function LanguageRow'),
+    source.indexOf('export const InterfaceScreenInner'),
+  );
+  assert.ok(rowSource.length > 0);
+  assert.doesNotMatch(rowSource, /activateOnPressIn|activateOnTouchStart/);
+  assert.doesNotMatch(source, /canCancelContentTouches=\{false\}/);
   // Local section title follows optimistic language without useTranslation churn.
   assert.match(source, /translate\('Select language', visualLanguage\)/);
 });

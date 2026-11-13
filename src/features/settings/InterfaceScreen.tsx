@@ -64,10 +64,10 @@ const LanguageRow = memo(function LanguageRow({
   onSelect,
 }: LanguageRowProps) {
   return (
+    // Select only when the finger lifts without dragging. Firing on touch-down
+    // picked a language whenever a scroll started on top of a row.
     <Pressable
       onPress={() => onSelect(code)}
-      activateOnPressIn
-      activateOnTouchStart
       latencyBudgetMs={32}
       latencyLabel={`interface.language.${code}`}
       unstable_pressDelay={0}
@@ -196,7 +196,6 @@ export const InterfaceScreenInner = memo(function InterfaceScreenInner({
           <ScrollView
             ref={languageListRef}
             keyboardShouldPersistTaps="always"
-            canCancelContentTouches={false}
             contentContainerStyle={styles.listContent}
             showsVerticalScrollIndicator={false}
           >

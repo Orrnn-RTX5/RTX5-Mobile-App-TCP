@@ -63,6 +63,28 @@ export function LegalDocumentScreen({
     }
   }, [privacyPolicyUrl]);
 
+  // The web copy of the Privacy Policy, shown as a link at the end of the
+  // in-app policy. Only the link set for this build is used (empty = no link),
+  // so the app never opens a made-up address.
+  const configuredPrivacyPolicyUrl = useMemo(
+    () => resolveLegalUrl(undefined, getConfiguredPrivacyPolicyUrl()),
+    [],
+  );
+
+  // Opens that web copy in the browser. This happens only when the user taps
+  // the link; the in-app policy itself never leaves the app.
+  const openConfiguredPrivacyPolicy = useCallback(async () => {
+    if (!configuredPrivacyPolicyUrl) {
+      return;
+    }
+
+    try {
+      await Linking.openURL(configuredPrivacyPolicyUrl);
+    } catch {
+      Alert.alert('Privacy Policy', configuredPrivacyPolicyUrl);
+    }
+  }, [configuredPrivacyPolicyUrl]);
+
   return (
     <Screen noBottomInset style={styles.screen}>
       <View style={[styles.header, { paddingTop: Math.max(insets.top, 0) + 8 }]}>
@@ -125,6 +147,21 @@ export function LegalDocumentScreen({
           >
             <Ionicons name="shield-checkmark-outline" size={18} color={iconColor} />
             <Text style={styles.privacyLinkText}>Privacy Policy</Text>
+            <Ionicons name="open-outline" size={16} color={iconColor} />
+          </FastPressable>
+        ) : null}
+        {/* Privacy page only: a link to the web copy of the same policy. */}
+        {!isTermsDocument && configuredPrivacyPolicyUrl ? (
+          <FastPressable
+            style={styles.privacyLink}
+            onPress={openConfiguredPrivacyPolicy}
+            latencyLabel="legal.privacyPolicy.online"
+            hitSlop={8}
+            accessibilityRole="link"
+            accessibilityLabel="Open the Privacy Policy web page"
+          >
+            <Ionicons name="globe-outline" size={18} color={iconColor} />
+            <Text style={styles.privacyLinkText}>View online version</Text>
             <Ionicons name="open-outline" size={16} color={iconColor} />
           </FastPressable>
         ) : null}

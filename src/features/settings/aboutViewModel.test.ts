@@ -127,7 +127,10 @@ test('about account deletion request is available as an in-app contact category'
   assert.match(screenSource, /setContactTitle\(\(current\) => \(current\.trim\(\)\.length > 0 \? current : 'Account deletion request'\)\)/);
   assert.match(screenSource, /buildAccountDeletionRequestMessage\(\{/);
   assert.match(screenSource, /categoryLocked=\{isAccountDeletion\}/);
-  assert.match(screenSource, /getConfiguredPrivacyPolicyUrl\(\)/);
+  // The configured privacy web address is now the "View online version" link
+  // on the in-app privacy page; About itself opens that page in the app.
+  const legalScreenSource = readSource('src/features/settings/LegalDocumentScreen.tsx');
+  assert.match(legalScreenSource, /resolveLegalUrl\(undefined, getConfiguredPrivacyPolicyUrl\(\)\)/);
 });
 
 test('about platform labels are presentation safe', () => {

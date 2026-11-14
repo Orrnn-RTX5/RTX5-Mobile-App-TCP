@@ -206,6 +206,12 @@ import {
 } from '../../auth/demoAccountLaunchCoverController';
 // Handles enabling or disabling One-Click Trading with the required confirmation dialog.
 import { requestOneClickPreferenceChange } from '../../trade/oneClickDisableConfirmation';
+// Professional themed modal dialog shown when disabling One-Click Trading.
+import {
+  createOneClickDisablePromptState,
+  OneClickDisableModal,
+  type OneClickDisablePromptState,
+} from '../../trade/OneClickDisableModal';
 // Temporarily pauses live watchlist quote snapshot notifications during a theme switch.
 import { pauseLiveQuoteSnapshotNotifications } from '../../quotes/useLiveQuotes';
 // Temporarily pauses per-symbol WebSocket quote notifications during a theme switch.
@@ -529,6 +535,8 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
   );
   // Get the translation lookup function t() and the active language code (such as 'en').
   const { t, language } = useTranslation();
+  // State holding the active One-Click disable confirmation modal payload (null when closed).
+  const [oneClickDisablePrompt, setOneClickDisablePrompt] = useState<OneClickDisablePromptState | null>(null);
   // Handler called when the user flips the One-Click Trading switch on the dashboard tile.
   const handleOneClickPreferenceChange = useCallback((nextEnabled: boolean) => {
     // Run the guarded preference change helper (shows a confirmation popup when required).
@@ -539,8 +547,10 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
       translate: t,
       // Store setter called once the user confirms the change.
       commit: setOneClickAccepted,
-      // Native Alert presenter used to display the confirmation dialog.
-      showAlert: (title, message, buttons) => Alert.alert(title, message, buttons),
+      // Present the institutional themed confirmation modal instead of a raw OS alert.
+      showAlert: (title, message, buttons) => {
+        setOneClickDisablePrompt(createOneClickDisablePromptState(title, message, buttons));
+      },
     });
   }, [setOneClickAccepted, t]);
   // Translate built-in default account titles while keeping custom user names unchanged.
@@ -640,9 +650,12 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
   );
   // Handler passed to the Cancel button of the Logout confirmation dialog.
   const cancelLogout = logoutConfirmation.dismiss;
-  // Automatically close the Logout popup if the user switches away from Settings or disconnects.
+  // Automatically close the Logout and One-Click popups if the user switches away from Settings or disconnects.
   useEffect(() => {
-    if (!isScreenFocused || !isAccountConnected) logoutConfirmation.dismiss();
+    if (!isScreenFocused || !isAccountConnected) {
+      logoutConfirmation.dismiss();
+      setOneClickDisablePrompt(null);
+    }
   }, [isScreenFocused, isAccountConnected, logoutConfirmation]);
   // Keep the Logout popup tied to the active broker session; dismiss it if the session changes underneath.
   useEffect(() => subscribeActiveBrokerSession(event => {
@@ -1619,6 +1632,12 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
         onCancel={cancelLogout}
         // Sign out and navigate to Login if the user taps Confirm.
         onConfirm={confirmLogout}
+      />
+      {/* Institutional confirmation modal shown when disabling One-Click Trading. */}
+      <OneClickDisableModal
+        prompt={isAccountConnected && isScreenFocused ? oneClickDisablePrompt : null}
+        isDark={themeMode === 'dark'}
+        onClose={() => setOneClickDisablePrompt(null)}
       />
     </Screen>
     </ThemeModeRenderPriorityContext.Provider>

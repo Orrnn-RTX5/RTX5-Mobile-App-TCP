@@ -202,7 +202,7 @@ test('the SL/TP toolbar uses first-press activation without an artificial press 
   // Run the tag with a fake React that just returns the props, so the test can read them.
   const props = evaluate(opening, {
     React: { createElement: (_type: unknown, attributes: unknown) => attributes }, Pressable: 'Pressable',
-    styles: {}, chartSlTpBackendLocked: false, chartDirectProtectionActive: false,
+    styles: {}, chartSlTpBackendLocked: false, chartDirectProtectionActive: false, showChartTradeSheet: false,
     routeChartWindowToolbarAction: (action: string) => routes.push(action),
   });
   // The button fires on touch down, has no delay, and pressing it asks for the SL/TP action.

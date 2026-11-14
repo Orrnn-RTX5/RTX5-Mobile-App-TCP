@@ -48,37 +48,37 @@ export const tradePositionRowStyles = StyleSheet.create({
     // 1px perimeter border around the card (colored dynamically via theme tokens).
     borderWidth: 1,
   },
-  // Press feedback only — never scale the card. A scale transform made the
-  // open trade row look like it was "shrinking" while expand/collapse ran.
+  // Press feedback kept at full opacity (1) with no scale transform or shadow
+  // so tapping a card to expand/collapse never flashes a dark shadow box.
   rowPressed: {
-    // Slightly dim the card to 92% opacity while pressed.
-    opacity: 0.92,
+    // Keep full 100% opacity when pressed so no shadow/dimming artifact appears on tap.
+    opacity: 1,
   },
-  // Soft slate drop-shadow applied to the position card in Light Mode.
+  // Zeroed shadow preset for Light Mode so tapping or expanding a card never renders a shadow artifact.
   shadowLight: {
-    // Cool slate shadow tint for light surfaces.
-    shadowColor: '#64748B',
-    // Push shadow 2px downward.
-    shadowOffset: { width: 0, height: 2 },
-    // Subtle 6% shadow opacity so cards look clean and light.
-    shadowOpacity: 0.06,
-    // 8px blur radius for a diffused card shadow on iOS.
-    shadowRadius: 8,
-    // 1dp elevation on Android for light mode cards.
-    elevation: 1,
+    // Transparent shadow color so no halo appears around the card.
+    shadowColor: 'transparent',
+    // Zero shadow offset.
+    shadowOffset: { width: 0, height: 0 },
+    // Zero shadow opacity on iOS.
+    shadowOpacity: 0,
+    // Zero blur radius on iOS.
+    shadowRadius: 0,
+    // Zero elevation on Android so LayoutAnimation expand/collapse never draws an elevation shadow polygon.
+    elevation: 0,
   },
-  // Deeper black drop-shadow applied to the position card in Dark Mode.
+  // Zeroed shadow preset for Dark Mode so tapping or expanding a card never renders a shadow artifact.
   shadowDark: {
-    // Pure black shadow base for dark surfaces.
-    shadowColor: '#000000',
-    // Push shadow 4px downward.
-    shadowOffset: { width: 0, height: 4 },
-    // 8% shadow opacity on iOS.
-    shadowOpacity: 0.08,
-    // 16px wide blur radius on iOS.
-    shadowRadius: 16,
-    // 4dp elevation on Android for dark mode cards.
-    elevation: 4,
+    // Transparent shadow color so no dark halo appears around the card.
+    shadowColor: 'transparent',
+    // Zero shadow offset.
+    shadowOffset: { width: 0, height: 0 },
+    // Zero shadow opacity on iOS.
+    shadowOpacity: 0,
+    // Zero blur radius on iOS.
+    shadowRadius: 0,
+    // Zero elevation on Android so LayoutAnimation expand/collapse never draws an elevation shadow polygon.
+    elevation: 0,
   },
   // Full-width pressable body area wrapping the collapsed summary content.
   body: {

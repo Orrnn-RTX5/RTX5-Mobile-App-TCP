@@ -423,7 +423,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
 
   const showPositionSheet = useCallback(
     (item: PositionItem) => {
-      const { textMuted, positionCloseActionColor: closeActionColor } = themeSheetRefs.current;
+      const { textMuted, positionCloseActionColor } = themeSheetRefs.current;
       runImmediateAction('trade.positionSheet.open', () => {
         showTradeActionSheet({
           presentation: 'mt5Plain',
@@ -436,9 +436,9 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
               ? []
               : ([
                   {
-                    icon: <Ionicons name="close-circle-outline" size={20} color={closeActionColor} />,
+                    icon: <Ionicons name="close-circle-outline" size={20} color={positionCloseActionColor} />,
                     label: t('Close position'),
-                    textColor: closeActionColor,
+                    textColor: positionCloseActionColor,
                     textFontWeight: TRADE_POSITION_CLOSE_ACTION_FONT_WEIGHT,
                     onPress: () => {
                       if (
@@ -552,10 +552,19 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
           ) : null}
         </View>
       ) : null}
+      {/* Pinned Floating P/L header + single live account summary context provider wrapping the scrolling FlatList. */}
       <TradeSummaryHeader positions={renderablePositions} hydratedLogin={hydratedLogin} resolvedLogin={resolvedLogin} s={s} T={T} isDark={isDark} active={tradeLiveActive} restAccountSummary={accountSummary} scrollSummary={scrollSummary}>
+        {/* Main vertical scrolling list for the Trade screen:
+            - `ListHeaderComponent` renders the collapsible account breakdown card + "Positions / Pending Orders" switcher.
+            - When "Positions" is selected, `data` renders each `TradePositionRow`.
+            - When "Pending Orders" is selected, `ListEmptyComponent` renders `PendingOrdersSection` inside the same scroll view.
+            - `nestedScrollEnabled` and `overScrollMode="always"` ensure smooth vertical scrolling across all touch targets. */}
         <FlatList
           keyboardShouldPersistTaps="always"
           canCancelContentTouches={Platform.OS === 'ios'}
+          nestedScrollEnabled
+          overScrollMode="always"
+          bounces
           style={s.list}
           data={activeSection === 'positions' ? renderablePositions : EMPTY_POSITIONS}
           keyExtractor={(item) => item.id}
@@ -563,7 +572,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
           showsVerticalScrollIndicator={false}
           initialNumToRender={TRADE_INITIAL_POSITION_RENDER_COUNT}
           maxToRenderPerBatch={TRADE_POSITION_RENDER_BATCH_SIZE}
-          windowSize={2}
+          windowSize={5}
           updateCellsBatchingPeriod={80}
           removeClippedSubviews={Platform.OS === 'android'}
           viewabilityConfig={TRADE_POSITION_VIEWABILITY_CONFIG}

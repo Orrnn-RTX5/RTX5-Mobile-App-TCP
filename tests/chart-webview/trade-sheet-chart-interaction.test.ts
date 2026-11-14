@@ -851,7 +851,7 @@ test('toolbar SL/TP exposes pending previews independently and preserves inactiv
   );
   assertSourceContains(
     source,
-    /accessibilityLabel=\{chartSlTpBackendLocked \? 'SL\/TP locked' : 'SL\/TP'\}[\s\S]*disabled: chartSlTpBackendLocked[\s\S]*selected: chartDirectProtectionActive[\s\S]*disabled=\{chartSlTpBackendLocked\}[\s\S]*styles\.toolbarTradeButtonLocked[\s\S]*onPress=\{\(\) => routeChartWindowToolbarAction\('sltp'\)\}[\s\S]*<Ionicons name="lock-closed" size=\{10\}/,
+    /accessibilityLabel=\{chartSlTpBackendLocked \? 'SL\/TP locked' : 'SL\/TP'\}[\s\S]*disabled: chartSlTpBackendLocked[\s\S]*selected: showChartTradeSheet[\s\S]*disabled=\{chartSlTpBackendLocked\}[\s\S]*styles\.toolbarTradeButtonLocked[\s\S]*onPress=\{\(\) => routeChartWindowToolbarAction\('sltp'\)\}[\s\S]*<Ionicons name="lock-closed" size=\{10\}/,
     'SL/TP toolbar must visibly lock and disable interaction while the backend is unavailable',
   );
   assertSourceContains(
@@ -1259,7 +1259,7 @@ test('chart SL/TP toolbar icon renders the split red/green stop-loss and take-pr
   );
   assertSourceContains(
     source,
-    /<TvTradeClock[\s\S]*size=\{CHART_HEADER_ICON_SIZE\}[\s\S]*active=\{chartDirectProtectionActive\}[\s\S]*onPress=\{\(\) => routeChartWindowToolbarAction\('oneClick'\)\}[\s\S]*<TvOneClick[\s\S]*size=\{CHART_HEADER_ICON_SIZE\}[\s\S]*color=\{oneClickAccepted \? BLUE : HEADER_CONTROL_COLOR\}[\s\S]*active=\{oneClickAccepted\}/,
+    /<TvTradeClock[\s\S]*size=\{CHART_HEADER_ICON_SIZE\}[\s\S]*active=\{showChartTradeSheet\}[\s\S]*onPress=\{\(\) => routeChartWindowToolbarAction\('oneClick'\)\}[\s\S]*<TvOneClick[\s\S]*size=\{CHART_HEADER_ICON_SIZE\}[\s\S]*color=\{oneClickAccepted \? BLUE : HEADER_CONTROL_COLOR\}[\s\S]*active=\{oneClickAccepted\}/,
     'ChartScreen must render the SL/TP and One-Click Trading icons in the compact header toolbar',
   );
 });

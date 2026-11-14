@@ -14,6 +14,7 @@ import { useShallow } from 'zustand/shallow';
 import { useTranslation } from '../../../i18n/useTranslation';
 import { PositionItem } from '../../../domain/tradingModels';
 import { useLiveAccountState } from '../../../state/liveAccountState';
+import { usePositionsState } from '../../../state/positionsState';
 import { useTradingState } from '../../../state/tradingState';
 import { useUserPreferences } from '../../../state/userPreferences';
 import { fmt } from '../../../utils/format';
@@ -213,6 +214,9 @@ export const TradeSummaryDetailsHeader = React.memo(({
       ) : null}
 
       {onSelectSection ? (
+        // Segmented section switcher ("Positions" vs "Pending Orders") + "Bulk" action button.
+        // Note: The section tab buttons fire on `onPress` (release) without `activateOnTouchStart`
+        // so starting a vertical scroll drag on the switcher bar scrolls the list smoothly.
         <View style={[s.positionsHeader, { borderBottomColor: T.border }]}>
           <View style={s.sectionSwitcher} accessibilityRole="tablist">
             <FastPressable
@@ -221,8 +225,6 @@ export const TradeSummaryDetailsHeader = React.memo(({
               accessibilityLabel={t('Positions')}
               accessibilityState={{ selected: isPositionsSection }}
               onPress={() => onSelectSection('positions')}
-              activateOnPressIn
-              activateOnTouchStart
               unstable_pressDelay={0}
               style={[s.sectionTab, isPositionsSection && s.sectionTabActive]}
             >
@@ -261,8 +263,6 @@ export const TradeSummaryDetailsHeader = React.memo(({
               accessibilityLabel={t('Pending Orders')}
               accessibilityState={{ selected: isPendingSection }}
               onPress={() => onSelectSection('pending')}
-              activateOnPressIn
-              activateOnTouchStart
               unstable_pressDelay={0}
               style={[s.sectionTab, isPendingSection && s.sectionTabActive]}
             >
@@ -422,6 +422,14 @@ export const useTradeLiveAccountSummary = ({
     (selectedTradingAccount?.leverage && selectedTradingAccount.leverage > 0
       ? selectedTradingAccount.leverage
       : undefined);
+  const livePositionsState = usePositionsState((state) => (active ? state.positions : null));
+  const livePositions = useMemo(() => {
+    if (!active || !livePositionsState || livePositionsState.length === 0 || positions.length === 0) {
+      return positions;
+    }
+    const byId = new Map(livePositionsState.map((position) => [position.id, position]));
+    return positions.map((position) => byId.get(position.id) ?? position);
+  }, [active, livePositionsState, positions]);
   const liveQuoteSymbols = useMemo(() => Array.from(new Set(positions.map((position) => position.symbol))), [positions]);
   const liveQuotes = useLiveSymbolQuotes(liveQuoteSymbols, active, quoteCommitIntervalMs);
   const account = useMemo(() => {
@@ -430,7 +438,7 @@ export const useTradeLiveAccountSummary = ({
     }
     const summary = buildTradeAccountSummary(liveAcc, tradingAccount);
     if (
-      positions.length === 0 &&
+      livePositions.length === 0 &&
       resolvedLogin !== undefined &&
       hydratedLogin === String(resolvedLogin)
     ) {
@@ -457,18 +465,18 @@ export const useTradeLiveAccountSummary = ({
         0,
       );
     }
-    const floating = resolveTradeFloatingPnl(summary.floating, positions, hydratedLogin, resolvedLogin, liveQuotes);
+    const floating = resolveTradeFloatingPnl(summary.floating, livePositions, hydratedLogin, resolvedLogin, liveQuotes);
     const margin = resolveTradeUsedMargin(
       summary.margin,
       tradingAccount?.margin,
-      positions,
+      livePositions,
       hydratedLogin,
       resolvedLogin,
       liveQuotes,
       accountLeverage,
     );
     return resolveRenderableTradeAccountSummary(summary, floating, margin);
-  }, [accountLeverage, hydratedLogin, liveAcc, liveQuotes, positions, resolvedLogin, tradingAccount]);
+  }, [accountLeverage, hydratedLogin, liveAcc, livePositions, liveQuotes, resolvedLogin, tradingAccount]);
 
   return account;
 };

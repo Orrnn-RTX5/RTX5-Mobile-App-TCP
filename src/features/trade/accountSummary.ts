@@ -104,49 +104,39 @@ export function buildTradeAccountSummary(
   };
 }
 
-/**
- * Returns the backend-provided floating P/L without recalculating from frontend ticks.
- * Falls back to the sum of backend-reported `position.pnl` values only when the
- * account-level floating metric has not arrived yet (0) while synced positions exist.
- */
 export function resolveTradeFloatingPnl(
   summaryFloating: number,
   positions: PositionItem[],
   hydratedLogin: string | null,
   activeLogin: number | string | null | undefined,
-  _quotesBySymbol: Record<string, Partial<QuoteItem> | undefined> = {},
+  quotesBySymbol: Record<string, Partial<QuoteItem> | undefined> = {},
 ): number {
-  void _quotesBySymbol;
-  const backendFloating = toFiniteNumber(summaryFloating) ?? 0;
-  if (backendFloating !== 0 || positions.length === 0) {
-    return backendFloating;
+  if (activeLogin === null || activeLogin === undefined) {
+    return summaryFloating;
   }
 
-  if (activeLogin === null || activeLogin === undefined || hydratedLogin !== String(activeLogin)) {
-    return backendFloating;
+  if (hydratedLogin !== String(activeLogin)) {
+    return summaryFloating;
   }
 
-  return sumLivePositionPnl(positions);
+  return sumLivePositionPnl(positions, quotesBySymbol);
 }
 
-/**
- * Returns only the backend-reported used margin (`summaryMargin` or stored
- * `fallbackAccountMargin`), never estimating margin on the frontend.
- */
 export function resolveTradeUsedMargin(
   summaryMargin: number,
   fallbackAccountMargin: number | undefined,
-  _positions: PositionItem[],
+  positions: PositionItem[],
   hydratedLogin: string | null,
   activeLogin: number | string | null | undefined,
-  _quotesBySymbol: Record<string, Partial<QuoteItem> | undefined> = {},
-  _leverage?: number,
+  quotesBySymbol: Record<string, Partial<QuoteItem> | undefined> = {},
+  leverage?: number,
 ): number {
-  void _positions;
-  void _quotesBySymbol;
-  void _leverage;
   if (Number.isFinite(summaryMargin) && summaryMargin > 0) {
     return summaryMargin;
+  }
+
+  if (positions.length === 0) {
+    return 0;
   }
 
   if (
@@ -166,47 +156,61 @@ export function resolveTradeUsedMargin(
     return fallbackAccountMargin;
   }
 
-  return Number.isFinite(summaryMargin) ? summaryMargin : 0;
+  return sumLivePositionMargin(positions, quotesBySymbol, leverage);
 }
 
-/**
- * Preserves backend-supplied account summary metrics (`balance`, `credit`,
- * `floating`, `equity`, `margin`, `freeMargin`, `marginLevel`) directly
- * without recalculating `equity` or `freeMargin` on the frontend.
- */
 export function resolveRenderableTradeAccountSummary(
   summary: TradeAccountSummary,
-  floating = summary.floating,
+  floating: number,
   resolvedMargin = summary.margin,
 ): TradeAccountSummary {
-  const nextFloating = Number.isFinite(floating)
-    ? floating
-    : (toFiniteNumber(summary.floating) ?? 0);
-  const nextMargin =
+  if (!Number.isFinite(floating)) {
+    return summary;
+  }
+
+  const margin =
     Number.isFinite(resolvedMargin) && resolvedMargin > 0
       ? resolvedMargin
-      : (toFiniteNumber(summary.margin) ?? 0);
-  const nextEquity = toFiniteNumber(summary.equity) ?? 0;
-  const nextFreeMargin = toFiniteNumber(summary.freeMargin) ?? 0;
-  const nextMarginLevel = toFiniteNumber(summary.marginLevel) ?? 0;
+      : summary.margin;
+
+  // Balance is settled cash. Equity/free margin move live because
+  // they include current floating P/L while positions are still open.
+  const floatingChanged = Math.abs(floating - summary.floating) > Number.EPSILON;
+  const marginChanged =
+    Number.isFinite(margin) &&
+    (!Number.isFinite(summary.margin) || Math.abs(margin - summary.margin) >= 0.005);
+  const equity = summary.balance + summary.credit + floating;
+  const freeMargin = equity - margin;
+  // Margin Level comes from the backend; quote/position estimates must not
+  // manufacture a percentage when the backend has not supplied one.
+  const marginLevel = toFiniteNumber(summary.marginLevel) ?? 0;
+  const equityChanged =
+    Number.isFinite(equity) &&
+    (!Number.isFinite(summary.equity) || Math.abs(equity - summary.equity) >= 0.005);
+  const freeMarginChanged =
+    Number.isFinite(freeMargin) &&
+    (!Number.isFinite(summary.freeMargin) || Math.abs(freeMargin - summary.freeMargin) >= 0.005);
+  const marginLevelChanged =
+    Number.isFinite(marginLevel) &&
+    (!Number.isFinite(summary.marginLevel) || Math.abs(marginLevel - summary.marginLevel) >= 0.005);
 
   if (
-    Object.is(nextFloating, summary.floating) &&
-    Object.is(nextMargin, summary.margin) &&
-    Object.is(nextEquity, summary.equity) &&
-    Object.is(nextFreeMargin, summary.freeMargin) &&
-    Object.is(nextMarginLevel, summary.marginLevel)
+    !floatingChanged &&
+    !marginChanged &&
+    !equityChanged &&
+    !freeMarginChanged &&
+    !marginLevelChanged
   ) {
     return summary;
   }
 
   return {
     ...summary,
-    floating: nextFloating,
-    margin: nextMargin,
-    equity: nextEquity,
-    freeMargin: nextFreeMargin,
-    marginLevel: nextMarginLevel,
+    floating,
+    margin: Number.isFinite(margin) ? margin : summary.margin,
+    equity: Number.isFinite(equity) ? equity : summary.equity,
+    freeMargin: Number.isFinite(freeMargin) ? freeMargin : summary.freeMargin,
+    marginLevel: Number.isFinite(marginLevel) ? marginLevel : summary.marginLevel,
   };
 }
 

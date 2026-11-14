@@ -1,0 +1,222 @@
+// =============================================================================
+// FILE: src/features/trade/OneClickDisableModal.tsx
+//
+// What this file does in the UI (in simple words):
+// Renders a clean, natural, theme-adaptive confirmation dialog when the user
+// switches off One-Click Trading in Settings or One-Click Terms.
+// =============================================================================
+
+import React, { memo } from 'react';
+import { Modal, StyleSheet, Text, View } from 'react-native';
+import { FastPressable } from '../../ui/components/FastPressable';
+import { OVERLAY_MODAL_PROPS } from '../../ui/overlayModalProps';
+import type { OneClickDisableAlertButton } from './oneClickDisableConfirmation';
+
+export type OneClickDisablePromptState = Readonly<{
+  title: string;
+  message: string;
+  cancelText: string;
+  confirmText: string;
+  onCancel?: () => void;
+  onConfirm?: () => void;
+}>;
+
+/**
+ * Converts the `requestOneClickPreferenceChange` alert payload into modal state.
+ */
+export function createOneClickDisablePromptState(
+  title: string,
+  message: string,
+  buttons: OneClickDisableAlertButton[],
+): OneClickDisablePromptState {
+  const cancelBtn = buttons.find((btn) => btn.style === 'cancel') ?? buttons[0];
+  const confirmBtn = buttons.find((btn) => btn !== cancelBtn) ?? buttons[1];
+  return {
+    title,
+    message,
+    cancelText: cancelBtn?.text ?? 'Cancel',
+    confirmText: confirmBtn?.text ?? 'OK',
+    onCancel: cancelBtn?.onPress,
+    onConfirm: confirmBtn?.onPress,
+  };
+}
+
+export type OneClickDisableModalProps = Readonly<{
+  prompt: OneClickDisablePromptState | null;
+  isDark: boolean;
+  onClose: () => void;
+}>;
+
+/**
+ * Natural, icon-free Dark & Light confirmation dialog for disabling One-Click Trading.
+ */
+export const OneClickDisableModal = memo(function OneClickDisableModal({
+  prompt,
+  isDark,
+  onClose,
+}: OneClickDisableModalProps) {
+  if (!prompt) {
+    return null;
+  }
+
+  const handleCancel = () => {
+    const cancelCallback = prompt.onCancel;
+    onClose();
+    cancelCallback?.();
+  };
+
+  const handleConfirm = () => {
+    const confirmCallback = prompt.onConfirm;
+    onClose();
+    confirmCallback?.();
+  };
+
+  const overlayBg = isDark ? 'rgba(0, 0, 0, 0.55)' : 'rgba(0, 0, 0, 0.35)';
+  const cardBg = isDark ? '#242426' : '#FFFFFF';
+  const dividerColor = isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(0, 0, 0, 0.12)';
+  const pressedBg = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)';
+  const titleColor = isDark ? '#FFFFFF' : '#111827';
+  const messageColor = isDark ? '#A1A1AA' : '#4B5563';
+  const cancelColor = isDark ? '#E4E4E7' : '#374151';
+  const confirmColor = isDark ? '#3B82F6' : '#2563EB';
+
+  return (
+    <Modal
+      {...OVERLAY_MODAL_PROPS}
+      visible
+      transparent
+      animationType="fade"
+      onRequestClose={handleCancel}
+    >
+      <View style={[styles.overlay, { backgroundColor: overlayBg }]} testID="one-click-disable-modal">
+        <FastPressable
+          style={StyleSheet.absoluteFillObject}
+          onPress={handleCancel}
+          accessible={false}
+          importantForAccessibility="no"
+        />
+        <View
+          accessibilityViewIsModal
+          onAccessibilityEscape={handleCancel}
+          style={[
+            styles.dialog,
+            {
+              backgroundColor: cardBg,
+              borderColor: dividerColor,
+            },
+          ]}
+        >
+          <View style={styles.content}>
+            <Text
+              accessibilityRole="header"
+              style={[styles.title, { color: titleColor }]}
+              numberOfLines={1}
+            >
+              {prompt.title}
+            </Text>
+
+            <Text style={[styles.message, { color: messageColor }]}>
+              {prompt.message}
+            </Text>
+          </View>
+
+          <View style={[styles.actionsRow, { borderTopColor: dividerColor }]}>
+            <FastPressable
+              onPress={handleCancel}
+              accessibilityRole="button"
+              accessibilityLabel={prompt.cancelText}
+              testID="one-click-disable-cancel"
+              latencyLabel="settings.oneClick.cancel"
+              style={({ pressed }) => [
+                styles.button,
+                pressed && { backgroundColor: pressedBg },
+              ]}
+            >
+              <Text style={[styles.cancelText, { color: cancelColor }]}>
+                {prompt.cancelText}
+              </Text>
+            </FastPressable>
+
+            <View style={[styles.verticalDivider, { backgroundColor: dividerColor }]} />
+
+            <FastPressable
+              onPress={handleConfirm}
+              accessibilityRole="button"
+              accessibilityLabel={prompt.confirmText}
+              testID="one-click-disable-confirm"
+              latencyLabel="settings.oneClick.confirm"
+              style={({ pressed }) => [
+                styles.button,
+                pressed && { backgroundColor: pressedBg },
+              ]}
+            >
+              <Text style={[styles.confirmText, { color: confirmColor }]}>
+                {prompt.confirmText}
+              </Text>
+            </FastPressable>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+});
+
+const styles = StyleSheet.create({
+  overlay: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 28,
+  },
+  dialog: {
+    width: '100%',
+    maxWidth: 332,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+    elevation: 12,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.25,
+    shadowRadius: 16,
+  },
+  content: {
+    paddingHorizontal: 18,
+    paddingTop: 20,
+    paddingBottom: 16,
+    alignItems: 'center',
+  },
+  title: {
+    fontSize: 17,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  message: {
+    marginTop: 6,
+    fontSize: 13,
+    lineHeight: 18,
+    textAlign: 'center',
+  },
+  actionsRow: {
+    flexDirection: 'row',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    height: 44,
+  },
+  button: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  verticalDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: '100%',
+  },
+  cancelText: {
+    fontSize: 16,
+    fontWeight: '400',
+  },
+  confirmText: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+});

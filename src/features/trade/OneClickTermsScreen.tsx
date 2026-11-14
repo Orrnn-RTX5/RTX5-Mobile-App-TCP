@@ -1,124 +1,263 @@
-import { FastPressable as Pressable } from '../../ui/components/FastPressable';
-/**
- * Trade Feature UI: OneClickTermsScreen
- * 
- * Disclaimer and terms acceptance screen for enabling "One-Click Trading"
- * which bypasses the standard confirmation prompts for faster execution.
- */
+// =============================================================================
+// FILE: src/features/trade/OneClickTermsScreen.tsx
+//
+// What this file does in the UI (in simple words):
+// Renders the standalone "One-Click Trading" Terms & Conditions screen where a
+// trader can read the execution risk terms and toggle One-Click Trading on or off.
+//
+// How it works:
+// 1. Global Preference Synchronization (`useUserPreferences`):
+//    Reads `oneClickAccepted` and updates it through `requestOneClickPreferenceChange`
+//    (which prompts for confirmation when disabling One-Click Trading).
+// 2. Theme-Adaptive Light & Dark Design (`useTheme`, `useIsDarkTheme`):
+//    Uses clean, high-contrast card surfaces, amber risk badges, theme-aware
+//    `Switch` track/thumb colors, and an institutional primary action button.
+// =============================================================================
 
-import { Alert, StyleSheet, Switch, Text, View } from 'react-native';
+import { FastPressable as Pressable } from '../../ui/components/FastPressable';
+import { Ionicons } from '@expo/vector-icons';
+import { StyleSheet, Switch, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Screen } from '../../ui/components/Screen';
 import { useUserPreferences } from '../../state/userPreferences';
 import { spacing } from '../../ui/theme/index';
 import { useTheme } from '../../ui/theme/useTheme';
+import { useIsDarkTheme } from '../../state/themeMode';
 import { ThemeColors } from '../../ui/theme/glass';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from '../../i18n/useTranslation';
 import { safeRouterBack } from '../../utils/navigation';
 import { requestOneClickPreferenceChange } from './oneClickDisableConfirmation';
+import {
+  createOneClickDisablePromptState,
+  OneClickDisableModal,
+  type OneClickDisablePromptState,
+} from './OneClickDisableModal';
 
 export function OneClickTermsScreen() {
   const router = useRouter();
   const oneClickAccepted = useUserPreferences((s) => s.oneClickAccepted);
   const setOneClickAccepted = useUserPreferences((s) => s.setOneClickAccepted);
   const T = useTheme();
+  const isDark = useIsDarkTheme();
   const { t } = useTranslation();
-  const styles = useMemo(() => makeStyles(T), [T]);
+  const styles = useMemo(() => makeStyles(T, isDark), [T, isDark]);
+  const [oneClickDisablePrompt, setOneClickDisablePrompt] = useState<OneClickDisablePromptState | null>(null);
+
+  // Routes toggle changes through `requestOneClickPreferenceChange` so turning off
+  // One-Click Trading shows a confirmation modal before committing.
   const handleOneClickPreferenceChange = useCallback((nextEnabled: boolean) => {
     requestOneClickPreferenceChange({
       nextEnabled,
       translate: t,
       commit: setOneClickAccepted,
-      showAlert: (title, message, buttons) => Alert.alert(title, message, buttons),
+      showAlert: (title, message, buttons) => {
+        setOneClickDisablePrompt(createOneClickDisablePromptState(title, message, buttons));
+      },
     });
   }, [setOneClickAccepted, t]);
 
+  const warningAccent = isDark ? '#F59E0B' : '#D97706';
+  const warningText = isDark ? '#FCD34D' : '#92400E';
+
   return (
     <Screen scroll>
-      <Text style={styles.title}>{t('One Click Trading')}</Text>
-      <View style={styles.card}>
-        <Text style={styles.text}>
-          {t('You are about to activate One Click Trading mode. By clicking Accept the terms below, you acknowledge and agree to bound order submission behavior.')}
-        </Text>
-        <Text style={styles.text}>
-          {t('There will be no subsequent confirmation prompt for one-click order actions once activated.')}
-        </Text>
-        <Text style={styles.text}>
-          {t('You agree to accept all risks associated with one-click trading mode, including errors or omissions in submitting orders.')}
-        </Text>
+      <View style={styles.container}>
+        {/* Header Card with Icon, Title, Subtitle, and HIGH RISK badge */}
+        <View style={styles.card}>
+          <View style={styles.headerRow}>
+            <View style={styles.headerLeft}>
+              <View style={styles.iconBadge}>
+                <Ionicons name="flash" size={18} color={warningAccent} />
+              </View>
+              <View style={styles.titleWrap}>
+                <Text style={styles.title}>{t('One Click Trading')}</Text>
+                <Text style={styles.subtitle}>{t('Instant Market Execution')}</Text>
+              </View>
+            </View>
+            <View style={styles.riskPill}>
+              <Ionicons name="warning" size={11} color={warningAccent} />
+              <Text style={[styles.riskPillText, { color: warningText }]}>{t('HIGH RISK')}</Text>
+            </View>
+          </View>
+
+          {/* Structured Terms & Conditions Paragraphs */}
+          <View style={styles.clausesBox}>
+            <Text style={styles.text}>
+              {t('You are about to activate One Click Trading mode. By clicking Accept the terms below, you acknowledge and agree to bound order submission behavior.')}
+            </Text>
+            <Text style={styles.text}>
+              {t('There will be no subsequent confirmation prompt for one-click order actions once activated.')}
+            </Text>
+            <Text style={[styles.text, styles.lastText]}>
+              {t('You agree to accept all risks associated with one-click trading mode, including errors or omissions in submitting orders.')}
+            </Text>
+          </View>
+
+          {/* Theme-Aware Agreement Toggle Row */}
+          <View style={styles.row}>
+            <Switch
+              value={oneClickAccepted}
+              onValueChange={handleOneClickPreferenceChange}
+              trackColor={{
+                false: isDark ? '#334155' : '#CBD5E1',
+                true: isDark ? 'rgba(59, 130, 246, 0.55)' : 'rgba(37, 99, 235, 0.45)',
+              }}
+              thumbColor={oneClickAccepted ? '#2563EB' : (isDark ? '#E2E8F0' : '#FFFFFF')}
+              {...({
+                activeThumbColor: '#2563EB',
+                activeTrackColor: 'rgba(59, 130, 246, 0.5)',
+                thumbTintColor: oneClickAccepted ? '#2563EB' : '#FFFFFF',
+              } as any)}
+            />
+            <Text style={styles.accept}>{t('I Accept these Terms and Conditions')}</Text>
+          </View>
+
+          {/* Primary Confirm & Return Button */}
+          <Pressable
+            style={[styles.button, !oneClickAccepted && styles.buttonDisabled]}
+            onPress={() => {
+              handleOneClickPreferenceChange(true);
+              safeRouterBack(router, '/(tabs)/settings');
+            }}
+          >
+            <Ionicons name="flash" size={16} color="#FFFFFF" />
+            <Text style={styles.buttonText}>{t('Accept')}</Text>
+          </Pressable>
+        </View>
       </View>
-      <View style={styles.row}>
-        <Switch
-          value={oneClickAccepted}
-          onValueChange={handleOneClickPreferenceChange}
-          trackColor={{ false: '#1E1E1E', true: 'rgba(59, 130, 246, 0.5)' }}
-          thumbColor={oneClickAccepted ? '#3b82f6' : '#f4f3f4'}
-          {...({ activeThumbColor: '#3b82f6', activeTrackColor: 'rgba(59, 130, 246, 0.5)', thumbTintColor: oneClickAccepted ? '#3b82f6' : '#f4f3f4' } as any)}
-        />
-        <Text style={styles.accept}>{t('I Accept these Terms and Conditions')}</Text>
-      </View>
-      <Pressable
-        style={[styles.button, !oneClickAccepted && styles.buttonDisabled]}
-        onPress={() => {
-          handleOneClickPreferenceChange(true);
-          safeRouterBack(router, '/(tabs)/settings');
-        }}
-      >
-        <Text style={styles.buttonText}>{t('Accept').toUpperCase()}</Text>
-      </Pressable>
+      <OneClickDisableModal
+        prompt={oneClickDisablePrompt}
+        isDark={isDark}
+        onClose={() => setOneClickDisablePrompt(null)}
+      />
     </Screen>
   );
 }
 
-const makeStyles = (T: ThemeColors) => StyleSheet.create({
-  title: {
-    marginTop: spacing.md,
-    textAlign: 'center',
-    color: T.text,
-    fontSize: 22,
-    fontWeight: '500',
-  },
-  card: {
-    margin: spacing.md,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: T.borderMedium,
-    backgroundColor: T.glass1,
+const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
+  container: {
     padding: spacing.md,
   },
-  text: {
-    color: T.textSub,
-    fontSize: 15,
-    lineHeight: 23,
-    marginBottom: spacing.md,
+  card: {
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : T.border,
+    backgroundColor: isDark ? '#151922' : '#FFFFFF',
+    padding: 18,
   },
-  row: {
-    marginTop: spacing.md,
-    marginHorizontal: spacing.md,
+  headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.sm,
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingBottom: 14,
+    marginBottom: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: isDark ? 'rgba(255, 255, 255, 0.07)' : '#F1F5F9',
+  },
+  headerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    flex: 1,
+    minWidth: 0,
+  },
+  iconBadge: {
+    width: 38,
+    height: 38,
+    borderRadius: 11,
+    borderWidth: 1,
+    borderColor: isDark ? 'rgba(245, 158, 11, 0.32)' : '#FCD34D',
+    backgroundColor: isDark ? 'rgba(245, 158, 11, 0.14)' : '#FEF3C7',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  titleWrap: {
+    flex: 1,
+    minWidth: 0,
+  },
+  title: {
+    color: isDark ? '#F8FAFC' : '#0F172A',
+    fontSize: 18,
+    fontWeight: '700',
+    letterSpacing: -0.2,
+  },
+  subtitle: {
+    color: isDark ? '#94A3B8' : '#64748B',
+    fontSize: 12,
+    fontWeight: '500',
+    marginTop: 2,
+  },
+  riskPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: isDark ? 'rgba(245, 158, 11, 0.32)' : '#FCD34D',
+    backgroundColor: isDark ? 'rgba(245, 158, 11, 0.14)' : '#FEF3C7',
+  },
+  riskPillText: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
+  clausesBox: {
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: isDark ? 'rgba(245, 158, 11, 0.22)' : '#FDE68A',
+    backgroundColor: isDark ? 'rgba(245, 158, 11, 0.07)' : '#FFFBEB',
+    padding: 14,
+    marginBottom: 14,
+  },
+  text: {
+    color: isDark ? '#CBD5E1' : '#334155',
+    fontSize: 13.5,
+    lineHeight: 20,
+    fontWeight: '500',
+    marginBottom: 10,
+  },
+  lastText: {
+    marginBottom: 0,
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: isDark ? 'rgba(255, 255, 255, 0.10)' : '#E2E8F0',
+    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : '#F8FAFC',
+    marginBottom: 16,
   },
   accept: {
-    color: T.textSub,
-    fontSize: 16,
+    color: isDark ? '#F1F5F9' : '#0F172A',
+    fontSize: 13.5,
+    fontWeight: '600',
+    lineHeight: 19,
     flex: 1,
   },
   button: {
-    margin: spacing.md,
-    marginTop: spacing.lg,
-    backgroundColor: '#1D4ED8',
-    borderRadius: 8,
+    height: 46,
+    backgroundColor: '#2563EB',
+    borderRadius: 12,
+    flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 14,
+    justifyContent: 'center',
+    gap: 6,
   },
   buttonDisabled: {
-    opacity: 0.4,
+    opacity: 0.42,
   },
   buttonText: {
     color: '#FFFFFF',
     fontWeight: '700',
-    fontSize: 20,
+    fontSize: 15,
   },
 });
+

@@ -13776,7 +13776,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           accessibilityLabel={chartSlTpBackendLocked ? 'SL/TP locked' : 'SL/TP'}
           accessibilityState={{
             disabled: chartSlTpBackendLocked,
-            selected: chartDirectProtectionActive,
+            selected: showChartTradeSheet,
           }}
           disabled={chartSlTpBackendLocked}
           style={[
@@ -13791,8 +13791,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         >
           <TvTradeClock
             size={CHART_HEADER_ICON_SIZE}
-            color={chartDirectProtectionActive ? BLUE : HEADER_CONTROL_COLOR}
-            active={chartDirectProtectionActive}
+            color={showChartTradeSheet ? BLUE : HEADER_CONTROL_COLOR}
+            active={showChartTradeSheet}
           />
           {/* Lock icon when locked. */}
           {chartSlTpBackendLocked ? (

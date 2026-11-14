@@ -1,7 +1,30 @@
+// =============================================================================
+// FILE: src/features/trade/TradeScreen/styles.ts
+//
+// What this file does in the UI (in simple words):
+// Defines and caches the Light and Dark React Native StyleSheet rules for the
+// Trade screen (`TradeScreen.tsx` and `SummaryHeader.tsx`), including:
+//
+// 1. Screen & Scrollable FlatList Layout (`screen`, `list`, `listContent`):
+//    Ensures the FlatList (`flex: 1, minHeight: 0`) and its content container
+//    (`flexGrow: 1, paddingBottom: 96`) always scroll smoothly from top to bottom
+//    without clipping the last card behind the bottom tab bar.
+// 2. Pinned Floating P/L Card & Scrolling Account Breakdown (`summaryBlock`,
+//    `summaryBlockFused`, `summaryDetailsCard`, `summaryDetailsCardScrolling`):
+//    Fuses the pinned Floating Profit/Loss headline card seamlessly with the
+//    scrolling Balance/Equity/Margin card below it using a negative top-margin
+//    bleed (`TRADE_SUMMARY_OVERSCROLL_BLEED = 96`) and zero tap shadows.
+// 3. Section Switcher & Bulk Action Bar (`positionsHeader`, `sectionSwitcher`,
+//    `sectionTab`, `sectionTabActive`, `bulkButton`):
+//    Segmented tab bar switching between "Positions" and "Pending Orders" plus
+//    the "Bulk" operations button.
+// =============================================================================
+
 import { StyleSheet } from 'react-native';
 import { spacing } from '../../../ui/theme/index';
 import { GDark, GLight, type ThemeColors } from '../../../ui/theme/glass';
 
+// Institutional dark-mode surface tokens matching the Settings & History screens.
 const SETTINGS_DARK_BACKGROUND = '#121212';
 const SETTINGS_DARK_CARD_BACKGROUND = '#1E1E1E';
 
@@ -21,10 +44,13 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
   const cardBg = isDark ? SETTINGS_DARK_CARD_BACKGROUND : T.glass2;
 
   return StyleSheet.create({
-    screen: { flex: 1, backgroundColor: screenBg },
+    // Full-height screen container.
+    screen: { flex: 1, minHeight: 0, backgroundColor: screenBg },
     // Keep the details card's negative-margin bleed inside the scrolling list.
-    list: { flex: 1, backgroundColor: screenBg, overflow: 'hidden', zIndex: 0 },
-    listContent: { paddingBottom: 32 },
+    // `minHeight: 0` ensures the flex child FlatList shrinks to viewport height so vertical scrolling always works.
+    list: { flex: 1, minHeight: 0, backgroundColor: screenBg, overflow: 'hidden', zIndex: 0 },
+    // `flexGrow: 1` allows touch-scrolling even when few items are open; `paddingBottom: 96` clears the bottom tab bar.
+    listContent: { flexGrow: 1, paddingBottom: 96 },
     marketDataBanner: {
       marginHorizontal: spacing.md,
       marginTop: spacing.sm,
@@ -82,11 +108,11 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       borderTopWidth: 0,
       borderTopLeftRadius: 0,
       borderTopRightRadius: 0,
-      shadowColor: isDark ? '#000000' : '#64748B',
-      shadowOffset: { width: 0, height: isDark ? 4 : 8 },
-      shadowOpacity: isDark ? 0.08 : 0.08,
-      shadowRadius: isDark ? 16 : 24,
-      elevation: 4,
+      shadowColor: 'transparent',
+      shadowOffset: { width: 0, height: 0 },
+      shadowOpacity: 0,
+      shadowRadius: 0,
+      elevation: 0,
       overflow: 'hidden',
     },
     summaryDetailsCardScrolling: { marginTop: 0, paddingTop: 0 },
@@ -100,12 +126,12 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       // clips out this card's children. Keep it numeric in both toggle states.
       borderBottomWidth: 1,
       borderColor: T.border,
-      shadowColor: isDark ? '#000000' : '#64748B',
-      shadowOffset: { width: 0, height: isDark ? 4 : 8 },
-      shadowOpacity: isDark ? 0.08 : 0.08,
-      shadowRadius: isDark ? 16 : 24,
-      // The main readout must remain above the expanded details on Android.
-      elevation: 5,
+      shadowColor: 'transparent',
+      shadowOffset: { width: 0, height: 0 },
+      shadowOpacity: 0,
+      shadowRadius: 0,
+      // Keep zero elevation shadow so tapping the summary card never flashes a shadow box.
+      elevation: 0,
       zIndex: 1,
       overflow: 'hidden',
     },

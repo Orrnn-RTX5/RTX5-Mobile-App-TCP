@@ -210,6 +210,8 @@ function TradePositionRowComponent({
   const overlayActionLockRef = useRef(false);
   // Timer ref holding the 320ms cooldown timeout that unlocks swipe-drawer buttons after an action runs.
   const overlayActionReleaseTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Tracks finger start coordinates on the card body so vertical scroll drags do not accidentally trigger `toggleExpand`.
+  const rowTouchStartRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
 
   // Shared Reanimated horizontal offset for the swipe drawer (`270` = hidden off the right edge, `0` = fully open).
   const translateX = useSharedValue(TRADE_ROW_ACTIONS_WIDTH); // Start deeply closed (pushed right)
@@ -375,13 +377,19 @@ function TradePositionRowComponent({
   // Format the account leverage ratio into a UI display string (e.g., `"1:500"` or `"--"`).
   const leverageText = formatTradeLeverage(accountLeverage);
   // Format the position's Stop Loss and Take Profit into `"SL ... / TP ..."` for the expanded `Limits` cell.
-  const limitsText = formatTradeLimits(livePosition);
+  const limitsText = formatTradeLimits(item);
 
   // Resolve the live floating Profit/Loss number to display in the top-right of the card.
   const displayPnl = resolveLivePositionPnl(livePosition, liveQuote);
 
-  // Toggles the expanded 2x3 bottom details grid with a smooth ease-in-ease-out layout animation.
+  // Toggles the expanded 2x3 bottom details grid with a smooth ease-in-ease-out layout animation,
+  // unless the touch moved as part of a vertical scroll or horizontal swipe gesture.
   const toggleExpand = () => {
+    if (rowTouchStartRef.current?.moved) {
+      rowTouchStartRef.current = null;
+      return;
+    }
+    rowTouchStartRef.current = null;
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     setExpanded((prev) => !prev);
   };
@@ -434,16 +442,16 @@ function TradePositionRowComponent({
   void onPress;
 
   return (
-    // Wrap the card in RNGH `GestureDetector` for horizontal swipe-to-reveal on Android/Web.
-    <GestureDetector gesture={panGesture}>
-      {/* Outer rounded position card container with theme surface, border, and light/dark drop shadow. */}
+    // Wrap the card in RNGH `GestureDetector` for horizontal swipe-to-reveal on Android/Web (`touchAction="pan-y"` lets vertical scrolls pass through cleanly).
+    <GestureDetector gesture={panGesture} touchAction="pan-y">
+      {/* Outer rounded position card container with theme surface and border (no tap/card shadow). */}
       <Animated.View
         {...iosSwipePanHandlers}
         collapsable={false}
         style={[
           styles.row,
           {
-            backgroundColor: T.glass2,
+            backgroundColor: isDark ? '#1E1E1E' : T.glass2,
             borderColor: T.border,
             borderLeftColor: T.border,
           },
@@ -452,10 +460,37 @@ function TradePositionRowComponent({
           selected && { backgroundColor: T.glass1, borderColor: T.border },
         ]}
       >
-        {/* Main tappable card body: tap toggles the expanded 2x3 detail grid; long-press opens the position menu sheet. */}
+        {/* Main tappable card body: tap toggles the expanded 2x3 detail grid; long-press opens the position menu sheet.
+            Touch movement tracking ensures vertical scroll drags on the card never trigger `toggleExpand`. */}
         <Pressable
+          onTouchStart={(event) => {
+            const touch = event.nativeEvent;
+            rowTouchStartRef.current = {
+              x: touch.pageX ?? 0,
+              y: touch.pageY ?? 0,
+              moved: false,
+            };
+          }}
+          onTouchMove={(event) => {
+            const start = rowTouchStartRef.current;
+            if (!start || start.moved) return;
+            const touch = event.nativeEvent;
+            const dx = Math.abs((touch.pageX ?? 0) - start.x);
+            const dy = Math.abs((touch.pageY ?? 0) - start.y);
+            if (dx > 8 || dy > 8) {
+              start.moved = true;
+            }
+          }}
+          onTouchCancel={() => {
+            if (rowTouchStartRef.current) {
+              rowTouchStartRef.current.moved = true;
+            }
+          }}
           onPress={toggleExpand}
-          onLongPress={() => onLongPress(item)}
+          onLongPress={() => {
+            if (rowTouchStartRef.current?.moved) return;
+            onLongPress(item);
+          }}
           delayLongPress={400}
           style={styles.body}
         >

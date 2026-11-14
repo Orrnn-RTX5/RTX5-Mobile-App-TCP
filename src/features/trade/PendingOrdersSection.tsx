@@ -1,3 +1,31 @@
+// =============================================================================
+// FILE: src/features/trade/PendingOrdersSection.tsx
+//
+// What this file does in the UI (in simple words):
+// Renders the "Pending Orders" section and each individual Pending Order card
+// (`PendingOrderRow`) on the Trade screen.
+//
+// How it works:
+// 1. Live Pending Orders Query (`usePendingOrdersQuery`):
+//    Fetches the active account's working limit/stop orders and keeps them
+//    scoped to the current broker session (`useActiveBrokerQuerySession`).
+// 2. Professional Pending Order Card (`PendingOrderRow`):
+//    - Subscribes to live Bid/Ask quotes (`useLiveQuoteSubscription` &
+//      `useLiveQuoteSnapshot`) only while the section is visible (`active`).
+//    - Top summary row shows `#ticket`, clean uppercase symbol, semantic
+//      BUY/SELL order-type pill badge, lot volume, target `Order Price -> Live Ask/Bid`
+//      progression, and an institutional amber `PENDING` status pill with a
+//      right-hand chevron indicator.
+//    - Bottom protection strip shows `SL`, `TP`, optional `Stop Limit`, and
+//      `Expiry` (`GTC` or timestamp) in a structured horizontal bar.
+//    - Tapping the card opens `/trade/pending-order` to modify or cancel the
+//      order without any unwanted drop-shadow or dark press-box flash.
+// 3. Bulk Pending Order Operations (`showBulkSheet`):
+//    Opens an MT5-style action sheet allowing the user to bulk-delete pending
+//    orders by category (all, limit, stop, buy, sell) when not in investor
+//    read-only mode.
+// =============================================================================
+
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { useCallback, useEffect, useRef } from 'react';
 import { Ionicons } from '@expo/vector-icons';
@@ -17,71 +45,229 @@ import { captureActiveBrokerSessionOwnerStamp, isActiveBrokerSessionOwnerStampCu
 import { PENDING_BULK_OPTIONS, selectPendingOrdersForBulk } from './pendingBulkCancel';
 import { useTranslation } from '../../i18n/useTranslation';
 
+// Formats a symbol string into clean uppercase display format (e.g. "EUR/USD" -> "EURUSD").
+function formatPendingSymbol(symbol: string): string {
+  return String(symbol || '').replace(/\//g, '').trim().toUpperCase() || '—';
+}
+
+// Formats a pending order's lot volume to 2 decimal places when numeric (e.g. 0.1 -> "0.10").
+function formatPendingVolume(volume: number | string | null | undefined): string {
+  const numeric = typeof volume === 'number' ? volume : Number(volume);
+  if (Number.isFinite(numeric) && numeric > 0) {
+    return numeric.toFixed(2);
+  }
+  return String(volume ?? '0.00');
+}
+
+// Formats a price number cleanly without trailing floating-point noise, or returns '—' when unset.
+function formatPendingPrice(value: number | string | null | undefined): string {
+  const numeric = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(numeric) || numeric <= 0) {
+    return '—';
+  }
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : String(numeric);
+}
+
+/**
+ * Renders a single professional Pending Order card in the Trade screen list.
+ * Tapping the card navigates to the Pending Order detail/modify screen.
+ */
 function PendingOrderRow({ order, active, namespace }: { order: PendingOrderReadModel; active: boolean; namespace: string }) {
+  // Read active Light/Dark theme tokens and translation helper.
   const T = useTheme();
   const { t } = useTranslation();
   const isDark = useIsDarkTheme();
   const investorReadOnly = useInvestorReadOnlySession();
+
+  // Subscribe to this order symbol's live market quote stream while the screen is active.
   useLiveQuoteSubscription(order.symbol, active);
+  // Read throttled (200ms) live Bid/Ask snapshot so the card shows how close market price is to the trigger price.
   const quote = useLiveQuoteSnapshot(order.symbol, active, 200);
+
+  // Determine whether this pending order is a Buy-side or Sell-side order.
   const isBuy = order.type.startsWith('buy');
-  const sideColor = isBuy ? T.trading.buy.hover : T.trading.sell.hover;
-  const pendingColor = isDark ? '#FBBF24' : '#B45309';
-  const expiry = order.timeInForce === 'GTC' ? t('GTC')
-    : order.expiry ? new Date(order.expiry * 1000).toLocaleString() : '—';
-  return <FastPressable accessibilityRole="button" accessibilityLabel={`Pending order ${order.ticket}, ${order.type.replace(/_/g, ' ')}, ${order.symbol}`}
-    accessibilityHint={investorReadOnly ? t('View pending order details') : t('Modify or cancel this pending order')}
-    onPress={() => router.push({ pathname: '/trade/pending-order', params: { ticket: String(order.ticket), accountScope: namespace } })}
-    style={({ pressed }) => [styles.orderRow, {
-      backgroundColor: pressed ? T.glass3 : T.glass2,
-      borderColor: T.border,
-    }, isDark ? styles.shadowDark : styles.shadowLight]}>
-    <View style={styles.orderHeading}>
-      <Text style={[styles.ticket, { color: T.textMuted }]} selectable={false}>#{order.ticket}</Text>
-      <View style={[styles.statusBadge, { backgroundColor: isDark ? 'rgba(251,191,36,0.10)' : 'rgba(180,83,9,0.08)' }]}>
-        <View style={[styles.statusDot, { backgroundColor: pendingColor }]} />
-        <Text style={[styles.statusText, { color: pendingColor }]}>{t('Pending')}</Text>
+  // Resolve semantic Buy (blue) or Sell (red) accent colors with safe fallbacks.
+  const sideColor = isBuy
+    ? (T.trading?.buy?.hover ?? '#3B82F6')
+    : (T.trading?.sell?.hover ?? '#EF4444');
+  const sideBadgeBg = isBuy
+    ? (isDark ? 'rgba(59, 130, 246, 0.16)' : 'rgba(37, 99, 235, 0.10)')
+    : (isDark ? 'rgba(239, 68, 68, 0.16)' : 'rgba(220, 38, 38, 0.10)');
+
+  // Amber status colors for the "Pending" badge in Dark and Light themes.
+  const pendingColor = isDark ? '#FBBF24' : '#D97706';
+  const pendingBadgeBg = isDark ? 'rgba(251, 191, 36, 0.12)' : 'rgba(217, 119, 6, 0.10)';
+  const pendingBadgeBorder = isDark ? 'rgba(251, 191, 36, 0.24)' : 'rgba(217, 119, 6, 0.22)';
+
+  // Card surface and hairline divider colors tailored for Light and Dark mode.
+  const cardBg = isDark ? '#1E1E1E' : T.glass2;
+  const dividerColor = isDark ? (T.borderSubtle ?? 'rgba(255,255,255,0.07)') : T.border;
+
+  // Format expiration readout: "GTC" (Good Till Cancelled) or localized expiration date/time.
+  const expiry = order.timeInForce === 'GTC'
+    ? t('GTC')
+    : order.expiry
+      ? new Date(order.expiry * 1000).toLocaleString()
+      : t('GTC');
+
+  // Buy orders trigger against the live Ask price; Sell orders trigger against the live Bid price.
+  const liveMarketPrice = isBuy ? quote?.ask : quote?.bid;
+  const hasSl = typeof order.sl === 'number' && Number.isFinite(order.sl) && order.sl > 0;
+  const hasTp = typeof order.tp === 'number' && Number.isFinite(order.tp) && order.tp > 0;
+  const hasStopLimit = typeof order.priceLimit === 'number' && Number.isFinite(order.priceLimit) && order.priceLimit > 0;
+
+  return (
+    <FastPressable
+      accessibilityRole="button"
+      accessibilityLabel={`Pending order ${order.ticket}, ${order.type.replace(/_/g, ' ')}, ${order.symbol}`}
+      accessibilityHint={investorReadOnly ? t('View pending order details') : t('Modify or cancel this pending order')}
+      onPress={() =>
+        router.push({
+          pathname: '/trade/pending-order',
+          params: { ticket: String(order.ticket), accountScope: namespace },
+        })
+      }
+      // Static card surface without drop-shadow or press-fill flash when tapped.
+      style={[
+        styles.orderRow,
+        {
+          backgroundColor: cardBg,
+          borderColor: T.border,
+        },
+      ]}
+    >
+      {/* ── Top Summary Section: Left Column (Ticket, Symbol/Side/Vol, Target -> Live Price) & Right Column (Status + Chevron) ── */}
+      <View style={styles.headerRow}>
+        {/* Left Column: shares one clean vertical left edge like Open Position cards. */}
+        <View style={styles.leftCol}>
+          {/* Line 1: Ticket ID (#ticket). */}
+          <Text style={[styles.ticket, { color: T.textMuted }]} selectable={false} numberOfLines={1}>
+            #{order.ticket}
+          </Text>
+
+          {/* Line 2: Instrument Symbol + Colored Order Type Badge (e.g. "buy limit") + Lot Volume. */}
+          <View style={styles.symbolLine}>
+            <Text style={[styles.symbol, { color: T.text }]} numberOfLines={1}>
+              {formatPendingSymbol(order.symbol)}
+            </Text>
+            <View style={[styles.sideBadge, { backgroundColor: sideBadgeBg }]}>
+              <Text style={[styles.sideText, { color: sideColor }]}>
+                {t(order.type.replace(/_/g, ' '))}
+              </Text>
+            </View>
+            <Text style={[styles.volume, { color: T.textMuted }]} numberOfLines={1}>
+              {formatPendingVolume(order.volume)} {t('lots')}
+            </Text>
+          </View>
+
+          {/* Line 3: Order Trigger Price -> Current Live Market Price (Ask/Bid). */}
+          <View style={styles.priceProgressionRow}>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.75}
+              style={[styles.orderPriceText, { color: T.text }]}
+            >
+              {formatPendingPrice(order.price)}
+            </Text>
+            <Ionicons name="arrow-forward-outline" size={13} color={T.textMuted} style={styles.priceArrow} />
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.75}
+              style={[styles.livePriceText, { color: T.textSub }]}
+            >
+              {formatPendingPrice(liveMarketPrice)}
+            </Text>
+            <Text style={[styles.marketSideHint, { color: T.textMuted }]}>
+              ({t(isBuy ? 'Ask' : 'Bid')})
+            </Text>
+          </View>
+        </View>
+
+        {/* Right Column: Amber "Pending" status pill on top, expiry + chevron indicator below. */}
+        <View style={styles.rightCol}>
+          <View
+            style={[
+              styles.statusBadge,
+              {
+                backgroundColor: pendingBadgeBg,
+                borderColor: pendingBadgeBorder,
+              },
+            ]}
+          >
+            <View style={[styles.statusDot, { backgroundColor: pendingColor }]} />
+            <Text style={[styles.statusText, { color: pendingColor }]}>{t('Pending')}</Text>
+          </View>
+
+          <View style={styles.expiryRightRow}>
+            <Ionicons name="time-outline" size={12} color={T.textMuted} />
+            <Text style={[styles.expiryText, { color: T.textMuted }]} numberOfLines={1}>
+              {expiry}
+            </Text>
+            <Ionicons name="chevron-forward" size={14} color={T.textMuted} />
+          </View>
+        </View>
       </View>
-    </View>
-    <Text style={[styles.symbol, { color: T.text }]}>{order.symbol}</Text>
-    <View style={styles.orderTypeRow}>
-      <View style={[styles.sideBadge, { backgroundColor: isBuy ? 'rgba(37,99,235,0.15)' : 'rgba(220,38,38,0.12)' }]}>
-        <Text style={[styles.sideText, { color: sideColor }]}>{t(order.type.replace(/_/g, ' '))}</Text>
+
+      {/* ── Bottom Protection Strip: Stop Loss (SL), Take Profit (TP), and optional Stop Limit ── */}
+      <View style={[styles.protectionStrip, { borderTopColor: dividerColor }]}>
+        {/* Stop Loss Cell */}
+        <View style={styles.protectionCell}>
+          <Text style={[styles.detailLabel, { color: T.textMuted }]}>{t('SL')}</Text>
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.detailValue,
+              { color: hasSl ? (T.down ?? '#EF4444') : T.textSub },
+            ]}
+          >
+            {hasSl ? formatPendingPrice(order.sl) : '—'}
+          </Text>
+        </View>
+
+        {/* Take Profit Cell */}
+        <View style={styles.protectionCell}>
+          <Text style={[styles.detailLabel, { color: T.textMuted }]}>{t('TP')}</Text>
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.detailValue,
+              { color: hasTp ? (T.up ?? '#10B981') : T.textSub },
+            ]}
+          >
+            {hasTp ? formatPendingPrice(order.tp) : '—'}
+          </Text>
+        </View>
+
+        {/* Optional Stop-Limit Trigger Price Cell (only shown for buy_stop_limit / sell_stop_limit orders) */}
+        {hasStopLimit ? (
+          <View style={styles.protectionCell}>
+            <Text style={[styles.detailLabel, { color: T.textMuted }]}>{t('Stop Limit')}</Text>
+            <Text numberOfLines={1} style={[styles.detailValue, { color: T.text }]}>
+              {formatPendingPrice(order.priceLimit)}
+            </Text>
+          </View>
+        ) : (
+          <View style={[styles.protectionCell, styles.protectionCellRight]}>
+            <Text style={[styles.detailLabel, { color: T.textMuted }]}>{t('Order Price')}</Text>
+            <Text numberOfLines={1} style={[styles.detailValue, { color: T.text }]}>
+              {formatPendingPrice(order.price)}
+            </Text>
+          </View>
+        )}
       </View>
-      <Text style={[styles.volume, { color: T.textMuted }]}>{order.volume} {t('lots')}</Text>
-    </View>
-    <View style={styles.prices}>
-      <View style={styles.priceCell}>
-        <Text style={[styles.detailLabel, { color: T.textMuted }]}>{t('Order Price')}</Text>
-        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={[styles.priceValue, { color: T.text }]}>{order.price}</Text>
-      </View>
-      <View style={[styles.priceCell, styles.marketPriceCell]}>
-        <Text style={[styles.detailLabel, { color: T.textMuted }]}>{t(isBuy ? 'Ask' : 'Bid')}</Text>
-        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={[styles.priceValue, { color: T.textSub }]}>{(isBuy ? quote?.ask : quote?.bid) ?? '—'}</Text>
-      </View>
-    </View>
-    <View style={[styles.limits, { borderTopColor: T.borderSubtle }]}>
-      <View style={styles.limitCell}>
-        <Text style={[styles.detailLabel, { color: T.textMuted }]}>{t('SL')}</Text>
-        <Text style={[styles.detailValue, { color: T.textSub }]}>{order.sl ?? '—'}</Text>
-      </View>
-      <View style={styles.limitCell}>
-        <Text style={[styles.detailLabel, { color: T.textMuted }]}>{t('TP')}</Text>
-        <Text style={[styles.detailValue, { color: T.textSub }]}>{order.tp ?? '—'}</Text>
-      </View>
-      {order.priceLimit ? <View style={styles.limitCell}>
-        <Text style={[styles.detailLabel, { color: T.textMuted }]}>{t('Stop Limit')}</Text>
-        <Text style={[styles.detailValue, { color: T.textSub }]}>{order.priceLimit}</Text>
-      </View> : null}
-    </View>
-    <View style={styles.orderFooter}>
-      <Ionicons name="time-outline" size={13} color={T.textMuted} />
-      <Text style={[styles.expiry, { color: T.textMuted }]}>{expiry}</Text>
-      <Ionicons name="chevron-forward" size={16} color={T.textMuted} />
-    </View>
-  </FastPressable>;
+    </FastPressable>
+  );
 }
 
+/**
+ * Renders the complete Pending Orders section, including:
+ * - Optional section header with count and "Bulk" button (when `hideHeader` is false).
+ * - Error retry banner if the pending orders query fails.
+ * - Loading / Empty state when no working pending orders exist.
+ * - List of `PendingOrderRow` cards for each working pending order.
+ */
 export function PendingOrdersSection({
   active,
   hideHeader = false,
@@ -96,12 +282,16 @@ export function PendingOrdersSection({
   const investorReadOnly = useInvestorReadOnlySession();
   const isDark = useIsDarkTheme();
   const showTradeActionSheet = useUIState(state => state.showTradeActionSheet);
+
+  // Track the action sheet config owned by this component so we only dismiss our own sheet on unmount/blur.
   const ownedSheet = useRef<ActionSheetConfig | null>(null);
   const activeRef = useRef(active);
   activeRef.current = active;
   const readOnlyRef = useRef(investorReadOnly);
   readOnlyRef.current = investorReadOnly;
   const openingRoute = useRef(false);
+
+  // Safely closes the pending-order bulk action sheet if it is still the active Trade sheet.
   const dismissOwnedSheet = useCallback(() => {
     // Never dismiss a Positions menu that replaced this pending-order menu.
     if (ownedSheet.current && useUIState.getState().scopedActionSheets.trade === ownedSheet.current) {
@@ -109,10 +299,14 @@ export function PendingOrdersSection({
     }
     ownedSheet.current = null;
   }, []);
+
+  // Automatically close the bulk sheet if the screen becomes inactive, switches accounts, or enters investor read-only mode.
   useEffect(() => {
     if (!active || investorReadOnly) dismissOwnedSheet();
     return dismissOwnedSheet;
   }, [active, session?.cacheNamespace, investorReadOnly, dismissOwnedSheet]);
+
+  // Builds and opens the MT5-style bulk pending-order cancellation sheet.
   const showBulkSheet = () => {
     const owner = captureActiveBrokerSessionOwnerStamp();
     if (!activeRef.current || readOnlyRef.current || !owner || owner.cacheNamespace !== session?.cacheNamespace || !data.length) return;
@@ -137,6 +331,7 @@ export function PendingOrdersSection({
     ownedSheet.current = config;
     runImmediateAction('trade.pendingBulk.open', () => showTradeActionSheet(config));
   };
+
   return <View style={styles.container}>
     {!hideHeader ? (
       <View style={[styles.header, { borderBottomColor: T.border }]}>
@@ -172,9 +367,11 @@ export function PendingOrdersSection({
 }
 
 const styles = StyleSheet.create({
+  // Outer section wrapper.
   container: {
     minWidth: 0,
   },
+  // Standalone section header bar (used when `hideHeader` is false).
   header: {
     marginTop: spacing.lg,
     marginHorizontal: spacing.md,
@@ -191,32 +388,203 @@ const styles = StyleSheet.create({
   sectionMeta: { marginTop: 2, fontSize: 13, fontWeight: '500', fontVariant: ['tabular-nums'] },
   bulkButton: { paddingHorizontal: 11, paddingVertical: 5, borderRadius: 999, borderWidth: 1 },
   bulkButtonText: { fontSize: 11, fontWeight: '600', letterSpacing: 0, textTransform: 'uppercase' },
-  orderRow: { marginHorizontal: spacing.md, marginTop: spacing.sm, paddingHorizontal: spacing.md, paddingTop: 12, paddingBottom: 10, minWidth: 0, borderRadius: 16, borderWidth: 1 },
-  shadowLight: { shadowColor: '#64748B', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 1 },
-  shadowDark: { shadowColor: '#000000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.08, shadowRadius: 16, elevation: 4 },
-  orderHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
-  ticket: { fontSize: 11, fontWeight: '500', flexShrink: 1, fontVariant: ['tabular-nums'] },
-  statusBadge: { flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 6, paddingHorizontal: 7, paddingVertical: 3 },
-  statusDot: { width: 5, height: 5, borderRadius: 3 },
-  statusText: { fontSize: 10, fontWeight: '600' },
-  symbol: { fontSize: 16, fontWeight: '600', marginTop: 4 },
-  orderTypeRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 5 },
-  sideBadge: { borderRadius: 3, paddingHorizontal: 6, paddingVertical: 2, flexShrink: 1 },
-  sideText: { fontSize: 11, fontWeight: '600', textTransform: 'lowercase' },
-  volume: { fontSize: 13, fontWeight: '500', fontVariant: ['tabular-nums'] },
-  prices: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 12, marginTop: 14 },
-  priceCell: { flex: 1, minWidth: 130 },
-  marketPriceCell: { alignItems: 'flex-end' },
-  detailLabel: { fontSize: 10, fontWeight: '600', textTransform: 'uppercase', marginBottom: 3 },
-  priceValue: { fontSize: 15, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  limits: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginTop: 12, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth },
-  limitCell: { flex: 1, minWidth: 100 },
-  detailValue: { fontSize: 12, fontWeight: '500', fontVariant: ['tabular-nums'] },
-  orderFooter: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 10 },
-  expiry: { flex: 1, minWidth: 0, fontSize: 11, fontVariant: ['tabular-nums'] },
-  errorMessage: { marginTop: spacing.sm, marginHorizontal: spacing.md, padding: spacing.md, borderRadius: 16, borderWidth: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
+
+  // Outer Pending Order card shell — matches `TradePositionRow` geometry with zero tap shadow.
+  orderRow: {
+    marginHorizontal: spacing.md,
+    marginTop: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingTop: 12,
+    paddingBottom: 10,
+    minWidth: 0,
+    borderRadius: 16,
+    borderWidth: 1,
+  },
+  // Top two-column layout placing Left Column (ticket/symbol/prices) opposite Right Column (status/expiry).
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  // Left vertical stack aligned along a single left edge.
+  leftCol: {
+    flex: 1,
+    minWidth: 0,
+    alignItems: 'flex-start',
+    gap: 4,
+  },
+  // Ticket number (#ticket) at the top-left of the card.
+  ticket: {
+    fontSize: 11,
+    fontWeight: '500',
+    fontVariant: ['tabular-nums'],
+    letterSpacing: 0,
+  },
+  // Middle line: Symbol + Order Type pill badge + Lot volume.
+  symbolLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+    minWidth: 0,
+    alignSelf: 'stretch',
+  },
+  // Primary uppercase instrument symbol text.
+  symbol: {
+    fontSize: 16,
+    fontWeight: '600',
+    letterSpacing: 0,
+    flexShrink: 1,
+  },
+  // Semantic Buy/Sell pill badge for the pending order type (e.g. "buy limit", "sell stop").
+  sideBadge: {
+    borderRadius: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    flexShrink: 0,
+  },
+  // Text inside `sideBadge`.
+  sideText: {
+    fontSize: 11,
+    fontWeight: '600',
+    textTransform: 'lowercase',
+    letterSpacing: 0,
+  },
+  // Lot volume readout next to the order-type badge.
+  volume: {
+    fontSize: 13,
+    fontWeight: '500',
+    fontVariant: ['tabular-nums'],
+    flexShrink: 0,
+  },
+  // Price progression line: Target Order Price -> Current Live Market Price.
+  priceProgressionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    minWidth: 0,
+    marginTop: 1,
+  },
+  // Target order trigger price (bold tabular numerals).
+  orderPriceText: {
+    fontSize: 13.5,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+    flexShrink: 0,
+  },
+  // Forward arrow icon between order price and live market price.
+  priceArrow: {
+    marginHorizontal: 1,
+    flexShrink: 0,
+  },
+  // Current live Ask/Bid price.
+  livePriceText: {
+    fontSize: 13,
+    fontWeight: '500',
+    fontVariant: ['tabular-nums'],
+    flexShrink: 0,
+  },
+  // Small "(Ask)" or "(Bid)" label next to the live price.
+  marketSideHint: {
+    fontSize: 11,
+    fontWeight: '500',
+    flexShrink: 0,
+  },
+  // Right-hand column holding the amber Pending pill badge on top and Expiry + Chevron below.
+  rightCol: {
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    flexShrink: 0,
+    gap: 8,
+  },
+  // Amber pill badge indicating the order is actively waiting to trigger.
+  statusBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  // Small circular dot inside the Pending status pill.
+  statusDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 3,
+  },
+  // "Pending" label inside the status pill.
+  statusText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    letterSpacing: 0.2,
+  },
+  // Bottom-right row showing the clock icon, expiry ("GTC"), and forward chevron.
+  expiryRightRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 4,
+  },
+  // Expiry text ("GTC" or formatted timestamp).
+  expiryText: {
+    fontSize: 11.5,
+    fontWeight: '500',
+    fontVariant: ['tabular-nums'],
+    maxWidth: 130,
+  },
+  // Horizontal bottom strip showing SL, TP, and Stop Limit / Order Price across 3 clean columns.
+  protectionStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    marginTop: 10,
+    paddingTop: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  // Individual metric column in the bottom protection strip.
+  protectionCell: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  // Right-aligned last metric cell in the bottom strip.
+  protectionCellRight: {
+    justifyContent: 'flex-end',
+  },
+  // Uppercase muted label for SL / TP / Stop Limit.
+  detailLabel: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+    letterSpacing: 0,
+  },
+  // Numeric value for SL / TP / Stop Limit in tabular numerals.
+  detailValue: {
+    fontSize: 12,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+    flexShrink: 1,
+  },
+  // Error retry banner when pending orders fail to load.
+  errorMessage: {
+    marginTop: spacing.sm,
+    marginHorizontal: spacing.md,
+    padding: spacing.md,
+    borderRadius: 16,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
   errorText: { flex: 1, fontSize: 13, lineHeight: 19 },
+  // Empty state container when there are no pending orders.
   emptyState: { paddingHorizontal: spacing.md, paddingVertical: 32, alignItems: 'center', gap: 8 },
   emptyTitle: { fontSize: 15, fontWeight: '600' },
   emptySubtitle: { fontSize: 12, textAlign: 'center' },
 });
+

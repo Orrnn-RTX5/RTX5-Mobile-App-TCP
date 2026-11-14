@@ -446,13 +446,12 @@ const FastTabBarButton = memo(function FastTabBarButton({
         }, { timeoutMs: 500 });
       }
     };
-    // If Step 1 produced a visual revision, wait for the visual frame to settle before committing the React Navigation route.
+    // If Step 1 produced a visual revision, wait for the visual frame to settle before committing the React Navigation route; otherwise commit immediately.
     if (visualRevision !== null) {
       // A bottom-menu tap has no drawer animation to wait for.
       // Step 2: after that screen paints, make the real route match it.
       scheduleFastTabNavigation(visualRevision, commitNavigation, TAB_BAR_NAVIGATION_SETTLE_DELAY_MS);
     } else {
-      // Otherwise commit the navigation immediately.
       commitNavigation();
     }
   }, [routeKey, routeName]);
@@ -1027,9 +1026,9 @@ const styles = StyleSheet.create({
 });
 
 // Pre-allocated style array for `TradeTabFloatingPnl` in portrait orientation (avoids creating a new array on every render).
-const TAB_LABEL_STYLE_PORTRAIT = [styles.tabLabel] as const;
+const TAB_LABEL_STYLE_PORTRAIT = [styles.tabLabel];
 // Pre-allocated style array for `TradeTabFloatingPnl` in wide landscape orientation.
 const TAB_LABEL_STYLE_LANDSCAPE = [
   styles.tabLabel,
   styles.tabLabelLandscape,
-] as const;
+];

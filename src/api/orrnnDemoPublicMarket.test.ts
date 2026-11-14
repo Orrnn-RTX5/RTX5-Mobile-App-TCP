@@ -1,9 +1,26 @@
+// ============================================================================
+// FILE: src/api/orrnnDemoPublicMarket.test.ts
+// PURPOSE: Unit tests for `src/api/orrnnDemoPublicMarket.ts` verifying guest/public
+//          broker scope selection, anonymous `/instruments` + `/quotes` catalog
+//          joining, candle history fetching (including `/api/v1/candles` fallback),
+//          quote snapshot decoding, stale broker-switch rejection, and linear-time
+//          exact/normalized wire symbol indexing.
+// NOTE: This is a test file and does not directly interact with the UI.
+// ============================================================================
+
+// Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+// Import the built-in Node test runner.
 import test from 'node:test';
+// Import public market functions and types under test.
 import { getOrrnnDemoPublicMarketCatalog, getOrrnnDemoPublicCandles, getOrrnnDemoPublicQuotePayloads, isOrrnnDemoPublicMarketSelection, resolveOrrnnDemoPublicCandleTimeframe, resolvePublicWireSymbol, type OrrnnDemoPublicCatalog } from './orrnnDemoPublicMarket';
+// Import public broker context setter to simulate guest broker selection in tests.
 import { setPublicBrokerContext } from '../state/publicBrokerContext';
+// Import the test fixture for a verified public broker context.
 import { publicBrokerFixture } from '../testFixtures/publicBroker';
+// Helper to construct a 200 OK JSON HTTP Response.
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+// Verify `isOrrnnDemoPublicMarketSelection` only returns true when not logged in and the exact verified broker is selected.
 test('guest scope requires a selected verified broker and never activates for a different identity', () => {
   setPublicBrokerContext(null); assert.equal(isOrrnnDemoPublicMarketSelection({ brokerId: '', isLoggedIn: false }), false);
   setPublicBrokerContext(publicBrokerFixture());
@@ -12,6 +29,7 @@ test('guest scope requires a selected verified broker and never activates for a 
   assert.equal(isOrrnnDemoPublicMarketSelection({ brokerId: 'Nexa', isLoggedIn: true }), false);
   setPublicBrokerContext(null);
 });
+// Verify `getOrrnnDemoPublicMarketCatalog` joins enabled instruments with matching quotes using anonymous headers (`X-Broker-ID`, no auth).
 test('catalog joins wrappers and exact symbols with snapshots under anonymous request policy', async t => {
   const original = fetch; t.after(() => { globalThis.fetch = original; setPublicBrokerContext(null); });
   setPublicBrokerContext(publicBrokerFixture());
@@ -29,6 +47,7 @@ test('catalog joins wrappers and exact symbols with snapshots under anonymous re
     assert.equal(headers.has('Authorization'), false); assert.equal(headers.has('X-API-Key'), false); assert.equal(init?.credentials, 'omit');
   }
 });
+// Verify `getOrrnnDemoPublicCandles` deduplicates and sorts bars by timestamp, validates symbol/timeframe, and maps timeframes.
 test('candle history preserves provider times/finality, sorts buckets, and validates the complete selection', async t => {
   const original = fetch; t.after(() => { globalThis.fetch = original; setPublicBrokerContext(null); });
   setPublicBrokerContext(publicBrokerFixture());
@@ -46,6 +65,7 @@ test('candle history preserves provider times/finality, sorts buckets, and valid
   mismatch = true; await assert.rejects(getOrrnnDemoPublicCandles('EURUSD.pro', 'M1'), /mismatch/);
   assert.equal(resolveOrrnnDemoPublicCandleTimeframe('W1'), '1w'); assert.equal(resolveOrrnnDemoPublicCandleTimeframe('MN'), '1M'); assert.equal(resolveOrrnnDemoPublicCandleTimeframe('INVALID'), null);
 });
+// Verify `getOrrnnDemoPublicQuotePayloads` extracts rows from `snapshot`, `ticks`, `quotes`, or single quote objects without inventing prices.
 test('snapshot availability rows reach the decoder without manufacturing zero prices', () => {
   const unavailable = { symbol: 'EURUSD', has_quote: false, market_state: 'no_quote' };
   assert.deepEqual(getOrrnnDemoPublicQuotePayloads({ type: 'snapshot', symbols: [unavailable] }), [unavailable]);
@@ -53,6 +73,7 @@ test('snapshot availability rows reach the decoder without manufacturing zero pr
   assert.deepEqual(getOrrnnDemoPublicQuotePayloads({ type: 'ticks', ticks: [quote] }), [quote]);
   assert.deepEqual(getOrrnnDemoPublicQuotePayloads(quote), [quote]);
 });
+// Verify switching the public broker context mid-request rejects the stale in-flight catalog response.
 test('a broker switch rejects stale in-flight catalog responses', async t => {
   const original = fetch; t.after(() => { globalThis.fetch = original; setPublicBrokerContext(null); });
   let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
@@ -62,6 +83,7 @@ test('a broker switch rejects stale in-flight catalog responses', async t => {
   await assert.rejects(pending, /changed/);
 });
 
+// Verify `resolvePublicWireSymbol` prefers exact matches, rejects ambiguous case-normalized collisions, and never strips suffixes.
 test('wire symbol index preserves exact spelling, ambiguity rejection and broker suffix identity', () => {
   const catalog: OrrnnDemoPublicCatalog = {
     symbols: ['EURUSD.pro', 'EURUSD.PRO', 'EURUSD', 'XAUUSDm'],
@@ -79,6 +101,7 @@ test('wire symbol index preserves exact spelling, ambiguity rejection and broker
   assert.equal(resolvePublicWireSymbol('eurusd.pro', catalog), null);
 });
 
+// Verify `resolvePublicWireSymbol` builds its WeakMap index in O(N) once and performs subsequent lookups in O(1).
 test('large catalogs are indexed once across continuous wire symbol lookups', () => {
   let elementReads = 0;
   const symbols = new Proxy(Array.from({ length: 5_000 }, (_, index) => `SYMBOL-${index}.pro`), {
@@ -97,6 +120,7 @@ test('large catalogs are indexed once across continuous wire symbol lookups', ()
   assert.equal(elementReads, initialReads, 'warm lookups do not walk the instrument list');
 });
 
+// Verify `getOrrnnDemoPublicCandles` falls back to `/api/v1/candles` when `/api/v2/candles/{symbol}` returns an empty array.
 test('public candle history falls back to /api/v1/candles when /api/v2/candles returns empty rows on weekend crypto feeds', async t => {
   const original = fetch; t.after(() => { globalThis.fetch = original; setPublicBrokerContext(null); });
   setPublicBrokerContext(publicBrokerFixture());
@@ -118,5 +142,3 @@ test('public candle history falls back to /api/v1/candles when /api/v2/candles r
   assert.equal((bars.candles[1] as any).time, 1700000060);
   assert.ok(requests.some(url => url.includes('/api/v1/candles?symbol=BTCUSD&tf=1m&limit=5')));
 });
-
-

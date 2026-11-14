@@ -1,10 +1,22 @@
+// ============================================================================
+// FILE: src/query/orderExecutorImmediate.test.ts
+// PURPOSE: Behavioral and source-contract tests for `usePlaceOrderExecutor` and
+//          `scheduleMarketOrderSummaryRefresh` in `src/query/orders.ts`.
+//          Verifies that direct Buy/Sell clicks invoke `ordersApi.placeMarketOrder`
+//          synchronously in the click turn (without a TanStack mutation queue),
+//          suppress stale callbacks across account switches while still settling,
+//          and coalesce post-fill `accountSummary` + `transactions` invalidations.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 import ts from 'typescript';
 
+// Parse `src/query/orders.ts` into a TypeScript AST so individual declarations can be extracted and transpiled.
 const file = ts.createSourceFile('orders.ts', readFileSync('src/query/orders.ts', 'utf8'), ts.ScriptTarget.Latest, true);
+// Finds a top-level variable declaration by `name` in `orders.ts` and returns its initializer source text.
 function callback(name: string) {
   let expression: ts.Expression | undefined;
   const visit = (node: ts.Node) => {
@@ -14,6 +26,7 @@ function callback(name: string) {
   visit(file); assert.ok(expression, name); return expression.getText(file);
 }
 
+// Builds an isolated VM test harness running the real `submitPlaceOrderWithCacheUpdate` and `usePlaceOrderExecutor`.
 function harness() {
   const requests: any[] = [], feedback: any[] = [];
   let owner: object | null = { cacheNamespace: 'account-1' };
@@ -47,6 +60,7 @@ function harness() {
     switchAccount: () => { owner = null; } };
 }
 
+// Verify `execute` dispatches `placeMarketOrder` synchronously and forwards the exact backend response on resolution.
 test('direct Buy/Sell starts the API inside the click call and forwards the exact response immediately on settlement', async () => {
   for (const side of ['buy', 'sell']) {
     const h = harness();
@@ -60,6 +74,7 @@ test('direct Buy/Sell starts the API inside the click call and forwards the exac
   }
 });
 
+// Verify that backend rejections call `onError` + `onSettled`, and an account switch mid-flight suppresses `onSuccess`/`onError` while still calling `onSettled`.
 test('backend rejection releases loading and an account switch suppresses stale results while still settling', async () => {
   const failed = harness();
   failed.execute({ symbol: 'BTCUSD', side: 'buy' }, failed.options);
@@ -72,6 +87,7 @@ test('backend rejection releases loading and an account switch suppresses stale 
   assert.equal(stale.feedback.length, 0);
 });
 
+// Verify that `ChartScreen.web.tsx` and `SymbolDetailsScreen.tsx` use `usePlaceOrderExecutor()` directly.
 test('chart web and quote-details buttons use the direct executor instead of a query mutation queue', () => {
   for (const path of ['src/features/chart/ChartScreen.web.tsx', 'src/features/quotes/SymbolDetailsScreen/SymbolDetailsScreen.tsx']) {
     const source = readFileSync(path, 'utf8');
@@ -83,6 +99,7 @@ test('chart web and quote-details buttons use the direct executor instead of a q
   }
 });
 
+// Verify `scheduleMarketOrderSummaryRefresh` defers `accountSummary` and `transactions` invalidation through `placeOrderCacheRefreshScheduler`.
 test('ticket and One-Click share a deferred summary refresh without an extra positions request', async () => {
   const declaration = file.statements.find(node => ts.isFunctionDeclaration(node)
     && node.name?.text === 'scheduleMarketOrderSummaryRefresh');

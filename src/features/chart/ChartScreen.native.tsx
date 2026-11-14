@@ -197,6 +197,8 @@ import {
   isOrrnnDemoPublicMarketSelection,
   ORRNN_DEMO_PUBLIC_CACHE_NAMESPACE,
 } from '../../api/orrnnDemoPublicMarket';
+// Decides when the chart reloads its candles after the app was in the background.
+import { createChartResumeHistoryRefresh } from './chartResumeHistoryRefresh';
 // Account state and server queries for orders and pending orders. A pending order is an order that
 // waits until the price reaches a level you chose.
 import { useLiveAccountState } from '../../state/liveAccountState';
@@ -10327,6 +10329,25 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
     return () => subscription.remove();
   }, [isScreenFocused, refreshShowOnChartSources, requestChartViewportRecovery]);
+  // While the app is in the background its live prices are paused, so the candles of that time
+  // are missing when the user comes back and the chart shows a hole. After a real absence, reload
+  // the latest candles once, as soon as the first live price arrives again (that price proves the
+  // connection is back). The guest market is skipped: it loads its candles in its own way.
+  useEffect(() => {
+    if (isPublicDemoMarket) return undefined;
+    const resumeHistoryRefresh = createChartResumeHistoryRefresh({
+      waitForFirstLiveTick: (onTick) => quotesWsService.subscribeToSymbol(chartSymbol, onTick),
+      refreshHistory: () => liveCandlesEngine.refreshHistoryForContext(chartSymbol, chartTimeframe),
+    });
+    // Tell it the state right now, then every later change.
+    resumeHistoryRefresh.handleAppState(AppState.currentState);
+    const subscription = AppState.addEventListener('change', resumeHistoryRefresh.handleAppState);
+
+    return () => {
+      subscription.remove();
+      resumeHistoryRefresh.dispose();
+    };
+  }, [chartSymbol, chartTimeframe, isPublicDemoMarket]);
   // Error state: loading failed and there are no candles, or the chart page stopped answering
   // after all recovery tries.
   const hasChartDataError = Boolean(

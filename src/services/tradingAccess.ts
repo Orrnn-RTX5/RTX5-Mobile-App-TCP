@@ -1,92 +1,91 @@
 // =============================================================================
-// FILE: tradingAccess.ts
+// FILE: src/services/tradingAccess.ts
 //
-// WHAT IT DOES
-// The safety gate for TRADING. No order may be sent until it passes.
-//   1. acceptTradingHydration - after login, checks that the first data (who
-//      is logged in, the account, the symbols) belongs to this session, and
-//      then "unlocks" trading for it.
-//   2. assertTradingSession - checks that this session may trade right now.
-//   3. assertOrderReadiness - checks one order just before it is sent.
-// Each check throws an error with a clear message when something is wrong;
-// the order is then NOT sent.
+// WHAT THIS FILE DOES:
+//   Enforces the pre-trade safety gate before any order or position mutation
+//   is transmitted:
+//     1. `acceptTradingHydration(namespace, me, account, catalog)`: Verifies
+//        that the hydrated `/auth/me`, `/account/{login}`, and `/instruments`
+//        snapshots match the active broker session identity, promotes
+//        `investor: true` if either snapshot indicates a read-only investor
+//        login, and unlocks trading for `namespace`.
+//     2. `assertTradingSession(namespace)`: Verifies that `namespace` matches
+//        the active session, has a non-empty non-expired token, is not an
+//        investor session, has completed hydration, and is not disabled/blocked.
+//     3. `assertOrderReadiness(namespace, body)`: Runs `assertTradingSession`,
+//        verifies a fresh live WebSocket execution quote via
+//        `resolveQuoteActionAvailability`, and validates symbol/volume/account
+//        rules via `checkOrderPolicy`.
 //
-// WORDS USED
-//   hydration = filling the app with the first data after login
-//   investor  = a read-only login (it can look, but can not trade)
-//   namespace = the cache "folder" name of one session
+// WHAT THIS DOES IN THE UI:
+//   - If an order or position action is attempted when trading is locked,
+//     read-only, expired, or lacking a fresh quote, these functions throw clear
+//     user-facing `Error` messages displayed by Order Ticket and Quick Trade
+//     error banners/alerts.
+//   - When `acceptTradingHydration` detects an investor account, it updates
+//     `active.session.investor = true` so `useInvestorReadOnlySession` hides or
+//     disables trade-execution controls in the UI.
 // =============================================================================
 
-// Active-session tools. They also let this file hear when the session changes.
+// Active broker session readers, subscription listener, and credential/investor flag updater.
 import { captureActiveBrokerSession, subscribeActiveBrokerSession, getActiveBrokerSessionIdentity, updateActiveBrokerSessionCredentials } from '../state/activeBrokerSession';
-// Checks whether a server reply says "investor (read-only) login".
+// Helper that inspects `/auth/me` or `/account/{login}` payloads for read-only investor permissions.
 import { isInvestorReadOnlySession } from '../api/investorSession';
-// Gets the list of rows out of a reply.
+// Helper that extracts an array of rows from a catalog response or wrapper object.
 import { publicRows } from '../api/orrnnDemoPublicMarket';
-// Reads the latest live price used for orders.
+// Reader that fetches the latest live quote for `(namespace, symbol)`.
 import { readExecutionQuote } from '../market/executionQuoteSource';
-// Decides whether that price is fresh enough to trade on.
+// Validator that checks whether a quote is live, fresh, and executable.
 import { resolveQuoteActionAvailability } from '../market/quoteIntegrity';
-// Symbol and volume rules (see tradingPolicy.ts).
+// Per-symbol, side, volume, and account policy validator.
 import { checkOrderPolicy } from './tradingPolicy';
-// The unlocked data: which session, its symbols and its account.
-// null = trading is locked.
+// Holds the currently unlocked trading hydration state (`null` whenever locked or logged out).
 let hydrated: { namespace: string; instruments: Record<string, unknown>[]; account: any } | null = null;
-// When the session changes in any way other than a token renewal, lock
-// trading again.
+// Automatically lock trading (`hydrated = null`) on any session transition other than a token rotation (`credentials_updated`).
 subscribeActiveBrokerSession(event => { if (event.type !== 'credentials_updated') hydrated = null; });
-// UNLOCK: called when the first three answers have arrived. Gives back true
-// if trading was unlocked.
+// Validates the three core startup snapshots against the active session and unlocks trading for `namespace`.
 export function acceptTradingHydration(namespace: string, me: any, account: any, catalog: unknown): boolean {
-  // All of these must be true, otherwise trading stays locked:
-  //   - a session is active, and it is the same session
-  //   - "me" and the account exist, and the account login is ours
-  //   - if a reply names a broker or a login, it must be ours
+  // Require an active session matching `namespace`, valid `me` and `account` objects, and matching `broker_id`/`account_login` fields.
   const active = captureActiveBrokerSession();
   if (!active || active.session.cacheNamespace !== namespace || !me || !account || String(account.login ?? account.account_login) !== active.session.accountLogin ||
     me.broker_id !== undefined && me.broker_id !== active.session.brokerId || account.broker_id !== undefined && account.broker_id !== active.session.brokerId ||
     me.account_login !== undefined && String(me.account_login) !== active.session.accountLogin) return false;
-  // There must be at least one symbol.
+  // Require a non-empty instrument catalog.
   const instruments = publicRows(catalog, 'instruments'); if (!instruments.length) return false;
   // Hydrated permissions can further restrict a session; they never promote an investor login.
-  // If the server says this is a read-only (investor) login, mark the session
-  // as read-only. This can only make things stricter, never looser.
   if (!active.session.investor && (isInvestorReadOnlySession(me) || isInvestorReadOnlySession(account))) {
     updateActiveBrokerSessionCredentials(getActiveBrokerSessionIdentity(active.session), active.credentials, { investor: true });
   }
-  // Unlock: remember the data for this session.
+  // Store the validated hydration snapshot for `namespace` and return `true`.
   hydrated = { namespace, account, instruments }; return true;
 }
-// CHECK THE SESSION. Throws an error if this session can not trade now.
+// Throws a user-facing `Error` if `namespace` is not currently authorized to execute trades.
 export function assertTradingSession(namespace: string) {
   const active = captureActiveBrokerSession();
-  // There must be an active, matching session with a token, and a numeric
-  // login that is not all zeros.
+  // Require an active session matching `namespace` with a non-empty access token and a non-zero numeric login.
   if (!active || active.session.cacheNamespace !== namespace || !active.credentials.accessToken || !/^\d+$/.test(active.session.accountLogin) || !/[1-9]/.test(active.session.accountLogin)) throw new Error('A current trading session is required.');
-  // Read-only logins can not trade.
+  // Block read-only investor sessions.
   if (active.session.investor) throw new Error('Investor sessions are read-only.');
-  // The login must not have expired.
+  // Block expired access tokens.
   if (active.credentials.expiresAt && Date.parse(active.credentials.expiresAt) <= Date.now()) throw new Error('The trading session has expired.');
-  // The first data must have arrived for this session.
+  // Block if core hydration (`acceptTradingHydration`) has not yet succeeded for `namespace`.
   if (hydrated?.namespace !== namespace) throw new Error('Account and trading policy are still loading.');
-  // The account must not be disabled, blocked or closed.
+  // Block if the hydrated account is marked disabled, blocked, or closed.
   if (hydrated.account.trade_enabled === false || hydrated.account.trading_enabled === false || ['disabled', 'blocked', 'closed'].includes(String(hydrated.account.status).toLowerCase())) throw new Error('Trading is disabled for this account.');
 }
 // The order endpoint owns final market/margin acceptance. The ticket prepares
 // those previews before enabling Buy/Sell; submission rechecks local state only.
-// CHECK ONE ORDER, just before it is sent.
 export function assertOrderReadiness(namespace: string, body: any): void {
-  // First, the session check above.
+  // Step 1: Verify the session itself is unlocked and eligible to trade.
   assertTradingSession(namespace);
-  // Find the order's symbol in the unlocked symbol list.
+  // Step 2: Look up the target symbol in the hydrated instrument catalog.
   const symbol = String(body?.symbol ?? '');
   const instrument = hydrated!.instruments.find(row => row.symbol === symbol);
-  // There must be a fresh price that allows trading.
+  // Step 3: Require a fresh, executable live WebSocket quote for `symbol`.
   const quote = readExecutionQuote(namespace, symbol);
   const availability = resolveQuoteActionAvailability(quote);
   if (!availability.allowed) throw new Error('A fresh executable quote is required.');
-  // Symbol rules, volume rules and account rules (see tradingPolicy.ts).
+  // Step 4: Validate symbol trade mode, direction, volume limits/step, and account status via `checkOrderPolicy`.
   const policyError = checkOrderPolicy(instrument, Number(body.volume ?? body.lots), body.side, hydrated!.account);
-  // A rule was broken: stop with its message.
   if (policyError) throw new Error(policyError);
 }

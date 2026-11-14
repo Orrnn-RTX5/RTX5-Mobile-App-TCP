@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/query/liveQuoteBatchIntegration.test.ts
+// PURPOSE: Integration test suite that transpiles and executes the production
+//          `useLiveSymbolQuote` and `useLiveSymbolQuotes` hooks from
+//          `src/query/websocket.ts` against a controlled virtual React/socket
+//          host. Verifies that 10,000 ticks coalesce into a single React state
+//          commit per animation frame, dropped frames recover via fallback
+//          timers without leaking updates after unmount, and queued frame
+//          commits never cross a broker session transition.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -18,9 +29,12 @@ import {
 import { commitQuoteSnapshotIfSessionCurrent } from './quoteCommitProvenance';
 import { resolveContextBoundLiveSymbolQuote } from './liveSymbolQuoteContext';
 
+// Minimal quote and tick shapes used by the test harness.
 type Quote = { symbol: string; bid: number; ask: number; volume?: number };
 type Tick = { symbol: string; bid: number; ask: number; receivedAt: number; volume?: number };
+// Read `src/query/websocket.ts` source text with normalized LF line endings.
 const source = readFileSync(resolve(process.cwd(), 'src/query/websocket.ts'), 'utf8').replace(/\r\n/g, '\n');
+// Extracts a slice of `websocket.ts` between `from` and `until` markers.
 const fragment = (from: string, until: string) => {
   const start = source.indexOf(from);
   const end = source.indexOf(until, start);
@@ -32,12 +46,14 @@ const fragment = (from: string, until: string) => {
 // React host. Separate provenance tests cover the real session guard as well.
 function mountQuoteHook(symbols: string[], single = false) {
   __resetActiveBrokerSessionForTests();
+  // Activate an authenticated broker session for the test.
   const capture = activateBrokerSession(beginActiveBrokerSessionTransition(), {
     brokerId: 'broker-a', accountLogin: '1001', apiBase: 'https://services.broker-a.com/api/v2',
     feedWsBase: 'wss://services.broker-a.com/ws/feed', tradeWsBase: 'wss://services.broker-a.com/ws/v2',
     feedStatusUrl: 'https://services.broker-a.com/ws/feed/status', servicesDomain: 'services.broker-a.com',
     investor: false, configVersion: 'cfg-1',
   }, { accessToken: 'access-a', refreshToken: 'refresh-a', expiresAt: '2099-01-01T00:00:00.000Z' });
+  // Seed initial frozen quote snapshots for every requested symbol.
   const seed = Object.fromEntries(symbols.map(symbol => [symbol, Object.freeze({ symbol, bid: 1, ask: 2, volume: 7 })]));
   const listeners = new Map<string, (tick: Tick) => void>();
   const effects: Array<() => (() => void) | undefined> = [];
@@ -45,6 +61,7 @@ function mountQuoteHook(symbols: string[], single = false) {
   let writes = 0;
   let commits = 0;
   let restSubscriptions = 0;
+  // Minimal React hooks runtime for executing the production hook inside `vm`.
   const react = {
     useRef: (value: unknown) => ({ current: value }),
     useMemo: (build: () => unknown) => build(),
@@ -60,10 +77,12 @@ function mountQuoteHook(symbols: string[], single = false) {
     },
     startTransition: (action: () => void) => action(),
   };
+  // Subclass `SymbolQuoteBatch` to count how many times `.commit()` is invoked.
   class MeasuredBatch<T> extends SymbolQuoteBatch<T> {
     commit(previous: Record<string, T>) { commits++; return super.commit(previous); }
   }
   const exports: Record<string, (...args: unknown[]) => unknown> = {};
+  // Concatenate the snapshot equality/merge helpers with either the single-symbol or multi-symbol hook.
   const hookSource = fragment('const areQuoteSnapshotsEqual =', 'function useOrrnnDemoPublicLiveSymbolQuote') +
     (single
       ? fragment('export function useLiveSymbolQuote(', '/**\n * Multi-symbol sibling')
@@ -89,6 +108,7 @@ function mountQuoteHook(symbols: string[], single = false) {
     LIVE_QUOTE_STALE_MS: 60_000, isOrrnnDemoPublicMarketSelection: () => false,
     useOrrnnDemoPublicLiveSymbolQuote: () => undefined, resolveContextBoundLiveSymbolQuote,
   });
+  // Invoke the hook and run all mounted `useEffect` callbacks.
   if (single) exports.useLiveSymbolQuote(symbols[0], true, 16);
   else exports.useLiveSymbolQuotes(symbols, true, 16);
   const cleanups = effects.map(effect => effect()).filter(Boolean) as Array<() => void>;
@@ -102,6 +122,8 @@ function mountQuoteHook(symbols: string[], single = false) {
   };
 }
 
+// Verify that 10,000 ticks across 100 symbols schedule only 1 animation frame and 1 state commit,
+// while preserving backend volume metadata from an earlier tick within the same batch.
 test('the production multi-symbol hook batches 10,000 ticks and preserves earlier metadata and snapshots', async () => {
   const originalFrame = globalThis.requestAnimationFrame;
   const frames: FrameRequestCallback[] = [];
@@ -126,6 +148,8 @@ test('the production multi-symbol hook batches 10,000 ticks and preserves earlie
   } finally { hook.unmount(); globalThis.requestAnimationFrame = originalFrame; }
 });
 
+// Verify that when `requestAnimationFrame` is stalled, the fallback timer commits the quote update,
+// and unmounting cancels all subscriptions and prevents late writes.
 test('both live quote hooks recover dropped frames without late updates after unmount', async () => {
   const originalFrame = globalThis.requestAnimationFrame;
   const frames: FrameRequestCallback[] = [];
@@ -149,6 +173,8 @@ test('both live quote hooks recover dropped frames without late updates after un
   } finally { globalThis.requestAnimationFrame = originalFrame; }
 });
 
+// Verify that if a broker session transition occurs before a queued animation frame fires,
+// the pending quote batch is discarded without mutating React state.
 test('a queued multi-symbol update cannot cross an account session transition', async () => {
   const originalFrame = globalThis.requestAnimationFrame;
   let frame: FrameRequestCallback | undefined;

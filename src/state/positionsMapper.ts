@@ -1,13 +1,43 @@
+// ============================================================================
+// FILE: src/state/positionsMapper.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES:
+//   Normalizes raw open-position DTOs from REST (`GET /positions/{login}`) and
+//   WebSocket (`positions_snapshot`, `position_update`, `pnl` fast-path frames)
+//   into canonical `PositionItem` domain objects:
+//     1. `normalizeStateVersion` / `compareStateVersions`: Parses and compares
+//        64-bit integer state versions (`bigint`, `number`, or decimal string)
+//        without precision loss so out-of-order updates are ignored.
+//     2. `isRenderablePositionSymbol(symbol)`: Rejects blank and placeholder
+//        symbol strings (`'undefined'`, `'null'`, `'nan'`, `'unknown'`,
+//        `'unknow'`, `'n/a'`, `'--'`, `'---'`).
+//     3. `mapPositionToItem(dto, existing, options)`:
+//        - Enforces `stateVersion` and `priceTimeMsc` monotonicity against
+//          `existing`.
+//        - Provides a fast path for `updateKind === 'pnl'` ticks that updates
+//          only `currentPrice`, `pnl` (`profit + existing.swap + existing.commission`),
+//          `margin`, `priceTimeMsc`, and `stateVersion`.
+//        - Resolves net `pnl` (`baseProfit + swap + commission`), protection
+//          levels (`sl`, `tp`), ISO `openTime`, and deterministic fallback IDs.
+// ============================================================================
+
+// Domain model representing a normalized open trading position.
 import type { PositionItem } from '../domain/tradingModels';
+// Canonical symbol normalizer (uppercases and trims instrument symbols).
 import { normalizeSymbol } from '../domain/symbols';
+// Safe numeric parser for backend numbers and numeric strings.
 import { readBackendNumber } from '../utils/accountCurrency';
 
+// Sentinel symbol assigned when neither the incoming DTO nor `existing` has a valid symbol.
 export const UNKNOWN_POSITION_SYMBOL = 'UNKNOWN';
 
+// Parses `value` into a finite number, or returns `undefined`.
 function toFiniteNumber(value: unknown): number | undefined {
   return readBackendNumber(value);
 }
 
+// Normalizes a `bigint`, non-negative integer `number`, or decimal digits string into a canonical decimal string.
 export function normalizeStateVersion(value: unknown): string | undefined {
   if (typeof value === 'bigint') {
     return value >= 0n ? value.toString(10) : undefined;
@@ -19,22 +49,26 @@ export function normalizeStateVersion(value: unknown): string | undefined {
   if (typeof value === 'string') {
     const trimmed = value.trim();
     if (!/^\d+$/.test(trimmed)) return undefined;
+    // Strip leading zeros while keeping a single `'0'` if the value is zero.
     return trimmed.replace(/^0+(?=\d)/, '');
   }
   return undefined;
 }
 
+// Compares two state versions (`-1` if `a < b`, `0` if equal or incomparable, `1` if `a > b`).
 export function compareStateVersions(a: unknown, b: unknown): number {
   const normA = normalizeStateVersion(a);
   const normB = normalizeStateVersion(b);
   if (normA === undefined || normB === undefined) return 0;
   if (normA === normB) return 0;
+  // Longer decimal digit strings represent larger positive integers.
   if (normA.length !== normB.length) {
     return normA.length < normB.length ? -1 : 1;
   }
   return normA < normB ? -1 : 1;
 }
 
+// Trims `value` and returns `undefined` if blank or a known placeholder sentinel string.
 function toCleanString(value: unknown): string | undefined {
   if (typeof value !== 'string' && typeof value !== 'number') {
     return undefined;
@@ -46,6 +80,7 @@ function toCleanString(value: unknown): string | undefined {
   }
 
   const normalized = trimmed.toLowerCase();
+  // Reject common placeholder/sentinel strings emitted by partial or malformed payloads.
   if (
     normalized === 'undefined' ||
     normalized === 'null' ||
@@ -63,6 +98,7 @@ function toCleanString(value: unknown): string | undefined {
   return trimmed;
 }
 
+// Resolves a Stop Loss or Take Profit level from `source`, distinguishing explicit `null`/`''` clears from omitted fields.
 function resolveProtectionLevel(
   source: Record<string, unknown>,
   keys: readonly string[],
@@ -88,17 +124,21 @@ function resolveProtectionLevel(
     }
   }
 
+  // When the key is omitted, keep `existingValue` on sparse updates or reset to `0` on authoritative snapshots.
   return preserveMissing ? (existingValue ?? 0) : 0;
 }
 
+// Options controlling how `mapPositionToItem` handles omitted protection fields (`sl` / `tp`).
 type MapPositionOptions = Readonly<{
   preserveMissingProtection?: boolean;
 }>;
 
+// Returns `true` if `symbol` is a non-empty, non-sentinel instrument symbol string.
 export function isRenderablePositionSymbol(symbol: unknown): boolean {
   return toCleanString(symbol) !== undefined;
 }
 
+// Resolves and normalizes the instrument symbol from `source` or `existing`, falling back to `UNKNOWN_POSITION_SYMBOL`.
 function resolvePositionSymbol(source: Record<string, unknown>, existing?: PositionItem): string {
   const rawSymbol =
     toCleanString(source.symbol) ??
@@ -114,9 +154,11 @@ function resolvePositionSymbol(source: Record<string, unknown>, existing?: Posit
   return normalizeSymbol(rawSymbol) || rawSymbol;
 }
 
+// Resolves `time_create` or `openTime` (Unix seconds, Unix ms, or ISO string) into an ISO-8601 timestamp string.
 function resolveOpenTime(dto: Record<string, unknown>, existing?: PositionItem): string {
   const rawTime = dto.time_create ?? dto.openTime;
 
+  // Handle numeric Unix seconds (`<= 4.2e10`) or Unix milliseconds (`> 4.2e10`).
   if (typeof rawTime === 'number' && Number.isFinite(rawTime) && rawTime > 0) {
     const ms = rawTime > 4.2e10 ? Math.floor(rawTime) : Math.floor(rawTime * 1000);
     const parsed = new Date(ms);
@@ -125,6 +167,7 @@ function resolveOpenTime(dto: Record<string, unknown>, existing?: PositionItem):
     }
   }
 
+  // Handle ISO-8601 or date string representations.
   if (typeof rawTime === 'string' && rawTime.trim() !== '') {
     const parsed = new Date(rawTime);
     if (!Number.isNaN(parsed.getTime())) {
@@ -135,6 +178,7 @@ function resolveOpenTime(dto: Record<string, unknown>, existing?: PositionItem):
   return existing?.openTime ?? new Date().toISOString();
 }
 
+// Builds a deterministic fallback position ID when `ticket` / `id` is absent from `dto`.
 function buildStableFallbackId(dto: Record<string, unknown>, existing?: PositionItem): string {
   if (existing?.id) {
     return existing.id;
@@ -144,6 +188,7 @@ function buildStableFallbackId(dto: Record<string, unknown>, existing?: Position
   return `pos_${symbol}_${dto.side || 'na'}_${dto.time_create || dto.openTime || 0}_${dto.volume || 0}_${dto.price_open || dto.openPrice || 0}`;
 }
 
+// Maps a raw backend position DTO into a canonical `PositionItem`, merging with `existing` when provided.
 export function mapPositionToItem(
   dto: unknown,
   existing?: PositionItem,
@@ -154,9 +199,11 @@ export function mapPositionToItem(
       ? (dto as Record<string, unknown>)
       : {};
 
+  // Extract and normalize the incoming state version (`state_version_text`, `state_version`, or `stateVersion`).
   const incomingStateVersion = normalizeStateVersion(
     source.state_version_text ?? source.state_version ?? source.stateVersion,
   );
+  // Ignore out-of-order updates whose `stateVersion` is older than `existing.stateVersion`.
   if (
     existing?.stateVersion !== undefined &&
     incomingStateVersion !== undefined &&
@@ -165,10 +212,13 @@ export function mapPositionToItem(
     return existing;
   }
 
+  // Extract optional quote price timestamp (`price_time_msc`) and `update_kind`.
   const incomingPriceTimeMsc = toFiniteNumber(source.price_time_msc ?? source.priceTimeMsc);
   const updateKind = toCleanString(source.update_kind ?? source.updateKind)?.toLowerCase();
 
+  // Fast path for incremental `'pnl'` ticks on an existing open position.
   if (updateKind === 'pnl' && existing) {
+    // Reject PnL ticks whose quote timestamp moves backward relative to `existing.priceTimeMsc`.
     if (
       incomingPriceTimeMsc !== undefined &&
       existing.priceTimeMsc !== undefined &&
@@ -177,10 +227,12 @@ export function mapPositionToItem(
       return existing;
     }
 
+    // Resolve updated current market price.
     const nextCurrentPrice =
       toFiniteNumber(
         source.price_current ?? source.currentPrice ?? source.current_price ?? source.price,
       ) ?? existing.currentPrice;
+    // Resolve updated raw profit and add `existing.swap` + `existing.commission` to form net `pnl`.
     const explicitPatchProfit = toFiniteNumber(
       source.profit ??
         source.unrealizedPnL ??
@@ -218,8 +270,10 @@ export function mapPositionToItem(
     };
   }
 
+  // Resolve `swap` and `commission` costs, falling back to `existing` or `0`.
   const swap = toFiniteNumber(source.swap ?? source.storage) ?? existing?.swap ?? 0;
   const commission = toFiniteNumber(source.commission) ?? existing?.commission ?? 0;
+  // Recover `existing`'s raw base profit (excluding swap and commission) so costs are never double-added.
   const existingBaseProfit = existing
     ? existing.pnl - (existing.swap ?? 0) - (existing.commission ?? 0)
     : 0;
@@ -227,6 +281,7 @@ export function mapPositionToItem(
     source.profit ?? source.unrealizedPnL ?? source.unrealized_pl,
   );
   const netProfitAlias = toFiniteNumber(source.pnl ?? source.pl ?? source.floating);
+  // Detect whether `source` is already a mapped `PositionItem` (whose `.pnl` already includes swap + commission).
   const isAlreadyMappedItem =
     source.openPrice !== undefined &&
     source.currentPrice !== undefined &&
@@ -239,6 +294,7 @@ export function mapPositionToItem(
       ? (isAlreadyMappedItem ? netProfitAlias - swap - commission : netProfitAlias)
       : existingBaseProfit);
 
+  // Resolve entry price (`openPrice`) and current market price (`currentPrice`).
   const openPrice =
     toFiniteNumber(source.price_open ?? source.openPrice ?? source.open_price) ??
     existing?.openPrice ??
@@ -249,6 +305,7 @@ export function mapPositionToItem(
     existing?.currentPrice ??
     openPrice;
 
+  // Resolve ticket/position ID string.
   const id = String(
     source.ticket ??
     source.position_ticket ??
@@ -256,15 +313,18 @@ export function mapPositionToItem(
     source.id ??
     buildStableFallbackId(source, existing),
   );
+  // Normalize position direction (`'buy'` or `'sell'`).
   const rawSide = String(source.side ?? source.type ?? existing?.side ?? '').toLowerCase();
   const side = rawSide === 'sell' ? 'sell' : rawSide === 'buy' ? 'buy' : (existing?.side ?? 'buy');
   const symbol = resolvePositionSymbol(source, existing);
 
+  // Resolve optional margin, contract size, state version, and quote timestamp.
   const margin = toFiniteNumber(source.used_margin ?? source.margin_used ?? source.margin) ?? existing?.margin;
   const contractSize = toFiniteNumber(source.contractSize ?? source.contract_size) ?? existing?.contractSize;
   const stateVersion = incomingStateVersion ?? existing?.stateVersion;
   const priceTimeMsc = incomingPriceTimeMsc ?? existing?.priceTimeMsc;
 
+  // Return the complete normalized `PositionItem`.
   return {
     id,
     symbol,

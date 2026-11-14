@@ -1,4 +1,19 @@
+// ============================================================================
+// FILE: src/api/brokerDirectoryFetch.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES (IN SIMPLE WORDS):
+// This unit test suite tests network fetching and contract handling for the
+// public broker directory (`getBrokerDirectory`, `getBrokerServers`) and public
+// broker config (`getPublicBrokerConfig`, `resolveBrokerSignUpAvailability`)
+// in `src/api/broker.ts`.
+//
+// NOTE: This is a unit test file and does not directly render UI.
+// ============================================================================
+
+// Import strict assertion library from Node
 import assert from 'node:assert/strict';
+// Import Node's built-in test runner
 import test from 'node:test';
 
 // The directory base URL is read when brokerRouting loads, so set it first and
@@ -8,16 +23,20 @@ process.env.EXPO_PUBLIC_ADDITIONAL_BROKER_DIRECTORY_BASE_URL =
   'https://nexa-terminal.orrnn.com/discovery-api/api/v2';
 process.env.EXPO_PUBLIC_ADDITIONAL_BROKER_IDS = 'Nexa';
 
+// Saved reference to globalThis.fetch restored after each test
 let originalFetch: typeof globalThis.fetch;
 
+// Save original fetch before each test
 test.beforeEach(() => {
   originalFetch = globalThis.fetch;
 });
 
+// Restore original fetch after each test
 test.afterEach(() => {
   globalThis.fetch = originalFetch;
 });
 
+// Verify that `getBrokerDirectory` requests `/broker/servers` without Authorization or X-Broker-ID headers
 test('directory is requested from superadmin-prod /broker/servers without auth or X-Broker-ID', async () => {
   const { getBrokerDirectory } = await import('./broker');
   const requestedUrls: string[] = [];
@@ -38,6 +57,7 @@ test('directory is requested from superadmin-prod /broker/servers without auth o
   assert.equal(requestHeaders.get('X-Broker-ID'), null);
 });
 
+// Verify that an HTML/non-JSON response throws `BrokerDirectoryContractError` ('invalid_json')
 test('a non-JSON (HTML) directory response is a "broker list unavailable" error, not an empty list', async () => {
   const { getBrokerDirectory, BrokerDirectoryContractError, BROKER_LIST_UNAVAILABLE_MESSAGE } =
     await import('./broker');
@@ -58,6 +78,7 @@ test('a non-JSON (HTML) directory response is a "broker list unavailable" error,
   );
 });
 
+// Verify that `getBrokerServers` returns the validated contract v3 Trivanta and Orrnn entries
 test('the contract v3 directory response yields exactly Trivanta and Orrnn', async () => {
   const { getBrokerServers } = await import('./broker');
   globalThis.fetch = (async () => new Response(JSON.stringify([
@@ -81,6 +102,7 @@ test('the contract v3 directory response yields exactly Trivanta and Orrnn', asy
   assert.deepEqual(servers.map((server) => server.broker_id), ['trivanta-markets', 'Orrnn']);
 });
 
+// Verify that the allowlisted secondary directory contributes only allowlisted `Nexa` and not unapproved rows
 test('the allowlisted additional directory contributes Nexa but excludes its local/test rows', async () => {
   const { getBrokerDirectory } = await import('./broker');
   globalThis.fetch = (async (input) => {
@@ -136,6 +158,7 @@ test('the allowlisted additional directory contributes Nexa but excludes its loc
   assert.deepEqual(directory.primarySelectableServers?.map(broker => broker.broker_id), ['achiever']);
 });
 
+// Verify that `resolveBrokerSignUpAvailability` maps `registration_enabled` and `demo_registration_enabled`
 test('sign-up availability follows /broker/config registration flags', async () => {
   const { resolveBrokerSignUpAvailability } = await import('./broker');
   const liveConfig = { registration_enabled: false, demo_registration_enabled: false };
@@ -154,6 +177,7 @@ test('sign-up availability follows /broker/config registration flags', async () 
   assert.equal(resolveBrokerSignUpAvailability(null), 'unknown');
 });
 
+// Verify that `getPublicBrokerConfig` calls `{server_url}/api/v2/broker/config` without Authorization
 test('public broker config is read unauthenticated from {server_url}/api/v2/broker/config', async () => {
   const { getPublicBrokerConfig } = await import('./broker');
   let requestedUrl = '';

@@ -1,5 +1,19 @@
+// ============================================================================
+// FILE: src/domain/candles/normalization/candleNormalizer.ts
+// WHAT THIS FILE DOES:
+//   Normalizes untrusted raw REST and WebSocket JSON payloads into strictly
+//   validated `Candle` (`normalizeHistoryCandle`, `normalizeHistoryCandles`)
+//   and `LiveCandle` (`normalizeLiveCandle`) domain objects, unwrapping common
+//   envelope wrappers (`candle`, `bar`, `data`), enforcing OHLC envelope
+//   invariants, and preserving live stream metadata (`symbol`, `timeframe`,
+//   `updateTime`, `closed`).
+// ============================================================================
+
+// Import canonical candle, live candle, and raw record types.
 import type { Candle, LiveCandle, RawCandle } from '../core/candleTypes';
+// Import development rejection logger and geometric candle validator.
 import { logInvalidCandleInDevelopment, validateCandle } from '../core/candleValidator';
+// Import low-level record narrowing, field extraction, and sanitization helpers.
 import {
   asRecord,
   createSanitizedCandle,
@@ -10,8 +24,10 @@ import {
   pickNormalizedSymbol,
   pickNormalizedTimeframe,
 } from '../core/candleUtils';
+// Import timestamp-to-Unix-seconds normalizer.
 import { normalizeTimestampToSeconds } from '../core/timeframeUtils';
 
+// Candidate property names inspected when extracting the backend's server update timestamp on live frames.
 const CANDLE_BACKEND_UPDATE_TIME_KEYS = [
   'server_time',
   'serverTime',
@@ -28,12 +44,15 @@ const CANDLE_BACKEND_UPDATE_TIME_KEYS = [
  * to find the actual record containing candle data.
  */
 const getNestedCandleRecord = (raw: unknown): Record<string, unknown> | null => {
+  // Unwrap the first nested object found under `'candle'`, `'bar'`, or `'data'`, or return the outer record.
   return getNestedRecord(raw, ['candle', 'bar', 'data']);
 };
 
+// Extracts and normalizes the backend server update timestamp (in Unix seconds) from `record`, or returns `null`.
 const pickBackendUpdateTime = (record: Record<string, unknown>): number | null =>
   normalizeTimestampToSeconds(pickFirst(record, CANDLE_BACKEND_UPDATE_TIME_KEYS));
 
+// Returns `true` when all five required numeric fields are present (`!== null`) but violate OHLC geometry (`high < open/close/low` or `low > open/close/high`).
 const hasOhlcRangeViolation = (fields: {
   time: number | null;
   open: number | null;
@@ -42,6 +61,7 @@ const hasOhlcRangeViolation = (fields: {
   close: number | null;
 }): boolean => {
   const { time, open, high, low, close } = fields;
+  // Missing fields are handled separately as `:missing_ohlc`, not a range violation.
   if (
     time === null ||
     open === null ||
@@ -52,6 +72,7 @@ const hasOhlcRangeViolation = (fields: {
     return false;
   }
 
+  // Check whether `high` is below any price component or `low` is above any price component.
   return (
     high < open ||
     high < close ||
@@ -71,15 +92,18 @@ const hasOhlcRangeViolation = (fields: {
  * @returns A strictly validated Candle, or null if the payload is corrupted.
  */
 const normalizeBackendCandle = (raw: unknown, label: string): Candle | null => {
+  // Unwrap any outer `{ candle | bar | data }` envelope; reject if not an object.
   const record = getNestedCandleRecord(raw);
   if (!record) {
     logInvalidCandleInDevelopment(`${label}:missing_record`, raw);
     return null;
   }
 
+  // Extract primitive `time`, `open`, `high`, `low`, `close`, and `volume` fields plus optional `closed` flag.
   const fields = extractCandlePrimitiveFields(record);
   const closed = pickClosedFlag(record);
 
+  // Reject and log if all numeric fields exist but violate `low <= open, close <= high`.
   if (hasOhlcRangeViolation(fields)) {
     logInvalidCandleInDevelopment(`${label}:invalid_ohlc_range`, {
       symbol: pickNormalizedSymbol(record),
@@ -90,16 +114,19 @@ const normalizeBackendCandle = (raw: unknown, label: string): Candle | null => {
     return null;
   }
 
+  // Construct a sanitized `Candle`; reject and log if any required OHLC or time field was null/missing.
   const candle = createSanitizedCandle(fields);
   if (!candle) {
     logInvalidCandleInDevelopment(`${label}:missing_ohlc`, raw);
     return null;
   }
 
+  // Perform final geometric/numeric validation (`time > 0`, finite numbers).
   if (!validateCandle(candle)) {
     logInvalidCandleInDevelopment(`${label}:invalid_ohlc`, raw);
     return null;
   }
+  // Attach the explicit boolean `closed` flag when present on the wire payload.
   return closed === null ? candle : ({ ...candle, closed } as Candle);
 };
 
@@ -115,15 +142,18 @@ export const normalizeHistoryCandle = (raw: unknown): Candle | null =>
  * Optionally preserves inline symbol and timeframe tags which are common in multiplexed streams.
  */
 export const normalizeLiveCandle = (raw: unknown): LiveCandle | null => {
+  // Unwrap nested candle record and normalize its core OHLCV + `closed` fields.
   const record = getNestedCandleRecord(raw);
   const candle = normalizeBackendCandle(record ?? raw, 'live_candle');
   if (!record || !candle) {
     return null;
   }
 
+  // Extract optional multiplexed stream metadata (`symbol`, `timeframe`, and server `updateTime`).
   const normalizedSymbol = pickNormalizedSymbol(record);
   const normalizedTimeframe = pickNormalizedTimeframe(record);
   const updateTime = pickBackendUpdateTime(record);
+  // Return the `LiveCandle` with defined metadata properties attached.
   return {
     ...candle,
     ...(normalizedSymbol ? { symbol: normalizedSymbol } : {}),

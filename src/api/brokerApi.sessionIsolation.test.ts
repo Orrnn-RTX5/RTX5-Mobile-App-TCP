@@ -1,8 +1,26 @@
+// ============================================================================
+// FILE: src/api/brokerApi.sessionIsolation.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES (IN SIMPLE WORDS):
+// This is a comprehensive unit test suite for `BrokerAPI` (`src/api/brokerApi.ts`)
+// that verifies session isolation, single-flight credential refresh, trade
+// mutation idempotency, and stale-response rejection across broker/account
+// switches and credential rotations.
+//
+// NOTE: This is a logical/unit test file and does not directly render UI.
+// ============================================================================
+
+// Import trading hydration helper so order readiness checks pass in tests
 import { acceptTradingHydration } from '../services/tradingAccess';
+// Import trading state store to seed live quotes for market order readiness tests
 import { useTradingState } from '../state/tradingState';
+// Import strict assertion library from Node
 import assert from 'node:assert/strict';
+// Import Node's built-in test runner
 import test from 'node:test';
 
+// Import active broker session lifecycle and ownership helpers
 import {
   __resetActiveBrokerSessionForTests,
   activateBrokerSession,
@@ -14,6 +32,7 @@ import {
   updateActiveBrokerSessionCredentials,
   type ActiveBrokerSessionEvent,
 } from '../state/activeBrokerSession';
+// Import BrokerAPI class and refresh helpers under test
 import {
   AUTH_REFRESH_TIMEOUT_MS,
   BrokerAPI,
@@ -23,6 +42,7 @@ import {
   resolveRefreshIdentityMismatch,
 } from './brokerApi';
 
+// Helper: activates a test broker session without hydrating trading state
 const activateUnhydrated = (brokerId = 'broker-a') => activateBrokerSession(
   beginActiveBrokerSessionTransition(),
   {
@@ -42,18 +62,22 @@ const activateUnhydrated = (brokerId = 'broker-a') => activateBrokerSession(
   },
 );
 
+// Sample market order request body used across order mutation tests
 const testOrderBody = JSON.stringify({ account_login: 10001, symbol: 'XAUUSD', side: 'buy', volume: '.03' });
+// Helper: activates a test broker session and hydrates account + XAUUSD instrument + live quote
 const activate = (brokerId = 'broker-a') => {
   const capture = activateUnhydrated(brokerId);
   acceptTradingHydration(capture.session.cacheNamespace, {}, { login: 10001 }, [{ symbol: 'XAUUSD', trade_mode: 4, volume_min: .01, volume_max: 100, volume_step: .01 }]);
   useTradingState.getState().setQuote('XAUUSD', { bid: 2000, ask: 2001, transport: 'websocket', lastReceivedAt: Date.now(), stale: false, tradable: true });
   return capture;
 };
+// Type representing a rotated credential lease in tests
 type TestCredentialLease = Readonly<{
   accessToken: string;
   owner: NonNullable<ReturnType<typeof captureActiveBrokerSessionOwnerStamp>>;
 }>;
 
+// Helper: rotates the active session's credentials and returns the new lease
 const rotateCredentials = (accessToken = 'access-rotated'): TestCredentialLease => {
   const capture = captureActiveBrokerSession();
   assert.ok(capture);
@@ -68,6 +92,7 @@ const rotateCredentials = (accessToken = 'access-rotated'): TestCredentialLease 
   return Object.freeze({ accessToken, owner });
 };
 
+// Helper: captures the current session credential lease without rotating
 const currentCredentialLease = (): TestCredentialLease => {
   const capture = captureActiveBrokerSession();
   const owner = captureActiveBrokerSessionOwnerStamp();
@@ -79,17 +104,21 @@ const currentCredentialLease = (): TestCredentialLease => {
   });
 };
 
+// Saved reference to globalThis.fetch restored after each test
 let originalFetch: typeof globalThis.fetch;
 
+// Reset active broker session state and save fetch before each test
 test.beforeEach(() => {
   __resetActiveBrokerSessionForTests();
   originalFetch = globalThis.fetch;
 });
 
+// Restore original globalThis.fetch after each test
 test.afterEach(() => {
   globalThis.fetch = originalFetch;
 });
 
+// Verify that `/auth/refresh` sends only `refresh_token` in the JSON body and no Authorization header
 test('refresh wire sends only the refresh token without bearer authorization', () => {
   const request = createBrokerRefreshRequestInit('rotating-refresh-1');
   const headers = new Headers(request.headers);
@@ -102,6 +131,7 @@ test('refresh wire sends only the refresh token without bearer authorization', (
   });
 });
 
+// Verify that receiving 401 when no refresh token is available immediately invalidates the session
 test('a 401 with no refresh credential invalidates the unrecoverable session', async () => {
   activate();
   const capture = captureActiveBrokerSession();
@@ -136,6 +166,7 @@ test('a 401 with no refresh credential invalidates the unrecoverable session', a
   api.dispose();
 });
 
+// Verify that refresh normalization requires both `access_token` and rotated `refresh_token`
 test('refresh response requires both rotated access and refresh credentials', () => {
   const normalized = normalizeBrokerRefreshResponse({
     access_token: 'access-2',
@@ -155,6 +186,7 @@ test('refresh response requires both rotated access and refresh credentials', ()
   );
 });
 
+// Verify that legacy `feed_token` / `feed_auth_context` fields are stripped from refresh responses
 test('refresh response ignores any feed token and never returns feed auth', () => {
   const normalized = normalizeBrokerRefreshResponse({
     access_token: 'access-2',
@@ -177,6 +209,7 @@ test('refresh response ignores any feed token and never returns feed auth', () =
   assert.equal(normalized.accountLogin, '200074');
 });
 
+// Verify that numeric `expires_at` is interpreted as epoch seconds (while tolerating epoch milliseconds)
 test('refresh expires_at is read as epoch seconds (and ms is still tolerated)', () => {
   const seconds = normalizeBrokerRefreshResponse({
     access_token: 'a',
@@ -194,6 +227,7 @@ test('refresh expires_at is read as epoch seconds (and ms is still tolerated)', 
   assert.equal(milliseconds.expiresAt, new Date(1_790_327_807_000).toISOString());
 });
 
+// Verify that refresh identity comparison checks exact-case `broker_id` and integer `account_login`
 test('refresh identity: broker_id preserves case and account_login preserves integer identity', () => {
   const orrnnSession = { brokerId: 'orrnn', accountLogin: '200074' };
   assert.equal(resolveRefreshIdentityMismatch({ brokerId: 'orrnn', accountLogin: '200074' }, orrnnSession), null);
@@ -221,10 +255,12 @@ test('refresh identity: broker_id preserves case and account_login preserves int
   );
 });
 
+// Verify contract v3 refresh timeout constant is 8000ms
 test('refresh timeout is 8 seconds (contract v3)', () => {
   assert.equal(AUTH_REFRESH_TIMEOUT_MS, 8000);
 });
 
+// Verify that concurrent token refresh requests share a single in-flight `/auth/refresh` call
 test('refresh is single-flight: concurrent callers share one rotation', async () => {
   activate();
   const api = new BrokerAPI();
@@ -259,6 +295,7 @@ test('refresh is single-flight: concurrent callers share one rotation', async ()
   api.dispose();
 });
 
+// Verify that 10 rapid market orders all wait for a shared preflight refresh and then all execute with distinct IDs
 test('ten distinct market orders survive one shared preflight credential refresh without merging or dropping a request', async () => {
   const capture = activate();
   updateActiveBrokerSessionCredentials(getActiveBrokerSessionIdentity(capture.session), {
@@ -311,6 +348,7 @@ test('ten distinct market orders survive one shared preflight credential refresh
   }
 });
 
+// Verify that rotating credentials emits `credentials_updated` and increments `credentialGeneration`
 test('every credential rotation emits the credentials_updated signal for the trade socket', () => {
   activate();
   const events: ActiveBrokerSessionEvent[] = [];
@@ -328,6 +366,7 @@ test('every credential rotation emits the credentials_updated signal for the tra
   assert.notEqual(after.credentialIdentity, before.credentialIdentity);
 });
 
+// Verify that REST requests bind to the active broker's `apiBase` and Bearer token
 test('REST request uses only the atomically captured broker endpoint and token', async () => {
   activate();
   const api = new BrokerAPI();
@@ -346,6 +385,7 @@ test('REST request uses only the atomically captured broker endpoint and token',
   api.dispose();
 });
 
+// Verify that `apiVersion: 'v1'` switches path version while preserving broker authority and Bearer token
 test('versioned REST request keeps the active broker and bearer session', async () => {
   activate();
   const api = new BrokerAPI();
@@ -365,6 +405,7 @@ test('versioned REST request keeps the active broker and bearer session', async 
   api.dispose();
 });
 
+// Verify that a preflight token refresh updates the request's credential ownership before sending
 test('preflight refresh adopts its exact credential owner before the first send', async () => {
   activate();
   const api = new BrokerAPI();
@@ -394,6 +435,7 @@ test('preflight refresh adopts its exact credential owner before the first send'
   api.dispose();
 });
 
+// Verify that order/close mutations receive `Idempotency-Key` headers while position SL/TP PUT does not
 test('trade mutations receive scoped idempotency keys while non-trade calls do not', async () => {
   activate();
   const api = new BrokerAPI();
@@ -436,6 +478,7 @@ test('trade mutations receive scoped idempotency keys while non-trade calls do n
   api.dispose();
 });
 
+// Verify that 50 parallel order POSTs start concurrently with unique idempotency keys
 test('50 parallel order mutations enter transport before any settles and use distinct keys', { timeout: 2_000 }, async () => {
   activate();
   const api = new BrokerAPI();
@@ -486,6 +529,7 @@ test('50 parallel order mutations enter transport before any settles and use dis
   api.dispose();
 });
 
+// Verify that an explicit caller-supplied `Idempotency-Key` is preserved
 test('trade idempotency preserves a caller-provided retry key', async () => {
   activate();
   const api = new BrokerAPI();
@@ -507,6 +551,7 @@ test('trade idempotency preserves a caller-provided retry key', async () => {
   api.dispose();
 });
 
+// Verify that `replayAfterAuthRefresh: false` refreshes credentials on 401 but returns the 401 without replaying
 test('non-replayable mutation causally rebinds its settled 401 after refresh without replaying the write', async () => {
   activate();
   const api = new BrokerAPI();
@@ -558,6 +603,7 @@ test('non-replayable mutation causally rebinds its settled 401 after refresh wit
   api.dispose();
 });
 
+// Verify that default 401 handling refreshes the token and replays the request once
 test('default 401 handling still replays eligible requests once with the refreshed token', async () => {
   activate();
   const api = new BrokerAPI();
@@ -603,6 +649,7 @@ test('default 401 handling still replays eligible requests once with the refresh
   api.dispose();
 });
 
+// Verify that an external credential rotation while a 401 refresh is in flight causes StaleBrokerSessionError
 test('external credential rotation during a 401 refresh rejects instead of replaying', async () => {
   activate();
   const api = new BrokerAPI();
@@ -646,6 +693,7 @@ test('external credential rotation during a 401 refresh rejects instead of repla
   api.dispose();
 });
 
+// Verify that beginning a session epoch transition aborts in-flight requests and rejects with StaleBrokerSessionError
 test('epoch transition aborts in-flight work and discards its completion', async () => {
   activate();
   const api = new BrokerAPI();
@@ -664,6 +712,7 @@ test('epoch transition aborts in-flight work and discards its completion', async
   api.dispose();
 });
 
+// Verify that a 200 response arriving after an external credential rotation is rejected as stale
 test('delayed 2xx completion is discarded after an external credential rotation', async () => {
   activate();
   const api = new BrokerAPI();
@@ -691,6 +740,7 @@ test('delayed 2xx completion is discarded after an external credential rotation'
   api.dispose();
 });
 
+// Verify that a network error arriving after a credential rotation is replaced with StaleBrokerSessionError
 test('delayed fetch error is replaced by stale ownership after credential rotation', async () => {
   activate();
   const api = new BrokerAPI();
@@ -715,6 +765,7 @@ test('delayed fetch error is replaced by stale ownership after credential rotati
   api.dispose();
 });
 
+// Verify that passing an absolute URL pointing to another broker host is rejected
 test('absolute endpoints outside the active API base are rejected', async () => {
   activate();
   const api = new BrokerAPI();
@@ -727,6 +778,7 @@ test('absolute endpoints outside the active API base are rejected', async () => 
   api.dispose();
 });
 
+// Verify that `getQuoteWebSocketUrl` returns the exact `feedWsBase` with no token or query string
 test('quote feed URL is the plain feedWsBase with no token or query (contract v3)', async () => {
   activate();
   const api = new BrokerAPI();
@@ -737,6 +789,7 @@ test('quote feed URL is the plain feedWsBase with no token or query (contract v3
   api.dispose();
 });
 
+// Verify that legacy `feedAuthContext` passed during session activation is stripped and ignored
 test('a legacy feed token or feed auth context passed at activation is never used', async () => {
   activateBrokerSession(
     beginActiveBrokerSessionTransition(),
@@ -773,6 +826,7 @@ test('a legacy feed token or feed auth context passed at activation is never use
   api.dispose();
 });
 
+// Verify that `getWebSocketUrl` returns the derived `/ws/v2?token=<accessToken>` trade socket URL
 test('trade socket uses the validated /ws/v2 route derived during session commit', async () => {
   activateBrokerSession(
     beginActiveBrokerSessionTransition(),
@@ -800,6 +854,7 @@ test('trade socket uses the validated /ws/v2 route derived during session commit
   api.dispose();
 });
 
+// Verify that a session transition occurring while `.json()` is still decoding rejects with StaleBrokerSessionError
 test('JSON body completion is discarded when the session epoch changes during parsing', async () => {
   activate();
   const api = new BrokerAPI();
@@ -828,6 +883,7 @@ test('JSON body completion is discarded when the session epoch changes during pa
   api.dispose();
 });
 
+// Verify that `commitJsonResponse` throws StaleBrokerSessionError if the session epoch changed after parsing
 test('cache commit helper rejects a parsed response after an epoch transition', async () => {
   const capture = activate();
   const api = new BrokerAPI();
@@ -850,6 +906,7 @@ test('cache commit helper rejects a parsed response after an epoch transition', 
   api.dispose();
 });
 
+// Verify that guarded raw response body readers (like `.text()`) reject if the session epoch changes while decoding
 test('raw response body readers reject an epoch change while decoding', async () => {
   activate();
   const api = new BrokerAPI();
@@ -879,6 +936,7 @@ test('raw response body readers reject an epoch change while decoding', async ()
   api.dispose();
 });
 
+// Verify that delayed error-body JSON parsing is also discarded after a credential rotation
 test('delayed error-body parsing is discarded after credential rotation', async () => {
   activate();
   const api = new BrokerAPI();
@@ -907,6 +965,7 @@ test('delayed error-body parsing is discarded after credential rotation', async 
   api.dispose();
 });
 
+// Verify that `commitJsonResponse` rejects if credentials rotated between parsing and committing to cache
 test('cache commit helper rejects a parsed response after credential rotation', async () => {
   const capture = activate();
   const api = new BrokerAPI();
@@ -928,4 +987,3 @@ test('cache commit helper rejects a parsed response after credential rotation', 
   );
   api.dispose();
 });
-

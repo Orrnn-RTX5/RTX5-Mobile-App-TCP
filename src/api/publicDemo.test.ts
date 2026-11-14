@@ -1,13 +1,32 @@
+// ============================================================================
+// FILE: src/api/publicDemo.test.ts
+// PURPOSE: Unit and source-contract tests for `src/api/publicDemo.ts` and
+//          `app/register.tsx` verifying public demo account creation
+//          (`POST /api/v1/public/demo-account`), payload allowlisting,
+//          environment variable contracts, directory route validation, friendly
+//          gateway error messages, and MT5-compatible 201 ExceptionResult / 409
+//          conflict handling.
+// NOTE: This is a test file and does not directly interact with the UI.
+// ============================================================================
+
+// Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+// Import readFileSync to inspect source contracts in `src/api/publicDemo.ts`, `app/register.tsx`, and `scripts/ota/check-eas-env.js`.
 import { readFileSync } from 'node:fs';
+// Import resolve to construct absolute file paths.
 import { resolve } from 'node:path';
+// Import the built-in Node test runner.
 import test from 'node:test';
 
+// Import the public demo account creation request type.
 import type { CreateOrrnnDemoAccountRequest } from './publicDemo';
 
+// Synthetic base URL injected into `process.env` before importing `./publicDemo`.
 const TEST_PUBLIC_DEMO_API_BASE_URL = 'https://demo-api.example.com/api/v1';
+// Cached dynamic import promise for `./publicDemo` after environment variables are set.
 let configuredPublicDemoModule: Promise<typeof import('./publicDemo')> | null = null;
 
+// Configure required EXPO_PUBLIC_* demo environment variables and dynamically import `./publicDemo`.
 const loadConfiguredPublicDemo = () => {
   process.env.EXPO_PUBLIC_DEMO_API_BASE_URL = TEST_PUBLIC_DEMO_API_BASE_URL;
   process.env.EXPO_PUBLIC_ORRNN_DEMO_BROKER_ID = 'orrnn-demo';
@@ -17,6 +36,7 @@ const loadConfiguredPublicDemo = () => {
   return configuredPublicDemoModule;
 };
 
+// Baseline valid demo account creation request fixture.
 const demoRequest: CreateOrrnnDemoAccountRequest = {
   group: 'demo\\RTX5-Demo',
   email: 'trader@example.com',
@@ -27,6 +47,7 @@ const demoRequest: CreateOrrnnDemoAccountRequest = {
   origin_broker: 'orrnn-demo-mobile',
 };
 
+// Helper to replace `globalThis.fetch` for the duration of a single test and restore it afterward.
 function mockFetch(t: { after: (fn: () => void) => void }, implementation: typeof fetch) {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = implementation;
@@ -35,8 +56,11 @@ function mockFetch(t: { after: (fn: () => void) => void }, implementation: typeo
   });
 }
 
+// Helper to read a repository file as a UTF-8 string.
 const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
 
+// Verify `createOrrnnDemoAccount` strips uncontracted fields (`tenant_id`, `investor_pass`, `country`, etc.)
+// and posts only the allowlisted public creation DTO to `/api/v1/public/demo-account`.
 test('createOrrnnDemoAccount posts compact body to /api/v1/public/demo-account', async (t) => {
   const { createOrrnnDemoAccount, PUBLIC_DEMO_API_BASE_URL } = await loadConfiguredPublicDemo();
   let capturedUrl = '';
@@ -94,6 +118,7 @@ test('createOrrnnDemoAccount posts compact body to /api/v1/public/demo-account',
   assert.equal(response.group, 'orrnn-demo/demo-std');
 });
 
+// Verify source-level environment contracts across `src/api/publicDemo.ts`, `app/register.tsx`, and `scripts/ota/check-eas-env.js`.
 test('demo broker identities are explicit environment contracts with fixed creation metadata', () => {
   const source = readSource('src/api/publicDemo.ts');
   const registerSource = readSource('app/register.tsx');
@@ -115,6 +140,7 @@ test('demo broker identities are explicit environment contracts with fixed creat
   }
 });
 
+// Verify `resolveOrrnnDemoBrokerAuthRoute` resolves validated endpoints from a live-shaped v2 broker directory record.
 test('resolveOrrnnDemoBrokerAuthRoute accepts the live-shaped orrnn-demo directory route', async () => {
   const { resolveOrrnnDemoBrokerAuthRoute } = await loadConfiguredPublicDemo();
   const route = resolveOrrnnDemoBrokerAuthRoute('orrnn-demo', [{
@@ -146,6 +172,7 @@ test('resolveOrrnnDemoBrokerAuthRoute accepts the live-shaped orrnn-demo directo
   });
 });
 
+// Verify `resolveOrrnnDemoBrokerAuthRoute` requires an exact case-sensitive `broker_id` match.
 test('resolveOrrnnDemoBrokerAuthRoute rejects non-exact broker identifiers', async () => {
   const { resolveOrrnnDemoBrokerAuthRoute } = await loadConfiguredPublicDemo();
   const route = resolveOrrnnDemoBrokerAuthRoute('orrnn-demo', [{
@@ -163,6 +190,7 @@ test('resolveOrrnnDemoBrokerAuthRoute rejects non-exact broker identifiers', asy
   assert.equal(route.serverUrl, '');
 });
 
+// Verify `resolveOrrnnDemoBrokerAuthRoute` rejects directory rows that lack approved service endpoints.
 test('resolveOrrnnDemoBrokerAuthRoute rejects opaque unapproved broker records', async () => {
   const { resolveOrrnnDemoBrokerAuthRoute } = await loadConfiguredPublicDemo();
   const route = resolveOrrnnDemoBrokerAuthRoute('orrnn-demo', [{
@@ -176,6 +204,7 @@ test('resolveOrrnnDemoBrokerAuthRoute rejects opaque unapproved broker records',
   assert.equal(route.source, 'missing');
 });
 
+// Verify `resolveOrrnnDemoBrokerAuthRoute` returns `source: 'missing'` when the directory list is empty.
 test('resolveOrrnnDemoBrokerAuthRoute requires a broker directory services domain for Orrnn login', async () => {
   const { resolveOrrnnDemoBrokerAuthRoute } = await loadConfiguredPublicDemo();
   const route = resolveOrrnnDemoBrokerAuthRoute('orrnn-demo', []);
@@ -184,6 +213,7 @@ test('resolveOrrnnDemoBrokerAuthRoute requires a broker directory services domai
   assert.equal(route.source, 'missing');
 });
 
+// Verify `app/register.tsx` preflights the demo route and commits the newly created session atomically.
 test('register preflights the approved route and uses numeric demo login through the atomic session coordinator', () => {
   const source = readSource('app/register.tsx');
 
@@ -212,6 +242,7 @@ test('register preflights the approved route and uses numeric demo login through
   assert.doesNotMatch(source, /persistSelectedBrokerSession|persistAuthSessionTokens/);
 });
 
+// Verify `getOrrnnDemoStatus`, `getOrrnnDemoGroups`, and `isOrrnnDemoHealthy` use `PUBLIC_DEMO_API_BASE_URL` and validate broker health.
 test('public demo status and groups use the dedicated public demo API base URL', async (t) => {
   const {
     PUBLIC_DEMO_API_BASE_URL,
@@ -261,6 +292,7 @@ test('public demo status and groups use the dedicated public demo API base URL',
   assert.equal(isOrrnnDemoHealthy({ ...status, broker_id: 'orrnn' }), false);
 });
 
+// Verify HTTP 502 responses on demo-status and demo-groups surface user-friendly copy instead of raw gateway HTML/text.
 test('public demo setup failures use user-safe temporary unavailable copy', async (t) => {
   const {
     OrrnnDemoApiError,
@@ -292,6 +324,7 @@ test('public demo setup failures use user-safe temporary unavailable copy', asyn
   assert.equal(requestCount, 2);
 });
 
+// Verify blank optional strings (`last_name`, `phone`) are omitted from the serialized JSON body.
 test('createOrrnnDemoAccount omits blank optional strings from its allowlisted body', async (t) => {
   const { createOrrnnDemoAccount } = await loadConfiguredPublicDemo();
   let capturedBody: Record<string, unknown> = {};
@@ -326,6 +359,7 @@ test('createOrrnnDemoAccount omits blank optional strings from its allowlisted b
   assert.equal(Object.prototype.hasOwnProperty.call(capturedBody, 'comment'), false);
 });
 
+// Verify HTTP 201 (which the demo backend uses for MT5 ExceptionResult errors) is rejected as an `OrrnnDemoApiError`.
 test('createOrrnnDemoAccount treats documented 201 ExceptionResult as an error', async (t) => {
   const { createOrrnnDemoAccount, OrrnnDemoApiError } = await loadConfiguredPublicDemo();
   mockFetch(t, (async () => new Response(
@@ -350,6 +384,7 @@ test('createOrrnnDemoAccount treats documented 201 ExceptionResult as an error',
   );
 });
 
+// Verify `createOrrnnDemoAccount` rejects 200 responses that lack a positive integer `login`, matching `broker_id`, or canonical `group`.
 test('createOrrnnDemoAccount rejects missing or mismatched success identity fields', async (t) => {
   const { createOrrnnDemoAccount, OrrnnDemoApiError } = await loadConfiguredPublicDemo();
   let responseBody: Record<string, unknown> = {};
@@ -376,6 +411,7 @@ test('createOrrnnDemoAccount rejects missing or mismatched success identity fiel
   }
 });
 
+// Verify HTTP 409 duplicate-email conflicts throw `OrrnnDemoApiError` immediately without retrying.
 test('createOrrnnDemoAccount surfaces duplicate-email conflict without retrying', async (t) => {
   const { createOrrnnDemoAccount, OrrnnDemoApiError } = await loadConfiguredPublicDemo();
   let requestCount = 0;

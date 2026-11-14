@@ -1,6 +1,27 @@
+// ============================================================================
+// FILE: src/api/brokerSignInAvailability.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES (IN SIMPLE WORDS):
+// This module determines whether a broker server can accept sign-ins when its
+// `/health` probe returns `503 Service Unavailable` with `{ status: 'degraded' }`
+// (which happens when individual trading accounts are fenced on the backend
+// while the broker itself is still online and serving healthy accounts).
+//
+// HOW THIS WORKS IN THE UI:
+//   - Brokers Screen (`probeSelectedBrokerHealth`) & Login / Account Switch
+//     (`checkBrokerServerHealth`):
+//     Prevents the UI from falsely showing "Selected broker is unavailable"
+//     when a user tries to log in to an active broker whose aggregate `/health`
+//     is degraded by unrelated fenced accounts.
+// ============================================================================
+
+// Import helper that maps a broker service root URL to its `{root}/api/v2` REST base
 import { ensureBrokerRestApiBase } from './brokerRouting';
 
+// Minimal Response interface required by `confirmBrokerSignInAvailability`
 export type BrokerAvailabilityResponse = Pick<Response, 'ok'> & Partial<Pick<Response, 'status' | 'json'>>;
+// Function signature used to fetch `{apiBase}/broker/config` during degraded health verification
 export type BrokerAvailabilityRequester = (url: string) => Promise<BrokerAvailabilityResponse>;
 
 /**
@@ -13,21 +34,28 @@ export async function confirmBrokerSignInAvailability(
   health: BrokerAvailabilityResponse,
   request: BrokerAvailabilityRequester,
 ): Promise<boolean> {
+  // Fast path: if `/health` returned 2xx OK, the broker is immediately available
   if (health.ok) return true;
+  // Only HTTP 503 with a JSON body can qualify for the degraded-but-active check
   if (health.status !== 503 || !health.json) return false;
   try {
+    // Parse `/health` JSON body and require `status === 'degraded'`
     const status = await health.json();
     if (status?.status !== 'degraded') return false;
+    // Derive the validated `{server_url}/api/v2` REST base on the same host
     const apiBase = ensureBrokerRestApiBase(serverUrl);
     if (!apiBase) return false;
+    // Query `{apiBase}/broker/config` to confirm the broker tenant itself is active
     const response = await request(`${apiBase}/broker/config`);
     if (!response.ok || !response.json) return false;
     const payload = await response.json();
     const config = payload?.data ?? payload;
+    // Confirm the broker has `status === 'active'`, a non-empty `broker_id`, and no explicit disable flags
     return config?.status === 'active'
       && typeof config.broker_id === 'string' && config.broker_id.trim().length > 0
       && config.enabled !== false && config.active !== false && config.license_active !== false;
   } catch {
+    // Any network or JSON parse error fails closed
     return false;
   }
 }

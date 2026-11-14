@@ -1,27 +1,84 @@
+// ============================================================================
+// FILE: src/api/brokerRouting.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES (IN SIMPLE WORDS):
+// This module enforces strict URL validation, endpoint resolution, and route
+// construction for all broker REST and WebSocket endpoints.
+//
+// Specifically, it:
+//   1. Normalizes and validates broker URLs (`normalizeBrokerHttpsUrl`,
+//      `normalizeBrokerWssUrl`), requiring public DNS hostnames over TLS (or
+//      explicit local loopback bridge addresses like `127.0.0.1:18404`) and
+//      rejecting raw IP literals, reserved local suffixes (`.local`, `.internal`),
+//      and TEST-NET placeholder IPs (`203.0.113.0/24`).
+//   2. Resolves and validates complete broker endpoint sets
+//      (`resolveBrokerEndpointSet`, `revalidateBrokerSessionEndpointSet`) for
+//      both Rich v1 and Raw v2 directory records, ensuring REST API, quote feed
+//      WebSocket, feed status, and trade WebSocket URLs all share the same
+//      approved broker host authority.
+//   3. Builds versioned REST URLs (`buildApiUrl`, `buildVersionedBrokerApiUrl`)
+//      and pre-login health URLs (`buildBrokerHealthUrl`) while rejecting any
+//      attempt to send requests outside the active broker's API base.
+//
+// HOW THIS WORKS IN THE UI:
+//   - Broker Picker & Login / Account Switch Error Messages:
+//     Exports `BROKER_BACKEND_DOMAIN_UNAVAILABLE_MESSAGE` and
+//     `getBrokerBackendDomainUnavailableMessage` for UI error alerts when a
+//     broker's directory record has missing or unapproved endpoints.
+//
+// NOTE ON INTERNAL / LOGICAL HELPERS:
+//   - URL normalizers and endpoint set resolvers are security/routing primitives
+//     used by `broker.ts`, `brokerApi.ts`, and `brokerSessionCoordinator.ts` and
+//     do not directly render UI components.
+// ============================================================================
+
+// Internal helper: strips one or more trailing forward slashes from a string
 const trimTrailingSlash = (value: string) => value.replace(/\/+$/, '');
 
+// User-facing fallback message when a broker's service endpoints fail validation
 export const BROKER_BACKEND_DOMAIN_UNAVAILABLE_MESSAGE =
   'Broker endpoints are missing, invalid, or not approved for this broker. Please update the broker service contract and try again.';
 
+// Input shape representing a raw or partially normalized broker discovery record
 export type BrokerServiceDiscovery = {
+  // Optional tag indicating whether the record came from 'rich' or 'v2_raw' directory parsing
   directory_source?: 'rich' | 'v2_raw' | null;
+  // Optional numeric or string row identifier
   id?: string | number | null;
+  // Broker tenant identifier
   broker_id?: string | null;
+  // Whether the broker row is enabled
   enabled?: boolean | null;
+  // Whether the broker row is active
   active?: boolean | null;
+  // Optional status string (e.g., 'active', 'disabled', 'suspended')
   status?: string | null;
+  // Whether the broker's platform license is active
   license_active?: boolean | null;
+  // Alternate boolean license flag
   licensed?: boolean | null;
+  // Version stamp for the broker's configuration
   config_version?: string | number | null;
+  // Schema version stamp for the directory payload
   schema_version?: string | number | null;
+  // Approved services domain authority (e.g., 'services.alpha-broker.com')
   services_domain?: string | null;
+  // Explicit REST API base URL
   market_api_url?: string | null;
+  // Primary HTTPS URL for quote feed health status
   feed_status_https_url?: string | null;
+  // Alias for quote feed health status URL
   feed_status_url?: string | null;
+  // Alias for quote feed WebSocket URL
   feed_ws_url?: string | null;
+  // Primary WSS URL for the live quote feed (`wss://<host>/ws/feed`)
   feed_wss_url?: string | null;
+  // Alias for authenticated trade WebSocket URL
   trade_ws_url?: string | null;
+  // Primary WSS URL for the authenticated trade WebSocket (`wss://<host>/ws/v2`)
   trade_wss_url?: string | null;
+  // Broker service root URL (`https://<host>`)
   server_url?: string | null;
 
   // Other legacy/opaque fields remain typed so callers can report why a record
@@ -45,17 +102,27 @@ export type BrokerServiceDiscovery = {
   display_server?: string | null;
 };
 
+// Frozen, fully validated set of endpoints required to activate a broker session
 export type ValidatedBrokerEndpointSet = Readonly<{
+  // Exact broker tenant ID
   brokerId: string;
+  // Validated REST API base URL (`https://<host>/api/v2`)
   apiBase: string;
+  // Validated quote feed WebSocket URL (`wss://<host>/ws/feed`)
   feedWsBase: string;
+  // Validated quote feed status URL (`https://<host>/ws/feed/status`)
   feedStatusUrl: string;
+  // Validated trade WebSocket URL (`wss://<host>/ws/v2`)
   tradeWsBase?: string;
+  // Lowercase host authority shared by all endpoints
   servicesDomain: string;
+  // Normalized configuration version string
   configVersion: string;
+  // Optional direct Binary TCP address (`IP:port`) for the local clientcore bridge
   tcpAddr?: string;
 }>;
 
+// Union of all machine-readable error codes returned when endpoint resolution fails
 export type BrokerEndpointResolutionErrorCode =
   | 'blocked_test_net_endpoint'
   | 'disabled'
@@ -77,20 +144,28 @@ export type BrokerEndpointResolutionErrorCode =
   | 'endpoint_host_mismatch'
   | 'invalid_server_url';
 
+// Discriminated union result returned by `resolveBrokerEndpointSet`
 export type BrokerEndpointResolution =
   | { ok: true; mode: 'direct' | 'v2_raw'; endpoints: ValidatedBrokerEndpointSet }
   | { ok: false; code: BrokerEndpointResolutionErrorCode; message: string };
 
+// Allowed URL protocol schemes for strict service validation
 type StrictServiceProtocol = 'https:' | 'http:' | 'wss:' | 'ws:';
 
+// Options for `normalizeStrictServiceUrl`
 type StrictUrlOptions = {
+  // Whether to preserve URL query parameters (`?foo=bar`)
   allowQuery?: boolean;
 };
 
+// Regex matching dotted-quad IPv4 host strings
 const IPV4_PATTERN = /^(?:\d{1,3}\.){3}\d{1,3}$/;
+// Regex matching RFC 5737 TEST-NET-3 (`203.0.113.0/24`) placeholder IP addresses
 const BLOCKED_TEST_NET_BROKER_IP_PATTERN =
   /(?:^|[^0-9])203\.0\.113\.(?:25[0-5]|2[0-4]\d|1\d{2}|[1-9]?\d)(?:$|[^0-9])/;
+// Reserved non-public hostname suffixes that must never be accepted for cloud broker routing
 const RESERVED_HOST_SUFFIXES = ['.local', '.localhost', '.internal', '.invalid'] as const;
+// Known broker record fields inspected for blocked TEST-NET IP addresses
 const BROKER_ROUTING_ADDRESS_FIELDS = [
   'server',
   'server_ip',
@@ -123,6 +198,7 @@ export function containsBlockedTestNetBrokerIp(value: unknown): boolean {
   const record = value as Record<string, unknown>;
   const visited = new WeakSet<object>();
 
+  // Recursively inspect nested `domains` object/array structures
   const visitDomainMap = (candidate: unknown): boolean => {
     if (typeof candidate === 'string') {
       return BLOCKED_TEST_NET_BROKER_IP_PATTERN.test(candidate);
@@ -137,12 +213,14 @@ export function containsBlockedTestNetBrokerIp(value: unknown): boolean {
     return Object.values(candidate as Record<string, unknown>).some(visitDomainMap);
   };
 
+  // Check all known routing address fields plus `record.domains`
   return BROKER_ROUTING_ADDRESS_FIELDS.some((field) => {
     const candidate = record[field];
     return typeof candidate === 'string' && BLOCKED_TEST_NET_BROKER_IP_PATTERN.test(candidate);
   }) || visitDomainMap(record.domains);
 }
 
+// Internal helper: returns true if `hostname` is a valid IPv4 literal (0-255 octets)
 const isIpv4Host = (hostname: string): boolean => {
   if (!IPV4_PATTERN.test(hostname)) return false;
   return hostname.split('.').every((part) => {
@@ -151,11 +229,13 @@ const isIpv4Host = (hostname: string): boolean => {
   });
 };
 
+// Internal helper: returns true if `hostname` is an IPv4 or IPv6 literal
 const isIpLiteral = (hostname: string): boolean => {
   const normalized = hostname.trim().replace(/^\[|\]$/g, '');
   return isIpv4Host(normalized) || normalized.includes(':');
 };
 
+// Internal helper: returns true if `hostname` is a local loopback or Android emulator bridge host
 const isLoopbackBridgeHost = (hostname: string): boolean => {
   const normalized = hostname.trim().replace(/^\[|\]$/g, '').toLowerCase();
   return (
@@ -166,6 +246,7 @@ const isLoopbackBridgeHost = (hostname: string): boolean => {
   );
 };
 
+// Internal helper: returns true if `hostname` is either a loopback bridge host or a public multi-label DNS name
 const isApprovedPublicHostname = (hostname: string): boolean => {
   const normalized = hostname.trim().replace(/\.$/, '').toLowerCase();
   if (!normalized) return false;
@@ -176,6 +257,7 @@ const isApprovedPublicHostname = (hostname: string): boolean => {
   return !RESERVED_HOST_SUFFIXES.some((suffix) => normalized.endsWith(suffix));
 };
 
+// Internal helper: requires exact TLS scheme (`https:` / `wss:`) for public hosts, while allowing `http:` / `ws:` on loopback
 const isMatchingServiceProtocol = (
   actualProtocol: string,
   expectedProtocol: StrictServiceProtocol,
@@ -188,6 +270,7 @@ const isMatchingServiceProtocol = (
   return false;
 };
 
+// Internal helper: parses and normalizes a service URL, returning `''` if scheme, host, credentials, or query/hash are invalid
 const normalizeStrictServiceUrl = (
   value: string | undefined | null,
   protocol: StrictServiceProtocol,
@@ -216,12 +299,15 @@ const normalizeStrictServiceUrl = (
   }
 };
 
+// Normalizes a broker HTTPS URL (or loopback HTTP URL), returning `''` if invalid
 export const normalizeBrokerHttpsUrl = (value?: string | null): string =>
   normalizeStrictServiceUrl(value, 'https:');
 
+// Normalizes a broker WSS URL (or loopback WS URL), returning `''` if invalid
 export const normalizeBrokerWssUrl = (value?: string | null): string =>
   normalizeStrictServiceUrl(value, 'wss:');
 
+// Regex matching versioned API path suffixes like `/api/v1` or `/api/v2`
 const API_VERSION_PATH_PATTERN = /^\/api\/v\d+$/i;
 
 /**
@@ -289,11 +375,15 @@ export function deriveBrokerTradeWsBase(serverUrl?: string | null): string {
   }
 }
 
+// Internal parsed representation of a broker's approved services domain authority
 type ApprovedServiceAuthority = {
+  // Lowercase `host` (including port if specified)
   authority: string;
+  // Lowercase `hostname` (without port)
   hostname: string;
 };
 
+// Internal helper: validates `services_domain` and extracts its lowercase host authority
 const parseApprovedServicesDomain = (value: string | undefined | null): ApprovedServiceAuthority | null => {
   const raw = String(value ?? '').trim();
   if (!raw) return null;
@@ -321,11 +411,13 @@ const parseApprovedServicesDomain = (value: string | undefined | null): Approved
   }
 };
 
+// Internal helper: normalizes a string or numeric `config_version` into a trimmed string
 const normalizeVersion = (value: unknown): string => {
   if (typeof value !== 'string' && typeof value !== 'number') return '';
   return String(value).trim();
 };
 
+// Internal helper: validates explicit candidate URLs for Rich v1 records and checks for alias conflicts
 const resolveExplicitEndpoint = (
   values: ReadonlyArray<string | null | undefined>,
   protocol: StrictServiceProtocol,
@@ -349,6 +441,7 @@ const resolveExplicitEndpoint = (
   };
 };
 
+// Internal helper: returns true if `endpoint` has the exact same host and hostname as `approved`
 const endpointHostMatches = (endpoint: string, approved: ApprovedServiceAuthority): boolean => {
   try {
     const url = new URL(endpoint);
@@ -358,16 +451,19 @@ const endpointHostMatches = (endpoint: string, approved: ApprovedServiceAuthorit
   }
 };
 
+// Internal helper: constructs a failed `BrokerEndpointResolution` object
 const resolutionError = (
   code: BrokerEndpointResolutionErrorCode,
   message: string,
 ): BrokerEndpointResolution => ({ ok: false, code, message });
 
+// Result of resolving compatible candidate URLs in Raw v2 mode
 type CompatibleEndpointResult = Readonly<{
   value: string;
   conflict: boolean;
 }>;
 
+// Internal helper: filters candidate URLs in Raw v2 mode to those matching `protocol` and `approved` host
 const resolveCompatibleRawV2Endpoint = (
   values: ReadonlyArray<string | null | undefined>,
   protocol: StrictServiceProtocol,
@@ -650,6 +746,7 @@ export function resolveBrokerEndpointSet(record: BrokerServiceDiscovery): Broker
   };
 }
 
+// Input shape for revalidating a stored session endpoint set on app startup or session commit
 export type BrokerSessionEndpointSetInput = Readonly<{
   brokerId: string;
   apiBase: string;
@@ -683,6 +780,7 @@ export function revalidateBrokerSessionEndpointSet(
   });
 }
 
+// Internal helper: normalizes an environment-configured HTTPS/loopback base URL
 const normalizeConfiguredHttpsBase = (value: string | undefined | null): string =>
   normalizeBrokerHttpsUrl(value);
 
@@ -692,14 +790,17 @@ export const DEFAULT_API_BASE_URL = normalizeConfiguredHttpsBase(
   process.env.EXPO_PUBLIC_API_BASE_URL || 'http://127.0.0.1:18404/api/v2',
 );
 
+// Primary public broker directory base URL (defaults to local Binary TCP bridge in TCP builds)
 export const PUBLIC_BROKER_DIRECTORY_BASE_URL = normalizeConfiguredHttpsBase(
   process.env.EXPO_PUBLIC_BROKER_DIRECTORY_BASE_URL || 'http://127.0.0.1:18404/api/v2',
 );
 
+// Optional secondary broker directory base URL for allowlisted discovery
 export const ADDITIONAL_BROKER_DIRECTORY_BASE_URL = normalizeConfiguredHttpsBase(
   process.env.EXPO_PUBLIC_ADDITIONAL_BROKER_DIRECTORY_BASE_URL,
 );
 
+// Frozen list of broker IDs permitted to be merged from `ADDITIONAL_BROKER_DIRECTORY_BASE_URL`
 export const ADDITIONAL_BROKER_DIRECTORY_IDS = Object.freeze(
   String(process.env.EXPO_PUBLIC_ADDITIONAL_BROKER_IDS ?? '')
     .split(',')
@@ -707,10 +808,12 @@ export const ADDITIONAL_BROKER_DIRECTORY_IDS = Object.freeze(
     .filter(Boolean),
 );
 
+// Optional shared auth proxy base URL
 const SHARED_AUTH_PROXY_API_BASE_URL = normalizeConfiguredHttpsBase(
   process.env.EXPO_PUBLIC_AUTH_PROXY_API_BASE_URL,
 );
 
+// Internal helper: collects normalized origins of shared platform/directory backends
 const getSharedBackendOrigins = (): string[] =>
   [
     DEFAULT_API_BASE_URL,
@@ -721,10 +824,12 @@ const getSharedBackendOrigins = (): string[] =>
     .filter(Boolean)
     .map((value) => new URL(value).origin.toLowerCase());
 
+// Normalizes a broker server URL using strict HTTPS/loopback rules
 export function normalizeBrokerServerUrl(serverUrl?: string | null): string {
   return normalizeBrokerHttpsUrl(serverUrl);
 }
 
+// Returns true if `serverUrl` points to a shared platform/directory origin rather than a dedicated broker host
 export function isSharedBackendOrigin(serverUrl?: string | null): boolean {
   const normalized = normalizeBrokerHttpsUrl(serverUrl);
   if (!normalized) return false;
@@ -737,11 +842,13 @@ export function isSharedBackendOrigin(serverUrl?: string | null): boolean {
   }
 }
 
+// Returns true if `serverUrl` is a valid dedicated broker service base URL
 export function isBrokerServiceBaseUrl(serverUrl?: string | null): boolean {
   const normalized = normalizeBrokerHttpsUrl(serverUrl);
   return Boolean(normalized && !isSharedBackendOrigin(normalized));
 }
 
+// Builds a user-facing error message when a broker's endpoints are invalid or unapproved
 export function getBrokerBackendDomainUnavailableMessage(brokerId?: string | null): string {
   const normalizedBrokerId = String(brokerId ?? '').trim();
   return normalizedBrokerId
@@ -755,6 +862,7 @@ export function resolveBrokerServiceBaseUrl(broker: BrokerServiceDiscovery): str
   return resolution.ok ? resolution.endpoints.apiBase : '';
 }
 
+// Returns true if the broker hosts its own dedicated quote feed
 export function shouldUseBrokerHostedQuoteFeed(serverUrl?: string | null): boolean {
   return isBrokerServiceBaseUrl(serverUrl);
 }
@@ -781,6 +889,7 @@ export function isBrokerServerUrlForApiBase(
   return Boolean(restFromServer && restFromApiBase && restFromServer === restFromApiBase);
 }
 
+// Joins a relative `endpoint` path to `apiBaseUrl`, or validates that an absolute `endpoint` starts with `apiBaseUrl`
 export function buildApiUrl(endpoint: string, apiBaseUrl: string): string {
   const normalizedBase = normalizeBrokerHttpsUrl(apiBaseUrl);
   if (!normalizedBase) {
@@ -802,6 +911,7 @@ export function buildApiUrl(endpoint: string, apiBaseUrl: string): string {
   return `${normalizedBase}${normalizedEndpoint}`;
 }
 
+// Supported broker REST API path versions
 export type BrokerApiVersion = 'v1' | 'v2';
 
 /**

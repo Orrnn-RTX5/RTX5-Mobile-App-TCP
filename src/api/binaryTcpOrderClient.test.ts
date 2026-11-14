@@ -1,5 +1,23 @@
+// ============================================================================
+// FILE: src/api/binaryTcpOrderClient.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES (in simple words):
+//   Unit tests for the Binary TCP Order Fast-Lane wire codec
+//   (`encodeBinaryOrderFastReq`, `decodeBinaryOrderFastResp`, and
+//   `encodePendingOrderSubType` in `src/api/binaryTcpOrderClient.ts`).
+//   Verifies that:
+//   - `0x38` request frames pack the exact 128-byte little-endian header plus
+//     2-byte length and raw JWT token (with `Bearer ` stripped).
+//   - `0x39` response frames unpack the 136-byte little-endian header plus
+//     optional `errorCode` and `message` trailers, and reject truncated or
+//     wrong-version buffers.
+//   - All 6 pending order types map to the expected binary `side` and `subType`.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
+// Import binary protocol constants, encoder, and decoder under test
 import {
   BIN_ACTION_CANCEL_PENDING,
   BIN_ACTION_CLOSE_POSITION,
@@ -32,6 +50,7 @@ import {
   encodePendingOrderSubType,
 } from './binaryTcpOrderClient';
 
+// Verify byte-for-byte encoding of a 0x38 BinaryOrderFastReq frame
 test('0x38 encodeBinaryOrderFastReq packs exact 128-byte little-endian header and stripped JWT token', () => {
   const token = 'Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig';
   const expectedCleanToken = 'eyJhbGciOiJIUzI1NiJ9.payload.sig';
@@ -55,11 +74,13 @@ test('0x38 encodeBinaryOrderFastReq packs exact 128-byte little-endian header an
     token,
   );
 
+  // Total length must be 128-byte header + 2-byte token length + UTF-8 token bytes
   assert.equal(
     encoded.byteLength,
     BINARY_ORDER_REQ_HEADER_SIZE + 2 + expectedCleanToken.length,
   );
 
+  // Inspect header fields via DataView
   const dv = new DataView(encoded.buffer, encoded.byteOffset, encoded.byteLength);
   assert.equal(dv.getUint8(0), 1); // version = 1
   assert.equal(dv.getUint8(1), BIN_ACTION_PLACE_MARKET);
@@ -84,20 +105,24 @@ test('0x38 encodeBinaryOrderFastReq packs exact 128-byte little-endian header an
   assert.equal(dv.getFloat64(56, true), 2370.0);
   assert.equal(dv.getBigInt64(64, true), 1735689600n);
 
+  // Verify fixed 16-byte ASCII symbol slot at [72..87]
   const symbolBytes = encoded.subarray(72, 88);
   const symbolStr = new TextDecoder().decode(symbolBytes).replace(/\0+$/, '');
   assert.equal(symbolStr, 'XAUUSD');
 
+  // Verify fixed 40-byte ASCII clientOrderId slot at [88..127]
   const cidBytes = encoded.subarray(88, 128);
   const cidStr = new TextDecoder().decode(cidBytes).replace(/\0+$/, '');
   assert.equal(cidStr, 'cid-abc-12345');
 
+  // Verify variable-length token trailer at [128..]
   const tokenLen = dv.getUint16(128, true);
   assert.equal(tokenLen, expectedCleanToken.length);
   const decodedToken = new TextDecoder().decode(encoded.subarray(130, 130 + tokenLen));
   assert.equal(decodedToken, expectedCleanToken);
 });
 
+// Verify byte-for-byte decoding of a 0x39 BinaryOrderFastResp frame
 test('0x39 decodeBinaryOrderFastResp unpacks 136-byte header and optional errorCode/message trailer', () => {
   const errorCode = 'MARKET_CLOSED';
   const message = 'Market is currently closed for XAUUSD';
@@ -163,6 +188,7 @@ test('0x39 decodeBinaryOrderFastResp unpacks 136-byte header and optional errorC
   assert.equal(decodeBinaryOrderFastResp(badVer), null);
 });
 
+// Verify `encodePendingOrderSubType` mapping for all 6 pending order types
 test('encodePendingOrderSubType maps all 6 pending order types to exact TCP side and subType codes', () => {
   assert.deepEqual(encodePendingOrderSubType('buy_limit'), {
     side: BIN_SIDE_BUY,

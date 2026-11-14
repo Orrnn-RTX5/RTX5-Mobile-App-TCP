@@ -32,8 +32,11 @@ import { apiClient } from '../apiClient';
 // turns the order type into the two numbers the binary format uses, and the function that sends the
 // order and returns an HTTP-like answer (or null when the fast connection is not available).
 import {
+  // Binary TCP action code for placing a pending order.
   BIN_ACTION_PLACE_PENDING,
+  // Encodes a pending order type string into binary `side` and `subType` numbers.
   encodePendingOrderSubType,
+  // Sends a binary TCP order frame and wraps the reply as an HTTP `Response` (or null).
   executeBinaryOrderAsHttpResponse,
 } from '../binaryTcpOrderClient';
 // The error used when the login session changed.
@@ -45,7 +48,9 @@ import { createTradingApiError } from '../tradingErrors';
 // Session helpers: take a snapshot ("owner stamp") of the logged-in session, and later check that
 // this exact session is still the active one (same account, same login, same tokens).
 import {
+  // Captures an immutable snapshot of the currently active broker session.
   captureActiveBrokerSessionOwnerStamp,
+  // Verifies that the captured session snapshot is still the active one.
   isActiveBrokerSessionOwnerStampCurrent,
 } from '../../state/activeBrokerSession';
 // A clock for timing requests, and the function that records how long a request took.
@@ -56,7 +61,9 @@ import { resolveBrokerSymbol, resolveBrokerSymbolFromCache } from './symbolResol
 import { buildMarketOrderSymbolCandidates, getAcceptedSymbolCacheKey } from './placeMarketOrderCandidates';
 // The pending-order body builder and its error class.
 import {
+  // Validation error class thrown when pending order payload fields are invalid.
   PendingOrderPayloadError,
+  // Validates a pending order payload and constructs the canonical wire request body.
   buildPendingOrderRequestBody,
 } from './pendingOrderPayload';
 // The request and answer types of a pending order.

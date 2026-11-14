@@ -1,20 +1,57 @@
+// ============================================================================
+// FILE: src/api/guestAuthentication.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES (IN SIMPLE WORDS):
+// This module handles unauthenticated guest login (`POST /auth/login`) and new
+// demo account registration (`POST /auth/register`) against a selected public
+// broker (`PublicBrokerContext`).
+//
+// Specifically, it:
+//   1. Validates the demo registration form (`validateDemoForm`,
+//      `demoRegistrationBody`) and serializes login credentials
+//      (`loginRequestBody`), preserving arbitrary-precision integer logins via
+//      `BigInt(value).toString()`.
+//   2. Switches the local Binary TCP bridge (`switchTcpBroker`) to the target
+//      broker before sending `/auth/login` or `/auth/register`.
+//   3. Normalizes the returned session (`normalizeGuestSession`) while verifying
+//      that `broker_id` matches the selected broker and redacting any sensitive
+//      tokens/passwords from error messages (`authenticationError`).
+//
+// HOW THIS WORKS IN THE UI:
+//   - Login Screen (`app/login.tsx`) & Demo Registration Screen (`app/register.tsx`):
+//     Uses `validateDemoForm` for inline form validation, `isDemoRegistrationEnabled`
+//     to toggle the demo signup button, and `authenticateGuest` to log the user
+//     in or create a demo account, displaying `GuestAuthError` messages (including
+//     rate-limit countdowns via `retryAt` and duplicate-account warnings when
+//     `ambiguous === true`).
+// ============================================================================
+
+// Import helper to verify the user has not switched or dismissed the selected public broker
 import { isPublicBrokerContextCurrent, type PublicBrokerContext } from '../state/publicBrokerContext';
+// Import latency-instrumented fetch wrapper
 import { timedFetch } from '../utils/apiLatency';
+// Import redaction helper so backend error strings never leak passwords or tokens in UI alerts
 import { redactSensitiveString } from '../utils/securityRedaction';
+// Import helper to switch the local Binary TCP bridge (`127.0.0.1:18404`) before authenticating
 import { switchTcpBroker } from './broker';
 
+// Normalized session credentials and metadata returned after guest login or demo registration
 export type GuestSession = Readonly<{
   accessToken: string; refreshToken: string; expiresAt: string; accountLogin: string;
   brokerId: string; investor: boolean; metadata: Record<string, unknown>;
 }>;
+// Structured error thrown when guest login or demo registration fails
 export class GuestAuthError extends Error {
   constructor(message: string, public status = 0, public code = '', public retryAt = 0, public ambiguous = false) { super(message); }
 }
+// Validates and returns a positive integer account login string (supporting >53-bit integers via BigInt), or `''` if invalid
 export const positiveAccountLogin = (value: unknown): string => {
   if (typeof value === 'number' && (!Number.isSafeInteger(value) || value <= 0)) return '';
   const text = typeof value === 'number' || typeof value === 'string' ? String(value).trim() : '';
   return /^\d+$/.test(text) && BigInt(text) > 0n ? text : '';
 };
+// Validates and normalizes a `/auth/login` or `/auth/register` response payload into a `GuestSession`
 export function normalizeGuestSession(payload: any, brokerId: string, operation: 'login' | 'register', now = Date.now()): GuestSession {
   const accessToken = payload?.access_token ?? payload?.token;
   const accountLogin = positiveAccountLogin(payload?.account_login ?? payload?.accountLogin ?? (operation === 'register' ? payload?.login : undefined));
@@ -33,8 +70,11 @@ export function normalizeGuestSession(payload: any, brokerId: string, operation:
     // API keys are deliberately excluded from the session and metadata.
     metadata: Object.fromEntries(['name', 'broker_name', 'group', 'server', 'leverage', 'currency', 'balance'].filter(key => payload[key] !== undefined).map(key => [key, payload[key]])) });
 }
+// Form fields entered by the user on the Demo Account Registration screen
 export type DemoForm = { name: string; email: string; investorPassword: string; password: string; confirmation: string };
+// Returns true unless the broker config explicitly disables demo or general registration
 export const isDemoRegistrationEnabled = (config: any): boolean => config?.demo_registration_enabled !== false && config?.registration_enabled !== false && config?.capabilities?.demo_registration_enabled !== false;
+// Validates the demo registration form and returns a user-facing error message or `null` when valid
 export function validateDemoForm(form: DemoForm): string | null {
   if (!form.name.trim()) return 'Enter your full name.';
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) return 'Enter a valid email address.';
@@ -46,10 +86,12 @@ export function validateDemoForm(form: DemoForm): string | null {
   if (form.investorPassword.length < 8 || !/[A-Za-z]/.test(form.investorPassword) || !/[0-9]/.test(form.investorPassword)) return 'Investor password: use at least 8 characters, including a letter and a number.';
   return null;
 }
+// Builds the allowlisted request body for `POST /auth/register` after validating `form`
 export function demoRegistrationBody(form: DemoForm, brokerId: string) {
   const error = validateDemoForm(form); if (error) throw new GuestAuthError(error, 400, 'INVALID_INPUT');
   return { name: form.name.trim(), email: form.email.trim(), username: form.email.trim(), investor_pass: form.investorPassword, password: form.password, broker_id: brokerId };
 }
+// Serializes the request body for `POST /auth/login`, preserving exact integer precision for numeric logins
 export function loginRequestBody(identity: string, password: string, brokerId: string): string {
   const value = identity.trim(); if (!value || !password) throw new GuestAuthError('Enter your login and password.');
   if (/^\d+$/.test(value) && !positiveAccountLogin(value)) throw new GuestAuthError('Enter a positive account login.');
@@ -58,6 +100,7 @@ export function loginRequestBody(identity: string, password: string, brokerId: s
   return /^\d+$/.test(value) && positiveAccountLogin(value)
     ? `{"login":${BigInt(value).toString()},${rest}` : JSON.stringify({ username: value, password, broker_id: brokerId });
 }
+// Maps an HTTP error status, response payload, and `Retry-After` header into a redacted `GuestAuthError`
 export function authenticationError(status: number, payload: any, retryAfter: string | null, registering: boolean, now = Date.now()): GuestAuthError {
   const code = typeof payload?.code === 'string' ? payload.code : typeof payload?.error === 'string' ? payload.error : payload?.error?.code || (status === 0 ? 'NETWORK_ERROR' : '');
   const messages: Record<string, string> = {
@@ -77,6 +120,7 @@ export function authenticationError(status: number, payload: any, retryAfter: st
   const retryAt = retryAfter ? Number.isFinite(seconds) ? now + Math.max(0, seconds) * 1000 : Date.parse(retryAfter) || 0 : 0;
   return new GuestAuthError(message, status, code, retryAt, ambiguous);
 }
+// Executes `/auth/login` or `/auth/register` against `context.extendedApiBase` with a 15-second timeout and broker-switch guard
 export async function authenticateGuest(context: PublicBrokerContext, operation: 'login' | 'register', body: string | Record<string, unknown>, signal: AbortSignal): Promise<GuestSession> {
   if (!isPublicBrokerContextCurrent(context)) throw new GuestAuthError('Broker selection changed.');
   if (signal.aborted) throw new GuestAuthError('Authentication was cancelled.', 0, 'AUTH_CANCELLED');

@@ -1,10 +1,22 @@
+// ============================================================================
+// FILE: src/query/positionsSource.test.ts
+// PURPOSE: Source-contract tests for `src/query/positions.ts` and
+//          `src/services/tradeHistoryPrewarm.ts`. Verifies net P/L calculation
+//          (`profit + swap + commission`), bounded Journal query key fields,
+//          unpaged open-positions fetching, slow 5-minute safety-net polling
+//          for closed positions with 30-second error retries, and `updatedAt: 0`
+//          stamping for disk-restored closed positions.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
 
+// Helper that reads `src/query/positions.ts` as UTF-8 text.
 const source = () => readFileSync(resolve(process.cwd(), 'src/query/positions.ts'), 'utf8');
 
+// Verify `mapPositionToItem` computes `pnl: dto.profit + (dto.swap || 0) + (dto.commission || 0)` and keeps `swap` and `commission` fields.
 test('positions query mapper preserves swap and commission separately from net pnl', () => {
   const positionsSource = source();
 
@@ -13,6 +25,7 @@ test('positions query mapper preserves swap and commission separately from net p
   assert.match(positionsSource, /commission: dto\.commission \|\| 0/);
 });
 
+// Verify `getPositionHistoryQueryKey` includes `pageLimit`, `maxPages`, `from`, and `to`, and `getPositionHistory` receives `maxWindows`, `from`, and `to`.
 test('position history supports an isolated bounded Journal cache and time-window ranges', () => {
   const positionsSource = source();
 
@@ -28,10 +41,12 @@ test('position history supports an isolated bounded Journal cache and time-windo
   );
 });
 
+// Verify open positions are fetched with `positionsApi.getPositions(login!)` without pagination params.
 test('open positions are fetched without paging', () => {
   assert.match(source(), /positionsApi\.getPositions\(login!\)/);
 });
 
+// Verify closed-position history polling constants, `staleTime`, and disk hydration timestamps.
 test('closed-position history is refreshed by events; its poll is only a slow safety net', () => {
   const positionsSource = source();
   const hookStart = positionsSource.indexOf('export function usePositionHistoryQuery(');

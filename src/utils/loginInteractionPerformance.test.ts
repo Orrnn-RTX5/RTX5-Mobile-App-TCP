@@ -1,10 +1,40 @@
+/**
+ * ============================================================================
+ * FILE: src/utils/loginInteractionPerformance.test.ts
+ * ============================================================================
+ *
+ * WHAT THIS FILE DOES (IN SIMPLE WORDS):
+ * This is a static source-code contract test suite that verifies the Login
+ * screen (`app/login.tsx`), Broker Detail login screen (`BrokerDetailScreen.tsx`),
+ * `auth.ts`, and `savedAccounts.ts` follow strict touch-responsiveness,
+ * health-verification, and session-commit rules:
+ *   - Uses `FastPressable` + `runImmediateAction` for instant touch response.
+ *   - Pre-warms and verifies `/health` on the exact selected broker server URL.
+ *   - Keeps the broker picker open/close state in an isolated store so opening
+ *     the dropdown doesn't re-render the entire login form.
+ *   - Snapshots committed text input values via refs before validating and
+ *     firing the login request.
+ *   - Atomically commits the authenticated broker session before navigating,
+ *     and defers non-critical profile enrichment until after navigation starts.
+ *
+ * UI NOTE:
+ * This is a Node test file and does not render UI directly.
+ * ============================================================================
+ */
+
+// Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+// Import readFileSync to inspect source code files on disk.
 import { readFileSync } from 'node:fs';
+// Import resolve to construct absolute file paths from the project root.
 import { resolve } from 'node:path';
+// Import the built-in Node test runner function.
 import test from 'node:test';
 
+// Helper to read a workspace-relative source file as a UTF-8 string.
 const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
 
+// Test 1: Verify the login submit button uses `FastPressable`, `runImmediateAction`, and deferred keyboard dismissal.
 test('login submit uses the shared stable fast press path', () => {
   const source = readSource('app/login.tsx');
 
@@ -49,6 +79,7 @@ test('login submit uses the shared stable fast press path', () => {
   assert.doesNotMatch(source, /loginBtnPressed: \{[\s\S]*transform:/);
 });
 
+// Test 2: Verify the login screen pre-warms `/health` using the exact selected broker server URL.
 test('login screen pre-warms health from only the selected broker server URL', () => {
   const source = readSource('app/login.tsx');
 
@@ -69,6 +100,7 @@ test('login screen pre-warms health from only the selected broker server URL', (
   assert.match(source, /serverUrl: exactServerUrl/);
 });
 
+// Test 3: Verify login submit requires health verification for the exact selected broker server URL.
 test('login submit requires health success for the exact selected broker server URL', () => {
   const source = readSource('app/login.tsx');
 
@@ -97,6 +129,7 @@ test('login submit requires health success for the exact selected broker server 
   );
 });
 
+// Test 4: Verify an in-flight health probe is awaited on submit before declaring a broker unavailable, and failed probes retry with backoff.
 test('a healthy broker is never reported unavailable just because health is not verified yet', () => {
   const source = readSource('app/login.tsx');
   const pressable = readSource('src/ui/components/FastPressable.tsx');
@@ -136,6 +169,7 @@ test('a healthy broker is never reported unavailable just because health is not 
   );
 });
 
+// Test 5: Verify the login screen has a fast button to open the demo registration screen (`/register-entry`).
 test('login screen exposes register account navigation to the demo registration screen', () => {
   const source = readSource('app/login.tsx');
 
@@ -150,6 +184,7 @@ test('login screen exposes register account navigation to the demo registration 
   assert.match(source, /testID="login-register-account-button"/);
 });
 
+// Test 6: Verify the broker directory dropdown uses an isolated picker store and validates broker endpoints.
 test('login broker id can be selected from the broker directory dropdown', () => {
   const source = readSource('app/login.tsx');
 
@@ -208,6 +243,7 @@ test('login broker id can be selected from the broker directory dropdown', () =>
   assert.match(source, /input:\s*\{[\s\S]*textAlignVertical: 'center',/);
 });
 
+// Test 7: Verify the logged-out demo broker default is applied at most once and never overwrites a user selection.
 test('logged-out demo broker is only an initial default and cannot overwrite a user selection', () => {
   const source = readSource('app/login.tsx');
   const defaultEffectStart = source.indexOf(
@@ -242,6 +278,7 @@ test('logged-out demo broker is only an initial default and cannot overwrite a u
   );
 });
 
+// Test 8: Verify login validation reads synchronous refs for the latest field values and starts the request before setting loading state.
 test('login validation snapshots the latest committed native field values', () => {
   const source = readSource('app/login.tsx');
   const normalizedAccountIdIndex = source.indexOf('const normalizedAccountId = snapshot.accountId;');
@@ -317,6 +354,7 @@ test('login validation snapshots the latest committed native field values', () =
   assert.match(source, /onEndEditing=\{updatePasswordFromEndEditing\}/);
 });
 
+// Test 9: Verify the login failure modal redacts sensitive strings and stays visible until dismissed by the user.
 test('login failure modal keeps the real backend error visible', () => {
   const source = readSource('app/login.tsx');
 
@@ -325,6 +363,7 @@ test('login failure modal keeps the real backend error visible', () => {
   assert.doesNotMatch(source, /setTimeout\(\(\) => \{\s*setModalState\(prev => \(\{ \.\.\.prev, visible: false \}\)\);[\s\S]*\}, 2000\)/);
 });
 
+// Test 10: Verify synchronous ref guards prevent duplicate login requests on rapid double-taps.
 test('login submit has a synchronous duplicate request guard', () => {
   const source = readSource('app/login.tsx');
 
@@ -338,6 +377,7 @@ test('login submit has a synchronous duplicate request guard', () => {
   assert.match(source, /finally \{\s*loginRequestInFlightRef\.current = false;/);
 });
 
+// Test 11: Verify login atomically commits the validated broker session before routing, and schedules enrichment after routing.
 test('login atomically commits the validated secure session before navigation', () => {
   const source = readSource('app/login.tsx');
   const loginRequestIndex = source.indexOf('const loginRequestPromise = loginAPI');
@@ -430,6 +470,7 @@ test('login atomically commits the validated secure session before navigation', 
   assert.match(source, /invalidateSessionQueryRoots\([\s\S]*'brokerConfig'\]/);
 });
 
+// Test 12: Verify `BrokerDetailScreen.tsx` also commits its session atomically before navigating to Quotes.
 test('broker detail login atomically commits the selected directory session before navigation', () => {
   const source = readSource('src/features/settings/BrokerDetailScreen.tsx');
   const submitIndex = source.indexOf('const submitLogin = async () => {');
@@ -467,6 +508,7 @@ test('broker detail login atomically commits the selected directory session befo
   assert.match(source, /authorizeBrokerSessionCommit\(\)[\s\S]*signal: loginAbortController\.signal/);
 });
 
+// Test 13: Verify `BrokerDetailScreen.tsx` matches broker options using both exact `brokerId` and `serverUrl`.
 test('broker detail preserves only the exact selected broker ID and server URL', () => {
   const source = readSource('src/features/settings/BrokerDetailScreen.tsx');
   const reconcileStart = source.search(/useEffect\(\(\) => \{\r?\n\s*setSelectedServer\(\(current\) => \{/);
@@ -503,6 +545,7 @@ test('broker detail preserves only the exact selected broker ID and server URL',
   assert.match(submitSource, /!isBrokerServerUrlForApiBase\(effectiveServerUrl, selectedEndpoints\.apiBase\)/);
 });
 
+// Test 14: Verify the Broker Detail login button displays only the translated 'Login' text without an icon.
 test('broker detail login button shows text without a trailing arrow icon', () => {
   const source = readSource('src/features/settings/BrokerDetailScreen.tsx');
   const loginButtonStart = source.indexOf('latencyLabel="brokerDetail.login.submit"');
@@ -515,6 +558,7 @@ test('broker detail login button shows text without a trailing arrow icon', () =
   assert.doesNotMatch(loginButtonSource, /arrow-forward|chevron-forward|<Ionicons/);
 });
 
+// Test 15: Verify `src/api/auth.ts` enforces an 8-second `AbortController` timeout on login requests.
 test('login auth request has a bounded frontend timeout', () => {
   const source = readSource('src/api/auth.ts');
 
@@ -526,6 +570,7 @@ test('login auth request has a bounded frontend timeout', () => {
   assert.match(source, /clearTimeout\(timeout\)/);
 });
 
+// Test 16: Verify `savedAccounts.ts` encodes special characters into safe `SecureStore` keys (no colons).
 test('saved account credentials use native-safe SecureStore keys', () => {
   const source = readSource('src/state/savedAccounts.ts');
 

@@ -1,28 +1,52 @@
+// =============================================================================
+// FILE: src/ui/components/SectionHeader.tsx
+// PURPOSE: Reusable horizontal section divider bar (`[Title] ... [RightLabel]`)
+//   used to separate grouped content blocks in trading and settings screens.
+// UI ROLE:
+//   - Renders a full-width glass-tinted strip (`T.glass1`) with 1px top and
+//     bottom borders (`T.border`), a bold 17px left-aligned section `title`,
+//     and a muted 13px right-aligned indicator (`rightLabel`, defaulting to
+//     `'•••'`).
+// =============================================================================
+
 /**
  * Reusable React Native UI component: SectionHeader.
  */
 
+// Import core React Native layout (`View`), text (`Text`), and stylesheet (`StyleSheet`) primitives.
 import { StyleSheet, Text, View } from 'react-native';
+// Import active theme hook for glass fill, border, and text colors.
 import { useTheme } from '../theme/useTheme';
+// Import design-system spacing tokens (`spacing.md`).
 import { spacing } from '../theme/index';
 
+// Props accepted by `SectionHeader`.
 type SectionHeaderProps = {
+  // Primary section title displayed on the left side of the header bar.
   title: string;
+  // Optional secondary text or indicator displayed on the right side (defaults to `'•••'`).
   rightLabel?: string;
 };
 
+// Render a bordered horizontal section header bar with a left title and right label.
 export function SectionHeader({ title, rightLabel = '•••' }: SectionHeaderProps) {
+  // Read the active theme color palette.
   const T = useTheme();
 
+  // Render the space-between row with subtle top/bottom borders and glass background tint.
   return (
     <View style={[styles.wrap, { backgroundColor: T.glass1, borderColor: T.border }]}>
+      {/* Left-aligned section title */}
       <Text style={[styles.title, { color: T.text }]}>{title}</Text>
+      {/* Right-aligned muted label or three-dot indicator */}
       <Text style={[styles.dots, { color: T.textMuted }]}>{rightLabel}</Text>
     </View>
   );
 }
 
+// Static layout and typography styles for `SectionHeader`.
 const styles = StyleSheet.create({
+  // Full-width horizontal bar with medium horizontal padding, 10px vertical padding, and 1px top/bottom borders.
   wrap: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -32,10 +56,12 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderBottomWidth: 1,
   },
+  // 17px semi-bold section title typography.
   title: {
     fontSize: 17,
     fontWeight: '600',
   },
+  // 13px medium-weight right-side label typography.
   dots: {
     fontSize: 13,
     fontWeight: '500',

@@ -1,72 +1,78 @@
 // =============================================================================
-// TEST FILE for: accountEnvironmentSession.ts  (text check)
+// FILE: src/services/accountEnvironmentSessionSource.test.ts
 //
-// HOW IT WORKS
-// This test does not run the code. It opens accountEnvironmentSession.ts as
-// plain text and checks that important lines are written there - and that some
-// words are NOT written there.
+// WHAT THIS FILE DOES:
+//   Source-contract test for `src/services/accountEnvironmentSession.ts`.
+//   Reads the file as plain text and verifies that:
+//     1. Account environment refresh uses the singular `getAccountByIdResult`
+//        route and never references legacy group endpoints or financial metric
+//        fields.
+//     2. Commits enforce session provenance, login matching, refresh-order
+//        fencing, and preserve existing state when classification is `'unknown'`.
+//     3. Saved-account updates target only the matching `brokerId + login` key.
 //
 // RUN IT:
-// node ./scripts/run-tsx-cli.js --test src/services/accountEnvironmentSessionSource.test.ts
+//   node ./scripts/run-tsx-cli.js --test src/services/accountEnvironmentSessionSource.test.ts
 // =============================================================================
 
-// Test tools: assert = checker, readFileSync = read a file, resolve = build a
-// file path, test = define one test case.
+// Import strict assertion helpers, filesystem reader, path resolver, and Node's test runner.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
 
-// Read accountEnvironmentSession.ts as one piece of text.
+// Read `src/services/accountEnvironmentSession.ts` as UTF-8 text once for all tests.
 const source = readFileSync(
   resolve(process.cwd(), 'src/services/accountEnvironmentSession.ts'),
   'utf8',
 );
 
-// TEST 1: the account type must come from the single-account request, and the
-// file must not deal with unrelated account details.
+// TEST 1: Verifies that `accountEnvironmentSession.ts` uses `getAccountByIdResult` and never mentions
+// forbidden group routes or account financial fields.
 test('account environment refresh uses the singular active-broker account route and Bearer client', () => {
-  // It imports the single-account request...
+  // Verify `getAccountByIdResult` is imported from `../api/accounts`.
   assert.match(source, /import \{ getAccountByIdResult \} from '\.\.\/api\/accounts'/);
-  // ...and calls it for the session's own login.
+  // Verify `getAccountByIdResult` is called with `provenance.identity.accountLogin`.
   assert.match(source, /await getAccountByIdResult\(provenance\.identity\.accountLogin\)/);
-  // The reply goes to the save function with the session stamp and the ticket.
+  // Verify the raw payload is passed to `commitActiveAccountEnvironmentPayload` with `provenance` and `refreshToken`.
   assert.match(source, /commitActiveAccountEnvironmentPayload\(raw, provenance, refreshToken\)/);
-  // These words (group lists, money figures) must not appear ANYWHERE in that
-  // file - not even inside a comment.
+  // Verify forbidden words (`GroupList`, `GroupGet`, `balance`, `leverage`, `currency`) never appear anywhere in the file.
   assert.doesNotMatch(source, /GroupList|GroupGet|balance|leverage|currency/);
 });
 
-// TEST 2: saving must check the session, the account and the request order,
-// and must leave an unclear ("unknown") answer alone.
+// TEST 2: Verifies that `commitActiveAccountEnvironmentPayload` checks provenance, login identity,
+// refresh ordering, and returns `{ status: 'unknown' }` without overwriting state when unresolved.
 test('account environment commits are scoped, ordered, and unknown preserving', () => {
-  // The "is this session still active?" check is there.
+  // Verify active session provenance check is present.
   assert.match(source, /isActiveBrokerSessionProvenanceCurrent\(expectedProvenance\)/);
-  // The login in the reply is compared with the login of the session.
+  // Verify payload login is compared against `cleanIdentityPart(expectedProvenance.identity.accountLogin)`.
   assert.match(source, /payloadAccountLogin !== cleanIdentityPart\(expectedProvenance\.identity\.accountLogin\)/);
-  // The "latest request wins" tracker is asked.
+  // Verify refresh-order tracker check (`accountEnvironmentRefreshOrder.isCurrent(`) is present.
   assert.match(source, /accountEnvironmentRefreshOrder\.isCurrent\(/);
-  // The account type is worked out by the shared resolver.
+  // Verify `resolveAccountEnvironment(record, true)` is used to classify the payload.
   assert.match(source, /const environmentEvidence = resolveAccountEnvironment\(record, true\)/);
-  // An unknown answer returns early. Nothing may stand between these lines.
+  // Verify `resolved === 'unknown'` returns `{ status: 'unknown' }` immediately.
   assert.match(source, /if \(resolved === 'unknown'\) \{\s*return \{ status: 'unknown' \};\s*\}/);
-  // The settings store receives the account label, the type and the source.
+  // Verify `mergeAccountEnvironmentForAccount` is called with `accountKey`, `resolved`, and `environmentEvidence.source`.
   assert.match(
     source,
     /mergeAccountEnvironmentForAccount\(\s*accountKey,\s*resolved,\s*environmentEvidence\.source/,
   );
-  // The login is read with the safe reader.
+  // Verify `readRawAccountLogin(record)` is used to read the payload's login.
   assert.match(source, /readRawAccountLogin\(record\)/);
-  // There is no home-made true/false shortcut for Demo.
+  // Verify there is no redundant `resolved === 'demo' ? true : false` ternary.
   assert.doesNotMatch(source, /resolved === 'demo' \? true : false/);
 });
 
-// TEST 3: the saved-accounts list is updated only for the matching account.
+// TEST 3: Verifies that saved-account metadata updates match by `buildAccountEnvironmentKey(account.brokerId, account.login) === accountKey`.
 test('recognized account evidence updates only the matching saved account metadata', () => {
+  // Verify the saved account lookup compares `buildAccountEnvironmentKey(account.brokerId, account.login) === accountKey`.
   assert.match(
     source,
     /buildAccountEnvironmentKey\(account\.brokerId, account\.login\) === accountKey/,
   );
+  // Verify `accountEnvironmentSource: environmentEvidence.source` is written to the saved account.
   assert.match(source, /accountEnvironmentSource: environmentEvidence\.source/);
+  // Verify `readRawAccountGroup(record)` is used to extract any group name from the payload.
   assert.match(source, /readRawAccountGroup\(record\)/);
 });

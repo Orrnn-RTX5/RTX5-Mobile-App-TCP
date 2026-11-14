@@ -1,7 +1,35 @@
+/**
+ * ============================================================================
+ * FILE: src/utils/startupBootLogoContract.test.ts
+ * ============================================================================
+ *
+ * WHAT THIS FILE DOES (IN SIMPLE WORDS):
+ * This is a static source-code contract test that verifies the app's startup
+ * splash / boot logo behavior across `app/_layout.tsx`, `src/components/X5StartupSplash.tsx`,
+ * `src/services/startupWarmup.ts`, and `scripts/patch-react-native-dev-middleware.js`:
+ *   1. The boot logo waits only for real startup work (never artificial minimum
+ *      timers).
+ *   2. The boot logo animates once to full opacity (`singleSplash: true`) and
+ *      holds steady without dimming in a pulse loop.
+ *   3. `startupWarmup.ts` starts prefetching the anonymous broker directory and
+ *      icon fonts before the full app module graph finishes evaluating, right
+ *      after installing the security-redacted console.
+ *   4. The boot logo is lifted only after the first real screen (`pathname !== '/'`)
+ *      paints a visual frame (with bounded safety fallback timers).
+ *
+ * UI NOTE:
+ * This is a Node test file and does not render UI directly.
+ * ============================================================================
+ */
+
+// Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+// Import readFileSync to inspect source files on disk.
 import { readFileSync } from 'node:fs';
+// Import the built-in Node test runner function.
 import test from 'node:test';
 
+// Helper to read a workspace file as a UTF-8 string.
 const read = (file: string) => readFileSync(file, 'utf8');
 
 /** The entry-classic.js source the postinstall patch writes into expo-router. */
@@ -13,6 +41,7 @@ const readBootEntryTemplate = () => {
   return patch.slice(start, end);
 };
 
+// Test 1: Verify neither `app/_layout.tsx` nor the entry wrapper holds the splash screen for an artificial minimum duration.
 test('the boot logo holds for real startup work only, never for a minimum display time', () => {
   const root = read('app/_layout.tsx');
   const entry = readBootEntryTemplate();
@@ -31,6 +60,7 @@ test('the boot logo holds for real startup work only, never for a minimum displa
   );
 });
 
+// Test 2: Verify `X5StartupSplash` runs with `singleSplash: true` and animates once to full opacity (`toValue: 1`).
 test('the boot logo is steady instead of pulsing down to a dimmed logo', () => {
   const entry = readBootEntryTemplate();
   const splash = read('src/components/X5StartupSplash.tsx');
@@ -41,6 +71,7 @@ test('the boot logo is steady instead of pulsing down to a dimmed logo', () => {
   assert.match(splash, /outputRange: singleSplash \? \[0\.42, 1\] : \[0\.32, 1\]/);
 });
 
+// Test 3: Verify `startStartupWarmup()` runs before `qualified-entry`, installs the redacted console first, and prefetches broker servers + icon fonts.
 test('first-screen reads start before the app module graph is evaluated', () => {
   const root = read('app/_layout.tsx');
   const entry = readBootEntryTemplate();
@@ -76,6 +107,7 @@ test('first-screen reads start before the app module graph is evaluated', () => 
   assert.doesNotMatch(warmup, /restoreBrokerSession|activateBrokerSession|SecureStore|brokerSessionStorage/);
 });
 
+// Test 4: Verify `StartupFirstScreenReveal` lifts the boot logo only after `pathname !== '/'` commits and paints a visual frame.
 test('the boot logo is lifted by the first real screen, not by the redirect hop', () => {
   const root = read('app/_layout.tsx');
   const reveal = root.slice(

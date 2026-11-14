@@ -1,24 +1,48 @@
+/**
+ * ============================================================================
+ * FILE: src/utils/secureStorage.ts
+ * ============================================================================
+ *
+ * WHAT THIS FILE DOES (IN SIMPLE WORDS):
+ * This file wraps `expo-secure-store` (iOS Keychain / Android Keystore) for
+ * reading, writing, and deleting encrypted credentials and session tokens:
+ *   - `setSecureItemAsync(key, value)`: Writes a secret on native platforms
+ *     (using `AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY` on iOS) and throws on web.
+ *   - `getSecureItemAsync(key, throwOnError)`: Reads a secret on native platforms,
+ *     logging any unexpected native read error and returning `null` on web.
+ *   - `removeSecureItemAsync(key)`: Deletes a secret from native secure storage.
+ *
+ * UI NOTE:
+ * Purely logical security storage layer; does not directly render UI.
+ * ============================================================================
+ */
+
+// Import Expo SecureStore API for hardware-backed iOS Keychain and Android Keystore storage.
 import * as SecureStore from 'expo-secure-store';
+// Import Platform from React Native to detect iOS vs. Android vs. web.
 import { Platform } from 'react-native';
 
 /**
  * Platform-aware Secure Storage Wrapper.
  * 
  * Uses Expo SecureStore (Keychain/Keystore) natively to meet security controls.
- * Web deliberately has no fallback: writing credentials to AsyncStorage would
+ * Web deliberately has no fallback: writing credentials to unencrypted storage would
  * silently downgrade protected secrets to plaintext application storage.
  */
 
+// iOS Keychain accessibility option: accessible after first device unlock, never synced to iCloud backups.
 const IOS_SECURE_STORE_WRITE_OPTIONS: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
 };
 
+// Guards against calling secure credential storage on web where hardware keystore is unavailable.
 const assertNativeSecureStorage = (): void => {
   if (Platform.OS === 'web') {
     throw new Error('Secure credential storage is unavailable on web.');
   }
 };
 
+// Encrypts and writes `value` under `key` in native SecureStore.
 export const setSecureItemAsync = async (key: string, value: string): Promise<void> => {
   assertNativeSecureStorage();
   await SecureStore.setItemAsync(
@@ -28,6 +52,7 @@ export const setSecureItemAsync = async (key: string, value: string): Promise<vo
   );
 };
 
+// Reads and decrypts the string stored under `key` from native SecureStore (or returns `null`).
 export const getSecureItemAsync = async (key: string, throwOnError = false): Promise<string | null> => {
   try {
     assertNativeSecureStorage();
@@ -42,6 +67,7 @@ export const getSecureItemAsync = async (key: string, throwOnError = false): Pro
   }
 };
 
+// Deletes the secret stored under `key` from native SecureStore.
 export const removeSecureItemAsync = async (key: string): Promise<void> => {
   assertNativeSecureStorage();
   await SecureStore.deleteItemAsync(key);

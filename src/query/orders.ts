@@ -1,3 +1,23 @@
+// ============================================================================
+// FILE: src/query/orders.ts
+// PURPOSE: TanStack Query hooks for reading historical orders
+//          (`useOrdersByLoginQuery`, `useAccountOrdersQuery`), tracking
+//          in-flight market order sides (`usePendingMarketOrderSides`), and
+//          submitting market orders (`usePlaceOrderMutation` and
+//          `usePlaceOrderExecutor`).
+//
+// IN THE UI:
+// - `useOrdersByLoginQuery` powers the "Orders" tab on the History screen and
+//   order markers on the Chart.
+// - `usePendingMarketOrderSides` drives the per-side busy state on the Chart
+//   one-click Buy/Sell buttons so only the pressed side shows a busy indicator.
+// - `usePlaceOrderExecutor` and `usePlaceOrderMutation` execute market Buy/Sell
+//   orders from the Chart one-click buttons, Order Ticket screen, and Symbol
+//   Details screen, then schedule a coalesced background refresh of
+//   `accountSummary` and `transactions` while the API layer reconciles open
+//   positions in the captured broker session.
+// ============================================================================
+
 /**
  * Core module: orders.ts
  *
@@ -10,27 +30,40 @@
  *  - usePlaceOrderMutation  — submits new market orders via POST /api/v2/orders
  */
 
+// Import React hooks for stable callbacks and subscribing to external in-flight order stores.
 import { useCallback, useSyncExternalStore } from 'react';
+// Import in-flight market order tracker to read which sides (`buy`/`sell`) are currently pending for a symbol.
 import { isMarketOrderPending, marketOrderRequests } from '../api/orders/marketOrderInFlight';
+// Import TanStack Query hooks and types.
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+// Import order API methods and request/response DTO types.
 import { ordersApi, type PlaceOrderPayload, type PlaceOrderResponse } from '../api/orders';
+// Import typed error thrown when a broker session changes while an order is in flight.
 import { StaleBrokerSessionError } from '../api/brokerApi';
+// Import redaction helper so opt-in diagnostic logs never print sensitive tokens or credentials.
 import { redactDiagnosticValue } from '../utils/securityRedaction';
+// Import active broker session owner stamp capture and verification utilities.
 import {
   captureActiveBrokerSessionOwnerStamp,
   isActiveBrokerSessionOwnerStampCurrent,
   type ActiveBrokerSessionOwnerStamp,
 } from '../state/activeBrokerSession';
+// Import session-scoping helpers for query keys, fetches, and invalidations.
 import {
   getSessionQueryCacheNamespace,
   invalidateSessionQueryRoots,
   runSessionBoundQuery,
   useActiveBrokerQuerySession,
 } from './authenticatedQueryScope';
+// Import coalesced refresh scheduler so bursts of fills trigger a single summary invalidation pass.
 import { createCoalescedSessionRefreshScheduler } from './coalescedSessionRefresh';
 
+// Root query key for login-parameterized order history queries.
 export const ORDERS_BY_LOGIN_KEY = 'ordersByLogin';
+// Root query key for JWT-resolved account order history queries.
 export const ACCOUNT_ORDERS_KEY = 'accountOrders';
+
+// Returns a bitmask (`1` for buy, `2` for sell, `3` for both) of in-flight market orders for `symbol` in the active session.
 export function usePendingMarketOrderSides(symbol: string): number {
   const session = useActiveBrokerQuerySession();
   const scope = getSessionQueryCacheNamespace(session);
@@ -38,10 +71,13 @@ export function usePendingMarketOrderSides(symbol: string): number {
     () => (isMarketOrderPending(symbol, 'buy', scope) ? 1 : 0) | (isMarketOrderPending(symbol, 'sell', scope) ? 2 : 0),
     () => 0);
 }
+
+// Module-level coalesced scheduler for post-order summary and transaction cache invalidations.
 const placeOrderCacheRefreshScheduler = createCoalescedSessionRefreshScheduler();
 
 /** Shared post-execution refresh; never holds up the order request or receipt. */
 export function scheduleMarketOrderSummaryRefresh(queryClient: QueryClient, cacheNamespace: string): void {
+  // Coalesce `accountSummary` and `transactions` invalidations for `cacheNamespace`.
   placeOrderCacheRefreshScheduler.schedule(
     queryClient,
     cacheNamespace,
@@ -52,14 +88,17 @@ export function scheduleMarketOrderSummaryRefresh(queryClient: QueryClient, cach
   );
 }
 
+// Builds the base session-scoped query key tuple for `useOrdersByLoginQuery`.
 export const getOrdersByLoginQueryKey = (
   cacheNamespace: string,
   login?: number,
 ) => [ORDERS_BY_LOGIN_KEY, cacheNamespace, login] as const;
 
+// Builds the session-scoped query key tuple for `useAccountOrdersQuery`.
 export const getAccountOrdersQueryKey = (cacheNamespace: string) =>
   [ACCOUNT_ORDERS_KEY, cacheNamespace] as const;
 
+// Options accepted by the order history query hooks.
 type PollingQueryOptions = {
   from?: number;
   to?: number;
@@ -69,6 +108,7 @@ type PollingQueryOptions = {
   subscribed?: boolean;
 };
 
+// Computes the effective polling interval when `enabled` is true, or `false` when disabled.
 const resolvePollingRefetchInterval = (
   enabled: boolean,
   fallbackMs: number,
@@ -92,17 +132,24 @@ export function useOrdersByLoginQuery(
   login: number | undefined,
   options: PollingQueryOptions = {},
 ) {
+  // Access the shared QueryClient so ranged queries can fall back to the unfiltered orders cache as placeholderData.
   const queryClient = useQueryClient();
+  // Read the active authenticated broker session snapshot.
   const session = useActiveBrokerQuerySession();
+  // Resolve the session's immutable cache namespace.
   const cacheNamespace = getSessionQueryCacheNamespace(session);
+  // Enable only when a session and login exist and the caller has not disabled the hook.
   const enabled = Boolean(session) && !!login && (options.enabled ?? true);
+  // Register and return the TanStack Query observer for order history.
   return useQuery({
+    // Key the cache entry by session namespace, login, and optional `from`/`to` bounds.
     queryKey: [...getOrdersByLoginQueryKey(cacheNamespace, login), options.from, options.to],
     queryFn: () => runSessionBoundQuery(
       cacheNamespace,
       // Contract 6.4: paged /account/orders first, /orders/{login} fallback.
       () => ordersApi.getOrderHistory(login!, { from: options.from, to: options.to }),
     ),
+    // Seed initial render from `previousData` or from the pre-warmed unfiltered orders cache for the same session + login.
     placeholderData: (previousData) => {
       if (previousData) return previousData;
       return (
@@ -129,9 +176,13 @@ export function useOrdersByLoginQuery(
  * Polls every 10 seconds (orders change less frequently than positions/deals).
  */
 export function useAccountOrdersQuery(options: PollingQueryOptions = {}) {
+  // Read the active authenticated broker session snapshot.
   const session = useActiveBrokerQuerySession();
+  // Resolve the session's immutable cache namespace.
   const cacheNamespace = getSessionQueryCacheNamespace(session);
+  // Enable only when a session is active and the caller allows execution.
   const enabled = Boolean(session) && (options.enabled ?? true);
+  // Register and return the TanStack Query observer.
   return useQuery({
     queryKey: getAccountOrdersQueryKey(cacheNamespace),
     queryFn: () => runSessionBoundQuery(
@@ -144,14 +195,17 @@ export function useAccountOrdersQuery(options: PollingQueryOptions = {}) {
   });
 }
 
+// Opt-in flag enabling redacted trade payload/response diagnostics in development.
 const ORDER_DIAGNOSTICS_ENABLED =
   typeof process !== 'undefined' && process.env.EXPO_PUBLIC_DEBUG_CHART_TRADE === 'true';
+// Logs diagnostic arguments after redacting any sensitive strings/tokens when `ORDER_DIAGNOSTICS_ENABLED` is true.
 const logOrderDiagnostic = (...args: Parameters<typeof console.log>) => {
   if (ORDER_DIAGNOSTICS_ENABLED) {
     console.log(...args.map(redactDiagnosticValue));
   }
 };
 
+// Logs the outgoing market order payload (side, symbol, volume, priceSource) when trade diagnostics are enabled.
 const logPlaceOrderPayload = (payload: PlaceOrderPayload) => {
   logOrderDiagnostic('[TRADE-PAYLOAD]', {
     symbol: payload.symbol,
@@ -166,6 +220,7 @@ const logPlaceOrderPayload = (payload: PlaceOrderPayload) => {
   });
 };
 
+// Validates that the originating session owner is still current, logs the response, and schedules summary invalidation.
 const handlePlaceOrderSuccess = (
   queryClient: QueryClient,
   data: PlaceOrderResponse,
@@ -188,6 +243,7 @@ const handlePlaceOrderSuccess = (
   scheduleMarketOrderSummaryRefresh(queryClient, cacheNamespace);
 };
 
+// Lifecycle callbacks accepted by `usePlaceOrderExecutor`.
 type PlaceOrderExecutorOptions = {
   onSuccess?: (data: PlaceOrderResponse) => void;
   onError?: (error: unknown) => void;
@@ -195,12 +251,14 @@ type PlaceOrderExecutorOptions = {
   onSettled?: () => void;
 };
 
+// Submits a market order in the captured session and runs `handlePlaceOrderSuccess` if the session remains current.
 const submitPlaceOrderWithCacheUpdate = async (
   queryClient: QueryClient,
   payload: PlaceOrderPayload,
   cacheNamespace: string,
   owner: ActiveBrokerSessionOwnerStamp,
 ) => {
+  // Reject before sending if the captured owner stamp no longer matches the hook's `cacheNamespace`.
   if (
     owner.cacheNamespace !== cacheNamespace ||
     !isActiveBrokerSessionOwnerStampCurrent(owner)
@@ -253,6 +311,7 @@ export const usePlaceOrderMutation = () => {
       return ordersApi.placeMarketOrder(payload);
     },
     onMutate: () => {
+      // Capture and verify the active broker session owner stamp before dispatching the order.
       const owner = captureActiveBrokerSessionOwnerStamp();
       if (!owner || owner.cacheNamespace !== cacheNamespace) {
         throw new StaleBrokerSessionError();
@@ -280,6 +339,11 @@ export const usePlaceOrderMutation = () => {
   });
 };
 
+/**
+ * Direct, synchronous-dispatch market order executor used by one-click Chart
+ * trade buttons and the Order Ticket screen so tapping Buy/Sell starts the HTTP
+ * request in the same tick without waiting for a mutation observer render turn.
+ */
 export const usePlaceOrderExecutor = () => {
   const queryClient = useQueryClient();
   const session = useActiveBrokerQuerySession();

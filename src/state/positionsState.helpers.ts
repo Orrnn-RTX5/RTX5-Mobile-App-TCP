@@ -1,10 +1,39 @@
+// ============================================================================
+// FILE: src/state/positionsState.helpers.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES:
+//   Pure ledger reconciliation, deduplication, equivalence, and cache-signature
+//   helpers for `positionsState.ts`:
+//     1. `isTerminalPositionUpdate(dto)`: Detects closed/removed position DTOs
+//        from Contract v3 `close_reason` values (`SL`, `TP`, `STOP OUT`,
+//        `NETTING CLOSE`, `NETTING REVERSE`), `closed === true`, positive
+//        `time_close`, or terminal lifecycle event/status strings.
+//     2. `dedupePositionsById`, `arePositionListsEquivalent`, and
+//        `buildOpenPositionsCacheSignature`: Deduplicate tickets, preserve
+//        row/array reference identities when unchanged so React subscribers skip
+//        re-renders, and compute a tick-insensitive cache signature so
+//        AsyncStorage writes happen only on structural ledger changes.
+//     3. `hasPositionPresenceConverged`: Checks whether an optimistic position
+//        has been authoritatively confirmed by a full REST snapshot
+//        (`clientCreatedAt === undefined`) or removed.
+//     4. `buildMergedPositions(currentPositions, dtos, options)`: Merges full
+//        REST snapshots or incremental WebSocket batches into `currentPositions`
+//        in $O(N)$ time, preserving recent optimistic opens (`clientCreatedAt`)
+//        and recent SL/TP modifications (`clientModifiedAt`) while evicting
+//        terminal tickets and sorting newest-first.
+// ============================================================================
+
+// Domain model for an open trading position.
 import type { PositionItem } from '../domain/tradingModels';
+// Position DTO mapper and symbol validity helpers.
 import {
   UNKNOWN_POSITION_SYMBOL,
   isRenderablePositionSymbol,
   mapPositionToItem,
 } from './positionsMapper';
 
+// Normalized uppercase lifecycle state/event strings that indicate a position is closed or removed.
 const TERMINAL_POSITION_STATES = new Set([
   'CLOSED',
   'CLOSE',
@@ -38,6 +67,7 @@ const TERMINAL_CLOSE_REASONS = new Set([
   'NETTING REVERSE',
 ]);
 
+// Finds the position in `positions` whose `id` matches `dto`'s ticket/id field.
 export function findExistingPosition(positions: PositionItem[], dto: any): PositionItem | undefined {
   const incomingId = dto?.ticket ?? dto?.position_ticket ?? dto?.order_ticket ?? dto?.id;
   if (incomingId !== undefined && incomingId !== null) {
@@ -47,6 +77,7 @@ export function findExistingPosition(positions: PositionItem[], dto: any): Posit
   return undefined;
 }
 
+// Normalizes an event/status/reason string to uppercase words separated by single spaces.
 export function normalizeLifecycleState(value: unknown): string {
   return String(value ?? '')
     .trim()
@@ -55,6 +86,7 @@ export function normalizeLifecycleState(value: unknown): string {
     .replace(/\s+/g, ' ');
 }
 
+// Returns `true` if `dto` represents a closed, stopped-out, or removed position.
 export function isTerminalPositionUpdate(dto: any): boolean {
   if (!dto || typeof dto !== 'object') {
     return false;
@@ -85,6 +117,7 @@ export function isTerminalPositionUpdate(dto: any): boolean {
   ].some((value) => TERMINAL_POSITION_STATES.has(normalizeLifecycleState(value)));
 }
 
+// Extracts the trimmed ticket/position ID string from `dto`, or `null` if absent.
 function resolveIncomingPositionId(dto: unknown): string | null {
   if (!dto || typeof dto !== 'object') {
     return null;
@@ -98,6 +131,7 @@ function resolveIncomingPositionId(dto: unknown): string | null {
   return id || null;
 }
 
+// Returns `true` when switching from a non-null `currentLogin` to a different `nextLogin`.
 export function shouldClearPositionsForLoginSwitch(
   currentLogin: string | null,
   nextLogin: string,
@@ -105,12 +139,17 @@ export function shouldClearPositionsForLoginSwitch(
   return Boolean(currentLogin && currentLogin !== nextLogin);
 }
 
+// Options controlling optimistic preservation windows and incremental merge behavior in `buildMergedPositions`.
 type BuildMergedPositionsOptions = {
+  // How long (ms) to preserve an unconfirmed optimistic position (`clientCreatedAt`) across full snapshots.
   preserveOptimisticMs?: number;
+  // How long (ms) to preserve an optimistic SL/TP edit (`clientModifiedAt`) before accepting older server values.
   preserveModifiedMs?: number;
+  // When `true` (incremental WS batches), keeps existing positions that are absent from `dtos`.
   preserveMissingExisting?: boolean;
 };
 
+// Deduplicates `positions` by trimmed `id`, keeping the first occurrence of each ID.
 export function dedupePositionsById<T extends Pick<PositionItem, 'id'>>(positions: T[]): T[] {
   const seen = new Set<string>();
   const unique: T[] = [];
@@ -133,6 +172,7 @@ export function dedupePositionsById<T extends Pick<PositionItem, 'id'>>(position
   return unique;
 }
 
+// Returns `true` if `position` has a non-empty `id` and a valid, non-placeholder `symbol`.
 function isRenderablePosition(position: PositionItem): boolean {
   return (
     String(position.id ?? '').trim().length > 0 &&
@@ -141,6 +181,7 @@ function isRenderablePosition(position: PositionItem): boolean {
   );
 }
 
+// Performs a shallow `Object.is` property comparison between two `PositionItem` objects.
 const arePositionItemsShallowEqual = (a: PositionItem, b: PositionItem): boolean => {
   if (a === b) {
     return true;
@@ -158,6 +199,7 @@ const arePositionItemsShallowEqual = (a: PositionItem, b: PositionItem): boolean
   return true;
 };
 
+// Returns `true` if `current` and `next` have the same length and every row is shallowly equal in order.
 export function arePositionListsEquivalent(
   current: PositionItem[],
   next: PositionItem[],
@@ -210,6 +252,7 @@ export function buildOpenPositionsCacheSignature(positions: PositionItem[]): str
   );
 }
 
+// Returns `true` once `positionId` is authoritatively confirmed open (`expectedPresence: true`) or absent (`false`).
 export function hasPositionPresenceConverged(
   positions: PositionItem[],
   positionId: string | number,
@@ -227,6 +270,7 @@ export function hasPositionPresenceConverged(
     : matchingPosition === undefined;
 }
 
+// Merges incoming position `dtos` with `currentPositions`, preserving unchanged row/array identities.
 export function buildMergedPositions(
   currentPositions: PositionItem[],
   dtos: any[],
@@ -244,12 +288,14 @@ export function buildMergedPositions(
     const incomingId = String(position.id);
     if (!currentByIncomingId.has(incomingId)) currentByIncomingId.set(incomingId, position);
   }
+  // Collect IDs of any terminal (closed/stopped-out) rows in `dtos`.
   const terminalPositionIds = new Set(
     dtos
       .filter(isTerminalPositionUpdate)
       .map(resolveIncomingPositionId)
       .filter((id): id is string => Boolean(id)),
   );
+  // Map all non-terminal DTOs (ignoring orphan `'pnl'` ticks for unknown tickets) into `PositionItem` rows.
   const mapped = dtos
     .filter((dto) => !isTerminalPositionUpdate(dto))
     .filter((dto) => {
@@ -271,6 +317,7 @@ export function buildMergedPositions(
     .filter(isRenderablePosition);
   const now = Date.now();
   const mappedIds = new Set(mapped.map((position) => position.id));
+  // Identify existing positions that were not present in `mapped` and were not marked terminal.
   const missingCurrentPositions = currentPositions.filter(
     (position) =>
       isRenderablePosition(position)
@@ -278,6 +325,7 @@ export function buildMergedPositions(
       && !terminalPositionIds.has(String(position.id)),
   );
 
+  // Retain unconfirmed optimistic positions within `preserveOptimisticMs` even on full snapshots.
   const optimisticPositions = missingCurrentPositions.filter((position) => {
     const clientCreatedAt = position.clientCreatedAt ?? 0;
     if (!clientCreatedAt || preserveOptimisticMs <= 0) return false;
@@ -290,6 +338,7 @@ export function buildMergedPositions(
     ? missingCurrentPositions
     : optimisticPositions;
 
+  // Reconcile each mapped position against its prior `existing` row, preserving recent SL/TP edits and row references.
   const mergedMapped = mapped.map((mappedPosition) => {
     const existing = currentById.get(mappedPosition.id);
     const { clientCreatedAt: mappedClientCreatedAt, ...confirmedPosition } = mappedPosition;
@@ -327,6 +376,7 @@ export function buildMergedPositions(
     return existing && arePositionItemsShallowEqual(existing, next) ? existing : next;
   });
 
+  // Combine preserved and newly mapped positions, deduplicate by ID, and sort newest-first by `openTime`.
   const merged = dedupePositionsById([...preservedMissingPositions, ...mergedMapped]);
   // Parse timestamps once per row rather than twice per sort comparison.
   const openTimes = new Map(merged.map(position => [position, new Date(position.openTime).getTime()]));

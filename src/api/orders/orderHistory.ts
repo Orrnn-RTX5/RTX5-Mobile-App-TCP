@@ -93,9 +93,11 @@ export const normalizeOrderHistoryRow = (value: unknown): LoginOrder => {
   normalized.price_tp = record.price_tp ?? record.tp;
   // The stop-limit price under any of its three names.
   normalized.price_limit = record.price_limit ?? record.price_stop_limit ?? record.stop_limit_price;
-  // Store the price and the times only when they were found. The times are stored in Unix seconds.
+  // Store the open price as a number when present.
   if (priceOpen !== undefined) normalized.price_open = Number(priceOpen);
+  // Store the setup time in Unix seconds when present.
   if (timeSetup !== undefined) normalized.time_setup = seconds(timeSetup);
+  // Store the completion time in Unix seconds when present.
   if (timeDone !== undefined) normalized.time_done = seconds(timeDone);
   // Give back the cleaned row as a LoginOrder.
   return normalized as unknown as LoginOrder;

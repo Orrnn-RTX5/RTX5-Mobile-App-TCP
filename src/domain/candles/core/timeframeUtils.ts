@@ -1,4 +1,16 @@
+// ============================================================================
+// FILE: src/domain/candles/core/timeframeUtils.ts
+// WHAT THIS FILE DOES:
+//   Provides canonical timeframe constants, alias normalizers (mapping REST,
+//   WebSocket bridge, and numeric minute strings to `Timeframe`), permissive
+//   timestamp unit normalizers (converting nanoseconds, microseconds,
+//   milliseconds, seconds, ISO strings, or `Date` instances to Unix seconds),
+//   and UTC calendar-aware candle bucket boundary & gap calculators.
+// ============================================================================
+
+// Import the canonical symbol normalizer from the symbols domain module.
 import { normalizeSymbol as normalizeMarketSymbol } from '../../symbols';
+// Import `CandleStreamKey` and `Timeframe` types.
 import type { CandleStreamKey, Timeframe } from './candleTypes';
 
 /**
@@ -32,6 +44,7 @@ export const CANDLE_HISTORY_TIMEFRAMES: readonly Timeframe[] = [
   'MN',
 ];
 
+// Lowercase timeframe identifiers accepted by the real-time WebSocket candle bridge (`subscribe_candles`).
 export const BRIDGE_CANDLE_TIMEFRAMES = [
   '1m',
   '5m',
@@ -42,8 +55,10 @@ export const BRIDGE_CANDLE_TIMEFRAMES = [
   '1d',
 ] as const;
 
+// Union type of valid WebSocket bridge candle timeframe strings (`'1m' | '5m' | ... | '1d'`).
 export type BridgeCandleTimeframe = typeof BRIDGE_CANDLE_TIMEFRAMES[number];
 
+// Lookup table mapping canonical `Timeframe` codes to their WebSocket bridge equivalents (`W1` and `MN` are not bridge-streamed).
 const BRIDGE_CANDLE_TF_BY_CANONICAL: Partial<Record<Timeframe, BridgeCandleTimeframe>> = {
   M1: '1m',
   M5: '5m',
@@ -54,6 +69,7 @@ const BRIDGE_CANDLE_TF_BY_CANONICAL: Partial<Record<Timeframe, BridgeCandleTimef
   D1: '1d',
 };
 
+// Duration of each canonical `Timeframe` in seconds (with `MN` approximated as 30 days for nominal duration queries).
 const TIMEFRAME_SECONDS: Record<Timeframe, number> = {
   M1: 60,
   M5: 5 * 60,
@@ -66,6 +82,7 @@ const TIMEFRAME_SECONDS: Record<Timeframe, number> = {
   MN: 30 * 24 * 60 * 60,
 };
 
+// Case-sensitive aliases checked before uppercasing so `'1m'` (1 minute) and `'1M'` (1 month) are disambiguated accurately.
 const CASE_SENSITIVE_ALIASES: Record<string, Timeframe> = {
   '1m': 'M1',
   '5m': 'M5',
@@ -78,6 +95,7 @@ const CASE_SENSITIVE_ALIASES: Record<string, Timeframe> = {
   '1M': 'MN',
 };
 
+// Case-insensitive (uppercased) aliases mapping numeric minute counts, MT5 codes, and human-readable strings to canonical `Timeframe` values.
 const NORMALIZED_ALIASES: Record<string, Timeframe> = {
   '1': 'M1',
   '5': 'M5',
@@ -108,6 +126,7 @@ const NORMALIZED_ALIASES: Record<string, Timeframe> = {
   '1MO': 'MN',
 };
 
+// Number of seconds in one standard 24-hour UTC day (86,400 seconds).
 const DAY_SECONDS = 24 * 60 * 60;
 
 /**
@@ -121,16 +140,19 @@ export const normalizeSymbol = (symbol: string): string => normalizeMarketSymbol
  * @param timeframe The raw timeframe string (e.g., '1m', '1H', '60', 'MONTHLY').
  */
 export const normalizeTimeframeStrict = (timeframe: unknown): Timeframe | null => {
+  // Coerce to string and trim whitespace; return `null` for empty inputs.
   const raw = String(timeframe ?? '').trim();
   if (!raw) {
     return null;
   }
 
+  // Check case-sensitive aliases first (distinguishing `'1m'` -> `'M1'` from `'1M'` -> `'MN'`).
   const caseSensitive = CASE_SENSITIVE_ALIASES[raw];
   if (caseSensitive) {
     return caseSensitive;
   }
 
+  // Uppercase the string and look up in `NORMALIZED_ALIASES`.
   const normalized = raw.toUpperCase();
   return NORMALIZED_ALIASES[normalized] ?? null;
 };
@@ -185,12 +207,14 @@ export const getTimeframeMs = (timeframe: string): number =>
  * and standardizes it to a strictly positive integer in Unix SECONDS.
  */
 export const normalizeTimestampToSeconds = (value: unknown): number | null => {
+  // Reject null, undefined, or empty string immediately.
   if (value === null || value === undefined || value === '') {
     return null;
   }
 
   let numeric: number | null = null;
 
+  // Extract a numeric value from a number, numeric string, ISO date string, or `Date` object.
   if (typeof value === 'number') {
     numeric = value;
   } else if (typeof value === 'string') {
@@ -199,6 +223,7 @@ export const normalizeTimestampToSeconds = (value: unknown): number | null => {
       return null;
     }
 
+    // Prefer direct numeric parsing first; fall back to `Date.parse` for ISO-8601 date strings (which returns milliseconds).
     const parsedNumber = Number(trimmed);
     if (Number.isFinite(parsedNumber)) {
       numeric = parsedNumber;
@@ -212,10 +237,12 @@ export const normalizeTimestampToSeconds = (value: unknown): number | null => {
     numeric = value.getTime();
   }
 
+  // Reject non-finite or non-positive values.
   if (numeric === null || !Number.isFinite(numeric) || numeric <= 0) {
     return null;
   }
 
+  // Scale down nanoseconds (`> 4.2e16`), microseconds (`> 4.2e13`), or milliseconds (`> 4.2e10`) into whole Unix seconds.
   if (numeric > 4.2e16) return Math.floor(numeric / 1_000_000_000);
   if (numeric > 4.2e13) return Math.floor(numeric / 1_000_000);
   if (numeric > 4.2e10) return Math.floor(numeric / 1_000);
@@ -228,18 +255,22 @@ export const normalizeTimestampToMs = (value: unknown): number | null => {
   return seconds === null ? null : seconds * 1000;
 };
 
+// Computes 00:00:00 UTC of the calendar day containing `timestampSeconds` (in Unix seconds).
 const getUtcDayStart = (timestampSeconds: number): number => {
   const date = new Date(timestampSeconds * 1000);
   return Math.floor(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()) / 1000);
 };
 
+// Computes 00:00:00 UTC on Monday of the ISO week containing `timestampSeconds` (in Unix seconds).
 const getUtcWeekStart = (timestampSeconds: number): number => {
   const dayStart = getUtcDayStart(timestampSeconds);
   const date = new Date(dayStart * 1000);
+  // `getUTCDay()` returns 0 for Sunday..6 for Saturday; `(day + 6) % 7` maps Monday -> 0, ..., Sunday -> 6.
   const daysSinceMonday = (date.getUTCDay() + 6) % 7;
   return dayStart - daysSinceMonday * DAY_SECONDS;
 };
 
+// Computes 00:00:00 UTC on the 1st of the calendar month containing `timestampSeconds` (in Unix seconds).
 const getUtcMonthStart = (timestampSeconds: number): number => {
   const date = new Date(timestampSeconds * 1000);
   return Math.floor(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1) / 1000);
@@ -254,11 +285,13 @@ const getUtcMonthStart = (timestampSeconds: number): number => {
  * @returns The Unix SECONDS of the bucket's start, or null if invalid.
  */
 export const getBucketStart = (timestamp: unknown, timeframe: string): number | null => {
+  // Normalize the input timestamp to Unix seconds first.
   const timestampSeconds = normalizeTimestampToSeconds(timestamp);
   if (timestampSeconds === null) {
     return null;
   }
 
+  // Use UTC calendar boundaries for `D1`, `W1`, and `MN`.
   const normalizedTimeframe = normalizeTimeframe(timeframe);
   if (normalizedTimeframe === 'D1') {
     return getUtcDayStart(timestampSeconds);
@@ -270,6 +303,7 @@ export const getBucketStart = (timestamp: unknown, timeframe: string): number | 
     return getUtcMonthStart(timestampSeconds);
   }
 
+  // For fixed-duration intraday timeframes (M1–H4), floor to the nearest multiple of `intervalSeconds`.
   const intervalSeconds = getTimeframeSeconds(normalizedTimeframe);
   return Math.floor(timestampSeconds / intervalSeconds) * intervalSeconds;
 };
@@ -287,6 +321,7 @@ export const getLastClosedSessionBucketStart = (
   if (closeTimeSeconds === null || closeTimeSeconds <= 0) {
     return null;
   }
+  // Subtract 1 second from the exclusive session close timestamp before snapping to its bucket start.
   return getBucketStart(closeTimeSeconds - 1, timeframe);
 };
 
@@ -296,6 +331,7 @@ export const getBucketStartMs = (timestamp: unknown, timeframe: string): number 
   return bucketStart === null ? null : bucketStart * 1000;
 };
 
+// Advances a UTC month-start timestamp by `monthOffset` calendar months while preserving the 1st-of-month UTC time-of-day.
 const addUtcMonths = (timestampSeconds: number, monthOffset: number): number => {
   const date = new Date(timestampSeconds * 1000);
   return Math.floor(
@@ -316,10 +352,12 @@ const addUtcMonths = (timestampSeconds: number, monthOffset: number): number => 
  */
 export const getExpectedNextCandleTime = (lastTime: number, timeframe: string): number => {
   const normalizedTimeframe = normalizeTimeframe(timeframe);
+  // For monthly candles, step forward by 1 UTC calendar month rather than adding a fixed 30 days.
   if (normalizedTimeframe === 'MN') {
     return addUtcMonths(getUtcMonthStart(lastTime), 1);
   }
 
+  // For all other timeframes, add the fixed `TIMEFRAME_SECONDS` duration.
   return lastTime + getTimeframeSeconds(normalizedTimeframe);
 };
 
@@ -328,15 +366,18 @@ export const getExpectedNextCandleTime = (lastTime: number, timeframe: string): 
  * Used primarily for detecting missing data or calculating pagination limits.
  */
 export const getBucketGapCount = (fromTime: number, toTime: number, timeframe: string): number => {
+  // Return `0` if either bound is non-finite or `toTime <= fromTime`.
   if (!Number.isFinite(fromTime) || !Number.isFinite(toTime) || toTime <= fromTime) {
     return 0;
   }
 
   const normalizedTimeframe = normalizeTimeframe(timeframe);
+  // For fixed-length timeframes (M1–W1), divide the time span by `getTimeframeSeconds`.
   if (normalizedTimeframe !== 'MN') {
     return Math.floor((toTime - fromTime) / getTimeframeSeconds(normalizedTimeframe));
   }
 
+  // For monthly (`MN`) bars, step month-by-month in UTC (capped at 600 months = 50 years).
   let cursor = getUtcMonthStart(fromTime);
   let count = 0;
   while (cursor < toTime && count < 600) {

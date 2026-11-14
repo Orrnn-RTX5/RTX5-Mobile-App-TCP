@@ -1,13 +1,33 @@
+// ============================================================================
+// FILE: src/api/accounts.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES (in simple words):
+//   Unit tests for `buildAccountDetailPath` and `mapRawAccount`.
+//   Verifies that:
+//   - Account detail routes use the singular `/account/{login}` path.
+//   - Numeric string fields and legacy metric aliases (`margin`, `margin_used`,
+//     `freeMargin`, `marginLevel`, `floating`) coerce cleanly to numbers.
+//   - Omitted server metrics retain the previous values for the same login and
+//     record their names in `staleMetrics` (never reusing another login's data).
+//   - Raw account groups and explicit environment fields (`is_demo`,
+//     `account_type`) map accurately to `accountEnvironment` and its source.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+// Import the account mapper and raw DTO type under test
 import { mapRawAccount, type TradingAccountRaw } from './accountsMapper.ts';
+// Import the route builder under test
 import { buildAccountDetailPath } from './accountsRoutes.ts';
 
+// Verify that the account detail path uses the Contract v3 singular route
 test('buildAccountDetailPath uses the singular account detail contract route', () => {
   assert.equal(buildAccountDetailPath(200082), '/account/200082');
 });
 
+// Verify that numeric strings from the backend are coerced into JavaScript numbers
 test('mapRawAccount coerces numeric string fields to numbers', () => {
   const account = mapRawAccount({
     login: '200082',
@@ -29,6 +49,7 @@ test('mapRawAccount coerces numeric string fields to numbers', () => {
     updated_at: '1773500300',
   } satisfies TradingAccountRaw);
 
+  // Check each mapped numeric property
   assert.equal(account.login, 200082);
   assert.equal(account.balance, 119701.53);
   assert.equal(account.equity, 119705.25);
@@ -39,6 +60,7 @@ test('mapRawAccount coerces numeric string fields to numbers', () => {
   assert.equal(typeof account.balance, 'number');
 });
 
+// Verify that legacy singular account metric aliases (`margin`, `margin_free`, `floating`) are accepted
 test('mapRawAccount accepts singular account detail metric aliases', () => {
   const account = mapRawAccount({
     login: 200082,
@@ -61,6 +83,7 @@ test('mapRawAccount accepts singular account detail metric aliases', () => {
   assert.equal(account.floatingPnl, 3.72);
 });
 
+// Verify that blank string aliases do not shadow valid fallback aliases
 test('mapRawAccount accepts margin_used and skips blank aliases', () => {
   const account = mapRawAccount({
     login: 200082,
@@ -82,6 +105,7 @@ test('mapRawAccount accepts margin_used and skips blank aliases', () => {
   assert.equal(account.marginLevel, 8007.97);
 });
 
+// Verify mapping against the exact Contract v3 GET /account/{login} example payload
 test('mapRawAccount maps the contract v3 GET /account/{login} example', () => {
   const account = mapRawAccount({
     login: 200074,
@@ -113,7 +137,9 @@ test('mapRawAccount maps the contract v3 GET /account/{login} example', () => {
   assert.deepEqual(account.staleMetrics, []);
 });
 
+// Verify that omitted server-calculated metrics preserve previous values for the same login and mark them stale
 test('mapRawAccount keeps last known values for omitted server metrics and flags them stale', () => {
+  // First snapshot has all metrics present
   const previous = mapRawAccount({
     login: 200082,
     leverage: 500,
@@ -126,6 +152,7 @@ test('mapRawAccount keeps last known values for omitted server metrics and flags
     floating_pnl: 100,
   } satisfies TradingAccountRaw);
 
+  // Second snapshot omits used_margin, free_margin, margin_level, and floating_pnl
   const account = mapRawAccount({
     login: 200082,
     currency: 'USD',
@@ -135,6 +162,7 @@ test('mapRawAccount keeps last known values for omitted server metrics and flags
     equity: 10150,
   } satisfies TradingAccountRaw, previous);
 
+  // Fresh equity is updated; omitted metrics keep their prior values and are listed in staleMetrics
   assert.equal(account.equity, 10150);
   assert.equal(account.usedMargin, 100);
   assert.equal(account.freeMargin, 10000);
@@ -151,6 +179,7 @@ test('mapRawAccount keeps last known values for omitted server metrics and flags
   assert.equal(other.staleMetrics.includes('equity'), true);
 });
 
+// Verify safe defaults when all optional and numeric fields are undefined or empty
 test('mapRawAccount falls back to zero for missing numeric fields', () => {
   const account = mapRawAccount({
     login: undefined,
@@ -179,6 +208,7 @@ test('mapRawAccount falls back to zero for missing numeric fields', () => {
   assert.equal(account.group, '');
 });
 
+// Verify that raw group strings are kept intact and missing groups resolve to 'unknown' environment
 test('mapRawAccount preserves raw group values without inventing a lot type', () => {
   const demo = mapRawAccount({
     login: 200082,
@@ -204,6 +234,7 @@ test('mapRawAccount preserves raw group values without inventing a lot type', ()
   assert.equal(missing.accountEnvironmentSource, 'unknown');
 });
 
+// Verify that explicit environment flags (`is_demo`, `account_type`) take priority over group heuristics
 test('mapRawAccount preserves explicit environment aliases before UI normalization', () => {
   const explicitDemo = mapRawAccount({
     login: 200084,
@@ -235,6 +266,7 @@ test('mapRawAccount preserves explicit environment aliases before UI normalizati
   assert.equal(nestedContest.group, '  contest/raw-group  ');
 });
 
+// Verify that an ambiguous group name like 'standard' without demo/real markers resolves to 'unknown'
 test('mapRawAccount preserves an unrecognized group as undefined environment evidence', () => {
   const account = mapRawAccount({
     login: 200086,

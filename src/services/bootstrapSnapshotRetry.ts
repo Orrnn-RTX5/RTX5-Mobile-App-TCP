@@ -1,141 +1,129 @@
 // =============================================================================
-// FILE: bootstrapSnapshotRetry.ts
+// FILE: src/services/bootstrapSnapshotRetry.ts
 //
-// WHAT IT DOES
-// Makes one first-load request and, when it fails for a SHORT-TERM reason,
-// tries again ONE time after a short wait.
+// WHAT THIS FILE DOES:
+//   Provides a bounded single-retry wrapper (`readBootstrapSnapshot`) for the
+//   four core startup snapshot endpoints:
+//     - `/auth/me`
+//     - `/instruments`
+//     - `/account/{login}`
+//     - `/positions/{login}`
 //
-// RULES
-//   - Only the four requests needed to start are retried:
-//       /auth/me, /instruments, /account/<login>, /positions/<login>
-//   - Retry only for temporary problems:
-//       server error (5xx), timeout answer (408), network failure, timeout,
-//       "too many requests" (429) - but only when the server says how long to
-//       wait, and at most 5 seconds.
-//   - Never retry: no access (401 / 403), not found, unreadable reply, an old
-//     session, or a request the app cancelled on purpose.
-//   - At most ONE retry. If it fails again, that failure is passed on.
-//   - If the user logs out or switches account during the wait, stop and give
-//     back null.
+//   RETRY POLICY:
+//     - Retries at most ONCE on transient failures:
+//         * HTTP 408 or HTTP 500-599 -> 500 ms delay
+//         * Network errors or positively identified request timeouts -> 500 ms delay
+//         * HTTP 429 with a valid `Retry-After` header in `[0, 5000]` ms -> exact
+//           requested delay
+//     - Never retries: 2xx responses, 401/403/404/422 responses, caller-aborted
+//       requests, `StaleBrokerSessionError`, JSON `SyntaxError`, or non-core
+//       endpoints (`/orders/{login}`, `/market/status`, `/auth/*`).
+//     - Checks `isCurrent()` before starting, before waiting, and after waiting;
+//       returns `null` immediately if the session changed.
 // =============================================================================
 
-// The parts of a server answer this file needs: ok (success?), the status
-// code, and "retryAfter" (how long the server asks us to wait).
+// Minimal HTTP response shape inspected by `readBootstrapSnapshot`.
 type SnapshotResponse = { ok: boolean; status: number; retryAfter?: string | null };
-// Inputs:
-//   endpoint  = the web address
-//   read      = the function that makes the request
-//   isCurrent = "is the session still the same?"
-//   wait, now = a timer and a clock (tests replace them with fakes)
+// Parameters accepted by `readBootstrapSnapshot`.
 type BootstrapSnapshotRead<T extends SnapshotResponse> = {
+  // Request path (e.g. `'/auth/me'`, `'/account/10001'`).
   endpoint: string;
+  // Async function that performs one network read.
   read: () => Promise<T>;
+  // Returns `true` while the originating broker session provenance is still current.
   isCurrent: () => boolean;
+  // Optional delay function (defaults to `setTimeout`; overridden in unit tests).
   wait?: (delayMs: number) => Promise<void>;
+  // Optional clock function returning epoch milliseconds (defaults to `Date.now`).
   now?: () => number;
 };
 
-// Wait half a second before the retry, for normal short-term problems.
+// Default retry delay (500 ms) for HTTP 408/5xx, network failures, and request timeouts.
 const TRANSIENT_RETRY_DELAY_MS = 500;
-// Never wait longer than 5 seconds, even if the server asks for longer.
+// Maximum `Retry-After` delay (5,000 ms) honored for HTTP 429 during startup bootstrap.
 const MAX_RETRY_AFTER_MS = 5_000;
-// Only these addresses may be retried: /auth/me, /instruments,
-// /account/<login> and /positions/<login>. (The pattern means: exactly one
-// part after /account/ or /positions/.)
+// Returns `true` only for the four core startup snapshot endpoints eligible for a single retry.
 const supportsStartupRetry = (endpoint: string) =>
   endpoint === '/auth/me' || endpoint === '/instruments' || /^\/(?:account|positions)\/[^/?#]+$/.test(endpoint);
 
-// For an error ANSWER: how long to wait before retrying, or null = no retry.
+// Computes the retry delay in milliseconds for a non-OK HTTP status code, or returns `null` when not retriable.
 const responseRetryDelay = (status: number, retryAfter: unknown, now: number): number | null => {
-  // 408 (timeout) or any 5xx (server error): retry after 500 ms.
+  // Retry HTTP 408 (Request Timeout) and HTTP 5xx (Server Errors) after `TRANSIENT_RETRY_DELAY_MS` (500 ms).
   if (status === 408 || status >= 500 && status <= 599) return TRANSIENT_RETRY_DELAY_MS;
-  // Any other code is not retried. A 429 ("too many requests") is retried only
-  // when it says how long to wait.
+  // Only HTTP 429 with a non-empty string `Retry-After` header can be retried beyond 408/5xx.
   if (status !== 429 || typeof retryAfter !== 'string' || !retryAfter.trim()) return null;
-  // The wait can be a number of seconds ("2") or a date. Turn it into
-  // milliseconds from now.
+  // Parse `Retry-After` as either delta-seconds (e.g. `'2'`) or an HTTP-date string relative to `now`.
   const text = retryAfter.trim();
   const delay = /^\d+(?:\.\d+)?$/.test(text)
     ? Number(text) * 1000
     : Date.parse(text) - now;
   // Never retry sooner than requested, or keep a startup request sleeping for
   // an unbounded server delay. Later foreground/query refreshes can recover it.
-  // Use it only if it is a real number from 0 to 5 seconds.
   return Number.isFinite(delay) && delay >= 0 && delay <= MAX_RETRY_AFTER_MS ? delay : null;
 };
 
-// For a request that THREW an error (no answer at all): how long to wait
-// before retrying, or null = no retry.
+// Computes the retry delay in milliseconds for a thrown request error, or returns `null` when not retriable.
 const errorRetryDelay = (error: unknown, now: number): number | null => {
-  // Not an error object: no retry.
+  // Reject non-object errors.
   if (!error || typeof error !== 'object') return null;
   const value = error as {
     name?: unknown; message?: unknown; status?: unknown; retryAfter?: unknown;
     response?: { status?: unknown; retryAfter?: unknown };
   };
-  // Old session or unreadable reply: retrying can not help.
+  // Never retry stale-session errors or malformed JSON parse errors.
   if (value.name === 'StaleBrokerSessionError' || value.name === 'SyntaxError') return null;
-  // Some errors carry an HTTP status code. If so, use the rules for answers.
+  // If the thrown error carries an HTTP `status`, delegate to `responseRetryDelay`.
   const status = value.status ?? value.response?.status;
   if (typeof status === 'number') {
     return responseRetryDelay(status, value.retryAfter ?? value.response?.retryAfter, now);
   }
-  // Otherwise look at the error message.
+  // Extract the error message string for timeout and network-error pattern matching.
   const message = typeof value.message === 'string' ? value.message : '';
   // timedFetch uses AbortError for its own timeout, but caller/session aborts
   // must never be replayed. Only a positively identified timeout is retriable.
-  // Did the request time out?
   const timedOut = /request timed out|network request timed out/i.test(message);
-  // A cancelled request is retried only if it was cancelled because of a
-  // timeout. A cancel done on purpose (for example at logout) is never retried.
+  // Only retry `AbortError` when its message confirms it was a request timeout rather than a caller/logout abort.
   if (value.name === 'AbortError') return timedOut ? TRANSIENT_RETRY_DELAY_MS : null;
-  // Timeouts and typical "no network" messages: retry after 500 ms.
-  // Everything else: no retry.
+  // Retry timeouts and standard fetch network failure messages after 500 ms; reject all other errors.
   return timedOut || /network request failed|failed to fetch|fetch failed|network error/i.test(message)
     ? TRANSIENT_RETRY_DELAY_MS
     : null;
 };
 
-// ---------------------------------------------------------------------------
-// MAIN FUNCTION: the request, plus at most one retry.
-// ---------------------------------------------------------------------------
-// Gives back the answer, or null (the session changed), or throws the error.
 /** One independent recovery attempt; successful snapshots are never re-read. */
 export async function readBootstrapSnapshot<T extends SnapshotResponse>({
   endpoint, read, isCurrent,
   wait = delayMs => new Promise(resolve => setTimeout(resolve, delayMs)),
   now = Date.now,
 }: BootstrapSnapshotRead<T>): Promise<T | null> {
-  // The session already changed: do not even start.
+  // Abort before the first read if the session is already stale.
   if (!isCurrent()) return null;
-  // How long to wait before the retry (null = no retry).
+  // Holds the computed wait duration before the single retry (`null` = do not retry).
   let retryDelay: number | null = null;
   let first: T;
-  // FIRST TRY.
+  // Attempt 1: execute `read()`.
   try {
     first = await read();
-    // Success, or an address that is never retried: give back the answer as it is.
+    // Return immediately on success or if `endpoint` is not one of the four retry-eligible startup routes.
     if (first.ok || !supportsStartupRetry(endpoint)) return first;
-    // An error answer: should we retry, and after how long?
+    // Check whether the non-OK HTTP status qualifies for a retry.
     retryDelay = responseRetryDelay(first.status, first.retryAfter, now());
-    // No: give back the error answer.
+    // Return the non-OK response directly when it is not retriable.
     if (retryDelay === null) return first;
-  // The request threw an error.
   } catch (error) {
-    // An address that is never retried: pass the error on.
+    // Re-throw immediately if `endpoint` does not support startup retries.
     if (!supportsStartupRetry(endpoint)) throw error;
-    // Is this error worth a retry? If not, pass it on.
+    // Check whether the thrown error qualifies for a retry; re-throw if not.
     retryDelay = errorRetryDelay(error, now());
     if (retryDelay === null) throw error;
   }
-  // Before waiting: is the session still the same?
+  // Verify the session is still current before starting the retry timer.
   if (!isCurrent()) return null;
-  // Wait.
+  // Wait for `retryDelay` milliseconds.
   await wait(retryDelay);
-  // After waiting: check again (the user may have logged out meanwhile).
+  // Verify the session is still current after the retry timer resolves.
   if (!isCurrent()) return null;
   // No loop: another failure is returned/thrown to the existing fail-closed
   // bootstrap handler. Response provenance is still checked before any commit.
-  // SECOND (LAST) TRY. Its answer or error is passed on as it is.
   return read();
 }

@@ -1,6 +1,19 @@
+// ============================================================================
+// FILE: src/api/tradingErrors.test.ts
+// PURPOSE: Unit tests for `src/api/tradingErrors.ts` verifying classification
+//          of network/fetch failures, timeouts, 404 instrument/account routing
+//          errors, 401 session expiry, Contract v3 Section 6.1 gateway error
+//          codes, demo-broker `TRADE_DISABLED` copy, `Retry-After` parsing, and
+//          token/secret redaction in error details.
+// NOTE: This is a test file and does not directly interact with the UI.
+// ============================================================================
+
+// Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+// Import the built-in Node test runner.
 import test from 'node:test';
 
+// Import trading error classification and formatting helpers under test.
 import {
   classifyTradingError,
   createFrontendTradingError,
@@ -9,6 +22,7 @@ import {
   parseRetryAfterSeconds,
 } from './tradingErrors';
 
+// Verify generic network fetch failures do not falsely blame the backend and explain connection ambiguity.
 test('classifyTradingError does not falsely prove a backend outage for fetch failures', () => {
   const feedback = classifyTradingError(new Error('Failed to fetch'), {
     action: 'place-order',
@@ -20,6 +34,7 @@ test('classifyTradingError does not falsely prove a backend outage for fetch fai
   assert.match(feedback.message, /cannot tell whether the cause is the phone connection, gateway, or trading server/i);
 });
 
+// Verify request timeout errors produce the 'Trading Request Timed Out' title and connection explanation.
 test('classifyTradingError identifies a frontend confirmation timeout without inventing its source', () => {
   const feedback = classifyTradingError(new Error('Request timed out after 10000ms'), {
     action: 'modify-position',
@@ -30,6 +45,7 @@ test('classifyTradingError identifies a frontend confirmation timeout without in
   assert.match(feedback.message, /did not receive an HTTP response/i);
 });
 
+// Verify 404 'Instrument not found' responses are classified as API integration issues.
 test('classifyTradingError marks instrument routing failures as API integration issues', () => {
   const feedback = classifyTradingError(
     createTradingApiError(404, { message: 'Instrument not found' }),
@@ -41,6 +57,7 @@ test('classifyTradingError marks instrument routing failures as API integration 
   assert.match(feedback.message, /API rejected the symbol, account, or broker routing/i);
 });
 
+// Verify HTTP 401 responses classify as `origin: 'session'`, `kind: 'session-expired'`.
 test('classifyTradingError marks 401 responses as session expiry', () => {
   const feedback = classifyTradingError(
     createTradingApiError(401, { message: 'Unauthorized' }),
@@ -52,6 +69,7 @@ test('classifyTradingError marks 401 responses as session expiry', () => {
   assert.equal(feedback.title, 'Session Expired');
 });
 
+// Verify canonical gateway `{ error: "NO_FRESH_QUOTE", message: "..." }` envelopes map to user-friendly copy.
 test('classifyTradingError reads the canonical gateway response.error code', () => {
   const feedback = classifyTradingError(
     createTradingApiError(503, {
@@ -66,6 +84,7 @@ test('classifyTradingError reads the canonical gateway response.error code', () 
   assert.match(feedback.message, /fresh market price/i);
 });
 
+// Verify key market-order policy codes (`INVALID_SIDE`, `INSUFFICIENT_MARGIN`, `STALE_QUOTE`, etc.) map to expected copy.
 test('classifyTradingError maps required market-order policy codes', () => {
   const cases = [
     ['INVALID_SIDE', 400, /Buy or Sell/i],
@@ -86,6 +105,7 @@ test('classifyTradingError maps required market-order policy codes', () => {
   }
 });
 
+// Verify `TRADE_DISABLED` on `orrnn-demo` uses demo-specific unavailable copy instead of generic group copy.
 test('TRADE_DISABLED uses the exact demo-broker policy copy without becoming an auth error', () => {
   const feedback = classifyTradingError(
     createTradingApiError(403, {
@@ -101,6 +121,7 @@ test('TRADE_DISABLED uses the exact demo-broker policy copy without becoming an 
   assert.equal(feedback.message, 'Trading is temporarily unavailable for this demo broker.');
 });
 
+// Verify HTTP 429 with a valid `retry-after` header preserves `retryAfterSeconds` and includes it in the message.
 test('classifyTradingError keeps retry-after information for rate limiting', () => {
   const feedback = classifyTradingError(
     createTradingApiError(429, { message: 'Too many requests' }, { 'retry-after': '17' }),
@@ -112,6 +133,7 @@ test('classifyTradingError keeps retry-after information for rate limiting', () 
   assert.match(feedback.message, /17 seconds/);
 });
 
+// Verify `parseRetryAfterSeconds` accepts only positive safe integer delta-seconds and rejects malformed strings/numbers.
 test('retry-after accepts only strict positive integer delta-seconds', () => {
   assert.equal(parseRetryAfterSeconds('17'), 17);
   assert.equal(parseRetryAfterSeconds(' 17 '), 17);
@@ -143,6 +165,7 @@ test('retry-after accepts only strict positive integer delta-seconds', () => {
   assert.doesNotMatch(feedback.message, /60 seconds/);
 });
 
+// Verify `classifyTradingError` redacts bearer tokens and query-string secrets from error messages and details.
 test('classifyTradingError redacts secrets before returning UI-safe detail', () => {
   const feedback = classifyTradingError(
     createTradingApiError(500, {
@@ -156,6 +179,7 @@ test('classifyTradingError redacts secrets before returning UI-safe detail', () 
   assert.match(feedback.message, /\[redacted\]/);
 });
 
+// Verify `createFrontendTradingError` and `formatTradingErrorFeedback` format inline banner text cleanly.
 test('frontend trading errors format cleanly for inline banners', () => {
   const feedback = createFrontendTradingError(
     'Account Error',
@@ -168,6 +192,7 @@ test('frontend trading errors format cleanly for inline banners', () => {
   );
 });
 
+// Verify every Contract v3 Section 6.1 error code maps to dedicated user copy rather than raw server text.
 test('every contract v3 section 6.1 error code has a mapped user message', () => {
   const codes: Array<[number, string]> = [
     [400, 'INVALID_INPUT'], [400, 'INVALID_CLIENT_ORDER_ID'], [400, 'INSUFFICIENT_MARGIN'], [400, 'ORDER_REJECTED'],
@@ -195,6 +220,7 @@ test('every contract v3 section 6.1 error code has a mapped user message', () =>
   }
 });
 
+// Verify special-cased titles and 2-second rate-limit defaults for Contract v3 error codes.
 test('contract v3 special cases: read-only, engine close outage, market closed, rate limits', () => {
   const readOnly = classifyTradingError(
     createTradingApiError(403, { error: 'INVESTOR_READ_ONLY', message: 'read only' }),
@@ -233,6 +259,7 @@ test('contract v3 special cases: read-only, engine close outage, market closed, 
   assert.equal(generic.retryAfterSeconds, 60);
 });
 
+// Verify HTTP 404 'Account not found' on order placement produces the 'Account Mismatch' title and copy.
 test('404 Account not found on POST /orders means the account does not match', () => {
   const feedback = classifyTradingError(
     createTradingApiError(404, { error: 'NOT_FOUND', message: 'Account not found' }),
@@ -242,6 +269,7 @@ test('404 Account not found on POST /orders means the account does not match', (
   assert.match(feedback.message, /does not match/);
 });
 
+// Verify unmapped future gateway error codes fall back to displaying the server's `message`.
 test('unknown gateway codes show the server message', () => {
   const rejection = classifyTradingError(
     createTradingApiError(409, { error: 'SOME_FUTURE_CODE', message: 'Future rule blocked this order.' }),

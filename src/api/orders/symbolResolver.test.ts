@@ -25,11 +25,20 @@ import { resetBrokerSymbolResolverCache, resolveBrokerSymbol, resolveBrokerSymbo
 
 // Helper: log in to a fake broker (default "broker-a") and return the session. All addresses and
 // tokens are fake test values.
-const activate = (brokerId = 'broker-a') => activateBrokerSession(beginActiveBrokerSessionTransition(), {
-  brokerId, accountLogin: '10001', apiBase: `https://services.${brokerId}.com/api/v2`,
-  feedWsBase: `wss://services.${brokerId}.com/ws/feed`, tradeWsBase: `wss://services.${brokerId}.com/ws/v2`,
-  feedStatusUrl: `https://services.${brokerId}.com/ws/feed/status`, servicesDomain: `services.${brokerId}.com`, configVersion: 'cfg-1',
-}, { accessToken: `access-${brokerId}`, refreshToken: '', expiresAt: '2099-01-01T00:00:00.000Z' });
+const activate = (brokerId = 'broker-a') => activateBrokerSession(
+  // Begin a fresh broker session transition.
+  beginActiveBrokerSessionTransition(),
+  {
+    // Fake broker ID, account login, and REST API base URL.
+    brokerId, accountLogin: '10001', apiBase: `https://services.${brokerId}.com/api/v2`,
+    // Fake market-data and trading WebSocket URLs.
+    feedWsBase: `wss://services.${brokerId}.com/ws/feed`, tradeWsBase: `wss://services.${brokerId}.com/ws/v2`,
+    // Fake feed status URL, domain, and config version.
+    feedStatusUrl: `https://services.${brokerId}.com/ws/feed/status`, servicesDomain: `services.${brokerId}.com`, configVersion: 'cfg-1',
+  },
+  // Fake access token, empty refresh token, and expiry timestamp.
+  { accessToken: `access-${brokerId}`, refreshToken: '', expiresAt: '2099-01-01T00:00:00.000Z' },
+);
 // Helper: build a fake server answer with a JSON body and a status (default 200).
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 // Keeps the real "fetch" function, so it can be put back after each test.
@@ -37,9 +46,13 @@ let originalFetch: typeof fetch;
 // Before each test: keep the real fetch, and clear the session, the shared download and the saved
 // lists.
 test.beforeEach(() => {
+  // Save the original global `fetch` implementation.
   originalFetch = globalThis.fetch;
+  // Reset the active broker session state.
   __resetActiveBrokerSessionForTests();
+  // Reset any in-flight instrument catalog requests.
   __resetInstrumentCatalogRequestsForTests();
+  // Clear the per-session symbol resolver cache.
   resetBrokerSymbolResolverCache();
 });
 // After each test: put the real fetch back.

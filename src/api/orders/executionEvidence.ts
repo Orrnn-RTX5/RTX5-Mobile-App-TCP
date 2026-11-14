@@ -44,19 +44,26 @@ const toPositiveFiniteNumber = (value: unknown): number | undefined => {
  * ticket and the actual fill price.
  */
 export function resolveBrokerExecutionEvidence(response: unknown): BrokerExecutionEvidence {
-  // Make sure there is a plain object to read from. If the answer is empty, not an object, or a
-  // list, use an empty object so the reads below are safe.
+  // Make sure there is a plain object to read from:
   const data = response && typeof response === 'object' && !Array.isArray(response)
+    // When the answer is a real non-array object, read its fields as a record.
     ? response as Record<string, unknown>
+    // Otherwise use an empty object so the field reads below are safe.
     : {};
   // Read the position ticket. Use "position_ticket" first, then the older "ticket" field. The
   // order's own ticket is never used here, because an order ID is not a position ID.
   const rawTicket = data.position_ticket ?? data.ticket;
-  // Clean the ticket. Text is accepted only when it is digits only and not all zeros (spaces around
-  // it are removed). A number is accepted only when it is a safe whole number above 0. Anything
-  // else means "no ticket".
-  const ticket = typeof rawTicket === 'string' && /^\d+$/.test(rawTicket.trim()) && !/^0+$/.test(rawTicket.trim())
-    ? rawTicket.trim() : typeof rawTicket === 'number' && Number.isSafeInteger(rawTicket) && rawTicket > 0 ? rawTicket : undefined;
+  // Clean the ticket:
+  const ticket =
+    // Case 1: text is accepted only when it is digits only and not all zeros (after trimming spaces).
+    typeof rawTicket === 'string' && /^\d+$/.test(rawTicket.trim()) && !/^0+$/.test(rawTicket.trim())
+      // Keep the trimmed digit string so large 64-bit tickets never lose precision.
+      ? rawTicket.trim()
+      // Case 2: a number is accepted only when it is a safe whole number above 0.
+      : typeof rawTicket === 'number' && Number.isSafeInteger(rawTicket) && rawTicket > 0
+        // Keep the valid integer ticket; anything else becomes undefined ("no ticket").
+        ? rawTicket
+        : undefined;
   // Read the fill price. Use "price" first, then "price_open". It must be a real number above 0.
   const executionPrice = toPositiveFiniteNumber(data.price ?? data.price_open);
   // Read the status text in lower-case letters without extra spaces. A missing status becomes empty

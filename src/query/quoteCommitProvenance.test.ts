@@ -1,3 +1,12 @@
+// ============================================================================
+// FILE: src/query/quoteCommitProvenance.test.ts
+// PURPOSE: Unit tests for `commitQuoteSnapshotIfSessionCurrent`. Verifies that
+//          queued React quote state commits run only while their originating
+//          broker session provenance (session epoch, broker/account identity,
+//          and credential generation) remains current, and are discarded
+//          immediately on transition, account switch, or token rotation.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -11,6 +20,7 @@ import {
 } from '../state/activeBrokerSession';
 import { commitQuoteSnapshotIfSessionCurrent } from './quoteCommitProvenance';
 
+// Helper that activates a standard Broker A session for testing.
 const activate = () => activateBrokerSession(
   beginActiveBrokerSessionTransition(),
   {
@@ -31,8 +41,10 @@ const activate = () => activateBrokerSession(
   },
 );
 
+// Reset the active broker session singleton before each test.
 test.beforeEach(() => __resetActiveBrokerSessionForTests());
 
+// Verify `commit` executes and returns `true` when the session provenance is still current.
 test('queued quote commit runs while its originating session remains current', () => {
   const capture = activate();
   const provenance = getActiveBrokerSessionProvenance(capture.session);
@@ -42,6 +54,7 @@ test('queued quote commit runs while its originating session remains current', (
   assert.equal(committed, 1);
 });
 
+// Verify `commit` is skipped and returns `false` once a session transition begins.
 test('queued quote commit is discarded after an epoch transition', () => {
   const capture = activate();
   const provenance = getActiveBrokerSessionProvenance(capture.session);
@@ -52,6 +65,7 @@ test('queued quote commit is discarded after an epoch transition', () => {
   assert.equal(committed, 0);
 });
 
+// Verify `commit` from Broker A is skipped and returns `false` after Broker B activates.
 test('queued quote commit from broker A is discarded after broker B activates', () => {
   const capture = activate();
   const provenance = getActiveBrokerSessionProvenance(capture.session);
@@ -80,6 +94,7 @@ test('queued quote commit from broker A is discarded after broker B activates', 
   assert.equal(committed, 0);
 });
 
+// Verify `commit` is skipped and returns `false` when credentials rotate inside the same session.
 test('queued quote commit is discarded after credentials rotate in the same session', () => {
   const capture = activate();
   const provenance = getActiveBrokerSessionProvenance(capture.session);

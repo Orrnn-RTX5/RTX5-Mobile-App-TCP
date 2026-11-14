@@ -1,21 +1,30 @@
 // =============================================================================
-// TEST FILE for: brokerSessionRestorePlan.ts
+// FILE: src/services/brokerSessionRestorePlan.test.ts
 //
-// HOW IT WORKS
-// Builds saved data the same way the app does, then asks the helper what
-// must be written again.
+// WHAT THIS FILE DOES:
+//   Unit tests for `resolveBrokerSessionRestoreWrites` in
+//   `brokerSessionRestorePlan.ts`. Verifies that during cold startup restore:
+//     1. Canonical stored manifest and credential records require zero
+//        redundant SecureStore writes (`rewriteCredentials: false`,
+//        `rewriteManifest: false`).
+//     2. Records carrying legacy fields (`feedAuthContext`, `feedToken`) or
+//        untrimmed whitespace trigger rewrites of the affected records.
+//     3. Directory `configVersion` updates rewrite only the manifest, whereas
+//        broker ID casing migrations or cloned (non-proven) credential objects
+//        rewrite both records.
 //
 // RUN IT:
-// node ./scripts/run-tsx-cli.js --test src/services/brokerSessionRestorePlan.test.ts
+//   node ./scripts/run-tsx-cli.js --test src/services/brokerSessionRestorePlan.test.ts
 // =============================================================================
 
+// Import strict assertion helpers, Node's test runner, and the storage/restore helpers under test.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createActiveBrokerSessionManifest, parseActiveBrokerSessionManifest } from '../state/activeBrokerSessionStorage';
 import { AUTH_CREDENTIAL_BUNDLE_KEY, SecureCredentialBundleStore } from '../state/secureCredentialBundle';
 import { resolveBrokerSessionRestoreWrites } from './brokerSessionRestorePlan';
 
-// A sample broker session used by all tests.
+// Baseline valid session manifest input fixture.
 const input = {
   brokerId: 'Broker-A', accountLogin: '10001',
   apiBase: 'https://services.broker-a.example/api/v2',
@@ -24,10 +33,9 @@ const input = {
   feedStatusUrl: 'https://services.broker-a.example/ws/feed/status',
   servicesDomain: 'services.broker-a.example', configVersion: 'cfg-1',
 };
-// Sample saved tokens.
+// Baseline canonical credential bundle fixture.
 const bundle = { version: 1, brokerId: 'Broker-A', accountLogin: '10001', accessToken: 'access', refreshToken: '', expiresAt: '' };
-// Helper: read the tokens through the real secure-storage reader (with fake
-// storage). Any write or delete during the read fails the test.
+// Helper: reads a credential bundle through `SecureCredentialBundleStore` with a mock read-only storage driver.
 async function readBundle(extra: Record<string, unknown> = {}) {
   const store = new SecureCredentialBundleStore({
     getItem: async key => key === AUTH_CREDENTIAL_BUNDLE_KEY ? JSON.stringify({ ...bundle, ...extra }) : null,
@@ -37,7 +45,7 @@ async function readBundle(extra: Record<string, unknown> = {}) {
   return (await store.get())!;
 }
 
-// TEST 1: data already in today's format: nothing is written again.
+// TEST 1: Already-canonical manifest and credential records require no SecureStore writes on restore.
 test('current exact records restore without redundant credential or manifest writes', async () => {
   const next = createActiveBrokerSessionManifest(input);
   const manifest = parseActiveBrokerSessionManifest(JSON.stringify(next))!;
@@ -45,7 +53,7 @@ test('current exact records restore without redundant credential or manifest wri
   assert.deepEqual(resolveBrokerSessionRestoreWrites(manifest, credentials, next), { rewriteCredentials: false, rewriteManifest: false });
 });
 
-// TEST 2: old fields, or values with extra spaces, must be written again.
+// TEST 2: Legacy `feedAuthContext` / `feedToken` fields or untrimmed whitespace trigger secure rewrites.
 test('legacy fields and noncanonical values still require secure rewrite', async () => {
   const next = createActiveBrokerSessionManifest(input);
   const manifest = parseActiveBrokerSessionManifest(JSON.stringify({ ...next, feedAuthContext: { token: 'old' } }))!;
@@ -55,9 +63,7 @@ test('legacy fields and noncanonical values still require secure rewrite', async
   assert.equal(resolveBrokerSessionRestoreWrites(manifest, normalizedCredentials, next).rewriteCredentials, true);
 });
 
-// TEST 3: a new setup version rewrites only the manifest; a new broker id
-// spelling rewrites both; copied tokens (not read from storage) are always
-// written again.
+// TEST 3: A `configVersion` change rewrites only the manifest; a `brokerId` casing migration or cloned credential bundle rewrites both.
 test('directory configuration and exact-ID migrations rewrite only affected authority records', async () => {
   const manifest = parseActiveBrokerSessionManifest(JSON.stringify(createActiveBrokerSessionManifest(input)))!;
   const credentials = await readBundle();

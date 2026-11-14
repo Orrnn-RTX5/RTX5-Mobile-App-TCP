@@ -42,23 +42,34 @@ const marketOrderSource = readFileSync(resolve(process.cwd(), 'src/api/orders/pl
 // TEST 1: spellings with a DIFFERENT suffix are never tried. Only the caller's "XAUUSDm" is in the
 // list.
 test('market order symbol candidates reject accepted and catalog aliases with different suffixes', () => {
+  // Compare the candidate list against `['XAUUSDm']`.
   assert.deepEqual(
+    // Call `buildMarketOrderSymbolCandidates` with conflicting suffixes `.pro` and `.c`.
     buildMarketOrderSymbolCandidates({
+      // Caller requested `XAUUSDm`.
       callerSymbol: 'XAUUSDm',
+      // Previously accepted symbol has a different suffix (`.pro`).
       acceptedSymbol: 'XAUUSD.pro',
+      // Cached catalog symbol has a different suffix (`.c`).
       cachedCatalogSymbol: 'XAUUSD.c',
     }),
+    // Only the caller's exact suffix identity `XAUUSDm` is kept.
     ['XAUUSDm'],
   );
 });
 
 // TEST 2: the same spelling from two places appears only once.
 test('market order symbol candidates dedupe exact and normalized matches', () => {
+  // Verify that duplicate identical symbols are deduplicated.
   assert.deepEqual(
+    // Both callerSymbol and cachedCatalogSymbol are `'EURUSD'`.
     buildMarketOrderSymbolCandidates({
+      // Caller requested `'EURUSD'`.
       callerSymbol: 'EURUSD',
+      // Catalog also has `'EURUSD'`.
       cachedCatalogSymbol: 'EURUSD',
     }),
+    // Result contains `'EURUSD'` only once.
     ['EURUSD'],
   );
 });
@@ -66,22 +77,32 @@ test('market order symbol candidates dedupe exact and normalized matches', () =>
 // TEST 3: different spellings of the SAME instrument are all kept, in this order: accepted before,
 // the caller's, the catalog's.
 test('market order symbol candidates keep broker-authoritative spelling for the same exact key', () => {
+  // Verify candidate ordering when casing differs for the same symbol identity.
   assert.deepEqual(
+    // Pass lowercase caller symbol, uppercase accepted symbol, and mixed-case catalog symbol.
     buildMarketOrderSymbolCandidates({
+      // Caller's lowercase spelling.
       callerSymbol: 'eurusd.pro',
+      // Previously accepted uppercase spelling (highest priority).
       acceptedSymbol: 'EURUSD.PRO',
+      // Catalog mixed-case spelling (third priority).
       cachedCatalogSymbol: 'EURUSD.pro',
     }),
+    // Ordered as: acceptedSymbol -> callerSymbol -> cachedCatalogSymbol.
     ['EURUSD.PRO', 'eurusd.pro', 'EURUSD.pro'],
   );
 });
 
 // TEST 4: no suffixes are guessed. Only the caller's own symbol is tried.
 test('market order symbol candidates do not brute-force hardcoded suffixes', () => {
+  // Verify that no extra suffixes are invented when only `callerSymbol` is provided.
   assert.deepEqual(
+    // Pass only `callerSymbol: 'GBPUSD'`.
     buildMarketOrderSymbolCandidates({
+      // Caller's symbol.
       callerSymbol: 'GBPUSD',
     }),
+    // Result is just `['GBPUSD']`.
     ['GBPUSD'],
   );
 });

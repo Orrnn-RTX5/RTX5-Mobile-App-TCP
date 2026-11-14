@@ -1,13 +1,37 @@
+// ============================================================================
+// FILE: src/api/brokerDirectoryLookup.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES (IN SIMPLE WORDS):
+// This unit test suite tests targeted single-broker directory lookups
+// (`getBrokerDirectoryForBroker`) versus full directory fetches
+// (`getBrokerDirectory`) in `src/api/broker.ts`, verifying that:
+//   1. Looking up a broker found in the primary directory does not wait on or
+//      request the optional secondary directory.
+//   2. Only allowlisted brokers absent from primary query the secondary source.
+//   3. Primary failures fail closed and are retried on subsequent calls.
+//   4. Full directory searches launch both primary and secondary requests
+//      concurrently while remaining resilient if the optional secondary fails.
+//
+// NOTE: This is a unit test file and does not directly render UI.
+// ============================================================================
+
+// Import strict assertion library from Node
 import assert from 'node:assert/strict';
+// Import Node's built-in test runner
 import test from 'node:test';
 
+// Configure primary and additional broker directory environment variables before importing `./broker`
 process.env.EXPO_PUBLIC_BROKER_DIRECTORY_BASE_URL = 'https://superadmin-prod.orrnn.com/api/v2';
 process.env.EXPO_PUBLIC_ADDITIONAL_BROKER_DIRECTORY_BASE_URL = 'https://nexa-terminal.orrnn.com/discovery-api/api/v2';
 process.env.EXPO_PUBLIC_ADDITIONAL_BROKER_IDS = 'Nexa';
 
+// Expected full URLs for primary and secondary directory endpoints
 const primaryUrl = 'https://superadmin-prod.orrnn.com/api/v2/broker/servers';
 const additionalUrl = 'https://nexa-terminal.orrnn.com/discovery-api/api/v2/broker/servers';
+// Saved reference to original globalThis.fetch
 const originalFetch = globalThis.fetch;
+// Helper: builds a minimal valid Raw v2 broker server row for `brokerId` and `host`
 const row = (brokerId: string, host: string) => ({
   id: brokerId === 'Orrnn' ? 1 : brokerId === 'Nexa' ? 2 : 3, broker_id: brokerId, broker_name: brokerId, created_at: 1,
   protocol: 'https', server: `${host}:443`, server_ip: '66.23.232.22', server_port: 443,
@@ -15,16 +39,20 @@ const row = (brokerId: string, host: string) => ({
   services_domain: host, feed_wss_url: `wss://${host}/ws/feed`,
   feed_status_https_url: `https://${host}/ws/feed/status`,
 });
+// Helper: wraps an array of directory rows in a 200 JSON Response
 const response = (rows: unknown[]) => new Response(JSON.stringify(rows), {
   status: 200, headers: { 'Content-Type': 'application/json' },
 });
 
+// Clear the in-memory directory read cache before each test
 test.beforeEach(async () => {
   const { __clearBrokerDirectoryReadCacheForTests } = await import('./broker');
   __clearBrokerDirectoryReadCacheForTests();
 });
+// Restore globalThis.fetch after each test
 test.afterEach(() => { globalThis.fetch = originalFetch; });
 
+// Verify that resolving a broker present in the primary directory does not request the secondary directory
 test('a primary broker resolves without requesting an unavailable optional source', async () => {
   const { getBrokerDirectoryForBroker } = await import('./broker');
   const urls: string[] = [];
@@ -40,6 +68,7 @@ test('a primary broker resolves without requesting an unavailable optional sourc
   assert.deepEqual(urls, [primaryUrl]);
 });
 
+// Verify that a slow optional secondary request started by `getBrokerDirectory` does not block `getBrokerDirectoryForBroker` for a primary broker
 test('an optional source already pending in the full directory does not block a primary broker', async () => {
   const { getBrokerDirectory, getBrokerDirectoryForBroker } = await import('./broker');
   let resolveAdditional!: (value: Response) => void;
@@ -63,6 +92,7 @@ test('an optional source already pending in the full directory does not block a 
   }
 });
 
+// Verify that only allowlisted broker IDs trigger a fallback lookup against the secondary directory
 test('only an allowlisted broker absent from primary uses the additional directory', async () => {
   const { getBrokerDirectoryForBroker } = await import('./broker');
   const urls: string[] = [];
@@ -80,6 +110,7 @@ test('only an allowlisted broker absent from primary uses the additional directo
   assert.deepEqual(urls, [primaryUrl, additionalUrl]);
 });
 
+// Verify that primary lookup matches case-insensitively while preserving the exact directory casing of `broker_id`
 test('primary source precedence is case-insensitive but returned broker identity remains exact', async () => {
   const { getBrokerDirectoryForBroker } = await import('./broker');
   const urls: string[] = [];
@@ -92,6 +123,7 @@ test('primary source precedence is case-insensitive but returned broker identity
   assert.deepEqual(urls, [primaryUrl]);
 });
 
+// Verify that a primary network failure rejects immediately and is not cached, allowing the next call to retry
 test('primary directory failure stays fail-closed and a subsequent attempt retries', async () => {
   const { getBrokerDirectoryForBroker } = await import('./broker');
   const urls: string[] = []; let primaryAttempts = 0;
@@ -106,6 +138,7 @@ test('primary directory failure stays fail-closed and a subsequent attempt retri
   assert.deepEqual(urls, [primaryUrl, primaryUrl]);
 });
 
+// Verify that a failed secondary lookup returns the primary result and retries the secondary source on the next call
 test('failed additional reads remain unsupported and are retried when needed', async () => {
   const { getBrokerDirectoryForBroker } = await import('./broker');
   let additionalAttempts = 0;
@@ -120,6 +153,7 @@ test('failed additional reads remain unsupported and are retried when needed', a
   assert.equal(additionalAttempts, 2);
 });
 
+// Verify that `getBrokerDirectoryForBroker` uses the 30s cache while `getBrokerDirectory` forces a fresh network read
 test('full directory refreshes still fetch fresh source data', async () => {
   const { getBrokerDirectoryForBroker, getBrokerDirectory } = await import('./broker');
   let primaryAttempts = 0;
@@ -134,6 +168,7 @@ test('full directory refreshes still fetch fresh source data', async () => {
   assert.equal(primaryAttempts, 2);
 });
 
+// Verify that `getBrokerDirectory` starts both primary and secondary fetches in parallel before awaiting either
 test('full directory search starts both approved origins before either response settles', async () => {
   const { getBrokerDirectory } = await import('./broker');
   let resolvePrimary!: (value: Response) => void;
@@ -156,6 +191,7 @@ test('full directory search starts both approved origins before either response 
   assert.deepEqual((await result).selectableServers.map(server => server.broker_id), ['Orrnn', 'Nexa']);
 });
 
+// Verify that `getBrokerDirectory` rejects as soon as the primary request fails without waiting on the secondary request
 test('full directory fails closed as soon as primary fails without waiting for optional discovery', async () => {
   const { getBrokerDirectory } = await import('./broker');
   let resolveAdditional!: (value: Response) => void;
@@ -173,6 +209,7 @@ test('full directory fails closed as soon as primary fails without waiting for o
   }
 });
 
+// Verify that an early rejection from the optional secondary directory does not cause `getBrokerDirectory` to fail
 test('an optional failure arriving first does not prevent valid primary search results', async () => {
   const { getBrokerDirectory } = await import('./broker');
   let resolvePrimary!: (value: Response) => void;

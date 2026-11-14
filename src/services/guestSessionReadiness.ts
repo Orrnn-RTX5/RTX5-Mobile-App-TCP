@@ -1,28 +1,27 @@
 // =============================================================================
-// FILE: guestSessionReadiness.ts
+// FILE: src/services/guestSessionReadiness.ts
 //
-// WHAT IT DOES
-// Decides when a LOGGED-OUT user may pick another broker the QUICK way
-// (without running a full logout clean-up first). This is allowed only when
-// ALL of these are true:
-//   - the saved login is known to be erased (proven by a finished erase,
-//     not just assumed)
-//   - no login / logout / restore job is waiting or running
-//   - no session is active
-//   - the settings do not say that someone is logged in
+// WHAT THIS FILE DOES:
+//   Tracks whether the app is proven to be in a clean, unauthenticated guest
+//   state where selecting another broker can skip queuing a full logout
+//   teardown (`tryPrepare`). Requires all four conditions to hold:
+//     1. `secureAuthorityEmpty === true` (SecureStore credentials/manifest have
+//        been explicitly erased and no new write has started).
+//     2. `pendingMutations === 0` (no session login, restore, or logout task is
+//        queued or running in `brokerSessionCoordinator`).
+//     3. `input.hasActiveSession === false` (no in-memory broker session exists).
+//     4. `input.hasAuthenticatedPreferences === false` (user preferences store
+//        is logged out).
 // =============================================================================
 
 /** Proof used only to skip redundant logout when selecting another guest broker. */
-// Creates the tracker.
 export function createGuestSessionReadiness() {
-  // true only after an erase of the saved login really finished. It starts as
-  // false, because at app start we do not know yet.
+  // Starts `false` until startup restore or logout explicitly proves SecureStore is empty.
   let secureAuthorityEmpty = false;
-  // How many queued session jobs are not finished yet.
+  // Count of currently queued or running session mutations in `brokerSessionCoordinator`.
   let pendingMutations = 0;
   return {
-    // A session job was queued: count it. Gives back a "finished" function;
-    // calling that function twice still counts only once.
+    // Increments `pendingMutations` and returns an idempotent completion callback that decrements it once.
     beginMutation() {
       pendingMutations += 1;
       let finished = false;
@@ -32,14 +31,12 @@ export function createGuestSessionReadiness() {
         pendingMutations -= 1;
       };
     },
-    // Called when the saved login has been erased.
+    // Marks SecureStore session authority as proven empty after a successful erase.
     markSecureAuthorityEmpty() { secureAuthorityEmpty = true; },
-    // Called when a login is saved (or is about to be saved).
+    // Marks SecureStore session authority as present (or about to be written) before a login or restore.
     markSecureAuthorityPresent() { secureAuthorityEmpty = false; },
-    // Is the quick path allowed? If yes, run "invalidate" (it stops any
-    // half-finished login) and give back true.
+    // Checks all four guest-readiness conditions; if satisfied, runs `input.invalidate()` and returns `true`.
     tryPrepare(input: { hasActiveSession: boolean; hasAuthenticatedPreferences: boolean; invalidate: () => void }) {
-      // Any condition not met: not allowed.
       if (!secureAuthorityEmpty || pendingMutations !== 0 || input.hasActiveSession || input.hasAuthenticatedPreferences) return false;
       // Invalidates even an unqueued login authorized while already logged out.
       input.invalidate();

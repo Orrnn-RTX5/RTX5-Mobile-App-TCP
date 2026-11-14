@@ -26,13 +26,21 @@ import test from 'node:test';
 
 // The values and functions of pendingOrders.ts that are being tested.
 import {
+  // Timeout constant (>= 30s) for pending order mutations.
   PENDING_ORDER_MUTATION_TIMEOUT_MS,
+  // Retry delay schedule `[1000, 2000, 4000]` for HTTP 503 responses.
   PENDING_ORDER_RETRY_DELAYS_MS,
+  // Validates and builds the request body for `PUT /orders/pending/{ticket}`.
   buildModifyPendingOrderRequestBody,
+  // Cancels a pending order and reconciles the pending list.
   cancelPendingOrder,
+  // Modifies a pending order and reconciles the pending list.
   modifyPendingOrder,
+  // Normalizes a raw pending order row into `PendingOrderReadModel`.
   normalizePendingOrderDto,
+  // Validates the response body of `DELETE /orders/pending/{ticket}`.
   parseCancelPendingOrderResponse,
+  // Validates the response body of `PUT /orders/pending/{ticket}`.
   parseModifyPendingOrderResponse,
 } from './pendingOrders.ts';
 // Turns a realtime pending-order event into a simple kind ("placed", "modified", "cancelled",
@@ -40,8 +48,11 @@ import {
 import { pendingOrderEventKind } from '../ws/pendingOrderEvents.ts';
 // Session helpers for the full-run test at the end: reset, log in, start a session change.
 import {
+  // Resets the active broker session store for testing.
   __resetActiveBrokerSessionForTests,
+  // Activates a broker session with endpoints and credentials.
   activateBrokerSession,
+  // Begins a broker session transition and returns a transition token.
   beginActiveBrokerSessionTransition,
 } from '../../state/activeBrokerSession.ts';
 // Loads the account's trading settings, so the full-run test is allowed to trade.
@@ -49,13 +60,21 @@ import { acceptTradingHydration } from '../../services/tradingAccess.ts';
 
 // A valid pending order row, as the server sends it. Tests change only a few of its fields.
 const baseDto = {
+  // Pending order ticket ID.
   ticket: 700123,
+  // Trading account login number.
   account_login: 200074,
+  // Lowercase symbol (normalized to uppercase).
   symbol: 'eurusd',
+  // Pending order type.
   type: 'buy_limit',
+  // Lifecycle status.
   status: 'pending',
+  // Setup timestamp in Unix seconds.
   time_setup: 1_784_800_000,
+  // Exact volume string with trailing zeros.
   volume_exact: '0.10000000',
+  // Exact trigger price string with trailing zeros.
   price_exact: '1.08000000',
 };
 

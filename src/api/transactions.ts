@@ -1,3 +1,15 @@
+// ============================================================================
+// FILE: src/api/transactions.ts
+// PURPOSE: Fetches and normalizes account balance transactions (deposits,
+//          withdrawals, credits, corrections) from `GET /accounts/{login}/history`.
+//
+// WHAT IT DOES IN THE UI:
+//   - Powers the History Tab's Balance / Transactions view and Account Summary
+//     metrics (total deposits, total withdrawals, net credit/balance ledger
+//     calculations) by fetching paginated transaction rows (`getTransactions`)
+//     or streaming full ledger history (`fetchAllBalanceLedgerOperations`).
+// ============================================================================
+
 /**
  * Balance transactions API (contract v3)
  *
@@ -8,50 +20,74 @@
  * Replaces the non-existent `/api/account/transactions`.
  */
 
+// Import the authenticated broker HTTP client.
 import { apiClient } from './apiClient';
+// Import numeric parser that handles formatted backend numbers.
 import { readBackendNumber } from '../utils/accountCurrency';
 
-/** Single balance transaction row. */
+/** Single balance transaction row displayed in the History / Balance ledger UI. */
 export interface Transaction {
+  // Unique transaction or deal ID.
   id: number | string;
+  // Numeric account login ID that owns this balance entry.
   account_login: number;
   /** e.g. deposit / withdrawal / credit / correction */
   type: string;
+  // Signed monetary amount of the balance operation.
   amount: number;
   /** Unix seconds. */
   time: number;
+  // Account balance immediately after this operation was applied.
   balance_after: number;
+  // Optional broker comment (e.g., "Initial deposit").
   comment?: string;
 }
 
+/**
+ * Paginated response structure returned by `getTransactions`.
+ */
 export interface TransactionsPage {
+  // Normalized transaction rows for the current page.
   transactions: Transaction[];
   /** `X-Total-Count`; null when the header is missing. */
   total: number | null;
+  // Current 1-based page number.
   page: number;
+  // Page size limit used for the query.
   limit: number;
 }
 
+/**
+ * Query parameters for fetching a page of account balance transactions.
+ */
 export type TransactionsRequest = Readonly<{
+  // Target account login number.
   login: number | string;
+  // Optional 1-based page index (defaults to 1).
   page?: number;
+  // Optional page size (defaults to `DEFAULT_TRANSACTIONS_LIMIT` = 50).
   limit?: number;
-  /** Unix seconds. */
+  /** Unix seconds start timestamp filter. */
   from?: number;
-  /** Unix seconds. */
+  /** Unix seconds end timestamp filter. */
   to?: number;
+  // Optional transaction type filter (e.g., `'deposit'`, `'withdrawal'`).
   type?: string;
 }>;
 
+// Default page size when querying `/accounts/{login}/history`.
 export const DEFAULT_TRANSACTIONS_LIMIT = 50;
 
+// Minimal interface for reading HTTP response headers (`Headers` or test mock).
 type HeaderReader = Readonly<{ get(name: string): string | null }>;
 
+// Coerce `value` to a positive integer (> 0), or return `fallback`.
 const positiveInteger = (value: unknown, fallback: number): number => {
   const parsed = Number(value);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 };
 
+// Coerce `value` to a finite number, or return `fallback` (default 0).
 const finiteNumber = (value: unknown, fallback = 0): number => {
   if (value === null || value === undefined) return fallback;
   if (typeof value === 'string' && value.trim() === '') return fallback;
@@ -59,6 +95,7 @@ const finiteNumber = (value: unknown, fallback = 0): number => {
   return Number.isFinite(parsed) ? parsed : fallback;
 };
 
+// Read a non-negative integer header value (such as `X-Total-Count`), or return `null` if missing/invalid.
 const readHeaderInteger = (headers: HeaderReader | null | undefined, name: string): number | null => {
   const raw = headers?.get(name);
   if (raw === null || raw === undefined || raw.trim() === '') return null;
@@ -66,8 +103,12 @@ const readHeaderInteger = (headers: HeaderReader | null | undefined, name: strin
   return Number.isInteger(parsed) && parsed >= 0 ? parsed : null;
 };
 
+/**
+ * Builds the relative API path `/accounts/{login}/history?page=...&limit=...` for a `TransactionsRequest`.
+ */
 export function buildTransactionsPath(request: TransactionsRequest): string {
   const login = String(request.login ?? '').trim();
+  // Require a numeric account login ID.
   if (!/^\d+$/.test(login)) {
     throw new Error('Login ID is required to fetch transactions');
   }
@@ -84,6 +125,9 @@ export function buildTransactionsPath(request: TransactionsRequest): string {
   return `/accounts/${encodeURIComponent(login)}/history?${params.toString()}`;
 }
 
+/**
+ * Normalizes a single raw JSON row into a `Transaction`, or returns `null` if `id` is missing.
+ */
 export function mapTransactionRow(row: unknown): Transaction | null {
   if (!row || typeof row !== 'object' || Array.isArray(row)) return null;
   const record = row as Record<string, unknown>;
@@ -100,6 +144,10 @@ export function mapTransactionRow(row: unknown): Transaction | null {
   };
 }
 
+/**
+ * Parses the JSON body array and pagination headers (`X-Total-Count`, `X-Page`, `X-Limit`)
+ * into a `TransactionsPage`.
+ */
 export function parseTransactionsPage(
   body: unknown,
   headers: HeaderReader | null | undefined,
@@ -136,27 +184,44 @@ export async function getTransactions(request: TransactionsRequest): Promise<Tra
   return parseTransactionsPage(await response.json(), response.headers, request);
 }
 
+/**
+ * Canonical balance ledger operation types used when aggregating deposits, withdrawals, and credits in the History UI.
+ */
 export type BalanceLedgerOperationType = 'deposit' | 'withdrawal' | 'credit';
 
+/**
+ * Normalized balance ledger entry used by History summary cards and equity/balance analytics.
+ */
 export interface BalanceLedgerOperation {
+  // Unique stringified operation identifier.
   id: string;
+  // Operation category ('deposit', 'withdrawal', or 'credit').
   type: BalanceLedgerOperationType;
+  // Signed monetary amount (withdrawals are normalized to negative values).
   amount: number;
+  // Timestamp in Unix milliseconds, or null if absent.
   timestamp: number | null;
+  // Timestamp in Unix seconds when `timestamp` is present.
   time?: number;
+  // Account balance after the operation when provided by the server.
   balance_after?: number;
+  // Optional comment string.
   comment?: string;
 }
 
+// Page size (500 rows) used when paginating through full balance history.
 export const BALANCE_HISTORY_CHUNK_SIZE = 500;
+// Safety cap (500,000 rows) to prevent unbounded pagination loops.
 export const BALANCE_HISTORY_MAX_ROWS = 500_000;
 
+// Allowed `BalanceLedgerOperationType` values.
 const VALID_BALANCE_OPERATION_TYPES = new Set<BalanceLedgerOperationType>([
   'deposit',
   'withdrawal',
   'credit',
 ]);
 
+// Convert Unix seconds, Unix milliseconds, or ISO date strings into Unix milliseconds.
 const parseBalanceTimestampMs = (value: unknown): number | null => {
   if (value === null || value === undefined || value === '') return null;
   if (typeof value === 'number') {
@@ -177,6 +242,10 @@ const parseBalanceTimestampMs = (value: unknown): number | null => {
   return null;
 };
 
+/**
+ * Normalizes a raw backend history record into a `BalanceLedgerOperation`,
+ * ensuring withdrawals carry a negative sign and filtering out non-ledger row types.
+ */
 export function normalizeBalanceLedgerOperation(raw: unknown): BalanceLedgerOperation | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const record = raw as Record<string, unknown>;
@@ -212,6 +281,7 @@ export function normalizeBalanceLedgerOperation(raw: unknown): BalanceLedgerOper
   };
 }
 
+// Recursively unwrap nested array envelopes (`data`, `history`, `transactions`, `items`, etc.) up to depth 3.
 const extractBalanceHistoryArray = (payload: unknown, depth = 0): unknown[] => {
   if (Array.isArray(payload)) return payload;
   if (!payload || typeof payload !== 'object' || depth > 3) return [];
@@ -224,6 +294,11 @@ const extractBalanceHistoryArray = (payload: unknown, depth = 0): unknown[] => {
   return [];
 };
 
+/**
+ * Fetches all balance ledger operations (`deposit`, `withdrawal`, `credit`) for `login` across pages,
+ * deduplicating by operation ID and stopping on empty/repeated pages or `maxRows`.
+ * Used to compute accurate deposit/withdrawal totals on the History Screen.
+ */
 export async function fetchAllBalanceLedgerOperations(
   login: number | string,
   options?: {
@@ -247,6 +322,7 @@ export async function fetchAllBalanceLedgerOperations(
 
   while (byId.size < maxRows) {
     let rawPage: unknown;
+    // Allow callers/tests to inject a custom page fetcher or default to `GET /accounts/{login}/history`.
     if (options?.fetchPage) {
       rawPage = await options.fetchPage(pageSize, offset);
     } else {
@@ -254,10 +330,10 @@ export async function fetchAllBalanceLedgerOperations(
         limit: String(pageSize),
         offset: String(offset),
       });
-      if (options?.from !== undefined && Number.isFinite(options.from)) {
+      if (options?.from !== undefined && Number.isFinite(options?.from)) {
         params.set('from', String(Math.floor(options.from)));
       }
-      if (options?.to !== undefined && Number.isFinite(options.to)) {
+      if (options?.to !== undefined && Number.isFinite(options?.to)) {
         params.set('to', String(Math.floor(options.to)));
       }
       const response = await apiClient(
@@ -278,6 +354,7 @@ export async function fetchAllBalanceLedgerOperations(
       .map(normalizeBalanceLedgerOperation)
       .filter((op): op is BalanceLedgerOperation => op !== null);
 
+    // Detect if a backend ignores `offset` and returns the exact same page repeatedly.
     const sig = normalizedPage.map((op) => `${op.id}:${op.type}:${op.amount}`).join('|');
     if (sig && seenSignatures.has(sig)) {
       break;

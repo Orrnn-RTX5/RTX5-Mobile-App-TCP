@@ -126,9 +126,14 @@ test('quote tick processor builds Bid-only live candles and uses fresh receipt t
   assert.doesNotMatch(source, /const tickPriceForCandle = lastPrice \?\? bidPrice \?\? askPrice/);
   assert.doesNotMatch(source, /const tickHighForCandle = Math\.max/);
   assert.doesNotMatch(source, /const tickLowForCandle = Math\.min/);
-  // The candle is moved only in quote mode, with a price and a time.
-  assert.match(source, /const useServerCandleStream = shouldRouteBackendCandlePayloads\(\)/);
-  assert.match(source, /!useServerCandleStream &&[\s\S]*tickPriceForCandle !== null &&[\s\S]*candleExtensionTimestamp !== null/);
+  // The candle is moved in every candle mode, whenever there is a price and
+  // a time. The old "only in quote mode" switch must not come back: with it,
+  // a finished candle vanished from the chart when the server sent no candle.
+  assert.doesNotMatch(source, /useServerCandleStream/);
+  assert.match(
+    source,
+    /if \(\s*(?:\/\/[^\n]*\s*)*tickPriceForCandle !== null &&\s*(?:\/\/[^\n]*\s*)*candleExtensionTimestamp !== null\s*\) \{/,
+  );
   // Price, high and low of the candle move are all the bid.
   assert.match(
     source,
@@ -178,6 +183,62 @@ test('flat boundary trust accepts healthy timestamp-less websocket quotes and re
   } finally {
     // Put the real method back.
     (liveCandleStream as any).extendActiveCandlesFromQuoteTick = originalExtend;
+  }
+});
+
+// RULE: a live price moves the forming candle in server candle mode too.
+// Server candles are an extra source; they never switch the price-built
+// candle off. (With the old switch, the chart lost each finished candle at
+// the minute change whenever the server sent no candle.)
+test('a quote tick moves the forming candle in server candle mode as well', () => {
+  // Keep the candle mode settings, then switch server candles on the same way
+  // the app's settings file does.
+  const settingNames = [
+    'EXPO_PUBLIC_CANDLE_SOURCE_MODE',
+    'EXPO_PUBLIC_ENABLE_SERVER_CANDLE_STREAMS',
+    'EXPO_PUBLIC_DISABLE_SERVER_CANDLE_STREAMS',
+    'EXPO_PUBLIC_SERVER_CANDLES_PROVEN_COMPATIBLE',
+  ];
+  const previousSettings = settingNames.map((name) => [name, process.env[name]] as const);
+  process.env.EXPO_PUBLIC_CANDLE_SOURCE_MODE = 'server';
+  process.env.EXPO_PUBLIC_ENABLE_SERVER_CANDLE_STREAMS = 'true';
+  process.env.EXPO_PUBLIC_DISABLE_SERVER_CANDLE_STREAMS = 'false';
+  process.env.EXPO_PUBLIC_SERVER_CANDLES_PROVEN_COMPATIBLE = 'true';
+
+  // Swap the candle move method for a fake that records each call.
+  const originalExtend = liveCandleStream.extendActiveCandlesFromQuoteTick;
+  const captured: Array<{ symbol: string; price: number; high?: number; low?: number }> = [];
+  (liveCandleStream as any).extendActiveCandlesFromQuoteTick = (
+    symbol: string,
+    options: { price: number; high?: number; low?: number },
+  ) => {
+    captured.push({ symbol, price: options.price, high: options.high, low: options.low });
+  };
+  // A fake bridge that accepts every price.
+  const bridge: TickProcessorBridge = {
+    pendingUpdates: new Map(),
+    emitTick: () => {},
+    emitSymbolTick: () => {},
+    shouldStageQuoteUpdate: () => false,
+    logCandleFeed: () => {},
+    acceptNormalizedTick: () => true,
+  };
+
+  try {
+    // One healthy gold price.
+    processTick(bridge, { symbol: 'XAUUSD', bid: 4400.1, ask: 4400.3 });
+
+    // The forming candle was moved once, with the bid as price, high and low.
+    assert.deepEqual(captured, [
+      { symbol: 'XAUUSD', price: 4400.1, high: 4400.1, low: 4400.1 },
+    ]);
+  } finally {
+    // Put the real method and the settings back as they were.
+    (liveCandleStream as any).extendActiveCandlesFromQuoteTick = originalExtend;
+    for (const [name, value] of previousSettings) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
   }
 });
 

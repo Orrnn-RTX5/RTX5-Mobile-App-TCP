@@ -1,33 +1,73 @@
+// ============================================================================
+// FILE: src/state/userPreferences/store.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES:
+//   Source-level contract tests for `src/state/userPreferences/store.ts`.
+//   Verifies that:
+//     1. Persisted user preferences are normalized across all schema versions
+//        (`PREFERENCES_STORAGE_VERSION = 23`), including quote symbols, chart
+//        symbol/timeframe/visual type/scroll lock/auto-scale, One-Click defaults,
+//        chart display migrations (`showLivePriceLine`, `showTradeHistory`),
+//        legacy blue chart color migration, separate chart drawing hydration,
+//        public demo broker defaults, account environment reconciliation, and
+//        post-frame coalesced AsyncStorage write flushing with capacity-error
+//        recovery.
+//     2. Plain-text AsyncStorage blobs strip auth credentials before writing
+//        and migrate legacy tokens to SecureStore on cold-start hydration.
+//     3. Candidate broker setters (`setBrokerId`, `setBrokerConnection`) refuse
+//        to rebind an already authenticated session.
+//     4. Account environment classification (`accountType`,
+//        `accountEnvironmentSource`, `accountEnvironmentKey`, `isDemoAccount`)
+//        is scoped to the signed-in account, derived atomically, and reset on
+//        logout without any independent `setIsDemoAccount` setter.
+// ============================================================================
+
+// Strict assertion helpers from Node's built-in `assert` module.
 import assert from 'node:assert/strict';
+// Synchronous file reader used to inspect `store.ts` source text.
 import { readFileSync } from 'node:fs';
+// Path resolver used to locate `src/state/userPreferences/store.ts` from the repo root.
 import { resolve } from 'node:path';
+// Built-in Node.js test runner.
 import test from 'node:test';
 
+// Helper that reads the current UTF-8 source text of `src/state/userPreferences/store.ts`.
 const source = () => readFileSync(resolve(process.cwd(), 'src/state/userPreferences/store.ts'), 'utf8');
 
+// Test 1: Verifies normalization, migration, chart drawing hydration, and post-frame write coalescing in `store.ts`.
 test('persisted user preferences are normalized before second-launch hydration reaches UI', () => {
+  // Load `store.ts` source text.
   const storeSource = source();
 
+  // Schema version 23 and separate drawing storage key must be defined.
   assert.match(storeSource, /const PREFERENCES_STORAGE_VERSION = 23/);
   assert.match(storeSource, /const CHART_DRAWING_RECORDS_STORAGE_KEY = 'rtx5-chart-drawing-records-v1'/);
+  // Persisted state normalizer function must exist.
   assert.match(storeSource, /normalizePersistedUserPreferencesState/);
+  // Watchlist symbols, default chart symbol (`GBPUSD`), and candle timeframe normalization must be enforced.
   assert.match(storeSource, /quoteSymbols: asStringArray\(state\.quoteSymbols\)/);
   assert.match(storeSource, /chartSymbol = asString\(state\.chartSymbol, 'GBPUSD'\)/);
   assert.match(storeSource, /chartTimeframe: normalizeCandleHistoryTimeframe\(state\.chartTimeframe\)/);
+  // `normalizeChartVisualType` migrates retired `'bars'` to `'candles'` and preserves valid chart types.
   assert.match(storeSource, /const normalizeChartVisualType = \(value: unknown\): ChartVisualType => \{[\s\S]*if \(value === 'bars'\) return 'candles';[\s\S]*value === 'candles' \|\| value === 'line' \|\| value === 'area' \|\| value === 'hollow' \|\| value === 'renko'/);
   assert.match(storeSource, /chartVisualType: normalizeChartVisualType\(state\.chartVisualType\)/);
+  // Vertical scroll lock and auto-scale flags default to `false`; One-Click trading defaults to `true`.
   assert.match(storeSource, /chartVerticalScrollingLocked: asBoolean\(state\.chartVerticalScrollingLocked, false\)/);
   assert.match(storeSource, /chartAutoScaleEnabled: asBoolean\(state\.chartAutoScaleEnabled, false\)/);
   assert.match(storeSource, /oneClickAccepted: asBoolean\(state\.oneClickAccepted, true\)/);
   assert.match(storeSource, /oneClickAccepted: true/);
+  // Legacy `showBidPriceLine` migrates to `showLivePriceLine` while `showAskPriceLine` defaults to `false`.
   assert.match(storeSource, /hasPersistedLivePriceLine = typeof record\.showLivePriceLine === 'boolean'/);
   assert.match(storeSource, /!hasPersistedLivePriceLine && typeof record\.showBidPriceLine === 'boolean'[\s\S]*next\.showLivePriceLine = record\.showBidPriceLine/);
   assert.match(storeSource, /next\.showAskPriceLine = asBoolean\(record\.showAskPriceLine, false\)/);
+  // Legacy `showClosedPositions` migrates to `chartDisplay.showTradeHistory`.
   assert.match(
     storeSource,
     /typeof persistedChartDisplay\.showTradeHistory !== 'boolean'[\s\S]*nextChartDisplay\.showTradeHistory = legacyShowOnChartState\.showClosedPositions/,
   );
   assert.match(storeSource, /chartDisplay: nextChartDisplay/);
+  // Legacy blue default chart colors migrate to `DEFAULT_CHART_COLOR_SCHEME` (`green_on_black`).
   assert.match(storeSource, /DEFAULT_CHART_COLOR_SCHEME/);
   assert.match(storeSource, /LEGACY_BLUE_DEFAULT_CHART_COLORS/);
   assert.match(storeSource, /isLegacyBlueDefaultChartColors\(state\.chartColors\)/);
@@ -35,25 +75,33 @@ test('persisted user preferences are normalized before second-launch hydration r
   assert.match(storeSource, /chartColors: nextChartColors/);
   assert.match(storeSource, /chartColorScheme: DEFAULT_CHART_COLOR_SCHEME/);
   assert.match(storeSource, /chartColors: buildChartColorsForScheme\(DEFAULT_CHART_COLOR_SCHEME\)/);
+  // `setChartVisualType` normalizes incoming chart types and does not use a loose `isChartVisualType` guard.
   assert.match(storeSource, /setChartVisualType: \(chartType\) => set\(\{ chartVisualType: normalizeChartVisualType\(chartType\) \}\)/);
   assert.doesNotMatch(storeSource, /const isChartVisualType/);
+  // Chart drawings persist to their dedicated key and hydrate atomically via `completeChartDrawingHydration`.
   assert.match(storeSource, /persistChartDrawingRecordsBySymbol\(nextRecordsBySymbol\)/);
   assert.match(storeSource, /readChartDrawingRecordsBySymbol\(\)[\s\S]*\.then\(\(storedRecordsBySymbol\) => \{[\s\S]*useUserPreferences\.setState\(current => completeChartDrawingHydration\([\s\S]*\.catch\(\(restoreError\) => \{[\s\S]*setHasHydrated\(true\)/);
+  // `onRehydrateStorage` must not re-serialize or re-persist chart drawings during startup hydration.
   const restoreSource = storeSource.slice(storeSource.indexOf('onRehydrateStorage:'));
   assert.doesNotMatch(restoreSource, /state\.setChartDrawingRecordsForSymbol|persistChartDrawingRecordsBySymbol|JSON\.stringify/);
+  // Obsolete market-news bookmark state must not exist in `store.ts`.
   assert.doesNotMatch(storeSource, /marketNewsSavedIds|setMarketNewsSavedIds|toggleMarketNewsSavedId/);
+  // Logged-in state requires an `accessToken`, and clean installs default to the public demo gateway.
   assert.match(storeSource, /Boolean\(accountDetails\?\.credentials\?\.accessToken\)/);
   assert.match(storeSource, /resolveBrokerConnectionWithPublicDemoDefault\(\{/);
   assert.match(storeSource, /brokerId: ''/);
   assert.match(storeSource, /brokerServerUrl: ORRNN_DEMO_PUBLIC_GATEWAY_BASE_URL/);
+  // Account environment keys and legacy persisted environment migrations are wired through `mergeAccountEnvironment`.
   assert.match(storeSource, /buildAccountEnvironmentKey\(brokerId, accountDetails\.id\)/);
   assert.match(storeSource, /source: 'legacy-persisted'/);
   assert.match(storeSource, /allowInitialFallback: true/);
   assert.match(storeSource, /accountType: state\.accountType/);
   assert.match(storeSource, /accountEnvironmentSource: state\.accountEnvironmentSource/);
   assert.match(storeSource, /accountEnvironmentKey: state\.accountEnvironmentKey/);
+  // Zustand `merge` normalizes persisted state and logs/clears invalid persisted JSON.
   assert.match(storeSource, /merge: \(persistedState, currentState\) => \(\{/);
   assert.match(storeSource, /Ignoring invalid persisted preferences/);
+  // Post-frame write coalescing, 100 ms background fallback timer, auth sanitization, and quota-error retry must be present.
   assert.match(storeSource, /let preferenceWriteFlushScheduled = false/);
   assert.match(storeSource, /let preferenceWriteFlushFallbackTimer: ReturnType<typeof setTimeout> \| null = null/);
   assert.match(storeSource, /function schedulePreferenceWriteFlush\(\) \{[\s\S]*if \(preferenceWriteFlushScheduled\) return;[\s\S]*preferenceWriteFlushScheduled = true;[\s\S]*setTimeout\(flushPendingPreferenceWrites, 0\)/);
@@ -71,21 +119,27 @@ test('persisted user preferences are normalized before second-launch hydration r
   assert.match(storeSource, /export const flushUserPreferencesPersistence/);
 });
 
+// Test 2: Verifies that `store.ts` strips secret tokens from plain AsyncStorage and migrates legacy credentials to SecureStore.
 test('persisted preferences strip credentials and migrate the legacy blob before hydration', () => {
+  // Load `store.ts` source text.
   const storeSource = source();
 
+  // Cold-start `getItem` sanitizes the parsed blob, migrates legacy credentials, and rewrites or removes unsafe blobs.
   assert.match(storeSource, /sanitizePreferenceAuthStorageValue\(parsed\)/);
   assert.match(storeSource, /migrateLegacyAuthSessionCredentials\(\{/);
   assert.match(storeSource, /await AsyncStorage\.setItem\(name, JSON\.stringify\(persistedStorageValue\)\)/);
   assert.match(storeSource, /AsyncStorage\.removeItem\(name\)/);
+  // `partializeUserPreferences` keeps only `id`, `name`, and `server` inside `accountDetails`.
   assert.match(
     storeSource,
     /accountDetails: state\.accountDetails[\s\S]*id: state\.accountDetails\.id,[\s\S]*name: state\.accountDetails\.name,[\s\S]*server: state\.accountDetails\.server/,
   );
+  // Verify that `partializeUserPreferences` never references `accessToken`, `refreshToken`, `expiresAt`, or `credentials:`.
   const partializeStart = storeSource.indexOf('function partializeUserPreferences');
   const partializeEnd = storeSource.indexOf('\nexport const useUserPreferences', partializeStart);
   const partializeSource = storeSource.slice(partializeStart, partializeEnd);
   assert.doesNotMatch(partializeSource, /accessToken|refreshToken|expiresAt|credentials:/);
+  // Missing/stale plain preferences must not call `clearAuthSessionTokens` to erase the authoritative SecureStore bundle.
   assert.doesNotMatch(storeSource, /clearAuthSessionTokens/);
   assert.match(
     storeSource,
@@ -93,34 +147,44 @@ test('persisted preferences strip credentials and migrate the legacy blob before
   );
 });
 
+// Test 3: Verifies that `setBrokerId` and `setBrokerConnection` are no-ops while `state.isLoggedIn` is `true`.
 test('candidate broker setters cannot rebind an authenticated session', () => {
+  // Load `store.ts` source text.
   const storeSource = source();
 
+  // `setBrokerId` returns `state` unchanged when `state.isLoggedIn` is truthy.
   assert.match(
     storeSource,
     /setBrokerId: \(id\) =>[\s\S]*set\(\(state\) => state\.isLoggedIn \? state : \{ brokerId: id \}\)/,
   );
+  // `setBrokerConnection` returns `state` unchanged when `state.isLoggedIn` is truthy.
   assert.match(
     storeSource,
     /setBrokerConnection: \(brokerId, serverUrl = '', logoUrl = ''\) =>[\s\S]*if \(state\.isLoggedIn\) \{[\s\S]*return state;/,
   );
 });
 
+// Test 4: Verifies that account environment classification is account-scoped, derived from `mergeAccountEnvironment`, and cleared on logout.
 test('account environment is account scoped, atomically derived, and cleared on logout', () => {
+  // Load `store.ts` source text.
   const storeSource = source();
 
+  // `login` initializes the account environment via `mergeAccountEnvironment(null, { ..., allowInitialFallback: true })`.
   assert.match(
     storeSource,
     /const accountEnvironment = mergeAccountEnvironment\(null,[\s\S]*allowInitialFallback: true/,
   );
+  // `mergeAccountEnvironmentForAccount` verifies `accountKey === currentAccountKey` and `state.accountEnvironmentKey === currentAccountKey`.
   assert.match(
     storeSource,
     /mergeAccountEnvironmentForAccount: \(accountKey, resolved, source\) =>[\s\S]*accountKey !== currentAccountKey[\s\S]*state\.accountEnvironmentKey !== currentAccountKey[\s\S]*allowInitialFallback: false/,
   );
+  // `logout` resets `accountType`, `accountEnvironmentSource`, `accountEnvironmentKey`, and `isDemoAccount` together.
   assert.match(
     storeSource,
     /logout: \(\) => \{[\s\S]*accountType: 'unknown'[\s\S]*accountEnvironmentSource: 'unknown'[\s\S]*accountEnvironmentKey: ''[\s\S]*isDemoAccount: false/,
   );
+  // `isDemoAccount` is always derived from `environment.isDemoAccount`, with no standalone `setIsDemoAccount` action.
   assert.match(
     storeSource,
     /isDemoAccount: environment\.isDemoAccount/,

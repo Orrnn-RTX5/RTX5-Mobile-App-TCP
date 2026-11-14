@@ -1,17 +1,47 @@
+/**
+ * ============================================================================
+ * FILE: src/utils/tabNavigationPerformance.test.ts
+ * ============================================================================
+ *
+ * WHAT THIS FILE DOES (IN SIMPLE WORDS):
+ * This file tests the bottom tab bar and custom `FastTabNavigator` architecture
+ * (`app/(tabs)/_layout.tsx`, `FastTabNavigator.tsx`, and `fastTabVisualController.ts`):
+ *   - Tapping a bottom tab immediately reveals its retained native scene layer
+ *     and updates the tab bar icon/label tint on `touchStart` (`showFastTabVisual`),
+ *     then commits the React Navigation state change after the visual frame paints.
+ *   - All 5 primary tabs (`quotes`, `chart`, `trade`, `history`, `settings`) stay
+ *     cached in plain absolute `View` layers (`detachInactiveScreens={false}`,
+ *     `lazy: false`) so switching tabs never unmounts or remounts a screen.
+ *   - Cancelled, superseded, or dropped animation frames recover cleanly without
+ *     double-navigating or blinking back to a stale tab.
+ *
+ * UI NOTE:
+ * This is a Node test file and does not render UI directly.
+ * ============================================================================
+ */
+
+// Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+// Import readFileSync to inspect component and navigator source files on disk.
 import { readFileSync } from 'node:fs';
+// Import resolve to construct absolute paths from the project root.
 import { resolve } from 'node:path';
+// Import the built-in Node test runner function.
 import test from 'node:test';
+// Import the fast tab visual controller functions under test.
 import {
   createFastTabVisualController,
   clearFastTabVisual,
   fastTabVisualController,
   scheduleFastTabNavigation,
 } from '../ui/navigation/fastTabVisualController';
+// Import sidebar destination host controller helpers to test tab vs. sidebar interaction.
 import { hideSidebarDestination, showSidebarDestination, sidebarDestinationController } from '../ui/components/sidebarDestinationHostController';
 
+// Helper to read a workspace-relative source file as a UTF-8 string.
 const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
 
+// Test 1: Verify bottom tab buttons reveal the optimistic visual scene on `touchStart` and schedule the navigation commit after paint.
 test('bottom tab touch-start paints optimistically before real navigation work', () => {
   const source = readSource('app/(tabs)/_layout.tsx');
   const visualControllerSource = readSource('src/ui/navigation/fastTabVisualController.ts');

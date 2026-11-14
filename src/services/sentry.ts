@@ -1,32 +1,29 @@
 // =============================================================================
-// FILE: sentry.ts
+// FILE: src/services/sentry.ts
 //
-// WHAT IT DOES
-// A placeholder for the Sentry crash-reporting tool.
-// Sentry is switched OFF in this build of the app (the "Binary TCP" build), so
-// every function here does nothing. The functions still exist so the rest of
-// the app can call them without first checking whether Sentry is installed.
-//
-// NOTE: a test (sentrySource.test.ts) reads this file as plain text and looks
-// for these exact lines. Renaming or re-formatting them makes that test fail.
+// WHAT THIS FILE DOES:
+//   Provides safe no-op stubs for Sentry crash reporting in Binary TCP builds
+//   where Sentry is intentionally disabled:
+//     - `isSentryEnabled`: Constant `false` flag.
+//     - `wrapWithSentry(Component)`: Identity higher-order component that
+//       returns `Component` unchanged.
+//     - `captureErrorBoundaryException(_error, _errorInfo)`: No-op function
+//       called by the root React ErrorBoundary.
 // =============================================================================
 
-// Type only: "any React component". Used to describe the wrapper below.
+// React component type used to type the `wrapWithSentry` identity wrapper.
 import type { ComponentType } from 'react';
-// Type only: the extra details React gives when a screen crashes.
+// React error-boundary metadata type accepted by `captureErrorBoundaryException`.
 import type { ErrorInfo } from 'react';
 
-// A simple on/off flag other files can read. Here it is always off.
+// Indicates whether Sentry telemetry is active in this build (always `false` in Binary TCP builds).
 export const isSentryEnabled = false;
 
-// Normally this would wrap a screen so Sentry can watch it for crashes.
-// Here it simply gives back the same screen, unchanged.
+// Identity wrapper that returns the given React `Component` unchanged when Sentry is disabled.
 export const wrapWithSentry = <P extends object>(Component: ComponentType<P>): ComponentType<P> =>
   Component;
 
-// Normally this would send a crash report to Sentry.
-// Here the body is empty, so nothing is sent. The underscore in front of the
-// two names means "this value is received but not used".
+// No-op error boundary reporter invoked when a React render error is caught.
 export const captureErrorBoundaryException = (_error: Error, _errorInfo: ErrorInfo) => {
   // Sentry disabled in Binary TCP builds.
 };

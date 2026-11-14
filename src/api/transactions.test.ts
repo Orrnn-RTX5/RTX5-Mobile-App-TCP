@@ -1,11 +1,24 @@
+// ============================================================================
+// FILE: src/api/transactions.test.ts
+// PURPOSE: Unit tests for `src/api/transactions.ts` verifying URL path and
+//          query-string construction (`GET /accounts/{login}/history`),
+//          transaction row mapping, and pagination header parsing
+//          (`X-Total-Count`, `X-Page`, `X-Limit`).
+// NOTE: This is a test file and does not directly interact with the UI.
+// ============================================================================
+
+// Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+// Import the built-in Node test runner.
 import test from 'node:test';
 
+// Import transaction path builder and page parser under test.
 import {
   buildTransactionsPath,
   parseTransactionsPage,
 } from './transactions';
 
+// Helper creating a case-insensitive header reader mock matching `Headers.prototype.get`.
 const headers = (values: Record<string, string>) => ({
   get: (name: string) => {
     const match = Object.keys(values).find((key) => key.toLowerCase() === name.toLowerCase());
@@ -13,6 +26,7 @@ const headers = (values: Record<string, string>) => ({
   },
 });
 
+// Verify `buildTransactionsPath` formats `/accounts/{login}/history` with default and custom paging/filter params.
 test('transactions use GET /accounts/{login}/history with page/limit and optional filters', () => {
   assert.equal(
     buildTransactionsPath({ login: 200074 }),
@@ -25,6 +39,7 @@ test('transactions use GET /accounts/{login}/history with page/limit and optiona
   assert.throws(() => buildTransactionsPath({ login: '' }), /Login ID is required/);
 });
 
+// Verify `parseTransactionsPage` maps valid rows, drops rows missing `id`, and reads `X-Total-Count`, `X-Page`, `X-Limit`.
 test('transactions map contract rows and read totals from X-Total-Count / X-Page / X-Limit', () => {
   const page = parseTransactionsPage(
     [
@@ -45,6 +60,7 @@ test('transactions map contract rows and read totals from X-Total-Count / X-Page
   ]);
 });
 
+// Verify missing paging headers fall back to request parameters and `total: null`.
 test('missing paging headers fall back to the request and an unknown total', () => {
   const page = parseTransactionsPage([], headers({}), { login: 200074, page: 3, limit: 20 });
   assert.equal(page.total, null);

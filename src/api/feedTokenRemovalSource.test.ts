@@ -1,6 +1,23 @@
+// ============================================================================
+// FILE: src/api/feedTokenRemovalSource.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES (IN SIMPLE WORDS):
+// This source-inspection test suite verifies that legacy feed-token modules,
+// environment variables, and session fields remain completely removed under
+// Backend Contract v3 ("There is no feed token anywhere"), and that `.env` /
+// `app.config.js` point to the local Binary TCP bridge (`127.0.0.1:18404`).
+//
+// NOTE: This is a static source-contract test file and does not directly render UI.
+// ============================================================================
+
+// Import strict assertion library from Node
 import assert from 'node:assert/strict';
+// Import filesystem helpers to inspect project source files
 import { existsSync, readFileSync } from 'node:fs';
+// Import path resolver from Node
 import { resolve } from 'node:path';
+// Import Node's built-in test runner
 import test from 'node:test';
 
 /**
@@ -10,14 +27,17 @@ import test from 'node:test';
  * or refresh path may configure, require, read, store or forward one.
  */
 
+// Helper: reads a repository file as UTF-8 text relative to `process.cwd()`
 const source = (path: string): string =>
   readFileSync(resolve(process.cwd(), path), 'utf8');
 
+// Verify that obsolete `feedAuth.ts` and `feedAuthContract.ts` files do not exist
 test('the feed-token modules are deleted', () => {
   assert.equal(existsSync(resolve(process.cwd(), 'src/api/feedAuth.ts')), false);
   assert.equal(existsSync(resolve(process.cwd(), 'src/api/feedAuthContract.ts')), false);
 });
 
+// Verify that `.env`, `.env.example`, `app.config.js`, and `eas.json` contain no feed-token env vars
 test('no EXPO_PUBLIC feed-token or feed-broker-id env var exists in config', () => {
   for (const path of ['.env', '.env.example', 'app.config.js', 'eas.json']) {
     assert.doesNotMatch(
@@ -28,6 +48,7 @@ test('no EXPO_PUBLIC feed-token or feed-broker-id env var exists in config', () 
   }
 });
 
+// Verify that `.env` and `app.config.js` point directory and platform APIs to `127.0.0.1:18404/api/v2` and `tcp-superadmin`
 test('directory and platform API point at local TCP bridge 127.0.0.1:18404 and tcp-superadmin (TCP contract)', () => {
   const env = source('.env');
   assert.match(env, /^EXPO_PUBLIC_BROKER_DIRECTORY_BASE_URL=http:\/\/127\.0\.0\.1:18404\/api\/v2\r?$/m);
@@ -39,6 +60,7 @@ test('directory and platform API point at local TCP bridge 127.0.0.1:18404 and t
   assert.equal(appConfig.match(/'http:\/\/127\.0\.0\.1:18404\/api\/v2'/g)?.length, 2);
 });
 
+// Verify that `getQuoteWebSocketUrl` in `src/api/brokerApi.ts` returns `capture.session.feedWsBase` with no token/env lookup
 test('the quote feed URL is the plain feedWsBase: no token, no env lookup', () => {
   const brokerApi = source('src/api/brokerApi.ts');
   const quoteUrlBody = brokerApi.slice(
@@ -49,9 +71,11 @@ test('the quote feed URL is the plain feedWsBase: no token, no env lookup', () =
   assert.doesNotMatch(quoteUrlBody, /token|feedAuth|process\.env/i);
 });
 
+// Regex matching prohibited legacy feed-token identifiers
 const FEED_TOKEN_PATTERN =
   /feed_token|feedToken|feed_auth_context|resolveSessionFeedAuth|extractFeedBrokerToken|feed_generation_reused|ACHIEVER_BROKER_ID/;
 
+// Verify that login, registration, broker detail, auth, and session modules contain no feed-token references
 test('login, account switch, broker detail and registration never touch a feed token', () => {
   for (const path of [
     'app/login.tsx',
@@ -67,6 +91,7 @@ test('login, account switch, broker detail and registration never touch a feed t
   }
 });
 
+// Verify that `src/api/brokerApi.ts` stores only rotated auth credentials during refresh
 test('refresh stores rotated credentials only and emits no feed contract outcome', () => {
   const brokerApi = source('src/api/brokerApi.ts');
   assert.doesNotMatch(brokerApi, FEED_TOKEN_PATTERN);
@@ -75,6 +100,7 @@ test('refresh stores rotated credentials only and emits no feed contract outcome
   assert.match(brokerApi, /timeoutMs: AUTH_REFRESH_TIMEOUT_MS/);
 });
 
+// Verify that secure storage and session manifest files store no feed token or feed auth context
 test('secure storage and the session manifest keep no feed credential', () => {
   const bundle = source('src/state/secureCredentialBundle.ts');
   const manifest = source('src/state/activeBrokerSessionStorage.ts');

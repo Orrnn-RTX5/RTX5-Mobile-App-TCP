@@ -1,11 +1,31 @@
+// ============================================================================
+// FILE: src/utils/errorBoundaryReliability.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES (in simple words):
+//   Unit and source-contract tests verifying crash recovery and startup
+//   reliability:
+//   1. `app/_layout.tsx` wraps `<InnerLayout />` in `<ErrorBoundary>` while
+//      keeping `<OtaUpdateModal>` outside so OTA recovery survives a crash.
+//   2. `ErrorBoundary.tsx` supports both subtree remount (`resetKey + 1`) and
+//      fetching/applying the latest OTA update.
+//   3. Persisted auth and secondary Zustand stores fail closed or normalize
+//      corrupted storage shapes on startup.
+//   4. `serializeStartupError` handles circular/throwing non-Error objects
+//      without throwing and redacts sensitive tokens from messages and stacks.
+//   Note: This is a pure Node test file and does not directly render UI.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
 import { serializeStartupError } from './errorSerialization';
 
+// Helper to read a repository source file as UTF-8 text.
 const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
 
+// Verify `app/_layout.tsx` wraps `InnerLayout` inside `ErrorBoundary` and places `OtaUpdateModal` outside `ErrorBoundary`.
 test('root layout is protected by the app error boundary', () => {
   const source = readSource('app/_layout.tsx');
 
@@ -20,6 +40,7 @@ test('root layout is protected by the app error boundary', () => {
   assert.match(source, /OtaUpdateModal MUST sit outside ErrorBoundary/);
 });
 
+// Verify `ErrorBoundary.tsx` logs caught errors, increments `resetKey` to remount, and offers an OTA update recovery button.
 test('error boundary reload remounts the crashed subtree through the fast press path', () => {
   const source = readSource('src/ui/components/ErrorBoundary.tsx');
 
@@ -40,6 +61,7 @@ test('error boundary reload remounts the crashed subtree through the fast press 
   assert.doesNotMatch(source, /Updates\.isUpdatePending/);
 });
 
+// Verify `userPreferences/store.ts` sanitizes persisted auth state and fails closed if secure credentials are missing.
 test('persisted auth restore requires a broker-bound secure credential bundle', () => {
   const source = readSource('src/state/userPreferences/store.ts');
 
@@ -49,6 +71,7 @@ test('persisted auth restore requires a broker-bound secure credential bundle', 
   assert.match(source, /Boolean\(accountDetails\?\.credentials\?\.accessToken\)/);
 });
 
+// Verify `secureStorage.ts` configures iOS keychain accessibility and returns `null` when native reads fail.
 test('secure storage reads fail closed during startup restore', () => {
   const source = readSource('src/utils/secureStorage.ts');
 
@@ -66,6 +89,7 @@ test('secure storage reads fail closed during startup restore', () => {
   assert.match(source, /Secure credential storage is unavailable on web/);
 });
 
+// Verify `savedAccounts.ts` and `tradeNotifications.ts` normalize persisted storage payloads before hydrating Zustand state.
 test('secondary persisted stores normalize valid-but-invalid shapes before hydration', () => {
   const savedAccountsSource = readSource('src/state/savedAccounts.ts');
   const tradeNotificationsSource = readSource('src/state/tradeNotifications.ts');
@@ -82,6 +106,7 @@ test('secondary persisted stores normalize valid-but-invalid shapes before hydra
   assert.match(tradeNotificationsSource, /merge: \(persistedState, currentState\) => \(\{/);
 });
 
+// Verify `serializeStartupError` safely returns `[Unserializable value]` when given a circular object whose `toString()` throws.
 test('startup diagnostics stringify non-error throws without throwing again', () => {
   const source = readSource('src/utils/errorSerialization.ts');
 
@@ -104,6 +129,7 @@ test('startup diagnostics stringify non-error throws without throwing again', ()
   });
 });
 
+// Verify `serializeStartupError` and `startupDiagnostics.ts` redact Bearer tokens, query tokens, and stack signatures.
 test('startup diagnostics redact credential-bearing error text and stacks', () => {
   const error = new Error('request failed Authorization: Bearer secret-token?token=query-secret');
   error.stack = 'Error: feed?sig=stack-secret';
@@ -118,6 +144,7 @@ test('startup diagnostics redact credential-bearing error text and stacks', () =
   assert.match(diagnosticsSource, /redactSensitiveString\(event\)/);
 });
 
+// Verify `bootstrapApp.ts` logs transient bootstrap failures via `console.log` in dev without noisy stack traces or LogBox errors.
 test('transient account hydration failures stay stack-free in Expo diagnostics', () => {
   const source = readSource('src/services/bootstrapApp.ts');
   const requestStart = source.indexOf('const requestJson = async');

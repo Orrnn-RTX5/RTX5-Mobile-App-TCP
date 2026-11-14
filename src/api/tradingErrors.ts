@@ -1,6 +1,28 @@
+// ============================================================================
+// FILE: src/api/tradingErrors.ts
+// PURPOSE: Classifies, redacts, and formats HTTP, network, session, and
+//          Contract v3 Section 6.1 gateway trading errors into structured,
+//          user-safe `TradingErrorFeedback` objects.
+//
+// WHAT IT DOES IN THE UI:
+//   - Powers every trade-execution error toast, inline banner, and modal alert
+//     across the Order Screen, Chart one-click trade bar, Trade Tab (Open
+//     Positions / Pending Orders), Close-By modal, and Modify Position sheet.
+//   - Translates machine error codes (`INSUFFICIENT_MARGIN`, `MARKET_CLOSED`,
+//     `STALE_QUOTE`, `INVESTOR_READ_ONLY`, `ORDER_RATE_LIMITED`, etc.) into
+//     clear titles (`"Order Rejected"`, `"Market Closed"`, `"Read-Only Account"`,
+//     `"Rate Limited"`, `"Session Expired"`) and actionable user explanations
+//     while redacting any sensitive tokens or URLs from error details.
+// ============================================================================
+
+// Import sensitive string redactor so tokens/passwords never leak into UI error banners.
 import { redactSensitiveString } from '../utils/securityRedaction';
+// Import active broker session reader to tailor broker-specific copy (such as `orrnn-demo` TRADE_DISABLED).
 import { captureActiveBrokerSession } from '../state/activeBrokerSession';
 
+/**
+ * High-level user trading action being attempted when an error occurred.
+ */
 export type TradingAction =
   | 'place-order'
   | 'load-positions'
@@ -9,8 +31,15 @@ export type TradingAction =
   | 'cancel-pending-order'
   | 'modify-position';
 
+/**
+ * Layer where the trading issue originated ('frontend', 'api', 'backend', or 'session').
+ */
 export type TradingIssueOrigin = 'frontend' | 'api' | 'backend' | 'session';
 
+/**
+ * Specific category of trading failure used by UI components to decide whether to show
+ * a retry prompt, rate-limit countdown, or re-authentication flow.
+ */
 export type TradingIssueKind =
   | 'frontend-state'
   | 'integration'
@@ -20,22 +49,36 @@ export type TradingIssueKind =
   | 'rate-limit'
   | 'unknown';
 
+/**
+ * UI-ready trading error feedback structure rendered by alerts, toasts, and inline banners.
+ */
 export interface TradingErrorFeedback {
+  // Subsystem origin of the failure.
   origin: TradingIssueOrigin;
+  // Semantic category of the failure.
   kind: TradingIssueKind;
+  // Short alert/banner title (e.g., "Order Rejected", "Market Closed", "Session Expired").
   title: string;
+  // User-friendly, redacted explanation message.
   message: string;
+  // Optional HTTP status code when the error came from an HTTP response.
   status?: number;
+  // Optional cooldown duration in seconds when rate-limited (HTTP 429).
   retryAfterSeconds?: number | null;
+  // Optional redacted diagnostic detail string.
   detail?: string | null;
 }
 
+/**
+ * Response metadata attached to `TradingApiError` instances.
+ */
 export interface TradingApiErrorResponse {
   status: number;
   data: unknown;
   headers: Record<string, string>;
 }
 
+// Human-readable verb phrases for each `TradingAction`, interpolated into fallback error messages.
 const ACTION_LABELS: Record<TradingAction, string> = {
   'place-order': 'place the trade',
   'load-positions': 'load positions',
@@ -114,11 +157,13 @@ const BROKER_ERROR_MESSAGES: Record<string, string> = {
 
 /** Codes returned without Retry-After; the contract asks the client to wait 2 s. */
 export const ORDER_RATE_LIMIT_CODES: ReadonlySet<string> = new Set(['ORDER_RATE_LIMITED', 'TOO_MANY_ORDERS']);
+// Default 2-second wait duration for `ORDER_RATE_LIMITED` / `TOO_MANY_ORDERS` when `Retry-After` is absent.
 export const ORDER_RATE_LIMIT_WAIT_SECONDS = 2;
 
 /** App-local error code used when a 202 command is not final after 30 s. */
 export const ORDER_CONFIRMATION_PENDING_CODE = 'ORDER_CONFIRMATION_PENDING';
 
+// Specific alert titles for error codes that warrant a more descriptive heading than "Order Rejected".
 const CODE_TITLES: Record<string, string> = {
   INVESTOR_READ_ONLY: 'Read-Only Account',
   MARKET_CLOSED: 'Market Closed',
@@ -130,12 +175,14 @@ const CODE_TITLES: Record<string, string> = {
   IDEMPOTENCY_CONFLICT: 'Duplicate Request',
 };
 
+// Gateway error codes that indicate the user's authentication/account session is invalid or expired.
 const SESSION_CODES: ReadonlySet<string> = new Set([
   'UNAUTHORIZED',
   'BROKER_REQUIRED',
   'ACCOUNT_IDENTITY_CHANGED',
 ]);
 
+// Human-readable labels for each `TradingIssueOrigin`.
 const ORIGIN_LABELS: Record<TradingIssueOrigin, string> = {
   frontend: 'Frontend issue',
   api: 'API issue',
@@ -143,6 +190,7 @@ const ORIGIN_LABELS: Record<TradingIssueOrigin, string> = {
   session: 'Session issue',
 };
 
+// Collapse internal whitespace and trim a string, returning null if not a non-empty string.
 const cleanMessage = (value: unknown): string | null => {
   if (typeof value !== 'string') {
     return null;
@@ -152,6 +200,7 @@ const cleanMessage = (value: unknown): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
+// Recursively extract a human-readable message from `detail`, `message`, `comment`, `error`, or `data`.
 const extractDataMessage = (data: unknown): string | null => {
   if (!data || typeof data !== 'object') {
     return cleanMessage(data);
@@ -169,6 +218,7 @@ const extractDataMessage = (data: unknown): string | null => {
   );
 };
 
+// Extract and uppercase the canonical error code from `{ error, code, error_code, errorCode }`.
 const extractDataCode = (data: unknown): string | null => {
   if (!data || typeof data !== 'object') {
     return null;
@@ -190,6 +240,7 @@ const extractDataCode = (data: unknown): string | null => {
   return extractDataCode(record.error) || extractDataCode(record.data);
 };
 
+// Extract the numeric HTTP status code from `error.status` or `error.response.status`.
 const getErrorStatus = (error: unknown): number | undefined => {
   if (!error || typeof error !== 'object') {
     return undefined;
@@ -209,6 +260,7 @@ const getErrorStatus = (error: unknown): number | undefined => {
   return typeof responseStatus === 'number' ? responseStatus : undefined;
 };
 
+// Extract response headers from `error.headers` or `error.response.headers`.
 const getErrorHeaders = (error: unknown): Record<string, string> => {
   if (!error || typeof error !== 'object') {
     return {};
@@ -230,6 +282,7 @@ const getErrorHeaders = (error: unknown): Record<string, string> => {
     : {};
 };
 
+// Extract the response body payload from `error.data` or `error.response.data`.
 const getErrorData = (error: unknown): unknown => {
   if (!error || typeof error !== 'object') {
     return undefined;
@@ -252,6 +305,7 @@ const getErrorData = (error: unknown): unknown => {
 export const getTradingErrorCode = (error: unknown): string | null =>
   extractDataCode(getErrorData(error));
 
+// Extract the best available raw error message string from `error`.
 const getErrorMessage = (error: unknown): string | null => {
   if (!error || typeof error !== 'object') {
     return cleanMessage(error);
@@ -261,6 +315,9 @@ const getErrorMessage = (error: unknown): string | null => {
   return extractDataMessage(getErrorData(error)) || cleanMessage(record.message);
 };
 
+/**
+ * Parses a `Retry-After` header value into a positive safe integer number of seconds, or `null` if invalid.
+ */
 export const parseRetryAfterSeconds = (value: unknown): number | null => {
   if (typeof value === 'number') {
     return Number.isSafeInteger(value) && value > 0 ? value : null;
@@ -277,9 +334,11 @@ export const parseRetryAfterSeconds = (value: unknown): number | null => {
   return Number.isSafeInteger(seconds) && seconds > 0 ? seconds : null;
 };
 
+// Read and parse the `retry-after` header from a response header map.
 const getRetryAfterSeconds = (headers: Record<string, string>): number | null =>
   parseRetryAfterSeconds(headers['retry-after']);
 
+// Detect whether an error detail string matches common browser/React Native network or timeout failure phrases.
 const looksLikeNetworkFailure = (detail: string | null): boolean => {
   if (!detail) {
     return false;
@@ -299,6 +358,7 @@ const looksLikeNetworkFailure = (detail: string | null): boolean => {
   ].some((token) => normalized.includes(token));
 };
 
+// Detect whether an error indicates a symbol, account, or broker routing mismatch at the API boundary.
 const looksLikeIntegrationFailure = (status: number | undefined, detail: string | null): boolean => {
   const normalized = detail?.toLowerCase() || '';
   if (!normalized) {
@@ -318,14 +378,17 @@ const looksLikeIntegrationFailure = (status: number | undefined, detail: string 
   );
 };
 
+// Build fallback copy when the backend returns a 502+ unavailable response.
 const buildBackendUnavailableMessage = (action: TradingAction): string => {
   return `The trading backend returned an unavailable response while trying to ${ACTION_LABELS[action]}.`;
 };
 
+// Build honest connection-failure copy when no HTTP response was received.
 const buildConnectionFailureMessage = (action: TradingAction): string => {
   return `The app did not receive an HTTP response while trying to ${ACTION_LABELS[action]}. The frontend cannot tell whether the cause is the phone connection, gateway, or trading server.`;
 };
 
+// Build integration error copy when the API rejects the symbol, account, or broker routing.
 const buildIntegrationMessage = (action: TradingAction, detail: string | null): string => {
   if (detail) {
     return `The request reached the backend, but the API rejected the symbol, account, or broker routing used for ${ACTION_LABELS[action]}. ${detail}`;
@@ -334,6 +397,7 @@ const buildIntegrationMessage = (action: TradingAction, detail: string | null): 
   return `The request reached the backend, but the API rejected the symbol, account, or broker routing used for ${ACTION_LABELS[action]}.`;
 };
 
+// Build fallback rejection copy when the backend rejects a 4xx trade request without a mapped code.
 const buildRejectedMessage = (action: TradingAction, detail: string | null): string => {
   if (detail) {
     return detail;
@@ -346,6 +410,9 @@ const buildRejectedMessage = (action: TradingAction, detail: string | null): str
   return `The backend rejected the request while trying to ${ACTION_LABELS[action]}.`;
 };
 
+/**
+ * Structured Error subclass thrown by order and position API clients when a trade HTTP request fails.
+ */
 export class TradingApiError extends Error {
   status: number;
   data: unknown;
@@ -366,12 +433,18 @@ export class TradingApiError extends Error {
   }
 }
 
+/**
+ * Factory helper that creates a `TradingApiError` with HTTP status, parsed body data, and headers.
+ */
 export const createTradingApiError = (
   status: number,
   data: unknown = {},
   headers: Record<string, string> = {},
 ) => new TradingApiError(status, data, headers);
 
+/**
+ * Creates a `TradingErrorFeedback` object for local frontend state validation errors (before any API call).
+ */
 export const createFrontendTradingError = (
   title: string,
   message: string,
@@ -382,6 +455,10 @@ export const createFrontendTradingError = (
   message,
 });
 
+/**
+ * Classifies any thrown error into a redacted, UI-ready `TradingErrorFeedback` object
+ * with an appropriate title, message, origin, and retry-after metadata for trading screens.
+ */
 export const classifyTradingError = (
   error: unknown,
   options: { action: TradingAction; brokerId?: string },
@@ -390,6 +467,7 @@ export const classifyTradingError = (
   const headers = getErrorHeaders(error);
   const brokerCode = extractDataCode(getErrorData(error));
   const rawDetail = getErrorMessage(error);
+  // Redact any tokens, passwords, or secret query parameters before exposing `detail` to the UI.
   const detail = rawDetail ? redactSensitiveString(rawDetail) : null;
   const retryAfterSeconds = getRetryAfterSeconds(headers);
 
@@ -413,6 +491,7 @@ export const classifyTradingError = (
     };
   }
 
+  // Handle pending-order cancellation when the order was already triggered or cancelled.
   if (
     options.action === 'cancel-pending-order' &&
     (brokerCode === 'NOT_FOUND' ||
@@ -429,6 +508,7 @@ export const classifyTradingError = (
     };
   }
 
+  // Handle Contract v3 order rate-limiting codes (`ORDER_RATE_LIMITED`, `TOO_MANY_ORDERS`) with a 2s default wait.
   if (brokerCode && ORDER_RATE_LIMIT_CODES.has(brokerCode)) {
     return {
       origin: 'backend',
@@ -441,6 +521,7 @@ export const classifyTradingError = (
     };
   }
 
+  // Look up the user-friendly message for known Contract v3 gateway error codes.
   const mappedBrokerMessage = brokerCode
     ? brokerCode === 'TRADE_DISABLED' && activeBrokerId === 'orrnn-demo'
       ? 'Trading is temporarily unavailable for this demo broker.'
@@ -465,6 +546,7 @@ export const classifyTradingError = (
     };
   }
 
+  // Classify HTTP 401 or refresh-token failures as session expiry.
   if (status === 401 || (detail && detail.toLowerCase().includes('refresh token'))) {
     return {
       origin: 'session',
@@ -476,6 +558,7 @@ export const classifyTradingError = (
     };
   }
 
+  // Classify generic HTTP 429 rate-limit responses.
   if (status === 429) {
     return {
       origin: 'backend',
@@ -504,6 +587,7 @@ export const classifyTradingError = (
     };
   }
 
+  // Classify HTTP 502/503/504 gateway unavailability.
   if (status !== undefined && status >= 502) {
     return {
       origin: 'backend',
@@ -515,6 +599,7 @@ export const classifyTradingError = (
     };
   }
 
+  // Classify client-side network failures and request timeouts.
   if (looksLikeNetworkFailure(detail)) {
     const timedOut = Boolean(detail && /timed out|timeout/i.test(detail));
     return {
@@ -527,6 +612,7 @@ export const classifyTradingError = (
     };
   }
 
+  // Classify symbol/account/broker routing integration mismatches.
   if (looksLikeIntegrationFailure(status, detail)) {
     return {
       origin: 'api',
@@ -538,6 +624,7 @@ export const classifyTradingError = (
     };
   }
 
+  // Classify HTTP 500 internal server errors.
   if (status !== undefined && status >= 500) {
     return {
       origin: 'backend',
@@ -549,6 +636,7 @@ export const classifyTradingError = (
     };
   }
 
+  // Classify standard 4xx client/business rejections.
   if (status !== undefined && [400, 403, 404, 409, 422].includes(status)) {
     return {
       origin: 'backend',
@@ -560,6 +648,7 @@ export const classifyTradingError = (
     };
   }
 
+  // Fallback for any other unclassified error.
   return {
     origin: 'backend',
     kind: 'unknown',
@@ -570,10 +659,16 @@ export const classifyTradingError = (
   };
 };
 
+/**
+ * Formats a `TradingErrorFeedback` into a single `"Title: Message"` string for compact inline UI banners.
+ */
 export const formatTradingErrorFeedback = (feedback: TradingErrorFeedback): string => {
   return `${feedback.title}: ${feedback.message}`;
 };
 
+/**
+ * Returns the human-readable label for a `TradingIssueOrigin` (e.g., `"Backend issue"`).
+ */
 export const getTradingErrorOriginLabel = (origin: TradingIssueOrigin): string => {
   return ORIGIN_LABELS[origin];
 };

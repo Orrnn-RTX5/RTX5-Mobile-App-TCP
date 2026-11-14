@@ -100,8 +100,9 @@ import {
   // True when an object has open, high, low and close prices.
   hasBackendCandleShape,
 } from '../../../domain/candles/ws/candlesSocketProtocol';
-// True when the app is set to use candles made by the server (server mode),
-// instead of building the current candle from prices (quote mode, the default).
+// True when the app is set to also take candles made by the server in every
+// message shape (server mode). It only decides which server candle messages
+// are used; the current candle is built from prices in both modes.
 import { shouldRouteBackendCandlePayloads } from '../../../domain/candles/ws/liveCandlesEnginePolicy';
 // True when a symbol is a crypto coin. Only used in a debug log.
 import { isCryptoSymbol } from '../../../domain/symbols';
@@ -778,14 +779,16 @@ export const processTick = (bridge: TickProcessorBridge, raw: any): boolean => {
   const bidPrice = Number.isFinite(normalizedUpdate.bid) ? normalizedUpdate.bid : null;
   // The price used for the candle: always the bid (see the note above).
   const tickPriceForCandle = bidPrice;
-  // True in server candle mode. Then the server sends the candles and we
-  // must not build them from prices as well.
-  const useServerCandleStream = shouldRouteBackendCandlePayloads();
-  // Move the candle only in quote mode, with a valid price and a time.
+  // The phone builds the candle from live prices in EVERY candle mode, also
+  // when server candles are switched on. Server candles are joined in by the
+  // candle stream when they come (SECTION 6); they never replace this step.
+  // Why: the candle stream keeps each candle it builds. When this step was
+  // skipped in server candle mode and the server sent no candle, nothing
+  // stored a candle when its time slot ended, so every finished candle
+  // vanished from the chart at the minute change.
+  // Move the candle whenever there is a valid price and a time.
   if (
-    // Quote candle mode (the default),
-    !useServerCandleStream &&
-    // a real bid price,
+    // A real bid price,
     tickPriceForCandle !== null &&
     // and a time to place it in a candle.
     candleExtensionTimestamp !== null

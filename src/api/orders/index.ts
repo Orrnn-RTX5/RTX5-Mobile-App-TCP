@@ -38,8 +38,11 @@ import { placeMarketOrder } from './placeMarketOrder';
 import { placePendingOrder } from './placePendingOrder';
 // The functions that cancel, list and change pending orders.
 import {
+  // Cancels (deletes) an active pending order on the trading server.
   cancelPendingOrder,
+  // Fetches the current list of pending orders for the active session.
   listPendingOrders,
+  // Modifies the trigger price, limit price, SL/TP, or expiry of a pending order.
   modifyPendingOrder,
 } from './pendingOrders';
 // Descriptions (types) of the two shapes an order-history row can have.
@@ -47,18 +50,27 @@ import type { AccountOrder, LoginOrder } from './types';
 // Order-history helpers: the page size, read one page, read all pages, clean one row, and read the
 // pending-order history.
 import {
+  // Default number of rows per page (1000) for `/account/orders`.
   ACCOUNT_ORDERS_PAGE_SIZE,
+  // Fetches a single page of `/account/orders` using `limit` and `offset`.
   fetchAccountOrdersPage,
+  // Walks all pages of `/account/orders` and normalizes every row.
   fetchAllAccountOrders,
+  // Normalizes any raw order-history row into the `LoginOrder` shape.
   normalizeOrderHistoryRow,
+  // Fetches order history for a specific account login and date range.
   fetchPendingOrderHistory,
 } from './orderHistory';
 
 // Pass on the history helpers, so other files can import them from this folder directly.
 export {
+  // Maximum number of `/account/orders` pages to walk (50 pages).
   ACCOUNT_ORDERS_MAX_PAGES,
+  // Default page size (1000 rows) for `/account/orders`.
   ACCOUNT_ORDERS_PAGE_SIZE,
+  // Helper that fetches and normalizes all `/account/orders` pages.
   fetchAllAccountOrders,
+  // Helper that normalizes a raw history row into `LoginOrder`.
   normalizeOrderHistoryRow,
 } from './orderHistory';
 // Pass on the type of a "read one page" function.
@@ -66,25 +78,39 @@ export type { AccountOrdersPageFetcher } from './orderHistory';
 
 // Pass on the request and answer types of orders.
 export type {
+  // Historical order row returned by `GET /account/orders`.
   AccountOrder,
+  // Historical order row returned by `GET /orders/{login}` and used by screens.
   LoginOrder,
+  // Standard error response envelope from order endpoints.
   OrderErrorResponse,
+  // Union of the six supported pending order types.
   PendingOrderType,
+  // Input payload for placing a new pending order.
   PlacePendingOrderPayload,
+  // Server response returned when a pending order is placed.
   PlacePendingOrderResponse,
+  // Input payload for placing a new market order.
   PlaceOrderPayload,
+  // Server response returned when a market order is filled.
   PlaceOrderResponse,
 } from './types';
 // Pass on the types used for pending orders.
 export type {
+  // Input fields allowed when modifying an existing pending order.
   ModifyPendingOrderInput,
+  // Optional idempotency, abort signal, and retry settings for pending mutations.
   PendingOrderMutationOptions,
+  // Normalized pending order row stored in the frontend state.
   PendingOrderReadModel,
+  // Outcome returned after modifying or cancelling a pending order.
   PendingOrderReconciliationResult,
 } from './pendingOrders';
 // Pass on two pending-order helper functions.
 export {
+  // Validates and builds the JSON request body for `PUT /orders/pending/{ticket}`.
   buildModifyPendingOrderRequestBody,
+  // Validates and normalizes a raw pending order DTO into `PendingOrderReadModel`.
   normalizePendingOrderDto,
 } from './pendingOrders';
 
@@ -136,8 +162,11 @@ export const ordersApi = {
    * The account is resolved from the session JWT — no `login` parameter needed.
    */
   getAccountOrders: async (
+    // Maximum number of rows to fetch in this page (defaults to 1000).
     limit = ACCOUNT_ORDERS_PAGE_SIZE,
+    // Number of rows to skip before starting this page (defaults to 0).
     offset = 0,
+    // Delegate to `fetchAccountOrdersPage` and cast the result to `AccountOrder[]`.
   ): Promise<AccountOrder[]> => fetchAccountOrdersPage(limit, offset) as Promise<AccountOrder[]>,
 
   // ACTION 3: read the order history used by the History and Chart screens. The real work is done

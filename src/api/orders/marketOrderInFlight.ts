@@ -39,13 +39,21 @@ export function createOrderRequestRegistry<T>() {
   // Call every listener. If one listener throws an error, ignore it, so the other listeners still
   // run and the order is not affected.
   const notify = () => listeners.forEach(listener => { try { listener(); } catch {} });
+  // Return the public registry interface.
   return {
     // Add a listener. The function that is returned removes the listener again.
-    subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    subscribe(listener: () => void) {
+      // Register the listener in the active set.
+      listeners.add(listener);
+      // Return an unsubscribe function that deletes this listener.
+      return () => { listeners.delete(listener); };
+    },
     // Is any running request key starting with this text? It is used to ask "is something running
     // for this account + symbol + side?".
     hasPrefix(prefix: string) {
+      // Check every active key in the map and return true as soon as one starts with `prefix`.
       for (const key of pending.keys()) if (key.startsWith(prefix)) return true;
+      // Return false when no running request matches the prefix.
       return false;
     },
     // Start a request, or join a request with the same key that is already running. "start" is the
@@ -55,10 +63,11 @@ export function createOrderRequestRegistry<T>() {
       const existing = pending.get(key);
       // Found one: return the same promise. No second network call is made.
       if (existing) return existing;
-      // Make our own promise and keep its two controls: "resolve" ends it with a value, "reject"
-      // ends it with an error.
+      // Hold the resolve callback of our shared promise.
       let resolve!: (value: T) => void;
+      // Hold the reject callback of our shared promise.
       let reject!: (error: unknown) => void;
+      // Create the shared promise and capture its resolve and reject controls.
       const request = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
       // Save the promise under the key BEFORE sending. A duplicate tap that arrives while sending
       // will then find it.
@@ -66,6 +75,7 @@ export function createOrderRequestRegistry<T>() {
       pending.set(key, request);
       // When the request ends: forget the key and tell the listeners.
       const finish = () => { pending.delete(key); notify(); };
+      // Start the underlying transport operation inside a try block.
       try {
         // Send the request now.
         const operation = start();
@@ -95,6 +105,7 @@ export const createMarketOrderIntentId = (): string => createMarketOrderClientOr
 // Builds the first part of a request key: session label + symbol in upper-case + side in
 // lower-case, followed by ":". All keys of the same account, symbol and side start with this text.
 const prefix = (scope: string, symbol: string, side: string) =>
+  // Serialize `[scope, SYMBOL, side]` as JSON and append a colon separator.
   JSON.stringify([scope, symbol.trim().toUpperCase(), side.toLowerCase()]) + ':';
 
 // Builds the full key of one order request. Two requests get the same key only when everything that
@@ -122,11 +133,13 @@ export function marketOrderRequestKey(scope: string, payload: PlaceOrderPayload)
     // A normal price.
     return number;
   };
-  // Key = prefix + a text list of: account number, volume, Stop Loss, Take Profit, comment,
-  // trailing stop, trailing step, and the tap ID.
+  // Build the full request key: prefix + serialized array of all order parameters:
   return prefix(scope, payload.symbol, payload.side) + JSON.stringify([
+    // Account login and order volume as numbers.
     Number(payload.account_login), Number(payload.volume),
+    // Normalized Stop Loss and Take Profit values.
     protection('sl', 'price_sl'), protection('tp', 'price_tp'),
+    // Optional comment, trailing stop distance, and trailing step.
     payload.comment ?? '', payload.trailing_stop ?? 0, payload.trailing_step ?? 0,
     // With a tap ID: every tap has its own key, so different taps never merge. Without a tap ID
     // (old callers): equal requests share one key, so duplicates are merged.

@@ -1,20 +1,30 @@
 // =============================================================================
-// TEST FILE for: bootstrapRequestCoordinator.ts
+// FILE: src/services/bootstrapRequestCoordinator.test.ts
 //
-// HOW IT WORKS
-// Runs the real helper with fake loads. The test finishes (or fails) each
-// fake load by hand, at the moment it wants, and then checks what callers got.
+// WHAT THIS FILE DOES:
+//   Unit tests for `createBootstrapRequestCoordinator` in
+//   `bootstrapRequestCoordinator.ts`. Uses controllable `deferred` promises to
+//   verify that:
+//     1. `'trading'` callers resolve as soon as `ready` settles while `'complete'`
+//        callers continue awaiting `complete` on the same run.
+//     2. Late `'complete'` or `'trading'` callers join the still-running entry
+//        without starting duplicate network requests.
+//     3. Different session namespaces or credential generations stay isolated.
+//     4. Completed or rejected runs are removed from `inFlight` so subsequent
+//        refreshes start fresh requests.
+//     5. Unawaited `ready` or `complete` rejections never cause unhandled
+//        promise rejection warnings.
 //
 // RUN IT:
-// node ./scripts/run-tsx-cli.js --test src/services/bootstrapRequestCoordinator.test.ts
+//   node ./scripts/run-tsx-cli.js --test src/services/bootstrapRequestCoordinator.test.ts
 // =============================================================================
 
-// Test tools, and the helper being tested.
+// Import strict assertion helpers, Node's test runner, and the coordinator factory under test.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createBootstrapRequestCoordinator } from './bootstrapRequestCoordinator';
 
-// Helper: a promise the test can finish (resolve) or fail (reject) by hand.
+// Helper: creates a manually controllable promise with exposed `resolve` and `reject` functions.
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (error: unknown) => void;
@@ -25,38 +35,35 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-// TEST 1: a caller waiting for "trading" gets its answer while the rest is
-// still loading, and a second caller joins the same load.
+// TEST 1: A `'trading'` caller resolves as soon as `ready` resolves while `'complete'` remains pending on the single shared run.
 test('trading readiness resolves while ancillary bootstrap requests remain pending', async () => {
   const coordinate = createBootstrapRequestCoordinator<string>();
   const ready = deferred<string>();
   const complete = deferred<string>();
   let starts = 0;
-  // A fake load starter that counts how often it is called.
+  // Starter function that increments `starts` and returns the controlled `{ ready, complete }` promises.
   const start = () => {
     starts += 1;
     return { ready: ready.promise, complete: complete.promise };
   };
-  // Two callers with the same label: one waits for "trading", one for
-  // "complete".
+  // First caller requests `'trading'` readiness; second caller with the same key requests `'complete'`.
   const trading = coordinate('account:1:credentials:1', 'trading', start);
   let allFinished = false;
   const full = coordinate('account:1:credentials:1', 'complete', start);
   void full.then(() => { allFinished = true; });
 
-  // Finish the "ready" stage: the trading caller gets its answer, the complete
-  // caller is still waiting, and only one load was started.
+  // Resolve `ready`: `trading` finishes immediately, `full` is still pending, and `start` was called only once.
   ready.resolve('policy and symbols ready');
   assert.equal(await trading, 'policy and symbols ready');
   assert.equal(allFinished, false);
   assert.equal(starts, 1);
 
-  // Finish everything: the complete caller gets its answer.
+  // Resolve `complete`: `full` now resolves with the complete value.
   complete.resolve('all snapshots ready');
   assert.equal(await full, 'all snapshots ready');
 });
 
-// TEST 2: a caller that arrives after "ready" still joins the same load.
+// TEST 2: Callers arriving after `ready` has resolved (while `complete` is still in flight) join the existing run.
 test('complete callers arriving after trading readiness join the original run', async () => {
   const coordinate = createBootstrapRequestCoordinator<string>();
   const ready = deferred<string>();
@@ -66,11 +73,12 @@ test('complete callers arriving after trading readiness join the original run', 
     starts += 1;
     return { ready: ready.promise, complete: complete.promise };
   };
+  // Start with a `'trading'` caller and resolve `ready`.
   const trading = coordinate('account:1:credentials:1', 'trading', start);
   ready.resolve('ready');
   await trading;
 
-  // Late callers get the very same promises; nothing new is started.
+  // Subsequent `'complete'` and `'trading'` callers receive the exact same promises without invoking `start` again.
   const full = coordinate('account:1:credentials:1', 'complete', start);
   assert.equal(full, complete.promise);
   assert.equal(coordinate('account:1:credentials:1', 'trading', start), ready.promise);
@@ -79,18 +87,19 @@ test('complete callers arriving after trading readiness join the original run', 
   await full;
 });
 
-// TEST 3: different accounts or different login tokens never share a load.
+// TEST 3: Distinct session keys (different credential generations or brokers) never share an in-flight run.
 test('account namespaces and credential generations cannot join another run', async () => {
   const coordinate = createBootstrapRequestCoordinator<string>();
   const keys = ['broker-a:account-1:generation-1', 'broker-a:account-1:generation-2', 'broker-b:account-1:generation-1'];
   const pending = keys.map(() => ({ ready: deferred<string>(), complete: deferred<string>() }));
   let starts = 0;
-  // Three different labels give three separate loads.
+  // Coordinate three distinct keys concurrently.
   const calls = keys.map((key, index) => coordinate(key, 'trading', () => {
     starts += 1;
     return { ready: pending[index].ready.promise, complete: pending[index].complete.promise };
   }));
 
+  // Resolve each run with its own key and verify 3 independent starts occurred.
   pending.forEach((run, index) => {
     run.ready.resolve(keys[index]);
     run.complete.resolve(keys[index]);
@@ -99,7 +108,7 @@ test('account namespaces and credential generations cannot join another run', as
   assert.equal(starts, 3);
 });
 
-// TEST 4: a finished load is forgotten; the next call starts a new load.
+// TEST 4: Once `complete` settles, the entry is released so a subsequent call starts a fresh run.
 test('completed work is released so a later refresh starts new requests', async () => {
   const coordinate = createBootstrapRequestCoordinator<string>();
   let starts = 0;
@@ -113,8 +122,8 @@ test('completed work is released so a later refresh starts new requests', async 
   assert.equal(starts, 2);
 });
 
-// TEST 5: a failure in the background is handled, and the next call can
-// start a new load.
+// TEST 5: If a caller only awaits `'trading'` and `complete` rejects in the background, the rejection is
+// swallowed safely and the entry is released for future retries.
 test('a rejected background completion is handled and does not prevent retry', async () => {
   const coordinate = createBootstrapRequestCoordinator<string>();
   const complete = deferred<string>();
@@ -123,11 +132,11 @@ test('a rejected background completion is handled and does not prevent retry', a
   }));
   assert.equal(await trading, 'ready');
 
-  // The background stage fails.
+  // Reject the background `complete` promise when no caller is awaiting it.
   complete.reject(new Error('ancillary request failed'));
-  // Flush the completion handler, without creating a consumer of that stage.
+  // Flush the microtask queue so the coordinator's `.then(release, release)` handler runs.
   await Promise.resolve();
-  // A new caller starts a fresh load, exactly once.
+  // Verify a subsequent call starts a new run cleanly.
   let starts = 0;
   const retried = coordinate('account:1:credentials:1', 'complete', () => {
     starts += 1;
@@ -137,8 +146,7 @@ test('a rejected background completion is handled and does not prevent retry', a
   assert.equal(starts, 1);
 });
 
-// TEST 6: a failure in "ready" reaches both kinds of caller; afterwards a new
-// load can start.
+// TEST 6: Rejections propagate to callers awaiting that stage, and the run is released once settled.
 test('readiness failures reach callers and are released when the run finishes', async () => {
   const coordinate = createBootstrapRequestCoordinator<string>();
   const ready = deferred<string>();
@@ -150,14 +158,14 @@ test('readiness failures reach callers and are released when the run finishes', 
   complete.reject(new Error('policy unavailable'));
   await Promise.all([tradingFailure, completeFailure]);
 
-  // A fresh load works again.
+  // Verify the next call after failure starts a fresh run and succeeds.
   assert.equal(await coordinate('account:1:credentials:1', 'trading', () => ({
     ready: Promise.resolve('recovered'), complete: Promise.resolve('recovered'),
   })), 'recovered');
 });
 
-// TEST 7: if "ready" fails but nobody waits for it, there is no
-// "unhandled error" warning.
+// TEST 7: When a caller only awaits `'complete'` and `ready` rejects, `ready`'s rejection is attached
+// internally so Node/React Native never emits an unhandled rejection warning.
 test('a complete-only caller does not leave a readiness rejection unhandled', async () => {
   const coordinate = createBootstrapRequestCoordinator<string>();
   assert.equal(await coordinate('account:1:credentials:1', 'complete', () => ({
@@ -166,8 +174,7 @@ test('a complete-only caller does not leave a readiness rejection unhandled', as
   })), 'completed with failed snapshot');
 });
 
-// TEST 8: if starting a load throws an error straight away, nothing is
-// remembered and the next call can start a load.
+// TEST 8: If `start()` throws synchronously, no stale entry is left in `inFlight` and the error is returned as a rejected promise.
 test('synchronous startup errors do not leave an in-flight entry', async () => {
   const coordinate = createBootstrapRequestCoordinator<string>();
   await assert.rejects(coordinate('account:1:credentials:1', 'trading', () => {

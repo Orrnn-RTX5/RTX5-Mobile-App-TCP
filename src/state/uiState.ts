@@ -1,88 +1,110 @@
-/**
- * Core module: uiState.ts
- */
+// ============================================================================
+// FILE: src/state/uiState.ts
+// WHAT THIS FILE DOES:
+//   Defines the global `useUIState` Zustand store for ephemeral, non-persisted
+//   UI coordination state across the app: navigation drawer visibility, chart
+//   fullscreen mode, global search active state, chart inline text input and
+//   Android keyboard tab-bar lift, one-shot chart drawing tool and viewport
+//   commands, and global + feature-scoped `ActionSheet` bottom sheets with
+//   background layout pre-warming.
+//
+// WHAT THIS DOES IN THE UI:
+//   - Controls opening/closing the main left navigation drawer (`sidebarOpen`).
+//   - Expands/collapses the Chart screen to fullscreen (`isChartFullscreen`).
+//   - Tracks global search mode (`isSearchActive`) and Chart inline text-entry
+//     keyboard avoidance (`isChartInlineInputActive`, `chartTabBarKeyboardLift`).
+//   - Hands off selected drawing tools (`pendingChartDrawingTool`) and viewport
+//     commands (`pendingChartCommand`: scroll to last bar / reset vertical scale)
+//     from sub-screens back to the interactive Chart WebView.
+//   - Powers every bottom ActionSheet menu across `quotes`, `chart`, `trade`,
+//     `history`, `settingsAccounts`, and `settingsBrokerDetail` with zero-delay
+//     preloaded measurement (`preloadedScopedActionSheets`) and monotonic open
+//     revisions (`actionSheetOpenRevision`).
+// ============================================================================
 
 import React from 'react';
 import type { TextStyle } from 'react-native';
 import { create } from 'zustand';
 import type { ChartDrawingKind } from '../features/chart/drawingPersistence';
 
+// UI: One-shot chart viewport adjustment commands queued from chart menus/sub-screens.
 export type PendingChartCommand = 'scrollToLastBar' | 'resetVerticalScale';
 
-/** Represents a single interactive button in an ActionSheet */
+/** UI: Represents a single interactive button row in an ActionSheet */
 type ActionSheetAction = {
-  /** Display label for the button */
+  /** UI: Display label for the button */
   label: string;
-  /** Optional secondary line below the main label */
+  /** UI: Optional secondary line below the main label */
   subtitle?: string;
-  /** If true, styles the current choice with the active brand color */
+  /** UI: If true, styles the current choice with the active brand color */
   selected?: boolean;
-  /** If true, renders text like a disabled row while keeping the action tappable */
+  /** UI: If true, renders text like a disabled row while keeping the action tappable */
   muted?: boolean;
-  /** If true, styles the button as a destructive/danger action */
+  /** UI: If true, styles the button as a destructive/danger action */
   danger?: boolean;
-  /** Optional override for the primary label color */
+  /** UI: Optional override for the primary label color */
   textColor?: string;
-  /** Optional override for the primary label font weight */
+  /** UI: Optional override for the primary label font weight */
   textFontWeight?: TextStyle['fontWeight'];
-  /** If true, the action appears greyed-out and is not interactive */
+  /** UI: If true, the action appears greyed-out and is not interactive */
   disabled?: boolean;
-  /** If true, fires on press-in for tiny non-scroll action groups */
+  /** UI: If true, fires on press-in for tiny non-scroll action groups */
   activateOnPressIn?: boolean;
-  /** Let a retained destination paint before React reconciles the hidden sheet. */
+  /** UI: Let a retained destination paint before React reconciles the hidden sheet. */
   deferCloseCommitForVisualHandoff?: boolean;
-  /** Callback fired when the user taps this action */
+  /** UI: Callback fired when the user taps this action */
   onPress?: () => void;
-  /** Optional leading icon element */
+  /** UI: Optional leading icon element */
   icon?: React.ReactNode;
 };
 
-/** Configuration object for triggering the global ActionSheet component */
+/** UI: Configuration object for triggering the global or scoped ActionSheet component */
 export type ActionSheetConfig = {
-  /** Optional title to display at the top of the sheet */
+  /** UI: Optional title to display at the top of the sheet */
   title?: string;
-  /** Optional title alignment override for sheets that need centered headers */
+  /** UI: Optional title alignment override for sheets that need centered headers */
   titleAlign?: 'left' | 'center';
-  /** Use compact text sizing for dense picker rows */
+  /** UI: Use compact text sizing for dense picker rows */
   compactText?: boolean;
-  /** Optional visual treatment for feature-specific native parity sheets */
+  /** UI: Optional visual treatment for feature-specific native parity sheets */
   presentation?: 'default' | 'mt5Plain' | 'mt5TimeframeGrid';
-  /** Keep leading action icons visible even in plain presentations */
+  /** UI: Keep leading action icons visible even in plain presentations */
   showActionIcons?: boolean;
-  /** For long sheets, mount only the opening viewport and render more rows while scrolling. */
+  /** UI: For long sheets, mount only the opening viewport and render more rows while scrolling. */
   deferOffscreenActions?: boolean;
-  /** Optional cap for how many fixed-height action rows are visible at once. */
+  /** UI: Optional cap for how many fixed-height action rows are visible at once. */
   maximumVisibleActionRows?: number;
-  /** List of buttons to render */
+  /** UI: List of buttons to render */
   actions: ActionSheetAction[];
-  /** Enable search filtering in the sheet */
+  /** UI: Enable search filtering in the sheet */
   searchable?: boolean;
-  /** Optional placeholder for searchable sheets */
+  /** UI: Optional placeholder for searchable sheets */
   searchPlaceholder?: string;
-  /** Sheet sizing detent */
+  /** UI: Sheet sizing detent */
   detent?: 'auto' | 'adaptive' | 'large';
-  /** Minimum distance from the top of the screen */
+  /** UI: Minimum distance from the top of the screen */
   minimumTopInset?: number;
-  /** If true, mounts the sheet visible immediately without the entry delay */
+  /** UI: If true, mounts the sheet visible immediately without the entry delay */
   instantOpen?: boolean;
-  /** Optional entry motion; MT5 slide keeps first-pixel response immediate while animating native values. */
+  /** UI: Optional entry motion; MT5 slide keeps first-pixel response immediate while animating native values. */
   entryMotion?: 'instant' | 'mt5Slide' | 'standard';
-  /** Hide the retained host synchronously on close without changing the entry animation. */
+  /** UI: Hide the retained host synchronously on close without changing the entry animation. */
   immediateHostHideOnClose?: boolean;
-  /** Opaque identity used to reveal an exact retained sheet before React adopts visibility. */
+  /** UI: Opaque identity used to reveal an exact retained sheet before React adopts visibility. */
   visualKey?: string;
-  /** If true, defers action execution until after sheet dismiss animation */
+  /** UI: If true, defers action execution until after sheet dismiss animation */
   runActionAfterClose?: boolean;
-  /** Android keyboard avoidance mode for searchable sheets */
+  /** UI: Android keyboard avoidance mode for searchable sheets */
   androidKeyboardAvoidance?: 'event' | 'resize';
   /**
-   * Opt-in for fixed-height searchable lists such as Symbol Picker and Drawing
+   * UI: Opt-in for fixed-height searchable lists such as Symbol Picker and Drawing
    * Tools. The search box and top results stay put while the keyboard overlays
    * the lower part of the list. Other sheets keep their existing avoidance.
    */
   keepFullHeightOnKeyboard?: boolean;
 };
 
+// UI: Feature scopes that own independent ActionSheet slots in the shared sheet host.
 export type ActionSheetScope =
   | 'quotes'
   | 'chart'
@@ -90,8 +112,10 @@ export type ActionSheetScope =
   | 'history'
   | 'settingsAccounts'
   | 'settingsBrokerDetail';
+// Map of each `ActionSheetScope` to its currently active or preloaded `ActionSheetConfig`.
 type ScopedActionSheetState = Record<ActionSheetScope, ActionSheetConfig | null>;
 
+// Ordered list of all supported feature ActionSheet scopes.
 const ACTION_SHEET_SCOPES: ActionSheetScope[] = [
   'quotes',
   'chart',
@@ -101,6 +125,7 @@ const ACTION_SHEET_SCOPES: ActionSheetScope[] = [
   'settingsBrokerDetail',
 ];
 
+// Creates a fresh `ScopedActionSheetState` record with all scopes set to `null`.
 const createEmptyScopedActionSheets = (): ScopedActionSheetState => ({
   quotes: null,
   chart: null,
@@ -110,13 +135,16 @@ const createEmptyScopedActionSheets = (): ScopedActionSheetState => ({
   settingsBrokerDetail: null,
 });
 
+// Returns `true` if at least one feature scope currently holds a non-null `ActionSheetConfig`.
 const hasScopedActionSheet = (sheets: ScopedActionSheetState) =>
   ACTION_SHEET_SCOPES.some((scope) => sheets[scope] !== null);
 
+// Ensures `instantOpen: true` is set on the config while preserving object reference if already `true`.
 const withInstantActionSheetOpen = (config: ActionSheetConfig): ActionSheetConfig => (
   config.instantOpen === true ? config : { ...config, instantOpen: true }
 );
 
+// Updates `sheets[scope]` with `instantOpen: true`, returning `sheets` unchanged if the exact reference is already held.
 const openScopedActionSheet = (
   sheets: ScopedActionSheetState,
   scope: ActionSheetScope,
@@ -129,6 +157,7 @@ const openScopedActionSheet = (
   return sheets[scope] === nextConfig ? sheets : { ...sheets, [scope]: nextConfig };
 };
 
+// Clears `sheets[scope]` to `null`, preserving object identity if already `null`.
 const hideScopedActionSheetState = (
   sheets: ScopedActionSheetState,
   scope: ActionSheetScope,
@@ -136,6 +165,7 @@ const hideScopedActionSheetState = (
   sheets[scope] === null ? sheets : { ...sheets, [scope]: null }
 );
 
+// Closes the active sheet for `scope` while retaining `actionSheetScope` if a preloaded config exists for that scope.
 const closeScopedActionSheet = (
   state: {
     actionSheetScope: ActionSheetScope | null;
@@ -148,6 +178,7 @@ const closeScopedActionSheet = (
   const nextScope = state.actionSheetScope === scope
     ? (state.preloadedScopedActionSheets[scope] ? scope : null)
     : state.actionSheetScope;
+  // Return original `state` if nothing changed to prevent unnecessary React re-renders.
   if (nextSheets === state.scopedActionSheets && nextScope === state.actionSheetScope) {
     return state;
   }
@@ -162,69 +193,85 @@ const closeScopedActionSheet = (
  * Zustand interface for ephemereal, pure UI states that don't need persistence.
  */
 type UIState = {
-  /** Controls visibility of the main app sidebar/drawer */
+  /** UI: Controls visibility of the main app sidebar/drawer */
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
 
-  /** Controls whether the chart view is expanded to conceal the trade panels */
+  /** UI: Controls whether the chart view is expanded to conceal the trade panels */
   isChartFullscreen: boolean;
   setChartFullscreen: (open: boolean) => void;
 
-  /** Tracks if a global search modal/input is active */
+  /** UI: Tracks if a global search modal/input is active */
   isSearchActive: boolean;
   setSearchActive: (active: boolean) => void;
 
-  /** Tracks whether the chart is running an inline text-entry flow */
+  /** UI: Tracks whether the chart is running an inline text-entry flow */
   isChartInlineInputActive: boolean;
   setChartInlineInputActive: (active: boolean) => void;
 
-  /** Lifts the chart tab bar above Android keyboards when the host app does not resize */
+  /** UI: Lifts the chart tab bar above Android keyboards when the host app does not resize */
   chartTabBarKeyboardLift: number;
   setChartTabBarKeyboardLift: (height: number) => void;
 
-  /** Tool selection requested from the objects screen and consumed by the chart */
+  /** UI: Tool selection requested from the objects screen and consumed by the chart */
   pendingChartDrawingTool: ChartDrawingKind | null;
   queueChartDrawingTool: (tool: ChartDrawingKind) => void;
   clearPendingChartDrawingTool: () => void;
 
-  /** One-shot chart viewport command requested from another chart screen. */
+  /** UI: One-shot chart viewport command requested from another chart screen. */
   pendingChartCommand: PendingChartCommand | null;
   queueChartCommand: (command: PendingChartCommand) => void;
   clearPendingChartCommand: () => void;
 
-  /** Current active action sheet config. Null means closed. */
+  /** UI: Current active action sheet config. Null means closed. */
   actionSheet: ActionSheetConfig | null;
-  /** Identifies each open request, including a batched close/reopen of the same config. */
+  /** UI: Identifies each open request, including a batched close/reopen of the same config. */
   actionSheetOpenRevision: number;
-  /** Action sheet config to render invisibly in the background to pre-warm the layout engine */
+  /** UI: Action sheet config to render invisibly in the background to pre-warm the layout engine */
   preloadedActionSheet: ActionSheetConfig | null;
-  /** Independent action sheet configs for feature-owned dropdowns. */
+  /** UI: Independent action sheet configs for feature-owned dropdowns. */
   scopedActionSheets: ScopedActionSheetState;
-  /** Feature-owned preloaded configs for local dropdown warmup. */
+  /** UI: Feature-owned preloaded configs for local dropdown warmup. */
   preloadedScopedActionSheets: ScopedActionSheetState;
-  /** Scope currently rendered by the shared host. */
+  /** UI: Scope currently rendered by the shared host. */
   actionSheetScope: ActionSheetScope | null;
-  /** Opens the global action sheet with the provided config */
+  /** UI: Opens the global action sheet with the provided config */
   showActionSheet: (config: ActionSheetConfig) => void;
-  /** Pre-loads a config into the hidden action sheet to trigger Native UI measurement */
+  /** UI: Pre-loads a config into the hidden action sheet to trigger Native UI measurement */
   preloadActionSheet: (config: ActionSheetConfig) => void;
-  /** Closes/hides the active action sheet */
+  /** UI: Closes/hides the active action sheet */
   hideActionSheet: () => void;
+  /** UI: Opens a scoped action sheet for a specific feature screen */
   showScopedActionSheet: (scope: ActionSheetScope, config: ActionSheetConfig) => void;
+  /** UI: Pre-warms a scoped action sheet invisibly in the shared host */
   preloadScopedActionSheet: (scope: ActionSheetScope, config: ActionSheetConfig) => void;
+  /** UI: Closes the scoped action sheet for `scope` */
   hideScopedActionSheet: (scope: ActionSheetScope) => void;
+  /** UI: Convenience opener for the Quotes screen action sheet */
   showQuotesActionSheet: (config: ActionSheetConfig) => void;
+  /** UI: Convenience preloader for the Quotes screen action sheet */
   preloadQuotesActionSheet: (config: ActionSheetConfig) => void;
+  /** UI: Convenience closer for the Quotes screen action sheet */
   hideQuotesActionSheet: () => void;
+  /** UI: Convenience opener for the Chart screen action sheet */
   showChartActionSheet: (config: ActionSheetConfig) => void;
+  /** UI: Convenience closer for the Chart screen action sheet */
   hideChartActionSheet: () => void;
+  /** UI: Convenience opener for the Trade screen action sheet */
   showTradeActionSheet: (config: ActionSheetConfig) => void;
+  /** UI: Convenience closer for the Trade screen action sheet */
   hideTradeActionSheet: () => void;
+  /** UI: Convenience opener for the History screen action sheet */
   showHistoryActionSheet: (config: ActionSheetConfig) => void;
+  /** UI: Convenience closer for the History screen action sheet */
   hideHistoryActionSheet: () => void;
+  /** UI: Convenience opener for the Settings Accounts screen action sheet */
   showAccountsActionSheet: (config: ActionSheetConfig) => void;
+  /** UI: Convenience closer for the Settings Accounts screen action sheet */
   hideAccountsActionSheet: () => void;
+  /** UI: Convenience opener for the Settings Broker Detail screen action sheet */
   showBrokerDetailActionSheet: (config: ActionSheetConfig) => void;
+  /** UI: Convenience closer for the Settings Broker Detail screen action sheet */
   hideBrokerDetailActionSheet: () => void;
 };
 
@@ -233,39 +280,51 @@ type UIState = {
  * State is not persisted between app launches.
  */
 export const useUIState = create<UIState>((set) => ({
+  // UI: Main left navigation drawer starts closed.
   sidebarOpen: false,
+  // UI: Guard against redundant state updates when `sidebarOpen` is already equal to `open`.
   setSidebarOpen: (open) => set((state) => (state.sidebarOpen === open ? state : { sidebarOpen: open })),
 
+  // UI: Chart starts in normal (non-fullscreen) mode.
   isChartFullscreen: false,
   setChartFullscreen: (open) => set({ isChartFullscreen: open }),
 
+  // UI: Global search overlay starts inactive.
   isSearchActive: false,
   setSearchActive: (active) => set({ isSearchActive: active }),
 
+  // UI: Chart inline text editor starts inactive.
   isChartInlineInputActive: false,
   setChartInlineInputActive: (active) => set({ isChartInlineInputActive: active }),
 
+  // UI: Pixel offset lifting the bottom tab bar when the Android keyboard opens over the chart.
   chartTabBarKeyboardLift: 0,
   setChartTabBarKeyboardLift: (height) => set({ chartTabBarKeyboardLift: Math.max(0, Math.round(height)) }),
 
+  // UI: Pending drawing tool queued from the Objects screen for the Chart screen to activate.
   pendingChartDrawingTool: null,
   queueChartDrawingTool: (tool) => set({ pendingChartDrawingTool: tool }),
   clearPendingChartDrawingTool: () => set({ pendingChartDrawingTool: null }),
+  // UI: Pending one-shot chart viewport command (`scrollToLastBar` | `resetVerticalScale`).
   pendingChartCommand: null,
   queueChartCommand: (command) => set({ pendingChartCommand: command }),
   clearPendingChartCommand: () => set({ pendingChartCommand: null }),
 
+  // UI: Shared ActionSheet state and preloaded configurations.
   actionSheet: null,
   actionSheetOpenRevision: 0,
   preloadedActionSheet: null,
   scopedActionSheets: createEmptyScopedActionSheets(),
   preloadedScopedActionSheets: createEmptyScopedActionSheets(),
   actionSheetScope: null,
+  // UI: Opens a global ActionSheet and increments `actionSheetOpenRevision`.
   showActionSheet: (config) => set((state) => ({
     actionSheet: withInstantActionSheetOpen(config),
     actionSheetOpenRevision: state.actionSheetOpenRevision + 1,
   })),
+  // UI: Pre-warms the global ActionSheet invisibly without incrementing `actionSheetOpenRevision`.
   preloadActionSheet: (config) => set({ preloadedActionSheet: withInstantActionSheetOpen(config) }),
+  // UI: Dismisses any active global or scoped ActionSheet while preserving `actionSheetOpenRevision`.
   hideActionSheet: () => set((state) => {
     if (
       state.actionSheet === null &&
@@ -281,12 +340,14 @@ export const useUIState = create<UIState>((set) => ({
       scopedActionSheets: createEmptyScopedActionSheets(),
     };
   }),
+  // UI: Opens a feature-scoped ActionSheet, clears any unscoped sheet, and increments `actionSheetOpenRevision`.
   showScopedActionSheet: (scope, config) => set((state) => ({
     actionSheetOpenRevision: state.actionSheetOpenRevision + 1,
     actionSheet: null,
     actionSheetScope: scope,
     scopedActionSheets: openScopedActionSheet(state.scopedActionSheets, scope, config),
   })),
+  // UI: Preloads a feature-scoped ActionSheet into the hidden host without interrupting an actively open sheet.
   preloadScopedActionSheet: (scope, config) => set((state) => ({
     actionSheetScope: hasScopedActionSheet(state.scopedActionSheets)
       ? (state.actionSheetScope ?? scope)
@@ -297,13 +358,16 @@ export const useUIState = create<UIState>((set) => ({
       config,
     ),
   })),
+  // UI: Closes the active sheet for `scope`.
   hideScopedActionSheet: (scope) => set((state) => closeScopedActionSheet(state, scope)),
+  // UI: Opens the Quotes symbol context menu ActionSheet.
   showQuotesActionSheet: (config) => set((state) => ({
     actionSheetOpenRevision: state.actionSheetOpenRevision + 1,
     actionSheet: null,
     actionSheetScope: 'quotes',
     scopedActionSheets: openScopedActionSheet(state.scopedActionSheets, 'quotes', config),
   })),
+  // UI: Preloads the Quotes symbol context menu ActionSheet for instant first-tap response.
   preloadQuotesActionSheet: (config) => set((state) => ({
     actionSheetScope: hasScopedActionSheet(state.scopedActionSheets)
       ? (state.actionSheetScope ?? 'quotes')
@@ -314,40 +378,51 @@ export const useUIState = create<UIState>((set) => ({
       config,
     ),
   })),
+  // UI: Closes the Quotes symbol context menu ActionSheet.
   hideQuotesActionSheet: () => set((state) => closeScopedActionSheet(state, 'quotes')),
+  // UI: Opens the Chart ActionSheet (Symbol Picker, Drawing Tools, Timeframes, More menu).
   showChartActionSheet: (config) => set((state) => ({
     actionSheetOpenRevision: state.actionSheetOpenRevision + 1,
     actionSheet: null,
     actionSheetScope: 'chart',
     scopedActionSheets: openScopedActionSheet(state.scopedActionSheets, 'chart', config),
   })),
+  // UI: Closes the Chart ActionSheet.
   hideChartActionSheet: () => set((state) => closeScopedActionSheet(state, 'chart')),
+  // UI: Opens the Trade tab ActionSheet (position/order context actions, bulk close menu).
   showTradeActionSheet: (config) => set((state) => ({
     actionSheetOpenRevision: state.actionSheetOpenRevision + 1,
     actionSheet: null,
     actionSheetScope: 'trade',
     scopedActionSheets: openScopedActionSheet(state.scopedActionSheets, 'trade', config),
   })),
+  // UI: Closes the Trade tab ActionSheet.
   hideTradeActionSheet: () => set((state) => closeScopedActionSheet(state, 'trade')),
+  // UI: Opens the History tab ActionSheet (symbol filter, date range filter, sort menu).
   showHistoryActionSheet: (config) => set((state) => ({
     actionSheetOpenRevision: state.actionSheetOpenRevision + 1,
     actionSheet: null,
     actionSheetScope: 'history',
     scopedActionSheets: openScopedActionSheet(state.scopedActionSheets, 'history', config),
   })),
+  // UI: Closes the History tab ActionSheet.
   hideHistoryActionSheet: () => set((state) => closeScopedActionSheet(state, 'history')),
+  // UI: Opens the Settings -> Accounts ActionSheet (account management options).
   showAccountsActionSheet: (config) => set((state) => ({
     actionSheetOpenRevision: state.actionSheetOpenRevision + 1,
     actionSheet: null,
     actionSheetScope: 'settingsAccounts',
     scopedActionSheets: openScopedActionSheet(state.scopedActionSheets, 'settingsAccounts', config),
   })),
+  // UI: Closes the Settings -> Accounts ActionSheet.
   hideAccountsActionSheet: () => set((state) => closeScopedActionSheet(state, 'settingsAccounts')),
+  // UI: Opens the Settings -> Broker Detail ActionSheet.
   showBrokerDetailActionSheet: (config) => set((state) => ({
     actionSheetOpenRevision: state.actionSheetOpenRevision + 1,
     actionSheet: null,
     actionSheetScope: 'settingsBrokerDetail',
     scopedActionSheets: openScopedActionSheet(state.scopedActionSheets, 'settingsBrokerDetail', config),
   })),
+  // UI: Closes the Settings -> Broker Detail ActionSheet.
   hideBrokerDetailActionSheet: () => set((state) => closeScopedActionSheet(state, 'settingsBrokerDetail')),
 }));

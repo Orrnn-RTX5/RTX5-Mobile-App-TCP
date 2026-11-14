@@ -1,16 +1,36 @@
+// ============================================================================
+// FILE: src/domain/candles/core/candleValidator.ts
+// WHAT THIS FILE DOES:
+//   Provides non-mutating geometric and numeric validation for individual
+//   candles (`validateCandle`) and full candle series (`validateCandles`,
+//   `hasCandleValidationProblems`), plus opt-in development diagnostic loggers
+//   (`logCandleSeriesDiagnosticsInDevelopment`, `logInvalidCandleInDevelopment`).
+// ============================================================================
+
+// Import the canonical `Candle` type.
 import type { Candle } from './candleTypes';
 
+// Aggregate counts of structural, ordering, duplication, and gap anomalies found across a candle series.
 export type CandleValidationSummary = {
+  // Total number of candidate candle items inspected.
   total: number;
+  // Number of candles whose OHLC values violate `low <= open/close <= high` or `time <= 0`.
   invalidOhlc: number;
+  // Number of candles sharing an identical `time` with an earlier candle in the array.
   duplicateTimes: number;
+  // Number of candles whose `time` is strictly less than the immediately preceding valid candle's `time`.
   unsorted: number;
+  // Number of candles missing a finite numeric `time`, `open`, `high`, `low`, `close`, or having a non-finite `volume`.
   invalidNumbers: number;
+  // Number of adjacent candle pairs separated by more than `1.5 * expectedGapSeconds`.
   suspiciousGaps: number;
+  // Minimum valid `time` observed in the series, or `null` if none.
   firstTime: number | null;
+  // Maximum valid `time` observed in the series, or `null` if none.
   lastTime: number | null;
 };
 
+// Optional metadata describing the caller, symbol, timeframe, and subscription context for diagnostic logs.
 export type CandleValidationContext = {
   symbol?: string;
   timeframe?: string;
@@ -23,6 +43,7 @@ export type CandleValidationContext = {
   timeframeSeconds?: number | null;
 };
 
+// Internal structure pairing the normalized `CandleValidationContext` with the resolved `expectedGapSeconds`.
 type ResolvedValidationContext = {
   context: CandleValidationContext;
   expectedGapSeconds: number | null;
@@ -49,10 +70,12 @@ const isFiniteNumber = (value: unknown): value is number =>
 export const validateCandle = (
   candle: Pick<Candle, 'time' | 'open' | 'high' | 'low' | 'close'> | null | undefined,
 ): candle is Candle => {
+  // Reject null or undefined inputs immediately.
   if (!candle) {
     return false;
   }
 
+  // Verify finite numbers, positive timestamp, and valid OHLC envelope bounds.
   return (
     isFiniteNumber(candle.time) &&
     candle.time > 0 &&
@@ -69,6 +92,7 @@ export const validateCandle = (
   );
 };
 
+// Returns `true` if `candle` is null/undefined or has a non-finite required numeric field (`time`, `open`, `high`, `low`, `close`, or defined `volume`).
 const hasInvalidRequiredNumber = (
   candle: Partial<Pick<Candle, 'time' | 'open' | 'high' | 'low' | 'close' | 'volume'>> | null | undefined,
 ): boolean => {
@@ -86,6 +110,7 @@ const hasInvalidRequiredNumber = (
   );
 };
 
+// Returns `true` if a numerically finite candle violates `time > 0` or the OHLC envelope invariants.
 const hasInvalidOhlcRange = (
   candle: Pick<Candle, 'time' | 'open' | 'high' | 'low' | 'close'>,
 ): boolean => (
@@ -98,6 +123,7 @@ const hasInvalidOhlcRange = (
   candle.low > candle.high
 );
 
+// Converts a timeframe duration supplied in either milliseconds (`>= 1000`) or seconds (`< 1000`) into seconds, or `null` if non-positive.
 const normalizeExpectedGapSeconds = (timeframeMsOrSeconds?: number | null): number | null => {
   if (!isFiniteNumber(timeframeMsOrSeconds) || timeframeMsOrSeconds <= 0) {
     return null;
@@ -108,11 +134,13 @@ const normalizeExpectedGapSeconds = (timeframeMsOrSeconds?: number | null): numb
     : timeframeMsOrSeconds;
 };
 
+// Normalizes overloaded validation arguments (`number | CandleValidationContext | null`, `symbol`, `timeframe`) into a `ResolvedValidationContext`.
 const resolveValidationContext = (
   timeframeOrContext?: number | CandleValidationContext | null,
   symbol?: string,
   timeframe?: string,
 ): ResolvedValidationContext => {
+  // When a context object is provided, extract `timeframeSeconds` (or `timeframeMs`) and merge explicit `symbol`/`timeframe` overrides.
   if (typeof timeframeOrContext === 'object' && timeframeOrContext !== null) {
     const timeframeSeconds =
       normalizeExpectedGapSeconds(timeframeOrContext.timeframeSeconds) ??
@@ -127,6 +155,7 @@ const resolveValidationContext = (
     };
   }
 
+  // When a numeric duration (or null/undefined) is provided, wrap `symbol` and `timeframe` into a fresh context object.
   return {
     context: {
       ...(symbol ? { symbol } : {}),
@@ -136,6 +165,7 @@ const resolveValidationContext = (
   };
 };
 
+// Detailed diagnostic record describing a single validation anomaly at a specific array index.
 type CandleValidationIssue = {
   issue: string;
   index: number;
@@ -145,11 +175,13 @@ type CandleValidationIssue = {
   next?: Partial<Candle> | null | undefined;
 };
 
+// Collects detailed per-index `CandleValidationIssue` objects for development diagnostic logging.
 const collectValidationIssues = (
   candles: readonly Partial<Candle>[],
   expectedGapSeconds: number | null,
 ): CandleValidationIssue[] => {
   const issues: CandleValidationIssue[] = [];
+  // Tracks the first index at which each timestamp was seen to report duplicates.
   const seenTimes = new Map<number, number>();
   let previousTime: number | null = null;
 
@@ -158,6 +190,7 @@ const collectValidationIssues = (
     const previous = index > 0 ? candles[index - 1] : undefined;
     const next = index + 1 < candles.length ? candles[index + 1] : undefined;
 
+    // Check 1: Missing or non-finite numeric fields.
     if (hasInvalidRequiredNumber(candle)) {
       issues.push({
         issue: 'invalid_numbers',
@@ -171,6 +204,7 @@ const collectValidationIssues = (
     }
 
     const typed = candle as Candle;
+    // Check 2: Geometric OHLC bounds (`high < low`, `high < open`, etc.) or non-positive time.
     if (hasInvalidOhlcRange(typed)) {
       issues.push({
         issue: 'invalid_ohlc',
@@ -182,6 +216,7 @@ const collectValidationIssues = (
       });
     }
 
+    // Check 3: Duplicate bucket timestamp.
     const firstSeenIndex = seenTimes.get(typed.time);
     if (firstSeenIndex !== undefined) {
       issues.push({
@@ -195,6 +230,7 @@ const collectValidationIssues = (
     }
     seenTimes.set(typed.time, index);
 
+    // Check 4: Out-of-order timestamps (`unsorted`) or gaps exceeding `1.5 * expectedGapSeconds` (`suspicious_gap`).
     if (previousTime !== null) {
       if (typed.time < previousTime) {
         issues.push({
@@ -239,10 +275,12 @@ export const validateCandles = (
   symbol?: string,
   timeframe?: string,
 ): CandleValidationSummary => {
+  // Normalize null/undefined input to an empty array.
   const input = Array.isArray(candles) ? candles : [];
   const seenTimes = new Set<number>();
   const { expectedGapSeconds } = resolveValidationContext(timeframeOrContext, symbol, timeframe);
 
+  // Initialize anomaly counters and min/max timestamp trackers.
   let invalidNumbers = 0;
   let invalidOhlc = 0;
   let duplicateTimes = 0;
@@ -252,6 +290,7 @@ export const validateCandles = (
   let firstTime: number | null = null;
   let lastTime: number | null = null;
 
+  // Single pass over `input` to accumulate validation metrics.
   for (const candle of input) {
     if (hasInvalidRequiredNumber(candle)) {
       invalidNumbers += 1;
@@ -280,6 +319,7 @@ export const validateCandles = (
     }
     previousTime = typed.time;
 
+    // Update earliest and latest valid timestamps observed.
     firstTime = firstTime === null ? typed.time : Math.min(firstTime, typed.time);
     lastTime = lastTime === null ? typed.time : Math.max(lastTime, typed.time);
   }
@@ -296,23 +336,27 @@ export const validateCandles = (
   };
 };
 
+// Returns `true` if the summary contains any structural, numeric, duplicate, or ordering errors (excluding `suspiciousGaps`, which can occur over weekends/holidays).
 export const hasCandleValidationProblems = (summary: CandleValidationSummary): boolean =>
   summary.invalidOhlc > 0 ||
   summary.duplicateTimes > 0 ||
   summary.unsorted > 0 ||
   summary.invalidNumbers > 0;
 
+// Checks whether development candle stream diagnostic logging is enabled via `__DEV__` and `EXPO_PUBLIC_DEBUG_CANDLE_STREAM=true`.
 const shouldLogCandleSeriesDebug = (): boolean =>
   typeof __DEV__ !== 'undefined' &&
   __DEV__ &&
   typeof process !== 'undefined' &&
   process.env.EXPO_PUBLIC_DEBUG_CANDLE_STREAM === 'true';
 
+// Checks whether tabular printing of the last 20 candles is enabled via `EXPO_PUBLIC_DEBUG_CANDLE_TABLE=true`.
 const shouldPrintCandleSeriesTable = (): boolean =>
   shouldLogCandleSeriesDebug() &&
   typeof process !== 'undefined' &&
   process.env.EXPO_PUBLIC_DEBUG_CANDLE_TABLE === 'true';
 
+// Validates `candles`, optionally logs any structural or gap issues in dev mode, and returns the `CandleValidationSummary`.
 export const logCandleSeriesDiagnosticsInDevelopment = (
   label: string,
   candles: readonly Partial<Candle>[],
@@ -320,12 +364,15 @@ export const logCandleSeriesDiagnosticsInDevelopment = (
   symbol?: string,
   timeframe?: string,
 ): CandleValidationSummary => {
+  // Resolve context metadata and compute the validation summary.
   const { context, expectedGapSeconds } = resolveValidationContext(timeframeOrContext, symbol, timeframe);
   const summary = validateCandles(candles, context);
+  // Skip console output unless dev candle debugging is explicitly enabled.
   if (!shouldLogCandleSeriesDebug()) {
     return summary;
   }
 
+  // Log the summary and up to 20 specific issues when problems or suspicious gaps are present.
   if (hasCandleValidationProblems(summary) || summary.suspiciousGaps > 0) {
     console.log('[candles] series validation', {
       label,
@@ -339,6 +386,7 @@ export const logCandleSeriesDiagnosticsInDevelopment = (
     });
   }
 
+  // Optionally print the most recent 20 candles as a table when `EXPO_PUBLIC_DEBUG_CANDLE_TABLE=true`.
   if (shouldPrintCandleSeriesTable() && candles.length > 0) {
     console.table(
       candles.slice(-20).map((candle) => ({

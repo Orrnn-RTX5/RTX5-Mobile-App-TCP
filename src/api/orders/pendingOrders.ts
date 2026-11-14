@@ -30,8 +30,11 @@
 // Session helpers: take a snapshot ("owner stamp") of the logged-in session, check that this exact
 // session is still active, and the type of the snapshot.
 import {
+  // Captures an immutable snapshot of the currently logged-in broker session.
   captureActiveBrokerSessionOwnerStamp,
+  // Checks whether a captured session snapshot is still the active one.
   isActiveBrokerSessionOwnerStampCurrent,
+  // Type of the immutable broker session snapshot.
   type ActiveBrokerSessionOwnerStamp,
 } from '../../state/activeBrokerSession';
 // apiClient sends a normal HTTPS request to the trading server. It adds the server address and the
@@ -42,10 +45,15 @@ import { apiClient } from '../apiClient';
 // sends a binary order and returns an HTTP-like answer (or null when the fast connection is not
 // available).
 import {
+  // Binary TCP action code for cancelling a pending order.
   BIN_ACTION_CANCEL_PENDING,
+  // Binary TCP action code for modifying a pending order.
   BIN_ACTION_MODIFY_PENDING,
+  // Binary TCP bit-flag indicating that Stop Loss should be cleared.
   BIN_FLAG_CLEAR_SL,
+  // Binary TCP bit-flag indicating that Take Profit should be cleared.
   BIN_FLAG_CLEAR_TP,
+  // Sends a binary TCP order frame and wraps the reply as an HTTP `Response` (or null).
   executeBinaryOrderAsHttpResponse,
 } from '../binaryTcpOrderClient';
 // The error used when the login session changed.

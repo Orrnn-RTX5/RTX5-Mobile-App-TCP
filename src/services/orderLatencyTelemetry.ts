@@ -1,31 +1,35 @@
 // =============================================================================
-// FILE: orderLatencyTelemetry.ts
+// FILE: src/services/orderLatencyTelemetry.ts
 //
-// WHAT IT DOES
-// "Order speed" measurement - a front door for other files.
-// The real work happens in two other places:
-//   - state/orderLatencyTelemetry.ts records how long each step of an order
-//     took (these records are called "samples").
-//   - the Journal model turns those samples into rows of the Journal screen.
-// This file passes those tools on unchanged ("re-export") and adds helpers
-// that decide WHICH SESSION a measurement belongs to, so measurements of
-// different accounts never get mixed.
+// WHAT THIS FILE DOES:
+//   Service-layer facade for recording, scoping, and formatting order execution
+//   latency telemetry:
+//     1. Re-exports the ring-buffer sample store (`getOrderLatencySamples`,
+//        `recordOrderLatencySample`, `subscribeOrderLatencySamples`, `traceIdFor`)
+//        from `../state/orderLatencyTelemetry`.
+//     2. Re-exports the Journal model helpers (`localJournalRow`,
+//        `mergeJournalRows`, `mergeTerminalTradeJournalLogs`,
+//        `scopedPlacementTerminalSamples`, `selectLastTradeLatencyMs`,
+//        `serverTerminalStatus`) from the Journal feature module.
+//     3. Provides `normalizeOrderLatencySessionScope`,
+//        `getOrderLatencySessionScope`, and `formatOrderLatencyMs` so latency
+//        samples are strictly partitioned by `authenticated|account|broker|server`.
 //
-// WORDS USED
-//   latency       = how long something took
-//   session scope = a text label of one session, like
-//                   "authenticated|12345|broker|server"
+// WHAT THIS DOES IN THE UI:
+//   - Feeds the Settings -> Journal screen and trade execution latency displays
+//     with per-session latency rows and formatted millisecond strings (e.g.
+//     `"42 ms"`), ensuring latency logs from one account never appear under
+//     another account.
 // =============================================================================
 
-// Who is logged in right now.
+// Active broker session reader used when no explicit session scope input is passed.
 import { captureActiveBrokerSession } from '../state/activeBrokerSession';
-// Builds the session label used by the Journal, and gets the server name out
-// of a server address.
+// Helpers that build the canonical Journal session scope key and normalize API base URLs.
 import {
   buildJournalSessionScopeKey,
   journalServerUrlFromApiBase,
 } from '../state/journalSessionScope';
-// The real order-speed recorder (the store of samples).
+// Core order-latency sample store functions, constants, and types.
 import {
   ORDER_LATENCY_BUFFER_LIMIT,
   getOrderLatencySamples,
@@ -38,8 +42,7 @@ import {
   type OrderLatencySampleInput,
   type OrderTerminalStatus,
 } from '../state/orderLatencyTelemetry';
-// Journal helpers: format times, build and merge Journal rows, pick the time
-// of the last trade.
+// Journal screen model builders, mergers, latency selectors, and display formatter.
 import {
   formatLatency,
   localJournalRow,
@@ -51,7 +54,7 @@ import {
   type JournalLogEntry,
 } from '../features/settings/JournalScreen/serverJournal/journalModel';
 
-// Pass all of these on unchanged, so other files can import them from here.
+// Re-export all core latency store functions, Journal model helpers, and types for callers across the app.
 export {
   ORDER_LATENCY_BUFFER_LIMIT,
   getOrderLatencySamples,
@@ -72,47 +75,49 @@ export {
   type JournalLogEntry,
 };
 
-// Optional session details a caller can give: broker, server address, account.
+// Optional caller-provided session scope identifiers.
 export interface OrderLatencySessionScopeInput {
   brokerId?: string | null;
   serverUrl?: string | null;
   accountId?: string | number | null;
 }
 
-// Build a session label from the given details. Every part is trimmed;
-// broker and server are made lower-case.
+// Normalizes `input` into a deterministic session scope key (`'anonymous|||'` or `'authenticated|<account>|<broker>|<server>'`).
 export const normalizeOrderLatencySessionScope = (
   input: OrderLatencySessionScopeInput = {},
 ): string => {
-  // Clean up each part.
+  // Normalize `brokerId` to a trimmed lowercase string.
   const broker = String(input.brokerId ?? '').trim().toLowerCase();
+  // Normalize `serverUrl` to its canonical origin/base and lowercase it.
   const server = journalServerUrlFromApiBase(String(input.serverUrl ?? ''))
     .trim()
     .toLowerCase();
+  // Convert `accountId` to a trimmed string (or `''` when null/undefined).
   const account =
     input.accountId === null || input.accountId === undefined
       ? ''
       : String(input.accountId).trim();
-  // Nothing was given: use the "anonymous" label.
+  // Return the anonymous scope sentinel when all three identifiers are empty.
   if (!account && !broker && !server) {
     return 'anonymous|||';
   }
-  // Otherwise: "authenticated|account|broker|server".
+  // Return the composite authenticated scope key.
   return `authenticated|${account}|${broker}|${server}`;
 };
 
-// Get the session label: from the given details if there are any, otherwise
-// from the active session.
+// Resolves the session scope key from explicit `input` when provided, or from the currently active broker session.
 export const getOrderLatencySessionScope = (
   input?: OrderLatencySessionScopeInput,
 ): string => {
+  // If any scope field was explicitly provided by the caller, normalize and use `input`.
   if (input && (input.brokerId || input.serverUrl || input.accountId !== undefined)) {
     return normalizeOrderLatencySessionScope(input);
   }
+  // Otherwise derive the scope key from the active broker session (`'anonymous|||'` when logged out).
   const active = captureActiveBrokerSession();
   return buildJournalSessionScopeKey(active?.session ?? null);
 };
 
-// Turn milliseconds into display text (uses the Journal's formatter).
+// Formats a numeric latency duration in milliseconds into a human-readable UI string via `formatLatency`.
 export const formatOrderLatencyMs = (value?: number | null): string =>
   formatLatency(value);

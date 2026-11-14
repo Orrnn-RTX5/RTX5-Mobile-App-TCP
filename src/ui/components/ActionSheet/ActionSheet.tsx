@@ -1,3 +1,40 @@
+// =============================================================================
+// FILE: src/ui/components/ActionSheet/ActionSheet.tsx
+//
+// What this file does in the UI (in simple words):
+// Renders the app-wide bottom ActionSheet popup overlay used across Quotes,
+// Chart, Trade, History, and Settings.
+//
+// How the UI is structured from outside to inside:
+// 1. Visibility Barrier (`visibilityBarrierRef`):
+//    Full-screen wrapper View whose `opacity` (`1` vs `0`) acts as the final
+//    master switch so a hidden or parked sheet never flashes stale pixels.
+// 2. Overlay & Backdrop (`overlayLayerRef` + `FastPressable` backdrop):
+//    Full-screen transparent container with a soft dimmed backdrop (`rgba(0,0,0,0.28)`
+//    in dark mode, `rgba(0,0,0,0.12)` in light mode). Tapping the backdrop
+//    above the sheet dismisses it (after a 60ms guard against the opening tap).
+// 3. Sheet Host (`KeyboardAvoidingView` on iOS searchable sheets, or `View`):
+//    Bottom-aligns the sheet card (`justifyContent: 'flex-end'`) and handles
+//    keyboard lift or "stay-still" full-height mode (`keepFullHeightOnKeyboard`).
+// 4. Animated Sheet Container (`Reanimated.View` for `mt5Slide`, `Animated.View`
+//    for `standard` / `instant`):
+//    Slides the sheet card vertically (`translateY`) onto and off the screen.
+// 5. Sheet Card (`styles.sheet` / `styles.sheetMt5Plain` / `styles.sheetTimeframeGrid`):
+//    - Chrome Header (`sheetChrome`):
+//      * Optional top drag-handle pill (hidden in MT5 plain/grid presentations)
+//      * Optional localized Title (supports `"Prefix: Suffix"` split styling
+//        and left or center alignment)
+//      * Optional Search Bar (`Ionicons` magnifying glass + `TextInput`)
+//    - Action Body (one of three UI layouts):
+//      * `mt5TimeframeGrid`: 4-column button grid inside a `ScrollView`
+//      * Inline `View`: Direct non-virtualized rows when there are <= 12 simple
+//        actions that fit on screen without scrolling
+//      * Virtualized `FlatList`: Scrollable list for large or searchable action
+//        catalogs (such as Symbol Picker, Drawing Tools, or Country Picker)
+//    - Bottom Keyboard Spacer: Fills any unhandled Android keyboard height below
+//      the sheet card with a matching background color.
+// =============================================================================
+
 /**
  * Global Reusable ActionSheet component.
  *
@@ -5,7 +42,9 @@
  * Highly configurable and typically controlled via the global `useUIState`
  * store rather than local component state.
  */
+// Import React and core hooks for memoized callbacks, lifecycle effects, synchronous layout effects, memoized values, mutable refs, and state.
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+// Import React Native UI primitives, animation APIs, hardware back handler, screen/window dimension hooks, keyboard listeners, and touch event types.
 import {
   Animated,
   BackHandler,
@@ -24,8 +63,11 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+// Import hook to read device safe-area insets (top status bar/notch, bottom home indicator/nav bar, left/right landscape cutouts).
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+// Import Ionicons vector icon set (used to render the magnifying-glass icon inside the search bar).
 import { Ionicons } from '@expo/vector-icons';
+// Import Reanimated UI-thread primitives so MT5 slide animations run 100% on the native UI runtime without JS bridge lag.
 import Reanimated, {
   cancelAnimation as cancelReanimatedAnimation,
   Easing as ReanimatedEasing,
@@ -36,17 +78,25 @@ import Reanimated, {
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
+// Import theme hook and Dark/Light glass color palettes (`GDark`, `GLight`).
 import { useTheme } from '../../theme/useTheme';
 import { GDark, GLight } from '../../theme/glass';
+// Import theme mode hooks so visible sheets react immediately to theme toggles while hidden preloaded sheets defer theme work by 140ms.
 import { useDeferredThemeMode, useThemeMode, useThemeModeState } from '../../../state/themeMode';
+// Import low-latency pressable wrapper used for the backdrop and every action button/row in the sheet.
 import { FastPressable } from '../FastPressable';
+// Import helper that schedules a callback after the current visual frame has been painted by the OS compositor.
 import { scheduleAfterVisualFrame } from '../../../utils/afterVisualFrame';
+// Import lifecycle registrar so the sheet automatically closes and clears touch barriers if the app goes to the background.
 import { registerInteractionLifecycleHandler } from '../../../utils/interactionLifecycle';
+// Import translation hook `t(...)` to localize sheet titles, search placeholders, and action row labels.
 import { useTranslation } from '../../../i18n/useTranslation';
+// Import frame-based dismiss timers that defer post-close actions by 1 or 2 animation frames so closing never stutters.
 import {
   scheduleActionSheetVisualHandoffCloseCommit,
   scheduleDismissSettledAction,
 } from './dismissTimer';
+// Import pure UI geometry helpers for safe-area insets, detent floors, MT5 slide distances, and visibility barrier checks.
 import {
   resolveActionSheetBottomInset,
   resolveActionSheetFloor,
@@ -56,8 +106,11 @@ import {
   resolveActionSheetOpenMeasuredHeight,
   resolveActionSheetVisibilityBarrierOpen,
 } from './layout';
+// Import the 60px subtitle row height constant and the cached Dark/Light StyleSheet factory.
 import { ACTION_SHEET_SUBTITLE_ROW_MIN_HEIGHT, makeActionSheetStyles } from './styles';
+// Import search filtering and React key helpers for searchable action sheets.
 import { actionSheetActionKey, filterActionSheetActions, searchableActionListKey, type FilterableActionSheetAction } from './search';
+// Import retained visual controller helpers that allow pre-mounted sheets to arm on press-in and reveal on release before React renders.
 import {
   acknowledgeRetainedActionSheetVisible,
   cancelRetainedActionSheetPreview,
@@ -68,85 +121,147 @@ import {
   type RetainedActionSheetVisualSnapshot,
 } from './retainedActionSheetVisualController';
 
+// Describes a single interactive row or grid button rendered inside the ActionSheet UI.
 type ActionSheetAction = FilterableActionSheetAction & {
+  // Primary text label displayed on the action row (passed through `t(action.label)` for localization).
   label: string;
+  // Optional secondary description line rendered below `label` in smaller muted text.
   subtitle?: string;
+  // When true, marks this option as the currently active choice (styled as selected/disabled so it cannot be re-picked).
   selected?: boolean;
+  // When true, styles the row text with disabled/muted gray color while keeping the row tappable.
   muted?: boolean;
+  // When true, styles the row in destructive red (e.g., Delete, Close Position).
   danger?: boolean;
+  // Optional custom hex/rgba text color override for the main label when not muted.
   textColor?: string;
+  // Optional custom font weight override for the main label when not muted.
   textFontWeight?: TextStyle['fontWeight'];
+  // When true, disables touch interaction and dims the row in the UI.
   disabled?: boolean;
+  // When true, triggers the action immediately on touch-down (`onPressIn` / `onTouchStart`) instead of waiting for finger release.
   activateOnPressIn?: boolean;
+  // When true, waits 2 visual frames after hiding the native sheet host before committing `onClose()` so a retained destination screen paints first.
   deferCloseCommitForVisualHandoff?: boolean;
+  // Callback executed when the user taps this action row.
   onPress?: () => void;
+  // Optional leading icon component rendered to the left of the label.
   icon?: React.ReactNode;
 };
 
+// Controls how the sheet enters the screen when opened:
+// - `'instant'`: Appears on frame 1 at full opacity (1) and final position (`translateY: 0`).
+// - `'mt5Slide'`: Slides up smoothly from the bottom of the screen on the Reanimated UI thread.
+// - `'standard'`: Short 50ms fade + 12px upward slide using React Native `Animated`.
 type ActionSheetEntryMotion = 'instant' | 'mt5Slide' | 'standard';
 // `fast` is reserved for a dedicated, already-preloaded host; shared sheets
 // keep the default MT5 timing so this option cannot alter them accidentally.
 type ActionSheetMt5SlideMotionProfile = 'default' | 'fast';
 
+// Props accepted by the ActionSheet UI component.
 type ActionSheetProps = {
+  // Whether the ActionSheet should currently be visible on screen.
   visible: boolean;
   /** Forces a fresh opening even when React batches a close/reopen of identical content. */
   openRevision?: number;
+  // Optional header title displayed at the top of the sheet.
   title?: string;
+  // Alignment of the header title (`'left'` for standard MT5 plain sheets, `'center'` when centered).
   titleAlign?: 'left' | 'center';
+  // When true, uses smaller 13px compact typography for dense option lists.
   compactText?: boolean;
+  // Visual presentation style: `'default'` (rounded glass sheet), `'mt5Plain'` (flat MT5 menu), or `'mt5TimeframeGrid'` (4-column grid).
   presentation?: 'default' | 'mt5Plain' | 'mt5TimeframeGrid';
+  // When true, keeps leading `action.icon` elements visible even in `'mt5Plain'` presentation mode.
   showActionIcons?: boolean;
+  // When true, mounts only the initial visible viewport rows on open and renders remaining rows lazily as the user scrolls.
   deferOffscreenActions?: boolean;
+  // Optional cap on how many action rows are visible at once before scrolling kicks in.
   maximumVisibleActionRows?: number;
+  // Array of action items to render inside the sheet.
   actions: ActionSheetAction[];
+  // Callback invoked when the sheet is dismissed (via backdrop tap, hardware back button, or action selection).
   onClose: () => void;
+  // When true, renders a live search input box below the title to filter `actions`.
   searchable?: boolean;
+  // Custom placeholder string for the search input (defaults to `'Search symbol...'`).
   searchPlaceholder?: string;
+  // Controls the sheet's vertical sizing policy: `'auto'` (tight to content), `'adaptive'` (~46-54% screen floor), or `'large'` (~88% screen height).
   detent?: 'auto' | 'adaptive' | 'large';
+  // Minimum space (in px) to keep clear above the sheet at the top of the screen (defaults to 100px).
   minimumTopInset?: number;
+  // When true, skips entry animation unless overridden by `entryMotion`.
   instantOpen?: boolean;
+  // Explicit entry animation style (`'instant'`, `'mt5Slide'`, or `'standard'`).
   entryMotion?: ActionSheetEntryMotion;
   /** Selects MT5 slide timing only; it does not change layout or sheet content. */
   mt5SlideMotionProfile?: ActionSheetMt5SlideMotionProfile;
+  // When true, hides the entire native host immediately on close (`opacity: 0`) instead of running a close animation.
   immediateHostHideOnClose?: boolean;
+  // Unique identifier string connecting this sheet config to `retainedActionSheetVisualController` for instant press-time reveal.
   visualKey?: string;
+  // When true, closes the sheet first and runs `action.onPress` 1 frame later; when false, runs `action.onPress` immediately before closing.
   runActionAfterClose?: boolean;
+  // Android keyboard handling strategy (`'event'` uses `keyboardDidShow` height; `'resize'` relies on OS window resize).
   androidKeyboardAvoidance?: 'event' | 'resize';
+  // When true on a searchable sheet, keeps the sheet pinned at full height so the keyboard overlays the bottom rows instead of shrinking/lifting the sheet.
   keepFullHeightOnKeyboard?: boolean;
 };
 
+// Subset of `ActionSheetProps` cached in `cachedConfigRef` so an outgoing sheet keeps its visual content while animating closed.
 type CachedActionSheetConfig = Pick<
   ActionSheetProps,
   'title' | 'titleAlign' | 'compactText' | 'presentation' | 'showActionIcons' | 'deferOffscreenActions' | 'maximumVisibleActionRows' | 'actions' | 'searchable' | 'searchPlaceholder' | 'detent' | 'minimumTopInset' | 'instantOpen' | 'entryMotion' | 'mt5SlideMotionProfile' | 'immediateHostHideOnClose' | 'visualKey' | 'runActionAfterClose' | 'androidKeyboardAvoidance' | 'keepFullHeightOnKeyboard'
 >;
 
+// Minimum row height (48px) for standard single-line actions in `'default'` presentation.
 const ACTION_SHEET_ROW_MIN_HEIGHT = 48;
+// Minimum row height (47px) for single-line actions in `'mt5Plain'` presentation.
 const ACTION_SHEET_MT5_PLAIN_ROW_MIN_HEIGHT = 47;
+// Extra 8px bottom padding added below the action list in `'mt5Plain'` presentation.
 const ACTION_SHEET_MT5_PLAIN_ACTIONS_BOTTOM_PADDING = 8;
+// Number of columns (4) per row in `'mt5TimeframeGrid'` presentation.
 const ACTION_SHEET_TIMEFRAME_GRID_COLUMNS = 4;
+// Height (40px) of each button row in `'mt5TimeframeGrid'` presentation.
 const ACTION_SHEET_TIMEFRAME_GRID_ROW_HEIGHT = 40;
+// Vertical gap (8px) between rows in `'mt5TimeframeGrid'` presentation.
 const ACTION_SHEET_TIMEFRAME_GRID_ROW_GAP = 8;
+// Total top + bottom padding (8px + 8px = 16px) around the timeframe grid.
 const ACTION_SHEET_TIMEFRAME_GRID_VERTICAL_PADDING = 16;
+// 60ms guard window after opening during which backdrop taps are ignored so the tap that opened the sheet cannot immediately close it.
 const ACTION_SHEET_BACKDROP_OPEN_GUARD_MS = 60;
+// Starting downward offset (12px) for the `'standard'` entry animation.
 const ACTION_SHEET_OPEN_TRANSLATE_Y = 12;
+// Target backdrop opacity (1) for `'instant'` open mode.
 const ACTION_SHEET_INSTANT_OPEN_OPACITY = 1;
+// Target sheet vertical offset (0px) for `'instant'` open mode.
 const ACTION_SHEET_INSTANT_OPEN_TRANSLATE_Y = 0;
+// Backdrop fade-in duration (50ms) for `'standard'` entry motion.
 const ACTION_SHEET_OPEN_OVERLAY_DURATION_MS = 50;
+// Sheet slide-up duration (50ms) for `'standard'` entry motion.
 const ACTION_SHEET_OPEN_SHEET_DURATION_MS = 50;
+// Backdrop fade-in duration (180ms) for `'mt5Slide'` default motion profile.
 const ACTION_SHEET_MT5_OPEN_OVERLAY_DURATION_MS = 180;
+// Sheet slide-up duration (210ms) for `'mt5Slide'` default motion profile.
 const ACTION_SHEET_MT5_OPEN_SHEET_DURATION_MS = 210;
 // The chart symbol picker has its own retained host, so it can use a shorter
 // measured reveal without speeding up every shared ActionSheet destination.
 const ACTION_SHEET_MT5_FAST_OPEN_OVERLAY_DURATION_MS = 100;
 const ACTION_SHEET_MT5_FAST_OPEN_SHEET_DURATION_MS = 140;
+// 18ms (~1 native frame) delay on the UI thread before revealing a swapped MT5 sheet so Android never flashes the previous sheet's final position.
 const ACTION_SHEET_MT5_OPEN_PRIME_DELAY_MS = 18;
+// Backdrop fade-out duration (50ms) when closing a non-MT5 sheet.
 const ACTION_SHEET_CLOSE_OVERLAY_DURATION_MS = 50;
+// Sheet slide-down duration (50ms) when closing a non-MT5 sheet.
 const ACTION_SHEET_CLOSE_SHEET_DURATION_MS = 50;
+// Maximum number of actions (12) that can be rendered inline in a plain `<View>` before switching to a virtualized `<FlatList>`.
 const ACTION_SHEET_INLINE_ACTION_LIMIT = 12;
+// Keep the ActionSheet host mounted in the tree even when closed so subsequent opens skip mount overhead.
 const ACTION_SHEET_KEEP_HOST_MOUNTED = true;
+// Finger movement threshold (10px): if a touch moves more than 10px before release, treat it as a scroll/drag and cancel the row tap.
 const ACTION_SHEET_ROW_PRESS_CANCEL_MOVE_PX = 10;
 
+// Synchronously parks the Reanimated MT5 shared values (`hostOpacity = 0`, `overlayOpacity`, `sheetTranslateY`) on the native UI thread.
 const writeMt5ActionSheetValuesOnUI = (
   hostValue: SharedValue<number>,
   overlayValue: SharedValue<number>,
@@ -171,6 +286,7 @@ const writeMt5ActionSheetValuesOnUI = (
   })(hostValue, overlayValue, sheetValue, opacity, translateY);
 };
 
+// Starts the visual opening animation of the ActionSheet according to `mode` ('instant', 'mt5Slide', or 'standard').
 const startActionSheetEntryAnimation = ({
   mode,
   mt5SlideMotionProfile = 'default',
@@ -190,9 +306,11 @@ const startActionSheetEntryAnimation = ({
   mt5OverlayOpacity?: SharedValue<number>;
   mt5SheetTranslateY?: SharedValue<number>;
 }) => {
+  // Stop any in-flight React Native Animated transitions on the overlay or sheet body.
   overlayOpacity.stopAnimation();
   sheetTranslateY.stopAnimation();
 
+  // In `'instant'` mode, snap the backdrop opacity to 1 and sheet position to 0 immediately with no animation.
   if (mode === 'instant') {
     overlayOpacity.setValue(ACTION_SHEET_INSTANT_OPEN_OPACITY);
     sheetTranslateY.setValue(ACTION_SHEET_INSTANT_OPEN_TRANSLATE_Y);
@@ -209,6 +327,7 @@ const startActionSheetEntryAnimation = ({
   const mt5SheetDurationMs = useFastMt5Slide
     ? ACTION_SHEET_MT5_FAST_OPEN_SHEET_DURATION_MS
     : ACTION_SHEET_MT5_OPEN_SHEET_DURATION_MS;
+  // Primary MT5 path: run the entire slide-up and backdrop fade on the Reanimated native UI thread.
   if (isMt5Slide && mt5HostOpacity && mt5OverlayOpacity && mt5SheetTranslateY) {
     executeOnUIRuntimeSync((
       hostValue: SharedValue<number>,
@@ -262,6 +381,7 @@ const startActionSheetEntryAnimation = ({
     return;
   }
 
+  // Fallback / `'standard'` path: animate `overlayOpacity` (0 -> 1) and `sheetTranslateY` (offset -> 0) in parallel via React Native `Animated`.
   overlayOpacity.setValue(0);
   sheetTranslateY.setValue(isMt5Slide ? mt5TranslateY : ACTION_SHEET_OPEN_TRANSLATE_Y);
   Animated.parallel([
@@ -284,6 +404,7 @@ const startActionSheetEntryAnimation = ({
   ]).start();
 };
 
+// Runs the closing fade-out and downward slide animation for non-MT5 sheets.
 const startActionSheetExitAnimation = ({
   instantOpen,
   overlayOpacity,
@@ -295,6 +416,7 @@ const startActionSheetExitAnimation = ({
   sheetTranslateY: Animated.Value;
   onComplete?: (result: { finished: boolean }) => void;
 }) => {
+  // Instant-open sheets slide down 80px on exit; standard sheets stay at 0 while fading out.
   const closeSheetTranslateY = instantOpen ? 80 : ACTION_SHEET_INSTANT_OPEN_TRANSLATE_Y;
 
   overlayOpacity.stopAnimation();
@@ -321,21 +443,25 @@ const startActionSheetExitAnimation = ({
   });
 };
 
+// Screen coordinate (`pageX`, `pageY`) recorded when a user's finger touches an action row.
 type ActionSheetPressPoint = {
   x: number;
   y: number;
 };
 
+// Tracks the current touch gesture on an action row so dragging/scrolling cancels the tap.
 type ActionSheetPressGesture = {
   start: ActionSheetPressPoint | null;
   cancelled: boolean;
 };
 
+// Extracts the global screen coordinates (`pageX`, `pageY`) from a React Native touch event.
 const getActionSheetPressPoint = (event: GestureResponderEvent): ActionSheetPressPoint => ({
   x: event.nativeEvent.pageX,
   y: event.nativeEvent.pageY,
 });
 
+// Returns `true` if the user's finger moved more than 10px (`ACTION_SHEET_ROW_PRESS_CANCEL_MOVE_PX`) from where it touched down.
 const hasActionSheetPressMovedBeyondThreshold = (
   start: ActionSheetPressPoint,
   end: ActionSheetPressPoint,
@@ -353,6 +479,7 @@ const hasActionSheetPressMovedBeyondThreshold = (
 // overlay above the sheet that's well clear of the system gesture region.
 const TAPPABLE_TOP_DISMISS_MARGIN = 80;
 
+// Style for the outermost full-screen visibility barrier View that wraps the entire ActionSheet.
 const actionSheetHostStyles = StyleSheet.create({
   visibilityBarrier: {
     ...StyleSheet.absoluteFillObject,
@@ -361,6 +488,7 @@ const actionSheetHostStyles = StyleSheet.create({
   },
 });
 
+// Main ActionSheet component rendered either as a global shared host or a feature-scoped bottom sheet.
 export function ActionSheet({
   visible,
   openRevision = 0,
@@ -386,40 +514,59 @@ export function ActionSheet({
   androidKeyboardAvoidance = 'event',
   keepFullHeightOnKeyboard = false,
 }: ActionSheetProps) {
+  // Read device safe-area insets so the sheet avoids the status bar/notch at the top and home indicator at the bottom.
   const insets = useSafeAreaInsets();
+  // Defer theme mode updates by 140ms while the sheet is hidden so background preloads do not steal frames during a theme switch.
   const deferredThemeMode = useDeferredThemeMode(140);
+  // Use the live theme immediately when the sheet is visible on screen, or the deferred theme when hidden.
   const themeMode = useThemeModeState(
     useCallback(
       (state) => (visible ? state.themeMode : deferredThemeMode),
       [deferredThemeMode, visible],
     ),
   );
+  // True when the active UI theme is Dark Mode.
   const isDark = themeMode === 'dark';
+  // Select the Dark (`GDark`) or Light (`GLight`) color token palette.
   const T = isDark ? GDark : GLight;
+  // Retrieve the pre-cached Dark or Light StyleSheet for the ActionSheet UI.
   const styles = useMemo(() => makeActionSheetStyles(T, isDark), [T, isDark]);
+  // Retrieve the translation function `t(...)` for localizing titles, placeholders, and action labels.
   const { t } = useTranslation();
+  // Read the full physical screen height (used for full-height keyboard pinning and fallback height).
   const screenHeight = Dimensions.get('screen').height;
+  // Read live reactive window width, window height, and accessibility font scale.
   const { width: windowWidth, height: windowHeight, fontScale } = useWindowDimensions();
+  // Compute the initial host height before the first `onLayout` pass so frame 1 already has final geometry.
   const initialMeasuredHeight = resolveActionSheetInitialMeasuredHeight({
     instantOpen,
     screenHeight,
     windowHeight,
   });
+  // Tracks whether the sheet's React subtree is mounted (always true when `ACTION_SHEET_KEEP_HOST_MOUNTED` is true).
   const [mounted, setMounted] = useState(ACTION_SHEET_KEEP_HOST_MOUNTED || visible);
+  // Current text typed into the search input box when `searchable={true}`.
   const [query, setQuery] = useState('');
+  // Live height reported by `overlayLayerRef`'s `onLayout` (shrinks on Android when the OS resizes the window for the keyboard).
   const [currentOverlayHeight, setCurrentOverlayHeight] = useState(initialMeasuredHeight);
+  // Live height reported by `sheetHost`'s `onLayout`.
   const [currentSheetHostHeight, setCurrentSheetHostHeight] = useState(initialMeasuredHeight);
+  // Height of the currently visible on-screen software keyboard (in px), minus bottom safe-area inset.
   const [keyboardHeight, setKeyboardHeight] = useState(0);
+  // State counter used to force a synchronous React commit when parking or releasing the MT5 config-swap opacity guard.
   const [, refreshMt5ConfigSwapGuard] = useState(0);
   // Measured height from the host layout. Start from the visible window height
   // so the first frame already has the final sheet geometry.
   const [measuredHeight, setMeasuredHeight] = useState(initialMeasuredHeight);
+  // Resolve the initial entry animation mode on first mount (`'instant'` or `'standard'` unless `entryMotion` is explicitly provided).
   const initialEntryMotion: ActionSheetEntryMotion = entryMotion ?? (
     instantOpen ? 'instant' : 'standard'
   );
+  // React Native `Animated.Value` driving backdrop opacity (0 -> 1) for `'standard'` and `'instant'` sheets.
   const overlayOpacity = useRef(new Animated.Value(
     visible && initialEntryMotion === 'instant' ? 1 : 0,
   )).current;
+  // React Native `Animated.Value` driving vertical sheet position (`translateY`) for `'standard'` and `'instant'` sheets.
   const sheetTranslateY = useRef(new Animated.Value(
     visible && initialEntryMotion === 'instant' ? 0 : 28,
   )).current;
@@ -428,14 +575,18 @@ export function ActionSheet({
   const mt5OverlayOpacity = useSharedValue(0);
   const mt5HostOpacity = useSharedValue(0);
   const mt5SheetTranslateY = useSharedValue(28);
+  // Reanimated UI-thread style for the MT5 dimmed backdrop (`opacity = hostOpacity * overlayOpacity`).
   const mt5BackdropAnimatedStyle = useAnimatedStyle(() => ({
     opacity: mt5HostOpacity.value * mt5OverlayOpacity.value,
   }));
+  // Reanimated UI-thread style for the MT5 sheet card (`opacity = hostOpacity` and vertical `translateY` slide).
   const mt5SheetBodyAnimatedStyle = useAnimatedStyle(() => ({
     opacity: mt5HostOpacity.value,
     transform: [{ translateY: mt5SheetTranslateY.value }],
   }));
+  // Timestamp (`Date.now()`) of when the sheet was most recently opened, used by the 60ms backdrop tap guard.
   const openedAtRef = useRef(visible ? Date.now() : 0);
+  // Holds the last rendered sheet configuration so an outgoing sheet keeps showing its own rows while animating closed.
   const cachedConfigRef = useRef<CachedActionSheetConfig>({
     title,
     titleAlign,
@@ -458,6 +609,7 @@ export function ActionSheet({
     androidKeyboardAvoidance,
     keepFullHeightOnKeyboard,
   });
+  // Package the current render's incoming props into a config object.
   const incomingConfig: CachedActionSheetConfig = {
     title,
     titleAlign,
@@ -480,18 +632,25 @@ export function ActionSheet({
     androidKeyboardAvoidance,
     keepFullHeightOnKeyboard,
   };
+  // True when the caller passed non-empty sheet content (either actions, a title, or search config).
   const hasIncomingConfig =
     actions.length > 0 ||
     Boolean(title) ||
     Boolean(searchable) ||
     Boolean(searchPlaceholder) ||
     minimumTopInset !== undefined;
+  // Tracks `visible` from the previous render so we can detect open/close transitions.
   const prevVisibleRef = useRef(visible);
+  // Tracks `openRevision` from the previous render so batched close+reopen of the same menu still triggers a fresh open.
   const prevOpenRevisionRef = useRef(openRevision);
+  // True while a non-MT5 exit animation is still sliding/fading off screen.
   const closeAnimationRunningRef = useRef(false);
+  // State counter incremented when a close finishes so the hidden host adopts any newly preloaded config.
   const [, refreshHiddenConfig] = useState(0);
+  // True when `visible` flipped or when `openRevision` incremented while `visible` is true.
   const visibilityChanged = visible !== prevVisibleRef.current
     || (visible && openRevision !== prevOpenRevisionRef.current);
+  // True on the exact render where `visible` transitions from `true` to `false`.
   const isStartingClose = visibilityChanged && !visible;
 
   // Keep the outgoing rows mounted until their close animation is fully
@@ -508,10 +667,12 @@ export function ActionSheet({
     cachedConfigRef.current = incomingConfig;
   }
 
+  // Unpack all active UI configuration properties from `activeConfig` so the rendered sheet stays consistent during transitions.
   const activeTitle = activeConfig.title;
   const activeTitleAlign = activeConfig.titleAlign;
   const activeCompactText = activeConfig.compactText ?? false;
   const activePresentation = activeConfig.presentation ?? 'default';
+  // True when using an MT5 presentation where the backdrop scrim is rendered as a separate sibling layer so the sheet card stays 100% opaque.
   const activeUsesTransparentMt5Host =
     activePresentation === 'mt5Plain' || activePresentation === 'mt5TimeframeGrid';
   const activeShowActionIcons = activeConfig.showActionIcons ?? false;
@@ -539,15 +700,22 @@ export function ActionSheet({
   // without estimating from every action in a virtualized list.
   const mt5EntryTranslateYRef = useRef(160);
 
+  // Holds a deferred `action.onPress` callback when `runActionAfterClose={true}` waits for the sheet to close first.
   const pendingActionRef = useRef<(() => void) | null>(null);
+  // Holds the cancel function for any scheduled post-dismiss or visual-handoff frame timer.
   const pendingActionCancelRef = useRef<(() => void) | null>(null);
+  // Tracks whether `overlayLayerRef` has fired `onLayout` at least once during the current open cycle.
   const hasMeasuredOverlayRef = useRef(false);
+  // Tracks the active finger press start point and whether movement/scrolling cancelled the row tap.
   const actionPressGestureRef = useRef<ActionSheetPressGesture>({
     start: null,
     cancelled: false,
   });
+  // Ref to the virtualized `FlatList` so we can reset scroll offset to `0` on search or close.
   const actionListRef = useRef<FlatList<ActionSheetAction>>(null);
+  // Ref to the search `TextInput` so we can programmatically blur it when hiding a retained sheet.
   const searchInputRef = useRef<TextInput>(null);
+  // Updates the search query and immediately scrolls a deferred virtualized list back to the top match.
   const handleSearchQueryChange = useCallback((nextQuery: string) => {
     if (activeDeferOffscreenActions) {
       // A filtered virtualized list must begin at its first match. Reset before
@@ -563,24 +731,41 @@ export function ActionSheet({
       actionListRef.current?.scrollToOffset({ offset: 0, animated: false });
     }
   }, [query, visible, activeSearchable, activeDeferOffscreenActions]);
+  // Ref to the inner `Animated.View` overlay container.
   const overlayLayerRef = useRef<View>(null);
+  // Ref to the outermost full-screen visibility barrier `View`.
   const visibilityBarrierRef = useRef<View>(null);
+  // Ref to the animated sheet body container `View`.
   const sheetBodyRef = useRef<View>(null);
+  // Stores the last measured pixel height of the sheet body from `handleSheetBodyLayout`.
   const measuredSheetBodyHeightRef = useRef(0);
+  // True when the native host was hidden imperatively via `setNativeProps({ style: { opacity: 0 } })`.
   const hostHiddenImperativelyRef = useRef(false);
+  // Tracks which retained gesture `{ revision, visualKey }` currently owns the visible native sheet before React catches up.
   const retainedVisualOwnerRef = useRef<{ revision: number; visualKey: string } | null>(null);
+  // Records the `visualKey` that React just adopted from the retained controller so the passive effect doesn't restart its animation.
   const retainedAdoptionVisualKeyRef = useRef<string | null>(null);
+  // Prevents the entry animation from running more than once per open transition.
   const entryAnimationStartedForOpenRef = useRef(false);
+  // Marks that an MT5 sheet was already hidden synchronously by `hideMt5ActionSheetNow`.
   const mt5DismissCompletedRef = useRef(false);
+  // Cancel function for the first visual frame of a two-frame parked MT5 config-swap reveal.
   const mt5ConfigSwapRevealCancelRef = useRef<(() => void) | null>(null);
+  // Cancel function for the second visual frame (entry animation start) of a parked MT5 config-swap reveal.
   const mt5ConfigSwapAnimationCancelRef = useRef<(() => void) | null>(null);
+  // True while a parked MT5 config swap is waiting for its two-frame visual release.
   const mt5ConfigSwapAnimationPendingRef = useRef(false);
+  // True while the MT5 parent overlay is held at `opacity: 0` during a config swap so replacement rows cannot flash.
   const mt5ConfigSwapHostParkedRef = useRef(false);
+  // Mirrors the latest `visible` prop in a ref so asynchronous frame callbacks can check live visibility.
   const reactVisibleRef = useRef(visible);
+  // Mirrors the latest `activeVisualKey` in a ref for synchronous checks inside controller callbacks.
   const activeVisualKeyRef = useRef(activeVisualKey);
+  // True when `retainedActionSheetVisualController` has already started the MT5 slide animation for the current `activeVisualKey`.
   const retainedMt5RevealInFlight =
     activeEntryMotion === 'mt5Slide' &&
     retainedVisualOwnerRef.current?.visualKey === activeVisualKey;
+  // Returns the starting downward pixel offset (`translateY`) for an MT5 slide-up animation.
   const resolveMt5EntryTranslateY = useCallback(
     () => resolveActionSheetMt5EntryTranslateY({
       estimatedTranslateY: mt5EntryTranslateYRef.current,
@@ -589,6 +774,7 @@ export function ActionSheet({
     [],
   );
 
+  // Synchronously toggles the outermost native visibility barrier View's opacity, accessibility visibility, and touch hit-testing.
   const setVisibilityBarrierNow = useCallback((nextVisible: boolean) => {
     visibilityBarrierRef.current?.setNativeProps({
       style: { opacity: nextVisible ? 1 : 0 },
@@ -1119,17 +1305,25 @@ export function ActionSheet({
     }
   }, [activeDeferOffscreenActions, activeSearchable, activeVisualKey, query, visible]);
 
+  // Filter the visible action rows whenever `searchable={true}` and the user has typed a search query.
   const filteredActions = activeSearchable
     ? filterActionSheetActions(activeActions, query, t)
     : activeActions;
+  // True when rendering the 4-column timeframe button grid (`presentation="mt5TimeframeGrid"`).
   const isTimeframeGridPresentation = activePresentation === 'mt5TimeframeGrid';
+  // True when rendering the flat MetaTrader 5 plain menu (`presentation="mt5Plain"`).
   const isMt5PlainPresentation = activePresentation === 'mt5Plain';
+  // True for either MT5 presentation (`mt5Plain` or `mt5TimeframeGrid`), which use a separate backdrop scrim layer.
   const isMt5StylePresentation = activeUsesTransparentMt5Host;
+  // True when the header title should be horizontally centered (`titleAlign="center"`).
   const isTitleCentered = activeTitleAlign === 'center';
+  // Single-line action row minimum height: 47px for MT5 presentations, 48px for default presentation.
   const actionRowMinHeight = isMt5StylePresentation
     ? ACTION_SHEET_MT5_PLAIN_ROW_MIN_HEIGHT
     : ACTION_SHEET_ROW_MIN_HEIGHT;
+  // Allow action labels/subtitles to wrap onto multiple lines on narrow screens (<360px) or large accessibility font scales (>1.1x).
   const wrapActionText = windowWidth - insets.left - insets.right < 360 || fontScale > 1.1;
+  // Extra 8px bottom padding inside the action list for MT5 presentations.
   const actionsContentExtraHeight = isMt5StylePresentation
     ? ACTION_SHEET_MT5_PLAIN_ACTIONS_BOTTOM_PADDING
     : 0;
@@ -1140,6 +1334,7 @@ export function ActionSheet({
     insets.top + TAPPABLE_TOP_DISMISS_MARGIN,
     activeMinimumTopInset ?? 0,
   );
+  // Compute the stable bottom safe-area inset (24px/12px on Android, Home Indicator inset on iOS).
   const bottomInset = resolveActionSheetBottomInset(insets.bottom, Platform.OS);
   // Android keyboard behavior varies between resize and overlay modes. Use
   // whichever source reports the largest keyboard lift, then only add a bottom
@@ -1153,6 +1348,7 @@ export function ActionSheet({
   // is disabled so it stops padding the bottom-anchored sheet up. Isolated —
   // every other searchable sheet keeps the avoidance math unchanged.
   const keepFullHeightSheet = activeSearchable && activeKeepFullHeightOnKeyboard;
+  // When `keepFullHeightSheet` is active, pad the bottom of the FlatList content by `keyboardHeight` so the user can still scroll the last rows above the keyboard.
   const fixedSheetKeyboardPadding = keepFullHeightSheet ? keyboardHeight : 0;
   // Quotes symbol menus (and other non-searchable MT5 sheets) must never sit in
   // a KeyboardAvoidingView on iOS — the padding behavior can collapse the host
@@ -1162,41 +1358,54 @@ export function ActionSheet({
     Platform.OS === 'ios' && activeSearchable && !keepFullHeightSheet;
   const androidSearchableSheet =
     Platform.OS === 'android' && activeSearchable && !keepFullHeightSheet;
+  // Amount by which the native overlay View height shrank due to Android `adjustResize` when the keyboard opened.
   const overlayKeyboardLift = androidSearchableSheet
     ? Math.max(0, measuredHeight - (currentOverlayHeight || measuredHeight))
     : 0;
+  // Amount by which `useWindowDimensions().height` shrank due to Android `adjustResize` when the keyboard opened.
   const windowKeyboardLift = androidSearchableSheet
     ? Math.max(0, measuredHeight - (windowHeight || measuredHeight))
     : 0;
+  // Keyboard height reported directly by `Keyboard.addListener('keyboardDidShow')` when not in pure `'resize'` mode.
   const eventKeyboardLift = androidSearchableSheet
     ? (activeAndroidKeyboardAvoidance === 'resize' ? 0 : Math.max(0, keyboardHeight))
     : 0;
+  // The portion of keyboard lift already handled automatically by the OS resizing the window/overlay.
   const resizeKeyboardLift = Math.max(overlayKeyboardLift, windowKeyboardLift);
+  // Total effective vertical space taken by the Android keyboard across both resize and event sources.
   const effectiveKeyboardLift = Math.max(resizeKeyboardLift, eventKeyboardLift);
+  // Remaining keyboard height NOT already absorbed by OS window resizing (used to size the bottom spacer View).
   const unhandledKeyboardLift = Math.max(0, eventKeyboardLift - resizeKeyboardLift);
+  // Visible vertical space available for the sheet after accounting for any active keyboard lift.
   const measuredVisibleHeight = androidSearchableSheet
     ? measuredHeight - effectiveKeyboardLift
     : keepFullHeightSheet
       ? measuredHeight
       : Math.min(measuredHeight, currentOverlayHeight || measuredHeight, currentSheetHostHeight || measuredHeight, windowHeight || measuredHeight);
+  // Height of the solid bottom spacer View rendered underneath the sheet card to push it above an non-resizing Android keyboard.
   const bottomSpacerHeight = unhandledKeyboardLift;
   // Use the measured layout height from the in-tree overlay host.
   const availableWindowHeight = Math.max(0, measuredVisibleHeight);
+  // Maximum pixel height the sheet card is allowed to occupy while leaving `topInset` (tappable dismiss strip) and `bottomInset` clear.
   const maxVisibleHeight = Math.max(
     0,
     availableWindowHeight - topInset - bottomInset - 12,
   );
+  // Estimated pixel height consumed by the non-scrolling header chrome (drag handle + optional title + optional search bar).
   const reservedChromeHeight =
     (activeTitle ? (isMt5StylePresentation ? 64 : 58) * Math.max(1, fontScale) : (isMt5StylePresentation ? 0 : 28)) +
     (activeSearchable ? Math.max(56, Math.ceil(22 * fontScale + 32)) : 0);
   // Short windows need the title and search field to scroll with the actions.
   const scrollSheetChrome = maxVisibleHeight < reservedChromeHeight + actionRowMinHeight * 2;
+  // Number of 4-column rows needed when rendering in `mt5TimeframeGrid` mode.
   const timeframeGridRows = Math.ceil(filteredActions.length / ACTION_SHEET_TIMEFRAME_GRID_COLUMNS);
+  // Total pixel height of the 4-column timeframe button grid including vertical padding and 8px row gaps.
   const estimatedTimeframeGridActionsHeight = timeframeGridRows > 0
     ? ACTION_SHEET_TIMEFRAME_GRID_VERTICAL_PADDING +
       (timeframeGridRows * ACTION_SHEET_TIMEFRAME_GRID_ROW_HEIGHT) +
       (Math.max(0, timeframeGridRows - 1) * ACTION_SHEET_TIMEFRAME_GRID_ROW_GAP)
     : 0;
+  // Total estimated pixel height of all filtered action rows (or the timeframe grid).
   const estimatedActionsHeight = isTimeframeGridPresentation
     ? estimatedTimeframeGridActionsHeight
     : filteredActions.reduce(
@@ -1212,18 +1421,24 @@ export function ActionSheet({
     activeDetent === 'auto'
     && !activeSearchable
     && !isTimeframeGridPresentation;
+  // Bottom safe-area padding baked directly into the sheet card height for `auto` menus (or 0 when handled externally).
   const sheetBottomSafePad = contentSizedAutoSheet ? bottomInset : 0;
+  // Uncapped total height of the sheet if all rows were shown at once (header chrome + rows + bottom safe pad).
   const estimatedSheetHeight =
     reservedChromeHeight + estimatedActionsHeight + sheetBottomSafePad;
+  // Minimum height floor from the sheet's detent policy (`'large'` ~88%, `'adaptive'` ~46-54%, `'auto'` 0px).
   const adaptiveSheetFloor = resolveActionSheetFloor({
     detent: activeDetent,
     searchable: activeSearchable,
     availableWindowHeight,
   });
+  // Desired sheet height before clamping to screen bounds (`maxVisibleHeight`) or `maximumVisibleActionRows`.
   const sheetTargetHeight = Math.max(estimatedSheetHeight, adaptiveSheetFloor);
+  // Sanitized integer row cap when `maximumVisibleActionRows` is provided.
   const maximumVisibleActionRowCount = activeMaximumVisibleActionRows && activeMaximumVisibleActionRows > 0
     ? Math.floor(activeMaximumVisibleActionRows)
     : null;
+  // Maximum viewport height allowed for action rows when capped by `maximumVisibleActionRows`.
   const maximumActionsViewportHeight = maximumVisibleActionRowCount
     ? activeActions
       .slice(0, maximumVisibleActionRowCount)
@@ -1249,6 +1464,7 @@ export function ActionSheet({
   // data set. Drawing Tools uses a progressive open budget; using all rows
   // kept early frames entirely below the screen.
   mt5EntryTranslateYRef.current = Math.max(160, sheetMaxHeight + 1);
+  // Minimum height floor applied when an `'adaptive'` or `'large'` sheet has fewer rows than its detent floor.
   const sheetFloorMinHeight = adaptiveSheetFloor > 0 && sheetMaxHeight > estimatedSheetHeight
     ? Math.min(sheetMaxHeight, adaptiveSheetFloor)
     : undefined;
@@ -1257,20 +1473,29 @@ export function ActionSheet({
   const sheetMinHeight = contentSizedAutoSheet
     ? Math.min(sheetMaxHeight, estimatedSheetHeight)
     : sheetFloorMinHeight;
+  // Lock exact `{ height: sheetMaxHeight }` on `'large'` and content-sized `'auto'` sheets so they never shrink across layout passes.
   const shouldLockSheetHeight = activeDetent === 'large' || contentSizedAutoSheet;
+  // Style object applied to the sheet card (`height` when locked, `maxHeight` otherwise).
   const sheetHeightStyle = shouldLockSheetHeight
     ? { height: sheetMaxHeight }
     : { maxHeight: sheetMaxHeight };
+  // Maximum pixel height available for the scrollable action rows area inside the sheet card (below the header chrome).
   const actionsMaxHeight = Math.max(0, sheetMaxHeight - reservedChromeHeight - sheetBottomSafePad);
+  // Optional minimum pixel height for the action rows area when `sheetFloorMinHeight` is active.
   const actionsMinHeight = sheetFloorMinHeight
     ? Math.min(actionsMaxHeight, Math.max(0, sheetFloorMinHeight - reservedChromeHeight - sheetBottomSafePad))
     : undefined;
+  // True if at least one filtered action row has a two-line `subtitle`.
   const hasSubtitleActionRows = filteredActions.some((action) => Boolean(action.subtitle));
+  // True if at least one filtered action row is a single-line row without a `subtitle`.
   const hasPlainActionRows = filteredActions.some((action) => !action.subtitle);
+  // True when rows can have different heights (mixed single/subtitle rows or wrapped text), disabling fixed `getItemLayout` in `FlatList`.
   const hasVariableActionRowHeights = (hasSubtitleActionRows && hasPlainActionRows) || wrapActionText;
+  // Uniform row height (60px if all rows have subtitles, otherwise 47px/48px) used by `FlatList.getItemLayout` for instant jump-free scrolling.
   const uniformActionRowHeight = hasSubtitleActionRows
     ? ACTION_SHEET_SUBTITLE_ROW_MIN_HEIGHT
     : actionRowMinHeight;
+  // Total estimated height of the currently filtered rows plus any full-height keyboard bottom padding.
   const estimatedFilteredActionsHeight = filteredActions.reduce(
     (height, action) => height + (
       action.subtitle ? ACTION_SHEET_SUBTITLE_ROW_MIN_HEIGHT : actionRowMinHeight
@@ -1281,6 +1506,7 @@ export function ActionSheet({
   // than content. maxHeight alone often expands to full content on Android and
   // the parent clips the rest — tools past the first screen never appear.
   const actionListNeedsScroll = scrollSheetChrome || estimatedFilteredActionsHeight > actionsMaxHeight + 0.5;
+  // Explicit height/maxHeight style applied to the `<FlatList>` so Android scrolling works reliably when content overflows.
   const actionListSizeStyle = scrollSheetChrome
     ? { height: Math.max(0, sheetMaxHeight - sheetBottomSafePad) }
     : actionListNeedsScroll
@@ -1289,6 +1515,7 @@ export function ActionSheet({
         maxHeight: actionsMaxHeight,
         ...(actionsMinHeight ? { minHeight: actionsMinHeight } : null),
       };
+  // Count how many action rows fit inside the visible `actionsMaxHeight` viewport on open.
   const estimatedVisibleActionRows = Math.max(1, (() => {
     const usableViewportHeight = Math.max(1, actionsMaxHeight - actionsContentExtraHeight);
     let occupiedHeight = 0;
@@ -1304,6 +1531,7 @@ export function ActionSheet({
     }
     return visibleRows;
   })());
+  // Initial row budget for deferred sheets (`deferOffscreenActions={true}`), capped by `maximumVisibleActionRowCount` if set.
   const deferredInitialActionRows = maximumVisibleActionRowCount
     ? Math.min(maximumVisibleActionRowCount, estimatedVisibleActionRows)
     : estimatedVisibleActionRows;
@@ -1317,19 +1545,24 @@ export function ActionSheet({
     : filteredActions.length > ACTION_SHEET_INLINE_ACTION_LIMIT
       ? Math.min(8, estimatedVisibleActionRows)
       : estimatedVisibleActionRows + 1;
+  // Number of rows passed to `FlatList`'s `initialNumToRender` on the opening frame.
   const initialActionRowsToRender = Math.max(
     1,
     Math.min(filteredActions.length, progressiveOpenCap),
   );
+  // Virtualization window multiplier for `FlatList` (larger when visible & deferred so fast scrolling doesn't show blank spaces).
   const actionListWindowSize = visible ? (activeDeferOffscreenActions ? 7 : 3) : 2;
+  // Maximum number of offscreen rows `FlatList` renders per incremental batch while scrolling.
   const actionListMaxToRenderPerBatch = activeDeferOffscreenActions
     ? Math.max(12, initialActionRowsToRender)
     : Math.max(4, Math.min(8, initialActionRowsToRender));
+  // React `key` for the `FlatList` that resets scroll state when filtering a deferred list (unless the search bar is inside `ListHeaderComponent`).
   const deferredActionListKey = activeDeferOffscreenActions
     // In very short windows the search input lives in the list header. Keep
     // that host mounted so a search cannot blur the input with every letter.
     ? searchableActionListKey(activeVisualKey, activeSearchable && !scrollSheetChrome, query)
     : undefined;
+  // True when the sheet is small, non-searchable, and fits completely on screen (<= 12 rows), allowing us to render plain inline Views instead of a `FlatList`.
   const shouldRenderInlineActions =
     !isTimeframeGridPresentation &&
     !wrapActionText &&
@@ -1361,6 +1594,7 @@ export function ActionSheet({
     sheetTranslateY,
   ]);
 
+  // Synchronously hides the native overlay and visibility barrier (`opacity: 0, pointerEvents: 'none'`) for MT5 or immediate-hide sheets.
   const hideMt5ActionSheetHostNow = useCallback(() => {
     if (activeEntryMotion !== 'mt5Slide' && !activeImmediateHostHideOnClose) {
       return false;
@@ -1380,6 +1614,7 @@ export function ActionSheet({
     return true;
   }, [activeEntryMotion, activeImmediateHostHideOnClose, setVisibilityBarrierNow]);
 
+  // Completes full native cleanup when closing an MT5 or immediate-hide sheet (cancels timers, blurs search input, resets animated values and scroll offset).
   const hideMt5ActionSheetNow = useCallback(() => {
     if (!hideMt5ActionSheetHostNow()) {
       return false;
@@ -1440,6 +1675,7 @@ export function ActionSheet({
     sheetTranslateY,
   ]);
 
+  // Dismisses the sheet (hiding the MT5 host immediately if applicable) and notifies the parent `onClose` callback.
   const dismissActionSheet = useCallback(() => {
     hideMt5ActionSheetNow();
     onClose();
@@ -1486,6 +1722,7 @@ export function ActionSheet({
 
   useEffect(() => registerInteractionLifecycleHandler(resetActionSheetForLifecycle), [resetActionSheetForLifecycle]);
 
+  // Updates `currentOverlayHeight` and ratchets `measuredHeight` upward when the outer overlay View measures its layout.
   const handleOverlayLayout = useCallback((event: { nativeEvent: { layout: { height: number } } }) => {
     const h = event.nativeEvent.layout.height;
     if (h > 0) {
@@ -1503,6 +1740,7 @@ export function ActionSheet({
     }
   }, [activeInstantOpen]);
 
+  // Records the rendered pixel height of the sheet card body (`measuredSheetBodyHeightRef`) for fallback slide-distance math.
   const handleSheetBodyLayout = useCallback((
     event: { nativeEvent: { layout: { height: number } } },
   ) => {
@@ -1511,6 +1749,7 @@ export function ActionSheet({
       measuredSheetBodyHeightRef.current = height;
     }
   }, []);
+  // Records the live pixel height of the inner `sheetHost` wrapper.
   const handleSheetHostLayout = useCallback((event: { nativeEvent: { layout: { height: number } } }) => {
     const height = event.nativeEvent.layout.height;
     if (height > 0) setCurrentSheetHostHeight(height);
@@ -1537,6 +1776,7 @@ export function ActionSheet({
     }
   }, [activeInstantOpen, activeVisualKey, visible]);
 
+  // Subscribes to Android (and full-height searchable) keyboard show/hide events so searchable sheets stay above the software keyboard.
   useEffect(() => {
     if ((Platform.OS !== 'android' && !activeKeepFullHeightOnKeyboard) || !activeSearchable) {
       setKeyboardHeight(0);
@@ -1573,6 +1813,7 @@ export function ActionSheet({
     };
   }, [activeKeepFullHeightOnKeyboard, activeSearchable, insets.bottom]);
 
+  // Cancels any pending frame timers if the `ActionSheet` component ever unmounts.
   useEffect(() => {
     return () => {
       if (mt5ConfigSwapRevealCancelRef.current !== null) {
@@ -1591,6 +1832,7 @@ export function ActionSheet({
     };
   }, []);
 
+  // Intercepts the Android hardware Back button while the sheet is open so pressing Back dismisses the sheet instead of navigating back.
   useEffect(() => {
     if (!visible) {
       return;
@@ -1604,6 +1846,7 @@ export function ActionSheet({
     return () => subscription.remove();
   }, [dismissActionSheet, visible]);
 
+  // Passive visibility effect that runs exit animations for standard sheets and fallback entry animations when opened via normal React state.
   useEffect(() => {
     if (!visible) {
       // A hidden-render passive effect can be queued before retained adoption
@@ -1719,6 +1962,7 @@ export function ActionSheet({
     visible,
   ]);
 
+  // When `runActionAfterClose={true}`, waits 1 visual frame after `visible` becomes `false` before firing the queued `action.onPress` callback.
   useEffect(() => {
     if (visible || !pendingActionRef.current) {
       return;
@@ -1733,6 +1977,7 @@ export function ActionSheet({
     });
   }, [visible]);
 
+  // Executes an action button's callback either immediately before closing (`runActionAfterClose={false}`) or queues it to run after close.
   const handleActionPress = useCallback((
     actionPress?: () => void,
     deferCloseCommitForVisualHandoff = false,
@@ -1772,6 +2017,7 @@ export function ActionSheet({
     onClose,
   ]);
 
+  // Records the initial touch-down coordinates (`pageX`, `pageY`) when a user begins pressing an action row.
   const recordActionRowPressStart = useCallback((event: GestureResponderEvent) => {
     actionPressGestureRef.current = {
       start: getActionSheetPressPoint(event),
@@ -1779,6 +2025,7 @@ export function ActionSheet({
     };
   }, []);
 
+  // Marks the current row touch gesture as cancelled as soon as the `FlatList` begins dragging or momentum scrolling.
   const cancelActionRowPressForScroll = useCallback(() => {
     actionPressGestureRef.current = {
       ...actionPressGestureRef.current,
@@ -1786,6 +2033,7 @@ export function ActionSheet({
     };
   }, []);
 
+  // Watches finger movement (`onTouchMove`) on an action row and cancels the tap if the finger drifts more than 10px.
   const recordActionRowPressMove = useCallback((event: GestureResponderEvent) => {
     const gesture = actionPressGestureRef.current;
     if (!gesture.start || gesture.cancelled) {
@@ -1800,6 +2048,7 @@ export function ActionSheet({
     }
   }, []);
 
+  // Invoked when a row tap completes; ignores the tap if scrolling or >10px finger drift cancelled the gesture.
   const handleActionRowPress = useCallback((
     actionPress?: () => void,
     deferCloseCommitForVisualHandoff = false,
@@ -1817,6 +2066,7 @@ export function ActionSheet({
     handleActionPress(actionPress, deferCloseCommitForVisualHandoff);
   }, [handleActionPress]);
 
+  // Dismisses the sheet when the user taps the dimmed backdrop above the sheet (ignoring taps within the first 60ms of opening).
   const handleBackdropPress = useCallback(() => {
     if (Date.now() - openedAtRef.current < ACTION_SHEET_BACKDROP_OPEN_GUARD_MS) {
       return;
@@ -1824,24 +2074,30 @@ export function ActionSheet({
     dismissActionSheet();
   }, [dismissActionSheet]);
 
+  // Stable keyExtractor callback passed to `<FlatList>` and inline row mapping.
   const keyAction = useCallback(
     actionSheetActionKey,
     [],
   );
 
+  // Renders a single interactive row inside the ActionSheet (for both inline View lists and virtualized FlatLists).
   const renderActionRow = useCallback((action: ActionSheetAction) => {
+    // Translate the action's primary label into the current active language.
     const localizedLabel = t(action.label);
     // A selected option represents the currently-active state, so it renders as
     // disabled (greyed, non-tappable) across every action sheet — you can't
     // re-select what's already active; you tap one of the other options.
     const isActiveDisabled = action.disabled || action.selected === true;
+    // Muted rows look greyed-out like disabled rows in the UI, but remain tappable unless `isActiveDisabled` is true.
     const isVisuallyMuted = isActiveDisabled || action.muted === true;
+    // Small non-scrolling MT5 plain menus that opt into `activateOnPressIn` can fire on the earliest `onTouchStart` event.
     const activateInlineActionOnTouchStart =
       isMt5PlainPresentation &&
       shouldRenderInlineActions &&
       action.activateOnPressIn === true &&
       !isActiveDisabled;
     return (
+      // Low-latency pressable row container with press highlight, danger tint, subtitle height, and disabled styling.
       <FastPressable
         latencyLabel={`actionSheet.${action.label}`}
         onPressIn={activateInlineActionOnTouchStart ? undefined : recordActionRowPressStart}
@@ -1863,10 +2119,13 @@ export function ActionSheet({
           isActiveDisabled && (isMt5PlainPresentation ? styles.actionDisabledMt5Plain : styles.actionDisabled),
         ]}
       >
+        {/* Left-aligned row content: optional 24px leading icon slot + text column. */}
         <View style={styles.actionLeft}>
+          {/* Render the leading icon when provided (unless hidden by `mt5Plain` without `showActionIcons`). */}
           {action.icon && (!isMt5PlainPresentation || activeShowActionIcons) ? (
             <View style={styles.iconWrap}>{action.icon}</View>
           ) : null}
+          {/* Text column holding the primary localized label and optional secondary subtitle. */}
           <View style={styles.actionTextBlock}>
             <Text
               style={[
@@ -1886,6 +2145,7 @@ export function ActionSheet({
             >
               {localizedLabel}
             </Text>
+            {/* Optional secondary subtitle line below the main label (e.g., full currency pair description). */}
             {action.subtitle ? (
               <Text
                 style={[
@@ -1915,12 +2175,14 @@ export function ActionSheet({
     t,
   ]);
 
+  // FlatList `renderItem` adapter that delegates each item to `renderActionRow`.
   const renderAction = useCallback(
     ({ item: action, index }: { item: ActionSheetAction; index: number }) =>
       renderActionRow(action),
     [renderActionRow],
   );
 
+  // Renders a single pill button inside the 4-column timeframe grid (`presentation="mt5TimeframeGrid"`).
   const renderTimeframeGridAction = useCallback((action: ActionSheetAction) => {
     const localizedLabel = t(action.label);
     const isSelected = action.selected === true;
@@ -1967,6 +2229,7 @@ export function ActionSheet({
     t,
   ]);
 
+  // Pre-renders the array of inline action row elements when `shouldRenderInlineActions` is true (<= 12 non-scrolling rows).
   const inlineActionRows = useMemo(
     () =>
       shouldRenderInlineActions
@@ -1979,6 +2242,7 @@ export function ActionSheet({
     [filteredActions, keyAction, renderActionRow, shouldRenderInlineActions],
   );
 
+  // Pre-renders the array of 4-column grid buttons when `presentation="mt5TimeframeGrid"` is active.
   const timeframeGridActions = useMemo(
     () =>
       isTimeframeGridPresentation
@@ -1987,6 +2251,7 @@ export function ActionSheet({
     [filteredActions, isTimeframeGridPresentation, renderTimeframeGridAction],
   );
 
+  // Do not render anything if the sheet is both closed and not kept mounted.
   if (!visible && !mounted) {
     return null;
   }
@@ -2001,10 +2266,13 @@ export function ActionSheet({
   // No fixed height on Android: instant sheets start from the visible window
   // height and then ratchet upward from real layout. The sheet body paints on
   // the first frame so opening never looks like a late resize.
+  // Top header chrome of the sheet: grabber handle pill, optional title bar, and optional search input box.
   const sheetChrome = (
     <View>
+        {/* Top grabber handle pill (shown only in `default` presentation, hidden in MT5 presentations). */}
         {isMt5StylePresentation ? null : <View style={styles.handle} />}
 
+        {/* Optional sheet header title bar. */}
         {activeTitle ? (
           <View
             style={[
@@ -2013,6 +2281,7 @@ export function ActionSheet({
               isTitleCentered && styles.titleContainerCentered,
             ]}
           >
+            {/* If the title contains `": "` (e.g. `"EURUSD: Euro vs US Dollar"`), localize the prefix and keep the suffix distinct. */}
             {activeTitle.includes(': ') ? (
               <Text
                 style={[
@@ -2043,6 +2312,7 @@ export function ActionSheet({
                 </Text>
               </Text>
             ) : (
+              // Single-part title: render localized title text on one line.
               <Text
                 style={[
                   styles.titlePrefix,
@@ -2057,9 +2327,11 @@ export function ActionSheet({
             )}
           </View>
         ) : isMt5StylePresentation ? null : (
+          // When there is no title in `default` presentation, keep a 16px spacer below the grabber handle.
           <View style={{ height: 16 }} />
         )}
 
+        {/* Optional live search bar rendered when `searchable={true}`. */}
         {activeSearchable ? (
           <View style={[styles.searchContainer, { height: Math.max(40, Math.ceil(22 * fontScale + 16)) }]}>
             <Ionicons name="search" size={16} color={T.textSub} style={{ marginRight: 8 }} />
@@ -2078,6 +2350,7 @@ export function ActionSheet({
     </View>
   );
 
+  // Inner animated sheet container holding the visible sheet card and the bottom keyboard spacer.
   const sheetBody = (
     <Animated.View
       ref={sheetBodyRef}
@@ -2092,6 +2365,7 @@ export function ActionSheet({
         },
       ]}
     >
+      {/* Visible bottom-sheet card surface with left/right safe-area padding and calculated height/maxHeight. */}
       <View
         style={[
           styles.sheet,
@@ -2103,8 +2377,10 @@ export function ActionSheet({
           sheetBottomSafePad > 0 ? { paddingBottom: sheetBottomSafePad } : null,
         ]}
       >
+        {/* Fixed header chrome above the list (unless the window is so short that the header must scroll inside the list). */}
         {!scrollSheetChrome ? sheetChrome : null}
 
+        {/* Branch 1: 4-column timeframe button grid inside a ScrollView (`presentation="mt5TimeframeGrid"`). */}
         {isTimeframeGridPresentation ? (
           <ScrollView
             style={[
@@ -2120,6 +2396,7 @@ export function ActionSheet({
             <View style={styles.timeframeGrid}>{timeframeGridActions}</View>
           </ScrollView>
         ) : shouldRenderInlineActions ? (
+          // Branch 2: Direct inline View for small non-scrolling menus (<= 12 actions) for zero-overhead instant rendering.
           <View
             style={[
               styles.actionsScroll,
@@ -2133,6 +2410,7 @@ export function ActionSheet({
             {inlineActionRows}
           </View>
         ) : (
+          // Branch 3: Virtualized FlatList for long or searchable action catalogs (Symbol Picker, Drawing Tools, Country Picker).
           <FlatList
             ref={actionListRef}
             key={deferredActionListKey}
@@ -2197,15 +2475,18 @@ export function ActionSheet({
       />
     </Animated.View>
   );
+  // Wrap `sheetBody` in a `Reanimated.View` when using `'mt5Slide'` so its slide-up animation runs entirely on the UI thread.
   const renderedSheetBody = activeEntryMotion === 'mt5Slide' ? (
     <Reanimated.View style={[styles.sheetContainer, mt5SheetBodyAnimatedStyle]}>
       {sheetBody}
     </Reanimated.View>
   ) : sheetBody;
+  // Check whether `retainedActionSheetVisualController` has already committed this sheet to visible pixels in the current tap turn.
   const retainedSnapshotAtRender = getRetainedActionSheetVisualSnapshot();
   const retainedCommitOwnsHost =
     retainedSnapshotAtRender.mode === 'committed'
     && retainedSnapshotAtRender.visualKey === activeVisualKey;
+  // Compute whether the outermost master visibility barrier View should be open (`opacity: 1`) or closed (`opacity: 0`).
   const visibilityBarrierOpen = resolveActionSheetVisibilityBarrierOpen({
     visible,
     hiddenImperatively: hostHiddenImperativelyRef.current,
@@ -2214,7 +2495,9 @@ export function ActionSheet({
     retainedCommitOwnsHost,
   });
 
+  // Render the full-screen ActionSheet overlay hierarchy.
   return (
+    // Outermost master visibility barrier View (`zIndex: 9999`, `elevation: 9999`) that blocks stale pixels when hidden or parked.
     <View
       ref={visibilityBarrierRef}
       collapsable={false}
@@ -2227,6 +2510,7 @@ export function ActionSheet({
       ]}
       testID="global-action-sheet-visibility-barrier"
     >
+      {/* Full-screen overlay container that measures available window height (`onLayout`) and holds the backdrop + sheet host. */}
       <Animated.View
         ref={overlayLayerRef}
         collapsable={false}
@@ -2253,6 +2537,7 @@ export function ActionSheet({
         ]}
         onLayout={handleOverlayLayout}
       >
+        {/* For MT5 presentations, render the dimmed backdrop tint in its own layer so the sheet surface stays 100% opaque. */}
         {isMt5StylePresentation ? (
           activeEntryMotion === 'mt5Slide' ? (
             <Reanimated.View
@@ -2274,6 +2559,7 @@ export function ActionSheet({
             />
           )
         ) : null}
+        {/* Full-screen pressable backdrop behind the sheet: tapping anywhere outside the sheet dismisses it. */}
         <FastPressable
           style={[
             StyleSheet.absoluteFillObject,
@@ -2285,6 +2571,7 @@ export function ActionSheet({
           activateOnPressIn
         />
 
+        {/* On iOS searchable sheets (when not in full-height stay-still mode), wrap the sheet host in KeyboardAvoidingView. */}
         {iosKeyboardAvoidanceEnabled ? (
           <KeyboardAvoidingView
             behavior="padding"
@@ -2299,6 +2586,7 @@ export function ActionSheet({
             </View>
           </KeyboardAvoidingView>
         ) : (
+          // Standard / Android / stay-still sheet host that anchors `renderedSheetBody` to the bottom of the screen.
           <View
             onLayout={handleSheetHostLayout}
             style={[

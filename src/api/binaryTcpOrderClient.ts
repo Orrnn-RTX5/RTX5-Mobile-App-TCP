@@ -1,3 +1,24 @@
+// ============================================================================
+// FILE: src/api/binaryTcpOrderClient.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES (in simple words):
+//   Implements the Binary TCP Order Fast-Lane client (`0x38` BinaryOrderFastReq
+//   -> `0x39` BinaryOrderFastResp) that talks to the embedded local `clientcore`
+//   bridge on `127.0.0.1:18404`.
+//   - `encodeBinaryOrderFastReq`: Packs trade parameters (action, side, subType,
+//     flags, login, ticket, volume, price, SL, TP, expiration, 16-byte symbol,
+//     40-byte clientOrderId) into a 128-byte little-endian binary header plus
+//     a 2-byte length-prefixed JWT token.
+//   - `decodeBinaryOrderFastResp`: Unpacks the 136-byte binary response header
+//     plus optional UTF-8 `errorCode` and `message` trailers.
+//   - `executeBinaryOrderFast` / `executeBinaryOrderAsHttpResponse`: Sends the
+//     binary frame over `ws://127.0.0.1:18404/__rtx5_binary_order_ws` (falling
+//     back to `POST http://127.0.0.1:18404/__rtx5_binary_order`) and synthesizes
+//     a standard JSON `Response` so order/position callers can process fast-lane
+//     and REST responses identically.
+// ============================================================================
+
 /**
  * Binary TCP Order Fast-Lane Client (0x38 BinaryOrderFastReq -> 0x39 BinaryOrderFastResp)
  *
@@ -8,12 +29,17 @@
  * 128-byte little-endian binary header + JWT token (0x38) over the multiplexed
  * Encrypted Binary TCP tunnel (:4443) and unpacks the 136-byte response (0x39).
  */
+// Import active broker session reader to obtain the current JWT and API base URL
 import { captureActiveBrokerSession } from '../state/activeBrokerSession';
+// Import latency-instrumented fetch for the HTTP fast-lane fallback
 import { timedFetch } from '../utils/apiLatency';
 
+// Fixed byte length of the 0x38 request header before the JWT token trailer
 export const BINARY_ORDER_REQ_HEADER_SIZE = 128;
+// Fixed byte length of the 0x39 response header before error/message trailers
 export const BINARY_ORDER_RESP_HEADER_SIZE = 136;
 
+// Binary action codes for 0x38 requests
 export const BIN_ACTION_PLACE_MARKET = 1;
 export const BIN_ACTION_CLOSE_POSITION = 2;
 export const BIN_ACTION_MODIFY_POSITION = 3;
@@ -22,10 +48,12 @@ export const BIN_ACTION_MODIFY_PENDING = 5;
 export const BIN_ACTION_CANCEL_PENDING = 6;
 export const BIN_ACTION_CLOSE_BULK = 7;
 
+// Binary side codes
 export const BIN_SIDE_NONE = 0;
 export const BIN_SIDE_BUY = 1;
 export const BIN_SIDE_SELL = 2;
 
+// Binary order subtype codes
 export const BIN_SUBTYPE_MARKET = 0;
 export const BIN_SUBTYPE_BUY_LIMIT = 1;
 export const BIN_SUBTYPE_SELL_LIMIT = 2;
@@ -34,6 +62,7 @@ export const BIN_SUBTYPE_SELL_STOP = 4;
 export const BIN_SUBTYPE_BUY_STOP_LIMIT = 5;
 export const BIN_SUBTYPE_SELL_STOP_LIMIT = 6;
 
+// Bitmask flags for optional fields and clear intents in the 0x38 header
 export const BIN_FLAG_HAS_SL = 0x0001;
 export const BIN_FLAG_HAS_TP = 0x0002;
 export const BIN_FLAG_PARTIAL_CLOSE = 0x0004;
@@ -43,6 +72,7 @@ export const BIN_FLAG_HAS_PRICE = 0x0020;
 export const BIN_FLAG_HAS_STOP_LIMIT = 0x0040;
 export const BIN_FLAG_HAS_EXPIRATION = 0x0080;
 
+// High-level input structure for encoding a 0x38 fast-lane order request
 export interface BinaryOrderFastRequestInput {
   action: number;
   side?: number;
@@ -60,6 +90,7 @@ export interface BinaryOrderFastRequestInput {
   clientOrderId?: string;
 }
 
+// Decoded representation of a 0x39 fast-lane order response
 export interface BinaryOrderFastResponseDecoded {
   version: number;
   action: number;
@@ -80,12 +111,14 @@ export interface BinaryOrderFastResponseDecoded {
   message: string;
 }
 
+// Writes a zero-padded fixed-width ASCII string into `buf` at `[offset..offset+maxLen)`
 const writeAsciiFixed = (
   buf: Uint8Array,
   offset: number,
   maxLen: number,
   str: string | undefined,
 ): void => {
+  // Zero out the entire fixed slot first
   buf.fill(0, offset, offset + maxLen);
   if (!str) return;
   const n = Math.min(str.length, maxLen);
@@ -94,6 +127,7 @@ const writeAsciiFixed = (
   }
 };
 
+// Reads a null-terminated fixed-width ASCII string from `buf` at `[offset..offset+maxLen)`
 const readAsciiFixed = (
   buf: Uint8Array,
   offset: number,
@@ -101,6 +135,7 @@ const readAsciiFixed = (
 ): string => {
   let end = offset;
   const limit = offset + maxLen;
+  // Scan until the first null byte or end of slot
   while (end < limit && buf[end] !== 0) {
     end += 1;
   }
@@ -111,6 +146,7 @@ const readAsciiFixed = (
   return out.trim();
 };
 
+// Converts a numeric or string ID into a non-negative 64-bit BigInt
 const toBigInt64 = (value: number | string | undefined | null): bigint => {
   if (value === undefined || value === null || value === '') return 0n;
   if (typeof value === 'number') {
@@ -122,12 +158,14 @@ const toBigInt64 = (value: number | string | undefined | null): bigint => {
   return BigInt(trimmed);
 };
 
+// Converts a number or numeric string into a finite IEEE-754 float64 (or 0)
 const toFloat64 = (value: number | string | undefined | null): number => {
   if (value === undefined || value === null || value === '') return 0;
   const num = typeof value === 'number' ? value : Number(String(value).trim());
   return Number.isFinite(num) ? num : 0;
 };
 
+// Encodes a JavaScript string into UTF-8 bytes
 const encodeUtf8 = (text: string): Uint8Array => {
   if (typeof TextEncoder !== 'undefined') {
     return new TextEncoder().encode(text);
@@ -139,6 +177,7 @@ const encodeUtf8 = (text: string): Uint8Array => {
   return out;
 };
 
+// Decodes UTF-8 bytes back into a JavaScript string
 const decodeUtf8 = (bytes: Uint8Array): string => {
   if (typeof TextDecoder !== 'undefined') {
     return new TextDecoder().decode(bytes);
@@ -160,12 +199,14 @@ export function encodeBinaryOrderFastReq(
   req: BinaryOrderFastRequestInput,
   rawToken: string,
 ): Uint8Array {
+  // Strip any leading `Bearer ` prefix from the JWT
   const cleanToken = rawToken.replace(/^Bearer\s+/i, '').trim();
   const tokenBytes = encodeUtf8(cleanToken);
   const totalLen = BINARY_ORDER_REQ_HEADER_SIZE + 2 + tokenBytes.byteLength;
   const buf = new Uint8Array(totalLen);
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
 
+  // Coerce numeric fields and set presence bitflags
   let flags = req.flags ?? 0;
   const slNum = toFloat64(req.sl);
   const tpNum = toFloat64(req.tp);
@@ -179,12 +220,13 @@ export function encodeBinaryOrderFastReq(
   if (stopLimitNum > 0) flags |= BIN_FLAG_HAS_STOP_LIMIT;
   if (expNum > 0n) flags |= BIN_FLAG_HAS_EXPIRATION;
 
+  // Pack the 128-byte little-endian binary header
   dv.setUint8(0, 1); // Version = 1
   dv.setUint8(1, req.action & 0xff);
   dv.setUint8(2, (req.side ?? 0) & 0xff);
   dv.setUint8(3, (req.subType ?? 0) & 0xff);
   dv.setUint16(4, flags & 0xffff, true);
-  dv.setUint16(6, 0, true);
+  dv.setUint16(6, 0, true); // Reserved uint16
   dv.setBigInt64(8, toBigInt64(req.login), true);
   dv.setBigInt64(16, toBigInt64(req.ticket), true);
   dv.setFloat64(24, toFloat64(req.volume), true);
@@ -194,9 +236,11 @@ export function encodeBinaryOrderFastReq(
   dv.setFloat64(56, tpNum, true);
   dv.setBigInt64(64, expNum, true);
 
+  // Write 16-byte uppercase Symbol at [72..87] and 40-byte ClientOrderID at [88..127]
   writeAsciiFixed(buf, 72, 16, (req.symbol ?? '').trim().toUpperCase());
   writeAsciiFixed(buf, 88, 40, (req.clientOrderId ?? '').trim());
 
+  // Append uint16 token length and raw UTF-8 JWT bytes at [128..]
   dv.setUint16(128, tokenBytes.byteLength, true);
   buf.set(tokenBytes, 130);
   return buf;
@@ -210,13 +254,16 @@ export function decodeBinaryOrderFastResp(
   raw: ArrayBuffer | Uint8Array,
 ): BinaryOrderFastResponseDecoded | null {
   const u8 = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+  // Reject frames shorter than the 136-byte fixed response header
   if (u8.byteLength < BINARY_ORDER_RESP_HEADER_SIZE) {
     return null;
   }
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
   const version = dv.getUint8(0);
+  // Only protocol version 1 is supported
   if (version !== 1) return null;
 
+  // Read fixed numeric and ASCII slots from the 136-byte header
   const action = dv.getUint8(1);
   const status = dv.getUint16(2, true);
   const execMicros = dv.getUint32(4, true);
@@ -232,6 +279,7 @@ export function decodeBinaryOrderFastResp(
   const symbol = readAsciiFixed(u8, 80, 16);
   const clientOrderId = readAsciiFixed(u8, 96, 40);
 
+  // Unpack optional length-prefixed errorCode and message trailers after byte 136
   let errorCode = '';
   let message = '';
   if (u8.byteLength >= BINARY_ORDER_RESP_HEADER_SIZE + 2) {
@@ -273,6 +321,7 @@ export function decodeBinaryOrderFastResp(
   };
 }
 
+// Maps a pending order type string (e.g. 'buy_limit') to its binary side and subtype constants
 export function encodePendingOrderSubType(typeStr: string): { side: number; subType: number } {
   switch (typeStr.trim().toLowerCase()) {
     case 'buy_limit':
@@ -292,6 +341,7 @@ export function encodePendingOrderSubType(typeStr: string): { side: number; subT
   }
 }
 
+// Sends a single 0x38 binary payload over the local WebSocket fast-lane endpoint and awaits the 0x39 reply
 const sendViaWebSocketOnce = (
   wsUrl: string,
   payload: Uint8Array,
@@ -305,6 +355,7 @@ const sendViaWebSocketOnce = (
     }
     let settled = false;
     let ws: WebSocket | null = null;
+    // Cleanup helper that resolves the promise at most once and closes the socket
     const finish = (value: BinaryOrderFastResponseDecoded | null) => {
       if (settled) return;
       settled = true;
@@ -324,6 +375,7 @@ const sendViaWebSocketOnce = (
     try {
       ws = new WebSocket(wsUrl);
       ws.binaryType = 'arraybuffer';
+      // Generate a 32-bit request correlation ID prefix expected by `/__rtx5_binary_order_ws`
       const reqId = ((Date.now() & 0x7fffffff) || 1) >>> 0;
       ws.onopen = () => {
         try {
@@ -350,6 +402,7 @@ const sendViaWebSocketOnce = (
           finish(null);
           return;
         }
+        // Skip the 4-byte correlation ID prefix and decode the 0x39 payload
         finish(decodeBinaryOrderFastResp(rawBytes.subarray(4)));
       };
       ws.onerror = () => finish(null);
@@ -369,11 +422,13 @@ export async function executeBinaryOrderFast(
   input: BinaryOrderFastRequestInput,
   options?: { signal?: AbortSignal; timeoutMs?: number },
 ): Promise<BinaryOrderFastResponseDecoded | null> {
+  // Require an active broker session with an access token
   const capture = captureActiveBrokerSession();
   if (!capture?.credentials.accessToken) {
     return null;
   }
 
+  // Only use the binary fast-lane when `apiBase` points at the local clientcore bridge
   let httpOrigin = 'http://127.0.0.1:18404';
   let wsOrigin = 'ws://127.0.0.1:18404';
   try {
@@ -391,9 +446,11 @@ export async function executeBinaryOrderFast(
     return null;
   }
 
+  // Encode the 0x38 binary request frame
   const reqBytes = encodeBinaryOrderFastReq(input, capture.credentials.accessToken);
   const timeoutMs = options?.timeoutMs ?? 15_000;
 
+  // Attempt the WebSocket fast-lane first
   const wsResp = await sendViaWebSocketOnce(
     `${wsOrigin}/__rtx5_binary_order_ws`,
     reqBytes,
@@ -462,17 +519,21 @@ export async function executeBinaryOrderAsHttpResponse(
     };
   },
 ): Promise<Response | null> {
+  // Execute the binary order and return null if the fast-lane is not active
   const resp = await executeBinaryOrderFast(input, options);
   if (!resp) return null;
 
+  // Map the decoded 0x39 binary response into the JSON body shape expected by REST callers
   let bodyObj: Record<string, unknown>;
   if (resp.status >= 400) {
+    // Error envelope (`{"error":"<CODE>","code":"<CODE>","message":"..."}`)
     bodyObj = {
       error: resp.errorCode || 'ORDER_REJECTED',
       code: resp.errorCode || 'ORDER_REJECTED',
       message: resp.message || resp.errorCode || 'Order rejected by trading server.',
     };
   } else if (resp.status === 202) {
+    // Asynchronous 202 accepted envelope
     bodyObj = {
       status: 'order_accepted',
       client_order_id: resp.clientOrderId || input.clientOrderId || '',
@@ -480,6 +541,7 @@ export async function executeBinaryOrderAsHttpResponse(
       ticket: resp.positionTicket || resp.orderTicket || Number(input.ticket) || 0,
     };
   } else {
+    // Synchronous 200/201 fill or mutation confirmation per action type
     switch (input.action) {
       case BIN_ACTION_PLACE_MARKET: {
         const posTicket = resp.positionTicket || resp.orderTicket;
@@ -582,6 +644,7 @@ export async function executeBinaryOrderAsHttpResponse(
     }
   }
 
+  // Synthesize and return an HTTP Response with diagnostic timing headers
   const httpStatus = resp.status >= 200 && resp.status <= 599 ? resp.status : 200;
   return new Response(JSON.stringify(bodyObj), {
     status: httpStatus,

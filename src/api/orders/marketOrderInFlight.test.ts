@@ -41,7 +41,12 @@ test('duplicate callbacks for one request share one immediate transport and the 
   // Counts how many times the request was really sent.
   let sends = 0;
   // The fake sender: count the send and return a promise that the test finishes by hand later.
-  const start = () => { sends++; return new Promise<object>(resolve => { settle = resolve; }); };
+  const start = () => {
+    // Increment the number of actual network sends.
+    sends++;
+    // Return a promise whose resolver is saved in `settle` so the test can complete it manually.
+    return new Promise<object>(resolve => { settle = resolve; });
+  };
   // Call "run" 50 times with the same key.
   const requests = Array.from({ length: 50 }, () => registry.run('account:buy', start));
   // Only one real send happened.
@@ -62,8 +67,10 @@ test('duplicate callbacks for one request share one immediate transport and the 
   const next = registry.run('account:buy', start);
   // ...is a new request, so a second send happens.
   assert.equal(sends, 2, 'a new tap after completion is a new request');
-  // Finish it and wait for it, so the test ends cleanly.
-  settle(backend); await next;
+  // Resolve the second request so it finishes cleanly.
+  settle(backend);
+  // Wait for the second request promise to settle before the test ends.
+  await next;
 });
 
 // HELPER for the next tests. It takes the REAL placeMarketOrder function out of its source file and
@@ -78,29 +85,39 @@ const createPublicApiHarness = () => {
     // ...and when the variable named "placeMarketOrder" is found, keep its value (the function
     // code).
     if (ts.isVariableDeclaration(node) && node.name.getText(file) === 'placeMarketOrder') expression = node.initializer;
+    // Recursively visit all child syntax nodes.
     ts.forEachChild(node, visit);
   };
-  // Start the walk and make sure the function was found.
-  visit(file); assert.ok(expression);
+  // Start the walk through the syntax tree.
+  visit(file);
+  // Make sure the `placeMarketOrder` function expression was found.
+  assert.ok(expression);
   // A fresh registry for the sandbox.
   const registry = createOrderRequestRegistry<object>();
   // A list of every fake send. Each entry holds the payload and a function that completes that
   // send.
   const calls: { payload: { frontendIntentId?: string }; complete: (value: object) => void }[] = [];
-  // Convert the function code to plain JavaScript and run it in the sandbox. The object below lists
-  // the fake helpers the code can see.
-  const place = runInNewContext(ts.transpileModule(`(${expression.getText(file)})`, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022 },
-  }).outputText, {
-    // Always the same logged-in session.
-    captureActiveBrokerSessionOwnerStamp: () => ({ cacheNamespace: 'one-account' }),
-    // The real registry and the real key builder.
-    marketOrderRequests: registry, marketOrderRequestKey,
-    // A fake sender: it only records the call and waits until the test completes it.
-    executeMarketOrder: (payload: { frontendIntentId?: string }) => new Promise<object>(complete => {
-      calls.push({ payload, complete });
-    }),
-  });
+  // Convert the function code to plain JavaScript and run it in the sandbox:
+  const place = runInNewContext(
+    // Transpile the `placeMarketOrder` arrow function expression to ES2022 JavaScript.
+    ts.transpileModule(`(${expression.getText(file)})`, {
+      // Target modern ES2022 syntax for the VM sandbox.
+      compilerOptions: { target: ts.ScriptTarget.ES2022 },
+    }).outputText,
+    {
+      // Always return the same logged-in session stamp.
+      captureActiveBrokerSessionOwnerStamp: () => ({ cacheNamespace: 'one-account' }),
+      // Provide the real request registry and the real key builder.
+      marketOrderRequests: registry,
+      // Provide the real key builder function.
+      marketOrderRequestKey,
+      // A fake sender: it only records the call and waits until the test completes it.
+      executeMarketOrder: (payload: { frontendIntentId?: string }) => new Promise<object>(complete => {
+        // Record the payload and the completion callback for this send.
+        calls.push({ payload, complete });
+      }),
+    },
+  );
   // Give the test the function, the recorded sends and the registry.
   return { place, calls, registry };
 };
@@ -113,8 +130,10 @@ test('the public market-order API preserves the duplicate gate for callers witho
   const order = { account_login: 123, symbol: 'BTCUSD', side: 'buy', volume: 0.01 };
   // Place it 50 times.
   const requests = Array.from({ length: 50 }, () => place(order));
-  // Only one send, and everyone shares one promise.
-  assert.equal(calls.length, 1); assert.ok(requests.every(request => request === requests[0]));
+  // Only one send happened.
+  assert.equal(calls.length, 1);
+  // Every caller shares the exact same in-flight promise.
+  assert.ok(requests.every(request => request === requests[0]));
   // The fake server answer.
   const backend = { price: 81621.851234, position_ticket: '1234567890123456789', status: 'filled' };
   // Complete the one send.
@@ -131,7 +150,9 @@ for (const side of ['buy', 'sell'] as const) {
     const { place, calls, registry } = createPublicApiHarness();
     // Ten orders, each with its own new tap ID.
     const orders = Array.from({ length: 10 }, () => ({
+      // Same account, symbol, side, and volume for all ten clicks.
       account_login: 123, symbol: 'BTCUSD', side, volume: 0.01,
+      // Allocate a distinct frontend click identity for each tap.
       frontendIntentId: createMarketOrderIntentId(),
     }));
     // The ten tap IDs are all different.
@@ -147,13 +168,16 @@ for (const side of ['buy', 'sell'] as const) {
     // Delivering the same tap a second time (a copy of the same order) returns the first promise
     // again.
     orders.forEach((order, index) => {
+      // Verify that re-submitting the same click object returns the existing promise.
       assert.equal(place({ ...order }), requests[index], 'repeated delivery of the same click is still idempotent');
     });
     // Still ten sends. No extra send was made.
     assert.equal(calls.length, 10);
     // Build ten different fake answers.
     const responses = calls.map((_, index) => ({
+      // Distinct order ticket and position ticket for each click index.
       order_ticket: `order-${index}`, position_ticket: `position-${index}`,
+      // Distinct fill price for each click index, with the requested side and filled status.
       price: 81621.85 + index, side, status: 'filled',
     }));
     // Complete them in REVERSE order (the last one first).
@@ -194,17 +218,23 @@ test('transport starts before loading listeners and failures release the request
 test('reentrant events cannot start a duplicate and listener errors cannot prevent a request', async () => {
   // A fresh registry for this test.
   const registry = createOrderRequestRegistry<number>();
-  // Counts real sends. "nested" will hold the inner request.
-  let sends = 0; let nested: Promise<number> | undefined;
+  // Counts real sends.
+  let sends = 0;
+  // Will hold the inner reentrant request promise.
+  let nested: Promise<number> | undefined;
   // The outer request. While it is starting...
   const request = registry.run('buy', () => {
+    // Count the outer send.
     sends++;
     // ...the same key is requested again. This can happen with callbacks from the native side.
     nested = registry.run('buy', () => { sends++; return Promise.resolve(2); });
+    // Resolve the outer request with 1.
     return Promise.resolve(1);
   });
-  // Both got the same promise, and only one send happened.
-  assert.equal(request, nested); assert.equal(sends, 1);
+  // Both got the same promise.
+  assert.equal(request, nested);
+  // Only one send happened.
+  assert.equal(sends, 1);
   // The result is the one from the outer sender.
   assert.equal(await request, 1);
   // Add a listener that always throws an error.
@@ -223,8 +253,11 @@ test('keys separate account epochs, symbols, directions, volume and protection',
   // Change one thing at a time (symbol suffix, side, volume, Stop Loss, comment, tap ID). The key
   // must be different every time.
   for (const changed of [
+    // Different symbol suffix, side, volume, Stop Loss, or comment.
     { symbol: 'BTCUSD.pro' }, { side: 'sell' as const }, { volume: 0.02 }, { sl: 80000 }, { comment: 'another intent' },
+    // Different frontend click identity.
     { frontendIntentId: createMarketOrderIntentId() },
+    // Assert that each modified field produces a distinct request key.
   ]) assert.notEqual(marketOrderRequestKey('epoch-1', { ...order, ...changed }), key);
   // A different session label gives a different key.
   assert.notEqual(marketOrderRequestKey('epoch-2', order), key);

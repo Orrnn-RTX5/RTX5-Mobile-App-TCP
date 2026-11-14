@@ -7,6 +7,7 @@
     "start:lan": "node ./scripts/android/start-dev-client-usb.js --go --lan",
     "start:tunnel": "node ./scripts/android/start-dev-client-usb.js --go --tunnel",
     "start:android:usb": "node ./scripts/android/start-dev-client-usb.js --go --localhost",
+    "start:android:usb:prod": "node ./scripts/android/start-dev-client-usb.js --go --localhost --no-dev --minify --port 8082",
     "open:android": "node ./scripts/android/start-dev-client-usb.js --go --reuse-only",
     "start:dev-client:usb": "node ./scripts/android/start-dev-client-usb.js --dev-client --localhost",
     "android": "node ./scripts/android/run-android.js",

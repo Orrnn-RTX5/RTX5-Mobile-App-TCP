@@ -162,7 +162,9 @@ function matchBrokerSymbolFromList(symbol: string, instruments: readonly string[
  * every BUY/SELL tap when the cache is cold.
  */
 export function resolveBrokerSymbolFromCache(
+  // Symbol string to look up in the cached instrument list.
   symbol: string,
+  // Session namespace whose cached instrument list should be searched.
   cacheNamespace: string,
 ): string | null {
   // The fresh saved list of this session (or null).
@@ -182,7 +184,9 @@ export function resolveBrokerSymbolFromCache(
  *      or the symbol isn't in it.
  */
 export async function resolveBrokerSymbol(
+  // Symbol string requested by the caller.
   symbol: string,
+  // Session namespace used to scope the instrument catalog request and cache.
   cacheNamespace: string,
 ): Promise<string> {
   // The symbol without spaces around it.
@@ -195,6 +199,7 @@ export async function resolveBrokerSymbol(
   const match = matchBrokerSymbolFromList(raw, instruments);
   // Found: use it.
   if (match) {
+    // Return the matched broker-authoritative symbol spelling.
     return match;
   }
   // Not found: keep the caller's spelling.
@@ -203,5 +208,6 @@ export async function resolveBrokerSymbol(
 
 // Forgets all saved lists. It is called when the login session changes, and by tests.
 export function resetBrokerSymbolResolverCache(): void {
+  // Clear all per-session instrument catalog cache entries.
   instrumentCaches.clear();
 }

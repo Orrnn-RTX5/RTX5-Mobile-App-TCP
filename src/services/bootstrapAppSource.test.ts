@@ -1,31 +1,40 @@
 // =============================================================================
-// TEST FILE for: bootstrapApp.ts  (text check)
+// FILE: src/services/bootstrapAppSource.test.ts
 //
-// HOW IT WORKS
-// This test does not run the code. It opens bootstrapApp.ts as plain text and
-// checks that the right lines are there, in the right order, that only the
-// allowed web addresses are used, and that some forbidden ones are NOT there.
-// The word "match" below means "the text must contain this pattern".
+// WHAT THIS FILE DOES:
+//   Source-contract test suite for `src/services/bootstrapApp.ts` (and its
+//   integration with `src/features/auth/GuestFlowHost.tsx`). Reads the source
+//   files as plain text and verifies that:
+//     1. Realtime WebSocket connection and quote subscriptions start before the
+//        six parallel HTTP snapshots, and each snapshot commits as it resolves.
+//     2. One `/account/{login}` response seeds both the detail and summary
+//        caches and updates the account display name.
+//     3. Every request and cache commit is bound to the active session's
+//        `cacheNamespace` and provenance.
+//     4. Authentication joins in-flight bootstrap work via `waitFor: 'trading'`
+//        and gates only on `mePromise`, `accountsPromise`, and `instrumentsPromise`.
+//     5. Account metrics use `extractLiveAccountMetrics` without client-side
+//        recomputation of missing server fields.
 //
-// RUN IT: node ./scripts/run-tsx-cli.js --test src/services/bootstrapAppSource.test.ts
+// RUN IT:
+//   node ./scripts/run-tsx-cli.js --test src/services/bootstrapAppSource.test.ts
 // =============================================================================
 
-// Test tools: assert = checker, readFileSync = read a file, resolve = build a
-// file path, test = define one test case.
+// Import strict assertion helpers, filesystem reader, path resolver, and Node's test runner.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
 
-// Helper: read bootstrapApp.ts as text (fresh each time it is called).
+// Helper: reads `src/services/bootstrapApp.ts` as UTF-8 text.
 const source = () => readFileSync(resolve(process.cwd(), 'src/services/bootstrapApp.ts'), 'utf8');
 
-// TEST 1: all six requests start together, the live connection opens first,
-// each answer is stored when it arrives, and only allowed addresses are used.
+// TEST 1: Verifies that `bootstrapApp.ts` connects realtime sockets first, launches all six snapshot
+// promises in parallel, commits each as it resolves, and avoids retired v2 endpoints.
 test('bootstrap applies live data as each startup request resolves', () => {
   const bootstrapSource = source();
 
-  // Find where each important line is in the file (-1 means "not found").
+  // Locate the character positions of the socket connect call, the six snapshot promises, and `Promise.all`.
   const realtimeConnectIndex = bootstrapSource.indexOf('brokerRealtimeService.connect()');
   const mePromiseIndex = bootstrapSource.indexOf("const mePromise = requestJson('/auth/me')");
   const accountsPromiseIndex = bootstrapSource.indexOf('const accountsPromise = accountLogin');
@@ -35,83 +44,79 @@ test('bootstrap applies live data as each startup request resolves', () => {
   const marketStatusPromiseIndex = bootstrapSource.indexOf("const marketStatusPromise = requestJson('/market/status').then");
   const promiseAllIndex = bootstrapSource.indexOf('const complete = Promise.all([');
 
-  // The live connection is opened before the first request starts.
+  // Verify `brokerRealtimeService.connect()` appears before `mePromise`.
   assert.ok(realtimeConnectIndex > -1 && realtimeConnectIndex < mePromiseIndex);
-  // The saved symbols start the live price feed.
+  // Verify `quotesWsService` is imported and warms subscriptions with `warmSymbols`.
   assert.match(bootstrapSource, /import \{ quotesWsService \} from '\.\.\/api\/ws\/quotesSocket'/);
   assert.match(bootstrapSource, /quotesWsService\.setSubscriptions\(warmSymbols\)/);
-  // All six requests exist...
+  // Verify all six snapshot promises exist in the file.
   assert.notEqual(mePromiseIndex, -1);
   assert.notEqual(accountsPromiseIndex, -1);
   assert.notEqual(positionsPromiseIndex, -1);
   assert.notEqual(ordersPromiseIndex, -1);
   assert.notEqual(instrumentsPromiseIndex, -1);
   assert.notEqual(marketStatusPromiseIndex, -1);
-  // ...and the "wait for all six" step comes after them.
+  // Verify `const complete = Promise.all([` comes after all six promises are started.
   assert.ok(promiseAllIndex > marketStatusPromiseIndex);
-  // The account request uses the single-account address and updates the live
-  // money numbers.
+  // Verify `accountsPromise` calls `fetchAccountSnapshotResponse(accountLogin)` and updates live metrics.
   assert.match(bootstrapSource, /accountsPromise = accountLogin[\s\S]*requestJson\(buildAccountDetailPath\(accountLogin\), \(\) => fetchAccountSnapshotResponse\(accountLogin\)\)[\s\S]*updateAccountMetricsFromBootstrap\(accounts, accountLogin\)/);
-  // The account reply fills the account detail cache.
+  // Verify `accountsPromise` maps the row and writes `snapshots.detail` to `detailKey`.
   assert.match(
     bootstrapSource,
     /const detailKey = getAccountDetailQueryKey\(cacheNamespace, Number\(accountLogin\)\)[\s\S]*mapBootstrapAccountRow\([\s\S]*appQueryClient\.getQueryData<TradingAccount>\(detailKey\)[\s\S]*setQueryData<TradingAccount>\(detailKey, snapshots.detail\)/,
   );
-  // The row converter keeps earlier cached values.
+  // Verify `mapBootstrapAccountRow` delegates to `mapRawAccount(selected, previous)`.
   assert.match(
     bootstrapSource,
     /const mapBootstrapAccountRow = \([\s\S]*mapRawAccount\(selected, previous\)/,
   );
-  // Demo / Real is registered first and then saved from the account reply.
+  // Verify `beginAccountEnvironmentRefresh` and `commitActiveAccountEnvironmentPayload` are wired in.
   assert.match(
     bootstrapSource,
     /const accountEnvironmentRefresh = beginAccountEnvironmentRefresh\(activeProvenance\)[\s\S]*commitActiveAccountEnvironmentPayload\([\s\S]*accounts,[\s\S]*activeProvenance,[\s\S]*accountEnvironmentRefresh/,
   );
-  // Open trades use the per-account address.
+  // Verify `positionsPromise` fetches `/positions/${encodedAccountLogin}` and applies the snapshot.
   assert.match(bootstrapSource, /positionsPromise = accountLogin[\s\S]*requestJson\(`\/positions\/\$\{encodedAccountLogin\}`\)[\s\S]*applyPositionsSnapshot\(resolvedRows, accountLogin/);
-  // No old paging parameters.
+  // Verify legacy `limit=50&offset=0` query params are not used.
   assert.doesNotMatch(bootstrapSource, /limit=50&offset=0/);
-  // Orders use the per-account address and their own cache address.
+  // Verify `ordersPromise` fetches `/orders/${encodedAccountLogin}` and writes to `getOrdersByLoginQueryKey`.
   assert.match(bootstrapSource, /ordersPromise = accountLogin[\s\S]*requestJson\(`\/orders\/\$\{encodedAccountLogin\}`\)[\s\S]*getOrdersByLoginQueryKey\(cacheNamespace, Number\(accountLogin\)\)/);
-  // Forbidden addresses (the all-accounts list answers 403 for traders). These
-  // must not appear anywhere in bootstrapApp.ts - not even inside a comment.
+  // Verify retired un-scoped or v2 endpoints never appear anywhere in `bootstrapApp.ts`.
   assert.doesNotMatch(bootstrapSource, /requestJson\('\/accounts'\)/);
   assert.doesNotMatch(bootstrapSource, /getAccountsListQueryKey|ACCOUNTS_LIST_PATH|'\/accounts'|'\/exposure'|\/api\/mt5/);
   assert.doesNotMatch(bootstrapSource, /requestJson\('\/positions'\)/);
   assert.doesNotMatch(bootstrapSource, /requestJson\('\/orders'\)/);
-  // The symbol list fills the symbol details cache...
+  // Verify `instrumentsPromise` primes the instrument metadata cache and seeds the v3 symbol catalog query.
   assert.match(bootstrapSource, /instrumentsPromise = requestJson\('\/instruments', \(\) => fetchInstrumentCatalogResponse\(cacheNamespace\)\)\.then\(\(result\) =>[\s\S]*primeInstrumentMetaCacheFromCatalogPayload\(instruments, cacheNamespace\)/);
-  // ...and the dashboard's symbol list.
   assert.match(bootstrapSource, /setQueryData\([\s\S]*\['market', cacheNamespace, 'symbols', 'instrument-catalog-v3'\],[\s\S]*extractMarketSymbols\(instruments\)/);
-  // No favourites filter, and no old symbol-details setter.
+  // Verify legacy `favorites=true` and `setInstrumentSpecs` are absent.
   assert.doesNotMatch(bootstrapSource, /favorites=true|\['instruments', cacheNamespace, 'favorites'\]/);
   assert.doesNotMatch(bootstrapSource, /setInstrumentSpecs/);
-  // Market status: each symbol's row is stored under its own address, and the
-  // old combined address is not used.
+  // Verify `marketStatusPromise` normalizes rows and seeds per-symbol `getMarketStatusQueryKey` entries.
   assert.match(bootstrapSource, /marketStatusPromise = requestJson\('\/market\/status'\)\.then\(\(result\) =>[\s\S]*const marketStatus = normalizeMarketStatusListPayload\(payload\)[\s\S]*setQueryData\(getMarketStatusQueryKey\(cacheNamespace, row\.symbol\), row\)/);
   assert.doesNotMatch(bootstrapSource, /\['marketStatus', cacheNamespace\]/);
 });
 
-// TEST 2: one account reply fills both the detail cache and the summary
-// cache, and sets the account name.
+// TEST 2: Verifies that a single account response seeds both `detailKey` and `summaryKey` and updates `name`.
 test('one bootstrap account response seeds both dashboard account caches and its display name', () => {
   const bootstrapSource = source();
+  // Verify `mapBootstrapAccountRow` produces `summary` via `mapAccountSummaryApiResponse`.
   assert.match(bootstrapSource, /summary: mapAccountSummaryApiResponse\(selected as AccountSummaryApiResponse, previousSummary\)/);
+  // Verify `summaryKey` is built and read from `appQueryClient`.
   assert.match(bootstrapSource, /const summaryKey = getAccountSummaryQueryKey\(cacheNamespace, accountLogin\)/);
   assert.match(bootstrapSource, /appQueryClient\.getQueryData<AccountSummary>\(summaryKey\)/);
-  // Cut out the part of the file from the account request's save step up to
-  // the open-trades request.
+  // Slice the `accountsPromise` commit callback up to `const positionsPromise`.
   const commit = bootstrapSource.slice(
     bootstrapSource.indexOf('commitBootstrapResponse(result, cacheNamespace, (accounts)'),
     bootstrapSource.indexOf('const positionsPromise'),
   );
-  // Inside that part: both caches are filled and the name is set.
+  // Verify both `detailKey` and `summaryKey` are written and `updateAccountDetails` updates `name`.
   assert.match(commit, /setQueryData<TradingAccount>\(detailKey, snapshots.detail\)/);
   assert.match(commit, /setQueryData<AccountSummary>\(summaryKey, snapshots.summary\)/);
   assert.match(commit, /updateAccountDetails\(\{[\s\S]*name: snapshots.detail.name/);
 });
 
-// TEST 3: every request and every save is tied to one session.
+// TEST 3: Verifies that `bootstrapApp.ts` enforces session capture, provenance, account login, and `cacheNamespace` on all commits.
 test('bootstrap binds every parsed response and cache write to one session namespace', () => {
   const bootstrapSource = source();
 
@@ -127,31 +132,29 @@ test('bootstrap binds every parsed response and cache write to one session names
   assert.match(bootstrapSource, /error instanceof StaleBrokerSessionError/);
 });
 
-// TEST 4: login joins a running load and waits only for the 3 trading answers.
+// TEST 4: Verifies that `ready` awaits only `[mePromise, accountsPromise, instrumentsPromise]` and unlocks trading,
+// and that `GuestFlowHost.tsx` uses `waitFor: 'trading'`.
 test('authentication joins current bootstrap work and waits only for verified trading snapshots', () => {
   const bootstrapSource = source();
-  // The join label is made from the session folder and the token generation.
+  // Verify `requestKey` combines `cacheNamespace` and `credentialGeneration` and passes `options.waitFor ?? 'complete'`.
   assert.match(bootstrapSource, /const requestKey = `\$\{activeProvenance.cacheNamespace\}:\$\{activeProvenance.credentialGeneration\}`/);
   assert.match(bootstrapSource, /joinBootstrapRequest\(requestKey, options.waitFor \?\? 'complete'/);
-  // Cut out the "ready" part...
+  // Slice the `ready` block between `const ready = Promise.all(` and `const complete = Promise.all(`.
   const ready = bootstrapSource.slice(
     bootstrapSource.indexOf('const ready = Promise.all('),
     bootstrapSource.indexOf('const complete = Promise.all('),
   );
-  // ...it waits for exactly who / account / symbols, unlocks trading, and does
-  // NOT mention the other three requests.
+  // Verify `ready` awaits only the three core promises, calls `acceptTradingHydration`, and never references the ancillary promises.
   assert.match(ready, /Promise.all\(\[mePromise, accountsPromise, instrumentsPromise\]\)/);
   assert.match(ready, /acceptTradingHydration\(cacheNamespace, me, accounts, instruments\)/);
   assert.doesNotMatch(ready, /positionsPromise|ordersPromise|marketStatusPromise/);
-  // The login screen asks for "trading" and unlocks trading before it finishes
-  // the login.
+  // Verify `GuestFlowHost.tsx` requests `waitFor: 'trading'` and checks `acceptTradingHydration` before `completeAuthenticatedFlow`.
   const auth = readFileSync(resolve(process.cwd(), 'src/features/auth/GuestFlowHost.tsx'), 'utf8');
   assert.match(auth, /expectedProvenance: getActiveBrokerSessionProvenance\(capture.session\), waitFor: 'trading'/);
   assert.ok(auth.indexOf('!acceptTradingHydration(') < auth.indexOf('completeAuthenticatedFlow(attempt'));
 });
 
-// TEST 5: account numbers are read with the shared reader, blank values are
-// ignored, and missing numbers are never calculated on the phone.
+// TEST 5: Verifies that `updateAccountMetricsFromBootstrap` uses `extractLiveAccountMetrics` and never recomputes missing server metrics.
 test('bootstrap account metrics accepts common backend account aliases', () => {
   const bootstrapSource = source();
 
@@ -160,8 +163,7 @@ test('bootstrap account metrics accepts common backend account aliases', () => {
   assert.match(bootstrapSource, /const parsedMetrics = extractLiveAccountMetrics\(record\) \?\? \{\}/);
   assert.match(bootstrapSource, /typeof value === 'string' && value\.trim\(\) === ''/);
   assert.match(bootstrapSource, /const freeMargin = parsedMetrics\.margin_free;/);
-  // Contract v3: missing server metrics are not recomputed; they stay stale.
-  // No home-made formulas for margin level, equity or free margin.
+  // Verify no local fallback formulas for margin level, equity, or free margin exist.
   assert.doesNotMatch(bootstrapSource, /\(equity \/ margin\) \* 100|balance \+ \(credit \?\? 0\) \+ \(floating \?\? 0\)|equity - margin/);
   assert.match(bootstrapSource, /useLiveAccountState\.getState\(\)\.applyMetricsSnapshot\(liveMetrics\)/);
   assert.match(bootstrapSource, /setAccount merges partial snapshots/);

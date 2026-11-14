@@ -1,16 +1,38 @@
+// ============================================================================
+// FILE: src/api/guestAuthentication.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES (IN SIMPLE WORDS):
+// This unit test suite tests pre-session guest login and demo registration
+// (`authenticateGuest`, `loginRequestBody`, `demoRegistrationBody`,
+// `validateDemoForm`, `normalizeGuestSession`, `authenticationError`,
+// `isDemoRegistrationEnabled`) in `src/api/guestAuthentication.ts`.
+//
+// NOTE: This is a unit test file and does not directly render UI.
+// ============================================================================
+
+// Import strict assertion library from Node
 import assert from 'node:assert/strict';
+// Import Node's built-in test runner
 import test from 'node:test';
+// Import guest authentication functions and error type under test
 import { authenticateGuest, authenticationError, demoRegistrationBody, GuestAuthError, loginRequestBody, normalizeGuestSession, validateDemoForm, isDemoRegistrationEnabled } from './guestAuthentication';
+// Import public broker context state setter for testing broker-switch cancellation
 import { setPublicBrokerContext } from '../state/publicBrokerContext';
+// Import test fixture builder for PublicBrokerContext
 import { publicBrokerFixture } from '../testFixtures/publicBroker';
+// Import demo account policy resolver to verify metadata handoff
 import { resolveDemoAccountPolicy } from '../features/auth/demoAccountPolicy';
+// Valid demo account registration form fixture
 const form = { name: '  Demo User  ', email: ' trader@example.com ', investorPassword: ' Investor123! ', password: ' Abcdefg1 ', confirmation: ' Abcdefg1 ' };
 
+// Verify `isDemoRegistrationEnabled` against public broker capability flags
 test('public capability flags disable only demo registration', () => {
   assert.equal(isDemoRegistrationEnabled(null), true);
   for (const config of [{ registration_enabled: false }, { demo_registration_enabled: false }, { capabilities: { demo_registration_enabled: false } }]) assert.equal(isDemoRegistrationEnabled(config), false);
 });
 
+// Verify that `authenticateGuest` routes login to `extendedApiBase` and parses `Retry-After` on 429
 test('existing login uses the same verified extended origin and retains non-JSON rate limits', async t => {
   const original = fetch; t.after(() => { globalThis.fetch = original; setPublicBrokerContext(null); });
   const context = setPublicBrokerContext(publicBrokerFixture('Nexa', { extended_api_url: 'https://signup.example.com' }))!;
@@ -20,6 +42,7 @@ test('existing login uses the same verified extended origin and retains non-JSON
   }) as typeof fetch;
   await assert.rejects(authenticateGuest(context, 'login', loginRequestBody('10001', 'password', 'Nexa'), new AbortController().signal), error => error instanceof Error && 'status' in error && error.status === 429 && 'retryAt' in error && Number(error.retryAt) > Date.now());
 });
+// Verify that `demoRegistrationBody` allowlists fields, preserves exact password whitespace, and validates form rules
 test('demo payload allowlists identity and password fields and preserves both passwords exactly', () => {
   assert.deepEqual(demoRegistrationBody({ ...form, group: 'tampered', initial_balance: 999, phone: '+919876543210', country_code: 'IN' } as any, 'Nexa'), {
     name: 'Demo User', email: 'trader@example.com', username: 'trader@example.com', investor_pass: ' Investor123! ', password: ' Abcdefg1 ', broker_id: 'Nexa',
@@ -30,10 +53,12 @@ test('demo payload allowlists identity and password fields and preserves both pa
   }
   assert.equal(validateDemoForm(form), null);
 });
+// Verify that numeric logins use raw BigInt JSON serialization while non-numeric identities use `username`
 test('numeric and username login identities are exclusive and retain numeric precision', () => {
   assert.match(loginRequestBody('90071992547409930001', 'secret', 'Nexa'), /^\{"login":90071992547409930001,/);
   assert.deepEqual(JSON.parse(loginRequestBody('test@example.com', ' secret ', 'Nexa')), { username: 'test@example.com', password: ' secret ', broker_id: 'Nexa' });
 });
+// Verify that `normalizeGuestSession` enforces exact `broker_id` and positive integer `account_login`
 test('login and registration aliases normalize separately and never substitute user identity', () => {
   const raw = { token: 'jwt', login: '20001', broker_id: 'Nexa', api_key: 'ignored', server: 'Display only', group: 'A' };
   const registered = normalizeGuestSession(raw, 'Nexa', 'register');
@@ -46,6 +71,7 @@ test('login and registration aliases normalize separately and never substitute u
   assert.equal(normalizeGuestSession({ ...raw, account_login: 12, login_type: 'investor' }, 'Nexa', 'login').investor, true);
   for (const expiry of [1800000000, 1800000000000, '2027-01-15T08:00:00.000Z']) assert.equal(normalizeGuestSession({ ...raw, expires_at: expiry }, 'Nexa', 'register').expiresAt, '2027-01-15T08:00:00.000Z');
 });
+// Verify that 201 demo registration preserves >53-bit integer logins and strips `api_key`
 test('HTTP 201 is accepted directly and authentication produces zero order/deposit/account requests', async t => {
   const original = fetch; t.after(() => { globalThis.fetch = original; setPublicBrokerContext(null); });
   const context = setPublicBrokerContext(publicBrokerFixture('Nexa', { extended_api_url: 'https://signup.example.com' }))!;
@@ -62,6 +88,7 @@ test('HTTP 201 is accepted directly and authentication produces zero order/depos
   assert.equal('api_key' in session.metadata, false);
   assert.equal('investor_pass' in session.metadata, false);
 });
+// Verify that switching the public broker context while an auth request is in flight rejects as cancelled
 test('late broker-switched and dismissed responses cannot return accepted sessions', async t => {
   const original = fetch; t.after(() => { globalThis.fetch = original; setPublicBrokerContext(null); });
   let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
@@ -70,6 +97,7 @@ test('late broker-switched and dismissed responses cannot return accepted sessio
   const pending = authenticateGuest(context, 'register', demoRegistrationBody(form, 'Nexa'), new AbortController().signal);
   setPublicBrokerContext(publicBrokerFixture('Other')); release(); await assert.rejects(pending, /cancelled/);
 });
+// Verify `authenticationError` status/code mapping, `Retry-After` parsing, and `ambiguous` flags
 test('documented status/code classes, rate limits and ambiguous errors remain distinct', () => {
   for (const [status, code] of [[400, 'INVALID_INPUT'], [400, 'WEAK_PASSWORD'], [403, 'DEMO_REGISTRATION_DISABLED'], [409, 'CONFLICT'], [409, 'CALCULATION_POLICY_UNSUPPORTED'], [413, 'PAYLOAD_TOO_LARGE'], [429, 'DEMO_REGISTRATION_RATE_LIMITED'], [503, 'DEMO_REGISTRATION_UNAVAILABLE'], [503, 'DEMO_THROTTLE_UNAVAILABLE'], [503, 'DEMO_POLICY_UNAVAILABLE']] as const) {
     const error = authenticationError(status, { error: code }, null, true); assert.equal(error.status, status); assert.equal(error.code, code); assert.equal(error.ambiguous, false); assert.ok(error.message);
@@ -81,6 +109,7 @@ test('documented status/code classes, rate limits and ambiguous errors remain di
   assert.notEqual(authenticationError(409, { error: 'CONFLICT' }, null, true).message, authenticationError(409, { error: 'CALCULATION_POLICY_UNSUPPORTED' }, null, true).message);
 });
 
+// Verify that network failures report `NETWORK_ERROR` rather than bad credentials
 test('a native fetch connection failure is distinguished from a rejected password', async t => {
   const original = fetch; t.after(() => { globalThis.fetch = original; setPublicBrokerContext(null); });
   const context = setPublicBrokerContext(publicBrokerFixture())!;
@@ -92,6 +121,7 @@ test('a native fetch connection failure is distinguished from a rejected passwor
   assert.match(authenticationError(401, {}, null, false).message, /login or password was not accepted/i);
 });
 
+// Verify that backend error messages are redacted before surfacing in `GuestAuthError`
 test('login displays the backend rejection message and code without exposing credential strings', async t => {
   const original = fetch; t.after(() => { globalThis.fetch = original; setPublicBrokerContext(null); });
   const context = setPublicBrokerContext(publicBrokerFixture())!;
@@ -104,6 +134,7 @@ test('login displays the backend rejection message and code without exposing cre
   assert.doesNotMatch(authenticationError(503, {}, null, false).message, /demo signup/i);
 });
 
+// Verify that a 200 HTML response throws `INVALID_RESPONSE`
 test('a successful non-JSON response is a backend response error, not bad credentials or a connection failure', async t => {
   const original = fetch; t.after(() => { globalThis.fetch = original; setPublicBrokerContext(null); });
   const context = setPublicBrokerContext(publicBrokerFixture())!;
@@ -116,6 +147,7 @@ test('a successful non-JSON response is a backend response error, not bad creden
   }
 });
 
+// Verify that a 15-second request timeout throws `AUTH_TIMEOUT` (with `ambiguous: true` for registration)
 test('a timed-out native request reports a timeout and registration keeps its uncertain result', async t => {
   const original = fetch; t.mock.timers.enable({ apis: ['setTimeout'] });
   t.after(() => { t.mock.timers.reset(); globalThis.fetch = original; setPublicBrokerContext(null); });
@@ -133,6 +165,7 @@ test('a timed-out native request reports a timeout and registration keeps its un
   }
 });
 
+// Verify that aborting the caller's signal throws `AUTH_CANCELLED` and skips network requests if already aborted
 test('caller cancellation is separate from a timeout and already-cancelled login never contacts the broker', async t => {
   const original = fetch; t.after(() => { globalThis.fetch = original; setPublicBrokerContext(null); });
   const context = setPublicBrokerContext(publicBrokerFixture())!;

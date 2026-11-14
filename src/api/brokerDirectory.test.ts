@@ -1,13 +1,38 @@
+// ============================================================================
+// FILE: src/api/brokerDirectory.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES (IN SIMPLE WORDS):
+// This unit test suite validates the broker directory schema parsers
+// (`parseBrokerDirectoryPayload` and `parseBrokerDirectoryListingPayload`) in
+// `src/api/broker.ts`. It checks that:
+//   1. Rich v1 envelopes (`broker-directory.rich.v1`) require explicit approvals
+//      and exact matching TLS endpoints.
+//   2. Raw v2 listings (`broker-directory.v2.raw`) accept valid live broker rows
+//      (such as Trivanta, Orrnn, Achiever, GTA, MyProp, Nexa) while deriving
+//      `{server_url}/api/v2` for REST and `wss://{host}/ws/v2` for trade sockets.
+//   3. Disabled, inactive, TEST-NET (`203.0.113.0/24`), raw-IP, or non-TLS rows
+//      are rejected without hiding other valid brokers in the same listing.
+//   4. Legacy `{ value: [...] }` payloads are quarantined as `identity_only`.
+//
+// NOTE: This is a unit test file and does not directly render UI.
+// ============================================================================
+
+// Import strict assertion library from Node
 import assert from 'node:assert/strict';
+// Import Node's built-in test runner
 import test from 'node:test';
 
+// Import directory parser functions and error type under test
 import {
   BrokerDirectorySchemaError,
   parseBrokerDirectoryListingPayload,
   parseBrokerDirectoryPayload,
 } from './broker';
+// Import endpoint resolver for direct routing assertions
 import { resolveBrokerEndpointSet } from './brokerRouting';
 
+// Fixture factory: returns a valid Rich v1 broker directory record
 const richDirectoryRecord = () => ({
   id: 7,
   broker_id: 'alpha-broker',
@@ -31,6 +56,7 @@ const richDirectoryRecord = () => ({
   created_at: 1_768_435_200,
 });
 
+// Fixture factory: returns a valid Raw v2 broker directory record with optional field overrides
 const rawV2Record = (overrides: Record<string, unknown> = {}) => ({
   id: 73,
   broker_id: 'gta_broker',
@@ -54,6 +80,7 @@ const rawV2Record = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
+// Helper: asserts that executing `run` throws a `BrokerDirectorySchemaError` with the expected `code`
 const expectSchemaError = (run: () => unknown, code: string) => {
   assert.throws(run, (error: unknown) => {
     assert.ok(error instanceof BrokerDirectorySchemaError);
@@ -62,6 +89,7 @@ const expectSchemaError = (run: () => unknown, code: string) => {
   });
 };
 
+// Verify that `parseBrokerDirectoryPayload` returns frozen, exact endpoints for a Rich v1 payload
 test('versioned rich directory parser returns only exact validated endpoints', () => {
   const records = parseBrokerDirectoryPayload({
     schema_version: 'broker-directory.rich.v1',
@@ -82,6 +110,7 @@ test('versioned rich directory parser returns only exact validated endpoints', (
   assert.equal(records[0].trade_wss_url, 'wss://services.alpha-broker.com/ws/v2');
 });
 
+// Verify that `parseBrokerDirectoryListingPayload` returns `mode: 'approved'` for Rich v1 envelopes
 test('listing parser exposes approved entries only for the supported rich envelope', () => {
   const result = parseBrokerDirectoryListingPayload({
     schema_version: 'broker-directory.rich.v1',
@@ -96,6 +125,7 @@ test('listing parser exposes approved entries only for the supported rich envelo
   assert.equal(result.approvedServers[0].broker_id, 'alpha-broker');
 });
 
+// Verify that live-shaped Raw v2 broker rows are accepted as selectable servers
 test('live-shaped raw v2 Achiever, GTA, MyProp, and Orrnn Demo rows remain selectable', () => {
   const liveLikeRows = [
     rawV2Record({
@@ -187,6 +217,7 @@ test('live-shaped raw v2 Achiever, GTA, MyProp, and Orrnn Demo rows remain selec
   expectSchemaError(() => parseBrokerDirectoryPayload(liveLikeRows), 'missing_schema_version');
 });
 
+// Verify that Raw v2 excludes disabled or inactive rows while allowing rows where `active` is omitted
 test('raw v2 requires enabled true and excludes disabled or explicitly inactive rows', () => {
   expectSchemaError(
     () => parseBrokerDirectoryListingPayload([
@@ -217,6 +248,7 @@ test('raw v2 requires enabled true and excludes disabled or explicitly inactive 
   assert.equal('active' in result.selectableServers[0], false);
 });
 
+// Verify that Raw v2 requires a non-empty `server` string and an HTTP/HTTPS `protocol`
 test('raw v2 requires server metadata and an HTTP/HTTPS protocol declaration', () => {
   expectSchemaError(
     () => parseBrokerDirectoryListingPayload([
@@ -238,6 +270,7 @@ test('raw v2 requires server metadata and an HTTP/HTTPS protocol declaration', (
   assert.equal(caseInsensitive.selectableServers[0].protocol, 'https');
 });
 
+// Verify that rows containing documentation TEST-NET IPs (203.0.113.0/24) are filtered out
 test('TEST-NET 203.0.113.0/24 rows are hidden from known endpoint and IP fields', () => {
   const result = parseBrokerDirectoryListingPayload([
     rawV2Record({ id: 10, broker_id: 'bad-ip', server_ip: '203.0.113.10' }),
@@ -264,6 +297,7 @@ test('TEST-NET 203.0.113.0/24 rows are hidden from known endpoint and IP fields'
   );
 });
 
+// Verify that `{ value: [...] }` legacy payloads return `identity_only` while unknown envelopes fail
 test('documented legacy value wrapper is identity-only and unknown envelopes still fail', () => {
   const legacyResult = parseBrokerDirectoryListingPayload({
     value: [{
@@ -296,6 +330,7 @@ test('documented legacy value wrapper is identity-only and unknown envelopes sti
   );
 });
 
+// Verify that individual malformed or disabled Raw v2 rows do not prevent valid rows from loading
 test('one malformed or explicitly disabled raw-v2 record cannot hide a valid broker', () => {
   const result = parseBrokerDirectoryListingPayload([
     null,
@@ -317,6 +352,7 @@ test('one malformed or explicitly disabled raw-v2 record cannot hide a valid bro
   );
 });
 
+// Verify that `parseBrokerDirectoryPayload` rejects unversioned arrays and envelopes
 test('unversioned arrays and envelopes fail closed as release-contract blockers', () => {
   const liveRow = {
     ...richDirectoryRecord(),
@@ -331,6 +367,7 @@ test('unversioned arrays and envelopes fail closed as release-contract blockers'
   );
 });
 
+// Verify that Rich v1 payloads reject unknown schema versions and missing approval flags
 test('unknown schema versions and missing per-record approvals fail closed', () => {
   expectSchemaError(
     () => parseBrokerDirectoryPayload({
@@ -355,6 +392,7 @@ test('unknown schema versions and missing per-record approvals fail closed', () 
   }
 });
 
+// Verify that opaque server handles without explicit endpoint URLs are rejected
 test('opaque broker handles are rejected instead of producing client domains', () => {
   expectSchemaError(
     () => parseBrokerDirectoryPayload({
@@ -371,6 +409,7 @@ test('opaque broker handles are rejected instead of producing client domains', (
   );
 });
 
+// Verify that Rich v1 payloads filter out disabled rows when other valid rows exist, or throw if all fail
 test('invalid records are rejected without hiding unrelated valid brokers', () => {
   const records = parseBrokerDirectoryPayload({
     schema_version: 'broker-directory.rich.v1',
@@ -392,6 +431,7 @@ test('invalid records are rejected without hiding unrelated valid brokers', () =
   );
 });
 
+// Verify that ambiguous envelopes (`brokers` + `value`) and conflicting endpoint aliases fail closed
 test('ambiguous record collections and conflicting endpoint aliases are rejected', () => {
   expectSchemaError(
     () => parseBrokerDirectoryPayload({
@@ -413,6 +453,7 @@ test('ambiguous record collections and conflicting endpoint aliases are rejected
   );
 });
 
+// Verify that an empty `broker_name` is rejected with `missing_broker_name`
 test('malformed display metadata is rejected rather than defaulted', () => {
   expectSchemaError(
     () => parseBrokerDirectoryPayload({
@@ -459,6 +500,7 @@ const contractV3TargetRows = () => [
   },
 ];
 
+// Verify that contract v3 rows without `enabled`/`active` keys resolve with exact endpoints and derived `/ws/v2`
 test('contract v3 target rows (no enabled key) are selectable with exact endpoints', () => {
   const result = parseBrokerDirectoryListingPayload(contractV3TargetRows());
 
@@ -495,6 +537,7 @@ test('contract v3 target rows (no enabled key) are selectable with exact endpoin
   );
 });
 
+// Verify that duplicate alias keys with identical URLs do not trigger a conflict error
 test('contract v3 extra alias keys holding identical values are not a conflict', () => {
   const [trivanta, orrnn] = contractV3TargetRows();
   const withAliases = {
@@ -561,6 +604,7 @@ const contractV3LiveRawIpRows = () => [
   },
 ];
 
+// Verify that raw-IP directory rows are rejected in Binary TCP builds rather than rewritten to cloud hostnames
 test('raw-IP rows do not rewrite to cloud hostnames in Binary TCP builds', () => {
   // Pinned cloud fallback origins are disabled in Binary TCP builds so that
   // directory entries resolved via 127.0.0.1:18404 are never rewritten to *.orrnn.com.
@@ -570,6 +614,7 @@ test('raw-IP rows do not rewrite to cloud hostnames in Binary TCP builds', () =>
   );
 });
 
+// Verify that raw-IP rows for unlisted brokers are always rejected with `invalid_server_url`
 test('raw-IP rows for any broker without a published hostname stay rejected', () => {
   const unpinnedRows = contractV3LiveRawIpRows().map((row, index) => ({
     ...row,
@@ -595,6 +640,7 @@ test('raw-IP rows for any broker without a published hostname stay rejected', ()
   }
 });
 
+// Verify that non-loopback hostname rows using `ws://` or `http://` schemes are rejected
 test('a hostname row with ws:// or http:// feed endpoints stays rejected', () => {
   const [trivanta] = contractV3TargetRows();
   const unlisted = {
@@ -639,6 +685,7 @@ test('a hostname row with ws:// or http:// feed endpoints stays rejected', () =>
   );
 });
 
+// Verify that valid hostname rows succeed even when mixed with rejected raw-IP rows
 test('a valid directory row is accepted while raw-IP rows are rejected without pinned fallback', () => {
   const [trivanta, orrnn] = contractV3TargetRows();
   const [, orrnnLive] = contractV3LiveRawIpRows();

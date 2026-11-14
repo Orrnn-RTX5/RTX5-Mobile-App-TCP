@@ -42,17 +42,23 @@ for (const type of types) test(type + ' sends a strict numeric payload and a new
   assert.match(String(body.client_order_id), UUID);
   // ...and building again gives a different ID.
   assert.notEqual(buildPendingOrderRequestBody(input).client_order_id, body.client_order_id);
-  // The account, side (capital letters), type, volume, price and GTC mode are correct.
+  // Account login is serialized as a number.
   assert.equal(body.account_login, 200019);
+  // Side is serialized in uppercase ("BUY" or "SELL").
   assert.equal(body.side, side.toUpperCase());
+  // Type matches the canonical pending order type.
   assert.equal(body.type, type);
+  // Volume is serialized as a number.
   assert.equal(body.volume, 0.01);
+  // Trigger price is serialized as a number.
   assert.equal(body.price, 100);
+  // Default time-in-force is "GTC".
   assert.equal(body.time_in_force, 'GTC');
   // "price_limit" is sent only for the two stop-limit types.
   assert.equal(Object.hasOwn(body, 'price_limit'), type.endsWith('_stop_limit'));
   // None of these fields may be in the body.
   for(const field of ['broker_id','trailing_stop','trailing_step','magic','price_sl','price_tp','stopLimitPrice','expiration','expiry']) {
+    // Verify that each forbidden or legacy field is omitted from `body`.
     assert.equal(Object.hasOwn(body,field), false, field);
   }
 });
@@ -73,21 +79,25 @@ test('all six labels normalize and unsupported types fail closed', () => {
   assert.throws(()=>buildPendingOrderRequestBody({...base,type:'sell_limit'}), /side/);
 });
 
-// TEST 8: an empty, null or 0 Stop Loss / Take Profit is left out; real values are rounded to the
+// TEST 8: an empty, null or 0 Stop Loss / Take Profit is left out; positive values are rounded to the
 // price step.
 test('blank, null and zero protection are omitted; positive values are tick-rounded numbers', () => {
   // Three ways of "not set": null, 0, and empty text.
   for(const input of [{sl:null,tp:null},{sl:0,tp:0},{sl:'',tp:'0'}]) {
-    // For each of them the body has no "sl" and no "tp".
+    // Build the request body for this unset-protection variant.
     const body=buildPendingOrderRequestBody({...base,...input});
+    // `sl` must be omitted from the body.
     assert.equal(Object.hasOwn(body,'sl'),false);
+    // `tp` must be omitted from the body.
     assert.equal(Object.hasOwn(body,'tp'),false);
   }
   // Prices with 2 decimals and a price step of 0.25.
   const body=buildPendingOrderRequestBody({...base,price:100.12,sl:98.87,tp:101.13,digits:2,tickSize:0.25});
-  // 100.12 -> 100, 98.87 -> 98.75, 101.13 -> 101.25.
+  // Trigger price 100.12 rounds to nearest 0.25 tick -> 100.
   assert.equal(body.price,100);
+  // Stop Loss 98.87 rounds to nearest 0.25 tick -> 98.75.
   assert.equal(body.sl,98.75);
+  // Take Profit 101.13 rounds to nearest 0.25 tick -> 101.25.
   assert.equal(body.tp,101.25);
   // A buy with its Stop Loss ABOVE the entry price fails.
   assert.throws(()=>buildPendingOrderRequestBody({...base,sl:101}), /entry price/);

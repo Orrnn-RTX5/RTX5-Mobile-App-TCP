@@ -1,16 +1,53 @@
-/**
- * Core module: positionsState.ts
- */
+// ============================================================================
+// FILE: src/state/positionsState.ts
+//
+// WHAT THIS FILE DOES:
+// Defines the central Zustand store (`usePositionsState`) and session-scoped
+// AsyncStorage persistence layer for open trading positions, primed single-ticket
+// snapshots, known open positions during the current session, and recently closed
+// positions synthesized locally for immediate History fallback.
+//
+// Also coordinates:
+// - Optimistic position closing (`beginOptimisticClose`, `finishOptimisticClose`,
+//   `rollbackOptimisticClose`) with a 60-second suppression window so stale REST
+//   polls cannot briefly resurrect a closed position row.
+// - Per-ticket Modify Position reconciliation (`applyPositionReconciliation`) and
+//   mutation-barrier gating so overlapping background polls cannot overwrite an
+//   in-flight SL/TP edit.
+// - Incremental WebSocket position updates (`upsertPosition`) and full snapshot
+//   merges (`applyPositionsSnapshot`, `refreshPositions`).
+// - Debounced, session-isolated AsyncStorage caching of open positions and
+//   automatic teardown (`resetPositionsSessionState`) on broker session transition.
+//
+// WHAT THIS DOES IN THE UI:
+// - Directly drives the Open Positions list and floating P/L summary on the
+//   Trade screen (`TradeScreen`), the live entry/SL/TP lines on the Chart
+//   (`ChartScreen`), and the pre-populated ticket details on the Modify Position
+//   and Close Position screens (`positionSnapshots`).
+// - Synthesizes `recentlyClosedPositions` when a position closes so the History
+//   screen (`HistoryScreen`) can immediately display the closed trade row even
+//   before the backend closed-history endpoint finishes indexing it.
+// ============================================================================
 
+// Import `create` from Zustand to construct the reactive positions store.
 import { create } from 'zustand';
+// Import AsyncStorage to persist and hydrate session-scoped open position caches on device.
 import AsyncStorage from '@react-native-async-storage/async-storage';
+// Import the storage key prefix shared with the session cache janitor.
 import { OPEN_POSITIONS_SESSION_CACHE_STORAGE_PREFIX } from './sessionCacheStorage';
+// Import the normalized frontend `PositionItem` domain model.
 import type { PositionItem } from '../domain/tradingModels';
+// Import account summary helpers to opportunistically refresh account metrics when positions refresh.
 import { getAccountSummary, hasRecentAccountSummarySync } from '../api/account';
+// Import the positions REST client and backend DTO types (`Position`, `ClosedPosition`).
 import { positionsApi, type ClosedPosition, type Position } from '../api/positions';
+// Import the shared React Query client so terminal position events can invalidate history/deal queries.
 import { appQueryClient } from './providers/AppProviders';
+// Import helper to resolve the currently active trading login string.
 import { resolveTradingLoginString } from './tradingLogin';
+// Import helper to invalidate React Query roots scoped to the current authenticated session.
 import { invalidateCurrentSessionQueryRoots } from '../query/authenticatedQueryScope';
+// Import trading error classification and Retry-After header parsing utilities.
 import {
   classifyTradingError,
   createFrontendTradingError,
@@ -18,7 +55,9 @@ import {
   type TradingApiError,
   type TradingErrorFeedback,
 } from '../api/tradingErrors';
+// Import the sentinel symbol constant and DTO-to-PositionItem mapper.
 import { UNKNOWN_POSITION_SYMBOL, mapPositionToItem } from './positionsMapper';
+// Import pure position merging, deduplication, lookup, and terminal-detection helpers.
 import {
   buildOpenPositionsCacheSignature,
   buildMergedPositions,
@@ -27,6 +66,7 @@ import {
   isTerminalPositionUpdate,
   shouldClearPositionsForLoginSwitch,
 } from './positionsState.helpers';
+// Import active broker session capture, identity comparison, and transition subscription helpers.
 import {
   captureActiveBrokerSession,
   getActiveBrokerSessionIdentity,
@@ -34,127 +74,196 @@ import {
   subscribeActiveBrokerSession,
   type ActiveBrokerSessionIdentity,
 } from './activeBrokerSession';
+// Import the mutation barrier helpers so background position polls do not clobber SL/TP edits.
 import {
   canCommitUncoordinatedPositionsRead,
   capturePositionsMutationBarrier,
   invalidatePendingPositionsReads,
 } from './positionsMutationBarrier';
 
+// Optional execution details supplied when recording a newly closed position locally.
 export type ClosedPositionRecordDetails = Readonly<{
+  // Final execution close price if reported by the close response.
   closePrice?: number;
+  // Final realized profit/loss if reported by the close response.
   profit?: number;
+  // Final accumulated swap fee if reported by the close response.
   swap?: number;
+  // Final broker commission if reported by the close response.
   commission?: number;
+  // Unix timestamp in seconds when the position closed.
   closeTimeSeconds?: number;
+  // Account login string or number owning the closed position.
   accountLogin?: string | number | null;
 }>;
 
+// Shape of the `usePositionsState` Zustand store.
 type PositionsState = {
+  // UI: List of open positions rendered on the Trade screen and drawn as price lines on the Chart.
   positions: PositionItem[];
+  // UI: Per-ticket snapshots keyed by ticket ID so Modify/Close Position screens open instantly with prefilled data.
   positionSnapshots: Record<string, PositionItem>;
+  // Session-retained history of open positions seen during the active session (used to synthesize closed records if a ticket disappears).
   knownOpenPositions: PositionItem[];
+  // UI: Locally synthesized closed positions merged into the History screen until backend history catches up.
   recentlyClosedPositions: ClosedPosition[];
+  // UI: True while an authoritative REST positions refresh is in flight for the active account.
   isLoading: boolean;
+  // Account login string of the most recent REST fetch initiation.
   lastFetchLogin: string | null;
+  // Account login string whose positions have been hydrated from cache or REST.
   hydratedLogin: string | null;
+  // UI: Classified error feedback from the last failed positions refresh, if any.
   lastError: TradingErrorFeedback | null;
+  // Directly replaces the open positions array (filtering out any optimistically closing tickets).
   setPositions: (positions: PositionItem[]) => void;
+  // Resets all open, snapshot, known, and recently closed positions in the store.
   clearPositions: () => void;
+  // UI: Primes a single position snapshot by ticket ID before opening the Modify or Close Position screen.
   primePositionSnapshot: (position: PositionItem) => void;
+  // Clears one primed position snapshot by ID, or all snapshots when called without arguments.
   clearPositionSnapshot: (positionId?: string | number) => void;
+  // UI: Records a locally synthesized closed position so it appears immediately on the History tab.
   recordClosedPosition: (position: PositionItem, details?: ClosedPositionRecordDetails) => void;
+  // UI: Removes a single position by ticket ID from the open positions list and snapshots.
   removePosition: (positionId: string | number) => void;
+  // UI: Immediately hides a position row when the user taps Close and suppresses it from polls for 60s.
   beginOptimisticClose: (positionId: string | number) => void;
+  // Finalizes an optimistic close after the backend confirms the close request.
   finishOptimisticClose: (positionId: string | number) => void;
+  // UI: Restores a position row back into the open list if an optimistic close request fails.
   rollbackOptimisticClose: (position: PositionItem) => void;
+  // Merges a batch of raw backend position DTOs into the store.
   applyPositionsSnapshot: (
     dtos: any[],
     accountLogin?: string,
     options?: Parameters<typeof buildMergedPositions>[2],
   ) => void;
+  // Reconciles a single position ticket from the Modify Position coordinator's authoritative read.
   applyPositionReconciliation: (
     positionId: string | number,
     dto: Record<string, unknown> | undefined,
     accountLogin?: string,
   ) => void;
+  // Applies an incremental single-position WebSocket or optimistic update.
   upsertPosition: (dto: any) => void;
+  // UI: Hydrates cached open positions from AsyncStorage so the Trade screen paints without an empty flash.
   hydrateCachedPositions: (accountLogin: string) => Promise<void>;
+  // UI: Fetches authoritative open positions from `GET /positions/{login}` for the Trade screen and Chart.
   refreshPositions: (accountLogin: string) => Promise<void>;
 };
 
+// Opt-in diagnostic logging flag controlled via `EXPO_PUBLIC_DEBUG_POSITIONS_STATE=true`.
 const DEBUG_POSITIONS_STATE =
   typeof process !== 'undefined' && process.env.EXPO_PUBLIC_DEBUG_POSITIONS_STATE === 'true';
+// Fallback cooldown (in seconds) when the positions endpoint returns HTTP 429 without a Retry-After header.
 const DEFAULT_RATE_LIMIT_BACKOFF_SECONDS = 30;
+// Per-session-namespace map storing the epoch millisecond timestamp until which REST refreshes are rate-limited.
 const positionsRateLimitUntilByNamespace = new Map<string, number>();
+// Storage key prefix for persisted open-position snapshots in AsyncStorage.
 const OPEN_POSITIONS_CACHE_PREFIX = OPEN_POSITIONS_SESSION_CACHE_STORAGE_PREFIX;
+// Duration (60 seconds) during which an optimistically closed ticket is suppressed from stale polls.
 const OPTIMISTIC_CLOSE_SUPPRESS_MS = 60_000;
 // After a close tap we hide that ticket immediately. This guard stops a stale
 // positions poll from briefly adding the same position back before backend sync.
 const optimisticCloseUntilByPositionId = new Map<string, number>();
 
+// Persisted JSON envelope written to AsyncStorage for session-scoped open positions.
 type CachedOpenPositionsPayload = {
+  // Schema version tag (version 2 requires full broker/account/sessionEpoch binding).
   version: 2;
+  // Unique cache namespace of the active broker session.
   cacheNamespace: string;
+  // Canonical broker identifier.
   brokerId: string;
+  // Account login string.
   accountLogin: string;
+  // Monotonic session epoch from the active broker session controller.
   sessionEpoch: number;
+  // Epoch milliseconds when the cache entry was written.
   savedAt: number;
+  // Normalized array of open positions.
   positions: PositionItem[];
 };
 
+// Immutable scope descriptor captured before reading or writing the open-positions cache.
 type PositionsCacheScope = Readonly<{
+  // Session cache namespace string.
   cacheNamespace: string;
+  // Broker ID string.
   brokerId: string;
+  // Account login string.
   accountLogin: string;
+  // Session epoch number.
   sessionEpoch: number;
+  // Full active broker session identity used to verify the session is still current.
   identity: ActiveBrokerSessionIdentity;
+  // Local reset generation counter to invalidate in-flight operations across session resets.
   resetGeneration: number;
 }>;
 
+// Queued debounced AsyncStorage write entry for a session namespace.
 type PendingOpenPositionsCacheWrite = Readonly<{
+  // Captured session scope for the write.
   scope: PositionsCacheScope;
+  // Normalized positions array to persist.
   positions: PositionItem[];
+  // Compact content signature used to skip redundant writes.
   signature: string;
 }>;
 
+// Pending debounced cache writes keyed by `cacheNamespace`.
 const pendingOpenPositionsCacheWrites = new Map<string, PendingOpenPositionsCacheWrite>();
+// Last written or scheduled cache signature per `cacheNamespace` to avoid duplicate disk I/O.
 const latestOpenPositionsCacheSignatureByNamespace = new Map<string, string>();
+// Active 250ms debounce timer handle for flushing queued open-position cache writes.
 let openPositionsCacheWriteTimer: ReturnType<typeof setTimeout> | null = null;
+// Monotonically increasing counter bumped whenever `resetPositionsSessionState` runs.
 let positionsCacheResetGeneration = 0;
 // When a refresh is already in flight for an account, later callers (post-trade
 // sync, Trade tab focus) used to no-op and never re-run. Queue one follow-up so
 // a place-order success always lands in positionsState after the in-flight fetch.
 const pendingPositionsRefreshLogins = new Set<string>();
+// Map of currently running `refreshPositions` promises keyed by normalized account login.
 const positionsRefreshInFlightByLogin = new Map<string, Promise<void>>();
 
+// Helper that logs informational messages only when `EXPO_PUBLIC_DEBUG_POSITIONS_STATE` is enabled.
 const logPositionsStateDiagnostic = (...args: Parameters<typeof console.log>) => {
   if (DEBUG_POSITIONS_STATE) {
     console.log(...args);
   }
 };
 
+// Helper that logs warning diagnostics only when `EXPO_PUBLIC_DEBUG_POSITIONS_STATE` is enabled.
 const warnPositionsStateDiagnostic = (...args: Parameters<typeof console.log>) => {
   if (DEBUG_POSITIONS_STATE) {
     console.log(...args);
   }
 };
 
+// Builds the AsyncStorage key for a given session `cacheNamespace`.
 const getOpenPositionsCacheKey = (cacheNamespace: string): string =>
   `${OPEN_POSITIONS_CACHE_PREFIX}:${encodeURIComponent(cacheNamespace)}`;
 
+// Captures the current active broker session scope if it matches the target `accountLogin`.
 const capturePositionsCacheScope = (
   accountLogin?: string | null,
 ): PositionsCacheScope | null => {
+  // Read the active broker session snapshot.
   const capture = captureActiveBrokerSession();
+  // If no authenticated session is active, caching is disabled.
   if (!capture) {
     return null;
   }
 
+  // Normalize the requested login (defaulting to the active session's login).
   const normalizedLogin = String(accountLogin ?? capture.session.accountLogin).trim();
+  // Reject if the login is blank or does not match the active session's account login.
   if (!normalizedLogin || normalizedLogin !== capture.session.accountLogin) {
     return null;
   }
 
+  // Return an immutable scope descriptor binding namespace, broker, login, epoch, identity, and reset generation.
   return Object.freeze({
     cacheNamespace: capture.session.cacheNamespace,
     brokerId: capture.session.brokerId,
@@ -165,8 +274,11 @@ const capturePositionsCacheScope = (
   });
 };
 
+// Verifies that a previously captured `PositionsCacheScope` still matches the live broker session.
 const isPositionsCacheScopeCurrent = (scope: PositionsCacheScope): boolean => {
+  // Capture the current active broker session.
   const capture = captureActiveBrokerSession();
+  // Confirm no session reset occurred, the namespace matches, and the session identity is still current.
   return (
     scope.resetGeneration === positionsCacheResetGeneration &&
     capture?.session.cacheNamespace === scope.cacheNamespace &&
@@ -174,40 +286,50 @@ const isPositionsCacheScopeCurrent = (scope: PositionsCacheScope): boolean => {
   );
 };
 
+// Extracts a trimmed string position ID from a raw DTO or PositionItem object.
 const resolvePositionId = (value: unknown): string | null => {
+  // Ignore primitives and nullish values.
   if (!value || typeof value !== 'object') {
     return null;
   }
 
+  // Check common backend and frontend ticket ID property names in priority order.
   const source = value as Record<string, unknown>;
   const id = source.ticket ?? source.position_ticket ?? source.order_ticket ?? source.id;
   if (id === undefined || id === null) {
     return null;
   }
 
+  // Trim and return non-empty string IDs.
   const normalized = String(id).trim();
   return normalized ? normalized : null;
 };
 
+// Records a 60-second optimistic-close suppression deadline for `positionId`.
 const markPositionOptimisticallyClosing = (positionId: string | number) => {
   optimisticCloseUntilByPositionId.set(String(positionId), Date.now() + OPTIMISTIC_CLOSE_SUPPRESS_MS);
 };
 
+// Removes the optimistic-close suppression entry for `positionId` (used on rollback).
 const clearPositionOptimisticallyClosing = (positionId: string | number) => {
   optimisticCloseUntilByPositionId.delete(String(positionId));
 };
 
+// Returns true if `positionId` is currently within its 60-second optimistic-close suppression window.
 const isPositionOptimisticallyClosing = (positionId: string | number | null | undefined): boolean => {
+  // Nullish IDs are never suppressed.
   if (positionId === undefined || positionId === null) {
     return false;
   }
 
+  // Look up the deadline for this ticket ID.
   const key = String(positionId);
   const suppressUntil = optimisticCloseUntilByPositionId.get(key);
   if (!suppressUntil) {
     return false;
   }
 
+  // Lazily evict expired suppression entries once the deadline has passed.
   if (suppressUntil <= Date.now()) {
     optimisticCloseUntilByPositionId.delete(key);
     return false;
@@ -216,9 +338,11 @@ const isPositionOptimisticallyClosing = (positionId: string | number | null | un
   return true;
 };
 
+// Returns a new array of positions sorted from newest `openTime` to oldest.
 const sortPositionsNewestFirst = (positions: PositionItem[]): PositionItem[] =>
   [...positions].sort((a, b) => new Date(b.openTime).getTime() - new Date(a.openTime).getTime());
 
+// Filters out any positions that are currently marked as optimistically closing.
 const withoutOptimisticallyClosingPositions = (positions: PositionItem[]): PositionItem[] => {
   const filtered = positions.filter((position) => !isPositionOptimisticallyClosing(position.id));
   // Preserve the input identity when nothing was removed so unchanged
@@ -226,6 +350,7 @@ const withoutOptimisticallyClosingPositions = (positions: PositionItem[]): Posit
   return filtered.length === positions.length ? positions : filtered;
 };
 
+// Creates a clean, serializable copy of a `PositionItem` for caching in AsyncStorage or session memory.
 const clonePositionForCache = (position: PositionItem): PositionItem => ({
   id: String(position.id),
   symbol: position.symbol,
@@ -244,26 +369,33 @@ const clonePositionForCache = (position: PositionItem): PositionItem => ({
   pnlReported: position.pnlReported,
 });
 
+// Validates and normalizes an unknown array of positions before writing to or reading from AsyncStorage.
 const normalizeCachedPositions = (positions: unknown): PositionItem[] => {
   if (!Array.isArray(positions)) {
     return [];
   }
 
+  // Run through `buildMergedPositions` to filter out terminal or malformed entries and clone each item.
   return buildMergedPositions([], positions, { preserveMissingExisting: true }).map(clonePositionForCache);
 };
 
+// Flushes all queued open-position cache writes to AsyncStorage after the 250ms debounce timer fires.
 const flushOpenPositionsCacheWrites = () => {
+  // Clear the timer handle and snapshot the pending writes map.
   openPositionsCacheWriteTimer = null;
   const writes = Array.from(pendingOpenPositionsCacheWrites.entries());
   pendingOpenPositionsCacheWrites.clear();
 
+  // Process each pending namespace write.
   writes.forEach(([, pendingWrite]) => {
     const { scope, positions, signature } = pendingWrite;
+    // Skip if the broker session changed or was reset since the write was scheduled.
     if (!isPositionsCacheScopeCurrent(scope)) {
       return;
     }
 
     const key = getOpenPositionsCacheKey(scope.cacheNamespace);
+    // When no open positions remain, remove the AsyncStorage key rather than storing an empty array.
     if (positions.length === 0) {
       void AsyncStorage.removeItem(key).catch((error) => {
         if (latestOpenPositionsCacheSignatureByNamespace.get(scope.cacheNamespace) === signature) {
@@ -274,6 +406,7 @@ const flushOpenPositionsCacheWrites = () => {
       return;
     }
 
+    // Build the versioned cache envelope bound to the session's namespace, broker, login, and epoch.
     const payload: CachedOpenPositionsPayload = {
       version: 2,
       cacheNamespace: scope.cacheNamespace,
@@ -283,6 +416,7 @@ const flushOpenPositionsCacheWrites = () => {
       savedAt: Date.now(),
       positions: positions.map(clonePositionForCache),
     };
+    // Persist the JSON payload to AsyncStorage and roll back the signature cache on failure.
     void AsyncStorage.setItem(key, JSON.stringify(payload)).catch((error) => {
       if (latestOpenPositionsCacheSignatureByNamespace.get(scope.cacheNamespace) === signature) {
         latestOpenPositionsCacheSignatureByNamespace.delete(scope.cacheNamespace);
@@ -292,17 +426,21 @@ const flushOpenPositionsCacheWrites = () => {
   });
 };
 
+// Schedules a debounced AsyncStorage write of `positions` for `accountLogin` if the content signature changed.
 const scheduleOpenPositionsCacheWrite = (accountLogin: string | null | undefined, positions: PositionItem[]) => {
+  // Capture the active session scope; abort if no matching session is active.
   const scope = capturePositionsCacheScope(accountLogin);
   if (!scope) {
     return;
   }
 
+  // Compute a deterministic signature of the open positions and skip if identical to the last write.
   const signature = buildOpenPositionsCacheSignature(positions);
   if (latestOpenPositionsCacheSignatureByNamespace.get(scope.cacheNamespace) === signature) {
     return;
   }
 
+  // Record the new signature and enqueue the normalized positions payload.
   latestOpenPositionsCacheSignatureByNamespace.set(scope.cacheNamespace, signature);
 
   pendingOpenPositionsCacheWrites.set(scope.cacheNamespace, {
@@ -310,6 +448,7 @@ const scheduleOpenPositionsCacheWrite = (accountLogin: string | null | undefined
     positions: normalizeCachedPositions(positions),
     signature,
   });
+  // Keep coalescing into the existing 250ms timer if one is already armed.
   if (openPositionsCacheWriteTimer) {
     return;
   }
@@ -317,13 +456,17 @@ const scheduleOpenPositionsCacheWrite = (accountLogin: string | null | undefined
   openPositionsCacheWriteTimer = setTimeout(flushOpenPositionsCacheWrites, 250);
 };
 
+// Reads and validates cached open positions from AsyncStorage for the given `PositionsCacheScope`.
 const readCachedOpenPositions = async (scope: PositionsCacheScope): Promise<PositionItem[]> => {
   try {
+    // Read the raw JSON string from the namespace-specific key.
     const rawValue = await AsyncStorage.getItem(getOpenPositionsCacheKey(scope.cacheNamespace));
+    // Abort if nothing was stored or the session changed while awaiting AsyncStorage.
     if (!rawValue || !isPositionsCacheScopeCurrent(scope)) {
       return [];
     }
 
+    // Parse the stored envelope and verify every identity field matches the captured scope.
     const payload = JSON.parse(rawValue) as Partial<CachedOpenPositionsPayload>;
     const payloadMatchesScope =
       payload.version === 2 &&
@@ -332,6 +475,7 @@ const readCachedOpenPositions = async (scope: PositionsCacheScope): Promise<Posi
       payload.accountLogin === scope.accountLogin &&
       payload.sessionEpoch === scope.sessionEpoch;
 
+    // Normalize and return the cached positions only when the scope matches.
     return payloadMatchesScope
       ? normalizeCachedPositions(payload.positions)
       : [];
@@ -341,6 +485,7 @@ const readCachedOpenPositions = async (scope: PositionsCacheScope): Promise<Posi
   }
 };
 
+// Extracts a numeric `Retry-After` duration in seconds from an HTTP error's headers, if present.
 const getRetryAfterSeconds = (error: unknown): number | null => {
   const headers = (error as TradingApiError | undefined)?.headers;
   const retryAfter = headers?.['retry-after'];
@@ -351,12 +496,16 @@ const getRetryAfterSeconds = (error: unknown): number | null => {
   return parseRetryAfterSeconds(retryAfter);
 };
 
+// Upper bound on retained known-open and synthesized recently-closed positions per session.
 const MAX_RETAINED_SESSION_POSITIONS = 500;
 
+// Parses a position open/close timestamp (number or string in seconds, ms, or ISO format) into Unix seconds.
 const parsePositionOpenTimeSeconds = (openTime: unknown, fallbackSeconds: number): number => {
+  // Handle numeric timestamps (values > 4.2e10 are treated as milliseconds and divided by 1000).
   if (typeof openTime === 'number' && Number.isFinite(openTime) && openTime > 0) {
     return openTime > 4.2e10 ? Math.floor(openTime / 1000) : Math.floor(openTime);
   }
+  // Handle numeric strings or ISO-8601 date strings.
   if (typeof openTime === 'string' && openTime.trim() !== '') {
     const asNumber = Number(openTime);
     if (Number.isFinite(asNumber) && asNumber > 0) {
@@ -370,6 +519,7 @@ const parsePositionOpenTimeSeconds = (openTime: unknown, fallbackSeconds: number
   return fallbackSeconds;
 };
 
+// Merges newly observed open positions into the session's `knownOpenPositions` ring buffer (capped at 500).
 const mergeKnownOpenPositions = (
   existing: PositionItem[],
   incoming: PositionItem[],
@@ -378,12 +528,14 @@ const mergeKnownOpenPositions = (
     return existing;
   }
   const byId = new Map<string, PositionItem>();
+  // Seed with existing known positions that have a valid ticket ID and symbol.
   existing.forEach((position) => {
     const id = String(position.id ?? '').trim();
     if (id && position.symbol && position.symbol !== UNKNOWN_POSITION_SYMBOL) {
       byId.set(id, position);
     }
   });
+  // Overwrite with newer snapshots and move updated entries to the end of insertion order.
   incoming.forEach((position) => {
     const id = String(position.id ?? '').trim();
     if (id && position.symbol && position.symbol !== UNKNOWN_POSITION_SYMBOL) {
@@ -392,11 +544,13 @@ const mergeKnownOpenPositions = (
     }
   });
   const values = [...byId.values()];
+  // Retain at most the newest 500 positions in session memory.
   return values.length > MAX_RETAINED_SESSION_POSITIONS
     ? values.slice(values.length - MAX_RETAINED_SESSION_POSITIONS)
     : values;
 };
 
+// Looks up a position by ID across active `positions`, primed `positionSnapshots`, and `knownOpenPositions`.
 const findKnownPositionById = (
   state: Pick<PositionsState, 'positions' | 'positionSnapshots' | 'knownOpenPositions'>,
   positionId: string | number,
@@ -410,29 +564,36 @@ const findKnownPositionById = (
   );
 };
 
+// Coerces an unknown value to a positive finite number (> 0), or returns `undefined`.
 const toPositiveNumberOption = (value: unknown): number | undefined => {
   const num = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN;
   return Number.isFinite(num) && num > 0 ? num : undefined;
 };
 
+// Coerces an unknown value to any finite number (including 0 and negatives), or returns `undefined`.
 const toFiniteNumberOption = (value: unknown): number | undefined => {
   const num = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN;
   return Number.isFinite(num) ? num : undefined;
 };
 
+// Synthesizes a `ClosedPosition` record from a known open position and optional close details/DTO
+// so the History screen can display the closed trade immediately before backend history indexing finishes.
 const buildSynthesizedClosedPosition = (
   position: PositionItem | undefined,
   accountLogin?: string | number | null,
   details?: ClosedPositionRecordDetails,
   dto?: Record<string, unknown>,
 ): ClosedPosition | null => {
+  // Require a known position with a valid resolved symbol.
   if (!position || !position.symbol || position.symbol === UNKNOWN_POSITION_SYMBOL) {
     return null;
   }
+  // Require a positive numeric ticket ID.
   const ticket = Number(String(position.id ?? '').trim());
   if (!Number.isFinite(ticket) || ticket <= 0) {
     return null;
   }
+  // Resolve open and close prices from explicit details, DTO fields, or last known current/open price.
   const priceOpen = toPositiveNumberOption(position.openPrice) ?? toPositiveNumberOption(dto?.price_open);
   const priceClose =
     toPositiveNumberOption(details?.closePrice) ??
@@ -445,6 +606,7 @@ const buildSynthesizedClosedPosition = (
   if (!priceOpen || !priceClose) {
     return null;
   }
+  // Resolve open and close timestamps in Unix seconds, ensuring `closeTimeSeconds >= openTimeSeconds`.
   const nowSeconds = Math.floor(Date.now() / 1000);
   const openTimeSeconds = parsePositionOpenTimeSeconds(
     dto?.time_create ?? position.openTime,
@@ -461,6 +623,7 @@ const buildSynthesizedClosedPosition = (
         ? dtoCloseTimeSeconds
         : nowSeconds);
   const closeTimeSeconds = Math.max(openTimeSeconds, rawCloseTimeSeconds);
+  // Resolve account login and realized profit, swap, and commission metrics.
   const loginNumber = Number(accountLogin ?? details?.accountLogin ?? resolveTradingLoginString()) || 0;
   const profit =
     toFiniteNumberOption(details?.profit) ??
@@ -492,6 +655,7 @@ const buildSynthesizedClosedPosition = (
   };
 };
 
+// Prepends newly synthesized `ClosedPosition` entries ahead of existing ones, deduplicated by `ticket`.
 const upsertRecentlyClosedPositions = (
   existing: ClosedPosition[],
   additions: ClosedPosition[],
@@ -513,6 +677,7 @@ const upsertRecentlyClosedPositions = (
   return [...byTicket.values()].slice(0, MAX_RETAINED_SESSION_POSITIONS);
 };
 
+// Create the reactive Zustand store for open and recently closed positions.
 export const usePositionsState = create<PositionsState>((set, get) => ({
   positions: [],
   positionSnapshots: {},
@@ -522,6 +687,7 @@ export const usePositionsState = create<PositionsState>((set, get) => ({
   lastFetchLogin: null,
   hydratedLogin: null,
   lastError: null,
+  // UI: Replaces the open positions list (e.g. from a direct caller) and schedules a cache write.
   setPositions: (positions) => {
     const nextPositions = withoutOptimisticallyClosingPositions(dedupePositionsById(positions));
     const accountLogin = get().lastFetchLogin ?? get().hydratedLogin ?? resolveTradingLoginString();
@@ -531,6 +697,7 @@ export const usePositionsState = create<PositionsState>((set, get) => ({
       knownOpenPositions: mergeKnownOpenPositions(state.knownOpenPositions, nextPositions),
     }));
   },
+  // Clears all position state in memory.
   clearPositions: () =>
     set({
       positions: [],
@@ -542,6 +709,7 @@ export const usePositionsState = create<PositionsState>((set, get) => ({
       lastFetchLogin: null,
       hydratedLogin: null,
     }),
+  // UI: Caches a copy of `position` in `positionSnapshots[id]` so Modify/Close Position screens render immediately.
   primePositionSnapshot: (position) =>
     set((state) => ({
       positionSnapshots: {
@@ -550,6 +718,7 @@ export const usePositionsState = create<PositionsState>((set, get) => ({
       },
       knownOpenPositions: mergeKnownOpenPositions(state.knownOpenPositions, [position]),
     })),
+  // Clears a single primed ticket snapshot or all primed snapshots.
   clearPositionSnapshot: (positionId) =>
     set((state) => {
       if (positionId === undefined) {
@@ -560,6 +729,7 @@ export const usePositionsState = create<PositionsState>((set, get) => ({
       delete nextSnapshots[String(positionId)];
       return { positionSnapshots: nextSnapshots };
     }),
+  // UI: Synthesizes and stores a `ClosedPosition` record so the History tab shows a just-closed trade right away.
   recordClosedPosition: (position, details) =>
     set((state) => {
       const accountLogin =
@@ -572,6 +742,7 @@ export const usePositionsState = create<PositionsState>((set, get) => ({
           : state.recentlyClosedPositions,
       };
     }),
+  // UI: Removes `positionId` from `positions` and `positionSnapshots`, synthesizing a closed record if optimistically closing.
   removePosition: (positionId) =>
     set((state) => {
       const nextPositions = state.positions.filter((position) => String(position.id) !== String(positionId));
@@ -596,14 +767,17 @@ export const usePositionsState = create<PositionsState>((set, get) => ({
           : state.recentlyClosedPositions,
       };
     }),
+  // UI: Marks `positionId` as optimistically closing for 60s and removes it immediately from the Trade/Chart UI.
   beginOptimisticClose: (positionId) => {
     markPositionOptimisticallyClosing(positionId);
     get().removePosition(positionId);
   },
+  // Refreshes the 60s suppression window and ensures `positionId` is removed after close confirmation.
   finishOptimisticClose: (positionId) => {
     markPositionOptimisticallyClosing(positionId);
     get().removePosition(positionId);
   },
+  // UI: Clears optimistic-close suppression and puts `position` back into the open list if the close request failed.
   rollbackOptimisticClose: (position) => {
     clearPositionOptimisticallyClosing(position.id);
     set((state) => {
@@ -627,6 +801,7 @@ export const usePositionsState = create<PositionsState>((set, get) => ({
       };
     });
   },
+  // UI: Merges an array of position DTOs into the store, invalidating history queries and synthesizing closed rows for any removed tickets.
   applyPositionsSnapshot: (dtos, accountLogin, options) =>
     set((state) => {
       const incomingDtos = Array.isArray(dtos)
@@ -712,6 +887,7 @@ export const usePositionsState = create<PositionsState>((set, get) => ({
       };
     }),
 
+  // UI: Reconciles a single ticket's state (e.g. after Modify Position SL/TP PUT) without disturbing other open positions.
   applyPositionReconciliation: (positionId, dto, accountLogin) =>
     set((state) => {
       const targetId = String(positionId).trim();
@@ -813,6 +989,7 @@ export const usePositionsState = create<PositionsState>((set, get) => ({
       };
     }),
 
+  // UI: Incrementally inserts, updates, or closes a single position from a live WebSocket event or optimistic trade.
   upsertPosition: (dto: any) => {
     set((state) => {
       if (isPositionOptimisticallyClosing(resolvePositionId(dto))) {
@@ -911,6 +1088,7 @@ export const usePositionsState = create<PositionsState>((set, get) => ({
     });
   },
 
+  // UI: Hydrates open positions from AsyncStorage for `accountLogin` so the Trade screen renders cached rows immediately.
   hydrateCachedPositions: async (accountLogin: string) => {
     const normalizedLogin = String(accountLogin ?? '').trim();
     if (!normalizedLogin) {
@@ -982,6 +1160,7 @@ export const usePositionsState = create<PositionsState>((set, get) => ({
     });
   },
 
+  // UI: Fetches authoritative open positions from the broker REST API, coalescing concurrent calls per login.
   refreshPositions: async (accountLogin: string) => {
     const normalizedLogin = String(accountLogin ?? '').trim();
     if (!normalizedLogin) {
@@ -1024,7 +1203,7 @@ export const usePositionsState = create<PositionsState>((set, get) => ({
           set((latestState) => ({
             ...(isPositionsCacheScopeCurrent(cacheScope)
               ? {
-                  positions: shouldClearPositionsForLoginSwitch(latestState.lastFetchLogin, normalizedLogin)
+                   positions: shouldClearPositionsForLoginSwitch(latestState.lastFetchLogin, normalizedLogin)
                     ? cachedPositions
                     : dedupePositionsById([...latestState.positions, ...cachedPositions]),
                   knownOpenPositions: mergeKnownOpenPositions(
@@ -1248,17 +1427,21 @@ export const usePositionsState = create<PositionsState>((set, get) => ({
  * their key is namespaced and their captured identity cannot hydrate again.
  */
 export const resetPositionsSessionState = (): void => {
+  // Bump the reset generation so any in-flight cache read/write or REST refresh aborts.
   positionsCacheResetGeneration += 1;
+  // Cancel any pending debounced AsyncStorage flush timer.
   if (openPositionsCacheWriteTimer) {
     clearTimeout(openPositionsCacheWriteTimer);
     openPositionsCacheWriteTimer = null;
   }
+  // Clear all per-namespace and per-login tracking maps and sets.
   pendingOpenPositionsCacheWrites.clear();
   latestOpenPositionsCacheSignatureByNamespace.clear();
   pendingPositionsRefreshLogins.clear();
   positionsRefreshInFlightByLogin.clear();
   positionsRateLimitUntilByNamespace.clear();
   optimisticCloseUntilByPositionId.clear();
+  // Reset the Zustand store back to its empty initial state.
   usePositionsState.setState({
     positions: [],
     positionSnapshots: {},
@@ -1271,6 +1454,7 @@ export const resetPositionsSessionState = (): void => {
   });
 };
 
+// Automatically reset all position state whenever the active broker session transitions.
 subscribeActiveBrokerSession((event) => {
   if (event.type === 'transition') {
     resetPositionsSessionState();

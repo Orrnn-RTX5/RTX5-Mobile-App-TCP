@@ -1,69 +1,61 @@
 // =============================================================================
-// FILE: bootstrapRequestCoordinator.ts
+// FILE: src/services/bootstrapRequestCoordinator.ts
 //
-// WHAT IT DOES
-// Stops the same first data load from running twice at the same time.
-// If a load for the same session is already running, a second caller simply
-// waits for that same load ("joins" it). When the load is finished, it is
-// forgotten, so the next caller starts fresh requests. This is NOT a store
-// of old results.
-//
-// A load has two stages, "ready" and "complete" (see bootstrapApp.ts), and
-// each caller picks the stage it wants to wait for.
+// WHAT THIS FILE DOES:
+//   Deduplicates concurrent `bootstrapApp` calls for the same session and
+//   credential generation (`key`). While a bootstrap run is in flight:
+//     - Callers requesting `waitFor: 'trading'` receive `run.ready` (which
+//       resolves as soon as core trading snapshots are hydrated).
+//     - Callers requesting `waitFor: 'complete'` receive `run.complete` (which
+//       resolves when all startup snapshots finish).
+//   As soon as `run.complete` settles (resolves or rejects), the entry is
+//   removed from `inFlight` so future refresh calls start fresh network requests.
 // =============================================================================
 
-// One running load with its two stages:
-//   ready    = the part needed before trading can start
-//   complete = everything
+// Two-stage promise pair returned by a started bootstrap run.
 export type BootstrapRun<T> = Readonly<{
+  // Resolves when core trading snapshots (`/auth/me`, `/account/{login}`, `/instruments`) finish.
   ready: Promise<T>;
+  // Resolves when all six startup snapshots finish.
   complete: Promise<T>;
 }>;
 
-// Makes one "join or start" helper. Each helper has its own list of
-// running loads.
 /** Shares current work without turning completed account snapshots into a cache. */
 export function createBootstrapRequestCoordinator<T>() {
-  // The loads that are running right now, stored by their label (key).
+  // Map of currently running bootstrap jobs keyed by `${cacheNamespace}:${credentialGeneration}`.
   const inFlight = new Map<string, BootstrapRun<T>>();
 
-  // The helper itself:
-  //   key     = label of the session
-  //   waitFor = which stage the caller wants
-  //   start   = a function that starts a new load
+  // Coordinates a bootstrap request for `key`, returning either the `'trading'` or `'complete'` promise.
   return (
     key: string,
     waitFor: 'trading' | 'complete',
     start: () => BootstrapRun<T>,
   ): Promise<T> => {
-    // Is a load with this label already running?
+    // Check whether a bootstrap run for `key` is already in flight.
     let run = inFlight.get(key);
-    // No: start a new one.
+    // Start a new bootstrap run only when none is currently active for `key`.
     if (!run) {
-      // If starting fails straight away, report the error and remember nothing.
+      // Catch synchronous startup errors and return a rejected promise without mutating `inFlight`.
       try {
         run = start();
       } catch (error) {
         return Promise.reject(error);
       }
-      // Remember it, so later callers can join.
+      // Register the active run in `inFlight` so concurrent callers with the same `key` join it.
       inFlight.set(key, run);
-      // Helper: forget this load when it ends - but only if the list still points
-      // to THIS load (a newer load may have taken its place).
+      // Capture `run` reference so `release` only deletes its own entry from `inFlight`.
       const ownedRun = run;
       const release = () => {
         if (inFlight.get(key) === ownedRun) inFlight.delete(key);
       };
       // A caller may await only one stage. Handle both branches without hiding
       // their original rejection from callers that do await that stage.
-      // In plain words: avoid an "unhandled error" warning when nobody waits for
-      // the "ready" stage.
       void run.ready.catch(() => undefined);
-      // When everything is done (success or failure), forget the load.
+      // Release the `inFlight` entry once `complete` settles (whether resolved or rejected).
       void run.complete.then(release, release);
     }
 
-    // Give the caller the stage it asked for.
+    // Return the requested completion stage (`ready` for `'trading'`, `complete` for `'complete'`).
     return waitFor === 'trading' ? run.ready : run.complete;
   };
 }

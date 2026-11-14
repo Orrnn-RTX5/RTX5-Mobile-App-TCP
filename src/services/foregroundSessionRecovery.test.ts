@@ -1,22 +1,34 @@
 // =============================================================================
-// TEST FILE for: foregroundSessionRecovery.ts
+// FILE: src/services/foregroundSessionRecovery.test.ts
 //
-// HOW IT WORKS
-// Runs the real helper with fake parts: a fake login, a fake "on screen"
-// flag, a fake server check and fake timers. The list "calls" records what
-// happened, in order.
+// WHAT THIS FILE DOES:
+//   Unit tests for `createForegroundSessionRecovery` in
+//   `foregroundSessionRecovery.ts`. Uses controllable fake timers, foreground
+//   state, session identity, and validation callbacks to verify that:
+//     1. An offline validation failure retains recovery demand and schedules a
+//        retry, while an immediate network-reconnect `request()` cancels the
+//        timer, validates, resumes sockets, and refreshes data once.
+//     2. Consecutive failures back off exponentially (`1s, 2s, 4s, 8s, 16s`)
+//        and cap at `30s` until validation succeeds.
+//     3. Concurrent `request()` calls share a single in-flight validation.
+//     4. A late validation completion is fenced and ignored if the app went to
+//        the background, switched accounts, logged out, or disposed the helper.
+//     5. `suspend()` cancels pending retry timers and resets the failure count
+//        so the next foreground entry starts fresh; `dispose()` permanently
+//        stops all work.
 //
 // RUN IT:
-// node ./scripts/run-tsx-cli.js --test src/services/foregroundSessionRecovery.test.ts
+//   node ./scripts/run-tsx-cli.js --test src/services/foregroundSessionRecovery.test.ts
 // =============================================================================
 
+// Import strict assertion helpers, Node's test runner, and the recovery factory under test.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createForegroundSessionRecovery } from './foregroundSessionRecovery';
 
-// Helper: let all waiting promise steps run.
+// Helper: flushes 12 microtask ticks so chained promises inside `request()` settle deterministically.
 const settle = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
-// Helper: build the recovery helper with fake parts the test can control.
+// Helper: builds an isolated `createForegroundSessionRecovery` harness with controllable fakes and call logging.
 function setup() {
   let foreground = true;
   let identity: string | undefined = 'account-A';
@@ -35,8 +47,7 @@ function setup() {
     schedule: (callback, delay) => { const id = ++sequence; timers.set(id, { callback, delay }); return id as unknown as ReturnType<typeof setTimeout>; },
     cancel: (id) => { timers.delete(id as unknown as number); },
   });
-  // Controls for the test: switch the screen state, change the login, change
-  // the check result, fire the next timer.
+  // Return the recovery instance, recorded `calls`, scheduled `timers`, and mutator helpers.
   return {
     recovery, calls, timers,
     foreground: (value: boolean) => { foreground = value; },
@@ -49,23 +60,24 @@ function setup() {
   };
 }
 
-// TEST 1: offline, the check fails and a retry is planned. When the network
-// is back, the check runs at once and works. After that, no extra work runs.
+// TEST 1: Offline failure retains `pending = true` and schedules a retry; immediate reconnect `request()` recovers and clears `pending`.
 test('offline foreground failure retains recovery and network reconnect retries immediately', async () => {
   const f = setup();
+  // First attempt fails with an offline error -> logs `'validate'`, `'error'`, and schedules 1 timer.
   f.validation(async () => { throw new Error('offline'); });
   f.recovery.request(); await settle();
   assert.deepEqual(f.calls, ['validate', 'error']); assert.equal(f.timers.size, 1);
+  // Network reconnects and calls `request()` immediately -> validates, resumes, refreshes, and cancels timer.
   f.validation(async () => 'new-token');
   f.recovery.request(); await settle();
   assert.deepEqual(f.calls.slice(-3), ['validate', 'resume', 'refresh:account-A']);
   assert.equal(f.timers.size, 0);
+  // Subsequent `request()` while already recovered (`pending === false`) is a no-op.
   f.recovery.request(); await settle();
   assert.equal(f.calls.filter((call) => call === 'resume').length, 1);
 });
 
-// TEST 2: the retry waits grow 1-2-4-8-16-30-30 s, and recovery works without
-// the app leaving and coming back.
+// TEST 2: Retry delays follow `1000, 2000, 4000, 8000, 16000, 30000, 30000` ms and recover when validation finally returns a token.
 test('retries back off to 30 seconds and recover without another foreground event', async () => {
   const f = setup(); f.validation(async () => null);
   f.recovery.request(); await settle();
@@ -77,7 +89,7 @@ test('retries back off to 30 seconds and recover without another foreground even
   assert.ok(f.calls.includes('resume')); assert.equal(f.timers.size, 0);
 });
 
-// TEST 3: several requests at the same time share one check.
+// TEST 3: Duplicate `request()` calls while a validation is in flight coalesce into that single validation.
 test('duplicate reconnect and credential events share one validation', async () => {
   const f = setup(); let finish!: (token: string) => void;
   f.validation(() => new Promise((resolve) => { finish = resolve; }));
@@ -87,9 +99,8 @@ test('duplicate reconnect and credential events share one validation', async () 
   assert.deepEqual(f.calls, ['validate', 'resume', 'refresh:account-A']);
 });
 
-// TEST 4: a check that finishes late does nothing if, meanwhile, the app went
-// to the background, the account changed, the user logged out, or the helper
-// was switched off.
+// TEST 4: If the app backgrounds, switches account, logs out, or disposes while `validate()` is in flight,
+// the late resolution is ignored and neither `resume` nor `refresh` runs.
 test('late validation cannot resume a backgrounded app or a different account', async () => {
   for (const change of ['background', 'switch', 'logout', 'dispose']) {
     const f = setup(); let finish!: (token: string) => void;
@@ -104,8 +115,7 @@ test('late validation cannot resume a backgrounded app or a different account', 
   }
 });
 
-// TEST 5: going to the background cancels retries; the next foreground
-// starts fresh; after dispose nothing runs.
+// TEST 5: `suspend()` cancels pending retry timers and resets backoff; `dispose()` permanently disables recovery.
 test('backgrounding and cleanup cancel retries; next foreground starts fresh', async () => {
   const f = setup(); f.validation(async () => { throw new Error('offline'); });
   f.recovery.request(); await settle();

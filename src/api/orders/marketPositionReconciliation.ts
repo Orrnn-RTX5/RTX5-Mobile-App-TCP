@@ -147,19 +147,29 @@ const requiresStableLedgerEvidence = (
  * rapid netting burst has stopped changing before it replaces visible state.
  */
 const createPositionLedgerStabilityKey = (positions: Position[]): string =>
+  // Serialize the sorted list of position tuples into a deterministic JSON string.
   JSON.stringify(
     positions
       // For every position keep only the stable facts: ticket, account, symbol, side, volume, open
       // price, Stop Loss, Take Profit and open time.
       .map((position) => [
+        // Canonical position ticket key.
         getPositionRecordTicket(position),
+        // Trading account login number.
         position.account_login,
+        // Uppercase trimmed symbol name.
         String(position.symbol ?? '').trim().toUpperCase(),
+        // Trade direction ("buy" or "sell").
         position.side,
+        // Open volume in lots.
         position.volume,
+        // Entry open price.
         position.price_open,
+        // Stop Loss price (or null when unset).
         position.price_sl ?? null,
+        // Take Profit price (or null when unset).
         position.price_tp ?? null,
+        // Position creation timestamp.
         position.time_create,
       ] as const)
       // Sort the rows, so the order of the list does not matter.

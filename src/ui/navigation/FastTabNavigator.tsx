@@ -1,3 +1,31 @@
+// ============================================================================
+// FILE: src/ui/navigation/FastTabNavigator.tsx
+// ============================================================================
+//
+// WHAT THIS FILE DOES (in simple words):
+//   Implements our custom high-speed bottom-tab navigator (`FastTabs` and
+//   `FastTabView`), used as a drop-in Expo Router replacement for `<Tabs>`.
+//   How it works in the UI:
+//     1. Retained Screen Layers (`SceneLayer` & `SceneContent`):
+//        Once any of the 5 main tab screens (Quotes, Chart, Trade, History,
+//        Settings) is loaded, it stays mounted in memory inside an absolute-fill
+//        native `View` layer. Only the active tab layer has `opacity: 1`,
+//        `zIndex: 1`, and `pointerEvents: 'auto'`; all other mounted tabs sit
+//        hidden behind it (`opacity: 0`, `zIndex: 0`, `pointerEvents: 'none'`)
+//        so switching tabs never rebuilds screens or loses scroll/chart state.
+//     2. Instant Native Touch-Down Handoff (`applyNativeVisualRouteNow`):
+//        When the user's finger touches a bottom-tab button, this navigator
+//        immediately calls `setNativeProps` on the native scene views BEFORE
+//        React re-renders: it reveals the destination screen first (at
+//        `zIndex: 2` so Android never flashes an empty background between frames)
+//        and then hides the outgoing screen.
+//     3. React Navigation Catch-Up (`setFastTabActualRoute`):
+//        On the next frame, React Navigation commits the real route change,
+//        adopting the screen that is already visible on screen without
+//        repeating native writes.
+// ============================================================================
+
+// Import bottom-tab bar components, contexts, and TypeScript option/prop types from `@react-navigation/bottom-tabs`.
 import {
   BottomTabBar,
   BottomTabBarHeightCallbackContext,
@@ -10,12 +38,14 @@ import {
   type BottomTabNavigationProp,
   type BottomTabNavigatorProps,
 } from '@react-navigation/bottom-tabs';
+// Import header and screen container primitives from `@react-navigation/elements`.
 import {
   getHeaderTitle,
   Header,
   SafeAreaProviderCompat,
   Screen,
 } from '@react-navigation/elements';
+// Import core navigator factory, router, actions, and builder hooks from `@react-navigation/native`.
 import {
   createNavigatorFactory,
   StackActions,
@@ -29,12 +59,14 @@ import {
   type TypedNavigator,
   useNavigationBuilder,
 } from '@react-navigation/native';
+// Import Expo Router's `Link` component and `withLayoutContext` higher-order navigator wrapper.
 import {
   Link,
   withLayoutContext,
   type Href,
   type LinkProps,
 } from 'expo-router';
+// Import React hooks, component wrappers, and ref/prop helper types.
 import {
   forwardRef,
   memo,
@@ -47,6 +79,7 @@ import {
   type ComponentProps,
   type RefCallback,
 } from 'react';
+// Import React Native core components, styling utilities, platform info, and window dimension hook.
 import {
   Platform,
   Pressable,
@@ -56,10 +89,12 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+// Import safe-area inset context and type from `react-native-safe-area-context`.
 import {
   SafeAreaInsetsContext,
   type EdgeInsets,
 } from 'react-native-safe-area-context';
+// Import fast-tab visual controller constants, hooks, and registration helpers.
 import {
   FAST_TAB_ROUTE_NAMES,
   registerFastTabVisualApplier,
@@ -67,12 +102,17 @@ import {
   useFastTabVisualSnapshot,
   type FastTabRouteName,
 } from './fastTabVisualController';
+// Import theme render priority context so hidden retained tabs defer theme updates until after the visible screen.
 import { ThemeModeRenderPriorityContext } from '../../state/themeMode';
+// Import context used to supply the live tab-bar `navigation` object to `FastTabBarButton`.
 import { FastTabPressNavigationContext } from './commitFastTabPress';
 
+// Map of route keys to their React Navigation descriptor objects.
 type DescriptorMap = BottomTabBarProps['descriptors'];
+// Navigation helper object type passed to the bottom tab bar.
 type TabNavigation = BottomTabBarProps['navigation'];
 
+// Props accepted by `FastTabView`.
 type FastTabViewProps = Pick<
   BottomTabNavigatorProps,
   'detachInactiveScreens' | 'safeAreaInsets' | 'tabBar'
@@ -82,25 +122,35 @@ type FastTabViewProps = Pick<
   state: TabNavigationState<ParamListBase>;
 };
 
+// Props accepted by each tab's outer `SceneLayer` wrapper.
 type SceneLayerProps = {
+  // React Navigation descriptor for this tab route (contains `render`, `options`, `route`, `navigation`).
   descriptor: DescriptorMap[string];
+  // Whether React Navigation's committed state currently marks this route as focused.
   navigationFocused: boolean;
   /**
    * True for the one screen and menu item that should be visible now.
    */
   visualFocused: boolean;
+  // Current window `{ width, height }` dimensions.
   layout: { width: number; height: number };
+  // Measured or configured height of the bottom tab bar in pixels.
   tabBarHeight: number;
+  // Position of the tab bar (`'bottom'`, `'top'`, `'left'`, or `'right'`).
   tabBarPosition: BottomTabNavigationOptions['tabBarPosition'];
+  // Ref callback that registers this tab's underlying native `View` instance in `layerRefs`.
   layerRef: RefCallback<View>;
 };
 
+// Props accepted by `SceneContent` (omits `visualFocused` and `layerRef` so visual flips don't re-render screen content).
 type SceneContentProps = Omit<SceneLayerProps, 'visualFocused' | 'layerRef'>;
 
+// Default fallback function that renders React Navigation's standard `BottomTabBar`.
 const renderDefaultTabBar = (props: BottomTabBarProps) => (
   <BottomTabBar {...props} />
 );
 
+// Default fallback function that renders React Navigation's standard screen `Header`.
 const renderDefaultHeader = ({
   layout,
   options,
@@ -123,6 +173,7 @@ const SceneContent = memo(function SceneContent({
   tabBarHeight,
   tabBarPosition,
 }: SceneContentProps) {
+  // Destructure header and scene style options from this tab's screen descriptor.
   const {
     header = renderDefaultHeader,
     headerShown,
@@ -131,6 +182,7 @@ const SceneContent = memo(function SceneContent({
     sceneStyle,
   } = descriptor.options;
 
+  // Render the tab screen content wrapped in `BottomTabBarHeightContext.Provider` (and `<Screen>` when a header is shown).
   return (
     <View style={[styles.sceneLayer, sceneStyle as StyleProp<ViewStyle>]}>
       <BottomTabBarHeightContext.Provider
@@ -162,6 +214,7 @@ const SceneContent = memo(function SceneContent({
   );
 });
 
+// Memoized native view layer for a single tab screen; controls opacity, z-index, touch interception, and accessibility visibility.
 const SceneLayer = memo(function SceneLayer({
   descriptor,
   navigationFocused,
@@ -185,6 +238,7 @@ const SceneLayer = memo(function SceneLayer({
       ]}
       pointerEvents={visualFocused ? 'auto' : 'none'}
     >
+      {/* Give the visible screen `'immediate'` theme priority while hidden retained tabs update with `'retained'` priority. */}
       <ThemeModeRenderPriorityContext.Provider
         value={visualFocused ? 'immediate' : 'retained'}
       >
@@ -199,6 +253,7 @@ const SceneLayer = memo(function SceneLayer({
     </View>
   );
 }, (previous, next) => {
+  // Re-render `SceneLayer` if its navigation focus, visual focus, or ref callback changed.
   if (
     previous.navigationFocused !== next.navigationFocused
     || previous.visualFocused !== next.visualFocused
@@ -207,6 +262,7 @@ const SceneLayer = memo(function SceneLayer({
     return false;
   }
 
+  // Otherwise skip re-rendering as long as route, navigation, dimensions, and tab bar layout are identical.
   return (
     previous.descriptor.route === next.descriptor.route &&
     previous.descriptor.navigation === next.descriptor.navigation &&
@@ -217,6 +273,7 @@ const SceneLayer = memo(function SceneLayer({
   );
 });
 
+// Merges explicitly configured safe-area insets with inherited safe-area insets, defaulting missing edges to `0`.
 function resolveInsets(
   configuredInsets: BottomTabNavigatorProps['safeAreaInsets'],
   inheritedInsets: EdgeInsets | null,
@@ -229,6 +286,7 @@ function resolveInsets(
   };
 }
 
+// Extracts an explicit numeric `height` from the focused tab's `tabBarStyle` option if present, or returns `0`.
 function resolveExplicitTabBarHeight(
   descriptors: DescriptorMap,
   focusedRouteKey: string,
@@ -240,6 +298,7 @@ function resolveExplicitTabBarHeight(
   return typeof flattenedStyle?.height === 'number' ? flattenedStyle.height : 0;
 }
 
+// Props accepted by `FastTabBarHost`.
 type FastTabBarHostProps = {
   state: TabNavigationState<ParamListBase>;
   descriptors: DescriptorMap;
@@ -249,6 +308,7 @@ type FastTabBarHostProps = {
   setTabBarHeight: (height: number) => void;
 };
 
+// Memoized host that renders the bottom tab bar and provides `FastTabPressNavigationContext` and height measurement context.
 const FastTabBarHost = memo(function FastTabBarHost({
   state,
   descriptors,
@@ -286,21 +346,28 @@ export function FastTabView({
   safeAreaInsets,
   tabBar = renderDefaultTabBar,
 }: FastTabViewProps) {
+  // Identify the route object and key currently focused in React Navigation's state.
   const focusedRoute = state.routes[state.index];
   const focusedRouteKey = focusedRoute.key;
   // During a tap, use one temporary choice for both the visible screen and the
   // selected menu item. This keeps the menu and page on the same tab.
   const visualSnapshot = useFastTabVisualSnapshot();
+  // Find the index of the optimistically revealed tab route (or `-1` when no optimistic override is active).
   const visualRouteIndex = visualSnapshot.routeName === null
     ? -1
     : state.routes.findIndex((route) => route.name === visualSnapshot.routeName);
+  // Derive the effective visible state (using `visualRouteIndex` if valid, otherwise `state`).
   const visibleState = visualRouteIndex >= 0 && visualRouteIndex !== state.index
     ? { ...state, index: visualRouteIndex }
     : state;
+  // Resolve the route name that should currently be visible on screen.
   const visibleRouteName = visibleState.routes[visibleState.index]?.name
     ?? focusedRoute.name;
+  // Map of tab route names to their mounted native `View` layer instances.
   const layerRefs = useRef<Partial<Record<FastTabRouteName, View | null>>>({});
+  // Tracks which tab route is currently shown on the native `SceneLayer` views.
   const nativeVisualRouteRef = useRef<FastTabRouteName>(focusedRoute.name as FastTabRouteName);
+  // Stable map of ref-setter callbacks for each of the 5 tab route names.
   const layerRefSetters = useMemo(() => Object.fromEntries(
     FAST_TAB_ROUTE_NAMES.map((routeName) => [
       routeName,
@@ -309,6 +376,7 @@ export function FastTabView({
       },
     ]),
   ) as Record<FastTabRouteName, RefCallback<View>>, []);
+  // Imperatively switches the visible tab scene on the native view hierarchy via `setNativeProps` during touch-down.
   const applyNativeVisualRouteNow = useCallback((routeName: FastTabRouteName, force = false) => {
     const previousRouteName = nativeVisualRouteRef.current;
     const nextLayer = layerRefs.current[routeName];
@@ -358,13 +426,17 @@ export function FastTabView({
     }
   }, []);
   const previousFocusedRouteKeyRef = useRef(focusedRouteKey);
+  // Set of route keys that have been visited/loaded at least once and must remain mounted in memory.
   const loadedRouteKeysRef = useRef(new Set<string>([focusedRouteKey]));
+  // Read current window width and height for screen headers and layout context.
   const { width, height } = useWindowDimensions();
   const layout = useMemo(() => ({ width, height }), [height, width]);
+  // Track the height of the bottom tab bar so screens can pad their bottom content appropriately.
   const [tabBarHeight, setTabBarHeight] = useState(() =>
     resolveExplicitTabBarHeight(descriptors, focusedRouteKey),
   );
 
+  // Register `applyNativeVisualRouteNow` with the global fast-tab visual controller before paint.
   useLayoutEffect(
     () => registerFastTabVisualApplier(applyNativeVisualRouteNow),
     [applyNativeVisualRouteNow],
@@ -387,6 +459,7 @@ export function FastTabView({
     }
   }
 
+  // Emit `transitionStart` and `transitionEnd` events (and handle `popToTopOnBlur` for nested stacks) when focus changes.
   useEffect(() => {
     const previousRouteKey = previousFocusedRouteKeyRef.current;
 
@@ -411,9 +484,11 @@ export function FastTabView({
     }
   }, [descriptors, focusedRouteKey, navigation, state.routes]);
 
+  // Read the options of the currently focused tab to determine `tabBarPosition` (`'bottom'` by default).
   const focusedOptions = descriptors[focusedRouteKey].options;
   const { tabBarPosition = 'bottom' } = focusedOptions;
 
+  // Build the bottom tab bar element wrapped in `FastTabBarHost`.
   const tabBarElement = (
     // Press handlers need real focus; an optimistic reveal must not suppress
     // the tab dispatch that will make navigation catch up with those pixels.
@@ -427,6 +502,7 @@ export function FastTabView({
     />
   );
 
+  // Render the safe-area container, top/left tab bar (if configured), stacked retained scene layers, and bottom/right tab bar.
   return (
     <SafeAreaProviderCompat
       style={[
@@ -445,6 +521,7 @@ export function FastTabView({
           const lazy = descriptor.options.lazy ?? true;
           const loaded = loadedRouteKeysRef.current.has(route.key);
 
+          // Do not mount a lazy tab until it has been loaded/visited at least once.
           if (lazy && !loaded && !navigationFocused) {
             return null;
           }
@@ -470,6 +547,7 @@ export function FastTabView({
   );
 }
 
+// React Navigation component that wires `useNavigationBuilder(TabRouter, ...)` into `FastTabView`.
 function FastTabNavigator({
   id,
   initialRouteName,
@@ -515,6 +593,7 @@ function FastTabNavigator({
   );
 }
 
+// Factory function that creates a typed `FastTabNavigator` instance using `@react-navigation/native`.
 export function createFastTabNavigator<
   const ParamList extends ParamListBase,
   const NavigatorID extends string | undefined = string | undefined,
@@ -538,12 +617,15 @@ export function createFastTabNavigator<
   return createNavigatorFactory(FastTabNavigator)(config);
 }
 
+// Create the singleton navigator factory instance wrapped by Expo Router below.
 const FastTabNavigatorFactory = createFastTabNavigator();
 
+// Extend `BottomTabNavigationOptions` with Expo Router's `href` screen option.
 type FastTabScreenOptions = BottomTabNavigationOptions & {
   href?: Href | null;
 };
 
+// Connect `FastTabNavigator` to Expo Router's file-based layout context and `href` link handling.
 const ExpoFastTabs = withLayoutContext<
   FastTabScreenOptions,
   typeof FastTabNavigatorFactory.Navigator,
@@ -568,6 +650,7 @@ const ExpoFastTabs = withLayoutContext<
       ...screen,
       options: {
         ...options,
+        // Hide the tab bar item in the UI when `href` is explicitly `null`.
         tabBarItemStyle:
           href == null ? { display: 'none' as const } : options.tabBarItemStyle,
         tabBarButton: (props: BottomTabBarButtonProps) => {
@@ -600,6 +683,7 @@ const ExpoFastTabs = withLayoutContext<
   true,
 );
 
+// Pass-through router override preserving Expo Router's `TabRouter` state handling.
 const expoTabRouterOverride: NonNullable<
   BottomTabNavigatorProps['UNSTABLE_router']
 > = (original) => ({
@@ -609,6 +693,7 @@ const expoTabRouterOverride: NonNullable<
   },
 });
 
+// Forward-ref wrapper component that attaches `expoTabRouterOverride` to `ExpoFastTabs`.
 const FastTabsComponent = forwardRef<
   unknown,
   ComponentProps<typeof ExpoFastTabs>
@@ -630,28 +715,36 @@ export const FastTabs = Object.assign(FastTabsComponent, {
 
 export default FastTabs;
 
+// Styles for the navigator container and the stacked absolute-fill scene layers.
 const styles = StyleSheet.create({
+  // Vertical column flex layout when the tab bar is at the top or bottom.
   container: {
     flex: 1,
     flexDirection: 'column',
   },
+  // Horizontal row flex layout when the tab bar is on the left or right.
   horizontalContainer: {
     flexDirection: 'row',
   },
+  // Clipped flex container holding all mounted `SceneLayer` views.
   scenes: {
     flex: 1,
     overflow: 'hidden',
   },
+  // Stretches each tab scene layer to fill the entire `scenes` area.
   sceneLayer: {
     ...StyleSheet.absoluteFillObject,
   },
+  // Visible active tab scene (`opacity: 1, zIndex: 1`).
   sceneLayerVisible: {
     opacity: 1,
     zIndex: 1,
   },
+  // Elevated z-index (`zIndex: 2`) applied during an imperative touch-down reveal so the incoming screen always sits above the outgoing screen.
   sceneLayerOptimistic: {
     zIndex: 2,
   },
+  // Hidden retained tab scene (`opacity: 0, zIndex: 0`), kept mounted in memory for instant switching.
   sceneLayerHidden: {
     opacity: 0,
     zIndex: 0,

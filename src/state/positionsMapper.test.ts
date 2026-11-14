@@ -1,9 +1,39 @@
+// ============================================================================
+// FILE: src/state/positionsMapper.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES:
+//   Unit tests for `mapPositionToItem` and `isRenderablePositionSymbol` in
+//   `src/state/positionsMapper.ts`.
+//   Verifies that:
+//     1. Partial WebSocket updates (`{ ticket, profit, price_current }`) merge
+//        into `existing` while preserving `symbol`, `volume`, `openPrice`,
+//        `swap`, `commission`, `sl`, and `tp`.
+//     2. Explicit `null` or `''` SL/TP values clear `sl`/`tp` to `0`, whereas
+//        omitted SL/TP fields preserve `existing.sl`/`existing.tp` on sparse
+//        updates (`preserveMissingProtection: true`) and clear them on
+//        authoritative rows (`preserveMissingProtection: false`).
+//     3. Fresh positions without a `ticket` receive a deterministic fallback ID
+//        (`pos_<symbol>_<side>_<time>_<volume>_<openPrice>`).
+//     4. Broker symbol suffixes (e.g. `'XAUUSDm'` -> `'XAUUSDM'`) and common
+//        wire aliases (`open_price`, `current_price`, `pnl`) are normalized.
+//     5. Net open-position `pnl` adds `profit + swap + commission` exactly once,
+//        including on profit-only incremental updates.
+//     6. Sentinel strings (`'undefined'`, `'UNKNOWN'`, `'UNKNOW'`) are rejected
+//        as non-renderable symbols and never overwrite a valid existing symbol.
+// ============================================================================
+
+// Strict assertion helpers from Node's built-in `assert` module.
 import assert from 'node:assert/strict';
+// Built-in Node.js test runner.
 import test from 'node:test';
 
+// Domain type for an open position item.
 import type { PositionItem } from '../dev/mock/tradingData';
+// Functions under test from `positionsMapper.ts`.
 import { isRenderablePositionSymbol, mapPositionToItem } from './positionsMapper.ts';
 
+// Test 1: Sparse WebSocket updates merge `profit` and `price_current` into `existing` while keeping all other fields.
 test('mapPositionToItem merges partial websocket updates into the existing position', () => {
   const existing: PositionItem = {
     id: '50123',
@@ -20,6 +50,7 @@ test('mapPositionToItem merges partial websocket updates into the existing posit
     tp: 3270,
   };
 
+  // Merge a partial update containing only `ticket`, `profit`, and `price_current`.
   const mapped = mapPositionToItem(
     {
       ticket: 50123,
@@ -29,6 +60,7 @@ test('mapPositionToItem merges partial websocket updates into the existing posit
     existing,
   );
 
+  // Verify existing fields are preserved and `pnl` equals `61.5 + (-1.25) + (-0.5) = 59.75`.
   assert.equal(mapped.id, '50123');
   assert.equal(mapped.symbol, 'XAUUSD');
   assert.equal(mapped.volume, 0.2);
@@ -41,6 +73,7 @@ test('mapPositionToItem merges partial websocket updates into the existing posit
   assert.equal(mapped.tp, 3270);
 });
 
+// Test 2: Omitted SL/TP fields preserve `existing` values on sparse updates, while explicit `null` or `''` clears them to `0`.
 test('mapPositionToItem clears explicit null SL/TP without letting sparse updates erase them', () => {
   const existing: PositionItem = {
     id: '50124',
@@ -56,10 +89,12 @@ test('mapPositionToItem clears explicit null SL/TP without letting sparse update
     tp: 3270,
   };
 
+  // Sparse update without `price_sl` / `price_tp` keeps `3230` and `3270`.
   const sparse = mapPositionToItem({ ticket: 50124, profit: 50 }, existing);
   assert.equal(sparse.sl, 3230);
   assert.equal(sparse.tp, 3270);
 
+  // Explicit `null` / `''` clears `sl` and `tp` to `0`.
   const cleared = mapPositionToItem(
     { ticket: 50124, price_sl: null, price_tp: '' },
     existing,
@@ -68,6 +103,7 @@ test('mapPositionToItem clears explicit null SL/TP without letting sparse update
   assert.equal(cleared.tp, 0);
 });
 
+// Test 3: `preserveMissingProtection: false` clears omitted SL/TP fields on authoritative REST/reconciliation rows.
 test('mapPositionToItem clears omitted protection only for authoritative rows', () => {
   const existing: PositionItem = {
     id: '50125',
@@ -83,10 +119,12 @@ test('mapPositionToItem clears omitted protection only for authoritative rows', 
     tp: 4130,
   };
 
+  // Default (`preserveMissingProtection: true`) keeps `4150` and `4130`.
   const sparse = mapPositionToItem({ ticket: 50125, profit: 11 }, existing);
   assert.equal(sparse.sl, 4150);
   assert.equal(sparse.tp, 4130);
 
+  // Authoritative mode (`preserveMissingProtection: false`) resets omitted SL/TP to `0`.
   const authoritative = mapPositionToItem(
     { ticket: 50125, symbol: 'XAUUSD', side: 'sell', profit: 11 },
     existing,
@@ -96,6 +134,7 @@ test('mapPositionToItem clears omitted protection only for authoritative rows', 
   assert.equal(authoritative.tp, 0);
 });
 
+// Test 4: When `ticket` / `id` is absent, a deterministic composite ID is generated.
 test('mapPositionToItem builds stable ids for fresh positions without random fallbacks', () => {
   const mapped = mapPositionToItem({
     symbol: 'EURUSD',
@@ -113,6 +152,7 @@ test('mapPositionToItem builds stable ids for fresh positions without random fal
   assert.equal(mapped.pnl, 15);
 });
 
+// Test 5: Uppercases broker symbol suffixes (`'XAUUSDm'` -> `'XAUUSDM'`) and parses string-encoded numbers.
 test('mapPositionToItem preserves broker symbol suffix identity and common live update aliases', () => {
   const mapped = mapPositionToItem({
     ticket: 801,
@@ -133,6 +173,7 @@ test('mapPositionToItem preserves broker symbol suffix identity and common live 
   assert.equal(mapped.pnl, 61.5);
 });
 
+// Test 6: Net `pnl` equals `profit + swap + commission` (`10 + (-1.25) + (-0.5) = 8.25`).
 test('mapPositionToItem calculates net open-position pnl from profit swap and commission once', () => {
   const mapped = mapPositionToItem({
     ticket: 802,
@@ -152,6 +193,7 @@ test('mapPositionToItem calculates net open-position pnl from profit swap and co
   assert.equal(mapped.commission, -0.5);
 });
 
+// Test 7: Profit-only updates add `existing.swap` and `existing.commission` to the new `profit`.
 test('mapPositionToItem preserves existing swap and commission on profit-only updates', () => {
   const existing: PositionItem = {
     id: '803',
@@ -173,6 +215,7 @@ test('mapPositionToItem preserves existing swap and commission on profit-only up
   assert.equal(mapped.commission, -0.5);
 });
 
+// Test 8: A literal `'undefined'` symbol string in a partial update falls back to `existing.symbol` (`'GBPUSD'`).
 test('mapPositionToItem ignores undefined symbol sentinels in partial updates', () => {
   const existing: PositionItem = {
     id: '902',
@@ -200,6 +243,7 @@ test('mapPositionToItem ignores undefined symbol sentinels in partial updates', 
   assert.equal(mapped.pnl, 31.5);
 });
 
+// Test 9: `isRenderablePositionSymbol` rejects placeholder strings and accepts real symbols.
 test('isRenderablePositionSymbol rejects placeholder symbol sentinels', () => {
   assert.equal(isRenderablePositionSymbol('UNKNOWN'), false);
   assert.equal(isRenderablePositionSymbol('UNKNOW'), false);

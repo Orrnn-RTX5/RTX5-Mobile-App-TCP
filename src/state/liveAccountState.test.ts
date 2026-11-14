@@ -1,14 +1,44 @@
+// ============================================================================
+// FILE: src/state/liveAccountState.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES:
+//   Unit tests for `useLiveAccountState` in `src/state/liveAccountState.ts`.
+//   Verifies that:
+//     1. 1,000 identical account heartbeat snapshots preserve the exact store
+//        state reference and `metricFlags` / `staleMetricFlags` identities,
+//        emitting zero subscriber notifications.
+//     2. `applyMetricsSnapshot` publishes changed financial values and
+//        `staleMetricFlags` atomically in a single store notification.
+//     3. Login-only updates (`{ login: 200082 }`) do not set `hasMetrics: true`
+//        or mark financial `metricFlags` as ready.
+//     4. Financial updates with `0` values (`{ balance: 0, equity: 0 }`) mark
+//        `hasMetrics` and the corresponding `metricFlags` as `true`.
+//     5. Switching `login` resets stale financial metrics and flags until new
+//        metrics arrive for the new account.
+//     6. Contract v3 snapshots that omit server-calculated fields (`equity`,
+//        `margin`, `margin_free`, `margin_level`, `floating`) preserve their
+//        last known numeric values and mark `staleMetricFlags` as `true`,
+//        clearing each flag individually when a fresh value later arrives.
+// ============================================================================
+
+// Strict assertion helpers from Node's built-in `assert` module.
 import assert from 'node:assert/strict';
+// Built-in Node.js test runner.
 import test from 'node:test';
 
+// Import the live account Zustand store under test.
 import { useLiveAccountState } from './liveAccountState.ts';
 
+// Test 1: Repeated identical snapshots are a complete no-op and notify zero subscribers.
 test('1,000 identical account heartbeats preserve flag identities and publish no updates', () => {
   const data = { login: 200082, balance: 10000, equity: 10010, margin: 100, margin_free: 9910, margin_level: 10010, floating: 10 };
+  // Reset store and apply the initial snapshot.
   useLiveAccountState.getState().resetMetrics();
   useLiveAccountState.getState().applyMetricsSnapshot(data);
   const before = useLiveAccountState.getState();
   let notifications = 0;
+  // Subscribe to count store updates during 1,000 identical heartbeats.
   const unsubscribe = useLiveAccountState.subscribe(() => notifications++);
   try {
     for (let index = 0; index < 1000; index++) useLiveAccountState.getState().applyMetricsSnapshot(data);
@@ -17,17 +47,21 @@ test('1,000 identical account heartbeats preserve flag identities and publish no
   } finally { unsubscribe(); }
 });
 
+// Test 2: `applyMetricsSnapshot` updates present fields and flags missing server-calculated fields atomically.
 test('account snapshots publish changed values and missing-metric flags atomically', () => {
   useLiveAccountState.getState().resetMetrics();
   useLiveAccountState.getState().applyMetricsSnapshot({ login: 200082, balance: 10000, equity: 10010 });
   const snapshots: Array<{ balance: number; equityStale: boolean }> = [];
+  // Record every state update emitted to subscribers.
   const unsubscribe = useLiveAccountState.subscribe(state => snapshots.push({ balance: state.balance, equityStale: state.staleMetricFlags.equity }));
   try {
+    // Apply a snapshot that updates `balance` but omits `equity`.
     useLiveAccountState.getState().applyMetricsSnapshot({ login: 200082, balance: 10005 });
     assert.deepEqual(snapshots, [{ balance: 10005, equityStale: true }], 'consumers should receive one complete account update');
   } finally { unsubscribe(); }
 });
 
+// Test 3: Updating only `login` does not falsely mark zero-initialized financial metrics as ready.
 test('login-only live account updates do not mark financial metrics as ready', () => {
   useLiveAccountState.getState().resetMetrics();
 
@@ -40,6 +74,7 @@ test('login-only live account updates do not mark financial metrics as ready', (
   assert.equal(state.metricFlags.balance, false);
 });
 
+// Test 4: Explicit `0` values for `balance` and `equity` mark `hasMetrics` and their `metricFlags` as `true`.
 test('financial live account updates mark metrics as ready even when balance is zero', () => {
   useLiveAccountState.getState().resetMetrics();
 
@@ -54,10 +89,12 @@ test('financial live account updates mark metrics as ready even when balance is 
   assert.equal(state.metricFlags.equity, true);
 });
 
+// Test 5: Switching to a different `login` clears the previous account's financial metrics and readiness flags.
 test('changing login clears stale financial metrics until new metrics arrive', () => {
   useLiveAccountState.getState().resetMetrics();
   useLiveAccountState.getState().updateMetrics({ login: 200082, balance: 119701.53 });
 
+  // Switch to account `200083` without financial fields.
   useLiveAccountState.getState().updateMetrics({ login: 200083 });
 
   const state = useLiveAccountState.getState();
@@ -67,6 +104,7 @@ test('changing login clears stale financial metrics until new metrics arrive', (
   assert.equal(state.metricFlags.balance, false);
 });
 
+// Test 6: `metricFlags` tracks readiness individually per financial field (`equity: true`, `balance: false`).
 test('metric readiness is tracked per financial field', () => {
   useLiveAccountState.getState().resetMetrics();
 
@@ -78,8 +116,10 @@ test('metric readiness is tracked per financial field', () => {
   assert.equal(state.metricFlags.equity, true);
 });
 
+// Test 7: Contract v3 partial snapshot keeps last known server-calculated values and flags omitted fields stale.
 test('contract v3: a snapshot missing server-calculated metrics keeps last values and flags them stale', () => {
   useLiveAccountState.getState().resetMetrics();
+  // Seed a complete snapshot with all 6 financial metrics.
   useLiveAccountState.getState().applyMetricsSnapshot({
     login: 200074,
     balance: 10000,
@@ -95,6 +135,7 @@ test('contract v3: a snapshot missing server-calculated metrics keeps last value
   // Server calculation failed: equity/used_margin/free_margin/margin_level/floating_pnl omitted.
   useLiveAccountState.getState().applyMetricsSnapshot({ login: 200074, balance: 10005 });
   state = useLiveAccountState.getState();
+  // `balance` updates to `10005`; omitted server-calculated metrics retain their previous values and are marked stale.
   assert.equal(state.balance, 10005);
   assert.equal(state.equity, 10000.15);
   assert.equal(state.margin, 11.37);
@@ -116,6 +157,7 @@ test('contract v3: a snapshot missing server-calculated metrics keeps last value
   assert.equal(state.staleMetricFlags.equity, false);
   assert.equal(state.staleMetricFlags.margin, true);
 
+  // `resetMetrics()` clears all stale flags back to `false`.
   useLiveAccountState.getState().resetMetrics();
   assert.equal(useLiveAccountState.getState().staleMetricFlags.margin, false);
 });

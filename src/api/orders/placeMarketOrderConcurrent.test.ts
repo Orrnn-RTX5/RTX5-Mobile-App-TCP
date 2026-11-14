@@ -90,19 +90,31 @@ const createHarness = () => {
     buildMarketOrderSymbolCandidates, getAcceptedSymbolCacheKey,
     // There is no saved instrument list, and a network symbol lookup must not happen.
     resolveBrokerSymbolFromCache: () => null,
+    // Network symbol lookup must not be called when the first candidate succeeds.
     resolveBrokerSymbol: unexpected,
     // The fake network: check that it is a POST to /orders, that the header ID equals the body ID,
     // and that the private tap ID field is not sent. Then keep the request open until the test
     // answers it.
     apiClient: (endpoint: string, options: { method: string; headers: Record<string, string>; body: string }) => {
+      // Must target the `/orders` endpoint.
       assert.equal(endpoint, '/orders');
+      // Must use the HTTP POST method.
       assert.equal(options.method, 'POST');
+      // Parse the serialized JSON request body.
       const body = JSON.parse(options.body);
+      // The `Idempotency-Key` header must match the body's `client_order_id`.
       assert.equal(options.headers['Idempotency-Key'], body.client_order_id);
+      // The local `frontendIntentId` field must never be sent over the wire.
       assert.equal(Object.hasOwn(body, 'frontendIntentId'), false);
+      // Return a pending promise and record its controls in `sends`.
       return new Promise((resolve, reject) => {
+        // Push the captured request body and its `settle` / `reject` controls.
         sends.push({
-          body, reject,
+          // Parsed request body.
+          body,
+          // Rejects the in-flight HTTP request with a transport error.
+          reject,
+          // Resolves the in-flight HTTP request with the given status and JSON body.
           settle: (status, responseBody) => resolve({
             status, headers: new Headers(), json: async () => responseBody,
           }),

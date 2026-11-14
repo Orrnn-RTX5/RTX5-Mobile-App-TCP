@@ -27,6 +27,8 @@
  * WHERE IT IS USED
  *   src/domain/candles/state/persistedCandleCache.ts uses it to save chart
  *   candles (price bars) to disk without writing on every small update.
+ *   Note: This is a pure logical persistence utility and does not directly
+ *   render UI components.
  * ============================================================================
  */
 

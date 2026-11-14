@@ -1,3 +1,12 @@
+// ============================================================================
+// FILE: src/query/positionsSelector.test.ts
+// PURPOSE: Unit test verifying that `usePositionsQuery` in `src/query/positions.ts`
+//          uses a stable module-level `select` callback (`selectPositionItems`)
+//          so `QueryObserver` reuses its mapped `PositionItem[]` array across
+//          100 parent re-renders and only re-maps when the underlying cache
+//          data actually changes.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -7,6 +16,7 @@ import ts from 'typescript';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
 
 test('position query retains its selected rows on unrelated renders and remaps changed data', () => {
+  // Read and transpile `src/query/positions.ts` into a sandboxed VM context.
   const source = readFileSync(resolve(process.cwd(), 'src/query/positions.ts'), 'utf8');
   const exports: Record<string, any> = {};
   vm.runInNewContext(ts.transpileModule(source, {
@@ -25,6 +35,7 @@ test('position query retains its selected rows on unrelated renders and remaps c
   });
   const queryClient = new QueryClient();
   const firstOptions = exports.usePositionsQuery(10001, { enabled: false });
+  // Count how many times `row.ticket` is accessed by `mapPositionToItem`.
   let mappedRows = 0;
   const row = {
     get ticket() { mappedRows += 1; return 101; },
@@ -34,14 +45,17 @@ test('position query retains its selected rows on unrelated renders and remaps c
   queryClient.setQueryData(firstOptions.queryKey, [row]);
   const observer = new QueryObserver(queryClient, firstOptions);
   try {
+    // Verify net P/L (`10 + (-1) + (-2) = 7`) on initial selection.
     const first = observer.getCurrentResult().data as any[];
     assert.equal(first[0].pnl, 7);
     const initialMappedRows = mappedRows;
+    // Simulate 100 parent re-renders calling `usePositionsQuery(10001, { enabled: false })`.
     for (let render = 0; render < 100; render += 1) {
       observer.setOptions(exports.usePositionsQuery(10001, { enabled: false }));
       assert.strictEqual(observer.getCurrentResult().data, first);
     }
     assert.equal(mappedRows, initialMappedRows, 'stable query data must not be mapped again on parent renders');
+    // Update the underlying cached profit to 20 and verify the selector remaps to net P/L `17`.
     queryClient.setQueryData(firstOptions.queryKey, [{ ...row, profit: 20 }]);
     observer.setOptions(exports.usePositionsQuery(10001, { enabled: false }));
     const changed = observer.getCurrentResult().data as any[];

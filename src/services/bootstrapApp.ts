@@ -1,127 +1,115 @@
 // =============================================================================
-// FILE: bootstrapApp.ts
+// FILE: src/services/bootstrapApp.ts
 //
-// WHAT IT DOES
-// The "first data load" after login. When the user logs in (or the app starts
-// with a saved login), this file asks the server for everything the main
-// screens need, ALL AT THE SAME TIME, and stores each answer in the app's
-// memory (the cache) as soon as that answer arrives.
+// WHAT THIS FILE DOES:
+//   Orchestrates the initial authenticated data hydration ("bootstrap") right
+//   after login, account switch, or session restore. Fires six session-scoped
+//   REST snapshot requests concurrently and commits each response into the
+//   appropriate store or TanStack Query cache as soon as it resolves:
+//     1. `GET /auth/me`            -> Verified session identity
+//     2. `GET /account/{login}`    -> Account detail, summary, live metrics, and Demo/Real classification
+//     3. `GET /positions/{login}`  -> Open positions snapshot
+//     4. `GET /orders/{login}`     -> Active/history orders cache
+//     5. `GET /instruments`        -> Instrument catalog and per-symbol metadata cache
+//     6. `GET /market/status`      -> Per-symbol market open/closed status cache
 //
-// It asks the server for six things:
-//   1. /auth/me            - who is logged in
-//   2. /account/<login>    - the account details and money numbers
-//   3. /positions/<login>  - the open trades
-//   4. /orders/<login>     - the orders
-//   5. /instruments        - the list of symbols that can be traded
-//   6. /market/status      - which markets are open or closed
+//   Exposes two completion stages via `waitFor`:
+//     - `'trading'` (`ready`): Resolves as soon as `/auth/me`, `/account/{login}`,
+//       and `/instruments` finish and `acceptTradingHydration` unlocks order placement.
+//     - `'complete'` (`complete`): Resolves when all six snapshots settle and
+//       schedules background trade-history prewarming.
 //
-// TWO "FINISH LINES"
-//   ready    = the 3 answers needed before trading is allowed
-//              (who is logged in, the account, the symbols)
-//   complete = all 6 answers
-// A caller chooses which one to wait for.
-//
-// SAFETY
-// Every answer is tied to the login session that asked for it. If the user
-// logs out or switches account while waiting, a late answer is thrown away.
-//
-// WORDS USED
-//   bootstrap = the first data load after login
-//   session   = one login to one account at one broker
-//   provenance / cache namespace = labels that say which session data
-//               belongs to (they change on every login or switch)
-//   snapshot  = one full answer from the server at one moment
-//   cache     = the app's memory of server answers; the screens read it
-//   promise   = a result that will arrive later
-//
-// NOTE: tests read this file as plain text and check exact lines and their
-// order. When editing, keep the code lines as they are.
+// WHAT THIS DOES IN THE UI:
+//   - Hydrates persisted trade history from disk immediately so the History tab
+//     can render cached rows on first paint.
+//   - Connects `brokerRealtimeService` and subscribes `quotesWsService` to saved
+//     watchlist symbols (`warmSymbols`) so Quotes and Chart screens receive live
+//     ticks without waiting for screen-mount effects.
+//   - Seeds `appQueryClient`, `useLiveAccountState`, `useTradingState`,
+//     `usePositionsState`, and `useUserPreferences` so the Trade header,
+//     Dashboard, Quotes, Chart, Order Ticket, and History screens render populated
+//     account and market data immediately.
 // =============================================================================
 
-// The main server connection, plus the error it uses when an answer belongs
-// to an old login session.
+// Main authenticated REST client, stale-session error class, and typed JSON response wrapper.
 import {
   brokerApi,
   StaleBrokerSessionError,
   type BrokerApiJsonResponse,
 } from '../api/brokerApi';
-// The app's shared memory (cache) of server answers. Screens read from it.
+// Shared TanStack Query client read by UI screens across the app.
 import { appQueryClient } from '../state/providers/AppProviders';
-// Live account numbers shown on screen (balance, equity, margin...).
+// Live account financial metrics store (balance, equity, margin, free margin, margin level, floating P/L) displayed in the UI header.
 import { useLiveAccountState } from '../state/liveAccountState';
-// The list of open trades.
+// Open positions Zustand store rendered by the Trade tab and Chart overlay.
 import { usePositionsState } from '../state/positionsState';
-// General trading data, including the account summary.
+// General trading store holding the account summary snapshot.
 import { useTradingState } from '../state/tradingState';
-// User settings: login state, saved symbols, account name.
+// Persisted user preferences store (login status, watchlist symbols, account display name).
 import { useUserPreferences } from '../state/userPreferences';
-// Helpers that build the cache "address" (key) of each kind of data, so the
-// screens can find it later.
+// Query key builders for account detail, account summary, and per-login orders caches.
 import { getAccountDetailQueryKey } from '../query/accounts';
 import { getAccountSummaryQueryKey } from '../query/account';
 import { getOrdersByLoginQueryKey } from '../query/orders';
-// Turns one raw order row from the server into the app's order format.
+// Normalizer that maps raw order rows into the canonical order history shape for the History UI.
 import { normalizeOrderHistoryRow } from '../api/orders/orderHistory';
-// Cache address of one symbol's market status (open / closed).
+// Query key builder for per-symbol market open/closed status.
 import { getMarketStatusQueryKey } from '../query/marketStatus';
-// Shows the trade history saved on the phone, and refreshes it later.
+// Trade history disk hydration and idle network prewarm helpers for the History and Chart screens.
 import {
   hydrateAndPrewarmTradeHistory,
   hydratePersistedTradeHistorySnapshot,
 } from './tradeHistoryPrewarm';
-// Downloads the symbol list and fills the per-symbol details cache.
+// Instrument catalog fetcher and per-symbol metadata cache primer used by Order Ticket and Chart screens.
 import { fetchInstrumentCatalogResponse, primeInstrumentMetaCacheFromCatalogPayload } from '../api/instruments';
-// Takes just the symbol names out of the symbol list.
+// Extractor that converts raw catalog payloads into the normalized `MarketSymbol[]` list.
 import { extractMarketSymbols } from '../domain/marketSymbols';
-// Cleans up the market-status reply into a simple list.
+// Normalizer that converts `/market/status` payloads into an array of per-symbol status records.
 import { normalizeMarketStatusListPayload } from '../api/marketStatus';
-// The live connection to the broker (account and trade updates).
+// Realtime WebSocket service for live account and trade updates.
 import { brokerRealtimeService } from '../api/ws/BrokerRealtimeService';
-// The live price feed (bid / ask prices).
+// Live quotes WebSocket service for streaming bid/ask ticks.
 import { quotesWsService } from '../api/ws/quotesSocket';
-// Builds the web address of one account, like /account/12345.
+// Route builder for the singular account detail endpoint (`/account/{login}`).
 import { buildAccountDetailPath } from '../api/accountsRoutes';
-// Requests one account's details from the server.
+// Request helper that fetches the singular account snapshot.
 import { fetchAccountSnapshotResponse } from '../api/accountSnapshotRequests';
-// Converts a raw account reply into the app's account format.
+// Mappers and types for full `TradingAccount` detail records.
 import {
   mapRawAccount,
   type TradingAccount,
   type TradingAccountRaw,
 } from '../api/accounts';
-// Converts the same reply into the short account summary for the dashboard.
+// Mapper and types for `AccountSummary` dashboard records.
 import { mapAccountSummaryApiResponse, type AccountSummary, type AccountSummaryApiResponse } from '../api/account';
-// Makes a web address safe to print in logs.
+// Endpoint path sanitizer that strips sensitive path/query segments before logging.
 import { sanitizeApiLatencyEndpoint } from '../utils/apiLatency';
-// Tools that tell which login session is active, and whether a given
-// session is still the active one.
+// Active broker session capture and provenance verification utilities.
 import {
   captureActiveBrokerSession,
   getActiveBrokerSessionProvenance,
   isActiveBrokerSessionProvenanceCurrent,
   type ActiveBrokerSessionProvenance,
 } from '../state/activeBrokerSession';
-// Writes an event into the app's diagnostics log.
+// Telemetry logger for recording bootstrap lifecycle events.
 import { recordMarketDataEvent } from '../market/marketDataTelemetry';
-// Cleans a symbol name into one standard spelling.
+// Canonical symbol key normalizer used when warming watchlist quote subscriptions.
 import { normalizeQuoteSymbolKey } from '../domain/symbols';
-// Reads the account money numbers out of a server reply.
+// Helper that extracts numeric account metrics from raw account payloads.
 import { extractLiveAccountMetrics } from '../api/ws/accountSocket.helpers';
-// Works out Demo / Real from the account reply and saves it
-// (see accountEnvironmentSession.ts).
+// Account environment (Demo / Real) refresh token and payload commit helpers.
 import {
   beginAccountEnvironmentRefresh,
   commitActiveAccountEnvironmentPayload,
 } from './accountEnvironmentSession';
-// Unlocks trading once the needed data has arrived (see tradingAccess.ts).
+// Trading safety gate unlocker invoked once core snapshots resolve.
 import { acceptTradingHydration } from './tradingAccess';
-// Lets two callers share one running load (see bootstrapRequestCoordinator.ts).
+// In-flight request deduplicator that lets concurrent callers join the same bootstrap run.
 import { createBootstrapRequestCoordinator, type BootstrapRun } from './bootstrapRequestCoordinator';
-// One request with at most one automatic retry (see bootstrapSnapshotRetry.ts).
+// Bounded single-retry wrapper for transient startup snapshot failures.
 import { readBootstrapSnapshot } from './bootstrapSnapshotRetry';
 
-// The final result: one slot per request. A slot is null when that request
-// failed or was skipped.
+// Shape of the resolved bootstrap payload containing all six startup snapshot slots (`null` when failed or skipped).
 type BootstrapResult = {
   me: unknown;
   accounts: unknown;
@@ -131,16 +119,14 @@ type BootstrapResult = {
   marketStatus: unknown;
 };
 
-// Helper: servers sometimes send a plain list and sometimes put the list
-// inside an object, for example { data: [...] }. This finds the list in both
-// cases. If there is no list, it gives back an empty list.
+// Extracts an array from either a bare array response or a common envelope object (`data`, `items`, `result`, etc.).
 const unwrapArray = (value: unknown): unknown[] => {
-  // Already a plain list: use it.
+  // Return `value` directly when it is already an array.
   if (Array.isArray(value)) return value;
-  // Not an object: there is no list in it.
+  // Return an empty array for primitives or `null`.
   if (!value || typeof value !== 'object') return [];
   const record = value as Record<string, unknown>;
-  // Look for the list under these common field names, in this order.
+  // Check standard wrapper keys in priority order and return the first array found.
   for (const key of ['data', 'items', 'result', 'positions', 'orders', 'accounts', 'instruments']) {
     if (Array.isArray(record[key])) {
       return record[key] as unknown[];
@@ -149,20 +135,18 @@ const unwrapArray = (value: unknown): unknown[] => {
   return [];
 };
 
-// Options a caller can pass to the main function:
+// Options accepted by `bootstrapApp(options)`.
 type BootstrapOptions = {
-  // accountLogin: which account to load. It must be the logged-in account.
+  // Optional target account login; defaults to the active session's `accountLogin` and must match it.
   accountLogin?: string | number;
-  // expectedProvenance: the session the caller belongs to. If that session is
-  // no longer the active one, nothing is loaded.
+  // Optional session provenance stamp captured by the caller; blocks bootstrap if superseded.
   expectedProvenance?: ActiveBrokerSessionProvenance;
-  // waitFor: 'trading' = give back the result as soon as trading can start;
-  // 'complete' (the default) = wait for all six answers.
   /** Authentication needs verified identity, account policy and catalog only. */
+  // Completion stage to await: `'trading'` (core 3 snapshots) or `'complete'` (all 6 snapshots, default).
   waitFor?: 'trading' | 'complete';
 };
 
-// Helper: a result where every slot is empty (used when loading is refused).
+// Creates an empty `BootstrapResult` with all six slots set to `null`.
 const emptyBootstrapResult = (): BootstrapResult => ({
   me: null,
   accounts: null,
@@ -172,142 +156,121 @@ const emptyBootstrapResult = (): BootstrapResult => ({
   marketStatus: null,
 });
 
-// Helper: like the list finder above, but when the reply is ONE account
-// object (not a list), it is treated as a list with one account in it.
+// Extracts account row objects from either an array/envelope or a singular `/account/{login}` object.
 const unwrapAccountRows = (value: unknown): unknown[] => {
   const rows = unwrapArray(value);
   if (rows.length > 0) return rows;
   return value && typeof value === 'object' && !Array.isArray(value) ? [value] : [];
 };
 
-// Helper: makes ONE server request of the first load.
-//   - It uses the retry helper (one retry for short network problems).
-//   - It gives back null instead of an error, so one failed request never
-//     stops the others.
-//   - If the session changes while waiting, it also gives back null.
+// Executes one startup GET request with single-retry recovery and degrades any failure or stale session to `null`.
 const requestJson = async <T>(
   endpoint: string,
-  // read: how to make the request. By default a plain GET of the address;
-  // a caller can pass its own request function instead.
+  // Custom reader function; defaults to `brokerApi.getJsonResponse<T>(endpoint)`.
   read = () => brokerApi.getJsonResponse<T>(endpoint),
 ): Promise<BrokerApiJsonResponse<T> | null> => {
-  // Remember which session was active when the request started.
+  // Capture the active broker session and its provenance before starting the request.
   const capture = captureActiveBrokerSession();
   const provenance = capture ? getActiveBrokerSessionProvenance(capture.session) : null;
   try {
-    // Make the request (with at most one retry). The isCurrent check lets the
-    // retry helper stop if the user logged out or switched account meanwhile.
+    // Run the request through `readBootstrapSnapshot` (allowing one retry for transient startup errors while provenance stays current).
     const result = await readBootstrapSnapshot({
       endpoint,
       read,
       isCurrent: () => Boolean(provenance && isActiveBrokerSessionProvenanceCurrent(provenance)),
     });
-    // null means the session changed: there is nothing to give back.
+    // Return `null` if the session became stale before or during the request.
     if (!result) return null;
-    // The server answered with an error code (like 500). Turn it into an error,
-    // so the catch block below handles it the same way as other failures.
+    // Convert non-OK HTTP responses into a thrown object handled uniformly by `catch`.
     if (!result.ok) {
       throw { response: { status: result.status, data: result.data } };
     }
-    // Success: give back the answer. (It is saved into the cache later, by the
-    // save helper further down.)
+    // Return the successful session-tagged JSON response.
     return result;
   } catch (error) {
     // Expected (offline, 401 refresh, stale session): bootstrap degrades to null.
-    // Developer builds only: print a short note with the cleaned address and
-    // the error's name. The full error is NOT printed, to keep private data out
-    // of the logs.
+    // In development builds, log only the sanitized endpoint and error class name.
     if (typeof __DEV__ !== 'undefined' && __DEV__) {
       console.log('[Bootstrap] Request failed', {
         endpoint: sanitizeApiLatencyEndpoint(endpoint),
         errorName: error instanceof Error ? error.name : 'RequestError',
       });
     }
-    // Any failure becomes null: the first load simply goes on without this part.
+    // Degrade individual snapshot failures to `null` so sibling bootstrap requests can still succeed.
     return null;
   }
 };
 
-// Helper: picks this account's row from the reply and converts it twice:
-// into the full account details and into the short summary. The "previous"
-// values are the ones already in the cache; they fill gaps in the reply.
 /**
  * `GET /account/{login}` returns one object. Pick the row for the session
  * login (tolerating a legacy array/wrapper) and map it for the detail cache.
  */
+// Selects the account row matching `accountLogin` and maps it into both `TradingAccount` detail and `AccountSummary` shapes.
 const mapBootstrapAccountRow = (
   value: unknown,
   accountLogin: string,
   previous: TradingAccount | undefined,
   previousSummary: AccountSummary | undefined,
 ): { detail: TradingAccount; summary: AccountSummary } | null => {
-  // Get the rows and keep only real objects.
+  // Filter unwrapped rows down to non-null, non-array object records.
   const rows = unwrapAccountRows(value).filter(
     (row): row is TradingAccountRaw =>
       Boolean(row) && typeof row === 'object' && !Array.isArray(row),
   );
-  // Pick the row whose login matches ours. If none matches, use the first row.
+  // Prefer the row whose `login` matches `accountLogin`, falling back to the first row.
   const selected = rows.find((row) => String(row.login ?? '') === accountLogin) ?? rows[0];
-  // Convert the row into both formats, or give back null if there is no row.
+  // Map the selected row into both `detail` and `summary` (preserving prior cached fields when omitted), or return `null`.
   return selected ? {
     detail: mapRawAccount(selected, previous),
     summary: mapAccountSummaryApiResponse(selected as AccountSummaryApiResponse, previousSummary),
   } : null;
 };
 
-// Helper: SAVES one server answer into the app.
-// The "commit" function passed in does the actual saving. Before it runs,
-// the server connection checks that the answer belongs to the same session
-// (cache namespace) it was requested for. An answer from an old session is
-// quietly dropped (null). Any other error is passed on.
+// Commits `result` via `brokerApi.commitJsonResponse` only if `cacheNamespace` is still active; drops `StaleBrokerSessionError` as `null`.
 const commitBootstrapResponse = <T, R>(
   result: BrokerApiJsonResponse<T> | null,
   cacheNamespace: string,
   commit: (data: T) => R,
 ): R | null => {
-  // No answer: nothing to save.
+  // Nothing to commit when the request returned `null`.
   if (!result) return null;
   try {
+    // Verify response provenance against `cacheNamespace` and invoke `commit(result.data)`.
     return brokerApi.commitJsonResponse(result, cacheNamespace, commit);
   } catch (error) {
-    // Answer from an old session: drop it quietly.
+    // Quietly ignore responses belonging to an older broker session.
     if (error instanceof StaleBrokerSessionError) return null;
-    // A real error: pass it on.
+    // Re-throw any unexpected commit error.
     throw error;
   }
 };
 
-// Helper: copies the money numbers from the account reply into the live
-// account screens.
+// Extracts live financial metrics from the account snapshot and updates `useLiveAccountState` and `useTradingState` for the UI.
 const updateAccountMetricsFromBootstrap = (accounts: unknown, accountLogin: string | undefined) => {
-  // Find this account's row (by login, account_login or id). If none matches,
-  // use the first row.
+  // Unwrap candidate account rows and find the record matching `accountLogin` (or fall back to the first row).
   const rows = unwrapAccountRows(accounts);
   const selected = rows.find((item) => {
     const record = item as Record<string, unknown>;
     return String(record.login ?? record.account_login ?? record.id ?? '') === String(accountLogin ?? '');
   }) ?? rows[0];
   const record = selected as Record<string, unknown> | undefined;
-  // No row: nothing to update.
+  // Exit early if no account object was found.
   if (!record) return;
 
-  // In plain words: if the server did not send a number, the app keeps showing
-  // the last known value (marked as old). It never guesses the number itself.
   // Contract v3: equity, used_margin, free_margin, margin_level and
   // floating_pnl are present only when the server calculation succeeds.
   // Missing ones keep their last value (flagged stale); they are never
   // recomputed here, because a local balance-based guess would be misleading.
-  // Read all known account numbers from the reply in one go.
+  // Parse all recognized account metric aliases from `record`.
   const parsedMetrics = extractLiveAccountMetrics(record) ?? {};
-  // Helper: turns a value into a number. Empty, missing or invalid values give
-  // "undefined", which means "not sent".
+  // Helper: parses a finite number, returning `undefined` for `null`, `undefined`, blank strings, or `NaN`.
   const parseFiniteNumber = (value: unknown): number | undefined => {
     if (value === null || value === undefined) return undefined;
     if (typeof value === 'string' && value.trim() === '') return undefined;
     const parsed = Number(value);
     return Number.isFinite(parsed) ? parsed : undefined;
   };
-  // Pick out each number. "undefined" means the server did not send it.
+  // Extract individual numeric fields (`undefined` when omitted by the server).
   const login = parsedMetrics.login ?? parseFiniteNumber(record.id);
   const balance = parsedMetrics.balance;
   const credit = parseFiniteNumber(record.credit);
@@ -317,9 +280,7 @@ const updateAccountMetricsFromBootstrap = (accounts: unknown, accountLogin: stri
   const freeMargin = parsedMetrics.margin_free;
   const marginLevel = parsedMetrics.margin_level;
 
-  // Build an update for the live account numbers that holds ONLY the numbers
-  // that were really sent. The pattern  ...(x !== undefined ? { x } : {})
-  // adds a field only when it has a value.
+  // Assemble the partial live metrics snapshot containing only fields actually present in the payload.
   const liveMetrics = {
     ...(login !== undefined ? { login } : {}),
     ...(balance !== undefined ? { balance } : {}),
@@ -329,17 +290,16 @@ const updateAccountMetricsFromBootstrap = (accounts: unknown, accountLogin: stri
     ...(marginLevel !== undefined ? { margin_level: marginLevel } : {}),
     ...(floating !== undefined ? { floating } : {}),
   };
-  // Apply the update only if it has at least one number.
+  // Push the metrics into `useLiveAccountState` so the Trade/Header UI displays them immediately.
   if (Object.keys(liveMetrics).length > 0) {
     useLiveAccountState.getState().applyMetricsSnapshot(liveMetrics);
   }
 
-  // The account currency, if it was sent and is not blank.
+  // Extract a non-empty currency code string when present.
   const currency = typeof record.currency === 'string' && record.currency.trim()
     ? record.currency.trim()
     : undefined;
-  // The same idea for the account summary in the trading store: only the
-  // fields that were sent.
+  // Assemble the partial account summary patch for `useTradingState`.
   const accountPatch = {
     ...(balance !== undefined ? { balance } : {}),
     ...(credit !== undefined ? { credit } : {}),
@@ -350,7 +310,7 @@ const updateAccountMetricsFromBootstrap = (accounts: unknown, accountLogin: stri
     ...(floating !== undefined ? { floating } : {}),
     ...(currency !== undefined ? { currency } : {}),
   };
-  // Apply it only if there is something to apply.
+  // Merge the partial snapshot into `useTradingState` without clobbering fields that arrived earlier via WebSocket.
   if (Object.keys(accountPatch).length > 0) {
     // setAccount merges partial snapshots, so omitted/blank bootstrap fields do
     // not replace valid metrics that arrived earlier from realtime.
@@ -358,28 +318,21 @@ const updateAccountMetricsFromBootstrap = (accounts: unknown, accountLogin: stri
   }
 };
 
-// One shared "join or start" helper for the whole app. If a first load for
-// the same session is already running, a second caller joins it instead of
-// sending the same requests again.
+// Module-level coordinator that deduplicates concurrent `bootstrapApp` calls for the same session and credential generation.
 const joinBootstrapRequest = createBootstrapRequestCoordinator<BootstrapResult>();
 
-// ---------------------------------------------------------------------------
-// MAIN FUNCTION: start (or join) the first data load.
-// ---------------------------------------------------------------------------
-// Before loading, it makes three safety checks. If one fails, it writes the
-// reason into the diagnostics log and gives back an empty result (no request
-// is sent).
+// Validates active session ownership and starts (or joins) the initial data bootstrap for the signed-in account.
 export async function bootstrapApp(options: BootstrapOptions = {}): Promise<BootstrapResult> {
-  // CHECK 1: someone must be logged in.
+  // Gate 1: Require an active broker session; log `no_active_session` and return empty result when logged out.
   const sessionCapture = captureActiveBrokerSession();
   if (!sessionCapture) {
     recordMarketDataEvent('bootstrap_gate', { outcome: 'blocked', reason: 'no_active_session' });
     return emptyBootstrapResult();
   }
 
-  // The label of the active session.
+  // Derive the active session's provenance stamp.
   const activeProvenance = getActiveBrokerSessionProvenance(sessionCapture.session);
-  // CHECK 2: if the caller named a session, it must still be the active one.
+  // Gate 2: If the caller supplied `expectedProvenance`, verify it still matches the active session.
   if (
     options.expectedProvenance &&
     (
@@ -395,8 +348,7 @@ export async function bootstrapApp(options: BootstrapOptions = {}): Promise<Boot
     return emptyBootstrapResult();
   }
 
-  // CHECK 3: the account asked for must be the logged-in account. If no
-  // account was given, the logged-in one is used.
+  // Gate 3: Resolve the requested account login and verify it matches `sessionCapture.session.accountLogin`.
   const requestedAccountLogin = options.accountLogin === undefined || options.accountLogin === null
     ? sessionCapture.session.accountLogin
     : String(options.accountLogin).trim();
@@ -409,42 +361,32 @@ export async function bootstrapApp(options: BootstrapOptions = {}): Promise<Boot
     return emptyBootstrapResult();
   }
 
-  // A label for this session and these login tokens. Callers with the same
-  // label share one load.
+  // Build the deduplication key from `cacheNamespace` and `credentialGeneration`.
   const requestKey = `${activeProvenance.cacheNamespace}:${activeProvenance.credentialGeneration}`;
-  // Join a running load or start a new one. The caller gets the "ready" or
-  // the "complete" result, depending on waitFor.
+  // Join an in-flight bootstrap run for `requestKey` or start a new one, awaiting either `'trading'` or `'complete'`.
   return joinBootstrapRequest(requestKey, options.waitFor ?? 'complete', () =>
     startBootstrapRequest(sessionCapture, activeProvenance));
 }
 
-// ---------------------------------------------------------------------------
-// THE ACTUAL LOAD: starts all six requests at the same time.
-// ---------------------------------------------------------------------------
-// Gives back two promises (results that arrive later):
-//   ready    = arrives when the 3 answers needed for trading are in
-//   complete = arrives when all 6 answers are in
+// Starts all six session-scoped bootstrap requests concurrently and returns `{ ready, complete }` promises.
 function startBootstrapRequest(
   sessionCapture: NonNullable<ReturnType<typeof captureActiveBrokerSession>>,
   activeProvenance: ActiveBrokerSessionProvenance,
 ): BootstrapRun<BootstrapResult> {
-  // Note in the diagnostics log that a load has started.
+  // Record telemetry indicating that bootstrap has started for this broker and session epoch.
   recordMarketDataEvent('bootstrap_gate', {
     outcome: 'started',
     brokerId: sessionCapture.session.brokerId,
     sessionEpoch: sessionCapture.session.sessionEpoch,
   });
 
-  // The account login, a copy that is safe inside a web address, and the
-  // cache "folder" (namespace) of this session.
+  // Extract the account login, its URL-encoded form, and the session's `cacheNamespace`.
   const accountLogin = sessionCapture.session.accountLogin;
   const encodedAccountLogin = encodeURIComponent(accountLogin);
   const cacheNamespace = sessionCapture.session.cacheNamespace;
-  // Register a Demo / Real check for this session now, so that an older check
-  // can not overwrite the answer that comes with this load.
+  // Issue an account-environment refresh ordering token so stale environment checks cannot overwrite this run.
   const accountEnvironmentRefresh = beginAccountEnvironmentRefresh(activeProvenance);
-  // Show the trade history saved on the phone right away, while fresh data
-  // is loading.
+  // Immediately hydrate persisted trade history from disk so the History UI has cached rows on first render.
   hydratePersistedTradeHistorySnapshot(
     sessionCapture.session.brokerId,
     accountLogin,
@@ -452,14 +394,13 @@ function startBootstrapRequest(
     activeProvenance,
   );
 
-  // If the user is logged in with a token, open the live connections now.
+  // If the user is signed in with an access token, connect realtime sockets and warm watchlist quote subscriptions.
   const state = useUserPreferences.getState();
   if (state.isLoggedIn && state.accountDetails?.credentials?.accessToken) {
-    // Open the live account / trade connection.
+    // Connect the broker realtime WebSocket for live account/order/position events.
     brokerRealtimeService.connect();
     // Warm the market quote socket before Quotes/Chart finish mounting so the
     // first watchlist paint is not waiting on React focus + health-probe serial work.
-    // The user's saved symbols, cleaned up, without duplicates or blanks.
     const warmSymbols = Array.from(
       new Set(
         (state.quoteSymbols ?? [])
@@ -467,7 +408,7 @@ function startBootstrapRequest(
           .filter(Boolean),
       ),
     );
-    // Start receiving live prices for them.
+    // Subscribe `quotesWsService` to the deduplicated watchlist symbols so live prices stream into the UI early.
     if (warmSymbols.length > 0) {
       quotesWsService.setSubscriptions(warmSymbols);
     }
@@ -475,29 +416,24 @@ function startBootstrapRequest(
 
   // Start startup requests together and apply each result as soon as it lands.
   // This keeps quotes/account/positions from waiting on a slower endpoint.
-  // REQUEST 1 - /auth/me: who is logged in. The answer is stored as it is.
+  // Snapshot 1: `GET /auth/me` — verifies authenticated user/session metadata.
   const mePromise = requestJson('/auth/me').then((result) =>
     commitBootstrapResponse(result, cacheNamespace, (data) => data));
-  // REQUEST 2 - /account/<login>: the account details. When it arrives:
-  // fill the account detail and summary caches, set the account name, update
-  // the live money numbers and save Demo / Real. (Skipped if there is no login.)
+  // Snapshot 2: `GET /account/{login}` — seeds account detail & summary caches, display name, live metrics, and Demo/Real type.
   const accountsPromise = accountLogin
     ? requestJson(buildAccountDetailPath(accountLogin), () => fetchAccountSnapshotResponse(accountLogin)).then((result) =>
       commitBootstrapResponse(result, cacheNamespace, (accounts) => {
-        // Seed the singular account detail cache. `GET /accounts` is never
-        // called: it returns 403 for traders (contract v3).
-        // The two cache addresses of this account.
+        // Build the session-scoped query keys for account detail and account summary.
         const detailKey = getAccountDetailQueryKey(cacheNamespace, Number(accountLogin));
         const summaryKey = getAccountSummaryQueryKey(cacheNamespace, accountLogin);
-        // Convert the reply, keeping earlier cached values where the reply has gaps.
+        // Map the raw account payload while preserving any existing cached fields.
         const snapshots = mapBootstrapAccountRow(
           accounts,
           accountLogin,
           appQueryClient.getQueryData<TradingAccount>(detailKey),
           appQueryClient.getQueryData<AccountSummary>(summaryKey),
         );
-        // Store both versions and set the display name ("Account 12345" when the
-        // server sends no name).
+        // Seed both TanStack Query caches and update the account display name in `useUserPreferences` for the UI.
         if (snapshots) {
           appQueryClient.setQueryData<TradingAccount>(detailKey, snapshots.detail);
           appQueryClient.setQueryData<AccountSummary>(summaryKey, snapshots.summary);
@@ -505,9 +441,9 @@ function startBootstrapRequest(
             name: snapshots.detail.name || `Account ${snapshots.detail.login}`,
           });
         }
-        // Update the live money numbers.
+        // Push financial metrics into `useLiveAccountState` and `useTradingState` for the UI header and Trade tab.
         updateAccountMetricsFromBootstrap(accounts, accountLogin);
-        // Save Demo / Real, but only if this check is still the newest one.
+        // Commit the authoritative Demo/Real environment classification if our refresh token was issued.
         if (accountEnvironmentRefresh) {
           commitActiveAccountEnvironmentPayload(
             accounts,
@@ -515,13 +451,11 @@ function startBootstrapRequest(
             accountEnvironmentRefresh,
           );
         }
-        // Give back the raw reply as this request's result.
+        // Return the raw account payload for `BootstrapResult.accounts`.
         return accounts;
       }))
-    // No login: this request is skipped (its result is null).
     : Promise.resolve(null);
-  // REQUEST 3 - /positions/<login>: the open trades. The whole open-trades
-  // list is replaced (trades that are missing from the reply are removed).
+  // Snapshot 3: `GET /positions/{login}` — replaces the open positions list in `usePositionsState` for the Trade UI.
   const positionsPromise = accountLogin
     ? requestJson(`/positions/${encodedAccountLogin}`).then((result) =>
       commitBootstrapResponse(result, cacheNamespace, (positions) => {
@@ -534,9 +468,7 @@ function startBootstrapRequest(
     : Promise.resolve(null);
   // `/orders/{login}` still works (max 500 rows) and matches the orders cache
   // shape; `/account/orders` is preferred for paged order history elsewhere.
-  // REQUEST 4 - /orders/<login>: the orders. Stored twice: once raw, and once
-  // converted for the order history screen (the two extra "undefined" values
-  // in the cache address mean "no date filter").
+  // Snapshot 4: `GET /orders/{login}` — seeds both raw orders and normalized order history in `appQueryClient`.
   const ordersPromise = accountLogin
     ? requestJson(`/orders/${encodedAccountLogin}`).then((result) =>
       commitBootstrapResponse(result, cacheNamespace, (orders) => {
@@ -554,8 +486,7 @@ function startBootstrapRequest(
     : Promise.resolve(null);
   // Contract v3: plain /instruments (no favorites filter). The catalog primes
   // the per-session instrument-meta cache that order tickets and charts read.
-  // REQUEST 5 - /instruments: the symbol list. It fills the per-symbol details
-  // cache and the symbol list the dashboard uses.
+  // Snapshot 5: `GET /instruments` — primes per-symbol metadata and seeds the market symbol catalog query for Quotes/Chart UI.
   const instrumentsPromise = requestJson('/instruments', () => fetchInstrumentCatalogResponse(cacheNamespace)).then((result) =>
     commitBootstrapResponse(result, cacheNamespace, (instruments) => {
       primeInstrumentMetaCacheFromCatalogPayload(instruments, cacheNamespace);
@@ -569,8 +500,7 @@ function startBootstrapRequest(
     }));
   // `/market/status` returns a bare array of per-symbol rows. Each normalized
   // row seeds the per-symbol market-status query used by the UI.
-  // REQUEST 6 - /market/status: open / closed per symbol. Each symbol's row is
-  // stored under its own cache address.
+  // Snapshot 6: `GET /market/status` — seeds each symbol's open/closed status query in `appQueryClient`.
   const marketStatusPromise = requestJson('/market/status').then((result) =>
     commitBootstrapResponse(result, cacheNamespace, (payload) => {
       const marketStatus = normalizeMarketStatusListPayload(payload);
@@ -582,17 +512,14 @@ function startBootstrapRequest(
 
   // Only these authoritative snapshots gate authentication. The remaining
   // requests keep updating their session-scoped stores in the background.
-  // FINISH LINE 1 ("ready"): waits only for who / account / symbols. Then it
-  // unlocks trading for this session. The other three requests keep running in
-  // the background.
   const ready = Promise.all([mePromise, accountsPromise, instrumentsPromise])
     .then(([me, accounts, instruments]) => {
-      // Unlock trading, if the three answers are valid for this session.
+      // Unlock trading for `cacheNamespace` when `me`, `accounts`, and `instruments` are valid.
       acceptTradingHydration(cacheNamespace, me, accounts, instruments);
-      // The result with these three slots filled; the other slots stay empty.
+      // Return the partial `BootstrapResult` with the three core trading snapshots populated.
       return { ...emptyBootstrapResult(), me, accounts, instruments };
     });
-  // FINISH LINE 2 ("complete"): waits for all six answers.
+  // Stage 2 (`complete`): Waits for all six startup snapshots to finish.
   const complete = Promise.all([
     mePromise,
     accountsPromise,
@@ -601,15 +528,14 @@ function startBootstrapRequest(
     instrumentsPromise,
     marketStatusPromise,
   ]).then(([me, accounts, positions, orders, instruments, marketStatus]) => {
-    // Everything is loaded: now refresh the trade history in the background.
+    // Schedule idle background prewarming of full deals, closed positions, and orders for the History UI.
     hydrateAndPrewarmTradeHistory(
       sessionCapture.session.brokerId,
       accountLogin,
       cacheNamespace,
       activeProvenance,
     );
-    // Note in the diagnostics log that the load finished, and how many of the
-    // six answers arrived.
+    // Record completion telemetry with the count of non-null snapshots received.
     recordMarketDataEvent('bootstrap_gate', {
       outcome: 'completed',
       brokerId: sessionCapture.session.brokerId,
@@ -617,9 +543,9 @@ function startBootstrapRequest(
       completedSnapshots: [me, accounts, positions, orders, instruments, marketStatus]
         .filter((value) => value !== null).length,
     });
-    // The full result.
+    // Return the complete six-slot `BootstrapResult`.
     return { me, accounts, positions, orders, instruments, marketStatus };
   });
-  // Hand both finish lines to the "join or start" helper.
+  // Return both completion stages to `joinBootstrapRequest`.
   return { ready, complete };
 }

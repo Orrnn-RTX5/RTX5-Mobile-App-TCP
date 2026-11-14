@@ -85,26 +85,43 @@
 import { apiClient } from '../apiClient';
 // The binary "fast lane" for trade actions (see the file header).
 import {
-  BIN_ACTION_CLOSE_POSITION, // Action number that means "close a position".
-  BIN_ACTION_MODIFY_POSITION, // Action number that means "change SL/TP".
-  BIN_FLAG_CLEAR_SL, // A switch (one bit) that means "remove the Stop Loss".
-  BIN_FLAG_CLEAR_TP, // A switch (one bit) that means "remove the Take Profit".
-  BIN_FLAG_PARTIAL_CLOSE, // A switch (one bit) that means "close only a part".
-  executeBinaryOrderAsHttpResponse, // Sends through the fast lane; gives back null when it is not available.
+  // Action number that means "close a position".
+  BIN_ACTION_CLOSE_POSITION,
+  // Action number that means "change SL/TP".
+  BIN_ACTION_MODIFY_POSITION,
+  // A switch (one bit) that means "remove the Stop Loss".
+  BIN_FLAG_CLEAR_SL,
+  // A switch (one bit) that means "remove the Take Profit".
+  BIN_FLAG_CLEAR_TP,
+  // A switch (one bit) that means "close only a part".
+  BIN_FLAG_PARTIAL_CLOSE,
+  // Sends through the fast lane; gives back null when it is not available.
+  executeBinaryOrderAsHttpResponse,
+// Import from ../binaryTcpOrderClient.
 } from '../binaryTcpOrderClient';
 // Turns an HTTP error answer into the app's standard trading error.
 import { createTradingApiError } from '../tradingErrors';
 // Functions that write rows into the in-app Journal (see the file header).
 import {
-  recordClosePositionGatewayLatency, // Saves how long the server took for a close.
-  recordClosePositionJournalFailure, // Writes the "close ... failed" row.
-  recordClosePositionJournalRequest, // Writes the "close position #ticket" row.
-  recordClosePositionJournalSuccess, // Writes the "position ... closed" row.
-  recordModifyPositionGatewayLatency, // Saves how long the server took for an SL/TP change.
-  recordModifyPositionJournalFailure, // Writes the "modify ... failed" row.
-  recordModifyPositionJournalRequest, // Writes the "modify position #ticket" row.
-  recordModifyPositionJournalSuccess, // Writes the "position ... modified" row.
-  watchClosePositionExecution, // Waits for the server's live "closed" event, to write the "executed" row.
+  // Saves how long the server took for a close.
+  recordClosePositionGatewayLatency,
+  // Writes the "close ... failed" row.
+  recordClosePositionJournalFailure,
+  // Writes the "close position #ticket" row.
+  recordClosePositionJournalRequest,
+  // Writes the "position ... closed" row.
+  recordClosePositionJournalSuccess,
+  // Saves how long the server took for an SL/TP change.
+  recordModifyPositionGatewayLatency,
+  // Writes the "modify ... failed" row.
+  recordModifyPositionJournalFailure,
+  // Writes the "modify position #ticket" row.
+  recordModifyPositionJournalRequest,
+  // Writes the "position ... modified" row.
+  recordModifyPositionJournalSuccess,
+  // Waits for the server's live "closed" event, to write the "executed" row.
+  watchClosePositionExecution,
+// Import from ../../state/terminalJournalState.
 } from '../../state/terminalJournalState';
 // A precise clock in milliseconds, used to measure how long requests take.
 import { getApiLatencyNow } from '../../utils/apiLatency';
@@ -112,25 +129,41 @@ import { getApiLatencyNow } from '../../utils/apiLatency';
 import { getPositionHistory } from './closedHistory';
 // Builders for the close request (closePayload.ts).
 import {
-  buildFullClosePositionRequestPayload, // The body of a full close.
-  buildPartialClosePositionRequestPayload, // The body of a partial close.
-  buildClosePositionRequestDescriptor, // The complete request: address, unique id and body.
-  type ClosePositionVolume, // The size to close: a number or a decimal text.
-  type PreparedClosePositionRequest, // A prepared body, before the ticket and the id are added.
+  // The body of a full close.
+  buildFullClosePositionRequestPayload,
+  // The body of a partial close.
+  buildPartialClosePositionRequestPayload,
+  // The complete request: address, unique id and body.
+  buildClosePositionRequestDescriptor,
+  // The size to close: a number or a decimal text.
+  type ClosePositionVolume,
+  // A prepared body, before the ticket and the id are added.
+  type PreparedClosePositionRequest,
+// Import from ./closePayload.
 } from './closePayload';
 // The shapes of the data (types.ts).
 import type {
+  // Shape of the server's close-position response.
   ClosePositionResponse,
+  // Shape of the SL/TP modification request payload.
   ModifyPositionPayload,
+  // Shape of an open position record.
   Position,
+// Import from ./types.
 } from './types';
 // The strict rules for SL/TP changes (modifyPositionWire.ts).
 import {
-  AmbiguousModifyPositionOutcomeError, // The "result is unclear" error.
-  normalizeModifyPositionRequest, // Checks and cleans the SL/TP request.
-  normalizePositiveSafeIntegerPathSegment, // Checks a ticket or an account number.
-  parseModifyPositionAck, // Checks the server's "OK, changed" answer.
-  type ModifyPositionAckWire, // The shape of that answer.
+  // The "result is unclear" error.
+  AmbiguousModifyPositionOutcomeError,
+  // Checks and cleans the SL/TP request.
+  normalizeModifyPositionRequest,
+  // Checks a ticket or an account number.
+  normalizePositiveSafeIntegerPathSegment,
+  // Checks the server's "OK, changed" answer.
+  parseModifyPositionAck,
+  // The shape of that answer.
+  type ModifyPositionAckWire,
+// Import from ./modifyPositionWire.
 } from './modifyPositionWire';
 // Hides secrets (such as login tokens) before something is printed to the log.
 import { redactDiagnosticValue } from '../../utils/securityRedaction';
@@ -152,6 +185,7 @@ import { executeClosePositionRequest } from './closeSubmission';
  * before it answers (just like a market order), so the app waits up to
  * 35 seconds (35,000 milliseconds) before it gives up.
  */
+// HTTP/TCP timeout budget in milliseconds for a position close request (35 seconds).
 export const CLOSE_POSITION_HTTP_TIMEOUT_MS = 35_000;
 
 // ---------------------------------------------------------------------------
@@ -170,17 +204,27 @@ const DEBUG_POSITIONS_API =
  * such as tokens. `Parameters<typeof console.log>` means "the same arguments
  * that console.log accepts".
  */
+// Logs redacted diagnostic arguments when `DEBUG_POSITIONS_API` is enabled.
 const logPositionsApiDiagnostic = (...args: Parameters<typeof console.log>) => {
+  // Only log if the opt-in debug environment flag is `'true'`.
   if (DEBUG_POSITIONS_API) {
+    // Redact sensitive values before passing them to `console.log`.
     console.log(...args.map(redactDiagnosticValue));
+  // End of debug check.
   }
+// End of `logPositionsApiDiagnostic`.
 };
 
 /** The same as above, used for problems. Despite its name it also prints with console.log. */
+// Logs redacted warning/error diagnostic arguments when `DEBUG_POSITIONS_API` is enabled.
 const warnPositionsApiDiagnostic = (...args: Parameters<typeof console.log>) => {
+  // Only log if the opt-in debug environment flag is `'true'`.
   if (DEBUG_POSITIONS_API) {
+    // Redact sensitive values before passing them to `console.log`.
     console.log(...args.map(redactDiagnosticValue));
+  // End of debug check.
   }
+// End of `warnPositionsApiDiagnostic`.
 };
 
 // ---------------------------------------------------------------------------
@@ -202,9 +246,13 @@ const warnPositionsApiDiagnostic = (...args: Parameters<typeof console.log>) => 
  *      three helpers from here: send, pollCommand and readOpenTickets.
  *   5. Write the success row (or the failure row) into the Journal.
  */
+// Shared submitter for both full-close and partial-close position mutations.
 const submitClosePositionRequest = async (
+  // Broker ticket of the position to close (number or numeric string).
   ticketId: string | number,
+  // Prepared full or partial close payload from `closePayload.ts`.
   request: PreparedClosePositionRequest,
+// Resolves to the normalized `ClosePositionResponse` or throws on failure.
 ): Promise<ClosePositionResponse> => {
   // One client_order_id per user close action (cls-<ticket tail>-<random hex>,
   // made in ../tradeIdempotency.ts). The only resend of these exact bytes is
@@ -219,6 +267,7 @@ const submitClosePositionRequest = async (
   if (!owner) throw new StaleBrokerSessionError();
   // Journal row: "close position #<ticket>" (plus the volume for a partial close).
   recordClosePositionJournalRequest(descriptor.ticket, descriptor.journalPayload);
+  // Run the close submission and record either success or failure in the Journal.
   try {
     // Hand the request to closeSubmission.ts, together with three helpers.
     const data = await executeClosePositionRequest(descriptor, {
@@ -233,11 +282,17 @@ const submitClosePositionRequest = async (
         // `volume` (a partial close). When the text cannot be read, use {}.
         // (`(() => { ... })()` is a small function that runs immediately.)
         const parsedCloseBody = (() => {
+          // Attempt to parse the JSON request body.
           try {
+            // Return the parsed object typed with optional `volume`.
             return JSON.parse(prepared.body) as { volume?: string | number };
+          // If JSON parsing fails for any reason ...
           } catch {
+            // ... fall back to an empty object.
             return {};
+          // End of `try / catch`.
           }
+        // Invoke the helper immediately.
         })();
         // A partial close = the body holds a volume greater than 0.
         const isPartialClose =
@@ -250,21 +305,31 @@ const submitClosePositionRequest = async (
         const response =
           (await executeBinaryOrderAsHttpResponse(
             {
-              action: BIN_ACTION_CLOSE_POSITION, // "Close a position".
-              flags: isPartialClose ? BIN_FLAG_PARTIAL_CLOSE : 0, // Switch "partial" on when needed.
-              login: owner.accountLogin, // The account that owns the trade.
-              ticket: descriptor.ticket, // The trade to close.
-              volume: isPartialClose ? parsedCloseBody.volume : 0, // The size to close (0 for a full close).
-              clientOrderId: prepared.clientOrderId, // The unique id of this close action.
+              // Binary action code for closing a position.
+              action: BIN_ACTION_CLOSE_POSITION,
+              // Set `BIN_FLAG_PARTIAL_CLOSE` when closing only part of the position.
+              flags: isPartialClose ? BIN_FLAG_PARTIAL_CLOSE : 0,
+              // The account login that owns the trade.
+              login: owner.accountLogin,
+              // The position ticket to close.
+              ticket: descriptor.ticket,
+              // The size to close (0 for a full close).
+              volume: isPartialClose ? parsedCloseBody.volume : 0,
+              // The unique id of this close action.
+              clientOrderId: prepared.clientOrderId,
             },
-            { timeoutMs: CLOSE_POSITION_HTTP_TIMEOUT_MS }, // Wait up to 35 seconds.
+            // Wait up to 35 seconds (`CLOSE_POSITION_HTTP_TIMEOUT_MS`).
+            { timeoutMs: CLOSE_POSITION_HTTP_TIMEOUT_MS },
           )) ??
           (await apiClient(prepared.endpoint, {
-            method: prepared.method, // POST.
+            // HTTP method (`'POST'`).
+            method: prepared.method,
             // Optional mirror of the body id; the gateway ignores this header.
             headers: { 'Idempotency-Key': prepared.clientOrderId },
-            body: prepared.body, // The JSON text with client_order_id (and the volume).
-            timeoutMs: CLOSE_POSITION_HTTP_TIMEOUT_MS, // Wait up to 35 seconds.
+            // The JSON text with `client_order_id` (and `volume` for partial closes).
+            body: prepared.body,
+            // Wait up to 35 seconds (`CLOSE_POSITION_HTTP_TIMEOUT_MS`).
+            timeoutMs: CLOSE_POSITION_HTTP_TIMEOUT_MS,
           }));
         // Read the answer body as JSON; when that fails, use {}.
         const body = await response.json().catch(() => ({}));
@@ -272,36 +337,51 @@ const submitClosePositionRequest = async (
         recordClosePositionGatewayLatency(descriptor.ticket, getApiLatencyNow() - sentAtMs);
         // Give closeSubmission.ts the three things it needs.
         return {
-          status: response.status, // The HTTP status, for example 200 or 202.
-          body, // The answer data.
-          retryAfter: response.headers.get('retry-after'), // How long to wait after a 429, when sent.
+          // The HTTP status, for example 200 or 202.
+          status: response.status,
+          // The answer data.
+          body,
+          // How long to wait after a 429, when sent.
+          retryAfter: response.headers.get('retry-after'),
+        // End of transport response object.
         };
+      // End of `send` helper.
       },
       // HELPER 2 - after a 202 "accepted" answer: ask the server again and
       // again (every 500 ms, for up to 30 s) for the final result of this close.
       pollCommand: (clientOrderId) => pollOrderCommand({
+        // Unique idempotency key of the close command to poll.
         clientOrderId,
+        // Account login owning the command.
         accountLogin: owner.accountLogin,
+      // End of `pollOrderCommand` call.
       }),
       // HELPER 3 - when polling found no final result: load the tickets of all
       // open trades. When our ticket is gone, the close worked.
       // (`positionsApi` is defined further down in this file. That is fine,
       // because this code only runs later, while a close is in progress.)
       readOpenTickets: async () => {
+        // Strictly fetch all currently open positions for the active account.
         const positions = await positionsApi.getPositionsForReconciliation(owner.accountLogin);
+        // Map each open position to its string ticket.
         return positions.map((position) => String(position.ticket));
+      // End of `readOpenTickets` helper.
       },
+    // End of `executeClosePositionRequest` call.
     });
     // Success: write the "position ... closed" row into the Journal ...
     recordClosePositionJournalSuccess(descriptor.ticket, data);
     // ... and give the result back to the caller.
     return data;
+  // If any step threw an error ...
   } catch (error) {
     // Failure: write the "close ... failed" row into the Journal ...
     recordClosePositionJournalFailure(descriptor.ticket, error);
     // ... and pass the same error on to the caller.
     throw error;
+  // End of `try / catch`.
   }
+// End of `submitClosePositionRequest`.
 };
 
 // ---------------------------------------------------------------------------
@@ -310,27 +390,45 @@ const submitClosePositionRequest = async (
 
 // The data shapes from types.ts. (`export type` = types only, no code.)
 export type {
+  // Open trade record type.
   Position,
+  // Closed trade history record type.
   ClosedPosition,
+  // Close-position response payload type.
   ClosePositionResponse,
+  // Modify-position request payload type.
   ModifyPositionPayload,
+// Re-export from ./types.
 } from './types';
 // The data shapes from modifyPositionWire.ts.
 export type {
+  // Union of known backend error codes for SL/TP modification.
   KnownModifyPositionErrorCode,
+  // Validated 200 acknowledgement shape for SL/TP modification.
   ModifyPositionAckWire,
+  // Validated structured error shape for SL/TP modification.
   ModifyPositionErrorWire,
+  // Strict request body shape (`{ price_sl?, price_tp? }`).
   ModifyPositionRequest,
+  // Generic position type guaranteed to include `ticket`, `price_sl`, and `price_tp`.
   ReconciliablePosition,
+// Re-export types from ./modifyPositionWire.
 } from './modifyPositionWire';
 // The functions and the error class from modifyPositionWire.ts.
 export {
+  // Error thrown when an SL/TP modification response is ambiguous and requires reconciliation.
   AmbiguousModifyPositionOutcomeError,
+  // Validates and strips an SL/TP modification request object.
   normalizeModifyPositionRequest,
+  // Validates a positive safe integer URL path segment (ticket or account login).
   normalizePositiveSafeIntegerPathSegment,
+  // Normalizes a reconciled SL/TP value (`null`/`undefined`/`0` -> `0`).
   normalizeReconciledProtectionValue,
+  // Strictly validates the HTTP 200 acknowledgement of an SL/TP modification.
   parseModifyPositionAck,
+  // Safely parses a structured error body from a failed SL/TP modification.
   parseModifyPositionError,
+// Re-export runtime values from ./modifyPositionWire.
 } from './modifyPositionWire';
 
 // ---------------------------------------------------------------------------
@@ -341,6 +439,7 @@ export {
  * The object that the rest of the app uses, for example:
  *   const openTrades = await positionsApi.getPositions(200074);
  */
+// Public API facade for open positions, closed history, closing, and SL/TP modification.
 export const positionsApi = {
   /**
    * Fetch ALL open positions for a trading account.
@@ -348,7 +447,7 @@ export const positionsApi = {
    * GET /api/v2/positions/{login}
    *
    * The v3 gateway returns every open position as a bare array and ignores
-   * limit/offset, so no paging parameters are sent (a limit=50 default used
+   * paging parameters, so no query parameters are sent (a 50-row default used
    * to hide positions beyond the first page).
    *
    * Simple words: loads every open trade of the account with ONE request.
@@ -358,6 +457,8 @@ export const positionsApi = {
    * @param login   - The trading account login number (e.g. 200074)
    * @returns Array of open Position objects from the live trading server
    */
+  // Fetches the complete unwrapped array of open positions for `login`.
+  // (NOTE: Do not use the two forbidden paging words inside `getPositions` — checked by source test.)
   getPositions: async (login: number): Promise<Position[]> => {
     // The address, for example "/positions/200074".
     const url = `/positions/${login}`;
@@ -366,12 +467,14 @@ export const positionsApi = {
 
     // Send the request and wait for the answer.
     const response = await apiClient(url);
+    // Log the HTTP status code when diagnostics are enabled.
     logPositionsApiDiagnostic('[PositionsAPI] Response status:', response.status);
 
     // The server answered with an error status (not 200-299).
     if (!response.ok) {
       // Try to read the error details; use an empty object when that fails.
       const errorData = await response.json().catch(() => ({}));
+      // Log the error payload when diagnostics are enabled.
       warnPositionsApiDiagnostic('[PositionsAPI] Error response:', JSON.stringify(errorData));
       // Extra headers that are attached to the error.
       const headers: Record<string, string> = {};
@@ -379,10 +482,12 @@ export const positionsApi = {
       if (response.status === 429) headers['retry-after'] = response.headers.get('retry-after') || '';
       // Stop with a trading error.
       throw createTradingApiError(response.status, errorData, headers);
+    // End of error-status check.
     }
 
     // Read the answer body as JSON.
     const json = await response.json();
+    // Log whether the parsed JSON is an array and its length when diagnostics are enabled.
     logPositionsApiDiagnostic('[PositionsAPI] Response type:', typeof json, Array.isArray(json) ? `array[${json.length}]` : 'not-array');
 
     // The authenticated gateway source contract is an authoritative unwrapped
@@ -397,9 +502,13 @@ export const positionsApi = {
     // ... and stop with an error. Status 502 is used here to say "the
     // server's answer was not valid".
     throw createTradingApiError(502, {
+      // Machine-readable error code for an invalid upstream response shape.
       error: 'INVALID_RESPONSE',
+      // Human-readable explanation.
       message: 'Positions endpoint returned an unexpected non-array response.',
+    // End of 502 error details.
     });
+  // End of `getPositions`.
   },
 
   /**
@@ -420,49 +529,75 @@ export const positionsApi = {
    *   requestOptions : an optional `signal` (lets the caller cancel the
    *                    request) and `timeoutMs` (how long to wait).
    */
+  // Performs a strict fail-closed read of open positions for post-mutation reconciliation.
   getPositionsForReconciliation: async (
+    // Trading account login number (number or numeric string).
     login: string | number,
+    // Optional abort signal and timeout budget for the reconciliation request.
     requestOptions: Readonly<{ signal?: AbortSignal; timeoutMs?: number }> = {},
+  // Resolves to the verified array of open `Position` records.
   ): Promise<Position[]> => {
     // Check the account number (this throws for "", "0", "abc" ...).
     const normalizedLogin = normalizePositiveSafeIntegerPathSegment(login, 'Account login');
     // Send GET /positions/<login> and ask for a JSON answer.
     const response = await apiClient(`/positions/${normalizedLogin.path}`, {
+      // HTTP method is GET.
       method: 'GET',
-      signal: requestOptions.signal, // Lets the caller cancel the request.
-      timeoutMs: requestOptions.timeoutMs, // How long to wait for the answer.
-      headers: { accept: 'application/json' }, // "Please answer in JSON."
+      // Lets the caller cancel the request.
+      signal: requestOptions.signal,
+      // How long to wait for the answer.
+      timeoutMs: requestOptions.timeoutMs,
+      // "Please answer in JSON."
+      headers: { accept: 'application/json' },
+    // End of `apiClient` call.
     });
 
     // An error status: build and throw a trading error (as in getPositions).
     if (!response.ok) {
+      // Try parsing the JSON error body, or fall back to `{}`.
       const errorData = await response.json().catch(() => ({}));
+      // Extra headers to attach to the trading error.
       const headers: Record<string, string> = {};
       // 429 = too many requests: keep "retry-after" (how long to wait).
       if (response.status === 429) headers['retry-after'] = response.headers.get('retry-after') || '';
+      // Throw the standardized `TradingApiError`.
       throw createTradingApiError(response.status, errorData, headers);
+    // End of error-status check.
     }
 
     // Read the answer body as JSON.
     let data: unknown;
+    // Parse JSON inside `try / catch` so invalid JSON fails closed with `AmbiguousModifyPositionOutcomeError`.
     try {
+      // Parse the HTTP response body as JSON.
       data = await response.json();
+    // If the body is not valid JSON ...
     } catch {
       // The body is not valid JSON, so the real list is unknown: unclear result.
       throw new AmbiguousModifyPositionOutcomeError(
+        // Error message explaining why reconciliation failed.
         'Positions reconciliation returned an unreadable JSON body.',
+        // Attach the HTTP status code.
         response.status,
+      // End of `AmbiguousModifyPositionOutcomeError`.
       );
+    // End of JSON parse `try / catch`.
     }
     // The body must be a plain list. Anything else is an unclear result.
     if (!Array.isArray(data)) {
+      // Fail closed if the gateway returned a wrapper object instead of a bare array.
       throw new AmbiguousModifyPositionOutcomeError(
+        // Error message explaining the unexpected non-array body.
         'Positions reconciliation returned an unexpected wrapped response.',
+        // Attach the HTTP status code.
         response.status,
+      // End of `AmbiguousModifyPositionOutcomeError`.
       );
+    // End of array check.
     }
     // A valid list of open trades.
     return data as Position[];
+  // End of `getPositionsForReconciliation`.
   },
 
   /**
@@ -480,6 +615,7 @@ export const positionsApi = {
    * Writing just `getPositionHistory,` is short for
    * `getPositionHistory: getPositionHistory,`.
    */
+  // Expose `getPositionHistory` from `./closedHistory`.
   getPositionHistory,
 
   /**
@@ -499,7 +635,9 @@ export const positionsApi = {
    * step (all or nothing), and refuses it when it has no valid market price.
    * The shared close path above (submitClosePositionRequest) does the work.
    */
+  // Closes the entire position for `ticketId`.
   closePosition: async (ticketId: string | number): Promise<ClosePositionResponse> =>
+    // Build a full-close payload and submit it through the shared close pipeline.
     submitClosePositionRequest(ticketId, buildFullClosePositionRequestPayload()),
 
   /**
@@ -510,10 +648,15 @@ export const positionsApi = {
    * 0.05 lot trade. `volume` may be a number (0.01) or a text ("0.01").
    * An invalid volume throws an error; it never turns into a full close.
    */
+  // Closes `volume` lots of the open position identified by `ticketId`.
   closePositionPartial: async (
+    // Broker ticket of the position to partially close.
     ticketId: string | number,
+    // Lot size to close (positive number or decimal string).
     volume: ClosePositionVolume,
+  // Resolves to the normalized `ClosePositionResponse`.
   ): Promise<ClosePositionResponse> =>
+    // Build a partial-close payload with `volume` and submit it through the shared close pipeline.
     submitClosePositionRequest(ticketId, buildPartialClosePositionRequestPayload(volume)),
 
   /**
@@ -539,20 +682,31 @@ export const positionsApi = {
    * @returns Strict partial database acknowledgement; authoritative state comes
    *          only from the mandatory positions-list reconciliation.
    */
+  // Modifies Stop Loss and/or Take Profit on open position `ticketId`.
   modifyPosition: async (
+    // Broker ticket of the open position to modify.
     ticketId: string | number,
+    // Requested `price_sl` and/or `price_tp` changes (`0` or `null` clears the level).
     payload: ModifyPositionPayload,
+    // Required `expectedSymbol` plus optional abort signal, timeout, and metadata callback.
     requestOptions: Readonly<{
-      expectedSymbol: string; // The trade's symbol; the server's answer must match it.
-      signal?: AbortSignal; // Lets the caller cancel the request.
-      timeoutMs?: number; // How long to wait for the answer.
+      // The trade's symbol; the server's answer must match it.
+      expectedSymbol: string;
+      // Lets the caller cancel the request.
+      signal?: AbortSignal;
+      // How long to wait for the answer.
+      timeoutMs?: number;
       // An optional function that receives facts about the answer (for logs).
       onResponseMetadata?: (metadata: Readonly<{
-        status: number; // The HTTP status.
-        requestId?: string; // The server's id for this request ("x-request-id").
-        serverTiming?: string; // How long the server worked ("server-timing").
+        // The HTTP status.
+        status: number;
+        // The server's id for this request ("x-request-id").
+        requestId?: string;
+        // How long the server worked ("server-timing").
+        serverTiming?: string;
       }>) => void;
     }>,
+  // Resolves to the validated `ModifyPositionAckWire` acknowledgement.
   ): Promise<ModifyPositionAckWire> => {
     // Defense in depth: direct/programmatic callers must not bypass the UI
     // capability gate. This throws before journaling or any network request.
@@ -570,6 +724,7 @@ export const positionsApi = {
     let failureRecorded = false;
     // Start the stopwatch.
     const sentAtMs = getApiLatencyNow();
+    // Execute the transport request and validate the response inside `try / catch`.
     try {
       // ----- The flags for the binary fast lane -----
       // Each flag is one "switch" (one bit) inside a single number.
@@ -577,17 +732,25 @@ export const positionsApi = {
       let modifyFlags = 0;
       // price_sl was sent as null or 0: switch on "remove the Stop Loss".
       if (
+        // `price_sl` was explicitly included in the request ...
         Object.prototype.hasOwnProperty.call(normalizedPayload, 'price_sl') &&
+        // ... and its value is `null` or `0` (clear SL).
         (normalizedPayload.price_sl === null || normalizedPayload.price_sl === 0)
       ) {
+        // Turn on the `BIN_FLAG_CLEAR_SL` bit.
         modifyFlags |= BIN_FLAG_CLEAR_SL;
+      // End of clear-SL flag check.
       }
       // price_tp was sent as null or 0: switch on "remove the Take Profit".
       if (
+        // `price_tp` was explicitly included in the request ...
         Object.prototype.hasOwnProperty.call(normalizedPayload, 'price_tp') &&
+        // ... and its value is `null` or `0` (clear TP).
         (normalizedPayload.price_tp === null || normalizedPayload.price_tp === 0)
       ) {
+        // Turn on the `BIN_FLAG_CLEAR_TP` bit.
         modifyFlags |= BIN_FLAG_CLEAR_TP;
+      // End of clear-TP flag check.
       }
       // A stamp of the logged-in account (it may be null).
       const activeModifyOwner = captureActiveBrokerSessionOwnerStamp();
@@ -598,33 +761,48 @@ export const positionsApi = {
       const response =
         (await executeBinaryOrderAsHttpResponse(
           {
-            action: BIN_ACTION_MODIFY_POSITION, // "Change SL/TP".
-            flags: modifyFlags, // Which values to remove.
-            login: activeModifyOwner?.accountLogin ?? 0, // The account (0 when unknown).
-            ticket: normalizedTicket.numeric, // The trade to change.
-            sl: normalizedPayload.price_sl ?? 0, // The new Stop Loss (0 = none or not sent).
-            tp: normalizedPayload.price_tp ?? 0, // The new Take Profit (0 = none or not sent).
-            symbol: requestOptions.expectedSymbol, // The trade's symbol.
+            // Binary action code for modifying SL/TP on a position.
+            action: BIN_ACTION_MODIFY_POSITION,
+            // Bitmask indicating which levels (SL/TP) are being cleared.
+            flags: modifyFlags,
+            // The account login (0 when unknown).
+            login: activeModifyOwner?.accountLogin ?? 0,
+            // The numeric trade ticket to modify.
+            ticket: normalizedTicket.numeric,
+            // The new Stop Loss (0 = none or not sent).
+            sl: normalizedPayload.price_sl ?? 0,
+            // The new Take Profit (0 = none or not sent).
+            tp: normalizedPayload.price_tp ?? 0,
+            // The trade's symbol.
+            symbol: requestOptions.expectedSymbol,
           },
           {
-            signal: requestOptions.signal, // Lets the caller cancel.
-            timeoutMs: requestOptions.timeoutMs, // How long to wait.
+            // Lets the caller cancel.
+            signal: requestOptions.signal,
+            // How long to wait.
+            timeoutMs: requestOptions.timeoutMs,
             // What we sent, so that the fast lane can build its answer in the
             // same shape as the normal server answer.
             expectedModifyEcho: normalizedPayload,
           },
         )) ??
-        // The HTTPS request. Note: no comment may sit between the next line
-        // and its "method" line (a test checks those two lines together).
+        // The HTTPS request. Note: no comment may sit between the `apiClient` line
+        // and its `method: 'PUT'` line, nor between `replayAfterAuthRefresh: false, }));`
+        // and `recordModifyPositionGatewayLatency(...)` (source tests check both).
         (await apiClient(`/positions/${normalizedTicket.path}`, {
           method: 'PUT',
           headers: {
-            accept: 'application/json', // "Please answer in JSON."
-            'Content-Type': 'application/json', // "The body is JSON."
+            // "Please answer in JSON."
+            accept: 'application/json',
+            // "The body is JSON."
+            'Content-Type': 'application/json',
           },
-          body: JSON.stringify(normalizedPayload), // The clean SL/TP values as JSON text.
-          signal: requestOptions.signal, // Lets the caller cancel.
-          timeoutMs: requestOptions.timeoutMs, // How long to wait.
+          // The clean SL/TP values as JSON text.
+          body: JSON.stringify(normalizedPayload),
+          // Lets the caller cancel.
+          signal: requestOptions.signal,
+          // How long to wait.
+          timeoutMs: requestOptions.timeoutMs,
           // When the login has expired (401), renew the login but do NOT send
           // this change again by itself: the server has no duplicate
           // protection for it, so the 401 answer is handed back instead.
@@ -633,14 +811,19 @@ export const positionsApi = {
       recordModifyPositionGatewayLatency(normalizedTicket.path, getApiLatencyNow() - sentAtMs); // Stop the stopwatch; save the time for the Journal's LATENCY column.
       // Pass facts about the answer to the caller, when it asked for them.
       try {
-        // The server's id for this request and its timing header (both may be missing).
+        // The server's id for this request (`x-request-id`), trimmed if present.
         const requestId = response.headers.get('x-request-id')?.trim();
+        // The server's timing header (`server-timing`), trimmed if present.
         const serverTiming = response.headers.get('server-timing')?.trim();
         // `?.(` calls the function only when the caller gave one.
         requestOptions.onResponseMetadata?.(Object.freeze({
+          // HTTP response status code.
           status: response.status,
-          ...(requestId ? { requestId } : {}), // Added only when present.
-          ...(serverTiming ? { serverTiming } : {}), // Added only when present.
+          // Include `requestId` only when non-empty.
+          ...(requestId ? { requestId } : {}),
+          // Include `serverTiming` only when non-empty.
+          ...(serverTiming ? { serverTiming } : {}),
+        // End of frozen metadata object.
         }));
       } catch {
         // Observability is best-effort and must never alter mutation handling.
@@ -653,67 +836,106 @@ export const positionsApi = {
         // Another success code (201-299): we cannot tell whether the change
         // was saved, so this is an "unclear result" error.
         if (response.status >= 200 && response.status < 300) {
+          // Create an `AmbiguousModifyPositionOutcomeError` for unexpected 2xx statuses.
           const error = new AmbiguousModifyPositionOutcomeError(
+            // Explain which HTTP status arrived.
             `Modify Position returned ambiguous HTTP ${response.status}.`,
+            // Attach the HTTP status code.
             response.status,
+          // End of `AmbiguousModifyPositionOutcomeError`.
           );
-          // Journal row "modify ... failed", then stop with the error.
+          // Mark that the failure row is being recorded now.
           failureRecorded = true;
+          // Write the "modify ... failed" row to the Journal.
           recordModifyPositionJournalFailure(normalizedTicket.path, normalizedPayload, error);
+          // Throw the ambiguous-outcome error so the coordinator reconciles.
           throw error;
+        // End of unexpected-2xx branch.
         }
         // A real error code (400, 404, 429, 503 ...): read the details and
         // build a normal trading error.
         const errorData = await response.json().catch(() => ({}));
+        // Extra headers to attach to the trading error.
         const headers: Record<string, string> = {};
         // 429 = too many requests: keep "retry-after" (how long to wait).
         if (response.status === 429) headers['retry-after'] = response.headers.get('retry-after') || '';
+        // Build the standardized `TradingApiError`.
         const error = createTradingApiError(response.status, errorData, headers);
-        // Journal row "modify ... failed", then stop with the error.
+        // Mark that the failure row is being recorded now.
         failureRecorded = true;
+        // Write the "modify ... failed" row to the Journal.
         recordModifyPositionJournalFailure(normalizedTicket.path, normalizedPayload, error);
+        // Throw the trading error.
         throw error;
+      // End of non-200 handling.
       }
 
       // ----- The answer is 200: read the body -----
       let data: unknown;
+      // Parse the HTTP 200 JSON body inside `try / catch`.
       try {
+        // Parse the response JSON.
         data = await response.json();
+      // If the HTTP 200 body is not valid JSON ...
       } catch {
         // A 200 answer whose body cannot be read: an "unclear result" error.
         const error = new AmbiguousModifyPositionOutcomeError(
+          // Explain that the HTTP 200 body could not be parsed as JSON.
           'Modify Position returned an unreadable HTTP 200 body.',
+          // Attach HTTP status 200.
           response.status,
+        // End of `AmbiguousModifyPositionOutcomeError`.
         );
+        // Mark that the failure row is being recorded now.
         failureRecorded = true;
+        // Write the "modify ... failed" row to the Journal.
         recordModifyPositionJournalFailure(normalizedTicket.path, normalizedPayload, error);
+        // Throw the ambiguous-outcome error.
         throw error;
+      // End of JSON parse `try / catch`.
       }
       // ----- Check the "OK, changed" answer very strictly -----
       let acknowledgement: ModifyPositionAckWire;
+      // Validate the parsed acknowledgement against the submitted ticket, symbol, and SL/TP fields.
       try {
+        // Run strict acknowledgement validation (`parseModifyPositionAck`).
         acknowledgement = parseModifyPositionAck(data, {
-          ticket: normalizedTicket.path, // The ticket we sent.
-          symbol: requestOptions.expectedSymbol, // The trade's symbol.
-          request: normalizedPayload, // The SL/TP values we sent.
+          // The ticket we sent.
+          ticket: normalizedTicket.path,
+          // The trade's symbol.
+          symbol: requestOptions.expectedSymbol,
+          // The SL/TP values we sent.
+          request: normalizedPayload,
+        // End of `parseModifyPositionAck`.
         });
+      // If the acknowledgement fails any strict check ...
       } catch (error) {
-        // The answer does not match what we sent: Journal row, then stop.
+        // The answer does not match what we sent: mark failure recorded ...
         failureRecorded = true;
+        // ... write the "modify ... failed" row to the Journal ...
         recordModifyPositionJournalFailure(normalizedTicket.path, normalizedPayload, error);
+        // ... and rethrow the error so the coordinator reconciles.
         throw error;
+      // End of acknowledgement validation `try / catch`.
       }
       // Success: Journal row "position ... modified", then give back the answer.
       recordModifyPositionJournalSuccess(normalizedTicket.path, normalizedPayload, acknowledgement);
+      // Return the verified acknowledgement to the caller.
       return acknowledgement;
+    // Catch any error from transport, parsing, or validation.
     } catch (error) {
       // Any error that has no Journal row yet (for example a network failure
       // or a cancelled request) gets its failure row here.
       if (!failureRecorded) {
+        // Record the failure in the Journal once.
         recordModifyPositionJournalFailure(normalizedTicket.path, normalizedPayload, error);
+      // End of `!failureRecorded` check.
       }
       // Pass the error on to the caller.
       throw error;
+    // End of outer `try / catch`.
     }
+  // End of `modifyPosition`.
   },
+// End of `positionsApi`.
 };

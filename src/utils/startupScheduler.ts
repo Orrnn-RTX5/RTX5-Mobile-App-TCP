@@ -1,12 +1,34 @@
+/**
+ * ============================================================================
+ * FILE: src/utils/startupScheduler.ts
+ * ============================================================================
+ *
+ * WHAT THIS FILE DOES (IN SIMPLE WORDS):
+ * This file schedules non-blocking post-paint and idle background work so that
+ * startup warmups, chart WebView prewarming, and deferred module imports never
+ * freeze the UI thread or compete with touch animations:
+ *   - `scheduleAfterFirstFrame(work)`: Runs `work` right after the next painted
+ *     visual frame (wrapping `scheduleAfterVisualFrame` with error catching).
+ *   - `scheduleIdleWork(work, { delayMs, timeoutMs })`: Queues `work` into a
+ *     shared FIFO idle queue that executes at most ONE job per idle slice (or
+ *     per visual frame if `requestIdleCallback` is unavailable), yielding back
+ *     to the UI between every job.
+ * ============================================================================
+ */
+
+// Import the visual frame scheduler with bounded fallback timer recovery.
 import { scheduleAfterVisualFrame } from './afterVisualFrame';
 
+// Standard `IdleDeadline` shape passed to `requestIdleCallback` listeners.
 type IdleDeadline = {
   didTimeout: boolean;
   timeRemaining: () => number;
 };
 
+// Numeric handle returned by `requestIdleCallback`.
 type IdleCallbackHandle = number;
 
+// Extended `globalThis` type with optional `requestIdleCallback` and `cancelIdleCallback`.
 type IdleCapableGlobal = typeof globalThis & {
   requestIdleCallback?: (
     callback: (deadline: IdleDeadline) => void,
@@ -15,8 +37,10 @@ type IdleCapableGlobal = typeof globalThis & {
   cancelIdleCallback?: (handle: IdleCallbackHandle) => void;
 };
 
+// Synchronous or asynchronous callback accepted by the startup scheduler.
 type ScheduledWork = () => void | Promise<void>;
 
+// Safely executes `work` and logs any synchronous throw or async Promise rejection.
 const runWork = (work: ScheduledWork): void => {
   try {
     const result = work();
@@ -31,6 +55,7 @@ const runWork = (work: ScheduledWork): void => {
   }
 };
 
+// Schedules `work` to run right after the next visual frame paints and returns a cancel function.
 export function scheduleAfterFirstFrame(work: ScheduledWork): () => void {
   return scheduleAfterVisualFrame(() => runWork(work));
 }
@@ -38,25 +63,32 @@ export function scheduleAfterFirstFrame(work: ScheduledWork): () => void {
 // Optional warmups share one queue so several mounted screens cannot start
 // their module loads/cache work in the same frame. Yield between each job.
 const readyIdleWork = new Map<symbol, { work: ScheduledWork; deadline: number }>();
+// Cancel function for the currently armed idle callback or visual frame turn.
 let cancelIdleTurn: (() => void) | null = null;
+// Earliest deadline (epoch ms) among all jobs currently armed in `readyIdleWork`.
 let scheduledIdleDeadline = Infinity;
 
+// Arms the next idle turn (via `requestIdleCallback` + fallback timer, or `scheduleAfterFirstFrame`).
 function scheduleIdleTurn(): void {
   if (readyIdleWork.size === 0) return;
   const idleGlobal = globalThis as IdleCapableGlobal;
+  // If `requestIdleCallback` is not supported in this runtime, fall back to one visual frame per job.
   if (typeof idleGlobal.requestIdleCallback !== 'function') {
     if (cancelIdleTurn) return;
     cancelIdleTurn = scheduleAfterFirstFrame(runIdleTurn);
     return;
   }
+  // Find the earliest deadline across all queued idle jobs.
   let deadline = Infinity;
   readyIdleWork.forEach(job => { deadline = Math.min(deadline, job.deadline); });
+  // Keep the existing idle turn if it is already scheduled to fire at or before `deadline`.
   if (cancelIdleTurn && deadline >= scheduledIdleDeadline) return;
   cancelIdleTurn?.();
   scheduledIdleDeadline = deadline;
   const timeoutMs = Math.max(1, deadline - Date.now());
   let finished = false;
   let idleHandle: IdleCallbackHandle | undefined;
+  // Pair `requestIdleCallback` with a hard `setTimeout` fallback in case native idle callbacks stall.
   const timer = setTimeout(run, timeoutMs);
   function cancel() {
     finished = true;
@@ -72,6 +104,7 @@ function scheduleIdleTurn(): void {
   idleHandle = idleGlobal.requestIdleCallback(run, { timeout: timeoutMs });
 }
 
+// Pops and runs a single job from `readyIdleWork`, then schedules the next idle turn if more remain.
 function runIdleTurn(): void {
   cancelIdleTurn = null;
   const entry = readyIdleWork.entries().next().value;
@@ -82,6 +115,7 @@ function runIdleTurn(): void {
   scheduleIdleTurn();
 }
 
+// Queues `work` to run during an idle slice after optional `delayMs` (bounded by `timeoutMs`).
 export function scheduleIdleWork(
   work: ScheduledWork,
   options: { delayMs?: number; timeoutMs?: number } = {},
@@ -91,6 +125,7 @@ export function scheduleIdleWork(
   let cancelled = false;
   let delayHandle: ReturnType<typeof setTimeout> | null = null;
 
+  // Enqueues the job into `readyIdleWork` once its initial `delayMs` has elapsed.
   const request = () => {
     delayHandle = null;
     if (cancelled) {
@@ -107,6 +142,7 @@ export function scheduleIdleWork(
     request();
   }
 
+  // Return a cancellation function that removes the job and disarms the idle turn if the queue is now empty.
   return () => {
     cancelled = true;
     if (delayHandle) {

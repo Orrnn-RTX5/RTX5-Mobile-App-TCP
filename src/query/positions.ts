@@ -1,10 +1,35 @@
+// ============================================================================
+// FILE: src/query/positions.ts
+// PURPOSE: TanStack Query hooks for fetching open positions (`usePositionsQuery`),
+//          closed position history (`usePositionHistoryQuery`), and closing an
+//          open position (`useClosePositionMutation`), all scoped to the active
+//          broker session namespace.
+//
+// IN THE UI:
+// - `usePositionsQuery` maps raw backend position DTOs into `PositionItem` rows
+//   (computing net P/L as `profit + swap + commission`) using a module-stable
+//   selector so unrelated parent renders never re-map unchanged rows.
+// - `usePositionHistoryQuery` powers the "Positions" sub-tab on the History
+//   screen, closed-trade markers on the Chart, and bounded history lookups in
+//   the Server Journal. Streams partial time-window results into the UI via
+//   `onProgress` and aborts superseded walks when a new close invalidates the
+//   query.
+// - `useClosePositionMutation` closes an open position by ticket ID and
+//   invalidates positions, position history, deals, account summary, and
+//   transactions for the active session.
+// ============================================================================
+
 /**
  * Core module: positions.ts
  */
 
+// Import TanStack Query hooks for queries, mutations, and cache invalidation.
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+// Import the positions API client and raw DTO types.
 import { positionsApi, Position, ClosedPosition } from '../api/positions';
+// Import the UI-facing `PositionItem` domain model.
 import { PositionItem } from '../domain/tradingModels';
+// Import session-scoping helpers so position queries and mutations stay bound to the active session.
 import {
   getSessionQueryCacheNamespace,
   invalidateSessionQueryRoots,
@@ -12,7 +37,9 @@ import {
   useActiveBrokerQuerySession,
 } from './authenticatedQueryScope';
 
+// Root query key for open positions cache entries.
 export const POSITIONS_KEY = 'positions';
+// Root query key for closed position history cache entries.
 export const POSITION_HISTORY_KEY = 'positionHistory';
 
 /**
@@ -35,6 +62,7 @@ export const POSITION_HISTORY_FALLBACK_POLL_MS = 5 * 60_000;
  */
 export const POSITION_HISTORY_RETRY_POLL_MS = 30_000;
 
+// Selects the 30-second retry cadence after a failed load, or the 5-minute safety-net poll when healthy.
 export const resolvePositionHistoryPollMs = (lastLoadFailed: boolean): number =>
   lastLoadFailed ? POSITION_HISTORY_RETRY_POLL_MS : POSITION_HISTORY_FALLBACK_POLL_MS;
 
@@ -47,24 +75,29 @@ export const resolvePositionHistoryPollMs = (lastLoadFailed: boolean): number =>
 const runningPositionHistoryLoads = new Map<string, number>();
 let positionHistoryLoadSequence = 0;
 
+// Registers a new multi-window history load for `queryKey` and returns a handle to check or clean up its sequence ID.
 const beginPositionHistoryLoad = (queryKey: readonly unknown[]) => {
   const key = JSON.stringify(queryKey);
   positionHistoryLoadSequence += 1;
   const load = positionHistoryLoadSequence;
   runningPositionHistoryLoads.set(key, load);
   return {
+    // Returns true if a newer load has started for the same `queryKey`, signalling the window walker to stop early.
     isSuperseded: () => runningPositionHistoryLoads.get(key) !== load,
+    // Removes this load from the tracking map when it finishes, if it was still the latest load.
     end: () => {
       if (runningPositionHistoryLoads.get(key) === load) runningPositionHistoryLoads.delete(key);
     },
   };
 };
 
+// Builds the session-scoped query key tuple for open positions.
 export const getPositionsQueryKey = (
   cacheNamespace: string,
   login?: number,
 ) => [POSITIONS_KEY, cacheNamespace, login] as const;
 
+// Builds the session-scoped query key tuple for closed position history (compact for all-time, extended when bounded).
 export const getPositionHistoryQueryKey = (
   cacheNamespace: string,
   login?: number,
@@ -84,6 +117,7 @@ export const getPositionHistoryQueryKey = (
     to ?? null,
   ] as const;
 
+// Options accepted by `usePositionsQuery` and `usePositionHistoryQuery`.
 type PollingQueryOptions = {
   enabled?: boolean;
   refetchInterval?: number | false;
@@ -102,6 +136,7 @@ type PollingQueryOptions = {
   to?: number;
 };
 
+// Computes the effective polling interval when `enabled` is true, or `false` when disabled.
 const resolvePollingRefetchInterval = (
   enabled: boolean,
   fallbackMs: number,
@@ -154,9 +189,13 @@ export function usePositionsQuery(
   login: number | undefined,
   options: PollingQueryOptions = {},
 ) {
+  // Read the active authenticated broker session snapshot.
   const session = useActiveBrokerQuerySession();
+  // Resolve the session's immutable cache namespace.
   const cacheNamespace = getSessionQueryCacheNamespace(session);
+  // Enable only when a session and login exist and the caller allows execution.
   const enabled = Boolean(session) && !!login && (options.enabled ?? true);
+  // Register and return the TanStack Query observer for open positions.
   return useQuery({
     queryKey: getPositionsQueryKey(cacheNamespace, login),
     queryFn: () => runSessionBoundQuery(
@@ -231,13 +270,17 @@ export function usePositionHistoryQuery(
 
 /**
  * Mutation to close an open position by its ticket ID.
- * On success, invalidates positions, account summary, exposure, and transactions caches.
+ * On success, invalidates positions, account summary, and transactions caches.
  */
 export function useClosePositionMutation() {
+  // Access the shared QueryClient to invalidate affected caches after a position is closed.
   const queryClient = useQueryClient();
+  // Read the active authenticated broker session snapshot.
   const session = useActiveBrokerQuerySession();
+  // Resolve the session's immutable cache namespace.
   const cacheNamespace = getSessionQueryCacheNamespace(session);
 
+  // Register and return the mutation hook.
   return useMutation({
     mutationFn: (ticketId: string | number) => runSessionBoundQuery(
       cacheNamespace,

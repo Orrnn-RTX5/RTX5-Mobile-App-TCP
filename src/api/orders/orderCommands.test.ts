@@ -17,14 +17,23 @@ import test from 'node:test';
 
 // The values and functions that are being tested.
 import {
+  // Poll interval constant (500 ms).
   ORDER_COMMAND_POLL_INTERVAL_MS,
+  // Poll window timeout constant (30,000 ms).
   ORDER_COMMAND_POLL_TIMEOUT_MS,
+  // Builds the `/order-commands/{client_order_id}?account_login={login}` path.
   buildOrderCommandPath,
+  // Converts a final rejection into a `TradingApiError`.
   createOrderCommandRejectedError,
+  // Builds the 30-second timeout "Confirmation Pending" error.
   createOrderConfirmationPendingError,
+  // Detects a `202 order_accepted` response by HTTP status or body shape.
   isOrderAcceptedResponse,
+  // Parses a single poll response body into a final result or null.
   parseOrderCommandResult,
+  // Polls `/order-commands` until final or timeout.
   pollOrderCommand,
+  // Type of a single poll response (`{ status, body }`).
   type OrderCommandPollResponse,
 } from './orderCommands';
 // Turns an error into the title and message that a screen shows.
@@ -34,33 +43,52 @@ import { classifyTradingError } from '../tradingErrors';
 // Contract v3 6.1 example payloads.
 // The "order accepted, still working on it" answer.
 const ACCEPTED_202 = {
+  // Envelope type indicating the order was accepted asynchronously.
   type: 'order_accepted',
+  // Lifecycle status string.
   status: 'accepted',
+  // Boolean success flag.
   success: true,
+  // Echoed client order ID used to poll `/order-commands`.
   client_order_id: 'order-6f1c2c1e-6c2a-4c4f-9f3e-2b8f1d9a0c11',
+  // Server timestamp (ms) when the order was accepted.
   accepted_at: 1790241500123,
 };
 // The details of a finished (filled) order.
 const FILL = {
+  // Broker order ticket ID.
   order_ticket: 1001,
+  // Broker position ticket ID.
   position_ticket: 2002,
+  // Traded instrument symbol.
   symbol: 'EURUSD',
+  // Trade direction.
   side: 'buy',
+  // Executed volume in lots.
   volume: 0.01,
+  // Executed fill price.
   price: 1.13745,
+  // Broker commission fee.
   commission: 0,
+  // Final execution status.
   status: 'filled',
+  // Execution timestamp in Unix seconds.
   time: 1790241500,
+  // Position lifecycle action.
   action: 'opened',
 };
 
 // A fake clock. "now" returns the fake time. "sleep" does not really wait; it only moves the fake
 // time forward. This keeps the tests fast.
 const fakeClock = () => {
+  // Current simulated time in milliseconds.
   let now = 0;
   return {
+    // Returns the current simulated timestamp.
     now: () => now,
+    // Advances the simulated clock by `ms` without waiting in real time.
     sleep: async (ms: number) => {
+      // Add the requested sleep duration to `now`.
       now += ms;
     },
   };
@@ -68,7 +96,9 @@ const fakeClock = () => {
 
 // TEST 1: the timing values match the contract: ask every 500 ms, stop after 30 seconds.
 test('poll timing matches the contract: every 500 ms for up to 30 s', () => {
+  // Verify the 500 ms polling interval.
   assert.equal(ORDER_COMMAND_POLL_INTERVAL_MS, 500);
+  // Verify the 30,000 ms (30 s) total polling timeout.
   assert.equal(ORDER_COMMAND_POLL_TIMEOUT_MS, 30_000);
 });
 

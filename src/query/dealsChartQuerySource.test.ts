@@ -1,10 +1,21 @@
+// ============================================================================
+// FILE: src/query/dealsChartQuerySource.test.ts
+// PURPOSE: Source-contract test suite verifying that `useChartDealsQuery` in
+//          `src/query/deals.ts` uses an unfiltered, session-scoped cache key
+//          under `ACCOUNT_DEALS_KEY` (never reading `useUserPreferences` date
+//          filters) and that deal fetching queries paged `/account/deals` first
+//          with `/deals/{login}` only as an error fallback.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
 
+// Read `src/query/deals.ts` source text for static inspection.
 const source = readFileSync(resolve(process.cwd(), 'src/query/deals.ts'), 'utf8');
 
+// Helper to extract a substring of `source` between two exact marker strings.
 const sliceBetween = (start: string, end: string) => {
   const startIndex = source.indexOf(start);
   const endIndex = source.indexOf(end, startIndex + start.length);
@@ -13,6 +24,8 @@ const sliceBetween = (start: string, end: string) => {
   return source.slice(startIndex, endIndex);
 };
 
+// Verify that `useChartDealsQuery` uses `'chart-unfiltered'` under `ACCOUNT_DEALS_KEY`
+// and never reads the History tab's date filter from `useUserPreferences`.
 test('chart deals use an unfiltered, broker-session-scoped accountDeals cache entry', () => {
   assert.match(
     source,
@@ -28,6 +41,8 @@ test('chart deals use an unfiltered, broker-session-scoped accountDeals cache en
   assert.doesNotMatch(hook, /useUserPreferences|resolveEffectiveHistoryDateRange|options\.(?:from|to)/);
 });
 
+// Verify that `fetchAccountDealsWithLoginFallback` calls `fetchAccountDealHistory` first
+// and only falls back to `getLoginDealsWithRangeFallback` inside `catch (accountError)`.
 test('deals use paged /account/deals first and /deals/{login} only as a fallback', () => {
   // Contract v3 6.4: /account/deals is the primary source (offset paging,
   // 1000 rows per page); /deals/{login} ignores paging and has no

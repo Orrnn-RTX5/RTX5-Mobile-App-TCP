@@ -1,10 +1,41 @@
+/**
+ * ============================================================================
+ * FILE: src/utils/sidebarNavigationPerformance.test.ts
+ * ============================================================================
+ *
+ * WHAT THIS FILE DOES (IN SIMPLE WORDS):
+ * This is a static source-code contract test suite that verifies the Sidebar
+ * drawer (`SidebarDrawer.tsx`), `AppHeader.tsx`, `SidebarDestinationHost.tsx`,
+ * and all sidebar-reachable screens (`Trade`, `Settings`, `Journal`, `Economic
+ * Calendar`, `User Guide`, `Help`, `About`, `Accounts`, `Interface`) meet strict
+ * 60fps touch-to-paint performance contracts:
+ *   - Hamburger menu buttons open the offscreen-mounted drawer on `touchStart`
+ *     via `openSidebarDrawerImmediately()` while pausing live quote ticks.
+ *   - Sidebar detail destinations (`Journal`, `Economic Calendar`, `User Guide`,
+ *     `Help`, `About`, `Accounts`) are hosted directly in `SidebarDestinationHost`
+ *     and revealed in a single native `setNativeProps` turn without stack-push
+ *     lags.
+ *   - Retained destinations prewarm their initial visible rows while hidden so
+ *     their first reveal shows complete content immediately.
+ *
+ * UI NOTE:
+ * This is a Node test file and does not render UI directly.
+ * ============================================================================
+ */
+
+// Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+// Import readFileSync to inspect component and controller source files on disk.
 import { readFileSync } from 'node:fs';
+// Import resolve to build absolute paths from the project root.
 import { resolve } from 'node:path';
+// Import the built-in Node test runner function.
 import test from 'node:test';
 
+// Helper to read a workspace-relative source file as a UTF-8 string.
 const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
 
+// Test 1: Verify `SidebarDestinationHost` provides `'immediate'` theme priority when active/visible and `'retained'` when hidden.
 test('native-revealable sidebar destinations keep the settled theme while hidden and update immediately when active', () => {
   const hostSource = readSource('src/ui/components/SidebarDestinationHost.tsx');
 

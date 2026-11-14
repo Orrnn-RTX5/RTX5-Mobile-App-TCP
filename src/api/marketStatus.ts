@@ -1,3 +1,19 @@
+// ============================================================================
+// FILE: src/api/marketStatus.ts
+// PURPOSE: Fetches and normalizes per-symbol and catalog-wide market trading
+//          status (`GET /market/status` and `GET /market/status/{symbol}`).
+//
+// WHAT IT DOES IN THE UI:
+//   - Drives the "Market Closed" / "Market Open" / "Pre-Market" / "After Hours"
+//     status badges and banners on the Watchlist, Chart, Order Ticket, and
+//     Symbol Specification screens.
+//   - Distinguishes between `quote_open` (whether live prices are streaming) and
+//     `trade_open` (whether order submission is currently allowed), disabling or
+//     guarding Buy/Sell actions when a symbol's market is closed.
+//   - Formats the auxiliary closed-market reason message (`resolveMarketStatusClosedMessage`)
+//     shown beside closed symbols in the UI.
+// ============================================================================
+
 /**
  * Market Status API (V2)
  *
@@ -6,8 +22,12 @@
  * defensively instead of inventing a schedule in the mobile app.
  */
 
+// Import the authenticated broker HTTP client.
 import { apiClient } from './apiClient';
 
+/**
+ * Canonical market trading phase displayed by UI status badges and trading guards.
+ */
 export type MarketStatusPhase =
   | 'open'
   | 'closed'
@@ -15,8 +35,13 @@ export type MarketStatusPhase =
   | 'after_hours'
   | 'unknown';
 
+/**
+ * Normalized market status DTO for a single trading symbol.
+ */
 export interface MarketStatusDTO {
+  // Broker symbol name (e.g., "EURUSD", "XAUUSD").
   symbol: string;
+  // Normalized high-level market phase ('open', 'closed', 'pre_market', 'after_hours', or 'unknown').
   status: MarketStatusPhase;
   /** Unix timestamp (seconds) for the active/next session, when supplied. */
   session_open?: number;
@@ -28,14 +53,17 @@ export interface MarketStatusDTO {
   trade_open?: boolean;
   /** Backend clock in Unix seconds, when supplied. */
   server_time?: number;
+  // Optional human-readable status or reason string from the server (e.g., "Weekend close").
   message?: string;
 }
 
+// Narrow an unknown value to a plain non-array object record, or return null.
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
 
+// Unwrap optional outer envelopes (`data`, `result`, `market`, `session`) around a single market status record.
 const unwrapMarketStatusRecord = (payload: unknown): Record<string, unknown> => {
   const record = asRecord(payload) ?? {};
   for (const key of ['data', 'result', 'market', 'session'] as const) {
@@ -45,6 +73,7 @@ const unwrapMarketStatusRecord = (payload: unknown): Record<string, unknown> => 
   return record;
 };
 
+// Return the first non-null, non-undefined, non-empty-string value among `keys` on `record`.
 const pick = (record: Record<string, unknown>, keys: readonly string[]): unknown => {
   for (const key of keys) {
     const value = record[key];
@@ -53,6 +82,7 @@ const pick = (record: Record<string, unknown>, keys: readonly string[]): unknown
   return undefined;
 };
 
+// Coerce booleans, numbers (0 vs non-zero), or common string tokens ('true', 'open', 'false', 'closed') to boolean.
 const toOptionalBoolean = (value: unknown): boolean | undefined => {
   if (typeof value === 'boolean') return value;
   if (typeof value === 'number' && Number.isFinite(value)) return value !== 0;
@@ -64,6 +94,7 @@ const toOptionalBoolean = (value: unknown): boolean | undefined => {
   return undefined;
 };
 
+// Convert a Unix timestamp (seconds or milliseconds) or ISO date string into integer Unix seconds.
 const toUnixSeconds = (value: unknown): number | undefined => {
   let numeric: number | undefined;
   if (typeof value === 'number' && Number.isFinite(value)) {
@@ -83,6 +114,7 @@ const toUnixSeconds = (value: unknown): number | undefined => {
   return Math.floor(numeric > 10_000_000_000 ? numeric / 1000 : numeric);
 };
 
+// Normalize backend status/phase strings into a canonical `MarketStatusPhase`.
 const normalizePhase = (value: unknown): MarketStatusPhase => {
   if (typeof value !== 'string') return 'unknown';
   const normalized = value.trim().toLowerCase().replace(/[\s-]+/g, '_');
@@ -98,10 +130,13 @@ export const normalizeMarketStatusPayload = (
   payload: unknown,
   fallbackSymbol = '',
 ): MarketStatusDTO => {
+  // Unwrap any outer response container.
   const record = unwrapMarketStatusRecord(payload);
+  // Pick the symbol and message fields across common backend naming conventions.
   const symbolValue = pick(record, ['symbol', 'Symbol', 'instrument', 'code']);
   const messageValue = pick(record, ['message', 'reason', 'status_message', 'statusMessage']);
 
+  // Parse whether trading is currently open for this symbol.
   const tradeOpen = toOptionalBoolean(
     pick(record, ['trade_open', 'tradeOpen', 'trading_open', 'tradingOpen', 'tradable']),
   );
@@ -114,6 +149,7 @@ export const normalizeMarketStatusPayload = (
       ? 'closed'
       : normalizePhase(pick(record, ['status', 'market_status', 'marketStatus', 'phase']));
 
+  // Return the normalized MarketStatusDTO for UI consumption.
   return {
     symbol:
       typeof symbolValue === 'string' && symbolValue.trim()
@@ -146,6 +182,7 @@ export const normalizeMarketStatusPayload = (
  */
 export const normalizeMarketStatusListPayload = (payload: unknown): MarketStatusDTO[] => {
   const record = asRecord(payload);
+  // Accept a top-level array or an array nested under `data` or `items`.
   const rows = Array.isArray(payload)
     ? payload
     : Array.isArray(record?.data)
@@ -153,6 +190,7 @@ export const normalizeMarketStatusListPayload = (payload: unknown): MarketStatus
       : Array.isArray(record?.items)
         ? record?.items as unknown[]
         : [];
+  // Normalize each row and keep only entries that resolved a non-empty symbol.
   return rows
     .map((row) => normalizeMarketStatusPayload(row))
     .filter((row) => Boolean(row.symbol));
@@ -165,11 +203,17 @@ export const normalizeMarketStatusListPayload = (payload: unknown): MarketStatus
 export const resolveMarketStatusClosedMessage = (
   status: Pick<MarketStatusDTO, 'status' | 'message'> | null | undefined,
 ): string | null => {
+  // Only show a supplementary closed message when the market phase is explicitly 'closed'.
   if (!status || status.status !== 'closed') return null;
   const message = typeof status.message === 'string' ? status.message.trim() : '';
+  // Omit redundant "closed" text when the badge already says Closed.
   return message && message.toLowerCase() !== 'closed' ? message : null;
 };
 
+/**
+ * Fetches market status rows for all symbols in the active broker session (`GET /market/status`).
+ * Used to hydrate market open/closed indicators across the Watchlist and Trade screens.
+ */
 export async function fetchAllMarketStatuses(): Promise<MarketStatusDTO[]> {
   const res = await apiClient('/market/status');
   if (!res.ok) {
@@ -178,6 +222,10 @@ export async function fetchAllMarketStatuses(): Promise<MarketStatusDTO[]> {
   return normalizeMarketStatusListPayload(await res.json());
 }
 
+/**
+ * Fetches market status for a single symbol (`GET /market/status/{symbol}`).
+ * Used by the Order Ticket and Chart screens to check if the selected instrument is open for trading.
+ */
 export async function fetchMarketStatus(symbol: string): Promise<MarketStatusDTO> {
   const res = await apiClient(`/market/status/${encodeURIComponent(symbol)}`);
   if (!res.ok) {

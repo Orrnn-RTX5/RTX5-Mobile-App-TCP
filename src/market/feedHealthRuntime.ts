@@ -1,3 +1,30 @@
+// ============================================================================
+// FILE: src/market/feedHealthRuntime.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES (in simple words):
+//   Hosts the live singleton state store and freshness timer for market-data
+//   feed health (`reduceFeedHealth`).
+//
+//   Why it maintains TWO state references (`latestState` vs `snapshot`):
+//     1. `latestState` (`getFeedHealthSnapshot()`): Updated on EVERY websocket
+//        tick so imperative trade-execution guards and freshness timers always
+//        see the exact latest `lastLocalTickAt` timestamp.
+//     2. `snapshot` (`getFeedHealthRenderSnapshot()`): Exposed to React UI
+//        components via `useSyncExternalStore`. It only updates when
+//        `areFeedHealthStatesEquivalent(snapshot, next)` is `false` (i.e. when
+//        the visible status, reason, or session changes), preventing 40Hz live
+//        ticks from causing React re-renders across every screen.
+//
+//   Timer Coalescing (`scheduleFreshnessEvaluation`):
+//     When the feed is `'healthy'`, a single timer is scheduled for
+//     `lastLocalTickAt + localTickStaleAfterMs` (8 seconds by default). New
+//     ticks that push the deadline later reuse the existing timer instead of
+//     allocating a new native timer on every tick; when that timer wakes up,
+//     it re-evaluates `latestState` and schedules the remaining window.
+// ============================================================================
+
+// Import pure state machine reducer, equivalence/identity helpers, and types from `feedHealthState`.
 import {
   areFeedHealthStatesEquivalent,
   feedHealthCanSafelyRetry,
@@ -11,8 +38,10 @@ import {
   type FeedHealthThresholds,
   type FeedServerStatus,
 } from './feedHealthState';
+// Import telemetry recorder to log `health_transition` events when the public snapshot changes.
 import { recordMarketDataEvent } from './marketDataTelemetry';
 
+// Callback signature for subscribers registered via `subscribeFeedHealth`.
 type FeedHealthListener = () => void;
 
 /**
@@ -23,13 +52,20 @@ type FeedHealthListener = () => void;
  *   transitions, so a 40Hz tick stream neither notifies every subscribed
  *   screen nor breaks useSyncExternalStore's stable-snapshot contract.
  */
+// Notify-gated snapshot read by React `useSyncExternalStore` subscribers.
 let snapshot: FeedHealthState = initialFeedHealthState;
+// Always-current state (including per-tick timestamp updates) used by logic guards and timers.
 let latestState: FeedHealthState = initialFeedHealthState;
+// Handle for the single active freshness evaluation timer, or `null` when none is armed.
 let evaluationTimer: ReturnType<typeof setTimeout> | null = null;
+// Epoch timestamp (ms) when `evaluationTimer` is currently scheduled to fire (`0` when disarmed).
 let evaluationDeadline = 0;
+// Session identity that owns the currently armed `evaluationTimer`, or `null` when disarmed.
 let evaluationIdentity: FeedHealthIdentity | null = null;
+// Set of active React / runtime listener callbacks.
 const listeners = new Set<FeedHealthListener>();
 
+// Cancels any armed freshness timer and resets its deadline and identity tracking fields.
 const clearEvaluationTimer = (): void => {
   if (evaluationTimer) {
     clearTimeout(evaluationTimer);
@@ -39,6 +75,7 @@ const clearEvaluationTimer = (): void => {
   evaluationIdentity = null;
 };
 
+// Schedules (or reuses) a single timer that will transition `'healthy'` -> `'stale_or_degraded'` once ticks stop.
 const scheduleFreshnessEvaluation = (): void => {
   // Only a healthy (fresh-tick) state can age out on its own: 8 s after the
   // last accepted tick it turns stale so prices are greyed. The socket is not
@@ -52,8 +89,10 @@ const scheduleFreshnessEvaluation = (): void => {
     return;
   }
 
+  // Compute the exact timestamp when the latest tick will become stale.
   const nextDeadline = latestState.lastLocalTickAt + resolveLocalTickStaleAfterMs(latestState);
   const now = Date.now();
+  // If the deadline is invalid or already in the past, clear the timer and return.
   if (!Number.isFinite(nextDeadline) || nextDeadline <= now) {
     clearEvaluationTimer();
     return;
@@ -65,10 +104,12 @@ const scheduleFreshnessEvaluation = (): void => {
   // Earlier deadlines (policy changes) and session switches still rearm now.
   if (evaluationTimer && evaluationDeadline <= nextDeadline &&
       sameFeedHealthIdentity(evaluationIdentity, latestState.identity)) return;
+  // Clear any prior timer before arming the new deadline.
   clearEvaluationTimer();
   const expectedIdentity = latestState.identity;
   evaluationDeadline = nextDeadline;
   evaluationIdentity = expectedIdentity;
+  // Schedule `EVALUATE` to run at `nextDeadline`.
   evaluationTimer = setTimeout(() => {
     evaluationTimer = null;
     evaluationDeadline = 0;
@@ -81,8 +122,11 @@ const scheduleFreshnessEvaluation = (): void => {
   }, Math.max(0, nextDeadline - now));
 };
 
+// Commits `next` to `latestState`, updates `evaluationTimer`, and notifies React subscribers if visibly changed.
 const publish = (next: FeedHealthState): void => {
+  // Always save the newest state (including updated tick timestamps) in `latestState`.
   latestState = next;
+  // Check whether `next` is visibly identical to `snapshot` (ignoring tick/status timestamps).
   if (areFeedHealthStatesEquivalent(snapshot, next)) {
     // Bookkeeping-only change (tick/success timestamps moved, nothing a
     // subscriber renders differently). Keep the public snapshot identity so
@@ -91,6 +135,7 @@ const publish = (next: FeedHealthState): void => {
     scheduleFreshnessEvaluation();
     return;
   }
+  // A meaningful state transition occurred: advance `snapshot` and record telemetry.
   const previous = snapshot;
   snapshot = next;
   recordMarketDataEvent('health_transition', {
@@ -100,12 +145,15 @@ const publish = (next: FeedHealthState): void => {
     brokerId: next.identity?.brokerId,
     sessionEpoch: next.identity?.sessionEpoch,
   });
+  // Update the freshness timer for the new state.
   scheduleFreshnessEvaluation();
+  // Notify a snapshot copy of all subscribed listeners.
   for (const listener of [...listeners]) {
     listener();
   }
 };
 
+// Runs `reduceFeedHealth(latestState, event)`, publishes the result, and returns `latestState`.
 export const dispatchFeedHealthEvent = (event: FeedHealthEvent): FeedHealthState => {
   publish(reduceFeedHealth(latestState, event));
   return latestState;
@@ -115,6 +163,7 @@ export const dispatchFeedHealthEvent = (event: FeedHealthEvent): FeedHealthState
  * Always-fresh state for decision logic (trade gating, socket recovery).
  * Timestamps here move on every tick — never hand this to useSyncExternalStore.
  */
+// Returns `latestState` with exact up-to-the-millisecond tick timestamps for imperative checks.
 export const getFeedHealthSnapshot = (): FeedHealthState => latestState;
 
 /**
@@ -123,16 +172,22 @@ export const getFeedHealthSnapshot = (): FeedHealthState => latestState;
  * need live freshness decisions must call the logic helpers (which read the
  * fresh snapshot) rather than compare these timestamps.
  */
+// Returns the stable `snapshot` reference for React's `useSyncExternalStore`.
 export const getFeedHealthRenderSnapshot = (): FeedHealthState => snapshot;
 
+// Subscribes `listener` to meaningful feed-health transitions and returns an unsubscribe function.
 export const subscribeFeedHealth = (listener: FeedHealthListener): (() => void) => {
   listeners.add(listener);
   return () => listeners.delete(listener);
 };
 
+// Input payload for binding `feedHealthRuntime` to an active broker session.
 export type BindFeedHealthSessionInput = Readonly<{
+  // Active `{ brokerId, accountLogin, sessionEpoch }` session identity.
   identity: FeedHealthIdentity;
+  // Whether the session has a valid WebSocket feed URL configured.
   transportConfigured: boolean;
+  // Whether session credentials are valid/approved.
   credentialApproved: boolean;
   /**
    * Omit to preserve a previously approved policy for this exact identity.
@@ -141,15 +196,19 @@ export type BindFeedHealthSessionInput = Readonly<{
   thresholds?: FeedHealthThresholds | null;
 }>;
 
+// Binds the runtime to a broker session identity and transport/credential flags.
 export const bindFeedHealthSession = (input: BindFeedHealthSessionInput): FeedHealthState =>
   dispatchFeedHealthEvent({ type: 'BIND_SESSION', ...input });
 
+// Resets the runtime back to `initialFeedHealthState` when signing out or clearing the session.
 export const unbindFeedHealthSession = (): FeedHealthState =>
   dispatchFeedHealthEvent({ type: 'UNBIND_SESSION' });
 
+// Reports that the quotes WebSocket is initiating a connection for `identity`.
 export const reportFeedConnecting = (identity: FeedHealthIdentity): FeedHealthState =>
   dispatchFeedHealthEvent({ type: 'CONNECTING', identity });
 
+// Reports an incoming quote update so the state machine can mark the feed `'healthy'` (or `'stale_or_degraded'`).
 export const reportFeedLocalTick = (
   identity: FeedHealthIdentity,
   tick: Readonly<{
@@ -163,23 +222,27 @@ export const reportFeedLocalTick = (
 ): FeedHealthState => dispatchFeedHealthEvent({ type: 'LOCAL_TICK', identity, ...tick });
 
 /** Diagnostic /ws/feed/status verdict. Live ticks still win over it. */
+// Reports an on-demand `/ws/feed/status` probe result for `identity`.
 export const reportFeedServerStatus = (
   identity: FeedHealthIdentity,
   health: FeedServerStatus,
 ): FeedHealthState => dispatchFeedHealthEvent({ type: 'SERVER_STATUS', identity, health });
 
 /** Transport close. The quote feed has no auth, so there is no auth latch. */
+// Reports that the quotes WebSocket closed, transitioning the feed to `'reconnecting'` until the next tick.
 export const reportFeedSocketClosed = (
   identity: FeedHealthIdentity,
 ): FeedHealthState => dispatchFeedHealthEvent({ type: 'SOCKET_CLOSED', identity });
 
 /** Re-evaluate freshness now (used by the quote watchdog after silence). */
+// Forces an immediate freshness evaluation at `now` for `identity`.
 export const reportFeedSilence = (
   identity: FeedHealthIdentity,
   now: number = Date.now(),
 ): FeedHealthState => dispatchFeedHealthEvent({ type: 'EVALUATE', identity, now });
 
 /** Must be called only after an approved credential refresh has committed. */
+// Clears prior tick proof when session credentials refresh so the next tick re-proves liveness.
 export const reportFeedCredentialsRefreshed = (
   identity: FeedHealthIdentity,
 ): FeedHealthState => dispatchFeedHealthEvent({ type: 'CREDENTIALS_REFRESHED', identity });
@@ -189,7 +252,9 @@ export const reportFeedCredentialsRefreshed = (
  * state. The caller owns one bounded reconnect attempt; this module never
  * creates a second endpoint or recovery loop.
  */
+// Validates whether `identity` can safely retry right now and dispatches `RETRY_REQUESTED`.
 export const requestFeedHealthRetry = (identity: FeedHealthIdentity): boolean => {
+  // Reject retry if `identity` does not match the active session or if the current state is not retryable.
   if (!sameFeedHealthIdentity(latestState.identity, identity) || !feedHealthCanSafelyRetry(latestState)) {
     return false;
   }
@@ -199,6 +264,7 @@ export const requestFeedHealthRetry = (identity: FeedHealthIdentity): boolean =>
   return true;
 };
 
+// Test-only helper that clears timers, resets state to `initialFeedHealthState`, and removes all listeners.
 export const __resetFeedHealthRuntimeForTests = (): void => {
   clearEvaluationTimer();
   snapshot = initialFeedHealthState;

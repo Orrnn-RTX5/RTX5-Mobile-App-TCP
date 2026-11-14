@@ -1,3 +1,19 @@
+// ============================================================================
+// FILE: src/api/equityHistory.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES (IN SIMPLE WORDS):
+// This module fetches, validates, and sorts historical account equity curve
+// data points (`GET /account/{login}/equity?from=<unix s>&to=<unix s>`) for a
+// selected lookback period ('1d', '7d', '30d', '90d', '1y').
+//
+// HOW THIS WORKS IN THE UI:
+//   - Account Analytics / Equity Curve Chart UI:
+//     Uses `getEquityHistory` to render the historical Equity vs. Balance
+//     line chart when the user switches time-range tabs ('1D', '7D', '30D',
+//     '90D', '1Y').
+// ============================================================================
+
 /**
  * Equity history API (contract v3)
  *
@@ -8,23 +24,30 @@
  * Replaces the non-existent `/api/account/equity-history`.
  */
 
+// Import the authenticated session-isolated HTTP client wrapper
 import { apiClient } from './apiClient';
 
 /** Single equity data point. */
 export interface EquityDataPoint {
+  // Account equity at this timestamp
   equity: number;
+  // Account balance at this timestamp
   balance: number;
+  // Used margin at this timestamp
   margin: number;
+  // Available free margin at this timestamp
   free_margin: number;
   /** Unix seconds. */
   time: number;
 }
 
+// Maximum number of equity data points returned by the server for a single request
 export const EQUITY_HISTORY_MAX_ROWS = 1440;
 
 /** App period options mapped to a from/to window. */
 export type EquityHistoryPeriod = '1d' | '7d' | '30d' | '90d' | '1y';
 
+// Lookup table mapping each supported period option to its duration in seconds
 const PERIOD_SECONDS: Readonly<Record<EquityHistoryPeriod, number>> = Object.freeze({
   '1d': 24 * 60 * 60,
   '7d': 7 * 24 * 60 * 60,
@@ -33,6 +56,7 @@ const PERIOD_SECONDS: Readonly<Record<EquityHistoryPeriod, number>> = Object.fre
   '1y': 365 * 24 * 60 * 60,
 });
 
+// Default period window ('1d' = last 24 hours)
 export const DEFAULT_EQUITY_HISTORY_PERIOD: EquityHistoryPeriod = '1d';
 
 /**
@@ -43,13 +67,16 @@ export function resolveEquityHistoryRange(
   period: string = DEFAULT_EQUITY_HISTORY_PERIOD,
   nowMs: number = Date.now(),
 ): Readonly<{ from: number; to: number }> {
+  // Normalize period string and alias '24h' to '1d'
   const normalized = String(period ?? '').trim().toLowerCase();
   const key = (normalized === '24h' ? '1d' : normalized) as EquityHistoryPeriod;
+  // Look up span in seconds (defaulting to 24h for unrecognized period strings)
   const spanSeconds = PERIOD_SECONDS[key] ?? PERIOD_SECONDS[DEFAULT_EQUITY_HISTORY_PERIOD];
   const to = Math.floor(nowMs / 1000);
   return { from: to - spanSeconds, to };
 }
 
+// Builds `/account/{login}/equity?from=<s >&to=<s >` after validating a numeric login ID
 export function buildEquityHistoryPath(
   login: number | string,
   range: Readonly<{ from: number; to: number }>,
@@ -64,6 +91,7 @@ export function buildEquityHistoryPath(
   return `/account/${encodeURIComponent(normalizedLogin)}/equity?${params.toString()}`;
 }
 
+// Internal helper: parses a finite number from an unknown value, returning `undefined` if invalid or blank
 const finiteNumber = (value: unknown): number | undefined => {
   if (value === null || value === undefined) return undefined;
   if (typeof value === 'string' && value.trim() === '') return undefined;
@@ -89,6 +117,7 @@ export function parseEquityHistoryRows(body: unknown): EquityDataPoint[] {
       time,
     });
   }
+  // Sort chronologically so chart series render left-to-right
   return points.sort((left, right) => left.time - right.time);
 }
 
@@ -102,10 +131,12 @@ export async function getEquityHistory(
   period: string = DEFAULT_EQUITY_HISTORY_PERIOD,
   nowMs: number = Date.now(),
 ): Promise<EquityDataPoint[]> {
+  // Request `/account/{login}/equity?from=...&to=...` via apiClient
   const response = await apiClient(
     buildEquityHistoryPath(login, resolveEquityHistoryRange(period, nowMs)),
   );
 
+  // Throw descriptive error on non-2xx HTTP status
   if (!response.ok) {
     let errorMsg = 'Failed to fetch equity history';
     try {
@@ -117,5 +148,6 @@ export async function getEquityHistory(
     throw new Error(`API Error ${response.status}: ${errorMsg}`);
   }
 
+  // Parse, validate, and sort the returned equity data points
   return parseEquityHistoryRows(await response.json());
 }

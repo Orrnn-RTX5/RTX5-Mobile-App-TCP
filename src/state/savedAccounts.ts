@@ -1,3 +1,23 @@
+// ============================================================================
+// FILE: src/state/savedAccounts.ts
+//
+// WHAT THIS FILE DOES:
+// Defines the persistent Zustand registry (`useSavedAccounts`) of trading
+// accounts the user has logged into on this device, along with SecureStore
+// credential helpers (`setSavedAccountPassword`, `getSavedAccountPassword`,
+// `removeSavedAccountPassword`) that store each account's master password
+// separately from non-sensitive AsyncStorage metadata.
+//
+// WHAT THIS DOES IN THE UI:
+// - Powers the "Other Connected Accounts" list on the Accounts screen
+//   (`AccountsScreen.tsx`), displaying each saved account's name, login,
+//   broker logo, server name, DEMO/REAL/CONTEST badge, and last known balance/equity
+//   snapshot.
+// - Enables one-tap account switching when `hasCredentials` is true (using the
+//   password stored in `expo-secure-store`), or prompts for login if credentials
+//   were forgotten/removed.
+// ============================================================================
+
 /**
  * Persistent registry of trading accounts the user has logged into on this
  * device. Powers the "Other Connected Accounts" section + one-tap account
@@ -9,14 +29,19 @@
  * sensitive material never lands in plain AsyncStorage.
  */
 
+// Import AsyncStorage to persist non-sensitive saved-account metadata on device.
 import AsyncStorage from '@react-native-async-storage/async-storage';
+// Import `create` from Zustand to construct the saved-accounts store.
 import { create } from 'zustand';
+// Import Zustand persistence middleware to hydrate and save metadata to AsyncStorage.
 import { createJSONStorage, persist } from 'zustand/middleware';
+// Import platform-safe SecureStore wrappers for reading, writing, and deleting account passwords.
 import {
   getSecureItemAsync,
   removeSecureItemAsync,
   setSecureItemAsync,
 } from '../utils/secureStorage';
+// Import account environment classification types and merge helpers (`demo`, `real`, `contest`, `unknown`).
 import {
   buildAccountEnvironmentKey,
   mergeAccountEnvironment,
@@ -24,33 +49,57 @@ import {
   type AccountEnvironmentSource,
   type AccountEnvironmentState,
 } from '../domain/accountType';
+// Import terminal journal helper to log account-registry mutations in the local journal.
 import { recordAccountJournalEvent } from './terminalJournalState';
+// Import the per-account FIFO credential queue so password reads/writes/deletes never race.
 import { createSavedAccountCredentialQueue } from './savedAccountCredentialQueue';
 
+// Alias for the resolved account environment (`'demo' | 'real' | 'contest' | 'unknown'`).
 export type SavedAccountType = AccountEnvironment;
 
+// Last-known financial summary cached on a saved account card for offline/inactive display.
 export type SavedAccountSnapshot = {
+  // UI: Account balance displayed on the expanded saved-account card.
   balance: number;
+  // UI: Account equity displayed on the expanded saved-account card.
   equity: number;
+  // UI: Free margin displayed on the expanded saved-account card.
   freeMargin: number;
+  // UI: Account leverage ratio (e.g. 100 for 1:100) displayed on the saved-account card.
   leverage: number;
+  // UI: Floating profit/loss snapshot when the account was last active.
   floatingPnl: number;
+  // UI: Count of open positions when the account was last active.
   openPositions: number;
+  // UI: 3-letter account currency code (e.g. `'USD'`) used to format money amounts on the card.
   currency: string;
+  // Epoch milliseconds when this financial snapshot was captured.
   updatedAt: number;
 };
 
+// Public metadata record for a single saved trading account.
 export type SavedAccount = {
+  // UI: Account login number string displayed on the saved-account card.
   login: string;
+  // UI: Account holder display name shown at the top of the saved-account card.
   name: string;
+  // Canonical broker identifier owning this account.
   brokerId: string;
+  // UI: Broker server display name shown on the saved-account card.
   server: string;
+  // Validated broker server base URL used to verify health and authenticate on account switch.
   serverUrl?: string;
+  // UI: Broker brand logo URL rendered in the `BrokerLogoAvatar` on the saved-account card.
   logoUrl?: string;
+  // UI: Resolved account environment (`'demo' | 'real' | 'contest' | 'unknown'`) driving the card's corner ribbon badge.
   accountType: SavedAccountType;
+  // Provenance of how `accountType` was determined (used when merging updates).
   accountEnvironmentSource: AccountEnvironmentSource;
+  // Optional raw MT5 group string from the backend used for environment classification.
   rawGroup?: string;
+  // Epoch milliseconds when the account was last used (drives sort order in the list).
   lastUsedAt: number;
+  // UI: Optional cached financial metrics displayed when expanding the saved-account card.
   snapshot?: SavedAccountSnapshot;
   /**
    * True when a master password was successfully stored in expo-secure-store
@@ -58,38 +107,53 @@ export type SavedAccount = {
    * pre-existing active session captured by the Accounts screen) have this
    * set to false until the user signs in via the form again.
    */
+  // UI: Indicates whether one-tap Switch can authenticate directly from SecureStore.
   hasCredentials: boolean;
 };
 
+// Shape of the `useSavedAccounts` Zustand store.
 type SavedAccountsState = {
+  // UI: List of saved trading accounts rendered in the "Other Connected Accounts" section.
   accounts: SavedAccount[];
+  // True once AsyncStorage hydration has finished.
   hasHydrated: boolean;
+  // UI: Inserts or updates a saved account and moves it to the top of the list.
   upsertAccount: (account: SavedAccount) => void;
+  // UI: Removes a saved account card matching `(login, brokerId)` from the list.
   removeAccount: (login: string, brokerId: string) => void;
+  // Updates `lastUsedAt` to `Date.now()` for the specified `(login, brokerId)`.
   touchLastUsed: (login: string, brokerId: string) => void;
+  // UI: Clears all saved accounts from the registry.
   clearAll: () => void;
 };
 
+// AsyncStorage key under which the public saved-accounts metadata list is stored.
 const STORAGE_KEY = 'savedAccounts';
 
+// Safely narrows an unknown value to a plain key-value object record.
 const asRecord = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 
+// Safely extracts a trimmed non-empty string or returns `fallback`.
 const asString = (value: unknown, fallback = ''): string => {
   if (typeof value !== 'string') return fallback;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : fallback;
 };
 
+// Safely extracts a finite number or returns `fallback`.
 const asFiniteNumber = (value: unknown, fallback = 0): number =>
   typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 
+// Safely extracts a boolean or returns `fallback`.
 const asBoolean = (value: unknown, fallback = false): boolean =>
   typeof value === 'boolean' ? value : fallback;
 
+// Type guard checking whether `value` is a valid `SavedAccountType`.
 const isSavedAccountType = (value: unknown): value is SavedAccountType =>
   value === 'demo' || value === 'real' || value === 'contest' || value === 'unknown';
 
+// Type guard checking whether `value` is a recognized `AccountEnvironmentSource`.
 const isAccountEnvironmentSource = (value: unknown): value is AccountEnvironmentSource =>
   value === 'backend-explicit'
   || value === 'backend-group'
@@ -98,6 +162,7 @@ const isAccountEnvironmentSource = (value: unknown): value is AccountEnvironment
   || value === 'legacy-persisted'
   || value === 'unknown';
 
+// Normalizes a persisted financial snapshot object, returning `undefined` if empty or invalid.
 const normalizeSavedAccountSnapshot = (value: unknown): SavedAccountSnapshot | undefined => {
   const snapshot = asRecord(value);
   if (Object.keys(snapshot).length === 0) return undefined;
@@ -114,10 +179,12 @@ const normalizeSavedAccountSnapshot = (value: unknown): SavedAccountSnapshot | u
   };
 };
 
+// Validates and normalizes a single persisted `SavedAccount` record, returning `null` if missing `login` or `brokerId`.
 const normalizeSavedAccount = (value: unknown): SavedAccount | null => {
   const account = asRecord(value);
   const login = asString(account.login);
   const brokerId = asString(account.brokerId);
+  // Both `login` and `brokerId` are required to identify a saved account.
   if (!login || !brokerId) return null;
 
   const snapshot = normalizeSavedAccountSnapshot(account.snapshot);
@@ -147,6 +214,7 @@ const normalizeSavedAccount = (value: unknown): SavedAccount | null => {
   };
 };
 
+// Normalizes the persisted Zustand state payload during hydration so corrupt entries are dropped safely.
 const normalizeSavedAccountsPersistedState = (state: unknown): Pick<SavedAccountsState, 'accounts'> => {
   const accounts = asRecord(state).accounts;
   return {
@@ -158,11 +226,13 @@ const normalizeSavedAccountsPersistedState = (state: unknown): Pick<SavedAccount
   };
 };
 
+// Create the persisted `useSavedAccounts` Zustand store.
 export const useSavedAccounts = create<SavedAccountsState>()(
   persist(
     (set, get) => ({
       accounts: [],
       hasHydrated: false,
+      // UI: Inserts or updates a saved account, preserving existing URLs/logos/environment authority and `hasCredentials`.
       upsertAccount: (account) => {
         const accountKey = buildAccountEnvironmentKey(account.brokerId, account.login);
         const existingBeforeUpdate = get().accounts.find(
@@ -208,6 +278,7 @@ export const useSavedAccounts = create<SavedAccountsState>()(
           };
           return { accounts: [merged, ...others] };
         });
+        // Record an informational or success entry in the local terminal journal.
         recordAccountJournalEvent(
           existingBeforeUpdate
             ? `saved account updated for broker ${account.brokerId}`
@@ -218,6 +289,7 @@ export const useSavedAccounts = create<SavedAccountsState>()(
           },
         );
       },
+      // UI: Removes the saved account matching `(login, brokerId)` from the Accounts screen list.
       removeAccount: (login, brokerId) => {
         const existed = get().accounts.some(
           (a) => a.login === login && a.brokerId === brokerId,
@@ -234,6 +306,7 @@ export const useSavedAccounts = create<SavedAccountsState>()(
           });
         }
       },
+      // Updates `lastUsedAt` for `(login, brokerId)` when the user selects or switches to that account.
       touchLastUsed: (login, brokerId) => {
         const existed = get().accounts.some(
           (a) => a.login === login && a.brokerId === brokerId,
@@ -251,6 +324,7 @@ export const useSavedAccounts = create<SavedAccountsState>()(
           });
         }
       },
+      // UI: Removes all saved accounts from the store and logs the count in the journal.
       clearAll: () => {
         const count = get().accounts.length;
         set({ accounts: [] });
@@ -282,12 +356,15 @@ export const useSavedAccounts = create<SavedAccountsState>()(
         setItem: (name, value) => AsyncStorage.setItem(name, value),
         removeItem: (name) => AsyncStorage.removeItem(name),
       })),
+      // Persist only the `accounts` array (excluding transient flags like `hasHydrated`).
       partialize: (state) => ({ accounts: state.accounts }),
+      // Normalize persisted accounts on merge and mark `hasHydrated: true`.
       merge: (persistedState, currentState) => ({
         ...currentState,
         ...normalizeSavedAccountsPersistedState(persistedState),
         hasHydrated: true,
       }),
+      // Ensure `hasHydrated` is set to `true` even when storage was empty.
       onRehydrateStorage: () => (state) => {
         if (state) {
           (state as SavedAccountsState).hasHydrated = true;
@@ -297,17 +374,22 @@ export const useSavedAccounts = create<SavedAccountsState>()(
   ),
 );
 
+// Encodes an arbitrary string into hex code-points joined by underscores so SecureStore keys contain only `[A-Za-z0-9._-]`.
 const encodeCredentialKeyPart = (value: string) =>
   Array.from(value)
     .map((char) => char.codePointAt(0)?.toString(16).padStart(4, '0') ?? '0000')
     .join('_') || 'empty';
 
+// Builds the native-safe SecureStore key for a saved account's master password.
 export const makeSavedAccountCredentialKey = (brokerId: string, login: string) =>
   `rtx5_saved_account_pass.${encodeCredentialKeyPart(brokerId)}.${encodeCredentialKeyPart(login)}`;
 
+// Shared per-account FIFO queue for serializing password saves, reads, and removals.
 const enqueueCredentialOperation = createSavedAccountCredentialQueue();
+// In-memory set of `accountKey`s whose passwords were saved during the current runtime session.
 const savedCredentialKeys = new Set<string>();
 
+// Persists `password` in SecureStore for `(brokerId, login)` and marks `hasCredentials: true` on the saved account.
 export async function setSavedAccountPassword(
   brokerId: string,
   login: string,
@@ -325,6 +407,7 @@ export async function setSavedAccountPassword(
   });
 }
 
+// Reads the saved master password for `(brokerId, login)` from SecureStore, ordered behind any pending write.
 export async function getSavedAccountPassword(
   brokerId: string,
   login: string,
@@ -333,6 +416,7 @@ export async function getSavedAccountPassword(
     getSecureItemAsync(makeSavedAccountCredentialKey(brokerId, login)));
 }
 
+// Deletes the saved master password for `(brokerId, login)` from SecureStore and marks `hasCredentials: false`.
 export async function removeSavedAccountPassword(
   brokerId: string,
   login: string,

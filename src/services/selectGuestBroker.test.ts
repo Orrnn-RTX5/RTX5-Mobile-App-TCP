@@ -1,32 +1,46 @@
 // =============================================================================
-// TEST FILE for: selectGuestBroker.ts
+// FILE: src/services/selectGuestBroker.test.ts
 //
-// HOW IT WORKS
-// Turns selectGuestBroker.ts into plain JavaScript and runs it in a sandbox
-// with fake versions of its imports, so the test can see exactly which
-// settings it writes.
+// WHAT THIS FILE DOES:
+//   Unit tests for `selectGuestBroker` and `selectGuestBrokerById` in
+//   `selectGuestBroker.ts`. Compiles the TypeScript module and executes it in
+//   an isolated VM context with mocked dependencies to verify that:
+//     1. Selecting public brokers while already logged in updates
+//        `PublicBrokerContext` without altering the active broker session,
+//        session epoch, credentials, or user preference fields.
+//     2. Selecting a broker while logged out persists the broker connection and
+//        resets guest quote symbols in `useUserPreferences`, while an invalid
+//        broker record throws before mutating the existing selection.
+//     3. A failed guest authentication on the newly selected broker leaves the
+//        previously signed-in account intact and usable.
+//     4. Out-of-order directory lookups and cancelled pickers (`isCurrent() === false`)
+//        cannot overwrite a newer broker selection.
+//     5. Selecting a new public broker aborts in-flight anonymous requests from
+//        the previous public broker context.
 //
-// RUN IT: node ./scripts/run-tsx-cli.js --test src/services/selectGuestBroker.test.ts
+// RUN IT:
+//   node ./scripts/run-tsx-cli.js --test src/services/selectGuestBroker.test.ts
 // =============================================================================
 
+// Import strict assertion helpers, filesystem/path utilities, Node VM runner, test runner, and TypeScript compiler.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 import ts from 'typescript';
+// Import real public broker context and active broker session modules plus test fixtures.
 import * as publicContext from '../state/publicBrokerContext';
 import { activateBrokerSession, beginActiveBrokerSessionTransition, captureActiveBrokerSession, getActiveBrokerSessionEpoch, __resetActiveBrokerSessionForTests } from '../state/activeBrokerSession';
 import { publicBrokerFixture } from '../testFixtures/publicBroker';
 import { authenticateGuest, loginRequestBody } from '../api/guestAuthentication';
 
-// Turn the TypeScript file into plain JavaScript.
+// Transpile `src/services/selectGuestBroker.ts` to CommonJS JavaScript once for VM execution.
 const compiled = ts.transpileModule(readFileSync(resolve(process.cwd(), 'src/services/selectGuestBroker.ts'), 'utf8'), {
   compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
 }).outputText;
 
-// Helper: run the compiled file with fake settings and a fake directory.
-// "writes" records every settings change.
+// Helper: loads the transpiled `selectGuestBroker` module into an isolated VM with controllable preferences and directory lookup.
 function loadSelection(loggedIn = true, directory: (id: string) => Promise<any> = async id => ({ selectableServers: [publicBrokerFixture(id)] })) {
   const writes: string[] = [];
   const preferences = {
@@ -36,7 +50,7 @@ function loadSelection(loggedIn = true, directory: (id: string) => Promise<any> 
     setHasSetInitialSymbols: (value: boolean) => { writes.push('initial'); preferences.hasSetInitialSymbols = value; },
     setBrokerConnection: (id: string) => { writes.push('broker'); preferences.brokerId = id; },
   };
-  // The fake versions of the file's imports. Any other import fails the test.
+  // Map of allowed CommonJS dependencies inside the sandbox.
   const modules: Record<string, unknown> = {
     '../api/broker': { getBrokerDirectoryForBroker: directory, switchTcpBroker: async () => true },
     '../state/publicBrokerContext': publicContext,
@@ -44,13 +58,12 @@ function loadSelection(loggedIn = true, directory: (id: string) => Promise<any> 
     '../state/activeBrokerSession': { captureActiveBrokerSession },
   };
   const exports: { selectGuestBroker?: (record: any) => Promise<boolean>; selectGuestBrokerById?: (id: string, current?: () => boolean) => Promise<boolean> } = {};
-  // Run the code in a sandbox.
+  // Evaluate the compiled module in a fresh VM context.
   runInNewContext(compiled, { exports, require: (id: string) => { assert.ok(id in modules, `unexpected selection dependency: ${id}`); return modules[id]; } });
   return { select: exports.selectGuestBroker!, selectById: exports.selectGuestBrokerById!, preferences, writes };
 }
 
-// TEST 1: while logged in, picking brokers B, C and A keeps the login,
-// counter, account and symbols unchanged and writes no settings.
+// TEST 1: Selecting public brokers while signed in updates `PublicBrokerContext` without touching the active session or preferences.
 test('selecting and switching public brokers preserves active credentials, epoch, account and private quotes', async t => {
   t.after(() => { publicContext.setPublicBrokerContext(null); __resetActiveBrokerSessionForTests(); });
   const context = publicContext.setPublicBrokerContext(publicBrokerFixture('A'))!;
@@ -68,15 +81,14 @@ test('selecting and switching public brokers preserves active credentials, epoch
     assert.deepEqual(service.preferences.quoteSymbols, ['EURUSD']);
   }
   assert.deepEqual(service.writes, []);
-  // Secure activation can precede preference hydration during cold restore.
+  // Even if `preferences.isLoggedIn` is temporarily `false` during cold restore, an active session prevents guest preference writes.
   const restoring = loadSelection(false);
   await restoring.select(publicBrokerFixture('B'));
   assert.deepEqual(restoring.writes, []);
   assert.equal(captureActiveBrokerSession(), original);
 });
 
-// TEST 2: while logged out, the pick is saved and the symbols are reset; an
-// unsafe broker is refused and the previous pick stays.
+// TEST 2: When logged out, selecting a valid broker updates preferences and resets symbols; an invalid HTTP URL rejects before mutating state.
 test('guest selection persists the broker and initializes guest quotes while invalid configuration preserves selection', async t => {
   t.after(() => publicContext.setPublicBrokerContext(null));
   const service = loadSelection(false);
@@ -90,7 +102,7 @@ test('guest selection persists the broker and initializes guest quotes while inv
   assert.equal(service.preferences.brokerId, 'B');
 });
 
-// TEST 3: a failed login on the new broker leaves the old login working.
+// TEST 3: A failed login attempt on the newly selected public broker leaves the existing authenticated session untouched.
 test('failed authentication on the selected broker leaves the previous account usable', async t => {
   const originalFetch = globalThis.fetch;
   t.after(() => { globalThis.fetch = originalFetch; publicContext.setPublicBrokerContext(null); __resetActiveBrokerSessionForTests(); });
@@ -104,8 +116,7 @@ test('failed authentication on the selected broker leaves the previous account u
   assert.equal(captureActiveBrokerSession()?.credentials.accessToken, 'token-A');
 });
 
-// TEST 4: slow directory answers and cancelled pickers can not override the
-// newest pick.
+// TEST 4: Out-of-order `selectById` directory responses and cancelled pickers return `false` and never overwrite a newer selection.
 test('out-of-order directory responses and cancelled pickers cannot override the newest selection', async t => {
   t.after(() => publicContext.setPublicBrokerContext(null));
   const pending = new Map<string, (value: any) => void>();
@@ -127,7 +138,7 @@ test('out-of-order directory responses and cancelled pickers cannot override the
   assert.equal(publicContext.getPublicBrokerContext()?.brokerId, 'F');
 });
 
-// TEST 5: picking a new broker first cancels the old not-logged-in requests.
+// TEST 5: Selecting a new broker aborts in-flight `publicBrokerFetch` requests bound to the previous broker.
 test('public selection aborts old anonymous requests before activating the next broker', async t => {
   const originalFetch = globalThis.fetch;
   t.after(() => { globalThis.fetch = originalFetch; publicContext.setPublicBrokerContext(null); });

@@ -1,6 +1,20 @@
+// ============================================================================
+// FILE: src/api/authSession.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES (in simple words):
+//   Unit tests for `src/api/authSession.ts` (`signInWithCredentials`,
+//   `readLoginAccountLogin`, `isSameBrokerId`, `resolveLoginServerName`,
+//   `readAccountDisplayName`, and `resolveLoginExpiresAtIso`).
+//   Verifies Contract v3 login normalization, investor read-only detection,
+//   strict case-sensitive `broker_id` verification, null `account_login`
+//   rejection, server label fallback order, and token expiration parsing.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+// Import auth session normalization functions and types under test
 import {
   NO_TRADING_ACCOUNT_MESSAGE,
   SignInError,
@@ -28,9 +42,11 @@ const contractV3LoginResponse = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
+// Track original fetch and last submitted JSON body across tests
 let originalFetch: typeof globalThis.fetch;
 let lastBody: Record<string, unknown> = {};
 
+// Helper to mock the `/auth/login` response
 const mockLogin = (body: unknown, status = 200) => {
   globalThis.fetch = (async (_input, init) => {
     lastBody = JSON.parse(String(init?.body ?? '{}'));
@@ -50,6 +66,7 @@ test.afterEach(() => {
   globalThis.fetch = originalFetch;
 });
 
+// Verify standard Contract v3 master login normalization
 test('login succeeds without feed_token / feed_auth_context and returns no feed auth', async () => {
   mockLogin(contractV3LoginResponse());
 
@@ -74,6 +91,7 @@ test('login succeeds without feed_token / feed_auth_context and returns no feed 
   assert.equal(result.accountType, 'unknown');
 });
 
+// Verify that `login_type: 'investor'` sets `investor: true` on the SignInResult
 test('an investor login is flagged read-only', async () => {
   mockLogin(contractV3LoginResponse({ login_type: 'investor' }));
 
@@ -87,6 +105,7 @@ test('an investor login is flagged read-only', async () => {
   assert.equal(result.investor, true);
 });
 
+// Verify that `broker_id` is sent with exact case and validated against the response
 test('broker_id is sent with its exact directory case and the response must match exactly', async () => {
   mockLogin(contractV3LoginResponse({ broker_id: 'Orrnn' }));
 
@@ -103,6 +122,7 @@ test('broker_id is sent with its exact directory case and the response must matc
   assert.equal(result.brokerId, 'Orrnn');
 });
 
+// Verify that a mismatched `broker_id` in the server response is rejected
 test('a different broker_id in the response fails the login', async () => {
   mockLogin(contractV3LoginResponse({ broker_id: 'trivanta-markets' }));
   await assert.rejects(
@@ -116,6 +136,7 @@ test('a different broker_id in the response fails the login', async () => {
   );
 });
 
+// Verify that `account_login: null` throws `SignInError` with `NO_TRADING_ACCOUNT_MESSAGE`
 test('account_login null stops the login with "No trading account linked to this user"', async () => {
   mockLogin(contractV3LoginResponse({ account_login: null }));
   await assert.rejects(
@@ -134,12 +155,14 @@ test('account_login null stops the login with "No trading account linked to this
   );
 });
 
+// Verify `readLoginAccountLogin` with numeric, string, and null values
 test('readLoginAccountLogin reads the numeric login and rejects null', () => {
   assert.equal(readLoginAccountLogin({ account_login: 200074 }), '200074');
   assert.equal(readLoginAccountLogin({ account_login: '200074' }), '200074');
   assert.throws(() => readLoginAccountLogin({ account_login: null }, '200074'), /No trading account/);
 });
 
+// Verify `isSameBrokerId` is case-sensitive after trimming whitespace
 test('isSameBrokerId preserves case and ignores surrounding whitespace', () => {
   assert.equal(isSameBrokerId('TRIVANTA-MARKETS', 'trivanta-markets'), false);
   assert.equal(isSameBrokerId(' Orrnn ', 'orrnn'), false);
@@ -147,6 +170,7 @@ test('isSameBrokerId preserves case and ignores surrounding whitespace', () => {
   assert.equal(isSameBrokerId('', ''), false);
 });
 
+// Verify `resolveLoginServerName` priority order
 test('server name: /broker/config server_name, else directory broker_name, else broker id', () => {
   assert.equal(
     resolveLoginServerName({ brokerConfigServerName: 'RTX5-Live', directoryBrokerName: 'Trivanta Markets' }),
@@ -159,6 +183,7 @@ test('server name: /broker/config server_name, else directory broker_name, else 
   assert.equal(resolveLoginServerName({ brokerId: 'trivanta-markets' }), 'trivanta-markets');
 });
 
+// Verify `readAccountDisplayName` only returns `name` when the login matches `expectedLogin`
 test('account name comes from /account/{login} name for the same login only', () => {
   const detail = { login: 200074, name: 'John Doe', group: 'real\\standard' };
   assert.equal(readAccountDisplayName(detail, '200074'), 'John Doe');
@@ -168,6 +193,7 @@ test('account name comes from /account/{login} name for the same login only', ()
   assert.equal(readAccountDisplayName(null, '200074'), '');
 });
 
+// Verify `resolveLoginExpiresAtIso` handles both Unix epoch seconds (`expires_at`) and relative seconds (`expires_in`)
 test('expires_at is epoch seconds; expires_in is the fallback', () => {
   assert.equal(
     resolveLoginExpiresAtIso({ expires_at: 1_790_327_807 }),
@@ -177,4 +203,3 @@ test('expires_at is epoch seconds; expires_in is the fallback', () => {
   const fromExpiresIn = Date.parse(resolveLoginExpiresAtIso({ expires_in: 60 }));
   assert.ok(fromExpiresIn >= before + 59_000 && fromExpiresIn <= Date.now() + 61_000);
 });
-

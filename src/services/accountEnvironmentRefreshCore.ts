@@ -1,45 +1,38 @@
 // =============================================================================
-// FILE: accountEnvironmentRefreshCore.ts
+// FILE: src/services/accountEnvironmentRefreshCore.ts
 //
-// WHAT IT DOES
-// Two small helper tools. They do not depend on the rest of the app, which
-// makes them easy to test.
-//
-//   PART 1 - a "latest request wins" tracker.
-//     The app sometimes asks the server "is this account Demo or Real?" several
-//     times in a row. Only the NEWEST request may save its answer. An older
-//     answer that arrives late is ignored.
-//
-//   PART 2 - a safe reader for the account login number.
-//     It takes the login out of a server reply without changing it in any way.
-//
-// WORDS USED
-//   account environment = whether an account is Demo or Real
-//   refresh             = one request that asks the server for that answer
-//   token               = a small ticket handed out when a refresh starts; later
-//                         it is shown to ask "am I still the newest refresh?"
-//   owner               = the login session that started the refresh
-//   stale               = old, replaced by something newer; must be ignored
+// WHAT THIS FILE DOES:
+//   Provides two pure, dependency-free helper utilities used when refreshing
+//   an account's Demo / Real environment classification:
+//     1. `createAccountEnvironmentRefreshOrder()`: Creates an isolated
+//        "last-started-wins" concurrency tracker (`begin` / `isCurrent`).
+//        Whenever a new refresh starts for any session owner or account, any
+//        earlier in-flight refresh token immediately becomes stale so an
+//        out-of-order response can never overwrite a newer classification.
+//     2. `readRawAccountLogin(payload)`: Safely extracts the raw account login
+//        identifier from a server payload (`root -> account -> data`, checking
+//        `login`, `account_login`, `accountLogin`) without numeric coercion or
+//        truncation.
 // =============================================================================
 
-// The ticket handed out when a refresh starts.
+// Immutable token issued when an account-environment refresh begins.
 export type AccountEnvironmentRefreshOrderToken = Readonly<{
-  // Which account the refresh is for (broker + login).
+  // Scoped account key (`brokerId:accountLogin`).
   accountKey: string;
-  // Which login session started it.
+  // Composite session/credential owner key that initiated the refresh.
   ownerKey: string;
-  // A counter number. A higher number means it started later.
+  // Monotonically increasing sequence number assigned by the tracker.
   generation: number;
 }>;
 
-// The shape of the tracker. It offers two functions.
+// Interface returned by `createAccountEnvironmentRefreshOrder()`.
 export type AccountEnvironmentRefreshOrder = Readonly<{
-  // begin: call this when a refresh starts. It gives back a new ticket.
+  // Issues a new refresh token for `(ownerKey, accountKey)` and invalidates any prior token.
   begin: (
     ownerKey: string,
     accountKey: string,
   ) => AccountEnvironmentRefreshOrderToken;
-  // isCurrent: asks "is this ticket still the newest one?" Answer: true or false.
+  // Returns `true` only if `token` is the latest issued token and matches `expectedOwnerKey` and `expectedAccountKey`.
   isCurrent: (
     token: AccountEnvironmentRefreshOrderToken | undefined,
     expectedOwnerKey: string,
@@ -47,9 +40,7 @@ export type AccountEnvironmentRefreshOrder = Readonly<{
   ) => boolean;
 }>;
 
-// Helper: returns the value only if it is a plain object (not empty, not a
-// list). Otherwise returns null. The try/catch protects against unusual objects
-// that throw an error just by being looked at.
+// Narrowing helper: safely returns `value` as a plain object record if it is a non-null, non-array object, or `null` (catching revoked-proxy traps).
 const asRecord = (value: unknown): Record<string, unknown> | null => {
   try {
     return value && typeof value === 'object' && !Array.isArray(value)
@@ -60,29 +51,28 @@ const asRecord = (value: unknown): Record<string, unknown> | null => {
   }
 };
 
-// Helper: turns a login value into text WITHOUT changing its meaning.
+// Converts a string or finite number into a trimmed string without `Number`/`parseInt` coercion; returns `''` for all other types.
 const readExactIdentity = (value: unknown): string => {
-  // Text: keep it as it is, only remove spaces at both ends.
+  // Preserve exact string characters (such as leading zeros) while trimming outer whitespace.
   if (typeof value === 'string') {
     return value.trim();
   }
-  // A normal number: turn it into text. ("Not a number" and infinity are refused.)
+  // Convert finite numbers to their exact string representation; reject `NaN` and `±Infinity`.
   if (typeof value === 'number' && Number.isFinite(value)) {
     return String(value);
   }
-  // Anything else (true/false, objects, nothing) counts as "no login".
+  // Return empty string for booleans, objects, arrays, `null`, or `undefined`.
   return '';
 };
 
-// Helper: safely reads one named field from an object.
+// Safely reads property `key` from `record`, returning `undefined` if `record` is null or if a property getter throws.
 const readField = (
   record: Record<string, unknown> | null,
   key: string,
 ): unknown => {
-  // No object, so there is nothing to read.
+  // Guard against null container records.
   if (!record) return undefined;
-  // Some unusual objects throw an error when a field is read. Catch that and
-  // act as if the field is missing.
+  // Catch any synchronous getter or proxy error and treat the field as absent.
   try {
     return record[key];
   } catch {
@@ -90,11 +80,6 @@ const readField = (
   }
 };
 
-// ---------------------------------------------------------------------------
-// PART 1: the "latest request wins" tracker
-// ---------------------------------------------------------------------------
-// Makes one tracker. Each tracker has its own private memory (the two
-// variables just below), so two trackers never mix.
 /**
  * Creates an isolated last-started-wins guard for account-environment refreshes.
  *
@@ -104,41 +89,36 @@ const readField = (
  */
 export function createAccountEnvironmentRefreshOrder():
   AccountEnvironmentRefreshOrder {
-  // A counter that only goes up. Each new refresh gets the next number.
+  // Monotonic counter incremented on every `begin(...)` call.
   let latestGeneration = 0;
-  // The newest ticket handed out so far. Only this one counts as "current".
+  // Reference to the single most recently issued token (`null` before the first `begin` call).
   let currentToken: AccountEnvironmentRefreshOrderToken | null = null;
 
-  // Give back the two functions. "freeze" means nobody can change them later.
+  // Return the frozen tracker API so callers cannot mutate its methods.
   return Object.freeze({
-    // START A REFRESH: count up, make a new ticket, remember it as the newest.
+    // Advances `latestGeneration`, freezes and stores the new token as `currentToken`, and returns it.
     begin(
       ownerKey: string,
       accountKey: string,
     ): AccountEnvironmentRefreshOrderToken {
-      // Count up by one.
+      // Increment the monotonic generation counter.
       latestGeneration += 1;
-      // Make the new ticket (frozen, so it cannot be edited) and remember it.
-      // From this moment every earlier ticket is stale.
+      // Create and freeze the token for this refresh attempt, superseding all earlier tokens.
       currentToken = Object.freeze({
         accountKey,
         ownerKey,
         generation: latestGeneration,
       });
-      // Hand the ticket to the caller.
+      // Return the newly issued token to the caller.
       return currentToken;
     },
 
-    // CHECK A TICKET. It is current only when ALL four things below are true.
+    // Verifies that `token` is defined, is the exact `currentToken` reference, and matches both owner and account keys.
     isCurrent(
       token: AccountEnvironmentRefreshOrderToken | undefined,
       expectedOwnerKey: string,
       expectedAccountKey: string,
     ): boolean {
-      // 1) a ticket was actually given,
-      // 2) it is the very same ticket object that was handed out last (not a copy),
-      // 3) it belongs to the expected login session,
-      // 4) it is for the expected account.
       return (
         token !== undefined &&
         token === currentToken &&
@@ -149,9 +129,6 @@ export function createAccountEnvironmentRefreshOrder():
   });
 }
 
-// ---------------------------------------------------------------------------
-// PART 2: reading the login from a server reply
-// ---------------------------------------------------------------------------
 /**
  * Reads the backend's raw account identity without parseInt/Number coercion.
  *
@@ -159,31 +136,30 @@ export function createAccountEnvironmentRefreshOrder():
  * skipped so a valid lower-priority alias can still establish identity.
  */
 export function readRawAccountLogin(payload: unknown): string {
-  // The reply must be a plain object. If it is not, there is no login.
+  // Narrow the top-level payload to a plain object record; return `''` if not an object.
   const root = asRecord(payload);
   if (!root) return '';
 
-  // The login can be in three places. Look in this order: the reply itself,
-  // then its "account" part, then its "data" part.
+  // Build the ordered list of candidate containers: top-level `root`, nested `root.account`, then nested `root.data`.
   const containers = [
     root,
     asRecord(readField(root, 'account')),
     asRecord(readField(root, 'data')),
   ];
 
-  // Go through the three places in that order.
+  // Inspect each candidate container in priority order.
   for (const container of containers) {
-    // This place does not exist in the reply: try the next one.
+    // Skip absent or non-object nested containers.
     if (!container) continue;
-    // The field can have three different names. Try each of them.
+    // Check each supported login field alias in priority order.
     for (const alias of ['login', 'account_login', 'accountLogin'] as const) {
-      // Read the field and turn it into clean text.
+      // Read and normalize the field value without numeric coercion.
       const identity = readExactIdentity(readField(container, alias));
-      // The first non-empty value wins. Stop here.
+      // Return the first non-empty login string found.
       if (identity) return identity;
     }
   }
 
-  // Looked everywhere and found nothing.
+  // Return empty string when no valid login alias is present in any container.
   return '';
 }

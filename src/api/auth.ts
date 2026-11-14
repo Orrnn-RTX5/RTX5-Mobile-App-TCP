@@ -1,19 +1,54 @@
+// ============================================================================
+// FILE: src/api/auth.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES (in simple words):
+//   Handles authentication HTTP requests against the V2 Broker Auth API:
+//   - `loginAPI`: Authenticates a trader (`POST {serverUrl}/api/v2/auth/login`)
+//     after ensuring the local TCP bridge is pointed at the target broker.
+//     Enforces an 8-second timeout, distinguishes user-initiated cancellation
+//     (`LoginRequestAbortedError`) from network timeouts, and records telemetry.
+//   - `registerAPI`: Creates a new trading account (`POST /auth/register`).
+//   - `changePasswordAPI`: Changes the current user's password
+//     (`POST /auth/change-password`) using the authenticated `apiClient`.
+//   - `extractBackendErrorMessage`, `extractBackendErrorCode`, and
+//     `createBackendAuthError`: Parse Contract v3 gateway error envelopes into
+//     structured errors with `statusCode` and `code`.
+//
+// IN THE UI:
+//   - Powers the Login screen (`app/login.tsx`), Broker Detail sign-in screen
+//     (`src/features/settings/BrokerDetailScreen.tsx`), and saved-account
+//     switching in `AccountsScreen.tsx`.
+//   - Powers the Demo/Live Registration flow (`app/register.tsx`).
+//   - Powers the Change Password modal/screen in Settings (`changePasswordAPI`).
+//   - Supplies user-readable error messages and status codes displayed in the
+//     login/password form error banners.
+// ============================================================================
+
+// Import authenticated API client and default base URL
 import { apiClient, API_BASE_URL } from './apiClient';
+// Import broker URL builders and validation helpers
 import {
   buildBrokerApiBaseUrl,
   getBrokerBackendDomainUnavailableMessage,
   isBrokerServiceBaseUrl,
 } from './brokerRouting';
+// Import latency-instrumented fetch wrapper
 import { timedFetch } from '../utils/apiLatency';
+// Import lossless numeric login body serializer and validator
 import { loginRequestBody, positiveAccountLogin } from './guestAuthentication';
+// Import local TCP bridge broker switcher so the bridge targets the broker before login
 import { switchTcpBroker } from './broker';
+// Import telemetry helpers to record login/register outcomes without leaking host secrets
 import {
   fingerprintMarketDataHost,
   recordMarketDataEvent,
 } from '../market/marketDataTelemetry';
 
+// Maximum time (8 seconds) allowed for a login HTTP request before aborting
 const AUTH_LOGIN_TIMEOUT_MS = 8000;
 
+// Checks whether an unknown error was caused by an AbortController abort
 const isAbortError = (error: unknown) =>
   error instanceof Error && (
     error.name === 'AbortError' ||
@@ -26,6 +61,7 @@ const isAbortError = (error: unknown) =>
  * accepted. A bare `error` string is used only when no message exists.
  */
 export const extractBackendErrorMessage = (payload: any, fallback: string): string => {
+  // Ordered list of fields where the server may place a human-readable message
   const candidates = [
     payload?.message,
     payload?.detail,
@@ -34,17 +70,20 @@ export const extractBackendErrorMessage = (payload: any, fallback: string): stri
     payload?.error,
   ];
 
+  // Return the first non-empty trimmed string found
   for (const candidate of candidates) {
     if (typeof candidate === 'string' && candidate.trim()) {
       return candidate.trim();
     }
   }
 
+  // Fall back to the caller-supplied default message when no string was found
   return fallback;
 };
 
 /** Machine code of a gateway error body (`error`, or legacy `code`), if any. */
 export const extractBackendErrorCode = (payload: any): string | undefined => {
+  // Check top-level `error`, `code`, or nested `error.code` for UPPER_SNAKE_CASE codes
   for (const candidate of [payload?.error, payload?.code, payload?.error?.code]) {
     if (typeof candidate === 'string' && /^[A-Z][A-Z0-9_]*$/.test(candidate.trim())) {
       return candidate.trim();
@@ -53,6 +92,7 @@ export const extractBackendErrorCode = (payload: any): string | undefined => {
   return undefined;
 };
 
+// Error type thrown when an authentication endpoint returns a non-2xx HTTP response
 export type BackendAuthError = Error & {
   /** HTTP status of the rejected auth request. */
   statusCode?: number;
@@ -60,6 +100,7 @@ export type BackendAuthError = Error & {
   code?: string;
 };
 
+// Builds a `BackendAuthError` with `message`, `statusCode`, and optional machine `code`
 export const createBackendAuthError = (
   payload: unknown,
   status: number,
@@ -91,20 +132,25 @@ export const createBackendAuthError = (
 
 /** POST /auth/login — request body */
 type LoginRequestBase = {
+  // Trader's master or investor password
   password: string;
+  // Exact case-sensitive broker identifier from the broker directory
   broker_id: string;
 };
 
+// Union allowing login by either `username` or numeric/string `login`
 export type LoginRequest = LoginRequestBase & (
   | { username: string; login?: never }
   | { login: number | string; username?: never }
 );
 
+// Options for `loginAPI` specifying the broker's server URL and an optional AbortSignal
 export type LoginRequestOptions = {
   serverUrl?: string;
   signal?: AbortSignal;
 };
 
+// Dedicated error class thrown when the user or caller cancels an in-flight login attempt
 export class LoginRequestAbortedError extends Error {
   public readonly code = 'LOGIN_REQUEST_ABORTED';
 
@@ -114,6 +160,7 @@ export class LoginRequestAbortedError extends Error {
   }
 }
 
+// Type guard checking whether an error is a `LoginRequestAbortedError`
 export const isLoginRequestAbortedError = (
   error: unknown,
 ): error is LoginRequestAbortedError =>
@@ -137,7 +184,9 @@ export interface RegisterRequest {
 
 /** POST /auth/change-password — request body */
 export interface ChangePasswordRequest {
+  // User's existing password for verification
   current_password: string;
+  // New password chosen by the user in the Change Password form
   new_password: string;
 }
 
@@ -190,6 +239,7 @@ export const loginAPI = async (
   credentials: LoginRequest,
   options: LoginRequestOptions = {},
 ): Promise<unknown> => {
+  // Create an internal AbortController that combines caller cancellation and the 8s timeout
   const controller = new AbortController();
   let didCallerAbort = Boolean(options.signal?.aborted);
   const abortFromCaller = () => {
@@ -201,6 +251,7 @@ export const loginAPI = async (
   } else {
     options.signal?.addEventListener('abort', abortFromCaller, { once: true });
   }
+  // Start the 8-second login timeout timer
   const timeout = setTimeout(() => {
     controller.abort();
   }, AUTH_LOGIN_TIMEOUT_MS);
@@ -208,13 +259,17 @@ export const loginAPI = async (
   let response: Response;
   let apiHostFingerprint = 'unresolved';
   try {
+    // Require a valid broker service base URL before sending credentials
     if (!isBrokerServiceBaseUrl(options.serverUrl)) {
       throw new Error(getBrokerBackendDomainUnavailableMessage(credentials.broker_id));
     }
+    // Normalize the broker's `/api/v2` base URL
     const apiBaseUrl = buildBrokerApiBaseUrl(options.serverUrl);
     apiHostFingerprint = fingerprintMarketDataHost(apiBaseUrl);
+    // Point the local TCP bridge at the selected broker before authenticating
     await switchTcpBroker({ brokerId: credentials.broker_id }, controller.signal);
 
+    // Execute the POST /auth/login request (preserving exact 64-bit integer login digits)
     response = await timedFetch(`${apiBaseUrl}/auth/login`, {
       method: 'POST',
       credentials: 'omit',
@@ -233,6 +288,7 @@ export const loginAPI = async (
       source: 'auth',
     });
   } catch (error) {
+    // Distinguish caller cancellation from internal timeout when aborted
     if (controller.signal.aborted || isAbortError(error)) {
       if (didCallerAbort) {
         recordMarketDataEvent('auth_outcome', {
@@ -247,16 +303,19 @@ export const loginAPI = async (
       });
       throw new Error('Login request timed out. Please check your connection and try again.');
     }
+    // Record network/transport failure telemetry and rethrow
     recordMarketDataEvent('auth_outcome', {
       operation: 'login', outcome: 'request_failed', brokerId: credentials.broker_id,
       apiHostFingerprint,
     });
     throw error;
   } finally {
+    // Always clean up timeout and abort listener
     clearTimeout(timeout);
     options.signal?.removeEventListener('abort', abortFromCaller);
   }
 
+  // Handle non-2xx HTTP responses by constructing a structured BackendAuthError
   if (!response.ok) {
     const errorBody = await response.json().catch(() => ({}));
     const error = createBackendAuthError(errorBody, response.status, 'Login failed');
@@ -268,6 +327,7 @@ export const loginAPI = async (
     throw error;
   }
 
+  // Parse the 200 JSON body, throwing a clear error if the gateway returned HTML/invalid JSON
   let payload: unknown;
   try {
     payload = await response.json();
@@ -278,6 +338,7 @@ export const loginAPI = async (
     });
     throw new Error('Login server returned an invalid response. Please try again.');
   }
+  // Record successful login outcome telemetry and return the parsed response
   recordMarketDataEvent('auth_outcome', {
     operation: 'login', outcome: 'accepted', brokerId: credentials.broker_id,
     apiHostFingerprint, status: response.status,
@@ -296,6 +357,7 @@ export const loginAPI = async (
  * @throws Error on 400 (validation) or 409 (email already registered)
  */
 export const registerAPI = async (data: RegisterRequest): Promise<AuthResponse> => {
+  // Post registration payload to `/auth/register`
   const response = await timedFetch(`${API_BASE_URL}/auth/register`, {
     method: 'POST',
     headers: {
@@ -310,6 +372,7 @@ export const registerAPI = async (data: RegisterRequest): Promise<AuthResponse> 
     source: 'register',
   });
 
+  // Extract backend error message and record rejection telemetry on non-2xx status
   if (!response.ok) {
     const errorBody = await response.json().catch(() => ({}));
     recordMarketDataEvent('auth_outcome', {
@@ -319,6 +382,7 @@ export const registerAPI = async (data: RegisterRequest): Promise<AuthResponse> 
     throw new Error(extractBackendErrorMessage(errorBody, 'Registration failed'));
   }
 
+  // Parse response JSON and record acceptance telemetry
   const payload = await response.json() as AuthResponse;
   recordMarketDataEvent('auth_outcome', {
     operation: 'register', outcome: 'accepted', brokerId: data.broker_id,
@@ -338,16 +402,18 @@ export const registerAPI = async (data: RegisterRequest): Promise<AuthResponse> 
  * @throws Error on 400 (validation) or 401 (invalid current password)
  */
 export const changePasswordAPI = async (data: ChangePasswordRequest): Promise<{ message: string }> => {
+  // Send authenticated POST request to `/auth/change-password`
   const response = await apiClient('/auth/change-password', {
     method: 'POST',
     body: JSON.stringify(data),
   });
 
+  // Convert non-2xx responses into a BackendAuthError for the Settings password UI
   if (!response.ok) {
     const errorBody = await response.json().catch(() => ({}));
     throw createBackendAuthError(errorBody, response.status, 'Password change failed');
   }
 
+  // Return the success message object
   return response.json();
 };
-

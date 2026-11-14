@@ -1,34 +1,32 @@
 // =============================================================================
-// FILE: brokerSessionCommitAuthorization.ts
+// FILE: src/services/brokerSessionCommitAuthorization.ts
 //
-// WHAT IT DOES
-// "Permission tickets" for login attempts. When the user taps Login (or
-// Switch account), the app hands out a ticket. Later, when the server has
-// answered and the login wants to be saved, the ticket is checked.
-//
-// RULES
-//   - Only the NEWEST ticket is valid. A new ticket makes all older ones invalid.
-//   - A ticket can be used only ONCE.
-//   - A ticket also stops working if the session changed (logout, switch)
-//     after it was handed out.
-//   - A ticket can be cancelled (for example when the login screen closes).
-//
-// WHY
-// A slow server answer for an OLD login attempt must never replace a newer
-// choice the user made.
+// WHAT THIS FILE DOES:
+//   Implements one-shot "permission tickets" (`BrokerSessionCommitAuthorization`)
+//   for user-initiated login and account-switch attempts:
+//     - `issueBrokerSessionCommitAuthorization(startingSessionEpoch)`: Issues a
+//       new ticket and immediately invalidates any earlier pending ticket.
+//     - `cancelBrokerSessionCommitAuthorization(authorization)`: Invalidates a
+//       still-active ticket (e.g., when a login screen unmounts or is aborted).
+//     - `consumeBrokerSessionCommitAuthorization(authorization, currentSessionEpoch)`:
+//       Verifies at coordinator queue-execution time that `authorization` is
+//       still the latest ticket and that `currentSessionEpoch` matches
+//       `startingSessionEpoch`, then consumes it so it can never be reused.
+//     - `isStaleBrokerSessionCommitError(error)`: Type guard recognizing
+//       `StaleBrokerSessionCommitError`.
 // =============================================================================
 
-// A ticket:
-//   attemptId            = the ticket's number
-//   startingSessionEpoch = the session counter when the ticket was handed out
+// Immutable ticket representing one authorized login or account-switch attempt.
 export type BrokerSessionCommitAuthorization = Readonly<{
+  // Monotonically increasing identifier for this attempt.
   attemptId: number;
+  // Active broker session epoch captured when the user initiated the attempt.
   startingSessionEpoch: number;
 }>;
 
-// The error thrown when an outdated ticket is used. It has a fixed code, so
-// it can be recognised.
+// Typed error thrown when a superseded, cancelled, or epoch-mismatched ticket is consumed.
 export class StaleBrokerSessionCommitError extends Error {
+  // Stable machine-readable error code for cross-module detection.
   public readonly code = 'STALE_BROKER_SESSION_COMMIT';
 
   constructor() {
@@ -37,12 +35,11 @@ export class StaleBrokerSessionCommitError extends Error {
   }
 }
 
-// Ticket number counter (it only goes up).
+// Monotonically increasing sequence counter for issued and consumed tickets.
 let authorizationSequence = 0;
-// The number of the ONE ticket that is valid right now.
+// Identifier of the single currently valid ticket (`0` before any ticket is issued).
 let activeAuthorizationId = 0;
 
-// HAND OUT A TICKET. The new ticket becomes the only valid one.
 /**
  * Authorizes one user-initiated login/switch operation without changing the
  * currently authenticated route. Issuing a newer authorization immediately
@@ -51,31 +48,29 @@ let activeAuthorizationId = 0;
 export const issueBrokerSessionCommitAuthorization = (
   startingSessionEpoch: number,
 ): BrokerSessionCommitAuthorization => {
-  // Next number; it becomes the valid one. A frozen ticket is given back.
+  // Advance the sequence and set the new value as the sole active `attemptId`.
   authorizationSequence += 1;
   activeAuthorizationId = authorizationSequence;
+  // Return the frozen authorization ticket bound to `startingSessionEpoch`.
   return Object.freeze({
     attemptId: activeAuthorizationId,
     startingSessionEpoch,
   });
 };
 
-// CANCEL A TICKET.
 /** Cancels a still-pending authorization, for example when its screen unmounts. */
 export const cancelBrokerSessionCommitAuthorization = (
   authorization: BrokerSessionCommitAuthorization | null | undefined,
 ): void => {
-  // Only the currently valid ticket can be cancelled. Cancelling an older
-  // ticket changes nothing.
+  // Ignore null/undefined tickets or tickets that were already superseded by a newer attempt.
   if (!authorization || authorization.attemptId !== activeAuthorizationId) {
     return;
   }
-  // Move the "valid" number to an unused number, so no ticket is valid now.
+  // Advance `activeAuthorizationId` past `authorization.attemptId` so the cancelled ticket can never be consumed.
   authorizationSequence += 1;
   activeAuthorizationId = authorizationSequence;
 };
 
-// USE A TICKET (when the login's turn comes in the queue).
 /**
  * Consumes an authorization at coordinator execution time. Both the newest
  * user attempt and the session generation that existed when it started must
@@ -85,8 +80,7 @@ export const consumeBrokerSessionCommitAuthorization = (
   authorization: BrokerSessionCommitAuthorization,
   currentSessionEpoch: number,
 ): void => {
-  // The ticket must be the valid one AND the session counter must be
-  // unchanged. Otherwise: error.
+  // Reject if a newer attempt was issued/cancelled or if the active session epoch changed since the attempt began.
   if (
     authorization.attemptId !== activeAuthorizationId ||
     authorization.startingSessionEpoch !== currentSessionEpoch
@@ -94,14 +88,12 @@ export const consumeBrokerSessionCommitAuthorization = (
     throw new StaleBrokerSessionCommitError();
   }
 
-  // Success: move the "valid" number on, so the same ticket can not be used
-  // a second time.
+  // Advance `activeAuthorizationId` so this ticket cannot be consumed a second time.
   authorizationSequence += 1;
   activeAuthorizationId = authorizationSequence;
 };
 
-// Is this error the "outdated ticket" error? It is also recognised by its
-// code (useful when the error object was copied).
+// Type guard that checks whether `error` is a `StaleBrokerSessionCommitError` instance or carries its `code`.
 export const isStaleBrokerSessionCommitError = (
   error: unknown,
 ): error is StaleBrokerSessionCommitError =>
@@ -112,7 +104,7 @@ export const isStaleBrokerSessionCommitError = (
     (error as { code?: unknown }).code === 'STALE_BROKER_SESSION_COMMIT'
   );
 
-// For tests only: reset both counters.
+// Test-only helper that resets the module-level authorization sequence counters back to zero.
 export const __resetBrokerSessionCommitAuthorizationForTests = (): void => {
   authorizationSequence = 0;
   activeAuthorizationId = 0;

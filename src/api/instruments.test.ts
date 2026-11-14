@@ -1,55 +1,81 @@
+// ============================================================================
+// FILE: src/api/instruments.test.ts
+// PURPOSE: Unit and source-contract tests for `src/api/instrumentMeta.ts` and
+//          `src/api/instruments.ts` verifying field alias normalization,
+//          Contract v3 compatibility, exact symbol identity matching (without
+//          suffix aliasing), and the `/instruments` catalog-only lookup rule.
+// NOTE: This is a test file and does not directly interact with the UI.
+// ============================================================================
+
+// Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+// Import readFileSync to verify source-level contracts in `src/api/instruments.ts`.
 import { readFileSync } from 'node:fs';
+// Import resolve to construct absolute file paths.
 import { resolve } from 'node:path';
+// Import the built-in Node test runner.
 import test from 'node:test';
 
+// Import instrument metadata normalization and lookup functions under test.
 import {
   findInstrumentMetaInCatalogPayload,
   getCachedInstrumentMeta,
   normalizeInstrumentMetaPayload,
   primeInstrumentMetaCacheFromCatalogPayload,
 } from './instrumentMeta.ts';
+// Import point-from-digits helper for direct unit verification.
 import { derivePointFromDigits } from '../utils/pricePoint';
 
+// Verify that various backend digit field names (`Digits`, `pricePrecision`, `symbol_digits`, `quoteDigits`) normalize to `digits`.
 test('normalizeInstrumentMetaPayload reads backend digit fields', () => {
+  // PascalCase `Symbol` and `Digits` string should normalize `digits: 2` and derive `point: 0.01`.
   assert.deepEqual(
     normalizeInstrumentMetaPayload({ Symbol: 'BTCUSD', Digits: '2' }),
     { Symbol: 'BTCUSD', Digits: '2', symbol: 'BTCUSD', digits: 2, point: 0.01, stopsLevel: '0' },
   );
 
+  // camelCase `pricePrecision` should normalize to `digits: 4`.
   assert.equal(
     normalizeInstrumentMetaPayload({ symbol: 'ETHUSD', pricePrecision: 4 }).digits,
     4,
   );
 
+  // snake_case `symbol_digits` string should normalize to `digits: 5`.
   assert.equal(
     normalizeInstrumentMetaPayload({ symbol: 'GBPUSD', symbol_digits: '5' }).digits,
     5,
   );
 
+  // camelCase `quoteDigits` string should normalize to `digits: 5`.
   assert.equal(
     normalizeInstrumentMetaPayload({ symbol: 'GBPUSD', quoteDigits: '5' }).digits,
     5,
   );
 });
 
+// Verify that `digits` can be derived from `point` or `tick_size` when explicit `digits` is absent,
+// while explicit `digits` always takes precedence over `tickSize`.
 test('normalizeInstrumentMetaPayload derives digits from backend point and tick size metadata', () => {
+  // Derive `digits: 2` and `tickSize: 0.01` from `point: '0.01'`.
   assert.deepEqual(
     normalizeInstrumentMetaPayload({ symbol: 'XAUUSD', point: '0.01' }),
     { symbol: 'XAUUSD', point: 0.01, tickSize: 0.01, digits: 2, stopsLevel: '0' },
   );
 
+  // Derive `digits: 5` from `tick_size: '0.00001'`.
   assert.deepEqual(
     normalizeInstrumentMetaPayload({ symbol: 'EURUSD', tick_size: '0.00001' }),
     { symbol: 'EURUSD', tick_size: '0.00001', tickSize: 0.00001, digits: 5, stopsLevel: '0' },
   );
 
+  // Explicit `digits: 2` wins over a smaller `tickSize`.
   assert.equal(
     normalizeInstrumentMetaPayload({ symbol: 'BTCUSD', digits: 2, tickSize: 0.00000001 }).digits,
     2,
   );
 });
 
+// Verify that snake_case `tick_value`, `contract_size`, and `tick_size` map to camelCase DTO fields.
 test('normalizeInstrumentMetaPayload maps backend tick value and contract size aliases', () => {
   assert.deepEqual(
     normalizeInstrumentMetaPayload({
@@ -72,6 +98,7 @@ test('normalizeInstrumentMetaPayload maps backend tick value and contract size a
   );
 });
 
+// Verify that all broker field aliases used by the Specification screen map accurately onto `InstrumentMetaDTO`.
 test('normalizeInstrumentMetaPayload maps specification screen broker aliases', () => {
   const meta = normalizeInstrumentMetaPayload({
     symbol: 'BTCUSDm',
@@ -92,6 +119,7 @@ test('normalizeInstrumentMetaPayload maps specification screen broker aliases', 
     chart_mode: 'By Bid',
   });
 
+  // Verify every normalized property matches expected types and values.
   assert.equal(meta.minVolume, 0.01);
   assert.equal(meta.maxVolume, 50);
   assert.equal(meta.stepVolume, 0.01);
@@ -109,6 +137,8 @@ test('normalizeInstrumentMetaPayload maps specification screen broker aliases', 
   assert.equal(meta.chartMode, 'By Bid');
 });
 
+// Verify that priming the cache for `BTCUSDm` allows exact and case-insensitive lookup for `BTCUSDm`,
+// but does not alias it to suffixless `BTCUSD`.
 test('instrument catalog payload primes metadata only for the exact broker instrument', () => {
   primeInstrumentMetaCacheFromCatalogPayload({
     instruments: [
@@ -121,6 +151,7 @@ test('instrument catalog payload primes metadata only for the exact broker instr
   assert.equal(getCachedInstrumentMeta('BTCUSD'), undefined);
 });
 
+// Verify that `findInstrumentMetaInCatalogPayload` matches exact/case-insensitive symbols without stripping broker suffixes.
 test('instrument catalog lookup resolves exact identity keys without suffix aliasing', () => {
   const payload = {
     data: {
@@ -145,6 +176,7 @@ const CONTRACT_V3_INSTRUMENTS = [{
   profit_currency: 'USD', currency_profit: 'USD', created_at: 1789659971,
 }];
 
+// Verify Contract v3 instrument rows derive `point` from `digits`, `stopsLevel: '0'`, and `baseCurrency` from `margin_currency`.
 test('contract v3 instrument rows derive point, stops_level and base_currency and keep swaps absent', () => {
   const meta = findInstrumentMetaInCatalogPayload(CONTRACT_V3_INSTRUMENTS, 'EURUSD');
   assert.ok(meta);
@@ -159,6 +191,7 @@ test('contract v3 instrument rows derive point, stops_level and base_currency an
   assert.equal(meta.swapShort, undefined);
 });
 
+// Verify that `point` is derived from broker `digits` (10^-digits) independently of `tick_size`.
 test('point uses broker digits independently of the trading tick size', () => {
   assert.equal(normalizeInstrumentMetaPayload({ symbol: 'XAUUSD', digits: 2, tick_size: 0 }).point, 0.01);
   assert.equal(normalizeInstrumentMetaPayload({ symbol: 'USDJPY', digits: 3 }).point, 0.001);
@@ -171,6 +204,7 @@ test('point uses broker digits independently of the trading tick size', () => {
   assert.equal(derivePointFromDigits(undefined), undefined);
 });
 
+// Verify that `src/api/instruments.ts` never calls a per-symbol `/instruments/{symbol}` route and uses `/instruments` + cache instead.
 test('fetchInstrumentMeta never requests /instruments/{symbol}; it looks up the cached catalog', () => {
   const source = readFileSync(resolve(process.cwd(), 'src/api/instruments.ts'), 'utf8');
   assert.doesNotMatch(source, /\/instruments\/\$\{/);

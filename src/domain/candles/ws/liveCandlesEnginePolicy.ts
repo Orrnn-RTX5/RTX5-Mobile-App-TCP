@@ -7,9 +7,9 @@
  *   A "policy" is a set of small yes/no rules. This file holds the rules of
  *   the live candle engine (the part of the app that keeps the candle lists
  *   of the chart up to date). The rules answer questions like:
- *     1. Where does the newest (still growing) candle come from: is it built
- *        on the phone from live quote prices, or does the server send it
- *        ready-made?
+ *     1. May candle messages from the server be used for the live candles,
+ *        next to the candles that the phone builds itself from live quote
+ *        prices?
  *     2. When the chart starts, should it show the candles saved on the
  *        phone from last time?
  *     3. Which list of candles should the chart show right now: the history
@@ -23,8 +23,8 @@
  *
  * WHO USES THIS FILE
  *   - src/api/ws/quotesSocket/tickProcessor.ts : asks if candle messages from
- *     the server may be used, or if the active candle must be built from
- *     quote prices.
+ *     the server may be used. It does NOT ask this before it builds the
+ *     active candle from quote prices: that always happens, in both modes.
  *   - The other helpers are checked by the tests in tests/candle-engine and
  *     by liveCandlesEnginePolicy.test.ts.
  *
@@ -38,8 +38,13 @@
  *                    slot).
  *   - series       : a list of candles in time order.
  *   - quote        : a live price of a market (bid and ask).
- *   - quote mode   : the newest candle is built on the phone from quote prices.
- *   - server mode  : the server sends the newest candle ready-made.
+ *   - quote mode   : the candles are built on the phone from quote prices.
+ *                    Only the plain candle frames of the price feed are
+ *                    joined in.
+ *   - server mode  : the same, and every other candle message of the server
+ *                    is joined in too. The phone still builds its own candles:
+ *                    a mode never turns that off, because without it a
+ *                    finished candle is lost when the server sends none.
  *   - environment variable : a setting that is fixed when the app is built
  *                    (for example in a release build). It is always text.
  *   - fail-closed  : when in doubt, choose the safe option (here: quote mode).
@@ -61,14 +66,16 @@ export type MinimalEngineCandle = {
   time: number;
 };
 
-// Where the newest candle comes from: built from quote prices, or sent by the
-// server.
+// The candle source mode: only quote-built candles (quote), or quote-built
+// candles plus every candle message of the server (server).
 export type ActiveCandleSourceMode = 'quote' | 'server';
 
 // ----------------------------------------------------------------------------
 // SECTION 2: WHERE DO LIVE CANDLES COME FROM?
 // The default is quote mode. Server mode is used only when a release build
 // asks for it AND says that the server candles were proven to be correct.
+// In both modes the phone builds the candles from quote prices. The mode only
+// decides which candle messages of the server are joined in as well.
 // ----------------------------------------------------------------------------
 
 // The texts that count as "yes" in a build setting.
@@ -111,13 +118,13 @@ export const getActiveCandleSourceMode = (): ActiveCandleSourceMode => {
 
   // Server mode needs BOTH the request and the proof. In every other case the
   // safe choice, quote mode, is used.
-  // V2 is deliberately fail-closed: quotes build the active candle unless a
-  // release explicitly requests server candles and records that the broker
+  // V2 is deliberately fail-closed: only quote-built candles are used unless
+  // a release explicitly requests server candles and records that the broker
   // candle contract has been proven compatible.
   return serverModeRequested && serverContractProven ? 'server' : 'quote';
 };
 
-// True only in server mode: the live candle should come from the server.
+// True only in server mode: candle messages from the server are used too.
 export const shouldUseServerCandleStream = (): boolean =>
   getActiveCandleSourceMode() === 'server';
 

@@ -1,7 +1,17 @@
+// ============================================================================
+// FILE: src/query/coalescedSessionRefresh.test.ts
+// PURPOSE: Unit tests for `createCoalescedSessionRefreshScheduler`. Verifies
+//          that burst refresh requests collapse into a single execution,
+//          requests arriving mid-flight schedule at most one trailing refresh,
+//          different owners/namespaces stay isolated, cancellation aborts
+//          pending timers, and rejected refreshes do not wedge future batches.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createCoalescedSessionRefreshScheduler } from './coalescedSessionRefresh.ts';
 
+// Helper that polls `condition()` every 1ms until it becomes true or `timeoutMs` elapses.
 const waitUntil = async (condition: () => boolean, timeoutMs = 1_000) => {
   const startedAt = Date.now();
   while (!condition()) {
@@ -12,6 +22,7 @@ const waitUntil = async (condition: () => boolean, timeoutMs = 1_000) => {
   }
 };
 
+// Verify that 50 synchronous `schedule` calls for the same owner + namespace coalesce into 1 execution.
 test('50 refresh requests in one burst collapse into one refresh', async () => {
   const scheduler = createCoalescedSessionRefreshScheduler(0);
   const owner = {};
@@ -28,6 +39,7 @@ test('50 refresh requests in one burst collapse into one refresh', async () => {
   assert.equal(refreshCalls, 1);
 });
 
+// Verify that 50 requests arriving while the first refresh is still in flight produce exactly 1 trailing refresh.
 test('requests arriving during a refresh produce only one trailing refresh', async () => {
   const scheduler = createCoalescedSessionRefreshScheduler(0);
   const owner = {};
@@ -37,18 +49,21 @@ test('requests arriving during a refresh produce only one trailing refresh', asy
     releaseFirst = resolve;
   });
 
+  // Start the first refresh and hold it open on `firstGate`.
   scheduler.schedule(owner, 'session-a', async () => {
     refreshCalls += 1;
     await firstGate;
   });
   await waitUntil(() => refreshCalls === 1);
 
+  // Enqueue 50 more requests while the first refresh is in flight.
   for (let index = 0; index < 50; index += 1) {
     scheduler.schedule(owner, 'session-a', () => {
       refreshCalls += 1;
     });
   }
   assert.equal(refreshCalls, 1);
+  // Release the first refresh and confirm exactly one trailing refresh runs.
   releaseFirst();
 
   await waitUntil(() => refreshCalls === 2);
@@ -56,6 +71,7 @@ test('requests arriving during a refresh produce only one trailing refresh', asy
   assert.equal(refreshCalls, 2);
 });
 
+// Verify that distinct `(owner, namespace)` pairs each run their own independent refresh task.
 test('different owners and namespaces never share a refresh batch', async () => {
   const scheduler = createCoalescedSessionRefreshScheduler(0);
   const ownerA = {};
@@ -70,6 +86,7 @@ test('different owners and namespaces never share a refresh batch', async () => 
   assert.deepEqual([...calls].sort(), ['a', 'b', 'c']);
 });
 
+// Verify that `cancel(owner, namespace)` clears the pending timer before the refresh callback fires.
 test('cancel removes a pending refresh before it can run', async () => {
   const scheduler = createCoalescedSessionRefreshScheduler(5);
   const owner = {};
@@ -84,6 +101,7 @@ test('cancel removes a pending refresh before it can run', async () => {
   assert.equal(refreshCalls, 0);
 });
 
+// Verify that a throwing refresh task invokes `onError` and clears `inFlight` so subsequent schedules still run.
 test('a rejected refresh is contained and a later batch can still run', async () => {
   const scheduler = createCoalescedSessionRefreshScheduler(0);
   const owner = {};

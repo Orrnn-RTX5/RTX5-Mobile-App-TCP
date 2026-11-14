@@ -24,37 +24,60 @@ import type { Position } from '../positions/index.ts';
 import type { PlaceOrderResponse } from './types.ts';
 // The three functions that are being tested.
 import {
+  // Checks whether a positions list agrees with a batch of order outcomes.
   hasMarketPositionReconciliationBatchConverged,
+  // Checks whether a positions list agrees with a single order outcome.
   hasMarketPositionReconciliationConverged,
+  // Polls and commits the positions list once it converges with order outcomes.
   reconcileMarketOrderPositions,
 } from './marketPositionReconciliation.ts';
 
 // Helper: build a fake open position with the given ticket and volume. All other values are fixed.
 const position = (ticket: number, volume = 0.1): Position => ({
+  // Position ticket ID.
   ticket,
+  // Fake account login number.
   account_login: 10,
+  // Fixed instrument symbol.
   symbol: 'EURUSD',
+  // Fixed buy direction.
   side: 'buy',
+  // Position size in lots.
   volume,
+  // Fixed entry price.
   price_open: 1.1,
+  // Fixed current market price.
   price_current: 1.1,
+  // Zero floating profit and swap.
   profit: 0,
+  // Zero swap fee.
   swap: 0,
+  // Fixed creation timestamp.
   time_create: 1,
+  // Fixed update timestamp.
   time_update: 1,
 });
 
 // Helper: build a fake order answer with the given action ("opened", "closed" and so on) and
 // position ticket.
 const response = (action: string, ticket = 55): PlaceOrderResponse => ({
+  // Fixed order ticket ID.
   order_ticket: 54,
+  // Position ticket ID affected by the order.
   position_ticket: ticket,
+  // Fixed execution fill price.
   price: 1.1,
+  // Filled status.
   status: 'filled',
+  // Fixed execution timestamp.
   time: 1,
+  // Position lifecycle action ("opened", "closed", "increased", etc.).
   action,
+  // Fixed instrument symbol.
   symbol: 'EURUSD',
+  // Fixed buy side.
   side: 'buy',
+  // Fixed order volume.
   volume: 0.1,
 });
 

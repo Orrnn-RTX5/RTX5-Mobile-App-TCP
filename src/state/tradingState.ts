@@ -1,6 +1,21 @@
-/**
- * Core module: tradingState.ts
- */
+// ============================================================================
+// FILE: src/state/tradingState.ts
+// WHAT THIS FILE DOES:
+//   Defines the global `useTradingState` Zustand store holding real-time symbol
+//   quotes (`quotes`), tick counter (`tickCount`), account summary snapshot
+//   (`account`), and canonical chart-ready candlestick series (`candles`), along
+//   with session teardown and feed-interruption helpers.
+//
+// WHAT THIS DOES IN THE UI:
+//   - Drives the Market Watch / Quotes screen rows: live Bid & Ask prices,
+//     up/down tick color flashes via `prevBid`/`prevAsk`, spread in points,
+//     decimal formatting via `digits`, live volume display, and disabled/stale
+//     execution indicators when the feed is interrupted.
+//   - Drives the Chart screen's immediate candlestick render on mount/remount
+//     from `candles["SYMBOL.TIMEFRAME"]`.
+//   - Drives legacy/summary account balance, equity, margin, and floating PnL
+//     consumers via `account`.
+// ============================================================================
 
 import { create } from 'zustand';
 import type { QuoteItem } from '../domain/tradingModels';
@@ -15,20 +30,24 @@ import { hasQuotePriceChange } from '../utils/quotePriceChange';
 import { calculateQuoteSpreadPoints, resolveQuoteDisplayDigits } from '../utils/quoteSpread';
 import { resolveBackendQuoteVolume } from '../utils/quoteVolume';
 
+// Bounds the number of cached `Symbol.Timeframe` candle arrays in memory to `MAX_CANDLE_CACHE_ENTRIES`, keeping `activeKey` and the newest entries.
 const trimCandleCacheEntries = (
   entries: Record<string, Candle[]>,
   activeKey: string,
 ): Record<string, Candle[]> => {
+  // Look up the newly written active series; if missing or cache size is within budget, return as-is.
   const activeEntry = entries[activeKey];
   if (!activeEntry || Object.keys(entries).length <= MAX_CANDLE_CACHE_ENTRIES) {
     return entries;
   }
 
+  // Separate all entries other than `activeKey` and keep only the most recent `MAX_CANDLE_CACHE_ENTRIES - 1` entries.
   const olderEntries = Object.entries(entries).filter(([key]) => key !== activeKey);
   const keepOlderEntries = olderEntries.slice(
     Math.max(0, olderEntries.length - (MAX_CANDLE_CACHE_ENTRIES - 1)),
   );
 
+  // Reconstruct the bounded cache object with `activeKey` placed at the end (most recently used).
   return Object.fromEntries([...keepOlderEntries, [activeKey, activeEntry]]);
 };
 
@@ -38,21 +57,21 @@ export type { Candle };
 
 /** High-level overview of the trading account's equity and margin usage. */
 export type AccountSummary = {
-  /** Unrealized profit or loss across all open positions */
+  /** UI: Unrealized profit or loss across all open positions */
   floating: number;
-  /** Base currency code for the account (e.g., 'USD', 'EUR') */
+  /** UI: Base currency code for the account (e.g., 'USD', 'EUR') */
   currency: string;
-  /** Settled cash balance excluding open positions */
+  /** UI: Settled cash balance excluding open positions */
   balance: number;
-  /** Total value of the account (balance + floating PnL) */
+  /** UI: Total value of the account (balance + floating PnL) */
   equity: number;
-  /** Margin funds locked by open positions */
+  /** UI: Margin funds locked by open positions */
   margin: number;
-  /** Available margin funds for opening new positions */
+  /** UI: Available margin funds for opening new positions */
   freeMargin: number;
-  /** Margin health indicator (equity / margin * 100) */
+  /** UI: Margin health indicator (equity / margin * 100) */
   marginLevel: number;
-  /** Optional credit or bonus funds provided by the broker */
+  /** UI: Optional credit or bonus funds provided by the broker */
   credit?: number;
 };
 
@@ -61,25 +80,25 @@ export type AccountSummary = {
  * and generic account summaries.
  */
 type TradingState = {
-  /** Dictionary of live quotes keyed by symbol (e.g., 'EURUSD') */
+  /** UI: Dictionary of live quotes keyed by normalized symbol (e.g., 'EURUSD') rendered in Quotes & Order screens */
   quotes: Record<string, QuoteItem>;
-  /** Primitive counter — increments on every live tick for reliable React 19 re-renders */
+  /** UI: Primitive counter — increments on every live price-changing tick for reliable React 19 re-renders */
   tickCount: number; 
-  /** Current account summary snapshot */
+  /** UI: Current account summary snapshot */
   account: AccountSummary | null;
   /**
-   * Canonical chart-visible candle cache keyed by "Symbol.Timeframe" e.g. "EURUSD.H1".
+   * UI: Canonical chart-visible candle cache keyed by "Symbol.Timeframe" e.g. "EURUSD.H1".
    * This must remain the healed/merged series the chart can safely render on remount,
    * not a raw REST-history-only buffer.
    */
   candles: Record<string, Candle[]>; 
 
-  /** Updates or merges quote data for a specific symbol */
+  /** UI: Updates or merges live quote data for a specific symbol */
   setQuote: (symbol: string, data: Partial<QuoteItem>) => void;
-  /** Updates the overall account summary */
+  /** UI: Updates the overall account summary if any field changed */
   setAccount: (data: Partial<AccountSummary>) => void;
   /**
-   * Low-level cache write for canonical candle series only.
+   * UI: Low-level cache write for canonical candle series only.
    * Raw history snapshots should be routed through `state/candleCache.ts`.
    */
   setCandleHistory: (symbol: string, timeframe: string, history: Candle[]) => void;
@@ -90,31 +109,40 @@ type TradingState = {
 };
 
 
+// UI: Global reactive market-data store consumed by Quotes, Chart, and Trade screens.
 export const useTradingState = create<TradingState>((set) => ({
   quotes: {},
   tickCount: 0,
   account: null,
   candles: {},
 
+  // UI: Merges an incoming WebSocket or REST quote tick into `state.quotes[normalizedSymbol]`.
   setQuote: (symbol, data) =>
     set((state) => {
+      // Normalize symbol name (trim + uppercase); ignore empty symbols.
       const normalizedSymbol = normalizeSymbol(symbol);
       if (!normalizedSymbol) {
         return state;
       }
 
+      // Look up any existing quote entry for this symbol.
       const existing = state.quotes[normalizedSymbol];
+      // Normalize the upstream broker/feed tick timestamp into epoch milliseconds.
       const feedTickAt = normalizeTimestampToMs(
         data.feedTickAt ?? data.lastTickAt ?? (data as Record<string, unknown>).timestamp ?? (data as Record<string, unknown>).time ?? (data as Record<string, unknown>).t,
       );
+      // Resolve local receipt timestamp in epoch milliseconds.
       const lastReceivedAt =
         normalizeTimestampToMs(data.lastReceivedAt ?? (data as Record<string, unknown>).receivedAt) ??
         (Number.isFinite(data.bid) && Number.isFinite(data.ask) ? Date.now() : existing?.lastReceivedAt);
+      // Check whether either `bid` or `ask` actually changed compared to `existing`.
       const priceChanged = hasQuotePriceChange(existing, data);
+      // Update `lastPriceChangedAt` only when a price change occurred; otherwise keep the previous timestamp.
       const lastPriceChangedAt = priceChanged
         ? lastReceivedAt
         : existing?.lastPriceChangedAt;
 
+      // Branch 1: First time seeing this symbol in the store.
       if (!existing) {
         const bid = Number(data.bid);
         const ask = Number(data.ask);
@@ -123,11 +151,13 @@ export const useTradingState = create<TradingState>((set) => ({
           return state;
         }
 
+        // Resolve display decimal precision (`digits`) and backend tick volume.
         const digits = resolveQuoteDisplayDigits(normalizedSymbol, bid, data.digits, data.point);
         const volume = resolveBackendQuoteVolume({ incoming: data.volume });
         const lastTickAt =
           feedTickAt ??
           (Number.isFinite(data.bid) && Number.isFinite(data.ask) ? Date.now() : undefined);
+        // Construct the initial `QuoteItem` record.
         const newQuote = {
           ...data,
           symbol: normalizedSymbol,
@@ -148,6 +178,7 @@ export const useTradingState = create<TradingState>((set) => ({
           newQuote.volumeSource = 'backend';
         }
         
+        // UI: Compute integer spread in points for display in the Quotes row.
         const spread = calculateQuoteSpreadPoints(newQuote.bid, newQuote.ask, digits);
         if (spread !== undefined) {
           newQuote.spread = spread;
@@ -162,23 +193,28 @@ export const useTradingState = create<TradingState>((set) => ({
         };
       }
       
+      // Branch 2: Updating an existing quote entry.
       // Because they send identical bids/asks over WS often without changing ticks, compute delta:
       const incomingBid = data.bid;
       const incomingAsk = data.ask;
       
+      // UI: Preserve the prior distinct `bid` and `ask` in `prevBid`/`prevAsk` so the UI can color-code uptick (blue/green) vs. downtick (red).
       const prevBidState = Number.isFinite(incomingBid) && incomingBid !== existing.bid ? existing.bid : existing.prevBid;
       const prevAskState = Number.isFinite(incomingAsk) && incomingAsk !== existing.ask ? existing.ask : existing.prevAsk;
 
+      // Resolve updated display decimal precision (`digits`) preferring incoming backend digits.
       const digits = resolveQuoteDisplayDigits(
         normalizedSymbol,
         data.bid ?? existing.bid,
         data.digits ?? existing.digits,
         data.point ?? existing.point,
       );
+      // Resolve backend volume, retaining previous backend volume when omitted on a partial tick.
       const volume = resolveBackendQuoteVolume({ incoming: data.volume, previous: existing });
       const lastTickAt =
         feedTickAt ??
         (Number.isFinite(data.bid) && Number.isFinite(data.ask) ? Date.now() : existing.lastTickAt);
+      // UI: Recompute integer spread in points from the latest bid/ask/digits.
       const spread =
         calculateQuoteSpreadPoints(data.bid ?? existing.bid, data.ask ?? existing.ask, digits) ??
         existing.spread;
@@ -216,6 +252,7 @@ export const useTradingState = create<TradingState>((set) => ({
       };
     }),
 
+  // UI: Merges partial account summary fields, returning the existing state reference if every supplied field is unchanged.
   setAccount: (data) =>
     set((state) => {
       if (state.account && (Object.keys(data) as Array<keyof AccountSummary>)
@@ -223,6 +260,7 @@ export const useTradingState = create<TradingState>((set) => ({
       return { account: state.account ? { ...state.account, ...data } : (data as AccountSummary) };
     }),
 
+  // UI: Sanitizes, truncates to `MAX_CANDLE_SERIES_LENGTH`, and stores a canonical candle series for `SYMBOL.TIMEFRAME`.
   setCandleHistory: (symbol, timeframe, history) =>
     set((state) => {
       const normalizedSymbol = normalizeSymbol(symbol);
@@ -231,23 +269,28 @@ export const useTradingState = create<TradingState>((set) => ({
         return state;
       }
       const key = `${normalizedSymbol}.${normalizedTimeframe}`;
+      // Sanitize candles for chart rendering and cap series length.
       const normalizedHistory = sanitizeCandlesForChart(history).slice(-MAX_CANDLE_SERIES_LENGTH);
+      // Move `key` to the newest insertion position in `nextCandles`.
       const nextCandles: Record<string, Candle[]> = {
         ...Object.fromEntries(Object.entries(state.candles).filter(([entryKey]) => entryKey !== key)),
         [key]: normalizedHistory,
       };
 
+      // Trim oldest cached symbol/timeframe entries if over `MAX_CANDLE_CACHE_ENTRIES`.
       return {
         candles: trimCandleCacheEntries(nextCandles, key),
       };
     }),
 
+  // Clears live quotes and tick counter without discarding cached candles or account summary.
   resetQuoteMarketData: () =>
     set({
       quotes: {},
       tickCount: 0,
     }),
 
+  // Atomically resets all quotes, candles, account summary, and tick counter on logout/account switch.
   resetSessionMarketData: () =>
     set({
       quotes: {},
@@ -268,12 +311,17 @@ export const resetQuoteMarketData = (): void => {
   useTradingState.getState().resetQuoteMarketData();
 };
 
-/** Retain display prices while denying execution until the next valid feed update. */
+/**
+ * UI: Retain display prices while denying execution (`stale: true, tradable: false, degraded: true`)
+ * until the next valid feed update arrives.
+ */
 export const markQuoteMarketDataUnavailable = (symbol?: string): void => {
+  // Normalize optional target symbol filter; `undefined` targets all cached quotes.
   const key = symbol === undefined ? undefined : normalizeSymbol(symbol);
   useTradingState.setState(state => {
     let changed = false;
     const quotes = Object.fromEntries(Object.entries(state.quotes).map(([candidate, quote]) => {
+      // Leave quotes for other symbols or quotes already marked stale/non-tradable/degraded untouched.
       if ((key !== undefined && normalizeSymbol(candidate) !== key) ||
           (quote.stale === true && quote.tradable === false && quote.degraded === true)) {
         return [candidate, quote];
@@ -281,6 +329,7 @@ export const markQuoteMarketDataUnavailable = (symbol?: string): void => {
       changed = true;
       return [candidate, { ...quote, stale: true, tradable: false, degraded: true }];
     }));
+    // Avoid notifying subscribers if no quote entry actually changed.
     return changed ? { quotes } : state;
   });
 };

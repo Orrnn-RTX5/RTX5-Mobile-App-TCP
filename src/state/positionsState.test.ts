@@ -1,6 +1,34 @@
+// ============================================================================
+// FILE: src/state/positionsState.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES:
+//   Unit tests for `buildMergedPositions`, `buildOpenPositionsCacheSignature`,
+//   `dedupePositionsById`, `hasPositionPresenceConverged`,
+//   `isTerminalPositionUpdate`, and `shouldClearPositionsForLoginSwitch` in
+//   `src/state/positionsState.helpers.ts`.
+//   Verifies that:
+//     1. Updating 1 position in a 200-row ledger preserves object references
+//        for all 199 unchanged rows, and an identical snapshot preserves the
+//        outer array reference.
+//     2. Indexed merging preserves first-duplicate lookup, exact ticket string
+//        identity, and stable ordering across equal timestamps.
+//     3. `buildOpenPositionsCacheSignature` ignores live `currentPrice` and
+//        `pnl` ticks, while changing on volume, SL/TP, or ticket additions/removals.
+//     4. Authoritative snapshots drop closed positions while preserving recent
+//        unconfirmed optimistic positions (`clientCreatedAt`).
+//     5. Once an optimistic position is confirmed by a full snapshot, its
+//        `clientCreatedAt` marker is cleared so a later close/SL/TP hit removes it.
+//     6. Incremental WebSocket batches (`preserveMissingExisting: true`) retain
+//        `clientCreatedAt` and other symbols' rows while evicting terminal rows.
+// ============================================================================
+
+// Strict assertion helpers from Node's built-in `assert` module.
 import assert from 'node:assert/strict';
+// Built-in Node.js test runner.
 import test from 'node:test';
 
+// Import position ledger helpers under test.
 import {
   buildOpenPositionsCacheSignature,
   buildMergedPositions,
@@ -10,6 +38,7 @@ import {
   shouldClearPositionsForLoginSwitch,
 } from './positionsState.helpers.ts';
 
+// Baseline `PositionItem` fixture used across tests.
 const cachedPositionFixture = {
   id: '9101',
   symbol: 'EURUSD',
@@ -25,21 +54,26 @@ const cachedPositionFixture = {
   tp: 1.16,
 };
 
+// Test 1: Identical snapshots return the exact same array reference, and single-row updates preserve all other row references.
 test('a changed position preserves unchanged row references and identical snapshots preserve the ledger', () => {
   const dtos = Array.from({ length: 200 }, (_, index) => ({
     ...cachedPositionFixture, id: String(10000 + index), profit: 1.25,
   }));
   const current = buildMergedPositions([], dtos);
+  // Merging identical DTOs returns the exact `current` array reference.
   assert.equal(buildMergedPositions(current, dtos), current);
+  // Modify only index 50 (`profit: 9`).
   const changed = buildMergedPositions(current, dtos.map((dto, index) => index === 50 ? { ...dto, profit: 9 } : dto));
   assert.notEqual(changed, current);
   assert.equal(changed[50].pnl, 8.75);
+  // Every index except 50 retains its exact object reference.
   for (let index = 0; index < current.length; index++) {
     if (index === 50) assert.notEqual(changed[index], current[index]);
     else assert.equal(changed[index], current[index], `unchanged ticket ${current[index].id}`);
   }
 });
 
+// Test 2: Indexed lookup matches the first duplicate row, preserves exact `id` whitespace, and sorts equal `openTime` stably.
 test('indexed merge preserves first duplicate lookup, exact ticket spelling and stable equal-time order', () => {
   const first = { ...cachedPositionFixture, id: ' 9101 ', sl: 1.2 };
   const second = { ...first, sl: 1.3 };
@@ -52,6 +86,7 @@ test('indexed merge preserves first duplicate lookup, exact ticket spelling and 
   assert.equal(merged[0].currentPrice, 1.15);
 });
 
+// Test 3: `buildOpenPositionsCacheSignature` is invariant when only `currentPrice` and `pnl` change.
 test('open-position cache signature ignores price and PnL-only websocket ticks', () => {
   const before = buildOpenPositionsCacheSignature([cachedPositionFixture]);
   const after = buildOpenPositionsCacheSignature([
@@ -65,6 +100,7 @@ test('open-position cache signature ignores price and PnL-only websocket ticks',
   assert.equal(after, before);
 });
 
+// Test 4: `buildOpenPositionsCacheSignature` changes when volume, SL, TP, or ticket count changes.
 test('open-position cache signature changes for open, close, size, and SL/TP ledger updates', () => {
   const initial = buildOpenPositionsCacheSignature([cachedPositionFixture]);
 
@@ -90,12 +126,14 @@ test('open-position cache signature changes for open, close, size, and SL/TP led
   assert.notEqual(buildOpenPositionsCacheSignature([]), initial);
 });
 
+// Test 5: `shouldClearPositionsForLoginSwitch` returns `true` only when switching between two distinct non-null logins.
 test('shouldClearPositionsForLoginSwitch only clears when the account really changed', () => {
   assert.equal(shouldClearPositionsForLoginSwitch(null, '2001'), false);
   assert.equal(shouldClearPositionsForLoginSwitch('2001', '2001'), false);
   assert.equal(shouldClearPositionsForLoginSwitch('2001', '2002'), true);
 });
 
+// Test 6: Authoritative snapshots remove non-optimistic positions that are missing from `dtos`.
 test('buildMergedPositions replaces missing positions from a fresh snapshot so closed trades disappear', () => {
   const merged = buildMergedPositions(
     [
@@ -138,10 +176,12 @@ test('buildMergedPositions replaces missing positions from a fresh snapshot so c
     ],
   );
 
+  // Ticket `'301'` was omitted from the fresh snapshot and is removed; `'302'` remains and updates.
   assert.deepEqual(merged.map((position) => position.id), ['302']);
   assert.equal(merged[0]?.currentPrice, 1.1005);
 });
 
+// Test 7: Recent optimistic positions (`clientCreatedAt` within 60 s) survive an empty REST snapshot.
 test('buildMergedPositions preserves recent optimistic positions that are still waiting for backend confirmation', () => {
   const optimisticCreatedAt = Date.now() - 5000;
 
@@ -166,8 +206,10 @@ test('buildMergedPositions preserves recent optimistic positions that are still 
   assert.deepEqual(merged.map((position) => position.id), ['401']);
 });
 
+// Test 8: Full-snapshot confirmation clears `clientCreatedAt` so a subsequent empty snapshot removes the closed position.
 test('buildMergedPositions clears optimistic state after backend confirmation so SL/TP closes disappear', () => {
   const optimisticCreatedAt = Date.now() - 5000;
+  // Confirm ticket `411` via a full snapshot.
   const confirmed = buildMergedPositions(
     [
       {
@@ -203,13 +245,16 @@ test('buildMergedPositions clears optimistic state after backend confirmation so
     ],
   );
 
+  // `clientCreatedAt` is cleared once the full snapshot confirms the ticket.
   assert.equal(confirmed.length, 1);
   assert.equal(confirmed[0]?.clientCreatedAt, undefined);
 
+  // When a later snapshot omits `411` (after an SL/TP close), it is removed immediately.
   const afterHitSnapshot = buildMergedPositions(confirmed, []);
   assert.deepEqual(afterHitSnapshot, []);
 });
 
+// Test 9: Incremental WebSocket batches (`preserveMissingExisting: true`) keep `clientCreatedAt` and other open rows.
 test('incremental websocket confirmation keeps optimistic convergence without dropping other rows', () => {
   const optimisticCreatedAt = Date.now() - 5000;
   const current = [
@@ -238,6 +283,7 @@ test('incremental websocket confirmation keeps optimistic convergence without dr
     },
   ];
 
+  // Apply an incremental WebSocket batch containing only ticket `421`.
   const incremental = buildMergedPositions(
     current,
     [
@@ -255,9 +301,11 @@ test('incremental websocket confirmation keeps optimistic convergence without dr
     { preserveMissingExisting: true },
   );
 
+  // Both `clientCreatedAt` on `421` and the unmentioned `422` row remain intact.
   assert.equal(incremental.find((position) => position.id === '421')?.clientCreatedAt, optimisticCreatedAt);
   assert.deepEqual(incremental.map((position) => position.id).sort(), ['421', '422']);
 
+  // A subsequent empty incremental batch still retains both rows.
   const laterEmptyIncremental = buildMergedPositions(
     incremental,
     [],
@@ -266,6 +314,7 @@ test('incremental websocket confirmation keeps optimistic convergence without dr
   assert.deepEqual(laterEmptyIncremental.map((position) => position.id).sort(), ['421', '422']);
 });
 
+// Test 10: `hasPositionPresenceConverged` requires `clientCreatedAt === undefined` for open convergence and absence for close convergence.
 test('position presence converges only after authoritative confirmation or actual removal', () => {
   const optimisticPosition = {
     id: '431',
@@ -293,6 +342,7 @@ test('position presence converges only after authoritative confirmation or actua
   assert.equal(hasPositionPresenceConverged([], '431', false), true);
 });
 
+// Test 11: `dedupePositionsById` keeps the first occurrence when two rows share the same `id`.
 test('dedupePositionsById keeps the newest optimistic row when a ticket collides', () => {
   const firstCreatedAt = Date.now();
   const deduped = dedupePositionsById([
@@ -326,6 +376,7 @@ test('dedupePositionsById keeps the newest optimistic row when a ticket collides
   assert.equal(deduped[0]?.clientCreatedAt, firstCreatedAt);
 });
 
+// Test 12: `buildMergedPositions` deduplicates incoming DTOs that resolve to the same ticket ID.
 test('buildMergedPositions deduplicates duplicate ticket records from websocket snapshots', () => {
   const merged = buildMergedPositions(
     [],
@@ -356,6 +407,7 @@ test('buildMergedPositions deduplicates duplicate ticket records from websocket 
   assert.deepEqual(merged.map((position) => position.id), ['1774502954924']);
 });
 
+// Test 13: Scoped WebSocket batches (`preserveMissingExisting: true`) update matching tickets without dropping other symbols.
 test('buildMergedPositions can merge scoped websocket batches without dropping other symbols', () => {
   const merged = buildMergedPositions(
     [
@@ -404,6 +456,7 @@ test('buildMergedPositions can merge scoped websocket batches without dropping o
   assert.equal(merged.find((position) => position.id === '602')?.symbol, 'XAUUSD');
 });
 
+// Test 14: Partial updates for unknown tickets without a `symbol` are dropped so `'UNKNOWN'` placeholder rows never appear.
 test('buildMergedPositions does not create visible placeholder positions from symbol-less updates', () => {
   const merged = buildMergedPositions(
     [],
@@ -419,6 +472,7 @@ test('buildMergedPositions does not create visible placeholder positions from sy
   assert.deepEqual(merged, []);
 });
 
+// Test 15: `isTerminalPositionUpdate` recognizes close and SL/TP hit status/action/event strings.
 test('isTerminalPositionUpdate detects close-like lifecycle payloads so stale trades can be removed immediately', () => {
   assert.equal(isTerminalPositionUpdate({ ticket: 501, status: 'closed' }), true);
   assert.equal(isTerminalPositionUpdate({ ticket: 502, action: 'closed_by' }), true);
@@ -431,6 +485,7 @@ test('isTerminalPositionUpdate detects close-like lifecycle payloads so stale tr
   assert.equal(isTerminalPositionUpdate({ ticket: 508, status: 'open' }), false);
 });
 
+// Test 16: Terminal DTOs inside an incremental batch remove that ticket from the merged result.
 test('buildMergedPositions removes terminal rows from incremental batches', () => {
   const hitPosition = { ...cachedPositionFixture, id: '507' };
   const openPosition = { ...cachedPositionFixture, id: '508', symbol: 'XAUUSD' };
@@ -447,6 +502,7 @@ test('buildMergedPositions removes terminal rows from incremental batches', () =
   assert.deepEqual(merged.map((position) => position.id), ['508']);
 });
 
+// Test 17: Sparse batches keep omitted SL/TP (`preserveMissingExisting: true`), while authoritative snapshots clear them (`preserveMissingExisting: false`).
 test('buildMergedPositions distinguishes authoritative protection omission from sparse updates', () => {
   const existing = { ...cachedPositionFixture, id: '509' };
   const row = {

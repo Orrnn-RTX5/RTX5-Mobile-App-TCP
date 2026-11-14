@@ -1,6 +1,28 @@
+// ============================================================================
+// FILE: src/state/userPreferences/chartColors.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES:
+//   Unit tests for `src/state/userPreferences/chartColors.ts`.
+//   Verifies that `resolveChartColorsForTheme`:
+//     1. Adapts default and legacy `tradeTpSl` accent colors (`#089981`,
+//        `#4597FF`, `#1D4ED8`) to the active Light/Dark app theme while
+//        preserving explicit user-picked custom TP/SL colors.
+//     2. Uses Light/Dark structural canvas colors (`background`, `foreground`,
+//        `grid`, `hollowBody`) for built-in schemes (`green_on_black`,
+//        `black_on_white`, `yellow_on_black`) while retaining each scheme's
+//        own candle/bar/line colors.
+//     3. Preserves compatible custom grid and custom dark/light canvas picks,
+//        replaces mismatched custom canvas colors when switching app themes,
+//        and always preserves explicit custom `hollowBody` candle fills.
+// ============================================================================
+
+// Strict assertion utilities from Node's built-in `assert` module.
 import assert from 'node:assert/strict';
+// Built-in Node.js test runner.
 import test from 'node:test';
 
+// Import chart color presets, defaults, and the theme resolver under test.
 import {
   CHART_COLOR_SCHEME_PRESETS,
   DEFAULT_CHART_COLOR_SCHEME,
@@ -8,33 +30,44 @@ import {
   resolveChartColorsForTheme,
 } from './chartColors';
 
+// Test 1: Built-in/legacy TP/SL colors follow the Light/Dark theme, while custom user picks remain intact.
 test('default and saved legacy take-profit accents follow the theme while custom picks survive', () => {
+  // Check the legacy teal (`#089981`), dark-theme profit blue (`#4597FF`), and light-theme profit blue (`#1D4ED8`).
   for (const savedColor of ['#089981', '#4597FF', '#1D4ED8']) {
     const saved = { ...DEFAULT_CHART_COLORS, tradeTpSl: savedColor };
+    // In Dark Mode (`isDark = true`), default/legacy TP/SL resolves to `#4597FF`.
     assert.equal(resolveChartColorsForTheme(saved, 'custom', true).tradeTpSl, '#4597FF');
+    // In Light Mode (`isDark = false`), default/legacy TP/SL resolves to `#1D4ED8`.
     assert.equal(resolveChartColorsForTheme(saved, 'custom', false).tradeTpSl, '#1D4ED8');
   }
+  // A user-picked custom TP/SL color (`#FACC15`) is preserved in both Dark and Light themes.
   const custom = { ...DEFAULT_CHART_COLORS, tradeTpSl: '#FACC15' };
   assert.equal(resolveChartColorsForTheme(custom, 'custom', true).tradeTpSl, '#FACC15');
   assert.equal(resolveChartColorsForTheme(custom, 'custom', false).tradeTpSl, '#FACC15');
 });
 
+// Test 2: Default chart colors flip canvas structure with the app theme while keeping green/red candles.
 test('chart color resolver uses app-theme structure with default green/red candles', () => {
+  // Resolve default chart colors for Light Mode (`isDark = false`) and Dark Mode (`isDark = true`).
   const lightColors = resolveChartColorsForTheme(DEFAULT_CHART_COLORS, DEFAULT_CHART_COLOR_SCHEME, false);
   const darkColors = resolveChartColorsForTheme(DEFAULT_CHART_COLORS, DEFAULT_CHART_COLOR_SCHEME, true);
+  // Reference presets for comparison.
   const greenPreset = CHART_COLOR_SCHEME_PRESETS.green_on_black.colors;
   const lightPreset = CHART_COLOR_SCHEME_PRESETS.black_on_white.colors;
 
+  // Light Mode uses the white canvas structure (`background`, `foreground`, `grid`, `hollowBody`).
   assert.equal(lightColors.background, lightPreset.background);
   assert.equal(lightColors.foreground, lightPreset.foreground);
   assert.equal(lightColors.grid, lightPreset.grid);
   assert.equal(lightColors.hollowBody, lightPreset.hollowBody);
 
+  // Dark Mode uses the dark charcoal canvas structure (`background`, `foreground`, `grid`, `hollowBody`).
   assert.equal(darkColors.background, greenPreset.background);
   assert.equal(darkColors.foreground, greenPreset.foreground);
   assert.equal(darkColors.grid, greenPreset.grid);
   assert.equal(darkColors.hollowBody, greenPreset.hollowBody);
 
+  // Both themes keep the `green_on_black` preset's candle, bar, and line colors.
   [lightColors, darkColors].forEach((colors) => {
     assert.equal(colors.candlesUptrend, greenPreset.candlesUptrend);
     assert.equal(colors.candlesDowntrend, greenPreset.candlesDowntrend);
@@ -44,32 +77,40 @@ test('chart color resolver uses app-theme structure with default green/red candl
   });
 });
 
+// Test 3: Built-in schemes align their structural canvas with the app theme while preserving scheme candle colors.
 test('chart color resolver keeps built-in chart schemes aligned to the app theme', () => {
+  // Resolve `'black_on_white'` when the app is in Dark Mode (`isDark = true`).
   const darkAppWithWhiteScheme = resolveChartColorsForTheme(
     CHART_COLOR_SCHEME_PRESETS.black_on_white.colors,
     'black_on_white',
     true,
   );
+  // Resolve `'green_on_black'` when the app is in Light Mode (`isDark = false`).
   const lightAppWithGreenScheme = resolveChartColorsForTheme(
     CHART_COLOR_SCHEME_PRESETS.green_on_black.colors,
     'green_on_black',
     false,
   );
 
+  // `'black_on_white'` in Dark Mode gets a dark canvas structure but retains its blue uptrend candles.
   assert.equal(darkAppWithWhiteScheme.background, CHART_COLOR_SCHEME_PRESETS.green_on_black.colors.background);
   assert.equal(darkAppWithWhiteScheme.foreground, CHART_COLOR_SCHEME_PRESETS.green_on_black.colors.foreground);
   assert.equal(darkAppWithWhiteScheme.grid, CHART_COLOR_SCHEME_PRESETS.green_on_black.colors.grid);
   assert.equal(darkAppWithWhiteScheme.hollowBody, CHART_COLOR_SCHEME_PRESETS.green_on_black.colors.hollowBody);
   assert.equal(darkAppWithWhiteScheme.candlesUptrend, CHART_COLOR_SCHEME_PRESETS.black_on_white.colors.candlesUptrend);
+  // `'green_on_black'` in Light Mode gets a white canvas structure but retains its green uptrend candles.
   assert.equal(lightAppWithGreenScheme.background, CHART_COLOR_SCHEME_PRESETS.black_on_white.colors.background);
   assert.equal(lightAppWithGreenScheme.hollowBody, CHART_COLOR_SCHEME_PRESETS.black_on_white.colors.hollowBody);
   assert.equal(lightAppWithGreenScheme.candlesUptrend, CHART_COLOR_SCHEME_PRESETS.green_on_black.colors.candlesUptrend);
 });
 
+// Test 4: Every built-in scheme renders on `#FFFFFF` in Light Mode and `#121212` in Dark Mode.
 test('every built-in scheme renders on a white canvas in light theme and a dark canvas in dark theme', () => {
+  // Enumerate all built-in preset keys.
   const schemes = Object.keys(CHART_COLOR_SCHEME_PRESETS) as Array<keyof typeof CHART_COLOR_SCHEME_PRESETS>;
   assert.deepEqual(schemes, ['green_on_black', 'black_on_white', 'yellow_on_black']);
 
+  // Verify each preset in both Light and Dark themes.
   schemes.forEach((scheme) => {
     const preset = CHART_COLOR_SCHEME_PRESETS[scheme].colors;
     const lightColors = resolveChartColorsForTheme(preset, scheme, false);
@@ -87,6 +128,7 @@ test('every built-in scheme renders on a white canvas in light theme and a dark 
   });
 });
 
+// Test 5: An explicit custom grid color is preserved when the dark canvas matches the Dark app theme.
 test('chart color resolver preserves explicit custom grid choices in dark theme', () => {
   const customGrid = '#1F2937';
   const darkColors = resolveChartColorsForTheme(
@@ -95,9 +137,11 @@ test('chart color resolver preserves explicit custom grid choices in dark theme'
     true,
   );
 
+  // Custom grid color `#1F2937` survives untouched.
   assert.equal(darkColors.grid, customGrid);
 });
 
+// Test 6: Custom light canvas colors (`#FAFAFA`) are overridden when the app is in Dark Mode.
 test('chart color resolver rejects explicit custom light canvas colors in dark theme', () => {
   const darkColors = resolveChartColorsForTheme(
     {
@@ -111,12 +155,14 @@ test('chart color resolver rejects explicit custom light canvas colors in dark t
     true,
   );
 
+  // Because `#FAFAFA` has light luminance (`>= 0.72`) in Dark Mode, all structural keys fall back to dark defaults.
   assert.equal(darkColors.background, CHART_COLOR_SCHEME_PRESETS.green_on_black.colors.background);
   assert.equal(darkColors.foreground, CHART_COLOR_SCHEME_PRESETS.green_on_black.colors.foreground);
   assert.equal(darkColors.grid, CHART_COLOR_SCHEME_PRESETS.green_on_black.colors.grid);
   assert.equal(darkColors.hollowBody, CHART_COLOR_SCHEME_PRESETS.green_on_black.colors.hollowBody);
 });
 
+// Test 7: Custom dark canvas colors (`#101827`) are preserved when the app is in Dark Mode.
 test('chart color resolver preserves explicit custom dark canvas colors in dark theme', () => {
   const darkColors = resolveChartColorsForTheme(
     {
@@ -129,11 +175,13 @@ test('chart color resolver preserves explicit custom dark canvas colors in dark 
     true,
   );
 
+  // Dark custom background, foreground, and hollowBody match Dark Mode luminance and are kept intact.
   assert.equal(darkColors.background, '#101827');
   assert.equal(darkColors.foreground, '#E5E7EB');
   assert.equal(darkColors.hollowBody, '#101827');
 });
 
+// Test 8: Custom dark canvas colors (`#101827`) are replaced in Light Mode, except custom `hollowBody` fill.
 test('chart color resolver rejects explicit custom dark canvas colors in light theme', () => {
   const lightColors = resolveChartColorsForTheme(
     {
@@ -147,6 +195,7 @@ test('chart color resolver rejects explicit custom dark canvas colors in light t
     false,
   );
 
+  // Background, foreground, and grid flip to light-theme structural fallbacks.
   assert.equal(lightColors.background, CHART_COLOR_SCHEME_PRESETS.black_on_white.colors.background);
   assert.equal(lightColors.foreground, CHART_COLOR_SCHEME_PRESETS.black_on_white.colors.foreground);
   assert.equal(lightColors.grid, CHART_COLOR_SCHEME_PRESETS.black_on_white.colors.grid);
@@ -155,9 +204,11 @@ test('chart color resolver rejects explicit custom dark canvas colors in light t
   assert.equal(lightColors.hollowBody, '#101827');
 });
 
+// Test 9: Deliberate custom `hollowBody` picks (including `'transparent'`) survive in both Light and Dark themes.
 test('chart color resolver preserves an explicitly picked hollow body in both themes', () => {
   const picked = '#8B5CF6';
 
+  // Custom purple hollow fill is preserved in Dark Mode.
   const darkColors = resolveChartColorsForTheme(
     { ...DEFAULT_CHART_COLORS, hollowBody: picked },
     'custom',
@@ -175,6 +226,7 @@ test('chart color resolver preserves an explicitly picked hollow body in both th
   assert.equal(lightColors.background, CHART_COLOR_SCHEME_PRESETS.black_on_white.colors.background);
   assert.equal(lightColors.hollowBody, picked);
 
+  // `'transparent'` hollow fill is also preserved as a non-preset custom value.
   const transparentPick = resolveChartColorsForTheme(
     { ...DEFAULT_CHART_COLORS, hollowBody: 'transparent' },
     'custom',
@@ -183,6 +235,7 @@ test('chart color resolver preserves an explicitly picked hollow body in both th
   assert.equal(transparentPick.hollowBody, 'transparent');
 });
 
+// Test 10: Preset `hollowBody` values (such as `#121212`) still flip with the app theme in `'custom'` mode.
 test('chart color resolver keeps preset hollow body values following the app theme', () => {
   // A stale preset hollow fill (e.g. dark preset value after switching to a
   // light app theme) still flips with the canvas so hollow candles stay

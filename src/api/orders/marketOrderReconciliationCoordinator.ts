@@ -137,8 +137,11 @@ const drainReconciliationBatch = async (batch: ReconciliationBatch): Promise<voi
   try {
     // Keep going while: the batch is alive, a read is needed, and no order is still running.
     while (
+      // The batch has not been cancelled,
       !batch.cancelled &&
+      // at least one sent order still needs a reconciliation read,
       batch.pendingReconciliation &&
+      // and all overlapping order requests in this batch have settled.
       batch.activeOperations === 0
     ) {
       // The read is being done now, so clear the "needed" flag.
@@ -148,16 +151,22 @@ const drainReconciliationBatch = async (batch: ReconciliationBatch): Promise<voi
       const targetVersion = batch.version;
       // Take the read function to use.
       const reconcile = batch.reconcile;
-      // Collect the answers of all orders up to this version, sorted from the oldest to the newest.
+      // Collect the answers of all orders up to this version, sorted from the oldest to the newest:
       const evidence = [...batch.evidenceByVersion.entries()]
+        // Keep only outcomes from orders sent on or before `targetVersion`.
         .filter(([version]) => version <= targetVersion)
+        // Sort outcomes in ascending dispatch version order.
         .sort(([left], [right]) => left - right)
+        // Extract just the response object (or null) for each version.
         .map(([, response]) => response);
       // The check function given to the read. It is true only while: the batch is alive, no newer
       // order was sent, and the account session is still active.
       const isBatchCurrent = () => (
+        // Batch was not reset,
         !batch.cancelled &&
+        // no newer order started transport since `targetVersion`,
         batch.version === targetVersion &&
+        // and the broker session owner is still active.
         batch.isOwnerCurrent()
       );
 
@@ -172,16 +181,22 @@ const drainReconciliationBatch = async (batch: ReconciliationBatch): Promise<voi
       // The batch was thrown away, or the user left this account session: drop everything, open all
       // barriers and stop.
       if (batch.cancelled || !batch.isOwnerCurrent()) {
+        // Clear the pending reconciliation flag.
         batch.pendingReconciliation = false;
+        // Discard all collected order outcomes for this stale batch.
         batch.evidenceByVersion.clear();
+        // Release all held positions mutation barriers so polling is never stuck.
         releaseStartedBarriers(batch);
+        // Exit the reconciliation loop immediately.
         break;
       }
 
       // No newer order was sent during the read, so this read was the final one: forget the answers
       // and open all barriers.
       if (batch.version === targetVersion) {
+        // Clear the settled evidence map.
         batch.evidenceByVersion.clear();
+        // Release all held barriers now that the final read has finished.
         releaseStartedBarriers(batch);
       } else {
         // A newer order was sent during the read, so the result may already be old. Keep the
@@ -196,10 +211,14 @@ const drainReconciliationBatch = async (batch: ReconciliationBatch): Promise<voi
     batch.running = false;
     // If a read became needed in the meantime and no order is running, start the loop again.
     if (
+      // Batch is still active,
       !batch.cancelled &&
+      // another reconciliation pass is pending,
       batch.pendingReconciliation &&
+      // and no order operations are still in flight.
       batch.activeOperations === 0
     ) {
+      // Restart the drain loop asynchronously.
       void drainReconciliationBatch(batch);
     } else {
       // Otherwise remove the batch when it has nothing left to do.
@@ -226,23 +245,37 @@ export function beginCoalescedMarketOrderReconciliation(
   // None yet, or the old one was thrown away: make a new, empty batch and store it.
   if (!batch || batch.cancelled) {
     batch = {
+      // Bind this batch to the session owner key.
       ownerKey: options.ownerKey,
+      // Start with zero active operations (incremented right below).
       activeOperations: 0,
+      // Start the transport version counter at 0.
       version: 0,
+      // No reconciliation is needed until a transport actually starts.
       pendingReconciliation: false,
+      // The drain worker is not running yet.
       running: false,
+      // Batch is active (not cancelled).
       cancelled: false,
+      // Set of barrier release callbacks for started transports.
       startedBarrierReleases: new Set(),
+      // Map of transport version -> order response (or null).
       evidenceByVersion: new Map(),
+      // Session currency check function.
       isOwnerCurrent: options.isOwnerCurrent,
+      // Positions reconciliation callback.
       reconcile: options.reconcile,
+      // Optional reconciliation error handler.
       onReconcileError: options.onReconcileError,
     };
+    // Save the new batch in the active batches map.
     batches.set(options.ownerKey, batch);
   } else {
-    // A batch already exists: only give it the newest callbacks.
+    // A batch already exists: update its session currency check to the latest callback.
     batch.isOwnerCurrent = options.isOwnerCurrent;
+    // Update its reconciliation function to the latest callback.
     batch.reconcile = options.reconcile;
+    // Update its error handler to the latest callback.
     batch.onReconcileError = options.onReconcileError;
   }
 
@@ -261,14 +294,18 @@ export function beginCoalescedMarketOrderReconciliation(
     markTransportStarted: () => {
       // Ignore a second call, and ignore calls after "finish".
       if (finished || transportStarted) return;
+      // Record that network transport has started for this order.
       transportStarted = true;
       // The batch was thrown away: only open this order's barrier and stop.
       if (batch.cancelled) {
+        // Release the barrier immediately because the batch is already cancelled.
         options.releaseBarrier();
+        // Stop without scheduling reconciliation.
         return;
       }
       // Give this order the next version number.
       batch.version += 1;
+      // Save the assigned version number for this order.
       transportVersion = batch.version;
       // A sent order can change the positions, so a positions read is now needed.
       batch.pendingReconciliation = true;
@@ -279,6 +316,7 @@ export function beginCoalescedMarketOrderReconciliation(
     finish: (evidence) => {
       // Only the first call counts.
       if (finished) return;
+      // Mark this order handle as finished.
       finished = true;
       // One order less is running. The number never goes below zero.
       batch.activeOperations = Math.max(0, batch.activeOperations - 1);
@@ -309,11 +347,17 @@ export function beginCoalescedMarketOrderReconciliation(
 // Clears everything: marks every batch as thrown away, opens all barriers and empties the map.
 // Tests use it, and so does the reset of the accepted-symbol memory.
 export function resetMarketOrderReconciliationCoordinatorForTests(): void {
+  // Iterate through every active batch in the map.
   for (const batch of batches.values()) {
+    // Mark the batch as cancelled so any running loop stops.
     batch.cancelled = true;
+    // Clear the pending reconciliation flag.
     batch.pendingReconciliation = false;
+    // Clear any stored order outcomes.
     batch.evidenceByVersion.clear();
+    // Release all held positions mutation barriers.
     releaseStartedBarriers(batch);
   }
+  // Empty the batches map completely.
   batches.clear();
 }

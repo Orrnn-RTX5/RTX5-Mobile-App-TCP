@@ -31,10 +31,13 @@ const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 
 
 // THE TEST: symbol lookups and remembered symbols are kept per login session.
 test('order symbol discovery and accepted candidates are scoped to one session epoch', () => {
-  // Read the four files that are checked.
+  // Read the symbol resolver source file.
   const resolver = readSource('src/api/orders/symbolResolver.ts');
+  // Read the market order placement source file.
   const market = readSource('src/api/orders/placeMarketOrder.ts');
+  // Read the pending order placement source file.
   const pending = readSource('src/api/orders/placePendingOrder.ts');
+  // Read the broker session coordinator source file.
   const coordinator = readSource('src/services/brokerSessionCoordinator.ts');
 
   // symbolResolver.ts keeps one instrument list PER session label (in a Map), not one shared list.
@@ -63,8 +66,10 @@ test('order symbol discovery and accepted candidates are scoped to one session e
     assert.match(source, /resolveBrokerSymbol\(callerSymbol, cacheNamespace\)/);
   }
 
-  // When the session changes, brokerSessionCoordinator.ts clears all three symbol memories.
+  // When the session changes, brokerSessionCoordinator.ts clears the symbol resolver cache...
   assert.match(coordinator, /resetBrokerSymbolResolverCache\(\)/);
+  // ...clears the accepted market-order symbol cache...
   assert.match(coordinator, /resetAcceptedMarketOrderSymbolCache\(\)/);
+  // ...and clears the accepted pending-order symbol cache.
   assert.match(coordinator, /resetAcceptedPendingOrderSymbolCache\(\)/);
 });

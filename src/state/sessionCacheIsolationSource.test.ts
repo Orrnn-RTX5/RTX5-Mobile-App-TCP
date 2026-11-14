@@ -1,36 +1,63 @@
+// ============================================================================
+// FILE: src/state/sessionCacheIsolationSource.test.ts
+//
+// WHAT THIS FILE DOES:
+// Source-level contract test suite verifying that open-position caches,
+// persisted chart candle caches, market/instrument queries, and session
+// teardown logic are strictly isolated by the immutable `cacheNamespace` of
+// the active broker session so data can never bleed across account switches.
+// ============================================================================
+
+// Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+// Import `readFileSync` to inspect source files directly from disk.
 import { readFileSync } from 'node:fs';
+// Import `resolve` to construct absolute paths from the workspace root.
 import { resolve } from 'node:path';
+// Import the test runner from Node's built-in test module.
 import test from 'node:test';
 
+// Helper that reads a workspace source file as a UTF-8 string.
 const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
 
+// Test 1: Open-position AsyncStorage cache keys and hydration checks must bind to the immutable session `cacheNamespace`.
 test('open-position cache is bound to the immutable active-session namespace', () => {
+  // Read `positionsState.ts` source text.
   const source = readSource('src/state/positionsState.ts');
 
+  // Verify the shared v2 cache prefix is used.
   assert.match(source, /OPEN_POSITIONS_CACHE_PREFIX = OPEN_POSITIONS_SESSION_CACHE_STORAGE_PREFIX/);
+  // Verify cache keys are derived from `cacheNamespace` rather than bare `accountLogin`.
   assert.match(source, /getOpenPositionsCacheKey = \(cacheNamespace: string\)/);
   assert.match(source, /cacheNamespace: scope\.cacheNamespace/);
+  // Verify session identity is re-checked against the active broker session.
   assert.match(source, /isActiveBrokerSessionCurrent\(scope\.identity\)/);
+  // Verify hydration re-checks `isPositionsCacheScopeCurrent(cacheScope)` immediately after awaiting `readCachedOpenPositions`.
   assert.match(source, /const cachedPositions = await readCachedOpenPositions\(cacheScope\);[\s\S]*if \(!isPositionsCacheScopeCurrent\(cacheScope\)\)/);
+  // Ensure legacy login-only cache keys and unvalidated JSON array casts are absent.
   assert.doesNotMatch(source, /getOpenPositionsCacheKey\(accountLogin\)/);
   assert.doesNotMatch(source, /JSON\.parse\(rawValue\)[\s\S]{0,160}\? payload\s*:/);
 });
 
+// Test 2: `resetPositionsSessionState` must cancel pending timers/maps and run automatically on session `'transition'`.
 test('position reset cancels deferred writes and clears prior-session memory', () => {
   const source = readSource('src/state/positionsState.ts');
 
+  // Verify `resetPositionsSessionState` is exported and clears the debounce timer and all session maps.
   assert.match(source, /export const resetPositionsSessionState = \(\): void => \{/);
   assert.match(source, /clearTimeout\(openPositionsCacheWriteTimer\)/);
   assert.match(source, /pendingOpenPositionsCacheWrites\.clear\(\)/);
   assert.match(source, /latestOpenPositionsCacheSignatureByNamespace\.clear\(\)/);
   assert.match(source, /positionsRateLimitUntilByNamespace\.clear\(\)/);
   assert.match(source, /optimisticCloseUntilByPositionId\.clear\(\)/);
+  // Verify the active broker session listener triggers `resetPositionsSessionState()` on `'transition'`.
   assert.match(source, /event\.type === 'transition'[\s\S]*resetPositionsSessionState\(\)/);
 });
 
+// Test 3: `scheduleOpenPositionsCacheWrite` must compare the structural signature before normalizing or queueing a write.
 test('open-position cache skips market-only ticks before rebuilding or writing the payload', () => {
   const source = readSource('src/state/positionsState.ts');
+  // Locate the signature gate and the payload normalization step.
   const signatureGate = source.indexOf(
     'latestOpenPositionsCacheSignatureByNamespace.get(scope.cacheNamespace) === signature',
   );
@@ -39,6 +66,7 @@ test('open-position cache skips market-only ticks before rebuilding or writing t
     signatureGate,
   );
 
+  // Confirm the signature gate appears before `normalizeCachedPositions(positions)`.
   assert.ok(signatureGate >= 0);
   assert.ok(payloadNormalization > signatureGate);
   assert.match(source, /const signature = buildOpenPositionsCacheSignature\(positions\)/);
@@ -46,6 +74,7 @@ test('open-position cache skips market-only ticks before rebuilding or writing t
   assert.match(source, /latestOpenPositionsCacheSignatureByNamespace\.delete\(scope\.cacheNamespace\)/);
 });
 
+// Test 4: Persisted chart candle cache must also namespace its AsyncStorage keys and guard async reads/writes.
 test('persisted candle cache is session-namespaced and guards async hydration and writes', () => {
   const source = readSource('src/domain/candles/state/persistedCandleCache.ts');
 
@@ -57,6 +86,7 @@ test('persisted candle cache is session-namespaced and guards async hydration an
   assert.doesNotMatch(source, /AsyncStorage\.getItem\(STORAGE_KEY\)/);
 });
 
+// Test 5: `resetPersistedCandleCacheSession` must cancel write timers and clear in-memory candles on session `'transition'`.
 test('persisted candle reset cancels timers and clears in-memory candles', () => {
   const source = readSource('src/domain/candles/state/persistedCandleCache.ts');
 
@@ -68,6 +98,7 @@ test('persisted candle reset cancels timers and clears in-memory candles', () =>
   assert.match(source, /event\.type === 'transition'[\s\S]*resetPersistedCandleCacheSession\(\)/);
 });
 
+// Test 6: Market symbol and instrument metadata queries must key by `cacheNamespace` and commit via `commitApiJson`.
 test('market and instrument queries use the active epoch namespace and guarded JSON commits', () => {
   const market = readSource('src/query/market.ts');
   const instruments = readSource('src/query/instruments.ts');
@@ -92,6 +123,7 @@ test('market and instrument queries use the active epoch namespace and guarded J
   assert.match(instrumentApi, /primeInstrumentMetaCacheFromCatalogPayload\(catalog, cacheNamespace\)/);
 });
 
+// Test 7: `brokerSessionCoordinator` teardown must cancel and remove all queries except broker-directory and public demo market queries.
 test('session teardown preserves only broker-directory and tokenless public-market queries', () => {
   const coordinator = readSource('src/services/brokerSessionCoordinator.ts');
 
@@ -110,6 +142,7 @@ test('session teardown preserves only broker-directory and tokenless public-mark
   );
 });
 
+// Test 8: Candle history fetch, query, in-memory merge, and disk persistence must propagate `ActiveBrokerSessionProvenance`.
 test('candle history parse, query, memory merge, and disk persist share one provenance', () => {
   const api = readSource('src/domain/candles/api/candles.ts');
   const query = readSource('src/domain/candles/query/candles.ts');

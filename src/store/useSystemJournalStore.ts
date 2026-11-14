@@ -1,63 +1,127 @@
+// ============================================================================
+// FILE: src/store/useSystemJournalStore.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES:
+//   Defines an in-memory Zustand store (`useSystemJournalStore`) that maintains
+//   a bounded, newest-first list of client-side system journal entries
+//   (`SystemJournalEntry`):
+//     1. Initial State: Seeds `entries` with a single `'init-1'` info record
+//        (`"Welcome to the terminal"` / `"System initialized and ready for connection."`).
+//     2. `addEntry(type, message, details, playAlert)`:
+//        - Deduplication Gate: Suppresses rapid consecutive identical messages
+//          when the newest entry (`state.entries[0]`) has the exact same
+//          `message` and was recorded less than `DEDUPLICATION_WINDOW_MS`
+//          (1,000 ms) ago.
+//        - Bounded Prepend: Generates a unique `sys-<timestamp>-<random>` ID,
+//          prepends the new entry to the front of `entries` (newest first), and
+//          caps the array length at `MAX_SYSTEM_JOURNAL_ENTRIES` (200).
+//     3. `clearEntries()`: Resets `entries` to an empty array (`[]`).
+// ============================================================================
+
+// Import `create` from Zustand to construct the reactive in-memory store.
 import { create } from 'zustand';
 
+// Union type representing the allowed severity levels for a system journal entry.
 export type SystemJournalEntryType = 'info' | 'success' | 'warning' | 'error';
 
+// Data structure representing a single system journal record stored in `useSystemJournalStore`.
 export interface SystemJournalEntry {
+  // Unique string identifier for the entry (e.g., `'init-1'` or `'sys-<epochMs>-<rand>'`).
   id: string;
+  // Creation timestamp in Unix epoch milliseconds (`Date.now()`).
   time: number; // Unix epoch ms
+  // Severity classification of the log record (`'info'`, `'success'`, `'warning'`, or `'error'`).
   type: SystemJournalEntryType;
+  // Primary human-readable log message (also used as the 1-second consecutive deduplication key).
   message: string;
+  // Optional secondary diagnostic or descriptive text attached to the entry.
   details?: string;
 }
 
+// Shape of the state and actions exposed by `useSystemJournalStore`.
 interface SystemJournalState {
+  // Newest-first array of system journal entries, bounded to `MAX_SYSTEM_JOURNAL_ENTRIES` (200).
   entries: SystemJournalEntry[];
+  // Appends a new system journal entry at index 0 unless deduplicated within `DEDUPLICATION_WINDOW_MS`.
   addEntry: (
+    // Severity level for the new entry.
     type: SystemJournalEntryType,
+    // Primary log message string.
     message: string,
+    // Optional additional details string.
     details?: string,
+    // Optional alert flag kept in the signature for web-terminal store API compatibility.
     playAlert?: boolean,
   ) => void;
+  // Empties all stored entries back to `[]`.
   clearEntries: () => void;
 }
 
+// Hard cap on the number of entries held in memory; entries beyond index 199 are truncated.
 const MAX_SYSTEM_JOURNAL_ENTRIES = 200;
+// Coalescing window in milliseconds (1,000 ms = 1 second) for suppressing consecutive identical messages.
 const DEDUPLICATION_WINDOW_MS = 1_000;
 
+// Create and export the in-memory Zustand store for system journal records.
 export const useSystemJournalStore = create<SystemJournalState>((set) => ({
+  // Initialize `entries` with a single bootstrap record when the module is first loaded.
   entries: [
     {
+      // Static identifier for the initial startup record.
       id: 'init-1',
+      // Capture the module initialization time in Unix epoch milliseconds.
       time: Date.now(),
+      // Mark the startup record as informational.
       type: 'info',
+      // Primary welcome message.
       message: 'Welcome to the terminal',
+      // Secondary initialization status text.
       details: 'System initialized and ready for connection.',
     },
   ],
+  // Action that validates, deduplicates, and prepends a new `SystemJournalEntry`.
   addEntry: (type, message, details) => {
+    // Capture the current wall-clock timestamp in epoch milliseconds.
     const now = Date.now();
+    // Run an atomic Zustand state updater function.
     set((state) => {
+      // Read the newest existing entry at index 0 (if any).
       const latest = state.entries[0];
+      // Check whether a newest entry exists, has the exact same `message`, and arrived within 1,000 ms.
       if (
+        // Ensure the store is not empty.
         latest &&
+        // Require exact string equality on the primary message.
         latest.message === message &&
+        // Require the elapsed time since `latest.time` to be strictly less than `DEDUPLICATION_WINDOW_MS`.
         now - latest.time < DEDUPLICATION_WINDOW_MS
       ) {
+        // Return the existing state reference unchanged to drop the duplicate and skip subscriber notifications.
         return state;
       }
 
+      // Construct the new `SystemJournalEntry` object.
       const nextEntry: SystemJournalEntry = {
+        // Generate a unique ID combining `now` and a 6-character random base-36 suffix.
         id: `sys-${now}-${Math.random().toString(36).slice(2, 8)}`,
+        // Record the creation timestamp in epoch milliseconds.
         time: now,
+        // Record the severity level (`'info' | 'success' | 'warning' | 'error'`).
         type,
+        // Record the primary log message.
         message,
+        // Conditionally spread `details` only when defined so `details: undefined` is not stored as an own property.
         ...(details !== undefined ? { details } : {}),
       };
 
+      // Return the updated state with `nextEntry` prepended and the array capped at 200 items.
       return {
+        // Place `nextEntry` at index 0 (newest first) and slice to `MAX_SYSTEM_JOURNAL_ENTRIES`.
         entries: [nextEntry, ...state.entries].slice(0, MAX_SYSTEM_JOURNAL_ENTRIES),
       };
     });
   },
+  // Action that resets `entries` to an empty list.
   clearEntries: () => set({ entries: [] }),
 }));

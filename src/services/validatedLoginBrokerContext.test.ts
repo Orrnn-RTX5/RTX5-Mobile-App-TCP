@@ -1,10 +1,29 @@
 // =============================================================================
-// TEST FILE for: validatedLoginBrokerContext.ts
+// FILE: src/services/validatedLoginBrokerContext.test.ts
+//
+// WHAT THIS FILE DOES:
+//   Unit tests for `validateLoginBrokerContext` in
+//   `validatedLoginBrokerContext.ts`. Verifies that:
+//     1. Passing the exact active `PublicBrokerContext` reference with matching
+//        session endpoints succeeds immediately without making any network
+//        requests, and the context object is frozen.
+//     2. Cloned or independently constructed `PublicBrokerContext` objects are
+//        rejected even when their fields are identical.
+//     3. Selecting another broker, refreshing `config_version`, re-selecting,
+//        or clearing the selection invalidates earlier contexts.
+//     4. `brokerId` and `configVersion` must match with exact string equality
+//        (no case-folding, trimming, or numeric coercion).
+//     5. Every routing field (`apiBase`, `feedWsBase`, `feedStatusUrl`,
+//        `tradeWsBase`, `servicesDomain`) must match the authorized directory
+//        context exactly.
+//     6. When `trade_wss_url` is omitted from the directory row, the derived
+//        `tradeWsBase` endpoint must still match on `session`.
 //
 // RUN IT:
-// node ./scripts/run-tsx-cli.js --test src/services/validatedLoginBrokerContext.test.ts
+//   node ./scripts/run-tsx-cli.js --test src/services/validatedLoginBrokerContext.test.ts
 // =============================================================================
 
+// Import strict assertion helpers, Node's test runner, and the public broker context / validator helpers under test.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { ActivateBrokerSessionInput } from '../state/activeBrokerSession';
@@ -16,17 +35,16 @@ import {
 import { publicBrokerFixture } from '../testFixtures/publicBroker';
 import { validateLoginBrokerContext } from './validatedLoginBrokerContext';
 
-// Helper: session data built from a broker context, for login 200003.
+// Helper: builds an `ActivateBrokerSessionInput` from `context.endpoints` for login `'200003'`.
 const sessionFor = (context: PublicBrokerContext): ActivateBrokerSessionInput => ({
   ...context.endpoints,
   accountLogin: '200003',
 });
 
-// After each test: clear the pick.
+// Clear the global `PublicBrokerContext` after each test.
 test.afterEach(() => setPublicBrokerContext(null));
 
-// TEST 1: the current pick passes without any network request, and it is
-// read-only (frozen).
+// TEST 1: The exact active `PublicBrokerContext` reference authorizes session handoff with zero network fetches.
 test('the exact current directory context authorizes handoff without another network request', () => {
   const context = setPublicBrokerContext(publicBrokerFixture())!;
   const originalFetch = globalThis.fetch;
@@ -45,7 +63,7 @@ test('the exact current directory context authorizes handoff without another net
   }
 });
 
-// TEST 2: copies, or a newly built context with the same values, are refused.
+// TEST 2: Shallow clones or separately constructed contexts fail the reference-identity check (`isPublicBrokerContextCurrent`).
 test('cloned and independently constructed contexts cannot authorize the fast handoff', () => {
   const context = setPublicBrokerContext(publicBrokerFixture())!;
   for (const supplied of [
@@ -57,8 +75,7 @@ test('cloned and independently constructed contexts cannot authorize the fast ha
   }
 });
 
-// TEST 3: picking another broker, a new setup version, picking again, or
-// clearing the pick makes an old context invalid.
+// TEST 3: Any subsequent `setPublicBrokerContext(...)` call invalidates the previously captured `context`.
 test('broker selection, configuration refresh, and clearing selection invalidate earlier login contexts', () => {
   for (const next of [
     publicBrokerFixture('Other'),
@@ -73,8 +90,7 @@ test('broker selection, configuration refresh, and clearing selection invalidate
   }
 });
 
-// TEST 4: broker id and version must match exactly (no upper / lower case
-// changes, no extra space, no number instead of text).
+// TEST 4: `brokerId` and `configVersion` require strict `===` equality without case folding or numeric coercion.
 test('broker identity and configuration must match exactly without case folding or numeric coercion', () => {
   const context = setPublicBrokerContext(publicBrokerFixture('Nexa', { config_version: '1' }))!;
   for (const change of [
@@ -88,8 +104,7 @@ test('broker identity and configuration must match exactly without case folding 
   }
 });
 
-// TEST 5: every address must match exactly (even an extra "/" at the end or
-// capital letters make it fail).
+// TEST 5: Any difference in `apiBase`, `feedWsBase`, `feedStatusUrl`, `tradeWsBase`, or `servicesDomain` throws `/endpoints do not match/`.
 test('each session routing field must equal the authorized directory value', () => {
   const context = setPublicBrokerContext(publicBrokerFixture())!;
   const changes: Partial<ActivateBrokerSessionInput>[] = [
@@ -107,8 +122,7 @@ test('each session routing field must equal the authorized directory value', () 
   }
 });
 
-// TEST 6: when the directory row has no trade address, the derived address
-// must still match.
+// TEST 6: When `trade_wss_url` is omitted from the directory fixture, the derived `tradeWsBase` must still match on `session`.
 test('a directory-derived trade endpoint must also match when the record omits it', () => {
   const context = setPublicBrokerContext(publicBrokerFixture('Nexa', { trade_wss_url: undefined }))!;
   const session = sessionFor(context);

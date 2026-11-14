@@ -1,17 +1,47 @@
+// =============================================================================
+// FILE: src/ui/components/TradeFeedbackModal.tsx
+// PURPOSE: Absolute-positioned trade execution feedback overlay displaying
+//   either a compact confirmed fill receipt bar or a detailed alert card for
+//   order rejections and unconfirmed ("Confirmation Pending") submissions.
+// UI ROLE:
+//   - Deliberately rendered as a regular absolute-fill `View` (`zIndex: 10050`)
+//     rather than a native window popup so presenting or dismissing trade
+//     feedback never causes the chart WebView to blink or recompose.
+//   - Mode 1 (Confirmed Execution Receipt — `receipt !== null`): renders a
+//     compact bottom card (`[BUY/SELL Tile] [Symbol + Volume] [Done Button]`)
+//     floating above the chart footer / order ticket without blocking touches
+//     on the rest of the screen (`pointerEvents="box-none"`).
+//   - Mode 2 (Rejection or Unconfirmed Submission — `receipt === null`):
+//     renders a centered alert dialog over a dimmed backdrop with status icon,
+//     title ("Order Rejected" or "Order Submitted - Confirmation Pending"),
+//     detailed broker message box, and a primary "Dismiss" / "Close" button.
+// =============================================================================
+
+// Import Ionicons for status checkmarks, warning/error icons, and the close button glyph.
 import { Ionicons } from '@expo/vector-icons';
+// Import React for component definition and `React.memo`.
 import React from 'react';
+// Import React Native layout, scroll, text, platform detection, and stylesheet primitives.
 import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+// Import safe-area inset hook so the bottom receipt bar and centered card clear device notches and home indicators.
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+// Import low-latency `FastPressable` aliased as `Pressable` for the "Done" / "Dismiss" buttons.
 import { FastPressable as Pressable } from './FastPressable';
+// Import pre-built dark and light glass theme palettes (`GDark`, `GLight`).
 import { GDark, GLight } from '../theme/glass';
+// Import the pure receipt resolver and input type that validates whether broker execution evidence is complete.
 import {
   resolveConfirmedTradeReceipt,
   type TradeFeedbackPresentationInput,
 } from './tradeFeedbackPresentation';
 
+// Full state shape accepted by `TradeFeedbackModal`, extending `TradeFeedbackPresentationInput` with copy and chart ownership metadata.
 export interface TradeFeedbackState extends TradeFeedbackPresentationInput {
+  // Optional headline override for rejections or unconfirmed submissions.
   title?: string;
+  // Optional body explanation override from the broker response.
   message?: string;
+  // Optional ISO/timestamp string of the execution event (used to key auto-dismiss timers).
   executedAt?: string;
   /** Exact Chart SL/TP draft that produced this execution result. */
   protectionDraftId?: string;
@@ -19,32 +49,44 @@ export interface TradeFeedbackState extends TradeFeedbackPresentationInput {
   chartWindowPaneId?: string;
 }
 
+// Default hidden initial state constant used by screens managing a `TradeFeedbackState` hook.
 export const TRADE_MODAL_INITIAL: TradeFeedbackState = {
   visible: false,
   type: 'success',
 };
 
+// Render the trade execution feedback overlay (either compact bottom receipt or centered rejection/unconfirmed card).
 export const TradeFeedbackModal = React.memo(({
+  // Current trade feedback state object.
   state,
+  // Callback invoked when the user taps "Done", "Dismiss", "Close", or the backdrop.
   onClose,
+  // Whether dark theme is active (defaults to `true`).
   isDark = true,
 }: {
   state: TradeFeedbackState;
   onClose: () => void;
   isDark?: boolean;
 }) => {
+  // Read hardware safe-area insets.
   const insets = useSafeAreaInsets();
   // Absolute overlays span their parent's padding box, including Screen insets.
   const leftInset = insets.left;
   const rightInset = insets.right;
+  // Render nothing when the feedback state is hidden.
   if (!state.visible) return null;
 
+  // Attempt to resolve a verified, broker-confirmed fill receipt from `state`.
   const receipt = resolveConfirmedTradeReceipt(state);
+  // Check trade direction and status flags.
   const isBuy = state.side === 'buy';
   const isSell = state.side === 'sell';
   const isSuccess = state.type === 'success';
+  // A `'success'` state without complete execution evidence (`receipt === null`) is treated as an unconfirmed submission warning.
   const isUnconfirmedSubmission = isSuccess && receipt === null;
+  // Select the active glass color palette.
   const palette = isDark ? GDark : GLight;
+  // Primary and translucent-tint colors for BUY, SELL, generic SUCCESS, and ERROR states.
   const BUY_HEX = palette.trading.buy.primary;
   const BUY_SOFT_RGBA = isDark
     ? 'rgba(52,125,255,0.14)'
@@ -62,23 +104,29 @@ export const TradeFeedbackModal = React.memo(({
     ? 'rgba(239,68,68,0.14)'
     : 'rgba(220,38,38,0.10)';
 
+  // Choose primary accent color and soft badge tint based on outcome and order side.
   const accent = isSuccess
     ? (isBuy ? BUY_HEX : isSell ? SELL_HEX : SUCCESS_HEX)
     : ERR_HEX;
   const accentSoft = isSuccess
     ? (isBuy ? BUY_SOFT_RGBA : isSell ? SELL_SOFT_RGBA : SUCCESS_SOFT_RGBA)
     : ERR_SOFT_RGBA;
+  // Surface, border, and typography colors from the active palette.
   const cardBg = palette.glass2;
   const subtleBorder = palette.border;
   const textPrimary = palette.text;
   const textMuted = palette.textSub;
+  // Resting and pressed background fills for the compact receipt's "Done" button.
   const doneSurface = isDark ? 'rgba(255,255,255,0.08)' : palette.inputBg;
   const donePressedSurface = isDark ? 'rgba(255,255,255,0.13)' : '#E8EEF7';
+  // Format numeric lot volume to 2 decimal places when available.
   const volumeLabel = typeof state.volume === 'number' && Number.isFinite(state.volume)
     ? state.volume.toFixed(2)
     : '';
   const detailedVolumeLabel = volumeLabel ? `${volumeLabel} lot` : '';
+  // Build subtitle summary (`"XAUUSD - 0.01 lot"`) for unconfirmed submission cards.
   const successSummaryText = [state.symbol, detailedVolumeLabel].filter(Boolean).join(' - ');
+  // Resolve the dialog title for unconfirmed submissions vs. rejected orders.
   const detailedTitle = isUnconfirmedSubmission
     ? (
       state.executionConfirmed === false
@@ -86,6 +134,7 @@ export const TradeFeedbackModal = React.memo(({
         : 'Order Confirmation Pending'
     )
     : state.title || 'Order Rejected';
+  // Resolve the explanatory message shown inside the alert box.
   const detailedMessage = state.message || (
     isUnconfirmedSubmission
       ? 'The broker did not return complete execution evidence. Verify the order before acting on it.'
@@ -95,6 +144,7 @@ export const TradeFeedbackModal = React.memo(({
   // Reveal immediately and keep receipt updates stable. An absolute overlay
   // also avoids forcing the chart WebView to recompose during presentation.
 
+  // Mode 1: Broker-confirmed fill receipt — render the compact bottom pill card.
   if (receipt) {
     const sideColor = receipt.side === 'buy' ? BUY_HEX : SELL_HEX;
     const sideSurface = receipt.side === 'buy' ? BUY_SOFT_RGBA : SELL_SOFT_RGBA;
@@ -110,6 +160,7 @@ export const TradeFeedbackModal = React.memo(({
         ]}
         pointerEvents="box-none"
       >
+        {/* Compact horizontal receipt card: [BUY/SELL Tile] [Symbol + Lot Volume] [Done Button] */}
         <View
           accessibilityLiveRegion="polite"
           accessibilityRole="alert"
@@ -127,12 +178,14 @@ export const TradeFeedbackModal = React.memo(({
             },
           ]}
         >
+          {/* Left colored tile displaying "BUY" or "SELL" */}
           <View style={[tfmStyles.receiptSideTile, { backgroundColor: sideSurface }]}>
             <Text style={[tfmStyles.receiptSideText, { color: sideColor }]}>
               {receipt.sideLabel}
             </Text>
           </View>
 
+          {/* Center column displaying the instrument symbol and 2-decimal lot volume */}
           <View style={tfmStyles.receiptCopy}>
             <Text
               style={[tfmStyles.receiptSymbol, { color: textPrimary }]}
@@ -148,6 +201,7 @@ export const TradeFeedbackModal = React.memo(({
             </Text>
           </View>
 
+          {/* Right-hand "Done" button to dismiss the confirmed receipt immediately */}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Dismiss trade confirmation"
@@ -170,6 +224,7 @@ export const TradeFeedbackModal = React.memo(({
     );
   }
 
+  // Mode 2: Order rejection or unconfirmed submission — render the centered alert card over a dimmed backdrop.
   return (
     <View style={[
       tfmStyles.overlay,
@@ -180,7 +235,9 @@ export const TradeFeedbackModal = React.memo(({
         paddingRight: rightInset + 18,
       },
     ]} pointerEvents="box-none">
+      {/* Full-screen backdrop press target that dismisses the alert card when tapped */}
       <Pressable style={StyleSheet.absoluteFillObject} onPress={onClose} />
+      {/* Centered alert card */}
       <View
         style={[
           tfmStyles.card,
@@ -191,6 +248,7 @@ export const TradeFeedbackModal = React.memo(({
         ]}
       >
         <ScrollView style={tfmStyles.detailScroll} keyboardShouldPersistTaps="always" canCancelContentTouches={Platform.OS === 'ios'}>
+        {/* Top header row: [Status Icon] [Title + Optional Symbol/Volume Subtitle] [Close X Button] */}
         <View style={tfmStyles.statusRow}>
           <View style={[tfmStyles.statusIcon, { backgroundColor: accentSoft, borderColor: accent }]}>
             <Ionicons
@@ -214,6 +272,7 @@ export const TradeFeedbackModal = React.memo(({
           </Pressable>
         </View>
 
+        {/* Tinted callout box containing the info/alert icon and detailed broker message */}
         <View style={[tfmStyles.errorBox, { backgroundColor: accentSoft, borderColor: accent }]}>
           <Ionicons
             name={isUnconfirmedSubmission ? 'information-circle' : 'alert-circle'}
@@ -226,6 +285,7 @@ export const TradeFeedbackModal = React.memo(({
           </Text>
         </View>
 
+        {/* Bottom primary button row ("Close" for unconfirmed submissions, "Dismiss" for rejections) */}
         <View style={tfmStyles.actionsRow}>
           <Pressable
             style={[tfmStyles.actionBtnPrimary, { backgroundColor: accent }]}
@@ -242,7 +302,9 @@ export const TradeFeedbackModal = React.memo(({
   );
 });
 
+// Stylesheet for both the compact bottom receipt card and the centered rejection/unconfirmed alert card.
 const tfmStyles = StyleSheet.create({
+  // Full-screen bottom-aligned container for the compact confirmed trade receipt.
   receiptOverlay: {
     ...StyleSheet.absoluteFillObject,
     justifyContent: 'flex-end',
@@ -252,6 +314,7 @@ const tfmStyles = StyleSheet.create({
     zIndex: 10050,
     elevation: 10050,
   },
+  // Compact 328px-max horizontal card for a confirmed trade receipt.
   receiptCard: {
     width: '100%',
     maxWidth: 328,
@@ -268,6 +331,7 @@ const tfmStyles = StyleSheet.create({
     shadowRadius: 18,
     elevation: 14,
   },
+  // 42x42 rounded square badge displaying "BUY" or "SELL".
   receiptSideTile: {
     width: 42,
     height: 42,
@@ -276,22 +340,26 @@ const tfmStyles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  // Bold 10px uppercase typography inside `receiptSideTile`.
   receiptSideText: {
     fontSize: 10,
     lineHeight: 13,
     fontWeight: '800',
     letterSpacing: 0.7,
   },
+  // Middle flex column holding the symbol and lot volume labels.
   receiptCopy: {
     flex: 1,
     minWidth: 0,
   },
+  // Bold 15px symbol text inside the confirmed receipt.
   receiptSymbol: {
     fontSize: 15,
     lineHeight: 19,
     fontWeight: '700',
     letterSpacing: 0.2,
   },
+  // Tabular-numeral 12px volume label below the symbol.
   receiptVolume: {
     marginTop: 1,
     fontSize: 12,
@@ -299,6 +367,7 @@ const tfmStyles = StyleSheet.create({
     fontWeight: '600',
     fontVariant: ['tabular-nums'] as any,
   },
+  // Right-side "Done" button (62x44px minimum touch area).
   receiptDoneButton: {
     width: 62,
     minHeight: 44,
@@ -308,21 +377,24 @@ const tfmStyles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  // Bold 13px "Done" button text.
   receiptDoneText: {
     fontSize: 13,
     lineHeight: 17,
     fontWeight: '700',
   },
+  // Full-screen dimmed backdrop container for the centered rejection/unconfirmed dialog.
   overlay: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: 'rgba(3,6,16,0.55)',
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: 18,
-    // Above chart sheet/host so feedback never forces a WebView Modal remount.
+    // Above chart sheet/host so feedback never forces a WebView remount.
     zIndex: 10050,
     elevation: 10050,
   },
+  // Centered 328px-max alert card for rejections and unconfirmed order warnings.
   card: {
     width: '100%',
     maxWidth: 328,
@@ -337,7 +409,9 @@ const tfmStyles = StyleSheet.create({
     shadowRadius: 26,
     elevation: 20,
   },
+  // Scroll wrapper inside the alert card so long broker rejection messages remain readable on short screens.
   detailScroll: { flexGrow: 0, flexShrink: 1 },
+  // Header row inside the alert card containing the status icon, title column, and close X button.
   statusRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -345,6 +419,7 @@ const tfmStyles = StyleSheet.create({
     paddingTop: 16,
     paddingBottom: 12,
   },
+  // 38x38 circular badge housing the status icon (`time-outline`, `checkmark`, or `close`).
   statusIcon: {
     width: 38,
     height: 38,
@@ -354,21 +429,25 @@ const tfmStyles = StyleSheet.create({
     borderWidth: 1.25,
     marginRight: 11,
   },
+  // Flex column holding `statusTitle` and optional `statusSubtitle`.
   statusTextCol: {
     flex: 1,
     minWidth: 0,
   },
+  // Bold 16px alert title ("Order Rejected" / "Order Submitted - Confirmation Pending").
   statusTitle: {
     fontSize: 16,
     fontWeight: '700',
     letterSpacing: 0,
   },
+  // Muted 12px subtitle showing `"SYMBOL - X.XX lot"` when applicable.
   statusSubtitle: {
     marginTop: 3,
     fontSize: 12,
     fontWeight: '600',
     letterSpacing: 0,
   },
+  // Top-right 30x30 circular close (`X`) button.
   closeBtn: {
     width: 30,
     height: 30,
@@ -377,6 +456,7 @@ const tfmStyles = StyleSheet.create({
     justifyContent: 'center',
     marginLeft: 8,
   },
+  // Tinted bordered box displaying the detailed rejection or warning message.
   errorBox: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -387,19 +467,23 @@ const tfmStyles = StyleSheet.create({
     borderRadius: 10,
     borderWidth: StyleSheet.hairlineWidth,
   },
+  // Spacing beside the 18px alert/info icon inside `errorBox`.
   errorIcon: {
     marginRight: 10,
   },
+  // 13px multi-line message text inside `errorBox`.
   errorMsg: {
     flex: 1,
     fontSize: 13,
     fontWeight: '500',
     lineHeight: 19,
   },
+  // Bottom horizontal container for the primary dismiss button.
   actionsRow: {
     flexDirection: 'row',
     paddingHorizontal: 14,
   },
+  // Full-width 44px-tall primary button ("Dismiss" / "Close").
   actionBtnPrimary: {
     flex: 1,
     minHeight: 44,
@@ -408,6 +492,7 @@ const tfmStyles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 14,
   },
+  // Bold 15px white label inside `actionBtnPrimary`.
   actionBtnPrimaryText: {
     color: '#fff',
     fontSize: 15,

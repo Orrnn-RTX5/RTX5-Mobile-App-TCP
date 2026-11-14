@@ -148,8 +148,11 @@ export const parseOrderCommandResult = (value: unknown): OrderCommandFinalResult
 export const createOrderCommandRejectedError = (
   result: Extract<OrderCommandFinalResult, { kind: 'rejected' }>,
 ): TradingApiError => createTradingApiError(400, {
+  // Pass the normalized uppercase error code.
   error: result.code,
+  // Pass the human-readable rejection message.
   message: result.message,
+  // Pass whether the server marked this rejection as retryable.
   retryable: result.retryable,
 });
 
@@ -159,8 +162,11 @@ export const createOrderCommandRejectedError = (
 export const createOrderConfirmationPendingError = (
   clientOrderId: string,
 ): TradingApiError => createTradingApiError(202, {
+  // Special error code recognized by `classifyTradingError` as "Confirmation Pending".
   error: ORDER_CONFIRMATION_PENDING_CODE,
+  // Explanation message when polling reaches the 30-second deadline without a final status.
   message: 'The server accepted the request but did not confirm it within 30 seconds.',
+  // Preserve the `client_order_id` for diagnostics and follow-up tracking.
   client_order_id: clientOrderId,
 });
 

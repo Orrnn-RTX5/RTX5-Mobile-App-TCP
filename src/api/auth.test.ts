@@ -1,8 +1,26 @@
+// ============================================================================
+// FILE: src/api/auth.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES (in simple words):
+//   Unit and source-contract tests for `src/api/auth.ts` (`loginAPI`,
+//   `extractBackendErrorMessage`, `extractBackendErrorCode`,
+//   `createBackendAuthError`, and `isLoginRequestAbortedError`).
+//   Verifies that:
+//   - `loginAPI` requires an approved broker service URL and sends numeric
+//     logins via `loginRequestBody` without precision loss.
+//   - Caller cancellation is distinguished from internal request timeouts via
+//     `isLoginRequestAbortedError`.
+//   - Gateway error payloads (`{"error":"<CODE>","message":"<text>"}`) preserve
+//     both the user-facing message and the machine `code` + `statusCode`.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
 
+// Import authentication functions and error helpers under test
 import {
   createBackendAuthError,
   extractBackendErrorCode,
@@ -12,8 +30,10 @@ import {
   type BackendAuthError,
 } from './auth';
 
+// Helper to read repository source files for static contract assertions
 const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
 
+// Verify that `src/api/auth.ts` validates broker service URLs and does not use legacy proxy fallbacks
 test('loginAPI requires a broker service domain and does not use shared proxy fallback', () => {
   const source = readSource('src/api/auth.ts');
 
@@ -27,6 +47,7 @@ test('loginAPI requires a broker service domain and does not use shared proxy fa
   assert.doesNotMatch(source, /server: proxyServer/);
 });
 
+// Verify that numeric demo logins are posted to `/api/v2/auth/login` with an integer `login` field
 test('loginAPI sends numeric demo login to the exact demobackend V2 route', async () => {
   const originalFetch = globalThis.fetch;
   let capturedUrl = '';
@@ -62,12 +83,14 @@ test('loginAPI sends numeric demo login to the exact demobackend V2 route', asyn
   assert.equal(Object.prototype.hasOwnProperty.call(capturedBody, 'username'), false);
 });
 
+// Verify that active login entry screens render AuthEntryScreen and preserve BigInt login precision
 test('active login routes use the root form and preserve numeric precision for every broker', () => {
   assert.match(readSource('app/login.tsx'), /return <AuthEntryScreen form="login"/);
   assert.match(readSource('app/settings/broker-detail.tsx'), /return <AuthEntryScreen form="login"/);
   assert.match(readSource('src/api/guestAuthentication.ts'), /BigInt\(value\)\.toString\(\)/);
 });
 
+// Verify that aborting the caller's AbortSignal rejects with `LoginRequestAbortedError`
 test('loginAPI surfaces caller cancellation separately from its timeout', async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = ((_input: RequestInfo | URL, init?: RequestInit) =>
@@ -98,6 +121,7 @@ test('loginAPI surfaces caller cancellation separately from its timeout', async 
   }
 });
 
+// Verify that gateway error envelopes attach `message`, `code`, and `statusCode` to the thrown error
 test('gateway errors show the message and keep the {"error":"<CODE>"} code', async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async () => new Response(JSON.stringify({
@@ -124,6 +148,7 @@ test('gateway errors show the message and keep the {"error":"<CODE>"} code', asy
   }
 });
 
+// Verify `extractBackendErrorMessage`, `extractBackendErrorCode`, and `createBackendAuthError` priority rules
 test('backend error parsing prefers message, falls back to the code, keeps the code', () => {
   assert.equal(
     extractBackendErrorMessage({ error: 'RATE_LIMITED', message: 'Too many requests' }, 'x'),
@@ -138,6 +163,7 @@ test('backend error parsing prefers message, falls back to the code, keeps the c
   assert.equal(error.code, 'LICENSE_EXPIRED');
 });
 
+// Verify that an HTML/non-JSON 200 response from `/auth/login` throws a clear error message
 test('a non-JSON 200 login body fails with a readable message', async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async () => new Response('<html></html>', { status: 200 })) as typeof fetch;
@@ -154,6 +180,7 @@ test('a non-JSON 200 login body fails with a readable message', async () => {
   }
 });
 
+// Verify that login screens use the exact directory `brokerId` and post-login profile enrichment
 test('login screens send the exact directory broker_id and never resolve a feed token', () => {
   const loginScreen = readSource('app/login.tsx');
   const brokerDetail = readSource('src/features/settings/BrokerDetailScreen.tsx');

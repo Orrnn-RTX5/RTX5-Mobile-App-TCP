@@ -1,11 +1,48 @@
+/**
+ * ============================================================================
+ * FILE: src/utils/hiddenScreenWorkContract.test.ts
+ * ============================================================================
+ *
+ * WHAT THIS FILE DOES (IN SIMPLE WORDS):
+ * This is a static source-code contract test suite that verifies hidden/inactive
+ * screens in the app pause their heavy React re-renders, REST polling, and
+ * unnecessary WebSocket subscriptions when the user switches to another tab or
+ * screen, while keeping essential visual state warm for instant tab switching.
+ *
+ * Specifically, it checks 4 major performance contracts:
+ *   1. Hidden tab screens (`QuotesScreen`, `ChartScreen`, `Register`, etc.)
+ *      gate heavy React work via `useIsFocused()` / `useDeferredActiveFlag()`,
+ *      while a visited `ChartScreen` keeps one lightweight imperative candle+Bid
+ *      live-paint bridge warm so returning to the Chart tab shows up-to-date
+ *      candles without lag.
+ *   2. `AccountsScreen`, `SettingsScreen`, `TradeScreen`, `HistoryScreen`, and
+ *      `EconomicCalendarScreen` pause live subscriptions and polling when unfocused.
+ *   3. High-volume diagnostic `console.log` statements across WebSockets and APIs
+ *      remain disabled unless their explicit `EXPO_PUBLIC_DEBUG_*` env flag is `'true'`.
+ *   4. `FastPressable` uses React Native's built-in responder press recognizer
+ *      rather than `react-native-gesture-handler`.
+ *
+ * UI NOTE:
+ * This is a Node test file and does not render UI directly, though it protects
+ * 60fps UI responsiveness across all main tabs and screens.
+ * ============================================================================
+ */
+
+// Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+// Import readFileSync to inspect source code files on disk as UTF-8 text.
 import { readFileSync } from 'node:fs';
+// Import resolve to construct absolute file paths from the project root.
 import { resolve } from 'node:path';
+// Import the built-in Node test runner function.
 import test from 'node:test';
 
+// Helper function that reads a workspace-relative source file into a string.
 const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
 
+// Test 1: Verify that hidden tab screens gate heavy React/query work while Chart keeps one atomic live-paint bridge warm.
 test('hidden tab screens gate heavy work while a visited chart keeps one atomic live-paint bridge warm', () => {
+  // Load all relevant screen, query, and chart component source files for inspection.
   const quotesSource = readSource('src/features/quotes/QuotesScreen.tsx');
   const chartSource = readSource('src/features/chart/ChartScreen.native.tsx');
   const rootLayoutSource = readSource('app/_layout.tsx');
@@ -25,6 +62,7 @@ test('hidden tab screens gate heavy work while a visited chart keeps one atomic 
   const chartTradeButtonsSource = readSource('src/features/chart/components/ChartTradeButtonsFeature/ChartTradeButtonsFeature.tsx');
   const chartTradeOverlayLiveBridgeSource = readSource('src/features/chart/components/ChartTradeOverlayLiveBridge.tsx');
 
+  // Verify QuotesScreen gates focus, catalog queries, watchlist queries, and live feed subscriptions when unfocused.
   assert.match(quotesSource, /import \{ useIsFocused \} from '@react-navigation\/native'/);
   assert.match(quotesSource, /import \{ useRouter \} from 'expo-router'/);
   assert.match(quotesSource, /import \{ useNextFrameValue \} from '\.\.\/\.\.\/hooks\/useNextFrameValue'/);
@@ -61,6 +99,7 @@ test('hidden tab screens gate heavy work while a visited chart keeps one atomic 
   assert.match(quotesSource, /<TickCounter[\s\S]*active=\{quoteStickyFeedActive\}/);
   assert.doesNotMatch(quotesSource, /useWatchlistLiveQuotes\(quoteFeedSymbols, true\)/);
 
+  // Verify market data hooks (`useMarketData`, `useLiveSymbolQuote`) and query hooks respect the `active`/`enabled` flag.
   assert.match(marketDataSource, /export function useMarketData\(symbols: string\[\] = \[\], active = true\)/);
   assert.match(marketDataSource, /const isLoggedIn = useUserPreferences\(\(state\) => state\.isLoggedIn\)/);
   assert.match(marketDataSource, /const isPublicDemoMarket = isOrrnnDemoPublicMarketSelection\(\{[\s\S]*brokerId: selectedBrokerId,[\s\S]*isLoggedIn,[\s\S]*\}\)/);
@@ -101,6 +140,7 @@ test('hidden tab screens gate heavy work while a visited chart keeps one atomic 
     chartSource,
     /useMarketStatus\(\s*chartSymbol,\s*chartSurfaceReady,\s*chartRuntimeActive,\s*\)/,
   );
+  // Verify Register, RegisterEntry, and BrokerDetail screens return null when unfocused.
   assert.match(registerSource, /const isScreenFocused = useIsFocused\(\)/);
   assert.match(registerSource, /const registerDataActive = useDeferredActiveFlag\(\s*isScreenFocused && firstPaintReady,\s*REGISTER_ROUTE_DATA_DELAY_MS,\s*\)/);
   assert.match(registerSource, /useOrrnnDemoStatus\(registerDataActive\)/);
@@ -111,6 +151,7 @@ test('hidden tab screens gate heavy work while a visited chart keeps one atomic 
   assert.match(publicDemoSource, /export function useOrrnnDemoStatus\(enabled = true\)/);
   assert.match(publicDemoSource, /refetchInterval: enabled \? 30 \* 1000 : false/);
 
+  // Verify `useLiveCandles` and `useLiveTick` respect the `active` parameter.
   assert.match(liveCandlesSource, /export function useLiveCandles\([\s\S]*symbol: string,[\s\S]*timeframe: string,[\s\S]*active = true,[\s\S]*commitIntervalMs = 0/);
   assert.match(liveCandlesSource, /const isLiveActive = active && isLoggedIn/);
   assert.match(liveCandlesSource, /const safeCommitIntervalMs = Math\.max\(0, Math\.floor\(commitIntervalMs\)\)/);
@@ -121,6 +162,7 @@ test('hidden tab screens gate heavy work while a visited chart keeps one atomic 
   assert.match(liveCandlesSource, /useMarketData\(symbol \? \[symbol\] : \[\], active\)/);
   assert.doesNotMatch(rootLayoutSource, /prefetchChartCandles/);
 
+  // Verify ChartScreen focus gating, startup WebView boot scheduling, and retained atomic live-paint bridge.
   assert.match(chartSource, /import \{ useIsFocused \} from '@react-navigation\/native'/);
   assert.match(chartSource, /import \{ router, useFocusEffect \} from 'expo-router'/);
   assert.match(chartSource, /import \{ useLatchedFlag \} from '\.\.\/\.\.\/hooks\/useLatchedFlag'/);
@@ -305,7 +347,9 @@ test('hidden tab screens gate heavy work while a visited chart keeps one atomic 
   assert.match(chartSpecificationSource, /useMarketStatus\(currentSymbol, isScreenFocused\)/);
 });
 
+// Test 2: Verify that Accounts, Settings, Trade, History, and Economic Calendar screens pause work when unfocused.
 test('settings, trade, and history screens pause work when another screen is focused', () => {
+  // Load source files for Accounts, Settings, Trade, History, Economic Calendar, and their queries.
   const accountsSource = readSource('src/features/settings/AccountsScreen.tsx');
   const settingsSource = readSource('src/features/settings/SettingsScreen/SettingsScreen.tsx');
   const tradeSource = readSource('src/features/trade/TradeScreen/TradeScreen.tsx');
@@ -317,6 +361,7 @@ test('settings, trade, and history screens pause work when another screen is foc
   const healthSource = readSource('src/query/health.ts');
   const accountsQuerySource = readSource('src/query/accounts.ts');
 
+  // Verify AccountsScreen gates queries and action sheets by focus (after a bounded startup prewarm window).
   assert.match(accountsSource, /const isScreenFocused = useIsFocused\(\)/);
   assert.match(accountsSource, /const ACCOUNTS_SCREEN_DATA_DELAY_MS = 0/);
   assert.match(accountsSource, /const \[firstPaintReady, setFirstPaintReady\] = React\.useState\(false\)/);
@@ -344,6 +389,7 @@ test('settings, trade, and history screens pause work when another screen is foc
   assert.match(accountsSource, /useUIState\.getState\(\)\.hideAccountsActionSheet\(\)/);
   assert.match(accountsSource, /\{isScreenFocused \? <AccountsActionSheetHost \/> : null\}/);
 
+  // Verify SettingsScreen defers focus and gates account detail queries when unfocused.
   assert.match(settingsSource, /import \{ useIsFocused \} from '@react-navigation\/native'/);
   assert.match(settingsSource, /import \{ useNextFrameValue \} from '\.\.\/\.\.\/\.\.\/hooks\/useNextFrameValue'/);
   assert.match(settingsSource, /const SettingsScreenInner = memo\(function SettingsScreenInner\(\{ isScreenFocused \}: \{ isScreenFocused: boolean \}\)/);
@@ -358,6 +404,7 @@ test('settings, trade, and history screens pause work when another screen is foc
   assert.match(settingsSource, /useAccountDetails\(activeLogin, settingsDataActive && !!activeLogin\)/);
   assert.doesNotMatch(settingsSource, /const settingsDataActive = isAccountConnected && isScreenFocused/);
 
+  // Verify TradeScreen gates live quote subscriptions, feed-health snapshots, and position ledger polling when unfocused.
   assert.match(tradeSource, /import \{ useIsFocused \} from '@react-navigation\/native'/);
   assert.match(tradeSource, /import \{ useNextFrameValue \} from '\.\.\/\.\.\/\.\.\/hooks\/useNextFrameValue'/);
   assert.match(tradeSource, /const TradeScreenInner = React\.memo\(function TradeScreenInner\(\{\s*isScreenFocused,\s*isLiveScreenFocused,\s*\}: \{\s*isScreenFocused: boolean;\s*isLiveScreenFocused: boolean;\s*\}\)/);
@@ -428,6 +475,7 @@ test('settings, trade, and history screens pause work when another screen is foc
   assert.match(readSource('src/api/ws/quotesSocket/flushPipeline.ts'), /const QUOTE_STORE_FLUSH_INTERVAL_MS = 16/);
   assert.doesNotMatch(tradeSummarySource, /pulseAnim|Animated\.loop|Animated\.Text/);
 
+  // Verify HistoryScreen gates position history, deals, and order queries by focus and foreground state.
   assert.match(historySource, /import \{ useIsFocused \} from '@react-navigation\/native'/);
   assert.match(historySource, /import \{ useNextFrameValue \} from '\.\.\/\.\.\/hooks\/useNextFrameValue'/);
   assert.match(historySource, /const HistoryScreenInner = memo\(function HistoryScreenInner\(\{ isScreenFocused \}: \{ isScreenFocused: boolean \}\)/);
@@ -439,6 +487,7 @@ test('settings, trade, and history screens pause work when another screen is foc
   assert.match(historySource, /useOrdersByLoginQuery\(accountLogin, \{\s*enabled: historyDataActive/);
   assert.equal((historySource.match(/subscribed: historySubscribed/g) ?? []).length, 4);
 
+  // Verify EconomicCalendarScreen gates live polling when unfocused while allowing one bounded idle prewarm.
   assert.match(calendarSource, /const isScreenFocused = useIsFocused\(\)/);
   assert.match(calendarSource, /getInitialEconomicCalendarData/);
   assert.match(calendarSource, /const initialEvents = useMemo\(\(\) => getInitialEconomicCalendarData\(\), \[\]\)/);
@@ -456,6 +505,7 @@ test('settings, trade, and history screens pause work when another screen is foc
   assert.match(calendarSource, /const prewarmTimer = setTimeout\(\(\) => \{\s*fetchEconomicCalendarData\(\)/);
   assert.match(calendarSource, /\}, ECON_CALENDAR_IDLE_PREWARM_DELAY_MS\);\s*return \(\) => \{\s*disposed = true;\s*clearTimeout\(prewarmTimer\);/);
 
+  // Verify health and account queries gate `refetchInterval` when `isEnabled` is false.
   assert.match(healthSource, /export function useHealth\(enabled = true\)/);
   assert.match(healthSource, /const isEnabled = enabled && Boolean\(session\)/);
   assert.match(healthSource, /refetchInterval: isEnabled \? 30000 : false/);
@@ -464,7 +514,9 @@ test('settings, trade, and history screens pause work when another screen is foc
   assert.match(accountsQuerySource, /refetchInterval: isEnabled \? 30 \* 1000 : false/);
 });
 
+// Test 3: Verify high-volume diagnostic logging is off by default unless explicitly enabled via env vars.
 test('high-volume diagnostics are disabled unless explicitly requested', () => {
+  // Load source files for APIs, WebSockets, and state modules that handle high-frequency events.
   const accountsSource = readSource('src/features/settings/AccountsScreen.tsx');
   const accountsApiSource = readSource('src/api/accounts.ts');
   const quotesWsSource = readSource('src/api/ws/quotesSocket/QuotesWebSocketService.ts');
@@ -474,6 +526,7 @@ test('high-volume diagnostics are disabled unless explicitly requested', () => {
   const positionsStateSource = readSource('src/state/positionsState.ts');
   const accountWsSource = readSource('src/api/ws/accountSocket.ts');
 
+  // Verify AccountsScreen does not contain noisy debug logs.
   assert.doesNotMatch(accountsSource, /logAccountsScreenDiagnostic/);
   assert.doesNotMatch(accountsSource, /console\.log\('\[AccountsScreen\]/);
   assert.doesNotMatch(accountsSource, /EXPO_PUBLIC_DEBUG_ACCOUNTS_SCREEN/);
@@ -483,13 +536,16 @@ test('high-volume diagnostics are disabled unless explicitly requested', () => {
   assert.doesNotMatch(accountsApiSource, /console\.log\(/);
   assert.doesNotMatch(accountsApiSource, /Raw backend response:|Mapped accounts:/);
 
+  // Verify QuotesWebSocketService gates candle feed logs behind EXPO_PUBLIC_DEBUG_CANDLE_FEED.
   assert.match(quotesWsSource, /EXPO_PUBLIC_DEBUG_CANDLE_FEED === 'true'/);
   assert.doesNotMatch(quotesWsSource, /typeof __DEV__ === 'undefined' \|\| __DEV__/);
 
+  // Verify apiLatency gates normal OK logs behind EXPO_PUBLIC_DEBUG_API_LATENCY.
   assert.match(apiLatencySource, /EXPO_PUBLIC_DEBUG_API_LATENCY === 'true'/);
   assert.match(apiLatencySource, /severity !== 'ok' \|\| API_LATENCY_LOG_OK_RESPONSES/);
   assert.match(apiLatencySource, /if \(shouldLogApiLatency\(severity\)\) \{/);
 
+  // Verify PositionsAPI, closedHistory, positionsState, and accountSocket gate debug logs behind env flags.
   assert.match(positionsApiSource, /EXPO_PUBLIC_DEBUG_POSITIONS_API === 'true'/);
   assert.match(positionsApiSource, /logPositionsApiDiagnostic\('\[PositionsAPI\] GET'/);
   assert.doesNotMatch(positionsApiSource, /console\.log\('\[PositionsAPI\]/);
@@ -503,9 +559,12 @@ test('high-volume diagnostics are disabled unless explicitly requested', () => {
   assert.doesNotMatch(accountWsSource, /console\.log\('\[Account WS\]/);
 });
 
+// Test 4: Verify FastPressable uses React Native's built-in GestureResponderEvent rather than gesture-handler.
 test('shared fast press uses the native responder press recognizer', () => {
+  // Read the FastPressable component source code.
   const fastPressSource = readSource('src/ui/components/FastPressable.tsx');
 
+  // Verify it imports from 'react-native', normalizes GestureResponderEvent, and avoids react-native-gesture-handler.
   assert.match(fastPressSource, /from 'react-native'/);
   assert.match(fastPressSource, /type GestureResponderEvent/);
   assert.match(fastPressSource, /type FastPressEvent = GestureResponderEvent/);

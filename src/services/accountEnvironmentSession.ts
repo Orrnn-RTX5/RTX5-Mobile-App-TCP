@@ -1,77 +1,72 @@
 // =============================================================================
-// FILE: accountEnvironmentSession.ts
+// FILE: src/services/accountEnvironmentSession.ts
 //
-// WHAT IT DOES
-// Finds out whether the logged-in account is a DEMO or a REAL account, and
-// saves that answer in the app.
+// WHAT THIS FILE DOES:
+//   Resolves and commits the signed-in account's environment classification
+//   (`'demo'` or `'real'`) from the singular `/account/{login}` snapshot:
+//     1. `beginAccountEnvironmentRefresh(expectedProvenance)`: Issues an
+//        ordering token bound to the active broker session provenance so
+//        concurrent or older refreshes cannot overwrite newer ones.
+//     2. `commitActiveAccountEnvironmentPayload(payload, expectedProvenance, refreshToken)`:
+//        Validates session provenance, refresh token ordering, and account login
+//        identity before classifying the payload via `resolveAccountEnvironment`.
+//     3. `refreshActiveAccountEnvironment(expectedProvenance)`: Fetches the raw
+//        account snapshot via `getAccountByIdResult` and commits its classification.
 //
-// HOW IT WORKS
-//   1. Ask the server for the details of the account.
-//   2. Read the account type (Demo / Real) from the reply.
-//   3. Before saving, check that the user is still logged into the SAME account
-//      and that no newer check has started. If anything changed, the answer is
-//      thrown away.
-//   4. Save the answer in two places: the user settings and the list of saved
-//      accounts.
-//
-// WORDS USED
-//   account environment = Demo or Real
-//   provenance = a stamp that says exactly which login session some work belongs
-//                to (broker, account, and counters that change on every login)
-//   payload    = the raw data the server sent back
-//   stale      = belongs to an old session or an older request; must be ignored
-//   commit     = actually save the answer
-//
-// NOTE: tests read this file as plain text and look for exact code lines (and
-// for certain words that must NOT appear). Renaming things here can fail them.
+// WHAT THIS DOES IN THE UI:
+//   - When `commitActiveAccountEnvironmentPayload` resolves `'demo'` or `'real'`,
+//     it updates `useUserPreferences` (`mergeAccountEnvironmentForAccount`) and
+//     `useSavedAccounts` (`upsertAccount`), which drive the Demo / Real badges
+//     and environment ribbons displayed in the Header, Settings, and Accounts
+//     screens.
 // =============================================================================
 
-// Asks the server for the details of one account.
+// Singular account snapshot fetcher (`GET /account/{login}`).
 import { getAccountByIdResult } from '../api/accounts';
-// Tools that work out Demo / Real from server data and build account labels.
+// Domain helpers that build scoped account keys, read raw group names, and classify Demo vs Real.
 import {
   buildAccountEnvironmentKey,
   readRawAccountGroup,
   resolveAccountEnvironment,
   type AccountEnvironment,
 } from '../domain/accountType';
-// Tools that tell which login session is active right now.
+// Active broker session capture and provenance verification helpers.
 import {
   captureActiveBrokerSession,
   getActiveBrokerSessionProvenance,
   isActiveBrokerSessionProvenanceCurrent,
   type ActiveBrokerSessionProvenance,
 } from '../state/activeBrokerSession';
-// The list of accounts the user has saved on this phone.
+// Saved-accounts store used by the Accounts screen UI list.
 import { useSavedAccounts } from '../state/savedAccounts';
-// The user settings store. It also holds the current account type.
+// User preferences store holding the active account's Demo / Real badge state for the UI.
 import { useUserPreferences } from '../state/userPreferences';
-// The "latest request wins" tracker and the safe login reader.
+// Last-started-wins refresh order tracker and exact login identity reader.
 import {
   createAccountEnvironmentRefreshOrder,
   readRawAccountLogin,
   type AccountEnvironmentRefreshOrderToken,
 } from './accountEnvironmentRefreshCore';
 
-// The ticket for one refresh. Same as the tracker's ticket, with a shorter name.
+// Re-export the refresh ordering token type under the session module's public name.
 export type AccountEnvironmentRefreshToken = AccountEnvironmentRefreshOrderToken;
 
-// The possible results of trying to save an account type:
-//   updated         = saved; also tells which type it is (demo or real)
-//   unknown         = the reply did not say clearly; nothing was saved
-//   stale           = the session changed or a newer refresh started; nothing saved
-//   invalid-payload = the reply was unusable or was about another account
-//   no-session      = nobody is logged in
-//   failed          = the request itself failed; the error is included
+// Discriminated union describing the outcome of an account-environment commit or refresh:
+//   - `'updated'`: classification succeeded and updated the stores with `accountType` (`'demo'` | `'real'`)
+//   - `'unknown'`: payload lacked conclusive Demo/Real evidence; existing classification was preserved
+//   - `'stale'`: session provenance or refresh token was superseded before commit
+//   - `'invalid-payload'`: payload was not an object or its login did not match the session login
+//   - `'no-session'`: no active broker session existed when refresh was requested
+//   - `'failed'`: network/API fetch failed while the session and token were still current
 export type AccountEnvironmentCommitResult =
   | Readonly<{ status: 'updated'; accountType: Exclude<AccountEnvironment, 'unknown'> }>
   | Readonly<{ status: 'unknown' | 'stale' | 'invalid-payload' | 'no-session' }>
   | Readonly<{ status: 'failed'; error: unknown }>;
 
-// One shared tracker for the whole app. It remembers the newest refresh.
+// Module-level refresh order tracker shared across all environment refresh callers.
 const accountEnvironmentRefreshOrder = createAccountEnvironmentRefreshOrder();
 
-// Helper: returns the value only if it is a plain object, otherwise null.
+// Safely narrows `value` to a plain object record, returning `null` for primitives, arrays, or throwing proxies.
 const asRecord = (value: unknown): Record<string, unknown> | null => {
   try {
     return value && typeof value === 'object' && !Array.isArray(value)
@@ -82,14 +77,13 @@ const asRecord = (value: unknown): Record<string, unknown> | null => {
   }
 };
 
-// Helper: text or a number becomes trimmed text. Anything else becomes empty text.
+// Converts a string or number into a trimmed string; returns `''` for any other type.
 const cleanIdentityPart = (value: unknown): string =>
   typeof value === 'string' || typeof value === 'number'
     ? String(value).trim()
     : '';
 
-// Helper: builds one text label for the login session. When the user logs out,
-// switches account or receives new login tokens, this label changes.
+// Builds a composite owner key from `provenance` that rotates on session epoch or credential changes.
 const buildRefreshOwnerKey = (provenance: ActiveBrokerSessionProvenance): string =>
   [
     provenance.cacheNamespace,
@@ -98,35 +92,33 @@ const buildRefreshOwnerKey = (provenance: ActiveBrokerSessionProvenance): string
     provenance.credentialIdentity,
   ].join(':');
 
-// START A REFRESH. Gives back a ticket, or null when the given session is no
-// longer the active one.
+// Starts a tracked environment refresh for `expectedProvenance`, or returns `null` if `expectedProvenance` is already stale.
 export function beginAccountEnvironmentRefresh(
   expectedProvenance: ActiveBrokerSessionProvenance,
 ): AccountEnvironmentRefreshToken | null {
-  // The session we were asked about is already old: do not start.
+  // Refuse to issue a token if `expectedProvenance` no longer matches the active session.
   if (!isActiveBrokerSessionProvenanceCurrent(expectedProvenance)) {
     return null;
   }
 
-  // Label for the session.
+  // Derive the session owner key and scoped `brokerId:accountLogin` key.
   const ownerKey = buildRefreshOwnerKey(expectedProvenance);
-  // Label for the account (broker + login).
   const accountKey = buildAccountEnvironmentKey(
     expectedProvenance.identity.brokerId,
     expectedProvenance.identity.accountLogin,
   );
-  // Register this refresh as the newest one and hand back its ticket.
+  // Issue and return the latest refresh token from `accountEnvironmentRefreshOrder`.
   return accountEnvironmentRefreshOrder.begin(ownerKey, accountKey);
 }
 
-// Helper: is this ticket still the newest refresh for this session and account?
+// Checks whether `token` (when provided) is still the latest refresh token for `expectedProvenance`.
 const isRefreshTokenCurrent = (
   token: AccountEnvironmentRefreshToken | undefined,
   expectedProvenance: ActiveBrokerSessionProvenance,
 ): boolean => {
-  // No ticket given means the caller does not use ordering: allow it.
+  // When no token was supplied, skip token-order enforcement.
   if (!token) return true;
-  // Build the same two labels again and ask the tracker.
+  // Recompute the expected owner and account keys from `expectedProvenance` and verify against the tracker.
   const expectedOwnerKey = buildRefreshOwnerKey(expectedProvenance);
   const expectedAccountKey = buildAccountEnvironmentKey(
     expectedProvenance.identity.brokerId,
@@ -139,14 +131,13 @@ const isRefreshTokenCurrent = (
   );
 };
 
-// SAVE THE ANSWER. Takes a server reply and, if every check passes, saves the
-// account type. Each "return" below gives one of the results listed above.
+// Validates `payload` against `expectedProvenance` and `refreshToken`, then commits `'demo'` or `'real'` to app state.
 export function commitActiveAccountEnvironmentPayload(
   payload: unknown,
   expectedProvenance: ActiveBrokerSessionProvenance,
   refreshToken?: AccountEnvironmentRefreshToken,
 ): AccountEnvironmentCommitResult {
-  // CHECK 1: still the same session, and still the newest refresh? If not, stop.
+  // Guard 1: Abort as `'stale'` if the session provenance changed or a newer refresh token was issued.
   if (
     !isActiveBrokerSessionProvenanceCurrent(expectedProvenance) ||
     !isRefreshTokenCurrent(refreshToken, expectedProvenance)
@@ -154,14 +145,13 @@ export function commitActiveAccountEnvironmentPayload(
     return { status: 'stale' };
   }
 
-  // CHECK 2: the reply must be a plain object.
+  // Guard 2: Require `payload` to be a plain object record.
   const record = asRecord(payload);
   if (!record) {
     return { status: 'invalid-payload' };
   }
 
-  // CHECK 3: the reply must be about OUR account. The login inside the reply is
-  // compared with the login of the session.
+  // Guard 3: Verify that the login inside `record` matches `expectedProvenance.identity.accountLogin`.
   const payloadAccountLogin = readRawAccountLogin(record);
   if (
     !payloadAccountLogin ||
@@ -170,39 +160,37 @@ export function commitActiveAccountEnvironmentPayload(
     return { status: 'invalid-payload' };
   }
 
-  // Work out Demo or Real from the reply. The result also says where the answer
-  // came from (its "source").
+  // Classify the raw account record (`'demo'` | `'real'` | `'unknown'`) and capture the evidence source.
   const environmentEvidence = resolveAccountEnvironment(record, true);
   const resolved = environmentEvidence.accountType;
-  // The reply did not make it clear: keep whatever was saved before.
+  // Preserve existing classification when the payload does not conclusively establish `'demo'` or `'real'`.
   if (resolved === 'unknown') {
     return { status: 'unknown' };
   }
 
-  // Label for this account (broker + login).
+  // Build the canonical `brokerId:accountLogin` key for the active account.
   const accountKey = buildAccountEnvironmentKey(
     expectedProvenance.identity.brokerId,
     expectedProvenance.identity.accountLogin,
   );
-  // SAVE 1: write the account type into the user settings.
+  // Update the active account's Demo/Real state in `useUserPreferences` so UI badges reflect the authoritative type.
   useUserPreferences.getState().mergeAccountEnvironmentForAccount(
     accountKey,
     resolved,
     environmentEvidence.source,
   );
 
-  // SAVE 2: update the same account in the saved-accounts list, if it is there.
+  // If this account is also stored in `useSavedAccounts`, update its saved card metadata for the Accounts screen UI.
   const savedAccounts = useSavedAccounts.getState();
-  // Find the saved account with the same broker and login.
+  // Locate the matching saved account entry by `brokerId` and `login`.
   const saved = savedAccounts.accounts.find(
     (account) =>
       buildAccountEnvironmentKey(account.brokerId, account.login) === accountKey,
   );
   if (saved) {
-    // The account's group name from the reply, if the reply has one.
+    // Extract the raw backend group string when present in `record`.
     const group = readRawAccountGroup(record);
-    // Write the saved account back with the new type. Everything else stays as it
-    // was; the group name is replaced only when the reply had one.
+    // Upsert the saved account with the resolved `accountType`, `accountEnvironmentSource`, and optional `rawGroup`.
     savedAccounts.upsertAccount({
       ...saved,
       accountType: resolved,
@@ -211,45 +199,43 @@ export function commitActiveAccountEnvironmentPayload(
     });
   }
 
-  // Done: report success and the type.
+  // Return `'updated'` along with the committed `'demo'` or `'real'` accountType.
   return { status: 'updated', accountType: resolved };
 }
 
-// THE WHOLE JOB IN ONE CALL: ask the server, then save the answer.
-// Used when the app wants to check the account type again.
+// Fetches the singular account snapshot for the active session and commits its Demo/Real classification.
 export async function refreshActiveAccountEnvironment(
   expectedProvenance?: ActiveBrokerSessionProvenance,
 ): Promise<AccountEnvironmentCommitResult> {
-  // Who is logged in right now? If nobody is, stop.
+  // Capture the currently active broker session; return `'no-session'` if logged out.
   const capture = captureActiveBrokerSession();
   if (!capture) {
     return { status: 'no-session' };
   }
 
-  // Use the session the caller named, or else the active one.
+  // Use the caller's `expectedProvenance` if provided, or derive it from the captured active session.
   const provenance =
     expectedProvenance ?? getActiveBrokerSessionProvenance(capture.session);
-  // Register this refresh as the newest. Null means the session is already old.
+  // Issue a refresh ordering token; return `'stale'` if `provenance` is already outdated.
   const refreshToken = beginAccountEnvironmentRefresh(provenance);
   if (!refreshToken) {
     return { status: 'stale' };
   }
 
   try {
-    // Ask the server for the account. "raw" is the reply exactly as it was sent.
+    // Request the singular `/account/{login}` snapshot and extract its raw response object.
     const { raw } = await getAccountByIdResult(provenance.identity.accountLogin);
-    // Run the checks and save.
+    // Validate and commit the classification under `provenance` and `refreshToken`.
     return commitActiveAccountEnvironmentPayload(raw, provenance, refreshToken);
   } catch (error) {
-    // The request failed. If the session changed while waiting, the failure does
-    // not matter any more: report "stale".
+    // If the session or refresh token became stale while the request was in flight, report `'stale'`.
     if (
       !isActiveBrokerSessionProvenanceCurrent(provenance) ||
       !isRefreshTokenCurrent(refreshToken, provenance)
     ) {
       return { status: 'stale' };
     }
-    // Otherwise report the real failure together with its error.
+    // Otherwise return `'failed'` with the underlying error.
     return { status: 'failed', error };
   }
 }

@@ -109,10 +109,11 @@ export interface LoginOrder {
   price_tp?: number;
   /** Optional stop-limit execution price for buy/sell stop-limit pending orders */
   stopLimitPrice?: number | null;
-  // The next three fields are other names for the same stop-limit price. Different server versions
-  // use different names.
+  // Snake-case alias for the stop-limit execution price on older server payloads.
   stop_limit_price?: number | null;
+  // Alternate snake-case alias for the stop-limit price on legacy responses.
   price_stop_limit?: number | null;
+  // Canonical v3 field name for the stop-limit execution price.
   price_limit?: number | null;
   // How long a pending order stays active: GTC = until it is cancelled, DAY = until the end of
   // today, GTD = until a chosen date.
@@ -155,9 +156,10 @@ export interface PlaceOrderPayload {
   // tp = Take Profit price.
   /** Canonical market-order protection input. Null/omission means unset. */
   tp?: number | string | null;
-  // Older names for the same Stop Loss and Take Profit prices. Old screen code still uses them.
+  // Older name for the Stop Loss price (translated to `sl` by the wire builder).
   /** Local compatibility aliases; the wire builder translates to `sl`/`tp`. */
   price_sl?: number;
+  // Older name for the Take Profit price (translated to `tp` by the wire builder).
   price_tp?: number;
   // How a partly available order should be filled. Kept for old code; the server ignores it.
   fill_mode?: 'return' | 'fok';
@@ -207,21 +209,23 @@ export interface PlacePendingOrderPayload extends PlaceOrderPayload {
   price?: number | string;
   // An older name for the same trigger price.
   price_open?: number | string;
-  // The limit price of a stop-limit order (two older names).
+  // Camel-case legacy alias for the limit price of a stop-limit order.
   stopLimitPrice?: number;
+  // Snake-case legacy alias for the limit price of a stop-limit order.
   stop_limit_price?: number;
   // The limit price of a stop-limit order (current name).
   price_limit?: number | string;
   // How long the order stays active: GTC, DAY or GTD.
   time_in_force?: 'GTC' | 'DAY' | 'GTD';
-  // digits = how many decimals the price of this symbol has. tickSize = the smallest price step.
-  // Both are used only to round prices inside the app.
+  // Number of decimal places for this symbol's price (used locally for rounding).
   /** Local symbol precision; never copied to the gateway request. */
   digits?: number;
+  // Smallest price increment for this symbol (used locally for tick rounding).
   tickSize?: number;
-  // Stop Loss and Take Profit prices of the pending order.
+  // Canonical Stop Loss price of the pending order (null or omitted means unset).
   /** Canonical pending-order protection inputs. */
   sl?: number | string | null;
+  // Canonical Take Profit price of the pending order (null or omitted means unset).
   tp?: number | string | null;
   // The expiry time in Unix seconds (used with GTD).
   expiry?: number | null;
@@ -320,9 +324,11 @@ export interface PlacePendingOrderResponse {
   price?: number;
   // An older name for the trigger price.
   price_open?: number;
-  // The stop-limit price under three older field names.
+  // Camel-case stop-limit price field returned by some server versions.
   stopLimitPrice?: number | null;
+  // Snake-case stop-limit price field returned by some server versions.
   stop_limit_price?: number | null;
+  // Alternate snake-case stop-limit price field returned by legacy server versions.
   price_stop_limit?: number | null;
   // The Stop Loss price (older name).
   price_sl?: number | null;

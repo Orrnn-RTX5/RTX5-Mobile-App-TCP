@@ -1,19 +1,20 @@
 // =============================================================================
-// FILE: brokerSessionRestorePlan.ts
+// FILE: src/services/brokerSessionRestorePlan.ts
 //
-// WHAT IT DOES
-// At app start (restore), decides whether the saved login data must be
-// WRITTEN AGAIN. Writing to secure storage is slow, so it is done only when
-// needed: when the saved data is in an old format, or when something changed
-// (for example the exact spelling of the broker id, or the setup version).
+// WHAT THIS FILE DOES:
+//   Determines during cold startup session restore (`restoreBrokerSession`)
+//   whether the stored auth credential bundle or routing manifest needs to be
+//   rewritten to SecureStore. SecureStore writes are relatively slow on mobile
+//   devices, so `resolveBrokerSessionRestoreWrites` skips writing whenever both
+//   records are already in canonical format and match the directory-verified
+//   `nextManifest`.
 // =============================================================================
 
-// Check: "is the saved manifest in today's exact format?"
+// Canonicality check and type for the persisted broker session routing manifest.
 import { isCanonicalStoredBrokerSessionManifest, type ActiveBrokerSessionManifest } from '../state/activeBrokerSessionStorage';
-// Check: "are the saved tokens in today's exact format?"
+// Canonicality check and type for the persisted auth credential bundle.
 import { isCanonicalStoredAuthCredentialBundle, type SecureAuthCredentialBundle } from '../state/secureCredentialBundle';
 
-// Gives back two yes / no answers: rewriteCredentials and rewriteManifest.
 /** Called only after directory revalidation and broker/account-bound secure reads. */
 export function resolveBrokerSessionRestoreWrites(
   manifest: ActiveBrokerSessionManifest,
@@ -21,11 +22,9 @@ export function resolveBrokerSessionRestoreWrites(
   nextManifest: ActiveBrokerSessionManifest,
 ) {
   return {
-    // Save the tokens again if they are in an old format, or if they are saved
-    // under a different spelling of the broker id.
+    // Rewrite credentials if the stored bundle was not in canonical format or if its `brokerId` casing changed.
     rewriteCredentials: !isCanonicalStoredAuthCredentialBundle(credentials) || credentials.brokerId !== nextManifest.brokerId,
-    // Save the manifest again if it is in an old format, if any value differs
-    // from the new manifest, or if it has a different number of fields.
+    // Rewrite manifest if the stored manifest was not canonical, any field differs from `nextManifest`, or key counts differ.
     rewriteManifest: !isCanonicalStoredBrokerSessionManifest(manifest) ||
       Object.entries(nextManifest).some(([key, value]) => manifest[key as keyof ActiveBrokerSessionManifest] !== value) ||
       Object.keys(manifest).length !== Object.keys(nextManifest).length,

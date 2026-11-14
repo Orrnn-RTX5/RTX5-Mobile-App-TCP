@@ -1,3 +1,18 @@
+// ============================================================================
+// FILE: src/utils/apiLatency.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES (in simple words):
+//   Unit tests for `src/utils/apiLatency.ts`. It verifies that:
+//   1. `sanitizeApiLatencyEndpoint` strips hostnames, masks account logins,
+//      and redacts sensitive query parameters (`token`, `password`, `sig`, etc.).
+//   2. `recordApiLatency` redacts secrets from error messages and caps the
+//      in-memory ring buffer at 120 samples (newest first).
+//   3. `timedFetch` records status/duration for successful and failed requests
+//      and aborts hung requests when `timeoutMs` expires.
+//   Note: This is a pure Node test file and does not directly render UI.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -9,6 +24,7 @@ import {
   timedFetch,
 } from './apiLatency';
 
+// Helper that temporarily replaces `globalThis.fetch` for the duration of a test and clears recorded samples afterward.
 function mockFetch(t: { after: (fn: () => void) => void }, implementation: typeof fetch) {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = implementation;
@@ -18,6 +34,7 @@ function mockFetch(t: { after: (fn: () => void) => void }, implementation: typeo
   });
 }
 
+// Verify endpoint sanitization removes origins, redacts query values, and replaces account login path segments with `:login`.
 test('sanitizeApiLatencyEndpoint strips host and redacts sensitive query values', () => {
   assert.equal(
     sanitizeApiLatencyEndpoint('https://backend.orrnn.com/api/v2/auth/login?token=%5Bredacted-fixture%5D&symbol=BTCUSD'),
@@ -43,6 +60,7 @@ test('sanitizeApiLatencyEndpoint strips host and redacts sensitive query values'
   assert.equal(sanitizeApiLatencyEndpoint('/orders/200082'), '/orders/:login');
 });
 
+// Verify that error strings passed to `recordApiLatency` have WebSocket signatures and Bearer tokens scrubbed.
 test('recordApiLatency redacts credential-bearing URLs from error messages', () => {
   clearApiLatencySamples();
   const sample = recordApiLatency({
@@ -58,6 +76,7 @@ test('recordApiLatency redacts credential-bearing URLs from error messages', () 
   assert.match(sample.error ?? '', /Authorization: \[redacted\]/);
 });
 
+// Verify that `recordApiLatency` prepends new samples and trims the buffer to 120 entries.
 test('recordApiLatency stores newest samples first and caps the in-memory buffer', () => {
   clearApiLatencySamples();
 
@@ -79,6 +98,7 @@ test('recordApiLatency stores newest samples first and caps the in-memory buffer
   assert.equal(samples[samples.length - 1].label, 'sample.5');
 });
 
+// Verify that `timedFetch` records HTTP status, method, endpoint, and source when a request succeeds.
 test('timedFetch records status, method, endpoint, and source for successful responses', async (t) => {
   clearApiLatencySamples();
   mockFetch(t, (async () => new Response(JSON.stringify({ ok: true }), {
@@ -106,6 +126,7 @@ test('timedFetch records status, method, endpoint, and source for successful res
   assert.equal(typeof sample.durationMs, 'number');
 });
 
+// Verify that `timedFetch` records a failed latency sample with `status: null` and `ok: false` before rethrowing network errors.
 test('timedFetch records rejected network calls before rethrowing', async (t) => {
   clearApiLatencySamples();
   mockFetch(t, (async () => {
@@ -131,6 +152,7 @@ test('timedFetch records rejected network calls before rethrowing', async (t) =>
   assert.equal(sample.error, 'network down');
 });
 
+// Verify that `timedFetch` aborts slow requests via `AbortController` and records a timeout error sample.
 test('timedFetch aborts requests that exceed the frontend timeout', async (t) => {
   clearApiLatencySamples();
   mockFetch(t, (((_input: RequestInfo | URL, init?: RequestInit) =>
@@ -158,6 +180,7 @@ test('timedFetch aborts requests that exceed the frontend timeout', async (t) =>
   assert.equal(sample.error, 'Request timed out after 10ms');
 });
 
+// Verify that `Promise.race` rejects on timeout even if the underlying `fetch` implementation ignores `AbortSignal`.
 test('timedFetch rejects on timeout even when native fetch ignores abort', async (t) => {
   clearApiLatencySamples();
   mockFetch(t, (() => new Promise<Response>(() => undefined)) as typeof fetch);

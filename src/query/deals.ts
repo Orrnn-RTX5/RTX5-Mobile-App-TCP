@@ -1,3 +1,20 @@
+// ============================================================================
+// FILE: src/query/deals.ts
+// PURPOSE: TanStack Query hooks for fetching executed deal history from the
+//          paged primary endpoint (`GET /api/v2/account/deals`) with automatic
+//          fallback to the legacy login endpoint (`GET /api/v2/deals/{login}`).
+//
+// IN THE UI:
+// - `useAccountDealsQuery` powers the "Deals" tab on the History screen,
+//   applying the user's selected date filter (`historyRange` / `historyFromMs`
+//   / `historyToMs`) and streaming partial pages into the UI as they arrive.
+// - `useChartDealsQuery` powers the deal entry/exit markers drawn on the Chart
+//   ("Show trade history" / deal arrows on candles), using an unfiltered
+//   session-scoped cache entry so a narrow History tab date filter never hides
+//   chart execution markers.
+// - `useDealsQuery` powers bounded deal lookups for the Server Journal.
+// ============================================================================
+
 import { getChartDealsRefreshFrom, mergeChartDealHistory } from './chartDealRefresh';
 /**
  * Core module: deals.ts
@@ -13,23 +30,32 @@ import { getChartDealsRefreshFrom, mergeChartDealHistory } from './chartDealRefr
  * a fallback when /account/deals fails. The two sources are no longer merged.
  */
 
+// Import TanStack Query hooks for query execution and direct cache access.
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+// Import deal API fetchers, error types, and response models.
 import { dealsApi, fetchAccountDealHistory, InvalidDealsResponseError, type Deal, type DealHistoryResult } from '../api/deals';
+// Import date-range resolver used by the History tab filter.
 import { resolveEffectiveHistoryDateRange } from '../features/history/historyDateRange';
+// Import hook that resolves the active MT5 account login number.
 import { useResolvedTradingLogin } from '../state/tradingLogin';
+// Import user preferences store for reading the History tab's selected date range.
 import { useUserPreferences } from '../state/userPreferences';
+// Import deal query key builder and range-filtering helpers.
 import {
   buildAccountDealsQueryKey,
   filterDealsByTimeRange,
   shouldRetryDealsWithoutRange,
 } from './dealsHistory';
+// Import session-scoping helpers so deal caches never bleed across broker sessions.
 import {
   getSessionQueryCacheNamespace,
   runSessionBoundQuery,
   useActiveBrokerQuerySession,
 } from './authenticatedQueryScope';
 
+// Root query key for login-parameterized deal queries (`useDealsQuery`).
 export const DEALS_KEY = 'deals';
+// Root query key for account deal queries (`useAccountDealsQuery` and `useChartDealsQuery`).
 export const ACCOUNT_DEALS_KEY = 'accountDeals';
 
 /**
@@ -41,6 +67,7 @@ export const getChartDealsQueryKey = (
   login?: number,
 ) => [ACCOUNT_DEALS_KEY, cacheNamespace, login ?? 'session', 'chart-unfiltered'] as const;
 
+// Builds a session-scoped query key for `useDealsQuery`, including optional `from`/`to` bounds when present.
 export const getDealsQueryKey = (
   cacheNamespace: string,
   login?: number,
@@ -50,6 +77,7 @@ export const getDealsQueryKey = (
   ? [DEALS_KEY, cacheNamespace, login] as const
   : [DEALS_KEY, cacheNamespace, login, from ?? null, to ?? null] as const;
 
+// Options accepted by `useAccountDealsQuery` and `useDealsQuery`.
 type PollingQueryOptions = {
   enabled?: boolean;
   refetchInterval?: number | false;
@@ -61,24 +89,30 @@ type PollingQueryOptions = {
   login?: number;
 };
 
+// Options accepted by `useChartDealsQuery` (deliberately omits `from`, `to`, and `login`).
 type ChartDealsQueryOptions = Omit<PollingQueryOptions, 'from' | 'to' | 'login'>;
 
+// Computes the effective polling interval when `enabled` is true, or `false` when disabled.
 const resolvePollingRefetchInterval = (
   enabled: boolean,
   fallbackMs: number,
   override?: number | false,
 ) => (enabled ? (override ?? fallbackMs) : false);
 
+// Calls the fallback `/deals/{login}` endpoint and retries without `from`/`to` if the server rejects range params.
 const getLoginDealsWithRangeFallback = async (
   login: number,
   from?: number,
   to?: number,
 ) => {
   try {
+    // Request up to 1000 deals for `login` with optional `from` and `to` timestamps.
     return await dealsApi.getDeals(login, 1000, 0, from, to);
   } catch (error) {
+    // If no range parameters were sent, or the error is unrelated to range parameters, rethrow.
     if (from == null && to == null) throw error;
     if (!shouldRetryDealsWithoutRange(error)) throw error;
+    // Retry without server-side range parameters and filter the returned deals client-side.
     return filterDealsByTimeRange(
       await dealsApi.getDeals(login, 1000, 0),
       from,
@@ -87,6 +121,7 @@ const getLoginDealsWithRangeFallback = async (
   }
 };
 
+// Primary fetcher: walks `/account/deals` pages first, falling back to `/deals/{login}` only when `/account/deals` fails with a non-schema error.
 const fetchAccountDealsWithLoginFallback = async (
   login: number | undefined,
   from?: number,
@@ -94,14 +129,17 @@ const fetchAccountDealsWithLoginFallback = async (
   onProgress?: (partial: DealHistoryResult) => void,
 ): Promise<DealHistoryResult> => {
   try {
+    // Walk the paged `/account/deals` endpoint, forwarding `onProgress` when provided.
     const result = onProgress
       ? await fetchAccountDealHistory({ from, to, onProgress })
       : await fetchAccountDealHistory({ from, to });
+    // Enforce the requested `[from, to)` window client-side in case the server ignored range params.
     return { ...result, deals: filterDealsByTimeRange(result.deals, from, to) };
   } catch (accountError) {
     // Corrupt successful responses must not be disguised by a limited fallback.
     if (login == null || accountError instanceof InvalidDealsResponseError) throw accountError;
     try {
+      // Fall back to `/deals/{login}` and mark the result as incomplete (`legacy-fallback`).
       return {
         deals: filterDealsByTimeRange(await getLoginDealsWithRangeFallback(login, from, to), from, to),
         complete: false, reason: 'legacy-fallback', fullFetchedAt: Date.now(),
@@ -125,14 +163,20 @@ const fetchAccountDealsWithLoginFallback = async (
  * Polls every 10 seconds (deals change less often than live positions).
  */
 export function useAccountDealsQuery(options: PollingQueryOptions = {}) {
+  // Access the shared QueryClient for incremental refresh and progressive page updates.
   const queryClient = useQueryClient();
+  // Read the active authenticated broker session snapshot.
   const session = useActiveBrokerQuerySession();
+  // Resolve the immutable cache namespace for this session.
   const cacheNamespace = getSessionQueryCacheNamespace(session);
+  // Resolve the active MT5 account login number.
   const resolvedLogin = useResolvedTradingLogin();
   const login = options.login ?? resolvedLogin;
+  // Read the user's selected History tab date preset and custom millisecond bounds.
   const historyRange = useUserPreferences((s) => s.historyRange);
   const historyFromMs = useUserPreferences((s) => s.historyFromMs);
   const historyToMs = useUserPreferences((s) => s.historyToMs);
+  // Compute the effective `[fromMs, toMs]` window from the preset or custom dates.
   const { fromMs, toMs } = resolveEffectiveHistoryDateRange(historyRange, historyFromMs, historyToMs);
 
   // Convert ms to Unix seconds for the API (null means omit the param)
@@ -140,14 +184,18 @@ export function useAccountDealsQuery(options: PollingQueryOptions = {}) {
   // Deal ranges use an exclusive upper bound; include the entire final day.
   const to = toMs != null ? Math.ceil((toMs + 1) / 1000) : undefined;
 
+  // Enable only when a broker session is active and the caller has not disabled the hook.
   const enabled = Boolean(session) && (options.enabled ?? true);
+  // Build the session- and range-scoped query key.
   const queryKey = buildAccountDealsQueryKey(cacheNamespace, login, from, to);
 
+  // Register the TanStack Query observer for account deals.
   const query = useQuery({
     queryKey,
     queryFn: () => runSessionBoundQuery(
       cacheNamespace,
       async () => {
+        // When fetching all-time deals (`from` and `to` undefined), try an incremental delta refresh first.
         if (from === undefined && to === undefined) {
           const previous =
             queryClient.getQueryData?.<DealHistoryResult>(queryKey) ??
@@ -156,10 +204,12 @@ export function useAccountDealsQuery(options: PollingQueryOptions = {}) {
           if (refreshFrom !== undefined && previous) {
             const incoming = await fetchAccountDealsWithLoginFallback(login, refreshFrom);
             const merged = mergeChartDealHistory(previous, incoming);
+            // Keep the chart's unfiltered deals cache synchronized with the merged all-time result.
             queryClient.setQueryData?.(getChartDealsQueryKey(cacheNamespace, login), merged);
             return merged;
           }
         }
+        // Full paged walk with progressive `onProgress` cache writes so the UI renders page 1 immediately.
         const result = await fetchAccountDealsWithLoginFallback(login, from, to, (partial) => {
           if (partial.deals.length > 0) {
             queryClient.setQueryData?.(queryKey, {
@@ -168,12 +218,14 @@ export function useAccountDealsQuery(options: PollingQueryOptions = {}) {
             });
           }
         });
+        // If this was an unfiltered all-time fetch, also seed the chart's unfiltered deals cache.
         if (from === undefined && to === undefined && result.deals.length > 0) {
           queryClient.setQueryData?.(getChartDealsQueryKey(cacheNamespace, login), result);
         }
         return result;
       },
     ),
+    // Seed placeholder data from `previousData` or by filtering the already-cached chart deals.
     placeholderData: (previousData) => {
       if (previousData) return previousData;
       const cachedChartDeals = queryClient.getQueryData?.<DealHistoryResult>(
@@ -191,6 +243,7 @@ export function useAccountDealsQuery(options: PollingQueryOptions = {}) {
     staleTime: options.staleTime ?? 15_000,
     subscribed: options.subscribed,
   });
+  // Unwrap `deals`, `complete`, and `reason` onto the returned query result for consumers.
   return { ...query, data: query.data?.deals, historyComplete: query.data?.complete, historyIncompleteReason: query.data?.reason };
 }
 
@@ -209,11 +262,16 @@ export function useChartDealsQuery(
   login: number | undefined,
   options: ChartDealsQueryOptions = {},
 ) {
+  // Access the shared QueryClient to read the previous snapshot for incremental delta refresh.
   const queryClient = useQueryClient();
+  // Read the active authenticated broker session snapshot.
   const session = useActiveBrokerQuerySession();
+  // Resolve the immutable cache namespace for this session.
   const cacheNamespace = getSessionQueryCacheNamespace(session);
+  // Enable only when a broker session is active and the caller allows execution.
   const enabled = Boolean(session) && (options.enabled ?? true);
 
+  // Build the unfiltered chart deals query key under the `accountDeals` root.
   const queryKey = getChartDealsQueryKey(cacheNamespace, login);
   const query = useQuery({
     queryKey,
@@ -249,9 +307,13 @@ export function useDealsQuery(
   login: number | undefined,
   options: PollingQueryOptions = {},
 ) {
+  // Read the active authenticated broker session snapshot.
   const session = useActiveBrokerQuerySession();
+  // Resolve the immutable cache namespace for this session.
   const cacheNamespace = getSessionQueryCacheNamespace(session);
+  // Enable only when a session and login are present and the caller allows execution.
   const enabled = Boolean(session) && !!login && (options.enabled ?? true);
+  // Read optional explicit Unix second bounds passed by callers such as the Journal screen.
   const from = options.from;
   const to = options.to;
   const query = useQuery({

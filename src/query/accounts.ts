@@ -1,9 +1,26 @@
+// ============================================================================
+// FILE: src/query/accounts.ts
+// PURPOSE: TanStack Query hook (`useAccountDetails`) for fetching detailed
+//          information about a single trading account (`GET /account/{login}`)
+//          scoped to the active broker session.
+//
+// IN THE UI:
+// - Powers the account profile card on the Accounts screen, Settings screen,
+//   and Sidebar drawer header (showing account holder name, leverage, server,
+//   currency, balance, and account type badge).
+// - Polls every 30 seconds while the consuming screen is focused and active,
+//   and preserves previously cached server metrics if a response omits them.
+// ============================================================================
+
 /**
  * Core module: accounts.ts
  */
 
+// Import TanStack Query hooks for fetching and reading cached account state.
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+// Import the single-account fetcher, domain model, and typed API error class.
 import { getAccountById, TradingAccount, AccountsApiError } from '../api/accounts';
+// Import session-scoping helpers so account details are isolated per broker session.
 import {
   getSessionQueryCacheNamespace,
   runSessionBoundQuery,
@@ -26,8 +43,10 @@ import {
 //   listed in `staleMetrics`.
 // ═══════════════════════════════════════════════════════════════════════════════
 
+// Root query key identifier for single-account detail cache entries.
 export const ACCOUNT_DETAIL_KEY = 'accountDetail';
 
+// Builds a session-scoped query key tuple for a specific numeric account login.
 export const getAccountDetailQueryKey = (
   cacheNamespace: string,
   login?: number,
@@ -45,17 +64,21 @@ export const getAccountDetailQueryKey = (
  *   - Client errors (401, 403, 404, 422) — won't resolve without user action
  */
 function shouldRetryAccounts(failureCount: number, error: Error): boolean {
+  // Cap automatic retries at 2 attempts so a down server does not loop forever.
   if (failureCount >= 2) return false; // Max 2 retries
 
+  // Inspect typed HTTP status codes when the failure came from AccountsApiError.
   if (error instanceof AccountsApiError) {
     const { statusCode } = error;
     // Don't retry client errors — they won't resolve on retry
     if (statusCode === 401 || statusCode === 403 || statusCode === 404 || statusCode === 422) {
       return false;
     }
+    // Retry 5xx server errors, 429 rate limits, or status 0 network failures.
     return true;
   }
 
+  // Retry generic network/runtime errors up to the 2-attempt cap.
   return true;
 }
 
@@ -70,21 +93,32 @@ function shouldRetryAccounts(failureCount: number, error: Error): boolean {
  * @param enabled - Optional override to control when the query fires.
  */
 export function useAccountDetails(login?: number, enabled?: boolean) {
+  // Access the QueryClient so we can pass previously cached account data for stale-metric fallback.
   const queryClient = useQueryClient();
+  // Read the current authenticated broker session snapshot.
   const session = useActiveBrokerQuerySession();
+  // Resolve the immutable cache namespace for this broker/account/epoch.
   const cacheNamespace = getSessionQueryCacheNamespace(session);
+  // Enable the query only when a session exists, the caller enables it, and login is a non-zero number.
   const isEnabled = Boolean(session) && (enabled ?? true) && !!login;
+  // Build the session-scoped query key for this account login.
   const queryKey = getAccountDetailQueryKey(cacheNamespace, login);
+  // Register and return the TanStack Query observer.
   return useQuery<TradingAccount, Error>({
+    // Key the cache entry by session namespace and login number.
     queryKey,
+    // Run the request inside the session-bound guard, passing previous cache data for metric continuity.
     queryFn: () => runSessionBoundQuery(
       cacheNamespace,
       () => getAccountById(login!, queryClient.getQueryData<TradingAccount>(queryKey)),
     ),
+    // Gate execution on session, caller flag, and valid login.
     enabled: isEnabled,
     staleTime: 15 * 1000,        // 15 seconds — tighter for active account view
     refetchInterval: isEnabled ? 30 * 1000 : false,  // Poll every 30 seconds for near-real-time data
+    // Use smart retry logic that skips permanent 4xx client errors.
     retry: shouldRetryAccounts,
+    // Exponential backoff (1s, 2s, 4s...) capped at 10 seconds.
     retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 10000),
   });
 }

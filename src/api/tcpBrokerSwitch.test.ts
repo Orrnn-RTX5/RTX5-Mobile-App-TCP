@@ -1,8 +1,25 @@
+// ============================================================================
+// FILE: src/api/tcpBrokerSwitch.test.ts
+// PURPOSE: Unit tests for `switchTcpBroker` (`src/api/broker.ts`) and
+//          `authenticateGuest` (`src/api/guestAuthentication.ts`) verifying
+//          that the local TCP client bridge (`127.0.0.1:18404`) checks
+//          `/api/tcp-client/status` before calling `/api/tcp-client/switch-broker`,
+//          avoids redundant redials when already connected to the target broker,
+//          and honors `AbortSignal` cancellation before sending credentials.
+// NOTE: This is a test file and does not directly interact with the UI.
+// ============================================================================
+
+// Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+// Import the built-in Node test runner and TestContext type.
 import test, { type TestContext } from 'node:test';
+// Import the TCP bridge broker-switching helper under test.
 import { switchTcpBroker } from './broker';
+// Import guest authentication helpers to verify login integration with `switchTcpBroker`.
 import { authenticateGuest, GuestAuthError, loginRequestBody } from './guestAuthentication';
+// Import public broker context setter for configuring guest login test fixtures.
 import { setPublicBrokerContext } from '../state/publicBrokerContext';
+// Import the public broker fixture builder.
 import { publicBrokerFixture } from '../testFixtures/publicBroker';
 
 // The bridge closes and redials both encrypted broker sessions on every
@@ -11,10 +28,14 @@ import { publicBrokerFixture } from '../testFixtures/publicBroker';
 const STATUS_URL = 'http://127.0.0.1:18404/api/tcp-client/status';
 const SWITCH_URL = 'http://127.0.0.1:18404/api/tcp-client/switch-broker';
 const YO4X_ADDR = '185.126.217.108:4443';
+// Helper returning a 200 OK bridge status response indicating the bridge is already connected to `yo4x`.
 const onYo4x = () => json({ app: 'mobile', broker_id: 'yo4x', broker_name: 'yo4x', target_tcp: YO4X_ADDR, connected: true });
+// Helper to construct a 200 OK JSON HTTP Response.
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
 
+// Recorded request entry captured by `mockFetch`.
 type BridgeRequest = { url: string; body?: unknown };
+// Replace `globalThis.fetch` for the duration of a test and record all bridge/auth HTTP calls.
 function mockFetch(t: TestContext, respond: (url: string, init?: RequestInit) => Response | Promise<Response>) {
   const original = globalThis.fetch;
   const requests: BridgeRequest[] = [];
@@ -27,6 +48,7 @@ function mockFetch(t: TestContext, respond: (url: string, init?: RequestInit) =>
   return requests;
 }
 
+// Verify `switchTcpBroker` skips `/api/tcp-client/switch-broker` when `/api/tcp-client/status` already matches.
 test('a bridge that already targets the broker is not redialed', async t => {
   const requests = mockFetch(t, onYo4x);
   await switchTcpBroker({ broker_id: 'yo4x', broker_name: 'yo4x', tcp_addr: YO4X_ADDR });
@@ -35,6 +57,7 @@ test('a bridge that already targets the broker is not redialed', async t => {
   assert.deepEqual(requests.map(request => request.url), [STATUS_URL, STATUS_URL]);
 });
 
+// Verify `switchTcpBroker` calls `/api/tcp-client/switch-broker` when broker_id, tcp_addr, or casing differs.
 test('a different broker, address or ID spelling still switches the bridge', async t => {
   const requests = mockFetch(t, onYo4x);
   await switchTcpBroker({ broker_id: 'tradex', broker_name: 'Tradex', tcp_addr: '194.110.169.111:4443' });
@@ -49,6 +72,7 @@ test('a different broker, address or ID spelling still switches the bridge', asy
   }
 });
 
+// Verify `switchTcpBroker` safely falls back to calling `/api/tcp-client/switch-broker` whenever status check fails or is incomplete.
 test('an unavailable or unreadable bridge status falls back to switching', async t => {
   const answers: Array<() => Response> = [
     () => new Response('{}', { status: 404 }),
@@ -67,6 +91,7 @@ test('an unavailable or unreadable bridge status falls back to switching', async
   }
 });
 
+// Verify an already-aborted signal prevents both the status check and the switch call.
 test('a cancelled caller neither reads nor switches the bridge', async t => {
   const requests = mockFetch(t, onYo4x);
   const controller = new AbortController(); controller.abort();
@@ -74,6 +99,7 @@ test('a cancelled caller neither reads nor switches the bridge', async t => {
   assert.deepEqual(requests, []);
 });
 
+// Verify `authenticateGuest` checks bridge status and immediately posts `/auth/login` when already on the target broker.
 test('login on the current broker sends the credentials right after the status read', async t => {
   const requests = mockFetch(t, url => url === STATUS_URL
     ? onYo4x()
@@ -85,6 +111,7 @@ test('login on the current broker sends the credentials right after the status r
   assert.deepEqual(requests.map(request => request.url), [STATUS_URL, `${context.extendedApiBase}/auth/login`]);
 });
 
+// Verify cancelling login while the bridge status check is in flight aborts before sending `/auth/login` credentials.
 test('a login cancelled during the bridge check never sends the credentials', async t => {
   const requests = mockFetch(t, (_url, init) => new Promise<Response>((_resolve, reject) => {
     init?.signal?.addEventListener('abort', () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })), { once: true });

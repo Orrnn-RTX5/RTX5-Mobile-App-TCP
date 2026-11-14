@@ -1,23 +1,57 @@
+// ============================================================================
+// FILE: src/api/economicCalendar.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES (IN SIMPLE WORDS):
+// This module fetches, validates, normalizes, and caches the weekly macroeconomic
+// calendar feed (`https://nfs.faireconomy.media/ff_calendar_thisweek.json`) with
+// a 10-minute in-memory TTL and single-flight request deduplication.
+//
+// HOW THIS WORKS IN THE UI:
+//   - Economic Calendar Screen (`src/features/calendar/EconomicCalendarScreen`):
+//     1. Uses `getInitialEconomicCalendarData` and `getEconomicCalendarCacheTime`
+//        to immediately render previously verified calendar events on screen open.
+//     2. Calls `fetchEconomicCalendarData` to load/refresh this week's economic
+//        releases (showing event time in UTC, currency, country, impact badge
+//        ['high' | 'medium' | 'low' | 'holiday'], actual, forecast, and previous
+//        values).
+// ============================================================================
+
+// Import latency-instrumented fetch wrapper
 import { timedFetch } from '../utils/apiLatency';
+// Severity/impact classification for an economic calendar event
 export type ImpactLevel = 'high' | 'medium' | 'low' | 'holiday';
 
+// Normalized economic calendar event displayed in the Economic Calendar UI
 export interface EconomicEvent {
+  // Unique deterministic event ID (`ec-{index}-{timestamp}`)
   id: string;
+  // Formatted UTC time string (`HH:mm`), or empty string for all-day holidays
   time: string;
+  // Currency code affected by the event (e.g., 'USD', 'EUR', 'GBP', 'JPY')
   currency: string;
+  // Human-readable country or region name mapped from `currency`
   country: string;
+  // Optional country flag emoji/icon identifier
   countryFlag: string;
+  // Name of the economic indicator or holiday (e.g., 'Non-Farm Employment Change')
   title: string;
+  // Normalized impact level ('high' | 'medium' | 'low' | 'holiday')
   impact: ImpactLevel;
+  // Reported actual figure (when already released)
   actual?: string;
+  // Consensus forecast figure
   forecast?: string;
+  // Previous period's figure
   previous?: string;
+  // True when `impact === 'holiday'` (all-day event)
   isAllDay?: boolean;
   /** ISO date string from the API for proper date grouping */
   date?: string;
 }
 
 // ── Currency → Country mapping ──────────────────────────────────────
+// Lookup table mapping currency codes from the feed to human-readable country names
 const CURRENCY_TO_COUNTRY: Record<string, string> = {
   USD: 'United States',
   EUR: 'Eurozone',
@@ -32,6 +66,7 @@ const CURRENCY_TO_COUNTRY: Record<string, string> = {
 };
 
 // ── Impact string → typed level ─────────────────────────────────────
+// Normalizes raw impact strings from the feed into typed `ImpactLevel` values
 function parseImpact(raw: string): ImpactLevel {
   const lower = raw.toLowerCase();
   if (lower === 'high') return 'high';
@@ -42,6 +77,7 @@ function parseImpact(raw: string): ImpactLevel {
 }
 
 // ── Raw shape from the API ──────────────────────────────────────────
+// Wire shape of a single event item in `ff_calendar_thisweek.json`
 interface RawCalendarEvent {
   title: string;
   country: string;
@@ -53,14 +89,20 @@ interface RawCalendarEvent {
 }
 
 // ── API endpoint ────────────────────────────────────────────────────
+// Public weekly economic calendar JSON feed URL
 const API_URL = 'https://nfs.faireconomy.media/ff_calendar_thisweek.json';
 
 // ── In-memory cache ─────────────────────────────────────────────────
+// Cached array of normalized economic events
 let _cachedEvents: EconomicEvent[] | null = null;
+// Epoch milliseconds when `_cachedEvents` was last updated
 let _cacheTimestamp = 0;
+// Single-flight promise shared by concurrent callers while a fetch is underway
 let _pendingEvents: Promise<EconomicEvent[]> | null = null;
+// Cache time-to-live: 10 minutes (avoids rate-limiting on the public feed)
 const CACHE_TTL = 10 * 60 * 1000; // 10 minutes
 
+// Maps raw feed items into normalized `EconomicEvent` objects for the UI
 function mapRawToEvents(raw: RawCalendarEvent[]): EconomicEvent[] {
   return raw.map((item, index) => {
     const impact = parseImpact(item.impact);
@@ -112,6 +154,7 @@ export async function fetchEconomicCalendarData(): Promise<EconomicEvent[]> {
   }
 }
 
+// Internal helper: fetches, validates, and caches the economic calendar JSON feed with an 8s timeout
 async function loadEconomicCalendarData(): Promise<EconomicEvent[]> {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 8000);
@@ -124,6 +167,7 @@ async function loadEconomicCalendarData(): Promise<EconomicEvent[]> {
     }
 
     const raw: RawCalendarEvent[] = await response.json();
+    // Validate that the payload is an array of well-formed calendar events with parseable dates
     if (!Array.isArray(raw) || raw.some(item => !item || typeof item.title !== 'string' || typeof item.country !== 'string' || typeof item.impact !== 'string' || !Number.isFinite(Date.parse(item.date)))) {
       throw new Error('Invalid calendar response');
     }
@@ -142,6 +186,7 @@ async function loadEconomicCalendarData(): Promise<EconomicEvent[]> {
 export function getInitialEconomicCalendarData(): EconomicEvent[] {
   return _cachedEvents ?? [];
 }
+// Returns the epoch timestamp (ms) when the calendar cache was last populated, or null if empty
 export function getEconomicCalendarCacheTime(): number | null {
   return _cacheTimestamp || null;
 }

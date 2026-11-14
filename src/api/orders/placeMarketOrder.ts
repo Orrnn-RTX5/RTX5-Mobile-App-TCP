@@ -60,10 +60,15 @@ import { apiClient } from '../apiClient';
 // buy / sell and for "market", and the function that sends the order and returns an HTTP-like
 // answer (or null when the fast connection is not available).
 import {
+  // Binary TCP action code for placing a market order.
   BIN_ACTION_PLACE_MARKET,
+  // Binary TCP side code for a buy order.
   BIN_SIDE_BUY,
+  // Binary TCP side code for a sell order.
   BIN_SIDE_SELL,
+  // Binary TCP subtype code for market execution.
   BIN_SUBTYPE_MARKET,
+  // Sends a binary TCP order frame and wraps the reply as an HTTP `Response` (or null).
   executeBinaryOrderAsHttpResponse,
 } from '../binaryTcpOrderClient';
 // The error used when the login session changed.
@@ -74,25 +79,37 @@ import { assertTradeSide } from '../../domain/tradeSide';
 import { createTradingApiError, getTradingErrorCode, TradingApiError } from '../tradingErrors';
 // Polling helpers for "202 accepted" answers (see orderCommands.ts).
 import {
+  // Converts a final `/order-commands` rejection into a `TradingApiError`.
   createOrderCommandRejectedError,
+  // Builds the 30-second timeout "Confirmation Pending" error.
   createOrderConfirmationPendingError,
+  // Checks whether a response is a `202 order_accepted` acknowledgement.
   isOrderAcceptedResponse,
+  // Polls `/order-commands/{client_order_id}` until filled, rejected, or timed out.
   pollOrderCommand,
 } from './orderCommands';
 // Journal helpers: write the "trade started", "filled" and "failed" rows, record the server
 // round-trip time, and watch for the server's realtime "order executed" event.
 import {
+  // Records the gateway HTTP/TCP round-trip duration in the Terminal Journal.
   recordMarketOrderGatewayLatency,
+  // Writes a failed market-order entry to the Terminal Journal.
   recordMarketOrderJournalFailure,
+  // Writes an initial market-order request entry to the Terminal Journal.
   recordMarketOrderJournalRequest,
+  // Writes a filled market-order entry to the Terminal Journal.
   recordMarketOrderJournalSuccess,
+  // Subscribes to the realtime WebSocket execution event for this `client_order_id`.
   watchMarketOrderExecution,
 } from '../../state/terminalJournalState';
 // Session helpers: take a snapshot ("owner stamp") of the logged-in session, check that this exact
 // session is still active, and the type of the snapshot.
 import {
+  // Captures an immutable snapshot of the active broker session.
   captureActiveBrokerSessionOwnerStamp,
+  // Verifies that the captured session snapshot is still current.
   isActiveBrokerSessionOwnerStampCurrent,
+  // Type of the immutable broker session snapshot.
   type ActiveBrokerSessionOwnerStamp,
 } from '../../state/activeBrokerSession';
 // The app's store of open positions.

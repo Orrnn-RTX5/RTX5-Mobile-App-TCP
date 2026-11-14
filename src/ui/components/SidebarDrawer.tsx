@@ -1,62 +1,116 @@
+// =============================================================================
+// FILE: src/ui/components/SidebarDrawer.tsx
+// PURPOSE: Global slide-out navigation drawer (`SidebarDrawer`) mounted once at
+//   the root of the application above the tab navigator and destination host.
+// UI ROLE:
+//   - Kept warm offscreen (`translateX = -312`) with `pointerEvents="none"` and
+//     `opacity: 0` when closed so tapping the hamburger menu in `AppHeader`
+//     slides the drawer into view on the native driver in the same touch turn.
+//   - Pauses high-frequency live quote/symbol notifications while opening or
+//     switching themes so drawer animations and navigation transitions never
+//     compete with WebSocket tick re-renders.
+//   - Displays the active broker avatar logo (or RTX5 `AppLogo` fallback),
+//     authenticated account summary + "Manage accounts" action (or guest
+//     "Login to an existing account / Get started" CTA), a segmented Light/Dark
+//     `SidebarThemeSelector`, and the 8 global navigation rows (`Trade`,
+//     `Journal`, `Settings`, `Economic Calendar`, `User Guide`, `Support`,
+//     `Help`, `About`).
+// =============================================================================
+
+// Import low-latency `FastPressable` aliased as `Pressable` for instant drawer row and overlay taps.
 import { FastPressable as Pressable } from './FastPressable';
 /**
  * Reusable React Native UI component: SidebarDrawer.
  */
 
+// Import Ionicons vector icon set for menu row and theme selector icons.
 import { Ionicons } from '@expo/vector-icons';
+// Import Expo Constants to read the app display name and native build version for support mailto links.
 import Constants from 'expo-constants';
+// Import Expo Router hooks (`usePathname` for route sync and `useRouter` for stack/tab fallback navigation).
 import { usePathname, useRouter } from 'expo-router';
+// Import React memoization, state, ref, and effect hooks.
 import { memo, useCallback, useEffect, useRef, useMemo, useState, type MutableRefObject } from 'react';
+// Import React Native core UI primitives, `Animated` / `Easing`, `BackHandler`, `Linking`, and window dimension hooks.
 import {
   Alert, Animated, BackHandler, Easing, Image, Linking, ScrollView, StyleSheet, Text, View,
   Platform, useWindowDimensions
 } from 'react-native';
+// Import safe-area inset hook so the drawer header clears the status bar / notch and bottom home indicator.
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+// Import pre-built dark and light glass theme palettes (`GDark`, `GLight`).
 import { GDark, GLight, ThemeColors } from '../theme/glass';
+// Import persistent user preferences store (auth status, account details, broker branding, theme preference).
 import { useUserPreferences } from '../../state/userPreferences';
+// Import immediate theme-clock helpers so tapping Light/Dark updates visible surfaces on the first frame.
 import {
   scheduleAfterImmediateThemePaint,
   setImmediateThemeMode,
   useThemeMode,
 } from '../../state/themeMode';
+// Import global UI state store (`sidebarOpen` flag and `setSidebarOpen` action).
 import { useUIState } from '../../state/uiState';
+// Import broker configuration and cached broker server directory hooks for resolving the active broker's logo and server name.
 import { useBrokerConfig, useBrokerServers } from '../../query/broker';
+// Import the public broker directory base URL for resolving relative broker logo paths.
 import { PUBLIC_BROKER_DIRECTORY_BASE_URL } from '../../api/brokerRouting';
+// Import pure helper that builds a prioritized, sanitized list of candidate broker logo URLs.
 import { resolveSidebarBrokerLogoCandidates } from './sidebarBrokerLogo';
+// Import delayed activation hook so non-critical broker config queries wait until after the drawer has been open for 1.2s.
 import { useDeferredActiveFlag } from '../../hooks/useDeferredActiveFlag';
+// Import `ThemeMode` union type (`'light' | 'dark'`).
 import type { ThemeMode } from '../../state/userPreferences/types';
+// Import default RTX5 brand logo component shown for guests or when no custom broker logo is available.
 import { AppLogo } from './AppLogo';
+// Import helper that formats the human-readable app version string (including OTA metadata when present).
 import { resolveAppDisplayVersion } from '../../config/appDisplayVersion';
+// Import helper returning the configured support email address.
 import { getConfiguredSupportEmail } from '../../config/legalLinks';
+// Import helper that constructs a pre-filled `mailto:` URL with app/platform diagnostic headers.
 import { buildHelpMailto } from '../../features/settings/helpViewModel';
+// Import quote-list notification pause helper to silence background quote list commits during drawer motion.
 import { pauseLiveQuoteSnapshotNotifications } from '../../features/quotes/useLiveQuotes';
+// Import i18n translation hook for localizing menu item labels.
 import { useTranslation } from '../../i18n/useTranslation';
+// Import per-symbol WebSocket quote notification pause helper to silence tick commits during drawer motion.
 import { pauseLiveSymbolQuoteNotifications } from '../../query/websocket';
+// Import the quotes WebSocket service to defer reconnect churn while the user is interacting with the drawer.
 import { quotesWsService } from '../../api/ws/quotesSocket';
+// Import imperative sidebar drawer controller hooks for zero-latency open/close coordination and mounted-tab switching.
 import { invalidateSidebarOpenVisualWork, navigateMountedSidebarTab, registerSidebarOpenHandler, scheduleAfterSidebarOpenVisual } from './sidebarDrawerController';
+// Import retained sidebar destination host actions to reveal/hide hosted detail screens (`Journal`, `Economic Calendar`, `Accounts`, etc.) without router overhead.
 import {
   hideSidebarDestination,
   resolveSidebarHostDestination,
   showSidebarDestination,
   sidebarDestinationController,
 } from './sidebarDestinationHostController';
+// Import fast tab visual controller helpers so selecting a primary tab (`Trade`, `Settings`) reveals cached tab pixels on the first frame.
 import {
   clearFastTabVisual,
   scheduleFastTabNavigation,
   showFastTabVisualForSidebar,
   TAB_BAR_NAVIGATION_SETTLE_DELAY_MS,
 } from '../navigation/fastTabVisualController';
+// Import auth flow entry dispatcher so tapping "Get started" opens the root login/account form directly.
 import { requestAccountEntry } from '../../features/trade/authFlowState';
+// Import app background/resume lifecycle listener registration so interrupted drawer animations reset cleanly.
 import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
 
 // ─── Menu Items ──────────────────────────────────────────────────────────────
+// Descriptor for a single row in the sidebar navigation list.
 type MenuItem = {
+  // Stable English identifier and default display text for the menu item.
   label: string;
+  // Ionicons glyph name rendered on the left side of the row.
   icon: keyof typeof Ionicons.glyphMap;
+  // Target route path when the item navigates to a screen.
   route?: string;
+  // Special imperative action identifier when the item triggers an external action (e.g. `'support-email'`).
   action?: 'support-email';
 };
 
+// Ordered list of the 8 global navigation items displayed inside `SidebarDrawer`.
 const MENU_ITEMS: MenuItem[] = [
   { label: 'Trade', icon: 'stats-chart', route: '/trade' },
   { label: 'Journal', icon: 'reader-outline', route: '/journal' },
@@ -71,20 +125,35 @@ const MENU_ITEMS: MenuItem[] = [
 // ─── Props ───────────────────────────────────────────────────────────────────
 // ─── Props ───────────────────────────────────────────────────────────────────
 // DELETED Props so component handles its own state
+// Maximum width (310px) of the slide-out drawer panel on standard phones.
 const DRAWER_WIDTH = 310;
+// Offscreen rest X translation (`-312px`) when the drawer is closed (includes 2px extra margin to hide the right border).
 const DRAWER_CLOSED_TRANSLATE_X = -DRAWER_WIDTH - 2;
+// Duration (220ms) of the native-driver cubic ease-out slide-in animation when opening the drawer.
 const DRAWER_OPEN_ANIMATION_MS = 220;
+// Duration (180ms) of the native-driver cubic ease-out slide-out animation when closing the drawer via backdrop/back.
 const DRAWER_CLOSE_ANIMATION_MS = 180;
+// Touch hit-slop expansion around each sidebar menu row.
 const SIDEBAR_MENU_ITEM_HIT_SLOP = { top: 6, bottom: 6, left: 8, right: 8 } as const;
+// Touch hit-slop expansion around the "Manage accounts" and "Get started" profile header actions.
 const SIDEBAR_PROFILE_ACTION_HIT_SLOP = { top: 8, bottom: 8, left: 8, right: 4 } as const;
+// Single-flight debounce lock window (50ms) preventing duplicate route dispatches on rapid multi-finger taps.
 const SIDEBAR_NAVIGATION_LOCK_MS = 50;
+// Delay (1200ms) after opening the drawer before enabling non-critical background broker config network queries.
 const SIDEBAR_PROFILE_DATA_DELAY_MS = 1200;
+// Maximum safety timeout (30s) for holding live quote notifications paused while the drawer remains open.
 const SIDEBAR_LIVE_WORK_PAUSE_TIMEOUT_MS = 30_000;
+// Delay (180ms) after closing the drawer before resuming live quote/symbol stream notifications.
 const SIDEBAR_LIVE_WORK_RESUME_DELAY_MS = 180;
+// Window (1000ms) during which WebSocket auto-reconnect churn is deferred while opening/closing the drawer.
 const SIDEBAR_RECONNECT_DEFER_MS = 1_000;
+// Routes prefetched on the next frame when the user is logged out so the login screen opens without cold-load delay.
 const LOGGED_OUT_PREFETCH_ROUTES = ['/login'] as const;
+// Set of routes that live on the root Stack navigator rather than inside the bottom tabs.
 const SIDEBAR_STACK_ROUTES = new Set<string>(LOGGED_OUT_PREFETCH_ROUTES);
+// Route prefixes (such as `/settings/...`) that are pushed onto the navigation stack when not handled by `SidebarDestinationHost`.
 const SIDEBAR_PUSH_ROUTE_PREFIXES = ['/settings/'] as const;
+// Set of the 5 primary bottom-tab routes.
 const SIDEBAR_PRIMARY_TAB_ROUTES = new Set<string>([
   '/quotes',
   '/chart',
@@ -92,6 +161,7 @@ const SIDEBAR_PRIMARY_TAB_ROUTES = new Set<string>([
   '/history',
   '/settings',
 ]);
+// Set of the 5 sidebar detail routes.
 const SIDEBAR_DETAIL_TAB_ROUTES = new Set<string>([
   '/journal',
   '/economic-calendar',
@@ -99,15 +169,18 @@ const SIDEBAR_DETAIL_TAB_ROUTES = new Set<string>([
   '/help',
   '/about',
 ]);
+// Combined set of all tab/detail routes known to the mounted tab navigator.
 const SIDEBAR_MOUNTED_TAB_ROUTES = new Set<string>([
   ...SIDEBAR_PRIMARY_TAB_ROUTES,
   ...SIDEBAR_DETAIL_TAB_ROUTES,
 ]);
 
+// Optional `prefetch` method signature on Expo Router's router object.
 type PrefetchRouter = {
   prefetch?: (href: string) => void;
 };
 
+// Schedule `action` on the next animation frame (or `setTimeout(..., 0)` in headless test environments).
 function scheduleNextFrame(action: () => void) {
   if (typeof globalThis.requestAnimationFrame === 'function') {
     globalThis.requestAnimationFrame(action);
@@ -116,6 +189,7 @@ function scheduleNextFrame(action: () => void) {
   setTimeout(action, 0);
 }
 
+// Strip Expo Router group segments (such as `/(tabs)`) from a pathname string.
 function normalizeSidebarPath(path: string) {
   return path.replace(/\/\([^)]*\)/g, '') || '/';
 }
@@ -132,16 +206,22 @@ function SidebarPathnameSync({ pathnameRef }: { pathnameRef: MutableRefObject<st
   return null;
 }
 
+// Return `true` if `route` begins with a stack-pushed sub-route prefix (`/settings/`).
 function shouldPushSidebarRoute(route: string) {
   return SIDEBAR_PUSH_ROUTE_PREFIXES.some((prefix) => route.startsWith(prefix));
 }
 
+// Props for a single memoized navigation row inside `SidebarDrawer`.
 type SidebarMenuRowProps = {
+  // Menu item metadata (`label`, `icon`, `route`, `action`).
   item: MenuItem;
   /** Localized label for display; latency metrics keep the stable English item.label. */
   displayLabel: string;
+  // Callback invoked when the user taps this row.
   onPressItem: (item: MenuItem) => void;
+  // Active theme stylesheet for the sidebar.
   ds: ReturnType<typeof makeStyles>;
+  // Tint color for the row's left Ionicons glyph.
   iconColor: string;
 };
 
@@ -182,35 +262,55 @@ const SidebarMenuRow = memo(function SidebarMenuRow({
  * Main global navigation drawer component. It houses the user's active account context, global navigation links (Trade, Quotes, History, Settings), and the theme toggle.
  */
 export const SidebarDrawer = memo(function SidebarDrawer() {
+  // Read current viewport width to clamp drawer width on very narrow screens.
   const { width } = useWindowDimensions();
+  // Read hardware safe-area insets (top status bar, bottom home indicator, left/right cutouts).
   const insets = useSafeAreaInsets();
+  // Compute drawer width: up to 310px, leaving at least 24px (or right inset) of backdrop visible on the right edge.
   const drawerWidth = Math.min(DRAWER_WIDTH, Math.max(0, width - Math.max(24, insets.right)));
+  // Select `setSidebarOpen` from global UI state.
   const setSidebarOpen = useUIState((s) => s.setSidebarOpen);
+  // Memoized callback to mark `sidebarOpen = false` in global UI state.
   const onClose = useCallback(() => setSidebarOpen(false), [setSidebarOpen]);
+  // Capture the initial `sidebarOpen` state at mount time without subscribing the whole drawer component to `useUIState`.
   const initialSidebarOpenRef = useRef(useUIState.getState().sidebarOpen);
+  // Track whether the drawer container currently owns pointer events and accessibility focus.
   const [interactive, setInteractive] = useState(initialSidebarOpenRef.current);
+  // Access the Expo Router instance for stack/tab fallback navigation.
   const router = useRouter();
+  // Ref updated by `SidebarPathnameSync` holding the latest normalized route pathname without triggering drawer re-renders.
   const pathnameRef = useRef('/');
+  // Subscribe to the active theme mode (`'light' | 'dark'`).
   const themeMode = useThemeMode();
+  // Select the persistent theme preference setter from `useUserPreferences`.
   const setPreferenceThemeMode = useUserPreferences((s) => s.setThemeMode);
+  // Generation counter used to discard superseded theme persistence callbacks on rapid theme toggles.
   const themeCommitGenerationRef = useRef(0);
+  // Select the light or dark glass color palette matching `themeMode`.
   const T = themeMode === 'light' ? GLight : GDark;
+  // Access the localization function `t`.
   const { t } = useTranslation();
+  // Read authentication state and active account/broker metadata from `useUserPreferences`.
   const isLoggedIn = useUserPreferences((s) => s.isLoggedIn);
   const accountDetails = useUserPreferences((s) => s.accountDetails);
   const brokerId = useUserPreferences((s) => s.brokerId);
   const brokerLogoUrl = useUserPreferences((s) => s.brokerLogoUrl);
   const brokerServerUrl = useUserPreferences((s) => s.brokerServerUrl);
+  // Defer enabling the live `useBrokerConfig` query until the drawer has been open for 1200ms while logged in.
   const sidebarProfileDataActive = useDeferredActiveFlag(interactive && isLoggedIn, SIDEBAR_PROFILE_DATA_DELAY_MS);
+  // Read (or lazily fetch after `SIDEBAR_PROFILE_DATA_DELAY_MS`) the active broker's branding config.
   const { data: brokerConfig } = useBrokerConfig(brokerId, sidebarProfileDataActive && !!brokerId);
   // Read branding already cached by the login/broker picker without starting
   // another directory request on the drawer's first frame.
   const { data: brokerServers } = useBrokerServers(false);
+  // Resolve the display name for the active trading account ("Account <id>" fallback when `name` is blank).
   const displayAccountName = accountDetails?.name?.trim() || (accountDetails?.id ? `Account ${accountDetails.id}` : '---');
+  // Read configured support email and app version metadata for the "Support" mailto action.
   const supportEmail = getConfiguredSupportEmail();
   const appName = Constants.expoConfig?.name ?? 'RTX5';
   const nativeAppVersion = Constants.expoConfig?.version ?? 'Local';
   const appVersion = resolveAppDisplayVersion(nativeAppVersion);
+  // Compute the prioritized list of valid broker logo URLs for the profile avatar.
   const brokerLogoCandidates = useMemo(
     () => resolveSidebarBrokerLogoCandidates({
       isLoggedIn, brokerId, persistedLogoUrl: brokerLogoUrl,
@@ -219,28 +319,45 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
     }),
     [brokerLogoUrl, brokerServerUrl, brokerId, isLoggedIn, brokerConfig, brokerServers],
   );
+  // Track any broker logo URLs that failed to load so we automatically fall back to the next candidate or `AppLogo`.
   const [failedBrokerLogoUrls, setFailedBrokerLogoUrls] = useState<string[]>([]);
+  // Pick the first candidate broker logo URL that has not failed to load.
   const activeBrokerLogoUrl = brokerLogoCandidates.find((uri) => !failedBrokerLogoUrls.includes(uri)) || '';
 
+  // Native-driver Animated.Value for the drawer panel's horizontal `translateX` (`0` = open, `-312` = closed).
   const [slideAnim] = useState(() => new Animated.Value(initialSidebarOpenRef.current ? 0 : DRAWER_CLOSED_TRANSLATE_X, { useNativeDriver: true }));
+  // Native-driver Animated.Value for the dimmed backdrop's `opacity` (`1` = open, `0` = closed).
   const [overlayAnim] = useState(() => new Animated.Value(initialSidebarOpenRef.current ? 1 : 0, { useNativeDriver: true }));
+  // Ref tracking whether a close animation is currently in flight.
   const isClosingRef = useRef(false);
+  // Ref tracking whether the drawer is currently open/revealed at the native animation level.
   const animatedVisibleRef = useRef(initialSidebarOpenRef.current);
+  // Generation counter incremented on every open/close animation to ignore stale completion callbacks.
   const drawerAnimationGenerationRef = useRef(0);
+  // Generation counter incremented on every interactive visibility change.
   const interactiveGenerationRef = useRef(0);
+  // Cleanup callback for any pending after-open visual commit scheduled via `scheduleAfterSidebarOpenVisual`.
   const cancelOpenCommitRef = useRef<(() => void) | null>(null);
+  // Single-flight lock flag preventing double-navigation on rapid menu taps.
   const navigationLockedRef = useRef(false);
+  // Timer handle for releasing `navigationLockedRef` after `SIDEBAR_NAVIGATION_LOCK_MS` (50ms).
   const navigationUnlockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Release callback for the active live-quote-list notification pause token.
   const liveSnapshotPauseReleaseRef = useRef<(() => void) | null>(null);
+  // Release callback for the active per-symbol quote notification pause token.
   const liveSymbolPauseReleaseRef = useRef<(() => void) | null>(null);
+  // Timer handle that releases the live quote notification pauses 180ms after the drawer closes.
   const liveWorkResumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Ref to the outer full-screen container `View` used for imperative `setNativeProps` touch/opacity updates.
   const containerRef = useRef<View>(null);
 
+  // Cancel any pending open-commit callback and invalidate pending theme commits on unmount.
   useEffect(() => () => {
     cancelOpenCommitRef.current?.();
     themeCommitGenerationRef.current += 1;
   }, []);
 
+  // Pause live quote list and symbol stream UI notifications while the drawer is opening or open.
   const pauseLiveWorkForDrawer = useCallback(() => {
     if (liveWorkResumeTimerRef.current) {
       clearTimeout(liveWorkResumeTimerRef.current);
@@ -260,6 +377,7 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
     quotesWsService.deferReconnectForInteraction?.(SIDEBAR_RECONNECT_DEFER_MS);
   }, []);
 
+  // Schedule resumption of live quote notifications 180ms after the drawer finishes closing.
   const scheduleLiveWorkResumeAfterClose = useCallback(() => {
     if (liveWorkResumeTimerRef.current) {
       clearTimeout(liveWorkResumeTimerRef.current);
@@ -273,6 +391,7 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
     }, SIDEBAR_LIVE_WORK_RESUME_DELAY_MS);
   }, []);
 
+  // Handle taps on the Light/Dark theme segmented control inside the drawer.
   const handleThemeModePress = useCallback((nextMode: ThemeMode) => {
     const generation = themeCommitGenerationRef.current + 1;
     themeCommitGenerationRef.current = generation;
@@ -292,6 +411,7 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
     });
   }, [pauseLiveWorkForDrawer, setPreferenceThemeMode, themeMode]);
 
+  // Prefetch `/login` on the next animation frame when in guest mode.
   useEffect(() => {
     if (isLoggedIn) {
       return;
@@ -312,6 +432,7 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
     });
   }, [isLoggedIn]);
 
+  // Pause live work if mounted in an initially-open state, and release all timers/pause tokens on unmount.
   useEffect(() => {
     if (initialSidebarOpenRef.current) {
       pauseLiveWorkForDrawer();
@@ -332,6 +453,7 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
     };
   }, [pauseLiveWorkForDrawer]);
 
+  // Reset failed broker logo URLs whenever the drawer becomes interactive or the active broker/account changes.
   useEffect(() => {
     if (interactive) setFailedBrokerLogoUrls([]);
   }, [brokerId, accountDetails?.id, isLoggedIn, interactive]);
@@ -660,6 +782,7 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
     unlockSidebarNavigation,
   ]);
 
+  // Construct and open a `mailto:` support link in the device's default mail app (with an Alert fallback).
   const openSupportEmail = useCallback(async () => {
     const mailtoUrl = buildHelpMailto({
       appName,
@@ -675,6 +798,7 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
     }
   }, [appName, appVersion, supportEmail]);
 
+  // Snap the drawer closed and launch the support email client when the "Support" row is tapped.
   const openSupportEmailFromSidebar = useCallback(() => {
     if (navigationLockedRef.current) {
       return;
@@ -701,8 +825,10 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
     }
   }, [navigateSidebarRoute, openSupportEmailFromSidebar]);
 
+  // Select the pre-compiled stylesheet matching the current theme mode (`light` or `dark`).
   const ds = SIDEBAR_STYLES_BY_MODE[themeMode];
 
+  // Render the full-screen drawer host (backdrop overlay + sliding left panel).
   return (
     <View
       ref={containerRef}
@@ -712,6 +838,7 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
       accessibilityElementsHidden={!interactive}
       style={[ds.container, { opacity: interactive ? 1 : 0 }]}
     >
+        {/* Null-rendering child that keeps `pathnameRef.current` synced with Expo Router without re-rendering the drawer */}
         <SidebarPathnameSync pathnameRef={pathnameRef} />
         {/* Overlay */}
         <Animated.View
@@ -833,8 +960,11 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
 });
 
 // ─── Dynamic Styles ──────────────────────────────────────────────────────────
+// Props for the segmented Light/Dark theme selector inside `SidebarDrawer`.
 type SidebarThemeSelectorProps = {
+  // Currently committed app-wide theme mode (`'light' | 'dark'`).
   appliedThemeMode: ThemeMode;
+  // Callback invoked when the user taps either the Light or Dark pill option.
   onSelectThemeMode: (mode: ThemeMode) => void;
 };
 
@@ -845,18 +975,25 @@ const SidebarThemeSelector = memo(function SidebarThemeSelector({
   appliedThemeMode,
   onSelectThemeMode,
 }: SidebarThemeSelectorProps) {
+  // Optimistic local state so the pill highlight flips on the exact touch-start frame before the full app theme commits.
   const [pendingThemeMode, setPendingThemeMode] = useState<ThemeMode | null>(null);
+  // Display `pendingThemeMode` while a transition is in flight, or `appliedThemeMode` once settled.
   const selectedThemeMode = pendingThemeMode ?? appliedThemeMode;
+  // True when the active/pending selection is `'dark'`.
   const selectedIsDark = selectedThemeMode === 'dark';
+  // Pick the corresponding glass palette for icon tinting.
   const T = selectedIsDark ? GDark : GLight;
+  // Pick the pre-built sidebar stylesheet for the selected theme mode.
   const ds = SIDEBAR_STYLES_BY_MODE[selectedThemeMode];
 
+  // Clear `pendingThemeMode` once `appliedThemeMode` catches up or changes externally.
   useEffect(() => {
     if (pendingThemeMode !== null && pendingThemeMode !== appliedThemeMode) {
       setPendingThemeMode(null);
     }
   }, [appliedThemeMode, pendingThemeMode]);
 
+  // Optimistically flip the segmented pill highlight and notify the parent drawer handler.
   const handleThemeModePress = useCallback((nextMode: ThemeMode) => {
     if (selectedThemeMode === nextMode && appliedThemeMode === nextMode) {
       return;
@@ -866,10 +1003,12 @@ const SidebarThemeSelector = memo(function SidebarThemeSelector({
     onSelectThemeMode(nextMode);
   }, [appliedThemeMode, onSelectThemeMode, selectedThemeMode]);
 
+  // Render the "Theme" label and the two-segment `[Light | Dark]` pill control.
   return (
     <View style={ds.themeSection}>
       <Text style={ds.themeLabel}>Theme</Text>
       <View style={ds.themePill}>
+        {/* Light theme option pill */}
         <Pressable
           style={!selectedIsDark ? ds.themeOptActive : ds.themeOptInactive}
           onPress={() => handleThemeModePress('light')}
@@ -880,6 +1019,7 @@ const SidebarThemeSelector = memo(function SidebarThemeSelector({
           <Ionicons name="sunny-outline" size={13} color={!selectedIsDark ? T.text : T.textMuted} />
           <Text style={!selectedIsDark ? ds.themeOptTextActive : ds.themeOptTextInactive}>Light</Text>
         </Pressable>
+        {/* Dark theme option pill */}
         <Pressable
           style={selectedIsDark ? ds.themeOptActive : ds.themeOptInactive}
           onPress={() => handleThemeModePress('dark')}
@@ -895,13 +1035,16 @@ const SidebarThemeSelector = memo(function SidebarThemeSelector({
   );
 });
 
+// Build the complete `StyleSheet` for `SidebarDrawer` for a given theme palette (`GLight` or `GDark`).
 function makeStyles(T: ThemeColors, isDark: boolean) {
   return StyleSheet.create({
+    // Root full-screen overlay container sitting above tabs and hosted destinations (`zIndex: 9999`).
     container: {
       ...StyleSheet.absoluteFillObject,
       zIndex: 9999,
       elevation: 9999,
     },
+    // Semi-transparent black scrim (`rgba(0,0,0,0.3)`) dimming the screen behind the open drawer.
     overlay: {
       position: 'absolute',
       top: 0,
@@ -912,6 +1055,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       zIndex: 0,
       elevation: 0,
     },
+    // Left-anchored sliding drawer panel (`width: 310px` max) with a 1px right border.
     drawer: {
       position: 'absolute',
       top: 0,
@@ -931,10 +1075,12 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       // Keep the account block compact so the first menu rows sit higher on phone screens.
       paddingBottom: 8,
     },
+    // Horizontal flex row pairing the circular avatar with the account details / guest CTA column.
     profileRow: {
       flexDirection: 'row',
       alignItems: 'flex-start',
     },
+    // 48x48 circular dark badge housing either the active broker logo or the RTX5 `AppLogo`.
     avatarWrap: {
       width: 48,
       height: 48,
@@ -944,45 +1090,54 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+    // 34x34 dimensions for the default RTX5 `AppLogo` inside `avatarWrap`.
     avatarImage: {
       width: 34,
       height: 34,
     },
+    // 34x34 dimensions for a remote broker logo inside `avatarWrap`.
     brokerAvatarImage: {
       width: 34,
       height: 34,
     },
+    // Right-hand text column beside the 48px avatar.
     profileText: {
       flex: 1,
       minWidth: 0,
       marginLeft: 12,
     },
+    // Bold 18px account holder name.
     userName: {
       color: T.text,
       fontSize: 18,
       fontWeight: '700',
       marginBottom: 3,
     },
+    // Secondary 14px account login ID and server/broker name line.
     accountDetails: {
       color: T.textSub,
       fontSize: 14,
       marginBottom: 4,
     },
+    // Touch wrapper for the "Manage accounts" link.
     manageBtn: {
       alignSelf: 'flex-start',
       paddingVertical: 2,
     },
+    // Blue 15px bold text for the "Manage accounts" action link.
     manageText: {
       color: '#2563EB',
       fontSize: 15,
       fontWeight: '700',
     },
+    // Guest-mode prompt text ("Login to an existing account").
     loginText: {
       color: T.text,
       fontSize: 14,
       fontWeight: '600',
       lineHeight: 20,
     },
+    // Guest-mode pill CTA button ("Get started").
     getStartedBtn: {
       backgroundColor: T.accent,
       paddingHorizontal: 16,
@@ -993,16 +1148,19 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+    // White bold 12px text inside the "Get started" pill button.
     getStartedText: {
       color: '#ffffff',
       fontSize: 12,
       fontWeight: '700',
     },
     /* Theme */
+    // Container for the "Theme" label and Light/Dark segmented pill.
     themeSection: {
       paddingHorizontal: 18,
       paddingBottom: 14,
     },
+    // Small 11px muted section caption ("Theme").
     themeLabel: {
       color: T.textMuted,
       fontSize: 11,
@@ -1010,6 +1168,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       marginBottom: 6,
       letterSpacing: 0.3,
     },
+    // Outer rounded pill track housing the Light and Dark segment buttons.
     themePill: {
       flexDirection: 'row',
       flexWrap: 'wrap',
@@ -1020,6 +1179,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderWidth: 1,
       borderColor: T.border,
     },
+    // Unselected theme segment button style.
     themeOptInactive: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1028,11 +1188,13 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderRadius: 18,
       gap: 5,
     },
+    // Unselected theme segment label style.
     themeOptTextInactive: {
       color: T.textMuted,
       fontSize: 12,
       fontWeight: '700',
     },
+    // Selected theme segment button style (elevated `T.glass3` pill background).
     themeOptActive: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1042,6 +1204,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       backgroundColor: T.glass3,
       gap: 5,
     },
+    // Selected theme segment label style.
     themeOptTextActive: {
       color: T.text,
       fontSize: 12,
@@ -1049,6 +1212,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     },
 
     /* Divider */
+    // 1px horizontal divider separating the profile/theme header from the navigation menu list.
     divider: {
       height: 1,
       backgroundColor: T.border,
@@ -1056,12 +1220,15 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     },
 
     /* Menu */
+    // Flex-1 vertical scroll area inside the drawer panel.
     menuScroll: {
       flex: 1,
     },
+    // Vertical padding around the list of 8 `SidebarMenuRow` items.
     menuContent: {
       paddingVertical: 8,
     },
+    // Touch row layout for each sidebar menu item (48px minimum height, icon + label).
     menuItem: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1075,9 +1242,11 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       // FIX: Keep sidebar menu item taps clean with no glass highlight box.
       backgroundColor: 'transparent',
     },
+    // Fixed 28px horizontal slot for the row's left Ionicons glyph so all labels align vertically.
     menuIcon: {
       width: 28,
     },
+    // 14px semi-bold menu row title text.
     menuText: {
       flex: 1,
       minWidth: 0,
@@ -1090,6 +1259,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
   });
 }
 
+// Pre-compile both Light and Dark sidebar stylesheets once at module load time so theme switches never allocate new StyleSheets.
 const SIDEBAR_STYLES_BY_MODE: Record<ThemeMode, ReturnType<typeof makeStyles>> = {
   light: makeStyles(GLight, false),
   dark: makeStyles(GDark, true),

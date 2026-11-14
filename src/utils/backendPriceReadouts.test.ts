@@ -1,3 +1,15 @@
+// ============================================================================
+// FILE: src/utils/backendPriceReadouts.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES (in simple words):
+//   Integration tests verifying how `formatBackendPrice` interacts with live
+//   quote tick normalization, chart trade button split-price presentation,
+//   chart price scale decimals (`resolveChartDisplayDecimals`), and historical
+//   OHLC candle adapters.
+//   Note: This is a pure Node test file and does not directly render UI.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { normalizeQuoteTickPayload } from '../api/ws/quoteTickNormalizer';
@@ -9,6 +21,7 @@ import { fmt } from './format';
 import { normalizeHistoryCandle } from '../domain/candles/normalization/candleNormalizer';
 import { convertCandlesForChart } from '../domain/candles/normalization/chartAdapter';
 
+// Verify that live quote snapshots preserve exact numeric bid/ask values while `formatBackendPrice` applies integer-digit readout rules.
 test('live readouts follow integer-digit rules regardless of symbol, broker suffix and scale digits', () => {
   const cases = [
     { symbol: 'EURUSD', digits: 5, bid: 1.11854, ask: 1.11867, text: ['1.1185', '1.1187'] },
@@ -33,12 +46,14 @@ test('live readouts follow integer-digit rules regardless of symbol, broker suff
       const expected = payload.text[side === 'bid' ? 0 : 1];
       assert.equal(formatBackendPrice(snapshot[side]), expected);
       assert.equal(snapshot[side], payload[side]);
+      // Ensure Chart trade button leading+trailing price split recombines to the exact formatted readout string.
       const parts = splitFormattedChartTradePrice(formatBackendPrice(snapshot[side]));
       assert.equal(parts.leading + parts.trailing, expected);
     }
   }
 });
 
+// Verify that chart axis/scale precision (`resolveChartDisplayDecimals` + `fmt.price`) remains independent of `formatBackendPrice`.
 test('price scales keep broker precision independently of readout rules', () => {
   const bid = 58.872;
   const scaleDigits = resolveChartDisplayDecimals({ instrumentDigits: 2, liveQuoteBid: bid, liveQuoteAsk: 58.931 });
@@ -51,6 +66,7 @@ test('price scales keep broker precision independently of readout rules', () => 
   assert.equal(formatBackendPrice(1.11854), '1.1185');
 });
 
+// Verify that candle objects keep exact floating-point numbers for chart plotting while OHLC text readouts round cleanly.
 test('BTCUSD OHLC readouts round the screenshot values while candle data stays exact', () => {
   const raw = {
     time: 1791528300, open: 82512.79, high: 82554.83,

@@ -1,3 +1,26 @@
+// ============================================================================
+// FILE: src/api/calculators.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES (IN SIMPLE WORDS):
+// This module calls the trading server's authoritative calculation endpoints:
+//   1. `POST /calculate/margin` (`calculatorsApi.calculateMargin`) — computes
+//      required margin, remaining free margin, max tradable lots, pip value,
+//      and contract value for a proposed order.
+//   2. `POST /calculate/profit` (`calculatorsApi.calculateProfit`) — computes
+//      projected profit/loss in the account's deposit currency, pip distance,
+//      and pip value for a given entry and exit price.
+//
+// HOW THIS WORKS IN THE UI:
+//   - Order Ticket / New Order Sheet & Pre-Trade Margin Check:
+//     Uses `calculateMargin` as the user adjusts lot size or side ('buy'/'sell')
+//     so the UI can display exact required margin, available free margin, and
+//     prevent submitting orders that exceed `free_margin` / `max_lots`.
+//   - Trading Calculators / SL & TP Preview UI:
+//     Uses `calculateProfit` to show estimated P&L in account currency and pips
+//     when previewing Stop Loss, Take Profit, or hypothetical trade scenarios.
+// ============================================================================
+
 /**
  * Calculators API (V2)
  *
@@ -17,6 +40,7 @@
  *          symbol/volume/side/open_price/close_price which are NOT in the real response.
  */
 
+// Import the authenticated session-isolated HTTP client wrapper
 import { apiClient } from './apiClient';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -25,9 +49,13 @@ import { apiClient } from './apiClient';
 
 /** Payload for POST /api/v2/calculate/margin */
 export interface MarginCalcPayload {
+  // Numeric MT5 account login ID
   account_login: number;
+  // Instrument symbol name (e.g., 'EURUSD', 'XAUUSD')
   symbol: string;
+  // Order direction ('buy' or 'sell')
   side: 'buy' | 'sell';
+  // Proposed trade volume in lots (e.g., 0.1)
   volume: number;
 }
 
@@ -50,10 +78,15 @@ export interface MarginCalcResult {
 
 /** Payload for POST /api/v2/calculate/profit */
 export interface ProfitCalcPayload {
+  // Instrument symbol name (e.g., 'EURUSD')
   symbol: string;
+  // Trade volume in lots
   volume: number;
+  // Trade direction ('buy' or 'sell')
   side: 'buy' | 'sell';
+  // Entry price for the calculation
   open_price: number;
+  // Exit/target price for the calculation
   close_price: number;
 }
 
@@ -74,6 +107,7 @@ export interface ProfitCalcResult {
 // API
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Exported API object containing server-side margin and profit calculators
 export const calculatorsApi = {
   /**
    * Calculate required margin and position metrics for a proposed trade.
@@ -87,14 +121,17 @@ export const calculatorsApi = {
    * @returns Server-computed margin, free_margin, max_lots, pip_value, contract_value
    */
   calculateMargin: async (payload: MarginCalcPayload): Promise<MarginCalcResult> => {
+    // Send POST request to `/calculate/margin` with JSON payload
     const response = await apiClient('/calculate/margin', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+    // Throw structured error object if the server returns non-2xx
     if (!response.ok) {
       const err = await response.json().catch(() => ({}));
       throw { response: { data: err, status: response.status } };
     }
+    // Parse and return the MarginCalcResult JSON body
     return response.json();
   },
 
@@ -110,14 +147,17 @@ export const calculatorsApi = {
    * @returns profit (account currency), pips, pip_value
    */
   calculateProfit: async (payload: ProfitCalcPayload): Promise<ProfitCalcResult> => {
+    // Send POST request to `/calculate/profit` with JSON payload
     const response = await apiClient('/calculate/profit', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+    // Throw structured error object if the server returns non-2xx
     if (!response.ok) {
       const err = await response.json().catch(() => ({}));
       throw { response: { data: err, status: response.status } };
     }
+    // Parse and return the ProfitCalcResult JSON body
     return response.json();
   },
 };

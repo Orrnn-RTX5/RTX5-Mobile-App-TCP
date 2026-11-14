@@ -1,7 +1,27 @@
+// ============================================================================
+// FILE: src/api/brokerDirectoryReadCache.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES (IN SIMPLE WORDS):
+// This unit test suite tests `createBrokerDirectoryReadCache` in
+// `src/api/brokerDirectoryReadCache.ts`, verifying that:
+//   1. Successful directory reads are cached within their TTL window (30s).
+//   2. `forceRefresh = true` bypasses cached values while still joining any
+//      in-flight request for the same origin key.
+//   3. Backward clock jumps invalidate cached entries instead of extending TTL.
+//   4. Rejected reads are never cached and clear any previous cached value.
+//
+// NOTE: This is a unit test file and does not directly render UI.
+// ============================================================================
+
+// Import strict assertion library from Node
 import assert from 'node:assert/strict';
+// Import Node's built-in test runner
 import test from 'node:test';
+// Import the read cache factory under test
 import { createBrokerDirectoryReadCache } from './brokerDirectoryReadCache';
 
+// Helper: creates a manually controllable promise with `resolve` and `reject` handles
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (error: unknown) => void;
@@ -9,6 +29,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+// Verify that cached directory values are reused before `ttlMs` expires and re-fetched at/after `ttlMs`
 test('successful directory reads are reused only within their short lifetime', async () => {
   let now = 0; let calls = 0;
   const cache = createBrokerDirectoryReadCache<string>(30_000, () => now);
@@ -21,6 +42,7 @@ test('successful directory reads are reused only within their short lifetime', a
   assert.equal(calls, 2);
 });
 
+// Verify that `forceRefresh = true` ignores stale/fresh cached values but shares an already in-flight request
 test('full refreshes bypass cached values but join requests already underway', async () => {
   const cache = createBrokerDirectoryReadCache<string>(30_000, () => 0);
   await cache.read('primary', async () => 'old directory');
@@ -35,6 +57,7 @@ test('full refreshes bypass cached values but join requests already underway', a
   assert.equal(calls, 1);
 });
 
+// Verify that if `now()` moves backward (`age < 0`), the cached entry is treated as expired
 test('a backward device clock cannot extend the cached directory lifetime', async () => {
   let now = 100_000; let calls = 0;
   const cache = createBrokerDirectoryReadCache<string>(30_000, () => now);
@@ -46,6 +69,7 @@ test('a backward device clock cannot extend the cached directory lifetime', asyn
   assert.equal(calls, 2);
 });
 
+// Verify that different origin keys ('primary' vs 'additional') maintain independent caches and in-flight promises
 test('each approved directory origin has an independent cache and in-flight request', async () => {
   const cache = createBrokerDirectoryReadCache<string>(30_000, () => 0);
   const primary = deferred<string>(); const additional = deferred<string>();
@@ -55,6 +79,7 @@ test('each approved directory origin has an independent cache and in-flight requ
   assert.deepEqual(await Promise.all([first, second]), ['primary', 'additional']);
 });
 
+// Verify that a failed refresh evicts the prior cached value and allows the next read to retry
 test('rejected reads are not cached and cannot revive the previous directory', async () => {
   const cache = createBrokerDirectoryReadCache<string>(30_000, () => 0);
   await cache.read('primary', async () => 'old directory');
@@ -64,6 +89,7 @@ test('rejected reads are not cached and cannot revive the previous directory', a
   assert.equal(calls, 1);
 });
 
+// Verify that concurrent callers sharing an in-flight read all receive its rejection and subsequent reads retry
 test('concurrent callers observe the same failure and a later read can retry', async () => {
   const cache = createBrokerDirectoryReadCache<string>(30_000, () => 0);
   const pending = deferred<string>(); let calls = 0;

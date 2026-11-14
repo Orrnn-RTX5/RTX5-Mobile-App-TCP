@@ -1,88 +1,72 @@
 // =============================================================================
-// FILE: brokerSessionCoordinator.ts
+// FILE: src/services/brokerSessionCoordinator.ts
 //
-// WHAT IT DOES
-// The "control centre" for login sessions. It is the only place that may:
-//   - LOG IN  : safely save a new login and switch the app over to it
-//   - RESTORE : at app start, bring back the login saved on the phone
-//   - LOG OUT : end the session and erase it from the phone
-//   - FORCED LOGOUT : end the session when the server says the login is
-//                     no longer valid
+// WHAT THIS FILE DOES:
+//   Acts as the single serialized authority for all broker session transitions:
+//     1. Interactive Login / Account Switch: Validates the broker against the
+//        approved directory, tears down the previous runtime, atomically writes
+//        credentials and routing manifest to secure storage, activates the new
+//        session, and updates `useUserPreferences`.
+//     2. Cold Startup Restore: Reads the persisted manifest and credentials,
+//        revalidates endpoints against the live broker directory, migrates
+//        legacy storage formats when needed, and activates the restored session
+//        (or fails closed on any discrepancy).
+//     3. User Logout: Synchronously flips the epoch and preference state so the
+//        UI transitions on the tap frame, then queues socket teardown, cache
+//        removal, and secure storage erasure.
+//     4. Forced Session Invalidation (`invalidateBrokerSession`): Invoked when
+//        token refresh or auth integrity fails for the current session epoch.
 //
-// HOW IT STAYS SAFE
-//   1. One at a time: all these actions wait in ONE queue, so two of them
-//      never run at the same moment.
-//   2. Session counter (epoch): every session change increases a counter.
-//      Work that started under an older number is "stale" and is ignored.
-//   3. Secure storage first: the login tokens and the server addresses (the
-//      "manifest") are written to the phone's secure storage BEFORE the new
-//      session is switched on. If writing fails, everything is undone and the
-//      user is logged out.
-//   4. Fail closed: if anything looks wrong during restore, the app logs out
-//      instead of guessing. ("Closed" = when in doubt, lock the door.)
-//   5. Clean switch: before a new session starts, every live connection and
-//      every bit of cached data of the old session is cleared.
-//
-// WORDS USED
-//   session     = one login to one account at one broker
-//   broker      = the trading company and its servers
-//   credentials = the login tokens (access token, refresh token, expiry time)
-//   manifest    = the saved record of WHICH broker, account and server
-//                 addresses the session uses
-//   epoch       = the session counter described above
-//   capture     = a snapshot of the active session (details + tokens)
-//   teardown    = closing connections and clearing old data
-//   broker directory = the official list of brokers and their addresses
-//   the queue   = the line that session actions wait in (see point 1)
-//
-// NOTE: several tests read this file as plain text and check exact lines and
-// their order. When editing, keep the code lines as they are.
+// WHAT THIS DOES IN THE UI:
+//   - Updates `useUserPreferences` (`login` / `logout`) so the app switches
+//     between authenticated tabs and the guest/login flow, and populates the
+//     account name, server label, broker logo, and Demo/Real badge in the UI.
+//   - Binds/unbinds `feedHealthRuntime` so `<BrokerFeedHealthBanner />` tracks
+//     the active session.
+//   - Defers non-critical legacy cleanup and preference disk flushes behind
+//     `scheduleAfterFirstFrame` / `scheduleAfterVisualFrame` so login, restore,
+//     and logout screen transitions render without frame drops.
 // =============================================================================
 
-// Writes the login tokens and the manifest to secure storage, together.
+// Atomic writer that persists credentials and the routing manifest to secure storage in parallel.
 import { persistBrokerSessionAuthority } from './persistBrokerSessionAuthority';
-// Tracks when a logged-out user may take the "quick path" to pick a broker.
+// Tracker that determines when a logged-out user can take the fast guest broker selection path.
 import { createGuestSessionReadiness } from './guestSessionReadiness';
-// At restore: decides if saved login data must be written again (new format).
+// Restore planner that decides whether stored credentials or manifest require a canonical rewrite.
 import { resolveBrokerSessionRestoreWrites } from './brokerSessionRestorePlan';
-// Lines 4-5: run a job only after the screen has been drawn, so the user sees
-// the screen first.
+// Frame schedulers used to defer housekeeping until after the UI has painted.
 import { scheduleAfterFirstFrame } from '../utils/startupScheduler';
 import { scheduleAfterVisualFrame } from '../utils/afterVisualFrame';
-// The main server connection.
+// Main authenticated REST client.
 import { brokerApi } from '../api/brokerApi';
-// The broker directory, and a helper that tells the phone's TCP connection
-// which broker to use.
+// Broker directory lookup and binary TCP broker switcher.
 import { getBrokerDirectory, getBrokerDirectoryForBroker, switchTcpBroker } from '../api/broker';
-// Builds a checked, read-only description of a broker from a directory row.
+// Public broker context factory and type.
 import { createPublicBrokerContext, type PublicBrokerContext } from '../state/publicBrokerContext';
-// Checks that a login still matches the broker the user picked.
+// Validator ensuring the interactive login context still matches the selected public broker.
 import { validateLoginBrokerContext } from './validatedLoginBrokerContext';
-// Closes the login form.
+// Helper that closes any open authentication modal/sheet in the UI.
 import { dismissAuthFlow } from '../features/trade/authFlowState';
-// Lines 11-14: the live connections (account updates, broker updates,
-// prices, general).
+// WebSocket services that must be disconnected during session teardown.
 import { accountWsService } from '../api/ws/accountSocket';
 import { brokerRealtimeService } from '../api/ws/BrokerRealtimeService';
 import { quotesWsService } from '../api/ws/quotesSocket';
 import { wsService } from '../api/ws/socket';
-// Lines 15-18: chart candle data (memory, live stream, connection, saved copy).
+// Chart candle memory cache, live stream, WebSocket, and persisted session reset helpers.
 import { candleMemoryCache } from '../domain/candles/stream/candleMemoryCache';
 import { liveCandleStream } from '../domain/candles/stream/liveCandleStream';
 import { candlesWsService } from '../domain/candles/ws/candlesSocket';
 import { resetPersistedCandleCacheSession } from '../domain/candles/state/persistedCandleCache';
-// Lines 19-23: reset helpers that clear per-session memory (prices, symbol
-// names, symbol details, order caches).
+// Per-session runtime state resetters for quotes, symbol resolution, instrument metadata, and order symbol caches.
 import { resetQuoteRuntimeState } from '../features/quotes/resetQuoteRuntimeState';
 import { resetBrokerSymbolResolverCache } from '../api/orders/symbolResolver';
 import { resetInstrumentMetaCache } from '../api/instrumentMeta';
 import { resetAcceptedMarketOrderSymbolCache } from '../api/orders/placeMarketOrder';
 import { resetAcceptedPendingOrderSymbolCache } from '../api/orders/placePendingOrder';
-// Labels of cached data that is NOT tied to a login (the broker list and the
-// public demo market). That data is kept when the session changes.
+// Query keys/namespaces for session-independent public data (broker list and public demo market) preserved across teardown.
 import { BROKER_SERVERS_KEY } from '../query/broker';
 import { ORRNN_DEMO_PUBLIC_CACHE_NAMESPACE } from '../config/orrnnDemoPublicMarket';
-// The in-memory "active session" and its counter (epoch).
+// In-memory active broker session state and epoch transition helpers.
 import {
   activateBrokerSession,
   beginActiveBrokerSessionTransition,
@@ -94,15 +78,14 @@ import {
   type ActiveBrokerCredentials,
   type ActiveBrokerSessionCapture,
 } from '../state/activeBrokerSession';
-// The one-time permission ticket of a login attempt
-// (see brokerSessionCommitAuthorization.ts).
+// One-shot login commit authorization ticket helpers.
 import {
   cancelBrokerSessionCommitAuthorization as cancelCommitAuthorization,
   consumeBrokerSessionCommitAuthorization,
   issueBrokerSessionCommitAuthorization,
   type BrokerSessionCommitAuthorization,
 } from './brokerSessionCommitAuthorization';
-// Secure storage of the manifest (which broker / account / addresses).
+// Secure storage readers/writers for the active broker session routing manifest.
 import {
   clearActiveBrokerSessionManifest,
   clearLegacyActiveBrokerSessionManifest,
@@ -111,7 +94,7 @@ import {
   writeActiveBrokerSessionManifest,
   type ActiveBrokerSessionManifest,
 } from '../state/activeBrokerSessionStorage';
-// Secure storage of the login tokens, plus clean-up of old storage formats.
+// Secure storage readers/writers for auth session tokens and legacy storage cleanup helpers.
 import {
   clearAuthSessionTokens,
   clearLegacyAuthSessionCredentials,
@@ -119,7 +102,7 @@ import {
   getStoredAuthSessionCredentials,
   replaceAuthSessionCredentials,
 } from '../state/brokerSessionStorage';
-// Lines 58-67: app stores that must be reset when the session changes.
+// App-wide Zustand stores and TanStack Query client reset during session transitions.
 import { useLiveAccountState } from '../state/liveAccountState';
 import { resetPositionsSessionState } from '../state/positionsState';
 import { appQueryClient } from '../state/providers/AppProviders';
@@ -130,24 +113,24 @@ import {
   flushUserPreferencesPersistence,
   useUserPreferences,
 } from '../state/userPreferences';
-// Feed health: watches whether the live price feed works for this session.
+// Feed-health session lifecycle binders for the active broker session.
 import {
   bindFeedHealthSession,
   unbindFeedHealthSession,
 } from '../market/feedHealthRuntime';
-// Checks that server addresses are secure (https / wss) and well-formed.
+// HTTPS and WSS URL normalizers that reject cleartext or malformed broker endpoints.
 import {
   normalizeBrokerHttpsUrl,
   normalizeBrokerWssUrl,
 } from '../api/brokerRouting';
-// Account type (Demo / Real) tools.
+// Account environment key builder and Demo/Real classification types.
 import {
   buildAccountEnvironmentKey,
   type AccountEnvironment,
   type AccountEnvironmentSource,
 } from '../domain/accountType';
 
-// Display details of an account (shown on screen; not used for security).
+// Display profile metadata associated with a signed-in account for UI rendering.
 export type BrokerSessionAccountProfile = Readonly<{
   name: string;
   serverName: string;
@@ -156,47 +139,37 @@ export type BrokerSessionAccountProfile = Readonly<{
   accountEnvironmentSource: AccountEnvironmentSource;
 }>;
 
-// Everything a LOGIN needs:
+// Input payload required to commit a new authenticated broker session.
 export type CommitBrokerSessionInput = Readonly<{
-  // isCurrent: optional check "is this login attempt still wanted?"
-  // (false = the user cancelled).
+  // Optional callback returning `false` if the caller aborted the sign-in flow.
   isCurrent?: () => boolean;
-  // verifiedContext: the broker the user picked, already checked against the
-  // directory.
   /** In-memory, directory-approved selection used for this authentication request. */
   verifiedContext?: PublicBrokerContext;
-  // onActivated: called right after the new session is switched on, so data
-  // loading can start early.
   /** Starts session-owned reads after secure activation, alongside preference persistence. */
   onActivated?: (capture: ActiveBrokerSessionCapture) => void;
-  // session = broker, account and addresses; credentials = login tokens;
-  // account = display details.
+  // Validated broker routing endpoints and account login.
   session: ActivateBrokerSessionInput;
+  // Access/refresh tokens and expiration timestamp.
   credentials: ActiveBrokerCredentials;
+  // UI display profile (name, serverName, logoUrl, accountType, accountEnvironmentSource).
   account: BrokerSessionAccountProfile;
 }>;
 
-// Result of a RESTORE at app start:
-//   restored    = logged in again
-//   logged_out  = nothing was saved
-//   invalidated = saved data was bad, so the app logged out (reason = why)
+// Discriminated union returned by `restoreBrokerSession()` on app startup.
 export type BrokerSessionRestoreResult =
   | { status: 'restored'; capture: ActiveBrokerSessionCapture }
   | { status: 'logged_out' }
   | { status: 'invalidated'; reason: string };
 
-// THE QUEUE: every login / restore / logout / forced logout is chained onto
-// this, so they run one after another and never at the same time.
+// Serialized promise queue ensuring only one session transition (login, restore, logout, invalidation) runs at a time.
 let mutationQueue: Promise<void> = Promise.resolve();
-// Tracks the logged-out "quick path" (see guestSessionReadiness.ts).
+// Readiness tracker that gates the fast guest broker selection path.
 const guestSessionReadiness = createGuestSessionReadiness();
 
-// Pass these on, so other files can import them from here.
+// Re-export commit authorization types and error guard for callers of `brokerSessionCoordinator`.
 export type { BrokerSessionCommitAuthorization } from './brokerSessionCommitAuthorization';
 export { isStaleBrokerSessionCommitError } from './brokerSessionCommitAuthorization';
 
-// STEP 0 OF A LOGIN: called when the user taps Login or Switch. It hands out
-// a permission ticket. Only the NEWEST ticket may later finish a login.
 /**
  * Called when a user starts an unauthenticated login/switch request. This does
  * not disturb the active session, but only the newest issued attempt may later
@@ -205,19 +178,18 @@ export { isStaleBrokerSessionCommitError } from './brokerSessionCommitAuthorizat
 export const authorizeBrokerSessionCommit = (): BrokerSessionCommitAuthorization =>
   issueBrokerSessionCommitAuthorization(getActiveBrokerSessionEpoch());
 
-// Cancels a ticket, for example when the login screen closes.
+// Cancels a pending commit authorization ticket (e.g., when a login screen unmounts).
 export const cancelBrokerSessionCommitAuthorization = (
   authorization: BrokerSessionCommitAuthorization | null | undefined,
 ): void => cancelCommitAuthorization(authorization);
 
-// Helper: put a job at the end of THE QUEUE and give back its result.
+// Appends `operation` to `mutationQueue` so session mutations execute strictly in serial order.
 const enqueueMutation = <T>(operation: () => Promise<T>): Promise<T> => {
-  // Tell the readiness tracker that a job is waiting (and, at the end, done).
+  // Record an in-flight mutation in `guestSessionReadiness` until `next` settles.
   const finishMutation = guestSessionReadiness.beginMutation();
-  // Run the job after the previous one, whether that one worked or failed.
+  // Chain `operation` after the previous queued mutation regardless of whether the previous one resolved or rejected.
   const next = mutationQueue.then(operation, operation).finally(finishMutation);
-  // The queue goes on after this job. Errors are swallowed HERE only, so one
-  // failed job does not block the next one; the caller still gets its error.
+  // Keep `mutationQueue` alive as a resolved promise while returning `next` (with its real result/error) to the caller.
   mutationQueue = next.then(
     () => undefined,
     () => undefined,
@@ -225,52 +197,42 @@ const enqueueMutation = <T>(operation: () => Promise<T>): Promise<T> => {
   return next;
 };
 
-// QUICK PATH for a logged-out user who picks a broker. Allowed only if the
-// saved login is known to be erased, nothing is waiting in the queue, and no
-// session or "logged in" settings exist.
 /** Fast guest selection is permitted only after secure cleanup and all queued transitions finish. */
 export const tryPrepareGuestBrokerSelection = (): boolean => guestSessionReadiness.tryPrepare({
-  // Is a session active? Do the settings say someone is logged in?
+  // Check whether an in-memory broker session is active.
   hasActiveSession: Boolean(captureActiveBrokerSession()),
+  // Check whether `useUserPreferences` still holds authenticated state.
   hasAuthenticatedPreferences: useUserPreferences.getState().isLoggedIn || Boolean(useUserPreferences.getState().accountDetails),
-  // If allowed: close any login form and increase the session counter, so any
-  // half-finished login is ignored.
+  // When the fast path is taken, dismiss any open auth UI flow and advance the session epoch to invalidate pending logins.
   invalidate: () => {
     dismissAuthFlow();
     beginActiveBrokerSessionTransition();
   },
 });
 
-// Helper: text or a number becomes trimmed text; anything else becomes ''.
+// Converts a string or number to a trimmed string; returns `''` for other types.
 const cleanString = (value: unknown): string =>
   typeof value === 'string' || typeof value === 'number'
     ? String(value).trim()
     : '';
 
-// LOGIN CHECK 1: check and clean the login data before anything is changed.
-// Throws an error if something is missing or unsafe. Gives back a frozen
-// (read-only) copy.
+// Validates and normalizes `input` before any session state is mutated; throws if any endpoint or token is invalid.
 const validateCommitInput = (
   input: CommitBrokerSessionInput,
 ): CommitBrokerSessionInput => {
-  // Manifest validation covers identity and endpoint provenance. Transport
-  // normalization rejects cleartext, credentials in URLs, and malformed URLs.
-  // Contract v3: there is no feed token, so none is required or stored.
-  // Build the manifest (this also checks broker, account and addresses).
+  // Build and validate the session manifest structure.
   const manifest = createActiveBrokerSessionManifest(input.session);
-  // Check each address: it must start with https:// or wss://, must not hold
-  // a password, and must be well-formed. A bad address becomes ''.
+  // Normalize HTTPS and WSS URLs (returns `''` if cleartext, credential-bearing, or malformed).
   const apiBase = normalizeBrokerHttpsUrl(manifest.apiBase);
   const feedWsBase = normalizeBrokerWssUrl(manifest.feedWsBase);
-  // The trade connection address is optional.
   const tradeWsBase = manifest.tradeWsBase
     ? normalizeBrokerWssUrl(manifest.tradeWsBase)
     : '';
   const feedStatusUrl = normalizeBrokerHttpsUrl(manifest.feedStatusUrl);
-  // The access token must not be empty.
+  // Require a non-empty access token.
   const accessToken = cleanString(input.credentials.accessToken);
 
-  // Something is missing: stop the login with an error.
+  // Throw if any required normalized endpoint or the access token is missing.
   if (
     !apiBase ||
     !feedWsBase ||
@@ -281,9 +243,8 @@ const validateCommitInput = (
     throw new Error('Broker session handoff is missing a validated endpoint or access token.');
   }
 
-  // Give back the cleaned data, frozen.
+  // Return a deeply frozen copy of the validated session, credentials, and UI account profile.
   return Object.freeze({
-    // Broker, account and checked addresses.
     session: Object.freeze({
       brokerId: manifest.brokerId,
       accountLogin: manifest.accountLogin,
@@ -295,13 +256,11 @@ const validateCommitInput = (
       configVersion: manifest.configVersion,
       investor: manifest.investor === true,
     }),
-    // Login tokens.
     credentials: Object.freeze({
       accessToken,
       refreshToken: cleanString(input.credentials.refreshToken),
       expiresAt: cleanString(input.credentials.expiresAt),
     }),
-    // Display details, with simple defaults ("Trader", the broker id) when missing.
     account: Object.freeze({
       name: cleanString(input.account.name) || 'Trader',
       serverName: cleanString(input.account.serverName) || manifest.brokerId,
@@ -314,7 +273,7 @@ const validateCommitInput = (
   });
 };
 
-// Helper: start watching the live price feed's health for this session.
+// Binds `feedHealthRuntime` to the newly activated broker session identity so UI feed banners track this session.
 const bindCommittedFeedHealthSession = (
   capture: ActiveBrokerSessionCapture,
 ): void => {
@@ -323,36 +282,31 @@ const bindCommittedFeedHealthSession = (
   bindFeedHealthSession({
     identity,
     transportConfigured: Boolean(session.feedWsBase && session.feedStatusUrl),
-    // The quote feed takes no credential (contract v3), so it is always approved.
     credentialApproved: true,
     // The bound session starts fail-closed. Its authenticated status probe
     // installs the broker-approved health_policy for this exact identity.
   });
 };
 
-// TEARDOWN: closes every live connection and clears all data of the old
-// session. The session counter has already moved on before this runs, so a
-// late answer from the old session is ignored.
 /**
  * Synchronous teardown portion of every handoff. The epoch has already moved
  * before this runs, so any late async completion is stale before caches clear.
  */
 export const teardownBrokerSessionRuntime = async (): Promise<void> => {
-  // Cancel all server requests that are still running.
+  // Abort all in-flight HTTP requests on `brokerApi`.
   brokerApi.abortInFlightRequests();
-  // Close all live connections.
+  // Disconnect all live WebSocket connections.
   quotesWsService.disconnect();
   accountWsService.disconnect();
   candlesWsService.disconnect();
   brokerRealtimeService.disconnect();
   wsService.disconnect();
-  // Stop watching the feed health.
+  // Unbind the feed-health runtime from the old session.
   unbindFeedHealthSession();
-  // Clear chart candles in memory.
+  // Dispose the live candle stream and clear in-memory chart candles.
   liveCandleStream.dispose();
   candleMemoryCache.clear();
-  // Clear prices, market data, open trades, symbol caches, order caches and the
-  // saved-candle session.
+  // Reset all session-scoped runtime caches (quotes, market data, positions, symbol resolvers, instrument meta, candles).
   resetQuoteRuntimeState();
   resetSessionMarketData();
   resetPositionsSessionState();
@@ -361,14 +315,13 @@ export const teardownBrokerSessionRuntime = async (): Promise<void> => {
   resetAcceptedMarketOrderSymbolCache();
   resetAcceptedPendingOrderSymbolCache();
   resetPersistedCandleCacheSession();
-  // Clear the live account numbers.
+  // Clear live account metrics displayed in the UI header.
   useLiveAccountState.getState().resetMetrics();
-  // Helper: true for cached data that is NOT tied to a login (the broker list
-  // and public demo market data). That data is kept.
+  // Preserve only session-independent queries (the public broker directory and public demo market catalog).
   const isSessionIndependentQuery = (queryKey: readonly unknown[]) =>
     queryKey[0] === BROKER_SERVERS_KEY
     || queryKey.includes(ORRNN_DEMO_PUBLIC_CACHE_NAMESPACE);
-  // Stop all running cache requests, except the kept ones.
+  // Cancel all in-flight account-scoped TanStack Query requests.
   await appQueryClient.cancelQueries({
     predicate: (query) => !isSessionIndependentQuery(query.queryKey),
   });
@@ -376,33 +329,30 @@ export const teardownBrokerSessionRuntime = async (): Promise<void> => {
   // scoped. Preserve them across startup's fail-closed session teardown so a
   // logged-out Quotes/Chart warm-up cannot be cancelled or erased after its
   // request has already started. Every authenticated query is still wiped.
-  // Delete all cached server answers, except the kept ones.
   appQueryClient.removeQueries({
     predicate: (query) => !isSessionIndependentQuery(query.queryKey),
   });
-  // Forget pending changes ("mutations") of the old session.
+  // Clear the TanStack Query mutation cache from the previous session.
   appQueryClient.getMutationCache().clear();
 };
 
-// Helper: erase the saved login from the phone (tokens, manifest, old format).
-// All three are tried. If any of them failed, its error is passed on.
+// Erases persisted auth tokens, active session manifest, and legacy broker selection from secure storage.
 const erasePersistedSession = async (): Promise<void> => {
   const results = await Promise.allSettled([
     clearAuthSessionTokens(),
     clearActiveBrokerSessionManifest(),
     clearLegacySelectedBrokerSession(),
   ]);
-  // Did any of the three fail?
+  // Re-throw the first rejection if any secure storage deletion failed.
   const failure = results.find((result) => result.status === 'rejected');
   if (failure?.status === 'rejected') {
     throw failure.reason;
   }
-  // All erased: remember that the saved login is now gone.
+  // Mark secure storage as proven empty so `guestSessionReadiness` can allow fast guest broker selection.
   guestSessionReadiness.markSecureAuthorityEmpty();
 };
 
-// Helper (housekeeping): delete cached data on the phone that belongs to old
-// sessions. A failure is only logged; it never blocks a login.
+// Prunes obsolete session caches from AsyncStorage while preserving whichever session is active when enumeration completes.
 const pruneDisposableSessionStorage = async (): Promise<void> => {
   try {
     // Resolve ownership after asynchronous key enumeration. A login or switch
@@ -415,9 +365,7 @@ const pruneDisposableSessionStorage = async (): Promise<void> => {
   }
 };
 
-// Helper (housekeeping): delete leftovers from older app versions. When asked
-// (includeLegacyAuth), it also deletes tokens stored in the old format.
-// Failures are only logged and tried again next time.
+// Best-effort housekeeping that removes legacy session storage keys and prunes obsolete session caches.
 const cleanupLegacySessionMetadata = async (includeLegacyAuth = false): Promise<void> => {
   // These obsolete aliases are never accepted as session authority. Optional
   // auth-alias cleanup never deletes or rewrites the current secure bundle.
@@ -432,8 +380,7 @@ const cleanupLegacySessionMetadata = async (includeLegacyAuth = false): Promise<
   }
 };
 
-// Helper: save the user settings to the phone. A failure is only logged,
-// because the settings hold display data, not the login itself.
+// Flushes `useUserPreferences` to disk on a best-effort basis without invalidating the active secure session on failure.
 const persistSessionPreferences = async (): Promise<void> => {
   try {
     await flushUserPreferencesPersistence();
@@ -445,25 +392,21 @@ const persistSessionPreferences = async (): Promise<void> => {
   }
 };
 
-// Helper used by RESTORE: find display details (name, server, logo,
-// Demo / Real) for the restored account. They come from the user settings if
-// those are for the same account, else from the saved-accounts list, else
-// simple defaults are used.
+// Resolves UI display metadata (name, serverName, logoUrl, accountType) for a restored session from preferences or saved accounts.
 const resolveRestoredAccountProfile = (
   manifest: ActiveBrokerSessionManifest,
 ): BrokerSessionAccountProfile => {
-  // Do the settings belong to this broker and account?
+  // Check whether `useUserPreferences` currently matches the restored `brokerId` and `accountLogin`.
   const preferences = useUserPreferences.getState();
   const preferenceIdentityMatches =
     cleanString(preferences.brokerId).toLowerCase() === manifest.brokerId &&
     cleanString(preferences.accountDetails?.id) === manifest.accountLogin;
-  // The same account in the saved-accounts list, if it is there.
+  // Look up the matching saved account entry in `useSavedAccounts` as a fallback source.
   const savedAccount = useSavedAccounts.getState().accounts.find((account) =>
     cleanString(account.brokerId).toLowerCase() === manifest.brokerId &&
     cleanString(account.login) === manifest.accountLogin,
   );
-  // Demo / Real from the settings is used only if it was saved for exactly
-  // this account.
+  // Reuse the Demo/Real classification from preferences only if `accountEnvironmentKey` matches this exact account.
   const expectedAccountEnvironmentKey = buildAccountEnvironmentKey(
     manifest.brokerId,
     manifest.accountLogin,
@@ -472,7 +415,7 @@ const resolveRestoredAccountProfile = (
     preferenceIdentityMatches &&
     preferences.accountEnvironmentKey === expectedAccountEnvironmentKey;
 
-  // Build the details: settings first, then the saved account, then defaults.
+  // Prefer matching preference fields, then saved-account fields, then safe defaults.
   return {
     name: preferenceIdentityMatches
       ? cleanString(preferences.accountDetails?.name) || `Account ${manifest.accountLogin}`
@@ -492,89 +435,66 @@ const resolveRestoredAccountProfile = (
   };
 };
 
-// FAIL CLOSED: used when saved login data is bad or can not be read.
-// It logs out completely and erases the saved login.
+// Fails closed during session restore by advancing the epoch, tearing down runtime state, logging out preferences, and erasing storage.
 const failClosed = async (reason: string): Promise<BrokerSessionRestoreResult> => {
-  // Increase the session counter, clear everything, log out in the settings.
+  // Advance the session epoch, tear down all active sockets/caches, and reset `useUserPreferences` to logged-out UI state.
   beginActiveBrokerSessionTransition();
   await teardownBrokerSessionRuntime();
   useUserPreferences.getState().logout();
   // Storage can itself be the failure source. The epoch and memory state are
   // already invalidated; cleanup remains best-effort without re-enabling UI.
-  // Try to erase the saved login. If every erase worked, remember that the
-  // saved login is gone.
   const cleanup = await Promise.allSettled([
     clearAuthSessionTokens(),
     clearActiveBrokerSessionManifest(),
     clearLegacySelectedBrokerSession(),
   ]);
   if (cleanup.every(result => result.status === 'fulfilled')) guestSessionReadiness.markSecureAuthorityEmpty();
-  // After the screen is drawn: housekeeping and saving the settings.
+  // Defer legacy metadata cleanup and preference persistence until after the next visual frame.
   scheduleAfterVisualFrame(() => { void cleanupLegacySessionMetadata(); void persistSessionPreferences(); });
-  // Report why the restore failed.
+  // Return the `'invalidated'` status and diagnostic reason.
   return { status: 'invalidated', reason };
 };
 
-// ---------------------------------------------------------------------------
-// LOG IN - the real work. It runs inside THE QUEUE.
-// ---------------------------------------------------------------------------
-//   Step 1: check the input
-//   Step 2: check the broker against the directory
-//   Step 3: clear the old session
-//   Step 4: save tokens + manifest to secure storage
-//   Step 5: switch the new session on
-//   Step 6: update the settings
-// If anything fails after step 3, everything is undone (see the catch block
-// at the end) and the user ends up logged out.
+// Executes the serialized login/switch commit inside `mutationQueue`: validates directory routing, tears down old state,
+// persists credentials + manifest, activates the session, and updates UI preferences.
 const commitBrokerSessionInternal = async (
   rawInput: CommitBrokerSessionInput,
 ): Promise<ActiveBrokerSessionCapture> => {
-  // STEP 1: check and clean the input.
+  // Step 1: Validate and normalize all endpoints, credentials, and profile fields.
   const input = validateCommitInput(rawInput);
-  // Start time (for developer timing logs) and the session counter right now.
+  // Capture start timestamp and current session epoch before async directory validation.
   const commitStartedAt = Date.now();
   const startingEpoch = getActiveBrokerSessionEpoch();
-  // STEP 2: check the broker. If the login screen passed the broker the user
-  // picked, check that it is still the current pick and matches. Otherwise look
-  // the broker up in the directory.
+  // Step 2: Validate the broker against either the live `verifiedContext` or a fresh directory lookup.
   let verified: PublicBrokerContext;
   if (rawInput.verifiedContext) {
     verified = validateLoginBrokerContext(rawInput.verifiedContext, input.session);
   } else {
     const directory = await getBrokerDirectoryForBroker(input.session.brokerId);
-    // Find this exact broker and API address in the directory. Not found =
-    // not allowed.
     const supported = directory.selectableServers.find(row => row.broker_id === input.session.brokerId && row.market_api_url === input.session.apiBase);
     if (!supported) throw new Error('This trading session is not supported by the current broker directory.');
-    // Build the checked broker description.
     verified = createPublicBrokerContext(supported);
   }
-  // The broker's setup must not have changed since the user picked it...
+  // Verify `configVersion` and all routing endpoints match the directory-approved context.
   if (verified.configVersion !== input.session.configVersion) throw new Error('Broker configuration changed. Select the broker again before signing in.');
-  // ...and every address must match the directory exactly.
   if (verified.apiBase !== input.session.apiBase || verified.feedWsBase !== input.session.feedWsBase || verified.feedStatusUrl !== input.session.feedStatusUrl || (verified.endpoints.tradeWsBase ?? '') !== (input.session.tradeWsBase ?? '')) throw new Error('Trading session endpoints do not match the broker directory.');
-  // Did the user cancel in the meantime?
+  // Abort if the caller cancelled or if the session epoch changed during directory validation.
   if (rawInput.isCurrent && !rawInput.isCurrent()) throw new Error('Authentication was cancelled.');
-  // Did another session action happen in the meantime?
   if (getActiveBrokerSessionEpoch() !== startingEpoch) throw new Error('Trading session changed during broker validation.');
   const validatedAt = Date.now();
-  // STEP 3: increase the session counter (old work becomes stale), then clear
-  // the old session and log out in the settings.
+  // Step 3: Advance the session epoch, tear down the previous session's sockets/caches, and clear `useUserPreferences`.
   const transition = beginActiveBrokerSessionTransition();
   // Clear the old runtime before persisting the new secure session authority.
   await teardownBrokerSessionRuntime();
   useUserPreferences.getState().logout();
   const runtimeClearedAt = Date.now();
 
-  // From here on, any failure is undone in the catch block below.
   try {
     // These touch separate keys. Wait for ALL writers even on failure so a
     // late manifest write cannot recreate a session after rollback erased it.
-    // STEP 4: a login is about to be saved, so the quick path is no longer allowed.
+    // Step 4: Mark secure storage as populated and write both credentials and manifest atomically.
     guestSessionReadiness.markSecureAuthorityPresent();
-    // Write the tokens and the manifest at the same time, and wait for both.
     const credentials = await persistBrokerSessionAuthority({
-      // The tokens, saved for this exact broker and account.
       writeCredentials: () => replaceAuthSessionCredentials({
         brokerId: input.session.brokerId,
         accountLogin: input.session.accountLogin,
@@ -582,26 +502,23 @@ const commitBrokerSessionInternal = async (
         refreshToken: input.credentials.refreshToken,
         expiresAt: input.credentials.expiresAt,
       }),
-      // The manifest (broker, account, addresses).
       writeManifest: () => writeActiveBrokerSessionManifest(input.session),
     });
     const persistedAt = Date.now();
 
-    // Check again: cancelled? Is the picked broker still the same?
+    // Re-verify caller cancellation and `verifiedContext` after the async storage write settles.
     if (rawInput.isCurrent && !rawInput.isCurrent()) throw new Error('Authentication was cancelled before session activation.');
     if (rawInput.verifiedContext) validateLoginBrokerContext(rawInput.verifiedContext, input.session);
 
-    // STEP 5: switch the new session on, using the tokens that were just saved.
+    // Step 5: Activate the in-memory broker session and bind `feedHealthRuntime`.
     const capture = activateBrokerSession(transition, input.session, {
       accessToken: credentials.accessToken,
       refreshToken: credentials.refreshToken,
       expiresAt: credentials.expiresAt,
     });
-    // Start watching the price feed of the new session.
     bindCommittedFeedHealthSession(capture);
 
-    // STEP 6: mark the user as logged in, in the settings (account, name,
-    // server, tokens, broker, logo, Demo / Real).
+    // Step 6: Update `useUserPreferences` so the UI transitions to the signed-in account and displays its profile.
     useUserPreferences.getState().login(
       String(input.session.accountLogin),
       input.account.name,
@@ -619,29 +536,24 @@ const commitBrokerSessionInternal = async (
         accountEnvironmentSource: input.account.accountEnvironmentSource,
       },
     );
-    // Let the caller start loading data now.
+    // Invoke `onActivated` so the caller can start `bootstrapApp` immediately.
     rawInput.onActivated?.(capture);
     // login() already schedules preference persistence after the next frame.
     // Do not force serialization or cache/legacy cleanup ahead of that frame.
-    // Housekeeping, after the screen is drawn.
     scheduleAfterFirstFrame(cleanupLegacySessionMetadata);
-    // Developer builds: print how long each step took.
+    // Log phase timings in development builds.
     if (__DEV__) console.info('[AuthTiming] session commit', {
       directoryMs: validatedAt - commitStartedAt,
       teardownMs: runtimeClearedAt - validatedAt,
       securePersistenceMs: persistedAt - runtimeClearedAt,
       activationMs: Date.now() - persistedAt,
     });
-    // Done: give back the new session.
     return capture;
-  // UNDO: something failed. Undo everything so the user is cleanly logged out,
-  // then pass the error on.
   } catch (error) {
-    // If a session was already switched on, increase the counter again.
+    // Rollback: if anything failed after teardown began, ensure no partial session remains active or persisted.
     if (captureActiveBrokerSession()) {
       beginActiveBrokerSessionTransition();
     }
-    // Clear everything, log out, erase saved tokens and manifest, save settings.
     await teardownBrokerSessionRuntime();
     await pruneDisposableSessionStorage();
     useUserPreferences.getState().logout();
@@ -651,17 +563,10 @@ const commitBrokerSessionInternal = async (
       clearLegacySelectedBrokerSession(),
     ]);
     await persistSessionPreferences();
-    // Give the original error to the caller.
     throw error;
   }
 };
 
-// ---------------------------------------------------------------------------
-// PUBLIC: LOG IN
-// ---------------------------------------------------------------------------
-// Puts the login into THE QUEUE. When its turn comes, the permission ticket
-// is checked first: if a newer login, a logout or a switch happened while it
-// waited, this login is refused.
 /** Commits credentials + the exact endpoint set before authenticated UI starts. */
 export const commitBrokerSession = (
   input: CommitBrokerSessionInput,
@@ -676,33 +581,22 @@ export const commitBrokerSession = (
       authorization,
       getActiveBrokerSessionEpoch(),
     );
-    // Developer builds: how long the login waited in the queue.
     if (__DEV__) console.info('[AuthTiming] coordinator queue', Date.now() - queuedAt);
-    // Ticket accepted: do the real login work.
     return commitBrokerSessionInternal(input);
   });
 };
 
-// ---------------------------------------------------------------------------
-// PUBLIC: RESTORE AT APP START
-// ---------------------------------------------------------------------------
-// Brings back the login that is saved on the phone:
-//   Step 1: read the manifest (nothing saved = logged out)
-//   Step 2: read the tokens of that broker + account
-//   Step 3: check the broker against the directory (and update old formats)
-//   Step 4: clear old state and switch the session on
-// Any problem = fail closed (log out).
+// Restores the persisted broker session at app startup, revalidating against the broker directory or failing closed.
 export const restoreBrokerSession = (): Promise<BrokerSessionRestoreResult> =>
   enqueueMutation(async () => {
-    // STEP 1: read the saved manifest. If it can not be read: fail closed.
+    // Step 1: Read the stored routing manifest from secure storage; fail closed on read error.
     let manifest;
     try {
       manifest = await readActiveBrokerSessionManifest();
     } catch {
       return failClosed('Stored broker session manifest could not be read securely.');
     }
-    // No manifest: the user had logged out. Make sure everything is cleared and
-    // report "logged_out".
+    // If no manifest is stored, ensure runtime and preferences are cleanly logged out and return `'logged_out'`.
     if (!manifest) {
       // An explicit logout removes this secure manifest. Plain AsyncStorage may
       // still contain an older `isLoggedIn` snapshot, but it cannot resurrect a
@@ -718,13 +612,11 @@ export const restoreBrokerSession = (): Promise<BrokerSessionRestoreResult> =>
       scheduleAfterVisualFrame(() => { void cleanupLegacySessionMetadata(); void persistSessionPreferences(); });
       return { status: 'logged_out' };
     }
-    // A saved login exists, so the quick path is not allowed.
+    // Mark secure storage as containing an authority record so the guest fast-path stays disabled.
     guestSessionReadiness.markSecureAuthorityPresent();
 
-    // STEP 2: read the tokens saved for exactly this broker and account.
-    // Unreadable or missing: fail closed.
+    // Step 2: Read the stored auth credential bundle bound to `manifest.brokerId` and `manifest.accountLogin`.
     let credentials;
-    // Becomes true if the tokens are saved again in the new format (below).
     let credentialsRewritten = false;
     try {
       credentials = await getStoredAuthSessionCredentials({
@@ -739,31 +631,25 @@ export const restoreBrokerSession = (): Promise<BrokerSessionRestoreResult> =>
     }
     // Legacy versions lowercased IDs. Migrate only a unique directory identity
     // whose endpoints still match; stored addresses cannot authorize routing.
-    // STEP 3: check the saved broker against the directory. Any error in this
-    // block = fail closed.
+    // Step 3: Revalidate the stored broker and endpoints against the live broker directory.
     try {
-      // Find directory rows with the same broker id (upper / lower case ignored)
-      // and the same addresses.
       const directory = await getBrokerDirectoryForBroker(manifest.brokerId);
       const matches = directory.selectableServers.filter(row => {
         if (row.broker_id.toLowerCase() !== manifest!.brokerId.toLowerCase()) return false;
         try { const verified = createPublicBrokerContext(row); return verified.apiBase === manifest!.apiBase && verified.feedWsBase === manifest!.feedWsBase && verified.feedStatusUrl === manifest!.feedStatusUrl; } catch { return false; }
       });
-      // Exactly one row must match. None or several: fail closed.
+      // Require a single unambiguous matching broker entry in the directory.
       if (matches.length !== 1) return failClosed('Stored broker is not uniquely supported by the directory.');
-      // Point the phone's TCP connection at that broker (in the background).
+      // Point the binary TCP client at the matched broker entry.
       void switchTcpBroker(matches[0]);
-      // All addresses must still match exactly.
+      // Verify all normalized endpoints (including optional `tradeWsBase`) match the directory entry.
       const verified = createPublicBrokerContext(matches[0]);
       if (verified.apiBase !== manifest.apiBase || verified.feedWsBase !== manifest.feedWsBase || verified.feedStatusUrl !== manifest.feedStatusUrl || (verified.endpoints.tradeWsBase ?? '') !== (manifest.tradeWsBase ?? '')) return failClosed('Stored broker endpoints no longer match the directory.');
-      // The manifest as it SHOULD be saved now (exact broker id spelling and the
-      // current setup version).
+      // Build the canonical manifest using the directory's exact `brokerId` casing and current `configVersion`.
       const nextManifest = createActiveBrokerSessionManifest({ ...manifest, brokerId: verified.brokerId, configVersion: verified.configVersion });
-      // Does anything need to be saved again?
+      // Determine whether credentials or manifest need a canonical migration write.
       const { rewriteCredentials, rewriteManifest } = resolveBrokerSessionRestoreWrites(manifest, credentials, nextManifest);
       credentialsRewritten = rewriteCredentials;
-      // Only when needed: save tokens and / or manifest again, in the same safe way
-      // as at login.
       if (rewriteCredentials || rewriteManifest) {
         const restoredCredentials = credentials;
         // Only actual migrations write secure storage. Both independent writes
@@ -775,31 +661,25 @@ export const restoreBrokerSession = (): Promise<BrokerSessionRestoreResult> =>
           writeManifest: () => rewriteManifest ? writeActiveBrokerSessionManifest(nextManifest) : Promise.resolve(nextManifest),
         });
       }
-      // From now on, use the up-to-date manifest.
       manifest = nextManifest;
     } catch { return failClosed('Broker directory could not revalidate the stored session.'); }
 
     // Preferences and saved accounts supply display metadata only. A stale GTA
     // snapshot cannot reject a valid Achiever manifest/credential pair.
-    // STEP 4: get the display details, increase the counter, clear old state and
-    // log out in the settings (the login follows right after).
+    // Step 4: Resolve UI profile metadata, advance the session epoch, and tear down any prior runtime state.
     const profile = resolveRestoredAccountProfile(manifest);
     const transition = beginActiveBrokerSessionTransition();
     await teardownBrokerSessionRuntime();
     useUserPreferences.getState().logout();
 
-    // Switch the restored session on and mark the user as logged in.
+    // Activate the restored session, bind `feedHealthRuntime`, and populate `useUserPreferences` for the UI.
     try {
-      // Pre-v3 bundles/manifests may still hold feed-token fields; the
-      // storage parsers already dropped them, so this restore needs no re-login.
       const capture = activateBrokerSession(transition, manifest, {
         accessToken: credentials.accessToken,
         refreshToken: credentials.refreshToken,
         expiresAt: credentials.expiresAt,
       });
-      // Start watching the price feed.
       bindCommittedFeedHealthSession(capture);
-      // Mark the user as logged in, in the settings.
       useUserPreferences.getState().login(
         manifest.accountLogin,
         profile.name,
@@ -817,22 +697,14 @@ export const restoreBrokerSession = (): Promise<BrokerSessionRestoreResult> =>
           accountEnvironmentSource: profile.accountEnvironmentSource,
         },
       );
-      // After the screen is drawn: housekeeping (old-format tokens are deleted only
-      // if they were not just saved again) and saving the settings.
+      // Defer legacy metadata cleanup and preference persistence until after the first visual frame paints.
       scheduleAfterVisualFrame(() => { void cleanupLegacySessionMetadata(!credentialsRewritten); void persistSessionPreferences(); });
-      // Success.
       return { status: 'restored', capture };
-    // Switching on failed: fail closed.
     } catch {
       return failClosed('Stored broker session failed endpoint validation.');
     }
   });
 
-// ---------------------------------------------------------------------------
-// PUBLIC: LOG OUT
-// ---------------------------------------------------------------------------
-// In simple words: the screen switches to "logged out" INSTANTLY; the slow
-// clean-up runs afterwards, inside THE QUEUE.
 /**
  * Logs out the active broker session.
  *
@@ -846,16 +718,14 @@ export const restoreBrokerSession = (): Promise<BrokerSessionRestoreResult> =>
  * in case a commit was already past activation when the fast-path ran.
  */
 export const logoutBrokerSession = (): Promise<void> => {
-  // FAST PART (right now): close the login form, increase the session counter,
-  // log out in the settings.
+  // Fast synchronous path: close auth modals, bump session epoch, and flip `useUserPreferences` to logged-out UI state immediately.
   dismissAuthFlow();
   beginActiveBrokerSessionTransition();
   useUserPreferences.getState().logout();
-  // SLOW PART (in the queue):
+  // Queue the asynchronous socket teardown, cache removal, and secure storage erasure.
   return enqueueMutation(async () => {
     // Let the login screen commit its first frame before the teardown
     // competes for the JS thread (bounded so cleanup can never stall).
-    // Wait until the login screen is drawn, or 80 ms at most.
     await new Promise<void>((resolve) => {
       const failsafe = setTimeout(resolve, 80);
       scheduleAfterFirstFrame(() => {
@@ -867,14 +737,13 @@ export const logoutBrokerSession = (): Promise<void> => {
     // restore/commit that actually reactivated a session needs invalidating
     // again; an unconditional bump would reject a new Login tapped while
     // this queued storage cleanup was finishing.
-    // Only if a session got switched on meanwhile, increase the counter again.
     if (captureActiveBrokerSession()) beginActiveBrokerSessionTransition();
-    // Close the connections and clear the data.
+    // Disconnect sockets and clear session-scoped caches.
     await teardownBrokerSessionRuntime();
-    // Make sure the settings say "logged out".
+    // Re-assert logged-out preference state in case an earlier commit had just finished.
     const preferences = useUserPreferences.getState();
     if (preferences.isLoggedIn || preferences.accountDetails) preferences.logout();
-    // Erase the saved login from the phone, then save the settings.
+    // Erase secure storage tokens/manifest and flush updated preferences.
     await erasePersistedSession();
     await persistSessionPreferences();
     // Cache enumeration is housekeeping, so it must not keep the next login
@@ -883,11 +752,6 @@ export const logoutBrokerSession = (): Promise<void> => {
   });
 };
 
-// ---------------------------------------------------------------------------
-// PUBLIC: FORCED LOGOUT
-// ---------------------------------------------------------------------------
-// Used when the server rejects the login (for example when the token can not
-// be renewed). It only acts if the given session is still the active one.
 /** Used after refresh/auth integrity failure; never changes to another broker. */
 export const invalidateBrokerSession = (
   brokerId: string,
@@ -895,12 +759,11 @@ export const invalidateBrokerSession = (
   sessionEpoch: number,
 ): Promise<void> =>
   enqueueMutation(async () => {
-    // Already a different session: nothing to do.
+    // Ignore the invalidation request if the specified `(brokerId, accountLogin, sessionEpoch)` is no longer the active session.
     if (!isActiveBrokerSessionCurrent({ brokerId, accountLogin, sessionEpoch })) {
       return;
     }
-    // Close the login form, increase the counter, clear everything, log out and
-    // erase the saved login.
+    // Dismiss auth flows, advance the epoch, tear down runtime state, log out UI preferences, and erase stored credentials.
     dismissAuthFlow();
     beginActiveBrokerSessionTransition();
     await teardownBrokerSessionRuntime();
@@ -910,15 +773,13 @@ export const invalidateBrokerSession = (
     await persistSessionPreferences();
   });
 
-// Is this session snapshot still the active session?
+// Returns `true` if `capture` still represents the currently active broker session.
 export const isCommittedBrokerSessionCurrent = (
   capture: ActiveBrokerSessionCapture,
 ): boolean => isActiveBrokerSessionCurrent(
   getActiveBrokerSessionIdentity(capture.session),
 );
 
-// After new tokens arrive (token renewal), check the price feed again for
-// the same session.
 /** Recomputes fail-closed feed readiness after an atomic credential rotation. */
 export const rebindActiveBrokerFeedHealthSession = (
   capture: ActiveBrokerSessionCapture,
@@ -928,8 +789,7 @@ export const rebindActiveBrokerFeedHealthSession = (
   }
 };
 
-// Runs once when this file is loaded: tell the server connection to call
-// FORCED LOGOUT when the server says the login is no longer valid.
+// Register `invalidateBrokerSession` as `brokerApi`'s automatic session-invalidation handler on unrecoverable 401/auth errors.
 brokerApi.setSessionInvalidationHandler((identity) =>
   invalidateBrokerSession(
     identity.brokerId,

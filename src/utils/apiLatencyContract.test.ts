@@ -1,14 +1,31 @@
+// ============================================================================
+// FILE: src/utils/apiLatencyContract.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES (in simple words):
+//   Static source-code contract test that verifies:
+//   1. Every `.ts` file in `src/api` and `src/domain/candles/api` uses
+//      `timedFetch` or `apiClient` rather than calling raw `fetch(...)`.
+//   2. Key trade, auth, demo, broker, health, and candle endpoints attach
+//      explicit latency telemetry labels and timeouts.
+//   3. Expired broker sessions fail fast and invalidate stale tokens cleanly.
+//   Note: This is a pure Node test file and does not directly render UI.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
 
+// Reads a repository source file as UTF-8 text.
 const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
+// Strips block and line comments from source text before scanning for raw `fetch(` calls.
 const stripComments = (source: string) =>
   source
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/\/\/.*$/gm, '');
 
+// Recursively collects all non-test `.ts` files under `root`.
 const walkSourceFiles = (root: string): string[] => {
   const absoluteRoot = resolve(process.cwd(), root);
   const entries = readdirSync(absoluteRoot);
@@ -28,6 +45,7 @@ const walkSourceFiles = (root: string): string[] => {
   return files;
 };
 
+// Verify that no production API module bypasses `timedFetch` / `apiClient` with a direct `fetch(...)` call.
 test('REST API calls are routed through the backend latency recorder', () => {
   const files = [
     ...walkSourceFiles('src/api'),
@@ -45,6 +63,7 @@ test('REST API calls are routed through the backend latency recorder', () => {
   }
 });
 
+// Verify that order placement, auth, public demo, broker directory/health, and candle APIs record labeled latency samples.
 test('trade and registration paths record backend response latency', () => {
   const orderSource = readSource('src/api/orders/placeMarketOrder.ts');
   const authSource = readSource('src/api/auth.ts');
@@ -56,6 +75,7 @@ test('trade and registration paths record backend response latency', () => {
   const brokerSource = readSource('src/api/broker.ts');
   const healthSource = readSource('src/api/health.ts');
 
+  // Verify `apiClient` and `apiLatency` timeout & abort contracts.
   assert.match(apiClientSource, /import \{ timedFetch \} from '..\/utils\/apiLatency'/);
   assert.match(apiClientSource, /label: `apiClient\.\$\{method\}`/);
   assert.match(apiClientSource, /label: 'apiClient\.refresh'/);
@@ -65,6 +85,7 @@ test('trade and registration paths record backend response latency', () => {
   assert.match(apiLatencySource, /signal: controller\.signal/);
   assert.match(apiLatencySource, /Promise\.race\(\[fetchPromise, timedRequest\.timeoutPromise\]\)/);
   assert.match(apiLatencySource, /Request timed out after \$\{timeoutMs\}ms/);
+  // Verify auth, demo, brokerApi, and candle history telemetry labels.
   assert.match(authSource, /label: 'auth\.login'/);
   assert.match(authSource, /label: 'auth\.register'/);
   assert.match(publicDemoSource, /label: 'publicDemo\.status'/);
@@ -102,6 +123,7 @@ test('trade and registration paths record backend response latency', () => {
   assert.match(brokerSource, /label: 'broker\.health'/);
   assert.match(brokerSource, /Broker list request timed out\. Please check your connection and try again\./);
   assert.match(brokerSource, /clearTimeout\(timeout\)/);
+  // Verify health endpoint and market order placement latency recording.
   assert.match(healthSource, /const capture = captureActiveBrokerSession\(\)/);
   assert.match(healthSource, /const statusUrl = capture\.session\.feedStatusUrl/);
   assert.match(healthSource, /timedFetch\(statusUrl/);
@@ -113,6 +135,7 @@ test('trade and registration paths record backend response latency', () => {
   assert.match(orderSource, /source: 'trade'/);
 });
 
+// Verify that expired broker sessions abort in-flight work, invalidate auth tokens, and pause realtime sockets until re-login.
 test('expired broker sessions fail fast and do not keep stale secure tokens alive', () => {
   const brokerApiSource = readSource('src/api/brokerApi.ts');
   const brokerRealtimeSource = readSource('src/api/ws/BrokerRealtimeService.ts');

@@ -41,46 +41,69 @@ for (const login of [200019, 200020]) for (const type of types) {
     const h = makePendingGatewayHarness();
     // ...logged in to this account.
     h.switchAccount(login);
-    // Is it a buy type? Is it a stop-limit type?
+    // Is it a buy type?
     const buy = type.startsWith('buy');
+    // Is it a stop-limit type?
     const stopLimit = type.endsWith('_stop_limit');
     // PLACE the order with valid prices for its type (stop-limit types also get a limit price; SL
     // and TP are on the correct sides).
-    const result = await h.placePendingOrder({ account_login: login, symbol: 'BTCUSD', type,
+    const result = await h.placePendingOrder({
+      // Account login, symbol, and pending order type.
+      account_login: login, symbol: 'BTCUSD', type,
+      // Trade direction, volume, trigger price, and optional stop-limit price.
       side: buy ? 'buy' : 'sell', volume: 0.01, price: 110, ...(stopLimit ? { price_limit: 100 } : {}),
-      sl: buy ? (stopLimit ? 99 : 109) : (stopLimit ? 101 : 111), tp: buy ? 112 : 98, time_in_force: 'GTC' });
+      // Valid Stop Loss, Take Profit, and Good-Till-Cancelled time-in-force.
+      sl: buy ? (stopLimit ? 99 : 109) : (stopLimit ? 101 : 111), tp: buy ? 112 : 98, time_in_force: 'GTC',
+    });
     // The ticket of the new order.
     const ticket = Number(result.ticket);
     // LIST: read the pending orders.
     await h.listPendingOrders();
-    // There is exactly one, and it belongs to this account.
+    // There is exactly one order in the pending list.
     assert.equal(h.usePendingOrdersState.getState().orders.length, 1);
+    // And it belongs to this account.
     assert.equal(h.usePendingOrdersState.getState().orders[0].accountLogin, login);
     // MODIFY: change the price and CLEAR the Stop Loss and Take Profit.
     await h.modifyPendingOrder(ticket, { price: 111, ...(stopLimit ? { price_limit: 101 } : {}), sl: null, tp: null });
     // Take the body of the last PUT request (the modify request).
     let put = h.calls.filter(call => call.method === 'PUT').at(-1)!.body!;
-    // Clearing is sent as null, and the account number is in the body.
-    assert.equal(put.sl, null); assert.equal(put.tp, null); assert.equal(put.account_login, login);
+    // Clearing SL is sent as null.
+    assert.equal(put.sl, null);
+    // Clearing TP is sent as null.
+    assert.equal(put.tp, null);
+    // The account number is included in the PUT body.
+    assert.equal(put.account_login, login);
     // MODIFY: set a new Stop Loss and Take Profit.
     await h.modifyPendingOrder(ticket, { sl: buy ? 90 : 120, tp: buy ? 120 : 90 });
     // MODIFY: clear them with "" and 0, and set GTD with an expiry one hour from now.
     await h.modifyPendingOrder(ticket, { sl: '', tp: 0, time_in_force: 'GTD', expiry: Math.floor(Date.now()/1000)+3600 });
-    // The last body: "" and 0 were sent as null, and the expiry is in seconds (below 1e11).
+    // Grab the body of the latest PUT request.
     put = h.calls.filter(call => call.method === 'PUT').at(-1)!.body!;
-    assert.equal(put.sl, null); assert.equal(put.tp, null); assert.ok(put.expiry < 1e11);
+    // Empty string SL was normalized to null.
+    assert.equal(put.sl, null);
+    // Zero TP was normalized to null.
+    assert.equal(put.tp, null);
+    // Expiry is in Unix seconds (below 1e11).
+    assert.ok(put.expiry < 1e11);
     // MODIFY: back to GTC with no expiry.
     await h.modifyPendingOrder(ticket, { time_in_force: 'GTC', expiry: null });
-    // The last body: no time_in_force field, and the expiry is null.
+    // Grab the body of the latest PUT request.
     put = h.calls.filter(call => call.method === 'PUT').at(-1)!.body!;
-    assert.equal(put.time_in_force, undefined); assert.equal(put.expiry, null);
+    // GTC does not send `time_in_force` in a PUT body.
+    assert.equal(put.time_in_force, undefined);
+    // Expiry is cleared to null.
+    assert.equal(put.expiry, null);
     // CANCEL the order.
     await h.cancelPendingOrder(ticket);
     // The pending list in the app is empty now.
     assert.equal(h.usePendingOrdersState.getState().orders.length, 0);
-    // HISTORY: the order is in the history as "cancelled", with the same ticket and a finish time.
+    // HISTORY: read the pending-order history for this account.
     const history = await h.historyApi.fetchPendingOrderHistory(login, { from: 0, to: Math.floor(Date.now()/1000) });
-    assert.equal(history[0].status, 'cancelled'); assert.equal(history[0].ticket, ticket);
+    // The order appears in history as "cancelled".
+    assert.equal(history[0].status, 'cancelled');
+    // Its ticket matches the cancelled pending order.
+    assert.equal(history[0].ticket, ticket);
+    // And it has a positive completion timestamp.
     assert.ok(history[0].time_done > 0);
   });
 }

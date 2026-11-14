@@ -2,487 +2,536 @@
  * ============================================================================
  *  FILE: src/components/X5StartupSplash.test.ts
  * ============================================================================
- *  What this file is
- *  -----------------
- *  Automatic checks ("tests") for the startup splash screen that lives in
- *  X5StartupSplash.tsx. Tests are not part of the app on the phone. A
- *  developer runs them on a computer to make sure nobody broke the splash by
- *  accident.
+ *  What this file does (in simple words)
+ *  -------------------------------------
+ *  This is an automated test file for `src/components/X5StartupSplash.tsx`.
+ *  NOTE ON UI: This file is purely for automated logical/verification testing
+ *  on a developer's computer (or CI server). It is NOT bundled into the mobile
+ *  app and does NOT directly render or run anything on the phone's UI.
  *
- *  How to run only this file (from the project's main folder)
- *  ----------------------------------------------------------
+ *  How to run only this file (from the project root folder)
+ *  --------------------------------------------------------
  *    node ./scripts/run-tsx-cli.js --test src/components/X5StartupSplash.test.ts
  *
- *  The big idea: how can a computer test a phone screen?
- *  -----------------------------------------------------
- *  The real splash needs React and React Native, and those need a phone. So
- *  this test does a trick:
- *    1. It reads X5StartupSplash.tsx as plain text.
- *    2. It converts that text from TypeScript + JSX into plain JavaScript.
- *    3. It runs that JavaScript inside a small closed room (a "sandbox").
- *    4. Inside the room it gives the splash FAKE versions of `react`,
- *       `react-native` and `react-native-svg`. The fakes draw nothing. They
- *       only write down what the splash asked them to do.
- *    5. It calls the splash like a normal function and looks at the result.
+ *  How this test runs a React Native component in Node.js without a phone
+ *  ----------------------------------------------------------------------
+ *  `X5StartupSplash.tsx` imports `react`, `react-native`, and `react-native-svg`,
+ *  which normally require a mobile runtime. To test the component in plain Node:
+ *    1. `readSource(...)` reads `src/components/X5StartupSplash.tsx` from disk as UTF-8 text.
+ *    2. `ts.transpileModule(...)` compiles the TypeScript + JSX source into plain
+ *       CommonJS JavaScript (`React.createElement(...)` calls).
+ *    3. `runInNewContext(...)` executes that compiled JavaScript inside an isolated
+ *       Node VM sandbox with a custom `require(...)` function.
+ *    4. The custom `require(...)` injects lightweight in-memory mocks for `react`,
+ *       `react-native`, and `react-native-svg` that record hook state, animation
+ *       calls (`Animated.timing`, `Animated.loop`, `pulse.interpolate`), and return
+ *       plain JSON-inspectable element trees (`{ type, props }`).
  *
- *  The 3 tests in this file
- *  ------------------------
- *    Test 1 - the logo shape, the dark / light colors and the pulse animation
- *    Test 2 - "Reduce Motion" switches the animation off; logo size limits
- *    Test 3 - the app's root file (app/_layout.tsx) and app.json really use
- *             this splash in the right way
- *
- *  The file has 4 sections. Look for the "SECTION" headings below.
+ *  What the 3 tests verify
+ *  -----------------------
+ *    Test 1 - Exact SVG geometry (`viewBox`, `WING_PATH`, `FIVE_PATH`), dark and
+ *             light theme color palettes, responsive 48% width calculation, and
+ *             the default 1400ms (700ms up + 700ms down) native-driver pulse loop.
+ *    Test 2 - OS "Reduce Motion" accessibility support (disables the loop and locks
+ *             `pulse = 1`, `opacity = 1`, `scale = 1`) and responsive logo width
+ *             clamping between `160px` (small phones) and `240px` (tablets) at a
+ *             strict `760:545` aspect ratio.
+ *    Test 3 - Source-level integration contract verifying that `app/_layout.tsx`
+ *             wires `X5StartupSplash` into `StartupLogoScreen` with `SplashScreen.hideAsync()`
+ *             and that `app.json` configures a dark boot splash background (`#0a0c10`)
+ *             for a flash-free handoff.
+ * ============================================================================
  */
 
 // ----------------------------------------------------------------------------
-// SECTION 1: IMPORTS  (tools this file borrows)
+// SECTION 1: IMPORTS
 // ----------------------------------------------------------------------------
 
-// `assert` checks that something is true. If it is not, the test fails.
-// The "strict" version compares values exactly.
+// Node's strict assertion module: throws a test failure whenever an expected value does not strictly match.
 import assert from 'node:assert/strict';
-// Reads a file from the disk and gives back its text.
+// Synchronous file-system reader used to load source files (`X5StartupSplash.tsx`, `app/_layout.tsx`, `app.json`) as text.
 import { readFileSync } from 'node:fs';
-// Builds a full file path from pieces.
+// Path resolver used to join `process.cwd()` with a relative project file path.
 import { resolve } from 'node:path';
-// `test(name, function)` registers one test with Node's built-in test runner.
+// Node's built-in test runner registration function (`test(name, fn)`).
 import test from 'node:test';
-// Runs JavaScript text inside a fresh, closed "sandbox".
+// Node's VM sandbox runner used to execute transpiled component code with custom mocked `require(...)` modules.
 import { runInNewContext } from 'node:vm';
-// The TypeScript compiler. Used here to turn TypeScript + JSX into plain JavaScript.
+// The TypeScript compiler API used to transpile `.tsx` (TypeScript + JSX) into runnable CommonJS JavaScript on the fly.
 import ts from 'typescript';
 
 // ----------------------------------------------------------------------------
-// SECTION 2: SMALL HELPERS AND EXPECTED VALUES
+// SECTION 2: SOURCE READER & EXPECTED SVG GEOMETRY CONSTANTS
 // ----------------------------------------------------------------------------
 
-// Reads a project file as text. `process.cwd()` is the folder the test was
-// started from (the project's main folder), so `filePath` is written from there.
+// Helper function that resolves `filePath` from the project root (`process.cwd()`) and returns its UTF-8 text content.
 const readSource = (filePath: string) =>
+  // Read the resolved file path synchronously as a UTF-8 string.
   readFileSync(resolve(process.cwd(), filePath), 'utf8');
 
-// The exact shape of the "X" wings that we EXPECT the component to have.
-// It is kept here as a separate copy on purpose: if someone changes the logo
-// in the component by accident, the two texts stop matching and Test 1 fails.
+// Expected SVG path string for the four "X" wing shapes of the X5 logo; kept as an independent copy so accidental edits fail Test 1.
 const EXPECTED_WING_PATH =
+  // Exact SVG path commands (`M`, `L`, `C`, `Z`) defining the two slanted bars and two curved wings of the "X".
   'M137 172L264.5 172L413 342.5L289.5 342.5Z M372 480.5L501.5 480.5L654.5 650.5L525.5 650.5Z M456.5 390L555 390C625 314 700 232 766 161C769.5 157.5 767 155.5 761 158.5C718 184.5 672 202 610 202L512 201.5C484 201.5 466 224 459 250C456.5 260 460 265 470 264.5L526 263C552 263 559 279 544 296L456.5 390Z M335 450L236.5 450C166.5 526 91.5 608 25.5 679C22 682.5 24.5 684.5 30.5 681.5C73.5 655.5 119.5 638 181.5 638L279.5 638.5C307.5 638.5 325.5 616 332.5 590C335 580 331.5 575 321.5 575.5L265.5 577C239.5 577 232.5 561 247.5 544L335 450Z';
 
-// The exact shape of the number "5" that we expect. Same idea as above.
+// Expected SVG path string for the centered green "5" emblem; kept as an independent copy so accidental edits fail Test 1.
 const EXPECTED_FIVE_PATH =
+  // Exact SVG path commands (`M`, `L`, `C`, `Z`) defining the geometric "5" at the center of the X5 mark.
   'M355 367L432.5 367L425 388.5L374.5 388.5L374.5 397L410 397C429 397 438.5 408 438.5 428.5C438.5 449.5 428 460.5 409 460.5L382 460.5C364.5 460.5 355 449 355 432L374.5 432C374.5 437.5 378.5 439.5 385 439.5L408 439.5C416 439.5 419.5 435.5 419.5 428.5C419.5 421.5 416 418 408 418L355 418L355 367Z';
 
 // ----------------------------------------------------------------------------
-// SECTION 3: THE LOADER  (builds the fake world and loads the splash into it)
+// SECTION 3: SANDBOX MODULE LOADER (`loadSplashModule`)
 // ----------------------------------------------------------------------------
-// Each test calls this function to get a fresh copy of the splash file. The
-// test can choose the "phone" it wants to pretend to be:
-//   colorScheme  -> is the pretend phone in 'dark' or 'light' mode
-//   width/height -> the pretend screen size
-//   reduceMotion -> is the pretend phone's "Reduce Motion" setting on
+
+// Compiles `X5StartupSplash.tsx` and loads it into an isolated VM sandbox configured with simulated device settings.
 function loadSplashModule(options?: {
+  // Simulated OS color scheme returned by `useColorScheme()` ('dark', 'light', or null).
   colorScheme?: 'dark' | 'light' | null;
+  // Simulated screen width in points returned by `useWindowDimensions()`.
   width?: number;
+  // Simulated screen height in points returned by `useWindowDimensions()`.
   height?: number;
+  // Simulated OS "Reduce Motion" accessibility state returned by `AccessibilityInfo.isReduceMotionEnabled()`.
   reduceMotion?: boolean;
 }) {
-  // Use the caller's choices. If a choice is missing, use a default value:
-  // a dark phone with a 390 x 844 screen and Reduce Motion off.
+  // Default simulated OS color scheme to `'dark'` when not provided by the caller.
   const colorScheme = options?.colorScheme ?? 'dark';
+  // Default simulated screen width to `390` points (standard phone width) when not provided.
   const width = options?.width ?? 390;
+  // Default simulated screen height to `844` points (standard phone height) when not provided.
   const height = options?.height ?? 844;
+  // Track the simulated Reduce Motion boolean state, defaulting to `false` (animations enabled).
   let reduceMotionState = options?.reduceMotion ?? false;
-  // A notebook: the settings of every `Animated.timing(...)` call are saved here.
+  // Array recording the configuration object passed to every `Animated.timing(value, config)` call.
   const timingCalls: Array<Record<string, unknown>> = [];
-  // Counters: how many times the pulse animation was started and stopped.
+  // Counter tracking how many times `Animated.loop(...).start()` was invoked.
   let loopStarts = 0;
+  // Counter tracking how many times `Animated.loop(...).stop()` was invoked.
   let loopStops = 0;
-  // The last value that was put into the animated `pulse` number.
+  // Tracks the latest numeric value stored in the component's `pulse` (`MockAnimatedValue`) instance.
   let pulseValue = 0;
 
-  // ---- Fake "react" ---------------------------------------------------------
-  // Only the four things the splash uses, in the simplest possible form.
+  // ---- Lightweight mock of the `react` module -------------------------------
+  // Provides minimal synchronous implementations of `useRef`, `useState`, `useEffect`, and `createElement`.
   const react = {
-    // Real useRef keeps a value alive between redraws. The fake just wraps it.
+    // Mock `useRef`: wraps the initial value inside `{ current: initial }`.
     useRef: (initial: unknown) => ({ current: initial }),
-    // Real useState remembers a value. The splash has only one useState (the
-    // Reduce Motion flag), so the fake always hands back this test's Reduce
-    // Motion choice, together with a function that can change it.
+    // Mock `useState`: returns `[reduceMotionState, setter]` so the component reads and updates `reduceMotionState`.
     useState: (initial: unknown) => [
+      // Current state value (`reduceMotionState` if defined, otherwise the hook's `initial` argument).
       reduceMotionState ?? initial,
+      // State setter function that updates `reduceMotionState` in place.
       (next: boolean) => {
+        // Store the new boolean state value.
         reduceMotionState = next;
       },
     ],
-    // Real useEffect runs its code after the screen is drawn. The fake runs
-    // it straight away, so the animation set-up code runs during the test.
+    // Mock `useEffect`: executes the effect callback synchronously during render so animation setup runs immediately.
     useEffect: (effect: () => void | (() => void)) => {
+      // Invoke the effect body right away.
       effect();
     },
-    // JSX such as <View style={...}> becomes a call to createElement. The fake
-    // does not draw anything. It gives back a simple object that says: which
-    // element (type), which settings (props) and what is inside it (children).
-    // The tests then read this object to see what the splash wanted to draw.
+    // Mock `createElement`: returns a plain `{ type, props }` object representing each JSX node instead of mounting native views.
     createElement: (type: unknown, props: Record<string, unknown> | null, ...children: unknown[]) => ({
+      // The element tag name or component reference (e.g., `'View'`, `'StatusBar'`, `'Animated.View'`, `'Svg'`, `'Path'`).
       type,
+      // Merge the element's props with its `children` array so tests can traverse the rendered tree.
       props: { ...(props ?? {}), children },
     }),
   };
 
-  // ---- Fake animated number -------------------------------------------------
-  // Stands in for React Native's `Animated.Value` (the `pulse` number).
+  // ---- Lightweight mock of React Native's `Animated.Value` ------------------
+  // Records numeric updates (`setValue`) and interpolation mappings (`interpolate`) for test assertions.
   class MockAnimatedValue {
-    // The current value of the number.
+    // Holds the current numeric value of this `Animated.Value`.
     value: number;
-    // A list of every "interpolate" request that was made on this number.
+    // Stores every `{ inputRange, outputRange }` config passed to `.interpolate(...)`.
     interpolations: Array<{ inputRange: number[]; outputRange: number[] }> = [];
-    // Runs when the splash writes `new Animated.Value(0)`.
+    // Initializes the animated value when `new Animated.Value(initial)` is called.
     constructor(initial: number) {
-      // Remember the starting value, here and in the counter outside.
+      // Save the starting number on the instance.
       this.value = initial;
+      // Also mirror the starting number to `pulseValue` for outer test inspection.
       pulseValue = initial;
     }
-    // Runs when the splash writes `pulse.setValue(...)`.
+    // Updates the animated number when `pulse.setValue(next)` is called.
     setValue(next: number) {
-      // Remember the new value, here and in the counter outside.
+      // Save the new value on the instance.
       this.value = next;
+      // Also mirror the new value to `pulseValue` so tests can assert `reduced.pulseValue === 1`.
       pulseValue = next;
     }
-    // The splash calls this in Reduce Motion mode. The fake has nothing to stop.
+    // No-op stub for `pulse.stopAnimation()` called when Reduce Motion is enabled.
     stopAnimation() {}
-    // The real interpolate gives back a new animated number. The fake gives
-    // back the settings themselves, so a test can read the input and output
-    // ranges directly from the style it receives.
+    // Records and returns the interpolation config object directly so style assertions can inspect `inputRange` and `outputRange`.
     interpolate(config: { inputRange: number[]; outputRange: number[] }) {
+      // Append the interpolation config to the instance's `interpolations` history list.
       this.interpolations.push(config);
+      // Return the config object itself as the stand-in animated style value.
       return config;
     }
   }
 
-  // ---- Load the real splash file into the sandbox ---------------------------
-  // Empty boxes. The splash file will put the things it exports into them.
+  // ---- Transpile and execute `src/components/X5StartupSplash.tsx` -----------
+  // Create the `exports` object that the CommonJS module will populate inside the VM.
   const exports: Record<string, any> = {};
+  // Wrap `exports` in a `module` container matching Node's CommonJS `module.exports` shape.
   const moduleObj = { exports };
-  // Read the real splash file as text and convert it to plain JavaScript.
+  // Read `src/components/X5StartupSplash.tsx` from disk and compile it from TypeScript + JSX into CommonJS JavaScript.
   const transpiled = ts.transpileModule(readSource('src/components/X5StartupSplash.tsx'), {
+    // Configure the TypeScript compiler options for the sandbox environment.
     compilerOptions: {
-      // Use the old `require(...)` / `exports` style, which the sandbox understands.
+      // Emit CommonJS (`require` / `exports`) so `runInNewContext` can supply dependencies via a custom `require`.
       module: ts.ModuleKind.CommonJS,
-      // Turn JSX (<View ...>) into `React.createElement(...)` calls.
+      // Transform JSX tags (`<View>`, `<Svg>`, etc.) into `React.createElement(...)` calls.
       jsx: ts.JsxEmit.React,
-      // Write modern JavaScript (the 2020 version of the language).
+      // Target ES2020 JavaScript syntax supported natively by Node.js.
       target: ts.ScriptTarget.ES2020,
     },
-    // `.outputText` is the finished JavaScript text.
+    // Extract the compiled JavaScript source string from the compiler output.
   }).outputText;
 
-  // Run the JavaScript text in a closed sandbox. The code inside can only see
-  // the three things we hand to it here: `exports`, `module` and `require`.
+  // Execute the compiled JavaScript inside a fresh VM context with only `exports`, `module`, and our custom `require`.
   runInNewContext(transpiled, {
+    // Expose `exports` to the CommonJS module.
     exports,
+    // Expose `module` (`{ exports }`) to the CommonJS module.
     module: moduleObj,
-    // The fake `require`. When the splash file asks for a library by name,
-    // this function decides what it gets.
+    // Custom `require` interceptor that supplies mocked modules when imported by `X5StartupSplash.tsx`.
     require: (name: string) => {
-      // It asks for 'react' -> give it the fake react from above.
+      // When `X5StartupSplash.tsx` imports `'react'`, return our mock `react` object (both named and `default`).
       if (name === 'react') {
+        // Return named hooks (`useRef`, `useState`, `useEffect`, `createElement`) plus `default: react`.
         return {
+          // Spread all mock React functions as top-level properties.
           ...react,
+          // Provide `default` for `import React from 'react'`.
           default: react,
         };
       }
-      // It asks for 'react-native' -> give it fakes of the parts it uses.
+      // When `X5StartupSplash.tsx` imports `'react-native'`, return mocks for all React Native APIs it uses.
       if (name === 'react-native') {
+        // Return the mocked React Native primitives and hooks.
         return {
-          // Fake accessibility settings.
+          // Mock `AccessibilityInfo` API used to query and listen for OS Reduce Motion changes.
           AccessibilityInfo: {
-            // Answers with this test's Reduce Motion choice.
+            // Return a resolved promise with the test's current `reduceMotionState` boolean.
             isReduceMotionEnabled: () => Promise.resolve(reduceMotionState),
-            // Pretends to listen for changes. Gives back an object with a
-            // `remove` function that does nothing.
+            // Return a dummy subscription object with a no-op `remove()` cleanup method.
             addEventListener: () => ({ remove() {} }),
           },
-          // Fake animation tools.
+          // Mock `Animated` namespace used to drive the logo pulse animation.
           Animated: {
-            // The fake animated number defined above.
+            // Provide `MockAnimatedValue` as `Animated.Value`.
             Value: MockAnimatedValue,
-            // Only a name. The tests just need to recognise this element.
+            // Represent `<Animated.View>` as the string tag `'Animated.View'` in the virtual element tree.
             View: 'Animated.View',
-            // Writes the animation settings into the notebook and gives back
-            // a simple object. Note: this object has no start() or stop(), so
-            // these tests cover the default pulse mode and the Reduce Motion
-            // mode, but not the `singleSplash` mode.
+            // Record each `Animated.timing(_val, config)` call in `timingCalls` and return a descriptor object.
             timing: (_val: unknown, config: Record<string, unknown>) => {
+              // Save the timing configuration (`toValue`, `duration`, `easing`, `useNativeDriver`) for assertions.
               timingCalls.push(config);
+              // Return a lightweight descriptor representing this timing step.
               return { type: 'timing', config };
             },
-            // Just remembers the list of steps.
+            // Wrap an array of animation steps into a sequence descriptor object.
             sequence: (steps: unknown[]) => ({ type: 'sequence', steps }),
-            // A fake loop. It counts how often it is started and stopped.
+            // Wrap an animation into a controllable loop descriptor that increments `loopStarts` and `loopStops`.
             loop: (animation: unknown) => ({
+              // Tag this descriptor as a loop animation.
               type: 'loop',
+              // Keep a reference to the inner animation sequence.
               animation,
+              // Increment `loopStarts` whenever `loop.start()` is called by the component.
               start() {
+                // Count one loop start.
                 loopStarts += 1;
               },
+              // Increment `loopStops` whenever `loop.stop()` is called by effect cleanup.
               stop() {
+                // Count one loop stop.
                 loopStops += 1;
               },
             }),
           },
-          // Fake speed curves. They give back plain text, so a test can
-          // compare it easily. For example `Easing.inOut(Easing.ease)` becomes
-          // the text 'inOut(ease)'. There is no `out` here on purpose.
+          // Mock `Easing` curves as readable strings so tests can assert `easing: 'inOut(ease)'`.
           Easing: {
+            // Base ease curve identifier string.
             ease: 'ease',
+            // Format `Easing.inOut(fn)` as the string `'inOut(ease)'` for straightforward equality checks.
             inOut: (fn: unknown) => `inOut(${String(fn)})`,
           },
-          // Only a name for the phone's top bar element.
+          // Represent `<StatusBar>` as the string tag `'StatusBar'` in the virtual element tree.
           StatusBar: 'StatusBar',
-          // The fake `StyleSheet.create` gives the styles back unchanged.
+          // Mock `StyleSheet.create` as an identity function that returns the style object unchanged.
           StyleSheet: {
+            // Return the passed-in styles dictionary directly.
             create: <T,>(styles: T): T => styles,
           },
-          // The pretend phone's dark / light mode.
+          // Mock `useColorScheme` returning the test's configured `colorScheme` ('dark' | 'light' | null).
           useColorScheme: () => colorScheme,
-          // The pretend phone's screen size.
+          // Mock `useWindowDimensions` returning the test's configured `{ width, height }`.
           useWindowDimensions: () => ({ width, height }),
-          // Only a name for the plain box element.
+          // Represent `<View>` as the string tag `'View'` in the virtual element tree.
           View: 'View',
         };
       }
-      // It asks for 'react-native-svg' -> the drawing elements are only names.
+      // When `X5StartupSplash.tsx` imports `'react-native-svg'`, return string tag names for `<Svg>` and `<Path>`.
       if (name === 'react-native-svg') {
+        // Return both default and named `Svg` plus `Path` as string identifiers.
         return {
+          // Default export `import Svg from 'react-native-svg'`.
           default: 'Svg',
+          // Named export `Svg`.
           Svg: 'Svg',
+          // Named export `Path`.
           Path: 'Path',
         };
       }
-      // It asks for anything else -> stop with a clear error. So if someone
-      // adds a new import to the splash file, this test tells them about it.
+      // Fail immediately if `X5StartupSplash.tsx` ever imports an unexpected module not mocked above.
       throw new Error(`Unexpected module required in X5StartupSplash: ${name}`);
     },
   });
 
-  // Hand back everything a test needs to look at.
+  // Return the loaded module's exports along with live inspection getters for animation state.
   return {
-    // Everything the splash file exported (the component, the constants, ...).
+    // All named and default exports from `X5StartupSplash.tsx`.
     exports: moduleObj.exports,
-    // The notebook with all `Animated.timing` settings.
+    // Array of recorded `Animated.timing` configuration objects.
     timingCalls,
-    // The three values below are "getters": every time a test reads them it
-    // gets the newest value, not an old copy.
+    // Live getter returning how many times `loop.start()` has been called.
     get loopStarts() {
+      // Return the current `loopStarts` count.
       return loopStarts;
     },
+    // Live getter returning how many times `loop.stop()` has been called.
     get loopStops() {
+      // Return the current `loopStops` count.
       return loopStops;
     },
+    // Live getter returning the current numeric value inside `pulse` (`MockAnimatedValue`).
     get pulseValue() {
+      // Return the latest `pulseValue`.
       return pulseValue;
     },
   };
 }
 
 // ----------------------------------------------------------------------------
-// SECTION 4: THE TESTS
+// SECTION 4: AUTOMATED TEST CASES
 // ----------------------------------------------------------------------------
 
-// ---- Test 1 -----------------------------------------------------------------
-// Checks the logo shape, the dark and light colors, and the pulse animation.
+// ---- Test 1: SVG geometry, dark & light palettes, and 1400ms pulse loop ----
 test('X5StartupSplash renders exact SVG geometry and dark/light theme palettes', () => {
-  // Load the splash on a pretend dark phone with a 400 x 800 screen.
+  // Load `X5StartupSplash` into the sandbox simulating a dark-mode phone with a 400x800 screen.
   const splashModule = loadSplashModule({
+    // Simulate system dark mode.
     colorScheme: 'dark',
+    // Simulate a 400pt screen width (`400 * 0.48 = 192pt` logo width).
     width: 400,
+    // Simulate an 800pt screen height.
     height: 800,
   });
-  // Take out the two things this test uses most.
+  // Destructure `exports` (component + constants) and `timingCalls` from the loaded sandbox module.
   const { exports, timingCalls } = splashModule;
 
-  // The exported fixed values must be exactly the expected ones.
+  // Verify the exported SVG `viewBox` constant matches `'15 145 760 545'` exactly.
   assert.equal(exports.X5_STARTUP_SPLASH_VIEW_BOX, '15 145 760 545');
+  // Verify the exported `WING_PATH` constant matches `EXPECTED_WING_PATH` character for character.
   assert.equal(exports.WING_PATH, EXPECTED_WING_PATH);
+  // Verify the exported `FIVE_PATH` constant matches `EXPECTED_FIVE_PATH` character for character.
   assert.equal(exports.FIVE_PATH, EXPECTED_FIVE_PATH);
 
-  // "Draw" the splash with the dark theme. `JSON.parse(JSON.stringify(...))`
-  // makes a clean copy that holds plain data only. Objects made inside the
-  // sandbox are not quite the same kind as objects made out here, and the
-  // plain copy makes them easy to compare.
+  // Render `X5StartupSplash({ theme: 'dark' })` and normalize the VM object tree via JSON round-trip.
   const darkTree = JSON.parse(JSON.stringify(exports.X5StartupSplash({ theme: 'dark' })));
-  // The outside element must be a View ...
+  // Verify the root element is a `<View>`.
   assert.equal(darkTree.type, 'View');
-  // ... that tells screen readers it is a loading indicator ...
+  // Verify the root `<View>` exposes `accessibilityRole="progressbar"` for screen readers.
   assert.equal(darkTree.props.accessibilityRole, 'progressbar');
-  // ... with these words to read aloud ...
+  // Verify the root `<View>` announces `'Loading application'` to assistive technologies.
   assert.equal(darkTree.props.accessibilityLabel, 'Loading application');
-  // ... and with the dark background color. (`style[0]` is the fixed layout,
-  // `style[1]` is the part that changes with the theme.)
+  // Verify the dynamic theme style (`style[1]`) sets the dark background color `#0a0c10`.
   assert.deepEqual(darkTree.props.style[1], { backgroundColor: '#0a0c10' });
 
-  // Inside the outer View there are two things: the top bar and the animated box.
+  // Extract the two direct child elements of the root `<View>`: `<StatusBar>` and `<Animated.View>`.
   const [darkStatusBar, darkAnimatedView] = darkTree.props.children;
-  // Dark theme -> the top bar icons must be light, so they can be seen.
+  // Verify dark mode uses `'light-content'` (white status bar icons) for contrast against `#0a0c10`.
   assert.equal(darkStatusBar.props.barStyle, 'light-content');
-  // The top bar background must be the dark splash color.
+  // Verify the Android status bar background color matches the dark splash background `#0a0c10`.
   assert.equal(darkStatusBar.props.backgroundColor, '#0a0c10');
 
-  // The changing part of the animated box's style.
+  // Read the dynamic style object (`style[1]`) applied to `<Animated.View>`.
   const darkWrapperStyle = darkAnimatedView.props.style[1];
-  // Logo width: 48% of the shorter screen side (400) = 192.
+  // Verify logo width is 48% of the shorter screen dimension (`400 * 0.48 = 192`).
   assert.equal(darkWrapperStyle.width, 192);
-  // Logo height: the width times 545 / 760, so the logo keeps its shape.
+  // Verify logo height preserves the `760:545` viewBox aspect ratio (`192 * (545 / 760)`).
   assert.equal(darkWrapperStyle.height, 192 * (545 / 760));
-  // The glow must be the green of the "5".
+  // Verify the iOS glow `shadowColor` uses the dark-theme green (`#7cc623`).
   assert.equal(darkWrapperStyle.shadowColor, '#7cc623');
-  // Opacity: pulse 0 -> 0.32 (dim) and pulse 1 -> 1 (fully visible).
+  // Verify `opacity` interpolates `pulse` from `[0, 1]` to `[0.32, 1]` in default pulse mode.
   assert.deepEqual(darkWrapperStyle.opacity, {
+    // Input `pulse` range from `0` (dim) to `1` (bright).
     inputRange: [0, 1],
+    // Output opacity range from `0.32` to `1`.
     outputRange: [0.32, 1],
   });
-  // Size: pulse 0 -> 0.94 (a bit smaller) and pulse 1 -> 1.04 (a bit bigger).
+  // Verify `transform` scales the logo from `0.94` (at `pulse = 0`) to `1.04` (at `pulse = 1`).
   assert.deepEqual(darkWrapperStyle.transform, [
+    // First transform entry is the animated `scale` object.
     {
+      // Animated scale interpolation configuration.
       scale: {
+        // Input `pulse` range from `0` to `1`.
         inputRange: [0, 1],
+        // Output scale range from `0.94` (6% smaller) to `1.04` (4% larger).
         outputRange: [0.94, 1.04],
       },
     },
   ]);
 
-  // Inside the animated box there is the Svg picture.
+  // Extract the `<Svg>` element rendered inside `<Animated.View>`.
   const darkSvg = darkAnimatedView.props.children[0];
-  // It must show the right area of the drawing sheet.
+  // Verify `<Svg>` uses the exact `'15 145 760 545'` coordinate `viewBox`.
   assert.equal(darkSvg.props.viewBox, '15 145 760 545');
-  // The picture holds two shapes: the wings and the "5".
+  // Extract the two `<Path>` children inside `<Svg>`: the "X" wings and the "5" mark.
   const [darkWingPath, darkFivePath] = darkSvg.props.children;
-  // The wings: the right shape and the light grey color.
+  // Verify the first `<Path>` draws `EXPECTED_WING_PATH`.
   assert.equal(darkWingPath.props.d, EXPECTED_WING_PATH);
+  // Verify the dark-theme wing fill color is light slate grey (`#e2e8f0`).
   assert.equal(darkWingPath.props.fill, '#e2e8f0');
-  // The "5": the right shape and the green color.
+  // Verify the second `<Path>` draws `EXPECTED_FIVE_PATH`.
   assert.equal(darkFivePath.props.d, EXPECTED_FIVE_PATH);
+  // Verify the dark-theme "5" fill color is bright brand green (`#7cc623`).
   assert.equal(darkFivePath.props.fill, '#7cc623');
 
-  // Verify 1400ms (700ms + 700ms) native-driver pulse loop
-  // The pulse must have been started at least once ...
+  // Verify the 1400ms (`700ms` up + `700ms` down) native-driver pulse loop was started.
   assert.ok(splashModule.loopStarts >= 1);
-  // ... and it must be built from at least two timing steps.
+  // Verify both timing steps (upward pulse and downward pulse) were registered.
   assert.equal(timingCalls.length >= 2, true);
-  // Step 1: go up to 1 in 700 ms, with a soft start and a soft stop, run by
-  // the phone's own drawing system.
+  // Verify Step 1 animates `pulse` to `1` over `700ms` with `Easing.inOut(Easing.ease)` and `useNativeDriver: true`.
   assert.deepEqual(JSON.parse(JSON.stringify(timingCalls[0])), {
+    // Animate up to peak brightness/scale (`1`).
     toValue: 1,
+    // First half duration is `700` ms.
     duration: 700,
+    // Smooth ease-in-out curve.
     easing: 'inOut(ease)',
+    // Run on the native UI thread so JS startup work never stutters the animation.
     useNativeDriver: true,
   });
-  // Step 2: come back down to 0 in 700 ms, with the same settings.
+  // Verify Step 2 animates `pulse` back to `0` over `700ms` with `Easing.inOut(Easing.ease)` and `useNativeDriver: true`.
   assert.deepEqual(JSON.parse(JSON.stringify(timingCalls[1])), {
+    // Animate back down to `0`.
     toValue: 0,
+    // Second half duration is `700` ms.
     duration: 700,
+    // Smooth ease-in-out curve.
     easing: 'inOut(ease)',
+    // Run on the native UI thread.
     useNativeDriver: true,
   });
 
-  // Verify light theme palette
-  // "Draw" the splash again, this time with the light theme.
+  // Render `X5StartupSplash({ theme: 'light' })` and verify the light theme color palette.
   const lightTree = JSON.parse(JSON.stringify(exports.X5StartupSplash({ theme: 'light' })));
-  // Light background color.
+  // Verify the outer `<View>` background color switches to light grey (`#f0f2f5`).
   assert.deepEqual(lightTree.props.style[1], { backgroundColor: '#f0f2f5' });
-  // Again: the top bar and the animated box.
+  // Extract `<StatusBar>` and `<Animated.View>` from the light-theme element tree.
   const [lightStatusBar, lightAnimatedView] = lightTree.props.children;
-  // Light theme -> the top bar icons must be dark.
+  // Verify light mode uses `'dark-content'` (dark status bar icons) so icons remain legible on `#f0f2f5`.
   assert.equal(lightStatusBar.props.barStyle, 'dark-content');
-  // The top bar background must be the light splash color.
+  // Verify the status bar background color matches the light splash background `#f0f2f5`.
   assert.equal(lightStatusBar.props.backgroundColor, '#f0f2f5');
-  // The glow must be the darker green of the light theme.
+  // Verify the iOS glow `shadowColor` uses the darker light-theme green (`#4d9e14`).
   assert.equal(lightAnimatedView.props.style[1].shadowColor, '#4d9e14');
-  // The picture and its two shapes.
+  // Extract `<Svg>` and its two `<Path>` children from the light-theme tree.
   const lightSvg = lightAnimatedView.props.children[0];
+  // Destructure the wing `<Path>` and the "5" `<Path>`.
   const [lightWingPath, lightFivePath] = lightSvg.props.children;
-  // The wings must be dark grey-blue and the "5" must be the darker green.
+  // Verify the light-theme wing fill color is dark slate (`#334155`).
   assert.equal(lightWingPath.props.fill, '#334155');
+  // Verify the light-theme "5" fill color is darker green (`#4d9e14`).
   assert.equal(lightFivePath.props.fill, '#4d9e14');
 });
 
-// ---- Test 2 -----------------------------------------------------------------
-// Checks that "Reduce Motion" switches the animation off, and that the logo
-// size stays inside its limits on small and large screens.
+// ---- Test 2: Reduce Motion accessibility & responsive dimension clamping ---
 test('X5StartupSplash respects reduceMotion and clamps responsive icon dimensions', () => {
-  // Load the splash on a small pretend phone (320 x 568) with Reduce Motion ON.
+  // Load `X5StartupSplash` simulating a small phone (320x568) with OS "Reduce Motion" turned ON.
   const reduced = loadSplashModule({
+    // Simulate dark mode.
     colorScheme: 'dark',
+    // Simulate a 320pt wide screen.
     width: 320,
+    // Simulate a 568pt tall screen.
     height: 568,
+    // Turn Reduce Motion ON (`true`).
     reduceMotion: true,
   });
 
-  // "Draw" the splash with no settings at all, and make a plain copy of the result.
+  // Render `X5StartupSplash({})` with default props and normalize the returned element tree.
   const tree = JSON.parse(JSON.stringify(reduced.exports.X5StartupSplash({})));
-  // Skip the first thing inside (the top bar) and take the animated box.
+  // Skip `<StatusBar>` (index 0) and grab `<Animated.View>` (index 1).
   const [, animatedView] = tree.props.children;
-  // The changing part of the animated box's style.
+  // Read the dynamic style object (`style[1]`) on `<Animated.View>`.
   const wrapperStyle = animatedView.props.style[1];
 
-  // With Reduce Motion on, the pulse must never be started ...
+  // Verify the pulse animation loop was NEVER started when Reduce Motion is enabled.
   assert.equal(reduced.loopStarts, 0);
-  // ... the `pulse` number must be set straight to 1 ...
+  // Verify `pulse` was set immediately to `1`.
   assert.equal(reduced.pulseValue, 1);
-  // ... the logo must be fully visible (a plain 1, not an animated value) ...
+  // Verify `opacity` is a static `1` (fully opaque, not an interpolation object).
   assert.equal(wrapperStyle.opacity, 1);
-  // ... and at normal size (a plain 1, not an animated value).
+  // Verify `transform` is a static `[{ scale: 1 }]` (normal size, not an interpolation object).
   assert.deepEqual(wrapperStyle.transform, [{ scale: 1 }]);
 
-  // Responsive sizing clamp [160, 240] with 760:545 aspect ratio
-  // Small screen: 48% of 280 is 134.4, which is too small -> the width is 160.
+  // Verify `resolveX5StartupSplashDimensions` clamps small screens up to the `160px` minimum width (`280 * 0.48 = 134.4 -> 160`).
   const small = reduced.exports.resolveX5StartupSplashDimensions(280, 600);
+  // Minimum clamped width must be `160`.
   assert.equal(small.iconWidth, 160);
+  // Height must scale proportionally by `545 / 760`.
   assert.equal(small.iconHeight, 160 * (545 / 760));
 
-  // Normal phone: 48% of 390 is 187.2, which is allowed -> the width is 187.2.
+  // Verify `resolveX5StartupSplashDimensions` uses the exact 48% width on standard phones (`390 * 0.48 = 187.2`, within `[160, 240]`).
   const medium = reduced.exports.resolveX5StartupSplashDimensions(390, 844);
+  // Unclamped width on a 390pt screen is `390 * 0.48` (`187.2`).
   assert.equal(medium.iconWidth, 390 * 0.48);
+  // Height scales proportionally by `545 / 760`.
   assert.equal(medium.iconHeight, 390 * 0.48 * (545 / 760));
 
-  // Tablet: 48% of 768 is 368.6, which is too big -> the width is 240.
+  // Verify `resolveX5StartupSplashDimensions` clamps large tablets down to the `240px` maximum width (`768 * 0.48 = 368.64 -> 240`).
   const tablet = reduced.exports.resolveX5StartupSplashDimensions(768, 1024);
+  // Maximum clamped width must be `240`.
   assert.equal(tablet.iconWidth, 240);
+  // Height must scale proportionally by `545 / 760`.
   assert.equal(tablet.iconHeight, 240 * (545 / 760));
 });
 
-// ---- Test 3 -----------------------------------------------------------------
-// This test does not run the splash. It reads two other project files as text
-// and checks that they are still "wired" to the splash in the right way. Each
-// check uses a pattern (a "regular expression", the text between the two "/"
-// signs) and passes when the pattern is found in the file.
+// ---- Test 3: RootLayout & app.json startup splash handoff contract ---------
 test('RootLayout wires X5StartupSplash into StartupLogoScreen with #0a0c10 native splash handoff', () => {
-  // The app's root layout file, as text.
+  // Read `app/_layout.tsx` as UTF-8 text to verify the root layout's splash wiring.
   const rootLayoutSource = readSource('app/_layout.tsx');
-  // The app's configuration file, as text.
+  // Read `app.json` as UTF-8 text to verify the native OS boot splash background color.
   const appConfigSource = readSource('app.json');
 
-  // Check 1: the root layout imports the splash from this folder.
+  // Verify `app/_layout.tsx` imports `X5StartupSplash` from `'../src/components/X5StartupSplash'`.
   assert.match(rootLayoutSource, /from '\.\.\/src\/components\/X5StartupSplash'/);
-  // Check 2: the root layout has a `StartupLogoScreen` function that reads the
-  // app's theme, hides the phone's own boot splash, and shows <X5StartupSplash>
-  // with that theme. (`[\s\S]*` in the pattern means "any text in between".)
+  // Verify `StartupLogoScreen` reads `useThemeMode()`, calls `SplashScreen.hideAsync()`, and renders `<X5StartupSplash theme={themeMode} ...>`.
   assert.match(
+    // Source text of `app/_layout.tsx`.
     rootLayoutSource,
+    // Pattern matching `StartupLogoScreen` body order: `useThemeMode()` -> `SplashScreen.hideAsync()` -> `<X5StartupSplash ... theme={themeMode}`.
     /function StartupLogoScreen\(\) \{[\s\S]*const themeMode = useThemeMode\(\);[\s\S]*SplashScreen\.hideAsync\(\)[\s\S]*<X5StartupSplash[\s\S]*theme=\{themeMode\}/,
   );
-  // Check 3: the real app (`InnerLayout`) is shown only when three things are
-  // ready: the saved settings, the saved session and the fonts. Until then the
-  // splash screen (`StartupLogoScreen`) is shown.
+  // Verify `RootLayout` gates `<InnerLayout />` behind `hasHydrated && sessionRestoreComplete && fontsReady`, rendering `<StartupLogoScreen />` until all three finish.
   assert.match(
+    // Source text of `app/_layout.tsx`.
     rootLayoutSource,
+    // Conditional ternary rendering `<InnerLayout />` when ready or `<StartupLogoScreen />` while loading.
     /\{hasHydrated && sessionRestoreComplete && fontsReady \? <InnerLayout \/> : <StartupLogoScreen \/>\}/,
   );
-  // Check 4: in app.json, the phone's own boot splash has one of three allowed
-  // dark background colors (#0a0c10, #0e1117 or #2d2c31). A dark boot splash
-  // means no bright flash before this splash takes over.
+  // Verify `app.json` sets the native splash `backgroundColor` to an approved dark tone (`#0a0c10`, `#0e1117`, or `#2d2c31`) so launch never flashes white.
   assert.match(
+    // Source text of `app.json`.
     appConfigSource,
+    // Pattern matching `"splash"` or `"expo-splash-screen"` config with dark `backgroundColor`.
     /"(?:expo-splash-screen|splash)"[\s\S]*?"backgroundColor":\s*"#(?:0a0c10|0e1117|2d2c31)"/,
   );
 });

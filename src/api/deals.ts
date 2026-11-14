@@ -1,3 +1,27 @@
+// ============================================================================
+// FILE: src/api/deals.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES (IN SIMPLE WORDS):
+// This module fetches, validates, paginates, and deduplicates atomic deal
+// execution records (`GET /account/deals` and fallback `GET /deals/{login}`).
+//
+// Specifically, it:
+//   1. Strictly validates every deal row (`validateDeal`, `readDealsPayload`),
+//      ensuring finite numeric fields (`ticket`, `volume`, `price`, `profit`,
+//      `swap`, `commission`, `fee`, `time`) and rejecting corrupt payloads
+//      instead of silently displaying $0.00 history.
+//   2. Walks paginated deal history (`fetchAccountDealHistory`,
+//      `fetchAllAccountDeals`, `fetchDealsWithFallback`) in 1,000-row pages
+//      with repeat-page detection and progressive UI callbacks (`onProgress`).
+//
+// HOW THIS WORKS IN THE UI:
+//   - History Screen (`src/features/history/HistoryScreen`):
+//     Uses `fetchAccountDealHistory` / `dealsApi` to populate the "Deals" and
+//     closed "Positions" tabs, compute realized P&L summaries, and show an
+//     incompleteness banner if the history hit a page cap or repeated page.
+// ============================================================================
+
 /**
  * Deal Execution History API (V2)
  * 
@@ -5,6 +29,7 @@
  * that make up trading positions. Maps backend DTOs to UI models.
  */
 
+// Import the authenticated session-isolated HTTP client wrapper
 import { apiClient } from './apiClient';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -19,7 +44,9 @@ import { apiClient } from './apiClient';
  * Each deal represents a single execution event (market entry or exit).
  */
 export interface Deal {
+  // Unique MT5 deal ticket number
   ticket: number;
+  // Ticket number of the order that generated this deal
   order_ticket: number;
   /**
    * Not sent by the v3 gateway on either deals endpoint (contract 6.4). Kept
@@ -27,32 +54,45 @@ export interface Deal {
    * per-symbol FIFO pairing when it is missing.
    */
   position_ticket?: number;
+  // Numeric MT5 account login ID
   account_login: number;
+  // Instrument symbol name (e.g., 'EURUSD')
   symbol: string;
   /** Deal action type — "deal_buy" or "deal_sell" */
   action: string;
   /** Deal entry direction — "entry_in" (open) or "entry_out" (close) */
   entry: string;
+  // Executed volume in lots
   volume: number;
+  // Execution price
   price: number;
+  // Realized profit or loss in account currency
   profit: number;
+  // Rollover swap charged or credited
   swap: number;
+  // Broker commission charged
   commission: number;
+  // Processing fee charged
   fee: number;
+  // Expert Advisor (EA) magic number (0 for manual trades)
   magic: number;
+  // Broker or user comment attached to the deal
   comment: string;
   /** Unix timestamp of deal execution */
   time: number;
 }
 
+// Error thrown when the deals endpoint returns malformed or non-numeric deal rows
 export class InvalidDealsResponseError extends Error {
   constructor() { super('Invalid deal history response. Please retry.'); this.name = 'InvalidDealsResponseError'; }
 }
 
 /** Normalize finite JSON numbers only; never substitute zero for corrupt values. */
 export function validateDeal(value: unknown): Deal {
+  // Ensure `value` is a plain object
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new InvalidDealsResponseError();
   const row = value as Record<string, unknown>;
+  // Helper: parses a finite number (or returns `fallback` when the property is null/undefined)
   const number = (key: string, fallback?: number): number => {
     const raw = row[key];
     if (raw == null && fallback !== undefined) return fallback;
@@ -60,9 +100,12 @@ export function validateDeal(value: unknown): Deal {
     if (!Number.isFinite(parsed)) throw new InvalidDealsResponseError();
     return parsed;
   };
+  // Require non-empty string `symbol`, `action`, and `entry`
   if (typeof row.symbol !== 'string' || typeof row.action !== 'string' || !row.action || typeof row.entry !== 'string' || !row.entry) throw new InvalidDealsResponseError();
+  // Require positive integer `ticket` and `account_login`, and positive `time`
   const ticket = number('ticket'), account_login = number('account_login'), time = number('time');
   if (!Number.isSafeInteger(ticket) || ticket <= 0 || !Number.isSafeInteger(account_login) || account_login <= 0 || time <= 0) throw new InvalidDealsResponseError();
+  // Return normalized Deal record
   return {
     ticket, account_login, time, symbol: row.symbol, action: row.action, entry: row.entry,
     order_ticket: number('order_ticket', 0),
@@ -73,6 +116,7 @@ export function validateDeal(value: unknown): Deal {
   };
 }
 
+// Recursively unwraps deal arrays from top-level arrays or nested `{ data/deals/items/records/rows/result/history }` envelopes
 export const readDealsPayload = (json: unknown, depth = 0): Deal[] => {
   if (Array.isArray(json)) return json.map(validateDeal);
   if (!json || typeof json !== 'object' || depth > 2) throw new InvalidDealsResponseError();
@@ -83,10 +127,15 @@ export const readDealsPayload = (json: unknown, depth = 0): Deal[] => {
   throw new InvalidDealsResponseError();
 };
 
+// Result object returned by `fetchAccountDealHistory` including completeness metadata for the UI
 export type DealHistoryResult = {
+  // All validated deals collected across pages
   deals: Deal[];
+  // True if all pages were fetched until a short/empty page; false if truncated
   complete: boolean;
+  // Reason why history is incomplete ('page-limit', 'repeated-page', 'legacy-fallback'), or null when complete
   reason: 'page-limit' | 'repeated-page' | 'legacy-fallback' | null;
+  // Epoch milliseconds when the fetch completed
   fullFetchedAt: number;
 };
 
@@ -95,6 +144,7 @@ export const ACCOUNT_DEALS_PAGE_SIZE = 1000;
 /** Safety cap for one full-history walk (50k deals). */
 export const ACCOUNT_DEALS_MAX_PAGES = 50;
 
+// Function signature for fetching a single page of account deals
 export type AccountDealsPageFetcher = (
   limit: number,
   offset: number,
@@ -102,6 +152,7 @@ export type AccountDealsPageFetcher = (
   to?: number,
 ) => Promise<Deal[]>;
 
+// Internal helper: computes a deterministic string signature for a page of deals to detect servers that ignore `offset`
 const dealPageSignature = (deals: Deal[]): string =>
   deals
     .map((deal) => [deal.ticket, deal.time, deal.entry, deal.volume].join(':'))
@@ -128,20 +179,26 @@ export const fetchAccountDealHistory = async (
   let offset = 0;
   const result = (complete: boolean, reason: DealHistoryResult['reason'] = null): DealHistoryResult => ({ deals: deals.slice(), complete, reason, fullFetchedAt: Date.now() });
 
+  // Walk pages sequentially up to `maxPages`
   for (let page = 0; page < maxPages; page += 1) {
     const rows = readDealsPayload(await fetchPage(ACCOUNT_DEALS_PAGE_SIZE, offset, options.from, options.to));
+    // An empty page means all deals have been read
     if (rows.length === 0) return result(true);
+    // Stop if the server returned the exact same page again (ignored offset)
     const signature = dealPageSignature(rows);
     if (seenSignatures.has(signature)) return result(false, 'repeated-page');
     seenSignatures.add(signature);
     deals.push(...rows);
+    // A page shorter than 1000 rows is the final page
     if (rows.length < ACCOUNT_DEALS_PAGE_SIZE) return result(true);
+    // Emit first-page progress so the History UI can render immediately while remaining pages load
     if (page === 0) {
       options.onProgress?.(result(false));
     }
     offset += rows.length;
   }
 
+  // Reached `maxPages` cap without encountering a short/empty page
   return result(false, 'page-limit');
 };
 
@@ -181,6 +238,7 @@ export const dealsApi = {
     from?: number,
     to?: number,
   ): Promise<Deal[]> => {
+    // Build query parameters for limit, offset, and optional date range
     const params = new URLSearchParams({
       limit: String(limit),
       offset: String(offset),
@@ -188,6 +246,7 @@ export const dealsApi = {
     if (from != null) params.set('from', String(from));
     if (to != null) params.set('to', String(to));
 
+    // Request `/account/deals` via the authenticated apiClient
     const response = await apiClient(`/account/deals?${params.toString()}`);
 
     if (!response.ok) {
@@ -195,6 +254,7 @@ export const dealsApi = {
       throw { response: { data: errorData, status: response.status } };
     }
 
+    // Validate and return the parsed Deal array
     return readDealsPayload(await response.json());
   },
 
@@ -235,9 +295,12 @@ export const dealsApi = {
   },
 };
 
+// Default page chunk size for `fetchDealsWithFallback`
 export const DEALS_HISTORY_CHUNK_SIZE = 500;
+// Maximum number of deal rows collected by `fetchDealsWithFallback`
 export const DEALS_HISTORY_MAX_ROWS = 500_000;
 
+// Deduplicates an array of deal objects by their `ticket` / `deal` / `id` key while preserving order
 export function deduplicateDeals<T extends Record<string, any>>(deals: readonly T[]): T[] {
   const byId = new Map<string, T>();
   const result: T[] = [];
@@ -262,6 +325,7 @@ export function deduplicateDeals<T extends Record<string, any>>(deals: readonly 
   return result;
 }
 
+// Internal helper: returns true if an error status is 404 or 501 (indicating `/account/deals` is not implemented)
 const isDealEndpointFallbackStatus = (error: unknown): boolean => {
   if (!error || typeof error !== 'object') return false;
   const record = error as Record<string, any>;
@@ -269,6 +333,7 @@ const isDealEndpointFallbackStatus = (error: unknown): boolean => {
   return status === 404 || status === 501;
 };
 
+// Paginates `/account/deals` and automatically falls back to `/deals/{login}` on 404/501
 export async function fetchDealsWithFallback(options: {
   login?: number | string;
   from?: number;

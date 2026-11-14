@@ -1,53 +1,131 @@
 import 'react-native-gesture-handler';
 import '../src/utils/installRuntimeConsole';
+
+// =============================================================================
+// FILE: app/_layout.tsx
+//
+// Note on lines 1-2 above:
+// - `react-native-gesture-handler` MUST execute at character 0 of the root
+//   module so native touch/gesture handling initializes first.
+// - `installRuntimeConsole` MUST run immediately second so sensitive tokens are
+//   redacted before any application module logs to the console.
+//
+// What this file does (in simple words):
+// This file is the master root layout for the entire RTX5 mobile app. Every
+// screen, tab, drawer, and popup in Expo Router lives inside this file.
+//
+// Main jobs handled here:
+// 1. Startup & Splash Screen: Hides the plain OS launch screen right away,
+//    loads icon fonts, restores saved user preferences and secure broker login
+//    sessions, and keeps the branded X5 logo visible until the first real
+//    screen has painted underneath.
+// 2. Navigation Stack & Theme: Configures the root Expo Router <Stack> with
+//    every app route (tabs, trade tickets, chart settings, account/broker
+//    screens) and syncs light/dark theme colors without causing lag.
+// 3. Retained Instant Hosts: Keeps frequently opened overlays and sheets
+//    (Sidebar destinations, Add Symbol, Quote Info, History Filter, Trade
+//    actions, Chart settings, Shake-to-Report, Guest flow) pre-mounted at the
+//    root so opening and closing them feels instant.
+// 4. Live Connections & App Lifecycle: Connects/disconnects real-time trading
+//    WebSockets on login/logout, pauses sockets when the app goes to the
+//    background, and automatically recovers the session when returning to the
+//    foreground or regaining internet access.
+// 5. Crash Protection & Updates: Wraps the app in Sentry error reporting and
+//    an ErrorBoundary, while keeping the OTA (over-the-air) update modal
+//    outside the ErrorBoundary so users can always install recovery updates.
+// =============================================================================
+
+// Initialize Reanimated's native UI-thread animation runtime at startup.
 import 'react-native-reanimated';
+// Import the Sentry wrapper that captures unhandled crashes and performance traces for the root component.
 import { wrapWithSentry } from '../src/services/sentry';
+// Import Expo Router's Stack navigator plus hooks to read the current URL path and navigate programmatically.
 import { Stack, usePathname, useRouter } from 'expo-router';
+// Import StatusBar so we can switch system status-bar icons between light and dark text to match the theme.
 import { StatusBar } from 'expo-status-bar';
+// Import core React hooks and types for memoization, state, refs, side effects, and child elements.
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+// Import AppState (to detect foreground/background transitions) and View (basic layout box) from React Native.
 import { AppState, View } from 'react-native';
+// Import NetInfo to detect when the device reconnects to Wi-Fi or mobile data.
 import NetInfo from '@react-native-community/netinfo';
+// Import React Navigation's theme provider and built-in Dark/Light base theme objects.
 import { ThemeProvider, DarkTheme, DefaultTheme } from '@react-navigation/native';
+// Import enableFreeze so inactive background screens can pause unnecessary React re-renders.
 import { enableFreeze } from 'react-native-screens';
+// Import the global context wrapper (React Query, SafeAreaProvider, gesture root, etc.) for the whole app.
 import { AppProviders } from '../src/state/providers/AppProviders';
+// Import the crash-catching ErrorBoundary component that prevents a UI bug from white-screening the app.
 import { ErrorBoundary } from '../src/ui/components/ErrorBoundary';
+// Import the branded X5 startup logo splash component shown while preferences and sessions restore.
 import { X5StartupSplash } from '../src/components/X5StartupSplash';
+// Import FastPressable, a low-latency button component that responds immediately on touch-down.
 import { FastPressable } from '../src/ui/components/FastPressable';
+// Import the slide-out left navigation drawer (hamburger menu).
 import { SidebarDrawer } from '../src/ui/components/SidebarDrawer';
+// Import global UI state hook (used here to check whether the sidebar drawer is currently open).
 import { useUIState } from '../src/state/uiState';
+// Import persistent user preferences store (login flag, hydrated flag, active account details, chart symbol).
 import { useUserPreferences } from '../src/state/userPreferences';
+// Import theme mode hooks and render-priority context so visible UI updates theme before hidden retained hosts.
 import {
+  // Context that tells child components whether to update theme immediately or defer until idle ('retained').
   ThemeModeRenderPriorityContext,
+  // Hook that returns true when the active app theme is dark mode.
   useIsDarkTheme,
+  // Hook that returns the current theme mode string ('dark' or 'light').
   useThemeMode,
 } from '../src/state/themeMode';
+// Import the app's dark (GDark) and light (GLight) color palettes.
 import { GDark, GLight } from '../src/ui/theme/glass';
+// Import the translation hook `t(...)` used to localize screen header titles into the user's chosen language.
 import { useTranslation } from '../src/i18n/useTranslation';
+// Import Ionicons vector icons (used here for the custom left Back arrow in Stack headers).
 import { Ionicons } from '@expo/vector-icons';
+// Import safeRouterBack so tapping Back pops history when available or safely falls back to "/" without crashing.
 import { safeRouterBack } from '../src/utils/navigation';
+// Import the retained root host that renders sidebar menu destinations (Accounts, Interface, Journal, About, etc.) instantly.
 import { SidebarDestinationHost } from '../src/ui/components/SidebarDestinationHost';
+// Import the provider that coordinates background pre-warming of retained screen hosts when the CPU is idle.
 import { RetainedRoutePrewarmProvider } from '../src/ui/components/RetainedRoutePrewarm';
+// Import the retained host that opens the "Brokers" directory screen instantly without stack push lag.
 import { BrokersLaunchHost } from '../src/features/settings/BrokersLaunchHost';
+// Import the retained host for the Broker Detail screen launch preview.
 import { BrokerDetailLaunchHost } from '../src/features/settings/BrokerDetailLaunchHost';
+// Import the retained host for the Demo Account Registration launch preview.
 import { RegisterLaunchHost } from '../src/features/settings/RegisterLaunchHost';
+// Import the retained host for nested Chart configuration sub-screens (Colors, Price Source, Calculator, etc.).
 import { ChartConfigDestinationHost } from '../src/features/chart/ChartConfigDestinationHost';
+// Import the retained host for the main Chart Settings / Preferences screen.
 import { ChartSettingsHost } from '../src/features/chart/ChartSettingsHost';
+// Import the retained host for legal/detail screens opened from About (Privacy Policy, Contact, Account Deletion).
 import { AboutDetailDestinationHost } from '../src/features/settings/AboutDetailDestinationHost';
+// Import the root listener/modal host that opens a bug report sheet when the user physically shakes their phone.
 import { ShakeToReportBugHost } from '../src/features/settings/shakeToReport/ShakeToReportBugHost';
+// Import the retained host that instantly opens Symbol Properties and Market Statistics from Quotes.
 import { QuoteInfoLaunchHost } from '../src/features/quotes/QuoteInfoLaunchHost';
+// Import the retained host that instantly opens the "+" Add Symbol search screen on the Quotes tab.
 import { QuotesAddSymbolHost } from '../src/features/quotes/QuotesScreen';
+// Import the retained host that instantly opens the History date-range filter screen.
 import { HistoryFilterHost } from '../src/features/history/HistoryFilterHost';
+// Import the retained host that handles Close Position, Close By, and Modify Position sheets with zero stack lag.
 import { TradePositionActionHost } from '../src/features/trade/TradePositionActionHost';
+// Import the host that manages logged-out guest mode, startup public quotes, and broker selection prompts.
 import { GuestFlowHost } from '../src/features/auth/GuestFlowHost';
+// Import the retained host for quick actions launched from the Chart radial/toolbar menu (Indicators, Objects, Alerts).
 import { ChartActionLaunchHost } from '../src/features/chart/ChartActionLaunchHost';
+// Import the listener/navigator that routes users to the Terminal Journal when a blown-account alert is tapped.
 import { BlownAccountJournalNavigator } from '../src/features/settings/JournalScreen/BlownAccountJournalNavigator';
+// Import Expo's native OS splash-screen controller so we can dismiss the static boot splash cleanly.
 import * as SplashScreen from 'expo-splash-screen';
+// Import Expo's font loader hook to ensure icon fonts are registered before rendering icons.
 import { useFonts } from 'expo-font';
 
 // Immediately hide any static OS / Expo Go white splash overlay as soon as the
 // root module evaluates so our dark animated X5StartupSplash takes over immediately.
 void SplashScreen.hideAsync().catch(() => undefined);
 
+// Turn on React Native Screens freezing globally so off-screen routes don't waste CPU re-rendering in the background.
 enableFreeze(true);
 
 /**
@@ -56,18 +134,28 @@ enableFreeze(true);
  * Hides the static OS boot splash as soon as X5StartupSplash lays out on
  * screen so the user sees a seamless transition to the pulsing X5 logo.
  */
+// Temporary startup component shown until preferences, session restore, and fonts are ready.
 function StartupLogoScreen() {
+  // Read the current theme ('dark' or 'light') so the startup splash matches the user's appearance setting.
   const themeMode = useThemeMode();
+  // Run once on mount to dismiss the native OS splash right away and again after the first visual frame paints.
   useEffect(() => {
+    // Attempt to hide the native splash immediately, ignoring harmless errors if it is already hidden.
     void SplashScreen.hideAsync().catch(() => undefined);
+    // Schedule one more hideAsync call after the visual frame paints, and return its cancel function for cleanup.
     return scheduleAfterVisualFrame(() => {
+      // Ensure the native OS splash is definitely dismissed once the React view has painted.
       void SplashScreen.hideAsync();
     });
   }, []);
+  // Render the branded X5 splash logo screen.
   return (
     <X5StartupSplash
+      // Pass the active 'dark' or 'light' theme mode to style the splash background and logo.
       theme={themeMode}
+      // Enable single-splash mode so the logo stays steady without a redundant double intro animation.
       singleSplash
+      // As soon as the splash container measures its layout on screen, hide any remaining native splash overlay.
       onLayout={() => {
         void SplashScreen.hideAsync().catch(() => undefined);
       }}
@@ -75,97 +163,161 @@ function StartupLogoScreen() {
   );
 }
 
+// Small isolated component that updates the phone's top status bar icons (battery, clock, Wi-Fi) when theme changes.
 function AppStatusBar() {
+  // Check whether dark mode is active.
   const isDark = useIsDarkTheme();
+  // Use light (white) status-bar icons on dark backgrounds, and dark (black) icons on light backgrounds.
   return <StatusBar style={isDark ? 'light' : 'dark'} />;
 }
 
+// Pre-built React Navigation dark theme object customized with our exact GDark background color.
 const DARK_NAVIGATION_THEME = {
+  // Copy all standard dark theme defaults (fonts, notification colors, border defaults).
   ...DarkTheme,
+  // Override specific surface colors so screen transitions never flash a mismatched gray background.
   colors: {
+    // Keep standard DarkTheme colors for text, primary, border, etc.
     ...DarkTheme.colors,
+    // Set the main navigator background to our app's dark glass background color.
     background: GDark.bg,
+    // Set header/card surfaces to the same dark background color.
     card: GDark.bg,
   },
 };
 
+// Pre-built React Navigation light theme object customized with our exact GLight background color.
 const LIGHT_NAVIGATION_THEME = {
+  // Copy all standard light theme defaults.
   ...DefaultTheme,
+  // Override surface colors so light-mode navigation cards and backgrounds match our design system.
   colors: {
+    // Keep standard DefaultTheme colors for text, primary, border, etc.
     ...DefaultTheme.colors,
+    // Set the main navigator background to our app's light background color.
     background: GLight.bg,
+    // Set header/card surfaces to the same light background color.
     card: GLight.bg,
   },
 };
 
+// Reusable screen options object that simply hides the default navigation top header bar.
 const NO_HEADER_SCREEN_OPTIONS = { headerShown: false } as const;
+// Screen options for the main bottom "(tabs)" route: no stack header, and never freeze tabs when blurred.
 const TABS_SCREEN_OPTIONS = { headerShown: false, freezeOnBlur: false } as const;
+// Screen options that both hide the top header and disable slide/fade transition animations for instant opening.
 const NO_HEADER_NONE_ANIM_SCREEN_OPTIONS = { headerShown: false, animation: 'none' } as const;
 
 /**
  * Theme-bound navigator shell only. Retained hosts stay as siblings of this
  * component so a theme tap does not reconcile every pre-mounted destination.
  */
+// Component that owns the React Navigation ThemeProvider and the Expo Router <Stack> definition.
 function ThemedNavigatorShell() {
   // Keep the root navigator, screen surface, and bottom menu on one visual
   // clock. Persistence is already deferred by the preference storage adapter,
   // so delaying the visible navigation theme only creates a light/dark flash.
   const navigationThemeMode = useThemeMode();
+  // Boolean shorthand: true if the navigator is currently in dark mode.
   const isDark = navigationThemeMode === 'dark';
+  // Pick the matching color token object (GLight for light mode, GDark for dark mode).
   const T = navigationThemeMode === 'light' ? GLight : GDark;
+  // Grab the translation helper `t` so stack header titles translate dynamically when language changes.
   const { t } = useTranslation();
+  // Grab the Expo Router instance so our custom header Back button can pop routes safely.
   const router = useRouter();
+  // Select the pre-built React Navigation theme object matching the current light/dark state.
   const navigationTheme = isDark ? DARK_NAVIGATION_THEME : LIGHT_NAVIGATION_THEME;
+  // Memoize screen options shared by Chart sub-pages so they open instantly over the kept-alive Chart tab.
   const chartPageScreenOptions = useMemo(() => ({
+    // Hide the built-in stack header because each Chart sub-page draws its own header.
     headerShown: false,
+    // Disable transition animation so opening/closing feels instant.
     animation: 'none',
+    // Keep the previous screen mounted underneath so popping back doesn't blank out Android views.
     presentation: 'containedTransparentModal',
+    // Do not freeze blurred screens in this flow so returning to the chart is immediate.
     freezeOnBlur: false,
+    // Fill the route container with the active theme's background color.
     contentStyle: { backgroundColor: T.bg },
   } as const), [T.bg]);
+  // Memoize screen options for History Filter and bulk-trade action routes.
   const historyFilterScreenOptions = useMemo(() => ({
+    // Hide the default stack header because these screens render their own custom top bars.
     headerShown: false,
+    // Open and close without transition animations for instant response.
     animation: 'none',
     // Keep the History tab attached behind this opaque route. Without a
     // retained previous screen, an animation-free Android pop can expose the
     // Activity and navigator backgrounds before the tab is reattached.
     presentation: 'containedTransparentModal',
+    // Disable swipe-back gestures so accidental horizontal drags on filter controls don't pop the screen.
     gestureEnabled: false,
+    // Paint the route background using the current theme background color.
     contentStyle: { backgroundColor: T.bg },
   } as const), [T.bg]);
+  // Screen options for sidebar detail routes that render their own full custom headers.
   const sidebarDetailScreenOptions = {
+    // Hide the Stack's default header bar.
     headerShown: false,
+    // Open and close immediately with no animation delay.
     animation: 'none',
+    // Keep the underlying tab screen mounted behind this modal layer.
     presentation: 'containedTransparentModal',
   } as const;
+  // Screen options for sidebar routes (like Accounts) that DO use the Stack's built-in header bar.
   const sidebarHeaderScreenOptions = {
+    // Open and close immediately with no slide animation.
     animation: 'none',
+    // Keep the underlying screen attached behind this route.
     presentation: 'containedTransparentModal',
   } as const;
+  // Store the current theme background color used by broker and login/registration flows.
   const brokerFlowBackground = T.bg;
+  // Screen options for Login, Brokers list, and Broker Detail routes.
   const brokerFlowScreenOptions = {
+    // Hide the default header because Login and Broker screens render custom headers.
     headerShown: false,
+    // Disable transition animations so retained launch covers hand off cleanly.
     animation: 'none',
+    // Keep previous screens attached underneath during modal-style presentation.
     presentation: 'containedTransparentModal',
+    // Prevent freezing while navigating within the broker authentication flow.
     freezeOnBlur: false,
+    // Match the active light/dark background color so no flash appears during transitions.
     contentStyle: { backgroundColor: brokerFlowBackground },
   } as const;
+  // Screen options for Demo Account registration routes ("/register-entry" and "/register").
   const registerScreenOptions = {
+    // Hide the default header bar because the registration screen draws its own "Demo Account" header.
     headerShown: false,
+    // Disable animations so our custom RegisterHandoffPreview cover controls the visual transition.
     animation: 'none',
+    // Keep underlying screens mounted underneath this route.
     presentation: 'containedTransparentModal',
+    // Disable iOS/Android swipe-back gestures so our custom Back handler coordinates launch covers cleanly.
     gestureEnabled: false,
+    // Keep underlying routes unfrozen for instant return to Broker Detail or Login.
     freezeOnBlur: false,
+    // Use the active theme background color on the route container.
     contentStyle: { backgroundColor: brokerFlowBackground },
   } as const;
+  // Memoized title option for the One Click Trading terms & conditions screen.
   const oneClickTermsScreenOptions = useMemo(() => ({ title: t('One Click Trading') }), [t]);
+  // Memoized title option for the Chart Colors customization screen.
   const colorsScreenOptions = useMemo(() => ({ title: t('Colors') }), [t]);
+  // Memoized options for the Accounts management screen (translated title + instant modal presentation).
   const accountsScreenOptions = useMemo(() => ({ title: t('Accounts'), ...sidebarHeaderScreenOptions }), [t]);
+  // Memoized title option for the Chart Schema & Colors settings screen.
   const chartsScreenOptions = useMemo(() => ({ title: t('Chart Schema & Colors') }), [t]);
+  // Memoized renderer for the custom left Back arrow shown on Stack screens that keep their header visible.
   const renderStackHeaderLeft = useCallback(() => {
+    // Define the Back tap action: pop one screen back if possible, otherwise go safely to "/".
     const action = () => safeRouterBack(router, '/');
+    // Return the touchable Back arrow container positioned on the left side of the header bar.
     return (
       <View style={{ width: 58, height: 40, alignItems: 'center', justifyContent: 'center', marginLeft: 12 }}>
+        {/* Use FastPressable with activateOnPressIn so the Back action triggers immediately on finger down. */}
         <FastPressable
           onPress={action}
           activateOnPressIn
@@ -173,79 +325,141 @@ function ThemedNavigatorShell() {
           hitSlop={15}
           style={{ padding: 4 }}
         >
+          {/* Draw a 24px left-pointing arrow colored with the current theme's primary text color. */}
           <Ionicons name="arrow-back" size={24} color={T.text} />
         </FastPressable>
       </View>
     );
   }, [T.text, router]);
+  // Memoized default screenOptions applied to every <Stack.Screen> unless overridden individually below.
   const stackScreenOptions = useMemo(() => ({
+    // Turn off default slide animations across the root stack for snappy screen changes.
     animation: 'none' as const,
+    // Keep underlying screens attached behind pushed routes to prevent blank flashes on back navigation.
     presentation: 'containedTransparentModal' as const,
+    // Use standard left-to-right horizontal direction when swipe gestures are enabled.
     gestureDirection: 'horizontal' as const,
+    // Keep background routes unfrozen at the root stack level for instant back transitions.
     freezeOnBlur: false,
+    // Paint visible stack headers with the current theme's background color.
     headerStyle: { backgroundColor: T.bg },
+    // Tint header text and icons with the current theme's primary text color.
     headerTintColor: T.text,
+    // Paint every screen's root background container with the current theme's background color.
     contentStyle: { backgroundColor: T.bg },
+    // Style stack header titles with a clean medium-weight 17px font.
     headerTitleStyle: { fontSize: 17, fontWeight: '500' as const },
+    // Center stack header titles horizontally on both iOS and Android.
     headerTitleAlign: 'center' as const,
+    // Use our custom low-latency Back button on the left side of visible stack headers.
     headerLeft: renderStackHeaderLeft,
   }), [T.bg, T.text, renderStackHeaderLeft]);
 
+  // Render the navigation ThemeProvider wrapping the root Expo Router Stack and all registered app screens.
   return (
       <ThemeProvider value={navigationTheme}>
+        {/* Root Stack navigator holding the main tab bar plus all full-screen modal/detail routes. */}
         <Stack screenOptions={stackScreenOptions}>
+          {/* Root "/" entry route (redirects immediately to "/quotes"). */}
           <Stack.Screen name='index' options={NO_HEADER_SCREEN_OPTIONS} />
+          {/* Main bottom-tab navigator group (Quotes, Chart, Trade, History, Settings). */}
           <Stack.Screen name='(tabs)' options={TABS_SCREEN_OPTIONS} />
+          {/* Symbol Properties / Contract Specification screen opened from Quotes. */}
           <Stack.Screen name='quotes/details' options={{ headerShown: false, animation: 'none' }} />
+          {/* Market Statistics screen (session OHLC, volume, high/low) opened from Quotes. */}
           <Stack.Screen name='quotes/market-statistics' options={{ headerShown: false, animation: 'none' }} />
+          {/* Full Order Ticket screen for placing market or pending trades. */}
           <Stack.Screen name='trade/order-ticket' options={{ headerShown: false, animation: 'none' }} />
+          {/* Dedicated Pending Order entry screen. */}
           <Stack.Screen name='trade/pending-order' options={NO_HEADER_NONE_ANIM_SCREEN_OPTIONS} />
+          {/* One Click Trading legal disclaimer & acceptance screen. */}
           <Stack.Screen name='trade/one-click-terms' options={oneClickTermsScreenOptions} />
+          {/* Close Position confirmation/partial-close screen. */}
           <Stack.Screen name='trade/close-position' options={{ headerShown: false, animation: 'none' }} />
+          {/* Close By (hedged opposite position closing) screen. */}
           <Stack.Screen name='trade/close-by' options={{ headerShown: false, animation: 'none' }} />
+          {/* Modify Stop Loss / Take Profit screen for open positions or pending orders. */}
           <Stack.Screen name='trade/modify-position' options={{ headerShown: false, animation: 'none' }} />
+          {/* Bulk Position Operations screen (Close All, Close Profitable, Close Losing, etc.). */}
           <Stack.Screen name='trade/bulk' options={historyFilterScreenOptions} />
+          {/* Bulk Pending Order Operations screen (Delete All Pending Orders, etc.). */}
           <Stack.Screen name='trade/pending-bulk' options={historyFilterScreenOptions} />
+          {/* Account Login screen for signing into an existing trading account. */}
           <Stack.Screen name='login' options={brokerFlowScreenOptions} />
+          {/* Fast handoff entry route for opening a new Demo trading account. */}
           <Stack.Screen name='register-entry' options={registerScreenOptions} />
+          {/* Direct Demo Account registration form route. */}
           <Stack.Screen name='register' options={registerScreenOptions} />
+          {/* Drawing Objects manager screen for the Chart tab. */}
           <Stack.Screen name='chart/objects' options={chartPageScreenOptions} />
+          {/* Main Chart Settings menu screen. */}
           <Stack.Screen name='chart/settings' options={chartPageScreenOptions} />
+          {/* Detailed Chart Preferences toggle screen. */}
           <Stack.Screen name='chart/preferences' options={chartPageScreenOptions} />
+          {/* Chart color preset schema selector (Green/Red, Black/White, Custom, etc.). */}
           <Stack.Screen name='chart/schema-colors' options={chartPageScreenOptions} />
+          {/* Individual candlestick/grid element color picker screen. */}
           <Stack.Screen name='chart/colors' options={colorsScreenOptions} />
+          {/* Chart Price Source selector (Bid vs. Last price). */}
           <Stack.Screen name='chart/price-source' options={chartPageScreenOptions} />
+          {/* Chart Open Order Mode configuration screen. */}
           <Stack.Screen name='chart/open-order-mode' options={chartPageScreenOptions} />
+          {/* Built-in trading Margin / Pip / Risk Calculator screen accessible from Chart. */}
           <Stack.Screen name='chart/calculator' options={chartPageScreenOptions} />
+          {/* Chart Analytics summary screen. */}
           <Stack.Screen name='chart/analytics' options={chartPageScreenOptions} />
+          {/* Technical Indicators list & picker screen for Chart. */}
           <Stack.Screen name='chart/indicators' options={chartPageScreenOptions} />
+          {/* Parameter configuration screen for adding or editing a specific technical indicator. */}
           <Stack.Screen name='chart/indicator-config' options={NO_HEADER_SCREEN_OPTIONS} />
+          {/* Line thickness/style picker for an indicator plot. */}
           <Stack.Screen name='chart/indicator-line-style' options={NO_HEADER_SCREEN_OPTIONS} />
+          {/* Horizontal overbought/oversold level editor for oscillator indicators. */}
           <Stack.Screen name='chart/indicator-level' options={NO_HEADER_SCREEN_OPTIONS} />
+          {/* Symbol Specification screen launched from the Chart toolbar/menu. */}
           <Stack.Screen name='chart/specification' options={chartPageScreenOptions} />
+          {/* Price Alerts creation and management screen launched from Chart. */}
           <Stack.Screen name='chart/alerts' options={chartPageScreenOptions} />
+          {/* Radial / Chart toolbar menu-order customization screen. */}
           <Stack.Screen name='chart/menu-order' options={chartPageScreenOptions} />
+          {/* History date-range filter and Closed Trade Net P/L breakdown route. */}
           <Stack.Screen name='history/filter' options={historyFilterScreenOptions} />
+          {/* Saved Trading Accounts list and switcher screen. */}
           <Stack.Screen name='settings/accounts' options={accountsScreenOptions} />
+          {/* Broker Directory search & selection screen ("Find Broker"). */}
           <Stack.Screen name='settings/brokers' options={brokerFlowScreenOptions} />
+          {/* Selected Broker Detail screen (Login to Existing Account / Open Demo Account). */}
           <Stack.Screen name='settings/broker-detail' options={brokerFlowScreenOptions} />
+          {/* Chart Schema & Colors settings route opened from Settings. */}
           <Stack.Screen name='settings/charts' options={chartsScreenOptions} />
+          {/* Economic Calendar screen showing upcoming macroeconomic news events. */}
           <Stack.Screen name='settings/economic-calendar' options={sidebarDetailScreenOptions} />
+          {/* Interface Settings screen (Theme, Language, Haptics, Navigation layout). */}
           <Stack.Screen name='settings/interface' options={sidebarDetailScreenOptions} />
+          {/* Terminal Journal log viewer screen showing account, trade, and connection events. */}
           <Stack.Screen name='settings/journal' options={sidebarDetailScreenOptions} />
+          {/* Built-in User Guide tutorial screen. */}
           <Stack.Screen name='settings/user-guide' options={sidebarDetailScreenOptions} />
+          {/* Help & FAQ support screen. */}
           <Stack.Screen name='settings/help' options={sidebarDetailScreenOptions} />
+          {/* Legal documents screen (Terms & Conditions, Privacy Policy, Disclaimers). */}
           <Stack.Screen name='settings/legal' options={sidebarDetailScreenOptions} />
+          {/* Account Deletion instructions & request screen (required for App Store / Play Store compliance). */}
           <Stack.Screen name='settings/account-deletion' options={sidebarDetailScreenOptions} />
+          {/* Contact Developer support screen. */}
           <Stack.Screen name='settings/contact-developer' options={sidebarDetailScreenOptions} />
+          {/* About RTX5 screen (app version, build info, legal links). */}
           <Stack.Screen name='settings/about' options={sidebarDetailScreenOptions} />
         </Stack>
       </ThemeProvider>
   );
 }
 
+// Wrapper that gives the SidebarDrawer immediate theme updates when open, or deferred ('retained') updates when closed.
 function SidebarDrawerThemeScope({ children }: { children: ReactNode }) {
+  // Subscribe only to whether the sidebar drawer is currently open on screen.
   const sidebarOpen = useUIState((s) => s.sidebarOpen);
+  // Provide 'immediate' theme priority while visible so toggling light/dark inside the drawer updates right away.
   return (
     <ThemeModeRenderPriorityContext.Provider value={sidebarOpen ? 'immediate' : 'retained'}>
       {children}
@@ -257,8 +471,11 @@ function SidebarDrawerThemeScope({ children }: { children: ReactNode }) {
 // final route, lift the boot logo anyway instead of stranding the user on it.
 const STARTUP_FIRST_SCREEN_FALLBACK_MS = 1200;
 
+// Helper that notifies the outer boot-logo overlay (installed by the entry file) that the real app UI is ready.
 const notifyBootLogoReady = () => {
+  // Look up the global callback registered by the app's startup entry wrapper.
   const notifyReady = (globalThis as Record<string, unknown>).__rtx5NotifyAppReady;
+  // Call it safely if it exists so the outer boot logo fades/lifts away.
   if (typeof notifyReady === 'function') {
     notifyReady();
   }
@@ -271,48 +488,69 @@ const notifyBootLogoReady = () => {
  * empty redirect hop while the tab screens were still mounting. Waiting for
  * the route to leave that hop means the logo is replaced by the app itself.
  */
+// Invisible helper component that watches the active route and lifts the boot logo once "/" redirects to a real screen.
 function StartupFirstScreenReveal() {
+  // Read the current URL pathname from Expo Router and check whether it has moved past the initial '/' redirect hop.
   const pathname = usePathname();
   const firstScreenCommitted = pathname !== '/';
+  // Ref ensuring we only trigger the boot-logo reveal once per app launch.
   const revealedRef = useRef(false);
 
+  // Effect that reveals the app after the first real screen paints (or after 1.2s as a safety fallback).
   useEffect(() => {
+    // Do nothing if we already lifted the boot logo earlier.
     if (revealedRef.current) {
       return undefined;
     }
+    // Inner callback that marks reveal complete, logs startup timing, and hides the boot logo overlay.
     const reveal = () => {
+      // Guard against running twice if both frame callback and fallback timer fire close together.
       if (revealedRef.current) {
         return;
       }
+      // Remember that the first screen has now been revealed.
       revealedRef.current = true;
+      // Record a diagnostic timestamp showing whether we revealed on a real route or via the fallback timer.
       logStartupDiagnostic('app.firstScreen.revealed', { firstScreenCommitted });
+      // Tell the outer startup boot logo overlay to lift away.
       notifyBootLogoReady();
     };
+    // Once we have arrived on a real screen (not '/'), wait one visual frame so it paints, then lift the logo.
     if (firstScreenCommitted) {
       return scheduleAfterVisualFrame(reveal);
     }
+    // If still on '/', set a 1.2-second fallback timer (and clear it on route change/unmount) so the user never gets stuck.
     const fallback = setTimeout(reveal, STARTUP_FIRST_SCREEN_FALLBACK_MS);
     return () => clearTimeout(fallback);
   }, [firstScreenCommitted]);
 
+  // Render no visible UI — this component only coordinates startup timing.
   return null;
 }
 
+// Memoized inner app layout containing the navigator stack, retained instant hosts, and slide-out sidebar drawer.
 const InnerLayout = memo(function InnerLayout() {
   // No theme subscription here — retained hosts must not re-render on every
   // light/dark press just because the navigator shell did.
   return (
     <>
+      {/* Coordinates lifting the startup boot logo as soon as the first real screen paints. */}
       <StartupFirstScreenReveal />
+      {/* Keeps the phone's top status bar icons synced with dark/light mode. */}
       <AppStatusBar />
+      {/* Listens for blown-account journal navigation triggers at the root level. */}
       <BlownAccountJournalNavigator />
+      {/* Renders the theme-aware Expo Router Stack with all screens. */}
       <ThemedNavigatorShell />
+      {/* Put all pre-mounted background hosts on 'retained' theme priority so toggling theme stays butter-smooth. */}
       <ThemeModeRenderPriorityContext.Provider value="retained">
+        {/* Coordinates idle background pre-warming of retained screen hosts. */}
         <RetainedRoutePrewarmProvider>
         {/* Root-level retained handoffs cover every native broker-flow route. */}
         <SidebarDestinationHost />
         {/* About row details (Privacy / Contact / Deletion) — above About host. */}
         <AboutDetailDestinationHost />
+        {/* Pre-mounted Brokers list host for zero-lag opening from Sidebar, Login, or Accounts. */}
         <BrokersLaunchHost />
         {/* Properties / Market Statistics — root-level so open/back covers the stack. */}
         <QuoteInfoLaunchHost />
@@ -322,14 +560,19 @@ const InnerLayout = memo(function InnerLayout() {
         <HistoryFilterHost />
         {/* Close / Close By / Modify — retained host (no stack push on open/back). */}
         <TradePositionActionHost />
+        {/* Chart toolbar/radial action host (Indicators, Objects, Alerts, Specification). */}
         <ChartActionLaunchHost />
         {/* Chart Preferences + nested config rows (sidebar-style instant open/back). */}
         <ChartSettingsHost />
+        {/* Nested Chart configuration sub-pages host (Colors, Calculator, Price Source, etc.). */}
         <ChartConfigDestinationHost />
         </RetainedRoutePrewarmProvider>
+        {/* Global accelerometer listener and modal for Shake-to-Report-Bug. */}
         <ShakeToReportBugHost />
+        {/* Manages guest-mode public market connection and broker picker prompts when logged out. */}
         <GuestFlowHost />
       </ThemeModeRenderPriorityContext.Provider>
+      {/* Slide-out left navigation drawer wrapped in its own open-aware theme priority scope. */}
       <SidebarDrawerThemeScope>
         <SidebarDrawer />
       </SidebarDrawerThemeScope>
@@ -337,41 +580,73 @@ const InnerLayout = memo(function InnerLayout() {
   );
 });
 
+// Import the central real-time WebSocket coordinator for broker trade/account feeds.
 import { brokerRealtimeService } from '../src/api/ws/BrokerRealtimeService';
+// Import the broker HTTP API client (used here to validate/refresh the access token when resuming from background).
 import { brokerApi } from '../src/api/brokerApi';
+// Import the account-updates WebSocket service so we can pause/resume it with app foreground state.
 import { accountWsService } from '../src/api/ws/accountSocket';
+// Import the live market quotes WebSocket service so we can pause/resume quote streams when backgrounded.
 import { wsService } from '../src/api/ws/socket';
+// Import the real-time candlestick chart WebSocket service so we can pause/resume candle streams when backgrounded.
 import { candlesWsService } from '../src/domain/candles/ws/candlesSocket';
+// Import the live account metrics store (balance, equity, margin, active MT5 login number).
 import { useLiveAccountState } from '../src/state/liveAccountState';
+// Import the open positions state store hook.
 import { usePositionsState } from '../src/state/positionsState';
+// Import helper that flushes buffered Terminal Journal log entries to disk before the app goes to sleep.
 import { flushTerminalJournalStorage } from '../src/state/terminalJournalState';
+// Import hook that checks for over-the-air (OTA) app updates on launch and prepares update modal props.
 import { useOtaUpdateOnLaunch } from '../src/utils/otaUpdates';
+// Import helper that loads saved candlestick chart history from disk into memory so the first Chart tab open is fast.
 import { hydratePersistedCandleCache } from '../src/domain/candles/state/persistedCandleCache';
+// Import background data-analyzer hook used by Chart analytics features.
 import { useDataAnalyzer } from '../src/features/chart/DataAnalyzer';
+// Import the modal popup UI that lets the user download/apply an available OTA update.
 import { OtaUpdateModal } from '../src/ui/components/OtaUpdateModal';
+// Import startup scheduling helpers that defer non-urgent work until after the first UI frame has painted.
 import { scheduleAfterFirstFrame, scheduleIdleWork } from '../src/utils/startupScheduler';
+// Import helper that runs a callback strictly after a visual frame has been painted on screen.
 import { scheduleAfterVisualFrame } from '../src/utils/afterVisualFrame';
+// Import the main authenticated bootstrap routine that fetches initial account details, positions, and orders.
 import { bootstrapApp } from '../src/services/bootstrapApp';
+// Import helper that starts fetching the public list of broker servers early during app boot.
 import { prefetchBrokerServers } from '../src/query/broker';
+// Import the map of icon fonts (Ionicons, etc.) pre-warmed at app boot.
 import { STARTUP_ICON_FONTS } from '../src/services/startupWarmup';
+// Import global error handler installer and structured startup timing logger.
 import { installGlobalStartupErrorHandlers, logStartupDiagnostic } from '../src/utils/startupDiagnostics';
+// Import atomic session restore function that reads encrypted credentials from SecureStore at launch.
 import { restoreBrokerSession } from '../src/services/brokerSessionCoordinator';
+// Import factory that builds a state machine to safely re-validate tokens and reconnect sockets on app resume.
 import { createForegroundSessionRecovery } from '../src/services/foregroundSessionRecovery';
+// Import active-session helpers that track which broker/account session is currently signed in and prevent stale writes.
 import {
+  // Captures an immutable snapshot of the currently active broker session (if signed in).
   captureActiveBrokerSession,
+  // Extracts the unique identity (brokerId + accountLogin + epoch) for a captured session.
   getActiveBrokerSessionIdentity,
+  // Builds a provenance token used by bootstrap requests to ensure responses still belong to the current session.
   getActiveBrokerSessionProvenance,
+  // Checks whether a previously captured session identity is still the active session right now.
   isActiveBrokerSessionCurrent,
+  // Subscribes to session switches/logouts so sockets can suspend cleanly during account transitions.
   subscribeActiveBrokerSession,
 } from '../src/state/activeBrokerSession';
+// Import redaction helper that strips tokens/passwords from error objects before logging them to the console.
 import { redactDiagnosticValue } from '../src/utils/securityRedaction';
 
+// Register global unhandled-exception and unhandled-promise-rejection diagnostic listeners once when module loads.
 installGlobalStartupErrorHandlers();
 
+// Module-level flag remembering whether the initial SecureStore session restore already finished in this JS runtime.
 let initialSessionRestoreDone = false;
 
+// Top-level Expo Router layout component wrapping providers, startup splash gating, lifecycle hooks, and OTA modal.
 function RootLayout() {
+  // Check for over-the-air updates at launch and get the state/handlers needed by <OtaUpdateModal>.
   const otaUpdatePrompt = useOtaUpdateOnLaunch();
+  // Activate background chart data analysis subscriptions.
   useDataAnalyzer();
 
   // The boot entry already started loading this exact map (startStartupWarmup),
@@ -383,10 +658,15 @@ function RootLayout() {
   // is gated on it below — without this the native splash would never hide.
   const fontsReady = fontsLoaded || !!fontError;
 
+  // True once saved user preferences (theme, language, login state) have finished loading from storage.
   const hasHydrated = useUserPreferences((s) => s.hasHydrated);
+  // True when the user currently has an authenticated trading session.
   const isLoggedIn = useUserPreferences((s) => s.isLoggedIn);
+  // Read the active trading account login ID (e.g. "100234"), or undefined when logged out.
   const accountLogin = useUserPreferences((s) => s.accountDetails?.id);
+  // Track whether the startup SecureStore broker session restore has completed (initialized from module flag).
   const [sessionRestoreComplete, setSessionRestoreComplete] = useState(() => initialSessionRestoreDone);
+  // Ref guard ensuring we only kick off restoreBrokerSession() once per startup.
   const sessionRestoreStartedRef = useRef(initialSessionRestoreDone);
 
   // Immediately dismiss the static OS / Expo Go launch screen once React Native
@@ -395,34 +675,47 @@ function RootLayout() {
     void SplashScreen.hideAsync().catch(() => undefined);
   }, []);
 
+  // Kick off prefetching the public broker directory in parallel while fonts and SecureStore finish loading.
   useEffect(() => {
     // This anonymous directory is needed by both restore validation and the
     // first broker picker. Share its request while secure storage/fonts load.
     void prefetchBrokerServers().catch(() => undefined);
   }, []);
 
+  // Save buffered Terminal Journal logs to storage whenever the app leaves the foreground or unmounts.
   useEffect(() => {
+    // Listen for OS app-state changes ('active', 'background', 'inactive').
     const subscription = AppState.addEventListener('change', state => {
+      // Whenever the app is no longer active in the foreground, flush pending journal logs to disk.
       if (state !== 'active') void flushTerminalJournalStorage();
     });
+    // On unmount, remove the AppState listener and perform one final journal flush.
     return () => { subscription.remove(); void flushTerminalJournalStorage(); };
   }, []);
 
+  // Restore the user's encrypted broker session from SecureStore as soon as userPreferences have hydrated.
   useEffect(() => {
+    // Wait until preferences finish hydrating, and never run this startup restore twice.
     if (!hasHydrated || sessionRestoreStartedRef.current) {
       return;
     }
+    // Mark session restore started so re-renders cannot trigger a second concurrent restore.
     sessionRestoreStartedRef.current = true;
+    // Local cancellation flag in case RootLayout unmounts while async restore is still running.
     let cancelled = false;
+    // Log diagnostic event marking the start of atomic session restore.
     logStartupDiagnostic('auth.atomicRestore.started', {});
+    // Read and validate stored credentials/endpoints from SecureStore and commit them to runtime session state.
     void restoreBrokerSession()
       .then((result) => {
+        // Log diagnostic outcome ('restored', 'logged-out', etc.) when restore succeeds cleanly.
         logStartupDiagnostic('auth.atomicRestore.completed', { status: result.status });
       })
       .catch((error) => {
         // The coordinator advances the epoch and clears runtime state before a
         // restore can fail. Keep startup fail-closed and show the login shell.
         useUserPreferences.getState().logout();
+        // Log the redacted error safely without leaking tokens or credentials.
         console.error(
           '[Session] Secure broker session restore failed',
           redactDiagnosticValue(error),
@@ -430,17 +723,20 @@ function RootLayout() {
       })
       .finally(() => {
         // No minimum logo time. The boot logo is already on screen from the
-        // entry overlay, so holding back a finished restore only delays the app.
+        // entry overlay, so holding back a finished restore only delays the app;
+        // mark restore done and reveal the main app layout if still mounted.
         initialSessionRestoreDone = true;
         if (!cancelled) {
           setSessionRestoreComplete(true);
         }
       });
+    // Mark cancelled if RootLayout unmounts before restore finishes.
     return () => {
       cancelled = true;
     };
   }, [hasHydrated]);
 
+  // Log a one-time diagnostic snapshot when RootLayout first mounts.
   useEffect(() => {
     logStartupDiagnostic('root.mounted', {
       hasHydrated,
@@ -451,12 +747,16 @@ function RootLayout() {
     });
   }, []);
 
+  // Once both preferences and session restore are done, warm up the saved candlestick cache right after first frame.
   useEffect(() => {
+    // If either preferences or session restore is still pending, log waiting status and wait.
     if (!hasHydrated || !sessionRestoreComplete) {
       logStartupDiagnostic('storage.restore.waiting', { store: 'userPreferences' });
       return;
     }
+    // Read the user's last-viewed chart symbol (e.g. "EURUSD") and timeframe (e.g. "M15") from preferences.
     const { chartSymbol, chartTimeframe } = useUserPreferences.getState();
+    // Log that storage restore is complete along with initial chart settings.
     logStartupDiagnostic('storage.restore.completed', {
       store: 'userPreferences',
       isLoggedIn,
@@ -464,43 +764,57 @@ function RootLayout() {
       chartSymbol,
       chartTimeframe,
     });
+    // Track whether this effect was cleaned up before the scheduled frame callback ran.
     let cancelled = false;
 
     // Restore cached chart history immediately after session restore so the
     // first Chart visit can paint without waiting for idle (was 1.5s+).
     const cancelCacheHydration = scheduleAfterFirstFrame(() => {
+      // Only hydrate the candle cache if the effect has not been cleaned up.
       if (!cancelled) {
         logStartupDiagnostic('trading.candleCache.restore.started', {
           chartSymbol,
           chartTimeframe,
         });
+        // Load persisted candles for the active symbol and timeframe into memory.
         void hydratePersistedCandleCache(chartSymbol, chartTimeframe);
       }
     });
+    // Cancel scheduled cache hydration if dependencies change or component unmounts.
     return () => {
       cancelled = true;
       cancelCacheHydration();
     };
   }, [hasHydrated, sessionRestoreComplete]);
 
+  // Manage background socket suspension and foreground/network session recovery while logged in.
   useEffect(() => {
+    // Only run foreground recovery when startup restore is finished and the user is signed in.
     if (!sessionRestoreComplete || !isLoggedIn) return;
 
+    // Create a coordinator that validates tokens, resumes WebSockets, and refreshes account data on wake-up.
     const recovery = createForegroundSessionRecovery({
+      // Capture the identity of whichever broker account session is currently active.
       captureIdentity: () => {
         const capture = captureActiveBrokerSession();
         return capture ? getActiveBrokerSessionIdentity(capture.session) : undefined;
       },
+      // Verify that the session being recovered hasn't been logged out or switched mid-flight.
       isCurrent: (identity) => isActiveBrokerSessionCurrent(identity),
+      // Check whether the app is currently visible in the foreground.
       isForeground: () => AppState.currentState === 'active',
+      // Ensure we have a valid (non-expired) access token, refreshing it if needed before reconnecting sockets.
       validate: () => brokerApi.getValidAccessToken(false),
+      // Resume all four real-time WebSocket services once the session token is confirmed valid.
       resume: () => {
         brokerRealtimeService.resume();
         accountWsService.resume();
         candlesWsService.resume();
         wsService.resume();
       },
+      // Re-fetch fresh account balances, open positions, and orders for the recovered account.
       refresh: (identity) => bootstrapApp({ accountLogin: identity.accountLogin }),
+      // In development builds, log transient recovery errors (the coordinator retries automatically).
       onError: (error) => {
         if (typeof __DEV__ !== 'undefined' && __DEV__) {
           console.log('[Lifecycle] Broker session recovery will retry:', redactDiagnosticValue(error));
@@ -508,6 +822,7 @@ function RootLayout() {
       },
     });
 
+    // Helper that pauses recovery work and suspends all live WebSockets while backgrounded or switching accounts.
     const suspendSocketDemand = () => {
       recovery.suspend();
       brokerRealtimeService.suspend();
@@ -516,28 +831,35 @@ function RootLayout() {
       wsService.suspend();
     };
 
+    // Apply the right initial state immediately based on whether the app is currently backgrounded or active.
     if (AppState.currentState !== 'active') {
       suspendSocketDemand();
     } else {
       recovery.request();
     }
 
+    // Listen for OS foreground/background transitions to pause or recover live connections automatically.
     const subscription = AppState.addEventListener('change', (nextState) => {
+      // When moving to background or inactive state, suspend sockets to save battery and bandwidth.
       if (nextState !== 'active') {
         suspendSocketDemand();
         return;
       }
+      // When returning to active foreground state, trigger token check + socket resume + data refresh.
       recovery.request();
     });
 
+    // Listen for network connectivity changes so reconnecting to Wi-Fi/cellular triggers session recovery.
     const unsubscribeNetwork = NetInfo.addEventListener((state) => {
       if (state.isConnected === true && state.isInternetReachable !== false) recovery.request();
     });
+    // Listen for account transitions (switching accounts) so old sockets suspend before the new session recovers.
     const unsubscribeSession = subscribeActiveBrokerSession((event) => {
       if (event.type === 'transition') suspendSocketDemand();
       else recovery.request();
     });
 
+    // Clean up timers and event listeners when logging out or unmounting.
     return () => {
       recovery.dispose();
       subscription.remove();
@@ -546,37 +868,52 @@ function RootLayout() {
     };
   }, [sessionRestoreComplete, isLoggedIn]);
 
+  // Connect real-time trading services and bootstrap initial account dashboard data after login/restore.
   useEffect(() => {
+    // Wait until the initial startup session restore has finished.
     if (!sessionRestoreComplete) {
       return;
     }
+    // When logged in, connect WebSockets and load positions + account summary after the first visual frame paints.
     if (isLoggedIn) {
       logStartupDiagnostic('auth.restore.started', {
         hasAccountDetails: Boolean(accountLogin),
         accountLoginPresent: Boolean(accountLogin),
       });
+      // Cancellation flag so stale async work stops if the user logs out or switches accounts quickly.
       let cancelled = false;
+      // Capture the active broker session snapshot right now.
       const capture = captureActiveBrokerSession();
+      // Bail out if there is no active session snapshot available.
       if (!capture) return;
+      // Extract the session identity so we can verify it is still current when the frame callback runs.
       const identity = getActiveBrokerSessionIdentity(capture.session);
 
+      // Async helper that aborts if accountLogin is missing or stale, otherwise connects sockets and runs bootstrapApp.
       const bootAccountData = async () => {
         if (!accountLogin || !isActiveBrokerSessionCurrent(identity)) return;
 
+        // Read the string and numeric forms of the trading account login ID.
         const mt5Login = capture.session.accountLogin;
         const mt5LoginNumber = Number(mt5Login);
 
+        // Stop if this effect was cleaned up before execution reached here.
         if (cancelled) return;
+        // Verify that the login ID is a positive finite number before seeding live account metrics.
         if (mt5Login && Number.isFinite(mt5LoginNumber) && mt5LoginNumber > 0) {
           logStartupDiagnostic('trading.bootstrap.started', {
             accountLoginPresent: true,
           });
+          // Seed the live account store with the numeric login ID right away.
           useLiveAccountState.getState().updateMetrics({ login: mt5LoginNumber });
+          // Open real-time broker WebSocket streams for quotes, positions, and account updates.
           brokerRealtimeService.connect();
+          // Fetch initial account details, open positions, and orders (deduplicated if login screen already started it).
           void bootstrapApp({
             accountLogin: mt5Login,
             expectedProvenance: getActiveBrokerSessionProvenance(capture.session),
           }).catch((error) => {
+            // Log redacted bootstrap failure if we haven't already unmounted or switched sessions.
             if (!cancelled) {
               console.error(
                 '[Bootstrap] Initial dashboard load failed:',
@@ -595,15 +932,18 @@ function RootLayout() {
       // reads/socket setup compete with the Login handoff. Intent hydration
       // remains owned by the auth flow and joins the same bootstrap request.
       const cancelBootstrap = scheduleAfterVisualFrame(() => { void bootAccountData(); });
+      // Cancel scheduled bootstrap work if dependencies change or the user logs out.
       return () => {
         cancelled = true;
         cancelBootstrap();
       };
     } else {
+      // When logged out, cleanly disconnect authenticated broker real-time WebSockets.
       brokerRealtimeService.disconnect();
     }
   }, [sessionRestoreComplete, isLoggedIn, accountLogin]);
 
+  // Hide the native OS splash screen as soon as preferences, session restore, and icon fonts are all ready.
   useEffect(() => {
     if (hasHydrated && sessionRestoreComplete && fontsReady) {
       // SafeAreaProvider already has initialWindowMetrics. Drop the native
@@ -620,6 +960,7 @@ function RootLayout() {
   // hydration or font loading wedges on some unexpected path. Reveals the
   // branded StartupLogoScreen rather than a frozen splash that looks like a crash.
   useEffect(() => {
+    // Force-hide both the native OS splash and the boot logo overlay if startup somehow takes longer than 8 seconds.
     const fallback = setTimeout(() => {
       void SplashScreen.hideAsync();
       const notifyReady = (globalThis as Record<string, unknown>).__rtx5NotifyAppReady;
@@ -627,6 +968,7 @@ function RootLayout() {
         notifyReady();
       }
     }, 8000);
+    // Clear the 8-second emergency timer when RootLayout unmounts.
     return () => clearTimeout(fallback);
   }, []);
 
@@ -635,8 +977,11 @@ function RootLayout() {
   // which used to unmount the install modal so users could never recover.
   return (
     <>
+      {/* Catch UI crashes inside ErrorBoundary while keeping OtaUpdateModal mounted right outside it for recovery updates. */}
       <ErrorBoundary>
+        {/* Provide React Query, SafeArea, GestureHandler, and global state contexts to the app tree. */}
         <AppProviders>
+          {/* Once preferences, session restore, and fonts are ready, render InnerLayout; until then show StartupLogoScreen. */}
           {hasHydrated && sessionRestoreComplete && fontsReady ? <InnerLayout /> : <StartupLogoScreen />}
         </AppProviders>
       </ErrorBoundary>
@@ -645,5 +990,6 @@ function RootLayout() {
   );
 }
 
+// Wrap RootLayout with Sentry crash/performance monitoring and export it as Expo Router's root component.
 export default wrapWithSentry(RootLayout);
 

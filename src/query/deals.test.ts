@@ -1,3 +1,11 @@
+// ============================================================================
+// FILE: src/query/deals.test.ts
+// PURPOSE: Unit tests for deal history query key construction, source
+//          deduplication (`mergeDealHistorySources`), time-range filtering
+//          across Unix seconds/ms/microseconds/nanoseconds, and narrow
+//          unsupported-range fallback detection (`shouldRetryDealsWithoutRange`).
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
@@ -9,6 +17,7 @@ import {
   shouldRetryDealsWithoutRange,
 } from './dealsHistory';
 
+// Factory helper that builds a complete `Deal` object with sensible defaults and caller overrides.
 function makeDeal(overrides: Partial<Deal>): Deal {
   return {
     ticket: 1,
@@ -31,6 +40,7 @@ function makeDeal(overrides: Partial<Deal>): Deal {
   };
 }
 
+// Verify `buildAccountDealsQueryKey` embeds `cacheNamespace`, `login`, `from`, and `to` in order.
 test('account deals query key is scoped by active epoch and login', () => {
   assert.deepEqual(buildAccountDealsQueryKey('broker-a:200082:7', 200082, 1_700_000_000, 1_700_086_400), [
     'accountDeals',
@@ -46,6 +56,7 @@ test('account deals query key is scoped by active epoch and login', () => {
   );
 });
 
+// Verify `mergeDealHistorySources` keeps primary `accountDeals` first and only appends unseen tickets from `loginDeals`.
 test('mergeDealHistorySources preserves account deals and appends demo login fallback deals', () => {
   const accountDeal = makeDeal({ ticket: 10, position_ticket: 100, price: 30000 });
   const duplicateLoginDeal = makeDeal({ ticket: 10, position_ticket: 100, price: 29999 });
@@ -58,6 +69,7 @@ test('mergeDealHistorySources preserves account deals and appends demo login fal
   assert.equal(merged[1].ticket, 11, 'login-scoped demo fallback deal is preserved');
 });
 
+// Verify `filterDealsByTimeRange` uses inclusive lower bound `from` and exclusive upper bound `to`.
 test('filterDealsByTimeRange applies the selected history window to fallback deals', () => {
   const outside = makeDeal({ ticket: 20, time: 1_699_999_999 });
   const insideSeconds = makeDeal({ ticket: 21, time: 1_700_000_100 });
@@ -73,6 +85,7 @@ test('filterDealsByTimeRange applies the selected history window to fallback dea
   assert.deepEqual(filtered.map((deal) => deal.ticket), [21, 22]);
 });
 
+// Verify `shouldRetryDealsWithoutRange` only returns true for 400/422 errors that explicitly complain about `from`/`to`/range parameters.
 test('range fallback is limited to explicit unsupported-parameter responses', () => {
   assert.equal(shouldRetryDealsWithoutRange({
     status: 422,
@@ -87,6 +100,7 @@ test('range fallback is limited to explicit unsupported-parameter responses', ()
   assert.equal(shouldRetryDealsWithoutRange(new Error('Network request timed out')), false);
 });
 
+// Verify that deals occurring on the final second of a selected day are retained regardless of timestamp unit (s, ms, us, ns).
 test('deal filtering includes the final second of the selected day in every timestamp unit', () => {
   const fromMs = Date.parse('2026-10-09T00:00:00Z');
   const toMs = fromMs + 86_400_000 - 1;

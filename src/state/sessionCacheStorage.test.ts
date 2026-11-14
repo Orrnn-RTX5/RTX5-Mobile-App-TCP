@@ -1,6 +1,19 @@
+// ============================================================================
+// FILE: src/state/sessionCacheStorage.test.ts
+//
+// WHAT THIS FILE DOES:
+// Unit tests for `selectObsoleteSessionCacheKeys`, `pruneObsoleteSessionCaches`,
+// and `isAsyncStorageCapacityError`, verifying that disposable session-scoped
+// candle and open-position caches are safely pruned without touching permanent
+// stores or races when a new session activates mid-enumeration.
+// ============================================================================
+
+// Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+// Import the test runner from Node's built-in test module.
 import test from 'node:test';
 
+// Import the session cache constants and pruning/error helpers under test.
 import {
   CANDLE_SESSION_CACHE_STORAGE_PREFIX,
   OPEN_POSITIONS_SESSION_CACHE_STORAGE_PREFIX,
@@ -9,9 +22,11 @@ import {
   selectObsoleteSessionCacheKeys,
 } from './sessionCacheStorage';
 
+// Helper that formats a session cache key from a prefix and namespace.
 const cacheKey = (prefix: string, namespace: string) =>
   `${prefix}:${encodeURIComponent(namespace)}`;
 
+// Helper that creates an externally controllable Promise (`deferred`) for async race tests.
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason: unknown) => void;
@@ -19,6 +34,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+// Test 1: Only stale candle and open-position cache keys are selected; active session keys and non-cache keys are preserved.
 test('cache pruning selects stale candle and position namespaces only', () => {
   const currentNamespace = 'achiever-financials:200002:new-session:7';
   const staleNamespace = 'gta:100001:old-session:3';
@@ -46,6 +62,7 @@ test('cache pruning selects stale candle and position namespaces only', () => {
   );
 });
 
+// Test 2: When no active namespace is preserved (logged out), all disposable session cache keys are selected.
 test('cache pruning without an active namespace selects every disposable session cache', () => {
   const keys = [
     cacheKey(CANDLE_SESSION_CACHE_STORAGE_PREFIX, 'broker-a:1:first'),
@@ -56,6 +73,7 @@ test('cache pruning without an active namespace selects every disposable session
   assert.deepEqual(selectObsoleteSessionCacheKeys(keys), keys);
 });
 
+// Test 3: Resolving the active namespace via a getter callback after `getAllKeys()` preserves a session activated while enumeration was pending.
 test('background pruning preserves the session activated while storage enumeration was pending', async () => {
   const enumeration = deferred<readonly string[]>();
   const oldNamespace = 'broker-a:1:old-session';
@@ -72,13 +90,16 @@ test('background pruning preserves the session activated while storage enumerati
     multiRemove: async keys => { removed = keys; },
   });
 
+  // Switch active namespace while `getAllKeys()` is still in flight.
   currentNamespace = newNamespace;
   enumeration.resolve([oldKey, ...currentKeys, 'savedAccounts']);
 
+  // Confirm only `oldKey` was removed and `currentKeys` were preserved.
   assert.equal(await pruning, 1);
   assert.deepEqual(removed, [oldKey]);
 });
 
+// Test 4: Pruning started while logged out (`null` namespace) still preserves an account that logs in before `getAllKeys()` resolves.
 test('background pruning started while logged out preserves a newly logged-in account', async () => {
   const enumeration = deferred<readonly string[]>();
   let currentNamespace: string | null = null;
@@ -97,6 +118,7 @@ test('background pruning started while logged out preserves a newly logged-in ac
   assert.deepEqual(removed, [oldKey]);
 });
 
+// Test 5: A future session activated while `multiRemove` is executing uses a fresh namespace that was never in the obsolete key snapshot.
 test('an account activated after deletion is queued keeps its new cache namespace', async () => {
   const deletion = deferred<void>();
   const oldKey = cacheKey(CANDLE_SESSION_CACHE_STORAGE_PREFIX, 'broker:1:old');
@@ -121,6 +143,7 @@ test('an account activated after deletion is queued keeps its new cache namespac
   assert.deepEqual([...stored], [activeKey, 'rtx5-user-preferences-v2', futureKey]);
 });
 
+// Test 6: Logging out while `getAllKeys()` is pending causes the prior session's cache key to be treated as obsolete and deleted.
 test('logout during enumeration makes all old session caches disposable', async () => {
   const enumeration = deferred<readonly string[]>();
   let currentNamespace: string | null = 'broker:1:active';
@@ -138,6 +161,7 @@ test('logout during enumeration makes all old session caches disposable', async 
   assert.deepEqual(removed, [oldKey]);
 });
 
+// Test 7: If `multiRemove` fails, only obsolete keys were targeted and the error propagates to the caller.
 test('failed cache deletion excludes active caches and reports the storage failure', async () => {
   const currentNamespace = 'broker:1:active';
   const currentKey = cacheKey(CANDLE_SESSION_CACHE_STORAGE_PREFIX, currentNamespace);
@@ -152,6 +176,7 @@ test('failed cache deletion excludes active caches and reports the storage failu
   assert.deepEqual(attempted, [oldKey]);
 });
 
+// Test 8: If `getAllKeys()` fails, `multiRemove` is never called and the error propagates.
 test('failed enumeration does not attempt any cache removal', async () => {
   const failure = new Error('cache storage is unavailable');
   let removalAttempted = false;
@@ -162,6 +187,7 @@ test('failed enumeration does not attempt any cache removal', async () => {
   assert.equal(removalAttempted, false);
 });
 
+// Test 9: `isAsyncStorageCapacityError` detects SQLite full errors (`SQLITE_FULL`, `code 13`, `database is full`) and ignores unrelated errors.
 test('AsyncStorage capacity errors are recognized without treating generic failures as full storage', () => {
   assert.equal(
     isAsyncStorageCapacityError(new Error('database or disk is full (code 13 SQLITE_FULL)')),

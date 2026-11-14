@@ -59,37 +59,62 @@ import type { ModifyPositionRequest } from './modifyPositionWire';
  *
  * "Raw" means: exactly as the server sends it, before the app changes anything.
  */
+// Shape of a single open position returned by the gateway.
 export interface Position {
-  ticket: number; // Unique id number of this trade, given by the broker.
-  account_login: number; // Trading account number that owns this trade.
-  symbol: string; // What is traded, for example "EURUSD" or "XAUUSD".
-  side: 'buy' | 'sell'; // Direction of the trade: bought or sold.
-  volume: number; // Size of the trade in lots (for example 0.10).
-  price_open: number; // Price at which the trade was opened.
-  price_current: number; // Latest market price for this trade.
-  price_sl?: number | null; // Stop Loss price. Missing or null = no Stop Loss.
-  price_tp?: number | null; // Take Profit price. Missing or null = no Take Profit.
-  profit: number; // Profit (plus) or loss (minus) right now, in account money.
-  swap: number; // Overnight interest charged or paid for holding the trade.
+  // Unique id number of this trade, given by the broker.
+  ticket: number;
+  // Trading account number that owns this trade.
+  account_login: number;
+  // What is traded, for example "EURUSD" or "XAUUSD".
+  symbol: string;
+  // Direction of the trade: bought (`'buy'`) or sold (`'sell'`).
+  side: 'buy' | 'sell';
+  // Size of the trade in lots (for example 0.10).
+  volume: number;
+  // Price at which the trade was opened.
+  price_open: number;
+  // Latest market price for this trade.
+  price_current: number;
+  // Stop Loss price. Missing or null = no Stop Loss.
+  price_sl?: number | null;
+  // Take Profit price. Missing or null = no Take Profit.
+  price_tp?: number | null;
+  // Profit (plus) or loss (minus) right now, in account money.
+  profit: number;
+  // Overnight interest charged or paid for holding the trade.
+  swap: number;
   /** Broker fee for this trade. Not sent by the v3 gateway; a missing value means 0. */
+  // Optional broker commission charged on the trade.
   commission?: number;
-  comment?: string; // Free text note attached to the trade.
-  time_create: number; // When the trade was opened (Unix time from the server).
-  time_update: number; // When the trade was last changed (Unix time from the server).
-  trailing_stop?: number; // Trailing stop value (a Stop Loss that follows the price), if set.
-  trailing_step?: number; // Step used when the trailing stop moves, if set.
-  magic?: number; // "Magic number": an id a trading robot puts on its own trades.
+  // Free text note attached to the trade.
+  comment?: string;
+  // When the trade was opened (Unix time from the server).
+  time_create: number;
+  // When the trade was last changed (Unix time from the server).
+  time_update: number;
+  // Trailing stop value (a Stop Loss that follows the price), if set.
+  trailing_stop?: number;
+  // Step used when the trailing stop moves, if set.
+  trailing_step?: number;
+  // "Magic number": an id a trading robot puts on its own trades.
+  magic?: number;
   /**
    * v3 optimistic-concurrency counter (string). Informational only.
    *
    * Simple words: a counter the server raises each time the trade changes.
    * The app only keeps it; it does not make any decision with it.
    */
+  // Optional version counter updated by the server whenever the position changes.
   state_version?: string | number;
-  margin?: number; // Money the broker keeps locked to hold this trade open.
-  contract_size?: number; // How many units are in 1 lot (for example 100000).
-  bid?: number; // Current price at which the symbol can be SOLD.
-  ask?: number; // Current price at which the symbol can be BOUGHT.
+  // Money the broker keeps locked to hold this trade open.
+  margin?: number;
+  // How many units are in 1 lot (for example 100000).
+  contract_size?: number;
+  // Current price at which the symbol can be SOLD.
+  bid?: number;
+  // Current price at which the symbol can be BOUGHT.
+  ask?: number;
+// End of `Position` interface.
 }
 
 // ---------------------------------------------------------------------------
@@ -103,27 +128,49 @@ export interface Position {
  * Simple words: almost the same as `Position`, plus the fields that only make
  * sense after a trade is finished (`price_close`, `time_close`).
  */
+// Shape of a single closed trade returned by the position history endpoint.
 export interface ClosedPosition {
-  ticket: number; // Unique id number of the finished trade.
-  account_login: number; // Trading account number that owned the trade.
-  symbol: string; // What was traded, for example "EURUSD".
-  side: 'buy' | 'sell'; // Direction of the trade: bought or sold.
-  volume: number; // Size of the trade in lots.
-  price_open: number; // Price at which the trade was opened.
-  price_close?: number; // Price at which the trade was closed.
-  price_current?: number; // Market price stored with the record, when the server sends it.
-  price_sl?: number | null; // Stop Loss price the trade had. Missing or null = none.
-  price_tp?: number | null; // Take Profit price the trade had. Missing or null = none.
-  profit: number; // Final profit (plus) or loss (minus) of the trade.
-  swap: number; // Overnight interest charged or paid while the trade was open.
-  commission?: number; // Broker fee for the trade.
-  comment?: string; // Free text note attached to the trade.
-  time_create: number; // When the trade was opened (Unix time).
-  time_update: number; // When the trade was last changed (Unix time).
-  time_close?: number; // When the trade was closed (Unix time).
-  trailing_stop?: number; // Trailing stop value the trade had, if any.
-  trailing_step?: number; // Trailing stop step the trade had, if any.
-  magic?: number; // "Magic number": an id a trading robot puts on its own trades.
+  // Unique id number of the finished trade.
+  ticket: number;
+  // Trading account number that owned the trade.
+  account_login: number;
+  // What was traded, for example "EURUSD".
+  symbol: string;
+  // Direction of the trade: bought (`'buy'`) or sold (`'sell'`).
+  side: 'buy' | 'sell';
+  // Size of the trade in lots.
+  volume: number;
+  // Price at which the trade was opened.
+  price_open: number;
+  // Price at which the trade was closed.
+  price_close?: number;
+  // Market price stored with the record, when the server sends it.
+  price_current?: number;
+  // Stop Loss price the trade had. Missing or null = none.
+  price_sl?: number | null;
+  // Take Profit price the trade had. Missing or null = none.
+  price_tp?: number | null;
+  // Final profit (plus) or loss (minus) of the trade.
+  profit: number;
+  // Overnight interest charged or paid while the trade was open.
+  swap: number;
+  // Broker fee for the trade.
+  commission?: number;
+  // Free text note attached to the trade.
+  comment?: string;
+  // When the trade was opened (Unix time).
+  time_create: number;
+  // When the trade was last changed (Unix time).
+  time_update: number;
+  // When the trade was closed (Unix time).
+  time_close?: number;
+  // Trailing stop value the trade had, if any.
+  trailing_stop?: number;
+  // Trailing stop step the trade had, if any.
+  trailing_step?: number;
+  // "Magic number": an id a trading robot puts on its own trades.
+  magic?: number;
+// End of `ClosedPosition` interface.
 }
 
 // ---------------------------------------------------------------------------
@@ -139,19 +186,32 @@ export interface ClosedPosition {
  * close a trade. Almost every field is optional, because different server
  * versions send different sets of fields.
  */
+// Shape of the normalized response returned after closing (or partially closing) a position.
 export interface ClosePositionResponse {
-  partial?: boolean; // true = only a PART of the trade was closed.
-  price_close?: number; // Price at which the trade was closed.
-  price_open?: number; // Price at which the trade had been opened.
-  profit?: number; // Profit or loss made by this close.
-  side?: string; // Direction of the trade ("buy" or "sell").
-  status?: string; // Result text, normally "closed" or "partial_closed".
-  swap?: number; // Overnight interest of the trade.
-  symbol?: string; // What was traded, for example "EURUSD".
-  ticket?: number; // Id number of the trade that was closed.
-  time?: number; // When the close happened (Unix time).
-  volume_closed?: number; // How many lots were closed by this action.
-  volume_total?: number; // Total size of the trade in lots, as reported by the server.
+  // `true` = only a PART of the trade was closed; `false` = full close.
+  partial?: boolean;
+  // Price at which the trade was closed.
+  price_close?: number;
+  // Price at which the trade had been opened.
+  price_open?: number;
+  // Profit or loss made by this close.
+  profit?: number;
+  // Direction of the trade ("buy" or "sell").
+  side?: string;
+  // Result text, normally "closed" or "partial_closed".
+  status?: string;
+  // Overnight interest of the trade.
+  swap?: number;
+  // What was traded, for example "EURUSD".
+  symbol?: string;
+  // Id number of the trade that was closed.
+  ticket?: number;
+  // When the close happened (Unix time).
+  time?: number;
+  // How many lots were closed by this action.
+  volume_closed?: number;
+  // Total size of the trade in lots, as reported by the server.
+  volume_total?: number;
 
   /**
    * v3 sends these tickets as STRINGS ("1003"); legacy builds used numbers.
@@ -159,11 +219,16 @@ export interface ClosePositionResponse {
    * order_ticket = id of the order that did the closing.
    * deal_ticket  = id of the deal (the actual execution of that order).
    */
+  // Ticket ID of the closing order (string in v3, number in legacy gateways).
   order_ticket?: number | string;
+  // Ticket ID of the resulting closing deal (string in v3, number in legacy gateways).
   deal_ticket?: number | string;
-  state_version?: string; // Change counter of the trade after the close.
-  client_order_id?: string; // The unique id the app sent with the close request.
-  command_id?: string; // The server's own id for this close command.
+  // Change counter of the trade after the close.
+  state_version?: string;
+  // The unique id the app sent with the close request.
+  client_order_id?: string;
+  // The server's own id for this close command.
+  command_id?: string;
   /**
    * App-local: 409 POSITION_ALREADY_CLOSED was treated as a completed close.
    *
@@ -171,6 +236,7 @@ export interface ClosePositionResponse {
    * sends it. It is true when the server said "this trade is already closed"
    * and the app counted that as a successful close.
    */
+  // `true` when the close succeeded because the position was already closed on the server.
   already_closed?: boolean;
   /**
    * App-local: a 202 close was confirmed by the positions reconciliation read.
@@ -179,20 +245,32 @@ export interface ClosePositionResponse {
    * so the app loaded the list of open trades again ("reconciliation") and
    * saw that this trade was gone. That is how the close was confirmed.
    */
+  // Set to `'reconciliation'` when a 202 close was confirmed by seeing the ticket absent from `GET /positions`.
   confirmed_by?: 'reconciliation';
 
   // Alternate documented properties
   // (other field names that some server versions use for the same facts)
-  position_ticket?: number; // Id of the trade (another name for "ticket").
-  account_login?: number; // Trading account number.
-  action?: string; // Action text, as sent by the server.
-  entry?: string; // Deal entry type, as sent by the server (a closing deal is an "out" entry).
-  volume?: number; // Size in lots (another name used for the closed size).
-  price?: number; // Price (another name used for the close price).
-  commission?: number; // Broker fee.
-  fee?: number; // Extra fee, if any.
-  magic?: number; // "Magic number" of the trade.
-  comment?: string; // Free text note.
+  // Id of the trade (another name for "ticket").
+  position_ticket?: number;
+  // Trading account number.
+  account_login?: number;
+  // Action text, as sent by the server.
+  action?: string;
+  // Deal entry type, as sent by the server (a closing deal is an "out" entry).
+  entry?: string;
+  // Size in lots (another name used for the closed size).
+  volume?: number;
+  // Price (another name used for the close price).
+  price?: number;
+  // Broker fee.
+  commission?: number;
+  // Extra fee, if any.
+  fee?: number;
+  // "Magic number" of the trade.
+  magic?: number;
+  // Free text note.
+  comment?: string;
+// End of `ClosePositionResponse` interface.
 }
 
 // ---------------------------------------------------------------------------
@@ -206,6 +284,7 @@ export interface ClosePositionResponse {
  * `ModifyPositionRequest` (see modifyPositionWire.ts), which looks like:
  *   { price_sl?: number | null, price_tp?: number | null }
  */
+// Alias for `ModifyPositionRequest` used by callers of `positionsApi.modifyPosition`.
 export type ModifyPositionPayload = ModifyPositionRequest;
 
 // ---------------------------------------------------------------------------
@@ -220,4 +299,5 @@ export type ModifyPositionPayload = ModifyPositionRequest;
  * The word `unknown` forces the code to check each value before using it,
  * which protects the app from crashing on unexpected data.
  */
+// Generic key-value object type used when inspecting untrusted JSON payloads.
 export type JsonRecord = Record<string, unknown>;

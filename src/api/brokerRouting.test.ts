@@ -1,6 +1,27 @@
+// ============================================================================
+// FILE: src/api/brokerRouting.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES (IN SIMPLE WORDS):
+// This unit test suite tests all broker URL normalization, validation, and
+// endpoint set resolution utilities in `src/api/brokerRouting.ts`, including:
+//   - Strict TLS (`https:` / `wss:`) and loopback (`127.0.0.1`) URL normalization.
+//   - Rich v1 (`resolveBrokerEndpointSet` direct mode) and Raw v2 (`v2_raw` mode)
+//     endpoint resolution and host-matching rules.
+//   - Derivation of `/api/v2` REST bases, `/ws/v2` trade WebSocket URLs, and
+//     `/health` service-root URLs.
+//   - Protection against TEST-NET (`203.0.113.0/24`) IPs, raw IP literals, and
+//     cross-origin URL injection in `buildApiUrl` and `buildVersionedBrokerApiUrl`.
+//
+// NOTE: This is a unit test file and does not directly render UI.
+// ============================================================================
+
+// Import strict assertion library from Node
 import assert from 'node:assert/strict';
+// Import Node's built-in test runner
 import test from 'node:test';
 
+// Import routing functions under test
 import {
   buildApiUrl,
   buildBrokerApiBaseUrl,
@@ -21,6 +42,7 @@ import {
   toBrokerServiceRoot,
 } from './brokerRouting';
 
+// Fixture factory: returns a valid Rich v1 broker discovery record
 const richRecord = () => ({
   broker_id: 'alpha-broker',
   enabled: true,
@@ -35,6 +57,7 @@ const richRecord = () => ({
   trade_wss_url: 'wss://services.alpha-broker.com/ws/v2',
 });
 
+// Fixture factory: returns a valid Raw v2 broker discovery record with optional overrides
 const rawV2RoutingRecord = (overrides: Record<string, unknown> = {}) => ({
   directory_source: 'v2_raw' as const,
   id: 77,
@@ -53,6 +76,7 @@ const rawV2RoutingRecord = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
+// Verify that strict URL normalizers trim trailing slashes, reject non-TLS/IPs/local suffixes, and allow loopback bridge URLs
 test('strict broker URL normalization never upgrades schemes or accepts local/IP hosts', () => {
   assert.equal(
     normalizeBrokerHttpsUrl('https://services.alpha-broker.com/api/v2/'),
@@ -85,6 +109,7 @@ test('strict broker URL normalization never upgrades schemes or accepts local/IP
   assert.equal(normalizeBrokerServerUrl('wss://services.alpha-broker.com/ws/feed'), '');
 });
 
+// Verify that Rich v1 records resolve their exact declared endpoint set
 test('rich direct record resolves only its explicit endpoint set', () => {
   const result = resolveBrokerEndpointSet(richRecord());
   assert.equal(result.ok, true);
@@ -105,6 +130,7 @@ test('rich direct record resolves only its explicit endpoint set', () => {
   );
 });
 
+// Verify that Raw v2 records derive `apiBase` from `server_url` and ignore mismatched `market_api_url`
 test('raw-v2 record resolves service-root server_url to REST base /api/v2', () => {
   const result = resolveBrokerEndpointSet(rawV2RoutingRecord());
 
@@ -122,6 +148,7 @@ test('raw-v2 record resolves service-root server_url to REST base /api/v2', () =
   });
 });
 
+// Verify `deriveBrokerTradeWsBase` and explicit vs derived `trade_wss_url` validation
 test('trade websocket uses an explicit same-host route or derives /ws/v2 from exact server_url', () => {
   assert.equal(
     deriveBrokerTradeWsBase('https://services.myprop.trade/api/v2'),
@@ -154,6 +181,7 @@ test('trade websocket uses an explicit same-host route or derives /ws/v2 from ex
   assert.equal(mismatched.ok ? '' : mismatched.code, 'invalid_trade_endpoint');
 });
 
+// Verify Raw v2 approval rules for `enabled` and `active` flags
 test('raw-v2 resolver requires enabled true and accepts active only when absent or true', () => {
   const missingEnabled = resolveBrokerEndpointSet(rawV2RoutingRecord({ enabled: undefined }));
   const disabled = resolveBrokerEndpointSet(rawV2RoutingRecord({ enabled: false }));
@@ -170,6 +198,7 @@ test('raw-v2 resolver requires enabled true and accepts active only when absent 
   assert.equal(activeAbsent.ok, true);
 });
 
+// Verify that `containsBlockedTestNetBrokerIp` detects 203.0.113.0/24 in routing fields and ignores unknown fields
 test('TEST-NET /24 is blocked in known routing fields while unknown metadata is ignored', () => {
   for (let suffix = 10; suffix <= 14; suffix += 1) {
     assert.equal(containsBlockedTestNetBrokerIp({
@@ -198,6 +227,7 @@ test('TEST-NET /24 is blocked in known routing fields while unknown metadata is 
   assert.equal(blocked.ok ? '' : blocked.code, 'blocked_test_net_endpoint');
 });
 
+// Verify that Rich v1 records require explicit `enabled`, `active`, `license_active`/`licensed`, and `config_version`
 test('rich record requires explicit enabled, active, licensed, and version approvals', () => {
   const disabled = resolveBrokerEndpointSet({ ...richRecord(), enabled: false });
   const missingEnabled = resolveBrokerEndpointSet({ ...richRecord(), enabled: undefined });
@@ -220,6 +250,7 @@ test('rich record requires explicit enabled, active, licensed, and version appro
   assert.equal(unversioned.ok ? '' : unversioned.code, 'missing_config_version');
 });
 
+// Verify that `revalidateBrokerSessionEndpointSet` rechecks host alignment and derives `tradeWsBase` if omitted
 test('persisted session endpoint sets are rebound to their approved services domain', () => {
   const approved = revalidateBrokerSessionEndpointSet({
     brokerId: 'alpha-broker',
@@ -256,6 +287,7 @@ test('persisted session endpoint sets are rebound to their approved services dom
   assert.equal(mismatch.ok ? '' : mismatch.code, 'endpoint_host_mismatch');
 });
 
+// Verify that records lacking explicit `market_api_url` / `feed_wss_url` / `feed_status_https_url` fail closed
 test('opaque and generic legacy records cannot become authenticated routes', () => {
   const result = resolveBrokerEndpointSet({
     broker_id: 'opaque-broker',
@@ -284,6 +316,7 @@ test('opaque and generic legacy records cannot become authenticated routes', () 
   }), '');
 });
 
+// Verify that non-TLS URLs, raw IPs, and mismatched hosts are rejected in direct mode
 test('direct endpoint validation rejects non-TLS, raw IP, and approved-host mismatch', () => {
   const insecureApi = resolveBrokerEndpointSet({
     ...richRecord(),
@@ -312,6 +345,7 @@ test('direct endpoint validation rejects non-TLS, raw IP, and approved-host mism
   assert.equal(mismatch.ok ? '' : mismatch.code, 'endpoint_host_mismatch');
 });
 
+// Verify that conflicting alias fields (e.g., `feed_wss_url` vs `feed_ws_url`) fail with `conflicting_endpoint_fields`
 test('conflicting explicit endpoint aliases fail closed', () => {
   const conflict = resolveBrokerEndpointSet({
     ...richRecord(),
@@ -323,6 +357,7 @@ test('conflicting explicit endpoint aliases fail closed', () => {
   }
 });
 
+// Verify URL transformation helpers (`ensureBrokerRestApiBase`, `toBrokerServiceRoot`, `buildBrokerHealthUrl`, etc.)
 test('routing helpers map service roots to REST /api/v2 and health to service root', () => {
   assert.equal(
     ensureBrokerRestApiBase('https://services.myprop.trade'),
@@ -392,6 +427,7 @@ test('routing helpers map service roots to REST /api/v2 and health to service ro
   );
 });
 
+// Verify that `buildApiUrl` joins relative paths and rejects cross-origin absolute URLs
 test('API URL joining rejects absolute endpoints outside the captured API base', () => {
   assert.equal(
     buildApiUrl('/quotes', 'https://services.alpha-broker.com/api/v2'),
@@ -413,7 +449,8 @@ test('API URL joining rejects absolute endpoints outside the captured API base',
   );
 });
 
-test('versioned broker API routes retain the selected broker authority', () => {
+// Verify that `buildVersionedBrokerApiUrl` switches `/api/v2` to `/api/v1` on the same broker host and rejects other hosts
+test('versioned broker API routes retain the active broker authority', () => {
   assert.equal(
     buildVersionedBrokerApiUrl(
       '/journal?mode=2&type=0&filter=%20',

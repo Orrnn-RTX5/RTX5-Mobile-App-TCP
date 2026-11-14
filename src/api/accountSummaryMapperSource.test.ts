@@ -1,7 +1,27 @@
+// ============================================================================
+// FILE: src/api/accountSummaryMapperSource.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES (in simple words):
+//   Source-contract and unit tests for `src/api/account.ts` (`mapAccountSummaryApiResponse`,
+//   `formatMarginLevel`, and `isInvestorReadOnlySession`).
+//   Verifies that:
+//   - `src/api/account.ts` reads `raw.used_margin` before legacy margin aliases
+//     and never locally recomputes equity, free margin, or margin level.
+//   - Fractional balances, currency aliases, and margin aliases are mapped
+//     accurately without blank strings masking valid numbers.
+//   - Omitted server metrics retain previous values and are listed in
+//     `staleMetrics`.
+//   - `formatMarginLevel` displays `'0%'` for zero/non-finite inputs and
+//     retains backend percentages.
+//   - `isInvestorReadOnlySession` detects investor read-only logins.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
+// Import functions and types under test from `./account.ts`
 import {
   formatMarginLevel,
   isInvestorReadOnlySession,
@@ -9,6 +29,7 @@ import {
   type AccountSummaryApiResponse,
 } from './account.ts';
 
+// Helper to read `src/api/account.ts` source text for static contract checks
 const source = () => readFileSync(resolve(process.cwd(), 'src/api/account.ts'), 'utf8');
 
 // Contract v3 example: GET /account/{login}
@@ -31,6 +52,7 @@ const CONTRACT_ACCOUNT = {
   total_swap: 0,
 } as const;
 
+// Verify both source-code key priority (`used_margin` first, no client-side math) and runtime mapping
 test('account summary mapper reads the contract keys, used_margin first', () => {
   const accountSource = source();
   assert.match(accountSource, /export function mapAccountSummaryApiResponse/);
@@ -55,6 +77,7 @@ test('account summary mapper reads the contract keys, used_margin first', () => 
   assert.equal('pendingOrders' in summary, false);
 });
 
+// Verify that blank string aliases are skipped in favor of valid numeric aliases
 test('account summary mapper normalizes margin aliases without blank-value masking', () => {
   const summary = mapAccountSummaryApiResponse({
     id: '200082',
@@ -78,6 +101,7 @@ test('account summary mapper normalizes margin aliases without blank-value maski
   assert.deepEqual(summary.staleMetrics, []);
 });
 
+// Verify that decimal cents in `balance` are preserved without integer truncation
 test('account summary mapper preserves a fractional backend balance', () => {
   const summary = mapAccountSummaryApiResponse({
     id: '200082',
@@ -90,6 +114,7 @@ test('account summary mapper preserves a fractional backend balance', () => {
   assert.equal(summary.balance, 1233.73);
 });
 
+// Verify that omitted server-calculated metrics retain previous values and populate `staleMetrics`
 test('missing server metrics keep the last known values and are marked stale', () => {
   const previous = mapAccountSummaryApiResponse(CONTRACT_ACCOUNT as unknown as AccountSummaryApiResponse);
   const {
@@ -122,6 +147,7 @@ test('missing server metrics keep the last known values and are marked stale', (
   assert.equal(first.staleMetrics.includes('equity'), true);
 });
 
+// Verify `formatMarginLevel` output for 0, NaN, null, undefined, Infinity, and positive numbers
 test('explicit zero and unavailable margin levels display zero while backend percentages are retained', () => {
   const zero = mapAccountSummaryApiResponse({
     id: '200082',
@@ -149,6 +175,7 @@ test('explicit zero and unavailable margin levels display zero while backend per
   assert.equal(formatMarginLevel(150, (value) => value.toFixed(0)), '150%');
 });
 
+// Verify investor session detection from `login_type` and `investor` boolean
 test('investor sessions are read-only', () => {
   assert.equal(isInvestorReadOnlySession({ login_type: 'investor' }), true);
   assert.equal(isInvestorReadOnlySession({ login_type: 'master', investor: true }), true);

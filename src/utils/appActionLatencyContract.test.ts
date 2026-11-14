@@ -1,9 +1,34 @@
+// ============================================================================
+// FILE: src/utils/appActionLatencyContract.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES (in simple words):
+//   Static source-code contract test that guards touch-to-first-frame UI latency
+//   across the entire app. It verifies that:
+//   1. Perf monitors (`apiLatency.ts`, `actionLatency.ts`) only log in dev mode
+//      and only raise LogBox warnings above user-perceptible thresholds.
+//   2. Every screen and shared UI component uses `FastPressable` instead of raw
+//      React Native `Pressable`.
+//   3. Critical Buy/Sell buttons use the 10ms `CRITICAL_TRADE_ACTION_MAX_LATENCY_MS`
+//      budget and keep heavy reconciliation/refresh work off the tap frame.
+//   4. Action-destination launch hosts (`OrderTicketLaunchHost`, `QuoteInfoLaunchHost`,
+//      `BrokersLaunchHost`, `BrokerDetailLaunchHost`, `RegisterLaunchHost`) paint
+//      lightweight native shells before committing route navigation.
+//   5. All `ScrollView`, `FlatList`, and `SectionList` containers configure
+//      `keyboardShouldPersistTaps="always"` and `canCancelContentTouches`.
+//   6. Theme toggles update the immediate theme clock before retained scenes
+//      and AsyncStorage persistence.
+//   Note: This is a pure Node test file and does not directly render UI.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
 
+// Reads a repository source file as UTF-8 text.
 const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
+// Asserts that a Demo registration handler reveals the root Register launch cover before scheduling `/register-entry` navigation.
 const assertRegisterLaunchBeforeRegisterPush = (source: string, label: string) => {
   const showIndex = source.indexOf('showRegisterLaunch(');
   const scheduleIndex = source.indexOf('scheduleRegisterLaunchNavigation(', showIndex);
@@ -18,10 +43,12 @@ const assertRegisterLaunchBeforeRegisterPush = (source: string, label: string) =
   assert.ok(registerPushIndex > scheduleIndex, `${label} must push Register Entry from the guarded scheduler`);
   assert.ok(revisionParamIndex > registerPushIndex, `${label} must pass the guarded Register revision`);
 };
+// Filters out test files and legacy/temporary backup files when scanning `.tsx` UI sources.
 const isActiveSourceFile = (path: string) =>
   !/\.test\./.test(path) &&
   !/SettingsScreen_old\.tsx$|SettingsScreen_restore\.tsx$/.test(path) &&
   !/(^|\/)(tmp_|old_)/.test(path);
+// Recursively collects all `.tsx` component files under `root`.
 const walkSourceFiles = (root: string): string[] => {
   const absoluteRoot = resolve(process.cwd(), root);
   const entries = readdirSync(absoluteRoot);
@@ -41,6 +68,7 @@ const walkSourceFiles = (root: string): string[] => {
   return files;
 };
 
+// Finds the closing `>` of a JSX opening tag while respecting quoted strings and `{...}` JSX expression braces.
 const findJsxTagEnd = (source: string, start: number): number => {
   let quote: string | null = null;
   let braceDepth = 0;
@@ -67,6 +95,7 @@ const findJsxTagEnd = (source: string, start: number): number => {
   return -1;
 };
 
+// Checks whether `<Tag` at `index` is a standalone JSX opening tag rather than a prefix of a longer identifier.
 const isJsxOpeningTag = (source: string, index: number, tag: string) => {
   const next = source[index + tag.length + 1];
   const previous = source[index - 1] ?? '\n';
@@ -76,8 +105,10 @@ const isJsxOpeningTag = (source: string, index: number, tag: string) => {
   );
 };
 
+// Computes the 1-based line number for a character offset in `source`.
 const lineNumberAt = (source: string, index: number) => source.slice(0, index).split(/\r?\n/).length;
 
+// Scans a `.tsx` file for `ScrollView`, `FlatList`, and `SectionList` tags missing required tap-persistence props.
 const collectScrollResponderIssues = (file: string, source: string) => {
   const issues: string[] = [];
 
@@ -118,6 +149,7 @@ const collectScrollResponderIssues = (file: string, source: string) => {
   return issues;
 };
 
+// Verify that `apiLatency.ts` only logs in `__DEV__` and only calls `console.warn` when a request hits `API_FETCH_TIMEOUT_MS`.
 test('perf monitors are dev-only and warn only above a user-perceptible threshold', () => {
   const apiLatencySource = readSource('src/utils/apiLatency.ts');
 
@@ -130,6 +162,7 @@ test('perf monitors are dev-only and warn only above a user-perceptible threshol
   assert.equal((apiLatencySource.match(/console\.warn\(/g) ?? []).length, 1);
 });
 
+// Verify `actionLatency.ts` budgets and `FastPressable.tsx` default press-handling contracts.
 test('shared press action budget is capped without touch-down activation by default', () => {
   const latencySource = readSource('src/utils/actionLatency.ts');
   const fastPressSource = readSource('src/ui/components/FastPressable.tsx');

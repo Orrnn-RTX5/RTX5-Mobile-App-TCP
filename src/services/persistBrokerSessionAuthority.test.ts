@@ -1,19 +1,27 @@
 // =============================================================================
-// TEST FILE for: persistBrokerSessionAuthority.ts
+// FILE: src/services/persistBrokerSessionAuthority.test.ts
 //
-// HOW IT WORKS
-// Uses fake writes that the test finishes by hand, and checks WHEN the
-// result arrives.
+// WHAT THIS FILE DOES:
+//   Unit tests for `persistBrokerSessionAuthority` in
+//   `persistBrokerSessionAuthority.ts`. Verifies that:
+//     1. `writeCredentials` and `writeManifest` start in parallel, and the
+//        returned promise resolves only after BOTH writes have completed.
+//     2. If one writer rejects early, `persistBrokerSessionAuthority` still
+//        waits for the other in-flight writer to settle before rejecting (so
+//        rollback never races a still-running SecureStore write).
+//     3. Synchronous throws inside a writer are caught via `Promise.resolve().then(...)`
+//        and still wait for the sibling writer to settle.
 //
 // RUN IT:
-// node ./scripts/run-tsx-cli.js --test src/services/persistBrokerSessionAuthority.test.ts
+//   node ./scripts/run-tsx-cli.js --test src/services/persistBrokerSessionAuthority.test.ts
 // =============================================================================
 
+// Import strict assertion helpers, Node's test runner, and the persistence helper under test.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { persistBrokerSessionAuthority } from './persistBrokerSessionAuthority';
 
-// Helper: a promise the test can finish or fail by hand.
+// Helper: creates a manually resolvable/rejectable promise.
 function deferred<T = void>() {
   let resolve!: (value: T) => void;
   let reject!: (error: unknown) => void;
@@ -21,8 +29,7 @@ function deferred<T = void>() {
   return { promise, resolve, reject };
 }
 
-// TEST 1: both writes start at once, and the result comes only after BOTH
-// have finished.
+// TEST 1: Both writers start concurrently, and the returned promise resolves with the credentials value only after both finish.
 test('secure writes start together and activation waits only for both authority records', async () => {
   const credentials = deferred<string>();
   const manifest = deferred();
@@ -33,16 +40,18 @@ test('secure writes start together and activation waits only for both authority 
     writeManifest: () => { started.push('manifest'); return manifest.promise; },
   }).then(value => { complete = true; return value; });
   await Promise.resolve();
+  // Both writers have started in parallel.
   assert.deepEqual(started, ['credentials', 'manifest']);
+  // Resolving `credentials` alone does not complete `commit` while `manifest` is still pending.
   credentials.resolve('secure-credentials');
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(complete, false, 'both credential bundle and routing manifest must be durable');
+  // Resolving `manifest` completes `commit` and returns `'secure-credentials'`.
   manifest.resolve();
   assert.equal(await commit, 'secure-credentials');
 });
 
-// TEST 2: when one write fails, the error is reported only after the other
-// write has finished too.
+// TEST 2: When `writeCredentials` rejects, the rejection is held until `writeManifest` also settles.
 test('a failed write cannot trigger rollback while another secure writer is still running', async () => {
   const credentials = deferred<string>(); const manifest = deferred();
   const error = new Error('credential write failed');
@@ -51,15 +60,17 @@ test('a failed write cannot trigger rollback while another secure writer is stil
     writeCredentials: () => credentials.promise,
     writeManifest: () => manifest.promise,
   }).catch(reason => { rolledBack = true; assert.equal(reason, error); });
+  // Reject `credentials` while `manifest` is still pending.
   credentials.reject(error);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(rolledBack, false);
+  // Once `manifest` resolves, `commit` rejects with `error`.
   manifest.resolve();
   await commit;
   assert.equal(rolledBack, true);
 });
 
-// TEST 3: even an error that is thrown immediately waits for the other write.
+// TEST 3: A synchronous throw inside `writeCredentials` still waits for `writeManifest` to settle before rejecting.
 test('synchronous native-call failures still wait for the remaining tasks', async () => {
   const manifest = deferred();
   let settled = false;

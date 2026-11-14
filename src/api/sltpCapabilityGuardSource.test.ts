@@ -1,11 +1,26 @@
+// ============================================================================
+// FILE: src/api/sltpCapabilityGuardSource.test.ts
+// PURPOSE: Source-contract tests verifying that every market order, pending
+//          order, position modification, and chart one-click trade handler
+//          invokes the SL/TP capability guards in `src/api/sltpCapabilityGuard.ts`
+//          before issuing any network transport call.
+// NOTE: This is a test file and does not directly interact with the UI.
+// ============================================================================
+
+// Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+// Import readFileSync to inspect source code across order, position, and chart trade modules.
 import { readFileSync } from 'node:fs';
+// Import resolve to build absolute file paths from workspace-relative paths.
 import { resolve } from 'node:path';
+// Import the built-in Node test runner.
 import test from 'node:test';
 
+// Helper to read a repository source file as UTF-8 text.
 const readSource = (path: string) =>
   readFileSync(resolve(process.cwd(), path), 'utf8');
 
+// Helper asserting that `earlier` appears before `later` within `source`.
 const assertBefore = (
   source: string,
   earlier: string,
@@ -19,6 +34,8 @@ const assertBefore = (
   assert.ok(earlierIndex < laterIndex, `${label}: guard must run before transport`);
 };
 
+// Verify that market order placement, pending order placement, position PUT, and the modify position coordinator
+// all run their SL/TP capability guard before calling `apiClient` or `coordinator.submit`.
 test('every direct SL/TP mutation helper fails before transport', () => {
   const market = readSource('src/api/orders/placeMarketOrder.ts');
   const pending = readSource('src/api/orders/placePendingOrder.ts');
@@ -51,6 +68,7 @@ test('every direct SL/TP mutation helper fails before transport', () => {
   );
 });
 
+// Verify that the chart one-click trade handler checks `isNewMarketOrderProtectionBackendLocked()` before dispatching.
 test('one-click immediate trades check protection before dispatch', () => {
   const source = readSource(
     'src/features/chart/components/ChartTradeButtonsFeature/useTradeHandler.ts',
@@ -69,6 +87,7 @@ test('one-click immediate trades check protection before dispatch', () => {
   );
 });
 
+// Verify `src/api/sltpCapabilityGuard.ts` uses the canonical `SLTP_UNAVAILABLE` error code and capability flags.
 test('capability failures use a stable error code and broker-specific message', () => {
   const source = readSource('src/api/sltpCapabilityGuard.ts');
   assert.match(source, /error: 'SLTP_UNAVAILABLE'/);
@@ -79,6 +98,7 @@ test('capability failures use a stable error code and broker-specific message', 
   assert.match(source, /active\.capabilities\.trailingStop/);
 });
 
+// Verify `hasPendingOrderProtectionIntent` gates explicit `null` clears as mutations (by only skipping `undefined`).
 test('pending protection gates explicit null clears as mutations', () => {
   const source = readSource('src/api/sltpCapabilityGuard.ts');
   const pendingIntent = source.slice(
@@ -91,6 +111,7 @@ test('pending protection gates explicit null clears as mutations', () => {
   assert.doesNotMatch(pendingIntent, /payload\[key\] !== null/);
 });
 
+// Verify `hasMarketOrderProtectionIntent` treats `0` as unset only on legacy `price_sl`/`price_tp` aliases.
 test('market protection preserves only the documented legacy zero-as-unset rule', () => {
   const source = readSource('src/api/sltpCapabilityGuard.ts');
   const marketIntent = source.slice(

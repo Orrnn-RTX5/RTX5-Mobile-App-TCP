@@ -1,6 +1,28 @@
+// =============================================================================
+// FILE: src/ui/components/SidebarDestinationHost.tsx
+// PURPOSE: Root-level retained overlay host for all 7 sidebar/settings detail
+//   destinations (`journal`, `economic-calendar`, `user-guide`, `help`, `about`,
+//   `accounts`, `interface`).
+// UI ROLE:
+//   - Keeps lightweight header shells for all 7 destinations mounted off-focus
+//     above the root tab navigator (`zIndex: 20`) and below `SidebarDrawer`.
+//   - When the user selects a destination in `SidebarDrawer` or Settings, the
+//     host reveals the target layer in the same touch turn via imperative
+//     `setNativeProps` (`opacity: 1`, `pointerEvents: 'auto'`) before hiding
+//     the previous layer so the underlying tab never flashes through.
+//   - Focus-gated heavy bodies (`active` prop) activate after the first visual
+//     paint via `controller.getFocusSnapshot()`, keeping the tap frame instant.
+//   - Intercepts the Android hardware Back button (`BackHandler`) to delegate
+//     to the active destination's sub-page back handler or close the overlay.
+// =============================================================================
+
+// Import React `ComponentType` for typing screen view constructors.
 import type { ComponentType } from 'react';
+// Import React memoization, lifecycle, ref, and external-store subscription hooks.
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type RefCallback } from 'react';
+// Import React Native `BackHandler` (Android hardware back), `StyleSheet`, and `View`.
 import { BackHandler, StyleSheet, View } from 'react-native';
+// Import the 7 active-aware inner screen components hosted by this retained overlay.
 import { AboutScreenInner } from '../../features/settings/AboutScreen';
 import { AccountsScreenInner } from '../../features/settings/AccountsScreen';
 import { EconomicCalendarScreenInner } from '../../features/settings/EconomicCalendarScreen/EconomicCalendarScreen';
@@ -8,15 +30,19 @@ import { HelpScreenInner } from '../../features/settings/HelpScreen';
 import { InterfaceScreenInner } from '../../features/settings/InterfaceScreen';
 import { JournalScreenInner } from '../../features/settings/JournalScreen/JournalScreen';
 import { UserGuideScreenInner } from '../../features/settings/UserGuideScreen';
+// Import destination identifiers, controller contract, and singleton controller instance.
 import {
   SIDEBAR_HOST_DESTINATIONS,
   sidebarDestinationController,
   type SidebarDestinationController,
   type SidebarHostDestination,
 } from './sidebarDestinationHostController';
+// Import theme render-priority context so visible layers re-theme immediately while hidden retained layers defer theme work.
 import { ThemeModeRenderPriorityContext } from '../../state/themeMode';
+// Import foreground resume lifecycle hook to re-sync native layer visibility when returning from background.
 import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
 
+// Props passed by `SidebarDestinationHost` to each destination adapter's `View`.
 export type SidebarDestinationViewProps = Readonly<{
   /**
    * The host keeps active-aware views mounted and changes only this flag. A
@@ -26,16 +52,20 @@ export type SidebarDestinationViewProps = Readonly<{
   active: boolean;
 }>;
 
+// Adapter descriptor pairing a destination `View` component with its inactive-mount capability flag.
 export type SidebarDestinationAdapter = Readonly<{
+  // React component accepting `{ active: boolean }`.
   View: ComponentType<SidebarDestinationViewProps>;
   /** True only when View is safe to mount with active=false. */
   supportsInactiveMount: boolean;
 }>;
 
+// Complete map from every `SidebarHostDestination` key to its `SidebarDestinationAdapter`.
 export type SidebarDestinationRegistry = Readonly<
   Record<SidebarHostDestination, SidebarDestinationAdapter>
 >;
 
+// Standard focus prop signature (`{ isScreenFocused: boolean }`) implemented by the `*ScreenInner` feature views.
 export type ActiveAwareSidebarFeatureViewProps = Readonly<{
   isScreenFocused: boolean;
 }>;
@@ -48,10 +78,12 @@ export type ActiveAwareSidebarFeatureViewProps = Readonly<{
 export function createActiveAwareSidebarDestinationAdapter(
   ScreenView: ComponentType<ActiveAwareSidebarFeatureViewProps>,
 ): SidebarDestinationAdapter {
+  // Memoized bridge component translating `active` into `isScreenFocused`.
   const ActiveAwareView = memo(function ActiveAwareView({ active }: SidebarDestinationViewProps) {
     return <ScreenView isScreenFocused={active} />;
   });
 
+  // Return a frozen adapter descriptor marking this view as safe to keep mounted while inactive.
   return Object.freeze({
     View: ActiveAwareView,
     supportsInactiveMount: true,
@@ -74,15 +106,23 @@ export const SIDEBAR_DESTINATION_COMPATIBILITY_REGISTRY: SidebarDestinationRegis
   interface: createActiveAwareSidebarDestinationAdapter(InterfaceScreenInner),
 });
 
+// Props accepted by the root `SidebarDestinationHost` component.
 export type SidebarDestinationHostProps = Readonly<{
+  // Optional custom controller instance (defaults to singleton `sidebarDestinationController`; overridable in tests).
   controller?: SidebarDestinationController;
+  // Optional custom destination registry (defaults to `SIDEBAR_DESTINATION_COMPATIBILITY_REGISTRY`).
   registry?: SidebarDestinationRegistry;
+  // Optional callback notified whenever the active destination changes visibility.
   onVisibilityChange?: (visible: boolean, destination: SidebarHostDestination | null) => void;
 }>;
 
+// Internal props for each individual destination layer View inside the host.
 type SidebarDestinationLayerProps = Readonly<{
+  // Identifier of this destination (e.g. `'journal'`, `'economic-calendar'`).
   destination: SidebarHostDestination;
+  // Adapter containing the destination's `View` component.
   adapter: SidebarDestinationAdapter;
+  // Delayed focus/query boolean (`true` after the first painted frame when this destination is active).
   active: boolean;
   /**
    * React-committed visibility from the controller's synchronous visual
@@ -92,9 +132,11 @@ type SidebarDestinationLayerProps = Readonly<{
    * fresh-boot JS loop).
    */
   visualActive: boolean;
+  // Ref callback used by the host to store the native `View` handle for imperative `setNativeProps` swaps.
   layerRef: RefCallback<View>;
 }>;
 
+// Memoized full-screen layer wrapping a single sidebar destination view.
 const SidebarDestinationLayer = memo(function SidebarDestinationLayer({
   destination,
   adapter,
@@ -102,24 +144,36 @@ const SidebarDestinationLayer = memo(function SidebarDestinationLayer({
   visualActive,
   layerRef,
 }: SidebarDestinationLayerProps) {
+  // Extract the adapted destination component.
   const DestinationView = adapter.View;
 
+  // Render an absolute-fill native View whose opacity and pointerEvents flip between visible and hidden.
   return (
     <View
+      // Attach ref callback so `SidebarDestinationHost` can imperatively flip `setNativeProps` in the tap turn.
       ref={layerRef}
+      // Prevent Android view-flattening from removing this native container node.
       collapsable={false}
       style={[
+        // Full-screen absolute positioning.
         styles.destination,
+        // Apply visible (`opacity: 1, zIndex: 1`) or hidden (`opacity: 0, zIndex: 0`) style.
         visualActive ? styles.destinationVisible : styles.destinationHidden,
       ]}
+      // Only intercept touches when this destination layer is visually active.
       pointerEvents={visualActive ? 'auto' : 'none'}
+      // Hide inactive layers from iOS VoiceOver.
       accessibilityElementsHidden={!active}
+      // Hide inactive layers and their descendants from Android TalkBack.
       importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}
+      // Stable testID for e2e and unit testing.
       testID={`sidebar-destination-${destination}`}
     >
+      {/* Give visible/active destination layers immediate theme-switch priority, and hidden layers retained priority */}
       <ThemeModeRenderPriorityContext.Provider
         value={active || visualActive ? 'immediate' : 'retained'}
       >
+        {/* Render the destination screen shell, passing `active` to gate heavy body queries/effects */}
         <DestinationView active={active} />
       </ThemeModeRenderPriorityContext.Provider>
     </View>
@@ -138,10 +192,13 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
   registry = SIDEBAR_DESTINATION_COMPATIBILITY_REGISTRY,
   onVisibilityChange,
 }: SidebarDestinationHostProps) {
+  // Mutable map of mounted native `View` instances keyed by destination ID.
   const layerRefs = useRef<Partial<Record<SidebarHostDestination, View | null>>>({});
+  // Track which destination is currently revealed at the native layer level so swaps only touch the old and new layers.
   const nativeVisualDestinationRef = useRef<SidebarHostDestination | null>(
     controller.getSnapshot().activeDestination,
   );
+  // Build stable per-destination ref setter callbacks that immediately synchronize native visibility on mount.
   const layerRefSetters = useMemo(() => Object.fromEntries(
     SIDEBAR_HOST_DESTINATIONS.map((destination) => [
       destination,
@@ -159,6 +216,7 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
       },
     ]),
   ) as Record<SidebarHostDestination, RefCallback<View>>, [controller]);
+  // Full sweep helper that synchronizes all 7 layer refs with `visualDestination` (used on initial registration and app resume).
   const sweepVisualDestinationNow = useCallback((visualDestination: SidebarHostDestination | null) => {
     for (const destination of SIDEBAR_HOST_DESTINATIONS) {
       const visible = destination === visualDestination;
@@ -171,6 +229,7 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
     }
     nativeVisualDestinationRef.current = visualDestination;
   }, []);
+  // Fast differential swap helper: reveals the incoming destination layer first, then hides the outgoing layer.
   const applyVisualDestinationNow = useCallback((visualDestination: SidebarHostDestination | null) => {
     const previousDestination = nativeVisualDestinationRef.current;
     // Reveal the replacement before hiding the previous layer, so its cached
@@ -189,6 +248,7 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
     }
     nativeVisualDestinationRef.current = visualDestination;
   }, []);
+  // Re-sweep native layer visibility whenever the app resumes to the foreground.
   useLayoutEffect(() => registerInteractionLifecycleHandler(phase => {
     if (phase === 'resume') sweepVisualDestinationNow(controller.getSnapshot().activeDestination);
   }), [controller, sweepVisualDestinationNow]);
@@ -199,16 +259,19 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
     controller.getFocusSnapshot,
     controller.getFocusSnapshot,
   );
+  // Extract the focus-committed active destination (`null` when closed).
   const activeDestination = snapshot.activeDestination;
   // Visibility is applied imperatively in the touch turn. React adopts the
   // same value with the intentionally delayed focus snapshot; subscribing a
   // second time here reconciled all seven retained screens during the tap.
   const visualDestination = controller.getSnapshot().activeDestination;
 
+  // Notify optional parent listener whenever `activeDestination` changes.
   useEffect(() => {
     onVisibilityChange?.(activeDestination !== null, activeDestination);
   }, [activeDestination, onVisibilityChange]);
 
+  // Register the imperative native layer applier with the controller so `show()`/`hide()` flip `setNativeProps` synchronously in the tap turn.
   useLayoutEffect(() => {
     let firstApplication = true;
     return controller.registerVisualApplier((destination) => {
@@ -221,6 +284,7 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
     });
   }, [applyVisualDestinationNow, controller, sweepVisualDestinationNow]);
 
+  // Intercept Android hardware Back presses whenever a sidebar destination is visible.
   useEffect(() => {
     // The retained visual layer switches before focus subscribers are
     // notified. Read the controller directly so hardware Back is intercepted
@@ -239,6 +303,7 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
     return () => subscription.remove();
   }, [controller]);
 
+  // If no destination is active or visible and none of the adapters support eager inactive mounting, render nothing.
   if (!activeDestination && !visualDestination) {
     const hasEagerAdapter = SIDEBAR_HOST_DESTINATIONS.some(
       (destination) => registry[destination].supportsInactiveMount,
@@ -248,6 +313,7 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
     }
   }
 
+  // Render the absolute-fill host container and all 7 retained destination layers.
   return (
     <View
       style={styles.host}
@@ -279,19 +345,24 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
   );
 });
 
+// Static styles for the full-screen destination host and individual destination layers.
 const styles = StyleSheet.create({
+  // Root overlay container sitting above the bottom tab screens (`zIndex: 20`) and below `SidebarDrawer` (`zIndex: 9998+`).
   host: {
     ...StyleSheet.absoluteFillObject,
     zIndex: 20,
     elevation: 20,
   },
+  // Full-screen absolute positioning for each retained destination layer.
   destination: {
     ...StyleSheet.absoluteFillObject,
   },
+  // Visible layer state: full opacity and positive z-index.
   destinationVisible: {
     opacity: 1,
     zIndex: 1,
   },
+  // Hidden layer state: zero opacity and zero z-index (kept mounted for instant reveal).
   destinationHidden: {
     opacity: 0,
     zIndex: 0,

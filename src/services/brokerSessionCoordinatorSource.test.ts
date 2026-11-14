@@ -1,29 +1,46 @@
 // =============================================================================
-// TEST FILE for: brokerSessionCoordinator.ts  (text check)
+// FILE: src/services/brokerSessionCoordinatorSource.test.ts
 //
-// HOW IT WORKS
-// This test does not run the code. It opens brokerSessionCoordinator.ts as
-// plain text and checks that important lines exist and come in the right
-// order. Often it first cuts out the text of one function ("slice") and then
-// checks only inside that piece.
+// WHAT THIS FILE DOES:
+//   Source-contract test suite for `src/services/brokerSessionCoordinator.ts`.
+//   Reads the coordinator source file as plain text and verifies that:
+//     1. Approved `servicesDomain` provenance is preserved through both commit
+//        and restore flows.
+//     2. Contract v3 feed-token fields are never required or stored, and
+//        `credentialApproved: true` is passed to `bindFeedHealthSession`.
+//     3. Secure restore failures advance the session epoch, tear down runtime
+//        state, and remain logged out (`failClosed`).
+//     4. Cold restore trusts the secure manifest + credential bundle rather than
+//        stale UI preferences, rewrites storage only when non-canonical, and
+//        defers preference/legacy cleanup behind `scheduleAfterVisualFrame`.
+//     5. Session transitions prune disposable caches after the first frame and
+//        persist secure session authority before `activateBrokerSession`.
+//     6. Interactive commits consume their `BrokerSessionCommitAuthorization`
+//        inside `enqueueMutation` before `commitBrokerSessionInternal` runs.
+//     7. Account-scoped Demo/Real environment fields are preserved across
+//        commit and restore.
+//     8. Interactive commit validates the selected broker against either
+//        `verifiedContext` or `getBrokerDirectoryForBroker`.
+//     9. `rawInput.onActivated?.(capture)` fires right after session activation
+//        without waiting for preference disk persistence.
 //
 // RUN IT:
-// node ./scripts/run-tsx-cli.js --test src/services/brokerSessionCoordinatorSource.test.ts
+//   node ./scripts/run-tsx-cli.js --test src/services/brokerSessionCoordinatorSource.test.ts
 // =============================================================================
 
+// Import strict assertion helpers, filesystem reader, path resolver, and Node's test runner.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
 
-// Read brokerSessionCoordinator.ts as text.
+// Read `src/services/brokerSessionCoordinator.ts` as UTF-8 text.
 const source = readFileSync(
   resolve(process.cwd(), 'src/services/brokerSessionCoordinator.ts'),
   'utf8',
 );
 
-// TEST 1: login and restore carry the manifest (including the services
-// domain) through saving and switching on.
+// TEST 1: Verifies that `servicesDomain` is carried through manifest creation, persistence, restore, and activation.
 test('session coordinator carries approved services-domain provenance through commit and restore', () => {
   assert.match(source, /const manifest = createActiveBrokerSessionManifest\(input\.session\)/);
   assert.match(source, /servicesDomain: manifest\.servicesDomain/);
@@ -32,16 +49,15 @@ test('session coordinator carries approved services-domain provenance through co
   assert.match(source, /activateBrokerSession\(transition, manifest, \{/);
 });
 
-// TEST 2: no feed token is needed or saved anywhere in the file.
+// TEST 2: Verifies that retired v2 feed-token identifiers never appear and `credentialApproved: true` is set.
 test('session coordinator neither requires nor stores a feed token (contract v3)', () => {
   assert.doesNotMatch(source, /feedToken|feedAuthContext|resolveEffectiveFeedAuthForSession/);
   assert.match(source, /credentialApproved: true/);
 });
 
-// TEST 3: if saved data can not be read, the app increases the session
-// counter, clears everything and stays logged out.
+// TEST 3: Verifies that `failClosed` advances the epoch, tears down runtime, logs out preferences, and handles storage read errors.
 test('secure restore failures advance the epoch and stay logged out', () => {
-  // Cut out the text of the fail-closed helper.
+  // Slice the `failClosed` function body.
   const failClosedBody = source.slice(
     source.indexOf('const failClosed = async'),
     source.indexOf('const commitBrokerSessionInternal'),
@@ -50,33 +66,33 @@ test('secure restore failures advance the epoch and stay logged out', () => {
   assert.match(failClosedBody, /await teardownBrokerSessionRuntime\(\)/);
   assert.match(failClosedBody, /useUserPreferences\.getState\(\)\.logout\(\)/);
   assert.match(failClosedBody, /Promise\.allSettled/);
-  // Both "can not read storage" cases go straight to fail closed.
+  // Verify manifest and credential read catch blocks delegate directly to `failClosed`.
   assert.match(source, /catch \{\s*return failClosed\('Stored broker session manifest could not be read securely\.'/);
   assert.match(source, /catch \{\s*return failClosed\('Stored broker credentials could not be read securely\.'/);
 });
 
-// TEST 4: restore at app start trusts the secure manifest + tokens, not the
-// (possibly old) settings, and does slow work after the screen is drawn.
+// TEST 4: Verifies that `restoreBrokerSession` reads manifest before credentials, never blocks on stale preferences,
+// rewrites storage only when needed, and schedules post-frame cleanup.
 test('cold restore trusts the matching secure manifest and bundle instead of stale preferences', () => {
-  // Cut out the text of the restore function.
+  // Slice the `restoreBrokerSession` function body.
   const restoreStart = source.indexOf('export const restoreBrokerSession =');
   const restoreEnd = source.indexOf('export const logoutBrokerSession =', restoreStart);
   assert.ok(restoreEnd > restoreStart);
   const restoreBody = source.slice(restoreStart, restoreEnd);
-  // The manifest is read before the tokens.
+  // Verify manifest read precedes credential read.
   const manifestRead = restoreBody.indexOf('manifest = await readActiveBrokerSessionManifest()');
   const credentialRead = restoreBody.indexOf('credentials = await getStoredAuthSessionCredentials({');
 
   assert.ok(manifestRead >= 0);
   assert.ok(credentialRead > manifestRead);
-  // The settings can not block a restore.
+  // Verify restore does not reject valid secure records based on `preferences.isLoggedIn` or `preferences.accountDetails`.
   assert.doesNotMatch(restoreBody, /!preferences\.isLoggedIn|!preferences\.accountDetails/);
   assert.doesNotMatch(restoreBody, /manifest\.brokerId !== expectedBrokerId/);
-  // Display details come from the helper; saving settings is not waited for.
+  // Verify display profile resolution and post-frame preference persistence.
   assert.match(restoreBody, /const profile = resolveRestoredAccountProfile\(manifest\)/);
   assert.match(restoreBody, /scheduleAfterVisualFrame\([\s\S]*void persistSessionPreferences\(\)[\s\S]*status: 'restored'/);
   assert.doesNotMatch(restoreBody, /await persistSessionPreferences\(\)|await pruneDisposableSessionStorage\(\)/);
-  // Saved data is written again only when it is in an old format.
+  // Verify selective migration writes via `resolveBrokerSessionRestoreWrites`.
   assert.match(restoreBody, /resolveBrokerSessionRestoreWrites\(manifest, credentials, nextManifest\)/);
   assert.match(restoreBody, /if \(rewriteCredentials \|\| rewriteManifest\)[\s\S]*await persistBrokerSessionAuthority/);
   assert.match(restoreBody, /credentialsRewritten = rewriteCredentials/);
@@ -84,12 +100,11 @@ test('cold restore trusts the matching secure manifest and bundle instead of sta
   assert.match(source, /includeLegacyAuth \? \[clearLegacyAuthSessionCredentials\(\)\] : \[\]/);
 });
 
-// TEST 5: housekeeping deletes only throw-away caches, and a successful
-// login does not wait for it.
+// TEST 5: Verifies that `pruneDisposableSessionStorage` uses `pruneObsoleteSessionCaches` and runs after the first frame on commit.
 test('session transitions prune disposable caches without deleting user data keys', () => {
   assert.match(source, /const pruneDisposableSessionStorage = async/);
   assert.match(source, /await pruneObsoleteSessionCaches\(\(\) => captureActiveBrokerSession\(\)\?\.session\.cacheNamespace\)/);
-  // Cut out the text of the login function.
+  // Slice `commitBrokerSessionInternal` up to `/** Commits credentials`.
   const commitBody = source.slice(
     source.indexOf('const commitBrokerSessionInternal'),
     source.indexOf('/** Commits credentials', source.indexOf('const commitBrokerSessionInternal')),
@@ -97,12 +112,11 @@ test('session transitions prune disposable caches without deleting user data key
   assert.match(commitBody, /scheduleAfterFirstFrame\(cleanupLegacySessionMetadata\)/);
   const successfulCommit = commitBody.slice(0, commitBody.indexOf('return capture'));
   assert.doesNotMatch(successfulCommit, /await pruneDisposableSessionStorage|pruneCaches:|clearLegacyRouting:/);
-  // Secure saving happens before the session is switched on.
+  // Verify `persistBrokerSessionAuthority` completes before `activateBrokerSession(`.
   assert.ok(commitBody.indexOf('await persistBrokerSessionAuthority') < commitBody.indexOf('activateBrokerSession('));
 });
 
-// TEST 6: the permission ticket is checked when the login's turn in the
-// queue comes - before the login work starts.
+// TEST 6: Verifies that `commitBrokerSession` consumes `authorization` inside `enqueueMutation` before `commitBrokerSessionInternal`.
 test('interactive session commits are authorized at queued coordinator execution time', () => {
   assert.match(source, /export const authorizeBrokerSessionCommit = \(\): BrokerSessionCommitAuthorization =>[\s\S]*getActiveBrokerSessionEpoch\(\)/);
   const commitStart = source.indexOf('export const commitBrokerSession =');
@@ -118,7 +132,7 @@ test('interactive session commits are authorized at queued coordinator execution
   );
 });
 
-// TEST 7: Demo / Real is saved and restored per account.
+// TEST 7: Verifies that `accountType` and `accountEnvironmentSource` are carried through commit and restore without `isDemoAccount`.
 test('session coordinator commits and restores account-scoped environment state', () => {
   assert.match(
     source,
@@ -143,9 +157,7 @@ test('session coordinator commits and restores account-scoped environment state'
   assert.doesNotMatch(source, /isDemoAccount: input\.account|isDemoAccount: profile/);
 });
 
-
-// TEST 8: login checks only the chosen broker in the directory, and every
-// address must match.
+// TEST 8: Verifies that `commitBrokerSessionInternal` validates the broker via `validateLoginBrokerContext` or `getBrokerDirectoryForBroker`.
 test('interactive commit validates the selected broker without awaiting unrelated directory sources', () => {
   const commitBody = source.slice(source.indexOf('const commitBrokerSessionInternal'), source.indexOf('/** Commits credentials'));
   assert.match(commitBody, /await getBrokerDirectoryForBroker\(input\.session\.brokerId\)/);
@@ -159,9 +171,7 @@ test('interactive commit validates the selected broker without awaiting unrelate
   assert.ok(commitBody.indexOf('validateLoginBrokerContext(rawInput.verifiedContext, input.session)', persisted) < commitBody.indexOf('activateBrokerSession('));
 });
 
-
-// TEST 9: data loading starts right after switching on, and saving the
-// settings does not hold up the login.
+// TEST 9: Verifies that `rawInput.onActivated?.(capture)` runs after activation and `login(...)`, without awaiting `persistSessionPreferences()`.
 test('secure activation starts hydration while UI preference persistence does not block commit', () => {
   const commitBody = source.slice(source.indexOf('const commitBrokerSessionInternal'), source.indexOf('/** Commits credentials'));
   const notification = commitBody.indexOf('rawInput.onActivated?.(capture)');

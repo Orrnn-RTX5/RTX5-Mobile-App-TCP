@@ -1,3 +1,17 @@
+// ============================================================================
+// FILE: src/api/watchlist.ts
+// PURPOSE: Manages the authenticated user's server-synced symbol Watchlist
+//          (`GET /api/v2/watchlist`, `POST /api/v2/watchlist/{symbol}`,
+//          `DELETE /api/v2/watchlist/{symbol}`, and `PUT /api/v2/watchlist`).
+//
+// WHAT IT DOES IN THE UI:
+//   - Powers the Quotes / Watchlist Tab (`src/features/watchlist`), loading
+//     the trader's saved symbol list on sign-in (`getWatchlist`), adding symbols
+//     from the Symbol Search picker (`addSymbol`), removing symbols via swipe
+//     or edit mode (`removeSymbol`), and persisting drag-and-drop symbol
+//     reordering (`replaceWatchlist`).
+// ============================================================================
+
 /**
  * Watchlist API (V2)
  *
@@ -15,6 +29,7 @@
  * Sending the Swagger format returns 400 "Expected array of {symbol, sort_order}".
  */
 
+// Import the authenticated broker HTTP client.
 import { apiClient } from './apiClient';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -23,6 +38,7 @@ import { apiClient } from './apiClient';
 
 /** A single watchlist entry returned by GET /api/v2/watchlist */
 export interface WatchlistItem {
+  // Broker instrument symbol (e.g., "EURUSD").
   symbol: string;
   /** Unix timestamp (seconds) when the symbol was added */
   added_at: number;
@@ -32,7 +48,9 @@ export interface WatchlistItem {
 
 /** Shape required by PUT /api/v2/watchlist body (array, not object) */
 interface WatchlistPutEntry {
+  // Broker instrument symbol.
   symbol: string;
+  // 0-based ascending display index in the Watchlist UI.
   sort_order: number;
 }
 
@@ -44,6 +62,9 @@ interface WatchlistPutEntry {
 export const isWatchlistAddAccepted = (status: number): boolean =>
   (status >= 200 && status < 300) || status === 400;
 
+/**
+ * Watchlist API methods consumed by Watchlist hooks and state stores.
+ */
 export const watchlistApi = {
   /**
    * Fetch the user's server-side watchlist.
@@ -59,6 +80,7 @@ export const watchlistApi = {
       throw { response: { data: err, status: response.status } };
     }
     const json = await response.json();
+    // Accept either a bare array or a `{ data: [...] }` envelope.
     if (Array.isArray(json)) return json;
     if (Array.isArray(json?.data)) return json.data;
     return [];
@@ -114,6 +136,7 @@ export const watchlistApi = {
    * @param symbols - Ordered array of symbol strings (index becomes sort_order)
    */
   replaceWatchlist: async (symbols: string[]): Promise<void> => {
+    // Map the ordered symbol array into `{ symbol, sort_order }` objects expected by the backend.
     const body: WatchlistPutEntry[] = symbols.map((symbol, index) => ({
       symbol,
       sort_order: index,

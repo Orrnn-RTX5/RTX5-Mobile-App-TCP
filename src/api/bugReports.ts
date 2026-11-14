@@ -1,40 +1,80 @@
+// ============================================================================
+// FILE: src/api/bugReports.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES (IN SIMPLE WORDS):
+// This module handles loading broker bug-reporting options (`GET /bug-reports/options`),
+// validating user bug report drafts and file attachments, sanitizing diagnostic
+// context (stripping URL credentials/queries), building multipart `FormData`
+// uploads, and submitting bug reports (`POST /bug-reports`) with byte-level
+// upload progress and duplicate-submission protection.
+//
+// HOW THIS WORKS IN THE UI:
+//   - Report a Bug Screen (`src/features/settings/BugReportScreen` / `app/bug-report.tsx`):
+//     1. Calls `loadBugReportOptions` when the screen opens to populate the
+//        Category and Severity dropdowns, check whether bug reporting is enabled
+//        for the current broker, and read attachment limits.
+//     2. Calls `validateBugReport` and `estimateBugReportRequestBytes` as the
+//        user types and attaches screenshots/logs to display inline field validation
+//        errors and total upload size warnings.
+//     3. Calls `submitBugReport` when the user taps "Submit Report", driving the
+//        upload progress bar (`onUploadProgress`) and displaying either the
+//        created `reportId` receipt or a categorized error alert (`BugReportError`).
+// ============================================================================
+
+// Import the session-isolated BrokerAPI singleton and stale session error class
 import { brokerApi, StaleBrokerSessionError, type BrokerApiRequestInit } from './brokerApi';
+// Import helper to check if the current session is an investor read-only login
 import { isActiveSessionInvestorReadOnly } from '../state/investorReadOnlySession';
 
 // BrokerAPI's authenticated base already includes /api/v2.
+// Endpoint path for loading broker-supported bug report categories, severities, and limits
 export const BUG_REPORT_OPTIONS_PATH = '/bug-reports/options';
+// Endpoint path for submitting a multipart bug report
 export const BUG_REPORTS_PATH = '/bug-reports';
+// Hard client cap on the number of file attachments per bug report
 export const BUG_REPORT_MAX_ATTACHMENTS = 5;
+// Maximum individual file attachment size in MiB
 export const BUG_REPORT_MAX_ATTACHMENT_MB = 8;
+// Maximum individual file attachment size in bytes (8 MiB)
 export const BUG_REPORT_MAX_ATTACHMENT_BYTES = 8_388_608;
+// Maximum total multipart request size in bytes (24 MiB)
 export const BUG_REPORT_MAX_REQUEST_BYTES = 25_165_824;
+// Allowlisted MIME types for bug report file attachments
 export const BUG_REPORT_ACCEPTED_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'text/plain'] as const;
+// Maximum UTF-8 byte lengths for text fields and diagnostic context attributes
 export const BUG_REPORT_TEXT_BOUNDS = {
   title: 200, description: 8000, expected_behavior: 2000, actual_behavior: 2000,
   route: 200, page: 120, connection_state: 120, app_version: 64, os: 64, browser: 64,
   timezone: 64, screen_resolution: 32, locale: 32, symbol: 32, timeframe: 16,
 } as const;
+// Human-friendly UI labels mapped from backend category and severity option values
 export const BUG_REPORT_OPTION_LABELS: Readonly<Record<string, string>> = {
   trading: 'Trading', order: 'Order', position: 'Position', market_data: 'Market data',
   authentication: 'Authentication', ui_ux: 'Interface & display', performance: 'Performance',
   connection: 'Connection', account: 'Account', configuration: 'Configuration', other: 'Other',
   low: 'Low', medium: 'Medium', high: 'High', critical: 'Critical',
 };
+// Single dropdown option item for Category or Severity pickers in the UI
 export type BugReportOption = Readonly<{ value: string; label: string }>;
+// Normalized broker bug-reporting options and limits loaded from `/bug-reports/options`
 export type BugReportOptions = Readonly<{
   categories: readonly BugReportOption[]; severities: readonly BugReportOption[];
   enabled: boolean; maxAttachments: number; maxFileBytes: number;
 }>;
+// Metadata and review state for a single attached screenshot or plain-text log file
 export type BugReportAttachment = Readonly<{
   uri: string; name: string; size: number; mimeType: string;
   contentVerified: boolean; reviewed: boolean; textPreview?: string; blob?: Blob;
   /** Only app-created cache files may be deleted on removal. */
   ownedCache?: boolean;
 }>;
+// Optional sanitized diagnostic context attached to the bug report payload
 export type BugReportContext = Partial<Record<
   Exclude<keyof typeof BUG_REPORT_TEXT_BOUNDS, 'title' | 'description' | 'expected_behavior' | 'actual_behavior'>,
   string
 >> & { quote_age_ms?: number };
+// User-editable bug report form state in the UI
 export type BugReportDraft = Readonly<{
   title: string; description: string; category: string; severity: string;
   stepsToReproduce?: string; expectedBehavior?: string; actualBehavior?: string;
@@ -43,25 +83,33 @@ export type BugReportDraft = Readonly<{
   /** Local draft bookkeeping; never included in the payload. */
   classificationEdited?: boolean;
 }>;
+// Serialized JSON payload sent inside the `payload` field of the multipart FormData request
 export type BugReportPayload = {
   title: string; description: string; category: string; severity: string;
   steps_to_reproduce?: string[]; expected_behavior?: string; actual_behavior?: string;
   occurred_at: number;
 } & BugReportContext;
+// Per-field validation error messages displayed beneath form inputs in the UI
 export type BugReportValidationErrors = Partial<Record<
   'title' | 'description' | 'category' | 'severity' | 'stepsToReproduce' | 'expectedBehavior' | 'actualBehavior' | 'occurredAt' | 'attachments', string
 >>;
+// Successful submission receipt returned to the UI
 export type BugReportSubmission = Readonly<{ reportId: string; failedAttachments: readonly number[] }>;
+// Categorized failure kinds used by the UI to decide whether to show retry, re-login, or duplicate warning banners
 export type BugReportFailureKind = 'offline' | 'unauthorized' | 'read-only' | 'disabled' | 'validation' | 'uncertain' | 'server';
+// Typed error thrown by `loadBugReportOptions`, `buildBugReportPayload`, and `submitBugReport`
 export class BugReportError extends Error {
   constructor(public readonly kind: BugReportFailureKind, message: string, public readonly status?: number, public readonly details?: unknown) {
     super(message); this.name = 'BugReportError';
   }
 }
+// Minimal client interface allowing dependency injection in unit tests
 export type BugReportApiClient = Readonly<{ request: (endpoint: string, options?: BrokerApiRequestInit) => Promise<Response> }>;
+// Minimal FormData interface for appending text and file parts
 type FormDataLike = { append: (name: string, value: any, filename?: string) => void };
 
 // Does not rely on TextEncoder being present in every Hermes build.
+// Computes the exact UTF-8 byte length of a string by iterating Unicode code points
 export function utf8Bytes(text: string): number {
   let size = 0;
   for (const char of text) {
@@ -70,6 +118,7 @@ export function utf8Bytes(text: string): number {
   }
   return size;
 }
+// Truncates a string on whole Unicode code-point boundaries so its UTF-8 byte length does not exceed `maxBytes`
 export function truncateUtf8(text: string, maxBytes: number): string {
   let result = ''; let size = 0;
   for (const char of text) {
@@ -79,6 +128,7 @@ export function truncateUtf8(text: string, maxBytes: number): string {
   }
   return result;
 }
+// Sanitizes and bounds diagnostic context fields, stripping host/credentials/queries from `route`
 export function sanitizeBugReportContext(input: BugReportContext = {}): BugReportContext {
   const safe: Record<string, string | number> = {};
   for (const [key, limit] of Object.entries(BUG_REPORT_TEXT_BOUNDS)) {
@@ -92,16 +142,20 @@ export function sanitizeBugReportContext(input: BugReportContext = {}): BugRepor
   if (Number.isSafeInteger(input.quote_age_ms) && input.quote_age_ms! >= 0) safe.quote_age_ms = input.quote_age_ms!;
   return safe as BugReportContext;
 }
+// Splits multiline `stepsToReproduce` text into an array of non-empty trimmed step strings
 export const bugReportSteps = (text = '') => text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+// Parses a local `YYYY-MM-DD HH:mm` incident timestamp into Unix epoch seconds (or `NaN` if invalid)
 export function parseBugReportIncidentTime(text: string): number | undefined {
   if (!text.trim()) return undefined;
   const match = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$/.exec(text.trim());
   if (!match) return NaN;
   const [, y, m, d, h, min] = match.map(Number);
   const date = new Date(y, m - 1, d, h, min);
+  // Reject overflowing calendar dates like Feb 30
   if (date.getFullYear() !== y || date.getMonth() !== m - 1 || date.getDate() !== d || date.getHours() !== h || date.getMinutes() !== min) return NaN;
   return Math.floor(date.getTime() / 1000);
 }
+// Internal helper: converts a BugReportDraft into the wire BugReportPayload object
 function payloadFromDraft(draft: BugReportDraft, now: number): BugReportPayload {
   const steps = bugReportSteps(draft.stepsToReproduce);
   return {
@@ -118,6 +172,7 @@ export function estimateBugReportRequestBytes(draft: BugReportDraft): number {
   return utf8Bytes(JSON.stringify(payloadFromDraft(draft, Date.now()))) + 65_536 +
     (draft.attachments ?? []).reduce((sum, file) => sum + file.size + 1024 + utf8Bytes(file.name), 0);
 }
+// Validates all fields and attachments on a `BugReportDraft`, returning a map of field error messages for the UI
 export function validateBugReport(draft: BugReportDraft, options?: BugReportOptions): BugReportValidationErrors {
   const errors: BugReportValidationErrors = {};
   for (const key of ['title', 'description'] as const) {
@@ -146,11 +201,13 @@ export function validateBugReport(draft: BugReportDraft, options?: BugReportOpti
   if (!errors.attachments && estimateBugReportRequestBytes(draft) > BUG_REPORT_MAX_REQUEST_BYTES) errors.attachments = 'The complete upload must fit within 24 MiB. Remove an attachment.';
   return errors;
 }
+// Validates `draft` and returns the serialized `BugReportPayload`, or throws `BugReportError('validation', ...)`
 export function buildBugReportPayload(draft: BugReportDraft, options?: BugReportOptions, now = Date.now()): BugReportPayload {
   const errors = validateBugReport(draft, options);
   if (Object.keys(errors).length) throw new BugReportError('validation', 'Check the highlighted report fields.', 400, errors);
   return payloadFromDraft(draft, now);
 }
+// Appends the JSON `payload` field and ordered `attachments` files to a `FormData` instance
 export function appendBugReportFormData(form: FormDataLike, draft: BugReportDraft, options?: BugReportOptions): BugReportPayload {
   const payload = buildBugReportPayload(draft, options);
   form.append('payload', JSON.stringify(payload));
@@ -160,6 +217,7 @@ export function appendBugReportFormData(form: FormDataLike, draft: BugReportDraf
   }
   return payload;
 }
+// Internal helper: safely parses a JSON response body into a plain object, rethrowing StaleBrokerSessionError
 async function readJson(response: Response): Promise<Record<string, unknown>> {
   try {
     const data = await response.json();
@@ -169,7 +227,9 @@ async function readJson(response: Response): Promise<Record<string, unknown>> {
     return {};
   }
 }
+// Message shown when a POST submission's outcome is ambiguous (e.g., 504 timeout or connection drop after send)
 const uncertainMessage = 'Acceptance could not be confirmed. The report may already have been created. Retrying could create a duplicate.';
+// Internal helper: maps non-2xx HTTP statuses into categorized `BugReportError` instances for the UI
 function httpError(status: number, data: Record<string, unknown>): BugReportError {
   // Never display raw proxy HTML or echo arbitrary request/session data.
   const message = typeof data.message === 'string' ? truncateUtf8(data.message, 1000) : '';
@@ -182,6 +242,7 @@ function httpError(status: number, data: Record<string, unknown>): BugReportErro
   if (status === 408 || status === 504 || status >= 500) return new BugReportError('uncertain', uncertainMessage, status);
   return new BugReportError('server', 'The report service is unavailable. Please try again.', status);
 }
+// Loads and validates `/bug-reports/options` for the Report a Bug screen
 export async function loadBugReportOptions(api: BugReportApiClient = brokerApi, options: { signal?: AbortSignal } = {}): Promise<BugReportOptions> {
   try {
     const response = await api.request(BUG_REPORT_OPTIONS_PATH, { signal: options.signal, headers: { Accept: 'application/json' } });
@@ -202,6 +263,7 @@ export async function loadBugReportOptions(api: BugReportApiClient = brokerApi, 
     throw new BugReportError('offline', 'The report options could not be loaded. Check your connection and retry.');
   }
 }
+// Submits a validated bug report draft and optional file attachments via `POST /bug-reports`
 export async function submitBugReport(draft: BugReportDraft, options: {
   formOptions: BugReportOptions; api?: BugReportApiClient; signal?: AbortSignal;
   createFormData?: () => FormDataLike; onUploadProgress?: (progress: number) => void;

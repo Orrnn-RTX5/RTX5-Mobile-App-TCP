@@ -1,3 +1,20 @@
+// ============================================================================
+// FILE: src/utils/actionRouteWarmup.ts
+// ============================================================================
+//
+// WHAT THIS FILE DOES (in simple words):
+//   This file warms up deferred screen JS modules (Order Ticket, Journal,
+//   Accounts, Brokers, Broker Detail, Symbol Details, Market Statistics) one
+//   at a time during idle turns after startup, and kicks off a background fetch
+//   of the public broker server directory.
+//
+//   HOW IT CONNECTS TO THE UI:
+//   - Mounted by the bottom-tabs layout (`app/(tabs)/_layout.tsx`) so that when
+//     a user taps "New Order", "Manage accounts", "+" (Find Broker), or a symbol's
+//     "Properties" / "Statistics" sheet item, the target screen module is already
+//     in memory and mounts immediately without a first-open lag.
+// ============================================================================
+
 import { JOURNAL_ROUTE_CACHE_KEY, loadJournalScreenRoute } from '../features/settings/JournalScreen/deferredRoute';
 import {
   ACCOUNTS_ROUTE_MODULE_CACHE_KEY,
@@ -27,8 +44,10 @@ import { scheduleIdleWork } from './startupScheduler';
 import { isStartupBackgroundWorkAllowed, subscribeStartupBackgroundWork } from './startupWorkGate';
 import { createStartupWorkQueue } from './startupWorkQueue';
 
+// Initial delay (180ms) before the first deferred screen module warmup is scheduled.
 const ACTION_DEFERRED_MODULE_WARMUP_DELAY_MS = 180;
 
+// Ordered list of heavy action-destination route modules to pre-evaluate during idle turns.
 const ACTION_DEFERRED_MODULE_WARMUPS = [
   { cacheKey: ORDER_TICKET_ROUTE_MODULE_CACHE_KEY, load: loadOrderTicketScreenRoute },
   { cacheKey: JOURNAL_ROUTE_CACHE_KEY, load: loadJournalScreenRoute },
@@ -50,9 +69,13 @@ const ACTION_DEFERRED_MODULE_WARMUPS = [
   { cacheKey: MARKET_STATISTICS_ROUTE_MODULE_CACHE_KEY, load: loadMarketStatisticsScreenRoute },
 ] as const;
 
+// Tracks whether the one-time broker directory network prefetch has been triggered.
 let directoryWarmupStarted = false;
+// Reference count of active callers holding `warmActionRoutes()` open.
 let warmupOwners = 0;
+// Unsubscribe handle for the shared startup background work gate.
 let unsubscribeWorkGate: (() => void) | null = null;
+// Sequential idle work queue that evaluates at most one deferred route module per idle turn.
 const moduleWarmupQueue = createStartupWorkQueue({
   tasks: ACTION_DEFERRED_MODULE_WARMUPS.map(module => () =>
     preloadDeferredRouteModule(module.cacheKey, module.load)),
@@ -63,6 +86,7 @@ const moduleWarmupQueue = createStartupWorkQueue({
   }),
 });
 
+// Starts warming action destination modules and the broker server list; returns a cleanup function for `useEffect`.
 export function warmActionRoutes() {
   if (!directoryWarmupStarted) {
     directoryWarmupStarted = true;
@@ -70,12 +94,14 @@ export function warmActionRoutes() {
     // the initial broker picker needs this data while auth prewarming pauses.
     void prefetchBrokerServers().catch(() => undefined);
   }
+  // Increment active owner count and activate the idle module queue on the first owner.
   warmupOwners += 1;
   if (warmupOwners === 1) {
     unsubscribeWorkGate = subscribeStartupBackgroundWork(moduleWarmupQueue.refresh);
     moduleWarmupQueue.setActive(true);
   }
   let disposed = false;
+  // Cleanup callback that pauses the warmup queue if all owners unmount.
   return () => {
     if (disposed) return;
     disposed = true;

@@ -37,7 +37,13 @@ const PENDING_ORDER_TYPES = new Set<PendingOrderType>([
 // The error thrown when the input is not valid. It has its own name, so other code can tell it
 // apart from other errors.
 export class PendingOrderPayloadError extends Error {
-  constructor(message: string) { super(message); this.name = 'PendingOrderPayloadError'; }
+  // Construct the error with the validation message and set its class name.
+  constructor(message: string) {
+    // Pass the validation message to the base `Error` constructor.
+    super(message);
+    // Tag the error instance with `PendingOrderPayloadError`.
+    this.name = 'PendingOrderPayloadError';
+  }
 }
 
 // Turns a type label into the official form, for example "Buy Stop Limit" or "BUY-STOP-LIMIT" ->
@@ -53,27 +59,37 @@ export const normalizePendingOrderReadType = normalizePendingOrderType;
 
 // Gets the trigger price as a number: "price" first, then the older "price_open".
 export const resolvePendingOrderTriggerPrice = (payload: PlacePendingOrderPayload): number =>
+  // Prefer `payload.price` and fall back to legacy `payload.price_open`.
   Number(payload.price ?? payload.price_open);
 // Gets the limit price of a stop-limit order: "price_limit" first, then its two older names.
 export const resolvePendingOrderStopLimitPrice = (payload: PlacePendingOrderPayload): number =>
+  // Prefer `price_limit` and fall back to `stopLimitPrice` or `stop_limit_price`.
   Number(payload.price_limit ?? payload.stopLimitPrice ?? payload.stop_limit_price);
 
 // Helper: turn a value into a number and make sure it is above 0. Otherwise throw an error that
 // uses the given label.
 const positive = (value: unknown, label: string): number => {
+  // Convert the input to a number.
   const numeric = Number(value);
+  // Throw a validation error when the number is NaN, infinite, zero, or negative.
   if (!Number.isFinite(numeric) || numeric <= 0) throw new PendingOrderPayloadError(label + ' must be greater than 0.');
+  // Return the validated positive number.
   return numeric;
 };
 
 // Helper: counts the BYTES a text needs in UTF-8 (the server limits are in bytes, not letters).
 // Normal letters need 1 byte; other characters need 2, 3 or 4 bytes.
 const byteLength = (value: string): number => {
+  // Running total of UTF-8 bytes.
   let length = 0;
+  // Iterate over each Unicode code point in the string.
   for (const char of value) {
+    // Get the numeric Unicode code point of the character.
     const code = char.codePointAt(0) ?? 0;
+    // Add 1, 2, 3, or 4 bytes depending on the UTF-8 range of the code point.
     length += code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4;
   }
+  // Return the total byte length.
   return length;
 };
 
@@ -81,26 +97,31 @@ const byteLength = (value: string): number => {
 // The main function: check the input and build the request body
 // -------------------------------------------------------------------------------------------------
 export function buildPendingOrderRequestBody(payload: PlacePendingOrderPayload): Record<string, unknown> {
-  // The account number must be a whole number above 0.
+  // Convert the account login to a number.
   const login = Number(payload.account_login);
+  // The account number must be a whole number above 0.
   if (!Number.isSafeInteger(login) || login <= 0) throw new PendingOrderPayloadError('Invalid account login for pending order.');
-  // The symbol in capital letters, without spaces around it, 1 to 20 bytes long.
+  // Convert the symbol to trimmed uppercase text.
   const symbol = String(payload.symbol ?? '').trim().toUpperCase();
+  // The symbol must be non-empty and at most 20 UTF-8 bytes long.
   if (!symbol || byteLength(symbol) > 20) throw new PendingOrderPayloadError('Pending order symbol must contain 1 to 20 bytes.');
-  // The pending type must be one of the six supported types.
+  // Normalize the pending order type string.
   const type = normalizePendingOrderType(payload.type);
+  // The pending type must be one of the six supported types.
   if (!type) throw new PendingOrderPayloadError('This pending order type is not supported by the trading API.');
   // The side must match the type (for example "buy_limit" must be a buy).
   if (String(payload.side).toLowerCase() !== pendingOrderSide(type)) {
+    // Throw when the caller's side conflicts with the pending order type's side.
     throw new PendingOrderPayloadError('Pending order side does not match the selected order type.');
   }
-  // Helper for every price in this order: it must be above 0, and it is rounded. With known digits
-  // or tick size it is rounded to the symbol's price step; otherwise to 8 decimals. The rounded
-  // price must still be above 0.
+  // Helper for every price in this order: it must be above 0, and it is rounded.
   const price = (value: unknown, label: string) => {
+    // First validate that the raw price is a positive finite number.
     const numeric = positive(value, label);
+    // Round to the symbol's tick size/digits when provided, or to 8 decimal places otherwise.
     const rounded = payload.digits !== undefined || payload.tickSize !== undefined
       ? roundPendingPrice(numeric, payload) : Number(numeric.toFixed(8));
+    // Ensure the rounded price is still greater than 0.
     return positive(rounded, label);
   };
   // How long the order stays. When no mode is given: GTD if an expiry time was given, otherwise
@@ -110,24 +131,27 @@ export function buildPendingOrderRequestBody(payload: PlacePendingOrderPayload):
   if (!['GTC', 'DAY', 'GTD'].includes(timeInForce)) throw new PendingOrderPayloadError('Invalid pending order expiration mode.');
   // "expiry" and the older "expiration" must not both be given.
   if (payload.expiry !== undefined && payload.expiration !== undefined) throw new PendingOrderPayloadError('Use only the canonical pending expiry field.');
-  // The volume must be above 0 and may have at most 8 decimals.
+  // Validate that the volume is greater than 0.
   const volume = positive(payload.volume, 'Pending order volume');
+  // The volume may have at most 8 fractional digits.
   if (Number(volume.toFixed(8)) !== volume) throw new PendingOrderPayloadError('Pending volume supports at most 8 fractional digits.');
   // The request body that is sent to the server:
   const body: Record<string, unknown> = {
-    // a new unique ID for this request (so the server can recognise a repeated request)...
+    // A new unique ID for this request (so the server can recognise a repeated request).
     client_order_id: createUuidV4(),
-    // ...the account number, the symbol...
+    // The validated trading account login number.
     account_login: login,
+    // The uppercase validated instrument symbol.
     symbol,
-    // ...the side in capital letters ("BUY" or "SELL")...
+    // The trade side in capital letters ("BUY" or "SELL").
     side: pendingOrderSide(type).toUpperCase(),
-    // ...the type, the volume...
+    // The canonical pending order type.
     type,
+    // The validated order volume in lots.
     volume,
-    // ...the checked and rounded trigger price...
+    // The checked and rounded trigger price.
     price: price(resolvePendingOrderTriggerPrice(payload), 'Pending trigger price'),
-    // ...and how long the order stays.
+    // How long the order stays active ("GTC", "DAY", or "GTD").
     time_in_force: timeInForce,
   };
   // Stop-limit orders also need the limit price.

@@ -1,3 +1,16 @@
+// ============================================================================
+// FILE: src/query/calculators.ts
+// PURPOSE: TanStack Query hooks for the backend trading calculators API
+//          (`POST /api/v2/calculate/margin` and `POST /api/v2/calculate/profit`).
+//          Treats idempotent calculation POST endpoints as cached queries keyed
+//          by the active broker session namespace and full input payload.
+//
+// IN THE UI:
+// - Powers pre-trade margin requirement and estimated profit/loss readouts in
+//   trading calculator views and order ticket previews when the user adjusts
+//   symbol, volume, side, leverage, or open/close prices.
+// ============================================================================
+
 /**
  * TanStack Query hooks for the calculators API.
  *
@@ -10,25 +23,31 @@
  *  useProfitCalculation(payload) — POST /api/v2/calculate/profit
  */
 
+// Import TanStack Query's `useQuery` hook.
 import { useQuery } from '@tanstack/react-query';
+// Import calculator API methods and request payload types.
 import {
   calculatorsApi,
   MarginCalcPayload,
   ProfitCalcPayload,
 } from '../api/calculators';
+// Import session-scoping helpers to isolate calculator caches per broker session.
 import {
   getSessionQueryCacheNamespace,
   runSessionBoundQuery,
   useActiveBrokerQuerySession,
 } from './authenticatedQueryScope';
 
+// Root query key identifier for all calculator queries.
 export const CALCULATOR_KEY = 'calc';
 
+// Builds a session-scoped query key for a margin calculation payload.
 export const getMarginCalculationQueryKey = (
   cacheNamespace: string,
   payload: MarginCalcPayload | null,
 ) => [CALCULATOR_KEY, cacheNamespace, 'margin', payload] as const;
 
+// Builds a session-scoped query key for a profit calculation payload.
 export const getProfitCalculationQueryKey = (
   cacheNamespace: string,
   payload: ProfitCalcPayload | null,
@@ -48,8 +67,11 @@ export const getProfitCalculationQueryKey = (
  * @param payload - Calculation inputs (pass null to disable)
  */
 export function useMarginCalculation(payload: MarginCalcPayload | null) {
+  // Read the active authenticated broker session snapshot.
   const session = useActiveBrokerQuerySession();
+  // Resolve the session's immutable cache namespace.
   const cacheNamespace = getSessionQueryCacheNamespace(session);
+  // Enable the query only when a session exists and the payload has valid account_login, symbol, and positive volume.
   const enabled =
     Boolean(session) &&
     payload !== null &&
@@ -57,15 +79,20 @@ export function useMarginCalculation(payload: MarginCalcPayload | null) {
     !!payload.symbol &&
     payload.volume > 0;
 
+  // Register and return the TanStack Query observer for the margin calculation.
   return useQuery({
+    // Key the cache entry by session namespace and full calculation input payload.
     queryKey: getMarginCalculationQueryKey(cacheNamespace, payload),
+    // Execute the POST calculation inside the session-bound provenance guard.
     queryFn: () => runSessionBoundQuery(
       cacheNamespace,
       () => calculatorsApi.calculateMargin(payload!),
     ),
+    // Gate execution on valid session and input fields.
     enabled,
     // Cache for 30s — live prices shift margin slightly but not dramatically
     staleTime: 30_000,
+    // Retry once on transient failure.
     retry: 1,
   });
 }
@@ -83,8 +110,11 @@ export function useMarginCalculation(payload: MarginCalcPayload | null) {
  * @param payload - Calculation inputs (pass null to disable)
  */
 export function useProfitCalculation(payload: ProfitCalcPayload | null) {
+  // Read the active authenticated broker session snapshot.
   const session = useActiveBrokerQuerySession();
+  // Resolve the session's immutable cache namespace.
   const cacheNamespace = getSessionQueryCacheNamespace(session);
+  // Enable the query only when a session exists and symbol, volume, open_price, and close_price are all positive/valid.
   const enabled =
     Boolean(session) &&
     payload !== null &&
@@ -93,14 +123,20 @@ export function useProfitCalculation(payload: ProfitCalcPayload | null) {
     payload.open_price > 0 &&
     payload.close_price > 0;
 
+  // Register and return the TanStack Query observer for the profit calculation.
   return useQuery({
+    // Key the cache entry by session namespace and full profit calculation payload.
     queryKey: getProfitCalculationQueryKey(cacheNamespace, payload),
+    // Execute the POST calculation inside the session-bound provenance guard.
     queryFn: () => runSessionBoundQuery(
       cacheNamespace,
       () => calculatorsApi.calculateProfit(payload!),
     ),
+    // Gate execution on valid session and input fields.
     enabled,
+    // Keep identical profit scenario results fresh for 30 seconds.
     staleTime: 30_000,
+    // Retry once on transient failure.
     retry: 1,
   });
 }

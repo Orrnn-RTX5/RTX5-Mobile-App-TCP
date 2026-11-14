@@ -41,12 +41,18 @@ const pushUniqueSymbol = (candidates: string[], symbol: string | null | undefine
 //   - acceptedSymbol: the spelling the server accepted last time (may be missing).
 //   - cachedCatalogSymbol: the spelling found in the broker's instrument list (may be missing).
 export function buildMarketOrderSymbolCandidates({
+  // Symbol string requested by the calling screen.
   callerSymbol,
+  // Optional symbol spelling previously accepted by the server in this session.
   acceptedSymbol,
+  // Optional symbol spelling found in the cached instrument catalog for this session.
   cachedCatalogSymbol,
 }: {
+  // Required caller symbol string.
   callerSymbol: string;
+  // Optional previously accepted symbol string.
   acceptedSymbol?: string | null;
+  // Optional cached catalog symbol string.
   cachedCatalogSymbol?: string | null;
 }): string[] {
   // The result list. It starts empty.
@@ -55,19 +61,21 @@ export function buildMarketOrderSymbolCandidates({
   const exactSymbolKey = normalizeSymbol(callerSymbol);
   // Helper: add a spelling only when it is the exact same instrument as the caller's symbol.
   const pushExactIdentity = (symbol: string | null | undefined) => {
+    // Only accept candidates whose normalized identity key matches `exactSymbolKey`.
     if (normalizeSymbol(symbol ?? '') === exactSymbolKey) {
+      // Add the trimmed candidate if it is not already in `candidates`.
       pushUniqueSymbol(candidates, symbol);
     }
   };
 
-  // Add the spellings in order of trust: first the one the server accepted before, then the
-  // caller's own spelling, then the broker catalog spelling. Spellings of a different instrument
-  // are skipped.
   // Accepted/cache values may preserve broker-authoritative spelling, but they
   // are only safe candidates when they identify the exact requested instrument.
   // Never retry a guessed base symbol or a different suffix/alias.
+  // 1st priority: try the spelling that the server already accepted in this session.
   pushExactIdentity(acceptedSymbol);
+  // 2nd priority: try the caller's own spelling.
   pushExactIdentity(callerSymbol);
+  // 3rd priority: try the broker's instrument catalog spelling from memory.
   pushExactIdentity(cachedCatalogSymbol);
 
   // The list normally holds the caller's spelling, plus other spellings of the same instrument,

@@ -1,3 +1,15 @@
+// ============================================================================
+// FILE: src/query/positionHistoryFreshness.test.ts
+// PURPOSE: Behavioral and source-contract test suite for closed-position
+//          history caching (`usePositionHistoryQuery`) and stale-aware refresh
+//          (`useRefetchStalePositionHistory`). Verifies that screen re-entry
+//          reuses cached history unless invalidated or expired, healthy polling
+//          stays slow (5 minutes) to avoid flooding the server journal while
+//          failed loads retry in 30 seconds, superseded multi-window walks stop
+//          early, and disk-restored snapshots are stamped `updatedAt: 0` so the
+//          first screen open fetches live rows.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -22,6 +34,7 @@ const NAMESPACE = 'broker-a:42:1:test-nonce';
 const LOGIN = 42;
 const MINUTE = 60_000;
 
+// Transpiles and evaluates a TypeScript source file in an isolated VM context with custom `require` stubs.
 const loadModule = (path: string, requireModule: (name: string) => unknown): Record<string, any> => {
   const exports: Record<string, any> = {};
   runInNewContext(
@@ -33,17 +46,20 @@ const loadModule = (path: string, requireModule: (name: string) => unknown): Rec
   return exports;
 };
 
+// Drains 4 microtask/immediate turns so async query observer updates settle.
 const flush = async () => {
   for (let turn = 0; turn < 4; turn += 1) {
     await new Promise<void>((done) => setImmediate(done));
   }
 };
 
+// Builds a minimal closed position stub for a given ticket number.
 const closed = (ticket: number) => ({ ticket, symbol: 'XAUUSD', side: 'buy', volume: 0.01, time_close: 1_794_000_000 + ticket });
 
 /** Rows parsed inside the sandbox have another realm's prototypes; compare plain copies. */
 const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
+// Mounts a real TanStack `QueryClient` with mocked timers and transpiled `positions.ts` + `positionHistoryRefresh.ts`.
 function mount(t: TestContext) {
   // Timers are scheduled only in a client runtime, as on the phone.
   environmentManager.setIsServer(() => false);
@@ -133,6 +149,7 @@ function mount(t: TestContext) {
   };
 }
 
+// Verify that re-entering a screen within the 5-minute window reuses cache, while invalidation or age > 5m reloads.
 test('re-entering a screen reuses the history; only a close or real age reloads it', async (t) => {
   const history = mount(t);
 
@@ -170,6 +187,7 @@ test('re-entering a screen reuses the history; only a close or real age reloads 
   assert.equal(history.loads(), 4);
 });
 
+// Verify the poll interval is 5 minutes when healthy and 30 seconds after an error.
 test('the safety-net poll is slow while healthy and fast only after a failed load', async (t) => {
   const history = mount(t);
   const { POSITION_HISTORY_FALLBACK_POLL_MS, POSITION_HISTORY_RETRY_POLL_MS } = history.positions;
@@ -202,6 +220,7 @@ test('the safety-net poll is slow while healthy and fast only after a failed loa
   assert.equal(history.loads(), 5);
 });
 
+// Verify explicit `refetchInterval` and `staleTime` overrides win, and disabled queries never poll.
 test('a caller interval still wins, and a disabled history query never polls', (t) => {
   const { positions } = mount(t);
   const optionsFor = (login: number | undefined, options?: Record<string, unknown>) =>
@@ -219,6 +238,7 @@ test('a caller interval still wins, and a disabled history query never polls', (
   assert.equal(positions.resolvePositionHistoryPollMs(false), 5 * MINUTE);
 });
 
+// Verify `useRefetchStalePositionHistory` reloads only stale/invalidated active queries and joins in-flight loads.
 test('the chart refresh after an order or on focus reloads history only when it may have changed', async (t) => {
   const history = mount(t);
   const chart = history.openScreen();
@@ -269,6 +289,7 @@ test('the chart refresh after an order or on focus reloads history only when it 
   assert.equal(history.loads(), 5);
 });
 
+// Verify that when a new refetch supersedes an in-flight multi-window walk, `isSuperseded` stops the old walk.
 test('a refetch that replaces a running load stops the old walk and keeps the newer rows', async (t) => {
   const history = mount(t);
   const now = 1_794_392_000;
@@ -335,6 +356,7 @@ test('a refetch that replaces a running load stops the old walk and keeps the ne
   assert.equal(state?.fetchStatus, 'idle');
 });
 
+// Verify `ChartScreen.native.tsx` uses `useRefetchStalePositionHistory()` instead of forced `refetch`.
 test('the chart uses the stale-aware refresh instead of a forced closed-history refetch', () => {
   const chartSource = readFileSync(resolve(process.cwd(), 'src/features/chart/ChartScreen.native.tsx'), 'utf8');
   assert.match(
@@ -360,6 +382,7 @@ test('the chart uses the stale-aware refresh instead of a forced closed-history 
   );
 });
 
+// Verify that rows hydrated from disk by `tradeHistoryPrewarm.ts` have `dataUpdatedAt === 0` so the first screen mount fetches fresh rows.
 test('rows restored from disk are a first paint only: the first screen that reads them reloads', async (t) => {
   const history = mount(t);
   const persisted = [closed(900)];

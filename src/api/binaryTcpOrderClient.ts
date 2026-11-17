@@ -30,7 +30,10 @@
  * Encrypted Binary TCP tunnel (:4443) and unpacks the 136-byte response (0x39).
  */
 // Import active broker session reader to obtain the current JWT and API base URL
-import { captureActiveBrokerSession } from '../state/activeBrokerSession';
+import {
+  captureActiveBrokerSession,
+  subscribeActiveBrokerSession,
+} from '../state/activeBrokerSession';
 // Import latency-instrumented fetch for the HTTP fast-lane fallback
 import { timedFetch } from '../utils/apiLatency';
 
@@ -341,7 +344,191 @@ export function encodePendingOrderSubType(typeStr: string): { side: number; subT
   }
 }
 
-// Sends a single 0x38 binary payload over the local WebSocket fast-lane endpoint and awaits the 0x39 reply
+type PendingBinaryWsOrderRequest = {
+  reqId: number;
+  wsFrame: Uint8Array;
+  sent: boolean;
+  finish: (value: BinaryOrderFastResponseDecoded | null) => void;
+};
+
+type PersistentBinaryOrderSocketState = {
+  wsUrl: string;
+  ws: WebSocket | null;
+  pendingByReqId: Map<number, PendingBinaryWsOrderRequest>;
+};
+
+let nextBinaryOrderReqId = 1;
+let persistentOrderSocket: PersistentBinaryOrderSocketState | null = null;
+
+const allocateBinaryOrderReqId = (): number => {
+  const reqId = nextBinaryOrderReqId >>> 0 || 1;
+  nextBinaryOrderReqId = ((reqId + 1) & 0x7fffffff) || 1;
+  return reqId;
+};
+
+const flushPendingBinaryOrderFrames = (state: PersistentBinaryOrderSocketState) => {
+  const ws = state.ws;
+  if (!ws || ws.readyState !== 1) return;
+  for (const entry of state.pendingByReqId.values()) {
+    if (entry.sent) continue;
+    try {
+      entry.sent = true;
+      ws.send(entry.wsFrame);
+    } catch {
+      state.pendingByReqId.delete(entry.reqId);
+      entry.finish(null);
+    }
+  }
+};
+
+const failAllPendingBinaryOrderFrames = (state: PersistentBinaryOrderSocketState) => {
+  const entries = [...state.pendingByReqId.values()];
+  state.pendingByReqId.clear();
+  for (const entry of entries) {
+    entry.finish(null);
+  }
+};
+
+const getOrOpenPersistentBinaryOrderSocket = (
+  wsUrl: string,
+): PersistentBinaryOrderSocketState | null => {
+  if (typeof WebSocket === 'undefined') {
+    return null;
+  }
+  if (
+    persistentOrderSocket &&
+    persistentOrderSocket.wsUrl === wsUrl &&
+    persistentOrderSocket.ws &&
+    (persistentOrderSocket.ws.readyState === 0 || persistentOrderSocket.ws.readyState === 1)
+  ) {
+    return persistentOrderSocket;
+  }
+
+  if (persistentOrderSocket && persistentOrderSocket.wsUrl !== wsUrl) {
+    const prev = persistentOrderSocket;
+    persistentOrderSocket = null;
+    try {
+      prev.ws?.close();
+    } catch {
+      // ignore
+    }
+    failAllPendingBinaryOrderFrames(prev);
+  }
+
+  const state: PersistentBinaryOrderSocketState =
+    persistentOrderSocket && persistentOrderSocket.wsUrl === wsUrl
+      ? persistentOrderSocket
+      : {
+          wsUrl,
+          ws: null,
+          pendingByReqId: new Map(),
+        };
+  persistentOrderSocket = state;
+
+  try {
+    const ws = new WebSocket(wsUrl);
+    ws.binaryType = 'arraybuffer';
+    state.ws = ws;
+
+    ws.onopen = () => {
+      if (state.ws !== ws) return;
+      flushPendingBinaryOrderFrames(state);
+    };
+
+    ws.onmessage = (event: MessageEvent) => {
+      if (state.ws !== ws) return;
+      let rawBytes: Uint8Array | null = null;
+      if (event.data instanceof ArrayBuffer) {
+        rawBytes = new Uint8Array(event.data);
+      } else if (ArrayBuffer.isView(event.data)) {
+        rawBytes = new Uint8Array(
+          event.data.buffer,
+          event.data.byteOffset,
+          event.data.byteLength,
+        );
+      }
+      if (!rawBytes || rawBytes.byteLength < 4 + BINARY_ORDER_RESP_HEADER_SIZE) {
+        return;
+      }
+      const respReqId = new DataView(
+        rawBytes.buffer,
+        rawBytes.byteOffset,
+        4,
+      ).getUint32(0, true);
+      const decoded = decodeBinaryOrderFastResp(rawBytes.subarray(4));
+      let matched = state.pendingByReqId.get(respReqId);
+      if (!matched && state.pendingByReqId.size === 1) {
+        matched = state.pendingByReqId.values().next().value;
+      }
+      if (matched) {
+        state.pendingByReqId.delete(matched.reqId);
+        matched.finish(decoded);
+      }
+    };
+
+    const handleDisconnect = () => {
+      if (state.ws === ws) {
+        state.ws = null;
+      }
+      failAllPendingBinaryOrderFrames(state);
+    };
+    ws.onerror = handleDisconnect;
+    ws.onclose = handleDisconnect;
+    return state;
+  } catch {
+    state.ws = null;
+    failAllPendingBinaryOrderFrames(state);
+    return null;
+  }
+};
+
+/**
+ * Pre-warms the persistent `/__rtx5_binary_order_ws` WebSocket when the active
+ * broker session points at the local `clientcore` bridge so the first trade
+ * dispatches with zero WebSocket handshake latency.
+ */
+export function prewarmBinaryOrderFastLane(): void {
+  try {
+    const capture = captureActiveBrokerSession();
+    if (!capture?.credentials.accessToken) return;
+    const parsed = new URL(capture.session.apiBase);
+    if (
+      parsed.hostname !== '127.0.0.1' &&
+      parsed.hostname !== 'localhost' &&
+      parsed.hostname !== '10.0.2.2'
+    ) {
+      return;
+    }
+    const wsOrigin = `${parsed.protocol === 'https:' ? 'wss:' : 'ws:'}//${parsed.host}`;
+    getOrOpenPersistentBinaryOrderSocket(`${wsOrigin}/__rtx5_binary_order_ws`);
+  } catch {
+    // ignore prewarm errors
+  }
+}
+
+/**
+ * Resets the persistent Binary TCP order WebSocket (used on session transition or in tests).
+ */
+export function resetBinaryOrderFastLaneSocket(): void {
+  if (!persistentOrderSocket) return;
+  const current = persistentOrderSocket;
+  persistentOrderSocket = null;
+  try {
+    current.ws?.close();
+  } catch {
+    // ignore
+  }
+  failAllPendingBinaryOrderFrames(current);
+}
+
+subscribeActiveBrokerSession((event) => {
+  if (event.type === 'transition') {
+    resetBinaryOrderFastLaneSocket();
+  }
+  prewarmBinaryOrderFastLane();
+});
+
+// Sends a 0x38 binary payload over the persistent multiplexed WebSocket fast-lane endpoint and awaits the 0x39 reply
 const sendViaWebSocketOnce = (
   wsUrl: string,
   payload: Uint8Array,
@@ -353,62 +540,40 @@ const sendViaWebSocketOnce = (
       resolve(null);
       return;
     }
+    const state = getOrOpenPersistentBinaryOrderSocket(wsUrl);
+    if (!state) {
+      resolve(null);
+      return;
+    }
+
+    const reqId = allocateBinaryOrderReqId();
+    const wsFrame = new Uint8Array(4 + payload.byteLength);
+    new DataView(wsFrame.buffer, wsFrame.byteOffset, 4).setUint32(0, reqId, true);
+    wsFrame.set(payload, 4);
+
     let settled = false;
-    let ws: WebSocket | null = null;
-    // Cleanup helper that resolves the promise at most once and closes the socket
     const finish = (value: BinaryOrderFastResponseDecoded | null) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
-      try {
-        ws?.close();
-      } catch {
-        // ignore
-      }
+      state.pendingByReqId.delete(reqId);
       resolve(value);
     };
     const onAbort = () => finish(null);
     const timer = setTimeout(() => finish(null), timeoutMs);
     signal?.addEventListener('abort', onAbort, { once: true });
 
-    try {
-      ws = new WebSocket(wsUrl);
-      ws.binaryType = 'arraybuffer';
-      // Generate a 32-bit request correlation ID prefix expected by `/__rtx5_binary_order_ws`
-      const reqId = ((Date.now() & 0x7fffffff) || 1) >>> 0;
-      ws.onopen = () => {
-        try {
-          const wsFrame = new Uint8Array(4 + payload.byteLength);
-          new DataView(wsFrame.buffer, wsFrame.byteOffset, 4).setUint32(0, reqId, true);
-          wsFrame.set(payload, 4);
-          ws?.send(wsFrame);
-        } catch {
-          finish(null);
-        }
-      };
-      ws.onmessage = (event: MessageEvent) => {
-        let rawBytes: Uint8Array | null = null;
-        if (event.data instanceof ArrayBuffer) {
-          rawBytes = new Uint8Array(event.data);
-        } else if (ArrayBuffer.isView(event.data)) {
-          rawBytes = new Uint8Array(
-            event.data.buffer,
-            event.data.byteOffset,
-            event.data.byteLength,
-          );
-        }
-        if (!rawBytes || rawBytes.byteLength < 4 + BINARY_ORDER_RESP_HEADER_SIZE) {
-          finish(null);
-          return;
-        }
-        // Skip the 4-byte correlation ID prefix and decode the 0x39 payload
-        finish(decodeBinaryOrderFastResp(rawBytes.subarray(4)));
-      };
-      ws.onerror = () => finish(null);
-      ws.onclose = () => finish(null);
-    } catch {
-      finish(null);
+    const entry: PendingBinaryWsOrderRequest = {
+      reqId,
+      wsFrame,
+      sent: false,
+      finish,
+    };
+    state.pendingByReqId.set(reqId, entry);
+
+    if (state.ws && state.ws.readyState === 1) {
+      flushPendingBinaryOrderFrames(state);
     }
   });
 
@@ -430,6 +595,7 @@ export async function executeBinaryOrderFast(
 
   // Only use the binary fast-lane when `apiBase` points at the local clientcore bridge
   let httpOrigin = 'http://127.0.0.1:18404';
+  let dedicatedFastHttpOrigin: string | null = 'http://127.0.0.1:18414';
   let wsOrigin = 'ws://127.0.0.1:18404';
   try {
     const parsed = new URL(capture.session.apiBase);
@@ -441,6 +607,8 @@ export async function executeBinaryOrderFast(
       return null;
     }
     httpOrigin = `${parsed.protocol}//${parsed.host}`;
+    dedicatedFastHttpOrigin =
+      parsed.port === '18404' ? `${parsed.protocol}//${parsed.hostname}:18414` : null;
     wsOrigin = `${parsed.protocol === 'https:' ? 'wss:' : 'ws:'}//${parsed.host}`;
   } catch {
     return null;
@@ -450,7 +618,7 @@ export async function executeBinaryOrderFast(
   const reqBytes = encodeBinaryOrderFastReq(input, capture.credentials.accessToken);
   const timeoutMs = options?.timeoutMs ?? 15_000;
 
-  // Attempt the WebSocket fast-lane first
+  // Attempt the persistent multiplexed WebSocket fast-lane first
   const wsResp = await sendViaWebSocketOnce(
     `${wsOrigin}/__rtx5_binary_order_ws`,
     reqBytes,
@@ -461,47 +629,54 @@ export async function executeBinaryOrderFast(
     return wsResp;
   }
 
-  // Fallback to HTTP POST /__rtx5_binary_order
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const onAbort = () => controller.abort();
-  options?.signal?.addEventListener('abort', onAbort, { once: true });
-  try {
-    const res = await timedFetch(
-      `${httpOrigin}/__rtx5_binary_order`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/octet-stream',
-          Accept: 'application/octet-stream',
-          Authorization: `Bearer ${capture.credentials.accessToken}`,
+  // Fallback to HTTP POST /__rtx5_binary_order (preferring dedicated fast-order port 18414 when available)
+  const fallbackOrigins = dedicatedFastHttpOrigin
+    ? [dedicatedFastHttpOrigin, httpOrigin]
+    : [httpOrigin];
+
+  for (const origin of fallbackOrigins) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const onAbort = () => controller.abort();
+    options?.signal?.addEventListener('abort', onAbort, { once: true });
+    try {
+      const res = await timedFetch(
+        `${origin}/__rtx5_binary_order`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            Accept: 'application/octet-stream',
+            Authorization: `Bearer ${capture.credentials.accessToken}`,
+          },
+          body: reqBytes as unknown as BodyInit,
+          signal: controller.signal,
         },
-        body: reqBytes as unknown as BodyInit,
-        signal: controller.signal,
-      },
-      {
-        label: 'binaryTcp.order',
-        method: 'POST',
-        endpoint: '/__rtx5_binary_order',
-        source: 'trade',
-        timeoutMs,
-      },
-    );
-    if (res.status === 404 || res.status === 502 || res.status === 504) {
-      return null;
+        {
+          label: 'binaryTcp.order',
+          method: 'POST',
+          endpoint: '/__rtx5_binary_order',
+          source: 'trade',
+          timeoutMs,
+        },
+      );
+      if (res.status === 404 || res.status === 502 || res.status === 504) {
+        continue;
+      }
+      const buf = await res.arrayBuffer();
+      const decoded = decodeBinaryOrderFastResp(buf);
+      if (!decoded || decoded.status === 0 || decoded.status === 502 || decoded.status === 504) {
+        continue;
+      }
+      return decoded;
+    } catch {
+      // try next fallback origin
+    } finally {
+      clearTimeout(timer);
+      options?.signal?.removeEventListener('abort', onAbort);
     }
-    const buf = await res.arrayBuffer();
-    const decoded = decodeBinaryOrderFastResp(buf);
-    if (!decoded || decoded.status === 0 || decoded.status === 502 || decoded.status === 504) {
-      return null;
-    }
-    return decoded;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-    options?.signal?.removeEventListener('abort', onAbort);
   }
+  return null;
 }
 
 /**
@@ -545,15 +720,18 @@ export async function executeBinaryOrderAsHttpResponse(
     switch (input.action) {
       case BIN_ACTION_PLACE_MARKET: {
         const posTicket = resp.positionTicket || resp.orderTicket;
+        const side = input.side === BIN_SIDE_SELL ? 'sell' : 'buy';
         bodyObj = {
           status: 'filled',
-          action: input.side === BIN_SIDE_SELL ? 'sell' : 'buy',
+          action: 'opened',
+          side,
           symbol: resp.symbol || input.symbol || '',
           order_ticket: resp.orderTicket || posTicket,
           position_ticket: posTicket,
           deal_ticket: resp.dealTicket || 0,
           ticket: posTicket,
           price: resp.fillPrice,
+          price_open: resp.fillPrice,
           open_price: resp.fillPrice,
           volume: resp.volume || Number(input.volume) || 0,
           ...(resp.sl > 0 ? { sl: resp.sl, price_sl: resp.sl } : {}),
@@ -610,12 +788,15 @@ export async function executeBinaryOrderAsHttpResponse(
       }
       case BIN_ACTION_PLACE_PENDING: {
         const ordTicket = resp.orderTicket || resp.positionTicket;
+        const entryPrice = resp.fillPrice || Number(input.price) || 0;
         bodyObj = {
           status: 'pending',
+          side: input.side === BIN_SIDE_SELL ? 'sell' : 'buy',
           ticket: ordTicket,
           order_ticket: ordTicket,
           symbol: resp.symbol || input.symbol || '',
-          price: resp.fillPrice || Number(input.price) || 0,
+          price: entryPrice,
+          price_open: entryPrice,
           volume: resp.volume || Number(input.volume) || 0,
           ...(resp.sl > 0 ? { sl: resp.sl, price_sl: resp.sl } : {}),
           ...(resp.tp > 0 ? { tp: resp.tp, price_tp: resp.tp } : {}),
@@ -645,7 +826,12 @@ export async function executeBinaryOrderAsHttpResponse(
   }
 
   // Synthesize and return an HTTP Response with diagnostic timing headers
-  const httpStatus = resp.status >= 200 && resp.status <= 599 ? resp.status : 200;
+  const httpStatus =
+    resp.status >= 200 && resp.status < 300 && resp.status !== 202
+      ? 200
+      : resp.status >= 200 && resp.status <= 599
+        ? resp.status
+        : 200;
   return new Response(JSON.stringify(bodyObj), {
     status: httpStatus,
     headers: {

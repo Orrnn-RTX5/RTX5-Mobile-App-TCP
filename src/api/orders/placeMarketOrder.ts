@@ -556,22 +556,27 @@ const placeMarketOrderAttempt = async (
       }
       // From here on the request may reach the server.
       createRequestStarted = true;
-      // Try the fast binary TCP connection first...
+      // Try the fast binary TCP connection first when the session targets the local bridge...
+      const canUseBinaryFastLane =
+        typeof executeBinaryOrderAsHttpResponse === 'function' &&
+        /^https?:\/\/(?:127\.0\.0\.1|localhost|10\.0\.2\.2)(?::\d+)?(?:\/|$)/i.test(owner.apiBase);
       response =
-        (await executeBinaryOrderAsHttpResponse(
-          {
-            action: BIN_ACTION_PLACE_MARKET,
-            side: requestedSide === 'sell' ? BIN_SIDE_SELL : BIN_SIDE_BUY,
-            subType: BIN_SUBTYPE_MARKET,
-            login: loginInt,
-            volume: orderBody.volume as string,
-            sl: orderBody.sl as string | undefined,
-            tp: orderBody.tp as string | undefined,
-            symbol: canonicalSymbol,
-            clientOrderId,
-          },
-          { timeoutMs: MARKET_ORDER_HTTP_TIMEOUT_MS },
-        )) ??
+        (canUseBinaryFastLane
+          ? await executeBinaryOrderAsHttpResponse(
+            {
+              action: BIN_ACTION_PLACE_MARKET,
+              side: requestedSide === 'sell' ? BIN_SIDE_SELL : BIN_SIDE_BUY,
+              subType: BIN_SUBTYPE_MARKET,
+              login: loginInt,
+              volume: orderBody.volume as string,
+              sl: orderBody.sl as string | undefined,
+              tp: orderBody.tp as string | undefined,
+              symbol: canonicalSymbol,
+              clientOrderId,
+            },
+            { timeoutMs: MARKET_ORDER_HTTP_TIMEOUT_MS },
+          )
+          : null) ??
         // ...when it is not available (null), send the normal HTTPS request POST /orders, with the
         // 35-second time limit.
         (await apiClient('/orders', {
@@ -904,7 +909,10 @@ const placeMarketOrderAttempt = async (
       // No action, but there is a position ticket and nothing was closed: if the app does not know
       // this position yet, the order "opened" it.
       if (
-        (typeof finalData.action !== 'string' || !finalData.action.trim()) &&
+        (typeof finalData.action !== 'string' ||
+          !finalData.action.trim() ||
+          finalData.action === 'buy' ||
+          finalData.action === 'sell') &&
         finalData.position_ticket != null &&
         finalData.closed_volume == null
       ) {
@@ -915,6 +923,8 @@ const placeMarketOrderAttempt = async (
             .positions?.some((position) => String(position.id).trim() === existingTicket) ?? false;
         if (!hasExistingPosition) {
           finalData.action = 'opened';
+        } else {
+          delete (finalData as unknown as Record<string, unknown>).action;
         }
       }
     }
@@ -1057,7 +1067,7 @@ export const placeMarketOrder = (payload: PlaceOrderPayload): Promise<PlaceOrder
     if (!owner) return executeMarketOrder(payload);
     // Run the order through the duplicate registry, keyed by session + order details + tap ID.
     return marketOrderRequests.run(marketOrderRequestKey(owner.cacheNamespace, payload), () => executeMarketOrder(payload));
-  // An error thrown at once is returned as a failed promise.
+    // An error thrown at once is returned as a failed promise.
   } catch (error) { return Promise.reject(error); }
 };
 

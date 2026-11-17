@@ -2268,14 +2268,12 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
                   <Text style={styles.activeName} numberOfLines={1}>{displayName}</Text>
                   {/* The badges row. */}
                   <View style={styles.badgesRow}>
-                    {/* The green "Connected" badge, only when the user is really logged in. */}
+                    {/* The green connected status dot, only when the user is really logged in. */}
                     {hasConnectedAccount ? (
                       // the badge box,
                       <View style={styles.connectedBadge}>
                         {/* the green dot, */}
                         <View style={styles.connectedDot} />
-                        {/* and the word "Connected". */}
-                        <Text style={styles.connectedLabel}>{t('Connected')}</Text>
                       </View>
                     ) : null}
                   </View>
@@ -3334,15 +3332,15 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     fontSize: 12,
     marginTop: 2,
   },
-  // the green "Connected" badge,
+  // the green connected status badge,
   connectedBadge: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     backgroundColor: T.upGlow,
-    paddingHorizontal: 10,
+    paddingHorizontal: 5,
     paddingVertical: 5,
-    borderRadius: 20,
-    gap: 5,
+    borderRadius: 999,
   },
   // its dot,
   connectedDot: {
@@ -3350,13 +3348,6 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     height: 7,
     borderRadius: 4,
     backgroundColor: T.trading.profit,
-  },
-  // its text,
-  connectedLabel: {
-    color: T.trading.profit,
-    fontSize: 12,
-    fontWeight: '600',
-    letterSpacing: 0,
   },
   // the row with the name and the badges,
   nameAndBadges: {

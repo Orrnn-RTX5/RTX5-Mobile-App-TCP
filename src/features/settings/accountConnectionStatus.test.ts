@@ -111,6 +111,6 @@ test('settings screens gate connected account UI behind authenticated session st
   assert.match(accountsBadgeBlock, /styles\.connectedBadge/);
   // the small dot style,
   assert.match(accountsBadgeBlock, /styles\.connectedDot/);
-  // and the translated word "Connected".
-  assert.match(accountsBadgeBlock, /t\('Connected'\)/);
+  // and must not show the word "Connected" as text.
+  assert.doesNotMatch(accountsBadgeBlock, /styles\.connectedLabel|t\('Connected'\)/);
 });

@@ -48,7 +48,16 @@ import {
   decodeBinaryOrderFastResp,
   encodeBinaryOrderFastReq,
   encodePendingOrderSubType,
+  executeBinaryOrderAsHttpResponse,
+  resetBinaryOrderFastLaneSocket,
 } from './binaryTcpOrderClient';
+import { confirmedPositionFill } from './orders/confirmedPositionFill';
+import { hasMarketPositionReconciliationConverged } from './orders/marketPositionReconciliation';
+import {
+  activateBrokerSession,
+  beginActiveBrokerSessionTransition,
+  clearActiveBrokerSession,
+} from '../state/activeBrokerSession';
 
 // Verify byte-for-byte encoding of a 0x38 BinaryOrderFastReq frame
 test('0x38 encodeBinaryOrderFastReq packs exact 128-byte little-endian header and stripped JWT token', () => {
@@ -224,4 +233,142 @@ test('encodePendingOrderSubType maps all 6 pending order types to exact TCP side
   assert.ok(BIN_ACTION_CANCEL_PENDING > 0);
   assert.ok(BIN_FLAG_CLEAR_SL > 0);
   assert.ok(BIN_FLAG_CLEAR_TP > 0);
+});
+
+test('executeBinaryOrderAsHttpResponse reuses persistent WebSocket and produces immediately confirmable market fills', async () => {
+  const OriginalWebSocket = globalThis.WebSocket;
+  const createdSockets: Array<{
+    url: string;
+    readyState: number;
+    sentFrames: Uint8Array[];
+    onmessage?: (ev: MessageEvent) => void;
+    onopen?: () => void;
+    closeCount: number;
+  }> = [];
+
+  class FakeMultiplexWebSocket {
+    url: string;
+    binaryType = 'blob';
+    readyState = 0;
+    sentFrames: Uint8Array[] = [];
+    closeCount = 0;
+    onopen?: () => void;
+    onmessage?: (ev: MessageEvent) => void;
+    onerror?: () => void;
+    onclose?: () => void;
+
+    constructor(url: string) {
+      this.url = url;
+      createdSockets.push(this);
+      queueMicrotask(() => {
+        this.readyState = 1;
+        this.onopen?.();
+      });
+    }
+
+    send(data: Uint8Array) {
+      const frame = new Uint8Array(data);
+      this.sentFrames.push(frame);
+      const reqId = new DataView(frame.buffer, frame.byteOffset, 4).getUint32(0, true);
+      const resp = new Uint8Array(4 + BINARY_ORDER_RESP_HEADER_SIZE);
+      const dv = new DataView(resp.buffer);
+      dv.setUint32(0, reqId, true);
+      dv.setUint8(4 + 0, 1); // version = 1
+      dv.setUint8(4 + 1, BIN_ACTION_PLACE_MARKET);
+      dv.setUint16(4 + 2, 200, true);
+      dv.setUint32(4 + 4, 210, true); // execMicros
+      dv.setBigInt64(4 + 8, BigInt(1000 + reqId), true); // orderTicket
+      dv.setBigInt64(4 + 16, BigInt(2000 + reqId), true); // positionTicket
+      dv.setBigInt64(4 + 24, BigInt(3000 + reqId), true); // dealTicket
+      dv.setFloat64(4 + 32, 91234.5 + reqId, true); // fillPrice
+      dv.setFloat64(4 + 40, 0.01, true); // volume
+      resp.set(new TextEncoder().encode('BTCUSD'), 4 + 80);
+      resp.set(new TextEncoder().encode(`cid-${reqId}`), 4 + 96);
+      queueMicrotask(() => {
+        this.onmessage?.({ data: resp.buffer } as MessageEvent);
+      });
+    }
+
+    close() {
+      this.closeCount += 1;
+      this.readyState = 3;
+    }
+  }
+
+  globalThis.WebSocket = FakeMultiplexWebSocket as unknown as typeof WebSocket;
+  resetBinaryOrderFastLaneSocket();
+
+  try {
+    activateBrokerSession(
+      beginActiveBrokerSessionTransition(),
+      {
+        brokerId: 'tradex',
+        accountLogin: '200019',
+        apiBase: 'http://127.0.0.1:18404/api/v2',
+        feedWsBase: 'ws://127.0.0.1:18404/ws/feed',
+        tradeWsBase: 'ws://127.0.0.1:18404/ws/v2',
+        feedStatusUrl: 'http://127.0.0.1:18404/ws/feed/status',
+        servicesDomain: '127.0.0.1:18404',
+        configVersion: '1',
+      },
+      {
+        accessToken: 'jwt-token-test',
+        refreshToken: 'refresh-token-test',
+        expiresAt: '2099-01-01T00:00:00.000Z',
+      },
+    );
+
+    const [res1, res2] = await Promise.all([
+      executeBinaryOrderAsHttpResponse({
+        action: BIN_ACTION_PLACE_MARKET,
+        side: BIN_SIDE_BUY,
+        subType: BIN_SUBTYPE_MARKET,
+        login: 200019,
+        volume: '0.01',
+        symbol: 'BTCUSD',
+        clientOrderId: 'cid-1',
+      }),
+      executeBinaryOrderAsHttpResponse({
+        action: BIN_ACTION_PLACE_MARKET,
+        side: BIN_SIDE_SELL,
+        subType: BIN_SUBTYPE_MARKET,
+        login: 200019,
+        volume: '0.01',
+        symbol: 'BTCUSD',
+        clientOrderId: 'cid-2',
+      }),
+    ]);
+
+    assert.ok(res1);
+    assert.ok(res2);
+    assert.equal(createdSockets.length, 1, 'must reuse one persistent WebSocket across orders');
+    assert.equal(createdSockets[0].closeCount, 0, 'persistent WebSocket stays open after order completion');
+    assert.equal(createdSockets[0].sentFrames.length, 2);
+
+    const body1 = await res1.json();
+    const body2 = await res2.json();
+
+    assert.equal(body1.status, 'filled');
+    assert.equal(body1.action, 'opened');
+    assert.equal(body1.side, 'buy');
+    assert.equal(body2.side, 'sell');
+
+    const confirmed1 = confirmedPositionFill(body1);
+    const confirmed2 = confirmedPositionFill(body2);
+    assert.ok(confirmed1, 'binary TCP market fill must immediately satisfy confirmedPositionFill for instant UI upsert');
+    assert.ok(confirmed2, 'binary TCP market sell fill must immediately satisfy confirmedPositionFill');
+    assert.equal(
+      hasMarketPositionReconciliationConverged(
+        body1,
+        [{ ticket: Number(body1.position_ticket), symbol: 'BTCUSD', side: 'buy', volume: 0.01, price_open: body1.price } as any],
+        0,
+      ),
+      true,
+      'binary TCP market fill must converge on the first reconciliation read (attempt 0)',
+    );
+  } finally {
+    resetBinaryOrderFastLaneSocket();
+    clearActiveBrokerSession();
+    globalThis.WebSocket = OriginalWebSocket;
+  }
 });

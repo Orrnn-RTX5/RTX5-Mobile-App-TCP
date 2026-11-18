@@ -93,8 +93,16 @@ const requestedPlatforms =
   platformArg === 'all' ? ['android', 'ios'] : [platformArg];
 
 const KNOWN_ACTIVE_RUNTIME_VERSIONS = {
-  android: [],
-  ios: [],
+  android: [
+    'f26fb777d10fde6c32ee156452385d183cf1f880',
+    '115307da06df1f56892043541d8821bd8f79cd47',
+    '0ede5f3627b4e737014547aee294921bd11c3740',
+  ],
+  ios: [
+    'ea96b82810a5c27ab01276ef5e4a010074e9b841',
+    '17f754818b7be4c367353b5054a7d983f041533d',
+    '0cb195f5a84d58d03b3fd42335f619bc0c04aac5',
+  ],
 };
 
 const resolveRuntimeVersion = (platform) => {

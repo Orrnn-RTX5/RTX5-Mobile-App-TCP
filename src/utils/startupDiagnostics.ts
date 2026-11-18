@@ -93,6 +93,7 @@ export const getStartupDiagnostics = () => ({
   easBuildProfile: extra().easBuildProfile ?? null,
   gitCommitSha: extra().gitCommitSha ?? null,
   gitDirty: extra().gitDirty ?? null,
+  otaReleaseChannel: 'yoforex-rtx5-1.1.64',
 });
 
 // The full build/runtime context is identical for every startup event, so it

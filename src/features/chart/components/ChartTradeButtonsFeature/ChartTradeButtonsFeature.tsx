@@ -430,7 +430,8 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
   // Keep each side visually stable while quote values update: Sell is always
   // red and Buy is always blue.
   const sellTileColor = sellColor;
-  const buyTileColor = buyColor;
+  // const buyTileColor = buyColor;
+  const buyTileColor = '#22C55E';
   // The lot box: down arrow, the lot value (or a text field while typing), up arrow. It is built
   // once here and placed in the layout below.
   const lotControl = (
@@ -611,7 +612,8 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
         <Pressable
           style={[
             baseStyles.chartTradeMarketActionButton,
-            { backgroundColor: buyColor },
+            // { backgroundColor: buyColor },
+            { backgroundColor: buyTileColor },
             buyBusy && baseStyles.chartTradeMarketActionButtonBusy,
             tradeBlocked && baseStyles.chartTradeActionButtonDisabled,
           ]}

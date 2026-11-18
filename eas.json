@@ -161,7 +161,6 @@
       "env": {
         "APP_ENV": "production",
         "EXPO_PUBLIC_APP_ENV": "production",
-        "EXPO_PUBLIC_DISABLE_OTA_UPDATES": "true",
         "EXPO_PUBLIC_API_BASE_URL": "http://127.0.0.1:18404/api/v2",
         "EXPO_PUBLIC_API_V1_BASE_URL": "http://127.0.0.1:18404/api/v1",
         "EXPO_PUBLIC_AUTH_PROXY_API_BASE_URL": "http://127.0.0.1:18404/api/v2",
@@ -215,7 +214,6 @@
       "env": {
         "APP_ENV": "production",
         "EXPO_PUBLIC_APP_ENV": "production",
-        "EXPO_PUBLIC_DISABLE_OTA_UPDATES": "true",
         "EXPO_PUBLIC_API_BASE_URL": "http://127.0.0.1:18404/api/v2",
         "EXPO_PUBLIC_API_V1_BASE_URL": "http://127.0.0.1:18404/api/v1",
         "EXPO_PUBLIC_AUTH_PROXY_API_BASE_URL": "http://127.0.0.1:18404/api/v2",

@@ -6,6 +6,7 @@ const { networkInterfaces } = require('node:os');
 const { reuseMetroSession, readMetroManifest } = require('./existingMetroSession');
 const { printProjectQr, watchStartupQr } = require('./terminalQr');
 const { ensureDeviceTcpBridge } = require('./ensureDeviceTcpBridge');
+const { ensureHostTcpBridge } = require('./ensureHostTcpBridge');
 const {
   buildAndroidEnv,
   formatDoctorReport,
@@ -73,6 +74,8 @@ if (adbAvailable && (usbDeviceAvailable || connection.hostType === 'localhost' |
   }
 }
 
+ensureHostTcpBridge({ projectRoot, env, adbCommand, usbDeviceAvailable });
+
 const hostArg = connection.hostArg;
 
 const expoArgs = [...startOptions.args];
@@ -87,28 +90,46 @@ if (connection.hostType === 'localhost' && (reverseSucceeded || usbDeviceAvailab
 }
 
 async function launch() {
-  const reused = await reuseMetroSession({
-    port: startOptions.port,
-    useExpoGo: startOptions.useExpoGo,
-    reverseSucceeded,
-    lan: !reuseOnly && connection.hostType === 'lan',
-    tunnel: !reuseOnly && connection.hostType === 'tunnel',
-    projectRoot,
-    sdkVersion: startOptions.useExpoGo ? `exposdk:${sdkVersion}` : undefined,
-    readManifest: (port) => readMetroManifest(port, {
-      onRetry: () => console.log('[expo:start] Metro is still preparing its manifest; retrying...'),
-    }),
-    lanHost: env.REACT_NATIVE_PACKAGER_HOSTNAME,
-    lanAddresses: Object.values(networkInterfaces()).flat()
-      .filter((address) => address && !address.internal)
-      .map((address) => address.address),
-    onLanReuse: (url) => {
-      printProjectQr(url);
-    },
-    open: (args) => spawnSync(adbCommand, args, {
-      cwd: projectRoot, env, encoding: 'utf8', timeout: 10000,
-    }),
-  });
+  let reused = false;
+  try {
+    reused = await reuseMetroSession({
+      port: startOptions.port,
+      useExpoGo: startOptions.useExpoGo,
+      reverseSucceeded,
+      lan: !reuseOnly && connection.hostType === 'lan',
+      tunnel: !reuseOnly && connection.hostType === 'tunnel',
+      projectRoot,
+      sdkVersion: startOptions.useExpoGo ? `exposdk:${sdkVersion}` : undefined,
+      readManifest: (port) => readMetroManifest(port, {
+        onRetry: () => console.log('[expo:start] Metro is still preparing its manifest; retrying...'),
+      }),
+      lanHost: env.REACT_NATIVE_PACKAGER_HOSTNAME,
+      lanAddresses: Object.values(networkInterfaces()).flat()
+        .filter((address) => address && !address.internal)
+        .map((address) => address.address),
+      onLanReuse: (url) => {
+        printProjectQr(url);
+      },
+      open: (args) => spawnSync(adbCommand, args, {
+        cwd: projectRoot, env, encoding: 'utf8', timeout: 10000,
+      }),
+    });
+  } catch (reuseErr) {
+    if (reuseOnly) throw reuseErr;
+    console.log(`[expo:start] Restarting Metro on port ${startOptions.port} (${reuseErr.message})`);
+    if (process.platform === 'win32') {
+      spawnSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-Command',
+          `Get-NetTCPConnection -LocalPort ${startOptions.port} -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }`,
+        ],
+        { stdio: 'ignore', timeout: 5000 },
+      );
+    }
+    reused = false;
+  }
   if (reused) {
     console.log(`[android:${connection.hostType}] Reused the existing Metro server on port ${startOptions.port}. No new server started.`);
     return;
@@ -150,6 +171,14 @@ async function launch() {
       const qualifiedRes = await fetch(qualifiedUrl, { signal: AbortSignal.timeout(180000) }).catch(() => null);
       if (qualifiedRes?.ok && qualifiedRes.body) {
         for await (const chunk of qualifiedRes.body) { /* drain lazy chunk */ }
+      }
+    }
+    if (connection.hostType === 'tunnel' || connection.hostType === 'lan') {
+      const iosBundleUrl = new URL(bundleUrl.toString());
+      iosBundleUrl.searchParams.set('platform', 'ios');
+      const iosRes = await fetch(iosBundleUrl, { signal: AbortSignal.timeout(180000) }).catch(() => null);
+      if (iosRes?.ok && iosRes.body) {
+        for await (const chunk of iosRes.body) { /* drain prewarmed iOS bundle */ }
       }
     }
   };

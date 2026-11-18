@@ -702,9 +702,23 @@ if (fs.existsSync(wsTunnelIndexJsPath)) {
     }
   }
 
+  const origGetTargetUrl = 'getTargetUrl(e){const r=new URL(e);if(r.protocol==="ws:"||r.protocol==="wss:"){r.port="";r.protocol=t.protocol==="https:"||t.protocol==="wss:"?"wss:":"ws:"}else if(r.protocol==="http:"||r.protocol==="https:"){r.port="";r.protocol=t.protocol==="https:"||t.protocol==="wss:"?"https:":"http:"}r.host=t.host;r.port=t.port;return r}';
+  const patchedGetTargetUrl = 'getTargetUrl(e,asWs=false){const r=new URL(e);const isBridge=/^\\/(?:api\\/|ws(?:\\/|$)|health(?:\\/|$)|readiness(?:\\/|$)|livez(?:\\/|$)|readyz(?:\\/|$)|brand\\/|history(?:\\/|$)|fix-ws(?:\\/|$))/.test(r.pathname);if(asWs||r.protocol==="ws:"||r.protocol==="wss:"){r.port="";r.protocol=isBridge?"ws:":t.protocol==="https:"||t.protocol==="wss:"?"wss:":"ws:"}else if(r.protocol==="http:"||r.protocol==="https:"){r.port="";r.protocol=isBridge?"http:":t.protocol==="https:"||t.protocol==="wss:"?"https:":"http:"}r.host=isBridge?"127.0.0.1:18404":t.host;r.port=isBridge?"18404":t.port;return r}';
+  if (!tunnelSource.includes('asWs=false') && tunnelSource.includes(origGetTargetUrl)) {
+    tunnelSource = tunnelSource.replace(origGetTargetUrl, patchedGetTargetUrl);
+    changed = true;
+  }
+
+  const origCreateProxiedWsCall = 'o=(0,a.createWebSocket)(t.getTargetUrl(r.url));';
+  const patchedCreateProxiedWsCall = 'o=(0,a.createWebSocket)(t.getTargetUrl(r.url,true));';
+  if (!tunnelSource.includes(patchedCreateProxiedWsCall) && tunnelSource.includes(origCreateProxiedWsCall)) {
+    tunnelSource = tunnelSource.replace(origCreateProxiedWsCall, patchedCreateProxiedWsCall);
+    changed = true;
+  }
+
   if (changed) {
     fs.writeFileSync(wsTunnelIndexJsPath, tunnelSource);
-    console.log('[postinstall] Patched @expo/ws-tunnel DNS lookup fallback and reconnect stability.');
+    console.log('[postinstall] Patched @expo/ws-tunnel DNS lookup fallback, reconnect stability, and TCP bridge proxy (127.0.0.1:18404).');
   }
 }
 
@@ -869,16 +883,194 @@ if (fs.existsSync(renderRootComponentPath)) {
   }
 }
 
+const metroDevServerPath = path.join(
+  nodeModulesDir,
+  '@expo',
+  'cli',
+  'build',
+  'src',
+  'start',
+  'server',
+  'metro',
+  'MetroBundlerDevServer.js',
+);
+if (fs.existsSync(metroDevServerPath)) {
+  const metroDevServerSrc = fs.readFileSync(metroDevServerPath, 'utf8');
+  const beforePrependManifest = '            (0, _mutations.prependMiddleware)(middleware, manifestMiddleware.getHandler());';
+  const afterPrependManifest = `            (0, _mutations.prependMiddleware)(middleware, manifestMiddleware.getHandler());
+            const rtx5BridgePathRe = /^\\/(?:api\\/|ws(?:\\/|$)|health(?:\\/|$)|readiness(?:\\/|$)|livez(?:\\/|$)|readyz(?:\\/|$)|brand\\/|history(?:\\/|$)|fix-ws(?:\\/|$))/;
+            (0, _mutations.prependMiddleware)(middleware, (req, res, next) => {
+              const reqUrl = String(req.url || '');
+              const pathname = reqUrl.split('?')[0];
+              if (!rtx5BridgePathRe.test(pathname)) return next();
+              const httpMod = require('node:http');
+              const proxyReq = httpMod.request({
+                hostname: '127.0.0.1',
+                port: 18404,
+                path: reqUrl,
+                method: req.method,
+                headers: { ...req.headers, host: '127.0.0.1:18404' },
+              }, (proxyRes) => {
+                res.writeHead(proxyRes.statusCode || 200, proxyRes.headers);
+                proxyRes.pipe(res);
+              });
+              proxyReq.on('error', () => {
+                if (!res.headersSent) {
+                  res.writeHead(502, { 'Content-Type': 'application/json' });
+                }
+                res.end(JSON.stringify({ error: 'Local TCP bridge (127.0.0.1:18404) unavailable' }));
+              });
+              req.pipe(proxyReq);
+            });
+            server.on('upgrade', (req, socket, head) => {
+              const reqUrl = String(req.url || '');
+              const pathname = reqUrl.split('?')[0];
+              if (!rtx5BridgePathRe.test(pathname)) return;
+              const netMod = require('node:net');
+              const upstream = netMod.connect(18404, '127.0.0.1', () => {
+                const lines = [\`\${req.method || 'GET'} \${reqUrl} HTTP/\${req.httpVersion || '1.1'}\`];
+                const rawHeaders = req.rawHeaders || [];
+                for (let i = 0; i < rawHeaders.length; i += 2) {
+                  const k = rawHeaders[i];
+                  const v = rawHeaders[i + 1];
+                  if (String(k).toLowerCase() === 'host') {
+                    lines.push('Host: 127.0.0.1:18404');
+                  } else {
+                    lines.push(\`\${k}: \${v}\`);
+                  }
+                }
+                lines.push('', '');
+                upstream.write(lines.join('\\r\\n'));
+                if (head && head.length) upstream.write(head);
+                socket.pipe(upstream).pipe(socket);
+              });
+              upstream.on('error', () => {
+                try { socket.destroy(); } catch {}
+              });
+              socket.on('error', () => {
+                try { upstream.destroy(); } catch {}
+              });
+            });`;
+  if (!metroDevServerSrc.includes('rtx5BridgePathRe') && metroDevServerSrc.includes(beforePrependManifest)) {
+    fs.writeFileSync(metroDevServerPath, metroDevServerSrc.replace(beforePrependManifest, afterPrependManifest));
+    console.log('[postinstall] Patched MetroBundlerDevServer.js with HTTP/WS proxy to 127.0.0.1:18404 for iOS/LAN/Tunnel.');
+  }
+}
+
 const entryClassicPath = path.join(nodeModulesDir, 'expo-router', 'entry-classic.js');
 if (fs.existsSync(entryClassicPath)) {
   const entryClassicSrc = `// \`@expo/metro-runtime\` MUST be the first import to ensure Fast Refresh works
 // on web.
 import '@expo/metro-runtime';
 import React, { memo, useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { NativeModules, Platform, StyleSheet, View } from 'react-native';
+import Constants from 'expo-constants';
 import * as SplashScreen from 'expo-splash-screen';
 import { renderRootComponent } from 'expo-router/build/renderRootComponent';
 import { X5StartupSplash } from '../../src/components/X5StartupSplash';
+
+function installRtx5DevBridgeProxy() {
+  if (globalThis.__rtx5DevBridgeProxyInstalled) return;
+  globalThis.__rtx5DevBridgeProxyInstalled = true;
+  try {
+    const candidates = [];
+    try {
+      const sc = NativeModules && NativeModules.SourceCode;
+      const scriptURL =
+        (sc && typeof sc.getConstants === 'function' && sc.getConstants() && sc.getConstants().scriptURL) ||
+        (sc && sc.scriptURL);
+      if (typeof scriptURL === 'string' && /^https?:\\/\\//i.test(scriptURL)) {
+        candidates.push(scriptURL);
+      }
+    } catch {}
+    try {
+      const expUrl = Constants && Constants.experienceUrl;
+      if (typeof expUrl === 'string' && expUrl.trim()) {
+        candidates.push(expUrl.replace(/^exp:\\/\\//i, 'http://').replace(/^exps:\\/\\//i, 'https://'));
+      }
+    } catch {}
+    try {
+      const hostUri =
+        (Constants && Constants.expoConfig && Constants.expoConfig.hostUri) ||
+        (Constants && Constants.manifest2 && Constants.manifest2.extra && Constants.manifest2.extra.expoClient && Constants.manifest2.extra.expoClient.hostUri);
+      if (typeof hostUri === 'string' && hostUri.trim()) {
+        const h = hostUri.trim();
+        const isTunnel = /\\.(?:on\\.expo\\.app|boltexpo\\.dev|exp\\.direct)(?::\\d+)?$/i.test(h);
+        candidates.push(\`\${isTunnel ? 'https' : 'http'}://\${h}\`);
+      }
+    } catch {}
+
+    let proxyHttpOrigin = null;
+    let proxyWsOrigin = null;
+    for (const raw of candidates) {
+      try {
+        const u = new URL(raw);
+        const host = u.hostname.toLowerCase();
+        if (host && host !== '127.0.0.1' && host !== 'localhost' && host !== '::1') {
+          const isTunnel = /\\.(?:on\\.expo\\.app|boltexpo\\.dev|exp\\.direct)$/i.test(host);
+          const httpProto = isTunnel ? 'https:' : u.protocol;
+          const wsProto = httpProto === 'https:' ? 'wss:' : 'ws:';
+          proxyHttpOrigin = \`\${httpProto}//\${u.host}\`;
+          proxyWsOrigin = \`\${wsProto}//\${u.host}\`;
+          break;
+        }
+      } catch {}
+    }
+
+    if (!proxyHttpOrigin || !proxyWsOrigin) return;
+
+    const isExpoGoClient =
+      (Constants && Constants.appOwnership === 'expo') ||
+      (Constants && Constants.executionEnvironment === 'storeClient');
+
+    if (Platform.OS !== 'ios' && !isExpoGoClient) return;
+
+    const rewriteHttp = (url) => {
+      if (typeof url !== 'string') return url;
+      return url.replace(/^https?:\\/\\/(?:127\\.0\\.0\\.1|localhost):18404(?=\\/|$)/i, proxyHttpOrigin);
+    };
+    const rewriteWs = (url) => {
+      if (typeof url !== 'string') return url;
+      return url.replace(/^wss?:\\/\\/(?:127\\.0\\.0\\.1|localhost):18404(?=\\/|$)/i, proxyWsOrigin);
+    };
+
+    if (typeof XMLHttpRequest !== 'undefined' && XMLHttpRequest.prototype && typeof XMLHttpRequest.prototype.open === 'function') {
+      const origOpen = XMLHttpRequest.prototype.open;
+      XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+        return origOpen.call(this, method, rewriteHttp(url), ...rest);
+      };
+    }
+
+    if (typeof globalThis.fetch === 'function') {
+      const origFetch = globalThis.fetch;
+      globalThis.fetch = function (input, init) {
+        if (typeof input === 'string') {
+          return origFetch.call(this, rewriteHttp(input), init);
+        }
+        return origFetch.call(this, input, init);
+      };
+    }
+
+    if (typeof globalThis.WebSocket === 'function') {
+      const OrigWS = globalThis.WebSocket;
+      const PatchedWS = function (url, protocols, options) {
+        const nextUrl = rewriteWs(url);
+        if (arguments.length === 1) return new OrigWS(nextUrl);
+        if (arguments.length === 2) return new OrigWS(nextUrl, protocols);
+        return new OrigWS(nextUrl, protocols, options);
+      };
+      PatchedWS.prototype = OrigWS.prototype;
+      Object.assign(PatchedWS, OrigWS);
+      PatchedWS.CONNECTING = OrigWS.CONNECTING ?? 0;
+      PatchedWS.OPEN = OrigWS.OPEN ?? 1;
+      PatchedWS.CLOSING = OrigWS.CLOSING ?? 2;
+      PatchedWS.CLOSED = OrigWS.CLOSED ?? 3;
+      globalThis.WebSocket = PatchedWS;
+    }
+  } catch {}
+}
+
+installRtx5DevBridgeProxy();
 
 try {
   SplashScreen.hide();

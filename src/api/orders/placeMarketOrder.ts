@@ -68,8 +68,14 @@ import {
   BIN_SIDE_SELL,
   // Binary TCP subtype code for market execution.
   BIN_SUBTYPE_MARKET,
+  // Maps a decoded 0x39 response directly into the JSON body shape without wrapping in Response.
+  buildBinaryOrderResponseBody,
   // Sends a binary TCP order frame and wraps the reply as an HTTP `Response` (or null).
   executeBinaryOrderAsHttpResponse,
+  // Executes a direct 0x38 -> 0x39 Binary TCP order over persistent WS / local HTTP bridge.
+  executeBinaryOrderFast,
+  // Maps 0x39 status codes to REST HTTP status codes.
+  resolveBinaryOrderHttpStatus,
 } from '../binaryTcpOrderClient';
 // The error used when the login session changed.
 import { StaleBrokerSessionError } from '../brokerApi';
@@ -292,6 +298,55 @@ type MarketOrderAttemptTrace = {
   /** client_order_id of the latest attempt sent (the accepted one on success). */
   clientOrderId?: string;
   symbol?: string;
+  /** Backend-measured execution latency in ms (`0x39.execMicros / 1000` or server header/body), when reported. */
+  backendLatencyMs?: number;
+};
+
+const toPositiveFiniteLatencyNumber = (value: unknown): number | undefined => {
+  if (value === undefined || value === null || value === '') return undefined;
+  const num = typeof value === 'number' ? value : Number(String(value).trim());
+  return Number.isFinite(num) && num > 0 ? num : undefined;
+};
+
+const parseServerTimingDurMs = (headerValue: string | null | undefined): number | undefined => {
+  if (!headerValue) return undefined;
+  const match = headerValue.match(/(?:^|[;,\s])dur=([0-9]+(?:\.[0-9]+)?)/i);
+  if (!match) return undefined;
+  return toPositiveFiniteLatencyNumber(match[1]);
+};
+
+const extractBackendLatencyMs = (
+  headers: Headers | null | undefined,
+  body: any,
+  binaryExecMicros?: number,
+): number | undefined => {
+  const safeMicros = toPositiveFiniteLatencyNumber(binaryExecMicros);
+  if (safeMicros !== undefined) {
+    return Number((safeMicros / 1000).toFixed(3));
+  }
+  if (headers && typeof headers.get === 'function') {
+    const serverTimingMs = parseServerTimingDurMs(headers.get('server-timing'));
+    if (serverTimingMs !== undefined) return serverTimingMs;
+    const headerMicros = toPositiveFiniteLatencyNumber(headers.get('x-exec-micros'));
+    if (headerMicros !== undefined) return Number((headerMicros / 1000).toFixed(3));
+    const headerMs =
+      toPositiveFiniteLatencyNumber(headers.get('x-execution-time-ms')) ??
+      toPositiveFiniteLatencyNumber(headers.get('x-latency-ms'));
+    if (headerMs !== undefined) return headerMs;
+  }
+  if (body && typeof body === 'object') {
+    const bodyMicros =
+      toPositiveFiniteLatencyNumber(body.exec_micros) ??
+      toPositiveFiniteLatencyNumber(body.execution_micros);
+    if (bodyMicros !== undefined) return Number((bodyMicros / 1000).toFixed(3));
+    const bodyMs =
+      toPositiveFiniteLatencyNumber(body.exec_ms) ??
+      toPositiveFiniteLatencyNumber(body.execution_time_ms) ??
+      toPositiveFiniteLatencyNumber(body.backend_latency_ms) ??
+      toPositiveFiniteLatencyNumber(body.latency_ms);
+    if (bodyMs !== undefined) return bodyMs;
+  }
+  return undefined;
 };
 
 // -------------------------------------------------------------------------------------------------
@@ -536,10 +591,6 @@ const placeMarketOrderAttempt = async (
     // Note the ID and the symbol for the timing sample.
     trace.clientOrderId = clientOrderId;
     trace.symbol = canonicalSymbol;
-    // The final body that is sent: the request ID first, then the order fields.
-    const wireBody = JSON.stringify({ client_order_id: clientOrderId, ...body });
-    // Log it (only when diagnostics are on).
-    logOrderDiagnostic('[RTX5 Order] POST /orders body:', wireBody);
     // Start the timer, and tell the journal to watch for the server's realtime "order executed"
     // event for this request ID.
     const startedAtMs = getApiLatencyNow();
@@ -556,49 +607,80 @@ const placeMarketOrderAttempt = async (
       }
       // From here on the request may reach the server.
       createRequestStarted = true;
-      // Try the fast binary TCP connection first when the session targets the local bridge...
-      const canUseBinaryFastLane =
-        typeof executeBinaryOrderAsHttpResponse === 'function' &&
+      const isLocalBridgeUrl =
         /^https?:\/\/(?:127\.0\.0\.1|localhost|10\.0\.2\.2)(?::\d+)?(?:\/|$)/i.test(owner.apiBase);
-      response =
-        (canUseBinaryFastLane
-          ? await executeBinaryOrderAsHttpResponse(
-            {
-              action: BIN_ACTION_PLACE_MARKET,
-              side: requestedSide === 'sell' ? BIN_SIDE_SELL : BIN_SIDE_BUY,
-              subType: BIN_SUBTYPE_MARKET,
-              login: loginInt,
-              volume: orderBody.volume as string,
-              sl: orderBody.sl as string | undefined,
-              tp: orderBody.tp as string | undefined,
-              symbol: canonicalSymbol,
-              clientOrderId,
-            },
-            { timeoutMs: MARKET_ORDER_HTTP_TIMEOUT_MS },
-          )
-          : null) ??
-        // ...when it is not available (null), send the normal HTTPS request POST /orders, with the
-        // 35-second time limit.
-        (await apiClient('/orders', {
-          method: 'POST',
-          // Optional mirror of the body id; the gateway ignores this header.
-          headers: { 'Idempotency-Key': clientOrderId },
-          body: wireBody,
-          timeoutMs: MARKET_ORDER_HTTP_TIMEOUT_MS,
-        }));
-      // Read the answer body. If it is not JSON, use an empty object; but a session-change error is
-      // passed on.
+      const canUseDirectBinaryFastLane =
+        isLocalBridgeUrl &&
+        typeof executeBinaryOrderFast === 'function' &&
+        typeof buildBinaryOrderResponseBody === 'function' &&
+        typeof resolveBinaryOrderHttpStatus === 'function';
+      const buildBinaryInput = () => ({
+        action: BIN_ACTION_PLACE_MARKET,
+        side: requestedSide === 'sell' ? BIN_SIDE_SELL : BIN_SIDE_BUY,
+        subType: BIN_SUBTYPE_MARKET,
+        login: loginInt,
+        volume: orderBody.volume as string,
+        sl: orderBody.sl as string | undefined,
+        tp: orderBody.tp as string | undefined,
+        symbol: canonicalSymbol,
+        clientOrderId,
+      });
+      const binaryOrderInput = canUseDirectBinaryFastLane ? buildBinaryInput() : null;
+      // Direct 0x38 -> 0x39 binary fast-lane: avoid wrapping decoded frames in JSON string + Response + .json().
+      const binResp = binaryOrderInput
+        ? await executeBinaryOrderFast(binaryOrderInput, { timeoutMs: MARKET_ORDER_HTTP_TIMEOUT_MS })
+        : null;
+
       let raw: any;
-      try {
-        raw = await response.json();
-      } catch (error) {
-        if (error instanceof StaleBrokerSessionError) throw error;
-        raw = {};
+      let backendLatencyMs: number | undefined;
+      if (binResp && binaryOrderInput) {
+        const binStatus = resolveBinaryOrderHttpStatus(binResp.status);
+        raw = buildBinaryOrderResponseBody(binResp, binaryOrderInput);
+        backendLatencyMs = extractBackendLatencyMs(null, raw, binResp.execMicros);
+        response = {
+          status: binStatus,
+          headers: { get: () => '' },
+        } as unknown as Response;
+        adoptCurrentCredentialOwner();
+        assertOrderSessionCurrent();
+      } else {
+        // Only serialize the HTTP JSON body when falling back off the direct binary fast-lane.
+        const wireBody = JSON.stringify({ client_order_id: clientOrderId, ...body });
+        logOrderDiagnostic('[RTX5 Order] POST /orders body:', wireBody);
+        const canUseLegacyBinaryWrapper =
+          isLocalBridgeUrl && typeof executeBinaryOrderAsHttpResponse === 'function';
+        response =
+          (canUseLegacyBinaryWrapper
+            ? await executeBinaryOrderAsHttpResponse(binaryOrderInput ?? buildBinaryInput(), {
+              timeoutMs: MARKET_ORDER_HTTP_TIMEOUT_MS,
+            })
+            : null) ??
+          // ...when it is not available (null), send the normal HTTPS request POST /orders, with the
+          // 35-second time limit.
+          (await apiClient('/orders', {
+            method: 'POST',
+            // Optional mirror of the body id; the gateway ignores this header.
+            headers: { 'Idempotency-Key': clientOrderId },
+            body: wireBody,
+            timeoutMs: MARKET_ORDER_HTTP_TIMEOUT_MS,
+          }));
+        // Read the answer body. If it is not JSON, use an empty object; but a session-change error is
+        // passed on.
+        try {
+          raw = await response.json();
+        } catch (error) {
+          if (error instanceof StaleBrokerSessionError) throw error;
+          raw = {};
+        }
+        // Accept a token refresh that happened during the request (only within the same session),
+        // then check the session.
+        adoptCurrentCredentialOwner();
+        assertOrderSessionCurrent();
+        backendLatencyMs = extractBackendLatencyMs(response.headers, raw);
       }
-      // Accept a token refresh that happened during the request (only within the same session),
-      // then check the session.
-      adoptCurrentCredentialOwner();
-      assertOrderSessionCurrent();
+      if (backendLatencyMs !== undefined) {
+        trace.backendLatencyMs = backendLatencyMs;
+      }
       // 200 = filled.
       const ok = response.status === 200;
       // Another 2xx status whose body says "order accepted" = accepted; it must be polled.
@@ -606,9 +688,9 @@ const placeMarketOrderAttempt = async (
         response.status < 300 &&
         !ok &&
         isOrderAcceptedResponse(response.status, raw);
-      // How long the request took. It is recorded for the latency diagnostics and for the journal's
-      // LATENCY column.
-      const durationMs = getApiLatencyNow() - startedAtMs;
+      // Prefer the backend-reported execution time when present, falling back to gateway RTT.
+      const transportDurationMs = getApiLatencyNow() - startedAtMs;
+      const durationMs = backendLatencyMs ?? transportDurationMs;
       recordApiLatency({
         label: `trade.placeMarketOrder.${requestedSide}`,
         method: 'POST',
@@ -616,7 +698,7 @@ const placeMarketOrderAttempt = async (
         source: 'trade',
         status: response.status,
         ok: ok || acceptedAsync,
-        durationMs,
+        durationMs: transportDurationMs,
       });
       recordMarketOrderGatewayLatency(journalPayload, durationMs);
       // Return the attempt result.
@@ -1034,6 +1116,7 @@ const executeMarketOrder = async (payload: PlaceOrderPayload): Promise<PlaceOrde
         terminalStatus: outcome.status,
         errorCode: outcome.errorCode,
         errorMessage: outcome.errorMessage,
+        ...(trace.backendLatencyMs !== undefined ? { backendLatencyMs: trace.backendLatencyMs } : {}),
         totalMs: Math.max(0, getApiLatencyNow() - intentAtMs),
       });
     } catch {

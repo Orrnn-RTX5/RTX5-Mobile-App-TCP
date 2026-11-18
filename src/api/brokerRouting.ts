@@ -814,11 +814,14 @@ const SHARED_AUTH_PROXY_API_BASE_URL = normalizeConfiguredHttpsBase(
 );
 
 // Internal helper: collects normalized origins of shared platform/directory backends
+// Optional secondary discovery (`ADDITIONAL_BROKER_DIRECTORY_BASE_URL`) is
+// excluded because a broker-specific gateway (for example
+// `https://webterminal.orrnn.com/api/v2`) may also serve as that allowlisted
+// broker's own `server_url`.
 const getSharedBackendOrigins = (): string[] =>
   [
     DEFAULT_API_BASE_URL,
     PUBLIC_BROKER_DIRECTORY_BASE_URL,
-    ADDITIONAL_BROKER_DIRECTORY_BASE_URL,
     SHARED_AUTH_PROXY_API_BASE_URL,
   ]
     .filter(Boolean)

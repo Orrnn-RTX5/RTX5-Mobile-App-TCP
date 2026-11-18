@@ -29,10 +29,14 @@ import {
   createOrderConfirmationPendingError,
   // Detects a `202 order_accepted` response by HTTP status or body shape.
   isOrderAcceptedResponse,
+  // Notifies pending `pollOrderCommand` waiters from realtime WS execution frames.
+  notifyOrderCommandRealtimeEvent,
   // Parses a single poll response body into a final result or null.
   parseOrderCommandResult,
   // Polls `/order-commands` until final or timeout.
   pollOrderCommand,
+  // Clears buffered realtime execution outcomes across session resets.
+  resetOrderCommandRealtimeCache,
   // Type of a single poll response (`{ status, body }`).
   type OrderCommandPollResponse,
 } from './orderCommands';
@@ -284,4 +288,141 @@ test('rejections and pending outcomes surface as trading errors', () => {
   const pendingFeedback = classifyTradingError(pending, { action: 'place-order', brokerId: 'Orrnn' });
   assert.equal(pendingFeedback.title, 'Confirmation Pending');
   assert.match(pendingFeedback.message, /Check your positions/);
+});
+
+test('realtime WebSocket confirmation immediately resolves stalled 202 polling and strips unversioned SL/TP hints', async () => {
+  resetOrderCommandRealtimeCache();
+  try {
+    let sleepStarted = false;
+    let releaseSleep: () => void = () => {};
+    const pollPromise = pollOrderCommand({
+      clientOrderId: 'order-ws-burst-1',
+      accountLogin: '200074',
+      fetchCommand: async () => ({ status: 202, body: ACCEPTED_202 }),
+      sleep: async () => {
+        sleepStarted = true;
+        await new Promise<void>((resolve) => {
+          releaseSleep = resolve;
+        });
+      },
+    });
+
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    assert.equal(sleepStarted, true);
+
+    // Unrelated account login must not resolve our command.
+    assert.equal(
+      notifyOrderCommandRealtimeEvent({
+        clientOrderId: 'order-ws-burst-1',
+        accountLogin: '999999',
+        eventName: 'position.opened',
+        payload: {
+          ticket: 9001,
+          symbol: 'XAUUSD',
+          side: 'buy',
+          volume: 0.01,
+          price_open: 3863.43,
+        },
+      }),
+      true,
+    );
+
+    const delivered = notifyOrderCommandRealtimeEvent({
+      clientOrderId: 'order-ws-burst-1',
+      accountLogin: '200074',
+      eventName: 'position_opened',
+      payload: {
+        ticket: 9002,
+        symbol: 'XAUUSD',
+        side: 'buy',
+        volume: 0.01,
+        price_open: 3863.43,
+        price_sl: 3850.0,
+        price_tp: 3890.0,
+      },
+    });
+    assert.equal(delivered, true);
+
+    const outcome = await pollPromise;
+    assert.equal(outcome.kind, 'filled');
+    if (outcome.kind === 'filled') {
+      assert.equal(outcome.data.position_ticket, 9002);
+      assert.equal(outcome.data.action, 'opened');
+      assert.equal(outcome.data.price_open, 3863.43);
+      assert.equal(Object.hasOwn(outcome.data, 'price_sl'), false);
+      assert.equal(Object.hasOwn(outcome.data, 'price_tp'), false);
+    }
+    releaseSleep();
+  } finally {
+    resetOrderCommandRealtimeCache();
+  }
+});
+
+test('burst of 20 accepted orders settles immediately via WebSocket without awaiting queued HTTP polls', async () => {
+  resetOrderCommandRealtimeCache();
+  try {
+    let httpReads = 0;
+    const ids = Array.from({ length: 20 }, (_, i) => `order-burst-${i + 1}`);
+    // Pre-deliver the first 3 before `pollOrderCommand` even starts (0 HTTP reads).
+    for (let i = 0; i < 3; i += 1) {
+      notifyOrderCommandRealtimeEvent({
+        clientOrderId: ids[i],
+        accountLogin: 200074,
+        eventName: 'order_filled',
+        envelope: {
+          type: 'order_filled',
+          data: { ...FILL, position_ticket: 5000 + i, price: 3863.43 },
+        },
+        payload: null,
+      });
+    }
+
+    // Remaining 17 have hung/slow HTTP polls waiting on OkHttp queue.
+    const promises = ids.map((clientOrderId) => pollOrderCommand({
+      clientOrderId,
+      accountLogin: 200074,
+      fetchCommand: () => {
+        httpReads += 1;
+        return new Promise<OrderCommandPollResponse>(() => undefined);
+      },
+    }));
+
+    // Deliver the remaining 17 (including one rejection) via WS while HTTP fetches are still hung.
+    for (let i = 3; i < 19; i += 1) {
+      notifyOrderCommandRealtimeEvent({
+        clientOrderId: ids[i],
+        accountLogin: 200074,
+        eventName: 'position.opened',
+        payload: {
+          ticket: 5000 + i,
+          symbol: 'XAUUSD',
+          side: 'buy',
+          volume: 0.01,
+          price_open: 3863.43,
+        },
+      });
+    }
+    notifyOrderCommandRealtimeEvent({
+      clientOrderId: ids[19],
+      accountLogin: 200074,
+      eventName: 'order.rejected',
+      envelope: {
+        type: 'order_rejected',
+        error: { code: 'MARKET_CLOSED', message: 'Closed', retryable: false },
+      },
+      payload: null,
+    });
+
+    const outcomes = await Promise.all(promises);
+    assert.equal(httpReads, 17, 'pre-resolved commands must skip HTTP GET polling entirely');
+    assert.equal(outcomes.slice(0, 19).every((o) => o.kind === 'filled'), true);
+    assert.deepEqual(outcomes[19], {
+      kind: 'rejected',
+      code: 'MARKET_CLOSED',
+      message: 'Closed',
+      retryable: false,
+    });
+  } finally {
+    resetOrderCommandRealtimeCache();
+  }
 });

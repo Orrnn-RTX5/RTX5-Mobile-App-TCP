@@ -48,7 +48,6 @@ function useImmediateField<T>(initial: T) {
 // Whichever pre-built launch copy stood in for the dialog is released once
 // the dialog itself is on screen.
 function releaseLaunchCoversAfterPresented() {
-  console.log(`[BT-TIMING] native dialog shown +${Math.round(performance.now() - ((globalThis as any).__btTapAt ?? performance.now()))}ms`); // TEMP-BT
   releaseDemoAccountLaunchCoverAfterPresented();
   releaseLoginAccountLaunchCoverAfterPresented();
 }
@@ -128,7 +127,10 @@ export function GuestFlowHost() {
     const candidates = isAutoSelectedDeadGuestBroker
       ? []
       : directory.data.selectableServers.filter(row => row.broker_id === targetBrokerId);
-    const selected = candidates.find(row => row.market_api_url === (context?.apiBase ?? activeSelection?.session.apiBase)) ?? candidates[0];
+    const selected =
+      candidates.find(row => row.market_api_url === (context?.apiBase ?? activeSelection?.session.apiBase)) ??
+      candidates[0] ??
+      (!context && isLoggedIn ? resolveStartupGuestBroker(directory.data.selectableServers) ?? undefined : undefined);
     if (!selected) {
       if (context) setPublicBrokerContext(null);
       if (!isLoggedIn && !brokerPickerVisible && getAuthFlowState().screen !== 'select-broker' && !startupBrokerSelectionAttempted.current) {
@@ -152,7 +154,7 @@ export function GuestFlowHost() {
       setPublicBrokerContext(selected);
     } catch (error) { setPublicBrokerContext(null); setLocalError(error instanceof Error ? error.message : 'Invalid broker configuration.'); }
   }, [directory.data, brokerId, context, isLoggedIn, visible, brokerPickerVisible]);
-  const shouldFetchBrokerConfig = Boolean(context) && (!isLoggedIn || visible);
+  const shouldFetchBrokerConfig = Boolean(context);
   useEffect(() => {
     const currentFlow = getAuthFlowState();
     const retainLoginFields = currentFlow.screen === 'login' && currentFlow.form === 'login' && currentFlow.context === context;
@@ -165,8 +167,45 @@ export function GuestFlowHost() {
   useEffect(() => {
     if (!context || !shouldFetchBrokerConfig) return;
     const controller = new AbortController();
-    void publicBrokerFetch('/broker/config?broker_id=' + encodeURIComponent(context.brokerId), controller.signal).then(response => { if (!response.ok) throw new Error(); return response.json(); })
-      .then(payload => { if (isPublicBrokerContextCurrent(context)) setBrokerConfig({ context, payload: payload?.data ?? payload }); }).catch(() => {});
+    const isLocalTcp = context.apiBase.includes('127.0.0.1:18404');
+    if (!isLocalTcp) {
+      void publicBrokerFetch('/broker/config?broker_id=' + encodeURIComponent(context.brokerId), controller.signal).then(response => { if (!response.ok) throw new Error(); return response.json(); })
+        .then(payload => { if (isPublicBrokerContextCurrent(context)) setBrokerConfig({ context, payload: payload?.data ?? payload }); }).catch(() => {});
+      return () => controller.abort();
+    }
+    void Promise.allSettled([
+      publicBrokerFetch('/broker/config?broker_id=' + encodeURIComponent(context.brokerId), controller.signal)
+        .then(response => { if (!response.ok) throw new Error(); return response.json(); })
+        .then(payload => payload?.data ?? payload),
+      publicBrokerFetch('/api/v1/public/demo-groups', controller.signal)
+        .then(response => { if (!response.ok) throw new Error(); return response.json(); }),
+    ]).then(([cfgRes, groupsRes]) => {
+      if (!isPublicBrokerContextCurrent(context)) return;
+      const baseCfg = cfgRes.status === 'fulfilled' && cfgRes.value && typeof cfgRes.value === 'object' ? cfgRes.value : {};
+      const groupsPayload = groupsRes.status === 'fulfilled' ? groupsRes.value : null;
+      const groups: Array<{ name?: unknown; leverage?: unknown; currency?: unknown; initial_balance?: unknown; default_balance?: unknown; balance?: unknown }> = Array.isArray(groupsPayload?.groups) ? groupsPayload.groups : [];
+      const preferredGroup =
+        groups.find(g => typeof g?.name === 'string' && /^demo[\\/].*std/i.test(g.name.trim())) ||
+        groups.find(g => typeof g?.name === 'string' && /^demo[\\/]/i.test(g.name.trim())) ||
+        groups.find(g => typeof g?.name === 'string' && /demo/i.test(g.name.trim())) ||
+        groups.find(g => typeof g?.name === 'string' && g.name.trim().toLowerCase() !== 'live');
+      const groupLeverage = Number(preferredGroup?.leverage);
+      const groupBalance =
+        Number(preferredGroup?.initial_balance ?? preferredGroup?.default_balance ?? preferredGroup?.balance) ||
+        Number(baseCfg?.initial_balance ?? baseCfg?.demo_initial_balance ?? baseCfg?.default_balance) ||
+        (preferredGroup ? 10000 : 0);
+      const groupCurrency =
+        typeof preferredGroup?.currency === 'string' && preferredGroup.currency.trim()
+          ? preferredGroup.currency.trim()
+          : undefined;
+      const mergedCfg = {
+        ...baseCfg,
+        ...(Number.isFinite(groupLeverage) && groupLeverage > 0 ? { default_leverage: groupLeverage } : {}),
+        ...(Number.isFinite(groupBalance) && groupBalance > 0 ? { initial_balance: groupBalance } : {}),
+        ...(groupCurrency ? { default_currency: groupCurrency } : {}),
+      };
+      if (Object.keys(mergedCfg).length > 0) setBrokerConfig({ context, payload: mergedCfg });
+    }).catch(() => {});
     return () => controller.abort();
   }, [context, shouldFetchBrokerConfig]);
   useEffect(() => {
@@ -247,7 +286,12 @@ export function GuestFlowHost() {
         verifiedContext: selected,
         session: { ...selected.endpoints, accountLogin: session.accountLogin, investor: session.investor },
         credentials: { accessToken: session.accessToken, refreshToken: session.refreshToken, expiresAt: session.expiresAt },
-        account: { name: String(session.metadata.name || name.trim() || 'Trader'), serverName: String(session.metadata.server || selected.name), accountType: 'unknown', accountEnvironmentSource: 'unknown' },
+        account: {
+          name: String(session.metadata.name || name.trim() || 'Trader'),
+          serverName: String(session.metadata.server || selected.name),
+          accountType: operation.state.form === 'demo' ? 'demo' : 'unknown',
+          accountEnvironmentSource: operation.state.form === 'demo' ? 'demo-registration' : 'unknown',
+        },
         isCurrent: () => isAuthAttemptCurrent(attempt),
         onActivated: active => {
           if (!isAuthAttemptCurrent(attempt)) return;
@@ -275,6 +319,8 @@ export function GuestFlowHost() {
                 ? setSavedAccountPassword(selected.brokerId, session.accountLogin, submittedPassword)
                 : removeSavedAccountPassword(selected.brokerId, session.accountLogin);
               void passwordWrite.catch(() => undefined);
+            } else if (operation.state.form === 'demo') {
+              void setSavedAccountPassword(selected.brokerId, session.accountLogin, submittedPassword).catch(() => undefined);
             }
           };
           if (didNavigate) scheduleAfterVisualFrame(startSessionWork);
@@ -366,7 +412,30 @@ export function GuestFlowHost() {
     }));
   }, [directory.data, directory.isFetching, directory.refetch, context, brokerPickerVisible, pickerRequest]);
   const explanation = flow.intent ? `${flow.intent.side?.toUpperCase()} ${flow.intent.symbol} · ${flow.intent.volume} lots. After authentication, you will review an order draft. The order will not be sent automatically.` : undefined;
-  const demoPolicy = resolveDemoAccountPolicy(config, flow.context?.name ?? '', registeredAccount?.attempt === flow.attempt ? registeredAccount.metadata : undefined);
+  const activeRegisteredMeta = registeredAccount?.attempt === flow.attempt ? registeredAccount.metadata : undefined;
+  const demoPolicy = resolveDemoAccountPolicy(config, flow.context?.name ?? '', activeRegisteredMeta);
+  const resolvePositiveBalance = (val: unknown): number | undefined => {
+    if (typeof val !== 'number' && typeof val !== 'string') return undefined;
+    if (typeof val === 'string' && !val.trim()) return undefined;
+    const n = Number(val);
+    return Number.isFinite(n) && n > 0 ? n : undefined;
+  };
+  const resolveCurrency = (meta?: Record<string, unknown>, cfg?: any): string | undefined => {
+    const m = typeof meta?.currency === 'string' ? meta.currency.trim() : '';
+    if (m) return m;
+    const c = typeof cfg?.default_currency === 'string'
+      ? cfg.default_currency.trim()
+      : typeof cfg?.currency === 'string'
+        ? cfg.currency.trim()
+        : Array.isArray(cfg?.supported_currencies) && typeof cfg.supported_currencies[0] === 'string'
+          ? cfg.supported_currencies[0].trim()
+          : '';
+    return c || undefined;
+  };
+  const coverInitialBalance = resolvePositiveBalance(config?.initial_balance ?? config?.demo_initial_balance ?? config?.default_balance);
+  const coverCurrency = resolveCurrency(undefined, config);
+  const dialogInitialBalance = resolvePositiveBalance(activeRegisteredMeta ? activeRegisteredMeta.balance : (config?.initial_balance ?? config?.demo_initial_balance ?? config?.default_balance));
+  const dialogCurrency = resolveCurrency(activeRegisteredMeta, config);
   const isTradeChoicePopup = flow.screen === 'choice' && flow.variant === 'login';
   // What the demo dialog shows on its first render for the selected broker.
   // The pre-built launch cover uses the same values, so the dialog appears on
@@ -379,7 +448,7 @@ export function GuestFlowHost() {
     {/* Pre-built copy of the Demo Account page, revealed in the tap that opens
         the demo form and released once this dialog is on screen. */}
     <DemoAccountLaunchCover available={Boolean(context)} brokerId={context?.brokerId ?? ''} brokerName={coverDemoBroker?.name ?? ''} brokerOptions={demoBrokerOptions}
-      leverage={resolveDemoAccountPolicy(config, context?.name ?? '').leverage} error={coverDemoError}
+      leverage={resolveDemoAccountPolicy(config, context?.name ?? '').leverage} initialBalance={coverInitialBalance} currency={coverCurrency} error={coverDemoError}
       retryMessage={retryAt > now && rateForm === 'demo' ? `Try again in ${Math.ceil((retryAt - now) / 1000)} seconds.` : undefined}
       termsUrl={config?.terms_url ?? config?.legal?.terms_url} privacyUrl={config?.privacy_url ?? config?.legal?.privacy_url} recoveryUrl={config?.recovery_url} />
     {/* Pre-built copy of the broker Login page, revealed in the tap that picks
@@ -402,7 +471,7 @@ export function GuestFlowHost() {
         name={name} email={identity} investorPassword={investorPassword} password={password} confirmation={confirmation}
         onNameChange={setName} onEmailChange={setIdentity} onPasswordChange={setPassword} onConfirmationChange={setConfirmation}
         onInvestorPasswordChange={setInvestorPassword}
-        brokerName={selectedDemoBroker?.name ?? ''} leverage={demoPolicy.leverage} explanation={explanation}
+        brokerName={selectedDemoBroker?.name ?? ''} leverage={demoPolicy.leverage} initialBalance={dialogInitialBalance} currency={dialogCurrency} explanation={explanation}
         brokerId={flow.context?.brokerId ?? ''} brokerOptions={demoBrokerOptions} onSelectBroker={selectDemoBroker}
         error={localError || flow.error || (directory.data && !selectedDemoBroker?.server ? 'Choose an available broker from the broker list.' : !demoAllowed ? 'Demo signup is disabled. Login and guest browsing are available.' : '')}
         retryMessage={retryAt > now && rateForm === 'demo' ? `Try again in ${Math.ceil((retryAt - now) / 1000)} seconds.` : undefined}

@@ -63,6 +63,8 @@ export type OrderLatencySample = {
   errorCode?: string;
   // Human-readable error message when rejected or failed.
   errorMessage?: string;
+  /** Backend-measured execution duration in milliseconds (`0x39.execMicros / 1000` or server header/body), when available. */
+  backendLatencyMs?: number;
   /** Tap-to-result duration from a MONOTONIC clock. */
   totalMs?: number;
   // Optional realtime terminal WebSocket round-trip duration in milliseconds.
@@ -70,6 +72,22 @@ export type OrderLatencySample = {
   // Optional HTTP REST round-trip duration in milliseconds.
   restRttMs?: number;
 };
+
+/** Returns backend execution latency when present on a sample, falling back to `totalMs` when omitted. */
+export function resolveOrderSampleLatencyMs(
+  sample: Pick<OrderLatencySample, 'backendLatencyMs' | 'totalMs'>,
+): number | undefined {
+  if (
+    typeof sample.backendLatencyMs === 'number' &&
+    Number.isFinite(sample.backendLatencyMs) &&
+    sample.backendLatencyMs >= 0
+  ) {
+    return sample.backendLatencyMs;
+  }
+  return typeof sample.totalMs === 'number' && Number.isFinite(sample.totalMs)
+    ? sample.totalMs
+    : undefined;
+}
 
 // Caller input passed to `recordOrderLatencySample` (`sequence` and `traceId` are computed automatically).
 export type OrderLatencySampleInput = Omit<OrderLatencySample, 'sequence' | 'recordedAtEpochMs' | 'traceId'> & {

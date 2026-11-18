@@ -7,7 +7,6 @@ module.exports = {
     if (source.type === 'contents' && source.id === 'expoConfig' && typeof chunk === 'string') {
       try {
         const parsed = JSON.parse(chunk);
-        parsed.version = '1.1.30';
         if (parsed.ios && typeof parsed.ios === 'object') {
           parsed.ios.buildNumber = '1';
         }

@@ -15,6 +15,8 @@ type RefreshTask = () => Promise<unknown> | unknown;
 type RefreshState = {
   // Active debounce timeout handle while waiting to start the next refresh.
   timer: ReturnType<typeof setTimeout> | null;
+  // Unsubscribe callback when waiting on an external busy signal before refreshing.
+  unsubscribeWakeup: (() => void) | null;
   // True while the `refresh` callback is currently executing.
   inFlight: boolean;
   // True if another `schedule` call arrived while `inFlight` was true.
@@ -26,6 +28,15 @@ type RefreshState = {
   // Optional error handler invoked if `refresh()` rejects.
   onError?: (error: unknown) => void;
 };
+
+export type CoalescedSessionRefreshOptions = Readonly<{
+  /** When true, holds background refresh GETs until in-flight mutations drain. */
+  shouldDefer?: () => boolean;
+  /** Optional listener registration that wakes a deferred refresh immediately on drain. */
+  subscribeWakeup?: (listener: () => void) => () => void;
+  /** Fallback poll interval (ms) while `shouldDefer()` stays true. */
+  deferRetryMs?: number;
+}>;
 
 // Public interface returned by `createCoalescedSessionRefreshScheduler`.
 export type CoalescedSessionRefreshScheduler = Readonly<{
@@ -46,11 +57,13 @@ export type CoalescedSessionRefreshScheduler = Readonly<{
  */
 export function createCoalescedSessionRefreshScheduler(
   delayMs = 75,
+  options: CoalescedSessionRefreshOptions = {},
 ): CoalescedSessionRefreshScheduler {
   // Store per-namespace RefreshState maps inside a WeakMap keyed by `owner` so garbage-collected owners never leak.
   const statesByOwner = new WeakMap<object, Map<string, RefreshState>>();
   // Clamp the debounce delay to a non-negative number of milliseconds.
   const normalizedDelayMs = Math.max(0, delayMs);
+  const deferRetryMs = Math.max(16, options.deferRetryMs ?? 120);
 
   // Retrieves or creates the namespace->RefreshState map for a given `owner` object.
   const getOwnerStates = (owner: object) => {
@@ -61,8 +74,16 @@ export function createCoalescedSessionRefreshScheduler(
     return created;
   };
 
+  const clearWakeup = (state: RefreshState) => {
+    if (state.unsubscribeWakeup) {
+      state.unsubscribeWakeup();
+      state.unsubscribeWakeup = null;
+    }
+  };
+
   // Removes a finished `RefreshState` entry and cleans up the owner's Map when empty.
   const removeState = (owner: object, namespace: string, state: RefreshState) => {
+    clearWakeup(state);
     const ownerStates = statesByOwner.get(owner);
     if (!ownerStates || ownerStates.get(namespace) !== state) return;
     ownerStates.delete(namespace);
@@ -70,14 +91,36 @@ export function createCoalescedSessionRefreshScheduler(
   };
 
   // Arms (or resets) the debounce timer for `state` and runs `state.refresh` when it fires.
-  const arm = (owner: object, namespace: string, state: RefreshState) => {
+  const arm = (
+    owner: object,
+    namespace: string,
+    state: RefreshState,
+    customDelayMs = normalizedDelayMs,
+    preserveWakeup = false,
+  ) => {
     // Do not arm if cancelled or already executing.
     if (state.cancelled || state.inFlight) return;
     // Reset any existing debounce timer so rapid bursts wait for `normalizedDelayMs` of quiet.
     if (state.timer) clearTimeout(state.timer);
+    if (!preserveWakeup) {
+      clearWakeup(state);
+    }
     state.timer = setTimeout(() => {
       state.timer = null;
       if (state.cancelled || state.inFlight) return;
+      if (options.shouldDefer?.()) {
+        if (options.subscribeWakeup && !state.unsubscribeWakeup) {
+          state.unsubscribeWakeup = options.subscribeWakeup(() => {
+            if (!state.cancelled && !state.inFlight && !options.shouldDefer?.()) {
+              clearWakeup(state);
+              arm(owner, namespace, state, 0);
+            }
+          });
+        }
+        arm(owner, namespace, state, deferRetryMs, true);
+        return;
+      }
+      clearWakeup(state);
       // Mark the batch as in-flight and clear the dirty flag before invoking `refresh`.
       state.inFlight = true;
       state.dirty = false;
@@ -102,7 +145,7 @@ export function createCoalescedSessionRefreshScheduler(
             removeState(owner, namespace, state);
           }
         });
-    }, normalizedDelayMs);
+    }, customDelayMs);
   };
 
   return {
@@ -114,6 +157,7 @@ export function createCoalescedSessionRefreshScheduler(
       if (!state) {
         state = {
           timer: null,
+          unsubscribeWakeup: null,
           inFlight: false,
           dirty: false,
           cancelled: false,
@@ -145,6 +189,10 @@ export function createCoalescedSessionRefreshScheduler(
         if (!state) return;
         state.cancelled = true;
         state.dirty = false;
+        if (state.unsubscribeWakeup) {
+          state.unsubscribeWakeup();
+          state.unsubscribeWakeup = null;
+        }
         if (state.timer) {
           clearTimeout(state.timer);
           state.timer = null;

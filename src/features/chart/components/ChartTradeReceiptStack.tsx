@@ -262,9 +262,10 @@ export const ChartTradeReceiptStack = React.memo(({
       // All cards fit: stay at the top. Otherwise jump to the end so the newest card shows.
       if (contentHeight <= listHeight && typeof listRef.current?.scrollToOffset === 'function') {
         listRef.current.scrollToOffset({ offset: 0, animated: false });
+      } else if (typeof listRef.current?.scrollToOffset === 'function') {
+        listRef.current.scrollToOffset({ offset: Math.max(0, contentHeight - listHeight), animated: false });
       } else {
         listRef.current?.scrollToEnd({ animated: false });
-        listRef.current?.scrollToOffset?.({ offset: Math.max(0, contentHeight - listHeight), animated: false });
       }
     // No new card, but the height changed (a card was removed). Update the waiting scroll target,
     // and go back to the top when everything fits again.

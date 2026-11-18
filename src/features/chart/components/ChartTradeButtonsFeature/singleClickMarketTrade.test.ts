@@ -224,3 +224,25 @@ test('web Buy/Sell opens the ticket when OFF and executes directly when ON', () 
     }
   }
 });
+
+test('first One-Click trade prompts the concise disclaimer with Accept and Reject before dispatching', () => {
+  for (const side of ['buy', 'sell'] as const) {
+    let pendingConfirm: (() => void) | undefined;
+    const h = harness(true, 'compact', {
+      requestOneClickRiskDisclaimer: (onConfirm?: () => void) => {
+        pendingConfirm = onConfirm;
+      },
+    });
+    (h.state as any).oneClickDisclaimerAccepted = false;
+
+    h.press(side);
+    assert.equal(h.orders.length, 0, 'first trade must wait for disclaimer acceptance');
+    assert.equal(typeof pendingConfirm, 'function', 'disclaimer prompt must receive the pending trade callback');
+
+    // Accepting the disclaimer enables one-click execution and runs the trade.
+    (h.state as any).oneClickDisclaimerAccepted = true;
+    pendingConfirm?.();
+    assert.equal(h.orders.length, 1);
+    assert.equal(h.orders[0].side, side);
+  }
+});

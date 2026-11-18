@@ -4,9 +4,10 @@
  * `orderLatencyTelemetry.ts`). Pure functions only, so every rule below is
  * covered by unit tests against the web terminal's vectors.
  */
-import type {
-  OrderLatencySample,
-  OrderTerminalStatus,
+import {
+  resolveOrderSampleLatencyMs,
+  type OrderLatencySample,
+  type OrderTerminalStatus,
 } from '../../../../state/orderLatencyTelemetry';
 
 // ---------------------------------------------------------------------------
@@ -411,7 +412,7 @@ export function localJournalRow(sample: OrderLatencySample): JournalLogEntry {
   return {
     id: `local-order-${sample.clientOrderId || sample.traceId}-${sample.sequence}`,
     ...(sample.clientOrderId ? { client_order_id: sample.clientOrderId } : {}),
-    latency_ms: sample.totalMs,
+    latency_ms: resolveOrderSampleLatencyMs(sample),
     code: filled ? 0 : 1,
     code_text: filled ? 'OK' : (sample.errorCode || status.toUpperCase()),
     type: JOURNAL_TRADE_TYPE,
@@ -457,7 +458,7 @@ export function mergeJournalRows(
     }
     claimed.add(index);
     if (merged[index].latency_ms === undefined && serverTerminalStatus(merged[index]) === sample.terminalStatus) {
-      merged[index] = { ...merged[index], latency_ms: sample.totalMs };
+      merged[index] = { ...merged[index], latency_ms: resolveOrderSampleLatencyMs(sample) };
     }
   }
   // Array.prototype.sort is stable: on a same-second tie local rows stay first.
@@ -548,7 +549,7 @@ export function mergeTerminalTradeJournalLogs(
       merged[index].latency_ms === undefined &&
       serverTerminalStatus(merged[index]) === sample.terminalStatus
     ) {
-      merged[index] = { ...merged[index], latency_ms: sample.totalMs };
+      merged[index] = { ...merged[index], latency_ms: resolveOrderSampleLatencyMs(sample) };
     }
   }
 
@@ -676,9 +677,7 @@ export function selectLastTradeLatencyMs(
     const isRestTerminal = sample.transport === 'rest'
       && (sample.phase === 'rest_completed' || sample.phase === 'rest_failed');
     if (!isPlacement && !isWsTerminal && !isRestTerminal) continue;
-    let latency: number | undefined = typeof sample.totalMs === 'number' && Number.isFinite(sample.totalMs)
-      ? sample.totalMs
-      : undefined;
+    let latency: number | undefined = resolveOrderSampleLatencyMs(sample);
     if (latency === undefined && !isPlacement) {
       latency = isWsTerminal ? sample.terminalRttMs : sample.restRttMs;
     }

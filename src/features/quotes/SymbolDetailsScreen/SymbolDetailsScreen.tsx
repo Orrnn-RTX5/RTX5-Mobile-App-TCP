@@ -58,6 +58,7 @@ import { useTheme } from '../../../ui/theme/useTheme';
 import { usePlaceOrderExecutor } from '../../../query/orders';
 import { createMarketOrderIntentId } from '../../../api/orders/marketOrderInFlight';
 import { ChartTradeReceiptStack } from '../../chart/components/ChartTradeReceiptStack';
+import { OneClickRiskDisclaimerOverlay } from '../../chart/components/OneClickRiskDisclaimerOverlay';
 import { useMarketTradeReceipts } from '../../trade/useMarketTradeReceipts';
 import { useInstrumentMeta } from '../../../query/instruments';
 import { useAccountSummary } from '../../../query/account';
@@ -325,6 +326,9 @@ export function SymbolDetailsInteractiveContent({
   const setChartSymbol = useUserPreferences((s) => s.setChartSymbol);
   const chartTimeframe = useUserPreferences((s) => s.chartTimeframe);
   const oneClickAccepted = useUserPreferences((s) => s.oneClickAccepted);
+  const setOneClickAccepted = useUserPreferences((s) => s.setOneClickAccepted);
+  const setOneClickDisclaimerAccepted = useUserPreferences((s) => s.setOneClickDisclaimerAccepted);
+  const [pendingOneClickSide, setPendingOneClickSide] = useState<'buy' | 'sell' | null>(null);
   // True when the user is not logged in (only browsing). Then trade taps ask the user to log in.
   const isPublicDemoTradePrompt = useUserPreferences(
     (state) => !state.isLoggedIn,
@@ -616,6 +620,12 @@ export function SymbolDetailsInteractiveContent({
       // Navigate before prefetching; opening the ticket never submits an order.
       router.navigate({ pathname: '/trade/order-ticket', params: { symbol, side, origin: 'quotes' } });
       prefetchOrderTicketData(resolveTradingLoginString(), symbol);
+      return;
+    }
+    if (useUserPreferences.getState().oneClickDisclaimerAccepted === false) {
+      if (typeof setPendingOneClickSide === 'function') {
+        setPendingOneClickSide(side);
+      }
       return;
     }
 
@@ -989,6 +999,24 @@ export function SymbolDetailsInteractiveContent({
         instrument={spec.instrument}
         fallbackInstrument={spec.fallbackInstrument}
         requestStatus={spec.requestStatus}
+      />
+      <OneClickRiskDisclaimerOverlay
+        visible={pendingOneClickSide !== null}
+        isDark={isDark}
+        onCancel={() => {
+          setPendingOneClickSide(null);
+          setOneClickDisclaimerAccepted(false);
+          setOneClickAccepted(false);
+        }}
+        onAccept={() => {
+          const confirmedSide = pendingOneClickSide;
+          setPendingOneClickSide(null);
+          setOneClickDisclaimerAccepted(true);
+          setOneClickAccepted(true);
+          if (confirmedSide) {
+            handleTrade(confirmedSide);
+          }
+        }}
       />
       {/* Layer over the whole screen for the order receipt pop-ups. It lets touches pass through to
           the screen below. */}

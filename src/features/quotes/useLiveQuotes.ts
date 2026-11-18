@@ -63,6 +63,7 @@ import {
 import { subscribeQuoteSnapshotReconcile } from '../../market/quoteSnapshotReconcileRuntime';
 import { subscribePublicBrokerContext } from '../../state/publicBrokerContext';
 import { subscribePublicQuoteInvalidation } from '../../state/publicQuoteAvailability';
+import { getMarketOrderBurstRemainingMs, isMarketOrderBurstActive } from '../../api/orders/marketOrderInFlight';
 import { registerExecutionQuoteReader } from '../../market/executionQuoteSource';
 import { markQuoteSnapshotUnavailable, QuoteSnapshotContinuity } from './quoteSnapshotContinuity';
 import {
@@ -1125,18 +1126,27 @@ export function useLiveQuoteSnapshot(
         if (renderTimer) {
           return;
         }
+        const delayMs = isMarketOrderBurstActive()
+          ? Math.max(safeRenderIntervalMs, getMarketOrderBurstRemainingMs() + 16)
+          : safeRenderIntervalMs;
         // Leading ticks update the in-memory snapshot synchronously; one
         // trailing notification then commits the latest value to this screen.
         renderTimer = setTimeout(() => {
           renderTimer = null;
-          if (!cancelled) {
-            renderSnapshotRef.current = {
-              scopeKey: renderScopeKey,
-              value: resolveSnapshot(normalizedSymbol),
-            };
-            listener();
+          if (cancelled) {
+            return;
           }
-        }, safeRenderIntervalMs);
+          if (isMarketOrderBurstActive()) {
+            notifyAtRenderCadence();
+            return;
+          }
+          renderSnapshotRef.current = {
+            scopeKey: renderScopeKey,
+            value: resolveSnapshot(normalizedSymbol),
+          };
+          listener();
+        }, delayMs);
+        (renderTimer as { unref?: () => void }).unref?.();
       };
       // Listen through the slow-redraw function.
       const unsubscribe = subscribeSnapshot(normalizedSymbol, notifyAtRenderCadence);

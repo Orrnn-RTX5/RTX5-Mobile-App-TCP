@@ -27,7 +27,15 @@ import { runInNewContext } from 'node:vm';
 // JavaScript.
 import ts from 'typescript';
 // The functions that are being tested.
-import { createOrderRequestRegistry, createMarketOrderIntentId, marketOrderRequestKey } from './marketOrderInFlight';
+import {
+  createOrderRequestRegistry,
+  createMarketOrderIntentId,
+  getMarketOrderBurstRemainingMs,
+  isMarketOrderBurstActive,
+  marketOrderRequestKey,
+  noteMarketOrderBurstActivity,
+  subscribeMarketOrderBurst,
+} from './marketOrderInFlight';
 // Checks that an order ID has a valid format.
 import { isValidClientOrderId } from '../tradeIdempotency';
 
@@ -269,4 +277,20 @@ test('keys separate account epochs, symbols, directions, volume and protection',
   assert.notEqual(marketOrderRequestKey('epoch-1', { ...order, sl: 0 }), key, 'invalid canonical zero must not join a valid order');
   // Giving both the new and the old field is a conflict, so the key is different.
   assert.notEqual(marketOrderRequestKey('epoch-1', { ...order, sl: null, price_sl: 0 }), key, 'conflicting aliases must still be validated');
+});
+
+// TEST 7: burst cooldown stays active for consecutive taps and emits a trailing settlement wakeup once expired.
+test('burst cooldown window remains active briefly after activity and notifies listeners on settle', async () => {
+  let settledCount = 0;
+  const unsubscribe = subscribeMarketOrderBurst(() => {
+    settledCount += 1;
+  });
+  noteMarketOrderBurstActivity(35);
+  assert.equal(isMarketOrderBurstActive(), true);
+  assert.ok(getMarketOrderBurstRemainingMs() > 0);
+  await new Promise((resolve) => setTimeout(resolve, 65));
+  assert.equal(isMarketOrderBurstActive(), false);
+  assert.equal(getMarketOrderBurstRemainingMs(), 0);
+  assert.equal(settledCount >= 1, true);
+  unsubscribe();
 });

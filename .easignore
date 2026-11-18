@@ -47,6 +47,7 @@ coverage/**
 *.log
 .DS_Store
 Thumbs.db
+.gemini_*.png
 
 qr.png
 

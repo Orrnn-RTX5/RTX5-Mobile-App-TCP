@@ -30,7 +30,12 @@ import type { PlaceOrderPayload, PlaceOrderResponse } from './types';
 // Creates a small registry that lives in memory. "T" is the type of the result, for example the
 // order answer.
 /** Shares callbacks for the same request identity, never distinct click IDs. */
-export function createOrderRequestRegistry<T>() {
+type OrderRequestRegistryCallbacks = {
+  onStart?: () => void;
+  onEmpty?: () => void;
+};
+
+export function createOrderRequestRegistry<T>(callbacks?: OrderRequestRegistryCallbacks) {
   // Map: key -> the promise of the request that is still running.
   const pending = new Map<string, Promise<T>>();
   // Functions to call every time a request starts or ends. Screens use them to update their loading
@@ -39,6 +44,15 @@ export function createOrderRequestRegistry<T>() {
   // Call every listener. If one listener throws an error, ignore it, so the other listeners still
   // run and the order is not affected.
   const notify = () => listeners.forEach(listener => { try { listener(); } catch {} });
+  let finishNotifyTimer: ReturnType<typeof setTimeout> | null = null;
+  const scheduleFinishNotify = () => {
+    if (finishNotifyTimer || listeners.size === 0) return;
+    finishNotifyTimer = setTimeout(() => {
+      finishNotifyTimer = null;
+      notify();
+    }, 0);
+    (finishNotifyTimer as { unref?: () => void }).unref?.();
+  };
   // Return the public registry interface.
   return {
     // Add a listener. The function that is returned removes the listener again.
@@ -55,6 +69,10 @@ export function createOrderRequestRegistry<T>() {
       for (const key of pending.keys()) if (key.startsWith(prefix)) return true;
       // Return false when no running request matches the prefix.
       return false;
+    },
+    /** Returns true while any order request is still in flight in this registry. */
+    hasAny() {
+      return pending.size > 0;
     },
     // Start a request, or join a request with the same key that is already running. "start" is the
     // function that really sends the request.
@@ -73,8 +91,16 @@ export function createOrderRequestRegistry<T>() {
       // will then find it.
       // Reserve before transport starts, including reentrant native callbacks.
       pending.set(key, request);
-      // When the request ends: forget the key and tell the listeners.
-      const finish = () => { pending.delete(key); notify(); };
+      callbacks?.onStart?.();
+      // Remove the finished key synchronously so in-flight checks see completion immediately,
+      // and defer subscriber UI notifications past settlement microtasks so receipts commit first.
+      const finish = () => {
+        pending.delete(key);
+        if (pending.size === 0) {
+          callbacks?.onEmpty?.();
+        }
+        scheduleFinishNotify();
+      };
       // Start the underlying transport operation inside a try block.
       try {
         // Send the request now.
@@ -94,8 +120,56 @@ export function createOrderRequestRegistry<T>() {
   };
 }
 
-// The one shared registry for market orders, used by the whole app.
-export const marketOrderRequests = createOrderRequestRegistry<PlaceOrderResponse>();
+const DEFAULT_MARKET_ORDER_BURST_COOLDOWN_MS = 260;
+let marketOrderBurstUntilMs = 0;
+let marketOrderBurstTimer: ReturnType<typeof setTimeout> | null = null;
+const marketOrderBurstListeners = new Set<() => void>();
+
+const clearMarketOrderBurstTimer = () => {
+  if (marketOrderBurstTimer) {
+    clearTimeout(marketOrderBurstTimer);
+    marketOrderBurstTimer = null;
+  }
+};
+
+const notifyMarketOrderBurstListeners = () => {
+  marketOrderBurstListeners.forEach((listener) => {
+    try {
+      listener();
+    } catch {}
+  });
+};
+
+const scheduleMarketOrderBurstCheck = () => {
+  clearMarketOrderBurstTimer();
+  if (marketOrderRequests.hasAny()) {
+    return;
+  }
+  const delayMs = Math.max(0, marketOrderBurstUntilMs - Date.now());
+  marketOrderBurstTimer = setTimeout(() => {
+    marketOrderBurstTimer = null;
+    if (!isMarketOrderBurstActive()) {
+      notifyMarketOrderBurstListeners();
+    }
+  }, delayMs);
+  (marketOrderBurstTimer as { unref?: () => void }).unref?.();
+};
+
+/** Marks active market-order tap/burst activity so heavy UI redraws wait briefly for rapid consecutive taps. */
+export function noteMarketOrderBurstActivity(windowMs = DEFAULT_MARKET_ORDER_BURST_COOLDOWN_MS): void {
+  const safeWindowMs = Number.isFinite(windowMs) ? Math.max(0, Math.floor(windowMs)) : DEFAULT_MARKET_ORDER_BURST_COOLDOWN_MS;
+  const nextUntilMs = Date.now() + safeWindowMs;
+  if (nextUntilMs > marketOrderBurstUntilMs) {
+    marketOrderBurstUntilMs = nextUntilMs;
+  }
+  scheduleMarketOrderBurstCheck();
+}
+
+/** The one shared registry for market orders, used by the whole app. */
+export const marketOrderRequests = createOrderRequestRegistry<PlaceOrderResponse>({
+  onStart: () => noteMarketOrderBurstActivity(),
+  onEmpty: () => scheduleMarketOrderBurstCheck(),
+});
 
 // Creates the unique ID for one tap on a trade button. Call it once per tap and put the result into
 // the payload field "frontendIntentId".
@@ -153,4 +227,28 @@ export function isMarketOrderPending(symbol: string, side: 'buy' | 'sell', scope
   // True only when there is a session and the registry holds a running key that starts with the
   // matching prefix.
   return Boolean(scope && marketOrderRequests.hasPrefix(prefix(scope, symbol, side)));
+}
+
+/** True while any market order request across any symbol is still awaiting settlement. */
+export function hasPendingMarketOrders(): boolean {
+  return marketOrderRequests.hasAny();
+}
+
+/** True while a market order is in flight or within the post-tap burst cooldown window. */
+export function isMarketOrderBurstActive(): boolean {
+  return marketOrderRequests.hasAny() || Date.now() < marketOrderBurstUntilMs;
+}
+
+/** Remaining burst cooldown milliseconds (`> 0` while in flight or cooling down). */
+export function getMarketOrderBurstRemainingMs(): number {
+  const cooldownRemainingMs = Math.max(0, marketOrderBurstUntilMs - Date.now());
+  return marketOrderRequests.hasAny() ? Math.max(100, cooldownRemainingMs) : cooldownRemainingMs;
+}
+
+/** Subscribes to trailing end-of-burst notifications fired when `isMarketOrderBurstActive()` clears. */
+export function subscribeMarketOrderBurst(listener: () => void): () => void {
+  marketOrderBurstListeners.add(listener);
+  return () => {
+    marketOrderBurstListeners.delete(listener);
+  };
 }

@@ -180,6 +180,8 @@ import {
   recordProtectionTriggeredJournalEvent,
   recordTerminalExecutionEvent,
 } from '../../state/terminalJournalState';
+// Wakes pending 202 order_accepted polling waiters as soon as WS confirms execution.
+import { notifyOrderCommandRealtimeEvent } from '../orders/orderCommands';
 // Reads a "stop loss or take profit was hit" event into one clean shape.
 import {
   normalizeProtectionTriggeredEvent,
@@ -550,6 +552,14 @@ class BrokerRealtimeService {
   // The clock time (in ms) of the last history reload. Used for the
   // 1 second pause between two reloads.
   private lastHistoryInvalidationAt = 0;
+  // Coalesced, barrier-aware invalidation state for LIFECYCLE_NON_HISTORY_CACHE_KEYS
+  // (accountSummary, pendingOrders, ordersByLogin, accountOrders) so bursts of fills
+  // do not fire N parallel GET /orders/pending + /account requests mid-order-burst.
+  private lifecycleNonHistoryTimer: ReturnType<typeof setTimeout> | null = null;
+  private lifecycleNonHistoryInFlight = false;
+  private lifecycleNonHistoryPending = false;
+  private lifecycleNonHistoryEpoch = 0;
+  private lastLifecycleNonHistoryAt = 0;
   // The keys of the SL/TP events we already handled, so a repeated event is
   // not handled twice. "readonly" means this set object is never replaced.
   private readonly processedTerminalEvents = new Set<string>();
@@ -1015,6 +1025,19 @@ class BrokerRealtimeService {
       const order = innerOrderPayload;
       // The order names another account: it is not ours, so drop it.
       if (order && order.account_login != null && String(order.account_login) !== owner.accountLogin) return false;
+      if (frame.clientOrderId) {
+        try {
+          notifyOrderCommandRealtimeEvent({
+            clientOrderId: frame.clientOrderId,
+            accountLogin: owner.accountLogin,
+            eventName,
+            payload: frame.payload,
+            envelope: frame.envelope,
+          });
+        } catch {
+          // Best-effort acceleration only; REST poll remains active fallback.
+        }
+      }
       // The order number. It can be in one of three fields.
       const ticket = Number(order?.ticket ?? order?.order_ticket ?? order?.id);
       // We know what happened, we have the order, and the number is a real
@@ -1072,6 +1095,17 @@ class BrokerRealtimeService {
     // ---- A CONFIRMATION OF A COMMAND THIS PHONE SENT ----
     // The event carries the id of an order or close that this phone sent.
     if (frame.clientOrderId) {
+      try {
+        notifyOrderCommandRealtimeEvent({
+          clientOrderId: frame.clientOrderId,
+          accountLogin: identity.accountLogin,
+          eventName,
+          payload: frame.payload,
+          envelope: frame.envelope,
+        });
+      } catch {
+        // Best-effort acceleration only; REST poll remains active fallback.
+      }
       // The terminal's execution confirmation for a command this phone sent:
       // journal it as the Terminal "Order/Close executed" row. Journaling
       // never affects how the event itself is applied below.
@@ -1708,6 +1742,13 @@ class BrokerRealtimeService {
       return;
     }
 
+    // Yield background history refetches while market orders are actively executing so
+    // non-critical GETs do not contend for HTTP host slots during order bursts.
+    if (hasProtectedPositionsMutation()) {
+      this.armHistoryQueryInvalidation(socket, identity, ownerStamp, epoch);
+      return;
+    }
+
     // Pick the lists to reload: all history lists when some event in the
     // group may have closed volume, else only the two deal lists.
     const roots: readonly string[] = this.historyInvalidationCoversClosedPositions
@@ -1768,6 +1809,137 @@ class BrokerRealtimeService {
     this.historyInvalidationPending = false;
     this.historyInvalidationCoversClosedPositions = false;
     this.lastHistoryInvalidationAt = 0;
+    // Also cancel any waiting lifecycle non-history invalidation owned by this socket.
+    this.clearLifecycleNonHistoryInvalidation();
+  }
+
+  private scheduleLifecycleNonHistoryInvalidation(
+    identity: ActiveBrokerSessionIdentity,
+  ): void {
+    const socket = this.ws;
+    const ownerStamp = this.activeOwnerStamp;
+    if (
+      !socket ||
+      socket.readyState !== WebSocket.OPEN ||
+      !ownerStamp ||
+      !sameIdentity(this.activeIdentity, identity) ||
+      !isActiveBrokerSessionCurrent(identity) ||
+      !isActiveBrokerSessionOwnerStampCurrent(ownerStamp)
+    ) {
+      return;
+    }
+
+    this.lifecycleNonHistoryPending = true;
+    if (this.lifecycleNonHistoryTimer || this.lifecycleNonHistoryInFlight) {
+      return;
+    }
+
+    this.armLifecycleNonHistoryInvalidation(
+      socket,
+      identity,
+      ownerStamp,
+      this.lifecycleNonHistoryEpoch,
+    );
+  }
+
+  private armLifecycleNonHistoryInvalidation(
+    socket: WebSocket,
+    identity: ActiveBrokerSessionIdentity,
+    ownerStamp: ActiveBrokerSessionOwnerStamp,
+    epoch: number,
+  ): void {
+    if (
+      epoch !== this.lifecycleNonHistoryEpoch ||
+      !this.lifecycleNonHistoryPending ||
+      this.lifecycleNonHistoryTimer ||
+      this.lifecycleNonHistoryInFlight
+    ) {
+      return;
+    }
+
+    const delayMs = Math.max(
+      HISTORY_INVALIDATION_COALESCE_MS,
+      this.lastLifecycleNonHistoryAt + HISTORY_INVALIDATION_COALESCE_MS - Date.now(),
+    );
+    const invalidationTimer = setTimeout(() => {
+      if (this.lifecycleNonHistoryTimer !== invalidationTimer) {
+        return;
+      }
+      this.lifecycleNonHistoryTimer = null;
+      void this.flushLifecycleNonHistoryInvalidation(socket, identity, ownerStamp, epoch);
+    }, delayMs);
+    this.lifecycleNonHistoryTimer = invalidationTimer;
+  }
+
+  private async flushLifecycleNonHistoryInvalidation(
+    socket: WebSocket,
+    identity: ActiveBrokerSessionIdentity,
+    ownerStamp: ActiveBrokerSessionOwnerStamp,
+    epoch: number,
+  ): Promise<void> {
+    if (
+      epoch !== this.lifecycleNonHistoryEpoch ||
+      !this.lifecycleNonHistoryPending ||
+      this.lifecycleNonHistoryInFlight
+    ) {
+      return;
+    }
+
+    const capture = captureActiveBrokerSession();
+    if (
+      !capture ||
+      this.ws !== socket ||
+      socket.readyState !== WebSocket.OPEN ||
+      !sameIdentity(this.activeIdentity, identity) ||
+      !sameIdentity(getActiveBrokerSessionIdentity(capture.session), identity) ||
+      !sameOwnerStamp(this.activeOwnerStamp, ownerStamp) ||
+      capture.session.cacheNamespace !== ownerStamp.cacheNamespace ||
+      !isActiveBrokerSessionCurrent(identity) ||
+      !isActiveBrokerSessionOwnerStampCurrent(ownerStamp)
+    ) {
+      this.lifecycleNonHistoryPending = false;
+      return;
+    }
+
+    if (hasProtectedPositionsMutation()) {
+      this.armLifecycleNonHistoryInvalidation(socket, identity, ownerStamp, epoch);
+      return;
+    }
+
+    this.lifecycleNonHistoryPending = false;
+    this.lifecycleNonHistoryInFlight = true;
+    this.lastLifecycleNonHistoryAt = Date.now();
+    try {
+      await invalidateSessionQueryRoots(
+        appQueryClient,
+        capture.session.cacheNamespace,
+        LIFECYCLE_NON_HISTORY_CACHE_KEYS,
+      );
+    } catch (error) {
+      console.error(
+        '[BrokerRealtime] Failed to invalidate lifecycle query roots',
+        redactDiagnosticValue(error),
+      );
+    } finally {
+      if (epoch !== this.lifecycleNonHistoryEpoch) {
+        return;
+      }
+      this.lifecycleNonHistoryInFlight = false;
+      if (this.lifecycleNonHistoryPending) {
+        this.armLifecycleNonHistoryInvalidation(socket, identity, ownerStamp, epoch);
+      }
+    }
+  }
+
+  private clearLifecycleNonHistoryInvalidation(): void {
+    this.lifecycleNonHistoryEpoch += 1;
+    if (this.lifecycleNonHistoryTimer) {
+      clearTimeout(this.lifecycleNonHistoryTimer);
+      this.lifecycleNonHistoryTimer = null;
+    }
+    this.lifecycleNonHistoryInFlight = false;
+    this.lifecycleNonHistoryPending = false;
+    this.lastLifecycleNonHistoryAt = 0;
   }
 
   // -------------------------------------------------------------------------
@@ -1900,13 +2072,10 @@ class BrokerRealtimeService {
     }
     // Plan the grouped history reload with the chosen width.
     this.scheduleHistoryQueryInvalidation(identity, historyScope);
-    // Mark the account summary and the three order lists of this session as
-    // old, so they are loaded again.
-    void invalidateSessionQueryRoots(
-      appQueryClient,
-      capture.session.cacheNamespace,
-      LIFECYCLE_NON_HISTORY_CACHE_KEYS,
-    );
+    // Coalesce and defer the account summary and three order list invalidations
+    // until active market orders settle so rapid trade bursts are not starved
+    // by background GET storms.
+    this.scheduleLifecycleNonHistoryInvalidation(identity);
   }
 
   // -------------------------------------------------------------------------

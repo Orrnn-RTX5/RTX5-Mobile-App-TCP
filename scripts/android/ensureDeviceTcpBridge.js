@@ -77,6 +77,7 @@ function ensureDeviceTcpBridge({ adbCommand, projectRoot, state, env }) {
           ['--output', jarPath, path.join(tmpDir, 'com', 'rtx5', 'app', 'MainApplication.class')],
           {
             env: { ...env, JAVA_HOME: state.java.path },
+            shell: process.platform === 'win32',
             stdio: 'ignore',
             timeout: 15000,
           },

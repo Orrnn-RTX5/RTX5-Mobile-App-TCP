@@ -20,6 +20,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 // Import the API fetcher that retrieves account summary data and merges fallback metrics.
 import { getAccountSummaryWithMetrics, AccountSummary } from '../api/account';
+// Import active market-order and position-barrier checks so background polling yields during bursts.
+import { hasPendingMarketOrders } from '../api/orders/marketOrderInFlight';
+import { hasProtectedPositionsMutation } from '../state/positionsMutationBarrier';
 // Import session-scoping helpers so account data never leaks across broker sessions.
 import {
   getSessionQueryCacheNamespace,
@@ -63,6 +66,7 @@ export function useAccountSummary(
   const enabled = Boolean(session) && !!login && (options.enabled ?? true);
   // Construct the session-bound query key for this login.
   const queryKey = getAccountSummaryQueryKey(cacheNamespace, login);
+  const configuredRefetchInterval = enabled ? (options.refetchInterval ?? 2_000) : false;
   // Register and return the TanStack Query observer.
   return useQuery<AccountSummary, Error>({
     // Scope the cache entry to the active session namespace and login ID.
@@ -76,6 +80,12 @@ export function useAccountSummary(
       // Server metrics omitted by a failed calculation keep the last cached
       // values (same session namespace + login) and are marked stale.
       const previous = queryClient.getQueryData<AccountSummary>(queryKey);
+      // Defer background account/metrics GETs while market orders are actively executing
+      // so burst trades never contend for bridge or backend sockets. Post-trade
+      // invalidation refreshes summary immediately once the burst drains.
+      if (previous !== undefined && (hasPendingMarketOrders() || hasProtectedPositionsMutation())) {
+        return previous;
+      }
       // Run the API call and discard the result if the broker session changed in flight.
       return runSessionBoundQuery(
         cacheNamespace,
@@ -87,7 +97,13 @@ export function useAccountSummary(
     // Forward explicit observer subscription control so hidden tabs can detach cleanly.
     subscribed: options.subscribed,
     // Poll every 2 seconds by default while enabled, or respect the caller's override.
-    refetchInterval: enabled ? (options.refetchInterval ?? 2_000) : false,
+    refetchInterval: configuredRefetchInterval === false
+      ? false
+      : () => (
+          hasPendingMarketOrders() || hasProtectedPositionsMutation()
+            ? 500
+            : configuredRefetchInterval
+        ),
     // Treat summary data as fresh for 1 second to deduplicate rapid mounts.
     staleTime: 1_000,
   });

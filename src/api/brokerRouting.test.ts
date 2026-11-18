@@ -468,3 +468,45 @@ test('versioned broker API routes retain the active broker authority', () => {
     /outside the active broker API base/,
   );
 });
+
+// Verify that secondary discovery at a broker's own gateway can resolve that broker while platform origins stay blocked
+test('additional directory gateway can resolve a same-origin broker while primary shared origins stay blocked', async () => {
+  const prevApi = process.env.EXPO_PUBLIC_API_BASE_URL;
+  const prevPrimary = process.env.EXPO_PUBLIC_BROKER_DIRECTORY_BASE_URL;
+  const prevAdditional = process.env.EXPO_PUBLIC_ADDITIONAL_BROKER_DIRECTORY_BASE_URL;
+  const prevAuth = process.env.EXPO_PUBLIC_AUTH_PROXY_API_BASE_URL;
+  try {
+    process.env.EXPO_PUBLIC_API_BASE_URL = 'https://shared-platform.example/api/v2';
+    process.env.EXPO_PUBLIC_BROKER_DIRECTORY_BASE_URL = 'https://shared-directory.example/api/v2';
+    process.env.EXPO_PUBLIC_ADDITIONAL_BROKER_DIRECTORY_BASE_URL = 'https://webterminal.orrnn.com/api/v2';
+    process.env.EXPO_PUBLIC_AUTH_PROXY_API_BASE_URL = 'https://shared-auth.example/api/v2';
+    const fresh = await import(`./brokerRouting.ts?shared-origin-test=${Date.now()}`);
+
+    assert.equal(fresh.isSharedBackendOrigin('https://webterminal.orrnn.com'), false);
+    assert.equal(fresh.isSharedBackendOrigin('https://shared-directory.example'), true);
+    assert.equal(fresh.isSharedBackendOrigin('https://shared-platform.example'), true);
+    assert.equal(fresh.isSharedBackendOrigin('https://shared-auth.example'), true);
+
+    const orrnnAccepted = fresh.resolveBrokerEndpointSet(rawV2RoutingRecord({
+      broker_id: 'orrnn',
+      server_url: 'https://webterminal.orrnn.com',
+      feed_wss_url: 'wss://webterminal.orrnn.com/ws/feed',
+      feed_status_https_url: 'https://webterminal.orrnn.com/ws/feed/status',
+      trade_wss_url: 'wss://webterminal.orrnn.com/ws/v2',
+    }));
+    assert.equal(orrnnAccepted.ok, true);
+
+    const sharedRejected = fresh.resolveBrokerEndpointSet(rawV2RoutingRecord({
+      broker_id: 'fake-broker',
+      server_url: 'https://shared-directory.example',
+      feed_wss_url: 'wss://shared-directory.example/ws/feed',
+      feed_status_https_url: 'https://shared-directory.example/ws/feed/status',
+    }));
+    assert.equal(sharedRejected.ok ? '' : sharedRejected.code, 'invalid_server_url');
+  } finally {
+    process.env.EXPO_PUBLIC_API_BASE_URL = prevApi;
+    process.env.EXPO_PUBLIC_BROKER_DIRECTORY_BASE_URL = prevPrimary;
+    process.env.EXPO_PUBLIC_ADDITIONAL_BROKER_DIRECTORY_BASE_URL = prevAdditional;
+    process.env.EXPO_PUBLIC_AUTH_PROXY_API_BASE_URL = prevAuth;
+  }
+});

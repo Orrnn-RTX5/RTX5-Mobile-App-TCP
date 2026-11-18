@@ -119,6 +119,7 @@ import { resolveContextBoundLiveSymbolQuote } from './liveSymbolQuoteContext';
 import { SymbolQuoteBatch } from './symbolQuoteBatch';
 // Import visual-frame scheduler (`requestAnimationFrame` + post-paint scheduling) for smooth 60fps UI updates
 import { scheduleAfterVisualFrame } from '../utils/afterVisualFrame';
+import { getMarketOrderBurstRemainingMs, isMarketOrderBurstActive } from '../api/orders/marketOrderInFlight';
 
 // Maximum age in milliseconds for a quote snapshot to be considered fresh
 const LIVE_QUOTE_STALE_MS = MARKET_QUOTE_STALE_AFTER_MS;
@@ -975,6 +976,11 @@ export function useLiveSymbolQuote(
         clearTimeout(quoteCommitTimerRef.current);
         quoteCommitTimerRef.current = null;
       }
+      if (typeof isMarketOrderBurstActive === 'function' && isMarketOrderBurstActive()) {
+        quoteCommitTimerRef.current = setTimeout(commit, Math.max(40, getMarketOrderBurstRemainingMs() + 16));
+        (quoteCommitTimerRef.current as { unref?: () => void }).unref?.();
+        return;
+      }
       const scheduledProvenance = scheduledCommitProvenanceRef.current;
       scheduledCommitProvenanceRef.current = null;
 
@@ -1189,6 +1195,11 @@ export function useLiveSymbolQuotes(
     const commit = () => {
       commitCancelRef.current = null;
       commitTimerRef.current = null;
+      if (typeof isMarketOrderBurstActive === 'function' && isMarketOrderBurstActive()) {
+        commitTimerRef.current = setTimeout(commit, Math.max(40, getMarketOrderBurstRemainingMs() + 16));
+        (commitTimerRef.current as { unref?: () => void }).unref?.();
+        return;
+      }
       const scheduledProvenance = scheduledCommitProvenanceRef.current;
       scheduledCommitProvenanceRef.current = null;
       commitQuoteSnapshotIfSessionCurrent(scheduledProvenance, () => {

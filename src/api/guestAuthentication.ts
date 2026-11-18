@@ -120,6 +120,185 @@ export function authenticationError(status: number, payload: any, retryAfter: st
   const retryAt = retryAfter ? Number.isFinite(seconds) ? now + Math.max(0, seconds) * 1000 : Date.parse(retryAfter) || 0 : 0;
   return new GuestAuthError(message, status, code, retryAt, ambiguous);
 }
+
+// Per-broker cache for resolved Manager demo group metadata (`GET /api/v1/public/demo-groups`).
+const cachedBrokerDemoGroups = new Map<string, { group: string; leverage?: number; currency?: string; expiresAt: number }>();
+
+function pickPreferredDemoGroup(payload: any): { group: string; leverage?: number; currency?: string } {
+  const rows: Array<{ name?: unknown; leverage?: unknown; currency?: unknown }> = Array.isArray(payload?.groups)
+    ? payload.groups
+    : Array.isArray(payload)
+      ? payload
+      : [];
+  const validRows = rows.filter((row): row is { name: string; leverage?: unknown; currency?: unknown } =>
+    typeof row?.name === 'string' && row.name.trim().length > 0,
+  );
+  const picked =
+    validRows.find(row => /^demo[\\/].*std/i.test(row.name.trim())) ||
+    validRows.find(row => /^demo[\\/]/i.test(row.name.trim())) ||
+    validRows.find(row => /demo/i.test(row.name.trim())) ||
+    validRows.find(row => row.name.trim().toLowerCase() !== 'live');
+  const parsedLeverage = Number(picked?.leverage);
+  const leverage = Number.isFinite(parsedLeverage) && parsedLeverage > 0 ? parsedLeverage : undefined;
+  const currency = typeof picked?.currency === 'string' && picked.currency.trim() ? picked.currency.trim() : undefined;
+  return {
+    group: picked ? picked.name.trim() : 'demo/STD',
+    ...(leverage !== undefined ? { leverage } : {}),
+    ...(currency !== undefined ? { currency } : {}),
+  };
+}
+
+async function fetchManagerDemoGroup(
+  context: PublicBrokerContext,
+  origin: string,
+  signal: AbortSignal,
+): Promise<{ group: string; leverage?: number; currency?: string }> {
+  const cached = cachedBrokerDemoGroups.get(context.brokerId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return { group: cached.group, leverage: cached.leverage, currency: cached.currency };
+  }
+  try {
+    const response = await timedFetch(`${origin}/api/v1/public/demo-groups`, {
+      method: 'GET',
+      credentials: 'omit',
+      signal,
+      headers: { Accept: 'application/json', 'X-Broker-ID': context.brokerId },
+    }, { label: 'auth.guest.demoGroups', method: 'GET', endpoint: '/api/v1/public/demo-groups', source: 'auth', timeoutMs: 5000 });
+    if (response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      const resolved = pickPreferredDemoGroup(payload);
+      cachedBrokerDemoGroups.set(context.brokerId, { ...resolved, expiresAt: Date.now() + 60_000 });
+      return resolved;
+    }
+  } catch {
+    // Fall back to canonical demo/STD if the demo-groups lookup fails.
+  }
+  return { group: 'demo/STD' };
+}
+
+function parseAuthJsonText(text: string): { ok: boolean; payload: any } {
+  try {
+    const payload = JSON.parse(
+      text.replace(/("(?:account_login|accountLogin|login|Login)"\s*:\s*)(\d{16,})(?=\s*[,}])/g, '$1"$2"'),
+    );
+    return { ok: true, payload };
+  } catch {
+    return { ok: false, payload: {} };
+  }
+}
+
+async function requestManagerDemoAccountCreate(
+  context: PublicBrokerContext,
+  origin: string,
+  group: string,
+  fields: { email: string; password: string; investorPass: string; firstName: string; lastName: string; phone: string },
+  signal: AbortSignal,
+): Promise<{ response: Response; parsed: { ok: boolean; payload: any }; createdLogin: string }> {
+  const response = await timedFetch(`${origin}/api/v1/public/demo-account`, {
+    method: 'POST',
+    credentials: 'omit',
+    signal,
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Broker-ID': context.brokerId },
+    body: JSON.stringify({
+      group,
+      email: fields.email,
+      master_pass: fields.password,
+      ...(fields.investorPass ? { investor_pass: fields.investorPass } : {}),
+      first_name: fields.firstName,
+      last_name: fields.lastName,
+      phone: fields.phone,
+    }),
+  }, { label: 'auth.guest.register', method: 'POST', endpoint: '/api/v1/public/demo-account', source: 'auth', timeoutMs: 15000 });
+  const parsed = parseAuthJsonText(await response.text());
+  const createdLogin = positiveAccountLogin(
+    parsed.payload?.login ?? parsed.payload?.Login ?? parsed.payload?.account_login ?? parsed.payload?.accountLogin,
+  );
+  return { response, parsed, createdLogin };
+}
+
+async function registerPublicDemoViaManager(
+  context: PublicBrokerContext,
+  record: Record<string, unknown>,
+  signal: AbortSignal,
+): Promise<GuestSession> {
+  const email = String(record.email ?? record.username ?? '').trim();
+  const password = String(record.password ?? record.master_pass ?? '');
+  const investorPass = typeof record.investor_pass === 'string' ? record.investor_pass : '';
+  const rawName = typeof record.name === 'string' ? record.name.trim() : '';
+  const nameParts = rawName.split(/\s+/).filter(Boolean);
+  const firstName = nameParts[0] || 'Trader';
+  const lastName = nameParts.slice(1).join(' ') || 'Trader';
+  const rawPhone = typeof record.phone === 'string' ? record.phone.trim() : '';
+  const phone = rawPhone || '+12025550100';
+  const origin = new URL(context.extendedApiBase).origin;
+  const resolvedGroup = await fetchManagerDemoGroup(context, origin, signal);
+  if (signal.aborted || !isPublicBrokerContextCurrent(context)) {
+    throw new GuestAuthError('Authentication was cancelled.');
+  }
+  const group = resolvedGroup.group;
+  const fields = { email, password, investorPass, firstName, lastName, phone };
+
+  const { response: createResponse, parsed: createParsed, createdLogin } = await requestManagerDemoAccountCreate(
+    context,
+    origin,
+    group,
+    fields,
+    signal,
+  );
+
+  if (!createParsed.ok && createResponse.ok) {
+    throw new GuestAuthError('The broker returned an invalid authentication response. Try again later.', createResponse.status, 'INVALID_RESPONSE', 0, true);
+  }
+  const createPayload = createParsed.payload;
+  if (!createResponse.ok || !createdLogin) {
+    const errorStatus = !createResponse.ok ? createResponse.status : (createResponse.status === 201 ? 422 : 500);
+    throw authenticationError(errorStatus, createPayload, createResponse.headers.get('Retry-After'), true);
+  }
+  if (signal.aborted || !isPublicBrokerContextCurrent(context)) {
+    throw new GuestAuthError('Authentication was cancelled.');
+  }
+
+  const loginResponse = await timedFetch(`${context.extendedApiBase}/auth/login`, {
+    method: 'POST',
+    credentials: 'omit',
+    signal,
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Broker-ID': context.brokerId },
+    body: loginRequestBody(createdLogin, password, context.brokerId),
+  }, { label: 'auth.guest.login', method: 'POST', endpoint: '/auth/login', source: 'auth', timeoutMs: 15000 });
+
+  const loginParsed = parseAuthJsonText(await loginResponse.text());
+  if (!loginParsed.ok && loginResponse.ok) {
+    throw new GuestAuthError('The broker returned an invalid authentication response. Try again later.', loginResponse.status, 'INVALID_RESPONSE', 0, true);
+  }
+  const loginPayload = loginParsed.payload;
+  if (!loginResponse.ok) {
+    throw authenticationError(loginResponse.status, loginPayload, loginResponse.headers.get('Retry-After'), true);
+  }
+  if (signal.aborted || !isPublicBrokerContextCurrent(context)) {
+    throw new GuestAuthError('Authentication was cancelled.');
+  }
+
+  const resolvedBrokerId =
+    typeof loginPayload?.broker_id === 'string' &&
+    loginPayload.broker_id.trim().toLowerCase() === context.brokerId.trim().toLowerCase()
+      ? context.brokerId
+      : (loginPayload?.broker_id ?? context.brokerId);
+
+  return normalizeGuestSession({
+    ...loginPayload,
+    login: loginPayload?.account_login ?? loginPayload?.login ?? createdLogin,
+    account_login: loginPayload?.account_login ?? loginPayload?.login ?? createdLogin,
+    broker_id: resolvedBrokerId,
+    name: createPayload?.name ?? createPayload?.Name ?? (rawName || `${firstName} ${lastName}`.trim()),
+    broker_name: createPayload?.broker_name ?? context.name,
+    group: createPayload?.group ?? createPayload?.Group ?? group,
+    server: createPayload?.server ?? createPayload?.Server ?? context.name,
+    leverage: createPayload?.leverage ?? createPayload?.Leverage ?? resolvedGroup.leverage,
+    currency: createPayload?.currency ?? createPayload?.Currency ?? resolvedGroup.currency,
+    balance: createPayload?.balance ?? createPayload?.Balance,
+  }, context.brokerId, 'register');
+}
+
 // Executes `/auth/login` or `/auth/register` against `context.extendedApiBase` with a 15-second timeout and broker-switch guard
 export async function authenticateGuest(context: PublicBrokerContext, operation: 'login' | 'register', body: string | Record<string, unknown>, signal: AbortSignal): Promise<GuestSession> {
   if (!isPublicBrokerContextCurrent(context)) throw new GuestAuthError('Broker selection changed.');
@@ -129,12 +308,31 @@ export async function authenticateGuest(context: PublicBrokerContext, operation:
   let timedOut = false;
   const timeout = setTimeout(() => { timedOut = true; abort(); }, 15000);
   try {
-    await switchTcpBroker(
-      { brokerId: context.brokerId, name: context.name, tcpAddr: context.endpoints.tcpAddr },
-      controller.signal,
-    );
+    const isLocalTcpBridge = Boolean(context.endpoints.tcpAddr) || context.extendedApiBase.includes('127.0.0.1:18404');
+    if (isLocalTcpBridge) {
+      await switchTcpBroker(
+        { brokerId: context.brokerId, name: context.name, tcpAddr: context.endpoints.tcpAddr },
+        controller.signal,
+      );
+    }
     // Cancelled or timed out while the bridge was prepared: never send the login.
     if (controller.signal.aborted) throw Object.assign(new Error('Authentication was aborted.'), { name: 'AbortError' });
+    const parsedRecord: Record<string, unknown> | null =
+      operation === 'register'
+        ? (typeof body === 'string'
+          ? (() => { try { return JSON.parse(body); } catch { return null; } })()
+          : (body && typeof body === 'object' ? body : null))
+        : null;
+    const hasManagerDemoCredentials = Boolean(
+      parsedRecord &&
+      typeof parsedRecord.email === 'string' &&
+      parsedRecord.email.trim() &&
+      typeof parsedRecord.password === 'string' &&
+      parsedRecord.password,
+    );
+    if (operation === 'register' && isLocalTcpBridge && hasManagerDemoCredentials && parsedRecord) {
+      return await registerPublicDemoViaManager(context, parsedRecord, controller.signal);
+    }
     const response = await timedFetch(`${context.extendedApiBase}/auth/${operation}`, {
       method: 'POST', credentials: 'omit', signal: controller.signal,
       headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Broker-ID': context.brokerId },
@@ -142,10 +340,23 @@ export async function authenticateGuest(context: PublicBrokerContext, operation:
     }, { label: `auth.guest.${operation}`, method: 'POST', endpoint: `/auth/${operation}`, source: 'auth', timeoutMs: 15000 });
     const text = await response.text();
     // Preserve account identity when a server returns an integer larger than JS precision.
-    let payload: any;
-    try { payload = JSON.parse(text.replace(/("(?:account_login|accountLogin|login)"\s*:\s*)(\d{16,})(?=\s*[,}])/g, '$1"$2"')); }
-    catch { if (response.ok) throw new GuestAuthError('The broker returned an invalid authentication response. Try again later.', response.status, 'INVALID_RESPONSE', 0, operation === 'register'); payload = {}; }
-    if (!response.ok) throw authenticationError(response.status, payload, response.headers.get('Retry-After'), operation === 'register');
+    const parsed = parseAuthJsonText(text);
+    if (!parsed.ok && response.ok) {
+      throw new GuestAuthError('The broker returned an invalid authentication response. Try again later.', response.status, 'INVALID_RESPONSE', 0, operation === 'register');
+    }
+    const payload = parsed.payload;
+    if (!response.ok) {
+      if (
+        operation === 'register' &&
+        hasManagerDemoCredentials &&
+        parsedRecord &&
+        response.status === 500 &&
+        String(payload?.message ?? '').toLowerCase().includes('failed to create trading account')
+      ) {
+        return await registerPublicDemoViaManager(context, parsedRecord, controller.signal);
+      }
+      throw authenticationError(response.status, payload, response.headers.get('Retry-After'), operation === 'register');
+    }
     if (response.status !== (operation === 'register' ? 201 : 200)) throw new GuestAuthError('Unexpected authentication response. Use login or recovery.', response.status, 'INVALID_SESSION', 0, operation === 'register');
     if (signal.aborted || !isPublicBrokerContextCurrent(context)) throw new GuestAuthError('Authentication was cancelled.');
     return normalizeGuestSession(payload, context.brokerId, operation);

@@ -26,6 +26,14 @@ test('fresh Quotes startup can choose a verified guest feed without broker searc
   assert.equal(resolveStartupGuestBroker([first, second]), first);
 });
 
+test('fresh Quotes startup prefers orrnn over yo4x and trivanta-markets', () => {
+  const trivanta = server('trivanta-markets');
+  const yo4x = server('yo4x');
+  const orrnn = server('orrnn');
+  assert.ok(trivanta && yo4x && orrnn);
+  assert.equal(resolveStartupGuestBroker([trivanta, yo4x, orrnn]), orrnn);
+});
+
 test('guest startup skips insecure, disabled and unsupported feeds', () => {
   const valid = server('Supported');
   const disabled = { ...server('Disabled'), active: false };

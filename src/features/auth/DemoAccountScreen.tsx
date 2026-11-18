@@ -20,7 +20,7 @@ type Props = {
   onNameChange: (value: string) => void; onEmailChange: (value: string) => void;
   onPasswordChange: (value: string) => void; onConfirmationChange: (value: string) => void;
   onInvestorPasswordChange: (value: string) => void;
-  brokerName: string; leverage?: number; explanation?: string; error?: string; retryMessage?: string;
+  brokerName: string; leverage?: number; initialBalance?: number | string; currency?: string; explanation?: string; error?: string; retryMessage?: string;
   brokerId: string; brokerOptions: readonly DemoBrokerOption[]; onSelectBroker: (brokerId: string) => void;
   busy: boolean; hydrating: boolean; disabled: boolean;
   termsUrl?: unknown; privacyUrl?: unknown; recoveryUrl?: unknown;
@@ -224,10 +224,10 @@ export function DemoAccountScreen(props: Props) {
           {field('confirmation', 'Confirm master password', 'Confirm master password', props.confirmation, props.onConfirmationChange, 'lock-closed-outline', true)}
           {field('investorPassword', 'Investor password', 'Enter investor password', props.investorPassword, props.onInvestorPasswordChange, 'lock-closed-outline', true)}
           <View style={styles.twoColumnRow}>
-            {policyField('Currency', 'cash-outline', 'USD', true)}
+            {policyField('Currency', 'cash-outline', props.currency || '--', true)}
             {policyField('Leverage', 'speedometer-outline', props.leverage === undefined ? '--' : `1:${props.leverage}`, true)}
           </View>
-          {policyField('Initial balance', 'wallet-outline', '1000')}
+          {policyField('Initial balance', 'wallet-outline', props.initialBalance === undefined ? '--' : String(props.initialBalance))}
           <View style={styles.inputRow}>
             <Text style={styles.inputLabel}>{t('Origin broker')}</Text>
             <Pressable style={styles.inputShell} accessibilityRole="button" accessibilityLabel={t('Select broker')} accessibilityState={{ expanded: brokerPickerOpen, disabled: props.busy }} disabled={props.busy} onPress={() => { Keyboard.dismiss(); setBrokerPickerOpen(true); }}>

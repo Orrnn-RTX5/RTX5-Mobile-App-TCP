@@ -2,7 +2,7 @@ import type { ValidatedBrokerServer } from '../../api/broker';
 import { getPinnedBrokerServiceRoot } from '../../config/pinnedBrokerEndpoints';
 import { createPublicBrokerContext } from '../../state/publicBrokerContext';
 
-const PREFERRED_STARTUP_GUEST_BROKER_IDS = ['yo4x', 'orrnn', 'trivanta-markets'] as const;
+const PREFERRED_STARTUP_GUEST_BROKER_IDS = ['orrnn', 'yo4x', 'trivanta-markets'] as const;
 
 /** Use preferred verified guest feeds first, then directory order, skipping unsupported public feeds. */
 export function resolveStartupGuestBroker(

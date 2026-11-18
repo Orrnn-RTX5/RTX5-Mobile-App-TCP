@@ -61,9 +61,11 @@ const createHarness = () => {
   // finish it: "settle" (answer with a status and a body) and "reject" (fail with an error).
   const sends: {
     body: Record<string, unknown>;
-    settle: (status: number, body: unknown) => void;
+    settle: (status: number, body: unknown, headers?: Record<string, string>) => void;
     reject: (error: unknown) => void;
   }[] = [];
+  const latencySamples: Record<string, unknown>[] = [];
+  const gatewayLatencies: number[] = [];
   // Positions that were added to the fake positions store.
   const positions: unknown[] = [];
   // Results that were handed to the fake reconciliation.
@@ -114,9 +116,11 @@ const createHarness = () => {
           body,
           // Rejects the in-flight HTTP request with a transport error.
           reject,
-          // Resolves the in-flight HTTP request with the given status and JSON body.
-          settle: (status, responseBody) => resolve({
-            status, headers: new Headers(), json: async () => responseBody,
+          // Resolves the in-flight HTTP request with the given status, JSON body, and optional response headers.
+          settle: (status, responseBody, headers) => resolve({
+            status,
+            headers: new Headers(headers),
+            json: async () => responseBody,
           }),
         });
       });
@@ -126,16 +130,20 @@ const createHarness = () => {
     pollOrderCommand: unexpected,
     createOrderCommandRejectedError: unexpected,
     createOrderConfirmationPendingError: unexpected,
-    // Journal, timing and logging helpers do nothing.
-    recordMarketOrderGatewayLatency: noop,
+    // Journal and telemetry helpers record exact gateway and order samples for verification.
+    recordMarketOrderGatewayLatency: (_payload: unknown, durationMs: number) => {
+      gatewayLatencies.push(durationMs);
+    },
     recordMarketOrderJournalFailure: noop,
     recordMarketOrderJournalRequest: noop,
     recordMarketOrderJournalSuccess: noop,
     watchMarketOrderExecution: noop,
-    getApiLatencyNow: () => 1,
+    getApiLatencyNow: () => 25,
     takeTradeIntentStartedAt: () => 0,
     recordApiLatency: noop,
-    recordOrderLatencySample: noop,
+    recordOrderLatencySample: (sample: Record<string, unknown>) => {
+      latencySamples.push(sample);
+    },
     buildJournalSessionScopeKey: () => owner.cacheNamespace,
     redactDiagnosticValue: (value: unknown) => value,
     // The positions barrier does nothing. The fake reconciliation only records the result it gets.
@@ -150,7 +158,7 @@ const createHarness = () => {
     usePositionsState: { getState: () => ({ upsertPosition: (position: unknown) => positions.push(position) }) },
   });
   // Give the test the function and the recording lists.
-  return { place: moduleExports.placeMarketOrder, sends, positions, outcomes };
+  return { place: moduleExports.placeMarketOrder, sends, positions, outcomes, latencySamples, gatewayLatencies };
 };
 
 // Helper: one tap = one order with its own new tap ID.
@@ -241,4 +249,18 @@ test('a rejected click and a failed transport do not cancel or merge the other e
   // ...and no order was sent again by itself (an order that may already have been executed must
   // never be repeated silently).
   assert.equal(sends.length, 10, 'failure does not silently retry a potentially executed order');
+});
+
+test('extracts backend execution latency from Server-Timing without hardcoding while keeping monotonic totalMs', async () => {
+  const { place, sends, latencySamples, gatewayLatencies } = createHarness();
+  const promise = place(click('buy'));
+  assert.equal(sends.length, 1);
+  sends[0].settle(200, fill(1, 'buy'), { 'Server-Timing': 'rtx5_bin;dur=0.37' });
+  await promise;
+
+  assert.equal(gatewayLatencies.length, 1);
+  assert.equal(gatewayLatencies[0], 0.37);
+  assert.equal(latencySamples.length, 1);
+  assert.equal(latencySamples[0].backendLatencyMs, 0.37);
+  assert.equal(latencySamples[0].totalMs, 25);
 });

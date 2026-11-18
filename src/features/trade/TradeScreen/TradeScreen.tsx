@@ -435,69 +435,69 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
             ...(investorReadOnly
               ? []
               : ([
-                  {
-                    icon: <Ionicons name="close-circle-outline" size={20} color={positionCloseActionColor} />,
-                    label: t('Close position'),
-                    textColor: positionCloseActionColor,
-                    textFontWeight: TRADE_POSITION_CLOSE_ACTION_FONT_WEIGHT,
-                    onPress: () => {
-                      if (
-                        requestOrrnnDemoTradeAuth({
-                          kind: 'position-action',
-                          symbol: item.symbol,
-                          action: 'close',
-                        })
-                      ) {
-                        return;
-                      }
-                      primePositionSnapshot(item);
-                      showTradePositionAction('close', item.id);
-                    },
+                {
+                  icon: <Ionicons name="close-circle-outline" size={20} color={positionCloseActionColor} />,
+                  label: t('Close position'),
+                  textColor: positionCloseActionColor,
+                  textFontWeight: TRADE_POSITION_CLOSE_ACTION_FONT_WEIGHT,
+                  onPress: () => {
+                    if (
+                      requestOrrnnDemoTradeAuth({
+                        kind: 'position-action',
+                        symbol: item.symbol,
+                        action: 'close',
+                      })
+                    ) {
+                      return;
+                    }
+                    primePositionSnapshot(item);
+                    showTradePositionAction('close', item.id);
                   },
-                  {
-                    icon: <Ionicons name="create-outline" size={20} color={textMuted} />,
-                    label: t('Modify position'),
-                    activateOnPressIn: true,
-                    onPress: () => {
-                      if (
-                        requestOrrnnDemoTradeAuth({
-                          kind: 'position-action',
-                          symbol: item.symbol,
-                          action: 'modify',
-                        })
-                      ) {
-                        return;
-                      }
-                      if (isExistingPositionModifyBackendLocked()) {
-                        Alert.alert(t(SLTP_COMING_SOON_TITLE), t(getActiveSltpUnavailableMessage()));
-                        return;
-                      }
-                      primePositionSnapshot(item);
-                      showTradePositionAction('modify', item.id);
-                    },
+                },
+                {
+                  icon: <Ionicons name="create-outline" size={20} color={textMuted} />,
+                  label: t('Modify position'),
+                  activateOnPressIn: true,
+                  onPress: () => {
+                    if (
+                      requestOrrnnDemoTradeAuth({
+                        kind: 'position-action',
+                        symbol: item.symbol,
+                        action: 'modify',
+                      })
+                    ) {
+                      return;
+                    }
+                    if (isExistingPositionModifyBackendLocked()) {
+                      Alert.alert(t(SLTP_COMING_SOON_TITLE), t(getActiveSltpUnavailableMessage()));
+                      return;
+                    }
+                    primePositionSnapshot(item);
+                    showTradePositionAction('modify', item.id);
                   },
-                  {
-                    icon: <Ionicons name="swap-horizontal-outline" size={20} color={textMuted} />,
-                    label: t('Trade'),
-                    activateOnPressIn: true,
-                    onPress: () => {
-                      if (
-                        requestOrrnnDemoTradeAuth({
-                          kind: 'order-ticket',
-                          symbol: item.symbol,
-                          origin: 'trade',
-                        })
-                      ) {
-                        return;
-                      }
-                      router.navigate({
-                        pathname: '/trade/order-ticket',
-                        params: { symbol: item.symbol, origin: 'trade' },
-                      });
-                      prefetchOrderTicketData(String(resolvedLogin ?? ''), item.symbol);
-                    },
+                },
+                {
+                  icon: <Ionicons name="swap-horizontal-outline" size={20} color={textMuted} />,
+                  label: t('Trade'),
+                  activateOnPressIn: true,
+                  onPress: () => {
+                    if (
+                      requestOrrnnDemoTradeAuth({
+                        kind: 'order-ticket',
+                        symbol: item.symbol,
+                        origin: 'trade',
+                      })
+                    ) {
+                      return;
+                    }
+                    router.navigate({
+                      pathname: '/trade/order-ticket',
+                      params: { symbol: item.symbol, origin: 'trade' },
+                    });
+                    prefetchOrderTicketData(String(resolvedLogin ?? ''), item.symbol);
                   },
-                ] satisfies Parameters<typeof showTradeActionSheet>[0]['actions'])),
+                },
+              ] satisfies Parameters<typeof showTradeActionSheet>[0]['actions'])),
             {
               icon: <Ionicons name="analytics-outline" size={20} color={textMuted} />,
               label: t('Chart'),

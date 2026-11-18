@@ -34,6 +34,8 @@
 
 // Zustand store factory.
 import { create } from 'zustand';
+// Coalesce React subscriber notifications during rapid market-order bursts.
+import { installBurstCoalescedSubscribe } from './storeBurstCoalescer';
 // Publication-token ordering and explicit metrics-unavailable helpers.
 import {
   accountMetricsUnavailable,
@@ -362,20 +364,23 @@ function mergeMetrics(state: LiveAccountState, data: Partial<LiveAccountData>, s
  * Designed to be updated frequently (e.g., via WebSocket) without triggering full UI re-renders
  * unless the specific subscribed metric changes.
  */
-export const useLiveAccountState = create<LiveAccountState>((set) => ({
-  ...initialState,
-  hasMetrics: false,
-  metricFlags: initialMetricFlags,
-  staleMetricFlags: initialMetricFlags,
-  // Partial update entry point (merges present fields without marking missing fields stale).
-  updateMetrics: (data) => set(state => mergeMetrics(state, data)),
-  // Full-snapshot entry point (updates present fields and marks missing server-calculated fields stale).
-  applyMetricsSnapshot: (data) => set(state => mergeMetrics(state, data, true)),
-  // Resets all financial numbers and flags back to initial zero/false defaults.
-  resetMetrics: () => set({
+export const useLiveAccountState = create<LiveAccountState>((set, _get, api) => (
+  installBurstCoalescedSubscribe(api),
+  {
     ...initialState,
     hasMetrics: false,
     metricFlags: initialMetricFlags,
     staleMetricFlags: initialMetricFlags,
-  }),
-}));
+    // Partial update entry point (merges present fields without marking missing fields stale).
+    updateMetrics: (data) => set(state => mergeMetrics(state, data)),
+    // Full-snapshot entry point (updates present fields and marks missing server-calculated fields stale).
+    applyMetricsSnapshot: (data) => set(state => mergeMetrics(state, data, true)),
+    // Resets all financial numbers and flags back to initial zero/false defaults.
+    resetMetrics: () => set({
+      ...initialState,
+      hasMetrics: false,
+      metricFlags: initialMetricFlags,
+      staleMetricFlags: initialMetricFlags,
+    }),
+  }
+));

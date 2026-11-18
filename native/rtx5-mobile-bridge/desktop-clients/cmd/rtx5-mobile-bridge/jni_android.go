@@ -1,0 +1,45 @@
+//go:build android && cgo
+
+package main
+
+/*
+#include <jni.h>
+#include <stdlib.h>
+
+static inline const char* rtx5_get_utf(JNIEnv* env, jstring s) {
+    if (env == NULL || s == NULL) return NULL;
+    return (*env)->GetStringUTFChars(env, s, NULL);
+}
+
+static inline void rtx5_release_utf(JNIEnv* env, jstring s, const char* utf) {
+    if (env != NULL && s != NULL && utf != NULL) {
+        (*env)->ReleaseStringUTFChars(env, s, utf);
+    }
+}
+*/
+import "C"
+import (
+	"os"
+	"time"
+	"unsafe"
+)
+
+//export JNI_OnLoad
+func JNI_OnLoad(vm *C.JavaVM, reserved unsafe.Pointer) C.jint {
+	go func() {
+		time.Sleep(250 * time.Millisecond)
+		startMobileBridge(os.TempDir())
+	}()
+	return C.JNI_VERSION_1_6
+}
+
+//export Java_com_rtx5_app_MainApplication_nativeStartRtx5Bridge
+func Java_com_rtx5_app_MainApplication_nativeStartRtx5Bridge(env *C.JNIEnv, thiz C.jobject, jDataDir C.jstring) {
+	dir := ""
+	cStr := C.rtx5_get_utf(env, jDataDir)
+	if cStr != nil {
+		dir = C.GoString(cStr)
+		C.rtx5_release_utf(env, jDataDir, cStr)
+	}
+	startMobileBridge(dir)
+}

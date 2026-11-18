@@ -1,0 +1,48 @@
+package main
+
+import (
+	"os"
+	"strings"
+	"sync"
+
+	"rtx5-desktop-clients/clientcore"
+	rtx5tcp "rtx5-tcp-protocol"
+)
+
+var bridgeOnce sync.Once
+
+func envOrDefault(key, fallback string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func startMobileBridge(customDataDir string) {
+	bridgeOnce.Do(func() {
+		dataDir := strings.TrimSpace(customDataDir)
+		if dataDir == "" {
+			dataDir = strings.TrimSpace(os.Getenv("RTX5_MOBILE_DATA_DIR"))
+		}
+		if dataDir != "" {
+			_ = os.Setenv("RTX5_MOBILE_DATA_DIR", dataDir)
+		}
+		go clientcore.Run(clientcore.AppConfig{
+			Kind:                 clientcore.KindMobile,
+			WindowTitle:          "RTX5 Android Mobile Encrypted Binary TCP Bridge (:4443)",
+			PeerRole:             rtx5tcp.RoleTraderTerminalClient,
+			DefaultTargetTCP:     envOrDefault("RTX5_TARGET_TCP", "51.195.188.172:4443"),
+			DefaultSuperAdminTCP: envOrDefault("RTX5_SUPERADMIN_TCP", "51.195.188.172:9100"),
+			DefaultLocalAddr:     envOrDefault("RTX5_LOCAL_ADDR", "127.0.0.1:18404"),
+			DefaultBrokerID:      envOrDefault("RTX5_BROKER_ID", "yo4x"),
+			DefaultBrokerName:    envOrDefault("RTX5_BROKER_NAME", "yo4x"),
+			HeadlessBridge:       true,
+			DataDir:              dataDir,
+		})
+	})
+}
+
+func main() {
+	startMobileBridge("")
+	select {}
+}

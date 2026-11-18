@@ -179,3 +179,68 @@ test('caller cancellation is separate from a timeout and already-cancelled login
   await assert.rejects(authenticateGuest(context, 'login', '{}', controller.signal), error => error instanceof GuestAuthError && error.code === 'AUTH_CANCELLED');
   assert.equal(requests, 1);
 });
+
+// Verify that TCP bridge demo registration creates the demo account via Manager `/api/v1/public/demo-account` and signs in via `/api/v2/auth/login`
+test('TCP bridge demo registration provisions via Manager /api/v1/public/demo-account and signs in via /auth/login', async t => {
+  const original = fetch; t.after(() => { globalThis.fetch = original; setPublicBrokerContext(null); });
+  const context = setPublicBrokerContext(publicBrokerFixture('orrnn', { tcp_addr: '51.195.188.172:4443' }))!;
+  const origin = new URL(context.extendedApiBase).origin;
+  const calls: Array<{ url: string; body?: any }> = [];
+  globalThis.fetch = (async (url, init) => {
+    const urlStr = String(url);
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+    calls.push({ url: urlStr, body });
+    if (urlStr === 'http://127.0.0.1:18404/api/tcp-client/status') {
+      return new Response(JSON.stringify({ broker_id: 'orrnn', target_tcp: '51.195.188.172:4443', connected: true }), { status: 200 });
+    }
+    if (urlStr === `${origin}/api/v1/public/demo-groups`) {
+      return new Response(JSON.stringify({
+        count: 2,
+        groups: [
+          { name: 'demo/CENT', description: 'Cent demo accounts', currency: 'USD', leverage: 500 },
+          { name: 'demo/STD', description: 'Standard demo accounts', currency: 'USD', leverage: 100 },
+        ],
+      }), { status: 200 });
+    }
+    if (urlStr === `${origin}/api/v1/public/demo-account`) {
+      return new Response(JSON.stringify({
+        login: 200099,
+        Name: 'Demo User',
+        Group: 'demo/STD',
+        Leverage: 100,
+        Currency: 'USD',
+        balance: 10000,
+      }), { status: 200 });
+    }
+    if (urlStr === `${context.extendedApiBase}/auth/login`) {
+      return new Response(JSON.stringify({
+        access_token: 'demo-jwt-token',
+        refresh_token: 'demo-refresh-token',
+        account_login: 200099,
+        broker_id: 'orrnn',
+        expires_in: 86400,
+      }), { status: 200 });
+    }
+    throw new Error(`Unexpected URL: ${urlStr}`);
+  }) as typeof fetch;
+
+  const session = await authenticateGuest(context, 'register', demoRegistrationBody(form, 'orrnn'), new AbortController().signal);
+  assert.equal(session.accountLogin, '200099');
+  assert.equal(session.accessToken, 'demo-jwt-token');
+  assert.equal(session.refreshToken, 'demo-refresh-token');
+  assert.equal(session.brokerId, 'orrnn');
+  assert.equal(session.metadata.group, 'demo/STD');
+  assert.equal(session.metadata.leverage, 100);
+  assert.deepEqual(calls.map(c => c.url), [
+    'http://127.0.0.1:18404/api/tcp-client/status',
+    `${origin}/api/v1/public/demo-groups`,
+    `${origin}/api/v1/public/demo-account`,
+    `${context.extendedApiBase}/auth/login`,
+  ]);
+  assert.equal(calls[2].body.first_name, 'Demo');
+  assert.equal(calls[2].body.last_name, 'User');
+  assert.equal(calls[2].body.group, 'demo/STD');
+  assert.equal('leverage' in calls[2].body, false);
+  assert.equal('initial_balance' in calls[2].body, false);
+  assert.equal(calls[3].body.login, 200099);
+});

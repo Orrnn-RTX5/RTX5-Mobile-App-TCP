@@ -980,8 +980,15 @@ export const useUserPreferences = create<UserPreferencesState>()(
             source: brokerConnection?.accountEnvironmentSource ?? 'unknown',
             allowInitialFallback: true,
           });
+          const sameAccount = String(state.accountDetails?.id ?? '') === String(id);
           return {
             isLoggedIn: true,
+            ...(sameAccount
+              ? {}
+              : {
+                  oneClickAccepted: true,
+                  oneClickDisclaimerAccepted: false,
+                }),
             ...toAccountEnvironmentPatch(accountEnvironment),
             // Persist brokerId atomically with login to prevent race conditions.
             // Falls back to existing brokerId if not provided (e.g., for register flow).
@@ -1011,6 +1018,8 @@ export const useUserPreferences = create<UserPreferencesState>()(
           accountEnvironmentSource: 'unknown',
           accountEnvironmentKey: '',
           isDemoAccount: false,
+          oneClickAccepted: true,
+          oneClickDisclaimerAccepted: false,
           quoteSymbols: [],
           hasSetInitialSymbols: false,
         });
@@ -1164,7 +1173,11 @@ export const useUserPreferences = create<UserPreferencesState>()(
       // UI Action: Updates the preferred order entry mode (`'Regular'`, `'Risk calculator'`, or `'One-click'`).
       setOpenOrderMode: (mode) => set({ openOrderMode: mode }),
       // UI Action: Enables or disables One-Click trading execution.
-      setOneClickAccepted: (accepted) => set({ oneClickAccepted: accepted }),
+      setOneClickAccepted: (accepted) =>
+        set({
+          oneClickAccepted: accepted,
+          ...(accepted ? {} : { oneClickDisclaimerAccepted: false }),
+        }),
       // UI Action: Records acceptance of the One-Click trading disclaimer modal.
       setOneClickDisclaimerAccepted: (accepted) => set({ oneClickDisclaimerAccepted: accepted }),
       // UI Action: Selects a preset History date filter and clears custom `historyFromMs`/`historyToMs` bounds.

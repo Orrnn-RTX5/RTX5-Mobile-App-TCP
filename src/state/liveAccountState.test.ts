@@ -29,6 +29,7 @@ import test from 'node:test';
 
 // Import the live account Zustand store under test.
 import { useLiveAccountState } from './liveAccountState.ts';
+import { noteMarketOrderBurstActivity } from '../api/orders/marketOrderInFlight.ts';
 
 // Test 1: Repeated identical snapshots are a complete no-op and notify zero subscribers.
 test('1,000 identical account heartbeats preserve flag identities and publish no updates', () => {
@@ -160,4 +161,25 @@ test('contract v3: a snapshot missing server-calculated metrics keeps last value
   // `resetMetrics()` clears all stale flags back to `false`.
   useLiveAccountState.getState().resetMetrics();
   assert.equal(useLiveAccountState.getState().staleMetricFlags.margin, false);
+});
+
+// Test 7: UI subscribers coalesce during an active market-order burst while synchronous `getState()` remains immediate.
+test('account metric subscribers coalesce during active burst window while getState stays immediate', async () => {
+  useLiveAccountState.getState().resetMetrics();
+  useLiveAccountState.getState().applyMetricsSnapshot({ login: 200082, balance: 10000, equity: 10000 });
+  const seenBalances: number[] = [];
+  const unsubscribe = useLiveAccountState.subscribe((state) => {
+    seenBalances.push(state.balance);
+  });
+
+  noteMarketOrderBurstActivity(35);
+  useLiveAccountState.getState().updateMetrics({ balance: 9998 });
+  useLiveAccountState.getState().updateMetrics({ balance: 9996 });
+
+  assert.equal(useLiveAccountState.getState().balance, 9996);
+  assert.deepEqual(seenBalances, []);
+
+  await new Promise((resolve) => setTimeout(resolve, 75));
+  assert.deepEqual(seenBalances, [9996]);
+  unsubscribe();
 });

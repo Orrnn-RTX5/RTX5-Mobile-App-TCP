@@ -126,3 +126,29 @@ test('a rejected refresh is contained and a later batch can still run', async ()
 
   assert.equal(errors, 1);
 });
+
+test('deferred refresh waits until busy gate clears and runs one coalesced refresh via wakeup listener', async () => {
+  let busy = true;
+  const listeners = new Set<() => void>();
+  const scheduler = createCoalescedSessionRefreshScheduler(0, {
+    shouldDefer: () => busy,
+    deferRetryMs: 5_000,
+    subscribeWakeup: (listener) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  });
+  const owner = {};
+  let refreshes = 0;
+
+  for (let i = 0; i < 10; i += 1) {
+    scheduler.schedule(owner, 'session-a', () => { refreshes += 1; });
+  }
+  await new Promise<void>((resolve) => setTimeout(resolve, 15));
+  assert.equal(refreshes, 0, 'background refreshes must stay deferred while burst orders are active');
+
+  busy = false;
+  listeners.forEach((listener) => listener());
+  await waitUntil(() => refreshes === 1);
+  assert.equal(refreshes, 1);
+});

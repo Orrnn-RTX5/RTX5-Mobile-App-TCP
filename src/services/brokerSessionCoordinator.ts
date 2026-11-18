@@ -63,6 +63,7 @@ import { resetBrokerSymbolResolverCache } from '../api/orders/symbolResolver';
 import { resetInstrumentMetaCache } from '../api/instrumentMeta';
 import { resetAcceptedMarketOrderSymbolCache } from '../api/orders/placeMarketOrder';
 import { resetAcceptedPendingOrderSymbolCache } from '../api/orders/placePendingOrder';
+import { resetOrderCommandRealtimeCache } from '../api/orders/orderCommands';
 // Query keys/namespaces for session-independent public data (broker list and public demo market) preserved across teardown.
 import { BROKER_SERVERS_KEY } from '../query/broker';
 import { ORRNN_DEMO_PUBLIC_CACHE_NAMESPACE } from '../config/orrnnDemoPublicMarket';
@@ -314,6 +315,7 @@ export const teardownBrokerSessionRuntime = async (): Promise<void> => {
   resetInstrumentMetaCache();
   resetAcceptedMarketOrderSymbolCache();
   resetAcceptedPendingOrderSymbolCache();
+  resetOrderCommandRealtimeCache();
   resetPersistedCandleCacheSession();
   // Clear live account metrics displayed in the UI header.
   useLiveAccountState.getState().resetMetrics();

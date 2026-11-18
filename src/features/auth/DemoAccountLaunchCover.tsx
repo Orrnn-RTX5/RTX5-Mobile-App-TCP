@@ -33,6 +33,8 @@ export type DemoAccountLaunchCoverProps = Readonly<{
   brokerName: string;
   brokerOptions: readonly DemoBrokerOption[];
   leverage?: number;
+  initialBalance?: number | string;
+  currency?: string;
   error?: string;
   retryMessage?: string;
   termsUrl?: unknown;
@@ -54,6 +56,8 @@ export const DemoAccountLaunchCover = memo(function DemoAccountLaunchCover({
   brokerName,
   brokerOptions,
   leverage,
+  initialBalance,
+  currency,
   error,
   retryMessage,
   termsUrl,
@@ -70,8 +74,8 @@ export const DemoAccountLaunchCover = memo(function DemoAccountLaunchCover({
   // builds the Login dialog. The hidden copy follows afterwards at low
   // priority instead of adding a whole form re-render to that tap.
   const liveValues = useMemo(
-    () => ({ brokerId, brokerName, brokerOptions, leverage, error, retryMessage, termsUrl, privacyUrl, recoveryUrl }),
-    [brokerId, brokerName, brokerOptions, leverage, error, retryMessage, termsUrl, privacyUrl, recoveryUrl],
+    () => ({ brokerId, brokerName, brokerOptions, leverage, initialBalance, currency, error, retryMessage, termsUrl, privacyUrl, recoveryUrl }),
+    [brokerId, brokerName, brokerOptions, leverage, initialBalance, currency, error, retryMessage, termsUrl, privacyUrl, recoveryUrl],
   );
   const shown = useDeferredValue(liveValues);
 
@@ -168,6 +172,8 @@ export const DemoAccountLaunchCover = memo(function DemoAccountLaunchCover({
             leverage={shown.leverage}
             brokerId={shown.brokerId}
             brokerOptions={shown.brokerOptions}
+            initialBalance={shown.initialBalance}
+            currency={shown.currency}
             onSelectBroker={ignore}
             error={shown.error}
             retryMessage={shown.retryMessage}

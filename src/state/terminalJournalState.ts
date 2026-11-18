@@ -31,6 +31,13 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 // Import the deferred JSON storage adapter so journal writes never block UI frames.
 import { createDeferredJsonStorage } from './deferredJsonStorage';
+// Import burst state + coalescer so 50-100 trade bursts defer AsyncStorage serialization and UI notifications.
+import {
+  isMarketOrderBurstActive,
+  subscribeMarketOrderBurst,
+} from '../api/orders/marketOrderInFlight';
+import { installBurstCoalescedSubscribe } from './storeBurstCoalescer';
+import { scheduleAfterVisualFrame } from '../utils/afterVisualFrame';
 
 // Import helper to resolve the active trading account login when a caller omits `accountLogin`.
 import { resolveTradingLogin } from './tradingLogin';
@@ -223,7 +230,7 @@ function noteGatewayLatencyMs(key: string, durationMs: number): void {
   const pending = pendingRequests.get(key);
   if (pending && Number.isFinite(durationMs) && durationMs >= 0) {
     // Last response wins: after a symbol retry, the accepted attempt is last.
-    pending.gatewayLatencyMs = Math.round(durationMs);
+    pending.gatewayLatencyMs = Math.round(durationMs * 100) / 100;
   }
 }
 
@@ -394,10 +401,55 @@ function getErrorMessage(error: unknown): string {
   return typeof message === 'string' && message.trim() ? message.trim() : 'request failed';
 }
 
+// Defers AsyncStorage JSON serialization while an order burst is actively running.
+const scheduleTerminalJournalFlush = (action: () => void): (() => void) => {
+  if (!isMarketOrderBurstActive()) {
+    return scheduleAfterVisualFrame(action);
+  }
+  let done = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let unsubscribe: (() => void) | null = null;
+  let cancelFrame: (() => void) | null = null;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (unsubscribe) {
+      unsubscribe();
+      unsubscribe = null;
+    }
+    cancelFrame = scheduleAfterVisualFrame(action);
+  };
+  unsubscribe = subscribeMarketOrderBurst(() => {
+    if (!isMarketOrderBurstActive()) {
+      finish();
+    }
+  });
+  timer = setTimeout(finish, 2500);
+  (timer as { unref?: () => void }).unref?.();
+  return () => {
+    done = true;
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (unsubscribe) {
+      unsubscribe();
+      unsubscribe = null;
+    }
+    cancelFrame?.();
+    cancelFrame = null;
+  };
+};
+
 // Create the deferred JSON storage adapter for `terminalJournalEntries` in AsyncStorage.
 const terminalJournalPersistence = createDeferredJsonStorage<Pick<TerminalJournalState, 'entries'>>(
   AsyncStorage,
   error => console.error('[Journal] Terminal journal storage failed', error),
+  scheduleTerminalJournalFlush,
 );
 // Export the manual flush helper for tests and shutdown hooks.
 export const flushTerminalJournalStorage = terminalJournalPersistence.flush;
@@ -454,6 +506,11 @@ export const useTerminalJournalState = create<TerminalJournalState>()(
     },
   ),
 );
+
+installBurstCoalescedSubscribe(useTerminalJournalState, {
+  fallbackMs: 1000,
+  maxDeferMs: 2500,
+});
 
 // Convenience imperative wrapper around `useTerminalJournalState.getState().addEntry`.
 export function addTerminalJournalEntry(entry: TerminalJournalEntryInput): void {

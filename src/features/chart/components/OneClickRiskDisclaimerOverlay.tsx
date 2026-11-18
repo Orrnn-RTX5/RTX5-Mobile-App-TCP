@@ -2,15 +2,60 @@
 // FILE: src/features/chart/components/OneClickRiskDisclaimerOverlay.tsx
 //
 // What this file does in the UI (in simple words):
-// Renders a clean, natural, theme-adaptive "One-Click Trading" confirmation
-// dialog over the Chart screen when the user enables One-Click Trading.
+// Renders a concise, theme-adaptive "One-Click Trading" risk disclaimer popup
+// with "Reject" and "Accept" actions when the user takes their first One-Click
+// trade or enables One-Click Trading on the Chart / Trade screens.
 // =============================================================================
 
-import { Ionicons } from '@expo/vector-icons';
-import React, { memo, useEffect, useState } from 'react';
-import { BackHandler, StyleSheet, Text, View } from 'react-native';
+import React, { memo, useEffect } from 'react';
+import { BackHandler, Modal, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from '../../../i18n/useTranslation';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
+import { OVERLAY_MODAL_PROPS } from '../../../ui/overlayModalProps';
+
+export type OneClickDisclaimerConfirmCallback = () => void;
+type OneClickDisclaimerListener = (visible: boolean) => void;
+
+let disclaimerVisible = false;
+let pendingConfirmCallback: OneClickDisclaimerConfirmCallback | null = null;
+const disclaimerListeners = new Set<OneClickDisclaimerListener>();
+
+function emitDisclaimerVisibility(nextVisible: boolean): void {
+  disclaimerVisible = nextVisible;
+  disclaimerListeners.forEach((listener) => listener(nextVisible));
+}
+
+export function requestOneClickRiskDisclaimer(
+  onConfirm?: OneClickDisclaimerConfirmCallback,
+): void {
+  pendingConfirmCallback = onConfirm ?? null;
+  emitDisclaimerVisibility(true);
+}
+
+export function dismissOneClickRiskDisclaimer(): void {
+  pendingConfirmCallback = null;
+  emitDisclaimerVisibility(false);
+}
+
+export function consumeOneClickRiskDisclaimerConfirm(): OneClickDisclaimerConfirmCallback | null {
+  const callback = pendingConfirmCallback;
+  pendingConfirmCallback = null;
+  emitDisclaimerVisibility(false);
+  return callback;
+}
+
+export function getOneClickRiskDisclaimerVisible(): boolean {
+  return disclaimerVisible;
+}
+
+export function subscribeOneClickRiskDisclaimer(
+  listener: OneClickDisclaimerListener,
+): () => void {
+  disclaimerListeners.add(listener);
+  return () => {
+    disclaimerListeners.delete(listener);
+  };
+}
 
 export type OneClickRiskDisclaimerOverlayProps = Readonly<{
   visible: boolean;
@@ -26,13 +71,6 @@ export const OneClickRiskDisclaimerOverlay = memo(function OneClickRiskDisclaime
   onAccept,
 }: OneClickRiskDisclaimerOverlayProps) {
   const { t } = useTranslation();
-  const [acknowledged, setAcknowledged] = useState(true);
-
-  useEffect(() => {
-    if (visible) {
-      setAcknowledged(true);
-    }
-  }, [visible]);
 
   useEffect(() => {
     if (!visible) return undefined;
@@ -57,113 +95,96 @@ export const OneClickRiskDisclaimerOverlay = memo(function OneClickRiskDisclaime
   const confirmColor = isDark ? '#3B82F6' : '#2563EB';
 
   return (
-    <View style={styles.root} pointerEvents="box-none" testID="one-click-risk-disclaimer-overlay">
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={t('Close disclaimer')}
-        style={[styles.backdrop, { backgroundColor: backdropColor }]}
-        onPress={onCancel}
-        unstable_pressDelay={0}
-      />
-
+    <Modal
+      {...OVERLAY_MODAL_PROPS}
+      visible
+      transparent
+      animationType="fade"
+      onRequestClose={onCancel}
+    >
       <View
-        style={[
-          styles.dialog,
-          {
-            backgroundColor: cardBg,
-            borderColor: dividerColor,
-          },
-        ]}
+        style={[styles.root, { backgroundColor: backdropColor }]}
+        testID="one-click-risk-disclaimer-overlay"
       >
-        <View style={styles.content}>
-          <Text
-            accessibilityRole="header"
-            style={[styles.title, { color: titleColor }]}
-            numberOfLines={1}
-          >
-            {t('One-Click Trading')}
-          </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t('Close disclaimer')}
+          style={styles.backdrop}
+          onPress={onCancel}
+          unstable_pressDelay={0}
+        />
 
-          <Text style={[styles.message, { color: messageColor }]}>
-            {t(
-              'Orders execute immediately at market price without secondary confirmation.',
-            )}
-          </Text>
-
-          <Pressable
-            accessibilityRole="checkbox"
-            accessibilityState={{ checked: acknowledged }}
-            accessibilityLabel={t('I accept the One-Click Trading terms')}
-            style={styles.checkboxRow}
-            onPress={() => setAcknowledged((prev) => !prev)}
-            unstable_pressDelay={0}
-          >
-            <View
-              style={[
-                styles.checkboxBox,
-                acknowledged
-                  ? { backgroundColor: confirmColor, borderColor: confirmColor }
-                  : {
-                      borderColor: isDark ? 'rgba(255, 255, 255, 0.28)' : '#9CA3AF',
-                      backgroundColor: 'transparent',
-                    },
-              ]}
+        <View
+          accessibilityViewIsModal
+          onAccessibilityEscape={onCancel}
+          style={[
+            styles.dialog,
+            {
+              backgroundColor: cardBg,
+              borderColor: dividerColor,
+            },
+          ]}
+        >
+          <View style={styles.content}>
+            <Text
+              accessibilityRole="header"
+              style={[styles.title, { color: titleColor }]}
+              numberOfLines={1}
             >
-              {acknowledged ? <Ionicons name="checkmark" size={12} color="#FFFFFF" /> : null}
-            </View>
-            <Text style={[styles.checkboxLabel, { color: titleColor }]}>
-              {t('I accept these terms')}
+              {t('One-Click Trading')}
             </Text>
-          </Pressable>
-        </View>
 
-        <View style={[styles.actionsRow, { borderTopColor: dividerColor }]}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={t('Decline')}
-            style={({ pressed }) => [
-              styles.button,
-              pressed && { backgroundColor: pressedBg },
-            ]}
-            onPress={onCancel}
-            unstable_pressDelay={0}
-          >
-            <Text style={[styles.cancelText, { color: cancelColor }]}>{t('Cancel')}</Text>
-          </Pressable>
-
-          <View style={[styles.verticalDivider, { backgroundColor: dividerColor }]} />
-
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={t('Accept')}
-            accessibilityState={{ disabled: !acknowledged }}
-            disabled={!acknowledged}
-            style={({ pressed }) => [
-              styles.button,
-              !acknowledged && styles.acceptBtnDisabled,
-              pressed && acknowledged && { backgroundColor: pressedBg },
-            ]}
-            onPress={() => {
-              if (!acknowledged) return;
-              onAccept();
-            }}
-            unstable_pressDelay={0}
-          >
-            <Text style={[styles.confirmText, { color: confirmColor }]}>
-              {t('Accept')}
+            <Text style={[styles.message, { color: messageColor }]}>
+              {t(
+                'One-Click trading is highly risky. Orders execute immediately without confirmation. Are you sure you want to enable?',
+              )}
             </Text>
-          </Pressable>
+          </View>
+
+          <View style={[styles.actionsRow, { borderTopColor: dividerColor }]}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t('Reject')}
+              testID="one-click-disclaimer-reject"
+              style={({ pressed }) => [
+                styles.button,
+                pressed && { backgroundColor: pressedBg },
+              ]}
+              onPress={onCancel}
+              unstable_pressDelay={0}
+            >
+              <Text style={[styles.cancelText, { color: cancelColor }]}>
+                {t('Reject')}
+              </Text>
+            </Pressable>
+
+            <View style={[styles.verticalDivider, { backgroundColor: dividerColor }]} />
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t('Accept')}
+              testID="one-click-disclaimer-accept"
+              style={({ pressed }) => [
+                styles.button,
+                pressed && { backgroundColor: pressedBg },
+              ]}
+              onPress={onAccept}
+              unstable_pressDelay={0}
+            >
+              <Text style={[styles.confirmText, { color: confirmColor }]}>
+                {t('Accept')}
+              </Text>
+            </Pressable>
+          </View>
         </View>
       </View>
-    </View>
+    </Modal>
   );
 });
 
 const styles = StyleSheet.create({
   root: {
-    ...StyleSheet.absoluteFillObject,
-    zIndex: 95,
-    elevation: 95,
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 28,
@@ -200,26 +221,6 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     textAlign: 'center',
   },
-  checkboxRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    marginTop: 12,
-  },
-  checkboxBox: {
-    width: 18,
-    height: 18,
-    borderRadius: 5,
-    borderWidth: 1.5,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  checkboxLabel: {
-    fontSize: 13,
-    fontWeight: '500',
-  },
   actionsRow: {
     flexDirection: 'row',
     borderTopWidth: StyleSheet.hairlineWidth,
@@ -241,8 +242,5 @@ const styles = StyleSheet.create({
   confirmText: {
     fontSize: 16,
     fontWeight: '600',
-  },
-  acceptBtnDisabled: {
-    opacity: 0.4,
   },
 });

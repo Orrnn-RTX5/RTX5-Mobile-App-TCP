@@ -263,6 +263,10 @@ async function mountConnectedRealtimeService() {
       recordProtectionTriggeredJournalEvent() {},
       recordTerminalExecutionEvent: () => false,
     },
+    // Fake order command realtime notifier.
+    '../orders/orderCommands': {
+      notifyOrderCommandRealtimeEvent: () => false,
+    },
     // Real protection event and trade socket protocol helpers.
     './protectionTriggeredEvent': protectionTriggeredEvent,
     './tradeSocketProtocol': tradeSocketProtocol,

@@ -25,11 +25,11 @@ import { APP_DISPLAY_VERSION, resolveAppDisplayVersion } from './appDisplayVersi
 // "OTA-visible" means: the version people should see after an over-the-air
 // (OTA) update, not the older version stored in the installed app.
 test('app display version is the OTA-visible app version', () => {
-  // The version constant must be exactly '1.1.62'.
-  assert.equal(APP_DISPLAY_VERSION, '1.1.62');
+  // The version constant must be exactly '1.1.63'.
+  assert.equal(APP_DISPLAY_VERSION, '1.1.63');
   // Even if the installed app reports an older version ('1.1.19'),
   // we still show our own version.
-  assert.equal(resolveAppDisplayVersion('1.1.19'), '1.1.62');
+  assert.equal(resolveAppDisplayVersion('1.1.19'), '1.1.63');
   // An empty fallback also gives our own version.
-  assert.equal(resolveAppDisplayVersion(''), '1.1.62');
+  assert.equal(resolveAppDisplayVersion(''), '1.1.63');
 });

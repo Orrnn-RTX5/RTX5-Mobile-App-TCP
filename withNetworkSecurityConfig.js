@@ -1,4 +1,4 @@
-const { withDangerousMod, withAndroidManifest } = require('@expo/config-plugins');
+const { withDangerousMod, withAndroidManifest, withInfoPlist } = require('@expo/config-plugins');
 const fs = require('fs');
 const path = require('path');
 
@@ -9,6 +9,16 @@ const withNetworkSecurityConfig = (config) => {
     mainApplication.$['android:usesCleartextTraffic'] = 'true';
     mainApplication.$['android:extractNativeLibs'] = 'true';
     return config;
+  });
+
+  config = withInfoPlist(config, (modConfig) => {
+    const existingAts = modConfig.modResults.NSAppTransportSecurity || {};
+    modConfig.modResults.NSAppTransportSecurity = {
+      ...existingAts,
+      NSAllowsArbitraryLoads: true,
+      NSAllowsLocalNetworking: true,
+    };
+    return modConfig;
   });
 
   config = withDangerousMod(config, [
@@ -33,7 +43,7 @@ const withNetworkSecurityConfig = (config) => {
         <domain includeSubdomains="false">127.0.0.1</domain>
         <domain includeSubdomains="false">localhost</domain>
         <domain includeSubdomains="false">10.0.2.2</domain>
-        <domain includeSubdomains="false">185.126.217.108</domain>
+        <domain includeSubdomains="false">51.195.188.172</domain>
         <domain includeSubdomains="false">69.197.178.27</domain>
     </domain-config>
 </network-security-config>

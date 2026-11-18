@@ -59,6 +59,7 @@ import {
 import { UNKNOWN_POSITION_SYMBOL, mapPositionToItem } from './positionsMapper';
 // Import pure position merging, deduplication, lookup, and terminal-detection helpers.
 import {
+  arePositionItemsShallowEqual,
   buildOpenPositionsCacheSignature,
   buildMergedPositions,
   dedupePositionsById,
@@ -78,8 +79,14 @@ import {
 import {
   canCommitUncoordinatedPositionsRead,
   capturePositionsMutationBarrier,
+  hasProtectedPositionsMutation,
   invalidatePendingPositionsReads,
 } from './positionsMutationBarrier';
+// Import shared burst-coalescing store subscriber helper so live updates avoid mid-burst redraws.
+import {
+  installBurstCoalescedSubscribe,
+  type BurstCoalescedSubscribeController,
+} from './storeBurstCoalescer';
 
 // Optional execution details supplied when recording a newly closed position locally.
 export type ClosedPositionRecordDetails = Readonly<{
@@ -338,9 +345,21 @@ const isPositionOptimisticallyClosing = (positionId: string | number | null | un
   return true;
 };
 
+// Caches parsed `openTime` millisecond timestamps per item so O(N log N) sorting
+// during multi-order bursts allocates zero `Date` objects.
+const openTimeMsCache = new WeakMap<object, { raw: unknown; ms: number }>();
+const parseOpenTimeMs = (item: Pick<PositionItem, 'openTime'>): number => {
+  const cached = openTimeMsCache.get(item);
+  if (cached && cached.raw === item.openTime) return cached.ms;
+  const ms = Date.parse(item.openTime);
+  const resolved = Number.isFinite(ms) ? ms : 0;
+  openTimeMsCache.set(item, { raw: item.openTime, ms: resolved });
+  return resolved;
+};
+
 // Returns a new array of positions sorted from newest `openTime` to oldest.
 const sortPositionsNewestFirst = (positions: PositionItem[]): PositionItem[] =>
-  [...positions].sort((a, b) => new Date(b.openTime).getTime() - new Date(a.openTime).getTime());
+  [...positions].sort((a, b) => parseOpenTimeMs(b) - parseOpenTimeMs(a));
 
 // Filters out any positions that are currently marked as optimistically closing.
 const withoutOptimisticallyClosingPositions = (positions: PositionItem[]): PositionItem[] => {
@@ -406,6 +425,7 @@ const flushOpenPositionsCacheWrites = () => {
       return;
     }
 
+    const normalizedPositions = normalizeCachedPositions(positions);
     // Build the versioned cache envelope bound to the session's namespace, broker, login, and epoch.
     const payload: CachedOpenPositionsPayload = {
       version: 2,
@@ -414,7 +434,7 @@ const flushOpenPositionsCacheWrites = () => {
       accountLogin: scope.accountLogin,
       sessionEpoch: scope.sessionEpoch,
       savedAt: Date.now(),
-      positions: positions.map(clonePositionForCache),
+      positions: normalizedPositions,
     };
     // Persist the JSON payload to AsyncStorage and roll back the signature cache on failure.
     void AsyncStorage.setItem(key, JSON.stringify(payload)).catch((error) => {
@@ -443,9 +463,10 @@ const scheduleOpenPositionsCacheWrite = (accountLogin: string | null | undefined
   // Record the new signature and enqueue the normalized positions payload.
   latestOpenPositionsCacheSignatureByNamespace.set(scope.cacheNamespace, signature);
 
+  // Defer expensive normalization/cloning until the 250ms debounce flushes.
   pendingOpenPositionsCacheWrites.set(scope.cacheNamespace, {
     scope,
-    positions: normalizeCachedPositions(positions),
+    positions: positions.slice(),
     signature,
   });
   // Keep coalescing into the existing 250ms timer if one is already armed.
@@ -527,22 +548,59 @@ const mergeKnownOpenPositions = (
   if (incoming.length === 0) {
     return existing;
   }
+  // Fast path for single-item live updates when below the 500-entry eviction threshold:
+  // avoid allocating a Map or cloning the array when nothing actually changed.
+  if (incoming.length === 1 && existing.length < MAX_RETAINED_SESSION_POSITIONS) {
+    const position = incoming[0];
+    const id = String(position.id ?? '').trim();
+    if (!id || !position.symbol || position.symbol === UNKNOWN_POSITION_SYMBOL) {
+      return existing;
+    }
+    const candidate = clonePositionForCache(position);
+    for (let index = existing.length - 1; index >= 0; index -= 1) {
+      if (String(existing[index].id ?? '').trim() === id) {
+        if (arePositionItemsShallowEqual(existing[index], candidate)) {
+          return existing;
+        }
+        break;
+      }
+    }
+  }
   const byId = new Map<string, PositionItem>();
+  let existingAllValidAndUnique = existing.length < MAX_RETAINED_SESSION_POSITIONS;
   // Seed with existing known positions that have a valid ticket ID and symbol.
   existing.forEach((position) => {
     const id = String(position.id ?? '').trim();
     if (id && position.symbol && position.symbol !== UNKNOWN_POSITION_SYMBOL) {
+      if (byId.has(id)) {
+        existingAllValidAndUnique = false;
+      }
       byId.set(id, position);
+    } else {
+      existingAllValidAndUnique = false;
     }
   });
+  let changed = !existingAllValidAndUnique;
   // Overwrite with newer snapshots and move updated entries to the end of insertion order.
   incoming.forEach((position) => {
     const id = String(position.id ?? '').trim();
     if (id && position.symbol && position.symbol !== UNKNOWN_POSITION_SYMBOL) {
+      const candidate = clonePositionForCache(position);
+      const prev = byId.get(id);
+      if (prev && arePositionItemsShallowEqual(prev, candidate)) {
+        if (!changed && existing.length < MAX_RETAINED_SESSION_POSITIONS) {
+          return;
+        }
+      } else {
+        changed = true;
+      }
       byId.delete(id);
-      byId.set(id, clonePositionForCache(position));
+      byId.set(id, candidate);
     }
   });
+  if (!changed && existing.length < MAX_RETAINED_SESSION_POSITIONS) {
+    return existing;
+  }
   const values = [...byId.values()];
   // Retain at most the newest 500 positions in session memory.
   return values.length > MAX_RETAINED_SESSION_POSITIONS
@@ -677,8 +735,25 @@ const upsertRecentlyClosedPositions = (
   return [...byTicket.values()].slice(0, MAX_RETAINED_SESSION_POSITIONS);
 };
 
+let deferPositionsUiNotificationsDepth = 0;
+let positionsBurstCoalescer: BurstCoalescedSubscribeController | null = null;
+
+// Wraps Zustand's `api.subscribe` before `createStore` hands `api` to React's `useSyncExternalStore`
+// so `getState()` stays synchronous while live upsert renders coalesce off order settlement turns.
+const installCoalescedPositionsSubscribe = (api: {
+  getState: () => PositionsState;
+  subscribe: (listener: (state: PositionsState, prevState: PositionsState) => void) => () => void;
+}) => {
+  positionsBurstCoalescer = installBurstCoalescedSubscribe(api, {
+    fallbackMs: 750,
+    isDeferred: () => deferPositionsUiNotificationsDepth > 0,
+  });
+};
+
 // Create the reactive Zustand store for open and recently closed positions.
-export const usePositionsState = create<PositionsState>((set, get) => ({
+export const usePositionsState = create<PositionsState>((set, get, api) => (
+  installCoalescedPositionsSubscribe(api),
+  {
   positions: [],
   positionSnapshots: {},
   knownOpenPositions: [],
@@ -991,101 +1066,179 @@ export const usePositionsState = create<PositionsState>((set, get) => ({
 
   // UI: Incrementally inserts, updates, or closes a single position from a live WebSocket event or optimistic trade.
   upsertPosition: (dto: any) => {
-    set((state) => {
-      if (isPositionOptimisticallyClosing(resolvePositionId(dto))) {
-        return {};
-      }
-
-      const accountLogin = state.lastFetchLogin ?? state.hydratedLogin ?? resolveTradingLoginString();
-      if (isTerminalPositionUpdate(dto)) {
-        const terminalId = resolvePositionId(dto);
-        if (terminalId) markPositionOptimisticallyClosing(terminalId);
-        invalidatePendingPositionsReads();
-        // A position was closed (SL/TP hit, server-side close, etc.).
-        // Invalidate history even if the open event was never observed. This
-        // lets an exact terminal ticket clear an awaiting Chart SL/TP draft
-        // instead of waiting for the normal history polling interval.
-        void invalidateCurrentSessionQueryRoots(appQueryClient, [
-          'positionHistory',
-          'accountDeals',
-          'deals',
-          'accountSummary',
-        ]);
-        const existing = findExistingPosition(state.positions, dto);
-        if (!existing) {
+    const shouldDeferUiNotify = !isTerminalPositionUpdate(dto);
+    if (shouldDeferUiNotify) {
+      deferPositionsUiNotificationsDepth += 1;
+    }
+    try {
+      set((state) => {
+        if (isPositionOptimisticallyClosing(resolvePositionId(dto))) {
           return {};
         }
 
-        const nextPositions = state.positions.filter((position) => position.id !== existing.id);
-        scheduleOpenPositionsCacheWrite(accountLogin, nextPositions);
-        const closedRecord = buildSynthesizedClosedPosition(
-          existing,
-          accountLogin,
-          undefined,
-          dto && typeof dto === 'object' ? (dto as Record<string, unknown>) : undefined,
-        );
+        const accountLogin = state.lastFetchLogin ?? state.hydratedLogin ?? resolveTradingLoginString();
+        if (isTerminalPositionUpdate(dto)) {
+          const terminalId = resolvePositionId(dto);
+          if (terminalId) markPositionOptimisticallyClosing(terminalId);
+          invalidatePendingPositionsReads();
+          // A position was closed (SL/TP hit, server-side close, etc.).
+          // Invalidate history even if the open event was never observed. This
+          // lets an exact terminal ticket clear an awaiting Chart SL/TP draft
+          // instead of waiting for the normal history polling interval.
+          void invalidateCurrentSessionQueryRoots(appQueryClient, [
+            'positionHistory',
+            'accountDeals',
+            'deals',
+            'accountSummary',
+          ]);
+          const existing = findExistingPosition(state.positions, dto);
+          if (!existing) {
+            return {};
+          }
+
+          const nextPositions = state.positions.filter((position) => position.id !== existing.id);
+          scheduleOpenPositionsCacheWrite(accountLogin, nextPositions);
+          const closedRecord = buildSynthesizedClosedPosition(
+            existing,
+            accountLogin,
+            undefined,
+            dto && typeof dto === 'object' ? (dto as Record<string, unknown>) : undefined,
+          );
+          return {
+            positions: nextPositions,
+            positionSnapshots: Object.fromEntries(
+              Object.entries(state.positionSnapshots).filter(([id]) => id !== String(existing.id)),
+            ),
+            recentlyClosedPositions: closedRecord
+              ? upsertRecentlyClosedPositions(state.recentlyClosedPositions, [closedRecord])
+              : state.recentlyClosedPositions,
+          };
+        }
+
+        const existing = findExistingPosition(state.positions, dto);
+        const newItem = mapPositionToItem(dto, existing);
+        if (!existing || existing.volume !== newItem.volume || existing.side !== newItem.side
+          || existing.openPrice !== newItem.openPrice || existing.sl !== newItem.sl || existing.tp !== newItem.tp) {
+          invalidatePendingPositionsReads();
+        }
+        if (!existing && newItem.symbol === UNKNOWN_POSITION_SYMBOL) {
+          return {};
+        }
+        const source = dto && typeof dto === 'object' ? (dto as Record<string, unknown>) : {};
+        const incomingClientCreatedAt =
+          typeof source.clientCreatedAt === 'number' && Number.isFinite(source.clientCreatedAt)
+            ? source.clientCreatedAt
+            : undefined;
+        // When the ticket already exists with a broker-confirmed openTime/state (e.g., WS
+        // `position.opened` arrived before `0x39`), keep its authoritative openTime and converged
+        // state instead of overwriting with a local fallback timestamp or un-converging it.
+        if (incomingClientCreatedAt !== undefined && existing) {
+          if (existing.openTime) {
+            newItem.openTime = existing.openTime;
+          }
+          if (existing.clientCreatedAt !== undefined) {
+            newItem.clientCreatedAt = incomingClientCreatedAt;
+          } else {
+            delete newItem.clientCreatedAt;
+          }
+        } else if (incomingClientCreatedAt !== undefined) {
+          newItem.clientCreatedAt = incomingClientCreatedAt;
+        } else if (existing?.clientCreatedAt !== undefined) {
+          // upsertPosition is an incremental websocket/optimistic writer. Keep
+          // the convergence marker until an authoritative snapshot confirms the
+          // ticket; dropping it here lets a stale empty REST read blink the row.
+          newItem.clientCreatedAt = existing.clientCreatedAt;
+        } else {
+          delete newItem.clientCreatedAt;
+        }
+        newItem.clientModifiedAt = existing?.clientModifiedAt;
+
+        const existsIdx = state.positions.findIndex((position) => position.id === newItem.id);
+        const nextKnownOpenPositions = mergeKnownOpenPositions(state.knownOpenPositions, [newItem]);
+        const nextLastFetchLogin = accountLogin ? (state.lastFetchLogin ?? accountLogin) : state.lastFetchLogin;
+        const nextHydratedLogin = accountLogin ? (state.hydratedLogin ?? accountLogin) : state.hydratedLogin;
+
+        if (
+          existsIdx >= 0 &&
+          existing &&
+          state.positions[existsIdx] === existing &&
+          arePositionItemsShallowEqual(existing, newItem)
+        ) {
+          if (
+            nextKnownOpenPositions === state.knownOpenPositions &&
+            nextLastFetchLogin === state.lastFetchLogin &&
+            nextHydratedLogin === state.hydratedLogin
+          ) {
+            return {};
+          }
+          return {
+            ...(nextKnownOpenPositions !== state.knownOpenPositions
+              ? { knownOpenPositions: nextKnownOpenPositions }
+              : {}),
+            ...(nextLastFetchLogin !== state.lastFetchLogin
+              ? { lastFetchLogin: nextLastFetchLogin }
+              : {}),
+            ...(nextHydratedLogin !== state.hydratedLogin
+              ? { hydratedLogin: nextHydratedLogin }
+              : {}),
+          };
+        }
+
+        const nextPositions = [...state.positions];
+
+        if (existsIdx >= 0) {
+          nextPositions[existsIdx] = newItem;
+        } else {
+          nextPositions.unshift(newItem);
+        }
+
+        const canSkipResort =
+          existsIdx >= 0 &&
+          existing &&
+          state.positions[existsIdx] === existing &&
+          existing.openTime === newItem.openTime;
+        const sortedPositions = canSkipResort
+          ? nextPositions
+          : dedupePositionsById(nextPositions).sort(
+              (a, b) => parseOpenTimeMs(b) - parseOpenTimeMs(a),
+            );
+
+        const cacheSignificantChanged =
+          !existing ||
+          existing.symbol !== newItem.symbol ||
+          existing.side !== newItem.side ||
+          existing.volume !== newItem.volume ||
+          existing.openPrice !== newItem.openPrice ||
+          existing.swap !== newItem.swap ||
+          existing.commission !== newItem.commission ||
+          existing.openTime !== newItem.openTime ||
+          existing.sl !== newItem.sl ||
+          existing.tp !== newItem.tp ||
+          existing.pnlReported !== newItem.pnlReported ||
+          existing.clientCreatedAt !== newItem.clientCreatedAt ||
+          existing.clientModifiedAt !== newItem.clientModifiedAt;
+        if (cacheSignificantChanged) {
+          scheduleOpenPositionsCacheWrite(accountLogin, sortedPositions);
+        }
+
         return {
-          positions: nextPositions,
-          positionSnapshots: Object.fromEntries(
-            Object.entries(state.positionSnapshots).filter(([id]) => id !== String(existing.id)),
-          ),
-          recentlyClosedPositions: closedRecord
-            ? upsertRecentlyClosedPositions(state.recentlyClosedPositions, [closedRecord])
-            : state.recentlyClosedPositions,
+          positions: sortedPositions,
+          ...(nextKnownOpenPositions !== state.knownOpenPositions
+            ? { knownOpenPositions: nextKnownOpenPositions }
+            : {}),
+          ...(nextLastFetchLogin !== state.lastFetchLogin
+            ? { lastFetchLogin: nextLastFetchLogin }
+            : {}),
+          ...(nextHydratedLogin !== state.hydratedLogin
+            ? { hydratedLogin: nextHydratedLogin }
+            : {}),
         };
+      });
+    } finally {
+      if (shouldDeferUiNotify) {
+        deferPositionsUiNotificationsDepth = Math.max(0, deferPositionsUiNotificationsDepth - 1);
       }
-
-      const existing = findExistingPosition(state.positions, dto);
-      const newItem = mapPositionToItem(dto, existing);
-      if (!existing || existing.volume !== newItem.volume || existing.side !== newItem.side
-        || existing.openPrice !== newItem.openPrice || existing.sl !== newItem.sl || existing.tp !== newItem.tp) {
-        invalidatePendingPositionsReads();
-      }
-      if (!existing && newItem.symbol === UNKNOWN_POSITION_SYMBOL) {
-        return {};
-      }
-      const source = dto && typeof dto === 'object' ? (dto as Record<string, unknown>) : {};
-      const incomingClientCreatedAt =
-        typeof source.clientCreatedAt === 'number' && Number.isFinite(source.clientCreatedAt)
-          ? source.clientCreatedAt
-          : undefined;
-      if (incomingClientCreatedAt !== undefined) {
-        newItem.clientCreatedAt = incomingClientCreatedAt;
-      } else if (existing?.clientCreatedAt !== undefined) {
-        // upsertPosition is an incremental websocket/optimistic writer. Keep
-        // the convergence marker until an authoritative snapshot confirms the
-        // ticket; dropping it here lets a stale empty REST read blink the row.
-        newItem.clientCreatedAt = existing.clientCreatedAt;
-      } else {
-        delete newItem.clientCreatedAt;
-      }
-      newItem.clientModifiedAt = existing?.clientModifiedAt;
-
-      const existsIdx = state.positions.findIndex((position) => position.id === newItem.id);
-      const nextPositions = [...state.positions];
-
-      if (existsIdx >= 0) {
-        nextPositions[existsIdx] = newItem;
-      } else {
-        nextPositions.unshift(newItem);
-      }
-
-      const sortedPositions = dedupePositionsById(nextPositions).sort(
-        (a, b) => new Date(b.openTime).getTime() - new Date(a.openTime).getTime(),
-      );
-      scheduleOpenPositionsCacheWrite(accountLogin, sortedPositions);
-
-      return {
-        positions: sortedPositions,
-        knownOpenPositions: mergeKnownOpenPositions(state.knownOpenPositions, [newItem]),
-        ...(accountLogin
-          ? {
-              lastFetchLogin: state.lastFetchLogin ?? accountLogin,
-              hydratedLogin: state.hydratedLogin ?? accountLogin,
-            }
-          : {}),
-      };
-    });
+    }
   },
 
   // UI: Hydrates open positions from AsyncStorage for `accountLogin` so the Trade screen renders cached rows immediately.
@@ -1193,6 +1346,11 @@ export const usePositionsState = create<PositionsState>((set, get) => ({
     }
 
     const runRefresh = async () => {
+      // Skip background REST polling while market orders are actively in flight; the
+      // coalesced order reconciliation coordinator owns the trailing snapshot read.
+      if (hasProtectedPositionsMutation() && get().hydratedLogin === normalizedLogin) {
+        return;
+      }
       const rateLimitUntilMs = positionsRateLimitUntilByNamespace.get(cacheScope.cacheNamespace) ?? 0;
       if (rateLimitUntilMs > Date.now()) {
         if (get().hydratedLogin !== normalizedLogin) {
@@ -1293,6 +1451,12 @@ export const usePositionsState = create<PositionsState>((set, get) => ({
           return;
         }
 
+        if (hasProtectedPositionsMutation()) {
+          if (isPositionsCacheScopeCurrent(cacheScope)) {
+            set({ isLoading: false });
+          }
+          return;
+        }
         const mutationBarrierSnapshot = capturePositionsMutationBarrier();
         if (!hasRecentAccountSummarySync(normalizedLogin)) {
           void getAccountSummary(normalizedLogin).catch(() => undefined);
@@ -1429,6 +1593,8 @@ export const usePositionsState = create<PositionsState>((set, get) => ({
 export const resetPositionsSessionState = (): void => {
   // Bump the reset generation so any in-flight cache read/write or REST refresh aborts.
   positionsCacheResetGeneration += 1;
+  positionsBurstCoalescer?.reset();
+  deferPositionsUiNotificationsDepth = 0;
   // Cancel any pending debounced AsyncStorage flush timer.
   if (openPositionsCacheWriteTimer) {
     clearTimeout(openPositionsCacheWriteTimer);

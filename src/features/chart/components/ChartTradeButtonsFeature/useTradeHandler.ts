@@ -54,6 +54,7 @@ import {
   isNewMarketOrderProtectionBackendLocked,
   SLTP_COMING_SOON_TITLE,
 } from '../../../trade/tradeBackendCapabilities';
+import { requestOneClickRiskDisclaimer } from '../OneClickRiskDisclaimerOverlay';
 import type { ChartTradeQueueEvent } from '../ChartTradeReceiptStack';
 import { requestOrrnnDemoTradeAuth } from '../../../trade/tradeAuthPrompt';
 import { markTradeIntent } from '../../../../utils/tradeIntent';
@@ -559,6 +560,13 @@ export function useTradeHandler({
           ...(comment?.trim() ? { comment: comment.trim() } : {}),
         },
       });
+      return;
+    }
+    // First-time one-click trade before disclaimer acceptance: open the short risk disclaimer.
+    if (useUserPreferences.getState().oneClickDisclaimerAccepted === false) {
+      if (typeof requestOneClickRiskDisclaimer === 'function') {
+        requestOneClickRiskDisclaimer(() => executeTrade(side));
+      }
       return;
     }
     // Main chart buttons only: the chart symbol changed after the redraw, so ignore this old tap.

@@ -142,6 +142,222 @@ export const parseOrderCommandResult = (value: unknown): OrderCommandFinalResult
   return null;
 };
 
+// TTL and capacity bounds for recent realtime execution outcomes that arrive just
+// before `pollOrderCommand` begins after a `202 order_accepted` HTTP response.
+const REALTIME_OUTCOME_TTL_MS = 60_000;
+const REALTIME_OUTCOME_MAX_ENTRIES = 200;
+
+type RealtimeOrderOutcomeEntry = Readonly<{
+  outcome: OrderCommandFinalResult;
+  expiresAtMs: number;
+}>;
+
+const recentRealtimeOutcomes = new Map<string, RealtimeOrderOutcomeEntry>();
+const realtimeOrderWaiters = new Map<string, Set<(outcome: OrderCommandFinalResult) => void>>();
+
+const buildRealtimeOrderKey = (
+  accountLogin: string | number | undefined,
+  clientOrderId: string | undefined,
+): string => {
+  const login = String(accountLogin ?? '').trim();
+  const id = String(clientOrderId ?? '').trim();
+  return login && id ? `${login}\0${id}` : '';
+};
+
+const normalizeRealtimeEventName = (value: unknown): string =>
+  lower(value).replace(/[_-]+/g, '.');
+
+const toPositiveFiniteNumber = (value: unknown): number | undefined => {
+  const numeric = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(numeric) && numeric > 0 ? numeric : undefined;
+};
+
+const parseValidTicket = (value: unknown): string | number | undefined => {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return /^\d+$/.test(trimmed) && !/^0+$/.test(trimmed) ? trimmed : undefined;
+  }
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+};
+
+const REALTIME_POSITION_EVENT_ACTIONS: Record<string, string> = {
+  'position.opened': 'opened',
+  'position.increased': 'increased',
+  'position.decreased': 'decreased',
+  'position.reversed': 'reversed',
+  'position.closed': 'closed',
+  'position.partial.close': 'partial_close',
+};
+
+const pruneRecentRealtimeOutcomes = (nowMs: number): void => {
+  for (const [key, entry] of recentRealtimeOutcomes) {
+    if (entry.expiresAtMs <= nowMs) recentRealtimeOutcomes.delete(key);
+  }
+  while (recentRealtimeOutcomes.size > REALTIME_OUTCOME_MAX_ENTRIES) {
+    const oldestKey = recentRealtimeOutcomes.keys().next().value;
+    if (oldestKey === undefined) break;
+    recentRealtimeOutcomes.delete(oldestKey);
+  }
+};
+
+const parseRealtimeOrderCommandOutcome = (
+  clientOrderId: string,
+  eventName: string,
+  payload: unknown,
+  envelope?: unknown,
+): OrderCommandFinalResult | null => {
+  const direct = parseOrderCommandResult(envelope) ?? parseOrderCommandResult(payload);
+  if (direct) return direct;
+
+  const normalizedEvent = normalizeRealtimeEventName(eventName);
+  const row = asRecord(payload) ?? {};
+  const env = asRecord(envelope);
+
+  if (normalizedEvent === 'order.filled' || normalizedEvent === 'filled') {
+    const data = asRecord(env?.data) ?? row;
+    return Object.freeze({ kind: 'filled', data });
+  }
+  if (normalizedEvent === 'order.rejected' || normalizedEvent === 'rejected') {
+    return parseOrderCommandResult({
+      type: 'order_rejected',
+      error: env?.error ?? row.error,
+      message: env?.message ?? row.message,
+    });
+  }
+
+  const mappedAction = REALTIME_POSITION_EVENT_ACTIONS[normalizedEvent];
+  if (!mappedAction) return null;
+
+  const ticket = parseValidTicket(row.position_ticket ?? row.ticket ?? row.id);
+  const priceOpen = toPositiveFiniteNumber(row.price_open ?? row.price);
+  const priceClose = toPositiveFiniteNumber(row.price_close);
+  const executionPrice = priceOpen ?? priceClose;
+  if (ticket === undefined || executionPrice === undefined) return null;
+
+  const symbol = typeof row.symbol === 'string' ? row.symbol.trim() : '';
+  const sideRaw = lower(row.side);
+  const side = sideRaw === 'buy' || sideRaw === 'sell' ? sideRaw : undefined;
+  const volume = toPositiveFiniteNumber(row.opened_volume ?? row.volume);
+
+  // `position.opened` must satisfy `confirmedPositionFill` when converting to a position row.
+  if (mappedAction === 'opened' && (!symbol || !side || volume === undefined)) {
+    return null;
+  }
+
+  const orderTicket = parseValidTicket(row.order_ticket);
+  const timeValue = row.time ?? row.open_time ?? row.time_create ?? row.closed_at;
+  // Unversioned WS position events must not leak unconfirmed SL/TP onto the receipt/fill.
+  const data: UnknownRecord = {
+    status: 'filled',
+    action: mappedAction,
+    position_ticket: ticket,
+    ticket,
+    price: executionPrice,
+    ...(priceOpen !== undefined ? { price_open: priceOpen } : {}),
+    ...(priceClose !== undefined ? { price_close: priceClose } : {}),
+    ...(orderTicket !== undefined ? { order_ticket: orderTicket } : {}),
+    ...(symbol ? { symbol } : {}),
+    ...(side ? { side } : {}),
+    ...(volume !== undefined ? { volume } : {}),
+    ...(typeof row.profit === 'number' && Number.isFinite(row.profit) ? { profit: row.profit } : {}),
+    ...(typeof row.commission === 'number' && Number.isFinite(row.commission) ? { commission: row.commission } : {}),
+    ...(timeValue !== undefined && timeValue !== null ? { time: timeValue } : {}),
+    client_order_id: clientOrderId,
+  };
+  return Object.freeze({ kind: 'filled', data });
+};
+
+/**
+ * Notifies pending `pollOrderCommand` waiters when the authenticated trade
+ * WebSocket pushes an execution confirmation carrying `client_order_id`,
+ * avoiding 500ms HTTP poll delays and Android per-host HTTP queueing.
+ */
+export const notifyOrderCommandRealtimeEvent = (input: Readonly<{
+  clientOrderId?: string;
+  accountLogin?: string | number;
+  eventName: string;
+  payload: unknown;
+  envelope?: unknown;
+  nowMs?: number;
+}>): boolean => {
+  const key = buildRealtimeOrderKey(input.accountLogin, input.clientOrderId);
+  if (!key) return false;
+  const clientOrderId = String(input.clientOrderId).trim();
+  const outcome = parseRealtimeOrderCommandOutcome(
+    clientOrderId,
+    input.eventName,
+    input.payload,
+    input.envelope,
+  );
+  if (!outcome) return false;
+
+  const nowMs = input.nowMs ?? Date.now();
+  const waiters = realtimeOrderWaiters.get(key);
+  if (waiters && waiters.size > 0) {
+    realtimeOrderWaiters.delete(key);
+    for (const resolve of waiters) {
+      try {
+        resolve(outcome);
+      } catch {
+        // Ignore waiter errors so remaining waiters still settle cleanly.
+      }
+    }
+    return true;
+  }
+
+  pruneRecentRealtimeOutcomes(nowMs);
+  recentRealtimeOutcomes.delete(key);
+  recentRealtimeOutcomes.set(key, Object.freeze({
+    outcome,
+    expiresAtMs: nowMs + REALTIME_OUTCOME_TTL_MS,
+  }));
+  return true;
+};
+
+/** Clears buffered realtime order outcomes and pending waiters across session resets. */
+export const resetOrderCommandRealtimeCache = (): void => {
+  recentRealtimeOutcomes.clear();
+  realtimeOrderWaiters.clear();
+};
+
+const consumeRealtimeOrderCommandOutcome = (
+  accountLogin: string | number,
+  clientOrderId: string,
+  nowMs: number,
+): OrderCommandFinalResult | null => {
+  const key = buildRealtimeOrderKey(accountLogin, clientOrderId);
+  if (!key) return null;
+  const entry = recentRealtimeOutcomes.get(key);
+  if (!entry) return null;
+  recentRealtimeOutcomes.delete(key);
+  return entry.expiresAtMs > nowMs ? entry.outcome : null;
+};
+
+const createRealtimeOrderCommandWaiter = (
+  accountLogin: string | number,
+  clientOrderId: string,
+) => {
+  const key = buildRealtimeOrderKey(accountLogin, clientOrderId);
+  let listener: ((outcome: OrderCommandFinalResult) => void) | null = null;
+  const promise = new Promise<OrderCommandFinalResult>((resolve) => {
+    if (!key) return;
+    listener = resolve;
+    const set = realtimeOrderWaiters.get(key) ?? new Set();
+    set.add(resolve);
+    realtimeOrderWaiters.set(key, set);
+  });
+  const dispose = () => {
+    if (!key || !listener) return;
+    const set = realtimeOrderWaiters.get(key);
+    if (set) {
+      set.delete(listener);
+      if (set.size === 0) realtimeOrderWaiters.delete(key);
+    }
+    listener = null;
+  };
+  return { promise, dispose };
+};
+
 // Turns a "rejected" result into the normal app error (HTTP status 400), so the screens can show it
 // like any other order error.
 /** Converts a final rejection into the shared trading error type. */
@@ -257,39 +473,97 @@ export const pollOrderCommand = async (
   // The moment polling must stop: now + time limit.
   const deadline = now() + timeoutMs;
 
-  // Repeat until the deadline.
-  while (now() < deadline) {
-    // Stop at once when the session is not current any more.
-    options.assertCurrent?.();
-    // The answer of this round (none yet).
-    let response: OrderCommandPollResponse | null = null;
-    try {
-      // Ask the server.
-      response = await fetchCommand(path);
-    } catch (error) {
-      // The request failed (for example there is no network). First check the session again...
-      options.assertCurrent?.();
-      // ...stop polling when the error says that the login session changed...
-      if (error && typeof error === 'object' && (error as { name?: string }).name === 'StaleBrokerSessionError') {
-        throw error;
-      }
-      // ...otherwise wait (never past the deadline) and try again.
-      const remaining = deadline - now();
-      if (remaining > 0) await sleep(Math.min(intervalMs, remaining));
-      continue;
-    }
-    // There is an answer. Check the session again first.
-    options.assertCurrent?.();
-    // Only an explicit order_filled / order_rejected body is final, whatever
-    // the HTTP status; everything else (404 not yet visible, 5xx) keeps polling.
-    // Is the answer final?
-    const result = parseOrderCommandResult(response.body);
-    // Yes: return it.
-    if (result) return result;
-    // No: wait (never past the deadline) and ask again.
-    const remaining = deadline - now();
-    if (remaining > 0) await sleep(Math.min(intervalMs, remaining));
+  options.assertCurrent?.();
+  const initialRealtime = consumeRealtimeOrderCommandOutcome(
+    options.accountLogin,
+    options.clientOrderId,
+    Date.now(),
+  );
+  if (initialRealtime) {
+    return initialRealtime;
   }
-  // Time is up without a final answer: return "pending".
-  return Object.freeze({ kind: 'pending' });
+
+  const realtimeWaiter = createRealtimeOrderCommandWaiter(
+    options.accountLogin,
+    options.clientOrderId,
+  );
+
+  try {
+    // Repeat until the deadline or instant WebSocket execution confirmation.
+    while (now() < deadline) {
+      // Stop at once when the session is not current any more.
+      options.assertCurrent?.();
+
+      const cachedRealtime = consumeRealtimeOrderCommandOutcome(
+        options.accountLogin,
+        options.clientOrderId,
+        Date.now(),
+      );
+      if (cachedRealtime) {
+        return cachedRealtime;
+      }
+
+      const fetchPromise = fetchCommand(path);
+      // Ignore late rejection if the WebSocket confirms the order first.
+      fetchPromise.catch(() => undefined);
+
+      let settled:
+        | { source: 'http'; response: OrderCommandPollResponse }
+        | { source: 'realtime'; outcome: OrderCommandFinalResult };
+      try {
+        settled = await Promise.race([
+          fetchPromise.then((response) => ({ source: 'http' as const, response })),
+          realtimeWaiter.promise.then((outcome) => ({ source: 'realtime' as const, outcome })),
+        ]);
+      } catch (error) {
+        // The request failed (for example there is no network). First check the session again...
+        options.assertCurrent?.();
+        // ...stop polling when the error says that the login session changed...
+        if (error && typeof error === 'object' && (error as { name?: string }).name === 'StaleBrokerSessionError') {
+          throw error;
+        }
+        // ...otherwise wait (waking immediately if WebSocket confirms first) and try again.
+        const remaining = deadline - now();
+        if (remaining > 0) {
+          const sleepOutcome = await Promise.race([
+            sleep(Math.min(intervalMs, remaining)).then(() => null),
+            realtimeWaiter.promise,
+          ]);
+          if (sleepOutcome) {
+            options.assertCurrent?.();
+            return sleepOutcome;
+          }
+        }
+        continue;
+      }
+
+      // There is an answer. Check the session again first.
+      options.assertCurrent?.();
+      if (settled.source === 'realtime') {
+        return settled.outcome;
+      }
+
+      // Only an explicit order_filled / order_rejected body is final, whatever
+      // the HTTP status; everything else (404 not yet visible, 5xx) keeps polling.
+      const result = parseOrderCommandResult(settled.response.body);
+      if (result) return result;
+
+      // Wait (waking immediately on WebSocket execution confirmation) and ask again.
+      const remaining = deadline - now();
+      if (remaining > 0) {
+        const sleepOutcome = await Promise.race([
+          sleep(Math.min(intervalMs, remaining)).then(() => null),
+          realtimeWaiter.promise,
+        ]);
+        if (sleepOutcome) {
+          options.assertCurrent?.();
+          return sleepOutcome;
+        }
+      }
+    }
+    // Time is up without a final answer: return "pending".
+    return Object.freeze({ kind: 'pending' });
+  } finally {
+    realtimeWaiter.dispose();
+  }
 };

@@ -27,6 +27,7 @@ import { MARKET_QUOTE_STALE_AFTER_MS } from '../../../market/quotePolicy';
 import {
   isOrrnnDemoPublicMarketSelection,
 } from '../../../api/orrnnDemoPublicMarket';
+import { getMarketOrderBurstRemainingMs, isMarketOrderBurstActive } from '../../../api/orders/marketOrderInFlight';
 import { useOrrnnDemoPublicCandles } from './useOrrnnDemoPublicCandles';
 
 // Cache the empty-snapshot reference for useSyncExternalStore. Returning a new
@@ -169,16 +170,21 @@ export function useLiveCandles(
       const unsubscribeQuoteDemand = quotesWsService.subscribeToSymbol(symbol, () => { });
       let lastNotificationAt = 0;
       let notificationTimer: ReturnType<typeof setTimeout> | null = null;
-      let lastNotifiedLoadStateKey = '';
       const readLoadStateKey = () => {
         const state = liveCandlesEngine.getState(normalizedSymbol, normalizedTimeframe);
         return state ? `${state.loading ? 1 : 0}|${state.error ?? ''}` : '';
       };
+      let lastNotifiedLoadStateKey = readLoadStateKey();
       const notifyReact = () => {
         if (notificationTimer !== null) {
           clearTimeout(notificationTimer);
         }
         notificationTimer = null;
+        if (safeCommitIntervalMs > 0 && readLoadStateKey() === lastNotifiedLoadStateKey && isMarketOrderBurstActive()) {
+          notificationTimer = setTimeout(notifyReact, Math.max(40, getMarketOrderBurstRemainingMs() + 16));
+          (notificationTimer as { unref?: () => void }).unref?.();
+          return;
+        }
         lastNotificationAt = Date.now();
         lastNotifiedLoadStateKey = readLoadStateKey();
         listener();
@@ -200,12 +206,16 @@ export function useLiveCandles(
         }
 
         const elapsedMs = Date.now() - lastNotificationAt;
-        const delayMs = Math.max(0, safeCommitIntervalMs - elapsedMs);
+        const baseDelayMs = Math.max(0, safeCommitIntervalMs - elapsedMs);
+        const delayMs = isMarketOrderBurstActive()
+          ? Math.max(baseDelayMs, getMarketOrderBurstRemainingMs() + 16)
+          : baseDelayMs;
         if (delayMs === 0) {
           notifyReact();
           return;
         }
         notificationTimer = setTimeout(notifyReact, delayMs);
+        (notificationTimer as { unref?: () => void }).unref?.();
       };
       const unsubscribeEngine = liveCandlesEngine.subscribe(
         normalizedSymbol,

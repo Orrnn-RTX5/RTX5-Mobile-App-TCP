@@ -168,10 +168,17 @@ const toFloat64 = (value: number | string | undefined | null): number => {
   return Number.isFinite(num) ? num : 0;
 };
 
+// Reused TextEncoder / cached token UTF-8 bytes so rapid order bursts avoid re-encoding the JWT.
+let cachedTextEncoder: TextEncoder | null = null;
+let cachedTextDecoder: TextDecoder | null = null;
+let cachedCleanToken = '';
+let cachedTokenUtf8: Uint8Array | null = null;
+
 // Encodes a JavaScript string into UTF-8 bytes
 const encodeUtf8 = (text: string): Uint8Array => {
   if (typeof TextEncoder !== 'undefined') {
-    return new TextEncoder().encode(text);
+    if (!cachedTextEncoder) cachedTextEncoder = new TextEncoder();
+    return cachedTextEncoder.encode(text);
   }
   const out = new Uint8Array(text.length);
   for (let i = 0; i < text.length; i += 1) {
@@ -180,10 +187,23 @@ const encodeUtf8 = (text: string): Uint8Array => {
   return out;
 };
 
+// Returns normalized token string and cached UTF-8 byte slice.
+const getCachedTokenUtf8 = (rawToken: string): { cleanToken: string; tokenBytes: Uint8Array } => {
+  const cleanToken = rawToken.replace(/^Bearer\s+/i, '').trim();
+  if (cleanToken === cachedCleanToken && cachedTokenUtf8) {
+    return { cleanToken, tokenBytes: cachedTokenUtf8 };
+  }
+  const tokenBytes = encodeUtf8(cleanToken);
+  cachedCleanToken = cleanToken;
+  cachedTokenUtf8 = tokenBytes;
+  return { cleanToken, tokenBytes };
+};
+
 // Decodes UTF-8 bytes back into a JavaScript string
 const decodeUtf8 = (bytes: Uint8Array): string => {
   if (typeof TextDecoder !== 'undefined') {
-    return new TextDecoder().decode(bytes);
+    if (!cachedTextDecoder) cachedTextDecoder = new TextDecoder();
+    return cachedTextDecoder.decode(bytes);
   }
   let out = '';
   for (let i = 0; i < bytes.length; i += 1) {
@@ -192,24 +212,13 @@ const decodeUtf8 = (bytes: Uint8Array): string => {
   return out;
 };
 
-/**
- * Encodes a 0x38 BinaryOrderFastReq frame matching `clientcore/binary_order_bridge.go`:
- * - [0..127]: 128-byte fixed header (`[72..87]` Symbol, `[88..127]` ClientOrderID)
- * - [128..129]: uint16 LE `tokenLen`
- * - [130..130+tokenLen]: UTF-8 raw JWT access token
- */
-export function encodeBinaryOrderFastReq(
+// Writes the 128-byte little-endian 0x38 header into `buf` starting at `headerOffset`.
+const writeBinaryOrderReqHeader = (
+  buf: Uint8Array,
+  dv: DataView,
+  headerOffset: number,
   req: BinaryOrderFastRequestInput,
-  rawToken: string,
-): Uint8Array {
-  // Strip any leading `Bearer ` prefix from the JWT
-  const cleanToken = rawToken.replace(/^Bearer\s+/i, '').trim();
-  const tokenBytes = encodeUtf8(cleanToken);
-  const totalLen = BINARY_ORDER_REQ_HEADER_SIZE + 2 + tokenBytes.byteLength;
-  const buf = new Uint8Array(totalLen);
-  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-
-  // Coerce numeric fields and set presence bitflags
+): void => {
   let flags = req.flags ?? 0;
   const slNum = toFloat64(req.sl);
   const tpNum = toFloat64(req.tp);
@@ -223,25 +232,42 @@ export function encodeBinaryOrderFastReq(
   if (stopLimitNum > 0) flags |= BIN_FLAG_HAS_STOP_LIMIT;
   if (expNum > 0n) flags |= BIN_FLAG_HAS_EXPIRATION;
 
-  // Pack the 128-byte little-endian binary header
-  dv.setUint8(0, 1); // Version = 1
-  dv.setUint8(1, req.action & 0xff);
-  dv.setUint8(2, (req.side ?? 0) & 0xff);
-  dv.setUint8(3, (req.subType ?? 0) & 0xff);
-  dv.setUint16(4, flags & 0xffff, true);
-  dv.setUint16(6, 0, true); // Reserved uint16
-  dv.setBigInt64(8, toBigInt64(req.login), true);
-  dv.setBigInt64(16, toBigInt64(req.ticket), true);
-  dv.setFloat64(24, toFloat64(req.volume), true);
-  dv.setFloat64(32, priceNum, true);
-  dv.setFloat64(40, stopLimitNum, true);
-  dv.setFloat64(48, slNum, true);
-  dv.setFloat64(56, tpNum, true);
-  dv.setBigInt64(64, expNum, true);
+  dv.setUint8(headerOffset, 1); // Version = 1
+  dv.setUint8(headerOffset + 1, req.action & 0xff);
+  dv.setUint8(headerOffset + 2, (req.side ?? 0) & 0xff);
+  dv.setUint8(headerOffset + 3, (req.subType ?? 0) & 0xff);
+  dv.setUint16(headerOffset + 4, flags & 0xffff, true);
+  dv.setUint16(headerOffset + 6, 0, true); // Reserved uint16
+  dv.setBigInt64(headerOffset + 8, toBigInt64(req.login), true);
+  dv.setBigInt64(headerOffset + 16, toBigInt64(req.ticket), true);
+  dv.setFloat64(headerOffset + 24, toFloat64(req.volume), true);
+  dv.setFloat64(headerOffset + 32, priceNum, true);
+  dv.setFloat64(headerOffset + 40, stopLimitNum, true);
+  dv.setFloat64(headerOffset + 48, slNum, true);
+  dv.setFloat64(headerOffset + 56, tpNum, true);
+  dv.setBigInt64(headerOffset + 64, expNum, true);
 
-  // Write 16-byte uppercase Symbol at [72..87] and 40-byte ClientOrderID at [88..127]
-  writeAsciiFixed(buf, 72, 16, (req.symbol ?? '').trim().toUpperCase());
-  writeAsciiFixed(buf, 88, 40, (req.clientOrderId ?? '').trim());
+  // Write 16-byte uppercase Symbol at [headerOffset+72..+87] and 40-byte ClientOrderID at [headerOffset+88..+127]
+  writeAsciiFixed(buf, headerOffset + 72, 16, (req.symbol ?? '').trim().toUpperCase());
+  writeAsciiFixed(buf, headerOffset + 88, 40, (req.clientOrderId ?? '').trim());
+};
+
+/**
+ * Encodes a 0x38 BinaryOrderFastReq frame matching `clientcore/binary_order_bridge.go`:
+ * - [0..127]: 128-byte fixed header (`[72..87]` Symbol, `[88..127]` ClientOrderID)
+ * - [128..129]: uint16 LE `tokenLen`
+ * - [130..130+tokenLen]: UTF-8 raw JWT access token
+ */
+export function encodeBinaryOrderFastReq(
+  req: BinaryOrderFastRequestInput,
+  rawToken: string,
+): Uint8Array {
+  const { tokenBytes } = getCachedTokenUtf8(rawToken);
+  const totalLen = BINARY_ORDER_REQ_HEADER_SIZE + 2 + tokenBytes.byteLength;
+  const buf = new Uint8Array(totalLen);
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+
+  writeBinaryOrderReqHeader(buf, dv, 0, req);
 
   // Append uint16 token length and raw UTF-8 JWT bytes at [128..]
   dv.setUint16(128, tokenBytes.byteLength, true);
@@ -346,7 +372,10 @@ export function encodePendingOrderSubType(typeStr: string): { side: number; subT
 
 type PendingBinaryWsOrderRequest = {
   reqId: number;
-  wsFrame: Uint8Array;
+  clientOrderId: string;
+  sentAuthToken: string;
+  sentWithCachedToken: boolean;
+  wsFrame: Uint8Array | null;
   sent: boolean;
   finish: (value: BinaryOrderFastResponseDecoded | null) => void;
 };
@@ -354,8 +383,16 @@ type PendingBinaryWsOrderRequest = {
 type PersistentBinaryOrderSocketState = {
   wsUrl: string;
   ws: WebSocket | null;
+  syncedAuthToken: string | null;
   pendingByReqId: Map<number, PendingBinaryWsOrderRequest>;
 };
+
+// Reusable 132-byte Mode A WebSocket packet (4-byte reqId + 128-byte fixed header, 0 JWT bytes)
+// used when `ws.readyState === 1` so bursts avoid allocating a 132B/650B buffer per order.
+const FAST_WS_MODE_A_FRAME_SIZE = 4 + BINARY_ORDER_REQ_HEADER_SIZE;
+const fastWsTxBuffer = new ArrayBuffer(FAST_WS_MODE_A_FRAME_SIZE);
+const fastWsTxPacket = new Uint8Array(fastWsTxBuffer);
+const fastWsTxView = new DataView(fastWsTxBuffer);
 
 let nextBinaryOrderReqId = 1;
 let persistentOrderSocket: PersistentBinaryOrderSocketState | null = null;
@@ -370,10 +407,12 @@ const flushPendingBinaryOrderFrames = (state: PersistentBinaryOrderSocketState) 
   const ws = state.ws;
   if (!ws || ws.readyState !== 1) return;
   for (const entry of state.pendingByReqId.values()) {
-    if (entry.sent) continue;
+    if (entry.sent || !entry.wsFrame) continue;
     try {
+      const frame = entry.wsFrame;
+      entry.wsFrame = null;
       entry.sent = true;
-      ws.send(entry.wsFrame);
+      ws.send(frame);
     } catch {
       state.pendingByReqId.delete(entry.reqId);
       entry.finish(null);
@@ -385,6 +424,7 @@ const failAllPendingBinaryOrderFrames = (state: PersistentBinaryOrderSocketState
   const entries = [...state.pendingByReqId.values()];
   state.pendingByReqId.clear();
   for (const entry of entries) {
+    entry.wsFrame = null;
     entry.finish(null);
   }
 };
@@ -419,10 +459,12 @@ const getOrOpenPersistentBinaryOrderSocket = (
     persistentOrderSocket && persistentOrderSocket.wsUrl === wsUrl
       ? persistentOrderSocket
       : {
-          wsUrl,
-          ws: null,
-          pendingByReqId: new Map(),
-        };
+        wsUrl,
+        ws: null,
+        syncedAuthToken: null,
+        pendingByReqId: new Map(),
+      };
+  state.syncedAuthToken = null;
   persistentOrderSocket = state;
 
   try {
@@ -457,11 +499,31 @@ const getOrOpenPersistentBinaryOrderSocket = (
       ).getUint32(0, true);
       const decoded = decodeBinaryOrderFastResp(rawBytes.subarray(4));
       let matched = state.pendingByReqId.get(respReqId);
+      if (!matched && decoded?.clientOrderId) {
+        const normalizedRespCid = decoded.clientOrderId.trim();
+        for (const candidate of state.pendingByReqId.values()) {
+          if (candidate.clientOrderId && candidate.clientOrderId === normalizedRespCid) {
+            matched = candidate;
+            break;
+          }
+        }
+      }
       if (!matched && state.pendingByReqId.size === 1) {
         matched = state.pendingByReqId.values().next().value;
       }
       if (matched) {
         state.pendingByReqId.delete(matched.reqId);
+        if (decoded) {
+          if (decoded.status === 401) {
+            if (state.syncedAuthToken === matched.sentAuthToken) {
+              state.syncedAuthToken = null;
+            }
+          } else if (!matched.sentWithCachedToken && matched.sentAuthToken) {
+            // Once clientcore accepts a Mode B frame, it caches the JWT on this bridge/session
+            // so subsequent orders can send compact 132-byte Mode A frames.
+            state.syncedAuthToken = matched.sentAuthToken;
+          }
+        }
         matched.finish(decoded);
       }
     };
@@ -469,6 +531,7 @@ const getOrOpenPersistentBinaryOrderSocket = (
     const handleDisconnect = () => {
       if (state.ws === ws) {
         state.ws = null;
+        state.syncedAuthToken = null;
       }
       failAllPendingBinaryOrderFrames(state);
     };
@@ -477,6 +540,7 @@ const getOrOpenPersistentBinaryOrderSocket = (
     return state;
   } catch {
     state.ws = null;
+    state.syncedAuthToken = null;
     failAllPendingBinaryOrderFrames(state);
     return null;
   }
@@ -513,6 +577,7 @@ export function resetBinaryOrderFastLaneSocket(): void {
   if (!persistentOrderSocket) return;
   const current = persistentOrderSocket;
   persistentOrderSocket = null;
+  current.syncedAuthToken = null;
   try {
     current.ws?.close();
   } catch {
@@ -528,28 +593,51 @@ subscribeActiveBrokerSession((event) => {
   prewarmBinaryOrderFastLane();
 });
 
+// Builds a single direct WS frame (`[reqId(4) | header(128) | tokenLen(2)+token]` or 132B Mode A).
+const encodeWsBinaryOrderFrame = (
+  reqId: number,
+  input: BinaryOrderFastRequestInput,
+  tokenBytes: Uint8Array | null,
+): Uint8Array => {
+  const totalLen = tokenBytes
+    ? FAST_WS_MODE_A_FRAME_SIZE + 2 + tokenBytes.byteLength
+    : FAST_WS_MODE_A_FRAME_SIZE;
+  const wsFrame = new Uint8Array(totalLen);
+  const dv = new DataView(wsFrame.buffer, wsFrame.byteOffset, wsFrame.byteLength);
+  dv.setUint32(0, reqId, true);
+  writeBinaryOrderReqHeader(wsFrame, dv, 4, input);
+  if (tokenBytes) {
+    dv.setUint16(FAST_WS_MODE_A_FRAME_SIZE, tokenBytes.byteLength, true);
+    wsFrame.set(tokenBytes, FAST_WS_MODE_A_FRAME_SIZE + 2);
+  }
+  return wsFrame;
+};
+
 // Sends a 0x38 binary payload over the persistent multiplexed WebSocket fast-lane endpoint and awaits the 0x39 reply
 const sendViaWebSocketOnce = (
   wsUrl: string,
-  payload: Uint8Array,
+  input: BinaryOrderFastRequestInput,
+  cleanToken: string,
+  tokenBytes: Uint8Array,
+  forceFullToken: boolean,
   timeoutMs: number,
   signal?: AbortSignal,
-): Promise<BinaryOrderFastResponseDecoded | null> =>
+): Promise<{ resp: BinaryOrderFastResponseDecoded | null; usedModeA: boolean }> =>
   new Promise((resolve) => {
     if (signal?.aborted) {
-      resolve(null);
+      resolve({ resp: null, usedModeA: false });
       return;
     }
     const state = getOrOpenPersistentBinaryOrderSocket(wsUrl);
     if (!state) {
-      resolve(null);
+      resolve({ resp: null, usedModeA: false });
       return;
     }
 
     const reqId = allocateBinaryOrderReqId();
-    const wsFrame = new Uint8Array(4 + payload.byteLength);
-    new DataView(wsFrame.buffer, wsFrame.byteOffset, 4).setUint32(0, reqId, true);
-    wsFrame.set(payload, 4);
+    const useModeA =
+      !forceFullToken && Boolean(cleanToken) && state.syncedAuthToken === cleanToken;
+    const isWsOpen = Boolean(state.ws && state.ws.readyState === 1);
 
     let settled = false;
     const finish = (value: BinaryOrderFastResponseDecoded | null) => {
@@ -558,7 +646,7 @@ const sendViaWebSocketOnce = (
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
       state.pendingByReqId.delete(reqId);
-      resolve(value);
+      resolve({ resp: value, usedModeA: useModeA });
     };
     const onAbort = () => finish(null);
     const timer = setTimeout(() => finish(null), timeoutMs);
@@ -566,14 +654,32 @@ const sendViaWebSocketOnce = (
 
     const entry: PendingBinaryWsOrderRequest = {
       reqId,
-      wsFrame,
+      clientOrderId: (input.clientOrderId ?? '').trim(),
+      sentAuthToken: cleanToken,
+      sentWithCachedToken: useModeA,
+      wsFrame:
+        isWsOpen && useModeA
+          ? null
+          : encodeWsBinaryOrderFrame(reqId, input, useModeA ? null : tokenBytes),
       sent: false,
       finish,
     };
     state.pendingByReqId.set(reqId, entry);
 
-    if (state.ws && state.ws.readyState === 1) {
-      flushPendingBinaryOrderFrames(state);
+    if (isWsOpen && state.ws) {
+      if (useModeA) {
+        try {
+          fastWsTxView.setUint32(0, reqId, true);
+          writeBinaryOrderReqHeader(fastWsTxPacket, fastWsTxView, 4, input);
+          entry.sent = true;
+          state.ws.send(fastWsTxPacket);
+        } catch {
+          state.pendingByReqId.delete(reqId);
+          finish(null);
+        }
+      } else {
+        flushPendingBinaryOrderFrames(state);
+      }
     }
   });
 
@@ -614,22 +720,43 @@ export async function executeBinaryOrderFast(
     return null;
   }
 
-  // Encode the 0x38 binary request frame
-  const reqBytes = encodeBinaryOrderFastReq(input, capture.credentials.accessToken);
+  const { cleanToken, tokenBytes } = getCachedTokenUtf8(capture.credentials.accessToken);
   const timeoutMs = options?.timeoutMs ?? 15_000;
 
-  // Attempt the persistent multiplexed WebSocket fast-lane first
-  const wsResp = await sendViaWebSocketOnce(
-    `${wsOrigin}/__rtx5_binary_order_ws`,
-    reqBytes,
+  // Attempt the persistent multiplexed WebSocket fast-lane first (Mode A 132B after JWT cache sync).
+  const wsUrl = `${wsOrigin}/__rtx5_binary_order_ws`;
+  let wsAttempt = await sendViaWebSocketOnce(
+    wsUrl,
+    input,
+    cleanToken,
+    tokenBytes,
+    false,
     timeoutMs,
     options?.signal,
   );
+  if (
+    wsAttempt.usedModeA &&
+    wsAttempt.resp &&
+    wsAttempt.resp.status === 401
+  ) {
+    // If clientcore cleared its cached token (e.g. reconnect/restart), retry once with full Mode B frame.
+    wsAttempt = await sendViaWebSocketOnce(
+      wsUrl,
+      input,
+      cleanToken,
+      tokenBytes,
+      true,
+      timeoutMs,
+      options?.signal,
+    );
+  }
+  const wsResp = wsAttempt.resp;
   if (wsResp && wsResp.status !== 0 && wsResp.status !== 502 && wsResp.status !== 504) {
     return wsResp;
   }
 
   // Fallback to HTTP POST /__rtx5_binary_order (preferring dedicated fast-order port 18414 when available)
+  const reqBytes = encodeBinaryOrderFastReq(input, capture.credentials.accessToken);
   const fallbackOrigins = dedicatedFastHttpOrigin
     ? [dedicatedFastHttpOrigin, httpOrigin]
     : [httpOrigin];
@@ -679,165 +806,170 @@ export async function executeBinaryOrderFast(
   return null;
 }
 
+export type BinaryOrderHttpResponseOptions = {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  expectedModifyEcho?: {
+    price_sl?: number | null;
+    price_tp?: number | null;
+  };
+};
+
+/** Maps a decoded `0x39` binary response directly into the JSON body shape expected by REST callers. */
+export function buildBinaryOrderResponseBody(
+  resp: BinaryOrderFastResponseDecoded,
+  input: BinaryOrderFastRequestInput,
+  options?: Pick<BinaryOrderHttpResponseOptions, 'expectedModifyEcho'>,
+): Record<string, unknown> {
+  // Map the decoded 0x39 binary response into the JSON body shape expected by REST callers
+  if (resp.status >= 400) {
+    // Error envelope (`{"error":"<CODE>","code":"<CODE>","message":"..."}`)
+    return {
+      error: resp.errorCode || 'ORDER_REJECTED',
+      code: resp.errorCode || 'ORDER_REJECTED',
+      message: resp.message || resp.errorCode || 'Order rejected by trading server.',
+    };
+  }
+  if (resp.status === 202) {
+    // Asynchronous 202 accepted envelope
+    return {
+      status: 'order_accepted',
+      client_order_id: resp.clientOrderId || input.clientOrderId || '',
+      order_ticket: resp.orderTicket || 0,
+      ticket: resp.positionTicket || resp.orderTicket || Number(input.ticket) || 0,
+    };
+  }
+  // Synchronous 200/201 fill or mutation confirmation per action type
+  switch (input.action) {
+    case BIN_ACTION_PLACE_MARKET: {
+      const posTicket = resp.positionTicket || resp.orderTicket;
+      const side = input.side === BIN_SIDE_SELL ? 'sell' : 'buy';
+      return {
+        status: 'filled',
+        action: 'opened',
+        side,
+        symbol: resp.symbol || input.symbol || '',
+        order_ticket: resp.orderTicket || posTicket,
+        position_ticket: posTicket,
+        deal_ticket: resp.dealTicket || 0,
+        ticket: posTicket,
+        price: resp.fillPrice,
+        price_open: resp.fillPrice,
+        open_price: resp.fillPrice,
+        volume: resp.volume || Number(input.volume) || 0,
+        ...(resp.sl > 0 ? { sl: resp.sl, price_sl: resp.sl } : {}),
+        ...(resp.tp > 0 ? { tp: resp.tp, price_tp: resp.tp } : {}),
+        client_order_id: resp.clientOrderId || input.clientOrderId || '',
+      };
+    }
+    case BIN_ACTION_CLOSE_POSITION: {
+      const isPartial = ((input.flags ?? 0) & BIN_FLAG_PARTIAL_CLOSE) !== 0;
+      return {
+        status: isPartial ? 'partial_closed' : 'closed',
+        ticket: resp.positionTicket || Number(input.ticket) || 0,
+        order_ticket: String(resp.orderTicket || resp.dealTicket || input.ticket || '0'),
+        deal_ticket: String(resp.dealTicket || resp.orderTicket || '0'),
+        price: resp.fillPrice,
+        close_price: resp.fillPrice,
+        volume: resp.volume || Number(input.volume) || 0,
+        profit: resp.profit,
+        client_order_id: resp.clientOrderId || input.clientOrderId || '',
+      };
+    }
+    case BIN_ACTION_MODIFY_POSITION: {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const echo = options?.expectedModifyEcho;
+      const slEcho =
+        echo && Object.prototype.hasOwnProperty.call(echo, 'price_sl')
+          ? echo.price_sl === 0 || echo.price_sl === null
+            ? null
+            : echo.price_sl
+          : resp.sl > 0
+            ? resp.sl
+            : null;
+      const tpEcho =
+        echo && Object.prototype.hasOwnProperty.call(echo, 'price_tp')
+          ? echo.price_tp === 0 || echo.price_tp === null
+            ? null
+            : echo.price_tp
+          : resp.tp > 0
+            ? resp.tp
+            : null;
+      return {
+        ticket: Number(input.ticket) || resp.positionTicket || 0,
+        symbol: resp.symbol || input.symbol || '',
+        status: 'modified',
+        time: nowSec,
+        sl: slEcho,
+        price_sl: slEcho,
+        tp: tpEcho,
+        price_tp: tpEcho,
+      };
+    }
+    case BIN_ACTION_PLACE_PENDING: {
+      const ordTicket = resp.orderTicket || resp.positionTicket;
+      const entryPrice = resp.fillPrice || Number(input.price) || 0;
+      return {
+        status: 'pending',
+        side: input.side === BIN_SIDE_SELL ? 'sell' : 'buy',
+        ticket: ordTicket,
+        order_ticket: ordTicket,
+        symbol: resp.symbol || input.symbol || '',
+        price: entryPrice,
+        price_open: entryPrice,
+        volume: resp.volume || Number(input.volume) || 0,
+        ...(resp.sl > 0 ? { sl: resp.sl, price_sl: resp.sl } : {}),
+        ...(resp.tp > 0 ? { tp: resp.tp, price_tp: resp.tp } : {}),
+        client_order_id: resp.clientOrderId || input.clientOrderId || '',
+      };
+    }
+    case BIN_ACTION_MODIFY_PENDING:
+      return {
+        ticket: Number(input.ticket) || resp.orderTicket || 0,
+        status: 'modified',
+        time: Math.floor(Date.now() / 1000),
+      };
+    case BIN_ACTION_CANCEL_PENDING:
+      return {
+        ticket: Number(input.ticket) || resp.orderTicket || 0,
+        status: 'cancelled',
+        time: Math.floor(Date.now() / 1000),
+      };
+    default:
+      return { status: 'ok' };
+  }
+}
+
+/**
+ * Maps a `0x39` status code to the HTTP status expected by mobile REST callers.
+ */
+export const resolveBinaryOrderHttpStatus = (respStatus: number): number =>
+  respStatus >= 200 && respStatus < 300 && respStatus !== 202
+    ? 200
+    : respStatus >= 200 && respStatus <= 599
+      ? respStatus
+      : 200;
+
 /**
  * Wraps `executeBinaryOrderFast` as a standard HTTP `Response` object with the
  * exact JSON payload expected by the mobile order/position callers.
  */
 export async function executeBinaryOrderAsHttpResponse(
   input: BinaryOrderFastRequestInput,
-  options?: {
-    signal?: AbortSignal;
-    timeoutMs?: number;
-    expectedModifyEcho?: {
-      price_sl?: number | null;
-      price_tp?: number | null;
-    };
-  },
+  options?: BinaryOrderHttpResponseOptions,
 ): Promise<Response | null> {
   // Execute the binary order and return null if the fast-lane is not active
   const resp = await executeBinaryOrderFast(input, options);
   if (!resp) return null;
 
-  // Map the decoded 0x39 binary response into the JSON body shape expected by REST callers
-  let bodyObj: Record<string, unknown>;
-  if (resp.status >= 400) {
-    // Error envelope (`{"error":"<CODE>","code":"<CODE>","message":"..."}`)
-    bodyObj = {
-      error: resp.errorCode || 'ORDER_REJECTED',
-      code: resp.errorCode || 'ORDER_REJECTED',
-      message: resp.message || resp.errorCode || 'Order rejected by trading server.',
-    };
-  } else if (resp.status === 202) {
-    // Asynchronous 202 accepted envelope
-    bodyObj = {
-      status: 'order_accepted',
-      client_order_id: resp.clientOrderId || input.clientOrderId || '',
-      order_ticket: resp.orderTicket || 0,
-      ticket: resp.positionTicket || resp.orderTicket || Number(input.ticket) || 0,
-    };
-  } else {
-    // Synchronous 200/201 fill or mutation confirmation per action type
-    switch (input.action) {
-      case BIN_ACTION_PLACE_MARKET: {
-        const posTicket = resp.positionTicket || resp.orderTicket;
-        const side = input.side === BIN_SIDE_SELL ? 'sell' : 'buy';
-        bodyObj = {
-          status: 'filled',
-          action: 'opened',
-          side,
-          symbol: resp.symbol || input.symbol || '',
-          order_ticket: resp.orderTicket || posTicket,
-          position_ticket: posTicket,
-          deal_ticket: resp.dealTicket || 0,
-          ticket: posTicket,
-          price: resp.fillPrice,
-          price_open: resp.fillPrice,
-          open_price: resp.fillPrice,
-          volume: resp.volume || Number(input.volume) || 0,
-          ...(resp.sl > 0 ? { sl: resp.sl, price_sl: resp.sl } : {}),
-          ...(resp.tp > 0 ? { tp: resp.tp, price_tp: resp.tp } : {}),
-          client_order_id: resp.clientOrderId || input.clientOrderId || '',
-        };
-        break;
-      }
-      case BIN_ACTION_CLOSE_POSITION: {
-        const isPartial = ((input.flags ?? 0) & BIN_FLAG_PARTIAL_CLOSE) !== 0;
-        bodyObj = {
-          status: isPartial ? 'partial_closed' : 'closed',
-          ticket: resp.positionTicket || Number(input.ticket) || 0,
-          order_ticket: String(resp.orderTicket || resp.dealTicket || input.ticket || '0'),
-          deal_ticket: String(resp.dealTicket || resp.orderTicket || '0'),
-          price: resp.fillPrice,
-          close_price: resp.fillPrice,
-          volume: resp.volume || Number(input.volume) || 0,
-          profit: resp.profit,
-          client_order_id: resp.clientOrderId || input.clientOrderId || '',
-        };
-        break;
-      }
-      case BIN_ACTION_MODIFY_POSITION: {
-        const nowSec = Math.floor(Date.now() / 1000);
-        const echo = options?.expectedModifyEcho;
-        const slEcho =
-          echo && Object.prototype.hasOwnProperty.call(echo, 'price_sl')
-            ? echo.price_sl === 0 || echo.price_sl === null
-              ? null
-              : echo.price_sl
-            : resp.sl > 0
-              ? resp.sl
-              : null;
-        const tpEcho =
-          echo && Object.prototype.hasOwnProperty.call(echo, 'price_tp')
-            ? echo.price_tp === 0 || echo.price_tp === null
-              ? null
-              : echo.price_tp
-            : resp.tp > 0
-              ? resp.tp
-              : null;
-        bodyObj = {
-          ticket: Number(input.ticket) || resp.positionTicket || 0,
-          symbol: resp.symbol || input.symbol || '',
-          status: 'modified',
-          time: nowSec,
-          sl: slEcho,
-          price_sl: slEcho,
-          tp: tpEcho,
-          price_tp: tpEcho,
-        };
-        break;
-      }
-      case BIN_ACTION_PLACE_PENDING: {
-        const ordTicket = resp.orderTicket || resp.positionTicket;
-        const entryPrice = resp.fillPrice || Number(input.price) || 0;
-        bodyObj = {
-          status: 'pending',
-          side: input.side === BIN_SIDE_SELL ? 'sell' : 'buy',
-          ticket: ordTicket,
-          order_ticket: ordTicket,
-          symbol: resp.symbol || input.symbol || '',
-          price: entryPrice,
-          price_open: entryPrice,
-          volume: resp.volume || Number(input.volume) || 0,
-          ...(resp.sl > 0 ? { sl: resp.sl, price_sl: resp.sl } : {}),
-          ...(resp.tp > 0 ? { tp: resp.tp, price_tp: resp.tp } : {}),
-          client_order_id: resp.clientOrderId || input.clientOrderId || '',
-        };
-        break;
-      }
-      case BIN_ACTION_MODIFY_PENDING: {
-        bodyObj = {
-          ticket: Number(input.ticket) || resp.orderTicket || 0,
-          status: 'modified',
-          time: Math.floor(Date.now() / 1000),
-        };
-        break;
-      }
-      case BIN_ACTION_CANCEL_PENDING: {
-        bodyObj = {
-          ticket: Number(input.ticket) || resp.orderTicket || 0,
-          status: 'cancelled',
-          time: Math.floor(Date.now() / 1000),
-        };
-        break;
-      }
-      default:
-        bodyObj = { status: 'ok' };
-    }
-  }
-
-  // Synthesize and return an HTTP Response with diagnostic timing headers
-  const httpStatus =
-    resp.status >= 200 && resp.status < 300 && resp.status !== 202
-      ? 200
-      : resp.status >= 200 && resp.status <= 599
-        ? resp.status
-        : 200;
+  const bodyObj = buildBinaryOrderResponseBody(resp, input, options);
+  const httpStatus = resolveBinaryOrderHttpStatus(resp.status);
   return new Response(JSON.stringify(bodyObj), {
     status: httpStatus,
     headers: {
       'Content-Type': 'application/json',
       'X-RTX5-Transport': 'binary-tcp-0x38-0x39',
-      'Server-Timing': `rtx5_bin;dur=${(resp.execMicros / 1000).toFixed(2)}`,
+      'Server-Timing': `rtx5_bin;dur=${Number((resp.execMicros / 1000).toFixed(3))}`,
     },
   });
 }

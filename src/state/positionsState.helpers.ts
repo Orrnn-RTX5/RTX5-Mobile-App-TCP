@@ -182,7 +182,7 @@ function isRenderablePosition(position: PositionItem): boolean {
 }
 
 // Performs a shallow `Object.is` property comparison between two `PositionItem` objects.
-const arePositionItemsShallowEqual = (a: PositionItem, b: PositionItem): boolean => {
+export const arePositionItemsShallowEqual = (a: PositionItem, b: PositionItem): boolean => {
   if (a === b) {
     return true;
   }

@@ -19,9 +19,9 @@ if (state.issues.length) {
 ensureLocalProperties(projectRoot, state.sdk.path);
 
 const env = buildAndroidEnv(process.env, state);
-const expoArgs = ['expo', 'run:android', ...process.argv.slice(2)];
-const command = process.platform === 'win32' ? 'npx.cmd' : 'npx';
-const child = spawn(command, expoArgs, {
+const expoCliPath = path.join(path.dirname(require.resolve('expo/package.json')), 'bin', 'cli');
+const expoArgs = [expoCliPath, 'run:android', ...process.argv.slice(2)];
+const child = spawn(process.execPath, expoArgs, {
   cwd: projectRoot,
   env,
   stdio: 'inherit',

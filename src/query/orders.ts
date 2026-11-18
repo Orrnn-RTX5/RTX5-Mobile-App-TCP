@@ -33,7 +33,13 @@
 // Import React hooks for stable callbacks and subscribing to external in-flight order stores.
 import { useCallback, useSyncExternalStore } from 'react';
 // Import in-flight market order tracker to read which sides (`buy`/`sell`) are currently pending for a symbol.
-import { isMarketOrderPending, marketOrderRequests } from '../api/orders/marketOrderInFlight';
+import {
+  hasPendingMarketOrders,
+  isMarketOrderBurstActive,
+  isMarketOrderPending,
+  marketOrderRequests,
+} from '../api/orders/marketOrderInFlight';
+import { hasProtectedPositionsMutation } from '../state/positionsMutationBarrier';
 // Import TanStack Query hooks and types.
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 // Import order API methods and request/response DTO types.
@@ -73,7 +79,11 @@ export function usePendingMarketOrderSides(symbol: string): number {
 }
 
 // Module-level coalesced scheduler for post-order summary and transaction cache invalidations.
-const placeOrderCacheRefreshScheduler = createCoalescedSessionRefreshScheduler();
+// Defer while a multi-order burst is still active so background GETs do not starve pending orders.
+const placeOrderCacheRefreshScheduler = createCoalescedSessionRefreshScheduler(75, {
+  shouldDefer: () => isMarketOrderBurstActive() || hasPendingMarketOrders() || hasProtectedPositionsMutation(),
+  subscribeWakeup: marketOrderRequests.subscribe,
+});
 
 /** Shared post-execution refresh; never holds up the order request or receipt. */
 export function scheduleMarketOrderSummaryRefresh(queryClient: QueryClient, cacheNamespace: string): void {

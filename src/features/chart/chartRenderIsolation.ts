@@ -21,30 +21,23 @@ import type { PositionItem } from '../../domain/tradingModels';
 import type { ChartOverlayCandle } from './chartOverlays';
 
 /**
- * Live position pushes replace currentPrice/P&L on every tick. Those fields do
- * not change chart-line geometry, so they must not wake the full Chart screen.
+ * Live position pushes replace currentPrice/P&L on every tick. Those fields (and
+ * internal convergence timestamps) do not change chart-line geometry, so they
+ * must not wake the full Chart screen.
  */
 export const buildChartPositionStructuralSignature = (
   positions: readonly PositionItem[],
-// One small list per position with the fields that change how its lines look: id, symbol, side
-// (buy/sell), size, open price, swap (overnight fee), commission, open time, SL and TP (stop loss
-// and take profit), and the app's own create/change times. Written as JSON text.
-): string => JSON.stringify(
-  positions.map((position) => [
-    position.id,
-    position.symbol,
-    position.side,
-    position.volume,
-    position.openPrice,
-    position.swap,
-    position.commission ?? null,
-    position.openTime,
-    position.sl ?? null,
-    position.tp ?? null,
-    position.clientCreatedAt ?? null,
-    position.clientModifiedAt ?? null,
-  ]),
-);
+): string => {
+  let signature = `${positions.length}\u001e`;
+  for (let index = 0; index < positions.length; index += 1) {
+    const position = positions[index];
+    signature +=
+      `${position.id}\u001f${position.symbol}\u001f${position.side}\u001f${position.volume}\u001f` +
+      `${position.openPrice}\u001f${position.swap}\u001f${position.commission ?? 'n'}\u001f` +
+      `${position.openTime}\u001f${position.sl ?? 'n'}\u001f${position.tp ?? 'n'}\u001e`;
+  }
+  return signature;
+};
 
 /**
  * Closed-trade marker placement uses candle times only. Hashing that structure

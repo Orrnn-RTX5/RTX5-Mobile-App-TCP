@@ -38,8 +38,10 @@ import { showTradePositionAction, hideTradePositionActionHost } from '../trade/t
 import { getActiveSltpUnavailableMessage, isExistingPositionModifyBackendLocked } from '../trade/tradeBackendCapabilities';
 import { resolveSessionQuoteActionAvailability, quoteActionBlockMessage } from '../../market/quoteIntegrity';
 import { buildChartMarketOrderPayload } from './chartTradeActions';
-import { createPositionActionGate, formatPositionLots, positionProfitDisplay, reverseConfirmedPosition,
-  validatePositionIntent, validatePositionLevelIntent, positionControlKey, type ChartPositionScope, type ChartPositionAction } from './chartPositionControls';
+import {
+  createPositionActionGate, formatPositionLots, positionProfitDisplay, reverseConfirmedPosition,
+  validatePositionIntent, validatePositionLevelIntent, positionControlKey, type ChartPositionScope, type ChartPositionAction
+} from './chartPositionControls';
 import { formatLivePositionPnl } from '../trade/livePositionMetrics';
 import { getModifyPositionTicketState, subscribeModifyPositionTicket } from '../trade/modifyPositionCoordinator';
 import { normalizeChartOverlaySymbol } from './chartOverlays/symbolUtils';
@@ -102,53 +104,67 @@ export function useChartPositionControls(inputs: Inputs) {
   useEffect(() => {
     // The chart is hidden: no updates needed.
     if (!inputs.active) return;
+    const matchingPositions = (inputs.positions ?? []).filter(
+      row => normalizeChartOverlaySymbol(row.symbol) === normalizeChartOverlaySymbol(inputs.scope.symbol),
+    );
+    const initialScripts: string[] = [];
     // For each open position of this chart's symbol, set up two listeners.
-    const subscriptions = (inputs.positions ?? []).filter(row => normalizeChartOverlaySymbol(row.symbol) === normalizeChartOverlaySymbol(inputs.scope.symbol))
-      .map(position => {
-        // Sends the SL/TP edit state of this position to the WebView.
-        const publish = () => {
-          const owner = latest.current;
-          // Skip when the chart changed, is hidden, or another account is now logged in.
-          if (JSON.stringify(owner.scope) !== scopeKey || !owner.active
-            || captureActiveBrokerSession()?.session.cacheNamespace !== owner.scope.sessionScope) return;
-          // Read the SL/TP edit state: still running, or finished with an error.
-          const state = getModifyPositionTicketState(position.id);
-          const pending = state.mutationInFlight || state.phase === 'pending' || state.phase === 'reconciling';
-          const error = state.lastResult?.error;
-          // Error text for the user: the broker's error, or a note that the change was not
-          // confirmed.
-          const message = error ? classifyTradingError(error, { action: 'modify-position' }).message
-            : ['unknown','changed_elsewhere','position_unavailable','rate_limited'].includes(state.phase)
-              ? 'SL/TP was not confirmed. The latest broker levels were retained.' : undefined;
-          // Call the WebView's update function with: pending, success or error, plus the message.
-          owner.inject(`if(typeof updatePositionControlState==='function')updatePositionControlState(${JSON.stringify({
-            ...owner.scope, positionId:position.id, symbol:position.symbol,
-            positionKey:positionControlKey(owner.scope.sessionScope, position.id, position.symbol),
-            source:'modification', state:pending ? 'pending' : state.phase === 'saved' || state.phase === 'idle' ? 'success' : 'error', message,
-          })});true;`);
-        };
-        // Run the function above every time the SL/TP edit state of this position changes.
-        const unsubscribe = subscribeModifyPositionTicket(position.id, publish);
-        // Sends "pending" or "success" for close / add / reverse actions run through the gate.
-        const publishTradeState = () => {
-          const owner = latest.current;
-          // Skip when the chart is hidden, changed, or another account is now logged in.
-          if (!owner.active || JSON.stringify(owner.scope) !== scopeKey
-            || captureActiveBrokerSession()?.session.cacheNamespace !== owner.scope.sessionScope) return;
-          const key = positionControlKey(owner.scope.sessionScope, position.id, position.symbol);
-          owner.inject(`if(typeof updatePositionControlState==='function')updatePositionControlState(${JSON.stringify({
-            ...owner.scope, positionId:position.id, symbol:position.symbol, positionKey:key,
-            source:'position-mutation', state:gate.isBusy(key) ? 'pending' : 'success',
-          })});true;`);
-        };
-        // Run it every time the gate starts or ends an action for this position.
-        const unsubscribeGate = gate.subscribe(positionControlKey(inputs.scope.sessionScope, position.id, position.symbol), publishTradeState);
-        // Send both states once now, so the WebView starts correct.
-        publish();
-        publishTradeState();
-        // Stop both listeners for this position on cleanup.
-        return () => { unsubscribe(); unsubscribeGate(); };
-      });
+    const subscriptions = matchingPositions.map(position => {
+      const buildModificationScript = (): string | null => {
+        const owner = latest.current;
+        // Skip when the chart changed, is hidden, or another account is now logged in.
+        if (JSON.stringify(owner.scope) !== scopeKey || !owner.active
+          || captureActiveBrokerSession()?.session.cacheNamespace !== owner.scope.sessionScope) return null;
+        // Read the SL/TP edit state: still running, or finished with an error.
+        const state = getModifyPositionTicketState(position.id);
+        const pending = state.mutationInFlight || state.phase === 'pending' || state.phase === 'reconciling';
+        const error = state.lastResult?.error;
+        // Error text for the user: the broker's error, or a note that the change was not
+        // confirmed.
+        const message = error ? classifyTradingError(error, { action: 'modify-position' }).message
+          : ['unknown', 'changed_elsewhere', 'position_unavailable', 'rate_limited'].includes(state.phase)
+            ? 'SL/TP was not confirmed. The latest broker levels were retained.' : undefined;
+        return `if(typeof updatePositionControlState==='function')updatePositionControlState(${JSON.stringify({
+          ...owner.scope, positionId: position.id, symbol: position.symbol,
+          positionKey: positionControlKey(owner.scope.sessionScope, position.id, position.symbol),
+          source: 'modification', state: pending ? 'pending' : state.phase === 'saved' || state.phase === 'idle' ? 'success' : 'error', message,
+        })});`;
+      };
+      const publish = () => {
+        const script = buildModificationScript();
+        if (script) latest.current.inject(`${script}true;`);
+      };
+      // Run the function above every time the SL/TP edit state of this position changes.
+      const unsubscribe = subscribeModifyPositionTicket(position.id, publish);
+      const buildTradeStateScript = (): string | null => {
+        const owner = latest.current;
+        // Skip when the chart is hidden, changed, or another account is now logged in.
+        if (!owner.active || JSON.stringify(owner.scope) !== scopeKey
+          || captureActiveBrokerSession()?.session.cacheNamespace !== owner.scope.sessionScope) return null;
+        const key = positionControlKey(owner.scope.sessionScope, position.id, position.symbol);
+        return `if(typeof updatePositionControlState==='function')updatePositionControlState(${JSON.stringify({
+          ...owner.scope, positionId: position.id, symbol: position.symbol, positionKey: key,
+          source: 'position-mutation', state: gate.isBusy(key) ? 'pending' : 'success',
+        })});`;
+      };
+      const publishTradeState = () => {
+        const script = buildTradeStateScript();
+        if (script) latest.current.inject(`${script}true;`);
+      };
+      // Run it every time the gate starts or ends an action for this position.
+      const unsubscribeGate = gate.subscribe(positionControlKey(inputs.scope.sessionScope, position.id, position.symbol), publishTradeState);
+      // Batch initial per-position control updates into one WebView bridge call so adding a trade
+      // with 50-150 open positions does not fire 100-300 synchronous `injectJavaScript` crossings.
+      const initialMod = buildModificationScript();
+      if (initialMod) initialScripts.push(initialMod);
+      const initialTrade = buildTradeStateScript();
+      if (initialTrade) initialScripts.push(initialTrade);
+      // Stop both listeners for this position on cleanup.
+      return () => { unsubscribe(); unsubscribeGate(); };
+    });
+    if (initialScripts.length > 0) {
+      latest.current.inject(`${initialScripts.join('\n')}\ntrue;`);
+    }
     // Clean up all listeners when the chart, the position list or "active" changes.
     return () => subscriptions.forEach(unsubscribe => unsubscribe());
   }, [scopeKey, ticketSignature, inputs.active]);
@@ -166,8 +182,9 @@ export function useChartPositionControls(inputs: Inputs) {
     // The same request was already handled, or this position already has an action running:
     // tell the WebView with an error state and stop.
     if (!gate.claim(intent)) {
-      owner.inject(`if(typeof updatePositionControlState==='function')updatePositionControlState(${JSON.stringify({ ...intent,
-        state:'error', message:'This position already has a pending action, or this request has already been handled.',
+      owner.inject(`if(typeof updatePositionControlState==='function')updatePositionControlState(${JSON.stringify({
+        ...intent,
+        state: 'error', message: 'This position already has a pending action, or this request has already been handled.',
       })});true;`);
       return;
     }
@@ -200,8 +217,8 @@ export function useChartPositionControls(inputs: Inputs) {
       const replacementFailure = error && typeof error === 'object' && 'replacementFailure' in error
         ? (error as { replacementFailure: unknown }).replacementFailure : undefined;
       const result = replacementFailure !== undefined ? {
-        title:'Replacement Order Failed',
-        message:`Position closed, but the replacement order failed: ${classifyTradingError(replacementFailure, { action:'place-order' }).message}`,
+        title: 'Replacement Order Failed',
+        message: `Position closed, but the replacement order failed: ${classifyTradingError(replacementFailure, { action: 'place-order' }).message}`,
       } : error instanceof Error ? { title: 'Position Action', message: error.message }
         : classifyTradingError(error, { action: 'place-order' });
       status('error', result.message);
@@ -321,46 +338,50 @@ export function useChartPositionControls(inputs: Inputs) {
     // A direct action button was tapped: run it now.
     if (intent.action !== 'details') { confirm(intent.action); return; }
     // "details": open a menu (action sheet) with all actions for the selected position.
-    const openDetails = () => { try {
-      const position = resolve();
-      // Work out why buttons must be disabled: read-only account, no usable price, SL/TP not
-      // possible, or a volume the broker would not accept.
-      const availability = resolveSessionQuoteActionAvailability(owner.quote);
-      const tradingReason = isActiveSessionInvestorReadOnly() ? INVESTOR_READ_ONLY_MESSAGE
-        : !availability.allowed ? quoteActionBlockMessage(availability) : undefined;
-      const modifyDisabled = tradingReason || modifyReason();
-      const addDisabled = tradingReason || volumeError(position.volume, owner.volumeBounds);
-      // Add the P/L to the title only when it is an estimate (normally it is the server value).
-      const profit = positionProfitDisplay(position, owner.quote);
-      const estimateDetails = profit.estimated && profit.value !== null
-        ? ` · Estimated P/L ${formatLivePositionPnl(profit.value)} ${owner.currency || '(currency unavailable)'}` : '';
-      // Builds one menu row. A disabled row shows the reason under its label. Close is shown in
-      // red.
-      const row = (action: ChartPositionAction, label: string, disabledReason?: string, subtitle?: string): ActionSheetConfig['actions'][number] => ({
-        label, disabled: Boolean(disabledReason), subtitle: disabledReason || subtitle,
-        danger: action === 'close', onPress: () => confirm(action),
-      });
-      // Show the menu: title with symbol, side, lots and ticket; rows for take profit, stop loss,
-      // close, share, add and reverse. The chosen action runs after the menu has closed.
-      useUIState.getState().showChartActionSheet({
-        title: `Position actions · ${position.symbol} · ${position.side.toUpperCase()} ${formatPositionLots(position.volume, owner.volumeBounds.stepVolume)} · ${position.id}${estimateDetails}`,
-        detent: 'adaptive', runActionAfterClose: true,
-        actions: [row('tp', 'Take profit', modifyDisabled, position.tp ? position.tp.toFixed(owner.priceDigits) : 'Add take profit'),
+    const openDetails = () => {
+      try {
+        const position = resolve();
+        // Work out why buttons must be disabled: read-only account, no usable price, SL/TP not
+        // possible, or a volume the broker would not accept.
+        const availability = resolveSessionQuoteActionAvailability(owner.quote);
+        const tradingReason = isActiveSessionInvestorReadOnly() ? INVESTOR_READ_ONLY_MESSAGE
+          : !availability.allowed ? quoteActionBlockMessage(availability) : undefined;
+        const modifyDisabled = tradingReason || modifyReason();
+        const addDisabled = tradingReason || volumeError(position.volume, owner.volumeBounds);
+        // Add the P/L to the title only when it is an estimate (normally it is the server value).
+        const profit = positionProfitDisplay(position, owner.quote);
+        const estimateDetails = profit.estimated && profit.value !== null
+          ? ` · Estimated P/L ${formatLivePositionPnl(profit.value)} ${owner.currency || '(currency unavailable)'}` : '';
+        // Builds one menu row. A disabled row shows the reason under its label. Close is shown in
+        // red.
+        const row = (action: ChartPositionAction, label: string, disabledReason?: string, subtitle?: string): ActionSheetConfig['actions'][number] => ({
+          label, disabled: Boolean(disabledReason), subtitle: disabledReason || subtitle,
+          danger: action === 'close', onPress: () => confirm(action),
+        });
+        // Show the menu: title with symbol, side, lots and ticket; rows for take profit, stop loss,
+        // close, share, add and reverse. The chosen action runs after the menu has closed.
+        useUIState.getState().showChartActionSheet({
+          title: `Position actions · ${position.symbol} · ${position.side.toUpperCase()} ${formatPositionLots(position.volume, owner.volumeBounds.stepVolume)} · ${position.id}${estimateDetails}`,
+          detent: 'adaptive', runActionAfterClose: true,
+          actions: [row('tp', 'Take profit', modifyDisabled, position.tp ? position.tp.toFixed(owner.priceDigits) : 'Add take profit'),
           row('sl', 'Stop loss', modifyDisabled, position.sl ? position.sl.toFixed(owner.priceDigits) : 'Add stop loss'),
           row('close', 'Close position', tradingReason), row('share', 'Share position'),
           row('add', 'Add same volume', addDisabled, 'Submit one additional market order'),
           row('reverse', 'Reverse position', addDisabled, 'Confirmed close, then opposite market order')],
-      });
-      // The menu opened: mark the request as done in the WebView.
-      status('success');
-    } catch (error) { report(error); } };
+        });
+        // The menu opened: mark the request as done in the WebView.
+        status('success');
+      } catch (error) { report(error); }
+    };
     // Several positions share one line on the chart: first show a list to pick one.
     if (intent.groupPositionIds && intent.groupPositionIds.length > 1) {
       const positions = usePositionsState.getState().positions;
       const group = intent.groupPositionIds.map(id => positions.find(position => position.id === id));
       // If any position in the group closed or changed, ask the user to open the group again.
-      if (group.some(position => !position || !validatePositionIntent({ ...intent, positionId: position.id,
-        symbol: position.symbol, positionKey: positionControlKey(intent.sessionScope, position.id, position.symbol) }, owner.scope, positions))) {
+      if (group.some(position => !position || !validatePositionIntent({
+        ...intent, positionId: position.id,
+        symbol: position.symbol, positionKey: positionControlKey(intent.sessionScope, position.id, position.symbol)
+      }, owner.scope, positions))) {
         report(new Error('The position group changed. Open it again.')); return;
       }
       // Show a searchable list: one row per position with side, lots, P/L, ticket and entry price.
@@ -368,14 +389,16 @@ export function useChartPositionControls(inputs: Inputs) {
         title: `${owner.scope.symbol} · Open positions`, detent: 'adaptive', searchable: true, runActionAfterClose: true,
         actions: group.map(position => {
           const row = position!; const profit = positionProfitDisplay(row, latest.current.quote);
-          return { label: `${row.side.toUpperCase()} ${formatPositionLots(row.volume, owner.volumeBounds.stepVolume)} · ${profit.estimated ? '≈' : ''}${profit.value === null ? '—' : formatLivePositionPnl(profit.value)} ${owner.currency || ''}`,
+          return {
+            label: `${row.side.toUpperCase()} ${formatPositionLots(row.volume, owner.volumeBounds.stepVolume)} · ${profit.estimated ? '≈' : ''}${profit.value === null ? '—' : formatLivePositionPnl(profit.value)} ${owner.currency || ''}`,
             subtitle: `Position ${row.id} · Entry ${row.openPrice.toFixed(owner.priceDigits)}`,
             // Picking a row selects that position and opens its action menu.
-            onPress: () => { selectedId = row.id; selectedSymbol = row.symbol; openDetails(); } };
+            onPress: () => { selectedId = row.id; selectedSymbol = row.symbol; openDetails(); }
+          };
         }),
       });
       status('success');
-    // A single position: open its action menu at once.
+      // A single position: open its action menu at once.
     } else openDetails();
   }, [gate]);
 
@@ -392,7 +415,7 @@ export function useChartPositionControls(inputs: Inputs) {
       || isActiveSessionInvestorReadOnly() || !Number.isSafeInteger(Number(intent.positionId))) return false;
     // When the finger lifts, the drop counts as a new request and must pass the gate once. Moves
     // before that are always allowed.
-    return intent.phase === 'end' ? gate.claim({ ...intent, type:'CHART_POSITION_ACTION', action:intent.levelRole }) : true;
+    return intent.phase === 'end' ? gate.claim({ ...intent, type: 'CHART_POSITION_ACTION', action: intent.levelRole }) : true;
   }, [gate]);
   // Give both functions to the chart screen.
   return { handle, validateDrag };

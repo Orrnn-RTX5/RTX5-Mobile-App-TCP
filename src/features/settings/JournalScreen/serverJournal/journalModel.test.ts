@@ -569,6 +569,18 @@ test('a fresh trade keeps its latency on screen when history reloads are journal
   // The server row is authoritative: no duplicate local row, server latency kept.
   assert.equal(table.some((log) => log.source === 'Terminal'), false);
   assert.equal(countJournalRecords(table), 44);
-  // The readout still reports the phone's own tap-to-fill time.
+  // The readout still reports the phone's own tap-to-fill time when backendLatencyMs is absent.
   assert.equal(resolveJournalTradeLatencyDisplay([placed], merged, SCOPE).text, '419.89 ms');
+
+  // When backend execution latency is present (`backendLatencyMs` from 0x39.execMicros or header),
+  // both `Last trade latency` and local rows report the backend duration without capping/hardcoding.
+  const backendTimed = sample({
+    clientOrderId: 'ord-backend-timing',
+    backendLatencyMs: 0.793,
+    totalMs: 669.76,
+    recordedAtEpochMs: NOW_MS + 2_000,
+  });
+  const mergedBackend = mergeTerminalTradeJournalLogs([], [backendTimed], SCOPE);
+  assert.equal(mergedBackend[0].latency_ms, 0.793);
+  assert.equal(resolveJournalTradeLatencyDisplay([backendTimed], mergedBackend, SCOPE).text, '0.79 ms');
 });

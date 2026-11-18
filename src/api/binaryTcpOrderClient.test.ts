@@ -45,10 +45,12 @@ import {
   BIN_SUBTYPE_SELL_STOP_LIMIT,
   BINARY_ORDER_REQ_HEADER_SIZE,
   BINARY_ORDER_RESP_HEADER_SIZE,
+  buildBinaryOrderResponseBody,
   decodeBinaryOrderFastResp,
   encodeBinaryOrderFastReq,
   encodePendingOrderSubType,
   executeBinaryOrderAsHttpResponse,
+  executeBinaryOrderFast,
   resetBinaryOrderFastLaneSocket,
 } from './binaryTcpOrderClient';
 import { confirmedPositionFill } from './orders/confirmedPositionFill';
@@ -366,6 +368,153 @@ test('executeBinaryOrderAsHttpResponse reuses persistent WebSocket and produces 
       true,
       'binary TCP market fill must converge on the first reconciliation read (attempt 0)',
     );
+
+    // Verify concurrent WS responses with missing/zero `respReqId` still resolve accurately via `clientOrderId`.
+    const activeSocket = createdSockets[0] as unknown as FakeMultiplexWebSocket;
+    const origSend = activeSocket.send.bind(activeSocket);
+    activeSocket.send = (data: Uint8Array) => {
+      const frame = new Uint8Array(data);
+      activeSocket.sentFrames.push(frame);
+      // Extract symbol + clientOrderId from 0x38 header [88..127] after 4-byte reqId prefix.
+      const cid = new TextDecoder().decode(frame.subarray(4 + 88, 4 + 128)).replace(/\0+$/, '');
+      const resp = new Uint8Array(4 + BINARY_ORDER_RESP_HEADER_SIZE);
+      const dv = new DataView(resp.buffer);
+      dv.setUint32(0, 0, true); // Simulate missing reqId correlation from bridge.
+      dv.setUint8(4 + 0, 1);
+      dv.setUint8(4 + 1, BIN_ACTION_PLACE_MARKET);
+      dv.setUint16(4 + 2, 200, true);
+      dv.setBigInt64(4 + 8, BigInt(cid === 'cid-fallback-1' ? 7001 : 7002), true);
+      dv.setBigInt64(4 + 16, BigInt(cid === 'cid-fallback-1' ? 8001 : 8002), true);
+      dv.setFloat64(4 + 32, cid === 'cid-fallback-1' ? 3863.1 : 3863.2, true);
+      dv.setFloat64(4 + 40, 0.01, true);
+      resp.set(new TextEncoder().encode('XAUUSD'), 4 + 80);
+      resp.set(new TextEncoder().encode(cid), 4 + 96);
+      queueMicrotask(() => {
+        activeSocket.onmessage?.({ data: resp.buffer } as MessageEvent);
+      });
+    };
+    const [fb1, fb2] = await Promise.all([
+      executeBinaryOrderAsHttpResponse({
+        action: BIN_ACTION_PLACE_MARKET,
+        side: BIN_SIDE_BUY,
+        subType: BIN_SUBTYPE_MARKET,
+        login: 200019,
+        volume: '0.01',
+        symbol: 'XAUUSD',
+        clientOrderId: 'cid-fallback-1',
+      }),
+      executeBinaryOrderAsHttpResponse({
+        action: BIN_ACTION_PLACE_MARKET,
+        side: BIN_SIDE_BUY,
+        subType: BIN_SUBTYPE_MARKET,
+        login: 200019,
+        volume: '0.01',
+        symbol: 'XAUUSD',
+        clientOrderId: 'cid-fallback-2',
+      }),
+    ]);
+    assert.ok(fb1 && fb2);
+    const fb1Json = await fb1.json();
+    const fb2Json = await fb2.json();
+    assert.equal(fb1Json.position_ticket, 8001);
+    assert.equal(fb2Json.position_ticket, 8002);
+    void origSend;
+  } finally {
+    resetBinaryOrderFastLaneSocket();
+    clearActiveBrokerSession();
+    globalThis.WebSocket = OriginalWebSocket;
+  }
+});
+
+test('executeBinaryOrderFast uses compact 132B Mode A after JWT cache sync, retries once on 401, and preserves exact Server-Timing precision', async () => {
+  const OriginalWebSocket = globalThis.WebSocket;
+  const frameLengths: number[] = [];
+  let forceNextUnauthorized = false;
+
+  class ModeASocket {
+    readyState = 1;
+    binaryType = 'arraybuffer';
+    onmessage?: (ev: MessageEvent) => void;
+    onopen?: () => void;
+    send(data: Uint8Array) {
+      const frame = new Uint8Array(data);
+      frameLengths.push(frame.byteLength);
+      const reqId = new DataView(frame.buffer, frame.byteOffset, 4).getUint32(0, true);
+      const status = forceNextUnauthorized ? 401 : 200;
+      forceNextUnauthorized = false;
+      const resp = new Uint8Array(4 + BINARY_ORDER_RESP_HEADER_SIZE);
+      const dv = new DataView(resp.buffer);
+      dv.setUint32(0, reqId, true);
+      dv.setUint8(4 + 0, 1);
+      dv.setUint8(4 + 1, BIN_ACTION_PLACE_MARKET);
+      dv.setUint16(4 + 2, status, true);
+      dv.setUint32(4 + 4, 241, true);
+      dv.setBigInt64(4 + 8, BigInt(9000 + reqId), true);
+      dv.setBigInt64(4 + 16, BigInt(9500 + reqId), true);
+      dv.setFloat64(4 + 32, 3863.43, true);
+      dv.setFloat64(4 + 40, 0.01, true);
+      resp.set(new TextEncoder().encode('XAUUSD'), 4 + 80);
+      queueMicrotask(() => this.onmessage?.({ data: resp.buffer } as MessageEvent));
+    }
+    close() {
+      this.readyState = 3;
+    }
+  }
+
+  globalThis.WebSocket = ModeASocket as unknown as typeof WebSocket;
+  resetBinaryOrderFastLaneSocket();
+
+  try {
+    activateBrokerSession(
+      beginActiveBrokerSessionTransition(),
+      {
+        brokerId: 'tradex',
+        accountLogin: '200019',
+        apiBase: 'http://127.0.0.1:18404/api/v2',
+        feedWsBase: 'ws://127.0.0.1:18404/ws/feed',
+        tradeWsBase: 'ws://127.0.0.1:18404/ws/v2',
+        feedStatusUrl: 'http://127.0.0.1:18404/ws/feed/status',
+        servicesDomain: '127.0.0.1:18404',
+        configVersion: '1',
+      },
+      {
+        accessToken: 'jwt-mode-a-token',
+        refreshToken: 'refresh-mode-a',
+        expiresAt: '2099-01-01T00:00:00.000Z',
+      },
+    );
+
+    const input1 = {
+      action: BIN_ACTION_PLACE_MARKET,
+      side: BIN_SIDE_BUY,
+      subType: BIN_SUBTYPE_MARKET,
+      login: 200019,
+      volume: '0.01',
+      symbol: 'XAUUSD',
+      clientOrderId: 'cid-mode-1',
+    };
+    const r1 = await executeBinaryOrderFast(input1);
+    assert.ok(r1);
+    assert.equal(r1.status, 200);
+    assert.equal(frameLengths[0], 4 + BINARY_ORDER_REQ_HEADER_SIZE + 2 + 'jwt-mode-a-token'.length);
+
+    const body = buildBinaryOrderResponseBody(r1, input1);
+    assert.equal(body.position_ticket, r1.positionTicket);
+    assert.equal(body.client_order_id, 'cid-mode-1');
+
+    // Subsequent order uses compact 132B Mode A frame (no JWT trailer).
+    const r2 = await executeBinaryOrderFast({ ...input1, clientOrderId: 'cid-mode-2' });
+    assert.ok(r2);
+    assert.equal(frameLengths[1], 4 + BINARY_ORDER_REQ_HEADER_SIZE);
+
+    // Bridge returning 401 on Mode A triggers automatic 1-time Mode B resend and preserves Server-Timing 3-decimal precision.
+    forceNextUnauthorized = true;
+    const r3 = await executeBinaryOrderAsHttpResponse({ ...input1, clientOrderId: 'cid-mode-3' });
+    assert.ok(r3);
+    assert.equal(r3.status, 200);
+    assert.equal(r3.headers.get('Server-Timing'), 'rtx5_bin;dur=0.241');
+    assert.equal(frameLengths[2], 4 + BINARY_ORDER_REQ_HEADER_SIZE);
+    assert.equal(frameLengths[3], frameLengths[0]);
   } finally {
     resetBinaryOrderFastLaneSocket();
     clearActiveBrokerSession();

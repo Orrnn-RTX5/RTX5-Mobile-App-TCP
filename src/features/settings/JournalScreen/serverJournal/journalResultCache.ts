@@ -1,5 +1,23 @@
+// =============================================================================
+// FILE: src/features/settings/JournalScreen/serverJournal/journalResultCache.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Creates a small, memory-safe in-memory cache (`createJournalResultCache`)
+// that stores recent Server Journal filter responses so switching back and
+// forth between filters feels instant without growing memory forever.
+//
+// HOW IT WORKS:
+// Implements an LRU (Least Recently Used) eviction policy using a JavaScript
+// `Map`: reading a key moves it to the most-recent position, and writing evicts
+// the oldest cached filter responses whenever the cache exceeds 8 entries
+// (`JOURNAL_CACHE_MAX_ENTRIES`) or 20,000 total rows (`JOURNAL_CACHE_MAX_ROWS`).
+// Oversized single responses (>20,000 rows) are skipped from caching instead of
+// being truncated so the screen always displays the complete response.
+// =============================================================================
+
 import type { JournalLogEntry } from './journalModel';
 
+// Safety caps keeping cached filter responses bounded in memory.
 export const JOURNAL_CACHE_MAX_ENTRIES = 8;
 export const JOURNAL_CACHE_MAX_ROWS = 20_000;
 
@@ -7,6 +25,8 @@ export const JOURNAL_CACHE_MAX_ROWS = 20_000;
 export function createJournalResultCache() {
   const entries = new Map<string, JournalLogEntry[]>();
   let rowCount = 0;
+
+  // Deletes one cached response and subtracts its rows from the running total.
   const remove = (key: string) => {
     const rows = entries.get(key);
     if (rows) rowCount -= rows.length;
@@ -14,6 +34,7 @@ export function createJournalResultCache() {
   };
 
   return {
+    // Looks up cached rows and refreshes their recency so least-used entries get evicted first.
     get(key: string) {
       const rows = entries.get(key);
       if (rows) {
@@ -23,6 +44,8 @@ export function createJournalResultCache() {
 
       return rows;
     },
+
+    // Stores a filter response and evicts the oldest entries until both entry and row limits are respected.
     set(key: string, rows: JournalLogEntry[]) {
       remove(key);
 
@@ -35,6 +58,8 @@ export function createJournalResultCache() {
         remove(entries.keys().next().value!);
       }
     },
+
+    // Wipes all cached filter results and resets the row counter (used on account/session switch).
     clear() {
       entries.clear();
       rowCount = 0;

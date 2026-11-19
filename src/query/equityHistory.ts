@@ -10,8 +10,6 @@
 // ============================================================================
 
 /**
- * Core module: equityHistory.ts
- *
  * GET /account/{login}/equity?from&to (contract v3) for the session account.
  */
 

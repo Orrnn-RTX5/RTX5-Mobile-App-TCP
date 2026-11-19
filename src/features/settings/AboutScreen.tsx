@@ -1,3 +1,36 @@
+// =============================================================================
+// FILE: src/features/settings/AboutScreen.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Implements the "About" screen (app logo, RTX5 branding, version/build number,
+// and action rows like Rate Experience, User Guide, Privacy Policy, Account
+// Deletion, and Contact Developer) plus the Account Deletion / Contact
+// Developer request screen (`DeveloperContactRequestScreen`).
+//
+// HOW IT WORKS:
+// 1. `AboutScreen` wraps `AboutScreenInner` and delays focus transitions by one
+//    animation frame (`useNextFrameValue`) so switching sidebar tabs feels
+//    smooth.
+// 2. Tapping rows on the About screen opens either the app store (Rate), the
+//    retained User Guide sidebar screen, or an instant overlay managed by
+//    `AboutDetailDestinationHost` (Privacy Policy, Account Deletion, Contact
+//    Developer).
+// 3. `DeveloperContactRequestScreen` handles two modes:
+//    - `'contact-developer'`: delegates straight to `BugReportScreen`.
+//    - `'account-deletion'`: shows the structured `ContactDeveloperScreen` form
+//      pre-filled with the user's account ID and broker server, validates the
+//      email and consent checkbox, lets the user view the Privacy Policy inline
+//      without losing typed form text, and opens a pre-filled `mailto:` email.
+//
+// WORDS USED:
+// - Retained host / overlay: a pre-mounted layer shown instantly on top of the
+//   app instead of pushing a new navigation screen.
+// - Safe area insets: padding at the top/bottom of the screen so UI avoids the
+//   phone's notch, status bar, and home gesture bar.
+// - mailto URL: a special link (`mailto:dev@example.com?subject=...`) that
+//   opens the phone's default email app with the subject and body pre-filled.
+// =============================================================================
+
 /**
  * Settings Feature UI: AboutScreen
  *
@@ -73,10 +106,12 @@ import {
   type AboutContactCategory,
 } from './aboutViewModel';
 
+// Minimal shape of Expo's Android config block used to read the Play Store package name.
 type ExpoAndroidConfig = {
   package?: string;
 };
 
+// Fixed 5-star index array for the "Rate your experience" row and bottom scroll spacing constants.
 const RATING_STARS = [0, 1, 2, 3, 4] as const;
 const CONTACT_FORM_BASE_BOTTOM_PADDING = 28;
 const CONTACT_DETAILS_VISIBLE_GAP = 24;
@@ -95,11 +130,13 @@ const PRIVACY_POLICY_OVER_FORM_STYLE = {
   elevation: 10,
 } as const;
 
+// Measured vertical position and height of the multiline Details field for keyboard scrolling.
 type ContactDetailsLayout = {
   y: number;
   height: number;
 };
 
+// Supported modes for the developer contact screen (bug report vs. account deletion request).
 type DeveloperContactMode = 'contact-developer' | 'account-deletion';
 
 // Mount About's retained identity and action rows before it is selected so the
@@ -110,10 +147,12 @@ const ABOUT_BODY_PREWARM_DELAY_MS = 0;
  * Displays information about the app version, copyright, and developer details.
  */
 export const AboutScreenInner = memo(function AboutScreenInner({ isScreenFocused }: { isScreenFocused: boolean }) {
+  // Wait until this retained screen is warmed up or focused before rendering its body content.
   const routeBodyReady = useRetainedRouteContentReady(
     isScreenFocused, ABOUT_BODY_PREWARM_DELAY_MS,
   );
 
+  // Navigation, theme, localization, safe-area padding, and version metadata read from app config.
   const router = useRouter();
   const pathname = usePathname();
   const isDark = useIsDarkTheme();
@@ -134,11 +173,13 @@ export const AboutScreenInner = memo(function AboutScreenInner({ isScreenFocused
     appBuildVersion,
   });
 
+  // Opens the app sidebar drawer right away and dismisses any open bottom sheet afterward.
   const handleOpenMenu = useCallback(() => {
     openSidebarDrawerImmediately();
     scheduleAfterSidebarOpenVisual(hideActionSheet);
   }, [hideActionSheet]);
 
+  // Launches the native Google Play / App Store listing, falling back to the browser URL if needed.
   const handleRateExperience = useCallback(async () => {
     const target = getAboutStoreTarget(Platform.OS, {
       ...ABOUT_EXTERNAL_LINKS,
@@ -201,6 +242,7 @@ export const AboutScreenInner = memo(function AboutScreenInner({ isScreenFocused
 
   return (
     <Screen noBottomInset style={styles.screen}>
+      {/* Top bar with hamburger menu icon and "About" title */}
       <View style={[styles.header, { paddingTop: Math.max(insets.top, 0) + 6 }]}>
         <FastPressable
           onPress={handleOpenMenu}
@@ -216,6 +258,7 @@ export const AboutScreenInner = memo(function AboutScreenInner({ isScreenFocused
         <Text style={styles.headerTitle} numberOfLines={1}>{t('About')}</Text>
       </View>
 
+      {/* Main About body: app logo, RTX5 wordmark, version label, and tappable action rows */}
       {routeBodyReady ? <View style={styles.content}>
         <View style={styles.identity}>
           <AppLogo style={styles.logo} />
@@ -240,12 +283,16 @@ export const AboutScreenInner = memo(function AboutScreenInner({ isScreenFocused
   );
 });
 
+// Public route entry point for the About screen. Delays focus changes by one
+// frame so opening or leaving the screen does not stutter animations.
 export function AboutScreen() {
   const isScreenFocused = useIsFocused();
   const deferredScreenFocused = useNextFrameValue(isScreenFocused);
   return <AboutScreenInner isScreenFocused={deferredScreenFocused} />;
 }
 
+// Props accepted by `DeveloperContactRequestScreen`, supporting both hosted
+// overlay mode (inside `AboutDetailDestinationHost`) and standalone navigation.
 export type DeveloperContactRequestScreenProps = Readonly<{
   mode: DeveloperContactMode;
   hosted?: boolean;
@@ -253,12 +300,16 @@ export type DeveloperContactRequestScreenProps = Readonly<{
   onHostedBack?: () => void;
 }>;
 
+// Stateful controller screen for "Contact Developer" (delegates to
+// `BugReportScreen`) and "Request Account Deletion" (renders the pre-filled
+// email request form and optional in-app Privacy Policy overlay).
 export function DeveloperContactRequestScreen({
   mode,
   hosted = false,
   hostedActive = false,
   onHostedBack,
 }: DeveloperContactRequestScreenProps) {
+  // Resolve theme, safe-area insets, app build metadata, and active trading account details.
   const router = useRouter();
   const themeActive = !hosted || hostedActive;
   const isDark = useIsDarkTheme({ active: themeActive });
@@ -272,6 +323,8 @@ export function DeveloperContactRequestScreen({
   const platformLabel = formatAboutPlatform(Platform.OS);
   const accountDetails = useUserPreferences((s) => s.accountDetails);
   const isAccountDeletion = mode === 'account-deletion';
+
+  // Controlled form state for category selection, sender info, subject, message body, and consent.
   const [categorySheetOpen, setCategorySheetOpen] = useState(false);
   const [selectedContactCategory, setSelectedContactCategory] = useState<AboutContactCategory | null>(() =>
     isAccountDeletion ? getAboutContactCategory('account-deletion') : null,
@@ -280,6 +333,8 @@ export function DeveloperContactRequestScreen({
   const [contactName, setContactName] = useState('');
   const [contactEmail, setContactEmail] = useState('');
   const [contactTitle, setContactTitle] = useState(() => (isAccountDeletion ? 'Account deletion request' : ''));
+
+  // Builds the default deletion-request email text populated with the signed-in account login and server.
   const buildDeletionMessage = useCallback(
     () =>
       buildAccountDeletionRequestMessage({
@@ -293,6 +348,7 @@ export function DeveloperContactRequestScreen({
   const [contactConsent, setContactConsent] = useState(false);
   const accountDeletionSeedRef = useRef(isAccountDeletion ? contactMessage : '');
 
+  // Keep the pre-filled account-deletion message synced with account changes unless the user edited it.
   useEffect(() => {
     if (!isAccountDeletion) {
       return;
@@ -314,6 +370,7 @@ export function DeveloperContactRequestScreen({
     });
   }, [buildDeletionMessage, isAccountDeletion]);
 
+  // Opens a mailto or external URL in the device's default app, alerting if no handler exists.
   const openExternalUrl = async (url: string, failureTitle: string) => {
     try {
       await Linking.openURL(url);
@@ -360,6 +417,7 @@ export function DeveloperContactRequestScreen({
     setPrivacyPolicyOpen(false);
   }, []);
 
+  // Validates the sender's email address, builds the pre-filled mailto link, and launches the email app.
   const handleSendDeveloperMessage = () => {
     if (!isValidDeveloperContactEmail(contactEmail)) {
       Alert.alert(t('Contact Developer'), t('Please enter a valid email address before sending.'));
@@ -382,6 +440,7 @@ export function DeveloperContactRequestScreen({
     void openExternalUrl(mailtoUrl, isAccountDeletion ? t('Request Account Deletion') : t('Contact Developer'));
   };
 
+  // Closes the hosted overlay or navigates back to About when opened as a standalone route.
   const handleClose = useCallback(() => {
     setCategorySheetOpen(false);
     if (hosted && onHostedBack) {
@@ -392,6 +451,7 @@ export function DeveloperContactRequestScreen({
     safeRouterBack(router, '/settings/about');
   }, [hosted, onHostedBack, router]);
 
+  // Contact Developer / Report a Bug delegates straight to the dedicated BugReportScreen.
   if (!isAccountDeletion) {
     return (
       <BugReportScreen
@@ -403,6 +463,7 @@ export function DeveloperContactRequestScreen({
     );
   }
 
+  // Account Deletion renders the structured form with an optional in-app Privacy Policy layer on top.
   return (
     <View style={PRIVACY_POLICY_OVER_FORM_HOST_STYLE}>
       <ContactDeveloperScreen
@@ -467,6 +528,7 @@ export function DeveloperContactRequestScreen({
   );
 }
 
+// Renders the app name ("RTX5") with the trailing "5" highlighted in gold.
 function AppNameMark({ appName, styles }: { appName: string; styles: AboutStyles }) {
   const accentMatch = appName.match(/^(.*?)(5)$/);
 
@@ -482,6 +544,8 @@ function AppNameMark({ appName, styles }: { appName: string; styles: AboutStyles
   );
 }
 
+// Single tappable row on the About screen (shows 5 gold stars for the rating
+// row, or a right-pointing chevron arrow for every other destination row).
 function AboutActionRow({
   action,
   onPress,
@@ -521,6 +585,9 @@ function AboutActionRow({
   );
 }
 
+// Presentational form UI for account deletion / developer support requests.
+// Handles email validation, required-field gating for the SEND button, and
+// scrolling the multiline Details box above the phone's on-screen keyboard.
 function ContactDeveloperScreen({
   appName,
   appVersion,
@@ -586,6 +653,7 @@ function ContactDeveloperScreen({
   sendAccessibilityLabel?: string;
   styles: AboutStyles;
 }) {
+  // Theme icon/placeholder colors and layout/keyboard measurement refs for the scrollable form.
   const { t } = useTranslation();
   const iconColor = isDark ? GDark.text : '#050505';
   const supportIconColor = isDark ? GDark.textMuted : '#64748B';
@@ -602,6 +670,8 @@ function ContactDeveloperScreen({
   const keyboardTopRef = useRef(Number.POSITIVE_INFINITY);
   const scrollViewportHeightRef = useRef(0);
   const [keyboardInset, setKeyboardInset] = useState(0);
+
+  // Derive email validation state and enable SEND only when every required field and consent is filled.
   const trimmedEmail = email.trim();
   const isEmailValid = isValidDeveloperContactEmail(email);
   const emailError =
@@ -617,6 +687,7 @@ function ContactDeveloperScreen({
     message.trim().length > 0 &&
     consentAccepted;
 
+  // Fallback copy used if optional title/hero/placeholder props are omitted.
   const resolvedScreenTitle = screenTitle ?? t('Contact Developer');
   const resolvedHeroTitle = heroTitle ?? `${appName} ${t('support')}`;
   const resolvedHeroText =
@@ -626,6 +697,7 @@ function ContactDeveloperScreen({
   const resolvedDetailsPlaceholder = detailsPlaceholder ?? t('Describe your problem in detail here');
   const resolvedSendAccessibilityLabel = sendAccessibilityLabel ?? 'Send developer support request';
 
+  // Fallback scroll calculation using cached layout positions when window measurement isn't available.
   const scrollDetailsFromLayout = useCallback((animated = true) => {
     const layout = detailsLayoutRef.current;
     const viewportHeight = scrollViewportHeightRef.current;
@@ -643,6 +715,7 @@ function ContactDeveloperScreen({
     contactScrollRef.current?.scrollTo({ y: nextY, animated });
   }, []);
 
+  // Measures the Details box in screen coordinates and scrolls it above the on-screen keyboard if covered.
   const scrollDetailsAboveKeyboard = useCallback((animated = true) => {
     const scrollView = contactScrollRef.current;
     const scrollViewport = contactScrollViewportRef.current;
@@ -672,12 +745,14 @@ function ContactDeveloperScreen({
     });
   }, [scrollDetailsFromLayout]);
 
+  // Runs the keyboard scroll adjustment on the next animation frame after layout settles.
   const scheduleDetailsScrollAboveKeyboard = useCallback((animated = true) => {
     requestAnimationFrame(() => {
       scrollDetailsAboveKeyboard(animated);
     });
   }, [scrollDetailsAboveKeyboard]);
 
+  // Records keyboard height/position when opened and scrolls the Details field into view if focused.
   const handleKeyboardShow = useCallback((event: KeyboardEvent) => {
     const nextKeyboardInset = Math.max(event.endCoordinates.height, 0);
     keyboardInsetRef.current = nextKeyboardInset;
@@ -689,12 +764,14 @@ function ContactDeveloperScreen({
     }
   }, [scheduleDetailsScrollAboveKeyboard]);
 
+  // Resets stored keyboard measurements when the on-screen keyboard closes.
   const handleKeyboardHide = useCallback(() => {
     keyboardInsetRef.current = 0;
     keyboardTopRef.current = Number.POSITIVE_INFINITY;
     setKeyboardInset(0);
   }, []);
 
+  // Subscribe to native keyboard show/hide events so the bottom padding and scroll position stay accurate.
   useEffect(() => {
     const keyboardShowSubscription = Keyboard.addListener('keyboardDidShow', handleKeyboardShow);
     const keyboardHideSubscription = Keyboard.addListener('keyboardDidHide', handleKeyboardHide);
@@ -705,6 +782,7 @@ function ContactDeveloperScreen({
     };
   }, [handleKeyboardHide, handleKeyboardShow]);
 
+  // Track viewport height, scroll offset, Details box geometry, and Details focus state.
   const handleContactScrollLayout = useCallback((event: LayoutChangeEvent) => {
     scrollViewportHeightRef.current = event.nativeEvent.layout.height;
   }, []);
@@ -729,6 +807,7 @@ function ContactDeveloperScreen({
 
   return (
     <Screen noBottomInset style={styles.contactScreen}>
+      {/* Top navigation header with Back button and page title */}
       <View style={[styles.contactPageHeader, { paddingTop: Math.max(insetsTop, 0) + 8 }]}>
         <View style={styles.contactHeaderLeft}>
           <FastPressable
@@ -748,6 +827,7 @@ function ContactDeveloperScreen({
         </View>
       </View>
 
+      {/* Scrollable form body wrapped in keyboard avoidance plus sticky bottom SEND footer */}
       <KeyboardAvoidingView
         style={styles.contactKeyboardAvoider}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -769,6 +849,7 @@ function ContactDeveloperScreen({
             scrollEventThrottle={16}
             showsVerticalScrollIndicator={false}
           >
+            {/* Hero banner showing RTX5 branding, version pill, summary copy, and assurance pills */}
             <View style={styles.contactHeroCard}>
               <View style={styles.contactHeroTopRow}>
                 <View style={styles.contactHeroLogoWrap}>
@@ -802,6 +883,7 @@ function ContactDeveloperScreen({
               </View>
             </View>
 
+            {/* Requester contact fields (full name and validated email address) */}
             <LineTextInput
               label="Your Name"
               value={name}
@@ -826,6 +908,7 @@ function ContactDeveloperScreen({
               styles={styles}
             />
 
+            {/* Support category selector (locked to Account Deletion when opened in deletion mode) */}
             <View style={styles.formField}>
               <Text style={styles.formFieldLabel}>{t('Category')}</Text>
               <FastPressable
@@ -875,6 +958,7 @@ function ContactDeveloperScreen({
               ) : null}
             </View>
 
+            {/* Subject title and multiline details box */}
             <LineTextInput
               label="Title"
               value={title}
@@ -904,6 +988,7 @@ function ContactDeveloperScreen({
               />
             </View>
 
+            {/* Required data-processing consent checkbox and in-app Privacy Policy link */}
             <View style={styles.consentBlock}>
               <FastPressable
                 onPress={onToggleConsent}
@@ -940,6 +1025,7 @@ function ContactDeveloperScreen({
           </ScrollView>
         </View>
 
+        {/* Bottom sticky action footer with the SEND button (disabled until form is complete) */}
         <View style={[styles.contactPageFooter, { paddingBottom: Math.max(insetsBottom, 8) + 6 }]}>
           <FastPressable
             onPress={canSend ? onSend : undefined}
@@ -964,6 +1050,8 @@ function ContactDeveloperScreen({
   );
 }
 
+// Reusable single-line text input card with a leading icon and optional red
+// validation error message underneath.
 function LineTextInput({
   label,
   value,
@@ -1013,6 +1101,8 @@ function LineTextInput({
   );
 }
 
+// Inline dropdown list shown under the Category field when the user can choose
+// a developer-support topic (disabled/locked during Account Deletion).
 function ContactCategoryDropdown({
   selectedCategory,
   onSelect,
@@ -1049,6 +1139,8 @@ function ContactCategoryDropdown({
   );
 }
 
+// One selectable row inside `ContactCategoryDropdown`, showing a blue checkmark
+// when it matches the currently selected category.
 function CategoryDropdownRow({
   label,
   selected,

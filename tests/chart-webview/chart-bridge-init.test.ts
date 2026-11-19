@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: tests/chart-webview/chart-bridge-init.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Source-contract tests for the Chart WebView startup handshake (READY ->
+//   initChart -> CHART_READY -> CHART_DATA_PAINTED). Protects against zero-size
+//   layout races, stale symbol rebuilds, revealing empty/live-only charts too
+//   early, stalled paint watchdogs, and iOS/Android WebView process crashes.
+// ============================================================================
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -9,6 +20,7 @@ import {
 
 const source = readChartScreenSource();
 
+// Checks that WebView READY resets bridge refs and initializes using active-context projected candles
 test('READY resets bridge state and allows candles that arrived earlier to initialize', () => {
   assertSourceContains(
     source,
@@ -29,6 +41,7 @@ test('READY resets bridge state and allows candles that arrived earlier to initi
   );
 });
 
+// Checks that initChart defers creation when WebView width/height is zero and replays once ResizeObserver measures non-zero size
 test('initChart defers zero-size WebView initialization and retries after layout', () => {
   const initBody = extractFunctionBody(source, 'initChart');
   const doInitBody = extractFunctionBody(source, '_doInitChart');
@@ -38,6 +51,7 @@ test('initChart defers zero-size WebView initialization and retries after layout
   assertSourceContains(source, /new ResizeObserver\(function\(entries\)[\s\S]*if \(_pendingInit\)[\s\S]*_doInitChart\(/, 'ResizeObserver must replay pending init');
 });
 
+// Checks that init generation counters block stale symbol frames and queue arriving history until series creation finishes
 test('chart rebuild keeps the latest init and replays a replacement that arrived before series creation', () => {
   const initBody = extractFunctionBody(source, 'initChart');
   const doInitBody = extractFunctionBody(source, '_doInitChart');
@@ -69,6 +83,7 @@ test('chart rebuild keeps the latest init and replays a replacement that arrived
   );
 });
 
+// Checks that new-context detection tracks the last actually rendered context so old symbol price windows are never reused
 test('new-context detection compares against the last chart that actually rendered', () => {
   const doInitBody = extractFunctionBody(source, '_doInitChart');
   const updateBody = extractFunctionBody(source, 'updateChartData');
@@ -92,6 +107,7 @@ test('new-context detection compares against the last chart that actually render
   );
 });
 
+// Checks that receiving CHART_READY marks the canvas initialized and increments chartReadyEpoch to trigger dependent effects
 test('CHART_READY marks canvas ready and bumps chartReadyEpoch for bridge effects', () => {
   assertSourceContains(
     source,
@@ -100,6 +116,7 @@ test('CHART_READY marks canvas ready and bumps chartReadyEpoch for bridge effect
   );
 });
 
+// Checks that if full history arrives right as a historyless CHART_READY completes, the viewport resets cleanly
 test('CHART_READY resets a historyless viewport when committed history wins the init race', () => {
   const readyStart = source.indexOf("msg.type === 'CHART_READY'");
   const readyEnd = source.indexOf("msg.type === 'CHART_DATA_PAINTED'", readyStart);
@@ -120,6 +137,7 @@ test('CHART_READY resets a historyless viewport when committed history wins the 
   );
 });
 
+// Checks that the WebView stays invisible until a real history-backed chart paint is acknowledged
 test('historyless CHART_READY and paint acknowledgements stay concealed', () => {
   const readyStart = source.indexOf("msg.type === 'CHART_READY'");
   const paintStart = source.indexOf("msg.type === 'CHART_DATA_PAINTED'", readyStart);
@@ -155,6 +173,7 @@ test('historyless CHART_READY and paint acknowledgements stay concealed', () => 
   );
 });
 
+// Checks that updateChartData posts its paint acknowledgement right after setData without waiting on a frame while hidden
 test('a successful data replacement acknowledges before a transparent WebView can defer animation frames', () => {
   const updateBody = extractFunctionBody(source, 'updateChartData');
   const setDataIndex = updateBody.indexOf('series.setData(mapped)');
@@ -191,6 +210,7 @@ test('a successful data replacement acknowledges before a transparent WebView ca
   );
 });
 
+// Checks that the periodic watchdog retries stalled init or paint transactions up to the cap before triggering recovery
 test('watchdog retries init and exact usable-paint transactions without revealing the chart', () => {
   assertSourceContains(
     source,
@@ -218,6 +238,7 @@ test('watchdog retries init and exact usable-paint transactions without revealin
   );
 });
 
+// Checks that paint-stall recovery caps remounts at 2 per chart visit and defers remounting while unfocused
 test('paint-stall recovery remounts at most twice per exact chart visit and stays focus gated', () => {
   assertSourceContains(
     source,
@@ -232,6 +253,7 @@ test('paint-stall recovery remounts at most twice per exact chart visit and stay
   );
 });
 
+// Checks that repeated non-forced init retries throttle for 5s before remapping full candle arrays
 test('pending init retries are throttled before remapping full history', () => {
   assertSourceContains(
     source,
@@ -258,6 +280,7 @@ test('pending init retries are throttled before remapping full history', () => {
   );
 });
 
+// Checks that OS WebView process crashes reset readiness, deduplicate by generation, and defer remounting until focused
 test('WebView process loss resets the bridge and defers hidden surface recreation', () => {
   assertSourceContains(
     source,

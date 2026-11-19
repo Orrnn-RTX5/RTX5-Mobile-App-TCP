@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/features/settings/shakeToReport/ReanimatedShakeMotionSensor.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Compilation and runtime test for the headless Reanimated accelerometer
+//   sensor used by Shake-to-Report. Verifies that production Babel builds on
+//   both Android and iOS compile proper worklets, depend only on Reanimated,
+//   render nothing visible, and forward real motion samples to JavaScript.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -9,6 +20,7 @@ const requireFromApp = createRequire(path.join(app, 'package.json'));
 const babel = requireFromApp('@babel/core');
 
 for (const platform of ['android', 'ios']) {
+  // Check that production Babel output builds a Reanimated worklet and forwards accelerometer updates cleanly
   test(`${platform} production worklets forward native readings without expo-sensors or visible UI`, () => {
     const file = path.join(app, 'src/features/settings/shakeToReport/ReanimatedShakeMotionSensor.tsx');
     const { code } = babel.transformFileSync(file, {

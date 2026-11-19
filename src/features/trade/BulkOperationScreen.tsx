@@ -1,3 +1,40 @@
+// =============================================================================
+// FILE: src/features/trade/BulkOperationScreen.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Confirmation and execution screen for closing multiple open positions at once
+// (for example: Close All, Close Profitable, Close Losing, Close All Buy, Close
+// All Sell, or Close all positions for a single symbol).
+//
+// HOW IT WORKS:
+// 1. Reads the requested bulk `mode` from route params and filters matching
+//    open positions using `filterPositionsForBulk` + live Bid/Ask quotes.
+// 2. Displays a review summary card (affected count, symbol count, total lot
+//    volume, combined live Floating P/L) and previews up to 8 matching tickets.
+// 3. Before sending closes, verifies: user has an active trading session, is
+//    not an Investor (read-only) account, and every affected symbol has fresh
+//    executable quotes (blocking execution if the market feed is stale).
+// 4. Performs an "optimistic close" (hides the positions right away in local
+//    Zustand state and pops back to the Trade tab so the UI feels instant),
+//    then calls `runBulkClose` sequentially while verifying the active account
+//    has not changed before each ticket. Any failed close is rolled back into
+//    the positions list, TanStack Query caches are invalidated twice (now and
+//    +1.2s), and a summary alert is shown if any close request was rejected.
+//
+// WORDS USED:
+// - Bulk close: Closing a filtered group of open trades in one confirmation step.
+// - Optimistic close & rollback: Immediately removing rows from the UI when the
+//   user confirms, then restoring any row whose backend close request failed.
+// - Quote integrity / freshness: Checking that live Bid/Ask prices are recent
+//   and healthy before letting the user execute market closes.
+// - Investor read-only session: A view-only login password provided by brokers
+//   that can view positions/history but is forbidden from placing/closing trades.
+// - Session provenance: Snapshot of the exact broker/account identity captured
+//   at tap time so an account switch mid-batch aborts remaining closes safely.
+// - TanStack Query invalidation: Marking cached server lists (`positions`,
+//   `deals`, `accountSummary`, etc.) stale so React refetches fresh data.
+// =============================================================================
+
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 
 /**
@@ -66,6 +103,7 @@ const CARD_DARK = '#1E1E1E';
 const DIVIDER_DARK = 'rgba(255,255,255,0.06)';
 const PREVIEW_LIMIT = 8;
 
+// Confirmation screen that previews and closes a filtered batch of open positions (all, profitable, losing, buy, sell, or single symbol).
 export function BulkOperationScreen() {
   const isScreenFocused = useIsFocused();
   const { mode } = useLocalSearchParams<{ mode?: string }>();
@@ -79,6 +117,8 @@ export function BulkOperationScreen() {
   const styles = useMemo(() => makeStyles(T, isDark), [T, isDark]);
   const { t } = useTranslation();
   const investorReadOnly = useInvestorReadOnlySession();
+
+  // Freeze the displayed position list while a bulk close is running or while the screen is popping away, preventing jumpy rows.
   const retainedPositionsRef = useRef(usePositionsState.getState().positions);
   const retainLivePositions = isScreenFocused && !isRunning && !runningRef.current;
   const positions = usePositionsState((state) => (
@@ -92,6 +132,7 @@ export function BulkOperationScreen() {
   const resolvedLogin = resolveTradingLoginString();
   const screenBg = isDark ? CANVAS_DARK : T.bg;
 
+  // Resolve and translate the header title (supporting both standard bulk modes and dynamic per-symbol titles like "Close EURUSD Positions").
   const title = useMemo(() => {
     const rawTitle = bulkModeLabel(mode);
     const translated = t(rawTitle);
@@ -103,6 +144,7 @@ export function BulkOperationScreen() {
       : translated;
   }, [mode, t]);
 
+  // Filter out invalid symbols, then subscribe to live quotes for all open positions when profitable/losing mode needs real-time P/L filtering.
   const renderablePositions = useMemo(
     () => positions.filter((position) => isRenderablePositionSymbol(position.symbol)),
     [positions],
@@ -119,6 +161,7 @@ export function BulkOperationScreen() {
     0,
   );
 
+  // Select only the positions matching the requested bulk mode and subscribe to live Bid/Ask quotes for those symbols.
   const affectedPositions = useMemo(
     () => filterPositionsForBulk(renderablePositions, mode, allPositionQuotes),
     [renderablePositions, mode, allPositionQuotes]
@@ -135,6 +178,7 @@ export function BulkOperationScreen() {
     0,
   );
 
+  // Track live quote-feed health only while this screen is active so stale-feed checks stay up to date.
   const retainedFeedHealthRef = useRef(getFeedHealthRenderSnapshot());
   const subscribeFocusedFeedHealth = useCallback(
     (listener: () => void) => (isScreenFocused ? subscribeFeedHealth(listener) : () => undefined),
@@ -156,6 +200,7 @@ export function BulkOperationScreen() {
     retainedFeedHealthRef.current = feedHealth;
   }
 
+  // Tick once per second while focused so quotes that silently stop updating expire and disable execution automatically.
   const [quoteFreshnessNow, setQuoteFreshnessNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -164,6 +209,7 @@ export function BulkOperationScreen() {
     return () => clearInterval(timer);
   }, [affectedSymbols.length, isScreenFocused]);
 
+  // Checks whether every affected symbol currently has a fresh executable quote; returns the first blocking reason if any symbol is stale.
   const resolveBulkQuoteBlock = useCallback((now = Date.now()): QuoteActionAvailability | null => {
     for (const position of affectedPositions) {
       const availability = resolveSessionQuoteActionAvailability(quotes[position.symbol], now);
@@ -180,6 +226,7 @@ export function BulkOperationScreen() {
     [feedHealth, quoteFreshnessNow, resolveBulkQuoteBlock],
   );
 
+  // Aggregate metrics displayed in the top summary card: combined Floating P/L, total lot volume, and unique symbol count.
   const totalPnl = useMemo(
     () => affectedPositions.reduce(
       (sum, position) => sum + resolveLivePositionPnl(position, quotes[position.symbol]),
@@ -200,7 +247,9 @@ export function BulkOperationScreen() {
 
   const extraPreviewCount = Math.max(0, affectedPositions.length - PREVIEW_LIMIT);
 
+  // Validates auth and quote health, optimistically hides matching positions, then sends each close request in order with rollback protection.
   const handleExecute = useCallback(async () => {
+    // Guard 1: Check demo login gate, block investor read-only accounts, and prevent duplicate batch runs.
     if (requestOrrnnDemoTradeAuth({
       kind: 'bulk-action',
       bulkMode: mode === 'all'
@@ -220,6 +269,7 @@ export function BulkOperationScreen() {
       return;
     }
 
+    // Guard 2: Refuse execution if any affected symbol has stale/offline quotes or if no valid auth token exists.
     const currentQuoteBlock = resolveBulkQuoteBlock();
     if (currentQuoteBlock) {
       recordBlockedPriceAction('bulk_position_operation', currentQuoteBlock);
@@ -251,6 +301,7 @@ export function BulkOperationScreen() {
       return;
     }
 
+    // Step 1: Stamp the active broker account, record optimistic local closes, and return to the Trade tab right away.
     const actionProvenance = captureActiveBrokerSessionProvenance();
     if (!actionProvenance) return;
 
@@ -277,7 +328,7 @@ export function BulkOperationScreen() {
 
     safeRouterBack(router, '/(tabs)/trade');
 
-    // Serialize closes and check account ownership before every send. A normal
+    // Step 2: Serialize closes and check account ownership before every send. A normal
     // token refresh keeps this account identity; switching accounts does not.
     const summary = await runBulkClose(
       snapshots,
@@ -291,12 +342,14 @@ export function BulkOperationScreen() {
       },
     );
 
+    // Abort local store updates if the user switched trading accounts while requests were in flight.
     if (!isActiveBrokerSessionCurrent(actionProvenance.identity)) {
       runningRef.current = false;
       setIsRunning(false);
       return;
     }
 
+    // Step 3: Finalize confirmed closes locally and roll back any rejected ticket so it reappears in open positions.
     const latest = usePositionsState.getState();
     summary.results.forEach((result, index) => {
       const snapshot = snapshots[index];
@@ -307,6 +360,7 @@ export function BulkOperationScreen() {
       }
     });
 
+    // Step 4: Refresh server caches now and once more after 1.2s for replica sync, then alert the user if any close was rejected.
     void invalidateSessionQueryRoots(
       appQueryClient,
       actionProvenance.cacheNamespace,
@@ -344,6 +398,7 @@ export function BulkOperationScreen() {
     <View style={[styles.root, { backgroundColor: screenBg, paddingLeft: insets.left, paddingRight: insets.right }]}>
       <View style={{ height: insets.top, backgroundColor: screenBg }} />
 
+      {/* Top navigation header with back button and centered bulk-operation title. */}
       <View style={styles.customHeader}>
         <Pressable
           onPress={() => safeRouterBack(router, '/(tabs)/trade')}
@@ -382,6 +437,7 @@ export function BulkOperationScreen() {
       >
         <Text style={styles.subTitle}>{t('Review positions before closing')}</Text>
 
+        {/* Summary card: count of matching positions, unique symbols, total lot volume, and combined Floating P/L. */}
         <View style={styles.summaryCard}>
           <SummaryRow
             label={t('Affected Positions')}
@@ -414,6 +470,7 @@ export function BulkOperationScreen() {
           />
         </View>
 
+        {/* Preview card listing up to 8 matching tickets (with a "+N more" count or empty state when none match). */}
         <Text style={styles.sectionLabel}>{t('Positions')}</Text>
         <View style={styles.previewCard}>
           {affectedPositions.slice(0, PREVIEW_LIMIT).map((position, index) => {
@@ -458,6 +515,7 @@ export function BulkOperationScreen() {
           ) : null}
         </View>
 
+        {/* Error/status banner (such as stale quotes or auth errors) shown above the confirm button. */}
         {statusMessage ? (
           <View style={[styles.statusBox, statusError ? styles.statusBoxError : styles.statusBoxSuccess]}>
             <Text style={[styles.statusText, statusError ? styles.statusTextError : styles.statusTextSuccess]}>
@@ -472,6 +530,7 @@ export function BulkOperationScreen() {
           </View>
         ) : null}
 
+        {/* Final bulk-close confirmation button (disabled when read-only, empty, already running, or quotes are stale). */}
         <Pressable
           style={[
             styles.executeButton,
@@ -499,6 +558,7 @@ export function BulkOperationScreen() {
   );
 }
 
+// Renders one label/value row inside the top bulk-close summary card, highlighting positive/negative P/L colors.
 function SummaryRow({
   label,
   value,
@@ -533,7 +593,9 @@ function SummaryRow({
   );
 }
 
+// Theme-aware styles for the bulk-close screen header, summary metrics card, position preview list, and execute button.
 const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
+  // Screen shell and top header bar.
   root: { flex: 1 },
   customHeader: {
     flexDirection: 'row',
@@ -574,6 +636,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     paddingHorizontal: spacing.md,
   },
 
+  // Top summary metrics card (position count, symbols, total lots, and Floating P/L).
   summaryCard: {
     marginHorizontal: spacing.md,
     marginBottom: 18,
@@ -618,6 +681,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     textTransform: 'uppercase',
   },
 
+  // Matching positions preview card, side chips, overflow text, and empty state.
   previewCard: {
     marginHorizontal: spacing.md,
     borderRadius: 16,
@@ -670,6 +734,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     paddingVertical: 2,
   },
 
+  // Side badge colors, volume text, and right-aligned live P/L readout.
   sideChipBuy: { backgroundColor: 'rgba(37,99,235,0.12)' },
   sideChipSell: { backgroundColor: 'rgba(220,38,38,0.12)' },
   sideChipText: {
@@ -720,6 +785,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     fontWeight: '500',
   },
 
+  // Status feedback banners and primary bulk-close button.
   statusBox: {
     marginHorizontal: spacing.md,
     marginTop: spacing.md,

@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/features/auth/demoBrokerOptions.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit tests for building the broker picker options used during demo
+//   registration. Ensures dropdown items come strictly from the primary
+//   broker directory response, never authorize selection from fallback
+//   endpoints, and omit disabled, malformed, or duplicate broker rows.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseBrokerDirectoryListingPayload, readReportedBrokerIdentities } from '../../api/broker';
@@ -9,6 +20,7 @@ const row = (id: string, name: string) => ({
   feed_status_https_url: 'https://broker.example.com/ws/feed/status', created_at: 1,
 });
 
+// Check that dropdown options come strictly from the primary response and exclude secondary-only brokers
 test('dropdown membership and names come only from the primary response, including future brokers', () => {
   const primaryRows = [row('future-broker', 'New Backend Broker'), row('other-broker', 'Another Backend Broker')];
   const directory = parseBrokerDirectoryListingPayload([...primaryRows, row('secondary-only', 'Secondary Broker')]);
@@ -23,6 +35,7 @@ test('dropdown membership and names come only from the primary response, includi
   assert.deepEqual(getDemoBrokerOptions({ ...directory, reportedBrokers: [], primarySelectableServers: [] }), []);
 });
 
+// Check that unselectable brokers still display their backend name without attaching a secondary server
 test('returned identities remain visible without using labels or secondary endpoints to authorize selection', () => {
   const reported = readReportedBrokerIdentities([row('Unavailable', 'Backend Display Name')]);
   const secondary = parseBrokerDirectoryListingPayload([row('Unavailable', 'Secondary Display Name')]);
@@ -32,6 +45,7 @@ test('returned identities remain visible without using labels or secondary endpo
   assert.equal(options[0].server, undefined);
 });
 
+// Check that identity parsing strips routing details, freezes results, and drops invalid or inactive rows
 test('display identities contain no routing values and omit disabled, malformed and duplicate records', () => {
   const identities = readReportedBrokerIdentities([
     row('Exact-ID', 'Backend Name'), row('Exact-ID', 'Duplicate'),

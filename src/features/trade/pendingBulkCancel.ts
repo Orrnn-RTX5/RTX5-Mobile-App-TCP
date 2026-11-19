@@ -1,19 +1,51 @@
+// =============================================================================
+// FILE: src/features/trade/pendingBulkCancel.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Powers the "Delete Pending Orders" bulk-operations workflow: defines the
+// selectable modes (Delete All, Delete All Buy, Delete All Sell), filters which
+// pending orders belong to the chosen mode and active account, and safely
+// cancels those reviewed tickets one by one in sequence.
+//
+// HOW IT WORKS:
+// - `selectPendingOrdersForBulk` strictly validates ticket numbers, deduplicates
+//   tickets, ensures the order belongs to `accountLogin`, is still `pending`,
+//   and matches one of the 6 pending order types (`buy_limit`, `sell_limit`,
+//   `buy_stop`, `sell_stop`, `buy_stop_limit`, `sell_stop_limit`).
+// - `runBulkPendingCancellation` guards against running two bulk cancellations
+//   at the same time for the same account namespace, re-checks before each
+//   ticket that the broker session is still current and the order still exists
+//   (marking vanished orders as `skipped`), and stops the rest of the batch as
+//   `not-attempted` if a fatal/session/rate-limit/server error occurs.
+//
+// WORDS USED:
+// - Pending order: An instruction to open a trade automatically in the future
+//   when the market reaches a specific price (Limit, Stop, or Stop Limit).
+// - Namespace: A unique key identifying the current broker/account scope used
+//   to prevent two concurrent bulk-delete loops from colliding.
+// =============================================================================
+
 import type { PendingOrderReadModel } from '../../api/orders/pendingOrders';
 import { classifyTradingError, getTradingErrorCode } from '../../api/tradingErrors';
 
+// Menu options shown in the Trade bulk-actions sheet for deleting pending orders.
 export const PENDING_BULK_OPTIONS = [
   { mode: 'all', label: 'Delete All Pending Orders', icon: 'trash-outline' },
   { mode: 'buy', label: 'Delete All Buy Pending Orders', icon: 'arrow-up-circle-outline' },
   { mode: 'sell', label: 'Delete All Sell Pending Orders', icon: 'arrow-down-circle-outline' },
 ] as const;
 
+// Union of supported pending-order bulk deletion modes ('all' | 'buy' | 'sell').
 export type PendingBulkMode = typeof PENDING_BULK_OPTIONS[number]['mode'];
 
+// Safely validates an untrusted route param into a `PendingBulkMode`, or returns null.
 export const parsePendingBulkMode = (value: unknown): PendingBulkMode | null =>
   value === 'all' || value === 'buy' || value === 'sell' ? value : null;
 
+// Allowed backend pending order type slugs (excludes market execution orders).
 const PENDING_TYPES = new Set(['buy_limit', 'sell_limit', 'buy_stop', 'sell_stop', 'buy_stop_limit', 'sell_stop_limit']);
 
+// Filters and deduplicates pending orders that match the active account and selected bulk mode.
 export function selectPendingOrdersForBulk(
   orders: readonly PendingOrderReadModel[], mode: PendingBulkMode, accountLogin: string | number,
 ): PendingOrderReadModel[] {
@@ -29,12 +61,14 @@ export function selectPendingOrdersForBulk(
   });
 }
 
+// Per-ticket outcome recorded during a sequential pending-order bulk cancellation run.
 export type PendingBulkResult = Readonly<{
   ticket: number;
   outcome: 'cancelled' | 'failed' | 'skipped' | 'not-attempted';
   reason?: unknown;
 }>;
 
+// Final tally returned after all reviewed tickets have been processed or halted.
 export type PendingBulkSummary = Readonly<{
   results: readonly PendingBulkResult[];
   cancelled: number;
@@ -44,8 +78,10 @@ export type PendingBulkSummary = Readonly<{
   stopError: unknown | null;
 }>;
 
+// Tracks active account namespaces currently running a bulk delete so two runs cannot overlap.
 const runningNamespaces = new Set<string>();
 
+// Returns true when an error affects the entire session/account/server so the rest of the batch must halt.
 const stopsBatch = (error: unknown): boolean => {
   if (error instanceof Error && ['StaleBrokerSessionError', 'PendingBulkCancelledError'].includes(error.name)) return true;
   if (['INVESTOR_READ_ONLY', 'ORDER_CONFIRMATION_PENDING', 'COMMAND_COMMIT_UNCERTAIN'].includes(getTradingErrorCode(error) ?? '')) return true;
@@ -55,6 +91,7 @@ const stopsBatch = (error: unknown): boolean => {
     || (feedback.status !== undefined && (feedback.status >= 500 || feedback.status === 401 || feedback.status === 403 || feedback.status === 429));
 };
 
+// Sequentially cancels the reviewed pending tickets while guarding session ownership and existence.
 /** Only reviewed tickets are considered; mutations are sequential and never replayed. */
 export async function runBulkPendingCancellation(
   reviewedOrders: readonly PendingOrderReadModel[],
@@ -67,6 +104,7 @@ export async function runBulkPendingCancellation(
     onProgress?: (completed: number, total: number) => void;
   }>,
 ): Promise<PendingBulkSummary> {
+  // Reject overlapping runs for the same account namespace so tickets are never cancelled twice.
   if (!options.namespace || runningNamespaces.has(options.namespace)) {
     throw new Error('Another pending-order bulk operation is still running. Wait for it to finish.');
   }
@@ -76,6 +114,7 @@ export async function runBulkPendingCancellation(
   const results: PendingBulkResult[] = [];
   let stopError: unknown | null = null;
   try {
+    // Process each ticket sequentially; stop cleanly if the user leaves, switches accounts, or hits a fatal error.
     for (const order of orders) {
       if (stopError !== null) {
         results.push({ ticket: order.ticket, outcome: 'not-attempted' });
@@ -90,6 +129,7 @@ export async function runBulkPendingCancellation(
         continue;
       }
 
+      // Skip any order that already executed or vanished from the live pending list before its turn.
       const current = selectPendingOrdersForBulk(options.getPendingOrders(), 'all', options.accountLogin)
         .find(row => row.ticket === order.ticket);
       if (!current) {
@@ -107,6 +147,7 @@ export async function runBulkPendingCancellation(
       options.onProgress?.(results.length, orders.length);
     }
 
+    // Aggregate per-outcome counts for the final summary card.
     return {
       results,
       cancelled: results.filter(row => row.outcome === 'cancelled').length,

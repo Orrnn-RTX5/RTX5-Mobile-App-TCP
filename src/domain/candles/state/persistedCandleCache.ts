@@ -1,3 +1,30 @@
+// =============================================================================
+// FILE: src/domain/candles/state/persistedCandleCache.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Saves recently viewed chart candle histories to the phone's local storage
+// (`AsyncStorage`) and loads them back into the in-memory Zustand trading store
+// (`useTradingState`) so reopening a chart shows candles immediately while
+// fresh history downloads from the server.
+//
+// HOW IT KEEPS STORAGE FAST AND SAFE:
+// - Session isolation (`cacheNamespace` + `resetGeneration`): Every broker and
+//   account gets its own storage key, and switching/logging out cancels all
+//   pending writes and clears in-memory candles so data never leaks across
+//   accounts.
+// - Write throttling & coalescing: Skips unchanged candle tails via a quick
+//   signature check, throttles saves to at most once every 5 seconds per chart,
+//   batches overlapping saves, and serializes disk writes through a single
+//   Promise queue (`storageWriteQueue`).
+// - Eviction & validation: Keeps only the newest `MAX_PERSISTED_CANDLE_CACHE_ENTRIES`
+//   charts on disk and silently drops corrupted or untrustworthy entries on read.
+//
+// WORDS USED:
+// - AsyncStorage: React Native's persistent key-value storage on the device.
+// - Hydration: Loading saved disk data back into live in-memory app state.
+// - Coalesced writer: Combines multiple queued writes into one disk save.
+// =============================================================================
+
 import { createCoalescedWriter } from '../../../utils/coalescedWriter';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -170,6 +197,8 @@ const lastWriteAt = new Map<string, number>();
 const lastScheduledSignature = new Map<string, string>();
 const hydrationPromises = new Map<string, Promise<Candle[]>>();
 
+// Cancels all pending write timers, clears in-memory snapshots/queues, and
+// bumps `candleCacheResetGeneration` so any in-flight async read/write ignores its result.
 const clearPersistedCandleCacheRuntime = (): void => {
   candleCacheResetGeneration += 1;
   for (const timer of writeTimers.values()) {
@@ -199,6 +228,8 @@ const bindPersistedCandleCacheNamespace = (cacheNamespace: string): void => {
   boundCacheNamespace = cacheNamespace;
 };
 
+// Captures an immutable snapshot of the currently active broker session so
+// every disk read/write can verify the user hasn't switched accounts mid-operation.
 const captureCandleCacheScope = (
   expectedProvenance?: ActiveBrokerSessionProvenance,
 ): CandleCacheScope | null => {
@@ -237,6 +268,8 @@ const isCandleCacheScopeCurrent = (scope: CandleCacheScope): boolean => {
   );
 };
 
+// Reads and parses the current session's AsyncStorage blob once, sharing the
+// in-flight Promise across concurrent callers for the same session.
 const readStorage = async (
   scope: CandleCacheScope,
 ): Promise<PersistedCandleCacheState> => {
@@ -473,6 +506,7 @@ export const resetPersistedCandleCacheSession = (): void => {
   useTradingState.setState({ candles: {} });
 };
 
+// Automatically wipe cached candles whenever the active broker/account changes.
 subscribeActiveBrokerSession((event) => {
   if (event.type === 'transition') {
     resetPersistedCandleCacheSession();

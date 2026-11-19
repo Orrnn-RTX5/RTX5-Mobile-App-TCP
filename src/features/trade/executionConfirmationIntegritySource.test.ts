@@ -1,3 +1,15 @@
+// ============================================================================
+// FILE: src/features/trade/executionConfirmationIntegritySource.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Source-contract tests enforcing trade execution honesty across Chart,
+//   Order Ticket, Symbol Details, and trade receipt popups. Ensures the app
+//   never fakes ticket IDs or execution prices from local quotes, inserts only
+//   broker-confirmed fills in the active session, and labels accepted-but-
+//   unconfirmed orders clearly as "Confirmation Pending".
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -13,6 +25,7 @@ const sliceBetween = (source: string, startMarker: string, endMarker: string): s
   return source.slice(start, end === -1 ? undefined : end);
 };
 
+// Verify web chart price header displays only the selected quote side and never falls back to candle close
 test('web chart price header never substitutes an alternate close for the selected side', () => {
   const source = readSource('src/features/chart/ChartScreen.web.tsx');
   const header = sliceBetween(source, 'const LivePriceHeader', 'const LiveTradeButtons');
@@ -22,6 +35,7 @@ test('web chart price header never substitutes an alternate close for the select
   assert.doesNotMatch(header, /latestTick|candleClose|selectedQuote\s*\?\?/);
 });
 
+// Verify web and native chart trade handlers rely strictly on broker fill evidence rather than random IDs or quote fallbacks
 test('chart trade confirmations never invent tickets or execution prices', () => {
   const web = readSource('src/features/chart/ChartScreen.web.tsx');
   const webButtons = sliceBetween(web, 'const LiveTradeButtons', 'const LiveTvLegend');
@@ -58,6 +72,7 @@ test('chart trade confirmations never invent tickets or execution prices', () =>
   assert.doesNotMatch(nativePendingSubmit, /['"]Confirmed['"]|data\.price[^\n]*(?:\?\?|\|\|)\s*chartTradePrice/);
 });
 
+// Verify shared order placement reconciles positions via the broker API and upserts only verified fills in the current session
 test('shared order mutation inserts only a complete confirmed fill in the captured session', () => {
   const source = readSource('src/query/orders.ts');
   const orderSource = readSource('src/api/orders/placeMarketOrder.ts');
@@ -80,6 +95,7 @@ test('shared order mutation inserts only a complete confirmed fill in the captur
   assert.doesNotMatch(source, /currentPrice:\s*data\.price\s*\|\|\s*0/);
 });
 
+// Verify OrderTicketScreen never inserts unverified positions or falls back to Ask/Bid quotes when fill price is missing
 test('order ticket never fabricates a broker fill from a live quote or random id', () => {
   const source = readSource('src/features/trade/OrderTicketScreen.tsx');
   const handler = sliceBetween(source, 'const handlePlaceOrder', 'const updateVolume');
@@ -96,6 +112,7 @@ test('order ticket never fabricates a broker fill from a live quote or random id
   assert.doesNotMatch(handler, /openPrice:\s*data\.price|currentPrice:\s*data\.price/);
 });
 
+// Verify all market-order entry screens and feedback popups show unconfirmed submissions as Confirmation Pending
 test('market-order surfaces report accepted responses without fill evidence as unconfirmed', () => {
   const orderTicket = readSource('src/features/trade/OrderTicketScreen.tsx');
   const chartHandler = readSource(

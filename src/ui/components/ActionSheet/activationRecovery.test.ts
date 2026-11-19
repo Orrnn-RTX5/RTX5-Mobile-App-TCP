@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/ui/components/ActionSheet/activationRecovery.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Regression tests for ActionSheet opening recovery when a parked bottom
+//   sheet swaps configs (e.g., switching from one menu to another). Checks
+//   that if a display frame is dropped, the sheet still finishes opening once,
+//   and if closed mid-open, no late frame can leave an invisible touch blocker.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -6,6 +17,7 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { scheduleAfterVisualFrame } from '../../../utils/afterVisualFrame';
 
+// Extracts and runs the parked-sheet reveal block from ActionSheet.tsx in an isolated test harness
 function createParkedSheet() {
   const source = readFileSync(resolve(process.cwd(), 'src/ui/components/ActionSheet/ActionSheet.tsx'), 'utf8').replace(/\r\n/g, '\n');
   const start = source.indexOf('        if (mt5ConfigSwapRevealCancelRef.current === null) {');
@@ -37,7 +49,9 @@ function createParkedSheet() {
   return { open, visible, parked, pending, reveal, animation, get animations() { return animations; }, get reveals() { return reveals; } };
 }
 
+// Tests both frame-drop points: missing the initial reveal frame and missing the follow-up slide frame
 for (const interruptSecondFrame of [false, true]) {
+  // Checks that a parked sheet recovers via fallback timing, opens exactly once, and ignores late frames
   test(`parked action sheet recovers if ${interruptSecondFrame ? 'animation' : 'parent reveal'} frame is interrupted`, async () => {
     const originalFrame = globalThis.requestAnimationFrame;
     const frames: FrameRequestCallback[] = [];
@@ -66,6 +80,7 @@ for (const interruptSecondFrame of [false, true]) {
   });
 }
 
+// Checks that dismissing a parked sheet cancels all recovery work so late frames never reveal a ghost overlay
 test('closing a parked sheet cancels recovery and prevents a late invisible touch blocker', async () => {
   const originalFrame = globalThis.requestAnimationFrame;
   let frame: FrameRequestCallback | undefined;

@@ -1,3 +1,37 @@
+// =============================================================================
+// FILE: src/features/trade/accountSummary.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Combines live streaming account numbers (from WebSocket/TCP updates) with
+// stored snapshot numbers (from REST API responses) and open-position live P/L
+// to produce one clean, consistent account summary for the Trade screen header
+// (Balance, Credit, Floating P/L, Equity, Margin, Free Margin, Margin Level).
+//
+// HOW IT WORKS:
+// 1. `buildTradeAccountSummary` picks between live stream values and fallback
+//    stored values while carefully ignoring stale metrics (and trusting `0`
+//    when the broker explicitly marks a field as present).
+// 2. `resolveTradeFloatingPnl` and `resolveTradeUsedMargin` compute live totals
+//    from open positions once the active account's positions have finished
+//    loading ("hydrating").
+// 3. `resolveRenderableTradeAccountSummary` and `applyLivePositionProfit`
+//    recalculate Equity and Free Margin so the header moves tick-by-tick with
+//    market quotes without inventing a fake Margin Level if the backend did
+//    not supply one.
+//
+// WORDS USED:
+// - Balance: Settled cash in the account (does not move until a trade closes).
+// - Credit: Bonus or temporary credit provided by the broker on top of Balance.
+// - Floating P/L (Unrealized P/L): Live profit or loss on currently open trades.
+// - Equity: Real-time account value = Balance + Credit + Floating P/L.
+// - Margin (Used Margin): Cash locked as collateral to keep open trades alive.
+// - Free Margin: Remaining money available to open new trades (Equity - Margin).
+// - Margin Level: Safety ratio = (Equity / Margin) * 100%, shown as a percent.
+// - Hydrated login: The account login whose open positions have finished loading
+//   into app state (prevents mixing old account positions with a new account).
+// - Blown account: An account whose Equity and Balance have dropped to 0 or less.
+// =============================================================================
+
 import type { LiveAccountData, LiveAccountMetricFlags } from '../../state/liveAccountState';
 import type { AccountSummary } from '../../state/tradingState';
 import type { PositionItem, QuoteItem } from '../../domain/tradingModels';
@@ -16,15 +50,18 @@ import {
 export type { TradeAccountMetrics };
 export { resolveTradeAccountMetrics };
 
+// Shape of real-time streaming account metrics, including presence and staleness flags.
 type TradeLiveAccountMetrics = Partial<LiveAccountData> & {
   metricFlags?: Partial<LiveAccountMetricFlags>;
   staleMetricFlags?: Partial<LiveAccountMetricFlags>;
 };
 
+// Shape of the stored REST snapshot metrics, with an optional list of stale field names.
 type TradeStoredAccountMetrics = AccountSummary & {
   staleMetrics?: readonly string[];
 };
 
+// Unified account summary rendered in the Trade screen header and summary cards.
 export type TradeAccountSummary = {
   balance: number;
   credit: number;
@@ -36,16 +73,19 @@ export type TradeAccountSummary = {
   currency: string;
 };
 
+// Returns the value only if it is a usable finite number (filters out NaN, Infinity, null, etc.).
 function toFiniteNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
+// Decides whether a live streaming metric is trustworthy enough to override the stored snapshot.
 function hasLiveMetric(
   liveAccount: TradeLiveAccountMetrics,
   key: keyof LiveAccountMetricFlags,
   value: unknown,
   fallbackValue?: unknown,
 ): boolean {
+  // Skip stale live fields whenever the stored snapshot has a usable fallback number.
   if (
     liveAccount.staleMetricFlags?.[key] === true &&
     toFiniteNumber(fallbackValue) !== undefined
@@ -64,6 +104,7 @@ function hasLiveMetric(
   return numericValue !== undefined && numericValue !== 0;
 }
 
+// Chooses the live value when trustworthy; otherwise falls back to the stored snapshot or 0.
 function pickAccountMetric(
   liveAccount: TradeLiveAccountMetrics,
   key: keyof LiveAccountMetricFlags,
@@ -77,6 +118,8 @@ function pickAccountMetric(
   return toFiniteNumber(fallbackValue) ?? 0;
 }
 
+// Merges live streaming account metrics with stored REST snapshot metrics,
+// ignoring stale fields while treating an explicit broker-sent 0 as valid.
 export function buildTradeAccountSummary(
   liveAccount: TradeLiveAccountMetrics,
   tradingAccount: TradeStoredAccountMetrics | null | undefined,
@@ -108,6 +151,8 @@ export function buildTradeAccountSummary(
   };
 }
 
+// Returns total floating P/L across open positions once the active account's
+// positions have finished hydrating; otherwise falls back to the summary value.
 export function resolveTradeFloatingPnl(
   summaryFloating: number,
   positions: PositionItem[],
@@ -115,6 +160,7 @@ export function resolveTradeFloatingPnl(
   activeLogin: number | string | null | undefined,
   quotesBySymbol: Record<string, Partial<QuoteItem> | undefined> = {},
 ): number {
+  // Wait until the positions store matches the active login so we never sum an old account's trades.
   if (activeLogin === null || activeLogin === undefined) {
     return summaryFloating;
   }
@@ -126,6 +172,8 @@ export function resolveTradeFloatingPnl(
   return sumLivePositionPnl(positions, quotesBySymbol);
 }
 
+// Determines total used margin: prefers positive summary margin, then fallback
+// account margin, and finally sums individual open-position margins.
 export function resolveTradeUsedMargin(
   summaryMargin: number,
   fallbackAccountMargin: number | undefined,
@@ -135,14 +183,17 @@ export function resolveTradeUsedMargin(
   quotesBySymbol: Record<string, Partial<QuoteItem> | undefined> = {},
   leverage?: number,
 ): number {
+  // Prefer an already positive broker-reported margin figure when available.
   if (Number.isFinite(summaryMargin) && summaryMargin > 0) {
     return summaryMargin;
   }
 
+  // With no open positions, no margin collateral can be locked.
   if (positions.length === 0) {
     return 0;
   }
 
+  // Guard against reading another account's positions while switching accounts.
   if (
     activeLogin !== null &&
     activeLogin !== undefined &&
@@ -152,6 +203,7 @@ export function resolveTradeUsedMargin(
     return Number.isFinite(summaryMargin) ? summaryMargin : 0;
   }
 
+  // Next, try the fallback account-level margin before summing individual trades.
   if (
     typeof fallbackAccountMargin === 'number' &&
     Number.isFinite(fallbackAccountMargin) &&
@@ -163,6 +215,8 @@ export function resolveTradeUsedMargin(
   return sumLivePositionMargin(positions, quotesBySymbol, leverage);
 }
 
+// Recomputes live Equity and Free Margin from the latest floating P/L and
+// margin while reusing the same object reference when nothing meaningfully changed.
 export function resolveRenderableTradeAccountSummary(
   summary: TradeAccountSummary,
   floating: number,
@@ -202,6 +256,7 @@ export function resolveRenderableTradeAccountSummary(
     Number.isFinite(marginLevel) &&
     (!Number.isFinite(summary.marginLevel) || Math.abs(marginLevel - summary.marginLevel) >= 0.005);
 
+  // Reuse the previous summary object if no displayed metric changed meaningfully (saves re-renders).
   if (
     !floatingChanged &&
     !marginChanged &&
@@ -222,12 +277,16 @@ export function resolveRenderableTradeAccountSummary(
   };
 }
 
+// Applies live open-position profits, swaps, commissions, and backend margins
+// onto a `TradeAccountMetrics` object so summary cards stay synchronized.
 export const applyLivePositionProfit = (
   metrics: TradeAccountMetrics,
   positions: readonly any[] | null | undefined,
   contractSizesBySymbol?: ReadonlyMap<string, number>,
 ): TradeAccountMetrics => {
   if (!Array.isArray(positions)) return metrics;
+
+  // When there are zero open positions, floating/unrealized P/L drops to 0.
   if (positions.length === 0) {
     return {
       ...metrics,
@@ -236,6 +295,7 @@ export const applyLivePositionProfit = (
     };
   }
 
+  // Sum backend-reported used margin across every position; abort total if any position omits it.
   let positionsMargin: number | null = 0;
   for (const position of positions) {
     const positionMargin = readBackendPositionMargin(position);
@@ -247,6 +307,7 @@ export const applyLivePositionProfit = (
     positionsMargin += positionMargin;
   }
 
+  // Prefer positive account-level margin, falling back to summed per-position margin.
   const margin =
     metrics.margin !== null && metrics.margin > 0
       ? metrics.margin
@@ -254,6 +315,7 @@ export const applyLivePositionProfit = (
         ? positionsMargin
         : (metrics.margin ?? positionsMargin);
 
+  // Sum each position's live profit together with overnight swap fees and broker commissions.
   let floatingPnL = 0;
   let allProfitsAvailable = true;
   for (const position of positions) {
@@ -268,10 +330,12 @@ export const applyLivePositionProfit = (
     floatingPnL += resolved.value + swap + commission;
   }
 
+  // If any trade lacks a trustworthy profit value, avoid overriding equity with partial math.
   if (!allProfitsAvailable) {
     return margin === metrics.margin ? metrics : { ...metrics, margin };
   }
 
+  // Recalculate live Equity, Free Margin, and Margin Level % from the combined floating P/L.
   const liveEquity =
     metrics.balance !== null
       ? metrics.balance + (metrics.credit ?? 0) + floatingPnL
@@ -317,6 +381,7 @@ export const applyLivePositionProfit = (
   };
 };
 
+// Returns true when an account has no funds left (both Equity and Balance <= 0).
 export const isAccountBlown = (
   metricsOrAccount:
     | Pick<TradeAccountMetrics, 'balance' | 'equity'>

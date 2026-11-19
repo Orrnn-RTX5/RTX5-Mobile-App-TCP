@@ -1,3 +1,22 @@
+// =============================================================================
+// FILE: src/domain/candles/api/candleHistoryQuery.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Defines how the app talks to the broker's REST endpoint for historical price
+// candles (OHLC bars used to draw price charts). It validates the configured
+// endpoint path and query-parameter style from environment variables, builds
+// pagination query strings (`from`/`to` in Unix seconds), and safely extracts
+// the candle list from several possible backend JSON response shapes.
+//
+// WORDS USED:
+// - Candle (OHLC bar): One time slice on a price chart containing Open, High,
+//   Low, and Close prices plus a timestamp.
+// - Pagination (`from` / `to`): Loading an older slice of candles when the user
+//   scrolls left on the chart.
+// - Fail closed: If configuration is missing or unsafe (e.g., contains `..`),
+//   return `null` instead of guessing an endpoint.
+// =============================================================================
+
 import {
   normalizeTimestampToSeconds,
   toRestCandleTf,
@@ -55,6 +74,8 @@ const readCandleHistoryEnv = (
   return { path, queryStyle };
 };
 
+// Validates and freezes the configured REST path prefix and query-param style,
+// returning `null` if the path contains invalid characters or traversal segments.
 export const resolveCandleHistoryRouteContract = (
   env?: Readonly<Record<string, string | undefined>>,
 ): CandleHistoryRouteContract | null => {
@@ -202,6 +223,8 @@ export const buildCandleHistorySearchParams = (
   return params;
 };
 
+// Returns the single normalized REST timeframe string (e.g., "M1", "H1") to
+// request for a given chart timeframe, or an empty array if unsupported.
 export const getCandleHistoryRequestTimeframes = (timeframe: string): string[] => {
   const normalizedTimeframe = toRestCandleTf(timeframe);
   return normalizedTimeframe ? [normalizedTimeframe] : [];

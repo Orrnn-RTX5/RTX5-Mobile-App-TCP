@@ -1,3 +1,34 @@
+// =============================================================================
+// FILE: src/features/settings/BrokerDetailScreen.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// This is the Broker Detail screen shown right after a user picks a broker from
+// the Brokers list. From here the user can open a new demo account, see real-
+// account onboarding info, switch to a different server via a searchable sheet,
+// or log into an existing trading account with their Login ID and Password.
+//
+// HOW IT WORKS:
+// 1. BrokerDetailScreen (the outer route wrapper) handles focus, Android back
+//    presses, and removing the instant launch cover once the screen is ready.
+// 2. While the screen mounts on its first frame, it shows the fast preview
+//    (BrokerDetailLaunchShell) if the root cover is not already visible.
+// 3. BrokerDetailInteractiveContent renders the live login form, loads saved
+//    credentials from secure storage, validates the chosen server endpoints,
+//    sends the login request, commits the authenticated broker session, and
+//    navigates to the Quotes tab while finishing profile/cache work afterward.
+//
+// WORDS USED:
+// - Deferred route mount: Waiting 1 animation frame before building a heavy
+//   form so the navigation transition stays smooth.
+// - Session commit / provenance: Saving the newly logged-in broker session and
+//   tokens under a unique ownership token so an aborted or outdated login can
+//   never overwrite a newer active session.
+// - Sign-up gate: Public broker flags deciding if Demo/Real registration rows
+//   should be shown or hidden.
+// - Investor session: A read-only trading account login that can view prices
+//   and history but cannot place or modify trades.
+// =============================================================================
+
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 
 /**
@@ -106,9 +137,12 @@ import {
   isActiveBrokerSessionProvenanceCurrent,
 } from '../../state/activeBrokerSession';
 
+// Secure-storage key for pre-filling the last saved login and primary button color.
 const SAVED_LOGIN_KEY = 'rtx5_saved_login';
 const primaryBlue = '#2563EB';
 
+// Runs non-urgent work (saving credentials, refreshing caches) right after the
+// next visual frame so navigating to Quotes after login is not delayed.
 const scheduleBrokerDetailPostLoginWork = (task: () => void) => {
   const runAfterFrame = () => {
     setTimeout(task, 0);
@@ -122,6 +156,8 @@ const scheduleBrokerDetailPostLoginWork = (task: () => void) => {
   setTimeout(task, 0);
 };
 
+// Dismisses the on-screen keyboard on the next animation frame so tapping Login
+// does not stutter while starting the login request.
 const scheduleBrokerDetailKeyboardDismiss = () => {
   const dismissKeyboard = () => Keyboard.dismiss();
 
@@ -133,6 +169,7 @@ const scheduleBrokerDetailKeyboardDismiss = () => {
   setTimeout(dismissKeyboard, 0);
 };
 
+// One selectable broker/server item shown in the "Choose server" bottom sheet.
 type ServerOption = {
   label: string;
   brokerId: string;
@@ -143,6 +180,7 @@ type ServerOption = {
   endpoints: ValidatedBrokerEndpointSet | null;
 };
 
+// URL query parameters passed into /settings/broker-detail when navigating here.
 type BrokerDetailRouteParams = {
   brokerId?: string;
   brokerName?: string;
@@ -154,6 +192,7 @@ type BrokerDetailRouteParams = {
 
 const RESERVED_BROKER_IDS = new Set(['qr', 'custom']);
 
+// Builds a case-insensitive deduplication key for a server option.
 const normalizeOptionKey = (option: ServerOption) => (
   [
     option.brokerId.trim().toLowerCase(),
@@ -162,6 +201,7 @@ const normalizeOptionKey = (option: ServerOption) => (
   ].join('|')
 );
 
+// Checks whether two server selections refer to the exact same broker ID and server URL.
 const isExactBrokerServerSelection = (
   left: Pick<ServerOption, 'brokerId' | 'serverUrl'>,
   right: Pick<ServerOption, 'brokerId' | 'serverUrl'>,
@@ -181,6 +221,7 @@ const isExactBrokerServerSelection = (
   );
 };
 
+// Formats a broker's symbol/ID and name into a single clean label without duplication.
 const formatBrokerOptionName = (brokerSymbol: string, brokerName: string) => {
   const symbol = brokerSymbol.trim();
   const name = brokerName.trim();
@@ -190,6 +231,8 @@ const formatBrokerOptionName = (brokerSymbol: string, brokerName: string) => {
   return name.toLowerCase().includes(symbol.toLowerCase()) ? name : `${symbol} ${name}`;
 };
 
+// Strips raw IP addresses or host:port suffixes from server labels so users see
+// a readable server name instead of raw network addresses.
 const sanitizeBrokerServerLabel = (rawServer: string, fallbackName: string) => {
   const cleaned = String(rawServer || '')
     .replace(/\s*\((?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\)\s*/g, '')
@@ -207,6 +250,8 @@ const sanitizeBrokerServerLabel = (rawServer: string, fallbackName: string) => {
   return cleaned;
 };
 
+// Converts a raw API BrokerServer record into a validated ServerOption,
+// returning null if the server is disabled or missing valid routing endpoints.
 const buildServerOptionFromBrokerServer = (broker: BrokerServer): ServerOption | null => {
   if (broker.enabled === false) {
     return null;
@@ -239,11 +284,16 @@ const buildServerOptionFromBrokerServer = (broker: BrokerServer): ServerOption |
   };
 };
 
+// Outer route component for /settings/broker-detail. Manages focus, back presses,
+// and seamless handoff from the launch cover to the interactive login screen.
 export function BrokerDetailScreen() {
+  // Read route parameters, focus status, and defer mounting the full interactive form by 1 frame.
   const router = useRouter();
   const params = useLocalSearchParams<BrokerDetailRouteParams>();
   const isScreenFocused = useIsFocused();
   const contentReady = useDeferredRouteContentReady(0, isScreenFocused);
+
+  // Normalize the broker selection passed via route query params into a frozen object.
   const selection = useMemo(() => normalizeBrokerDetailLaunchSelection({
     brokerId: params.brokerId,
     brokerName: params.brokerName,
@@ -260,6 +310,7 @@ export function BrokerDetailScreen() {
     params.brokerServerUrl,
   ]);
 
+  // Shows the Brokers return cover immediately, hides any active detail cover, and pops back on the next frame.
   const handleBack = useCallback(() => {
     showBrokersReturnLaunch();
     if (brokerDetailLaunchController.isVisible()) {
@@ -271,6 +322,7 @@ export function BrokerDetailScreen() {
     });
   }, [router]);
 
+  // Reveals the instant Demo Account cover and navigates to the registration screen.
   const handleOpenDemo = useCallback(() => {
     runImmediateAction('brokerDetail.openDemo', () => {
       const registerRevision = showRegisterLaunch(selection);
@@ -289,6 +341,7 @@ export function BrokerDetailScreen() {
   // Contract v3: no demo sign-up entry when the broker disables it.
   const launchSignUpGate = useBrokerSignUpGate(selection.brokerServerUrl);
 
+  // Once the full interactive screen is focused and ready, schedule removal of the root launch cover.
   useLayoutEffect(() => {
     if (!isScreenFocused || !contentReady) return;
 
@@ -296,6 +349,7 @@ export function BrokerDetailScreen() {
     scheduleBrokerDetailLaunchCoverRemoval(launchRevision);
   }, [contentReady, isScreenFocused]);
 
+  // Ensure blur/unmount cleans up only the launch cover revision owned by this focus session.
   useEffect(() => {
     if (!isScreenFocused) return undefined;
 
@@ -309,6 +363,7 @@ export function BrokerDetailScreen() {
     };
   }, [isScreenFocused]);
 
+  // Intercept Android hardware Back presses while this screen is focused so we use our smooth return handoff.
   useEffect(() => {
     if (!isScreenFocused) return undefined;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -327,6 +382,7 @@ export function BrokerDetailScreen() {
   }
 
   if (!contentReady) {
+    // On the first frame before interactive content mounts, reuse the lightweight preview shell if needed.
     if (brokerDetailLaunchController.isVisible()) {
       return null;
     }
@@ -354,6 +410,7 @@ function BrokerDetailInteractiveContent({
   onBack: () => void;
   selection: ReturnType<typeof normalizeBrokerDetailLaunchSelection>;
 }) {
+  // Navigation, theme, localization, safe-area insets, and global store hooks.
   const router = useRouter();
   const isScreenFocused = useIsFocused();
   const params = useLocalSearchParams<BrokerDetailRouteParams>();
@@ -377,6 +434,7 @@ function BrokerDetailInteractiveContent({
   // have a live connection.
   const hasActiveRealAccount = isLoggedIn && activeAccountType === 'real';
 
+  // Extract initial broker display values from navigation params.
   const brokerName = params.brokerName ? String(params.brokerName) : t('Broker');
   const brokerIdSlug = params.brokerId ? String(params.brokerId) : '';
   const initialServer = params.brokerServer
@@ -395,6 +453,7 @@ function BrokerDetailInteractiveContent({
     ? brokerIdSlug
     : '';
 
+  // Display-only placeholder option built from route params until directory endpoints load.
   const initialServerOption = useMemo<ServerOption>(() => ({
     label: initialServer,
     brokerId: apiBrokerId,
@@ -405,6 +464,7 @@ function BrokerDetailInteractiveContent({
     endpoints: null,
   }), [apiBrokerId, brokerName, initialLogoUrl, initialServer, initialServerUrl]);
 
+  // Build deduplicated list of validated broker servers for the "Choose server" bottom sheet.
   const serverOptions = useMemo<ServerOption[]>(() => {
     const seen = new Set<string>();
     const out: ServerOption[] = [];
@@ -450,6 +510,7 @@ function BrokerDetailInteractiveContent({
     return out;
   }, [brokerServers, initialServerOption]);
 
+  // Controlled form inputs and currently selected server option.
   const [loginValue, setLoginValue] = useState('');
   const [passwordValue, setPasswordValue] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -461,6 +522,7 @@ function BrokerDetailInteractiveContent({
     )) ?? initialServerOption
   ));
 
+  // Derive display labels and 2-letter fallback initials for whichever broker/server is selected.
   const selectedBrokerName = selectedServer.brokerName || brokerName;
   const selectedBrokerSymbol = selectedServer.brokerSymbol || selectedServer.brokerId || apiBrokerId;
   const selectedBrokerDisplayName = formatBrokerOptionName(selectedBrokerSymbol, selectedBrokerName) || t('Broker');
@@ -482,6 +544,8 @@ function BrokerDetailInteractiveContent({
   const signUpGate = useBrokerSignUpGate(selectedServer.serverUrl);
   const showDemoSignUp = signUpGate.demo;
   const showRealSignUp = signUpGate.real;
+
+  // Loading indicator, result/error dialog state, forgot-password popup, and in-flight abort refs.
   const [isLoading, setIsLoading] = useState(false);
   const [modalState, setModalState] = useState<{
     visible: boolean;
@@ -503,6 +567,7 @@ function BrokerDetailInteractiveContent({
   const focusScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loginInputFocusedRef = useRef(false);
 
+  // Abort any running login request and revoke its session commit token if this screen unmounts.
   useEffect(() => {
     brokerLoginMountedRef.current = true;
 
@@ -515,6 +580,7 @@ function BrokerDetailInteractiveContent({
     };
   }, []);
 
+  // Also abort an in-flight login if the user leaves this screen before authentication finishes.
   useEffect(() => {
     if (isScreenFocused) return;
     const activeAttempt = activeBrokerLoginAttemptRef.current;
@@ -524,6 +590,7 @@ function BrokerDetailInteractiveContent({
     requestInFlightRef.current = false;
   }, [isScreenFocused]);
 
+  // Scrolls the form to the bottom on Android so the Login button remains visible above the keyboard.
   const scrollLoginActionsAboveKeyboard = useCallback((delayMs = 220) => {
     // iOS ScrollView keyboard insets already move only the focused field into
     // view. A second forced scroll sends this long form to its maximum offset.
@@ -558,6 +625,7 @@ function BrokerDetailInteractiveContent({
     loginInputFocusedRef.current = false;
   }, []);
 
+  // Re-runs the Android scroll adjustment once the viewport finishes shrinking for the keyboard.
   const handleLoginScrollLayout = useCallback(() => {
     if (loginInputFocusedRef.current) {
       // Android adjustResize changes this viewport. Re-run against its final
@@ -566,6 +634,7 @@ function BrokerDetailInteractiveContent({
     }
   }, [scrollLoginActionsAboveKeyboard]);
 
+  // Listen to Android keyboard open/close events to keep the Login button scrolled into view.
   useEffect(() => {
     // Native iOS keyboard insets own focus positioning for this ScrollView.
     // Keep the existing manual retry only for Android's resized viewport.
@@ -595,6 +664,7 @@ function BrokerDetailInteractiveContent({
     };
   }, [scrollLoginActionsAboveKeyboard]);
 
+  // Upgrade the display-only route option to the validated directory entry once brokerServers loads.
   useEffect(() => {
     setSelectedServer((current) => {
       const matchingOption = serverOptions.find((option) => (
@@ -648,6 +718,7 @@ function BrokerDetailInteractiveContent({
     });
   }, [selectedServer, selection]);
 
+  // Opens Demo Account registration immediately, or displays broker onboarding guidance for Real accounts.
   const navigateToRegister = useCallback((type: 'demo' | 'real') => {
     if (type === 'real') {
       // The real-account onboarding requires KYC/identity flows that are not
@@ -677,6 +748,7 @@ function BrokerDetailInteractiveContent({
     });
   }, [activeLaunchSelection, router, t]);
 
+  // Opens a searchable bottom sheet listing all validated broker servers so the user can switch servers.
   const openServerSelector = () => {
     if (serverOptions.length <= 1) return;
     runImmediateAction('brokerDetail.serverSheet.open', () =>
@@ -698,10 +770,13 @@ function BrokerDetailInteractiveContent({
     );
   };
 
+  // Validates form inputs and broker endpoints, authenticates via loginAPI, commits the new broker session,
+  // navigates to Quotes, and schedules deferred profile/saved-account persistence work.
   const submitLogin = async () => {
     if (requestInFlightRef.current) return;
     scheduleBrokerDetailKeyboardDismiss();
 
+    // Step 1: Validate selected broker server, validated endpoint bundle, and non-empty credentials.
     const trimmedLogin = loginValue.trim();
     const trimmedPassword = passwordValue;
     const effectiveBrokerId = selectedServer.brokerId.trim();
@@ -757,6 +832,7 @@ function BrokerDetailInteractiveContent({
       return;
     }
 
+    // Public Orrnn demo accounts strictly require a positive numeric login ID.
     const isOrrnnDemoLogin = effectiveBrokerId === ORRNN_DEMO_PUBLIC_BROKER_ID;
     const numericDemoLogin = isOrrnnDemoLogin ? Number(trimmedLogin) : null;
     if (
@@ -773,6 +849,7 @@ function BrokerDetailInteractiveContent({
       return;
     }
 
+    // Step 2: Acquire single-flight lock, session commit authorization, and an abort controller.
     requestInFlightRef.current = true;
     setIsLoading(true);
     recordAccountJournalEvent(`broker detail login requested for broker ${effectiveBrokerId}`, {
@@ -788,6 +865,7 @@ function BrokerDetailInteractiveContent({
 
     let didStartSuccessNavigation = false;
     try {
+      // Step 3: Call loginAPI against the validated broker server URL.
       const response: any = await loginAPI(
         isOrrnnDemoLogin
           ? {
@@ -805,6 +883,7 @@ function BrokerDetailInteractiveContent({
         { serverUrl: effectiveServerUrl, signal: loginAbortController.signal },
       );
 
+      // Step 4: Verify the response returned an access token and matches the broker we selected.
       const accessToken = response.access_token ?? response.token;
       const refreshToken = response.refresh_token ?? response.refreshToken ?? '';
       if (!accessToken) {
@@ -840,6 +919,7 @@ function BrokerDetailInteractiveContent({
         brokerId: canonicalBrokerId,
       });
 
+      // Step 5: Determine Demo vs. Real account environment by merging response hints with any saved account record.
       const savedLogin = String(accountLogin);
       const accountEnvironmentEvidence = resolveAccountEnvironment(response, true);
       const resolvedAccountType = accountEnvironmentEvidence.accountType;
@@ -874,6 +954,7 @@ function BrokerDetailInteractiveContent({
       const accountEnvironmentSource = initialAccountEnvironment.accountEnvironmentSource;
       const responseAccountGroup = readRawAccountGroup(response);
 
+      // Step 6: Atomically commit the authenticated session (tokens, endpoints, and read-only investor flag).
       const committedSession = await commitBrokerSession({
         session: {
           brokerId: selectedEndpoints.brokerId,
@@ -906,6 +987,7 @@ function BrokerDetailInteractiveContent({
         accountLogin: savedLogin,
       });
 
+      // Step 7: Navigate immediately to Quotes, then run saved-account, secure-storage, and profile refresh work.
       router.replace('/(tabs)/quotes');
       didStartSuccessNavigation = true;
       scheduleBrokerDetailPostLoginWork(() => {
@@ -942,6 +1024,7 @@ function BrokerDetailInteractiveContent({
           ['accountDetail', 'brokerConfig'],
         );
 
+        // Persist or clear pre-filled credentials according to the "Save password" checkbox.
         if (savePassword) {
           void setSecureItemAsync(
             SAVED_LOGIN_KEY,
@@ -971,6 +1054,7 @@ function BrokerDetailInteractiveContent({
           .catch(() => undefined);
       });
     } catch (error: any) {
+      // Silently ignore cancellations caused by leaving the screen or a newer login overtaking this one.
       if (
         !brokerLoginMountedRef.current ||
         isLoginRequestAbortedError(error) ||
@@ -979,6 +1063,7 @@ function BrokerDetailInteractiveContent({
         return;
       }
 
+      // Redact tokens/passwords from any error message before logging or displaying it.
       const safeErrorMessage = redactSensitiveString(
         typeof error?.message === 'string' && error.message.trim()
           ? error.message
@@ -997,6 +1082,7 @@ function BrokerDetailInteractiveContent({
         message: safeErrorMessage,
       });
     } finally {
+      // Release the single-flight lock and commit authorization regardless of success or error.
       requestInFlightRef.current = false;
       cancelBrokerSessionCommitAuthorization(commitAuthorization);
       if (activeBrokerLoginAttemptRef.current?.authorization === commitAuthorization) {
@@ -1023,6 +1109,7 @@ function BrokerDetailInteractiveContent({
   return (
     <Screen>
       <View style={styles.page}>
+        {/* Top bar with Back arrow and currently selected broker's name */}
         <View style={styles.header}>
           <Pressable
             style={styles.iconBtn}
@@ -1039,6 +1126,7 @@ function BrokerDetailInteractiveContent({
           <Text style={styles.headerTitle} numberOfLines={1}>{selectedBrokerName}</Text>
         </View>
 
+        {/* Scrollable body with Android keyboard avoidance and iOS native keyboard insets */}
         <KeyboardAvoidingView
           style={styles.container}
           enabled={Platform.OS !== 'ios'}
@@ -1079,6 +1167,7 @@ function BrokerDetailInteractiveContent({
               </View>
             </View>
 
+                {/* New-account registration options (shown only when enabled by broker public config) */}
                 {(showDemoSignUp || showRealSignUp) && (
                 <View style={styles.optionPanel} testID="broker-detail-sign-up-options">
                   {showDemoSignUp && (
@@ -1154,6 +1243,7 @@ function BrokerDetailInteractiveContent({
                 </View>
                 )}
 
+                {/* Existing-account login card: Login ID, Password, Server switcher, Save Password, and Login button */}
                 <View style={styles.loginPanel}>
                   <View style={styles.panelHeader}>
                     <View style={styles.panelTitleTopRow}>
@@ -1167,6 +1257,7 @@ function BrokerDetailInteractiveContent({
                   </View>
 
                   <View style={styles.fieldGroup}>
+                    {/* Account login ID input */}
                     <View style={styles.fieldBlock}>
                       <Text style={styles.inputLabel}>{t('Login')}</Text>
                       <View style={styles.inputShell}>
@@ -1195,6 +1286,7 @@ function BrokerDetailInteractiveContent({
                       </View>
                     </View>
 
+                    {/* Password input with eye toggle */}
                     <View style={styles.fieldBlock}>
                       <Text style={styles.inputLabel}>{t('Password')}</Text>
                       <View style={styles.inputShell}>
@@ -1238,6 +1330,7 @@ function BrokerDetailInteractiveContent({
                       </View>
                     </View>
 
+                    {/* Broker/server selector row opening the searchable server sheet */}
                     <View style={styles.fieldBlock}>
                       <Text style={styles.inputLabel}>{t('Server')}</Text>
                       <Pressable
@@ -1268,6 +1361,7 @@ function BrokerDetailInteractiveContent({
                     </View>
                   </View>
 
+                  {/* Save-password toggle and Forgot-password link */}
                   <View style={styles.formMetaRow}>
                     <Pressable
                       style={styles.checkboxRow}
@@ -1297,6 +1391,7 @@ function BrokerDetailInteractiveContent({
                     </Pressable>
                   </View>
 
+                  {/* Primary Login submit button with spinner while authenticating */}
                   <Pressable
                     style={({ pressed }) => [
                       styles.loginBtn,
@@ -1321,6 +1416,7 @@ function BrokerDetailInteractiveContent({
           </ScrollView>
         </KeyboardAvoidingView>
 
+        {/* Login validation / error status popup overlay */}
         {modalState.visible && (
           <View style={styles.modalOverlay}>
             <Pressable
@@ -1405,6 +1501,7 @@ function BrokerDetailInteractiveContent({
 
 const MT5_BLUE = '#0a84ff';
 
+// Builds light/dark theme-aware styles for the Broker Detail screen and modals.
 const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
   // Pure white card surface in light mode; subtle elevated slate in dark mode.
   // Keeps the form area visually distinct from the device chrome on both themes.
@@ -1416,6 +1513,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
   const cardShadowColor = isDark ? '#000000' : '#0F172A';
 
   return StyleSheet.create({
+    // ── Outer layout, scroll viewport, and top navigation bar ────────────────
     page: { flex: 1, backgroundColor: pageBg },
     container: { flex: 1, backgroundColor: pageBg },
     scrollViewport: { flex: 1 },
@@ -1457,6 +1555,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       marginHorizontal: 20,
     },
 
+    // ── Selected broker summary card (logo/initials and broker title) ────────
     brokerSummaryCard: {
       marginTop: 4,
       marginBottom: 10,
@@ -1574,6 +1673,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       fontWeight: '600',
     },
 
+    // ── Demo & Real account registration option card ─────────────────────────
     optionPanel: {
       marginBottom: 12,
       borderRadius: 18,
@@ -1680,6 +1780,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       backgroundColor: isDark ? 'rgba(148,163,184,0.10)' : 'rgba(148,163,184,0.16)',
     },
 
+    // ── Existing-account login panel, credential inputs, and submit button ───
     loginPanel: {
       padding: 16,
       borderRadius: 18,
@@ -1882,6 +1983,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       letterSpacing: 0,
     },
 
+    // ── Status popup and Forgot Password dialog overlays ─────────────────────
     modalOverlay: {
       ...StyleSheet.absoluteFillObject,
       backgroundColor: 'rgba(0,0,0,0.6)',

@@ -1,3 +1,45 @@
+// =============================================================================
+// FILE: src/features/trade/PendingOrderScreen.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Detail and edit screen for a single existing pending order (opened by tapping
+// a pending order ticket on the Trade screen). Lets the trader inspect live
+// Bid/Ask prices, see estimated margin & free margin telemetry, view a live
+// Bid/Ask tick graph (`LiveOrderTickExecutionGraph`), adjust the order's
+// Trigger Price, Stop Limit Price, Stop Loss, Take Profit, and Expiration, and
+// either Save Changes or Delete (cancel) the pending order.
+//
+// HOW IT WORKS:
+// 1. Loads the target ticket from `usePendingOrdersQuery`, verifying that the
+//    active broker session scope (`accountScope`) still matches. Seeds form
+//    state once from the broker order so live quote ticks never overwrite edits
+//    or invent SL/TP levels when the order had none.
+// 2. Renders interactive controls: order-type tabs (`Buy/Sell Limit`, `Stop`,
+//    `Stop Limit`), volume stepper/hold-to-repeat + drag slider with Lots vs
+//    Margin toggle, 3-column account telemetry (Margin / Balance / Free Margin),
+//    `PendingOrderFields` (Trigger, Stop Limit, SL, TP, Expiration, Comment),
+//    and the live tick execution graph.
+// 3. On Save (`submit(false)`): rounds prices to broker tick precision, checks
+//    fresh live quotes when the trigger price changed, validates all pending
+//    order rules (`validatePendingOrder`), calls `modifyPendingOrder`, and
+//    invalidates TanStack Query caches before returning to Trade.
+// 4. On Delete (`submit(true)`): prompts with a destructive confirmation Alert
+//    first, then calls `cancelPendingOrder` and navigates back only if the user
+//    is still on the same screen visit (`focusVisit`) and account (`owner`).
+//
+// WORDS USED:
+// - Pending order types:
+//   - Buy/Sell Limit: Enter at a better (more favorable) price than current.
+//   - Buy/Sell Stop: Enter once price breaks past a trigger level in trend.
+//   - Buy/Sell Stop Limit: Once Trigger Price is hit, places a Limit order at
+//     the Stop Limit Price.
+// - Lot / Margin / Free Margin: Trade size (`lots`), collateral required to
+//   open it (`margin`), and remaining available account funds (`freeMargin`).
+// - SL / TP: Stop Loss and Take Profit automatic exit prices.
+// - Time in Force (`GTC` / `DAY` / `GTD`): Expiration rule for the pending order.
+// - Investor read-only session: View-only login; disables Save and Delete.
+// =============================================================================
+
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
@@ -23,6 +65,7 @@ import { blockInvestorTradeAction, useInvestorReadOnlySession } from '../../hook
 import { classifyTradingError } from '../../api/tradingErrors';
 import { safeRouterBack } from '../../utils/navigation';
 
+// All six supported pending order types shown in the horizontal pill bar at the top of the screen.
 const PENDING_ORDER_TABS: ReadonlyArray<{ key: string; label: string; isBuy: boolean }> = [
   { key: 'buy_limit', label: 'Buy Limit', isBuy: true },
   { key: 'sell_limit', label: 'Sell Limit', isBuy: false },
@@ -32,6 +75,7 @@ const PENDING_ORDER_TABS: ReadonlyArray<{ key: string; label: string; isBuy: boo
   { key: 'sell_stop_limit', label: 'Sell Stop Limit', isBuy: false },
 ];
 
+// Moves Stop Limit tabs near the front when editing a Stop Limit order so the active tab is immediately visible without scrolling.
 function getOrderedPendingTabs(activeType?: string) {
   if (!activeType) return PENDING_ORDER_TABS;
   const idx = PENDING_ORDER_TABS.findIndex(tab => tab.key === activeType);
@@ -45,6 +89,7 @@ function getOrderedPendingTabs(activeType?: string) {
   ];
 }
 
+// Converts a broker ticker symbol (such as XAUUSD or EURUSD) into a human-friendly instrument subtitle.
 function resolveSymbolSubtitle(symbol: string): string {
   const clean = symbol.trim().toUpperCase();
   if (clean.startsWith('XAUUSD')) return 'Gold / US Dollar';
@@ -59,6 +104,7 @@ function resolveSymbolSubtitle(symbol: string): string {
   return clean;
 }
 
+// Returns units per 1.00 lot (from broker metadata when loaded, or standard defaults like 100 oz Gold / 100,000 FX units) for margin math.
 function resolveContractSize(symbol: string, metaContractSize?: number): number {
   if (typeof metaContractSize === 'number' && Number.isFinite(metaContractSize) && metaContractSize > 0) {
     return metaContractSize;
@@ -72,6 +118,7 @@ function resolveContractSize(symbol: string, metaContractSize?: number): number 
   return 100000;
 }
 
+// Main screen for viewing, editing (Trigger Price, Stop Limit, SL/TP, Expiration), or deleting an existing pending order.
 export function PendingOrderScreen() {
   const params = useLocalSearchParams<{ ticket: string; accountScope?: string }>();
   const T = useTheme() as Record<string, any>;
@@ -86,6 +133,7 @@ export function PendingOrderScreen() {
   const sellColor = T.trading?.sell?.primary ?? T.down ?? '#EF4444';
   const accentColor = T.accent ?? '#3B82F6';
 
+  // Track screen focus visits so an in-flight Save/Delete that finishes after leaving this screen never pops the next route.
   const insets = useSafeAreaInsets();
   const focused = useIsFocused();
   const navigation = useNavigation();
@@ -106,6 +154,7 @@ export function PendingOrderScreen() {
     focusVisit.current += 1;
   }), [navigation]);
 
+  // Navigates back to Trade once, invalidating any pending network completion callbacks for this visit.
   const handleBack = useCallback(() => {
     if (!navigation.isFocused() || backNavigationStarted.current) return;
     backNavigationStarted.current = true;
@@ -123,6 +172,7 @@ export function PendingOrderScreen() {
     }, '/(tabs)/trade');
   }, [navigation]);
 
+  // Verify the active broker account matches the account this screen was opened for, then load the order, specs, and live Bid/Ask quotes.
   const session = useActiveBrokerQuerySession();
   const initialScope = useRef(params.accountScope ?? session?.cacheNamespace);
   const scopeCurrent = Boolean(session && initialScope.current === session.cacheNamespace);
@@ -140,6 +190,7 @@ export function PendingOrderScreen() {
   const displayAsk = liveQuote?.ask && liveQuote.ask > 0 ? liveQuote.ask : quote?.ask;
   const displayTickTimestamp = liveQuote?.timestamp ?? quote?.timestamp ?? null;
 
+  // Editable form state (trigger price, stop limit price, SL/TP, lot volume, expiration) and drag/hold refs.
   const queryClient = useQueryClient();
   const investorReadOnly = useInvestorReadOnlySession();
   const [price, setPrice] = useState(0);
@@ -163,6 +214,8 @@ export function PendingOrderScreen() {
   const submitLock = useRef(false);
   const [error, setError] = useState('');
   const seeded = useRef(false);
+
+  // Seed form fields exactly once from the broker's order record so subsequent background refreshes never erase user edits.
   useEffect(() => {
     if (!order || seeded.current) return;
     seeded.current = true;
@@ -176,13 +229,17 @@ export function PendingOrderScreen() {
     setSl(Number(order.sl ?? 0)); setTp(Number(order.tp ?? 0));
   }, [order]);
 
+  // Validates price rules and account ownership, then sends either a Cancel (delete) or Modify request to the broker.
   const rules = { digits: meta?.digits, tickSize: meta?.tickSize, stopsLevel: meta?.stopsLevel };
   const submit = async (cancel: boolean) => {
+    // Guard 1: Ensure screen is still active, no duplicate submission is running, account matches, and login is not read-only.
     if (!navigation.isFocused() || backNavigationStarted.current || !order || busy || submitLock.current || !scopeCurrent || blockInvestorTradeAction()) return;
     const visit = focusVisit.current;
     const ownsScreen = () => navigation.isFocused() && focusVisit.current === visit;
     const owner = captureActiveBrokerSessionOwnerStamp();
     if (!owner || owner.cacheNamespace !== initialScope.current || Number(owner.accountLogin) !== order.accountLogin) return;
+
+    // Guard 2: Round all prices to symbol tick precision and verify trigger/SL/TP distance rules when saving edits.
     const roundedPrice = roundPendingPrice(price, rules);
     const roundedLimit = priceLimit > 0 ? roundPendingPrice(priceLimit, rules) : 0;
     const roundedSl = sl > 0 ? roundPendingPrice(sl, rules) : null;
@@ -199,6 +256,7 @@ export function PendingOrderScreen() {
       if (validation) { setError(validation); return; }
     }
 
+    // Step 3: Send the broker request, invalidate cached pending-order queries on success, and pop back to Trade.
     submitLock.current = true;
     setError(''); setBusy(true);
     try {
@@ -218,6 +276,7 @@ export function PendingOrderScreen() {
     } finally { submitLock.current = false; setBusy(false); }
   };
 
+  // Compute live account telemetry: estimated Margin = (contractSize * price / leverage) * lots, Max affordable lots, and slider position.
   const activeOrderType = selectedType || order?.type || 'buy_limit';
   const slEnabled = sl > 0;
   const tpEnabled = tp > 0;
@@ -252,6 +311,7 @@ export function PendingOrderScreen() {
 
   const volumeSliderRatio = sliderDragRatio !== null ? sliderDragRatio : computedSliderRatio;
 
+  // Stops any active long-press auto-repeat timer on the volume - / + buttons.
   const stopVolumeHold = useCallback(() => {
     if (holdTimerRef.current) {
       clearTimeout(holdTimerRef.current);
@@ -264,6 +324,7 @@ export function PendingOrderScreen() {
     }
   }, []);
 
+  // Clean up hold timers and animation frame callbacks if the user leaves this screen mid-drag.
   useEffect(() => () => {
     stopVolumeHold();
     if (sliderRafRef.current !== null) {
@@ -272,6 +333,7 @@ export function PendingOrderScreen() {
     }
   }, [stopVolumeHold]);
 
+  // Adjusts the displayed lot volume up or down by one step, clamped safely between 0.01 and 100 lots.
   const stepVolumeBy = useCallback((direction: -1 | 1, stepAmount = 0.01) => {
     setTradeVolume(prev => {
       const base = prev > 0 ? prev : 0.01;
@@ -282,6 +344,7 @@ export function PendingOrderScreen() {
     });
   }, []);
 
+  // Steps volume once immediately on press, then accelerates the step size smoothly while the button stays held down.
   const startVolumeHold = useCallback((direction: -1 | 1) => {
     stopVolumeHold();
     stepVolumeBy(direction, 0.01);
@@ -295,6 +358,7 @@ export function PendingOrderScreen() {
     }, 220);
   }, [stepVolumeBy, stopVolumeHold]);
 
+  // Converts horizontal finger touch position along the slider track into a rounded lot volume (throttled to screen refresh frames).
   const updateVolumeFromSliderX = useCallback((locationX: number, immediate = false) => {
     const width = sliderWidthRef.current;
     if (width <= 0) return;
@@ -358,6 +422,7 @@ export function PendingOrderScreen() {
       showsVerticalScrollIndicator={false}
       contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 8, paddingBottom: Math.max(16, insets.bottom + 10), gap: 8 }}
     >
+      {/* Show guard cards if the user switched accounts or the pending order already filled/cancelled; otherwise render the full editor. */}
       {!scopeCurrent ? (
         <View style={[styles.stateCard, { backgroundColor: panelColor, borderColor: borderColor }]}>
           <Text style={[styles.stateTitle, { color: textColor }]}>
@@ -509,6 +574,7 @@ export function PendingOrderScreen() {
             </View>
           </View>
 
+          {/* Interactive drag slider for quickly dialing lot volume between 0.01 and 1.00 lots. */}
           <View
             style={{
               height: 36,
@@ -553,6 +619,7 @@ export function PendingOrderScreen() {
               setSliderDragRatio(null);
             }}
           >
+            {/* Visual filled progress bar and draggable circular thumb for the volume slider. */}
             <View pointerEvents="none" style={styles.sliderTrack}>
               <View style={[styles.sliderFill, { width: `${(volumeSliderRatio * 100).toFixed(2)}%`, backgroundColor: buyColor }]} />
             </View>
@@ -631,6 +698,7 @@ export function PendingOrderScreen() {
           disabled={busy || investorReadOnly}
         />
 
+        {/* Inline validation/broker error banner, busy spinner, and Delete Order / Save Changes action buttons. */}
         {error ? (
           <View style={styles.errorBanner}>
             <Text accessibilityRole="alert" style={[styles.errorText, { color: sellColor }]}>{error}</Text>
@@ -677,6 +745,7 @@ export function PendingOrderScreen() {
               </Text>
             </FastPressable>
 
+            {/* Primary button to submit modified trigger price, SL/TP, and expiration to the broker. */}
             <FastPressable
               disabled={busy}
               onPress={() => { void submit(false); }}
@@ -731,7 +800,9 @@ export function PendingOrderScreen() {
   </Screen>;
 }
 
+// Layout and typography rules for the Pending Order editor screen.
 const styles = StyleSheet.create({
+  // Top navigation header and back button.
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -772,6 +843,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
 
+  // Fallback state cards shown when the account changed, order disappeared, or account is read-only.
   stateCard: {
     borderRadius: 10,
     borderWidth: 1,
@@ -792,6 +864,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
 
+  // Symbol title bar, active SL/TP status chips, and order-type selector tabs.
   symbolHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -851,6 +924,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
 
+  // Volume stepper capsule, Lots/Margin toggle, and drag slider bar.
   volumeContainer: {
     borderRadius: 10,
     borderWidth: 1,
@@ -894,6 +968,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
 
+  // Centered volume readout box and unit-switch chevron button.
   volumeValueCenter: {
     minWidth: 58,
     height: 30,
@@ -927,6 +1002,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
 
+  // Unit toggle button ("Lots" / "Margin") and horizontal volume drag track.
   volumeDivider: {
     width: 1,
     alignSelf: 'stretch',
@@ -973,6 +1049,7 @@ const styles = StyleSheet.create({
     marginLeft: 10,
   },
 
+  // Account telemetry strip (Margin, Balance, Free Margin), error banner, action buttons, and tick graph card.
   telemetryStrip: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1019,6 +1096,7 @@ const styles = StyleSheet.create({
     lineHeight: 16,
   },
 
+  // Bottom Delete / Save Changes buttons and live Bid/Ask tick graph card.
   actionRow: {
     flexDirection: 'row',
     alignItems: 'center',

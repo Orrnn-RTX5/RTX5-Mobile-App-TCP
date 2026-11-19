@@ -1,8 +1,16 @@
-/**
- * Settings Feature UI: HelpScreen
- *
- * Professional FAQ-only help surface for RTX5 settings.
- */
+// =============================================================================
+// FILE: src/features/settings/HelpScreen.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Renders the Help & FAQ screen inside Settings. Users can search FAQ items by
+// keyword, filter by topic chip (All, Account, Trading, Charts, Safety), and
+// tap any question row to expand or collapse its answer.
+//
+// HOW IT WORKS:
+// - Pre-mounts the static FAQ list inside a retained screen layer so opening
+//   Help feels instant, then resets scroll position to the top between visits.
+// - Delegates filtering and category counts to pure helpers in the view model.
+// =============================================================================
 
 import { Ionicons } from '@expo/vector-icons';
 import { AppMenuIcon } from '../../ui/components/AppMenuIcon';
@@ -34,6 +42,7 @@ import {
 // the retained host before it is selected so each reveal is already complete.
 const HELP_BODY_PREWARM_DELAY_MS = 0;
 
+// Maps each FAQ topic chip to its matching vector icon name.
 const CATEGORY_ICONS: Record<HelpFaqCategory, keyof typeof Ionicons.glyphMap> = {
   All: 'grid-outline',
   Account: 'person-circle-outline',
@@ -52,7 +61,11 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
   const T = isDark ? GDark : GLight;
   const { t } = useTranslation();
   const hideActionSheet = useUIState((s) => s.hideActionSheet);
+
+  // Build theme-aware styles once per dark/light mode change.
   const styles = useMemo(() => makeHelpStyles(T, isDark), [T, isDark]);
+
+  // Track active topic filter, search text, expanded accordion item, and question dialog visibility.
   const [selectedCategory, setSelectedCategory] = useState<HelpFaqCategory>('All');
   const [faqQuery, setFaqQuery] = useState('');
   const [expandedFaqId, setExpandedFaqId] = useState<string>('connect-account');
@@ -61,7 +74,10 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
     isScreenFocused, HELP_BODY_PREWARM_DELAY_MS,
   );
 
+  // Precompute how many FAQ entries exist in each topic category (static list).
   const categoryCounts = useMemo(() => getHelpCategoryCounts(), []);
+
+  // Recompute the matching FAQ rows whenever the user changes topic or types a query.
   const visibleFaqItems = useMemo(
     () => selectHelpFaqItems({ category: selectedCategory, query: faqQuery }),
     [faqQuery, selectedCategory],
@@ -90,6 +106,7 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
     scheduleAfterSidebarOpenVisual(hideActionSheet);
   }, [hideActionSheet]);
 
+  // Automatically expands the first visible FAQ row after a filter or search change.
   const updateVisibleSelection = useCallback((category: HelpFaqCategory, query: string) => {
     setExpandedFaqId(selectHelpFaqItems({ category, query })[0]?.id ?? '');
   }, []);
@@ -120,6 +137,7 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
 
   return (
     <Screen noBottomInset style={styles.screen}>
+      {/* Top navigation bar with menu drawer trigger, title, and support badge */}
       <View style={[styles.header, { paddingTop: Math.max(insets.top, 0) + 8 }]}>
         <View style={styles.headerLeft}>
           <FastPressable
@@ -141,6 +159,7 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
         </View>
       </View>
 
+      {/* Main scrollable FAQ body (rendered once the retained route layer is ready) */}
       {routeBodyReady ? <ScrollView
         ref={faqScrollRef}
         keyboardShouldPersistTaps="always"
@@ -149,6 +168,7 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
       >
+        {/* Summary hero card with total topic count and keyword search box */}
         <View style={styles.summaryPanel}>
           <View style={styles.summaryTopRow}>
             <View style={styles.summaryIcon}>
@@ -192,6 +212,7 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
           </View>
         </View>
 
+        {/* Disabled "Ask a question" card indicating this screen currently offers FAQ-only support */}
         <FastPressable
           style={styles.questionOption}
           disabled
@@ -214,6 +235,7 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
           </View>
         </FastPressable>
 
+        {/* Horizontal row of category filter chips showing counts per topic */}
         <ScrollView
           horizontal
           keyboardShouldPersistTaps="always"
@@ -248,6 +270,7 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
           })}
         </ScrollView>
 
+        {/* Section heading and total matching FAQ count badge */}
         <View style={styles.listHeader}>
           <View style={styles.listHeaderCopy}>
             <Text style={styles.listEyebrow}>
@@ -264,6 +287,7 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
           </View>
         </View>
 
+        {/* Collapsible FAQ accordion rows or an empty-state panel when nothing matches */}
         <View style={styles.faqList}>
           {visibleFaqItems.length > 0 ? visibleFaqItems.map((item) => (
             <FaqRow
@@ -286,6 +310,7 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
         </View>
       </ScrollView> : <View style={styles.scroll} />}
 
+      {/* Optional support question dialog (mounted only while open on the active screen) */}
       {questionFormOpen && isScreenFocused ? (
         <HelpQuestionForm
           visible
@@ -297,6 +322,7 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
   );
 });
 
+// Route entry wrapper that defers focus updates by one animation frame for smoother transitions.
 export function HelpScreen() {
   const isScreenFocused = useIsFocused();
   const deferredScreenFocused = useNextFrameValue(isScreenFocused);

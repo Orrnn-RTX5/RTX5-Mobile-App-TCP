@@ -1,3 +1,21 @@
+// =============================================================================
+// FILE: src/domain/candles/stream/liveCandleStream/types.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Defines the TypeScript data structures and tuning constants shared across
+// `LiveCandleStreamManager` and its helper modules:
+// - `CandleParams`: The chart-ready candle shape with optional provenance and
+//   live-update timestamps.
+// - `BufferedLiveEvent` / `UnorderedLiveEvent`: Sequenced wrappers for live
+//   WebSocket candle snapshots and Bid quote ticks so bursts replay in order.
+// - `StreamEntry`: The full mutable state container for one active
+//   `(symbol, timeframe)` chart stream (history array, live map, listeners,
+//   timers, pagination cursor, and loading/error flags).
+// - Tuning limits: initial viewport fetch size (`120`), left-scroll page size
+//   (`500`), max rendered cap (`10,000`), max buffered events (`4,096`), and
+//   flush interval (`16ms` ≈ 60fps).
+// =============================================================================
+
 import type { Candle, CandleStreamState, LiveCandle, MutableCandle, Timeframe } from '../../core/candleTypes';
 import { MAX_CANDLE_SERIES_LENGTH } from '../../core/candles';
 import type { createCandleStreamKey } from '../../core/timeframeUtils';

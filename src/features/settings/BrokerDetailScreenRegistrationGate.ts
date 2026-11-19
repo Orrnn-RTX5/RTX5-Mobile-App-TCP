@@ -1,3 +1,25 @@
+// =============================================================================
+// FILE: src/features/settings/BrokerDetailScreenRegistrationGate.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Asks a broker's public configuration endpoint whether new Demo or Real
+// account sign-ups are enabled, and returns simple true/false flags so the
+// Broker Detail screen (and its fast launch cover) know which sign-up buttons
+// to show or hide.
+//
+// HOW IT WORKS:
+// Uses TanStack Query (a caching library for network requests) to fetch
+// `/broker/config` once and share the result for 5 minutes across both the
+// launch cover and the full BrokerDetailScreen without making duplicate calls.
+// While loading, sign-up buttons stay hidden so they never flash and disappear.
+//
+// WORDS USED:
+// - Sign-up gate: Simple true/false visibility rules controlling registration UI.
+// - TanStack Query (useQuery): Manages fetching, caching, and retrying API data.
+// - REST API base: The broker's web server address (for example,
+//   https://example.com/api/v2) used to request public config.
+// =============================================================================
+
 import { useQuery } from '@tanstack/react-query';
 import {
   getPublicBrokerConfig,

@@ -1,3 +1,36 @@
+/**
+ * FILE: scripts/android/start-dev-client-usb.js
+ *
+ * WHAT THIS SCRIPT DOES (in simple words):
+ *   Main development launcher for the RTX5 mobile app! Nearly every `npm start`
+ *   variant delegates here. It coordinates everything needed to run the app smoothly
+ *   in Expo Go or a custom native dev client over USB, Wi-Fi (LAN), or Tunnel:
+ *     1. Parses CLI flags and picks the best connection mode (USB localhost, Wi-Fi LAN, or Tunnel).
+ *     2. Sets up ADB reverse port forwarding and starts the native TCP bridges (device + host).
+ *     3. Safely reuses an already-running Metro server if valid (or restarts a stale one on Windows).
+ *     4. Spawns Expo / Metro, pre-warms the JS bundle so phones do not time out on first scan,
+ *        prints a scannable terminal QR code, and auto-recovers USB forwarding if the cable blips.
+ *
+ * HOW TO RUN IT:
+ *   npm start                    (--go --tunnel)
+ *   npm run start:lan            (--go --lan)
+ *   npm run start:android:usb    (--go --localhost)
+ *   npm run open:android         (--go --reuse-only)
+ *   npm run start:dev-client:usb (--dev-client --localhost)
+ *
+ * KEY CLI FLAGS:
+ *   --go / --dev-client : choose Expo Go runtime vs custom native build.
+ *   --localhost / --lan / --tunnel : force USB, Wi-Fi, or public tunnel mode.
+ *   --port <num>        : override Metro port (default 8081).
+ *   --reuse-only        : reuse a running Metro server only; never launch a new one.
+ *   --offline           : disable online Expo metadata checks (not valid with --tunnel).
+ *
+ * WORDS USED:
+ *   - ADB reverse: forwards a TCP port on the phone back to the same port on the laptop over USB.
+ *   - Pre-warming: downloading the JS bundle locally once so Metro caches it before the phone connects.
+ *   - TTY: interactive terminal (versus piped/redirected output in an IDE task runner).
+ */
+
 const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -13,18 +46,21 @@ const {
   inspectAndroidEnv,
 } = require('./androidEnv');
 
+// Step 1: Inspect the Android toolchain, detect Expo's major SDK version, and parse startup flags.
 const projectRoot = path.resolve(__dirname, '..', '..');
 const state = inspectAndroidEnv(projectRoot);
 const sdkVersion = `${require('expo/package.json').version.split('.')[0]}.0.0`;
 const reuseOnly = process.argv.includes('--reuse-only');
 const startOptions = createExpoStartOptions(process.argv.slice(2).filter((arg) => arg !== '--reuse-only'), process.env, sdkVersion);
 
+// Native dev-client builds require a healthy Android SDK/Java setup; Expo Go does not.
 if (!startOptions.useExpoGo && state.issues.length) {
   console.error(formatDoctorReport(state));
   console.error('\nAndroid environment is not ready for USB dev-client startup.');
   process.exit(1);
 }
 
+// Step 2: Check whether ADB and a USB-connected Android phone are available, then pick USB vs LAN vs Tunnel.
 let env = buildAndroidEnv(startOptions.env, state);
 const adbCommand = state.tools.adb && fs.existsSync(state.tools.adb) ? state.tools.adb : 'adb';
 const adbAvailable = spawnSync(adbCommand, ['version'], { env, stdio: 'ignore', timeout: 3000 }).status === 0;
@@ -38,6 +74,7 @@ const reversePort = `tcp:${startOptions.port}`;
 
 let reverseSucceeded = false;
 
+// Runs `adb reverse tcp:<port> tcp:<port>` so the phone's `127.0.0.1:<port>` reaches Metro on this laptop.
 function ensureAdbReverse({ stdio = 'ignore', timeout = 3000 } = {}) {
   if (!adbAvailable) {
     return false;
@@ -57,6 +94,7 @@ function ensureAdbReverse({ stdio = 'ignore', timeout = 3000 } = {}) {
   return reverseResult.status === 0;
 }
 
+// Step 3: Set up USB port forwarding and start the on-phone native TCP bridge when a USB phone is in use.
 if (adbAvailable && (usbDeviceAvailable || connection.hostType === 'localhost' || reuseOnly)) {
   // USB can need a moment to reconnect. Do not switch to an unreachable LAN
   // address just because the first forwarding command timed out.
@@ -74,8 +112,10 @@ if (adbAvailable && (usbDeviceAvailable || connection.hostType === 'localhost' |
   }
 }
 
+// Step 4: Ensure the laptop-side TCP bridge is up so iPhones and Wi-Fi/Tunnel phones can proxy broker TCP traffic.
 ensureHostTcpBridge({ projectRoot, env, adbCommand, usbDeviceAvailable });
 
+// Step 5: Assemble the final argument list to pass to Expo's CLI.
 const hostArg = connection.hostArg;
 
 const expoArgs = [...startOptions.args];
@@ -83,13 +123,16 @@ const expoArgs = [...startOptions.args];
 if (hostArg) {
   expoArgs.push(hostArg);
 }
+
 // Starting Metro alone leaves the phone on a previously failed LAN/tunnel URL.
 // Open the project when USB forwarding is ready, using Expo's selected runtime.
 if (connection.hostType === 'localhost' && (reverseSucceeded || usbDeviceAvailable) && !expoArgs.includes('--android')) {
   expoArgs.push('--android');
 }
 
+// Main async flow: reuse a healthy Metro session if possible, otherwise start Expo and monitor QR/USB health.
 async function launch() {
+  // Step 6: Try reusing an already-running Metro server if it matches this project, runtime, and network mode.
   let reused = false;
   try {
     reused = await reuseMetroSession({
@@ -116,6 +159,7 @@ async function launch() {
     });
   } catch (reuseErr) {
     if (reuseOnly) throw reuseErr;
+    // If an incompatible or stale Metro server occupies this port on Windows, stop it so we can start fresh.
     console.log(`[expo:start] Restarting Metro on port ${startOptions.port} (${reuseErr.message})`);
     if (process.platform === 'win32') {
       spawnSync(
@@ -138,6 +182,7 @@ async function launch() {
     throw new Error(`No Metro server is running on port ${startOptions.port}. No new server started.`);
   }
 
+  // Step 7: Re-verify runtime patches for dev middleware and tunnel stability right before launching Metro.
   // Ensure @expo/ws-tunnel and @expo/cli runtime patches are applied before spawning Expo CLI.
   try {
     require('../patch-react-native-dev-middleware');
@@ -145,6 +190,7 @@ async function launch() {
     // Continue if postinstall patches cannot be refreshed.
   }
 
+  // Step 8: Spawn Expo CLI directly through Node (piping stdout in non-TTY terminals so we can render our own QR).
   // Launch Node directly: spawning npx.cmd is unreliable on Windows and paths with spaces.
   const expoCliPath = path.join(path.dirname(require.resolve('expo/package.json')), 'bin', 'cli');
   const child = spawn(process.execPath, [expoCliPath, ...expoArgs], {
@@ -152,6 +198,8 @@ async function launch() {
     env,
     stdio: process.stdout.isTTY ? 'inherit' : ['inherit', 'pipe', 'pipe'],
   });
+
+  // Pre-fetches the JS bundles locally from Metro so the first phone scan loads fast instead of timing out over tunnel.
   const prepareAndroidBundle = async (manifest, quiet = false) => {
     if (!manifest.launchAsset?.url) return;
     if (!quiet) {
@@ -163,6 +211,8 @@ async function launch() {
     const response = await fetch(bundleUrl, { signal: AbortSignal.timeout(180000) });
     if (!response.ok) throw new Error(`Android bundle failed (${response.status}).`);
     for await (const chunk of response.body) { /* drain without retaining the bundle */ }
+
+    // If lazy bundling is enabled, also warm Expo Router's main entry chunk so navigation loads right away.
     if (bundleUrl.searchParams.get('lazy') === 'true') {
       const qualifiedUrl = new URL(bundleUrl.toString());
       qualifiedUrl.pathname = '/node_modules/expo-router/build/qualified-entry.bundle';
@@ -173,6 +223,8 @@ async function launch() {
         for await (const chunk of qualifiedRes.body) { /* drain lazy chunk */ }
       }
     }
+
+    // In LAN/tunnel modes an iPhone may scan the QR too, so pre-warm the iOS bundle in the background as well.
     if (connection.hostType === 'tunnel' || connection.hostType === 'lan') {
       const iosBundleUrl = new URL(bundleUrl.toString());
       iosBundleUrl.searchParams.set('platform', 'ios');
@@ -182,6 +234,8 @@ async function launch() {
       }
     }
   };
+
+  // Step 9: Watch for Metro readiness, pre-warm bundles, and print a QR when stdout is redirected (non-TTY).
   const shouldPrewarmBundleOnHost = !expoArgs.includes('--android');
   let stopQrWatcher = () => {};
   if (!process.stdout.isTTY) {
@@ -204,6 +258,7 @@ async function launch() {
       });
     });
   } else {
+    // In interactive terminals Expo prints its own QR, so we still pre-warm silently without printing a duplicate QR.
     stopQrWatcher = watchStartupQr({
       port: startOptions.port,
       hostType: connection.hostType,
@@ -216,9 +271,12 @@ async function launch() {
     });
   }
 
+  // Step 10: In USB mode, periodically verify ADB reverse forwarding and reopen the phone app if the cable reconnects.
   let reverseWasHealthy = reverseSucceeded;
   let pendingUsbOpen = adbAvailable && connection.hostType === 'localhost' && !expoArgs.includes('--android');
   let openingUsbApp = false;
+
+  // Launches the app on the USB phone once ADB forwarding recovers after an initial disconnect.
   const openRecoveredUsbSession = async () => {
     if (!pendingUsbOpen || openingUsbApp) return;
     openingUsbApp = true;
@@ -239,6 +297,8 @@ async function launch() {
       openingUsbApp = false;
     }
   };
+
+  // Every 5 seconds in USB localhost mode, check and re-apply `adb reverse` so brief USB drops self-heal.
   const reverseKeepAlive = adbAvailable && connection.hostType === 'localhost'
     ? setInterval(() => {
       if (ensureAdbReverse()) {
@@ -257,6 +317,7 @@ async function launch() {
     }, 5000)
     : null;
 
+  // Step 11: Clean up background watchers and mirror the Expo child process exit code when it stops.
   child.on('exit', (code, signal) => {
     stopQrWatcher();
     if (reverseKeepAlive) {
@@ -282,6 +343,7 @@ async function launch() {
   });
 }
 
+// Start the launcher and display any fatal startup error cleanly.
 launch().catch((error) => {
   console.error(`[expo:start] ${error.message}`);
   process.exitCode = 1;

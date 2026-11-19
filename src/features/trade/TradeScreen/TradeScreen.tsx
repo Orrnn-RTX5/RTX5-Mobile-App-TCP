@@ -2,11 +2,14 @@
  * Main active trading overview screen (aka the 'Trade' tab).
  *
  * Displays:
- * 1. Global account summary (balance, equity, margin) derived from the real-time WebSocket.
- * 2. Flat list of all Open Positions and Pending Orders.
- * 3. Individual P&L per trade, plus aggregate floating P&L.
+ * 1. Global account summary (Balance = settled cash, Equity = balance plus live
+ *    profit/loss, Margin = funds locked for open trades) updated in real time.
+ * 2. Scrollable list of all Open Positions (active trades) and Pending Orders
+ *    (scheduled orders waiting for a target price to trigger).
+ * 3. Individual profit/loss (P/L) per trade, plus total Floating P/L across all open trades.
  *
- * It relies on `usePositionsState` for synchronous, optimistic UI updates to ensure
+ * It relies on `usePositionsState` for synchronous, optimistic UI updates (showing
+ * changes immediately while the broker confirms in the background) to ensure
  * lightning-fast feedback when order states change locally without waiting for server-side replica sync.
  */
 import { Ionicons } from '@expo/vector-icons';
@@ -86,6 +89,7 @@ const TRADE_POSITION_CLOSE_ACTION_FONT_WEIGHT = '400';
 const TRADE_SCREEN_FETCH_DELAY_MS = 0;
 const TRADE_SCREEN_REFRESH_INTERVAL_MS = 3000;
 
+// Checks whether two sets of position IDs contain the exact same tickets so we skip redundant state updates while scrolling.
 function areStringSetsEqual(left: Set<string>, right: Set<string>) {
   if (left.size !== right.size) {
     return false;
@@ -126,6 +130,8 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
 
   // Investor (read-only) logins get no close/modify/trade/bulk actions.
   const investorReadOnly = useInvestorReadOnlySession();
+
+  // Subscribe to live quote-feed health only while the Trade tab is active so background tabs stay quiet.
   const retainedFeedHealthRef = useRef(getFeedHealthRenderSnapshot());
   const subscribeFocusedFeedHealth = useCallback((listener: () => void) => (isLiveScreenFocused ? subscribeFeedHealth(listener) : () => undefined), [isLiveScreenFocused]);
   const getFocusedFeedHealthSnapshot = useCallback(() => (isLiveScreenFocused ? getFeedHealthRenderSnapshot() : retainedFeedHealthRef.current), [isLiveScreenFocused]);
@@ -134,6 +140,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     retainedFeedHealthRef.current = feedHealth;
   }
 
+  // Build the stale/disconnected market-data warning banner only if the feed status belongs to the active broker login.
   const activeCapture = captureActiveBrokerSession();
   const activeFeedIdentity = activeCapture ? getActiveBrokerSessionIdentity(activeCapture.session) : null;
   const feedHealthModel = useMemo(() => {
@@ -144,6 +151,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     return buildFeedHealthBannerModel(feedHealth, activeBrokerLabel || activeFeedIdentity.brokerId);
   }, [activeBrokerLabel, activeFeedIdentity, feedHealth]);
 
+  // Triggered when the user taps "Retry" on the quote-feed warning banner; reconnects the live price stream for the current session.
   const retryActiveFeed = useCallback(() => {
     if (!activeFeedIdentity || !isActiveBrokerSessionCurrent(activeFeedIdentity) || !requestFeedHealthRetry(activeFeedIdentity)) {
       return;
@@ -165,6 +173,8 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
   );
 
   const { positionsSignature, lastFetchLogin, hydratedLogin, lastError } = tradeLedgerRenderState;
+
+  // Read the latest open positions array whenever the ticket list changes, a new account loads, or the tab gains focus.
   const positions = useMemo(
     () => usePositionsState.getState().positions,
     [hydratedLogin, isScreenFocused, lastFetchLogin, positionsSignature],
@@ -181,6 +191,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
   const resolvedLogin = useResolvedTradingLogin();
   const accountLoginString = resolvedLogin !== undefined ? String(resolvedLogin) : undefined;
 
+  // Fetches the authoritative list of open positions from the broker backend for the active login.
   const fetchPositions = useCallback(async () => {
     if (!resolvedLogin) {
       return;
@@ -197,6 +208,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     }
   }, [hydrateCachedPositions, resolvedLogin]);
 
+  // Wait one display frame after mounting before enabling background network refreshes so tab navigation paints smoothly first.
   const [firstPaintReady, setFirstPaintReady] = useState(false);
   useEffect(() => {
     let cancelled = false;
@@ -258,6 +270,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     };
   }, [tradeFetchActive, resolvedLogin, fetchPositions]);
 
+  // Load pending orders (Buy/Sell Limit & Stop orders waiting to fill) and account summary (leverage, balance, currency).
   const positionRowsActive = tradeLiveActive && activeSection === 'positions';
   const { data: rawPendingOrders = [] } = usePendingOrdersQuery(tradeFetchActive && resolvedLogin !== undefined);
   const pendingOrders = resolvedLogin !== undefined ? rawPendingOrders : [];
@@ -265,19 +278,24 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     enabled: tradeFetchActive && !!accountLoginString,
   });
 
+  // Account leverage (for example 100 means 1:100) is used to estimate required margin on each position row.
   const accountLeverage = typeof accountSummary?.leverage === 'number' && Number.isFinite(accountSummary.leverage) && accountSummary.leverage > 0 ? accountSummary.leverage : null;
 
   const pnlCurrency = useTradingState((state: any) => state.account?.currency) || accountSummary?.currency || 'USD';
+
+  // Filter out invalid/unrenderable symbols and deduplicate by ticket ID before rendering the positions list.
   const renderablePositions = useMemo(
     () => (resolvedLogin !== undefined ? dedupePositionsById(positions.filter((position) => isRenderablePositionSymbol(position.symbol))) : EMPTY_POSITIONS),
     [positions, resolvedLogin],
   );
 
+  // Sum up total open trade size in lots across all visible positions for the section summary.
   const totalVolume = useMemo(
     () => renderablePositions.reduce((sum, p) => sum + (p.volume || 0), 0),
     [renderablePositions],
   );
 
+  // Fingerprint strings passed to the scrollable list so memoized rows know when theme, section, or visible tickets change.
   const positionsListSignature = useMemo(() => renderablePositions.map((position) => position.id).join('|'), [renderablePositions]);
   const rowActivationKey = useMemo(
     // FlatList rows are memoized, so this key tells them when their "live row"
@@ -286,6 +304,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     [activeSection, isDark, positionRowsActive, viewablePositionIds],
   );
 
+  // Bundled metadata telling the virtualized list when it must refresh rendered rows or header values.
   const flatListExtraData = useMemo(
     () => ({
       accountLeverage,
@@ -315,6 +334,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     setViewablePositionIds((currentIds) => (areStringSetsEqual(currentIds, nextIds) ? currentIds : nextIds));
   }).current;
 
+  // Opens the bulk-close screen for the chosen filter (all, profitable, losing, buy, or sell positions) after checking demo login access.
   const navigateToBulkMode = useCallback((mode: 'all' | 'profitable' | 'losing' | 'buy' | 'sell') => {
     if (requestOrrnnDemoTradeAuth({ kind: 'bulk-action', bulkMode: mode })) {
       return;
@@ -323,6 +343,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     router.push({ pathname: '/trade/bulk', params: { mode } });
   }, []);
 
+  // Pre-builds the bottom action sheet menu listing every bulk-close filter option for open positions.
   const bulkActionSheetConfig = useMemo<Parameters<typeof showTradeActionSheet>[0]>(() => {
     const actions: Parameters<typeof showTradeActionSheet>[0]['actions'] = [
       {
@@ -363,6 +384,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     };
   }, [bulkActionIconColor, navigateToBulkMode, showTradeActionSheet, t]);
 
+  // Stores latest theme colors and sheet config in a ref so row callbacks stay stable without rebuilding every row on theme change.
   const themeSheetRefs = useRef({
     textMuted: T.textMuted,
     positionCloseActionColor,
@@ -373,11 +395,13 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
   themeSheetRefs.current.positionCloseActionColor = positionCloseActionColor;
   themeSheetRefs.current.bulkActionSheetConfig = bulkActionSheetConfig;
 
+  // Opens the bulk-close menu for open positions (blocked for read-only investor accounts or when no positions exist).
   const showBulkSheet = useCallback(() => {
     if (investorReadOnly || renderablePositions.length === 0) return;
     runImmediateAction('trade.bulkSheet.open', () => showTradeActionSheet(themeSheetRefs.current.bulkActionSheetConfig));
   }, [investorReadOnly, renderablePositions.length, showTradeActionSheet]);
 
+  // Opens the bulk-cancel menu for pending orders, tagging the action with the current broker account stamp to prevent cross-account accidents.
   const showPendingBulkSheet = useCallback(() => {
     const owner = captureActiveBrokerSessionOwnerStamp();
     if (!tradeFetchActive || investorReadOnly || !owner || pendingOrders.length === 0) return;
@@ -414,6 +438,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     runImmediateAction('trade.pendingBulk.open', () => showTradeActionSheet(config));
   }, [bulkActionIconColor, investorReadOnly, pendingOrders, showTradeActionSheet, t, tradeFetchActive]);
 
+  // Routes the "Bulk" header button to either pending-order bulk cancellation or open-position bulk close depending on the active tab.
   const handleBulkPress = useCallback(() => {
     if (activeSection === 'pending') {
       showPendingBulkSheet();
@@ -427,11 +452,13 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     investorReadOnly ||
     (activeSection === 'pending' ? pendingOrders.length === 0 : renderablePositions.length === 0);
 
+  // Quick-action shortcut passed to rows for jumping straight to closing all Sell positions.
   const showCloseSellPositions = useCallback(() => {
     if (investorReadOnly) return;
     navigateToBulkMode('sell');
   }, [investorReadOnly, navigateToBulkMode]);
 
+  // Pre-warm the trade action sheet while this tab is visible so tapping a position or Bulk opens with zero delay.
   const preloadTradeActionSheet = useUIState((s) => s.preloadScopedActionSheet);
   useEffect(() => {
     if (!isScreenFocused) {
@@ -441,6 +468,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     preloadTradeActionSheet('trade', bulkActionSheetConfig);
   }, [bulkActionSheetConfig, isScreenFocused, preloadTradeActionSheet]);
 
+  // Opens the action menu for a single open position (Close, Modify SL/TP, open Order Ticket, or view Chart) and preloads the order ticket screen.
   const showPositionSheet = useCallback(
     (item: PositionItem) => {
       const { textMuted, positionCloseActionColor } = themeSheetRefs.current;
@@ -475,6 +503,8 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
                     showTradePositionAction('close', item.id);
                   },
                 },
+
+                // Edit Stop Loss / Take Profit (guarded if SL/TP editing is locked on the active broker).
                 {
                   icon: <Ionicons name="create-outline" size={20} color={textMuted} />,
                   label: t('Modify position'),
@@ -523,6 +553,8 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
                   },
                 },
               ] satisfies Parameters<typeof showTradeActionSheet>[0]['actions'])),
+
+            // Chart view is always available, even on read-only investor logins.
             {
               icon: <Ionicons name="analytics-outline" size={20} color={textMuted} />,
               label: t('Chart'),
@@ -535,6 +567,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
           ],
         });
 
+        // Warm up the order-ticket screen module and symbol data while the user reads the action menu.
         preloadDeferredRouteModule(
           ORDER_TICKET_ROUTE_MODULE_CACHE_KEY,
           loadOrderTicketScreenRoute,
@@ -546,6 +579,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     [investorReadOnly, primePositionSnapshot, resolvedLogin, setChartSymbol, showTradeActionSheet, t],
   );
 
+  // Renders a single open-position row and only enables live price streaming when that row is within the visible viewport.
   const renderPositionRow = useCallback(
     ({ item, index }: { item: PositionItem; index: number }) => {
       // Keep the first visible batch live immediately; below-fold rows only start
@@ -559,6 +593,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
 
   return (
     <Screen noBottomInset style={s.screen}>
+      {/* Top title bar and optional warning banner if the live quote stream is stale or disconnected. */}
       <AppHeader title={t('Trade')} noBorder />
       {feedHealthModel?.visible ? (
         <View accessibilityRole="alert" style={[s.marketDataBanner, feedHealthModel.tone === 'critical' ? s.marketDataBannerCritical : s.marketDataBannerWarning]}>
@@ -641,6 +676,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
   );
 });
 
+// Exported Trade tab entry point: tracks tab focus, delays live stream activation by one frame for smooth tab switches, and enforces account gating.
 export function TradeScreen() {
   const isScreenFocused = useIsFocused();
   const isLiveScreenFocused = useNextFrameValue(isScreenFocused);

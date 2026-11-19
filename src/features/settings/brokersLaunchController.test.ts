@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/features/settings/brokersLaunchController.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit tests for the instant preview overlay controller used when opening
+//   the Brokers directory screen. Verifies synchronous show/hide, immutable
+//   snapshots, revision guards against stale timers, two-frame paint delays,
+//   early cancellation, forced native layer hide, and the 5-second fallback.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -8,6 +19,7 @@ import {
   showBrokersReturnLaunch,
 } from './brokersLaunchController';
 
+// Verify show, startNavigation, and hide update visual listeners synchronously and guard against wrong revisions
 test('brokers launch controller reveals, starts navigation, and hides synchronously', () => {
   const controller = createBrokersLaunchController();
   const visualEvents: boolean[] = [];
@@ -49,6 +61,7 @@ test('brokers launch controller reveals, starts navigation, and hides synchronou
   unsubscribe();
 });
 
+// Verify showing the Brokers return cover immediately marks navigation as committed for chained Back presses
 test('Brokers return launch is immediately marked committed for a chained Back', () => {
   brokersLaunchController.hide();
 
@@ -65,6 +78,7 @@ test('Brokers return launch is immediately marked committed for a chained Back',
   }
 });
 
+// Verify scheduled cover removal waits two paint frames and cannot dismiss a newer Brokers launch
 test('scheduled Brokers cover removal waits for two paints and cannot hide a newer launch', async () => {
   const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'requestAnimationFrame');
   let frameQueue: Array<(timestamp: number) => void> = [];
@@ -116,6 +130,7 @@ test('scheduled Brokers cover removal waits for two paints and cannot hide a new
   }
 });
 
+// Verify scheduled Brokers route navigation fires only after two preview paint frames complete
 test('scheduled Brokers navigation waits for two preview paint frames', async () => {
   const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'requestAnimationFrame');
   let frameQueue: Array<(timestamp: number) => void> = [];
@@ -162,6 +177,7 @@ test('scheduled Brokers navigation waits for two preview paint frames', async ()
   }
 });
 
+// Verify closing the preview shell before frames flush cancels the scheduled navigation callback
 test('scheduled Brokers navigation is cancelled when the shell closes', async () => {
   const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'requestAnimationFrame');
   let frameQueue: Array<(timestamp: number) => void> = [];
@@ -204,6 +220,7 @@ test('scheduled Brokers navigation is cancelled when the shell closes', async ()
   }
 });
 
+// Verify calling hide always signals the native visual layer to hide even if already hidden
 test('hiding Brokers launch always forces its native visual layer down', () => {
   const controller = createBrokersLaunchController();
   const visualEvents: boolean[] = [];
@@ -220,6 +237,7 @@ test('hiding Brokers launch always forces its native visual layer down', () => {
   assert.deepEqual(visualEvents, [false]);
 });
 
+// Verify the 5-second safety timer dismisses the Brokers shell if navigation stalls
 test('Brokers shell has a five-second safety fallback', () => {
   const originalSetTimeout = globalThis.setTimeout;
   let fallbackCallback: (() => void) | null = null;

@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/ui/components/ActionSheet/layout.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit and source-contract tests for ActionSheet sizing, safe-area insets,
+//   visibility barriers, and slide animations on iOS and Android. Protects
+//   against stale backdrop flashes, wrong keyboard height clamping, offscreen
+//   row inflation, accidental backdrop taps, and config-swap flickers.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -18,6 +29,7 @@ const readActionSheetSource = () =>
 const readActionSheetStylesSource = () =>
   readFileSync(resolve(process.cwd(), 'src/ui/components/ActionSheet/styles.ts'), 'utf8');
 
+// Checks that the parent opacity barrier hides all backdrop/sheet pixels whenever a retained sheet is logically closed or parked
 test('a logically hidden retained host cannot expose stale backdrop pixels', () => {
   assert.equal(resolveActionSheetVisibilityBarrierOpen({
     visible: false,
@@ -96,6 +108,7 @@ test('a logically hidden retained host cannot expose stale backdrop pixels', () 
   assert.match(stylesSource, /backdropDefault:\s*\{[\s\S]*rgba\(0,0,0,0\.12\)/);
 });
 
+// Checks that instant-open sheets initialize height from visible window height rather than full screen height
 test('instant action sheets start from the visible window height', () => {
   assert.equal(
     resolveActionSheetInitialMeasuredHeight({
@@ -107,6 +120,7 @@ test('instant action sheets start from the visible window height', () => {
   );
 });
 
+// Checks that MT5 slide-in offset uses the capped estimated height rather than an oversized full-list measurement
 test('MT5 entry uses the resolved capped body instead of a stale or full-list measurement', () => {
   assert.equal(
     resolveActionSheetMt5EntryTranslateY({
@@ -133,6 +147,7 @@ test('MT5 entry uses the resolved capped body instead of a stale or full-list me
   );
 });
 
+// Checks that standard animated sheets also start from visible window height to avoid an initial jump
 test('animated action sheets start from the visible window height to match overlay layout', () => {
   assert.equal(
     resolveActionSheetInitialMeasuredHeight({
@@ -144,17 +159,20 @@ test('animated action sheets start from the visible window height to match overl
   );
 });
 
+// Checks that Android bottom safe-area padding caps transient oversized navigation-bar values
 test('android action sheets ignore transient oversized bottom safe-area values', () => {
   assert.equal(resolveActionSheetBottomInset(91, 'android'), 24);
   assert.equal(resolveActionSheetBottomInset(21, 'android'), 24);
   assert.equal(resolveActionSheetBottomInset(0, 'android'), 12);
 });
 
+// Checks that iOS preserves the real home-indicator inset while keeping a minimum pad when inset is zero
 test('ios action sheets preserve native bottom safe-area values', () => {
   assert.equal(resolveActionSheetBottomInset(34, 'ios'), 34);
   assert.equal(resolveActionSheetBottomInset(0, 'ios'), 12);
 });
 
+// Checks that adaptive-height sheets keep a steady minimum height across tall and compact screens
 test('adaptive action sheets keep a stable minimum height instead of shrinking to short content', () => {
   assert.equal(
     resolveActionSheetFloor({
@@ -175,6 +193,7 @@ test('adaptive action sheets keep a stable minimum height instead of shrinking t
   );
 });
 
+// Checks minimum height floors for large, searchable adaptive, and content-sized auto detents
 test('large and searchable action sheet floors preserve their existing detents', () => {
   assert.equal(
     resolveActionSheetFloor({
@@ -204,6 +223,7 @@ test('large and searchable action sheet floors preserve their existing detents',
   );
 });
 
+// Checks that reopening an instant sheet keeps its previously measured full height instead of shrinking
 test('instant action sheets do not reset downward on reopen', () => {
   assert.equal(
     resolveActionSheetOpenMeasuredHeight({
@@ -216,6 +236,7 @@ test('instant action sheets do not reset downward on reopen', () => {
   );
 });
 
+// Checks that an instant sheet clamps its cached height down if device orientation or window size shrinks
 test('instant action sheet reopen height is capped to the current device height', () => {
   assert.equal(
     resolveActionSheetOpenMeasuredHeight({
@@ -228,6 +249,7 @@ test('instant action sheet reopen height is capped to the current device height'
   );
 });
 
+// Checks that standard animated sheets reset height to the current visible window height when reopened
 test('animated action sheets reset to the visible window height on open', () => {
   assert.equal(
     resolveActionSheetOpenMeasuredHeight({
@@ -240,6 +262,7 @@ test('animated action sheets reset to the visible window height on open', () => 
   );
 });
 
+// Checks that initial measurement falls back to screen height if visible window height reports zero
 test('initial action sheet height falls back to screen height when window height is unavailable', () => {
   assert.equal(
     resolveActionSheetInitialMeasuredHeight({
@@ -251,6 +274,7 @@ test('initial action sheet height falls back to screen height when window height
   );
 });
 
+// Checks that instant sheets ignore a shorter first overlay layout event so the sheet does not shrink prematurely
 test('instant action sheets keep the first visible height when overlay layout is shorter', () => {
   assert.equal(
     resolveActionSheetMeasuredHeight({
@@ -263,6 +287,7 @@ test('instant action sheets keep the first visible height when overlay layout is
   );
 });
 
+// Checks that animated sheets keep their initial height when the first layout measurement is smaller
 test('animated action sheets do not shrink when the first overlay layout is shorter than the screen', () => {
   assert.equal(
     resolveActionSheetMeasuredHeight({
@@ -275,6 +300,7 @@ test('animated action sheets do not shrink when the first overlay layout is shor
   );
 });
 
+// Checks that subsequent layout events only grow measured height upward and never collapse during transient shrinks
 test('after first layout action sheets only ratchet upward', () => {
   assert.equal(
     resolveActionSheetMeasuredHeight({
@@ -297,6 +323,7 @@ test('after first layout action sheets only ratchet upward', () => {
   );
 });
 
+// Checks that MT5 slide-in animations execute on the Reanimated UI thread using capped body geometry
 test('MT5 entry stays on the Reanimated UI runtime with capped body geometry', () => {
   const source = readActionSheetSource();
 
@@ -403,6 +430,7 @@ test('MT5 entry stays on the Reanimated UI runtime with capped body geometry', (
   );
 });
 
+// Checks that swapping MT5 sheet configs parks the retained host invisibly before React paints replacement rows
 test('an alternating MT5 config is parked before React can paint replacement rows', () => {
   const source = readActionSheetSource();
   const parkerStart = source.indexOf('const parkRetainedHostForConfigSwap');
@@ -477,6 +505,7 @@ test('an alternating MT5 config is parked before React can paint replacement row
   );
 });
 
+// Checks that Android instant sheets open at final opacity/position while MT5 sheets immediately hide the whole host on close
 test('android instant sheets keep final-frame opening while MT5 sheets snap the whole host closed', () => {
   const source = readActionSheetSource();
 
@@ -694,6 +723,7 @@ test('android instant sheets keep final-frame opening while MT5 sheets snap the 
   assert.doesNotMatch(source, /instantLayoutReady/);
 });
 
+// Checks that Android searchable action sheets measure live keyboard lift so the list stays visible above the keyboard
 test('android searchable sheets clamp to live overlay height during keyboard focus', () => {
   const source = readActionSheetSource();
 
@@ -748,6 +778,7 @@ test('android searchable sheets clamp to live overlay height during keyboard foc
   assert.doesNotMatch(source, /height: bottomInset \+ keyboardLift/);
 });
 
+// Checks that a 60ms backdrop guard stops the opening tap gesture from immediately dismissing the sheet
 test('backdrop ignores the opening tap that created the action sheet', () => {
   const source = readActionSheetSource();
 
@@ -759,6 +790,7 @@ test('backdrop ignores the opening tap that created the action sheet', () => {
   assert.match(source, /onPress=\{handleBackdropPress\}/);
 });
 
+// Checks that MT5 plain action sheets support an opt-in centered title alignment
 test('action sheet can center opt-in MT5 plain sheet titles', () => {
   const source = readActionSheetSource();
 
@@ -769,6 +801,7 @@ test('action sheet can center opt-in MT5 plain sheet titles', () => {
   assert.match(source, /isTitleCentered && styles\.titleTextCentered/);
 });
 
+// Checks that rows marked muted render dimmed text while staying interactive when not truly disabled
 test('muted action sheet rows look disabled while remaining tappable', () => {
   const source = readActionSheetSource();
 

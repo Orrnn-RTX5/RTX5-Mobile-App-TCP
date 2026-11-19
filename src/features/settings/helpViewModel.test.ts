@@ -1,3 +1,13 @@
+// ============================================================================
+// FILE: src/features/settings/helpViewModel.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit and source-contract tests for the Help Center (FAQ) screen and
+//   support email link builder. Verifies FAQ categories, search filtering,
+//   support mailto metadata, and route wiring inside the Settings stack.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -16,6 +26,7 @@ import {
 
 const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
 
+// Check FAQ metadata, category filtering, keyword search, and summary counts
 test('help content is a focused FAQ surface', () => {
   assert.equal(HELP_SUPPORT_EMAIL, 'support@orrnn.com');
   assert.equal(HELP_HEADER.title, 'FAQ');
@@ -46,6 +57,7 @@ test('help content is a focused FAQ surface', () => {
   assert.equal(summary.categoryCount, HELP_CATEGORY_FILTERS.length - 1);
 });
 
+// Check that generated support mailto links prefill app name, version, platform, and account template lines
 test('support email mailto helper keeps app context for the settings support row', () => {
   const mailto = buildHelpMailto({
     appName: 'RTX5',
@@ -64,6 +76,7 @@ test('support email mailto helper keeps app context for the settings support row
   assert.match(decoded, /Broker server:/);
 });
 
+// Verify the Help screen route, sidebar menu wiring, FAQ search UI, and removal of legacy email/back controls
 test('help screen and route are wired as a real settings destination', () => {
   const screenSource = readSource('src/features/settings/HelpScreen.tsx');
   const routeSource = readSource('app/settings/help.tsx');

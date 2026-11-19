@@ -1,3 +1,18 @@
+// =============================================================================
+// FILE: src/domain/marketSentiment.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Computes the "Buy vs. Sell" market sentiment percentages displayed on symbol
+// cards and trade screens. It measures where the current live mid-price
+// (midpoint between Bid and Ask) sits inside today's price range from day Low
+// to day High: closer to the day's High means higher Buy %, closer to the day's
+// Low means higher Sell %, and missing/flat ranges default to 50/50.
+//
+// WORDS USED:
+// - Bid / Ask: Bid is the current price you can sell at; Ask is the current
+//   price you can buy at. The mid-price is `(bid + ask) / 2`.
+// =============================================================================
+
 export type MarketSentimentQuoteSource = {
   bid?: number | null;
   ask?: number | null;
@@ -34,6 +49,8 @@ const resolveMidPrice = (quote: MarketSentimentQuoteSource): number | null => {
   return bid ?? ask;
 };
 
+// Combines the daily range metadata with the latest live Bid/Ask so today's
+// High and Low always include the current live price.
 export function resolveQuoteDayRange(
   quote: MarketSentimentQuoteSource,
   dailyRange?: MarketSentimentDailyRangeSource | null,
@@ -50,6 +67,8 @@ export function resolveQuoteDayRange(
   return { dayHigh, dayLow };
 }
 
+// Produces the final Buy/Sell percentage breakdown (summing to 100%) from a
+// symbol's live quote and optional daily high/low range.
 export function calculateMarketSentiment(
   quote: MarketSentimentQuoteSource,
   dailyRange?: MarketSentimentDailyRangeSource | null,

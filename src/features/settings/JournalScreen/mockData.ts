@@ -1,6 +1,18 @@
+// =============================================================================
+// FILE: src/features/settings/JournalScreen/mockData.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Provides two realistic sample `TradeJournalEntry` records (`MOCK_TRADES`) —
+// one disciplined winning XAUUSD (Gold) trade and one impulsive losing EURUSD
+// trade — used for previews, tests, or UI development of the personal trade
+// journal components (`AnalyticsTab`, `ReviewTab`, `TradeDetailDrawer`).
+// =============================================================================
+
 import { TradeJournalEntry } from './types';
 
+// Static sample trade records used in previews and tests to exercise winning and losing journal layouts.
 export const MOCK_TRADES: TradeJournalEntry[] = [
+  // Sample 1: Disciplined winning Gold (XAUUSD) short trade that hit Take Profit for +3.1R.
   {
     id: "trd_1",
     createdAt: "2026-05-12T08:30:00Z",
@@ -47,6 +59,8 @@ export const MOCK_TRADES: TradeJournalEntry[] = [
     improveNextTime: "Implement an automated trailing stop once 1:2 is hit.",
     mainLesson: "Patience pays off. Waiting for the sweep prevents early stop-outs."
   },
+
+  // Sample 2: Impulsive losing EURUSD long trade taken during CPI news volatility (-1.0R).
   {
     id: "trd_2",
     createdAt: "2026-05-13T09:45:00Z",

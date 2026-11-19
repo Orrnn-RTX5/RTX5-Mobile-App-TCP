@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/ui/components/ActionSheet/lifecycleRecovery.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Regression test for sending the app to the background while an ActionSheet
+//   is mid-animation or closing. Confirms lifecycle recovery cancels deferred
+//   taps and reveal frames, hides every touch-blocking layer, resets animations,
+//   and never fires a duplicate close callback upon foreground resume.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -5,6 +16,7 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { scheduleAfterVisualFrame } from '../../../utils/afterVisualFrame';
 
+// Checks that lifecycle reset tears down active sheet animations, timers, and touch barriers cleanly and idempotently
 test('backgrounding an opening/closing sheet cancels delayed actions and removes every touch barrier', async () => {
   const source = readFileSync('src/ui/components/ActionSheet/ActionSheet.tsx', 'utf8');
   const start = source.indexOf('  const resetActionSheetForLifecycle = useCallback');

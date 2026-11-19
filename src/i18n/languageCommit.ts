@@ -1,3 +1,17 @@
+// =============================================================================
+// FILE: src/i18n/languageCommit.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Delays saving a new app language choice by one screen-paint frame so tapping
+// a language row shows the checkmark immediately before every screen across the
+// app re-renders with translated text.
+//
+// WORDS USED:
+// - i18n: "internationalization" — translating the app into multiple languages.
+// - requestAnimationFrame: browser/RN timer that runs right before the next
+//   visual frame paints on screen.
+// =============================================================================
+
 import type { LanguageCode } from '../state/userPreferences/types';
 import { normalizeLanguageCode } from './translations';
 

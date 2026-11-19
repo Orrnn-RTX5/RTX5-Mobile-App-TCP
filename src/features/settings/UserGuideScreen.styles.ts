@@ -1,5 +1,16 @@
+// =============================================================================
+// FILE: src/features/settings/UserGuideScreen.styles.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Builds and caches the light-mode and dark-mode StyleSheets
+// (`makeUserGuideStyles`) for the User Guide screen, covering the hero banner,
+// summary metric cards, category filter chips, guide chapter cards, bulleted
+// step lists, and footer notice card.
+// =============================================================================
+
 import { StyleSheet } from 'react-native';
 
+// Builds the User Guide screen stylesheet for either dark or light mode.
 function buildUserGuideStyles(isDark = false) {
   const palette = {
     screen: isDark ? '#121212' : '#F2F4F8',
@@ -24,6 +35,7 @@ function buildUserGuideStyles(isDark = false) {
   };
 
   return StyleSheet.create({
+    // --- Screen Shell & Top Navigation Header ---
     screen: {
       flex: 1,
       backgroundColor: palette.screen,
@@ -94,6 +106,7 @@ function buildUserGuideStyles(isDark = false) {
       paddingBottom: 38,
     },
 
+    // --- Intro Hero Card & App Branding ---
     hero: {
       borderRadius: 16,
       backgroundColor: palette.card,
@@ -185,6 +198,7 @@ function buildUserGuideStyles(isDark = false) {
       borderTopColor: palette.border,
     },
 
+    // --- Hero Summary Stat Cards & Topic Filter Chips ---
     summaryRow: {
       flexDirection: 'row',
       gap: 8,
@@ -274,6 +288,7 @@ function buildUserGuideStyles(isDark = false) {
       fontWeight: '700',
     },
 
+    // --- Manual Chapter Cards & Bulleted Walkthrough Lists ---
     guideList: {
       paddingTop: 12,
     },
@@ -388,6 +403,7 @@ function buildUserGuideStyles(isDark = false) {
       fontWeight: '400',
     },
 
+    // --- Regulatory Disclaimer Footer Card ---
     footerCard: {
       marginTop: 4,
       borderRadius: 14,
@@ -422,9 +438,11 @@ function buildUserGuideStyles(isDark = false) {
   });
 }
 
+// Cached dark and light User Guide stylesheets so theme switches return immediately.
 const DARK_USER_GUIDE_STYLES = buildUserGuideStyles(true);
 const LIGHT_USER_GUIDE_STYLES = buildUserGuideStyles(false);
 
+// Returns the pre-cached User Guide stylesheet for the requested theme mode.
 export const makeUserGuideStyles = (isDark = false) =>
   isDark ? DARK_USER_GUIDE_STYLES : LIGHT_USER_GUIDE_STYLES;
 

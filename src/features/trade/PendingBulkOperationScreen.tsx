@@ -1,3 +1,33 @@
+// =============================================================================
+// FILE: src/features/trade/PendingBulkOperationScreen.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Confirmation and progress screen for deleting multiple pending orders at once
+// (Delete All Pending Orders, Delete All Buy Pending Orders, or Delete All Sell
+// Pending Orders). It NEVER touches open positions — only pending orders.
+//
+// HOW IT WORKS:
+// 1. Reads the chosen `mode` (`all`, `buy`, `sell`) and `accountScope` from
+//    route params, verifying the active broker account hasn't changed since the
+//    user opened this screen.
+// 2. Lists every matching pending ticket for review. When the user taps Delete,
+//    it freezes that exact reviewed list so newly arriving orders are never
+//    deleted unexpectedly mid-batch.
+// 3. Calls `runBulkPendingCancellation` to cancel tickets one by one while
+//    showing live progress (`completed / total`). Leaving the page, switching
+//    accounts, or hitting a fatal server/session error cleanly stops remaining
+//    deletions (marking them `notAttempted`) and invalidates pending-order
+//    TanStack Query caches so the Trade tab updates immediately.
+//
+// WORDS USED:
+// - Pending order: A future Limit, Stop, or Stop Limit order waiting for the
+//   market to reach its trigger price (not yet an open position).
+// - Owner stamp / Account scope: Snapshot of the exact active broker + account
+//   captured on entry/submit to guarantee cross-account safety.
+// - Focus visit counter: Incremented whenever the screen gains/loses focus or
+//   starts navigating back so late async callbacks never update stale UI.
+// =============================================================================
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
@@ -20,7 +50,9 @@ import { useTranslation } from '../../i18n/useTranslation';
 import { safeRouterBack } from '../../utils/navigation';
 import { parsePendingBulkMode, PENDING_BULK_OPTIONS, runBulkPendingCancellation, selectPendingOrdersForBulk, type PendingBulkSummary } from './pendingBulkCancel';
 
+// Review and execution screen for cancelling multiple pending orders sequentially.
 export function PendingBulkOperationScreen() {
+  // Parse the requested mode (`all`/`buy`/`sell`) and confirm the active account hasn't changed.
   const params = useLocalSearchParams<{ mode?: string; accountScope?: string }>();
   const mode = parsePendingBulkMode(params.mode);
   const session = useActiveBrokerQuerySession();
@@ -34,6 +66,8 @@ export function PendingBulkOperationScreen() {
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   const investorReadOnly = useInvestorReadOnlySession();
+
+  // Local execution progress, summary counts, error text, and lifecycle refs to stop work on exit.
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState({ completed: 0, total: 0 });
   const [summary, setSummary] = useState<PendingBulkSummary | null>(null);
@@ -42,14 +76,21 @@ export function PendingBulkOperationScreen() {
   const mounted = useRef(true);
   const focusVisit = useRef(0);
   const backStarted = useRef(false);
+
+  // Track mount status so async completion callbacks never update an unmounted screen.
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+
+  // Increment the focus visit token on focus/blur so leaving cancels any remaining batch items.
   useFocusEffect(useCallback(() => {
     backStarted.current = false;
     focusVisit.current += 1;
     return () => { focusVisit.current += 1; };
   }, []));
 
+  // Also bump the focus token immediately when navigation begins removing this route.
   useEffect(() => navigation.addListener('beforeRemove', () => { focusVisit.current += 1; }), [navigation]);
+
+  // Safely leaves the bulk screen once and invalidates the current focus visit token.
   const handleBack = useCallback(() => {
     if (!navigation.isFocused() || backStarted.current) return;
     backStarted.current = true;
@@ -57,12 +98,14 @@ export function PendingBulkOperationScreen() {
     safeRouterBack(router, '/(tabs)/trade');
   }, [navigation]);
 
+  // Select matching pending orders for the active account and freeze that list while deleting.
   const affected = useMemo(() => scopeCurrent && mode && session
     ? selectPendingOrdersForBulk(orders, mode, session.accountLogin) : [], [orders, mode, scopeCurrent, session]);
   const [reviewedOrders, setReviewedOrders] = useState<readonly PendingOrderReadModel[]>([]);
   const preview = running ? reviewedOrders : affected;
   const title = t(PENDING_BULK_OPTIONS.find(option => option.mode === mode)?.label ?? 'Pending Order Bulk Options');
 
+  // Runs sequential cancellation over the frozen reviewed orders and refreshes pending-order caches.
   const execute = async () => {
     if (!navigation.isFocused() || backStarted.current || runningRef.current || !scopeCurrent || !mode
       || affected.length === 0 || blockInvestorTradeAction(t)) return;
@@ -108,6 +151,7 @@ export function PendingBulkOperationScreen() {
     } catch (failure) {
       if (ownsScreen()) setError(classifyTradingError(failure, { action: 'cancel-pending-order' }).message);
     } finally {
+      // Refresh pending-order caches so the Trade tab reflects every cancelled order right away.
       if (isActiveBrokerSessionOwnerStampCurrent(owner)) {
         void invalidateSessionQueryRoots(queryClient, owner.cacheNamespace, ['pendingOrders', 'ordersByLogin', 'accountOrders']);
       }
@@ -119,6 +163,7 @@ export function PendingBulkOperationScreen() {
 
   const disabled = running || investorReadOnly || !scopeCurrent || !mode || affected.length === 0;
 
+  // Render custom header, reviewed pending-order list, live progress/summary, and Delete CTA.
   return <Screen>
     <Stack.Screen options={{ headerShown: false }} />
     <View style={[styles.header, { paddingTop: insets.top + 8, borderBottomColor: T.border }]}>
@@ -169,6 +214,7 @@ export function PendingBulkOperationScreen() {
   </Screen>;
 }
 
+// Static structural layout styles for header, ticket review cards, and execute button.
 const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingBottom: 8, borderBottomWidth: StyleSheet.hairlineWidth },
   back: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },

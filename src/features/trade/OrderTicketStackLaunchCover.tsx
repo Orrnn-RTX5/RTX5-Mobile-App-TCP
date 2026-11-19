@@ -1,3 +1,19 @@
+// =============================================================================
+// FILE: src/features/trade/OrderTicketStackLaunchCover.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Renders the same instant `OrderTicketLaunchShell` preview inside screens that
+// sit ABOVE the bottom tab navigator in the root stack (such as Quote Details),
+// where the tab-level `OrderTicketLaunchHost` would otherwise be hidden behind
+// the current screen.
+//
+// HOW IT WORKS:
+// Subscribes to `orderTicketLaunchController` and tracks `ownsLaunchRef` so a
+// cover only appears for launches that began while its parent stack screen was
+// focused, and stays visible seamlessly until the incoming Order Ticket route
+// calls `hideOrderTicketLaunch()`.
+// =============================================================================
+
 import { useIsFocused } from '@react-navigation/native';
 import { memo, useCallback, useRef, useSyncExternalStore } from 'react';
 import { StyleSheet, View } from 'react-native';

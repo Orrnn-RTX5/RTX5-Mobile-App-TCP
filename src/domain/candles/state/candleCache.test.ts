@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/domain/candles/state/candleCache.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit tests for the in-memory historical candle cache. Verifies that only
+//   trusted closed REST history candles are saved, unfinished live candles are
+//   never promoted into persisted history, unchanged history avoids extra
+//   writes, and stale provenance from an old broker session is blocked.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test, { afterEach, beforeEach } from 'node:test';
 
@@ -56,6 +67,7 @@ afterEach(() => {
   __resetActiveBrokerSessionForTests();
 });
 
+// Check that merging raw history drops the trailing open bar and marks stored bars as trusted REST history
 test('mergeHistoryIntoCandleCache stores only trusted closed REST history', () => {
   const recentHistory: Candle[] = [
     makeCandle(60, 1.1),
@@ -72,6 +84,7 @@ test('mergeHistoryIntoCandleCache stores only trusted closed REST history', () =
   assert.deepEqual(useTradingState.getState().candles['EURUSD.M1'], merged);
 });
 
+// Check that syncing a mixed list filters out unclosed live candles and keeps only REST history
 test('syncMergedCandleCache refuses to persist backend live candles as history', () => {
   const trusted: TrustedHistoryCandle = {
     ...makeCandle(60, 1.1),
@@ -96,6 +109,7 @@ test('syncMergedCandleCache refuses to persist backend live candles as history',
   assert.equal((cached[0] as TrustedHistoryCandle).closed, true);
 });
 
+// Check that a live candle sharing a timestamp with a trusted REST bar never overwrites the closed REST bar
 test('syncMergedCandleCache never promotes same-time backend live candle into closed history', () => {
   const trusted: TrustedHistoryCandle = {
     ...makeCandle(120, 1.1),
@@ -121,6 +135,7 @@ test('syncMergedCandleCache never promotes same-time backend live candle into cl
   assert.equal((cached[0] as TrustedHistoryCandle).closed, true);
 });
 
+// Check that syncing only live candles with no trusted REST bars leaves the cache untouched
 test('syncMergedCandleCache drops same-time backend live candle when no trusted REST candle exists', () => {
   const live: BackendLiveCandle = {
     ...makeCandle(120, 1.5),
@@ -132,6 +147,7 @@ test('syncMergedCandleCache drops same-time backend live candle when no trusted 
   assert.equal(useTradingState.getState().candles['EURUSD.M1'], undefined);
 });
 
+// Check that syncing identical trusted history a second time reports no state change
 test('syncMergedCandleCache is stable for unchanged trusted history', () => {
   const trusted: TrustedHistoryCandle[] = [
     {
@@ -154,6 +170,7 @@ test('syncMergedCandleCache is stable for unchanged trusted history', () => {
   assert.equal(syncMergedCandleCache('EURUSD', 'M1', trusted, { canonical: true }), false);
 });
 
+// Check that candle history carrying provenance from a previous broker session cannot write into cache
 test('history from an old session provenance cannot write the new session candle cache', () => {
   const provenance = captureActiveBrokerSessionProvenance();
   assert.ok(provenance);

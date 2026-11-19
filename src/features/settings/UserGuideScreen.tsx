@@ -1,8 +1,17 @@
-/**
- * Settings Feature UI: UserGuideScreen
- *
- * About-screen user guide destination for the RTX5 mobile app.
- */
+// =============================================================================
+// FILE: src/features/settings/UserGuideScreen.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Renders the in-app User Guide manual inside Settings. Shows an overview hero
+// banner with chapter/tip counters, a horizontal row of topic filter chips,
+// detailed walkthrough cards for every major app area (Quotes, Charts, Trade,
+// History, Calendar & Journal, Accounts, Settings, Safety), and a legal notice.
+//
+// HOW IT WORKS:
+// - Keeps the static guide shell pre-warmed inside a retained screen layer so
+//   tapping User Guide in the sidebar opens immediately, while deferring heavy
+//   chapter list rendering until the screen is focused.
+// =============================================================================
 
 import { Ionicons } from '@expo/vector-icons';
 import { AppMenuIcon } from '../../ui/components/AppMenuIcon';
@@ -43,6 +52,8 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
   const bodyIsDark = isScreenFocused ? isDark : bodyThemeMode === 'dark';
   const { t } = useTranslation();
   const hideActionSheet = useUIState((s) => s.hideActionSheet);
+
+  // Separate header styles (always live-themed) from body styles (deferred while hidden for fast theme switches).
   const styles = useMemo(() => makeUserGuideStyles(isDark), [isDark]);
   const bodyStyles = useMemo(() => makeUserGuideStyles(bodyIsDark), [bodyIsDark]);
   const summary = useMemo(() => buildGuideSummary(), []);
@@ -51,6 +62,7 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
     isScreenFocused, USER_GUIDE_BODY_PREWARM_DELAY_MS,
   );
 
+  // Only populate chapter cards while focused, narrowed to the selected topic chip (or all 8 chapters).
   const visibleSections = useMemo(() => {
     if (!isScreenFocused) {
       return [];
@@ -67,11 +79,14 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
   const sectionIconColor = isDark ? '#60A5FA' : '#0A6EEB';
   const bodySectionIconColor = bodyIsDark ? '#60A5FA' : '#0A6EEB';
   const appName = Constants.expoConfig?.name ?? 'RTX5';
+
+  // Opens the app's left navigation drawer immediately and hides any lingering action sheet afterward.
   const handleOpenMenu = useCallback(() => {
     openSidebarDrawerImmediately();
     scheduleAfterSidebarOpenVisual(hideActionSheet);
   }, [hideActionSheet]);
 
+  // Memoized scrollable manual body: intro hero, topic chip rail, filtered chapter cards, and footer disclaimer.
   const guideBodyContent = useMemo(
     () => (
       <ScrollView
@@ -81,6 +96,7 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
         contentContainerStyle={bodyStyles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
+        {/* Intro hero card with app logo, manual overview, and 3 summary counters */}
         <View style={bodyStyles.hero}>
           <View style={bodyStyles.heroTopRow}>
             <View style={bodyStyles.logoWrap}>
@@ -121,6 +137,7 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
           </View>
         </View>
 
+        {/* Horizontal topic filter bar allowing quick jumps to any single chapter */}
         <View style={bodyStyles.filterSection}>
           <ScrollView
             horizontal
@@ -179,6 +196,7 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
           </ScrollView>
         </View>
 
+        {/* Filtered guide chapter cards with bulleted walkthrough tips */}
         <View style={bodyStyles.guideList}>
           {visibleSections.map((section) => (
             <GuideSectionRow
@@ -190,6 +208,7 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
           ))}
         </View>
 
+        {/* Bottom disclaimer clarifying that the guide is informational and not financial advice */}
         <View style={bodyStyles.footerCard}>
           <View style={bodyStyles.footerHeaderRow}>
             <Ionicons name="shield-checkmark-outline" size={15} color={bodySectionIconColor} />
@@ -216,6 +235,7 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
 
   return (
     <Screen noBottomInset style={styles.screen}>
+      {/* Sticky header bar with sidebar drawer trigger, screen title, and MANUAL badge */}
       <View style={[styles.header, { paddingTop: Math.max(insets.top, 0) + 8 }]}>
         <View style={styles.headerLeft}>
           <FastPressable
@@ -243,12 +263,14 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
   );
 });
 
+// Route entry wrapper that defers focus updates by one frame to keep navigation animations smooth.
 export function UserGuideScreen() {
   const isScreenFocused = useIsFocused();
   const deferredScreenFocused = useNextFrameValue(isScreenFocused);
   return <UserGuideScreenInner isScreenFocused={deferredScreenFocused} />;
 }
 
+// Formats the app title inside the hero card, highlighting the trailing "5" in RTX5 with the accent color.
 function AppNameTitle({ appName, styles }: { appName: string; styles: UserGuideStyles }) {
   const accentMatch = appName.match(/^(.*?)(5)$/);
 
@@ -265,6 +287,7 @@ function AppNameTitle({ appName, styles }: { appName: string; styles: UserGuideS
   );
 }
 
+// Compact hero stat card displaying an icon, bold count/status value, and short caption.
 function SummaryCard({
   icon,
   value,
@@ -296,6 +319,7 @@ function SummaryCard({
   );
 }
 
+// Single chapter card rendering its category tag, title, summary blurb, and bulleted tips.
 function GuideSectionRow({
   section,
   styles,

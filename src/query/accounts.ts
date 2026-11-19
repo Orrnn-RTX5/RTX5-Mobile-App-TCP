@@ -12,9 +12,6 @@
 //   and preserves previously cached server metrics if a response omits them.
 // ============================================================================
 
-/**
- * Core module: accounts.ts
- */
 
 // Import TanStack Query hooks for fetching and reading cached account state.
 import { useQuery, useQueryClient } from '@tanstack/react-query';

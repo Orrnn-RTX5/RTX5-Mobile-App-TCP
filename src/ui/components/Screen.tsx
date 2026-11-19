@@ -13,8 +13,6 @@
 // =============================================================================
 
 /**
- * Reusable React Native UI component: Screen.
- *
  * Uses useSafeAreaInsets for precise inset control on every phone form factor.
  * Exports SCREEN_H_PAD so every screen uses the same horizontal padding constant.
  */

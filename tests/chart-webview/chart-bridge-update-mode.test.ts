@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: tests/chart-webview/chart-bridge-update-mode.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit and source-contract tests for choosing incremental tick updates vs
+//   full series reloads across the Chart WebView bridge, plus chart gesture
+//   physics (horizontal scrolling, manual vertical pan, right price-axis zoom,
+//   double-tap reset, pinch suppression, and Renko/custom candlestick modes).
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -14,6 +25,7 @@ import { makeCandle } from '../support/candleTestUtils';
 
 const source = readChartScreenSource();
 
+// Extracts the body of a `var fn = function(...) { ... }` helper embedded inside ChartWebViewHtml
 const extractAssignedFunctionBody = (functionName: string): string => {
   const functionStart = source.indexOf(`var ${functionName} = function`);
   assert.notEqual(functionStart, -1, `${functionName} assigned function was not found`);
@@ -36,6 +48,7 @@ const extractAssignedFunctionBody = (functionName: string): string => {
   assert.fail(`${functionName} body was not closed`);
 };
 
+// Checks that updating only the last active candle selects fast incremental mode
 test('active candle changes use incremental updateTick mode', () => {
   const current = buildChartSeriesSnapshot([
     makeCandle(60, { close: 1.1 }),
@@ -50,6 +63,7 @@ test('active candle changes use incremental updateTick mode', () => {
   assert.equal(getChartSeriesUpdateMode(current, next), 'incremental');
 });
 
+// Checks that appending one newer candle bucket onto the end selects incremental mode
 test('new candle appended cleanly uses incremental updateTick mode', () => {
   const current = buildChartSeriesSnapshot([
     makeCandle(60, { close: 1.1 }),
@@ -65,6 +79,7 @@ test('new candle appended cleanly uses incremental updateTick mode', () => {
   assert.equal(getChartSeriesUpdateMode(current, next), 'incremental');
 });
 
+// Checks that modifying an older historical bar forces a full reload via updateChartData
 test('older history correction forces updateChartData full reload', () => {
   const current = buildChartSeriesSnapshot([
     makeCandle(60, { close: 1.1 }),
@@ -81,6 +96,7 @@ test('older history correction forces updateChartData full reload', () => {
   assert.equal(getChartSeriesUpdateMode(current, next), 'full_reload');
 });
 
+// Checks that switching symbol/timeframe reloads data in place while chart type or theme color changes reinit the shell
 test('symbol timeframe switches repaint data while visual shell changes reinit', () => {
   assertSourceContains(
     source,
@@ -107,6 +123,7 @@ test('symbol timeframe switches repaint data while visual shell changes reinit',
   );
 });
 
+// Checks that the slow React sync effect only performs full reloads while steady live ticks paint directly from the engine
 test('ChartScreen reserves React series commits for full reloads and uses the direct engine for live paints', () => {
   const fullReloadEffectStart = source.indexOf('// Effect 2');
   assert.notEqual(fullReloadEffectStart, -1, 'full-series sync effect marker was not found');
@@ -139,6 +156,7 @@ test('ChartScreen reserves React series commits for full reloads and uses the di
   );
 });
 
+// Checks that direct-engine full reloads issue tokenized paint acknowledgements and reset historyless viewports safely
 test('direct engine full reload acknowledges the selected chart context paint', () => {
   const directPaintStart = source.indexOf('const paintCanonicalLiveTick =');
   assert.notEqual(directPaintStart, -1, 'direct canonical paint function was not found');
@@ -207,6 +225,7 @@ test('direct engine full reload acknowledges the selected chart context paint', 
   );
 });
 
+// Checks that changing symbol decimal precision updates series priceFormat in place without tearing down the chart
 test('display precision updates on the existing WebView chart surface', () => {
   const setDisplayDecimalsBody = extractFunctionBody(source, 'setDisplayDecimals');
 
@@ -235,6 +254,7 @@ test('display precision updates on the existing WebView chart surface', () => {
   );
 });
 
+// Checks that updateChartData sanitizes data, preserves or resets viewport ranges safely, and re-applies overlays and live line
 test('WebView full data reload restores overlays and market price lines after setData', () => {
   const body = extractFunctionBody(source, 'updateChartData');
 
@@ -261,6 +281,7 @@ test('WebView full data reload restores overlays and market price lines after se
   assertSourceContains(body, /setLivePriceLine\(lastLivePrice\)/, 'live price line must be restored after setData');
 });
 
+// Checks that prepending older historical bars shifts the visible logical range so the user's scroll position stays still
 test('WebView preserves scroll position when older history is prepended', () => {
   assertSourceContains(
     source,
@@ -269,6 +290,7 @@ test('WebView preserves scroll position when older history is prepended', () => 
   );
 });
 
+// Checks that scrolling leftward triggers debounced older-history pagination before hitting the hard left edge
 test('WebView prefetches older history before the hard left edge', () => {
   assertSourceContains(
     source,
@@ -289,6 +311,7 @@ test('WebView prefetches older history before the hard left edge', () => {
   );
 });
 
+// Checks that incremental tick updates keep lastRawSeriesData and currentSeriesLength updated in lockstep
 test('WebView incremental candle updates keep the raw visible series in sync', () => {
   const body = extractFunctionBody(source, 'applyTickUpdate');
 
@@ -301,6 +324,7 @@ test('WebView incremental candle updates keep the raw visible series in sync', (
   );
 });
 
+// Checks that mobile candlestick and hollow modes use the custom RTX5 candlestick series plugin
 test('native WebView uses the RTX5 custom candlestick renderer for candle modes', () => {
   assertSourceContains(
     source,
@@ -315,6 +339,7 @@ test('native WebView uses the RTX5 custom candlestick renderer for candle modes'
   );
 });
 
+// Checks that active candle updates and the exact live Bid price cross the bridge together in one revisioned payload
 test('canonical candle and exact backend Bid cross one revisioned bridge without a delayed side path', () => {
   assertSourceContains(
     source,
@@ -344,6 +369,7 @@ test('canonical candle and exact backend Bid cross one revisioned bridge without
   );
 });
 
+// Checks that Renko mode builds wickless bricks from canonical candles and triggers full reloads on threshold crossings
 test('Renko maps canonical candles into wickless bricks and reloads threshold changes safely', () => {
   assertSourceContains(
     source,
@@ -364,6 +390,7 @@ test('Renko maps canonical candles into wickless bricks and reloads threshold ch
   );
 });
 
+// Checks that horizontal pan/zoom heals collapsed or outlier-distorted auto scales while leaving manual ranges untouched
 test('horizontal zoom and pan heals auto ranges while preserving manual ownership', () => {
   assertSourceContains(
     source,
@@ -558,6 +585,7 @@ test('horizontal zoom and pan heals auto ranges while preserving manual ownershi
   );
 });
 
+// Checks that dragging candles vertically locks a manual price range that survives release, health checks, and overlay refreshes
 test('vertical candle drag can own the price range without autoscale fighting it', () => {
   assertSourceContains(
     source,
@@ -648,6 +676,7 @@ test('vertical candle drag can own the price range without autoscale fighting it
   );
 });
 
+// Checks that vertical pan shifts both top and bottom price bounds equally to match pixel movement without zooming
 test('vertical pan math follows the finger one-to-one without changing the price span', () => {
   const applyVerticalPanAtBody = extractAssignedFunctionBody('applyVerticalPanAt');
   const applyVerticalPanAt = new Function(
@@ -696,6 +725,7 @@ test('vertical pan math follows the finger one-to-one without changing the price
   assert.equal(rendered[1].to - rendered[1].from, 100);
 });
 
+// Checks that double-tap auto-scale reset requires two close completed finger lifts and rejects drags or slow/far taps
 test('double-tap reset accepts only two completed nearby taps, never pointer-down timing', () => {
   const consumeCompletedChartTapBody = extractAssignedFunctionBody('consumeCompletedChartTap');
   const createRecognizer = new Function(`
@@ -732,6 +762,7 @@ test('double-tap reset accepts only two completed nearby taps, never pointer-dow
   );
 });
 
+// Checks that starting vertical pan cancels queued scale locks and recoverChartSurface reapplies the locked manual range
 test('manual vertical range survives pending locks and delayed surface recovery', () => {
   const beginVerticalPan = extractAssignedFunctionBody('beginVerticalPan');
   assertSourceContains(
@@ -760,6 +791,7 @@ test('manual vertical range survives pending locks and delayed surface recovery'
   );
 });
 
+// Checks that dragging the right price axis runs MT5 vertical zoom math separately from body pan and resets on double-tap
 test('right price scale drag is routed separately from body vertical pan', () => {
   const beginRightPriceScaleGesture = extractAssignedFunctionBody('beginRightPriceScaleGesture');
   assertSourceContains(
@@ -866,6 +898,7 @@ test('right price scale drag is routed separately from body vertical pan', () =>
   );
 });
 
+// Checks that multi-touch pinch and zoom gestures suppress accidental chart tap radial menu opens
 test('pinch and zoom gestures suppress chart tap radial menu events', () => {
   const body = extractFunctionBody(source, 'bindChartTapListeners');
 

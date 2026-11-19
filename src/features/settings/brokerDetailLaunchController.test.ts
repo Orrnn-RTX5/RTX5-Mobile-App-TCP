@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/features/settings/brokerDetailLaunchController.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit tests for the instant preview overlay controller used when opening
+//   the Broker Detail screen. Checks synchronous reveal, revision gating so
+//   stale hides/navigations cannot interfere with newer launches, two-frame
+//   paint delays, forced visual hiding, and the 5-second safety timeout.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -18,6 +29,7 @@ const GTA: BrokerDetailLaunchSelection = {
   brokerDomain: 'growtradingacademy.com',
 };
 
+// Verify prepare/show/startNavigation/hide preserve the broker selection and reject wrong revision numbers
 test('broker-detail launch keeps the exact prepared live broker and reveals synchronously', () => {
   const controller = createBrokerDetailLaunchController();
   const visualEvents: boolean[] = [];
@@ -42,6 +54,7 @@ test('broker-detail launch keeps the exact prepared live broker and reveals sync
   assert.deepEqual(visualEvents, [true, false]);
 });
 
+// Verify showing the return cover immediately marks navigation as started so a quick Back works cleanly
 test('broker-detail return launch is immediately marked committed for a chained Back', () => {
   brokerDetailLaunchController.hide();
 
@@ -59,6 +72,7 @@ test('broker-detail return launch is immediately marked committed for a chained 
   }
 });
 
+// Verify removing the cover waits two paint frames and ignores an outdated revision after a relaunch
 test('scheduled broker-detail cover removal waits for two paints and cannot hide a newer launch', async () => {
   const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'requestAnimationFrame');
   let frameQueue: Array<(timestamp: number) => void> = [];
@@ -110,6 +124,7 @@ test('scheduled broker-detail cover removal waits for two paints and cannot hide
   }
 });
 
+// Verify the actual route push runs only after the preview overlay has painted two frames
 test('scheduled broker-detail navigation waits for two preview paint frames', async () => {
   const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'requestAnimationFrame');
   let frameQueue: Array<(timestamp: number) => void> = [];
@@ -150,6 +165,7 @@ test('scheduled broker-detail navigation waits for two preview paint frames', as
   }
 });
 
+// Verify hiding the preview early cancels its pending navigation callback
 test('closing a broker-detail preview cancels its stale scheduled navigation', async () => {
   const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'requestAnimationFrame');
   let frameQueue: Array<(timestamp: number) => void> = [];
@@ -186,6 +202,7 @@ test('closing a broker-detail preview cancels its stale scheduled navigation', a
   }
 });
 
+// Verify unconditional hide always tells the native visual layer to hide even if snapshot is already closed
 test('hiding broker-detail launch forces the visual layer down even after the snapshot is hidden', () => {
   const controller = createBrokerDetailLaunchController();
   const visualEvents: boolean[] = [];
@@ -207,6 +224,7 @@ test('hiding broker-detail launch forces the visual layer down even after the sn
   assert.deepEqual(visualEvents, [false]);
 });
 
+// Verify a 5-second safety fallback hides the preview if navigation never completes
 test('broker-detail preview has a five-second failure fallback', () => {
   const originalSetTimeout = globalThis.setTimeout;
   let fallbackCallback: (() => void) | null = null;

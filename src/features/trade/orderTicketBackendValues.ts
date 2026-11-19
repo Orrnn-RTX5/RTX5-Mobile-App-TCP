@@ -1,3 +1,18 @@
+// =============================================================================
+// FILE: src/features/trade/orderTicketBackendValues.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Pure helper functions for requesting and formatting the backend-calculated
+// "Required Margin" shown on the Order Ticket before a user places a trade.
+//
+// WORDS USED:
+// - Required Margin: The minimum deposit/collateral the broker will lock from
+//   the trader's account to open a trade of the chosen symbol and lot volume.
+// - Debounce (`ORDER_TICKET_MARGIN_DEBOUNCE_MS = 150`): Waiting 150ms after the
+//   user stops tapping volume +/- before calling the margin calculator API so
+//   rapid taps don't flood the backend.
+// =============================================================================
+
 import type { MarginCalcPayload } from '../../api/calculators';
 import {
   formatAccountAmount,
@@ -8,8 +23,10 @@ import {
 } from '../../utils/accountCurrency';
 import { formatExactBackendValue } from '../../utils/exactBackendValue';
 
+// Wait 150ms after the user stops tapping volume +/- before requesting a fresh margin quote.
 export const ORDER_TICKET_MARGIN_DEBOUNCE_MS = 150;
 
+// Builds the validated backend payload for the margin calculator, or null if any input is invalid.
 export function buildOrderTicketMarginPayload(
   accountLogin: unknown,
   symbol: unknown,
@@ -30,6 +47,7 @@ export function buildOrderTicketMarginPayload(
   };
 }
 
+// Extracts the non-negative required margin number from a calculator API response (flat or nested).
 export function resolveOrderTicketRequiredMargin(
   response: unknown,
   options?: { isLoading?: boolean; isError?: boolean },
@@ -49,6 +67,7 @@ export function resolveOrderTicketRequiredMargin(
   return parsed !== undefined && parsed >= 0 ? parsed : null;
 }
 
+// Formats the backend-calculated required margin using the account's currency and decimal precision.
 export function formatOrderTicketRequiredMargin(
   response: unknown,
   account: unknown,
@@ -59,6 +78,7 @@ export function formatOrderTicketRequiredMargin(
     return METRIC_UNAVAILABLE;
   }
 
+  // Prefer the currency echoed in the margin response; otherwise use the account's deposit currency.
   const record =
     response && typeof response === 'object' ? (response as Record<string, unknown>) : null;
   const responseCurrency =
@@ -69,6 +89,7 @@ export function formatOrderTicketRequiredMargin(
   const accountCurrency = resolveAccountCurrency(account);
   const currency = responseCurrency || accountCurrency;
 
+  // Match the broker's currency decimal places so USD shows 2 decimals, JPY shows 0, etc.
   const digits =
     resolveAccountCurrencyDigits(
       account,
@@ -87,6 +108,7 @@ export function formatOrderTicketRequiredMargin(
   return formatted;
 }
 
+// Formats a margin debit string for compact preview labels (e.g., "-$12.50" or "-12.50 EUR").
 export function orderTicketMarginDisplay(value: unknown, currency: unknown): string {
   const parsed = readBackendNumber(value);
   if (

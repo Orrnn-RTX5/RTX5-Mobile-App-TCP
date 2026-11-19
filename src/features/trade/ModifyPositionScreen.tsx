@@ -1,3 +1,44 @@
+// =============================================================================
+// FILE: src/features/trade/ModifyPositionScreen.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Full interactive screen for adding, editing, or removing the Stop Loss (SL)
+// and Take Profit (TP) price levels on an existing open position. It also shows
+// live Bid/Ask prices, quick pip preset buttons (+/- 10, 25, 50, 100 pips),
+// estimated dollar risk/reward, a live SVG tick chart with SL/TP lines, and a
+// searchable symbol/position picker sheet in the top-right corner.
+//
+// HOW IT WORKS:
+// 1. Performance isolation: Splits the screen into three memoized regions — the
+//    interactive SL/TP cards (reacting instantly to taps), the decorative
+//    `ModifyPositionTickChart` (updating on a throttled 100ms cadence so raw
+//    WebSocket ticks never slow down button presses), and
+//    `ModifyPositionPickerSheetHost` (owning its own sheet visibility state).
+// 2. Price snapping & validation: Uses broker `tickSize` from `useInstrumentMeta`
+//    to snap prices cleanly, validates side-of-market and broker stops/freeze
+//    distances (`validatePositionLevelChange`), and disables submission when the
+//    live quote is stale, the broker capability is locked, or the account is
+//    Investor read-only.
+// 3. Coordinator-owned submission: On tap of "Modify position", synchronously
+//    hands the job to `submitModifyPosition` (from `modifyPositionCoordinator`)
+//    and closes the screen immediately for snappy feel. The coordinator owns the
+//    PUT request + authoritative reconciliation beyond this screen's lifetime and
+//    pops an alert only if something went wrong (`rejected`, `changed_elsewhere`,
+//    `position_unavailable`, `rate_limited`, or `unknown`).
+//
+// WORDS USED:
+// - SL (Stop Loss): Protection price that closes a losing trade automatically.
+// - TP (Take Profit): Target price that closes a winning trade automatically.
+// - Pip / Tick size: Smallest price increment (`tickSize`) and standard trading
+//   step (`pipSize = tickSize * 10`) used by the -/+ steppers and preset chips.
+// - Stops level / Freeze level: Broker minimum distances around live Bid/Ask
+//   within which SL/TP cannot be placed or modified.
+// - Reconciliation: Re-reading open positions from the broker right after
+//   sending a modify request to verify the exact saved SL/TP values.
+// - Hosted vs Routed mode: Can open inside `TradePositionActionHost` overlay
+//   (`hosted={true}`) or as a standard navigation route (`hosted={false}`).
+// =============================================================================
+
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 
 /**
@@ -87,6 +128,7 @@ const SETTINGS_DARK_CARD_BACKGROUND = '#1E1E1E';
 const MODIFY_POSITION_QUOTE_COMMIT_INTERVAL_MS = 50;
 const MODIFY_POSITION_CHART_COMMIT_INTERVAL_MS = 100;
 
+// Defers non-critical post-save work (such as toggling chart overlays) until after the close-screen animation finishes painting.
 const runAfterModifyClosePaint = (action: () => void) => {
   if (typeof globalThis.requestAnimationFrame === 'function') {
     globalThis.requestAnimationFrame(() => {
@@ -114,6 +156,7 @@ export type ModifyPositionScreenProps = Readonly<{
   onHostedBack?: () => void;
 }>;
 
+// Formats a broker price and splits off its emphasized pip digits (for example "1.08" + "45") for hero price displays.
 function formatModifyPrice(val: number, decimals: number) {
   if (!Number.isFinite(val) || val <= 0) {
     return { main: '—', huge: '' };
@@ -174,6 +217,7 @@ const ModifyPositionTickChart = memo(function ModifyPositionTickChart({
     () => liveInputRef.current,
   );
 
+  // Pull latest Bid/Ask/SL/TP values from the parent ref at a capped 10fps cadence so fast ticks never stall SL/TP button taps.
   useEffect(() => {
     const commitLatestInput = () => {
       const latest = liveInputRef.current;
@@ -220,6 +264,7 @@ const ModifyPositionTickChart = memo(function ModifyPositionTickChart({
     MODIFY_POSITION_CHART_COMMIT_INTERVAL_MS,
   );
 
+  // Build a 40-point Bid/Ask line series from recent 1-minute candles (anchored to the live Bid/Ask at the right edge).
   const [chartLayout, setChartLayout] = useState({ width: 0, height: 0 });
   const ticks = useMemo<ModifyPositionChartTick[]>(() => {
     if (!tickChartReady || !(BID > 0) || !(ASK > 0)) return [];
@@ -245,6 +290,7 @@ const ModifyPositionTickChart = memo(function ModifyPositionTickChart({
     return Array.from({ length: 40 }, () => ({ bid: BID, ask: ASK }));
   }, [ASK, BID, candles, tickChartReady]);
 
+  // Records the measured pixel width and height of the SVG container so price-to-pixel math fits any phone screen.
   const handleChartLayout = useCallback((event: LayoutChangeEvent) => {
     const next = {
       width: event.nativeEvent.layout.width,
@@ -258,6 +304,7 @@ const ModifyPositionTickChart = memo(function ModifyPositionTickChart({
     ));
   }, []);
 
+  // Compute the vertical price range (including Bid, Ask, SL, and TP with 20% headroom) and convert prices into SVG pixel coordinates.
   const { height: windowHeight } = useWindowDimensions();
   const chartHeight = Math.max(160, Math.min(windowHeight * 0.32, 340));
   const w = chartLayout.width;
@@ -291,6 +338,7 @@ const ModifyPositionTickChart = memo(function ModifyPositionTickChart({
     w === 0 || total <= 1 ? 0 : (index / (total - 1)) * (w - 70)
   );
 
+  // Build SVG path commands for the blue Bid line and red Ask line, leaving 60px on the right for price badges.
   let bidPath = '';
   let askPath = '';
   if (ticks.length > 0 && w > 0 && h > 0) {
@@ -306,6 +354,7 @@ const ModifyPositionTickChart = memo(function ModifyPositionTickChart({
     askPath += ` L ${w - 60} ${yPos(ASK)}`;
   }
 
+  // Spread apart overlapping right-edge price badges (Ask, Bid, SL, TP) so labels stay legible when levels are close together.
   const markerYPositions = resolveModifyPositionMarkerYPositions(
     [
       { key: 'ask', value: ASK, y: yPos(ASK) },
@@ -331,6 +380,7 @@ const ModifyPositionTickChart = memo(function ModifyPositionTickChart({
     >
       {tickChartReady && w > 0 && h > 0 ? (
         <Svg width={w} height={h}>
+          {/* Dashed top/mid/bottom reference lines and continuous Bid (blue) / Ask (red) tick lines. */}
           <Line x1="0" y1={yPos(maxPrice)} x2={w} y2={yPos(maxPrice)} stroke={borderColor} strokeDasharray="4 4" strokeWidth="1" />
           <Line x1="0" y1={yPos((maxPrice + minPrice) / 2)} x2={w} y2={yPos((maxPrice + minPrice) / 2)} stroke={borderColor} strokeDasharray="4 4" strokeWidth="1" />
           <Line x1="0" y1={yPos(minPrice)} x2={w} y2={yPos(minPrice)} stroke={borderColor} strokeDasharray="4 4" strokeWidth="1" />
@@ -338,6 +388,7 @@ const ModifyPositionTickChart = memo(function ModifyPositionTickChart({
           {bidPath ? <Path d={bidPath} stroke={buyColor} strokeWidth="1.5" fill="none" /> : null}
           {askPath ? <Path d={askPath} stroke={sellColor} strokeWidth="1.5" fill="none" /> : null}
 
+          {/* Dashed Stop Loss and Take Profit preview lines with right-edge badges when viewing this position's symbol. */}
           {symbolsMatch && stopLoss !== null ? (
             <G>
               <Line x1="0" y1={lineY('sl', stopLoss)} x2={w} y2={lineY('sl', stopLoss)} stroke={SL_COLOR} strokeDasharray="6 6" strokeWidth="1" />
@@ -469,6 +520,7 @@ export function ModifyPositionScreen({
     hostedPositionId,
   );
 
+  // Sync local selection when this screen is opened in hosted overlay mode for a new position ID.
   useEffect(() => {
     if (hosted) {
       setHostedSelectedPositionId(hostedPositionId);
@@ -492,6 +544,7 @@ export function ModifyPositionScreen({
   const routeFocused = useIsFocused();
   const isScreenFocused = hosted ? hostedActive : routeFocused;
 
+  // Freeze position-store reads while this hosted screen sits hidden in the background so offscreen updates stay silent.
   const retainedPositionStateRef = useRef<RetainedModifyPositionState | null>(null);
   if (retainedPositionStateRef.current === null) {
     const initialPositionState = usePositionsState.getState();
@@ -513,6 +566,7 @@ export function ModifyPositionScreen({
     retainedPositionStateRef.current = positionState;
   }
 
+  // Resolve the active open position (falling back to the pre-primed snapshot for instant opening from the Trade tab).
   const positions = positionState.positions;
   const primedPosition = positionId
     ? positionState.positionSnapshots[Array.isArray(positionId) ? positionId[0] : positionId]
@@ -523,6 +577,7 @@ export function ModifyPositionScreen({
     [positions, positionId, primedPosition]
   );
 
+  // Subscribe to the per-ticket save coordinator so we know if a save, reconciliation, or HTTP 429 cooldown is currently active.
   const modifyTicketState = useModifyPositionTicketState(position?.id);
   const [modifyRateLimitClock, setModifyRateLimitClock] = useState(() => Date.now());
   useEffect(() => {
@@ -575,6 +630,8 @@ export function ModifyPositionScreen({
   const positionSymbol = normalizeSymbol(position?.symbol ?? '');
   const viewSymbol = viewSymbolOverride ?? positionSymbol;
   const symbolsMatch = viewSymbol === positionSymbol;
+
+  // Auto-focus the SL or TP numeric entry field when opened directly from a specific SL/TP line tap on the Chart screen.
   useEffect(() => {
     if (!hosted || !isScreenFocused || !symbolsMatch || !hostedProtectionLevel || !position
       || position.id !== hostedPositionId) return;
@@ -636,6 +693,7 @@ export function ModifyPositionScreen({
   // Display precision may use the app's harmless formatting fallback. Price
   // mutation steps, however, use only a positive backend tick_size; the app
   // must not invent an executable point/stops/freeze contract.
+  // Determine decimal precision for displaying prices (from broker metadata, falling back to 3 digits for JPY pairs or 5 otherwise).
   const { data: instrumentMeta } = useInstrumentMeta(viewSymbol, isScreenFocused);
   const decimals = useMemo(() => {
     const metaDigits = normalizePriceDigits(instrumentMeta?.digits);
@@ -646,6 +704,7 @@ export function ModifyPositionScreen({
     return isJpy ? 3 : 5;
   }, [instrumentMeta?.digits, instrumentMeta?.tickSize, isJpy]);
 
+  // Extract the broker's smallest allowed price increment (tick size); one standard pip equals 10 ticks.
   const tickSize = useMemo(() => {
     const rawTickSize = (
       instrumentMeta as (Record<string, unknown> & { tick_size?: unknown }) | undefined
@@ -777,6 +836,7 @@ export function ModifyPositionScreen({
 
   const positionPickerRows = useMemo(() => positions, [positionPickerRowsKey]);
 
+  // Builds the searchable action list for the top-right "$" picker: open positions let the user switch tickets; other symbols switch the live preview only.
   const positionPickerActions = useMemo(() => {
     const currentPositionId = String(position?.id ?? '');
     const positionsBySymbol = new Map<string, typeof positionPickerRows>();
@@ -815,6 +875,7 @@ export function ModifyPositionScreen({
       }];
     }
 
+    // Convert each symbol into either a live-preview row (if no open trade exists) or one selectable row per open position.
     return symbolOptions.flatMap((candidate) => {
       const symbolPositions = positionsBySymbol.get(candidate) ?? [];
       if (!symbolPositions.length) {
@@ -859,6 +920,7 @@ export function ModifyPositionScreen({
   // expires. Market-anchored edits and submission fail closed below.
   const hasUsableMarketPrice = quoteAvailability.allowed && closingMarketPrice > 0;
 
+  // Reads the freshest executable closing price (Bid for BUY, Ask for SELL) right at button-press time to avoid stale renders.
   const getCurrentClosingMarketPrice = useCallback(() => {
     const current = getCurrentExecutableQuoteState();
     const rawPrice = position
@@ -873,6 +935,7 @@ export function ModifyPositionScreen({
     } as const;
   }, [getCurrentExecutableQuoteState, position]);
 
+  // Records a blocked-quote telemetry event and shows an inline warning when live prices are stale or missing.
   const reportUnavailableMarketPrice = useCallback((
     availability?: QuoteActionAvailability,
   ) => {
@@ -884,12 +947,14 @@ export function ModifyPositionScreen({
     ));
   }, [getCurrentAvailability, t]);
 
+  // Rounds any proposed SL or TP price onto the exact broker tick grid so the server does not reject invalid decimals.
   const snapStopTarget = useCallback((value: number): number => {
     if (value === 0) return 0;
     if (!tickSize || !Number.isFinite(value)) return value;
     return snapStopTargetToTickSize(value, tickSize, decimals);
   }, [decimals, tickSize]);
 
+  // Checks broker stop/freeze distances and ensures SL is on the loss side and TP is on the profit side of the live closing price.
   const validateStopTargets = useCallback((
     marketPrice = closingMarketPrice,
   ): string | null => {
@@ -1034,6 +1099,7 @@ export function ModifyPositionScreen({
     tickSize,
   ]);
 
+  // Applies a quick pip preset button (10, 25, 50, or 100 pips from the current closing price) to either Stop Loss or Take Profit.
   const handleStopTargetPreset = useCallback((kind: 'sl' | 'tp', pips: number) => {
     if (!position) return;
     const currentMarket = getCurrentClosingMarketPrice();
@@ -1129,6 +1195,7 @@ export function ModifyPositionScreen({
    * Submits the requested SL/TP modifications to the trade server and displays a success or error confirmation alert.
    */
   const handleModify = () => {
+    // Guard 1: Check demo login gate, investor read-only status, duplicate-submit locks, rate limits, and backend capability locks.
     if (requestOrrnnDemoTradeAuth({
       kind: 'position-action',
       symbol: position?.symbol,
@@ -1165,6 +1232,7 @@ export function ModifyPositionScreen({
       return;
     }
 
+    // Guard 2: Verify the symbol still has a fresh closing quote (Bid for BUY, Ask for SELL) and re-validate SL/TP sides & stop distance.
     const currentMarket = getCurrentClosingMarketPrice();
     if (!currentMarket.availability.allowed || currentMarket.price === null) {
       recordBlockedPriceAction('modify_position', currentMarket.availability);
@@ -1193,6 +1261,7 @@ export function ModifyPositionScreen({
       return;
     }
 
+    // Guard 3: Confirm active trading login, positive broker tick size, and that at least one SL/TP level actually changed.
     if (!resolvedLogin) {
       setSubmitMessage(
         formatTradingErrorFeedback(
@@ -1247,6 +1316,7 @@ export function ModifyPositionScreen({
       return;
     }
 
+    // Step 4: Hand the snapped SL/TP update to the coordinator, exit immediately for low latency, and alert later if reconciliation detects an issue.
     let submission: ReturnType<typeof submitModifyPosition>;
     try {
       // The session-scoped coordinator starts the PUT synchronously, owns it
@@ -1301,6 +1371,7 @@ export function ModifyPositionScreen({
       }
     });
 
+    // Observe the coordinator's verified final result after the screen closes and surface an alert only for actionable failures.
     void submission
       .then((result) => {
         if (!isModifyPositionSessionKeyCurrent(actionSessionKey)) {
@@ -1355,6 +1426,7 @@ export function ModifyPositionScreen({
     return <View style={styles.screen} />;
   }
 
+  // Fallback loading view while a deep-linked position finishes loading from the positions store.
   if (!position) {
     return (
       <View style={[styles.screen, { paddingLeft: insets.left, paddingRight: insets.right }]}>
@@ -1512,6 +1584,7 @@ export function ModifyPositionScreen({
           const metaTickValue = instrumentMeta?.tickValue;
           const lots = position.volume || 0;
 
+          // Estimates tick distance, pip count, dollar risk/reward, and side validity for a proposed Stop Loss or Take Profit level.
           const computeImpact = (target: number | null, kind: 'sl' | 'tp') => {
             if (!target || !(closingMarketPrice > 0)) return null;
             const marketPoints = tickSize ? Math.abs(target - closingMarketPrice) / tickSize : 0;
@@ -1556,6 +1629,7 @@ export function ModifyPositionScreen({
           const slParts = splitPrice(stopLoss);
           const tpParts = splitPrice(takeProfit);
 
+          // Renders either the Stop Loss or Take Profit editor card with -/+ steppers, direct numeric entry, pip presets, and estimated $ impact.
           const renderCard = (
             kind: 'sl' | 'tp',
             color: string,
@@ -1655,6 +1729,7 @@ export function ModifyPositionScreen({
                   />
                 </View>
 
+                {/* Step-up "+" button nudges the price upward by 10 pips. */}
                 <Pressable
                   testID={`modify-position-${kind}-step-up`}
                   onPress={() => onStep(pipSize * 10)}
@@ -1735,6 +1810,7 @@ export function ModifyPositionScreen({
           );
         })()}
 
+        {/* Throttled live SVG Bid/Ask tick chart showing dashed horizontal SL and TP preview lines. */}
         <ModifyPositionTickChart
           active={isScreenFocused}
           symbol={viewSymbol}
@@ -1798,6 +1874,7 @@ export function ModifyPositionScreen({
         )}
       </ScrollView>
 
+      {/* Sticky bottom submit dock with Saving / Reconciling progress feedback. */}
       {symbolsMatch ? (
         <View style={[styles.submitDock, { paddingBottom: Math.max(insets.bottom, 12) }]}>
           <Pressable
@@ -1836,6 +1913,7 @@ export function ModifyPositionScreen({
         </View>
       ) : null}
 
+      {/* Isolated searchable symbol & open-position picker sheet triggered by the top-right "$" button. */}
       <ModifyPositionPickerSheetHost
         ref={positionPickerSheetRef}
         actions={positionPickerActions}
@@ -1844,12 +1922,14 @@ export function ModifyPositionScreen({
   );
 }
 
+// Theme-aware styles for the Modify Position screen header, Bid/Ask hero card, SL/TP stepper cards, chart, and submit dock.
 const makeStyles = (T: ThemeColors, isDark: boolean) => {
   const screenBg = isDark ? SETTINGS_DARK_BACKGROUND : T.bg;
   const cardBg = isDark ? SETTINGS_DARK_CARD_BACKGROUND : T.glass2;
   const insetCardBg = isDark ? SETTINGS_DARK_CARD_BACKGROUND : T.glass1;
 
   return StyleSheet.create({
+  // Screen container, loading state, and top-right symbol picker button.
   screen: {
     flex: 1,
     backgroundColor: screenBg,
@@ -1908,6 +1988,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     flexGrow: 1,
   },
 
+  // Top header bar (back button, title, ticket number, and position summary row).
   header: {
     paddingHorizontal: 16,
     paddingBottom: 14,
@@ -1956,6 +2037,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     letterSpacing: 0.4,
   },
 
+  // Position metadata subtitle row underneath the header title (SIDE, lots, symbol, and entry price).
   headerSubRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1996,6 +2078,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     fontVariant: ['tabular-nums'],
   },
 
+  // Side-by-side live BID / ASK hero price card.
   priceHero: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2045,6 +2128,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     fontWeight: '600',
   },
 
+  // Stop Loss and Take Profit editor cards (header badge, clear button, and left accent bar).
   stepperRow: {
     flexDirection: 'row',
     alignItems: 'stretch',
@@ -2075,6 +2159,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     width: 3,
   },
 
+  // Card top header with colored SL/TP pill badge, label, and clear ("x") button.
   stepperHead: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2118,6 +2203,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     justifyContent: 'center',
   },
 
+  // Stepper -/+ buttons, large price display with invisible numeric field overlay, and pip preset chips.
   stepperPriceRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2157,6 +2243,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     letterSpacing: 0.3,
   },
 
+  // Invisible touch overlay positioned over the formatted price so tapping the digits opens the numeric keypad directly.
   stepperHiddenInput: {
     position: 'absolute',
     top: 0,
@@ -2178,6 +2265,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     backgroundColor: insetCardBg,
   },
 
+  // Quick pip preset chip grid (+/- 10, 25, 50, 100 pips) below the price stepper.
   stepperChipRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -2210,6 +2298,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     letterSpacing: 0.2,
   },
 
+  // Card footer metrics (distance in ticks, estimated $ impact), tick chart frame, disclaimer, and sticky Modify button dock.
   stepperFootRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -2249,6 +2338,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     backgroundColor: screenBg,
   },
 
+  // Broker tick-snapping disclaimer box above the sticky bottom Modify dock.
   disclaimerBox: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2274,6 +2364,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     fontWeight: '500',
   },
 
+  // Primary Modify Position button and inline validation warning text.
   validationText: {
     color: T.trading.sell.primary,
     fontSize: 14,

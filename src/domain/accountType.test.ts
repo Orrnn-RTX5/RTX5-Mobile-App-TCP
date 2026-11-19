@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/domain/accountType.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit tests for detecting whether a trading account is a Demo (practice
+//   money), Real/Live (real money), Contest (competition), or Unknown account
+//   from backend fields and broker groups, plus merging updates safely without
+//   losing known account types or leaking state when switching accounts.
+// ============================================================================
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -18,6 +29,7 @@ type ResolverCase = Readonly<{
   expected: AccountEnvironment;
 }>;
 
+// Matrix of backend payload shapes and the expected Demo/Real/Contest/Unknown result
 const resolverCases: ResolverCase[] = [
   { name: 'snake-case account type Demo', payload: { account_type: 'demo' }, expected: 'demo' },
   {
@@ -158,6 +170,7 @@ const resolverCases: ResolverCase[] = [
   { name: 'competition group is Contest', payload: { group: 'competition' }, expected: 'contest' },
 ];
 
+// Run every payload case in the matrix to verify environment detection priority rules
 test('resolveAccountEnvironment follows the explicit backend evidence matrix', async (t) => {
   for (const resolverCase of resolverCases) {
     await t.test(resolverCase.name, () => {
@@ -166,6 +179,7 @@ test('resolveAccountEnvironment follows the explicit backend evidence matrix', a
   }
 });
 
+// Ensure broken objects like throwing getters or revoked proxies safely return unknown
 test('resolveAccountEnvironment never throws for malformed records and throwing getters', () => {
   const payload = Object.defineProperty({}, 'account_type', {
     get() {
@@ -182,6 +196,7 @@ test('resolveAccountEnvironment never throws for malformed records and throwing 
   assert.equal(resolveAccountEnvironment(revoked.proxy), 'unknown');
 });
 
+// Check that verbose mode reports whether the type came from an explicit field or broker group
 test('resolveAccountEnvironment reports accurate backend evidence source', () => {
   assert.deepEqual(
     resolveAccountEnvironment({ account_type: 'demo', group: 'live/STD' }, true),
@@ -199,6 +214,7 @@ test('resolveAccountEnvironment reports accurate backend evidence source', () =>
   );
 });
 
+// Verify raw account group extraction supports nested field aliases without trimming whitespace
 test('readRawAccountGroup preserves supported aliases and original text', () => {
   assert.equal(
     readRawAccountGroup({ user: { account_group: '  demo/STD  ' } }),
@@ -214,6 +230,7 @@ test('readRawAccountGroup preserves supported aliases and original text', () => 
   assert.equal(readRawAccountGroup({ group: ' ' }), undefined);
 });
 
+// Verify lot-size tier (standard/cent/micro) is detected separately from Demo vs Real status
 test('resolveLotType is independent from account environment', () => {
   const cases: Array<Readonly<{ payload: unknown; expected: ReturnType<typeof resolveLotType> }>> = [
     { payload: { account_type: 'standard' }, expected: 'standard' },
@@ -242,6 +259,7 @@ const state = (
   isDemoAccount: accountType === 'demo',
 });
 
+// Check that unknown data stays null unless initial fallback to Real is explicitly opted in
 test('mergeAccountEnvironment applies initial fallback only when explicitly allowed', () => {
   const accountKey = buildAccountEnvironmentKey('Broker-A', '1001');
 
@@ -265,6 +283,7 @@ test('mergeAccountEnvironment applies initial fallback only when explicitly allo
   );
 });
 
+// Ensure a later refresh with unknown type does not erase an already known Demo/Real/Contest state
 test('mergeAccountEnvironment preserves known state on Unknown refresh', () => {
   const accountKey = buildAccountEnvironmentKey('broker-a', 1001);
 
@@ -280,6 +299,7 @@ test('mergeAccountEnvironment preserves known state on Unknown refresh', () => {
   }
 });
 
+// Check that a low-confidence fallback never overwrites verified backend evidence for the same account
 test('initial compatibility fallback never replaces known evidence for the same account', () => {
   const accountKey = buildAccountEnvironmentKey('broker-a', '1001');
   const knownDemo = state(accountKey, 'demo', 'backend-group');
@@ -293,6 +313,7 @@ test('initial compatibility fallback never replaces known evidence for the same 
   assert.equal(merged, knownDemo);
 });
 
+// Check that fresh verified backend evidence replaces stale assumptions and updates the Demo flag
 test('mergeAccountEnvironment allows fresh known evidence to replace prior evidence atomically', () => {
   const accountKey = buildAccountEnvironmentKey('broker-a', 1001);
   const transitions: Array<Readonly<{
@@ -333,6 +354,7 @@ test('mergeAccountEnvironment allows fresh known evidence to replace prior evide
   }
 });
 
+// Check that receiving a Live broker group corrects an earlier Demo registration assumption
 test('recognized Live group corrects a stale Demo registration seed', () => {
   const accountKey = buildAccountEnvironmentKey('orrnn-demo', 200001);
   const seeded = mergeAccountEnvironment(null, {
@@ -354,6 +376,7 @@ test('recognized Live group corrects a stale Demo registration seed', () => {
   assert.equal(refreshed?.isDemoAccount, false);
 });
 
+// Ensure switching accounts isolates environment state and ignores delayed updates from the old account
 test('account switch never inherits the previous account environment', () => {
   const accountA = buildAccountEnvironmentKey('broker-a', 1001);
   const accountB = buildAccountEnvironmentKey('broker-b', 1001);
@@ -394,6 +417,7 @@ test('account switch never inherits the previous account environment', () => {
   assert.deepEqual(explicitSwitchToA, state(accountA, 'demo', 'backend-explicit'));
 });
 
+// Verify account environment keys normalize broker/login text and keep different brokers distinct
 test('buildAccountEnvironmentKey scopes repeated login numbers by normalized broker identity', () => {
   assert.equal(
     buildAccountEnvironmentKey(' Broker-A ', ' 1001 '),

@@ -27,6 +27,15 @@
 // - Synthesizes `recentlyClosedPositions` when a position closes so the History
 //   screen (`HistoryScreen`) can immediately display the closed trade row even
 //   before the backend closed-history endpoint finishes indexing it.
+//
+// WORDS YOU WILL SEE (plain English for new engineers — see JUNIOR_DEVELOPER_GUIDE.md):
+// - Position / Ticket: an active open trade identified by a unique ticket ID.
+// - Optimistic close: hiding a closed trade right away on tap, then rolling it
+//   back only if the broker server rejects the close.
+// - Reconciliation: replacing local guesses with the broker server's latest list.
+// - Mutation barrier: a short shield while a Stop Loss / Take Profit edit is in
+//   flight so a background refresh cannot overwrite the user's edit.
+// - Debounce: waiting briefly until rapid updates pause before saving to disk.
 // ============================================================================
 
 // Import `create` from Zustand to construct the reactive positions store.

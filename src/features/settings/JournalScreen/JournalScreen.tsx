@@ -1,3 +1,39 @@
+// =============================================================================
+// FILE: src/features/settings/JournalScreen/JournalScreen.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// This is the top-level "Journal" screen opened from the app's sidebar menu.
+// It shows the MT5-style Server Journal — a live, filterable log of terminal
+// events, order executions, connection messages, and trade latencies returned
+// by the broker backend (`GET /api/v2/journal`).
+//
+// HOW IT WORKS:
+// 1. `JournalScreen` reads React Navigation focus (`useIsFocused`) and defers
+//    it by one frame (`useNextFrameValue`) before passing it to the memoized
+//    `JournalScreenInner`, keeping tab/drawer animations smooth.
+// 2. `JournalScreenInner` draws the top header bar (hamburger menu button +
+//    "Journal" title) and mounts `ServerJournalPanel` once `routeBodyReady` is
+//    true (prewarmed with a 0ms delay so the first reveal from the sidebar is
+//    already populated).
+// 3. It computes `sessionScope` from the active broker login so switching
+//    accounts or logging out automatically clears and reloads the server logs.
+//
+// NOTE ON SERVER JOURNAL VS. LOCAL TRADE JOURNAL:
+// This folder also contains unused/companion local trade-journaling pieces
+// (`AnalyticsTab`, `ReviewTab`, `AddTradeModal`, `TradeDetailDrawer`,
+// `liveJournal.ts`) designed for personal trade reflection. Right now, the
+// active screen rendered here is strictly the MT5-style `ServerJournalPanel`.
+//
+// WORDS USED:
+// - MT5-style server journal: a chronological table of server/terminal system
+//   events (logins, order fills, errors, ping/latency) like MetaTrader 5's
+//   Journal tab.
+// - Session scope: a key uniquely identifying the logged-in broker + account.
+// - Retained route: a screen kept mounted off-screen in the sidebar host so
+//   re-opening it is instant; `useActiveOrDeferredThemeMode` delays re-theming
+//   while hidden so theme switches stay fast on the visible screen.
+// =============================================================================
+
 import { AppMenuIcon } from '../../../ui/components/AppMenuIcon';
 import { useIsFocused } from '@react-navigation/native';
 import React, { useCallback, useMemo } from 'react';
@@ -85,6 +121,8 @@ export const JournalScreenInner = React.memo(function JournalScreenInner({ isScr
   );
 });
 
+// Route wrapper that connects React Navigation's focus flag (delayed by one
+// frame for smooth transitions) into the memoized `JournalScreenInner`.
 export function JournalScreen() {
   const isScreenFocused = useIsFocused();
   const deferredScreenFocused = useNextFrameValue(isScreenFocused);

@@ -1,3 +1,15 @@
+// ============================================================================
+// FILE: src/domain/candles/renko.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit tests for Renko chart brick generation. A Renko chart ignores time
+//   and draws fixed-size price blocks ("bricks") whenever price moves by at
+//   least one brick size (or two bricks to reverse direction). Protects ATR
+//   (Average True Range) auto-sizing, continuation/reversal geometry, unique
+//   synthetic timestamps, floating-point rounding, and output capping.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -27,6 +39,7 @@ const candle = (
   ...overrides,
 });
 
+// Check that default 14-period ATR sizing ignores the unfinished forming candle and snaps to tick size
 test('resolves the default ATR(14) size from completed candles and rounds to the minimum increment', () => {
   const source = Array.from({ length: DEFAULT_RENKO_ATR_PERIOD }, (_, index) =>
     candle(index, 100, { high: 100.13, low: 99.87 }),
@@ -41,6 +54,7 @@ test('resolves the default ATR(14) size from completed candles and rounds to the
   );
 });
 
+// Check that candles beyond the initial 14-bar window update ATR using Wilder smoothing
 test('uses Wilder smoothing after the initial ATR window', () => {
   const source = Array.from({ length: 16 }, (_, index) => (
     index < DEFAULT_RENKO_ATR_PERIOD
@@ -53,6 +67,7 @@ test('uses Wilder smoothing after the initial ATR window', () => {
   assert.equal(resolveRenkoBrickSize(source, { minimumPriceIncrement: 0.1 }), 2.9);
 });
 
+// Check that broker tick size takes priority and flat prices fall back to the minimum price step
 test('prefers the broker price grid and identifies flat-history fallback sizes', () => {
   assert.equal(resolveRenkoMinimumPriceIncrement([undefined, 0.05, 0.01], 0.01), 0.05);
   assert.deepEqual(
@@ -64,6 +79,7 @@ test('prefers the broker price grid and identifies flat-history fallback sizes',
   );
 });
 
+// Verify a large price jump in one candle emits all consecutive completed bricks in that direction
 test('builds every completed continuation brick for a multi-box close move', () => {
   const bricks = buildRenkoBricks(
     [candle(0, 100), candle(1, 135)],
@@ -82,6 +98,7 @@ test('builds every completed continuation brick for a multi-box close move', () 
   );
 });
 
+// Verify traditional Renko reversal needs a 2-brick pullback before printing one opposite-direction brick
 test('requires a two-box move and creates a one-box traditional reversal brick', () => {
   const beforeReversal = buildRenkoBricks(
     [candle(0, 100), candle(1, 120), candle(2, 105)],
@@ -109,6 +126,7 @@ test('requires a two-box move and creates a one-box traditional reversal brick',
   assert.ok(completed.every((brick) => Math.abs(brick.close - brick.open) === 10));
 });
 
+// Verify the live preview brick stays neutral until price crosses the reversal edge, then previews inside it
 test('keeps an unfinished reversal projection inside the traditional reversal box', () => {
   const partial = buildRenkoBricks(
     [candle(0, 100), candle(1, 120), candle(2, 105)],
@@ -133,6 +151,7 @@ test('keeps an unfinished reversal projection inside the traditional reversal bo
   );
 });
 
+// Verify the trailing forming projection brick tracks the exact latest close price
 test('keeps one final projection brick whose close matches the latest source price', () => {
   const bricks = buildRenkoBricks(
     [candle(0, 100), candle(1, 127.25)],
@@ -148,6 +167,7 @@ test('keeps one final projection brick whose close matches the latest source pri
   assert.equal(projection.low, 120);
 });
 
+// Verify multiple bricks produced from one source candle still receive unique ascending timestamps
 test('assigns unique strictly increasing times to bricks emitted by one source candle', () => {
   const bricks = buildRenkoBricks(
     [candle(0, 100), candle(1, 155)],
@@ -163,6 +183,7 @@ test('assigns unique strictly increasing times to bricks emitted by one source c
   assert.equal(bricks[0].time, bricks[0].sourceTime);
 });
 
+// Verify existing synthetic brick timestamps do not shift when a live candle grows and adds more bricks
 test('keeps existing synthetic brick times stable when the same source candle emits another brick', () => {
   const before = buildRenkoBricks(
     [candle(0, 100), candle(1, 125)],
@@ -180,6 +201,7 @@ test('keeps existing synthetic brick times stable when the same source candle em
   );
 });
 
+// Check that starting at an unaligned price like 105 does not create a fake completed brick on a small drop
 test('does not create a phantom brick when the first price is off a round-number grid', () => {
   const bricks = buildRenkoBricks(
     [candle(0, 105), candle(1, 100)],
@@ -189,6 +211,7 @@ test('does not create a phantom brick when the first price is off a round-number
   assert.equal(bricks.filter((brick) => !brick.isProjection).length, 0);
 });
 
+// Check that decimal brick steps like 0.1 handle binary floating-point math cleanly at exact boundaries
 test('closes decimal-sized bricks exactly at floating-point threshold prices', () => {
   const bricks = buildRenkoBricks(
     [candle(0, 0.1), candle(1, 0.3)],
@@ -206,6 +229,7 @@ test('closes decimal-sized bricks exactly at floating-point threshold prices', (
   );
 });
 
+// Check that broken OHLC candles are skipped and flat valid prices still produce one finite preview brick
 test('filters invalid OHLC input and gives flat valid input a finite projection', () => {
   const invalid = candle(0, 100, { high: 99, low: 101 });
   const flat = [candle(1, 250), candle(2, 250)];
@@ -227,6 +251,7 @@ test('filters invalid OHLC input and gives flat valid input a finite projection'
   );
 });
 
+// Check that extreme price jumps cap brick output to the max limit while keeping the newest bricks and live close
 test('caps completed output while preserving the current-price projection', () => {
   const latestClose = 1_000_000_000;
   const bricks = buildRenkoBricks(

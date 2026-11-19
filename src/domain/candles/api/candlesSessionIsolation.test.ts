@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/domain/candles/api/candlesSessionIsolation.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Verifies that historical chart candle requests stay strictly tied to the
+//   active broker session epoch (a unique counter bumped on every login or
+//   account switch). Stale responses from an earlier session must be rejected
+//   so old broker data never pollutes the new account's chart cache.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -12,6 +23,7 @@ import {
   getCandleHistory,
 } from './candles';
 
+// Helper that activates a mock broker session and returns its capture metadata
 const activate = () => activateBrokerSession(beginActiveBrokerSessionTransition(), {
   brokerId: 'broker-a',
   accountLogin: '10001',
@@ -57,6 +69,7 @@ test.afterEach(() => {
   __resetActiveBrokerSessionForTests();
 });
 
+// Check that switching sessions after a history fetch blocks committing those old candles to cache
 test('candle history response carries the request epoch and rejects a later cache commit', async () => {
   const capture = activate();
   globalThis.fetch = (async () => new Response(JSON.stringify({
@@ -84,6 +97,7 @@ test('candle history response carries the request epoch and rejects a later cach
   );
 });
 
+// Check that a mismatched session namespace fails immediately without making a network request
 test('candle history refuses a query namespace from another epoch before fetching', async () => {
   activate();
   let fetchCalled = false;

@@ -1,3 +1,29 @@
+// =============================================================================
+// FILE: src/features/settings/AboutDetailDestinationHost.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Displays the full-screen detail pages opened from the About screen —
+// specifically Privacy Policy, Account Deletion, and Contact Developer (Bug
+// Report) — as instant overlays instead of slow standard navigation pushes.
+//
+// HOW IT WORKS:
+// It acts as a "retained host" (a permanently mounted overlay container whose
+// invisible layers already exist in native memory). When the user taps a row on
+// the About screen, `aboutDetailDestinationController` flips the matching layer
+// to visible right away via `setNativeProps` (bypassing slow screen transitions)
+// and mounts only the active child screen. It also listens to the Android
+// hardware Back button so pressing Back closes the active overlay cleanly.
+//
+// WORDS USED:
+// - Retained host: a container that stays mounted in the background and shows
+//   or hides full-screen layers with opacity and touch flags instead of pushing
+//   a new route onto the navigation stack.
+// - useSyncExternalStore: a React hook that subscribes to a plain JS controller
+//   outside React and re-renders whenever its snapshot changes.
+// - pointerEvents="box-none" / "none": controls whether invisible overlay views
+//   block finger taps meant for screens underneath.
+// =============================================================================
+
 import { memo, useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { BackHandler, StyleSheet, View } from 'react-native';
 import { DeveloperContactRequestScreen } from './AboutScreen';
@@ -15,13 +41,17 @@ import {
  * only the active detail screen is mounted.
  */
 export const AboutDetailDestinationHost = memo(function AboutDetailDestinationHost() {
+  // Keep direct native view references for each overlay layer so we can toggle visibility immediately.
   const layerRefs = useRef<Partial<Record<AboutDetailDestination, View | null>>>({});
+
+  // Subscribe to the external controller so React mounts the active detail screen when opened.
   const snapshot = useSyncExternalStore(
     aboutDetailDestinationController.subscribe,
     aboutDetailDestinationController.getSnapshot,
     aboutDetailDestinationController.getSnapshot,
   );
 
+  // Immediately updates opacity, z-order, touch handling, and screen-reader visibility on native views.
   const writeVisibilityNow = useCallback((destination: AboutDetailDestination | null) => {
     for (const key of ABOUT_DETAIL_DESTINATIONS) {
       const layer = layerRefs.current[key];
@@ -35,15 +65,19 @@ export const AboutDetailDestinationHost = memo(function AboutDetailDestinationHo
     }
   }, []);
 
+  // Register our native-visibility callback with the controller while this host is mounted.
   useEffect(
     () => aboutDetailDestinationController.registerVisualApplier(writeVisibilityNow),
     [writeVisibilityNow],
   );
 
+  // Closes whichever About detail overlay is currently open.
   const closeHost = useCallback(() => {
     aboutDetailDestinationController.hide();
   }, []);
 
+  // Intercept the Android hardware Back button while an overlay is open.
+  // For the bug-report form, ask the bug-report runtime first in case there are unsaved draft edits.
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (!aboutDetailDestinationController.isVisible()) {
@@ -59,6 +93,7 @@ export const AboutDetailDestinationHost = memo(function AboutDetailDestinationHo
     return () => subscription.remove();
   }, [closeHost]);
 
+  // Render one retained full-screen layer per destination, mounting child screen content only when active.
   return (
     <View
       pointerEvents="box-none"
@@ -81,6 +116,7 @@ export const AboutDetailDestinationHost = memo(function AboutDetailDestinationHo
             style={[styles.layer, active ? styles.layerVisible : styles.layerHidden]}
             testID={`about-detail-destination-${destination}`}
           >
+            {/* Privacy Policy legal reader */}
             {active && destination === 'privacy-policy' ? (
               <LegalDocumentScreen
                 document="privacy"
@@ -89,6 +125,8 @@ export const AboutDetailDestinationHost = memo(function AboutDetailDestinationHo
                 onHostedBack={closeHost}
               />
             ) : null}
+
+            {/* Account Deletion request form */}
             {active && destination === 'account-deletion' ? (
               <DeveloperContactRequestScreen
                 mode="account-deletion"
@@ -97,6 +135,8 @@ export const AboutDetailDestinationHost = memo(function AboutDetailDestinationHo
                 onHostedBack={closeHost}
               />
             ) : null}
+
+            {/* Contact Developer / Bug Report form */}
             {active && destination === 'contact-developer' ? (
               <DeveloperContactRequestScreen
                 mode="contact-developer"
@@ -112,6 +152,7 @@ export const AboutDetailDestinationHost = memo(function AboutDetailDestinationHo
   );
 });
 
+// Absolute overlay container and show/hide layer stacking styles.
 const styles = StyleSheet.create({
   hostRoot: {
     ...StyleSheet.absoluteFillObject,

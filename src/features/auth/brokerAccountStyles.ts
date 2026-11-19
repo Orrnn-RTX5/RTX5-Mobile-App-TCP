@@ -1,3 +1,13 @@
+// =============================================================================
+// FILE: src/features/auth/brokerAccountStyles.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Builds the React Native style definitions (colors, spacing, rounded cards,
+// borders, shadows, and typography) used by the `variant="broker"` layout of
+// `LoginAccountScreen.tsx`. Automatically adapts to light mode vs. dark mode
+// and pads the top header below the phone's status bar / notch (`safeTop`).
+// =============================================================================
+
 import { StyleSheet } from 'react-native';
 import type { EdgeInsets } from 'react-native-safe-area-context';
 import type { ThemeColors } from '../../ui/theme/glass';
@@ -5,6 +15,8 @@ import type { ThemeColors } from '../../ui/theme/glass';
 const primaryBlue = '#2563EB';
 const MT5_BLUE = '#0a84ff';
 
+// Creates the complete themed StyleSheet for the broker-branded login view,
+// including its broker summary card, demo account CTA, form card, and modals.
 export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
   // Pure white card surface in light mode; subtle elevated slate in dark mode.
   // Keeps the form area visually distinct from the device chrome on both themes.
@@ -16,6 +28,7 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
   const cardShadowColor = isDark ? '#000000' : '#0F172A';
 
   return StyleSheet.create({
+    // --- Page Shell, Header Bar & Scroll Layout ---
     page: { flex: 1, backgroundColor: pageBg },
     container: { flex: 1, backgroundColor: pageBg },
     scrollViewport: { flex: 1 },
@@ -57,6 +70,7 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       marginHorizontal: 20,
     },
 
+    // --- Selected Broker Summary Card, Logo & Status Pills ---
     brokerSummaryCard: {
       marginTop: 4,
       marginBottom: 10,
@@ -174,6 +188,7 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       fontWeight: '600',
     },
 
+    // --- Open Demo / Real Account Action Panel ---
     optionPanel: {
       marginBottom: 12,
       borderRadius: 18,
@@ -280,6 +295,7 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       backgroundColor: isDark ? 'rgba(148,163,184,0.10)' : 'rgba(148,163,184,0.16)',
     },
 
+    // --- Existing-Account Login Card & Section Header ---
     loginPanel: {
       padding: 16,
       borderRadius: 18,
@@ -359,6 +375,7 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       lineHeight: 22,
     },
 
+    // --- Credential Inputs, Server Selector & Submit Button ---
     fieldGroup: {
       gap: 12,
     },
@@ -482,6 +499,7 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       letterSpacing: 0,
     },
 
+    // --- Confirmation Overlay & Forgot-Password Dialog ---
     modalOverlay: {
       ...StyleSheet.absoluteFillObject,
       backgroundColor: 'rgba(0,0,0,0.6)',

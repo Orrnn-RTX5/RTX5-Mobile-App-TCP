@@ -1,9 +1,32 @@
 #!/usr/bin/env node
 
+/**
+ * FILE: scripts/ota/check-eas-env.js
+ *
+ * WHAT THIS SCRIPT DOES (in simple words):
+ *   Preflight gate that queries Expo Application Services (`eas env:list`) for
+ *   the chosen remote environment (`preview`, `staging`, or `production`) and
+ *   confirms two things before any OTA update is published:
+ *     1. All required `EXPO_PUBLIC_*` variables exist in that EAS environment
+ *        (so charts, API URLs, legal links, and SL/TP capabilities do not break
+ *        on user phones).
+ *     2. The public guest demo account contract values match our expected
+ *        `yo4x` / local bridge configuration exactly.
+ *
+ * HOW TO RUN IT:
+ *   npm run ota:check-env -- production
+ *   (Also runs automatically inside `scripts/eas-update.js` before publishing.)
+ *
+ * KEY ENVIRONMENT VARIABLES READ:
+ *   - `EAS_ENVIRONMENT` / `EXPO_PUBLIC_APP_ENV`: fallback environment name if
+ *     not passed on the command line.
+ */
+
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
+// Step 1: Load the pinned EAS CLI toolchain path and validate the requested environment name.
 const toolchainPath = path.resolve(__dirname, '..', '..', '..', 'WORKSPACE_TOOLCHAIN.json');
 const toolchain = JSON.parse(fs.readFileSync(toolchainPath, 'utf8'));
 const repositoryRoot = path.dirname(toolchainPath);
@@ -17,6 +40,7 @@ if (!allowed.has(environment)) {
   process.exit(1);
 }
 
+// Complete list of `EXPO_PUBLIC_*` environment variables that must be defined in EAS for OTA builds.
 const requiredNames = [
   'EXPO_PUBLIC_APP_ENV',
   'EXPO_PUBLIC_API_BASE_URL',
@@ -36,6 +60,7 @@ const requiredNames = [
   'EXPO_PUBLIC_BROKER_SLTP_CAPABILITIES',
 ];
 
+// Step 2: Confirm the pinned `eas-cli` package exists and matches `WORKSPACE_TOOLCHAIN.json`.
 if (!fs.existsSync(easPackagePath)) {
   console.error('The locked RTX5 JavaScript tools are missing. Run SETUP_NEW_WINDOWS_MACHINE.ps1.');
   process.exit(1);
@@ -47,6 +72,7 @@ if (installedVersion !== toolchain.easCli) {
   process.exit(1);
 }
 
+// Step 3: Fetch the configured variables for this environment from EAS (`eas env:list`).
 const easCliPath = require.resolve('eas-cli/bin/run', { paths: [toolRoot] });
 const result = spawnSync(
   process.execPath,
@@ -67,6 +93,7 @@ if (result.status !== 0) {
   process.exit(result.status || 1);
 }
 
+// Step 4: Parse `KEY=VALUE` lines from EAS output and abort (exit 2) if any required key is missing.
 const output = result.stdout || '';
 const configured = new Map();
 for (const line of output.split(/\r?\n/)) {
@@ -84,6 +111,7 @@ if (missing.length > 0) {
   process.exit(2);
 }
 
+// Step 5: Verify the public demo contract values match expected defaults; abort (exit 3) on any drift.
 const requiredDemoContract = new Map([
   ['EXPO_PUBLIC_DEMO_API_BASE_URL', 'http://127.0.0.1:18404/api/v1'],
   ['EXPO_PUBLIC_ORRNN_DEMO_BROKER_ID', 'yo4x'],

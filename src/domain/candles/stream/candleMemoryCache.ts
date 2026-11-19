@@ -1,3 +1,19 @@
+// =============================================================================
+// FILE: src/domain/candles/stream/candleMemoryCache.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Provides a fast, bounded in-memory (RAM) cache of recently viewed or
+// prefetched chart candle arrays, keyed by `(symbol, timeframe)`. When a user
+// switches back to a chart they visited a moment ago, `LiveCandleStreamManager`
+// reads from here synchronously so the chart paints on the very first frame.
+//
+// HOW IT WORKS:
+// - Uses an LRU (least-recently-used) eviction policy via `updateSequence` so
+//   memory stays capped at `maxEntries` charts and `maxCandlesPerEntry` bars.
+// - Sanitizes candles on write and returns shallow clones on read so external
+//   callers can never accidentally mutate cached bars.
+// =============================================================================
+
 import type { Candle, CandleStreamKey } from '../core/candleTypes';
 import { createCandleStreamKey } from '../core/timeframeUtils';
 import { sanitizeCandlesForChart } from '../normalization/chartAdapter';
@@ -6,21 +22,26 @@ import {
   MAX_CANDLE_SERIES_LENGTH,
 } from '../core/candles';
 
+// Internal record stored for each cached (symbol, timeframe) chart series.
 type CacheEntry = {
   key: CandleStreamKey;
   candles: Candle[];
   updatedAt: number;
 };
 
+// Bounded in-RAM LRU cache storing sanitized candle series per (symbol, timeframe).
 export class CandleMemoryCache {
   private entries = new Map<CandleStreamKey, CacheEntry>();
   private updateSequence = 0;
 
+  // Allow custom entry/candle caps in unit tests while defaulting to production limits.
   constructor(
     private readonly maxEntries = MAX_CANDLE_CACHE_ENTRIES,
     private readonly maxCandlesPerEntry = MAX_CANDLE_SERIES_LENGTH,
   ) {}
 
+  // Returns shallow-cloned candles for a (symbol, timeframe) pair and marks the
+  // entry as most-recently-used so active charts stay warm in memory.
   get(symbol: string, timeframe: string): Candle[] {
     const key = createCandleStreamKey(symbol, timeframe);
     const entry = this.entries.get(key);
@@ -33,6 +54,8 @@ export class CandleMemoryCache {
     return entry.candles.map((candle) => ({ ...candle }));
   }
 
+  // Sanitizes and caps the candle list to the newest bars, saves it into RAM,
+  // and evicts the least-recently-used chart if the cache exceeds `maxEntries`.
   set(symbol: string, timeframe: string, candles: readonly Candle[]): Candle[] {
     const key = createCandleStreamKey(symbol, timeframe);
     const safeCandles = sanitizeCandlesForChart(candles, { timeframe }).slice(-this.maxCandlesPerEntry);
@@ -47,14 +70,17 @@ export class CandleMemoryCache {
     return safeCandles;
   }
 
+  // Removes one (symbol, timeframe) series from RAM (for example after a forced refresh).
   delete(symbol: string, timeframe: string): void {
     this.entries.delete(createCandleStreamKey(symbol, timeframe));
   }
 
+  // Drops every cached chart series (used on account switch, broker switch, or logout).
   clear(): void {
     this.entries.clear();
   }
 
+  // Enforces the LRU memory cap by keeping only the `maxEntries` most recently accessed charts.
   private trim(): void {
     if (this.entries.size <= this.maxEntries) {
       return;
@@ -69,10 +95,13 @@ export class CandleMemoryCache {
     }
   }
 
+  // Returns a strictly increasing sequence number for LRU ordering (more reliable
+  // than millisecond wall-clock timestamps when multiple writes happen back-to-back).
   private nextUpdatedAt(): number {
     this.updateSequence += 1;
     return this.updateSequence;
   }
 }
 
+// Shared singleton instance used across chart prefetching and live streams.
 export const candleMemoryCache = new CandleMemoryCache();

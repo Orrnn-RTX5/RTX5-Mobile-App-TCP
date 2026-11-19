@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: tests/chart-webview/resize-recovery.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Source-contract tests for Chart WebView layout sizing and surface recovery
+//   across cold startup, route focus, fullscreen toggle, zero-size retries,
+//   manual vertical range retention, and app foreground resume. Ensures the
+//   chart canvas always fills the true viewport without shrinking or blanking.
+// ============================================================================
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -28,6 +39,7 @@ const chartViewportLayoutSource = source.slice(
   source.indexOf('{shouldShowChartLoadingOverlay'),
 );
 
+// Checks that viewport onLayout updates radial bounds, triggers a fast WebView resize, and syncs measured frame coordinates
 test('native viewport layout schedules resize and frame sync', () => {
   assertSourceContains(
     chartViewportLayoutSource,
@@ -36,6 +48,7 @@ test('native viewport layout schedules resize and frame sync', () => {
   );
 });
 
+// Checks that hidden/unfocused route layout events return early so they never overwrite active viewport dimensions
 test('inactive route layouts cannot overwrite the chart viewport size', () => {
   assertSourceContains(
     chartViewportLayoutSource,
@@ -44,6 +57,7 @@ test('inactive route layouts cannot overwrite the chart viewport size', () => {
   );
 });
 
+// Checks that first focused route entry retains the WebView surface and schedules staggered cold-start resize retries
 test('route entry retains the first focused WebView and retries viewport recovery', () => {
   const chartSurfaceActivationSource = source.slice(
     source.indexOf('const chartSurfaceActivated'),
@@ -85,6 +99,7 @@ test('route entry retains the first focused WebView and retries viewport recover
   );
 });
 
+// Checks that both READY and CHART_READY messages kick off viewport recovery passes once the WebView bridge is alive
 test('WebView ready events recover cold-start viewport size after the bridge exists', () => {
   const readyMessageSource = source.slice(
     source.indexOf("if (msg.type === 'READY')"),
@@ -104,6 +119,7 @@ test('WebView ready events recover cold-start viewport size after the bridge exi
   );
 });
 
+// Checks that toggling fullscreen cancels stale pending sizes, requests recovery, and stays wired in the More menu
 test('fullscreen enter and exit cancel stale resize frames and remain available in More', () => {
   assertSourceContains(
     source,
@@ -130,6 +146,7 @@ test('fullscreen enter and exit cancel stale resize frames and remain available 
   );
 });
 
+// Checks that scale options live inside the chart tap radial menu rather than floating dots over the price axis
 test('chart viewport keeps scale controls in the radial menu, not price-scale dots', () => {
   assertSourceContains(
     source,
@@ -166,6 +183,7 @@ test('chart viewport keeps scale controls in the radial menu, not price-scale do
   );
 });
 
+// Checks that viewport recovery runs frame-by-frame resize passes using measured host dimensions and finishes with surface recovery
 test('requestChartViewportRecovery forces resize passes and ends with recoverChartSurface', () => {
   const body = source.slice(source.indexOf('const requestChartViewportRecovery'), source.indexOf('const { candles } = useLiveCandles'));
 
@@ -176,6 +194,7 @@ test('requestChartViewportRecovery forces resize passes and ends with recoverCha
   assertSourceContains(body, /requestAnimationFrame\(runRecoveryPass\)/, 'recovery must run across animation frames');
 });
 
+// Checks that WebView resizeChartViewport replays pending init, resizes the chart, refreshes overlay labels, and posts geometry
 test('WebView resizeChartViewport replays pending init and reports geometry', () => {
   const body = extractFunctionBody(source, 'resizeChartViewport');
 
@@ -186,6 +205,7 @@ test('WebView resizeChartViewport replays pending init and reports geometry', ()
   assertSourceContains(body, /postChartGeometry\(\)/, 'resize must post updated chart geometry');
 });
 
+// Checks that zero-size WebView init retries track a single animation frame capped at 60 attempts and clean up on success
 test('zero-sized WebView init retry is single-flight and bounded', () => {
   const initBody = extractFunctionBody(source, '_doInitChart');
 
@@ -208,6 +228,7 @@ test('zero-sized WebView init retry is single-flight and bounded', () => {
   );
 });
 
+// Checks that cold-start internal shrink measurements cannot override larger native host viewport dimensions
 test('WebView chart creation resists cold-start internal shrink measurements', () => {
   const rememberBody = extractFunctionBody(source, 'rememberHostViewportSize');
   const resolveBody = extractFunctionBody(source, 'resolveChartViewportSize');
@@ -223,6 +244,7 @@ test('WebView chart creation resists cold-start internal shrink measurements', (
   assertSourceContains(source, /new ResizeObserver\(function\(entries\) \{[\s\S]*resolveChartViewportSize\(entry\.contentRect\.width, entry\.contentRect\.height\)[\s\S]*chart\.resize\(w, h\)/, 'ResizeObserver must not reapply stale shrunken WebView dimensions');
 });
 
+// Checks that recoverChartSurface restores candles, locked manual range, overlays, live/direction lines, and geometry
 test('recoverChartSurface restores data, overlays, market price lines, direction lines, and geometry', () => {
   const body = extractFunctionBody(source, 'recoverChartSurface');
 
@@ -235,6 +257,7 @@ test('recoverChartSurface restores data, overlays, market price lines, direction
   assertSourceContains(body, /postChartGeometry\(\)/, 'recovery must report geometry');
 });
 
+// Checks that rebuilding the chart for the same symbol/timeframe preserves the user's manual vertical price range
 test('same-context full chart rebuild retains the exact manual price window', () => {
   const body = extractFunctionBody(source, '_doInitChart');
 
@@ -257,6 +280,7 @@ test('same-context full chart rebuild retains the exact manual price window', ()
   );
 });
 
+// Checks that returning the app to the foreground refreshes chart overlays and runs viewport recovery
 test('AppState foreground recovery refreshes overlay sources and chart surface', () => {
   assertSourceContains(
     source,

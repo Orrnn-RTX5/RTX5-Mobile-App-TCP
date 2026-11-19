@@ -19,8 +19,6 @@
 // ============================================================================
 
 /**
- * Core module: orders.ts
- *
  * Contains:
  *  - useOrdersByLoginQuery  — order history via paged GET /api/v2/account/orders
  *                             (falls back to GET /api/v2/orders/{login}),

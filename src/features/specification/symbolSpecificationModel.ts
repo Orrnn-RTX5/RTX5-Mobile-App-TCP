@@ -1,5 +1,26 @@
+// =============================================================================
+// FILE: src/features/specification/symbolSpecificationModel.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Pure data-normalization and formatting layer for the Symbol Specification
+// screen. Different broker servers send instrument contract details using
+// slightly different field names and formats; this file parses any supported
+// raw broker payload into one clean `SymbolSpecificationSnapshot` object plus
+// formatted display helpers (`formatSpecNumber`, `formatSpecSpread`,
+// `formatSpecContractSize`, `formatSpecDate`, `titleCase`).
+//
+// MAIN PARTS:
+// - TypeScript interfaces for weekly sessions, margin rates, commission tiers,
+//   spreads, and the full normalized `SymbolSpecificationSnapshot`.
+// - `buildSymbolSpecificationSnapshot`: merges the live specification response
+//   with cached catalog fallback metadata without inventing missing broker values.
+// - Display formatters used by `SymbolSpecificationModal.tsx`.
+// =============================================================================
+
 import { normalizeSymbolDescriptionText } from '../../utils/symbolDescription';
 
+// Canonical Sunday-to-Saturday day list with short aliases so we can match
+// whichever weekday format (number 0-6, "mon", "Monday") a broker server sends.
 export const WEEKDAYS = [
   { key: 'sunday', label: 'Sunday', aliases: ['sun'] },
   { key: 'monday', label: 'Monday', aliases: ['mon'] },
@@ -12,6 +33,7 @@ export const WEEKDAYS = [
 
 export type WeekdayKey = (typeof WEEKDAYS)[number]['key'];
 
+// Daily market hours for one weekday: when price quotes stream vs. when orders execute.
 export interface SymbolSpecificationSession {
   day: WeekdayKey;
   label: string;
@@ -19,6 +41,8 @@ export interface SymbolSpecificationSession {
   trade: string[];
 }
 
+// One row in the Margin Rates table (initial = collateral to open,
+// maintenance = collateral to keep a trade open, both raw rate and per-lot cost).
 export interface SymbolSpecificationMarginRate {
   label: string;
   range: string | null;
@@ -31,18 +55,21 @@ export interface SymbolSpecificationMarginRate {
   currency: string | null;
 }
 
+// One fee tier inside a broker's commission schedule (for example per lot or by volume range).
 export interface SymbolSpecificationCommissionTier {
   label: string | null;
   range: string | null;
   value: string;
 }
 
+// A named group of commission tiers (for example "Standard Commission | per deal").
 export interface SymbolSpecificationCommissionSchedule {
   title: string;
   description: string | null;
   tiers: SymbolSpecificationCommissionTier[];
 }
 
+// A reduced-margin spread pair combining two opposite legs (Leg A and Leg B).
 export interface SymbolSpecificationMarginSpread {
   name: string;
   legA: string;
@@ -50,6 +77,7 @@ export interface SymbolSpecificationMarginSpread {
   margin: string | null;
 }
 
+// Internal bundle returned by the margin-rate parser before being flattened into the snapshot.
 interface SymbolSpecificationMarginRateSection {
   rates: SymbolSpecificationMarginRate[];
   mode: string | null;
@@ -58,6 +86,8 @@ interface SymbolSpecificationMarginRateSection {
   asOf: number | string | null;
 }
 
+// Complete normalized contract specification for one trading symbol.
+// Every field is nullable so missing broker values stay cleanly unknown instead of guessed.
 export interface SymbolSpecificationSnapshot {
   description: string | null;
   pageUrl: string | null;
@@ -131,6 +161,7 @@ export interface SymbolSpecificationSnapshot {
   marginSpreads: SymbolSpecificationMarginSpread[];
 }
 
+// One formatted label/value row rendered in the specification table UI.
 export interface DisplayRow {
   label: string;
   value: string | null;
@@ -138,6 +169,7 @@ export interface DisplayRow {
   kind?: 'text' | 'integer' | 'decimal' | 'enum' | 'calendar';
 }
 
+// Wrapper property names where different broker backends may nest contract details.
 const NESTED_SPECIFICATION_KEYS = [
   'brokerSpecification',
   'instrument',
@@ -152,11 +184,14 @@ const NESTED_SPECIFICATION_KEYS = [
   'details',
 ] as const;
 
+// Safely narrows an unknown value to a plain key-value object (excluding arrays and null).
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
 
+// Strips "symbol_" prefixes, punctuation, and case so "SYMBOL_SWAP_LONG" and
+// "swapLong" compare equal during loose field lookup.
 const normalizeSpecificationKey = (value: string): string =>
   value
     .trim()
@@ -164,6 +199,9 @@ const normalizeSpecificationKey = (value: string): string =>
     .replace(/^symbol[_-]?/, '')
     .replace(/[^a-z0-9]/g, '');
 
+// Walks up to 3 levels into known wrapper sub-objects (like `contract` or
+// `tradingConditions`), collecting deeper child objects first so more specific
+// broker fields take precedence over outer summary fields.
 const collectSpecificationRecords = (value: unknown): Record<string, unknown>[] => {
   const root = asRecord(value);
   if (!root) return [];
@@ -188,6 +226,8 @@ const collectSpecificationRecords = (value: unknown): Record<string, unknown>[] 
   return records;
 };
 
+// Searches collected specification records for the first non-empty field
+// matching any candidate key (trying exact key matches first, then normalized matches).
 const readRaw = (
   records: readonly Record<string, unknown>[],
   keys: readonly string[],
@@ -208,6 +248,7 @@ const readRaw = (
   return undefined;
 };
 
+// Reads a trimmed non-empty text field from the specification records.
 const readString = (
   records: readonly Record<string, unknown>[],
   keys: readonly string[],
@@ -219,6 +260,7 @@ const readString = (
   return trimmed || null;
 };
 
+// Reads a finite numeric field (accepting both numbers and numeric strings).
 const readNumber = (
   records: readonly Record<string, unknown>[],
   keys: readonly string[],
@@ -230,6 +272,8 @@ const readNumber = (
   return Number.isFinite(parsed) ? parsed : null;
 };
 
+// Converts common broker boolean encodings (true/false, 1/0, "enabled"/"disabled",
+// "floating"/"fixed") into a strict boolean, or null if unrecognized.
 const parseBoolean = (value: unknown): boolean | null => {
   if (typeof value === 'boolean') return value;
   if (typeof value === 'number') return value === 1 ? true : value === 0 ? false : null;
@@ -241,11 +285,14 @@ const parseBoolean = (value: unknown): boolean | null => {
   return null;
 };
 
+// Reads a boolean flag from the specification records using any of the candidate keys.
 const readBoolean = (
   records: readonly Record<string, unknown>[],
   keys: readonly string[],
 ): boolean | null => parseBoolean(readRaw(records, keys));
 
+// Converts raw broker enum names (like "SYMBOL_TRADE_CALC_MODE_CFD_LEVERAGE")
+// into readable UI labels (like "CFD Leverage") while preserving known acronyms.
 export const titleCase = (value: string): string =>
   value
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
@@ -269,6 +316,8 @@ export const titleCase = (value: string): string =>
     .replace(/\bBoc\b/g, 'BOC')
     .replace(/\bCloseby\b/g, 'Close By');
 
+// Reads an enum mode field that may arrive as either an integer code (looked up
+// in `numericLabels`) or a descriptive string (cleaned up with `titleCase`).
 const readMode = (
   records: readonly Record<string, unknown>[],
   keys: readonly string[],
@@ -289,6 +338,8 @@ const readMode = (
   return null;
 };
 
+// Decodes a broker capability field (such as allowed filling or order modes),
+// handling arrays, comma/pipe strings, or integer bitmasks (bitwise flags).
 const decodeFlags = (
   value: unknown,
   labels: ReadonlyArray<readonly [number, string]>,
@@ -320,6 +371,7 @@ const decodeFlags = (
   return values.length > 0 ? values.join(', ') : String(numeric);
 };
 
+// Looks up a key inside a single object ignoring case and punctuation.
 const findRecordValue = (record: Record<string, unknown>, aliases: readonly string[]): unknown => {
   const normalizedAliases = new Set(
     aliases.map(alias => alias.toLowerCase().replace(/[^a-z0-9]/g, '')),
@@ -332,6 +384,8 @@ const findRecordValue = (record: Record<string, unknown>, aliases: readonly stri
   return undefined;
 };
 
+// Converts a weekday number (0 = Sunday .. 6 = Saturday) or name/alias into a
+// canonical WeekdayKey.
 const normalizeWeekday = (value: unknown): WeekdayKey | null => {
   if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < WEEKDAYS.length) {
     return WEEKDAYS[value].key;
@@ -351,11 +405,15 @@ const normalizeWeekday = (value: unknown): WeekdayKey | null => {
   );
 };
 
+// Reads a weekday-keyed entry from an object using its full name or short alias.
 const readDayValue = (
   record: Record<string, unknown>,
   day: (typeof WEEKDAYS)[number],
 ): unknown => findRecordValue(record, [day.key, day.label, ...day.aliases]);
 
+// Extracts daily overnight swap multipliers (Monday-Sunday) from either a map,
+// an array, flat per-day fields, or a single triple-swap rollover day setting
+// (e.g. Wednesday = 3x, other weekdays = 1x).
 const buildSwapRates = (
   records: readonly Record<string, unknown>[],
 ): Partial<Record<WeekdayKey, number | string>> => {
@@ -369,6 +427,7 @@ const buildSwapRates = (
 
   const candidateRecord = asRecord(candidate);
 
+  // 1) Read from a structured object or array of per-day multipliers when present.
   if (candidateRecord) {
     WEEKDAYS.forEach(day => {
       const value = readDayValue(candidateRecord, day);
@@ -390,6 +449,7 @@ const buildSwapRates = (
     });
   }
 
+  // 2) Fill any missing days from flat fields such as `swap_rate_wednesday`.
   WEEKDAYS.forEach(day => {
     if (rates[day.key] !== undefined) return;
     const value = readRaw(records, [
@@ -404,6 +464,8 @@ const buildSwapRates = (
     else if (typeof value === 'string' && value.trim()) rates[day.key] = value.trim();
   });
 
+  // 3) If no per-day table exists, derive standard 1x weekdays + 3x rollover day
+  // (triple swap covers weekend settlement days).
   if (Object.keys(rates).length === 0) {
     const rawRollover = readRaw(records, [
       'swap_rollover3days',
@@ -438,6 +500,8 @@ const buildSwapRates = (
   return rates;
 };
 
+// Formats a clock timestamp (either a "HH:MM" string or seconds since midnight
+// 0..86400) into a human-readable "HH:MM" clock label.
 const formatClockValue = (value: unknown): string | null => {
   if (typeof value === 'string') {
     const trimmed = value.trim();
@@ -455,6 +519,8 @@ const formatClockValue = (value: unknown): string | null => {
   return String(value);
 };
 
+// Normalizes any session time representation ([start, end] tuple, list of
+// objects with start/end keys, or pre-formatted strings) into "HH:MM-HH:MM" strings.
 const formatSessionRanges = (value: unknown): string[] => {
   if (value === undefined || value === null || value === '') return [];
   if (Array.isArray(value)) {
@@ -509,12 +575,16 @@ const formatSessionRanges = (value: unknown): string[] => {
   return valueText ? [valueText] : [];
 };
 
+// Merges either a weekday-keyed object or an array of day entries into the
+// Sunday-Saturday sessions map (targeting quotes, trade, or both).
 const populateSessionsByDay = (
   target: Map<WeekdayKey, { quotes: string[]; trade: string[] }>,
   value: unknown,
   kind?: 'quotes' | 'trade',
 ): void => {
   const record = asRecord(value);
+
+  // Branch A: payload is keyed by day name (for example `{ monday: ... }`).
   if (record) {
     WEEKDAYS.forEach(day => {
       const dayValue = readDayValue(record, day);
@@ -546,6 +616,7 @@ const populateSessionsByDay = (
     return;
   }
 
+  // Branch B: payload is an array of per-day session objects.
   if (!Array.isArray(value)) return;
   value.forEach(entry => {
     const entryRecord = asRecord(entry);
@@ -593,6 +664,8 @@ const populateSessionsByDay = (
   });
 };
 
+// Builds the full 7-day Sunday-Saturday session schedule by merging combined
+// `sessions` first and then applying separate `quote_sessions` / `trade_sessions`.
 const buildSessions = (
   records: readonly Record<string, unknown>[],
 ): SymbolSpecificationSession[] => {
@@ -630,12 +703,15 @@ const buildSessions = (
   return WEEKDAYS.map(day => ({ day: day.key, label: day.label, ...byDay.get(day.key)! }));
 };
 
+// Parses a standalone number or numeric string into a finite number, or null.
 const readNullableNumber = (value: unknown): number | null => {
   if (typeof value !== 'number' && typeof value !== 'string') return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
 };
 
+// Formats one boundary of a tiered volume/notional range with space thousands
+// separators (for example 100000 -> "100 000").
 const formatMarginRangeBound = (value: unknown): string | null => {
   if (typeof value === 'number' && Number.isFinite(value)) {
     const raw = String(value);
@@ -651,6 +727,8 @@ const formatMarginRangeBound = (value: unknown): string | null => {
   return trimmed || null;
 };
 
+// Builds a human-readable tier range label (such as "0 - 100 000" or ">= 500 000")
+// from explicit range labels, tuples, or separate from/to fields.
 const readMarginRange = (record: Record<string, unknown>): string | null => {
   const explicit =
     record.range_label ??
@@ -714,6 +792,8 @@ const readMarginRange = (record: Record<string, unknown>): string | null => {
   return null;
 };
 
+// Parses a single margin-rate entry into a normalized row, returning null when
+// none of the four numeric margin columns (initial/maintenance, rate/per-lot) exist.
 const buildMarginRate = (
   value: unknown,
   fallbackLabel: string,
@@ -794,6 +874,8 @@ const buildMarginRate = (
   };
 };
 
+// Container-level metadata keys skipped when recursively walking a margin-rates
+// object so they are not mistaken for order-type rate rows.
 const MARGIN_RATE_METADATA_KEYS = new Set(
   [
     'mode',
@@ -818,6 +900,8 @@ const MARGIN_RATE_METADATA_KEYS = new Set(
   ].map(normalizeSpecificationKey),
 );
 
+// Recursively flattens arrays, grouped tiers, or keyed order-type maps (such as
+// `{ market_buy: ..., buy_limit: ... }`) into one list of margin rate rows.
 const collectMarginRates = (
   value: unknown,
   fallbackLabel: string,
@@ -841,9 +925,11 @@ const collectMarginRates = (
       ? recordCurrencyValue.trim()
       : inheritedCurrency;
 
+  // If this object itself has numeric margin columns, treat it as a leaf row.
   const direct = buildMarginRate(value, fallbackLabel, recordCurrency);
   if (direct) return [direct];
 
+  // Otherwise descend into nested tier arrays or child properties keyed by order type.
   const explicitLabel =
     record.label ?? record.name ?? record.order_type ?? record.orderType ?? record.type;
   const nestedLabel =
@@ -868,6 +954,8 @@ const collectMarginRates = (
   );
 };
 
+// Reads a margin-rate metadata descriptor (mode, basis, or currency) from the
+// nested margin container first, falling back to top-level specification fields.
 const readMarginRateDescriptor = (
   container: Record<string, unknown> | null,
   containerKeys: readonly string[],
@@ -876,6 +964,8 @@ const readMarginRateDescriptor = (
 ): string | null =>
   (container ? readString([container], containerKeys) : null) ?? readString(records, rootKeys);
 
+// Extracts the full Margin Rates table plus its header metadata (floating/fixed
+// mode, calculation basis, shared currency, and effective timestamp).
 const buildMarginRateSection = (
   records: readonly Record<string, unknown>[],
 ): SymbolSpecificationMarginRateSection => {
@@ -886,6 +976,7 @@ const buildMarginRateSection = (
     'orderMarginRates',
   ]);
 
+  // Read container-level descriptors (floating vs fixed mode, basis, currency, and as-of date).
   const container = asRecord(value);
   const explicitMode = readMarginRateDescriptor(
     container,
@@ -949,6 +1040,7 @@ const buildMarginRateSection = (
       'marginRatesEffectiveAt',
     ]);
 
+  // Collect all margin rows and infer a single shared currency if every row agrees.
   const rates = collectMarginRates(value, 'Rate', currency);
   const rowCurrencies = [
     ...new Set(rates.map(rate => rate.currency).filter((entry): entry is string => Boolean(entry))),
@@ -968,12 +1060,14 @@ const buildMarginRateSection = (
   };
 };
 
+// Converts a string or finite number to a displayable non-empty string.
 const displayScalar = (value: unknown): string | null => {
   if (typeof value === 'string') return value.trim() || null;
   if (typeof value === 'number' && Number.isFinite(value)) return String(value);
   return null;
 };
 
+// Formats a single scalar or an array of scalars as a comma-separated list.
 const displayList = (value: unknown): string | null => {
   if (Array.isArray(value)) {
     const entries = value.map(displayScalar).filter((entry): entry is string => Boolean(entry));
@@ -983,6 +1077,8 @@ const displayList = (value: unknown): string | null => {
   return displayScalar(value);
 };
 
+// Parses one commission fee row (combining amount, currency, and unit when no
+// pre-formatted display string is provided).
 const buildCommissionTier = (value: unknown): SymbolSpecificationCommissionTier | null => {
   const record = asRecord(value);
   if (!record) {
@@ -1007,6 +1103,8 @@ const buildCommissionTier = (value: unknown): SymbolSpecificationCommissionTier 
   };
 };
 
+// Builds grouped commission schedules from structured schedule arrays/objects,
+// falling back to a single flat `commission_per_lot` field if present.
 const buildCommissionSchedules = (
   records: readonly Record<string, unknown>[],
 ): SymbolSpecificationCommissionSchedule[] => {
@@ -1064,6 +1162,7 @@ const buildCommissionSchedules = (
   return tier ? [{ title: 'Commission', description: null, tiers: [tier] }] : [];
 };
 
+// Parses paired spread-margin definitions (Leg A vs Leg B with optional margin rule).
 const buildMarginSpreads = (
   records: readonly Record<string, unknown>[],
 ): SymbolSpecificationMarginSpread[] => {
@@ -1129,6 +1228,7 @@ const buildMarginSpreads = (
   });
 };
 
+// Standard MT5-compatible numeric codes for how profit and margin are calculated.
 const CALCULATION_MODES: Readonly<Record<number, string>> = {
   0: 'Forex',
   1: 'Futures',
@@ -1147,6 +1247,7 @@ const CALCULATION_MODES: Readonly<Record<number, string>> = {
   64: 'Collateral',
 };
 
+// Standard MT5-compatible numeric codes for how overnight swap fees are calculated.
 const SWAP_MODES: Readonly<Record<number, string>> = {
   0: 'Disabled',
   1: 'In points',
@@ -1160,6 +1261,8 @@ const SWAP_MODES: Readonly<Record<number, string>> = {
   9: 'Profit currency',
 };
 
+// Resolves the swap calculation unit (for example "In points" or the concrete
+// currency code like "USD" when the broker specifies currency-based swaps).
 const readSwapMode = (
   records: readonly Record<string, unknown>[],
   currencies: {
@@ -1195,6 +1298,7 @@ const readSwapMode = (
     return 'In points';
   }
 
+  // When swap mode points to a currency slot, show the actual currency symbol if known.
   if (enumName.includes('CURRENCY_SYMBOL') && currencies.base) return currencies.base;
   if (enumName.includes('CURRENCY_MARGIN') && currencies.margin) return currencies.margin;
   if (enumName.includes('CURRENCY_DEPOSIT') && currencies.deposit) return currencies.deposit;
@@ -1207,6 +1311,7 @@ const readSwapMode = (
   return readMode(records, ['swap_mode', 'swapMode', 'swap_type', 'swapType'], SWAP_MODES);
 };
 
+// Reads which day of the week charges the 3-day rollover swap (often Wednesday).
 const readSwapRolloverDay = (records: readonly Record<string, unknown>[]): string | null => {
   const value = readRaw(records, [
     'swap_rollover3days',
@@ -1235,6 +1340,8 @@ const readSwapRolloverDay = (records: readonly Record<string, unknown>[]): strin
       : null;
 };
 
+// Extracts a clean human-readable description (for example "Euro vs US Dollar")
+// while filtering out placeholders that just repeat the raw ticker code.
 const readSpecificationDescription = (
   records: readonly Record<string, unknown>[],
 ): string | null => {
@@ -1273,10 +1380,14 @@ const readSpecificationDescription = (
   return null;
 };
 
+// Master normalizer: converts any broker's raw instrument specification payload
+// into one predictable SymbolSpecificationSnapshot. Fallback catalog metadata is
+// only used for identity fields (description and webpage URL), never for trading rules.
 export const buildSymbolSpecificationSnapshot = (
   instrument?: unknown,
   fallbackInstrument?: unknown,
 ): SymbolSpecificationSnapshot => {
+  // Separate authoritative contract records from identity-only fallback records.
   const records = collectSpecificationRecords(instrument);
   const identityRecords = [...records, ...collectSpecificationRecords(fallbackInstrument)];
   const digits = readNumber(records, ['digits', 'precision', 'pip_position', 'pipPosition']);
@@ -1288,6 +1399,7 @@ export const buildSymbolSpecificationSnapshot = (
     4: 'Full access',
   });
 
+  // Read capability flags, contract date boundaries, margin rates, and currencies.
   const tradingEnabled = readBoolean(records, [
     'trading_enabled',
     'tradingEnabled',
@@ -1345,6 +1457,7 @@ export const buildSymbolSpecificationSnapshot = (
     'accountCurrency',
   ]);
 
+  // Assemble the full normalized snapshot with safe null defaults for absent fields.
   return {
     description: readSpecificationDescription(identityRecords),
     pageUrl: readString(identityRecords, [
@@ -1649,6 +1762,8 @@ export const buildSymbolSpecificationSnapshot = (
   };
 };
 
+// Formats a plain decimal number without thousands commas (used for lot steps,
+// stop levels, and raw contract decimals).
 export const formatSpecNumber = (value: number | null, maximumFractionDigits = 12): string | null =>
   value === null
     ? null
@@ -1657,6 +1772,8 @@ export const formatSpecNumber = (value: number | null, maximumFractionDigits = 1
         maximumFractionDigits,
       }).format(value);
 
+// Formats a number with thousands commas and optional fixed decimals (used for
+// large contract sizes and margin rate columns).
 export const formatSpecGroupedNumber = (
   value: number | null,
   minimumFractionDigits = 0,
@@ -1670,6 +1787,8 @@ export const formatSpecGroupedNumber = (
         maximumFractionDigits,
       }).format(value);
 
+// Formats a Unix timestamp (seconds or milliseconds) or ISO date string into a
+// compact 24-hour date-time label (for example "Nov 19, 2026, 14:30").
 export const formatSpecDate = (value: number | string | null): string | null => {
   if (value === null || value === '') return null;
   if (typeof value === 'string' && !/^\d+(?:\.\d+)?$/.test(value.trim())) {
@@ -1680,6 +1799,8 @@ export const formatSpecDate = (value: number | string | null): string | null => 
 
   const numeric = Number(value);
   if (!Number.isFinite(numeric) || numeric <= 0) return null;
+
+  // Values above 1e12 are already milliseconds; smaller positive values are Unix seconds.
   const timestamp = numeric > 1_000_000_000_000 ? numeric : numeric * 1000;
 
   return new Intl.DateTimeFormat('en-US', {
@@ -1692,6 +1813,8 @@ export const formatSpecDate = (value: number | string | null): string | null => 
   }).format(new Date(timestamp));
 };
 
+// Formats the symbol's Spread row (either "floating" for variable spreads, the
+// fixed point count, or "fixed" when the broker specifies fixed without a number).
 export const formatSpecSpread = (snapshot: SymbolSpecificationSnapshot): string | null => {
   const normalizedMode = snapshot.spreadMode?.trim().toLowerCase().replace(/[_-]+/g, ' ');
   if (
@@ -1707,6 +1830,8 @@ export const formatSpecSpread = (snapshot: SymbolSpecificationSnapshot): string 
   return snapshot.spreadMode;
 };
 
+// Formats contract size (units in 1.00 lot), appending the contract unit or
+// base currency for Forex symbols (for example "100,000 EUR").
 export const formatSpecContractSize = (snapshot: SymbolSpecificationSnapshot): string | null => {
   if (snapshot.contractSizeDisplay) return snapshot.contractSizeDisplay;
   if (snapshot.contractSize === null) return null;
@@ -1720,6 +1845,9 @@ export const formatSpecContractSize = (snapshot: SymbolSpecificationSnapshot): s
   return `${formatted}${unit ? ` ${unit}` : ''}`;
 };
 
+// Strips volatile live quote fields (bid, ask, last, spread, OHLC, timestamps)
+// from a cached catalog object so only static contract properties remain when
+// used as a guest/fallback specification source.
 export const getPublicSpecificationSource = (instrument: unknown): unknown => {
   if (!instrument || typeof instrument !== 'object' || Array.isArray(instrument)) return instrument;
   const brokerSpec = (instrument as Record<string, unknown>).brokerSpecification;

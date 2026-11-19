@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: tests/candle-engine/websocket-stress.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Burst-load tests for applying rapid WebSocket candle updates inside one
+//   minute bucket. Verifies that 50 back-to-back updates collapse cleanly into
+//   one bar with accurate final values, and delayed out-of-order packets
+//   cannot rewind the candle's closing price backward.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -5,6 +16,7 @@ import { applyLiveCandleToCandleMap } from '../../src/domain/candles/series/live
 import { createCandleMap, materializeCandleMap } from '../../src/domain/candles/series/candleSeriesMerger';
 import { secondsUtc } from '../support/candleTestUtils';
 
+// Checks that 50 rapid in-bucket live snapshots update one single bar cleanly to the final high, close, and volume
 test('high-frequency backend live candle snapshots keep one stable active bucket', () => {
   const bucket = secondsUtc(2024, 3, 22, 12, 1, 0);
   const map = createCandleMap();
@@ -42,6 +54,7 @@ test('high-frequency backend live candle snapshots keep one stable active bucket
   });
 });
 
+// Checks that older delayed updates arriving after a newer snapshot preserve the newer closing price
 test('stale backend burst items after a newer snapshot cannot rewind close', () => {
   const bucket = secondsUtc(2024, 3, 22, 12, 1, 0);
   const map = createCandleMap();

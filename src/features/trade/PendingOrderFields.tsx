@@ -1,3 +1,29 @@
+// =============================================================================
+// FILE: src/features/trade/PendingOrderFields.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Reusable input widgets for editing a pending order's prices and expiration:
+// - `PendingPriceField`: A labeled row with minus/plus tick steppers, decimal
+//   text input, and optional clear ("x") button for Trigger Price, Stop Limit
+//   Price, Stop Loss, or Take Profit.
+// - `PendingExpirationPicker`: A segmented selector for `GTC`, `Today` (DAY),
+//   or `Specified` (GTD) with an expandable calendar date picker and `HH:mm`
+//   clock time input.
+// - `PendingOrderFields`: Combines live Bid/Ask display, Trigger/Stop-Limit
+//   price fields, optional SL/TP fields, expiration picker, and comment input
+//   into one ready-to-render form section.
+//
+// WORDS USED:
+// - Trigger Price: The market price that activates a pending order.
+// - Stop Limit Price: Used only on Buy/Sell Stop Limit orders — once the market
+//   hits the Trigger Price, the broker places a Limit order at this price.
+// - SL / TP: Stop Loss (auto-close to cap losses) and Take Profit (auto-close
+//   to lock in gains).
+// - Time in Force: How long a pending order stays active before auto-cancelling:
+//   `GTC` (Good Till Cancelled), `DAY` (expires end of today), or `GTD` (Good
+//   Till Date — expires at a user-picked calendar date & time).
+// =============================================================================
+
 import { useEffect, useState } from 'react';
 import { Text, TextInput, View } from 'react-native';
 import { Calendar } from 'react-native-calendars';
@@ -6,6 +32,7 @@ import { useTheme } from '../../ui/theme/useTheme';
 import { endOfLocalDaySeconds, isStopLimitPendingType, pendingMinimumDistance, pendingPoint, roundPendingPrice, type PendingPriceRules, type PendingTimeInForce } from '../../domain/pendingOrders';
 import { formatPendingExpiryDate, formatPendingExpiryTime, pendingExpiryWithLocalDate, pendingExpiryWithLocalTime } from './pendingExpirationDate';
 
+// Chooses accent dot and text colors based on whether the row represents SL, TP, or entry price.
 function resolvePendingFieldAppearance(label: string, isBuyOrder: boolean, T: Record<string, any>) {
   const buyColor = T.trading?.buy?.primary ?? T.accent ?? '#3B82F6';
   const sellColor = T.trading?.sell?.primary ?? T.down ?? '#EF4444';
@@ -31,12 +58,14 @@ function resolvePendingFieldAppearance(label: string, isBuyOrder: boolean, T: Re
   };
 }
 
+// Formats a live Bid/Ask reference quote to the symbol's decimal places, or an em-dash if unset.
 function formatDisplayPrice(value: number | undefined, rules: PendingPriceRules): string {
   if (!value || !Number.isFinite(value) || value <= 0) return '—';
   const digits = typeof rules.digits === 'number' && rules.digits >= 0 ? rules.digits : 2;
   return value.toFixed(digits);
 }
 
+// Price input row with -/+ tick steppers, decimal keyboard entry, and optional clear button.
 export function PendingPriceField({
   label,
   value,
@@ -64,8 +93,13 @@ export function PendingPriceField({
   const panelBg = T.glass2 ?? '#1E1E1E';
   const softBg = T.glass1 ?? '#141414';
 
+  // Keep a local string draft so the user can type partial decimals (e.g., "1.08.") smoothly.
   const [draft, setDraft] = useState(value > 0 ? String(value) : '');
+
+  // Re-sync the displayed string whenever the parent updates `value` externally (e.g., stepper/reset).
   useEffect(() => { setDraft(value > 0 ? String(value) : ''); }, [value]);
+
+  // Step the price up or down by one broker tick, seeding from a sensible default if currently unset.
   const step = rules.tickSize && rules.tickSize > 0 ? rules.tickSize : pendingPoint(rules);
   const adjust = (direction: number) => {
     const base = value > 0 ? value : (seed > 0 ? seed : step * 100);
@@ -76,6 +110,7 @@ export function PendingPriceField({
   const isSet = value > 0;
   const showClearButton = allowClear && isSet;
 
+  // Render field label on the left and the compact "- | input | x | +" stepper capsule on the right.
   return <View style={{
     flexDirection: 'row',
     alignItems: 'center',
@@ -196,6 +231,7 @@ export function PendingPriceField({
   </View>;
 }
 
+// Segmented GTC / Today / Specified expiration selector with date calendar and HH:mm time input.
 export function PendingExpirationPicker({ value, expiry, onChange, disabled = false }: {
   value: PendingTimeInForce; expiry: number | null; onChange: (value: PendingTimeInForce, expiry: number | null) => void; disabled?: boolean;
 }) {
@@ -208,18 +244,23 @@ export function PendingExpirationPicker({ value, expiry, onChange, disabled = fa
   const softBg = T.glass1 ?? '#141414';
   const accentColor = T.trading?.buy?.primary ?? T.accent ?? '#3B82F6';
 
+  // Default custom expiry to end of the user's local day when switching to Specified (GTD).
   const defaultExpiry = endOfLocalDaySeconds();
   const activeExpiry = expiry && expiry > 0 ? expiry : defaultExpiry;
   const selectedDate = new Date(activeExpiry * 1000);
   const selectedDay = formatPendingExpiryDate(selectedDate);
   const [timeDraft, setTimeDraft] = useState(formatPendingExpiryTime(selectedDate));
+
+  // Keep the clock input synced whenever `activeExpiry` changes via calendar or parent reset.
   useEffect(() => { setTimeDraft(formatPendingExpiryTime(new Date(activeExpiry * 1000))); }, [activeExpiry]);
+
   const options: Array<{ mode: PendingTimeInForce; label: string }> = [
     { mode: 'GTC', label: 'GTC' },
     { mode: 'DAY', label: 'Today' },
     { mode: 'GTD', label: 'Specified' },
   ];
 
+  // Render the 3-way expiration pill bar, plus the calendar and HH:mm clock input when GTD is active.
   return <View style={{
     borderRadius: 10,
     borderWidth: 1,
@@ -322,6 +363,7 @@ export function PendingExpirationPicker({ value, expiry, onChange, disabled = fa
   </View>;
 }
 
+// Combined pending-order form section showing Bid/Ask, Trigger/Stop-Limit prices, SL/TP, Expiration, and Comment.
 export function PendingOrderFields(props: {
   type: string; price: number; priceLimit: number; sl: number; tp: number;
   onPrice: (value: number) => void; onPriceLimit: (value: number) => void;
@@ -337,6 +379,7 @@ export function PendingOrderFields(props: {
   const panelBg = T.glass2 ?? '#1E1E1E';
   const softBg = T.glass1 ?? '#141414';
 
+  // Derive the effective entry price and safe minimum offset used to seed SL/TP on first +/- tap.
   const entry = isStopLimitPendingType(props.type) ? props.priceLimit : props.price;
   const offset = Math.max(pendingMinimumDistance(props.rules), (props.rules.tickSize || pendingPoint(props.rules)) * 10);
   const buy = props.type.startsWith('buy');

@@ -1,3 +1,21 @@
+// =============================================================================
+// FILE: src/features/settings/brokersLaunchController.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Manages the visibility and lifecycle state for BrokersLaunchHost (the instant
+// preview cover shown when tapping "+" on the Accounts screen to open the
+// Brokers directory, or when returning from Broker Detail back to Brokers).
+//
+// HOW IT WORKS:
+// - Maintains an immutable snapshot (`visible`, `navigationStarted`, `revision`)
+//   shared across the app via `globalThis`.
+// - Calls the host's registered visual applier synchronously on show/hide for
+//   1-frame responsiveness, backed by a 5-second safety timer that automatically
+//   hides the cover if navigation fails.
+// - Guards `startNavigation` and `hide` with the launch `revision` so stale
+//   timers from an earlier tap never interfere with a newer navigation.
+// =============================================================================
+
 import { scheduleAfterVisualFrames } from '../../utils/afterVisualFrame';
 
 /**
@@ -39,6 +57,7 @@ const createSnapshot = (
   revision,
 });
 
+// Factory creating an isolated BrokersLaunchController instance (also used in tests).
 export function createBrokersLaunchController(): BrokersLaunchController {
   const listeners = new Set<() => void>();
   let visualApplier: BrokersLaunchVisualApplier | null = null;

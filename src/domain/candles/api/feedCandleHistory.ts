@@ -1,3 +1,19 @@
+// =============================================================================
+// FILE: src/domain/candles/api/feedCandleHistory.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Fallback HTTP helper that fetches recent historical candles directly from the
+// broker's unauthenticated live-feed service (`GET /api/v1/candles`). The app
+// only calls this on an initial chart load when the primary v2 history endpoint
+// fails or returns zero bars, matching the behavior of the web terminal.
+//
+// HOW IT WORKS:
+// - Maps app timeframes (`M1`..`D1`) to feed format (`1m`..`1d`); unsupported
+//   timeframes like `W1` and `MN` cleanly return an empty array.
+// - Enforces a 500-bar cap and 10-second timeout, and throws if the server
+//   accidentally returns candles for a different symbol or timeframe.
+// =============================================================================
+
 import { timedFetch } from '../../../utils/apiLatency';
 import { normalizeSymbol } from '../core/candles';
 
@@ -30,6 +46,8 @@ const FEED_CANDLE_HISTORY_TIMEOUT_MS = 10_000;
 export const resolveFeedCandleTimeframe = (timeframe: string): string | null =>
   FEED_CANDLE_TIMEFRAMES[timeframe as keyof typeof FEED_CANDLE_TIMEFRAMES] ?? null;
 
+// Builds the full `/api/v1/candles` URL with normalized symbol, feed timeframe,
+// and clamped bar limit (or returns an empty string if any input is unsupported).
 export const buildFeedCandleHistoryUrl = (
   serviceRoot: string,
   symbol: string,

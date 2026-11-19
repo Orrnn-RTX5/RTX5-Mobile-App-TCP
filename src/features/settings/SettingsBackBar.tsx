@@ -1,3 +1,11 @@
+// =============================================================================
+// FILE: src/features/settings/SettingsBackBar.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Renders a slim custom top navigation bar with a back arrow and optional
+// centered title for Settings screens that hide the default stack header.
+// =============================================================================
+
 /**
  * Slim back navigation row used by enterprise settings screens that hide the
  * default Stack header in favor of the in-screen hero heading.
@@ -23,6 +31,7 @@ export function SettingsBackBar({ title }: { title?: string }) {
 
   return (
     <View style={[styles.row, { height: insets.top + barHeight, paddingTop: insets.top }]}>
+      {/* Immediate-response back button falling back to the main Settings tab if stack history is empty */}
       <FastPressable
         onPress={() => safeRouterBack(router, '/(tabs)/settings')}
         activateOnPressIn
@@ -37,6 +46,8 @@ export function SettingsBackBar({ title }: { title?: string }) {
       >
         <Ionicons name="arrow-back" size={24} color={T.text} />
       </FastPressable>
+
+      {/* Centered title overlay kept non-interactive so it never blocks touches on the back button */}
       <View
         style={[styles.titleWrap, { top: insets.top, height: barHeight }]}
         pointerEvents="none"
@@ -51,6 +62,7 @@ export function SettingsBackBar({ title }: { title?: string }) {
   );
 }
 
+// Header bar layout and centered title typography styles.
 const styles = StyleSheet.create({
   row: {
     position: 'relative',

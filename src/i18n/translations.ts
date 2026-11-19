@@ -1,3 +1,18 @@
+// =============================================================================
+// FILE: src/i18n/translations.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Master translation dictionary for all 15 supported app languages (English,
+// Spanish, Portuguese, French, German, Italian, Russian, Turkish, Arabic,
+// Hindi, Bengali, Chinese, Japanese, Korean, Indonesian).
+//
+// HOW IT WORKS:
+// - Every UI label uses its English text as the lookup key (e.g. `t('Login')`).
+// - Combines core translations in this file with feature-specific translation
+//   tables from `src/i18n/surfaces/*.ts`.
+// - If a phrase has no translation yet, `t(...)` falls back cleanly to English.
+// =============================================================================
+
 import { otaSurface } from './surfaces/otaSurface';
 
 /**

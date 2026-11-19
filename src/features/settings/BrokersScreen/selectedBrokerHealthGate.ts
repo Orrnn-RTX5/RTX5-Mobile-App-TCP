@@ -1,3 +1,27 @@
+// =============================================================================
+// FILE: src/features/settings/BrokersScreen/selectedBrokerHealthGate.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Runs a fast reachability check ("health gate") whenever a user taps a broker
+// in the directory, making sure that broker's server is actually online before
+// switching into its login flow. Also prevents rapid double-taps from starting
+// two broker selections at the same time.
+//
+// HOW IT WORKS:
+// - probeSelectedBrokerHealth calls the broker's `/health` endpoint (with a 3s
+//   timeout and 1 retry on timeout), verifies sign-in availability, and caches
+//   healthy results for 60 seconds (local dev loopback addresses pass immediately).
+// - createSelectedBrokerHealthGate wraps the probe with a single-flight lock
+//   (`pending`) shared across both the launch cover and the live BrokersScreen.
+//
+// WORDS USED:
+// - Health gate: A quick yes/no check blocking navigation if a server is down.
+// - Single-flight / serialize: Ensuring only one check runs at a time; extra
+//   taps while a check is still running are safely ignored.
+// - Loopback URL: Local developer addresses like localhost, 127.0.0.1, or
+//   Android emulator's 10.0.2.2.
+// =============================================================================
+
 import { toBrokerServiceRoot } from '../../../api/brokerRouting';
 import { timedFetch } from '../../../utils/apiLatency';
 import { confirmBrokerSignInAvailability, type BrokerAvailabilityRequester } from '../../../api/brokerSignInAvailability';

@@ -1,3 +1,32 @@
+// =============================================================================
+// FILE: src/features/settings/JournalScreen/components/ReviewTab.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Renders the "Trading Review Desk" tab for the personal trade journal. It
+// helps a trader step back at the end of a Week, Month, or Quarter to review
+// their discipline, inspect their best and worst trades, write structured
+// reflection notes, and check a next-session rule checklist.
+//
+// HOW IT WORKS:
+// 1. Filters `trades` to closed trades and computes total net P&L, average
+//    discipline score, count of rule breaks, plan adherence percentage, best
+//    winning trade, and worst losing trade.
+// 2. Displays a period switcher (`Week` / `Month` / `Quarter`), summary score
+//    tiles, "Trades To Review" insight rows, and four guided text inputs
+//    (`REVIEW_PROMPTS`: Overall Performance, Best Setup, Primary Mistake, Next
+//    Rules).
+// 3. Tapping "Save Reflection" stamps a local `savedAt` timestamp in component
+//    state (currently kept in local React state rather than persisted to disk).
+//
+// WORDS USED:
+// - Plan Adherence: percentage of closed trades where the trader followed their
+//   trading plan and did not break a rule.
+// - Discipline Score: a self-rated score (typically 1–10) measuring how calmly
+//   and consistently the trader executed their rules, regardless of win/loss.
+// - Red-folder news: high-impact economic announcements (like CPI or NFP) that
+//   cause sudden price spikes and whipsaws.
+// =============================================================================
+
 import { GDark, GLight } from '../../../../ui/theme/glass';
 import { FastPressable as Pressable } from '../../../../ui/components/FastPressable';
 import React, { useMemo, useState } from 'react';
@@ -6,6 +35,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { fmt } from '../../../../utils/format';
 import type { TradeJournalEntry } from '../types';
 
+// Props, form field identifiers, and selectable review horizons.
 type ReviewTabProps = {
   isDark: boolean;
   trades: TradeJournalEntry[];
@@ -15,6 +45,7 @@ type ReviewField = 'performance' | 'bestSetup' | 'mistake' | 'nextRules';
 
 type ReviewPeriod = 'Week' | 'Month' | 'Quarter';
 
+// Guided reflection prompts displayed as multiline note cards inside the review form.
 const REVIEW_PROMPTS: Array<{
   key: ReviewField;
   title: string;
@@ -47,9 +78,14 @@ const REVIEW_PROMPTS: Array<{
   },
 ];
 
+// Renders the periodic review dashboard: period switcher, summary scores,
+// best/worst trade highlights, guided reflection prompts, and checklist.
 export function ReviewTab({ isDark, trades }: ReviewTabProps) {
+  // Memoize palette and stylesheet for the active dark/light mode.
   const colors = useMemo(() => makePalette(isDark), [isDark]);
   const styles = useMemo(() => makeStyles(colors), [colors]);
+
+  // Local state for the chosen review horizon, save timestamp, and reflection text fields.
   const [period, setPeriod] = useState<ReviewPeriod>('Week');
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [notes, setNotes] = useState<Record<ReviewField, string>>({
@@ -82,10 +118,12 @@ export function ReviewTab({ isDark, trades }: ReviewTabProps) {
     };
   }, [trades]);
 
+  // Updates a single reflection prompt answer while keeping the other fields intact.
   const updateNote = (key: ReviewField, value: string) => {
     setNotes((current) => ({ ...current, [key]: value }));
   };
 
+  // Renders one highlighted trade row (best winner or worst loser) with its takeaway lesson and P&L.
   const renderTradeInsight = (
     label: string,
     trade: TradeJournalEntry | undefined,
@@ -115,6 +153,7 @@ export function ReviewTab({ isDark, trades }: ReviewTabProps) {
 
   return (
     <View style={styles.container}>
+      {/* Top heading and Week / Month / Quarter period switcher */}
       <View style={styles.headerBlock}>
         <View>
           <Text style={styles.eyebrow}>Review</Text>
@@ -138,6 +177,7 @@ export function ReviewTab({ isDark, trades }: ReviewTabProps) {
         </View>
       </View>
 
+      {/* Period net P&L card with Plan Adherence, Discipline, and Rule Breaks tiles */}
       <View style={styles.summaryCard}>
         <View style={styles.summaryTop}>
           <View>
@@ -170,6 +210,7 @@ export function ReviewTab({ isDark, trades }: ReviewTabProps) {
         </View>
       </View>
 
+      {/* Highlighted best and worst closed trades for quick post-session study */}
       <View style={styles.insightCard}>
         <View style={styles.cardHeader}>
           <Text style={styles.cardTitle}>Trades To Review</Text>
@@ -179,6 +220,7 @@ export function ReviewTab({ isDark, trades }: ReviewTabProps) {
         {renderTradeInsight('Needs review', review.worstTrade, 'negative', 'arrow-down-circle-outline')}
       </View>
 
+      {/* Guided reflection form, next-session rule checklist, and local Save button */}
       <View style={styles.formCard}>
         <View style={styles.cardHeader}>
           <View>
@@ -208,6 +250,7 @@ export function ReviewTab({ isDark, trades }: ReviewTabProps) {
           </View>
         ))}
 
+        {/* Static discipline reminders for the trader's next market session */}
         <View style={styles.actionPlan}>
           <Text style={styles.actionTitle}>Next Session Checklist</Text>
           {[
@@ -236,6 +279,7 @@ export function ReviewTab({ isDark, trades }: ReviewTabProps) {
   );
 }
 
+// Builds the Light or Dark color tokens used by ReviewTab cards and inputs.
 function makePalette(isDark: boolean) {
   return {
     card: isDark ? '#1E1E1E' : '#FFFFFF',
@@ -251,8 +295,10 @@ function makePalette(isDark: boolean) {
   };
 }
 
+// Creates the React Native StyleSheet for ReviewTab from the active palette.
 function makeStyles(colors: ReturnType<typeof makePalette>) {
   return StyleSheet.create({
+    // --- Page Container, Header & Period Tabs ---
     container: {
       paddingBottom: 40,
     },
@@ -307,6 +353,7 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       color: '#FFFFFF',
     },
 
+    // --- Period Summary & Discipline Score Tiles ---
     summaryCard: {
       borderRadius: 8,
       padding: 14,
@@ -384,6 +431,7 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       fontVariant: ['tabular-nums'],
     },
 
+    // --- Highlighted Trades Card ---
     insightCard: {
       borderRadius: 8,
       padding: 14,
@@ -480,6 +528,7 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       fontVariant: ['tabular-nums'],
     },
 
+    // --- Reflection Prompts, Checklist & Save Button ---
     promptBlock: {
       marginBottom: 14,
     },

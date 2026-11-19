@@ -1,3 +1,13 @@
+// =============================================================================
+// FILE: src/features/settings/BrokersScreen/BrokerSubComponents.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Provides four small reusable UI pieces used for displaying broker directory
+// metadata: a selectable filter button (FilterPill), a small icon + label badge
+// (MetaBadge), a broker logo loader with a building-icon fallback (BrokerLogo),
+// and a key-value stat cell (DetailStat).
+// =============================================================================
+
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import React, { useMemo } from 'react';
 import { Image, Text, View } from 'react-native';
@@ -6,6 +16,7 @@ import { useTheme } from '../../../ui/theme/useTheme';
 import { makeBrokersStyles } from './styles';
 import type { BrokerRecord } from './brokerData';
 
+// Pill-shaped toggle button used for switching broker directory filter categories.
 export function FilterPill({
   label,
   active,
@@ -32,6 +43,7 @@ export function FilterPill({
   );
 }
 
+// Compact rounded chip showing a small icon next to a metadata label (e.g. region or spread).
 export function MetaBadge({
   icon,
   label,
@@ -50,6 +62,7 @@ export function MetaBadge({
   );
 }
 
+// Displays a broker's domain logo image, falling back to a building icon if missing or failed to load.
 export function BrokerLogo({
   broker,
   failed,
@@ -85,6 +98,7 @@ export function BrokerLogo({
   );
 }
 
+// Single metric box displaying an uppercase stat label above its value inside broker detail cards.
 export function DetailStat({ label, value }: { label: string; value: string }) {
   const T = useTheme();
   const styles = useMemo(() => makeBrokersStyles(T), [T]);

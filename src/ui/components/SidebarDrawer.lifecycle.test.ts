@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/ui/components/SidebarDrawer.lifecycle.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Lifecycle recovery test for the slide-out Sidebar Drawer. Verifies that
+//   if an app background or interruption aborts a closing animation, all
+//   navigation locks, live-quote pause tokens, and overlay layers reset cleanly,
+//   and an old animation completion callback cannot close a newly reopened drawer.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -11,6 +22,7 @@ const fragment = (from: string, until: string) => {
   assert.ok(start >= 0 && end > start); return source.slice(start, end);
 };
 
+// Checks that interrupted close recovery releases locks/pauses once and stale close callbacks cannot dismiss a reopened drawer
 test('an interrupted drawer close releases locks/overlays, and late completion cannot close a reopened menu', () => {
   const ref = <T>(current: T) => ({ current });
   const closing = ref(false); const visible = ref(true); const generation = ref(0);

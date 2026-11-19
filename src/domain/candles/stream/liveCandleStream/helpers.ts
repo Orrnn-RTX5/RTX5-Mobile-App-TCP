@@ -1,3 +1,19 @@
+// =============================================================================
+// FILE: src/domain/candles/stream/liveCandleStream/helpers.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Houses pure utility functions shared by `LiveCandleStreamManager` and its
+// history fetcher (`historyFetching.ts`):
+// - Optional dev-only debug logging (`shouldLog`, `logDebug`).
+// - Turning raw REST responses or Zustand store caches into safe, length-capped
+//   chart arrays (`getHistorySeedSnapshot`, `getStoreCache`).
+// - Fast deep equality checking (`isSameSeries`) so unchanged ticks don't force
+//   unnecessary React / WebView redraws.
+// - Detecting missing-candle gaps between history and live bars
+//   (`hasLiveEdgeHistoryGap`) and finding the newest closed historical candle
+//   timestamp (`computeClosedHistoryLastTime`).
+// =============================================================================
+
 import type { Candle } from '../../core/candleTypes';
 import { MAX_CANDLE_SERIES_LENGTH } from '../../core/candles';
 import {
@@ -156,6 +172,8 @@ export const hasLiveEdgeHistoryGap = (
   return firstLiveBucketTime > getExpectedNextCandleTime(historyLastTime, timeframe);
 };
 
+// Splits a cached candle array into closed vs. forming bars and returns the
+// timestamp of the newest closed bar (or `null` if no closed bar exists yet).
 export const computeClosedHistoryLastTime = (
   candles: readonly Candle[],
   timeframe: string,

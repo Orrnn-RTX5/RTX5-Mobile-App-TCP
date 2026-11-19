@@ -1,3 +1,36 @@
+// =============================================================================
+// FILE: src/features/trade/ClosePositionScreen.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Displays the confirmation screen for closing a single open position at the
+// current live market price (Bid for BUY trades, Ask for SELL trades), showing
+// the ticket number, symbol, side, lot volume, Open Price, Current Price, and
+// live Floating P/L before the trader taps "Close position".
+//
+// HOW IT WORKS:
+// 1. Works both inside the instant `TradePositionActionHost` overlay
+//    (`hosted={true}`) and as a regular Expo Router screen (`hosted={false}`).
+// 2. Binds the selected position to the current account's `activeCacheNamespace`
+//    (`ScopedStablePosition`) so switching accounts immediately clears stale
+//    tickets and can never close a position from the wrong account.
+// 3. Before calling `positionsApi.closePosition(ticketId)`, checks: active
+//    trading auth session, not an Investor (read-only) login, valid numeric
+//    ticket ID, fresh executable live quote, and unchanged broker provenance.
+// 4. Performs an optimistic close (records the closed trade locally, removes it
+//    from open positions, and exits the screen immediately for snappy latency),
+//    then confirms or rolls back when the backend responds, and invalidates
+//    TanStack Query caches (`positions`, `deals`, `accountSummary`, etc.).
+//
+// WORDS USED:
+// - Market close: Exiting an open trade right away at the best available Bid
+//   (for BUY) or Ask (for SELL) price.
+// - Optimistic close & rollback: Hiding the closed row immediately on tap, then
+//   putting it back with an error alert if the broker rejects the close call.
+// - Cache namespace / Provenance: Identity stamp of the active broker + account
+//   captured on tap so late network callbacks ignore old sessions.
+// - Investor read-only session: View-only account login that cannot close trades.
+// =============================================================================
+
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 
 /**
@@ -63,12 +96,14 @@ export type ClosePositionScreenProps = Readonly<{
   onHostedBack?: () => void;
 }>;
 
+// Checks that a position ticket ID is a valid positive whole number (or digit-only string) before sending a close request.
 function isValidCloseTicket(value: unknown): value is string | number {
   return typeof value === 'number'
     ? Number.isInteger(value) && value > 0
     : typeof value === 'string' && /^\d+$/.test(value.trim());
 }
 
+// Verifies that a position has a real trading symbol and valid ticket ID before we show it on the close confirmation screen.
 function isRenderableClosePosition(position: PositionItem | undefined): position is PositionItem {
   const symbol = position?.symbol?.trim();
 
@@ -81,11 +116,13 @@ function isRenderableClosePosition(position: PositionItem | undefined): position
   );
 }
 
+// Pairs a displayed position with the broker account namespace it came from so account switches never leak old tickets.
 type ScopedStablePosition = Readonly<{
   position: PositionItem;
   cacheNamespace: string;
 }>;
 
+// External-store subscription helpers that let React react immediately whenever the active broker account changes.
 const subscribeActiveCacheNamespace = (listener: () => void) =>
   subscribeActiveBrokerSession(() => listener());
 
@@ -94,6 +131,7 @@ const getActiveCacheNamespaceSnapshot = (): string =>
 
 const getServerActiveCacheNamespaceSnapshot = (): string => '';
 
+// Screen where the trader reviews live price and Floating P/L for one open trade and confirms closing it at market.
 export function ClosePositionScreen({
   hosted = false,
   hostedActive = true,
@@ -122,6 +160,7 @@ export function ClosePositionScreen({
   const insets = useSafeAreaInsets();
   const screenBg = isDark ? CANVAS_DARK : T.bg;
 
+  // Freeze position-store reads when this overlay is hidden in the background so offscreen screens do not waste renders.
   const retainedPositionStateRef = useRef<RetainedClosePositionState | null>(null);
   if (retainedPositionStateRef.current === null) {
     const initialPositionState = usePositionsState.getState();
@@ -143,6 +182,7 @@ export function ClosePositionScreen({
     retainedPositionStateRef.current = positionState;
   }
 
+  // Look up the live position first, falling back to the pre-primed snapshot passed from the Trade tab for instant display.
   const positions = positionState.positions;
   const primedPosition = positionId
     ? positionState.positionSnapshots[Array.isArray(positionId) ? positionId[0] : positionId]
@@ -153,6 +193,7 @@ export function ClosePositionScreen({
     [positions, positionId, primedPosition]
   );
 
+  // Track the active broker/account namespace and keep the rendered ticket strictly bound to that account.
   const activeCacheNamespace = useSyncExternalStore(
     subscribeActiveCacheNamespace,
     getActiveCacheNamespaceSnapshot,
@@ -165,6 +206,7 @@ export function ClosePositionScreen({
       : null,
   );
 
+  // Sync the displayed ticket whenever fresh position data arrives, and clear it immediately if the account changes.
   useEffect(() => {
     setStablePosition((current) => {
       if (!activeCacheNamespace) {
@@ -195,6 +237,7 @@ export function ClosePositionScreen({
   const positionCacheNamespace = position ? stablePosition?.cacheNamespace ?? '' : '';
   const resolvedLogin = resolveTradingLoginString();
 
+  // Subscribe to live Bid/Ask quotes for this symbol and compute the real-time closing price and Floating P/L.
   const {
     quote: executableQuote,
     availability: quoteAvailability,
@@ -204,12 +247,14 @@ export function ClosePositionScreen({
   const livePrice = position ? resolveLivePositionPrice(position, executableQuote) : 0;
   const livePnl = position ? resolveLivePositionPnl(position, executableQuote) : 0;
 
+  // If the user opened this screen via a deep link before positions loaded, trigger a positions refresh right away.
   useEffect(() => {
     if (isScreenFocused && !position && resolvedLogin) {
       void usePositionsState.getState().refreshPositions(resolvedLogin);
     }
   }, [isScreenFocused, position, resolvedLogin]);
 
+  // Cancel any pending button-unlock delay timer when this screen unmounts to avoid updating unmounted state.
   useEffect(() => () => {
     if (actionReleaseTimeoutRef.current) {
       clearTimeout(actionReleaseTimeoutRef.current);
@@ -217,6 +262,7 @@ export function ClosePositionScreen({
     }
   }, []);
 
+  // Re-enables the "Close position" button (optionally after a brief cooldown) once a submission finishes or aborts.
   const releaseActionLock = useCallback((delay = 0) => {
     if (actionReleaseTimeoutRef.current) {
       clearTimeout(actionReleaseTimeoutRef.current);
@@ -237,6 +283,7 @@ export function ClosePositionScreen({
     finalize();
   }, []);
 
+  // Closes the overlay host or navigates back to the Trade tab depending on how this screen was launched.
   const leaveScreen = useCallback(() => {
     if (hosted) {
       if (onHostedBack) {
@@ -251,7 +298,9 @@ export function ClosePositionScreen({
     safeRouterBack(router, '/(tabs)/trade');
   }, [hosted, onHostedBack]);
 
+  // Validates safety guards, removes the trade optimistically for instant UI feedback, then sends the close request to the broker.
   const handleClosePosition = useCallback(async () => {
+    // Guard 1: Prompt demo users to log in, block read-only investor accounts, and prevent accidental double taps.
     if (requestOrrnnDemoTradeAuth({
       kind: 'position-action',
       symbol: position?.symbol,
@@ -266,6 +315,7 @@ export function ClosePositionScreen({
       return;
     }
 
+    // Guard 2: Block market closing when the live Bid/Ask quote is stale or offline so the trader does not close blind.
     const currentQuoteAvailability = getCurrentAvailability();
     if (!currentQuoteAvailability.allowed) {
       recordBlockedPriceAction('close_position', currentQuoteAvailability);
@@ -284,6 +334,7 @@ export function ClosePositionScreen({
     actionLockRef.current = true;
     setActionLocked(true);
 
+    // Guard 3: Confirm the ticket ID is valid, the local auth token exists, and the active broker account has not changed.
     const ticketId = position.id;
     if (!isValidCloseTicket(ticketId)) {
       setCloseError(
@@ -335,6 +386,7 @@ export function ClosePositionScreen({
       return;
     }
 
+    // Step 1: Optimistically record the closed trade locally, hide it from open positions, and exit back to Trade immediately.
     setIsClosing(true);
     setCloseError(null);
     const closeSnapshot = { ...position };
@@ -351,6 +403,7 @@ export function ClosePositionScreen({
     setSubmitted(true);
     leaveScreen();
 
+    // Step 2: Ask the broker backend to close the ticket. On success refresh history/balance caches; on rejection restore the position.
     void positionsApi.closePosition(ticketId)
       .then((response) => {
         if (!isActiveBrokerSessionProvenanceCurrent(actionProvenance)) return;
@@ -363,6 +416,8 @@ export function ClosePositionScreen({
         });
 
         state.finishOptimisticClose(ticketId);
+
+        // Invalidate cached queries right away and once more after 1.2s so delayed history/deal replicas catch up.
         void invalidateSessionQueryRoots(
           appQueryClient,
           actionProvenance.cacheNamespace,
@@ -400,6 +455,7 @@ export function ClosePositionScreen({
     return <View style={[styles.root, { backgroundColor: screenBg }]} />;
   }
 
+  // Reusable top bar with safe-area spacer and back arrow.
   const header = (
     <>
       <View style={{ height: insets.top, backgroundColor: screenBg }} />
@@ -420,6 +476,7 @@ export function ClosePositionScreen({
     </>
   );
 
+  // Show a centered loading indicator if the selected position has not finished hydrating yet.
   if (!position) {
     return (
       <View style={[styles.root, { backgroundColor: screenBg, paddingLeft: insets.left, paddingRight: insets.right }]}>
@@ -449,6 +506,7 @@ export function ClosePositionScreen({
       >
         <Text style={styles.subTitle}>{t('Review and confirm closing order')}</Text>
 
+        {/* Position summary card: ticket number, symbol, BUY/SELL lot badge, entry vs live price, and Floating P/L. */}
         <View style={styles.card}>
           <View style={styles.cardTop}>
             <View style={styles.cardTopLeft}>
@@ -478,6 +536,7 @@ export function ClosePositionScreen({
           </View>
         </View>
 
+        {/* Inline feedback banner showing close errors, confirmation text, or stale market-quote warnings. */}
         {closeError || submitted ? (
           <View style={[styles.statusBox, closeError ? styles.statusBoxError : styles.statusBoxSuccess]}>
             <Text style={[styles.statusText, closeError ? styles.statusTextError : styles.statusTextSuccess]}>
@@ -492,6 +551,7 @@ export function ClosePositionScreen({
           </View>
         ) : null}
 
+        {/* Primary market-close confirmation button (disabled for read-only accounts, stale quotes, or active requests). */}
         <View style={styles.buttonStack}>
           <Pressable
             style={[
@@ -518,6 +578,7 @@ export function ClosePositionScreen({
   );
 }
 
+// Renders a single left-label / right-value row inside the position details card (such as Open Price or Current Price).
 function MetricRow({
   label,
   value,
@@ -537,7 +598,9 @@ function MetricRow({
   );
 }
 
+// Theme-aware styles for the Close Position screen header, position summary card, status box, and action buttons.
 const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
+  // Screen shell and top navigation header.
   root: { flex: 1 },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   customHeader: {
@@ -569,6 +632,7 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
     paddingHorizontal: spacing.md,
   },
 
+  // Position details card, side/lot pill, price rows, and highlighted Floating P/L row.
   card: {
     marginHorizontal: spacing.md,
     padding: 16,
@@ -628,6 +692,7 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
     marginVertical: 14,
   },
 
+  // Price breakdown rows and live Floating P/L banner inside the card.
   metricRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -678,6 +743,8 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
 
   negative: { color: T.trading.loss },
   positive: { color: T.trading.profit },
+
+  // Status banners (error/success) and bottom submit button stack.
   statusBox: {
     marginHorizontal: spacing.md,
     marginTop: spacing.md,
@@ -699,6 +766,8 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
   statusText: { fontSize: 13, fontWeight: '600', lineHeight: 18 },
   statusTextSuccess: { color: T.trading.profit },
   statusTextError: { color: T.trading.loss },
+
+  // Bottom confirmation button stack (red "Close position" button and disabled state).
   buttonStack: {
     marginTop: spacing.lg,
     marginHorizontal: spacing.md,

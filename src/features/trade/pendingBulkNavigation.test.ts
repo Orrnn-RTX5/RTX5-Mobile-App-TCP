@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/features/trade/pendingBulkNavigation.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Integration tests for the Pending Orders bulk menu and review screen flow
+//   on iOS and Android. Checks that choosing a bulk option routes to the
+//   review screen before deleting anything, respects read-only investor mode
+//   and account switches, reports partial failures, and cleans up shared sheets.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -21,6 +32,7 @@ const compiled = (name: string) => ts.transpileModule(readFileSync(`src/features
 
 let sequence = 0;
 
+// Mounts PendingOrdersSection or PendingBulkOperationScreen in a lightweight React sandbox with mocked navigation and broker state
 function mount(component: 'PendingBulkOperationScreen' | 'PendingOrdersSection', options: {
   platform?: 'ios' | 'android'; dark?: boolean; mode?: string; readOnly?: boolean; empty?: boolean; scope?: string; deferFirst?: boolean; rejectTicket?: number;
 } = {}) {
@@ -106,7 +118,9 @@ function mount(component: 'PendingBulkOperationScreen' | 'PendingOrdersSection',
   };
 }
 
+// Runs the core bulk-menu and review-execution checks on both iOS and Android
 for (const platform of ['ios', 'android'] as const) {
+  // Checks that tapping a bulk option opens the sheet and navigates to the review screen once without sending deletes
   test(`${platform}: Pending Orders Bulk opens the positions-style sheet and routes to review without deleting`, () => {
     for (const mode of ['all', 'buy', 'sell']) {
       const screen = mount('PendingOrdersSection', { platform });
@@ -122,6 +136,7 @@ for (const platform of ['ios', 'android'] as const) {
     }
   });
 
+  // Checks that confirming on the review screen deletes only the chosen subset once and refreshes account data
   test(`${platform}: review executes the selected pending subset once and refreshes the account`, async () => {
     for (const [mode, expected] of [['all', [1, 2, 3]], ['buy', [1, 3]], ['sell', [2]]] as const) {
       const screen = mount('PendingBulkOperationScreen', { platform, mode });
@@ -132,6 +147,7 @@ for (const platform of ['ios', 'android'] as const) {
   });
 }
 
+// Checks that invalid states (empty list, read-only investor, bad mode, or mismatched account) block deletion
 test('empty, read-only, invalid-mode and account-mismatch review screens cannot delete', async () => {
   for (const options of [{ empty: true }, { readOnly: true }, { mode: 'profitable' }, { scope: 'previous-account' }]) {
     const screen = mount('PendingBulkOperationScreen', options);
@@ -144,6 +160,7 @@ test('empty, read-only, invalid-mode and account-mismatch review screens cannot 
   assert.equal(descendants(readOnly.render()).some(row => row.props.accessibilityLabel === 'Pending order bulk options'), false);
 });
 
+// Checks that pressing Back stops remaining deletes right away and prevents double back navigation
 test('Back stops remaining deletions before blur, and a late completion cannot navigate again', async () => {
   const screen = mount('PendingBulkOperationScreen', { deferFirst: true });
   screen.execute(); assert.deepEqual(screen.attempted, [1]); screen.back(); screen.back(); await screen.release();
@@ -151,6 +168,7 @@ test('Back stops remaining deletions before blur, and a late completion cannot n
   assert.equal(screen.rows().length, 2); assert.equal(screen.invalidations(), 1);
 });
 
+// Checks that switching accounts mid-batch stops remaining deletes and suppresses stale refresh/navigation
 test('an account switch cancels remaining sends and suppresses stale account feedback', async () => {
   const screen = mount('PendingBulkOperationScreen', { deferFirst: true });
   screen.execute(); screen.switchAccount(); await screen.release();
@@ -158,6 +176,7 @@ test('an account switch cancels remaining sends and suppresses stale account fee
   assert.equal(screen.navigations.length, 0);
 });
 
+// Checks that when one order fails, it stays listed with an alert banner showing the real broker reason
 test('partial rejection keeps failed orders visible and reports the real error', async () => {
   const screen = mount('PendingBulkOperationScreen', { rejectTicket: 2 });
   screen.execute(); await screen.flush();
@@ -166,6 +185,7 @@ test('partial rejection keeps failed orders visible and reports the real error',
   assert.equal(alerts.length, 1); assert.match(String(alerts[0].children[0]), /order changed/i);
 });
 
+// Checks that a stale menu callback cannot navigate after switching accounts, leaving Trade, or turning read-only
 test('a retained bulk menu cannot navigate for a different account or an unfocused Trade page', () => {
   for (const action of ['switchAccount', 'leave', 'makeReadOnly'] as const) {
     const screen = mount('PendingOrdersSection'); screen.find('Pending order bulk options').props.onPress();
@@ -175,6 +195,7 @@ test('a retained bulk menu cannot navigate for a different account or an unfocus
   }
 });
 
+// Checks that bulk menu icons match the Positions menu theme colors in light/dark modes and close on unmount
 test('pending bulk uses Positions icon colors in both themes and closes on unmount', () => {
   for (const dark of [false, true]) {
     const screen = mount('PendingOrdersSection', { dark });
@@ -184,6 +205,7 @@ test('pending bulk uses Positions icon colors in both themes and closes on unmou
   }
 });
 
+// Checks that unmounting the pending section does not wipe out a newer Positions sheet sharing the same host
 test('pending cleanup preserves a newer Positions menu in the same shared Trade host', () => {
   const screen = mount('PendingOrdersSection'); screen.find('Pending order bulk options').props.onPress();
   const positionSheet = screen.replaceWithPositionSheet();

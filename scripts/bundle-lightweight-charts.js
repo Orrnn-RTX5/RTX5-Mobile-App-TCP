@@ -1,17 +1,23 @@
 /**
- * Auto-generates lightweightChartsBundle.ts from node_modules.
+ * FILE: scripts/bundle-lightweight-charts.js
  *
- * Runs as a postinstall hook so the WebView bundle always matches
- * the installed lightweight-charts version. This prevents silent
- * version drift that would break the chart months later.
+ * WHAT THIS SCRIPT DOES (in simple words):
+ *   Reads the production browser bundle of `lightweight-charts` from
+ *   `node_modules` and wraps it as an exported TypeScript string constant inside
+ *   `src/features/chart/rendering/lightweightChartsBundle.ts`.
+ *   Because our candlestick chart runs inside a React Native WebView (an
+ *   embedded offline browser view), storing the library as a JS string lets the
+ *   app inject it offline without needing an internet CDN download.
  *
- * Usage:
- *   node scripts/bundle-lightweight-charts.js
+ * HOW TO RUN IT / WHEN IT RUNS:
+ *   - Automatically runs after every `npm install` via `package.json` `postinstall`.
+ *   - Manually via: npm run bundle:charts  (or: node scripts/bundle-lightweight-charts.js)
  */
 
 const fs = require('fs');
 const path = require('path');
 
+// Step 1: Resolve the compiled TradingView lightweight-charts file and the generated TS target file.
 const SOURCE = path.resolve(
   __dirname,
   '..',
@@ -31,17 +37,20 @@ const TARGET = path.resolve(
   'lightweightChartsBundle.ts',
 );
 
+// Exit gracefully if dependencies have not been installed yet.
 if (!fs.existsSync(SOURCE)) {
   console.warn('[bundle-lightweight-charts] lightweight-charts not installed yet — skipping.');
   process.exit(0);
 }
 
+// Step 2: Read the library source and parse its version number from the top banner comment.
 const src = fs.readFileSync(SOURCE, 'utf8');
 
 // Extract the version from the source banner comment
 const versionMatch = src.match(/Lightweight Charts[™]?\s+v([\d.]+)/);
 const version = versionMatch ? versionMatch[1] : 'unknown';
 
+// Step 3: Escape the JS bundle as a safe TS string literal, ending with `true;` for React Native WebView compatibility.
 // Append `true;` so injectedJavaScriptBeforeContentLoaded doesn't warn
 const withTrue = src + '\ntrue;';
 const escaped = JSON.stringify(withTrue);
@@ -54,6 +63,7 @@ const output = [
   '',
 ].join('\n');
 
+// Step 4: Skip writing if the output file is already identical so Metro/IDE watchers do not needlessly reload.
 // Only write if content actually changed (avoid triggering watchers on every install)
 if (fs.existsSync(TARGET)) {
   const existing = fs.readFileSync(TARGET, 'utf8');

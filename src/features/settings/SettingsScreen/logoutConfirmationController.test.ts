@@ -1,9 +1,21 @@
+// ============================================================================
+// FILE: src/features/settings/SettingsScreen/logoutConfirmationController.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit and source-contract tests for the Settings logout confirmation popup.
+//   Ensures signed-out guests cannot open it, a confirmation can only be used
+//   once for the exact session that opened it, switching accounts invalidates
+//   stale prompts, and confirming logs out immediately without waiting on cleanup.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
 import { createLogoutConfirmationController } from './logoutConfirmationController';
 
+// Verify signed-out guests cannot open the dialog and confirming consumes the prompt single-use
 test('guests cannot open logout and a confirmed dialog disappears before callbacks run', () => {
   const dialog = createLogoutConfirmationController();
   assert.equal(dialog.open(null), false);
@@ -14,6 +26,7 @@ test('guests cannot open logout and a confirmed dialog disappears before callbac
   assert.equal(dialog.consume('broker:account:session-1'), false, 'duplicate confirm cannot log out twice');
 });
 
+// Verify an external logout dismisses an open prompt so a later session does not inherit it
 test('external logout closes the prompt and returning to Settings cannot reopen it', () => {
   const dialog = createLogoutConfirmationController();
   const changes: Array<string | null> = [];
@@ -26,6 +39,7 @@ test('external logout closes the prompt and returning to Settings cannot reopen 
   assert.deepEqual(changes, ['session-1', null]);
 });
 
+// Verify a prompt opened for one session refuses to confirm logout for a different session or re-login
 test('an old prompt cannot log out a replacement account or a new login of the same account', () => {
   for (const replacement of ['other-broker:account:2', 'broker:account:2']) {
     const dialog = createLogoutConfirmationController();
@@ -35,6 +49,7 @@ test('an old prompt cannot log out a replacement account or a new login of the s
   }
 });
 
+// Verify dismissing invalidates the prompt while reconciling the same session keeps it usable
 test('cancel or losing focus consumes the old prompt without authorizing logout', () => {
   const dialog = createLogoutConfirmationController();
   dialog.open('session-1');
@@ -45,6 +60,7 @@ test('cancel or losing focus consumes the old prompt without authorizing logout'
   assert.equal(dialog.consume('session-1'), true, 'credential rotation retains the same session prompt');
 });
 
+// Verify Settings screen consumes the prompt, ends the session, and opens Login before async cleanup runs
 test('Settings invalidates the session and opens Login without waiting for cleanup', () => {
   const source = readFileSync(resolve(process.cwd(), 'src/features/settings/SettingsScreen/SettingsScreen.tsx'), 'utf8');
   const confirm = source.slice(source.indexOf('const confirmLogout ='), source.indexOf('const searchInputRef'));
@@ -58,6 +74,7 @@ test('Settings invalidates the session and opens Login without waiting for clean
   assert.match(source, /visible=\{Boolean\(logoutConfirmationSession\) && isAccountConnected && isScreenFocused\}/);
 });
 
+// Verify GuestFlowHost scopes submit locks and session cleanup strictly to the matching attempt and namespace
 test('old auth completions cannot clear a new login lock or log out another namespace', () => {
   const host = readFileSync(resolve(process.cwd(), 'src/features/auth/GuestFlowHost.tsx'), 'utf8');
   assert.match(host, /finally \{ if \(submitting\.current === attempt\) submitting\.current = null;/);

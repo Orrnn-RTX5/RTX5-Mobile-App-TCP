@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: tests/candle-engine/fresh-history-live-series.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit tests for combining freshly fetched historical candles with incoming
+//   real-time WebSocket candles. Checks same-bucket active candle merging,
+//   appending newer live bars past the history tail, preventing giant false
+//   wicks when prices jump wildly, and protecting finalized closed REST bars.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -15,6 +26,7 @@ import {
   secondsUtc,
 } from '../support/candleTestUtils';
 
+// Checks that history and live data sharing the active minute merge cleanly into a single up-to-date bar
 test('fresh history plus same-bucket backend live candle produces one active candle', () => {
   const activeTime = secondsUtc(2024, 3, 22, 10, 2, 0);
   const history = [
@@ -46,6 +58,7 @@ test('fresh history plus same-bucket backend live candle produces one active can
   assertValidCandleSeries(visible);
 });
 
+// Checks that a newer live bar past the end of fetched history appends onto the series cleanly
 test('fresh series preserves backend live candle beyond the history tail', () => {
   const history = buildContiguousHistory(secondsUtc(2024, 3, 22, 10, 0, 0), 3, 'M1');
   const live = [
@@ -67,6 +80,7 @@ test('fresh series preserves backend live candle beyond the history tail', () =>
   assertValidCandleSeries(visible);
 });
 
+// Checks that wildly different history vs live prices replace cleanly instead of blending into a massive false wick
 test('disjoint same-bucket history and live prices do not merge into a massive wick', () => {
   const activeTime = secondsUtc(2026, 4, 12, 11, 5, 0);
   const history = [
@@ -105,6 +119,7 @@ test('disjoint same-bucket history and live prices do not merge into a massive w
   assertValidCandleSeries(visible);
 });
 
+// Checks that live bars at or before the latest finalized REST timestamp are pruned out of the live map
 test('history catch-up prunes live candles that are now closed REST history', () => {
   const liveMap = new Map<number, MutableCandle>([
     [
@@ -138,6 +153,7 @@ test('history catch-up prunes live candles that are now closed REST history', ()
   assert.deepEqual(Array.from(pruned.keys()), [secondsUtc(2024, 3, 22, 10, 4, 0)]);
 });
 
+// Checks that specifying a closed history cutoff prevents a replayed live bar from overwriting finalized history
 test('protected merge keeps closed REST history over same-time live replay', () => {
   const cutoff = secondsUtc(2024, 3, 22, 10, 2, 0);
   const history = [

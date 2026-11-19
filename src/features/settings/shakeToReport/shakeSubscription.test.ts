@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/features/settings/shakeToReport/shakeSubscription.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit tests for managing the Shake-to-Report motion sensor subscription
+//   across app foreground/background states. Checks cooldown throttling,
+//   blocking when a report is already open, pausing sensors in background,
+//   preventing duplicate/stale subscriptions, and handling missing sensors.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { type MotionSample } from './shakeDetector';
@@ -5,6 +16,7 @@ import { SHAKE_COOLDOWN_MS, subscribeToShake, type ShakeSensor } from './shakeSu
 
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
 
+// Helper that builds a fake motion sensor, app-lifecycle controller, and clock for shake subscription tests
 function fixture(initialState = 'active') {
   let time = 0;
   let currentState = initialState;
@@ -56,6 +68,7 @@ function fixture(initialState = 'active') {
   };
 }
 
+// Verify a shake opens the bug report once, ignores repeat shakes during cooldown, and cleans up on dispose
 test('a deliberate shake opens once and respects the cooldown', async () => {
   const f = fixture();
   const dispose = f.start();
@@ -73,6 +86,7 @@ test('a deliberate shake opens once and respects the cooldown', async () => {
   assert.equal(f.lifecycleRemovals, 1);
 });
 
+// Verify shaking while a bug report screen is already open (blocked) does not open another one
 test('an already open report is neither reopened nor replaced', async () => {
   const f = fixture();
   const dispose = f.start();
@@ -86,6 +100,7 @@ test('an already open report is neither reopened nor replaced', async () => {
   dispose();
 });
 
+// Verify going to background removes the sensor listener and returning to foreground installs just one
 test('backgrounding removes the sensor; foregrounding installs only one listener', async () => {
   const f = fixture();
   const dispose = f.start();
@@ -105,6 +120,7 @@ test('backgrounding removes the sensor; foregrounding installs only one listener
   assert.equal(f.removals, 2);
 });
 
+// Verify starting while the app is backgrounded waits to load the sensor until the app becomes active
 test('does not subscribe until an initially backgrounded app becomes active', async () => {
   const f = fixture('background');
   let loads = 0;
@@ -117,6 +133,7 @@ test('does not subscribe until an initially backgrounded app becomes active', as
   dispose();
 });
 
+// Verify an async availability check resolving after backgrounding or disposal does not attach a listener
 test('late availability results cannot subscribe after backgrounding or disposal', async () => {
   for (const end of ['background', 'dispose']) {
     const f = fixture();
@@ -134,6 +151,7 @@ test('late availability results cannot subscribe after backgrounding or disposal
   }
 });
 
+// Verify an out-of-order sensor load from an older foreground cycle is ignored so only one listener runs
 test('a rapid background/foreground transition discards the stale subscription', async () => {
   const f = fixture();
   const pending: Array<(value: ShakeSensor) => void> = [];
@@ -150,6 +168,7 @@ test('a rapid background/foreground transition discards the stale subscription',
   dispose();
 });
 
+// Verify missing native modules, unavailable sensors, or throwing listener APIs fail silently without crashing
 test('missing, unavailable and failing native sensors leave normal app use intact', async () => {
   for (const failure of ['missing', 'unavailable', 'availability', 'listener']) {
     const f = fixture();
@@ -169,6 +188,7 @@ test('missing, unavailable and failing native sensors leave normal app use intac
   }
 });
 
+// Verify the post-shake cooldown stays active even if the user briefly backgrounds and returns to the app
 test('cooldown survives background and foreground transitions', async () => {
   const f = fixture();
   const dispose = f.start();

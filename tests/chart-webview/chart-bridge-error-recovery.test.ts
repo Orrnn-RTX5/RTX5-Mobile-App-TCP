@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: tests/chart-webview/chart-bridge-error-recovery.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Source-contract tests for error handling and self-healing across the
+//   native-to-WebView chart bridge. Verifies that missing charting library,
+//   setData errors, tick update races, and price-line failures are caught
+//   cleanly without LogBox crashes, and render errors trigger surface re-init.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -9,6 +20,7 @@ import {
 
 const source = readChartScreenSource();
 
+// Checks that a missing LightweightCharts bundle reports a fatal ERROR message back to native
 test('missing LightweightCharts posts a fatal bridge error instead of failing silently', () => {
   assertSourceContains(
     source,
@@ -17,12 +29,14 @@ test('missing LightweightCharts posts a fatal bridge error instead of failing si
   );
 });
 
+// Checks that full-series setData exceptions are caught and reported via postError
 test('setData failures are caught and posted through updateChartData error path', () => {
   const body = extractFunctionBody(source, 'updateChartData');
 
   assertSourceContains(body, /try \{[\s\S]*series\.setData\(mapped\)[\s\S]*\} catch \(e\) \{[\s\S]*postError\('updateChartData', e\)/, 'updateChartData must catch setData failures');
 });
 
+// Checks that incremental tick updates ignore benign oldest-data races while posting real errors
 test('incremental update failures are caught by flushPendingTick', () => {
   const body = extractFunctionBody(source, 'flushPendingTick');
 
@@ -31,6 +45,7 @@ test('incremental update failures are caught by flushPendingTick', () => {
   assertSourceContains(body, /postError\('flushPendingTick', e\)/, 'unexpected tick update failures must be posted');
 });
 
+// Checks that a single failing price line logs its error without breaking periodic overlay resync
 test('createPriceLine failures do not prevent future overlay re-sync', () => {
   const body = extractFunctionBody(source, 'applyOverlayPayload');
 
@@ -38,6 +53,7 @@ test('createPriceLine failures do not prevent future overlay re-sync', () => {
   assertSourceContains(source, /startOverlayResync\(\)/, 'overlay resync must keep running after a missed line');
 });
 
+// Checks that recoverChartSurface rebuilds a missing chart/series from the last cached candle array
 test('recoverChartSurface can recreate chart when chart or series is missing', () => {
   const body = extractFunctionBody(source, 'recoverChartSurface');
 
@@ -45,6 +61,7 @@ test('recoverChartSurface can recreate chart when chart or series is missing', (
   assertSourceContains(body, /lastRawSeriesData\.slice\(\)/, 'surface recovery must reuse the last raw series snapshot');
 });
 
+// Checks that recoverable WebView errors log only in dev mode without triggering intrusive LogBox alerts
 test('native WebView ERROR messages are dev-only logs so watchdog can continue recovery', () => {
   assertSourceContains(
     source,
@@ -59,6 +76,7 @@ test('native WebView ERROR messages are dev-only logs so watchdog can continue r
   );
 });
 
+// Checks that render-path errors clear initialized state, trigger viewport recovery, and force a fresh init
 test('native WebView render errors invalidate stale readiness and retry init', () => {
   assertSourceContains(
     source,

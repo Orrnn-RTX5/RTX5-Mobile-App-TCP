@@ -1,3 +1,23 @@
+// =============================================================================
+// FILE: src/features/auth/LoginAccountLaunchCover.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Pre-builds an invisible, display-only copy of the broker Login page while a
+// broker list is visible on screen. The moment the user's finger presses down
+// on a broker row, this hidden copy updates with that broker's name, server,
+// and logo; when they release their tap, the cover reveals instantly while the
+// real interactive Login modal builds on top, then disappears cleanly once the
+// modal has painted.
+//
+// HOW IT WORKS:
+// - Only builds its hidden view tree while `loginAccountLaunchCoverController`
+//   is "armed" (meaning a broker list screen is currently open), and drops it
+//   when that list closes to save memory.
+// - Reports `markReady(broker)` after React commits so the controller never
+//   accidentally flashes a stale copy belonging to the wrong broker.
+// - Uses `setNativeProps` for zero-rerender opacity reveals.
+// =============================================================================
+
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { StyleSheet, View } from 'react-native';
 import type { BrokerDirectoryResult } from '../../api/broker';

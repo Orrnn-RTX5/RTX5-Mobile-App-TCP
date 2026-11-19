@@ -1,3 +1,23 @@
+// =============================================================================
+// FILE: src/domain/candles/series/freshHistoryLiveSeries.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Blends authoritative historical candles (fetched via REST or finalized WS
+// history) together with newer live-forming candles so the chart shows one
+// seamless timeline without letting stale live updates overwrite closed history
+// or causing candle wicks to suddenly shrink when a bar finishes forming.
+//
+// KEY PARTS:
+// - `buildFreshHistoryLiveCandleSeries`: Builds the final chart array from
+//   history + live bars while skipping any live bar at or before
+//   `closedHistoryLastTime`.
+// - `foldCoveredLiveExtremesIntoHistory`: Before pruning a newly finalized live
+//   bar, widens (never narrows) the matching history bar's high/low if a
+//   coherent live wick reached farther than the history snapshot.
+// - `pruneLiveCandleMapCoveredByHistory`: Drops live bars whose timestamps are
+//   now covered by closed history to keep memory tidy.
+// =============================================================================
+
 import type { Candle, MutableCandle } from '../core/candleTypes';
 import { bucketCandle } from '../core/candleUtils';
 import { materializeCandleMap, sortAndDedupeCandles } from './candleSeriesMerger';
@@ -83,6 +103,8 @@ const putLiveCandle = (
   });
 };
 
+// Merges closed history candles with live candles newer than `closedHistoryLastTime`
+// into a single timeframe-bucketed, chronologically ordered candle array.
 export const buildFreshHistoryLiveCandleSeries = (
   historyCandles: readonly Candle[],
   liveCandles: readonly Candle[],
@@ -103,6 +125,8 @@ export const buildFreshHistoryLiveCandleSeries = (
   return materializeCandleMap(map, limit, { preserveMetadata: options.preserveProvenance === true });
 };
 
+// Converts the live candle Map to a sorted array, excluding any bars already
+// covered by `closedHistoryLastTime`.
 export const materializeLiveCandleMap = (
   liveCandleMap: Map<number, MutableCandle>,
   closedHistoryLastTime: number | null,
@@ -197,6 +221,8 @@ export const foldCoveredLiveExtremesIntoHistory = (
   return result ?? (historyCandles as Candle[]);
 };
 
+// Returns a copy of `liveCandleMap` containing only bars strictly newer than
+// `closedHistoryLastTime` so already-finalized buckets are released.
 export const pruneLiveCandleMapCoveredByHistory = (
   liveCandleMap: Map<number, MutableCandle>,
   closedHistoryLastTime: number | null,

@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/features/trade/tradeAuthGateSource.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Source-contract tests protecting the guest-to-authenticated trading flow
+//   across Quotes, Chart, Order Ticket, Positions, and Login screens. Ensures
+//   every trade button checks authentication before sending orders, login
+//   never auto-executes a trade, and background session hydration stays safe.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -22,6 +33,7 @@ function assertGuardBefore(block: string, laterMarker: string): void {
   assert.ok(guardIndex < laterIndex, `guard must run before ${laterMarker}`);
 }
 
+// Checks that guest trade prompts use one shared instant root authentication overlay instead of system alerts
 test('all guest trading entry points share one root authentication modal', () => {
   const source = readSource('src/features/trade/tradeAuthPrompt.ts');
   const root = readSource('app/_layout.tsx');
@@ -38,6 +50,7 @@ test('all guest trading entry points share one root authentication modal', () =>
   assert.match(host, /The order will not be sent automatically/);
 });
 
+// Checks that login/register routes delegate to the shared flow and only reopen a reviewed order draft, never placing orders directly
 test('active login and demo routes delegate to the modal and only return one reviewed draft', () => {
   for (const path of ['app/login.tsx', 'app/register.tsx', 'app/register-entry.tsx']) {
     const source = readSource(path); assert.match(source, /export default function SharedAuthenticationEntry\(\) \{ return <AuthEntryScreen/);
@@ -55,6 +68,7 @@ test('active login and demo routes delegate to the modal and only return one rev
   assert.doesNotMatch(host, /placeMarketOrder|placePendingOrder|createDemoAccount|deposit/);
 });
 
+// Checks that hidden/unfocused auth entry routes do not hijack navigation or reopen a form the user already dismissed
 test('retained authentication entries cannot redirect Settings or reopen dismissed forms', () => {
   const source = readSource('src/features/auth/AuthEntryScreen.tsx');
   const effect = sourceBetween(source, 'useEffect(() => {', 'return null;');
@@ -67,6 +81,7 @@ test('retained authentication entries cannot redirect Settings or reopen dismiss
   assert.match(host, /if \(retainAuthEntryHandoff\(pathname\)\) return;/);
 });
 
+// Checks that Login triggers immediately on press-in, dismisses the keyboard first, and only saves passwords after session commit
 test('Login responds on press-in and starts optional password storage only after secure commit', () => {
   const login = readSource('src/features/auth/LoginAccountScreen.tsx');
   assert.equal((login.match(/activateOnPressIn latencyLabel="auth.login.submit"/g) ?? []).length, 2);
@@ -80,6 +95,7 @@ test('Login responds on press-in and starts optional password storage only after
   assert.match(submit, /submitting.current \|\| \['submitting', 'hydrating'\]\.includes\(currentFlow.screen\)/);
 });
 
+// Checks that Quotes, Symbol Details, Native Chart, and Web Chart check auth before launching or executing trades
 test('primary trade entry points guard before navigation, prefetch, or execution', () => {
   const tabs = readSource('app/(tabs)/_layout.tsx');
   const tabPress = sourceBetween(tabs, 'const runTabPress', 'const handleTouchStart');
@@ -141,6 +157,7 @@ test('primary trade entry points guard before navigation, prefetch, or execution
   assert.match(webChart, /disabled=\{!quoteActionAvailability\.allowed\}/);
 });
 
+// Checks that Order Ticket, Close Position, Bulk Close, Modify Position, and Chart stop edits all guard before calling trade APIs
 test('order ticket and position mutations guard before validation or API calls', () => {
   const ticket = readSource('src/features/trade/OrderTicketScreen.tsx');
   const market = sourceBetween(ticket, 'const handlePlaceOrder', 'const queryClient');
@@ -200,8 +217,7 @@ test('order ticket and position mutations guard before validation or API calls',
   assertGuardBefore(chartPending, 'ordersApi.placePendingOrder');
 });
 
-
-
+// Checks that normal logins jump straight to Quotes after session commit while trade-intent logins finish account hydration first
 test('plain login navigates after secure commit; a pending draft still awaits account hydration', () => {
   const host = readSource('src/features/auth/GuestFlowHost.tsx');
   const submit = sourceBetween(host, 'const submit = async', 'const changeBroker');

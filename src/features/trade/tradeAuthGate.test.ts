@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/features/trade/tradeAuthGate.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit tests for the trade authentication gate that checks whether a user is
+//   truly signed into the selected broker before allowing live trade actions.
+//   Also checks that saved pre-login trade intent (which button the guest
+//   tapped) strips any sensitive fields and can only be consumed once.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -21,6 +32,7 @@ const authenticatedDemoSession = {
   activeAccessToken: 'active-access-token',
 } as const;
 
+// Checks exact broker ID matching for the demo broker and confirms logged-out users always trigger auth
 test('demo broker identity remains exact while logged-out trade auth is global', () => {
   assert.equal(isOrrnnDemoTradeBroker('orrnn-demo'), true);
   assert.equal(isOrrnnDemoTradeBroker(' ORRNN-DEMO '), false);
@@ -39,6 +51,7 @@ test('demo broker identity remains exact while logged-out trade auth is global',
   );
 });
 
+// Checks that any mismatch in login state, broker ID, account ID, or tokens forces re-authentication
 test('trade auth gate requires a matching authenticated active broker session', () => {
   assert.equal(shouldRequestOrrnnDemoTradeAuth(authenticatedDemoSession), false);
   assert.equal(
@@ -91,6 +104,7 @@ test('trade auth gate requires a matching authenticated active broker session', 
   );
 });
 
+// Checks that saved guest trade intent keeps only safe allowlisted fields and clears after being consumed once
 test('pending trade intent keeps only allowlisted non-sensitive context', () => {
   clearPendingTradeAuthIntent();
   const untrustedIntent = {

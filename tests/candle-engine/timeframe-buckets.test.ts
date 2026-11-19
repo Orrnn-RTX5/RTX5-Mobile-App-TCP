@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: tests/candle-engine/timeframe-buckets.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit tests for aligning raw timestamps to chart candle bucket start times
+//   across all timeframes (M1, M5, M15, M30, H1, H4, D1, W1, MN). Verifies
+//   exact minute/hour boundaries, UTC Monday weekly starts, calendar month
+//   starts across uneven months (like leap-year February), and live snapshotting.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -10,11 +21,13 @@ import { applyLiveCandleToCandleMap } from '../../src/domain/candles/series/live
 import { createCandleMap, materializeCandleMap } from '../../src/domain/candles/series/candleSeriesMerger';
 import { secondsUtc } from '../support/candleTestUtils';
 
+// Checks that an M1 timestamp mid-minute snaps down to the start of that minute
 test('M1 timestamp at 12:01:23 maps to bucket 12:01:00', () => {
   const tickTime = secondsUtc(2024, 3, 22, 12, 1, 23);
   assert.equal(alignTimeToBucket(tickTime, 'M1'), secondsUtc(2024, 3, 22, 12, 1, 0));
 });
 
+// Checks that 12:04:59 stays in the 12:00 M5 bar while 12:05:00 opens the 12:05 bar
 test('M5 timestamp at 12:04:59 maps to 12:00 and 12:05:00 maps to a new bucket', () => {
   assert.equal(
     alignTimeToBucket(secondsUtc(2024, 3, 22, 12, 4, 59), 'M5'),
@@ -27,6 +40,7 @@ test('M5 timestamp at 12:04:59 maps to 12:00 and 12:05:00 maps to a new bucket',
   );
 });
 
+// Checks deterministic bucket start calculation for every intraday timeframe from M1 through H4
 test('all supported intraday timeframes produce deterministic buckets', () => {
   const sample = secondsUtc(2024, 3, 22, 10, 37, 45);
   const expectedByTimeframe: Record<string, number> = {
@@ -43,6 +57,7 @@ test('all supported intraday timeframes produce deterministic buckets', () => {
   }
 });
 
+// Checks last-second hourly alignment (H1) and exact midnight daily alignment (D1)
 test('H1 end-of-hour and day-change ticks map to the correct bucket starts', () => {
   assert.equal(
     alignTimeToBucket(secondsUtc(2024, 3, 22, 12, 59, 59), 'H1'),
@@ -55,6 +70,7 @@ test('H1 end-of-hour and day-change ticks map to the correct bucket starts', () 
   );
 });
 
+// Checks that weekly (W1) candles align to UTC Monday 00:00 and monthly (MN) candles align to day 1
 test('W1 buckets start on UTC Monday and MN buckets start on first day of month', () => {
   assert.equal(
     alignTimeToBucket(secondsUtc(2024, 3, 24, 13, 15, 0), 'W1'),
@@ -67,6 +83,7 @@ test('W1 buckets start on UTC Monday and MN buckets start on first day of month'
   );
 });
 
+// Checks that reference-based monthly alignment handles variable-length months (Jan 31 -> Feb -> Mar) accurately
 test('live bucket alignment uses UTC month starts across uneven months', () => {
   const january31Bucket = secondsUtc(2024, 0, 31, 0, 0, 0);
   const februaryTick = secondsUtc(2024, 1, 29, 11, 0, 0);
@@ -83,6 +100,7 @@ test('live bucket alignment uses UTC month starts across uneven months', () => {
   );
 });
 
+// Checks that applying a live candle snapshot produces a valid bucket and strictly later next candle time for all 9 timeframes
 test('backend live candle snapshots map to exactly one bucket per timeframe', () => {
   const eventTime = secondsUtc(2024, 3, 22, 12, 5, 1);
 

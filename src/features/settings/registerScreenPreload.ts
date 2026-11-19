@@ -1,3 +1,12 @@
+// =============================================================================
+// FILE: src/features/settings/registerScreenPreload.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Pre-loads and caches the Demo Account registration screen (`app/register`) in
+// memory while the user is browsing Brokers or Broker Detail, so tapping "Open
+// a demo account" mounts an already-loaded module without JavaScript parse lag.
+// =============================================================================
+
 import type React from 'react';
 
 type RegisterScreenComponent = React.ComponentType;

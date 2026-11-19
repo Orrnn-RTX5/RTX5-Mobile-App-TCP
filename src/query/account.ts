@@ -12,9 +12,6 @@
 //   flagging those preserved values as stale so the UI can style them safely.
 // ============================================================================
 
-/**
- * Core module: account.ts
- */
 
 // Import TanStack Query hooks for query execution and cache reading.
 import { useQuery, useQueryClient } from '@tanstack/react-query';

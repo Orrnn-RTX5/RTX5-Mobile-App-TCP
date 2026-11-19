@@ -1,3 +1,22 @@
+// =============================================================================
+// FILE: src/features/auth/AuthEntryScreen.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Acts as a tiny, invisible bridge screen for navigation routes like `/login`
+// and `/register`. Instead of rendering a duplicate login page on top of the
+// navigation stack, it opens the app's single shared authentication modal
+// (managed by `GuestFlowHost`) and immediately navigates back to the Quotes tab
+// so there is always only one tab bar on screen.
+//
+// HOW IT WORKS:
+// - Only runs while this route is actively focused and a public broker context
+//   is ready, preventing old background stack screens from accidentally reopening
+//   login later.
+// - On iOS, it defers opening the modal until the Quotes tab is visible
+//   (`deferAuthEntryUntilQuotes`) to avoid a native UIKit transition race where
+//   an invisible modal could block taps. On Android, it opens immediately.
+// =============================================================================
+
 import { useIsFocused } from '@react-navigation/native';
 import { useEffect, useSyncExternalStore } from 'react';
 import { router, usePathname } from 'expo-router';

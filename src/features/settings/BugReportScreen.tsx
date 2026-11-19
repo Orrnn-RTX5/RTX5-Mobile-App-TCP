@@ -1,3 +1,33 @@
+// =============================================================================
+// FILE: src/features/settings/BugReportScreen.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Displays the "Report a Bug" screen where signed-in users can describe a
+// problem, pick a category and severity, attach screenshots or text logs, review
+// each attachment for sensitive info before sending, and submit the report to
+// the broker backend.
+//
+// HOW IT WORKS:
+// - Loads broker-specific categories, severities, and attachment limits from
+//   loadBugReportOptions.
+// - Automatically saves in-progress drafts per active broker/account session
+//   (`sessionScope`) so switching accounts never leaks one account's draft into
+//   another.
+// - Warns before discarding unsaved edits or canceling an in-flight upload
+//   (handling header Back, Android hardware Back, and navigation `beforeRemove`).
+// - Requires the user to preview and confirm each new attachment is safe to
+//   share before submission, tracks upload progress, and displays a copyable
+//   report reference ID once accepted.
+//
+// WORDS USED:
+// - Investor session: A read-only trading login that is not allowed to submit
+//   bug reports.
+// - UTF-8 bytes: Character byte-length limits enforced on title (200) and
+//   description (8000) so multi-byte emoji or non-Latin text cannot exceed
+//   backend limits.
+// - Submission gate: A single-flight lock preventing accidental double-submits.
+// =============================================================================
+
 import { FontAwesome6, Ionicons } from '@expo/vector-icons';
 import NetInfo from '@react-native-community/netinfo';
 import { useNavigation, usePathname, useRouter } from 'expo-router';
@@ -22,13 +52,18 @@ import { bugReportDraftScope, clearBugReportDraft, readBugReportDraft, registerB
 import { makeBugReportStyles } from './BugReportScreen.styles';
 import { createBugReportSubmissionGate } from './bugReportDraftState';
 
+// Component props and cached theme stylesheet type for BugReportScreen.
 type Props = Readonly<{ active?: boolean; insetsTop: number; insetsBottom: number; onClose: () => void }>;
 
 type Styles = ReturnType<typeof makeBugReportStyles>;
 
+// Helper subscribing to active broker-session switches so drafts stay scoped to the active account.
 const subscribeSession = (notify: () => void) => subscribeActiveBrokerSession(() => notify());
+
+// Creates a blank bug-report draft used on first load or after a successful submission.
 const emptyDraft = (): BugReportDraft => ({ title: '', description: '', category: '', severity: '', attachments: [] });
 
+// Strips deprecated legacy fields from older saved drafts before editing or submitting.
 const visibleDraft = (draft: BugReportDraft): BugReportDraft => ({
   ...draft,
 
@@ -36,15 +71,21 @@ const visibleDraft = (draft: BugReportDraft): BugReportDraft => ({
   stepsToReproduce: undefined, expectedBehavior: undefined, actualBehavior: undefined, occurredAt: undefined,
 });
 
+// Returns true if the user has entered text, added files, or explicitly changed Category/Severity.
 const hasContent = (draft: BugReportDraft) => !!(draft.title || draft.description || draft.attachments?.length || draft.classificationEdited);
 
+// Main Report a Bug screen component supporting draft persistence, attachment
+// review previews, upload progress, and receipt confirmation.
 export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClose }: Props) {
+  // Theme, translation, router, and active account draft scope ("brokerId:login" or "signed-out").
   const { t } = useTranslation();
   const dark = useIsDarkTheme({ active });
   const styles = useMemo(() => makeBugReportStyles(dark), [dark]);
   const router = useRouter(); const navigation = useNavigation(); const pathname = usePathname();
   const sessionScope = useSyncExternalStore(subscribeSession, bugReportDraftScope, bugReportDraftScope);
   const scopeRef = useRef(sessionScope);
+
+  // Draft content, remote broker form options, validation/submission states, and attachment preview index.
   const [draft, setDraft] = useState<BugReportDraft>(() => visibleDraft(readBugReportDraft(sessionScope) ?? { ...emptyDraft(), context: takeBugReportContext(pathname) }));
   const [options, setOptions] = useState<BugReportOptions>();
   const [optionsLoading, setOptionsLoading] = useState(true);
@@ -60,6 +101,8 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
   const [preview, setPreview] = useState<number>();
   const investor = useInvestorReadOnlySession();
   const [serverReadOnly, setServerReadOnly] = useState(false);
+
+  // Concurrency guards, active upload abort controller, and latest-draft ref for async callbacks.
   const busyRef = useRef(createBugReportSubmissionGate()); const confirmationRef = useRef(false);
   const uploadRef = useRef<AbortController | undefined>(undefined); const leavingRef = useRef(false);
   const scrollRef = useRef<ScrollView>(null);
@@ -68,6 +111,7 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
   const latestDraftRef = useRef(draft); latestDraftRef.current = draft;
   const blocked = submitting || picking || optionsLoading || !options?.enabled || investor || serverReadOnly || sessionScope === 'signed-out' || sessionScope !== scopeRef.current;
 
+  // Merges a partial edit into the draft and persists it immediately under the current account scope.
   const updateDraft = useCallback((patch: Partial<BugReportDraft>) => {
     setDraft((current) => {
       const next = visibleDraft({ ...current, ...patch });
@@ -75,11 +119,13 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
     });
   }, []);
 
+  // Track mount status and abort any active upload if this screen unmounts.
   useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; uploadRef.current?.abort(); };
   }, []);
 
+  // If the signed-in broker/account changes while open, save the previous draft and swap to the new scope's draft.
   useEffect(() => {
     if (sessionScope === 'signed-out' || sessionScope === scopeRef.current) return;
     saveBugReportDraft(scopeRef.current, latestDraftRef.current);
@@ -89,6 +135,7 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
     setPreview(undefined);
   }, [sessionScope, pathname]);
 
+  // Fetch broker-specific categories, severities, and attachment limits whenever the screen activates or retries.
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController(); const requestScope = sessionScope;
@@ -105,12 +152,14 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
     return () => controller.abort();
   }, [active, optionsAttempt, sessionScope, updateDraft]);
 
+  // Clears saved draft state, deletes any temporary cached attachment files, and closes the screen.
   const discardAndClose = useCallback((close: () => void) => {
     clearBugReportDraft(scopeRef.current);
     latestDraftRef.current.attachments?.forEach(releaseBugReportAttachment);
     leavingRef.current = true; close();
   }, []);
 
+  // Prompts before closing if an upload is in progress or if the user has unsaved text/attachments.
   const requestClose = useCallback((close = onClose) => {
     if (busyRef.current.isBusy()) {
       Alert.alert(t('Sending report'), t('Cancel the upload? Acceptance may be uncertain.'), [
@@ -128,6 +177,7 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
     leavingRef.current = true; close();
   }, [discardAndClose, onClose, picking, receipt, t]);
 
+  // Wire up both the hosted close guard (About/Shake overlays) and Android hardware Back button.
   useEffect(() => {
     if (!active) return;
     const unregister = registerBugReportCloseGuard(() => requestClose());
@@ -136,17 +186,22 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
     return () => { unregister(); subscription.remove(); };
   }, [active, requestClose]);
 
+  // Intercept navigation stack removals (e.g. swipe-back gesture) so unsaved drafts still confirm.
   useEffect(() => (navigation as any).addListener('beforeRemove', (event: any) => {
     if (!active || leavingRef.current) return;
     event.preventDefault(); requestClose(() => navigation.dispatch(event.data.action));
   }), [active, navigation, requestClose]);
 
+  // Reset the leaving flag whenever this route regains focus (e.g. after returning from Sign In).
   useEffect(() => navigation.addListener('focus', () => { leavingRef.current = false; }), [navigation]);
+
+  // Preserves the current draft before sending an unauthorized user to the Login screen.
   const signIn = () => {
     saveBugReportDraft(scopeRef.current, latestDraftRef.current);
     leavingRef.current = true; router.push('/login');
   };
 
+  // Validates, converts/scrubs, and appends newly picked attachments, opening the first one for review.
   const addAssets = async (assets: Array<{ uri: string; name: string; file?: globalThis.File }>) => {
     if (!options) return;
     const startScope = scopeRef.current;
@@ -169,6 +224,7 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
     }
   };
 
+  // Launches the OS file picker with a single-flight lock so double taps do not open two pickers.
   const chooseFiles = async () => {
     if (pickingRef.current || busyRef.current.isBusy() || !options?.enabled) return;
     pickingRef.current = true; setPicking(true);
@@ -181,6 +237,7 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
     finally { pickingRef.current = false; if (mountedRef.current) setPicking(false); }
   };
 
+  // Validates the draft, checks network connectivity, uploads the report + attachments, and displays the receipt.
   const submit = async () => {
     if (busyRef.current.isBusy() || pickingRef.current || blocked || !options) return;
     const snapshot = visibleDraft(latestDraftRef.current); const requestScope = scopeRef.current;
@@ -192,11 +249,14 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
       setSubmitting(true); setProgress(0); setFailure(undefined);
       const controller = new AbortController(); uploadRef.current = controller;
       try {
+        // Confirm connectivity and that the active broker account did not switch before sending.
         const network = await NetInfo.fetch().catch(() => null);
         if (controller.signal.aborted) return;
         if (network && (network.isConnected === false || network.isInternetReachable === false)) throw new BugReportError('offline', 'You are offline. Reconnect before sending.');
         if (requestScope !== bugReportDraftScope()) throw new BugReportError('unauthorized', 'The active session changed. Your draft is saved.');
         const result = await submitBugReport(snapshot, { formOptions: options, signal: controller.signal, onUploadProgress: setProgress });
+
+        // Clean up persisted draft and temp attachment files once the server accepts the report.
         clearBugReportDraft(requestScope);
         snapshot.attachments?.forEach(releaseBugReportAttachment);
         if (!mountedRef.current || requestScope !== scopeRef.current) return;
@@ -215,6 +275,7 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
     });
   };
 
+  // Warns before retrying when the previous submission outcome was uncertain (could create a duplicate report).
   const confirmSubmit = () => {
     if (busyRef.current.isBusy() || blocked || confirmationRef.current) return;
     if (failure?.kind !== 'uncertain') { void submit(); return; }
@@ -225,6 +286,7 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
     ], { cancelable: true, onDismiss: () => { confirmationRef.current = false; } });
   };
 
+  // Helper rendering a UTF-8 byte-limited Title or Description field with live byte counter and error text.
   const textField = (key: 'title' | 'description', label: string, placeholder: string, limit?: number, multiline = false) => (
     <View style={styles.field}>
       <Text style={styles.label}>{t(label)}</Text>
@@ -241,10 +303,13 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
   const files = draft.attachments ?? []; const previewFile = preview === undefined ? undefined : files[preview];
 
   return <Screen noBottomInset style={styles.screen}>
+    {/* Top header with Back button and screen title */}
     <View style={[styles.header, { paddingTop: insetsTop + 6 }]}>
       <FastPressable onPress={() => requestClose()} activateOnPressIn style={styles.back} accessibilityRole="button" accessibilityLabel={t('Go back')}><Ionicons name="arrow-back" size={22} color={styles.headerTitle.color} /></FastPressable>
       <Text style={styles.headerTitle}>{t('Report a Bug')}</Text><View style={styles.headerSpacer} />
     </View>
+
+    {/* Either the post-submission receipt view or the editable bug report form */}
     {receipt ? <>
       <ScrollView contentContainerStyle={styles.successContent} keyboardShouldPersistTaps="always" canCancelContentTouches={Platform.OS === 'ios'}>
         <View style={styles.successIcon}><Ionicons name="checkmark" size={36} color={styles.successTitle.color} /></View>
@@ -257,6 +322,7 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
       <View style={[styles.footer, { paddingBottom: Math.max(insetsBottom, 12) }]}><FastPressable onPress={() => requestClose()} style={styles.send}><Text style={styles.sendText}>{t('Done')}</Text></FastPressable></View>
     </> : <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ScrollView ref={scrollRef} contentContainerStyle={styles.content} keyboardShouldPersistTaps="always" canCancelContentTouches={Platform.OS === 'ios'} keyboardDismissMode="on-drag">
+        {/* Intro message plus loading, error, disabled-feature, or read-only investor banners */}
         <View style={styles.intro}>
           <Text style={styles.introHelp}>{t('Tell us what went wrong so we can help.')}</Text>
         </View>
@@ -264,6 +330,8 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
         {optionsFailure ? <View style={styles.errorPanel}><Text style={styles.error}>{t(optionsFailure.message)}</Text><FastPressable onPress={() => setOptionsAttempt((n) => n + 1)} style={styles.attach}><Text style={styles.attachTitle}>{t('Retry options')}</Text></FastPressable>{optionsFailure.kind === 'unauthorized' ? <FastPressable onPress={signIn} style={styles.attach}><Text style={styles.attachTitle}>{t('Sign in')}</Text></FastPressable> : null}</View> : null}
         {options && !options.enabled ? <Text style={styles.error}>{t('Bug reporting is unavailable for this broker.')}</Text> : null}
         {investor || serverReadOnly ? <Text style={styles.error}>{t('Investor sessions are read-only and cannot submit reports.')}</Text> : null}
+
+        {/* Core bug details card: Title, Description, Category, and Severity */}
         <View style={styles.card}>
           {textField('title', 'Title, required', 'Briefly describe the issue', 200)}
           {textField('description', 'Description, required', 'What happened?', 8000, true)}
@@ -273,6 +341,8 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
             <Options label={t('Severity')} items={(options?.severities ?? []).map((item) => ({ ...item, label: t(item.label) }))} value={draft.severity} onChange={(severity) => updateDraft({ severity, classificationEdited: true })} error={errors.severity && t(errors.severity)} disabled={submitting || !options?.enabled} active={active} styles={styles} />
           </View>
         </View>
+
+        {/* Attached files list (tap to review/confirm) and Upload button */}
         <View style={styles.sectionDivider}>
           {files.map((file, index) => <View key={`${file.uri}-${index}`} style={styles.file}>
             <View style={styles.fileIcon}><Ionicons name={file.reviewed ? 'checkmark-circle-outline' : file.mimeType.startsWith('image/') ? 'image-outline' : 'document-text-outline'} size={22} color={styles.accent.color} accessible={false} /></View>
@@ -287,6 +357,8 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
         </View>
         {failure ? <View style={styles.errorPanel} accessibilityLiveRegion="polite"><Text style={styles.error}>{t(failure.message)}</Text>{failure.kind === 'unauthorized' ? <FastPressable onPress={signIn} style={styles.attach}><Text style={styles.attachTitle}>{t('Sign in')}</Text></FastPressable> : null}</View> : null}
       </ScrollView>
+
+      {/* Sticky bottom bar showing upload progress and Submit / Retry button */}
       <View style={[styles.footer, { paddingBottom: Math.max(insetsBottom, 12) }]}>
         {submitting ? <>
           <View style={styles.uploadStatus}>
@@ -300,6 +372,8 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
         </FastPressable>
       </View>
     </KeyboardAvoidingView>}
+
+    {/* Full-screen attachment review popup so users inspect images or scrubbed text logs before sending */}
     <Modal visible={!!previewFile && active} onRequestClose={() => setPreview(undefined)} animationType="none">
       <View style={[styles.screen, { paddingTop: Math.max(insetsTop, 0) + 8, paddingBottom: Math.max(insetsBottom, 12) }]}>
         <View style={styles.header}><Text style={styles.headerTitle} numberOfLines={1} ellipsizeMode="middle">{previewFile?.name}</Text><FastPressable onPress={() => setPreview(undefined)} style={styles.back} accessibilityLabel={t('Close preview')}><Ionicons name="close" size={24} color={styles.help.color} /></FastPressable></View>
@@ -317,6 +391,7 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
   </Screen>;
 }
 
+// Reusable selector row + bottom-sheet modal used for picking Category and Severity.
 function Options({ label, items, value, onChange, error, disabled, active, styles }: {
   label: string; items: readonly BugReportOption[]; value: string; onChange: (value: string) => void;
   error?: string; disabled: boolean; active: boolean; styles: Styles;

@@ -1,10 +1,28 @@
+// =============================================================================
+// FILE: src/features/settings/AboutScreen.styles.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Defines all visual styles (colors, spacing, fonts, borders, and layouts) for
+// the About screen and the Account Deletion / Contact Developer request form
+// in `AboutScreen.tsx`, in both Light and Dark themes.
+//
+// HOW IT WORKS:
+// Instead of rebuilding hundreds of React Native StyleSheet rules on every
+// render, this file pre-builds two cached style objects once at startup
+// (`DARK_ABOUT_STYLES` and `LIGHT_ABOUT_STYLES`) and returns the matching one
+// from `makeAboutStyles(isDark)`.
+// =============================================================================
+
 import { StyleSheet } from 'react-native';
 import { GDark, GLight } from '../../ui/theme/glass';
 
+// Accent icon colors reused directly by AboutScreen components.
 export const ABOUT_STAR = '#F5B400';
 export const ABOUT_LINK_CHEVRON = '#C7C7CC';
 
+// Builds the full light or dark StyleSheet once; callers read cached copies via makeAboutStyles.
 function buildAboutStyles(isDark = false) {
+  // Theme-aware color tokens shared across the About page and the Contact / Account Deletion form.
   const palette = {
     screen: isDark ? GDark.bg : GLight.bg,
     surface: isDark ? GDark.glass2 : '#FFFFFF',
@@ -32,6 +50,7 @@ function buildAboutStyles(isDark = false) {
   };
 
   return StyleSheet.create({
+    // ── Main About screen header and outer container ─────────────────────────
     screen: {
       flex: 1,
       backgroundColor: palette.screen,
@@ -66,6 +85,7 @@ function buildAboutStyles(isDark = false) {
       backgroundColor: palette.screen,
     },
 
+    // ── App branding header (logo, RTX5 wordmark, version number) ────────────
     identity: {
       alignItems: 'center',
       paddingTop: 16,
@@ -100,6 +120,7 @@ function buildAboutStyles(isDark = false) {
       marginTop: 4,
     },
 
+    // ── Tappable About menu rows and 5-star rating strip ─────────────────────
     actions: {
       marginTop: 24,
     },
@@ -134,6 +155,7 @@ function buildAboutStyles(isDark = false) {
       gap: 5,
     },
 
+    // ── Contact Developer / Account Deletion page shell & top header ─────────
     contactScreen: {
       flex: 1,
       backgroundColor: palette.surfaceAlt,
@@ -200,6 +222,7 @@ function buildAboutStyles(isDark = false) {
       letterSpacing: 0.5,
     },
 
+    // ── Contact form scrollable body wrapper ─────────────────────────────────
     contactKeyboardAvoider: {
       flex: 1,
     },
@@ -221,6 +244,7 @@ function buildAboutStyles(isDark = false) {
       paddingBottom: 24,
     },
 
+    // ── Hero summary card at the top of the Contact / Deletion form ──────────
     contactHeroCard: {
       padding: 16,
       borderRadius: 16,
@@ -308,6 +332,7 @@ function buildAboutStyles(isDark = false) {
       borderTopColor: palette.border,
     },
 
+    // Three trust badges below the hero text ("Verified Flow", "Data Erasure", "Audit Logged").
     contactHeroAssuranceRow: {
       flexDirection: 'row',
       gap: 8,
@@ -336,6 +361,7 @@ function buildAboutStyles(isDark = false) {
       fontWeight: '600',
     },
 
+    // ── Form field labels and single-line text input cards ───────────────────
     formField: {
       marginBottom: 14,
     },
@@ -442,6 +468,7 @@ function buildAboutStyles(isDark = false) {
       backgroundColor: palette.pressedSoft,
     },
 
+    // ── Category picker card and multiline problem details box ───────────────
     categorySelectCard: {
       minHeight: 64,
       borderRadius: 12,
@@ -515,6 +542,7 @@ function buildAboutStyles(isDark = false) {
       paddingBottom: 11,
     },
 
+    // ── Data-processing consent checkbox & Privacy Policy link row ───────────
     consentBlock: {
       minHeight: 68,
       flexDirection: 'row',
@@ -602,6 +630,7 @@ function buildAboutStyles(isDark = false) {
       letterSpacing: 0,
     },
 
+    // ── Inline category dropdown menu ────────────────────────────────────────
     inlineCategoryDropdown: {
       marginTop: 8,
       borderRadius: 12,
@@ -634,6 +663,7 @@ function buildAboutStyles(isDark = false) {
       fontWeight: '700',
     },
 
+    // ── Sticky bottom footer bar and SEND submit button ──────────────────────
     contactPageFooter: {
       backgroundColor: palette.screen,
       borderTopWidth: StyleSheet.hairlineWidth,
@@ -691,9 +721,11 @@ function buildAboutStyles(isDark = false) {
   });
 }
 
+// Pre-computed StyleSheets for Dark and Light themes so renders never rebuild styles.
 const DARK_ABOUT_STYLES = buildAboutStyles(true);
 const LIGHT_ABOUT_STYLES = buildAboutStyles(false);
 
+// Returns the cached theme StyleSheet for the About and Contact screens.
 export const makeAboutStyles = (isDark = false) => (isDark ? DARK_ABOUT_STYLES : LIGHT_ABOUT_STYLES);
 
 export type AboutStyles = ReturnType<typeof makeAboutStyles>;

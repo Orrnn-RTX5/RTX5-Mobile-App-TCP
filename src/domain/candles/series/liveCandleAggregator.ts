@@ -1,3 +1,29 @@
+// =============================================================================
+// FILE: src/domain/candles/series/liveCandleAggregator.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Maintains the currently forming live candle(s) inside a timestamp-keyed Map
+// as real-time market data arrives from two sources:
+// 1. `applyLiveCandleToCandleMap`: Applies full OHLC candle snapshots pushed by
+//    the backend live candle stream.
+// 2. `applyQuoteTickExtensionToCandleMap`: Extends (or opens) the live forming
+//    candle on every incoming live Bid quote tick so the chart moves smoothly
+//    between candle snapshots.
+//
+// HOW IT PROTECTS CHART ACCURACY:
+// - Rejects bars at or older than `historyCutoffTime` so finalized history is
+//   never mutated.
+// - Rejects stale or out-of-order timestamps (or merges out-of-order extremes
+//   safely without regressing the latest close price).
+// - Refuses to invent synthetic tick volume or fake flat candles from unchanged
+//   heartbeat quotes when a new timeframe bucket rolls over.
+//
+// WORDS USED:
+// - Time bucket (`bucketStart`): The aligned start time of a candle (e.g., an
+//   M5 candle for 10:07:23 belongs to the 10:05:00 bucket).
+// - Quote tick: A single real-time price update (usually Bid price + timestamp).
+// =============================================================================
+
 import type { Candle, LiveCandle, MutableCandle } from '../core/candleTypes';
 import {
   getBucketStart,
@@ -12,6 +38,8 @@ import {
 } from '../core/candleUtils';
 import { isPriceCoherentWithCandle } from './priceCoherence';
 
+// Options and return shapes for applying backend candle updates or quote ticks
+// into a live candle Map, including whether the bar actually changed or why it was ignored.
 export type ApplyCandleOptions = {
   historyCutoffTime?: number | null;
 };
@@ -116,6 +144,8 @@ const seedFromHistoryBucket = (
   closed: false,
 });
 
+// Applies one backend live OHLC candle snapshot into `candleMap`, ignoring stale
+// or already-closed bars and safely folding out-of-order same-bucket snapshots.
 export const applyLiveCandleToCandleMap = (
   candleMap: Map<number, MutableCandle>,
   liveCandle: LiveCandle,
@@ -244,6 +274,8 @@ export const applyLiveCandleToCandleMap = (
   return result;
 };
 
+// Extends the active forming candle (or opens the next timeframe bucket) from a
+// single live quote tick so the chart's rightmost bar updates on every price move.
 export const applyQuoteTickExtensionToCandleMap = (
   candleMap: Map<number, MutableCandle>,
   tick: {

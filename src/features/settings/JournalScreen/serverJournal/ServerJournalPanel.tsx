@@ -1,3 +1,43 @@
+// =============================================================================
+// FILE: src/features/settings/JournalScreen/serverJournal/ServerJournalPanel.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Renders the main MT5-style Server Journal table and toolbar shown inside
+// `JournalScreen`. It lets traders inspect live server and terminal event logs
+// (Time, Code, Type, Source, Latency, Message), filter them by time range, log
+// type, mode, or keyword search, see the latest order execution latency, copy/
+// share the filtered table as TSV, and tap any row to view its full details.
+//
+// HOW IT WORKS:
+// 1. Loads authenticated server logs through `useServerJournal`, including a
+//    one-shot background prewarm when hidden and 15-second auto-refresh when
+//    focused.
+// 2. Merges server logs with local client-side order latency samples
+//    (`mergeTerminalTradeJournalLogs`), filters them by the active toolbar
+//    controls, and collapses back-to-back duplicate lines (`collapseRepeatedJournalRows`)
+//    so noisy repeated messages never bury real trade rows.
+// 3. Keeps newest entries pinned to the top when Auto-Follow (`↑ Auto`) is on,
+//    pauses Auto-Follow automatically when the user scrolls down, and resets
+//    all filters whenever the user leaves the Journal screen.
+// 4. Uses a horizontally scrollable `ScrollView` wrapping a virtualized
+//    `FlatList` for crisp monospace columns, plus a bottom sheet
+//    (`JournalRowDetail`) when a user taps a row.
+//
+// WORDS USED:
+// - Server journal vs. local trade journal: this panel displays technical
+//   broker/terminal event logs from `GET /api/v2/journal` (logins, order fills,
+//   errors, network latencies), NOT personal reflection notes.
+// - Debounce: waits 150ms (`SEARCH_DEBOUNCE_MS`) after typing stops before
+//   updating `search` so every keystroke does not fire a network request.
+// - TSV (Tab-Separated Values): plain text columns separated by tabs so copied
+//   rows paste cleanly into spreadsheets; shared via React Native's `Share`
+//   sheet because production builds do not bundle a native clipboard module.
+// - Auto-follow: automatically scrolls back to the top whenever fresh rows
+//   arrive while the user is already near the top of the list.
+// - Order latency: how many milliseconds elapsed between sending an order and
+//   receiving confirmation from the broker server.
+// =============================================================================
+
 import { Ionicons } from '@expo/vector-icons';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -50,6 +90,7 @@ import {
 import { useServerJournal } from './useServerJournal';
 import { makeJournalPalette, type JournalPalette } from './journalPalette';
 
+// Layout metrics, debounce timings, and monospace font used across the log table.
 const SEARCH_DEBOUNCE_MS = 150;
 const COPY_FEEDBACK_MS = 2000;
 const AUTO_FOLLOW_THRESHOLD_PX = 40;
@@ -58,8 +99,10 @@ const TABLE_CONTENT_MIN_WIDTH = 668;
 const WIDE_TOOLBAR_MIN_WIDTH_DP = 680;
 const MONO_FONT = Platform.select({ ios: 'Menlo', android: 'monospace', default: 'monospace' });
 
+// Visual feedback state for the Copy/Share toolbar button.
 type CopyStatus = 'idle' | 'copied' | 'error';
 
+// Props controlling focus, authentication scope, theme, translation, and optional top header slot.
 type ServerJournalPanelProps = {
   isScreenFocused: boolean;
   isAuthenticated: boolean;
@@ -72,6 +115,7 @@ type ServerJournalPanelProps = {
   bottomInset?: number;
 };
 
+// Returns singular "entry" or plural "entries" translated for accessibility announcements.
 const entriesWord = (count: number, t: (key: string) => string) => t(count === 1 ? 'entry' : 'entries');
 
 /**
@@ -88,6 +132,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
   header,
   bottomInset = 0,
 }: ServerJournalPanelProps) {
+  // Resolve theme colors, responsive toolbar layout, and scaled row height for accessibility fonts.
   const palette = useMemo(() => makeJournalPalette(isDark), [isDark]);
   const styles = useMemo(() => makeStyles(palette), [palette]);
   const { width } = useWindowDimensions();
@@ -113,12 +158,14 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const listRef = useRef<FlatList<JournalLogEntry>>(null);
 
+  // Clear remembered last-trade latency whenever the signed-in account or server changes.
   useEffect(() => {
     if (retainedLatencyRef.current.scope !== sessionScope) {
       retainedLatencyRef.current = { scope: sessionScope, value: undefined };
     }
   }, [sessionScope]);
 
+  // Subscribe to client-side order execution latency samples so newly sent orders appear immediately.
   useEffect(() => {
     setLatencySamples(getOrderLatencySamples());
 
@@ -127,6 +174,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
     });
   }, []);
 
+  // Fetch authenticated server journal logs (prewarming once while hidden, polling while focused).
   const journal = useServerJournal({
     active: isScreenFocused,
 
@@ -168,6 +216,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
 
   const isFilterSettling = searchInput !== search;
 
+  // Combine broker server rows with local order latency telemetry for the current account.
   const reconciledLogs = useMemo(
     () => (isAuthenticated
       ? mergeTerminalTradeJournalLogs(journal.serverLogs, latencySamples, sessionScope)
@@ -186,6 +235,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
     nowMs: Date.now(),
   })), [journal.responseMatchesRequest, logMode, logType, reconciledLogs, search, timeRange]);
 
+  // Compute the headline "Last trade latency" readout, keeping the most recent value across refreshes.
   const latestTradeLatencyInfo = useMemo(() => {
     if (!isAuthenticated) return { latencyMs: undefined, text: '—' };
     const prevRetained = retainedLatencyRef.current.scope === sessionScope
@@ -206,6 +256,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
     return resolved;
   }, [isAuthenticated, latencySamples, reconciledLogs, sessionScope]);
 
+  // Build stable unique row keys so scrolling and incremental updates reuse list cells cleanly.
   const rowKeys = useMemo(() => journalRowKeys(filteredLogs), [filteredLogs]);
   const keyByRow = useMemo(() => {
     const map = new Map<JournalLogEntry, string>();
@@ -213,6 +264,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
     return map;
   }, [filteredLogs, rowKeys]);
 
+  // Derive button enablement and error visibility from the current fetch and filter state.
   const ownsCurrentRequest = journal.scopeHasLoaded && journal.responseMatchesRequest && !isFilterSettling;
   const scopeFetchError = isFilterSettling ? null : journal.scopeFetchError;
   const busy = isFilterSettling || journal.isLoading || journal.isRefreshing;
@@ -226,14 +278,17 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
     setCopyStatus('idle');
   }, [logMode, logType, search, searchInput, sessionScope, timeRange]);
 
+  // Cancel any pending copy-status reset timer if the panel unmounts.
   useEffect(() => () => {
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
   }, []);
 
+  // Stop the pull-to-refresh spinner once the background journal refresh finishes.
   useEffect(() => {
     if (!journal.isRefreshing) setIsPullRefreshing(false);
   }, [journal.isRefreshing]);
 
+  // Jumps the log table to its newest edge without animation so incoming rows stay visible.
   const scrollJournalListToNewest = useCallback((newestAtTop = true) => {
     if (newestAtTop) {
       listRef.current?.scrollToOffset({ offset: 0, animated: false });
@@ -249,6 +304,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
     }
   }, [autoScroll, filteredLogs, scrollJournalListToNewest]);
 
+  // Intercept Android hardware back button while the row-detail sheet is open so it closes the sheet first.
   useEffect(() => {
     if (!isScreenFocused || !detailRow) return undefined;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -259,16 +315,19 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
     return () => subscription.remove();
   }, [detailRow, isScreenFocused]);
 
+  // Close the row-detail sheet automatically if the user navigates away from the Journal screen.
   useEffect(() => {
     if (!isScreenFocused) setDetailRow(null);
   }, [isScreenFocused]);
 
+  // Enables auto-follow when the user is near the top of the table, and pauses it when scrolled down.
   const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset } = event.nativeEvent;
     const nearTop = contentOffset.y < AUTO_FOLLOW_THRESHOLD_PX;
     setAutoScroll((current) => (current === nearTop ? current : nearTop));
   }, []);
 
+  // Exports all currently filtered journal rows as tab-separated text via the native share sheet.
   const handleCopy = useCallback(() => {
     if (!canCopy) return;
     const sequence = ++copySequenceRef.current;
@@ -301,12 +360,14 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
       .catch(() => finish('error'));
   }, [canCopy, filteredLogs, t]);
 
+  // Triggers a manual server journal refresh when the user pulls down on the log table.
   const handlePullRefresh = useCallback(() => {
     if (!canRefresh) return;
     setIsPullRefreshing(true);
     journal.manualRefresh();
   }, [canRefresh, journal]);
 
+  // Renders one fixed-height monospace log row with Time, Code, Type, Source, Latency, and Message columns.
   const renderRow = useCallback(({ item }: { item: JournalLogEntry }) => {
     const tone = journalTypeTone(item);
     const toneColor = tone === 'strong' ? palette.typeStrong : tone === 'faint' ? palette.typeFaint : palette.typeMuted;
@@ -337,22 +398,26 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
     );
   }, [palette, rowHeight, styles]);
 
+  // Precomputes fixed row offsets so the virtualized list can jump to top or scroll quickly without measuring.
   const getItemLayout = useCallback((_: ArrayLike<JournalLogEntry> | null | undefined, index: number) => ({
     length: rowHeight,
     offset: rowHeight * index,
     index,
   }), [rowHeight]);
 
+  // Resolves the precomputed stable key for each rendered journal log item.
   const keyExtractor = useCallback(
     (item: JournalLogEntry, index: number) => keyByRow.get(item) ?? String(index),
     [keyByRow],
   );
 
+  // Formatted toolbar labels for record count, latest order latency, refresh state, and copy state.
   const recordsLabel = `${countJournalRecords(filteredLogs)} ${t('records')}`;
   const latencySummaryLabel = `${t('Last trade latency')}: ${latestTradeLatencyInfo.text}`;
   const refreshLabel = journal.isLoading ? t('Loading…') : journal.isRefreshing ? t('Refreshing…') : t('Refresh');
   const copyLabel = copyStatus === 'copied' ? t('Copied') : copyStatus === 'error' ? t('Failed') : t('Copy');
 
+  // Shared strip showing record count, last trade latency, and Refresh button (inline on tablets, second row on phones).
   const telemetryAndRefreshGroup = (
     <>
       <Text numberOfLines={1} style={styles.recordsText}>{recordsLabel}</Text>
@@ -376,6 +441,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
     </>
   );
 
+  // Top filter toolbar: time-range chips, Copy/Filters buttons, collapsible Type/Mode/Search drawer, and error banner.
   const toolbar = (
     <View style={styles.toolbar}>
       <View style={styles.toolbarPrimaryRow}>
@@ -385,6 +451,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
           keyboardShouldPersistTaps="always"
           contentContainerStyle={styles.primaryControlsContent}
         >
+          {/* Quick time-window selector chips (e.g. All, 1h, 6h, 24h) */}
           <View style={styles.rangeGroup}>
             {TIME_RANGES.map((range) => {
               const selected = range.hours === timeRange;
@@ -406,6 +473,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
 
           <View style={styles.verticalDivider} />
 
+          {/* Export filtered logs as tab-separated text */}
           <Pressable
             style={[
               styles.toolButton,
@@ -434,6 +502,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
             </Text>
           </Pressable>
 
+          {/* Toggle button for the expandable Type, Mode, keyword search, and auto-follow panel */}
           <Pressable
             style={[styles.filterToggleBtn, showAdvancedFilters && styles.toolButtonOn]}
             onPress={() => setShowAdvancedFilters((open) => !open)}
@@ -458,6 +527,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
         </View>
       ) : null}
 
+      {/* Expandable advanced filter controls for log type, mode, message search, and auto-follow */}
       {showAdvancedFilters ? (
         <View style={styles.filterPanel}>
           <Text style={styles.fieldLabel}>{t('Type').toUpperCase()}</Text>
@@ -528,6 +598,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
         </View>
       ) : null}
 
+      {/* Non-blocking warning strip shown when a background refresh fails but cached rows are still visible */}
       {isAuthenticated && journal.scopeHasLoaded && scopeFetchError ? (
         <View style={styles.banner} accessibilityLiveRegion="polite">
           <Text style={styles.bannerText}>{t('Refresh failed. Showing the latest response for this account.')}</Text>
@@ -539,6 +610,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
     </View>
   );
 
+  // Sticky uppercase column header row aligned with every virtualized log row below it.
   const tableHeader = (
     <View style={styles.tableHead}>
       {[
@@ -556,6 +628,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
     </View>
   );
 
+  // Choose the main body state: signed-out prompt, initial spinner, cold-load error, or scrollable log table.
   let body: React.ReactNode;
   if (!isAuthenticated) {
     body = <Text style={styles.centerText}>{t('Sign in to view the server journal')}</Text>;
@@ -636,6 +709,8 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
       {header}
       {toolbar}
       <View style={styles.body}>{body}</View>
+
+      {/* Slide-up inspector shown when the user taps an individual log row */}
       {detailRow ? (
         <JournalRowDetail row={detailRow} onClose={() => setDetailRow(null)} styles={styles} t={t} bottomInset={bottomInset} />
       ) : null}
@@ -643,6 +718,9 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
   );
 });
 
+// Bottom-sheet inspector opened when a user taps any log row. Displays all
+// structured metadata (timestamp, repeat count, error code, latency, order/
+// position tickets, and selectable full message text).
 function JournalRowDetail({
   row,
   onClose,
@@ -664,6 +742,7 @@ function JournalRowDetail({
     })}`
     : undefined;
 
+  // Ordered label/value pairs rendered in the inspector sheet (undefined optional fields are filtered out).
   const fields: Array<[string, string | undefined]> = [
     ['Time', `${formatJournalTableDateTime(row)} (${formatJournalDateTime(row.datetime)})`],
     ['Repeated', repeatedSince],
@@ -679,6 +758,7 @@ function JournalRowDetail({
 
   return (
     <View style={styles.detailOverlay}>
+      {/* Dimmed backdrop tap closes the row detail inspector */}
       <Pressable style={StyleSheet.absoluteFill} onPress={onClose} latencyLabel="journal.detail.backdrop" activateOnPressIn />
       <ScrollView
         style={styles.detailSheet}
@@ -705,8 +785,11 @@ function JournalRowDetail({
   );
 }
 
+// Builds the complete React Native StyleSheet for `ServerJournalPanel` from a
+// `JournalPalette` color object.
 function createServerJournalStyles(p: JournalPalette) {
   return StyleSheet.create({
+    // --- Root Layout & Primary Toolbar ---
     root: { flex: 1, backgroundColor: p.bg },
     body: { flex: 1 },
     toolbar: {
@@ -765,6 +848,7 @@ function createServerJournalStyles(p: JournalPalette) {
       borderTopColor: p.divider,
     },
 
+    // --- Filter Chips, Telemetry Counters & Action Buttons ---
     chip: {
       paddingHorizontal: 9,
       height: 26,
@@ -836,6 +920,8 @@ function createServerJournalStyles(p: JournalPalette) {
     },
 
     refreshDisabled: { opacity: 0.5 },
+
+    // --- Collapsible Filter Drawer, Search Box & Warning Banner ---
     filterPanel: {
       paddingHorizontal: 10,
       paddingTop: 6,
@@ -892,6 +978,8 @@ function createServerJournalStyles(p: JournalPalette) {
 
     bannerText: { color: p.bannerText, fontSize: 12, flexShrink: 1 },
     underline: { textDecorationLine: 'underline', fontWeight: '600' },
+
+    // --- Monospace Log Table Columns, Rows & Empty/Error States ---
     tableHorizontalScroll: {
       flex: 1,
     },
@@ -960,6 +1048,8 @@ function createServerJournalStyles(p: JournalPalette) {
     retryButton: { marginTop: 4, paddingHorizontal: 14, height: 30, borderRadius: 4, justifyContent: 'center', backgroundColor: p.retryBg },
     retryText: { color: p.retryText, fontSize: 12, fontWeight: '600' },
     emptyText: { color: p.emptyText, fontSize: 12, fontStyle: 'italic', textAlign: 'center', padding: 24 },
+
+    // --- Row Detail Bottom-Sheet Inspector ---
     detailOverlay: { ...StyleSheet.absoluteFillObject, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.45)' },
     detailSheet: {
       backgroundColor: p.toolbarBg,
@@ -983,11 +1073,14 @@ function createServerJournalStyles(p: JournalPalette) {
   });
 }
 
+// Pre-cached default Light and Dark stylesheets for instant theme switches.
 const DARK_JOURNAL_PALETTE = makeJournalPalette(true);
 const LIGHT_JOURNAL_PALETTE = makeJournalPalette(false);
 const DARK_SERVER_JOURNAL_STYLES = createServerJournalStyles(DARK_JOURNAL_PALETTE);
 const LIGHT_SERVER_JOURNAL_STYLES = createServerJournalStyles(LIGHT_JOURNAL_PALETTE);
 
+// Returns the pre-built Light or Dark StyleSheet when using a standard palette
+// so theme switches avoid rebuilding styles unnecessarily.
 function makeStyles(p: JournalPalette) {
   if (p === DARK_JOURNAL_PALETTE) return DARK_SERVER_JOURNAL_STYLES;
   if (p === LIGHT_JOURNAL_PALETTE) return LIGHT_SERVER_JOURNAL_STYLES;

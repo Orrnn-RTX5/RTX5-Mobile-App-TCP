@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/i18n/translations.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit tests for the app's internationalization (i18n) helpers. Verifies
+//   language code validation, English fallback for unknown codes or missing
+//   keys, localized trading UI phrases, built-in vs custom account card names,
+//   and that every supported language has a registered dictionary.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -9,17 +20,20 @@ import {
   translateAccountCardName,
 } from './translations.ts';
 
+// Checks that valid supported language codes pass through unchanged
 test('normalizeLanguageCode keeps supported languages', () => {
   assert.equal(normalizeLanguageCode('es'), 'es');
   assert.equal(normalizeLanguageCode('ar'), 'ar');
   assert.equal(normalizeLanguageCode('bn'), 'bn');
 });
 
+// Checks that unknown or null stored language codes fall back safely to English ("en")
 test('normalizeLanguageCode falls back to English for invalid persisted values', () => {
   assert.equal(normalizeLanguageCode('xx'), 'en');
   assert.equal(normalizeLanguageCode(null), 'en');
 });
 
+// Checks that key trading/auth phrases translate into target languages and fall back to the original key if unmapped
 test('translate returns selected language labels and falls back to English keys', () => {
   assert.equal(translate('Settings', 'es'), 'Ajustes');
   assert.equal(translate('Today', 'es'), 'Hoy');
@@ -49,6 +63,7 @@ test('translate returns selected language labels and falls back to English keys'
   assert.equal(translate('Unmapped runtime label', 'es'), 'Unmapped runtime label');
 });
 
+// Checks that built-in account labels translate while custom user account names stay untouched
 test('translateAccountCardName localizes only built-in account-card names', () => {
   const tBn = (key: string) => translate(key, 'bn');
 
@@ -57,6 +72,7 @@ test('translateAccountCardName localizes only built-in account-card names', () =
   assert.equal(translateAccountCardName('Personal Alpha', tBn), 'Personal Alpha');
 });
 
+// Checks that every language offered in the picker has a dictionary and non-empty core labels
 test('every supported language has a dictionary path for stable selection', () => {
   for (const language of SUPPORTED_LANGUAGES) {
     assert.ok(DICTIONARIES[language.code], `${language.code} dictionary is registered`);

@@ -1,5 +1,41 @@
 #!/usr/bin/env node
 
+/**
+ * FILE: scripts/xprem-update.js
+ *
+ * WHAT THIS SCRIPT DOES (in simple words):
+ *   Publishes Over-The-Air (OTA) JavaScript bundles and assets to our
+ *   self-hosted XPrem OTA server (`otadeploy.yopips.com`) instead of Expo's
+ *   hosted EAS Update service.
+ *   End-to-end flow:
+ *     1. Loads credentials and channel settings from `.env` + `process.env`.
+ *     2. Resolves the current Android/iOS runtime fingerprints plus known live
+ *        production binary fingerprints so existing installed apps get the update.
+ *     3. Runs `expo export`, generates `expoConfig.json`, and converts Windows
+ *        backslashes in `metadata.json` into Unix forward slashes.
+ *     4. Requests presigned upload URLs from XPrem, uploads every bundle/asset
+ *        via multipart PUT with retries and bounded concurrency, marks the
+ *        update live, and pre-warms the server/CDN cache for instant phone downloads.
+ *
+ * HOW TO RUN IT:
+ *   npm run update:xprem -- -m "Fix chart zoom"
+ *   node ./scripts/xprem-update.js --platform android --branch rtx5-production -m "Hotfix"
+ *
+ * KEY CLI FLAGS:
+ *   -m / --message <text>          : release note (defaults to last git commit message).
+ *   --platform <all|android|ios>   : platforms to export and publish (default: `all`).
+ *   --branch <name>                : XPrem release branch (default: `rtx5-production`).
+ *   --output-dir / --outputDir     : local export folder (default: `dist`).
+ *   --runtime-version <hash>       : publish only to a single explicit runtime fingerprint.
+ *   --skip-bundler                 : reuse existing files in `dist/` without re-running `expo export`.
+ *   --upload-rate <number>         : max simultaneous file uploads (default: 6).
+ *
+ * KEY ENVIRONMENT VARIABLES READ:
+ *   - `EOO_TOKEN` (or `RX5_TOKEN`): required bearer token for the XPrem OTA API.
+ *   - `XPREM_APP_ID`, `XPREM_MANIFEST_URL`, `RELEASE_CHANNEL` / `XPREM_CHANNEL`, `XPREM_BRANCH`.
+ *   - `RTX5_FORCE_RUNTIME_VERSION`: optional override targeting a single runtime version.
+ */
+
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -8,6 +44,7 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const projectRoot = path.resolve(__dirname, '..');
 const envFilePath = path.join(projectRoot, '.env');
 
+// Minimal `.env` file parser so this script has zero external dependencies when run standalone.
 const parseEnvFile = (filePath) => {
   if (!fs.existsSync(filePath)) return {};
   const parsed = {};
@@ -30,6 +67,7 @@ const parseEnvFile = (filePath) => {
   return parsed;
 };
 
+// Step 1: Merge `.env` values with shell environment variables (shell env wins) and apply XPrem defaults.
 const dotenvValues = parseEnvFile(envFilePath);
 const env = {
   ...dotenvValues,
@@ -47,7 +85,10 @@ if (!env.EOO_TOKEN) {
   process.exit(1);
 }
 
+// Step 2: Parse optional CLI flags (supporting both `--flag value` and `--flag=value`).
 const args = process.argv.slice(2);
+
+// Looks up the first matching flag from a list of aliases and returns its string value (or null).
 const getFlagValue = (flags) => {
   for (let i = 0; i < args.length; i += 1) {
     for (const flag of flags) {
@@ -57,6 +98,8 @@ const getFlagValue = (flags) => {
   }
   return null;
 };
+
+// Checks whether a boolean switch flag was passed on the command line.
 const hasFlag = (flag) => args.some((arg) => arg === flag || arg.startsWith(`${flag}=`));
 
 const branch = getFlagValue(['--branch']) || env.XPREM_BRANCH || 'rtx5-production';
@@ -66,11 +109,13 @@ const customRuntimeVersion = getFlagValue(['--runtime-version', '--runtimeVersio
 const skipBundler = hasFlag('--skip-bundler');
 const uploadConcurrency = Math.max(1, Number(getFlagValue(['--upload-rate']) || 6));
 
+// Derive the XPrem API base URL by stripping trailing `/manifest` from the manifest URL.
 const manifestUrl = env.XPREM_MANIFEST_URL;
 const serverUrl = manifestUrl.replace(/\/+$/, '').replace(/\/manifest$/, '');
 const appId = env.XPREM_APP_ID;
 const token = env.EOO_TOKEN;
 
+// Runs a git command safely without failing the publish if git metadata is unavailable.
 const safeGit = (gitArgs) => {
   try {
     return execFileSync('git', gitArgs, {
@@ -92,6 +137,7 @@ const message =
 const requestedPlatforms =
   platformArg === 'all' ? ['android', 'ios'] : [platformArg];
 
+// Active production native binary fingerprints still installed on user phones that remain JS-compatible with this bundle.
 const KNOWN_ACTIVE_RUNTIME_VERSIONS = {
   android: [
     'f26fb777d10fde6c32ee156452385d183cf1f880',
@@ -105,6 +151,7 @@ const KNOWN_ACTIVE_RUNTIME_VERSIONS = {
   ],
 };
 
+// Computes the primary native runtime fingerprint for a platform using `expo-updates` (unless overridden).
 const resolveRuntimeVersion = (platform) => {
   if (customRuntimeVersion) return customRuntimeVersion;
   if (env.RTX5_FORCE_RUNTIME_VERSION) return env.RTX5_FORCE_RUNTIME_VERSION;
@@ -128,6 +175,7 @@ const resolveRuntimeVersion = (platform) => {
   return parsed.runtimeVersion;
 };
 
+// Returns all runtime fingerprints to publish to for a platform (current fingerprint + known live binaries, deduplicated).
 const resolveTargetRuntimeVersions = (platform) => {
   const primary = resolveRuntimeVersion(platform);
   if (customRuntimeVersion || env.RTX5_FORCE_RUNTIME_VERSION) {
@@ -137,6 +185,7 @@ const resolveTargetRuntimeVersions = (platform) => {
   return [...new Set([primary, ...known])];
 };
 
+// Fetches the newly published manifest and launch JS bundle right after deploy so XPrem's CDN/compression cache is warm.
 const prewarmManifestAndBundle = async (platform, runtimeVersion) => {
   try {
     const t0 = Date.now();
@@ -154,6 +203,7 @@ const prewarmManifestAndBundle = async (platform, runtimeVersion) => {
       },
     });
     const text = await res.text();
+    // Extract the JSON manifest part from Expo's multipart/mixed response body.
     const match = text.match(/\{"id":"[^"]+"[^\r\n]*/);
     if (!match) return;
     const manifest = JSON.parse(match[0]);
@@ -178,6 +228,7 @@ const prewarmManifestAndBundle = async (platform, runtimeVersion) => {
   }
 };
 
+// Runs `expo export`, saves public `expoConfig.json`, and normalizes Windows paths inside `metadata.json`.
 const exportBundle = () => {
   const distAbs = path.join(projectRoot, outputDir);
   if (!skipBundler) {
@@ -201,6 +252,7 @@ const exportBundle = () => {
     }
   }
 
+  // Export the public resolved Expo config (`expoConfig.json`) that XPrem serves inside the OTA manifest.
   const expoCliPath = require.resolve('expo/bin/cli', { paths: [projectRoot] });
   const publicConfigJson = execFileSync(
     process.execPath,
@@ -240,6 +292,7 @@ const exportBundle = () => {
   return metadata;
 };
 
+// Builds the deduplicated list of relative file paths (metadata, config, JS bundle, and assets) to upload for one platform.
 const collectPlatformFileNames = (metadata, platform) => {
   const seen = new Set(['metadata.json', 'expoConfig.json']);
   const platMeta = metadata.fileMetadata?.[platform];
@@ -255,6 +308,7 @@ const collectPlatformFileNames = (metadata, platform) => {
   return [...seen];
 };
 
+// Uploads a single exported file to XPrem as a raw `multipart/form-data` PUT request with up to 4 attempts and backoff.
 const uploadFileMultipart = async (uploadReq, distAbs) => {
   const localPath = path.join(distAbs, uploadReq.filePath);
   const fileBuffer = await fs.promises.readFile(localPath);
@@ -304,6 +358,7 @@ const uploadFileMultipart = async (uploadReq, distAbs) => {
   }
 };
 
+// Runs an async `worker` over `items` with at most `limit` simultaneous in-flight tasks (a simple worker pool).
 const runWithConcurrency = async (items, limit, worker) => {
   let index = 0;
   const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
@@ -316,6 +371,7 @@ const runWithConcurrency = async (items, limit, worker) => {
   await Promise.all(runners);
 };
 
+// Main publish pipeline: resolve runtimes -> export bundles -> request upload URLs -> upload files -> mark live -> pre-warm.
 const main = async () => {
   console.log('[XPrem OTA] Starting publish:', {
     serverUrl,
@@ -326,6 +382,7 @@ const main = async () => {
     platforms: requestedPlatforms,
   });
 
+  // Step 3: Resolve all target runtime version hashes per requested platform.
   const runtimeListByPlatform = {};
   for (const platform of requestedPlatforms) {
     console.log(`[XPrem OTA] Resolving runtime fingerprints for ${platform}...`);
@@ -333,14 +390,17 @@ const main = async () => {
   }
   console.log('[XPrem OTA] Target runtime versions:', runtimeListByPlatform);
 
+  // Step 4: Export JS bundles and assets once into `dist/` and generate a shared UUID grouping all platform deploys.
   const metadata = exportBundle();
   const distAbs = path.join(projectRoot, outputDir);
   const publishGroupId = crypto.randomUUID();
   const deployedSummary = [];
 
+  // Step 5: For every platform + runtimeVersion pair, upload changed files, activate the release, and pre-warm cache.
   for (const platform of requestedPlatforms) {
     const fileNames = collectPlatformFileNames(metadata, platform);
     for (const runtimeVersion of runtimeListByPlatform[platform]) {
+      // Ask XPrem which files need uploading and get presigned upload endpoints for this updateId.
       const reqUrl = new URL(`${serverUrl}/${appId}/requestUploadUrl/${branch}`);
       reqUrl.searchParams.set('runtimeVersion', runtimeVersion);
       reqUrl.searchParams.set('platform', platform);
@@ -375,10 +435,12 @@ const main = async () => {
         `[XPrem OTA] Uploading ${uploadRequests.length} files for ${platform} (updateId=${updateId})...`,
       );
 
+      // Upload all required files concurrently using the bounded worker pool.
       await runWithConcurrency(uploadRequests, uploadConcurrency, async (item) => {
         await uploadFileMultipart(item, distAbs);
       });
 
+      // Tell XPrem all files finished uploading so it promotes this updateId to live on `branch`.
       const markUrl = new URL(`${serverUrl}/${appId}/markUpdateAsUploaded/${branch}`);
       markUrl.searchParams.set('platform', platform);
       markUrl.searchParams.set('updateId', String(updateId));
@@ -392,6 +454,7 @@ const main = async () => {
         },
       });
 
+      // HTTP 406 means the uploaded bundle is byte-for-byte identical to what is already live on this branch.
       if (markRes.status === 406) {
         console.log(`[XPrem OTA] ${platform} (${runtimeVersion}): identical to active update on branch ${branch} (HTTP 406).`);
         await prewarmManifestAndBundle(platform, runtimeVersion);
@@ -418,10 +481,12 @@ const main = async () => {
     }
   }
 
+  // Step 6: Print the final machine-readable summary of every deployed or identical platform/runtime entry.
   console.log('\n[XPrem OTA] Publish Summary:');
   console.log(JSON.stringify(deployedSummary, null, 2));
 };
 
+// Execute the publish pipeline and exit with code 1 on any unhandled error.
 main().catch((err) => {
   console.error('[XPrem OTA] ❌ Error:', err.message || err);
   process.exit(1);

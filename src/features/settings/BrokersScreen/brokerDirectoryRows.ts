@@ -1,3 +1,23 @@
+// =============================================================================
+// FILE: src/features/settings/BrokersScreen/brokerDirectoryRows.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Turns raw broker directory data from the backend API into clean, ready-to-
+// display row objects shared by both BrokersScreen and BrokersLaunchShell.
+//
+// KEY PARTS:
+// - buildBrokerDirectoryRows: Validates each broker's server URLs and splits
+//   entries into either `selectable: true` (ready to connect) or `selectable:
+//   false` (name shown, connection setup pending), while removing duplicates.
+// - resolveBrokerLogoUrl / normalizeBrokerLogoUrl / buildBrokerDomainLogoUrl:
+//   Finds and upgrades broker logo URLs to HTTPS (keeping localhost HTTP in dev)
+//   or builds a Google favicon URL from the broker's domain as a fallback.
+// - formatBrokerInitials: Builds 2-letter avatar initials (e.g., "BR") when no
+//   logo image is available.
+// - sortBrokerDirectoryRows: Pins featured brokers (like "MetaQuotes Ltd.") to
+//   the top and sorts the rest alphabetically.
+// =============================================================================
+
 import type { BrokerDirectoryEntry, BrokerServer } from '../../../api/broker';
 import {
   PUBLIC_BROKER_DIRECTORY_BASE_URL,
@@ -6,8 +26,10 @@ import {
   resolveBrokerEndpointSet,
 } from '../../../api/brokerRouting';
 
+// Featured broker names always pinned to the top of the directory list.
 const PINNED_BROKER_NAMES = ['MetaQuotes Ltd.'];
 
+// Shared base fields for every row displayed in the Brokers list and launch cover.
 type BrokerDirectoryRowBase = {
   id: string;
   brokerId: string;
@@ -18,6 +40,7 @@ type BrokerDirectoryRowBase = {
   protocol: string;
 };
 
+// A broker row whose connection URLs passed validation and can be tapped to log in.
 export type SelectableBrokerDirectoryRow = BrokerDirectoryRowBase & {
   selectable: true;
   serverUrl: string;
@@ -25,6 +48,7 @@ export type SelectableBrokerDirectoryRow = BrokerDirectoryRowBase & {
   domain: string;
 };
 
+// A broker row whose name is visible in the directory, but connection endpoints are not ready yet.
 export type IdentityOnlyBrokerDirectoryRow = BrokerDirectoryRowBase & {
   selectable: false;
   serverUrl: '';
@@ -39,6 +63,7 @@ export type BrokerDirectoryRow =
   | SelectableBrokerDirectoryRow
   | IdentityOnlyBrokerDirectoryRow;
 
+// Candidate JSON property names where different backend versions may store a broker's logo URL.
 const BROKER_LOGO_KEYS = [
   'logo_url',
   'logoUrl',
@@ -53,6 +78,7 @@ const BROKER_LOGO_KEYS = [
   'brandLogoUrl',
 ] as const;
 
+// Nested sub-objects inside a broker payload that may also hold branding/logo fields.
 const BROKER_LOGO_NESTED_KEYS = [
   'brand',
   'branding',
@@ -60,6 +86,7 @@ const BROKER_LOGO_NESTED_KEYS = [
   'theme',
 ] as const;
 
+// Origin (scheme + host) of the public broker directory, used to resolve relative logo paths like "/logos/x.png".
 const PUBLIC_BROKER_DIRECTORY_ORIGIN = (() => {
   try {
     return new URL(PUBLIC_BROKER_DIRECTORY_BASE_URL).origin;
@@ -68,14 +95,17 @@ const PUBLIC_BROKER_DIRECTORY_ORIGIN = (() => {
   }
 })();
 
+// Safely extracts a trimmed string from an untyped JSON field.
 function getLogoValue(value: unknown) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
+// Type guard narrowing an unknown value to a plain key-value object.
 function asUnknownRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' ? value as Record<string, unknown> : null;
 }
 
+// Extracts a clean lowercase domain or local dev host:port from a broker URL or hostname.
 export function resolveBrokerDomain(value: string): string | undefined {
   const raw = String(value ?? '').trim();
   if (!raw) return undefined;
@@ -94,6 +124,8 @@ export function resolveBrokerDomain(value: string): string | undefined {
   }
 }
 
+// Turns a raw, relative, or protocol-relative logo URL into a usable HTTPS URL
+// (preserving plain HTTP only for local development hosts like localhost).
 export function normalizeBrokerLogoUrl(logoUrl?: string | null) {
   const raw = String(logoUrl ?? '').trim();
   if (!raw) return '';
@@ -128,6 +160,8 @@ export function normalizeBrokerLogoUrl(logoUrl?: string | null) {
   }
 }
 
+// Searches common top-level and nested branding fields on a BrokerServer payload
+// to find the first valid logo URL.
 export function resolveBrokerLogoUrl(broker: BrokerServer) {
   const record = broker as unknown as Record<string, unknown>;
 
@@ -148,6 +182,7 @@ export function resolveBrokerLogoUrl(broker: BrokerServer) {
   return '';
 }
 
+// Builds a fallback 128px favicon URL from a broker's domain name.
 export function buildBrokerDomainLogoUrl(domain?: string) {
   const cleanDomain = String(domain ?? '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
 
@@ -156,6 +191,7 @@ export function buildBrokerDomainLogoUrl(domain?: string) {
     : '';
 }
 
+// Returns up to 2 uppercase initials from a broker name (falling back to "BR").
 export function formatBrokerInitials(name: string) {
   const words = name
     .replace(/\([^)]*\)/g, '')
@@ -167,6 +203,7 @@ export function formatBrokerInitials(name: string) {
   return initials || 'BR';
 }
 
+// Checks whether a server label is just a raw IP address or bare domain/host rather than a friendly name.
 function isRawNetworkEndpoint(value: string) {
   const host = value
     .trim()
@@ -179,6 +216,7 @@ function isRawNetworkEndpoint(value: string) {
   );
 }
 
+// Removes trailing parenthesized IP/port text such as "(192.168.1.1:443)" from server display labels.
 function stripNetworkEndpointSuffix(value: string) {
   return value
     .replace(/\s*\((?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\)\s*/g, '')
@@ -186,6 +224,7 @@ function stripNetworkEndpointSuffix(value: string) {
     .trim();
 }
 
+// Picks the cleanest human-readable server name, falling back to the broker's company name if only a raw host is present.
 function formatVisibleServerName(broker: BrokerServer) {
   const baseName = stripNetworkEndpointSuffix(broker.broker_name?.trim() || broker.broker_id);
   const displayServer = stripNetworkEndpointSuffix(broker.display_server?.trim() || '');
@@ -201,6 +240,7 @@ function formatVisibleServerName(broker: BrokerServer) {
   return server;
 }
 
+// Converts raw directory entries into deduplicated selectable or locked UI rows.
 export function buildBrokerDirectoryRows(
   entries?: readonly BrokerDirectoryEntry[],
 ): BrokerDirectoryRow[] {
@@ -209,6 +249,7 @@ export function buildBrokerDirectoryRows(
   for (const entry of entries ?? []) {
     let row: BrokerDirectoryRow;
 
+    // Approved / v2 entries are validated for complete endpoints before becoming selectable rows.
     if (entry.kind === 'approved' || entry.kind === 'v2_server') {
       const broker = entry.server;
       const resolution = resolveBrokerEndpointSet(broker);
@@ -247,6 +288,7 @@ export function buildBrokerDirectoryRows(
         };
       }
     } else {
+      // Identity-only directory entries show the broker name with a lock icon until configured.
       row = {
         id: `srv-${entry.id || entry.brokerId}`,
         brokerId: entry.brokerId,
@@ -261,6 +303,7 @@ export function buildBrokerDirectoryRows(
       };
     }
 
+    // Deduplicate by lowercase broker ID, preferring a selectable row over an identity-only row.
     const brokerKey = row.brokerId.trim().toLowerCase();
     if (!brokerKey) continue;
     const existing = rowsByBrokerId.get(brokerKey);
@@ -272,6 +315,7 @@ export function buildBrokerDirectoryRows(
   return [...rowsByBrokerId.values()];
 }
 
+// Sorts broker rows alphabetically while keeping pinned brokers (e.g. MetaQuotes Ltd.) first.
 export function sortBrokerDirectoryRows(
   rows: readonly BrokerDirectoryRow[],
 ): BrokerDirectoryRow[] {

@@ -1,3 +1,26 @@
+// =============================================================================
+// FILE: src/features/settings/JournalScreen/types.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Defines all TypeScript types for the personal trade-reflection journal —
+// especially `TradeJournalEntry`, which models everything a trader might record
+// about a trade: basic execution numbers, chart setup, trade management,
+// emotions/discipline, and post-trade lessons.
+//
+// WORDS USED:
+// - TradingSession: global market window (`Asian`, `London`, `New York`,
+//   `Overlap` when London and NY are both open, or `Out of Session`).
+// - Timeframe: chart candle size (`M1` = 1 minute, `H1` = 1 hour, `D1` = 1 day,
+//   `W1` = 1 week).
+// - Lot size: trade volume unit; Pips: small unit of currency price change.
+// - Final R-multiple (`finalRMultiple`): trade profit or loss expressed as a
+//   multiple of the initial risk (e.g. `+2.5` means +2.5R win, `-1.0` means
+//   full stop-loss hit).
+// - Max drawdown during trade: the deepest unrealized loss the trade dipped to
+//   before closing.
+// =============================================================================
+
+// Allowed market window, asset class, direction, strategy, chart timeframe, and outcome union types.
 export type TradingSession = 'Asian' | 'London' | 'New York' | 'Overlap' | 'Out of Session';
 
 export type MarketType = 'Forex' | 'Gold/Metals' | 'Crypto' | 'Indices' | 'Stocks';
@@ -20,6 +43,7 @@ export type Emotion = 'Calm' | 'Fear' | 'Greed' | 'FOMO' | 'Revenge' | 'Overconf
 
 export type TradeResult = 'Win' | 'Loss' | 'Breakeven' | 'Open';
 
+// Full journal record combining broker execution prices, chart setup, trade management, psychology, and lessons.
 export interface TradeJournalEntry {
   id: string;
   createdAt: string; 

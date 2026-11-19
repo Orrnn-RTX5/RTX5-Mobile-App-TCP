@@ -1,9 +1,22 @@
+// =============================================================================
+// FILE: src/features/auth/data/phoneCountryData.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Static alphabetical lookup table of countries and territories with their
+// 2-letter ISO code, English name, and international phone dialing prefixes
+// (for example US -> "+1", IN -> "+91"). Used by `phoneCountries.ts` to power
+// the searchable country-code picker on the Demo Account registration form.
+//
+// NOTE: Territories with an empty `dialCodes` list (such as Antarctica) appear
+// in the directory but are automatically disabled in the phone picker.
+// =============================================================================
 // Country names and calling codes adapted from react-native-country-picker-modal.
 // Source: https://raw.githubusercontent.com/xcarpentier/react-native-country-picker-modal/3fb3d10750a05184714541f16ef7334b83512bfe/src/assets/data/countries-emoji.json
 // See phoneCountryData.LICENSE.txt for the upstream license.
 // Assigned country calling codes verified against Google libphonenumber metadata.
 // Source: https://raw.githubusercontent.com/google/libphonenumber/d347e5d04397c99fe018636eac2f363a27af71c2/resources/PhoneNumberMetadata.xml
 export const PHONE_COUNTRY_DATA: readonly Readonly<{ code: string; name: string; dialCodes: readonly string[] }>[] = [
+  // --- Countries A - C ---
   {"code":"AF","name":"Afghanistan","dialCodes":["+93"]},
   {"code":"AX","name":"Åland Islands","dialCodes":["+358"]},
   {"code":"AL","name":"Albania","dialCodes":["+355"]},
@@ -63,6 +76,8 @@ export const PHONE_COUNTRY_DATA: readonly Readonly<{ code: string; name: string;
   {"code":"CW","name":"Curaçao","dialCodes":["+599","+5999"]},
   {"code":"CY","name":"Cyprus","dialCodes":["+357"]},
   {"code":"CZ","name":"Czechia","dialCodes":["+420"]},
+
+  // --- Countries D - G ---
   {"code":"DK","name":"Denmark","dialCodes":["+45"]},
   {"code":"DJ","name":"Djibouti","dialCodes":["+253"]},
   {"code":"DM","name":"Dominica","dialCodes":["+1","+1767"]},
@@ -100,6 +115,8 @@ export const PHONE_COUNTRY_DATA: readonly Readonly<{ code: string; name: string;
   {"code":"GN","name":"Guinea","dialCodes":["+224"]},
   {"code":"GW","name":"Guinea-Bissau","dialCodes":["+245"]},
   {"code":"GY","name":"Guyana","dialCodes":["+592"]},
+
+  // --- Countries H - L ---
   {"code":"HT","name":"Haiti","dialCodes":["+509"]},
   {"code":"HM","name":"Heard Island and McDonald Islands","dialCodes":[]},
   {"code":"HN","name":"Honduras","dialCodes":["+504"]},
@@ -134,6 +151,8 @@ export const PHONE_COUNTRY_DATA: readonly Readonly<{ code: string; name: string;
   {"code":"LI","name":"Liechtenstein","dialCodes":["+423"]},
   {"code":"LT","name":"Lithuania","dialCodes":["+370"]},
   {"code":"LU","name":"Luxembourg","dialCodes":["+352"]},
+
+  // --- Countries M - P ---
   {"code":"MO","name":"Macau","dialCodes":["+853"]},
   {"code":"MK","name":"Macedonia","dialCodes":["+389"]},
   {"code":"MG","name":"Madagascar","dialCodes":["+261"]},
@@ -184,6 +203,8 @@ export const PHONE_COUNTRY_DATA: readonly Readonly<{ code: string; name: string;
   {"code":"PL","name":"Poland","dialCodes":["+48"]},
   {"code":"PT","name":"Portugal","dialCodes":["+351"]},
   {"code":"PR","name":"Puerto Rico","dialCodes":["+1","+1787","+1939"]},
+
+  // --- Countries Q - S ---
   {"code":"QA","name":"Qatar","dialCodes":["+974"]},
   {"code":"CG","name":"Republic of the Congo","dialCodes":["+242"]},
   {"code":"RE","name":"Réunion","dialCodes":["+262"]},
@@ -223,6 +244,8 @@ export const PHONE_COUNTRY_DATA: readonly Readonly<{ code: string; name: string;
   {"code":"SE","name":"Sweden","dialCodes":["+46"]},
   {"code":"CH","name":"Switzerland","dialCodes":["+41"]},
   {"code":"SY","name":"Syria","dialCodes":["+963"]},
+
+  // --- Countries T - Z ---
   {"code":"TW","name":"Taiwan","dialCodes":["+886"]},
   {"code":"TJ","name":"Tajikistan","dialCodes":["+992"]},
   {"code":"TZ","name":"Tanzania","dialCodes":["+255"]},

@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/features/trade/tradeQueryInvalidationIsolationSource.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Source-contract test protecting account cache isolation after trade
+//   actions (place, close, bulk close, modify). Verifies that completed trades
+//   only refresh cached queries for the exact broker/account session where the
+//   trade started, and that Modify Position routes through its safe coordinator.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -8,6 +19,7 @@ const readTradeSource = (name: string) => readFileSync(
   'utf8',
 );
 
+// Checks that all trade completion paths verify session provenance before refreshing cache roots and isolate unsupported Close By
 test('trade completions invalidate only their captured broker/account/epoch namespace', () => {
   const files = [
     'OrderTicketScreen.tsx',

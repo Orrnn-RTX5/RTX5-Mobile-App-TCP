@@ -19,9 +19,6 @@
 //   transactions for the active session.
 // ============================================================================
 
-/**
- * Core module: positions.ts
- */
 
 // Import TanStack Query hooks for queries, mutations, and cache invalidation.
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';

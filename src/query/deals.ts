@@ -18,8 +18,6 @@
 import { getChartDealsRefreshFrom, mergeChartDealHistory } from './chartDealRefresh';
 
 /**
- * Core module: deals.ts
- *
  * Contains:
  *  - useAccountDealsQuery  — deal history via GET /api/v2/account/deals
  *                            (JWT-resolved account, from/to date range)

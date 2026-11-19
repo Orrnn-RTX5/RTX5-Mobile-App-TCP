@@ -1,14 +1,25 @@
+// =============================================================================
+// FILE: src/features/settings/JournalScreen/components/JournalTabs.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Renders a 3-button segmented tab bar (`Journal`, `Analytics`, `Review`) for
+// switching between views of the personal trade-reflection journal, with a blue
+// gradient highlight behind whichever tab is currently active.
+// =============================================================================
+
 import { FastPressable as Pressable } from '../../../../ui/components/FastPressable';
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 
+// Props for controlling the active journal section tab and dark/light styling.
 interface JournalTabsProps {
   activeTab: 'Journal' | 'Analytics' | 'Review';
   setActiveTab: (tab: 'Journal' | 'Analytics' | 'Review') => void;
   isDark: boolean;
 }
 
+// Three-way segmented tab strip highlighting the selected section with a blue gradient pill.
 export function JournalTabs({ activeTab, setActiveTab, isDark }: JournalTabsProps) {
   const tabs = ['Journal', 'Analytics', 'Review'] as const;
 
@@ -23,6 +34,7 @@ export function JournalTabs({ activeTab, setActiveTab, isDark }: JournalTabsProp
             style={styles.tabBtn} 
             onPress={() => setActiveTab(tab)}
           >
+            {/* Gradient fill displayed only behind the currently selected tab */}
             {isActive && (
               <LinearGradient
                 colors={isDark ? ['#007ACC', '#005999'] : ['#007ACC', '#005999']}
@@ -44,6 +56,7 @@ export function JournalTabs({ activeTab, setActiveTab, isDark }: JournalTabsProp
   );
 }
 
+// Container track and individual tab pill typography styles.
 const styles = StyleSheet.create({
   container: {
     flexDirection: 'row',

@@ -1,3 +1,15 @@
+// ============================================================================
+// FILE: tests/candle-engine/tick-aggregation.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit tests for building candlestick bars from individual live price ticks.
+//   Checks timestamp normalization (seconds vs milliseconds), price field
+//   priority (price > bid > ask > mid > last), rejecting bad/wrong-symbol
+//   ticks, expanding High/Low wicks, bucket rollover, stale tick guards, and
+//   handling 10,000-bar workloads accurately.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -24,6 +36,7 @@ const normalizeRequiredTick = (raw: unknown, timeframe = 'M1'): NormalizedLiveTi
   return tick;
 };
 
+// Checks that tick timestamps in either Unix seconds or milliseconds map to the exact same candle bucket
 test('live tick normalization accepts seconds and milliseconds without changing the bucket', () => {
   const secondsTick = normalizeRequiredTick({ symbol: 'EURUSD', timestamp: base + 10, price: 109 });
   const millisecondsTick = normalizeRequiredTick({ symbol: 'EURUSD', timestamp: (base + 10) * 1000, price: 109 });
@@ -36,6 +49,7 @@ test('live tick normalization accepts seconds and milliseconds without changing 
   assert.equal(normalizeTimestampToSeconds((base + 10) * 1000), base + 10);
 });
 
+// Checks that consecutive ticks using mixed second/millisecond units line up on adjacent buckets with no gap
 test('timestamp unit normalization does not create false gaps', () => {
   const oneMinute = 60;
   const first = normalizeRequiredTick({ symbol: 'EURUSD', timestamp: base, price: 100 });
@@ -44,6 +58,7 @@ test('timestamp unit normalization does not create false gaps', () => {
   assert.deepEqual([first.bucketTime, second.bucketTime], [base, base + oneMinute]);
 });
 
+// Checks that malformed timestamps or missing/non-finite prices return null instead of inventing values
 test('live tick normalization rejects invalid timestamp and missing price without inventing a price', () => {
   assert.equal(normalizeLiveTick({ symbol: 'EURUSD', timestamp: 'bad-date', price: 109 }, 'M1'), null);
   assert.equal(normalizeLiveTick({ symbol: 'EURUSD', timestamp: null, price: 109 }, 'M1'), null);
@@ -53,6 +68,7 @@ test('live tick normalization rejects invalid timestamp and missing price withou
   assert.equal(normalizeLiveTick({ symbol: 'EURUSD', timestamp: base + 10, price: Number.POSITIVE_INFINITY }, 'M1'), null);
 });
 
+// Checks deterministic field precedence when selecting a tick's price: price -> bid -> ask -> mid -> last
 test('live tick price is taken only from supported backend fields in deterministic priority', () => {
   assert.equal(normalizeRequiredTick({ symbol: 'EURUSD', timestamp: base + 10, price: 109, bid: 108 })?.field, 'price');
   assert.equal(normalizeRequiredTick({ symbol: 'EURUSD', timestamp: base + 10, bid: 108, ask: 109 })?.field, 'bid');
@@ -61,6 +77,7 @@ test('live tick price is taken only from supported backend fields in determinist
   assert.equal(normalizeRequiredTick({ symbol: 'EURUSD', timestamp: base + 10, last: 108.4 })?.field, 'last');
 });
 
+// Checks that ticks belonging to a different symbol or timeframe are dropped cleanly
 test('wrong symbol and wrong timeframe live ticks are ignored during normalization', () => {
   assert.equal(
     normalizeLiveTick({ symbol: 'GBPUSD', timeframe: 'M1', timestamp: base + 10, price: 109 }, 'M1', {
@@ -79,6 +96,7 @@ test('wrong symbol and wrong timeframe live ticks are ignored during normalizati
   );
 });
 
+// Checks that the first tick in an empty bucket initializes Open, High, Low, and Close to that tick's price
 test('first tick in bucket creates a valid OHLC candle', () => {
   const map = createCandleMap();
   const result = aggregateTickToCandleMap(map, normalizeRequiredTick({ symbol: 'EURUSD', timestamp: base + 10, price: 109 }), {
@@ -97,6 +115,7 @@ test('first tick in bucket creates a valid OHLC candle', () => {
   });
 });
 
+// Checks that later ticks in the same minute update High, Low, and Close while keeping the original Open
 test('same bucket ticks update high low and close while preserving open', () => {
   const map = createCandleMap([
     makeCandle(base, {
@@ -129,6 +148,7 @@ test('same bucket ticks update high low and close while preserving open', () => 
   ]);
 });
 
+// Checks that a tick at second 59 stays in the current bar while a tick at second 60 opens the next bar
 test('boundary tick exactly at new bucket starts a new candle', () => {
   const map = createCandleMap([
     makeCandle(base, {
@@ -157,6 +177,7 @@ test('boundary tick exactly at new bucket starts a new candle', () => {
   assertNoDuplicateCandleTimes(materializeCandleMap(map));
 });
 
+// Checks that an older out-of-order tick is flagged stale and cannot overwrite a newer tick's candle
 test('out of order tick handling is deterministic and does not mutate newer candle state', () => {
   const map = createCandleMap();
 
@@ -185,6 +206,7 @@ test('out of order tick handling is deterministic and does not mutate newer cand
   ]);
 });
 
+// Checks that a late tick landing inside an older historical gap is ignored instead of inventing a fake bar
 test('older tick in a missing historical bucket is ignored instead of creating a late artificial candle', () => {
   const map = createCandleMap([
     makeCandle(base, { open: 100, high: 110, low: 95, close: 105 }),
@@ -202,6 +224,7 @@ test('older tick in a missing historical bucket is ignored instead of creating a
   assert.deepEqual(materializeCandleMap(map).map((candle) => candle.time), [base, base + 120]);
 });
 
+// Checks that a tick inside a bucket protected by closed REST history cutoff is ignored
 test('tick at the closed history cutoff is ignored', () => {
   const map = createCandleMap([
     makeCandle(base, { open: 100, high: 110, low: 95, close: 105 }),
@@ -220,6 +243,7 @@ test('tick at the closed history cutoff is ignored', () => {
   ]);
 });
 
+// Checks that mid-minute spike and dip prices stay recorded in High/Low wicks even when price returns to Open
 test('wick high and low are preserved through tick aggregation and chart adapter conversion', () => {
   const map = createCandleMap();
   aggregateTickToCandleMap(map, normalizeRequiredTick({ symbol: 'EURUSD', timestamp: base + 1, price: 100 }), {
@@ -264,6 +288,7 @@ test('wick high and low are preserved through tick aggregation and chart adapter
   ]);
 });
 
+// Checks that aggregating 10,000 sequential minute ticks produces an accurate, valid full series
 test('large tick aggregation uses indexed candle map and keeps exact output stable', () => {
   const map = createCandleMap();
   const count = 10_000;

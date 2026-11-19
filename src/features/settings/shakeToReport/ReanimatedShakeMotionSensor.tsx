@@ -1,3 +1,13 @@
+// =============================================================================
+// FILE: src/features/settings/shakeToReport/ReanimatedShakeMotionSensor.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// A tiny invisible React component that reads the phone's accelerometer every
+// 50ms using React Native Reanimated's `useAnimatedSensor` and forwards each
+// motion reading to JavaScript via `runOnJS(onSample)` for shake detection.
+// Mounting it turns the hardware sensor on; unmounting it turns it off.
+// =============================================================================
+
 import { runOnJS, SensorType, useAnimatedReaction, useAnimatedSensor } from 'react-native-reanimated';
 
 type Props = {

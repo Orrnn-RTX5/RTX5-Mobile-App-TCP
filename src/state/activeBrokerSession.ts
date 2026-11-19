@@ -25,6 +25,14 @@
 //        and `ActiveBrokerSessionOwnerStamp` snapshots and validators so async
 //        REST responses, WebSocket callbacks, and disk cache writes can verify
 //        they still belong to the current session and token generation.
+//
+// WORDS YOU WILL SEE (plain English for new engineers — see JUNIOR_DEVELOPER_GUIDE.md):
+// - Session epoch: a counter (1, 2, 3...) that increases on every login, logout,
+//   or account switch so late responses from an old account get thrown away.
+// - Provenance / Owner stamp: a frozen snapshot of broker, login, epoch, and
+//   token version used to prove a finished request still belongs to this user.
+// - Cache namespace: a unique key per broker + account that isolates caches.
+// - Monotonic: a number that only ever increases and never goes backward.
 // ============================================================================
 
 // Endpoint-set validator that ensures all REST/WS URLs belong to the approved broker `servicesDomain`.

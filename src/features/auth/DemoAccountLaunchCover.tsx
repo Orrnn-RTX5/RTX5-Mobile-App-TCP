@@ -1,3 +1,29 @@
+// =============================================================================
+// FILE: src/features/auth/DemoAccountLaunchCover.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Pre-builds an invisible, display-only copy of the Demo Account signup screen
+// while the app is sitting idle. When the user taps "New Account", the app can
+// flip this pre-built copy to visible in the exact same frame (via native
+// opacity) while the real interactive modal dialog mounts on top — making the
+// screen feel instant instead of taking ~300ms to appear.
+//
+// HOW IT WORKS:
+// - Waits for an idle window after startup (or after a theme/broker change)
+//   before mounting the hidden preview, so it never slows down user taps.
+// - Uses `useDeferredValue` so background broker updates re-render the hidden
+//   copy at low priority.
+// - Registers a native `setNativeProps` toggle with
+//   `demoAccountLaunchCoverController` so showing/hiding skips a React render.
+// - Hides automatically if the auth flow leaves the `'demo'` screen.
+//
+// WORDS USED:
+// - Idle slot (`scheduleIdleWork`): Running low-priority background work only
+//   when the phone isn't busy handling animations or user touches.
+// - `setNativeProps`: Updating a native view's style (like opacity) directly
+//   without waiting for React to re-render the whole component tree.
+// =============================================================================
+
 import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useThemeModeState } from '../../state/themeMode';
@@ -26,6 +52,8 @@ const ignore = () => {};
 // The hidden form re-renders only when the values it shows change.
 const DemoAccountPreview = memo(DemoAccountScreen);
 
+// Props mirrored from the real Demo Account dialog so the pre-built cover
+// looks pixel-identical to the dialog's very first frame.
 export type DemoAccountLaunchCoverProps = Readonly<{
   /** A direct demo entry would open the form (a verified broker is selected). */
   available: boolean;
@@ -204,6 +232,7 @@ export const DemoAccountLaunchCover = memo(function DemoAccountLaunchCover({
   );
 });
 
+// Full-screen overlay positioning for the hidden cover layer.
 const styles = StyleSheet.create({
   // Above every retained root host (the highest is 50). The dialog that
   // replaces the cover is a separate native window and always draws over it.

@@ -1,3 +1,26 @@
+// =============================================================================
+// FILE: src/features/trade/tradeBackendCapabilities.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Single source of truth for checking which trading features are enabled or
+// locked for the currently connected broker (such as pending-order placement,
+// pending-order previews, attaching SL/TP to new market orders, editing SL/TP
+// on existing positions, trailing stops, and revisioned modify safety).
+//
+// WHY THIS EXISTS:
+// Different brokers connected to this white-label app support different backend
+// features. Rather than hardcoding broker IDs inside UI screens, components call
+// descriptive predicate helpers here (like `isExistingPositionModifyBackendLocked`
+// or `isPendingOrderPlacementBackendLocked`) so features fail closed cleanly
+// when unsupported.
+//
+// WORDS USED:
+// - Fail-closed: Defaulting to "locked / disabled" unless the connected broker
+//   explicitly declares support for that capability.
+// - SL/TP protection: Stop Loss and Take Profit price levels attached to orders
+//   or open positions.
+// =============================================================================
+
 import {
   isPendingChartOrderType,
   type ChartOrderType,

@@ -1,3 +1,23 @@
+// =============================================================================
+// FILE: src/domain/candles/series/tickCandleAggregator.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Turns individual raw market price ticks into OHLCV candles. First,
+// `normalizeLiveTick` unwraps raw backend tick objects (which can use different
+// field names like `price`, `bid`, `ask`, `mid`, or `last`) and calculates
+// which timeframe bucket each tick belongs to. Then, `aggregateTickToCandleMap`
+// opens a new forming candle or updates the existing candle's High, Low, Close,
+// and Volume in a timestamp-keyed `Map`.
+//
+// HOW IT PREVENTS BAD CANDLES:
+// - Rejects ticks for a different symbol or timeframe when expected values are
+//   provided.
+// - Ignores ticks at or before `historyCutoffTime` so closed historical bars
+//   never change.
+// - Ignores out-of-order stale ticks and late ticks targeting missing older
+//   buckets behind the current live tail.
+// =============================================================================
+
 import type { Candle, MutableCandle, Timeframe } from '../core/candleTypes';
 import { validateCandle } from '../core/candleValidator';
 import {

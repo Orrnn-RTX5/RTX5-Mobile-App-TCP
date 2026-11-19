@@ -1,3 +1,37 @@
+// =============================================================================
+// FILE: src/features/trade/authFlowState.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Manages the step-by-step authentication flow ("state machine") when a guest
+// user wants to log in, open a demo account, or pick a broker before trading.
+// Screens subscribe to this store to know which auth modal screen to show and
+// whether a login/demo request is still in progress.
+//
+// HOW IT WORKS:
+// - Holds an immutable `state` object (`screen`, selected broker `context`,
+//   optional saved `intent`, `attempt` counter, active `form`, and `error`).
+// - Tracks an `AbortController` so switching brokers, changing forms, or closing
+//   the modal immediately cancels any in-flight login/demo network call.
+// - Coordinates native iOS UIKit route transitions via `deferAuthEntryUntilQuotes`
+//   and `retainAuthEntryHandoff` so modals don't clash with screen replacements.
+// - Remembers a single pending Buy/Sell trade draft (`TradeAuthIntent`) so after
+//   signing in, the app can open that draft ticket once (it NEVER auto-places
+//   or replays an order without the user confirming).
+// - Automatically listens to `subscribePublicBrokerContext` so switching brokers
+//   either advances from `select-broker` to the form or safely cancels the flow.
+//
+// WORDS USED:
+// - State machine: A controlled set of named screens/states (`guest`,
+//   `select-broker`, `choice`, `login`, `demo`, `submitting`, `hydrating`,
+//   `ready`, `recoverable-error`) with strict rules for moving between them.
+// - Hydrating: Loading the newly signed-in account's profile, balance, and open
+//   positions right after authentication succeeds.
+// - Attempt counter: A number incremented on every new step/request so late
+//   network responses from an older attempt can be recognized and ignored.
+// - Trade intent: A saved note of what Buy/Sell ticket the guest tapped before
+//   being asked to sign in.
+// =============================================================================
+
 import { getPublicBrokerContext, subscribePublicBrokerContext, type PublicBrokerContext } from '../../state/publicBrokerContext';
 import { clearPendingTradeAuthIntent, consumePendingTradeAuthIntent, savePendingTradeAuthIntent, type TradeAuthIntent } from './tradeAuthGate';
 

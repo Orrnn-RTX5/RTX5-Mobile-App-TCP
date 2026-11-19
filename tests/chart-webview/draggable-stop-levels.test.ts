@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: tests/chart-webview/draggable-stop-levels.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit and sandbox tests for dragging Stop Loss (SL) and Take Profit (TP)
+//   lines directly on the Chart WebView. Verifies exact ticket hit testing,
+//   priority over right-axis scaling, smooth grab-offset math, preserving local
+//   drag edits over stale refreshes, clean cancellation, and tick rounding.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -23,6 +34,7 @@ function node() {
     removeAttribute: (name: string) => { delete attributes[name]; } };
 }
 
+// Checks that grabbing an explicit SL/TP handle picks that exact ticket even when two levels sit at the same Y coordinate
 test('SL/TP label and axis handles identify the exact ticket even when another level shares its row', () => {
   const first = { dragKey: 'position-stop:sl:81', price: 100 };
   const second = { dragKey: 'position-stop:tp:82', price: 100 };
@@ -37,6 +49,7 @@ test('SL/TP label and axis handles identify the exact ticket even when another l
   assert.equal(resolve({ target: { closest: () => null } }).hit.dragKey, first.dragKey);
 });
 
+// Checks that both labeled handles and bare SL/TP lines start dragging immediately without waiting on a long-press timer
 test('explicit handles and bare executed SL/TP lines both drag immediately via direct manipulation', () => {
   let starts = 0;
   let hold: (() => void) | undefined;
@@ -57,6 +70,7 @@ test('explicit handles and bare executed SL/TP lines both drag immediately via d
   assert.equal(starts, 5);
 });
 
+// Checks that touches on the right price axis zoom the scale unless the user explicitly grabbed a stop handle
 test('price-axis touches choose scaling except when the trader explicitly grabs a stop handle', () => {
   const actions: string[] = [];
   let handle = false;
@@ -76,6 +90,7 @@ test('price-axis touches choose scaling except when the trader explicitly grabs 
   assert.deepEqual(actions, ['axis-scale', 'stop-drag']);
 });
 
+// Checks that grabbing slightly above or below a stop line preserves that finger offset during drag, release, and off-pane moves
 test('grabbing above or below the line preserves its price offset through movement and release', () => {
   const context: any = {
     activeTradeLineDrag: { pointerOffsetY: 12, priceScaleRangeLock: { from: 100, to: 200 } },
@@ -94,6 +109,7 @@ test('grabbing above or below the line preserves its price offset through moveme
   assert.ok(Math.abs(resolve({ y: 122 }, drag) - 90) < 1e-10, 'off-pane dragging uses the same offset and locked price projection');
 });
 
+// Checks that actively dragged SL/TP lines keep their new dragged price over incoming stale payloads without altering sibling lines
 test('SL and TP prices update locally and survive older native payloads without changing peer levels', () => {
   for (const dragKey of ['sl', 'tp', 'position-stop:sl:81', 'position-stop:tp:81']) {
     const peer = { dragKey: 'position-stop:tp:82', price: 120 };
@@ -119,6 +135,7 @@ test('SL and TP prices update locally and survive older native payloads without 
   }
 });
 
+// Checks that draggable stop handles expose accessibility labels and strip drag attributes once a line becomes non-draggable
 test('stop handles refresh their labels and remove drag ownership when permissions disappear', () => {
   const runtime = runInNewContext(`${priceFunctions}
     ${declaration('configureTradeStopDragHandle', 'node,line')}
@@ -136,6 +153,7 @@ test('stop handles refresh their labels and remove drag ownership when permissio
   }
 });
 
+// Checks that cancelling a drag snaps the line back to startPrice, restores touch interactions, and never emits a commit event
 test('cancelling either a draft or executed stop restores its starting price and never sends an end intent', () => {
   for (const dragKey of ['sl', 'tp', 'position-stop:sl:81', 'position-stop:tp:81']) {
     const messages: any[] = []; const prices: number[] = []; let resumed = 0;
@@ -160,6 +178,7 @@ test('cancelling either a draft or executed stop restores its starting price and
   }
 });
 
+// Checks that drag lifecycle messages include exact position ID, shared requestId, level role, and active chart context
 test('draft and position drag messages carry the current chart context and exact position identity', () => {
   const messages: any[] = [];
   const control = { sessionScope: 'account-A', dataContextSig: 'EURUSD:M1', positionId: '81', positionKey: 'exact', chartGeneration: 2 };
@@ -176,6 +195,7 @@ test('draft and position drag messages carry the current chart context and exact
   assert.equal(messages[2].dataContextSig, 'EURUSD:M1'); assert.equal(messages[2].phase, 'cancel');
 });
 
+// Checks that native draft SL/TP handlers round dragged prices to valid broker tick increments and ignore NaN values
 test('native draft state follows move and cancel events using broker tick rounding', () => {
   const source = ts.createSourceFile('chart.tsx', readFileSync('src/features/chart/ChartScreen.native.tsx', 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const callbacks: Record<string, string> = {};

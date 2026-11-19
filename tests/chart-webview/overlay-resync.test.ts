@@ -1,3 +1,15 @@
+// ============================================================================
+// FILE: tests/chart-webview/overlay-resync.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Sandbox and source-contract tests for chart trade overlays (open position
+//   lines, SL/TP lines, entry markers, and live price line). Checks pausing
+//   background clocks when hidden, recreating overlays after full reloads,
+//   hiding duplicate native axis badges, clearing empty payloads, and skipping
+//   recreation while the user is actively dragging a stop line.
+// ============================================================================
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runInNewContext } from 'node:vm';
@@ -10,6 +22,7 @@ import {
 
 const source = readChartScreenSource();
 
+// Checks that overlay resync and countdown timers stay stopped when hidden/backgrounded and resume once when visible
 test('retained chart clocks stop while hidden and resume once without losing overlay repair', () => {
   const intervals = new Map<number, () => void>();
   const timeouts = new Map<number, () => void>();
@@ -81,6 +94,7 @@ test('retained chart clocks stop while hidden and resume once without losing ove
   assert.equal(intervals.size + timeouts.size, 0, 'a hidden native tab stays paused even when the document is visible');
 });
 
+// Checks that updateChartData clears stale line refs and rebuilds overlay lines and markers after setData
 test('setData full reload clears and recreates overlay price lines and markers', () => {
   const body = extractFunctionBody(source, 'updateChartData');
 
@@ -105,6 +119,7 @@ test('setData full reload clears and recreates overlay price lines and markers',
   );
 });
 
+// Checks that applyOverlayPayload removes all existing price lines and resets drag lookup tables before painting new lines
 test('applyOverlayPayload always starts from a clean slate before creating lines', () => {
   const body = extractFunctionBody(source, 'applyOverlayPayload');
   const clearBody = extractFunctionBody(source, 'clearOverlayPriceLines');
@@ -115,6 +130,7 @@ test('applyOverlayPayload always starts from a clean slate before creating lines
   assertSourceContains(clearBody, /_overlayPriceLinesByDragKey = Object\.create\(null\)/, 'clear must reset drag-key lookup');
 });
 
+// Checks that native library price lines keep axisLabelVisible=false so custom right-axis pills stay uncluttered
 test('overlay price lines do not paint filled right-axis price labels', () => {
   const body = extractFunctionBody(source, 'applyOverlayPayload');
 
@@ -122,6 +138,7 @@ test('overlay price lines do not paint filled right-axis price labels', () => {
   assert.doesNotMatch(body, /axisLabelVisible: axisLabelVisible/, 'overlay price lines must not opt back into native axis badges');
 });
 
+// Checks that the live market line hides built-in axis labels, follows bull/bear candle color, and omits legacy Ask lines
 test('market price lines do not render native right-axis price badges', () => {
   const optionsBody = extractFunctionBody(source, 'makeMarketPriceLineOptions');
   const setLiveBody = extractFunctionBody(source, 'setLivePriceLine');
@@ -136,6 +153,7 @@ test('market price lines do not render native right-axis price badges', () => {
   assert.doesNotMatch(refreshBody, /renderMarketPriceBadges\(layer\)/, 'DOM refresh must not render filled native market price badges');
 });
 
+// Checks that a thin live-price extension line bridges cleanly across the right price scale column
 test('market price lines extend over the right price scale without filled badges', () => {
   const extensionBody = extractFunctionBody(source, 'renderMarketPriceScaleExtension');
   const extensionsBody = extractFunctionBody(source, 'renderMarketPriceScaleExtensions');
@@ -172,6 +190,7 @@ test('market price lines extend over the right price scale without filled badges
   );
 });
 
+// Checks that passing an empty overlay payload immediately removes all old price lines, DOM labels, boxes, and markers
 test('empty overlay payload clears old price lines, labels, values, and markers immediately', () => {
   const body = extractFunctionBody(source, 'applyOverlayPayload');
   const setChartOverlaysBody = extractFunctionBody(source, 'setChartOverlays');
@@ -187,6 +206,7 @@ test('empty overlay payload clears old price lines, labels, values, and markers 
   assertSourceContains(setChartOverlaysBody, /postWebViewOverlayLog\('setChartOverlays received'/, 'WebView must log received overlay payloads');
 });
 
+// Checks that overlays injected before chart init recover via init replay, periodic native resync, and WebView self-repair
 test('overlay injection before series exists self-heals through init, native resync, and WebView resync', () => {
   assertSourceContains(
     extractFunctionBody(source, '_doInitChart'),
@@ -213,6 +233,7 @@ test('overlay injection before series exists self-heals through init, native res
   );
 });
 
+// Checks that receiving CHART_READY immediately pushes the latest overlays and live Bid line to the new chart
 test('CHART_READY immediately pushes latest overlays and the live price line', () => {
   assertSourceContains(
     source,
@@ -221,6 +242,7 @@ test('CHART_READY immediately pushes latest overlays and the live price line', (
   );
 });
 
+// Checks that incoming overlay updates skip rebuilding price lines while the user is actively dragging a stop line
 test('dragging SL/TP line suppresses overlay recreation until drag finishes', () => {
   assertSourceContains(
     extractFunctionBody(source, 'setChartOverlays'),

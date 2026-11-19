@@ -11,10 +11,28 @@ const BRIDGE_MARKER = 'rtx5-binary-tcp-bridge';
 
 function withBridgeManifestAttributes(config) {
   return withAndroidManifest(config, async modConfig => {
-    const mainApplication = modConfig.modResults.manifest.application?.[0];
+    const manifest = modConfig.modResults.manifest;
+    manifest.$ = manifest.$ || {};
+    manifest.$['xmlns:tools'] = manifest.$['xmlns:tools'] || 'http://schemas.android.com/tools';
+    manifest['uses-permission'] = manifest['uses-permission'] || [];
+    const hasActivityRecognitionRemoval = manifest['uses-permission'].some(
+      p => p?.$?.['android:name'] === 'android.permission.ACTIVITY_RECOGNITION' && p?.$?.['tools:node'] === 'remove',
+    );
+    if (!hasActivityRecognitionRemoval) {
+      manifest['uses-permission'] = manifest['uses-permission'].filter(
+        p => p?.$?.['android:name'] !== 'android.permission.ACTIVITY_RECOGNITION',
+      );
+      manifest['uses-permission'].unshift({
+        $: {
+          'android:name': 'android.permission.ACTIVITY_RECOGNITION',
+          'tools:node': 'remove',
+        },
+      });
+    }
+    const mainApplication = manifest.application?.[0];
     if (mainApplication) {
       mainApplication.$ = mainApplication.$ || {};
-      mainApplication.$['android:extractNativeLibs'] = 'true';
+      mainApplication.$['android:extractNativeLibs'] = 'false';
       mainApplication.$['android:usesCleartextTraffic'] = 'true';
     }
     return modConfig;
@@ -30,7 +48,7 @@ function withBridgeJniLibsCopy(config) {
       const srcRoot = path.join(projectRoot, 'native', 'jniLibs');
       const dstRoot = path.join(platformProjectRoot, 'app', 'src', 'main', 'jniLibs');
 
-      for (const abi of ['arm64-v8a', 'x86_64']) {
+      for (const abi of ['arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86']) {
         const srcFile = path.join(srcRoot, abi, 'librtx5tcp.so');
         const dstDir = path.join(dstRoot, abi);
         const dstFile = path.join(dstDir, 'librtx5tcp.so');
@@ -53,7 +71,8 @@ function withBridgeJniLibsCopy(config) {
       if (fs.existsSync(gradlePropsPath)) {
         const gradleProps = fs
           .readFileSync(gradlePropsPath, 'utf8')
-          .replace(/reactNativeArchitectures=.*/g, 'reactNativeArchitectures=arm64-v8a,x86_64')
+          .replace(/reactNativeArchitectures=.*/g, 'reactNativeArchitectures=armeabi-v7a,arm64-v8a,x86,x86_64')
+          .replace(/expo\.useLegacyPackaging=.*/g, 'expo.useLegacyPackaging=false')
           .replace(/org\.gradle\.jvmargs=.*/g, 'org.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m -Djava.net.preferIPv4Stack=true');
         fs.writeFileSync(gradlePropsPath, gradleProps, 'utf8');
       }

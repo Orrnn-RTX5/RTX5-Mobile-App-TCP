@@ -1,14 +1,26 @@
+// ============================================================================
+// FILE: src/domain/symbols.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit tests for normalizing trading instrument symbol names (like EURUSD or
+//   BTCUSD.pro) and identifying crypto pairs. Ensures broker suffixes are kept
+//   intact so distinct broker variants never collide in quote or chart caches.
+// ============================================================================
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { isCryptoSymbol, normalizeQuoteSymbolKey, normalizeSymbol } from './symbols';
 
+// Check that quote lookup keys uppercase symbols and remove slashes while keeping broker suffixes
 test('normalizeQuoteSymbolKey preserves broker feed suffixes for live quote matching', () => {
   assert.equal(normalizeQuoteSymbolKey('eurusd.x1782'), 'EURUSD.X1782');
   assert.equal(normalizeQuoteSymbolKey(' GBP/USD_pro '), 'GBPUSD_PRO');
   assert.equal(normalizeQuoteSymbolKey('BTCUSD.P'), 'BTCUSD.P');
 });
 
+// Check that standard FX, metal, and crypto symbols normalize cleanly to uppercase without slashes
 test('normalizeSymbol keeps live backend symbols unchanged', () => {
   assert.equal(normalizeSymbol('GBPUSD'), 'GBPUSD');
   assert.equal(normalizeSymbol('btcusd'), 'BTCUSD');
@@ -16,6 +28,7 @@ test('normalizeSymbol keeps live backend symbols unchanged', () => {
   assert.equal(normalizeSymbol('GBP/USD'), 'GBPUSD');
 });
 
+// Check that broker-specific suffixes remain unique so different contract variants do not merge
 test('normalizeSymbol preserves broker suffixes as exact instrument identity', () => {
   assert.equal(normalizeSymbol('BTCUSDm'), 'BTCUSDM');
   assert.equal(normalizeSymbol('xauusdm'), 'XAUUSDM');
@@ -35,6 +48,7 @@ test('normalizeSymbol preserves broker suffixes as exact instrument identity', (
   );
 });
 
+// Check that crypto detection handles broker suffixes while returning false for gold and forex
 test('isCryptoSymbol recognizes crypto pairs with broker suffixes', () => {
   assert.equal(isCryptoSymbol('BTCUSD'), true);
   assert.equal(isCryptoSymbol('btcusdm'), true);

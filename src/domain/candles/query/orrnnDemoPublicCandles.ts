@@ -1,3 +1,19 @@
+// =============================================================================
+// FILE: src/domain/candles/query/orrnnDemoPublicCandles.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Defines the TanStack Query configuration (cache keys, REST fetcher, retry
+// schedule, and staleness/retention rules) for fetching public (guest) chart
+// candle histories. Keeps previously visited symbol charts in memory for the
+// whole app session (`gcTime: Infinity`) so switching back to a chart is fast.
+//
+// WORDS USED:
+// - `staleTime` (30s): How long cached candles are considered fresh before a
+//   background refresh runs.
+// - `gcTime` (Infinity): How long unused cached queries stay in memory before
+//   garbage collection removes them.
+// =============================================================================
+
 import { queryOptions } from '@tanstack/react-query';
 import {
   getOrrnnDemoPublicCandles,
@@ -27,6 +43,8 @@ export type OrrnnDemoPublicCandleSelection = Readonly<{
   timeframe: string;
 }>;
 
+// Validates and normalizes a symbol/timeframe pair against what the public
+// candle API supports; returns `null` for unsupported timeframes.
 export const resolveOrrnnDemoPublicCandleSelection = (
   symbol: string,
   timeframe: string,
@@ -60,6 +78,8 @@ export const getOrrnnDemoPublicCandleQueryKey = (
   );
 };
 
+// Fetches public historical candles over HTTP and normalizes them into the
+// app's standard `CandleParams` format tagged with `source: 'rest'`.
 export const fetchOrrnnDemoPublicCandleSeries = async (
   symbol: string,
   timeframe: string,
@@ -84,6 +104,8 @@ export const fetchOrrnnDemoPublicCandleSeries = async (
   ).map((candle) => ({ ...candle, source: 'rest' as const }));
 };
 
+// Builds the TanStack Query options object shared by `useOrrnnDemoPublicCandles`
+// and any chart prefetchers so both read/write the exact same cache entry.
 export const getOrrnnDemoPublicCandleQueryOptions = (
   symbol: string,
   timeframe: string,

@@ -1,3 +1,29 @@
+// =============================================================================
+// FILE: src/features/settings/registerLaunchController.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Coordinates the instant "launch cover" (RegisterLaunchHost) when a user taps
+// "Open a demo account" from Broker Detail. It tracks whether the preview is
+// visible, whether navigation has started, whether the destination route has
+// mounted, and whether the user tapped Back mid-transition.
+//
+// HOW IT WORKS:
+// - Keeps one shared controller on `globalThis` with an immutable snapshot
+//   compatible with React's useSyncExternalStore.
+// - Calls the host's visual applier synchronously on show/hide, warms up the
+//   Demo Account form module (`warmDemoAccountForm`), and automatically clears
+//   the cover after 5 seconds if navigation never completes.
+// - `requestBack` returns one of five clear actions (`cancel`, `pop`, `wait`,
+//   `handled`, `stale`) so RegisterLaunchHost knows whether to simply hide the
+//   cover or pop a committed route safely.
+//
+// WORDS USED:
+// - Revision: A counter bumped on every open/close so delayed callbacks from an
+//   earlier tap are safely ignored.
+// - Visual applier: A callback from RegisterLaunchHost that updates native view
+//   visibility immediately via setNativeProps.
+// =============================================================================
+
 import { scheduleAfterVisualFrames } from '../../utils/afterVisualFrame';
 
 /**
@@ -9,6 +35,7 @@ import { scheduleAfterVisualFrames } from '../../utils/afterVisualFrame';
 import type { BrokerDetailLaunchSelection } from './brokerDetailLaunchController';
 import { warmDemoAccountForm } from './registerScreenPreload';
 
+// Immutable state snapshot consumed by the root launch host and unit tests.
 export type RegisterLaunchSnapshot = Readonly<{
   visible: boolean;
   navigationStarted: boolean;
@@ -20,6 +47,7 @@ export type RegisterLaunchSnapshot = Readonly<{
   revision: number;
 }>;
 
+// Outcome codes for back requests, route-mount notifications, and direct native visibility updates.
 export type RegisterLaunchBackResult = 'cancel' | 'wait' | 'pop' | 'handled' | 'stale';
 
 export type RegisterLaunchMountResult = 'mounted' | 'back-requested' | 'stale';
@@ -38,9 +66,11 @@ export type RegisterLaunchController = Readonly<{
   registerVisualApplier: (applier: RegisterLaunchVisualApplier) => () => void;
 }>;
 
+// Safety auto-hide timeout (5s) and schema version guard for hot-reload singleton reuse.
 const REGISTER_LAUNCH_FALLBACK_MS = 5_000;
 const REGISTER_LAUNCH_CONTROLLER_VERSION = 2;
 
+// Helper creating a frozen snapshot object so React external-store comparisons stay predictable.
 const createSnapshot = (
   visible: boolean,
   navigationStarted: boolean,
@@ -57,12 +87,14 @@ const createSnapshot = (
   revision,
 });
 
+// Factory creating an isolated RegisterLaunchController instance (also used in unit tests).
 export function createRegisterLaunchController(): RegisterLaunchController {
   const listeners = new Set<() => void>();
   let visualApplier: RegisterLaunchVisualApplier | null = null;
   let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
   let snapshot = createSnapshot(false, false, false, false, null, 0);
 
+  // Cancels any pending safety timeout before starting a new transition or hiding the cover.
   const clearFallbackTimer = () => {
     if (fallbackTimer) {
       clearTimeout(fallbackTimer);
@@ -70,11 +102,13 @@ export function createRegisterLaunchController(): RegisterLaunchController {
     }
   };
 
+  // Commits a new frozen snapshot and alerts every subscribed React listener.
   const publish = (nextSnapshot: RegisterLaunchSnapshot) => {
     snapshot = nextSnapshot;
     listeners.forEach((listener) => listener());
   };
 
+  // Hides the native cover immediately and increments the revision to invalidate stale callbacks.
   const hideCurrent = () => {
     clearFallbackTimer();
     visualApplier?.(false);
@@ -103,6 +137,7 @@ export function createRegisterLaunchController(): RegisterLaunchController {
       return () => listeners.delete(listener);
     },
 
+    // Reveals the preview cover immediately, bumps the revision, and arms the 5s safety auto-hide timer.
     show: (selection) => {
       clearFallbackTimer();
       const revision = snapshot.revision + 1;
@@ -123,6 +158,7 @@ export function createRegisterLaunchController(): RegisterLaunchController {
       return revision;
     },
 
+    // Hides the cover only if no revision filter was given or the given revision is still current.
     hide: (revision) => {
       if (revision !== undefined && snapshot.revision !== revision) {
         return false;
@@ -133,6 +169,7 @@ export function createRegisterLaunchController(): RegisterLaunchController {
 
     isVisible: () => snapshot.visible,
 
+    // Marks the real registration route as mounted and tells callers if the user already pressed Back.
     markRouteMounted: (revision) => {
       if (!snapshot.visible || snapshot.revision !== revision) {
         return 'stale';
@@ -153,6 +190,7 @@ export function createRegisterLaunchController(): RegisterLaunchController {
       return snapshot.backRequested ? 'back-requested' : 'mounted';
     },
 
+    // Decides how a Back press during transition should behave: cancel before push, pop now, or wait for commit.
     requestBack: (revision) => {
       if (!snapshot.visible || snapshot.revision !== revision) {
         return 'stale';
@@ -178,6 +216,7 @@ export function createRegisterLaunchController(): RegisterLaunchController {
       return snapshot.routeMounted ? 'pop' : 'wait';
     },
 
+    // Transitions the active launch into the navigating state once (rejecting duplicate or stale pushes).
     startNavigation: (revision) => {
       if (
         !snapshot.visible
@@ -199,6 +238,7 @@ export function createRegisterLaunchController(): RegisterLaunchController {
       return true;
     },
 
+    // Connects the host layer's direct native visibility callback and immediately syncs current visibility.
     registerVisualApplier: (applier) => {
       visualApplier = applier;
       applier(snapshot.visible);
@@ -212,6 +252,7 @@ export function createRegisterLaunchController(): RegisterLaunchController {
   });
 }
 
+// Reuse a single process-wide controller across Fast Refresh reloads when the controller schema matches.
 type RegisterLaunchControllerGlobal = typeof globalThis & {
   __rtx5RegisterLaunchController?: RegisterLaunchController;
   __rtx5RegisterLaunchControllerVersion?: number;
@@ -232,6 +273,7 @@ export const registerLaunchController =
 controllerGlobal.__rtx5RegisterLaunchController = registerLaunchController;
 controllerGlobal.__rtx5RegisterLaunchControllerVersion = REGISTER_LAUNCH_CONTROLLER_VERSION;
 
+// Preloads the Demo Account form bundle and immediately reveals the launch cover for the chosen broker.
 export function showRegisterLaunch(selection: BrokerDetailLaunchSelection) {
   // Kick the Demo form module while the retained shell paints so register-entry
   // can mount immediately when the module is already warm.
@@ -239,6 +281,7 @@ export function showRegisterLaunch(selection: BrokerDetailLaunchSelection) {
   return registerLaunchController.show(selection);
 }
 
+// Convenience wrappers delegating directly to the shared singleton controller.
 export function hideRegisterLaunch(revision?: number) {
   return registerLaunchController.hide(revision);
 }
@@ -251,6 +294,7 @@ export function requestRegisterLaunchBack(revision: number) {
   return registerLaunchController.requestBack(revision);
 }
 
+// Waits for the cover to paint, then runs the Expo Router push only if this revision is still current.
 export function scheduleRegisterLaunchNavigation(
   revision: number,
   action: () => void,

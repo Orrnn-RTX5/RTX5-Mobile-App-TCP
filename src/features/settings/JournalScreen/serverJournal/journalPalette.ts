@@ -1,3 +1,13 @@
+// =============================================================================
+// FILE: src/features/settings/JournalScreen/serverJournal/journalPalette.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Defines the exact Light and Dark color palettes (`JournalPalette`) used by
+// `ServerJournalPanel` (toolbar, chips, table headers, row text, error codes,
+// search input, refresh button, and retry banners) to match the WebTerminal's
+// Journal tab appearance.
+// =============================================================================
+
 import { GDark, GLight } from '../../../../ui/theme/glass';
 
 /**
@@ -45,6 +55,7 @@ export type JournalPalette = {
   emptyText: string;
 };
 
+// Dark theme token table matching the WebTerminal server journal skin.
 const DARK: JournalPalette = {
   bg: '#131316',
   rowPressed: '#202126',
@@ -86,6 +97,7 @@ const DARK: JournalPalette = {
   emptyText: '#52525b',
 };
 
+// Light theme token table pairing crisp zinc neutrals with purple active accents.
 const LIGHT: JournalPalette = {
   bg: '#ffffff',
   rowPressed: '#f4f4f5',
@@ -127,4 +139,5 @@ const LIGHT: JournalPalette = {
   emptyText: '#71717a',
 };
 
+// Returns the dark or light journal color table matching the active app theme.
 export const makeJournalPalette = (isDark: boolean): JournalPalette => (isDark ? DARK : LIGHT);

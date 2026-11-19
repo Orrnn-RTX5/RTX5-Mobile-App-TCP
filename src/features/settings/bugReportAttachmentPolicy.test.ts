@@ -1,7 +1,19 @@
+// ============================================================================
+// FILE: src/features/settings/bugReportAttachmentPolicy.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Security and privacy unit tests for bug-report attachments. Checks image
+//   sniffing by raw file magic bytes (ignoring fake filenames), validating
+//   plain UTF-8 text logs, and scrubbing passwords, tokens, cookies, and
+//   local storage dumps before logs can be uploaded.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { inspectBugReportFile, isPlainTextBytes, scrubBugReportLog } from './bugReportAttachmentPolicy';
 
+// Verify binary header inspection accepts PNG/JPEG/WEBP/HEIC images and rejects GIF, PDF, SVG, and ZIP
 test('file inspection recognizes supported image signatures and HEIC independently of extensions', () => {
   const png = new Uint8Array(24); png.set([137, 80, 78, 71, 13, 10, 26, 10]);
   assert.equal(inspectBugReportFile(png), 'image/png');
@@ -11,11 +23,13 @@ test('file inspection recognizes supported image signatures and HEIC independent
   for (const data of ['GIF89a', '%PDF-1.4', '<svg/>', 'PK\x03\x04', 'not an image']) assert.equal(inspectBugReportFile(new TextEncoder().encode(data)), undefined);
 });
 
+// Verify plain-text checks allow valid multilingual UTF-8 logs while blocking empty, binary, or SVG/PDF files
 test('plain-text detection accepts UTF-8 logs and rejects empty, binary, malformed UTF-8 and disguised SVG/PDF', () => {
   assert.equal(isPlainTextBytes(new TextEncoder().encode('日本語 log\nconnected\t12:30')), true);
   for (const bytes of [new Uint8Array(), new Uint8Array([0, 32]), new Uint8Array([192, 128]), new Uint8Array([237, 160, 128]), new Uint8Array([244, 144, 128, 128]), new TextEncoder().encode('%PDF-1.4'), new TextEncoder().encode('<svg>image</svg>')]) assert.equal(isPlainTextBytes(bytes), false);
 });
 
+// Verify log scrubbing preserves normal debug lines while removing passwords, bearer tokens, JWTs, and secrets
 test('reviewed log copy strips secrets, authorization, cookies, keys, storage and known session credentials', () => {
   const input = 'chart froze\npassword=secret\nAuthorization: Bearer abc\nCookie: session=x\napi_key=key\nrefreshToken=rotating\nraw current-session-secret here\neyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdef\nreconnected';
   const clean = scrubBugReportLog(input, ['current-session-secret']);
@@ -23,6 +37,7 @@ test('reviewed log copy strips secrets, authorization, cookies, keys, storage an
   for (const secret of ['secret', 'Bearer abc', 'session=x', 'api_key=key', 'rotating', 'contents=private', 'eyJhbG']) assert.equal(clean.includes(secret), false);
 });
 
+// Verify entire multi-line local storage JSON dumps are replaced with a single redaction placeholder
 test('multiline storage dumps are excluded in full, including unlabeled secrets on following lines', () => {
   assert.equal(scrubBugReportLog('AsyncStorage dump\n{\n"unlabeled": "sensitive-storage-value"\n}'), '[REDACTED STORAGE DUMP]');
 });

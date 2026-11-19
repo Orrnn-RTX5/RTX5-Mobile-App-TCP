@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/features/trade/tradeBulkActionSheetSource.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Source-contract test for the Positions bulk-close action sheet launched
+//   from the Trade screen header. Checks that it opens instantaneously via
+//   the shared plain slide-up sheet, uses neutral theme icon colors, and lists
+//   only the five standard bulk-close options (no hardcoded symbol rows).
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -9,6 +20,7 @@ const readTradeScreenSource = () =>
 const readTradeSummarySource = () =>
   readFileSync(resolve(process.cwd(), 'src/features/trade/TradeScreen/SummaryHeader.tsx'), 'utf8');
 
+// Checks that the Trade bulk launcher uses the shared instant sheet configuration, theme colors, and fixed 5 options
 test('trade bulk launcher opens through the shared Quotes-style action sheet path', () => {
   const source = readTradeScreenSource();
   const summarySource = readTradeSummarySource();

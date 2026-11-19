@@ -29,6 +29,13 @@
 //     `usePositionsState`, and `useUserPreferences` so the Trade header,
 //     Dashboard, Quotes, Chart, Order Ticket, and History screens render populated
 //     account and market data immediately.
+//
+// WORDS YOU WILL SEE (plain English for new engineers — see JUNIOR_DEVELOPER_GUIDE.md):
+// - Bootstrap / Hydration: the initial batch of data loads right after sign-in
+//   so every tab has real account balances, positions, symbols, and prices.
+// - Provenance: the session ID tag checked before saving any snapshot so an old
+//   account's slow response can never overwrite a newly switched account.
+// - Deduplication: letting two callers share one already-running bootstrap call.
 // =============================================================================
 
 // Main authenticated REST client, stale-session error class, and typed JSON response wrapper.

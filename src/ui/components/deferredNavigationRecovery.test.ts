@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/ui/components/deferredNavigationRecovery.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Regression tests for screens that wait a frame before mounting heavy
+//   content during navigation transitions. Confirms that if an animation frame
+//   is dropped, fallback timing still marks routes ready or delivers chart
+//   launch updates, and unmounting cancels all pending callbacks cleanly.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -19,6 +30,7 @@ const evaluate = (source: string, context: Record<string, unknown>) => runInNewC
   compilerOptions: { target: ts.ScriptTarget.ES2020 },
 }).outputText, context);
 
+// Checks that deferred route content still becomes ready when a paint frame is lost, and never flips after unmount
 test('deferred route mount becomes ready after an interrupted paint and cancels on unmount', async () => {
   const originalFrame = globalThis.requestAnimationFrame;
   const frames: FrameRequestCallback[] = [];
@@ -61,6 +73,7 @@ test('deferred route mount becomes ready after an interrupted paint and cancels 
   }
 });
 
+// Checks that coalesced Chart launch updates deliver once even without a frame callback and stop cleanly on dispose
 test('Chart launch focus subscription recovers once and cancels its pending delivery', async () => {
   const originalFrame = globalThis.requestAnimationFrame;
   const frames: FrameRequestCallback[] = [];

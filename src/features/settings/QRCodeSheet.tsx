@@ -1,3 +1,12 @@
+// =============================================================================
+// FILE: src/features/settings/QRCodeSheet.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Displays a bottom sheet with a scannable QR code so a trader can quickly
+// connect their active account on another phone or tablet, along with a clear
+// security reminder that the QR code includes the account password.
+// =============================================================================
+
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 
 /**

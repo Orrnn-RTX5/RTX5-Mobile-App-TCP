@@ -45,6 +45,11 @@ coverage/**
 *.tsbuildinfo
 
 *.log
+*.apk
+*.aab
+*.ipa
+native/host-bridge/
+native/host-bridge/**
 .DS_Store
 Thumbs.db
 .gemini_*.png

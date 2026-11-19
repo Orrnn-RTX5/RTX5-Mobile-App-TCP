@@ -1,3 +1,27 @@
+// =============================================================================
+// FILE: src/features/settings/InterfaceScreen.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Displays the Settings -> Language Preference screen where users pick the
+// app's interface language from the list of supported languages.
+//
+// HOW IT WORKS:
+// - Uses an optimistic two-step update: when you tap a language, the checkmark
+//   moves immediately via local state (`visualLanguage`), and then the global
+//   Zustand language store (`useUserPreferences.setLanguage`) is updated after
+//   that frame so app-wide translation re-renders never freeze the tap.
+// - Pre-warms the language list inside the retained sidebar host so opening
+//   Language Preference from Settings displays a finished list immediately.
+// - Flushes any pending language save on unmount so navigating away quickly
+//   never loses your choice.
+//
+// WORDS USED:
+// - Optimistic update: Updating the visible checkmark right away on tap while
+//   finishing the heavier app-wide state save on the next frame.
+// - Retained host: Keeping this screen mounted behind Settings so navigating
+//   into it is instant.
+// =============================================================================
+
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 
 /**
@@ -55,6 +79,7 @@ type LanguageRowProps = {
   onSelect: (code: LanguageCode) => void;
 };
 
+// Memoized row for a single selectable language (native name, English name, and checkmark).
 const LanguageRow = memo(function LanguageRow({
   code,
   nativeName,
@@ -93,6 +118,7 @@ const LanguageRow = memo(function LanguageRow({
   && prev.code === next.code
 ));
 
+// Main Language Preference view shared by both the Expo Router screen and the retained host.
 export const InterfaceScreenInner = memo(function InterfaceScreenInner({
   isScreenFocused,
 }: {
@@ -228,6 +254,7 @@ export const InterfaceScreenInner = memo(function InterfaceScreenInner({
 
 const INTERFACE_STYLES_CACHE = new Map<string, ReturnType<typeof buildInterfaceStyles>>();
 
+// Returns cached light/dark styles keyed by theme and top safe-area inset.
 function makeStyles(T: ThemeColors, isDark: boolean, safeTop: number) {
   if ((isDark && T === GDark) || (!isDark && T === GLight)) {
     const key = `${isDark ? 'dark' : 'light'}:${safeTop}`;

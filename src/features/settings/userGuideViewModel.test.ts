@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/features/settings/userGuideViewModel.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit and source-contract tests for the in-app RTX5 User Guide screen.
+//   Verifies branding accuracy (RTX5, not MetaTrader), section order and
+//   bullet counts, summary metrics, key disclaimer copy, and dark/light theme
+//   layout styling.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -9,6 +20,7 @@ import {
   buildGuideSummary,
 } from './userGuideViewModel';
 
+// Check that intro copy brands the app as RTX5 Mobile App and never references MetaTrader
 test('user guide intro is RTX5-specific and does not mention MetaTrader', () => {
   const intro = `${GUIDE_MANUAL_INTRO.title} ${GUIDE_MANUAL_INTRO.subtitle} ${GUIDE_MANUAL_INTRO.body}`;
 
@@ -16,6 +28,7 @@ test('user guide intro is RTX5-specific and does not mention MetaTrader', () => 
   assert.doesNotMatch(intro, /MetaTrader/i);
 });
 
+// Check that all 8 manual sections appear in the intended app order with unique IDs and at least 3 bullets each
 test('user guide sections cover actual RTX5 mobile app surfaces in order', () => {
   assert.deepEqual(GUIDE_MANUAL_SECTIONS.map((section) => section.id), [
     'quotes',
@@ -32,6 +45,7 @@ test('user guide sections cover actual RTX5 mobile app surfaces in order', () =>
   assert.equal(GUIDE_MANUAL_SECTIONS.every((section) => section.bullets.length >= 3), true);
 });
 
+// Check that the summary helper accurately counts sections, total bullets, and local-storage badge text
 test('user guide summary derives manual section counts', () => {
   const summary = buildGuideSummary(GUIDE_MANUAL_SECTIONS);
 
@@ -40,6 +54,7 @@ test('user guide summary derives manual section counts', () => {
   assert.equal(summary.localStateLabel, 'Device local');
 });
 
+// Check that guide text covers watchlists, local persistence, one-click trading, OTA channels, and risk disclaimer
 test('user guide copy reinforces local persistence and release boundaries', () => {
   const copy = GUIDE_MANUAL_SECTIONS
     .flatMap((section) => [section.title, section.summary, ...section.bullets])
@@ -52,6 +67,7 @@ test('user guide copy reinforces local persistence and release boundaries', () =
   assert.match(GUIDE_FOOTER_NOTE, /not trading advice/i);
 });
 
+// Verify the UserGuideScreen component and stylesheet use the compact mobile layout with dark-theme support
 test('user guide screen uses the simple about-flow mobile manual layout', () => {
   const screenSource = readFileSync(resolve(process.cwd(), 'src/features/settings/UserGuideScreen.tsx'), 'utf8');
   const styleSource = readFileSync(resolve(process.cwd(), 'src/features/settings/UserGuideScreen.styles.ts'), 'utf8');

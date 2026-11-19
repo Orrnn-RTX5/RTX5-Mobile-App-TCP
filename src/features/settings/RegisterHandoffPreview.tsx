@@ -1,3 +1,18 @@
+// =============================================================================
+// FILE: src/features/settings/RegisterHandoffPreview.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Draws a fast, static look-alike preview of the "Demo Account" registration
+// form (First name, Last name, Email, Phone, Country, Investor/Master password
+// boxes, Currency, Leverage, Initial balance, Origin broker, Terms checkbox,
+// and disabled Register button).
+//
+// WHY IT EXISTS:
+// RegisterLaunchHost displays this lightweight shell immediately when a user
+// taps "Open a demo account" so the screen appears in 1 frame with no blank
+// flash while the real interactive registration route loads underneath.
+// =============================================================================
+
 import { Ionicons } from '@expo/vector-icons';
 import Svg, { Path } from 'react-native-svg';
 import React from 'react';
@@ -19,8 +34,10 @@ import {
   ORRNN_DEMO_ORIGIN_BROKER_LABEL,
 } from '../../api/publicDemo';
 
+// Light-mode canvas tint matching the real registration screen background.
 const REGISTER_HANDOFF_LIGHT_BACKGROUND = '#F2F4F8';
 
+// Optional back-press callback and tap latency telemetry label for the preview header.
 type RegisterHandoffPreviewProps = {
   onBack?: (event: GestureResponderEvent) => void;
   backLatencyLabel?: string;
@@ -38,11 +55,14 @@ export const RegisterHandoffPreview = React.memo(function RegisterHandoffPreview
   const T = useTheme();
   const insets = useSafeAreaInsets();
   const isDark = themeMode === 'dark';
+
+  // Memoize preview styles against theme colors and top safe-area inset.
   const styles = React.useMemo(() => makeStyles(T, isDark, insets.top), [T, isDark, insets.top]);
   const iconColor = isDark ? T.textSub : T.textMuted;
 
   return (
     <View style={styles.bg}>
+      {/* Top navigation header with immediate back button and centered title */}
       <View style={styles.headerRow}>
         <Pressable
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
@@ -65,6 +85,7 @@ export const RegisterHandoffPreview = React.memo(function RegisterHandoffPreview
         <View style={styles.headerRightSpacer} />
       </View>
 
+      {/* Scrollable non-interactive form skeleton matching the real Demo Account fields */}
       <ScrollView
         style={styles.container}
         contentContainerStyle={styles.scrollContent}
@@ -73,6 +94,7 @@ export const RegisterHandoffPreview = React.memo(function RegisterHandoffPreview
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.formContainer}>
+          {/* Contact identity preview rows: name, email, phone dial code, and country */}
           <PreviewInput
             styles={styles}
             icon="person-outline"
@@ -114,6 +136,8 @@ export const RegisterHandoffPreview = React.memo(function RegisterHandoffPreview
             label={t('Country')}
             value={t('United States')}
           />
+
+          {/* Investor (read-only) and Master (trading) password preview fields */}
           <PasswordPreview
             styles={styles}
             iconColor={iconColor}
@@ -127,6 +151,7 @@ export const RegisterHandoffPreview = React.memo(function RegisterHandoffPreview
             strengthLabel={t('Password strength:')}
           />
 
+          {/* Account parameter rows: currency, leverage, starting balance, and broker info */}
           <View style={styles.twoColumnRow}>
             <View style={styles.twoColumnCell}>
               <ReadonlyPreview
@@ -164,6 +189,7 @@ export const RegisterHandoffPreview = React.memo(function RegisterHandoffPreview
             detailValue={ORRNN_DEMO_ORIGIN_BROKER_LABEL}
           />
 
+          {/* Legal consent preview row and inactive submit button shell */}
           <View style={styles.termsRow}>
             <View style={styles.checkbox} />
             <Text style={styles.termsText}>
@@ -183,6 +209,7 @@ export const RegisterHandoffPreview = React.memo(function RegisterHandoffPreview
   );
 });
 
+// Shared props passed to the small field-preview subcomponents below.
 type PreviewProps = {
   styles: ReturnType<typeof makeStyles>;
   icon: keyof typeof Ionicons.glyphMap;
@@ -193,6 +220,7 @@ type PreviewProps = {
   rightIcon?: keyof typeof Ionicons.glyphMap;
 };
 
+// Static look-alike text input row with a leading icon and placeholder text.
 function PreviewInput({ styles, icon, iconColor, label, value, rightIcon }: PreviewProps) {
   return (
     <View style={styles.inputRow}>
@@ -208,6 +236,7 @@ function PreviewInput({ styles, icon, iconColor, label, value, rightIcon }: Prev
   );
 }
 
+// Static look-alike dropdown row (used for Country and Leverage previews).
 function SelectPreview({ styles, icon, iconColor, label, value }: PreviewProps) {
   return (
     <View style={styles.inputRow}>
@@ -221,6 +250,7 @@ function SelectPreview({ styles, icon, iconColor, label, value }: PreviewProps) 
   );
 }
 
+// Static read-only info row (used for Currency, Initial balance, and Origin broker).
 function ReadonlyPreview({ styles, icon, iconColor, label, value, detailValue }: PreviewProps) {
   return (
     <View style={styles.inputRow}>
@@ -238,6 +268,7 @@ function ReadonlyPreview({ styles, icon, iconColor, label, value, detailValue }:
   );
 }
 
+// Static password input preview with eye icon and 4-bar strength meter.
 function PasswordPreview({
   styles,
   iconColor,
@@ -267,6 +298,7 @@ function PasswordPreview({
   );
 }
 
+// Builds theme-aware styles matching the real Demo Account registration form.
 const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
   const pageBg = isDark ? T.bg : REGISTER_HANDOFF_LIGHT_BACKGROUND;
   const surface = isDark ? T.glass2 : '#FFFFFF';
@@ -277,6 +309,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
   const heroTitleColor = isDark ? '#FFFFFF' : T.text;
 
   return StyleSheet.create({
+    // --- Page Shell & Top Header Bar ---
     bg: {
       flex: 1,
       backgroundColor: pageBg,
@@ -326,6 +359,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       flexShrink: 0,
     },
 
+    // --- Scroll Container & Field Preview Rows ---
     scrollContent: {
       paddingTop: 16,
       paddingBottom: Platform.OS === 'android' ? 220 : 120,
@@ -407,6 +441,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       marginTop: 2,
     },
 
+    // --- Phone Prefix, Password Strength Meter & Two-Column Grid ---
     phoneCodeButton: {
       minWidth: 54,
       height: 36,
@@ -466,6 +501,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       minWidth: 0,
     },
 
+    // --- Terms Consent Row & Disabled Submit Button ---
     termsRow: {
       flexDirection: 'row',
       alignItems: 'flex-start',

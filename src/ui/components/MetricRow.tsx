@@ -10,9 +10,6 @@
 //     `white` text override for dark surfaces.
 // =============================================================================
 
-/**
- * Reusable React Native UI component: MetricRow.
- */
 
 // Import core React Native layout (`View`), text (`Text`), and stylesheet (`StyleSheet`) primitives.
 import { StyleSheet, Text, View } from 'react-native';

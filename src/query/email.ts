@@ -5,9 +5,6 @@
 //          broker session namespace.
 // ============================================================================
 
-/**
- * Core module: email.ts
- */
 
 // Import TanStack Query's `useMutation` hook.
 import { useMutation } from '@tanstack/react-query';

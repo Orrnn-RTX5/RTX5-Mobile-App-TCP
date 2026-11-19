@@ -1,3 +1,12 @@
+// =============================================================================
+// FILE: src/i18n/surfaces/tradeScreensSurface.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Translation strings (across all 15 app languages) for Trade execution screens:
+// Modify Position, Close Position, Close By, Bulk Operations, and One-Click
+// Trading Terms. Merged into the main dictionary by `src/i18n/translations.ts`.
+// =============================================================================
+
 import type { LanguageCode } from '../../state/userPreferences';
 import type { Dictionary } from '../translations';
 

@@ -1,3 +1,18 @@
+// =============================================================================
+// FILE: src/features/settings/SettingsScreen/LogoutConfirmation.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Shows the "Logout" confirmation popup when a user taps Logout in Settings,
+// asking them to confirm before clearing their session and returning to sign-in.
+//
+// HOW IT WORKS:
+// - Uses getLogoutDialogLayout to size the dialog cleanly inside device safe
+//   areas and automatically stacks Cancel / Logout buttons vertically on narrow
+//   screens or large system font scales.
+// - On iOS, waits for UIKit's `onDismiss` callback before invoking `onConfirm`
+//   so the Logout modal finishes closing before the Login modal opens.
+// =============================================================================
+
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { Dimensions, Modal, Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
@@ -8,6 +23,7 @@ import { OVERLAY_MODAL_PROPS } from '../../../ui/overlayModalProps';
 import type { ThemeColors } from '../../../ui/theme/glass';
 import { getLogoutDialogLayout } from './logoutDialogLayout';
 
+// Public logout confirmation popup wrapper that computes safe-area dialog bounds when visible.
 export function LogoutConfirmation({ visible, T, onCancel, onConfirm }: {
   visible: boolean;
   T: ThemeColors;
@@ -19,6 +35,7 @@ export function LogoutConfirmation({ visible, T, onCancel, onConfirm }: {
   if (!visible) return null;
   const screen = Dimensions.get('screen');
 
+  // Remount if screen dimensions or system font scale change while open so dialog bounds stay accurate.
   return <PresentedLogoutConfirmation
     key={`${screen.width}:${screen.height}:${fontScale}`}
     layout={getLogoutDialogLayout(width, height, fontScale, insets)}
@@ -26,6 +43,7 @@ export function LogoutConfirmation({ visible, T, onCancel, onConfirm }: {
   />;
 }
 
+// Inner dialog instance frozen to the viewport layout measured when opened.
 function PresentedLogoutConfirmation({ layout, T, onCancel, onConfirm }: {
   layout: ReturnType<typeof getLogoutDialogLayout>;
   T: ThemeColors;
@@ -41,15 +59,18 @@ function PresentedLogoutConfirmation({ layout, T, onCancel, onConfirm }: {
   const [nativeVisible, setNativeVisible] = useState(true);
   const confirmPhase = useRef<'open' | 'dismissing' | 'complete'>('open');
   const mounted = useRef(true);
+
+  // Track mount status synchronously so delayed native dismissal callbacks never fire after unmount.
   useLayoutEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
 
+  // Confirms logout once: on iOS hides this overlay first so UIKit finishes dismissing before Login opens.
   const handleConfirm = () => {
     if (!mounted.current || confirmPhase.current !== 'open') return;
     if (Platform.OS === 'ios') {
-      // Login presents another native Modal. Keep this component mounted until
+      // Login presents another native overlay. Keep this component mounted until
       // UIKit acknowledges its dismissal, then let the session guard log out.
       confirmPhase.current = 'dismissing';
       setNativeVisible(false);
@@ -60,12 +81,14 @@ function PresentedLogoutConfirmation({ layout, T, onCancel, onConfirm }: {
     onConfirm();
   };
 
+  // Fires on iOS once UIKit finishes closing this overlay, completing the deferred logout handoff.
   const handleDismiss = () => {
     if (!mounted.current || confirmPhase.current !== 'dismissing') return;
     confirmPhase.current = 'complete';
     onConfirm();
   };
 
+  // Dismisses the confirmation popup without signing the user out.
   const handleCancel = () => {
     if (!mounted.current || confirmPhase.current === 'complete') return;
     confirmPhase.current = 'complete';
@@ -82,12 +105,15 @@ function PresentedLogoutConfirmation({ layout, T, onCancel, onConfirm }: {
         paddingLeft: frame.paddingLeft,
         paddingRight: frame.paddingRight,
       }]}>
+        {/* Dimmed backdrop press cancels logout */}
         <FastPressable
           style={StyleSheet.absoluteFillObject}
           onPress={handleCancel}
           accessible={false}
           importantForAccessibility="no"
         />
+
+        {/* Centered confirmation card sized to fit inside safe areas and large font scales */}
         <View
           testID="logout-confirmation-dialog"
           accessibilityViewIsModal
@@ -115,6 +141,7 @@ function PresentedLogoutConfirmation({ layout, T, onCancel, onConfirm }: {
             contentInsetAdjustmentBehavior="never"
             automaticallyAdjustContentInsets={false}
           >
+            {/* Dialog heading, warning message, hairline divider, and Cancel / Logout buttons */}
             <View style={styles.headerRow}>
               <Ionicons name="log-out-outline" size={23} color={T.trading.loss} accessible={false} />
               <Text accessibilityRole="header" style={[styles.title, { color: T.text }]}>{t('Logout')}</Text>
@@ -174,6 +201,7 @@ function PresentedLogoutConfirmation({ layout, T, onCancel, onConfirm }: {
   );
 }
 
+// Overlay backdrop, card container, typography, and stacked/inline button styles.
 const styles = StyleSheet.create({
   overlay: { backgroundColor: 'rgba(0,0,0,0.68)', justifyContent: 'center', alignItems: 'center' },
   dialog: {

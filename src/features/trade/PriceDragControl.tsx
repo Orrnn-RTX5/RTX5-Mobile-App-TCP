@@ -1,20 +1,36 @@
+// =============================================================================
+// FILE: src/features/trade/PriceDragControl.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Wrapper component that lets a user drag vertically on a price control (up to
+// increase, down to decrease) to adjust a draft price in exact broker ticks,
+// and also supports screen-reader `increment`/`decrement` accessibility actions.
+// Dragging only updates the local draft via `onChange`; it never submits orders.
+// =============================================================================
+
 import React, { useMemo, useRef } from 'react';
 import { PanResponder, View, type StyleProp, type ViewStyle } from 'react-native';
 import { priceAfterVerticalDrag } from './priceDrag';
 
+// Props controlling price bounds, tick step size, accessibility metadata, and draft updates.
 type Props = {
   value: number; step: number; decimals: number; min?: number; max?: number;
   enabled?: boolean; label: string; style?: StyleProp<ViewStyle>; children: React.ReactNode;
   getValue?: () => number; onChange: (value: number) => void; onDragStart?: () => void;
 };
 
+// Wraps any child price control so dragging up/down adjusts its draft price in exact broker ticks.
 /** A drag changes only its draft callback. Submission stays on the Place button. */
 export function PriceDragControl(props: Props) {
+  // Store latest props in a ref so the memoized gesture responder always reads fresh bounds/callbacks.
   const latest = useRef(props);
   latest.current = props;
   const drag = useRef<{ value: number; step: number; decimals: number; min?: number; max?: number; last: number } | null>(null);
   const enabled = () => latest.current.enabled !== false && Number.isFinite(latest.current.step) && latest.current.step > 0;
+
+  // Create one stable PanResponder that activates only on clearly vertical drags (>6px vertically).
   const responder = useMemo(() => {
+    // Emits a tick-aligned price update whenever vertical drag crosses into a new tick.
     const move = (dy: number) => {
       const active = drag.current;
       if (!active || !enabled()) return;
@@ -38,6 +54,7 @@ export function PriceDragControl(props: Props) {
     });
   }, []);
 
+  // Attach gesture handlers plus adjustable screen-reader increment/decrement actions.
   return <View style={props.style} {...responder.panHandlers}
     accessibilityRole={props.enabled !== false ? 'adjustable' : undefined} accessibilityLabel={props.label}
     accessibilityHint="Drag up to increase the price or down to decrease it"

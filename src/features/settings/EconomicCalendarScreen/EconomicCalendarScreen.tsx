@@ -1,3 +1,32 @@
+// =============================================================================
+// FILE: src/features/settings/EconomicCalendarScreen/EconomicCalendarScreen.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Displays the Economic Calendar screen listing upcoming and recent global
+// macroeconomic releases (such as interest-rate decisions, inflation reports,
+// and bank holidays) that can move currency and commodity prices.
+//
+// HOW IT WORKS:
+// - Pre-warms calendar data during idle app boot and refreshes automatically
+//   every 5 minutes while focused and in the foreground.
+// - Lets traders filter events by date range ("Today", "Tomorrow", "This Week"),
+//   by currency chip (USD, EUR, GBP, etc.), and by market impact level via the
+//   EconomicEventFiltersSheet bottom sheet.
+// - Tapping any non-all-day event expands it inline to compare Actual vs.
+//   Forecast and Previous figures with colored variance arrows.
+// - Keeps the first 12 rows mounted in the retained sidebar host so opening
+//   the screen from the sidebar feels instantaneous, then renders remaining
+//   rows via React's useDeferredValue without blocking the tap.
+//
+// WORDS USED:
+// - Macroeconomic event / impact level: Scheduled economic news graded High,
+//   Medium, Low, or Holiday depending on how strongly it tends to move markets.
+// - Retained sidebar host: A screen kept mounted at the root so switching to
+//   it from the sidebar drawer is instant.
+// - useDeferredValue: React hook that lets heavy list updates happen right
+//   after a tap finishes instead of freezing the UI.
+// =============================================================================
+
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 
 /**
@@ -45,6 +74,7 @@ import {
   type EconomicEventFiltersSheetHandle,
 } from './EconomicEventFiltersSheet';
 
+// Wait 6 seconds during idle app boot before warming the economic calendar feed in the background.
 const ECON_CALENDAR_IDLE_PREWARM_DELAY_MS = 6000;
 
 // Mount the retained calendar body before it is selected so the first sidebar
@@ -60,6 +90,7 @@ const ECON_SEGMENT_GRADIENT_LIGHT = ['#4F46E5', '#4338CA'] as const;
 const ECON_SEGMENT_GRADIENT_START = { x: 0, y: 0 } as const;
 const ECON_SEGMENT_GRADIENT_END = { x: 1, y: 0 } as const;
 
+// Grouped calendar day shapes (full section vs. row-budgeted rendered slice).
 type CalendarSection = Readonly<{ date: string; events: EconomicEvent[] }>;
 
 type RenderedCalendarSection = Readonly<{
@@ -94,6 +125,7 @@ function selectRenderedSections(
  * Screen displaying a calendar of upcoming global macroeconomic events and their expected market impact.
  */
 export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarScreenInner({ isScreenFocused }: { isScreenFocused: boolean }) {
+  // Foreground state, retained-mount readiness, deferred theme mode, styles, and cached initial events.
   const appForeground = useAppForeground();
   const routeBodyReady = useRetainedRouteContentReady(
     isScreenFocused, ECON_CALENDAR_BODY_PREWARM_DELAY_MS,
@@ -108,16 +140,19 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
   const { t } = useTranslation();
   const initialEvents = useMemo(() => getInitialEconomicCalendarData(), []);
 
+  // Filter selections (date tab, impact levels, currency chip) and currently expanded row ID.
   const [activeTab, setActiveTab] = useState('Today');
   const [selectedImpacts, setSelectedImpacts] = useState<Set<ImpactLevel>>(new Set(['high', 'medium', 'low', 'holiday']));
   const [selectedCurrency, setSelectedCurrency] = useState('All');
   const [expandedEventId, setExpandedEventId] = useState<string | null>(null);
   const eventFiltersSheetRef = useRef<EconomicEventFiltersSheetHandle>(null);
 
+  // Close the filter bottom sheet whenever the screen loses focus or the app moves to the background.
   useEffect(() => {
     if (!isScreenFocused || !appForeground) eventFiltersSheetRef.current?.close();
   }, [appForeground, isScreenFocused]);
 
+  // Calendar feed state, cache timestamp, and refs used across async fetch and polling callbacks.
   const [dataEvents, setDataEvents] = useState<EconomicEvent[]>(initialEvents);
   const [fetchError, setFetchError] = useState(false);
   const [loading, setLoading] = useState(initialEvents.length === 0);
@@ -126,10 +161,12 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
   const prewarmCompletedRef = useRef(false);
   const refreshRef = useRef<() => void>(() => {});
 
+  // Keep the latest event count accessible to refs without recreating fetch callbacks.
   useEffect(() => {
     dataEventsCountRef.current = dataEvents.length;
   }, [dataEvents.length]);
 
+  // Perform a one-time idle background fetch shortly after boot so the first visit opens with live rows.
   useEffect(() => {
     if (!routeBodyReady || !appForeground || prewarmCompletedRef.current) return;
     let disposed = false;
@@ -159,6 +196,7 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
     };
   }, [appForeground, routeBodyReady]);
 
+  // Fetches fresh economic events from the API and updates state only if the caller is still active.
   const loadData = useCallback((isCurrent: () => boolean) => {
     setLoading(true);
     fetchEconomicCalendarData().then((data) => {
@@ -174,6 +212,7 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
     });
   }, []);
 
+  // Fetch immediately on focus and poll every 5 minutes while visible and in the foreground.
   useEffect(() => {
     if (!isScreenFocused || !appForeground) {
       return;
@@ -192,12 +231,14 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
     };
   }, [appForeground, isScreenFocused, loadData]);
 
+  // Imperatively opens the retained Event Filters bottom sheet without re-rendering the event list.
   const openEventFilters = useCallback(() => {
     runImmediateAction('economicCalendar.filters.open', () => {
       eventFiltersSheetRef.current?.open();
     });
   }, []);
 
+  // Applies the newly chosen impact filters inside a low-priority React transition so closing stays smooth.
   const applyEventFilters = useCallback((nextImpacts: Set<ImpactLevel>) => {
     React.startTransition(() => {
       setSelectedImpacts(nextImpacts);
@@ -212,6 +253,7 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
     scheduleAfterSidebarOpenVisual(hideActionSheet);
   }, [hideActionSheet]);
 
+  // Group events by date tab and filter them by selected impact levels and currency chip.
   const sections = useMemo(() => {
     const raw = getEventsForTab(activeTab, dataEvents);
 
@@ -237,11 +279,13 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
     [fullListActive, sections],
   );
 
+  // Dark-mode gradient colors for the active Today / Tomorrow / This Week segment pill.
   const darkSegmentGradientColors = useMemo(
     () => [T.accent, T.trading.buy.active] as const,
     [T.accent, T.trading.buy.active],
   );
 
+  // Stable expand/collapse callbacks passed to memoized event rows.
   const expandEvent = useCallback((eventId: string) => {
     setExpandedEventId(eventId);
   }, []);
@@ -261,6 +305,7 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
 
   return (
     <Screen style={styles.screen}>
+      {/* Top navigation header with sidebar menu trigger and screen title */}
       <View style={{
         paddingTop: insets.top,
         backgroundColor: T.bg,
@@ -286,7 +331,9 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
           <View style={{ width: 46 }} />
         </View>
       </View>
+
       {routeBodyReady ? <>
+      {/* Sticky filter header card: title, filter-sheet button, Today/Tomorrow/This Week tabs, currency chips */}
       <View style={{ paddingHorizontal: 20, paddingTop: 20 }}>
         <View style={[styles.heroCard, { marginBottom: 0 }]}>
           <View style={styles.heroContent}>
@@ -310,6 +357,7 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
               </Pressable>
             </View>
 
+            {/* Date range segmented control (Today, Tomorrow, This Week) */}
             <View style={styles.segmentRow}>
               {DATE_TABS.map((tab) => {
                 const isActive = activeTab === tab;
@@ -329,6 +377,7 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
               })}
             </View>
 
+            {/* Horizontally scrollable currency filter pills (All, USD, EUR, GBP, ...) */}
             {Platform.OS === 'web' && (
               <style>{`
                 [data-scroll="chips"]::-webkit-scrollbar { height: 4px; }
@@ -362,11 +411,13 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
         </View>
       </View>
 
+      {/* Scrollable list of grouped economic event sections plus cached/loading/error/empty states */}
       <ScrollView
         ref={eventListRef}
         keyboardShouldPersistTaps="always"
         canCancelContentTouches={Platform.OS === 'ios'} style={styles.scroll} contentContainerStyle={[styles.content, { paddingTop: 20 }]} showsVerticalScrollIndicator={false}>
 
+        {/* Non-blocking warning banner when refresh failed but cached events are still available */}
         {fetchError && dataEvents.length > 0 ? (
           <View style={{ padding: 12, gap: 8 }} accessibilityLiveRegion="polite">
             <Text style={{ color: T.textSub }}>{t('Could not refresh events. Showing cached data.')}{cachedAt ? ` ${t('Updated')}: ${new Date(cachedAt).toLocaleString()}` : ''}</Text>
@@ -375,6 +426,8 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
             </Pressable>
           </View>
         ) : null}
+
+        {/* Primary feed state: initial spinner, offline error state, empty filter match, or day sections */}
         {loading && dataEvents.length === 0 ? (
           <View style={styles.emptyState} accessibilityLiveRegion="polite">
             <ActivityIndicator color={T.accent} />
@@ -442,6 +495,7 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
         <View style={{ height: 36 }} />
       </ScrollView>
 
+      {/* Retained slide-up Event Filters bottom sheet */}
       <EconomicEventFiltersSheet
         ref={eventFiltersSheetRef}
         selectedImpacts={selectedImpacts}
@@ -452,12 +506,15 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
   );
 });
 
+// Route wrapper that reads navigation focus and defers it by 1 frame so the
+// transition completes before heavier focus effects fire.
 export function EconomicCalendarScreen() {
   const isScreenFocused = useIsFocused();
   const deferredScreenFocused = useNextFrameValue(isScreenFocused);
   return <EconomicCalendarScreenInner isScreenFocused={deferredScreenFocused} />;
 }
 
+// Props accepted by each memoized EconomicEventRow card.
 type EconomicEventRowProps = {
   event: EconomicEvent;
   isFirst: boolean;
@@ -494,6 +551,7 @@ const isSameDisplayedEvent = (previous: EconomicEvent, next: EconomicEvent) => (
   )
 );
 
+// Custom React.memo comparator ensuring rows only re-render when visible fields or expansion state change.
 const areEventRowPropsEqual = (previous: EconomicEventRowProps, next: EconomicEventRowProps) => (
   previous.isFirst === next.isFirst
   && previous.isLast === next.isLast
@@ -529,6 +587,7 @@ const EconomicEventRow = React.memo(function EconomicEventRow({
   const config = IMPACT_CONFIG[event.impact];
   const hasActual = !!event.actual && event.actual !== '—';
 
+  // Expanded view: shows GMT timestamp, pulsing impact pill, Actual/Forecast/Previous grid with diffs, and country.
   if (expanded && !event.isAllDay) {
     const forecastDiff = parseAndDiff(event.actual, event.forecast, T.trading.profit);
     const previousDiff = parseAndDiff(event.actual, event.previous, T.trading.profit);
@@ -538,6 +597,7 @@ const EconomicEventRow = React.memo(function EconomicEventRow({
         style={[styles.eventCard, { padding: 12, backgroundColor: isDark ? T.glass1 : '#F8FAFC', borderWidth: 1, borderColor: isDark ? T.border : 'rgba(0,0,0,0.05)', marginBottom: 8 }]}
         onPress={() => onCollapse()}
       >
+        {/* Top metadata row (time, currency tag, pulsing impact badge) and full event title */}
         <View style={{ flexDirection: 'column' }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
             <View style={{ width: 80 }}>
@@ -564,6 +624,7 @@ const EconomicEventRow = React.memo(function EconomicEventRow({
           </View>
         </View>
 
+        {/* Three-column economic metrics comparison: Actual vs. Forecast vs. Previous */}
         <View style={{ flexDirection: 'row', backgroundColor: isDark ? T.glass2 : '#F1F5F9', borderRadius: 12, borderWidth: 1, borderColor: isDark ? T.border : 'rgba(0,0,0,0.05)', marginTop: 8 }}>
           <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 6, borderRightWidth: 1, borderRightColor: isDark ? T.borderSubtle : 'rgba(0,0,0,0.05)' }}>
             <Text style={{ color: hasActual ? config.color : (isDark ? T.textDimmed : '#94A3B8'), fontSize: 10, fontWeight: '600', letterSpacing: 0.8, marginBottom: 4 }}>{t('Actual').toUpperCase()}</Text>
@@ -597,6 +658,7 @@ const EconomicEventRow = React.memo(function EconomicEventRow({
     );
   }
 
+  // Collapsed compact row: time (or All Day pill), country + currency tags, event title, and latest value preview.
   return (
     <Pressable
       style={[

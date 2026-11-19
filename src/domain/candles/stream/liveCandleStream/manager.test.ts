@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/domain/candles/stream/liveCandleStream/manager.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit tests for the live candle stream manager that fans out incoming quote
+//   ticks to open chart streams and batches UI flushes. Checks exact symbol
+//   routing across all timeframes and safe fallback when an animation frame
+//   never fires so live chart updates never stall.
+// ============================================================================
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -5,6 +16,7 @@ import { SUPPORTED_TIMEFRAMES } from '../../core/timeframeUtils';
 import { LiveCandleStreamManager } from './manager';
 import { FLUSH_INTERVAL_MS, type BufferedLiveEvent, type StreamEntry } from './types';
 
+// Verify an incoming quote tick routes to every timeframe of its normalized symbol without leaking to others
 test('one quote reaches every timeframe for its exact symbol and no other symbol', () => {
   const symbolCases = [
     { input: ' eurusd.pro ', normalized: 'EURUSD.PRO' },
@@ -67,6 +79,7 @@ test('one quote reaches every timeframe for its exact symbol and no other symbol
   }
 });
 
+// Verify a dropped animation frame falls back to the timer flush, cancels the stale handle, and keeps scheduling
 test('lost animation frame falls back to timeout and later ticks can schedule again', async () => {
   const originalRequestAnimationFrame = globalThis.requestAnimationFrame;
   const originalCancelAnimationFrame = globalThis.cancelAnimationFrame;

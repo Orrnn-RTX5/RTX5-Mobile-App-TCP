@@ -1,3 +1,26 @@
+// =============================================================================
+// FILE: src/features/settings/BrokerDetailLaunchShell.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Draws a fast, look-alike first frame (preview) of the Broker Detail screen.
+// It shows the chosen broker's logo or initials, the "Open a demo account" and
+// "Open a real account" option cards, and a non-editable preview of the login
+// form so the screen appears instantly when a user picks a broker.
+//
+// WHY IT EXISTS:
+// The real BrokerDetailScreen loads saved credentials, fetches broker server
+// lists, and mounts interactive inputs and sheets. Showing this lightweight
+// shell first hides that setup work so navigation feels snappy.
+//
+// WORDS USED:
+// - Launch shell: A visual-only stand-in for a screen shown for a split second
+//   until the full interactive screen finishes mounting.
+// - Sign-up gate: Boolean flags (showDemoSignUp / showRealSignUp) from the
+//   broker's public config telling the UI which registration buttons to hide.
+// - memo: React helper that skips re-rendering a component if its props did
+//   not change.
+// =============================================================================
+
 import { Ionicons } from '@expo/vector-icons';
 import { memo, useMemo } from 'react';
 import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -9,6 +32,7 @@ import { FastPressable } from '../../ui/components/FastPressable';
 import { useTheme, type ThemeColors } from '../../ui/theme/useTheme';
 import type { BrokerDetailLaunchSelection } from './brokerDetailLaunchController';
 
+// Props for the lightweight Broker Detail preview frame shown during route handoff.
 type BrokerDetailLaunchShellProps = Readonly<{
   selection: BrokerDetailLaunchSelection;
   onBack: () => void;
@@ -23,11 +47,15 @@ type BrokerDetailLaunchShellProps = Readonly<{
   backLatencyLabel?: string;
 }>;
 
+// Extracts up to two uppercase initials from a broker's name (falling back to "BR")
+// for the avatar circle when no logo image URL is available.
 const formatBrokerInitials = (name: string) => {
   const words = name.replace(/\([^)]*\)/g, '').trim().split(/\s+/).filter(Boolean);
   return words.slice(0, 2).map((word) => word.charAt(0)).join('').toUpperCase() || 'BR';
 };
 
+// Combines the broker's ID and display name cleanly without duplicating the ID
+// if the broker name already contains it.
 const formatBrokerDisplayName = (selection: BrokerDetailLaunchSelection) => {
   const name = selection.brokerName.trim();
   const id = selection.brokerId.trim();
@@ -49,6 +77,7 @@ export const BrokerDetailLaunchShell = memo(function BrokerDetailLaunchShell({
   showRealSignUp = true,
   backLatencyLabel = 'brokerDetail.launch.back',
 }: BrokerDetailLaunchShellProps) {
+  // Read theme, localization, safe-area padding, and whether a live real account is already active.
   const T = useTheme();
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
@@ -57,6 +86,7 @@ export const BrokerDetailLaunchShell = memo(function BrokerDetailLaunchShell({
     (state) => state.isLoggedIn && state.accountType === 'real',
   );
 
+  // Build theme-aware styles matching BrokerDetailScreen so the swap is invisible to the eye.
   const styles = useMemo(
     () => makeStyles(T, isDark, insets.top),
     [T, insets.top, isDark],
@@ -67,6 +97,7 @@ export const BrokerDetailLaunchShell = memo(function BrokerDetailLaunchShell({
 
   return (
     <View style={styles.page} testID="broker-detail-launch-shell">
+      {/* Top navigation header with immediate Back button and selected broker name */}
       <View style={styles.header}>
         <FastPressable
           style={styles.iconBtn}
@@ -85,6 +116,7 @@ export const BrokerDetailLaunchShell = memo(function BrokerDetailLaunchShell({
         <Text style={styles.headerTitle} numberOfLines={1}>{selection.brokerName || t('Broker')}</Text>
       </View>
 
+      {/* Non-scrolling preview matching BrokerDetailScreen: broker card, registration options, login form */}
       <ScrollView
         scrollEnabled={false}
         pointerEvents={onOpenDemo ? 'auto' : 'none'}
@@ -93,6 +125,7 @@ export const BrokerDetailLaunchShell = memo(function BrokerDetailLaunchShell({
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
       >
+        {/* Selected broker identity card (logo or initials badge + display name) */}
         <View style={styles.brokerSummaryCard}>
           <View style={styles.brokerSummaryTop}>
             <View style={styles.brokerLogoMark}>
@@ -116,6 +149,7 @@ export const BrokerDetailLaunchShell = memo(function BrokerDetailLaunchShell({
           </View>
         </View>
 
+            {/* Demo / Real account registration card (only "Open a demo account" is tappable here) */}
             <LaunchOptionsPanel
               demoTitle={t('Open a demo account')}
               demoSubtitle={t('To learn trading and to test your strategies')}
@@ -129,6 +163,7 @@ export const BrokerDetailLaunchShell = memo(function BrokerDetailLaunchShell({
               T={T}
             />
 
+            {/* Static preview of the existing-account login form */}
             <View style={styles.loginPanel}>
               <LaunchLoginHeader
                 existingLabel={t('Existing account')}
@@ -155,6 +190,8 @@ export const BrokerDetailLaunchShell = memo(function BrokerDetailLaunchShell({
   );
 });
 
+// Renders the "Open a demo account" and "Open a real account" card group.
+// Returns null if the broker has disabled both registration options.
 const LaunchOptionsPanel = memo(function LaunchOptionsPanel({
   demoTitle,
   demoSubtitle,
@@ -209,6 +246,7 @@ const LaunchOptionsPanel = memo(function LaunchOptionsPanel({
   );
 });
 
+// Renders the "Existing account / Login to an existing account" card title.
 const LaunchLoginHeader = memo(function LaunchLoginHeader({
   existingLabel,
   title,
@@ -231,6 +269,7 @@ const LaunchLoginHeader = memo(function LaunchLoginHeader({
   );
 });
 
+// Renders static look-alike Login and Password fields for the initial preview frame.
 const LaunchCredentialFields = memo(function LaunchCredentialFields({
   loginLabel,
   passwordLabel,
@@ -250,6 +289,7 @@ const LaunchCredentialFields = memo(function LaunchCredentialFields({
   );
 });
 
+// Renders the static Save Password checkbox, Forgot Password link, and Login button.
 const LaunchLoginFooter = memo(function LaunchLoginFooter({
   savePasswordLabel,
   forgotPasswordLabel,
@@ -277,6 +317,7 @@ const LaunchLoginFooter = memo(function LaunchLoginFooter({
   );
 });
 
+// One account-creation row inside LaunchOptionsPanel (interactive if onPress is passed).
 function LaunchOption({ icon, title, subtitle, disabled = false, onPress, latencyLabel, styles, T }: {
   icon: 'school' | 'trending-up';
   title: string;
@@ -321,6 +362,7 @@ function LaunchOption({ icon, title, subtitle, disabled = false, onPress, latenc
   );
 }
 
+// Static input-box preview showing a label, leading icon, placeholder/value, and optional trailing icon.
 function LaunchField({ label, value, icon, trailing, strong = false, styles, T }: {
   label: string;
   value: string;
@@ -342,6 +384,7 @@ function LaunchField({ label, value, icon, trailing, strong = false, styles, T }
   );
 }
 
+// Builds theme-aware styles matching BrokerDetailScreen so the handoff is seamless.
 function makeStyles(T: ThemeColors, isDark: boolean, safeTop: number) {
   const surface = isDark ? T.glass2 : '#FFFFFF';
   const softSurface = isDark ? 'rgba(255,255,255,0.045)' : '#F8FAFC';

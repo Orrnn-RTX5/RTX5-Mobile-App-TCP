@@ -67,6 +67,9 @@
       "predictiveBackGestureEnabled": false,
       "permissions": [
         "INTERNET"
+      ],
+      "blockedPermissions": [
+        "android.permission.ACTIVITY_RECOGNITION"
       ]
     },
     "plugins": [
@@ -119,7 +122,7 @@
           "android": {
             "enableMinifyInReleaseBuilds": false,
             "enableShrinkResourcesInReleaseBuilds": false,
-            "useLegacyPackaging": true
+            "useLegacyPackaging": false
           }
         }
       ]

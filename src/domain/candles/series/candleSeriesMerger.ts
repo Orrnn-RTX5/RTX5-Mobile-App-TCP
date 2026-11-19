@@ -1,3 +1,22 @@
+// =============================================================================
+// FILE: src/domain/candles/series/candleSeriesMerger.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Provides the core utility functions for storing, merging, deduplicating,
+// sorting, and exporting candle series backed by timestamp-keyed `Map`s. Used
+// across history loading and live streaming whenever two candle updates arrive
+// for the same time bucket.
+//
+// HOW IT WORKS:
+// - Merging two candles at the same timestamp keeps the original `open`, expands
+//   `high` / `low` to cover both, selects `close` and `volume` per options, and
+//   replaces instead of merging if `areCandlePricesCoherent` flags a price-scale
+//   mismatch.
+// - `materializeCandleMap` converts an internal `Map<timestamp, MutableCandle>`
+//   back into a sorted array of clean public `Candle` objects (optionally sliced
+//   to the newest `limit` bars).
+// =============================================================================
+
 import type { Candle, MutableCandle } from '../core/candleTypes';
 import { validateCandle } from '../core/candleValidator';
 import {
@@ -41,6 +60,8 @@ const resolveMergedVolume = (
 
 export const areCandleValuesEqual = areCandleValuesEqualBase;
 
+// Combines two candle snapshots sharing the same timestamp (keeps original open,
+// takes max high / min low, and resolves close & volume according to options).
 export const mergeCandleByTimestamp = <TCandle extends Candle>(
   existing: TCandle,
   incoming: Candle,
@@ -62,6 +83,8 @@ export const mergeCandleByTimestamp = <TCandle extends Candle>(
   return next as TCandle;
 };
 
+// Validates and inserts or merges a single candle into a timestamp-keyed Map,
+// preserving metadata fields (source, closed flag, update timestamps).
 export const mergeCandleIntoMap = (
   candleMap: Map<number, MutableCandle>,
   candle: Candle,
@@ -101,6 +124,8 @@ export const mergeCandleIntoMap = (
   return next;
 };
 
+// Drops invalid candles, merges duplicates sharing the same timestamp, and
+// returns a fresh array sorted chronologically from oldest to newest.
 export const sortAndDedupeCandles = <TCandle extends Candle>(candles: readonly TCandle[]): TCandle[] => {
   const byTime = new Map<number, TCandle>();
 
@@ -123,6 +148,7 @@ export const sortAndDedupeCandles = <TCandle extends Candle>(candles: readonly T
   return Array.from(byTime.values()).sort((left, right) => left.time - right.time);
 };
 
+// Initializes a timestamp-keyed Map pre-populated with closed history candles.
 export const createCandleMap = (candles: readonly Candle[] = []): Map<number, MutableCandle> => {
   const map = new Map<number, MutableCandle>();
   for (const candle of sortAndDedupeCandles(candles)) {
@@ -171,6 +197,8 @@ const materializeMapCandle = (
   return withMetadata;
 };
 
+// Exports a timestamp-keyed Map as a sorted array of validated public candles,
+// optionally trimming to the most recent `limit` bars.
 export const materializeCandleMap = (
   candleMap: Map<number, MutableCandle>,
   limit?: number,
@@ -186,6 +214,8 @@ export const materializeCandleMap = (
 
 import { getBucketStart } from '../core/timeframeUtils';
 
+// Merges an array of closed history candles and an array of live candles into
+// one timeframe-bucketed, chronologically sorted series.
 export const mergeHistoryAndLiveMaps = (
   historyCandles: readonly Candle[],
   liveCandles: readonly Candle[],

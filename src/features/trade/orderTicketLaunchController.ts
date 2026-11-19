@@ -1,3 +1,33 @@
+// =============================================================================
+// FILE: src/features/trade/orderTicketLaunchController.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Coordinates the instant "launch preview shell" when a trader taps Buy, Sell,
+// or New Order from Quotes, Chart, or Trade. Instead of waiting for React
+// Navigation to mount the heavy full Order Ticket screen (which can feel slow),
+// this controller immediately paints a lightweight look-alike ticket overlay on
+// the very next frame, then triggers `router.push` to open the real ticket route
+// behind it and hides the overlay once the real screen is ready.
+//
+// HOW IT WORKS:
+// - Keeps a tiny observable snapshot (`visible`, `symbol`, `origin`,
+//   `navigationStarted`, `revision`) stored on `globalThis` so hot-reloads or
+//   multiple modules share one singleton controller.
+// - Every `show()` increments `revision` and arms a 5-second safety fallback
+//   timer so the overlay can never get stuck on screen if navigation fails.
+// - `scheduleOrderTicketLaunchNavigation` waits one visual paint frame so the
+//   instant overlay appears first, then runs the route navigation (or calls
+//   `onCancelled` to release tap locks if the launch was cancelled in between).
+//
+// WORDS USED:
+// - Revision: An incrementing integer stamped onto each launch tap so delayed
+//   callbacks from an older tap can detect they are stale and do nothing.
+// - Origin: Which bottom tab (`quotes`, `chart`, or `trade`) opened the ticket,
+//   so dismissing the ticket knows where the user came from.
+// - Visual applier: A direct UI-thread callback registered by the host overlay
+//   to flip visibility immediately without waiting for a React re-render cycle.
+// =============================================================================
+
 import { scheduleAfterVisualFrame } from '../../utils/afterVisualFrame';
 
 /**
@@ -61,6 +91,8 @@ const createSnapshot = (
   revision,
 });
 
+// Creates a launch controller instance managing overlay visibility, revision
+// tokens, visual applier handoff, and the 5-second safety auto-hide timer.
 export function createOrderTicketLaunchController(
   initialSymbol = 'EURUSD',
 ): OrderTicketLaunchController {
@@ -208,6 +240,8 @@ export function hideOrderTicketLaunch(revision?: number) {
   return orderTicketLaunchController.hide(revision);
 }
 
+// Waits one paint frame so the instant preview shell appears first, then runs
+// the route navigation (or triggers `onCancelled` if superseded/hidden early).
 export function scheduleOrderTicketLaunchNavigation(
   revision: number,
   action: () => void,

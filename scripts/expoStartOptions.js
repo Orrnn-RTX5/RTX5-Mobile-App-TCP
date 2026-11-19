@@ -1,9 +1,35 @@
+/**
+ * FILE: scripts/expoStartOptions.js
+ *
+ * WHAT THIS SCRIPT DOES (in simple words):
+ *   Pure configuration helper that parses CLI flags and environment variables
+ *   for starting Expo / Metro, validates conflicting options, and chooses the
+ *   right network connection mode (`localhost` over USB, `lan` over Wi-Fi, or
+ *   `tunnel`).
+ *   When using Wi-Fi (`lan`) on laptops that also have VPN or wired Ethernet
+ *   adapters, it inspects the computer's network interfaces to advertise the
+ *   active Wi-Fi IPv4 address so phones can actually reach Metro.
+ *
+ * HOW TO RUN IT / WHEN IT RUNS:
+ *   Not run directly — imported by `scripts/android/start-dev-client-usb.js`
+ *   and tested by `tests/startup/expoUsbStart.test.ts`.
+ *
+ * KEY ENVIRONMENT VARIABLES READ / SET:
+ *   - `RCT_METRO_PORT`: fallback Metro port if `--port` is not passed (defaults to 8081).
+ *   - `RTX5_FORCE_RUNTIME_VERSION`: set to `exposdk:<sdkVersion>` for Expo Go startups.
+ *   - `EXPO_OFFLINE`: defaults to `'1'` for local Expo Go startup and `'0'` for `--tunnel`.
+ *   - `REACT_NATIVE_PACKAGER_HOSTNAME`: auto-populated with the unique Wi-Fi IP in LAN mode.
+ */
+
+// Parses and validates startup CLI flags (`--go`, `--dev-client`, `--port`, `--offline`, host modes) and prepares env vars.
 function createExpoStartOptions(extraArgs, baseEnv, sdkVersion) {
+  // Step 1: Reject mutually exclusive `--go` and `--dev-client` flags.
   const useExpoGo = extraArgs.includes('--go');
   if (useExpoGo && extraArgs.includes('--dev-client')) {
     throw new Error('Choose either --go or --dev-client.');
   }
 
+  // Step 2: Strip launcher-managed flags and extract tunnel mode and Metro port number.
   const args = extraArgs.filter((arg) => arg !== '--go' && arg !== '--dev-client' && arg !== '--offline');
   const hostIndex = args.indexOf('--host');
   const useTunnel = args.includes('--tunnel') || args.includes('--host=tunnel')
@@ -18,6 +44,7 @@ function createExpoStartOptions(extraArgs, baseEnv, sdkVersion) {
     throw new Error('Tunnel mode needs an online connection; remove --offline.');
   }
 
+  // Step 3: Clone the caller's environment (never mutating `baseEnv`) and apply Expo Go runtime/offline defaults.
   const env = { ...baseEnv };
   if (extraArgs.includes('--offline')) env.EXPO_OFFLINE = '1';
   if (useExpoGo) {
@@ -39,7 +66,9 @@ function createExpoStartOptions(extraArgs, baseEnv, sdkVersion) {
   };
 }
 
+// Resolves final host type (`tunnel`, `lan`, or `localhost`) and selects the laptop's Wi-Fi IPv4 address when needed.
 function selectConnectionOptions(startOptions, usbDeviceAvailable, interfaces) {
+  // Step 1: Respect any explicit host flag first; otherwise prefer USB `localhost` when a phone is attached, else `lan`.
   const args = startOptions.args;
   const hostIndex = args.indexOf('--host');
   const inlineHost = args.find((arg) => arg.startsWith('--host='));
@@ -49,6 +78,8 @@ function selectConnectionOptions(startOptions, usbDeviceAvailable, interfaces) {
     : inlineHost ? inlineHost.slice(7)
     : hostIndex >= 0 ? args[hostIndex + 1]
     : usbDeviceAvailable ? 'localhost' : 'lan';
+
+  // Step 2: In LAN mode, pick the unique non-link-local Wi-Fi IPv4 address so VPN/Ethernet adapters do not hijack the QR code.
   const env = { ...startOptions.env };
   if (hostType === 'lan' && !env.REACT_NATIVE_PACKAGER_HOSTNAME) {
     // On laptops with Ethernet/VPN adapters, advertise the Wi-Fi address used

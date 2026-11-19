@@ -1,14 +1,41 @@
+// =============================================================================
+// FILE: src/features/settings/JournalScreen/components/AddTradeModal.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Displays a two-step slide-up modal sheet ("Log New Trade") where a trader can
+// manually record a personal trade entry for the local trade-reflection journal.
+//
+// HOW IT WORKS:
+// Uses local `step` state to switch between two form screens:
+// - Step 1 ("Trade Execution"): symbol (e.g. XAUUSD), Buy/Sell direction, lot
+//   size, entry price, and stop loss.
+// - Step 2 ("Setup & Psychology"): strategy/setup, written entry reason, and
+//   emotional state during the trade (Calm, FOMO, Fear, etc.).
+// Currently this is a lightweight UI scaffold whose "Save Trade" button closes
+// the sheet via `onClose` (inputs are not yet wired to persist into a store).
+//
+// WORDS USED:
+// - Lot size: standardized trade volume unit (for example, 1.0 standard lot in
+//   Forex represents 100,000 units of the base currency).
+// - Stop Loss (SL): a preset price where a losing trade automatically closes to
+//   cap maximum loss.
+// - FOMO: "Fear Of Missing Out" — chasing a moving market impulsively instead
+//   of waiting for a planned setup.
+// =============================================================================
+
 import { FastPressable as Pressable } from '../../../../ui/components/FastPressable';
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TextInput, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
+// Props controlling close behavior and theme colors for the manual trade logging sheet.
 type AddTradeModalProps = {
   onClose: () => void;
   isDark: boolean;
   actionColor: string;
 };
 
+// Slide-up two-step drawer for manually logging a trade's execution details and trader notes.
 export function AddTradeModal({ onClose, isDark, actionColor }: AddTradeModalProps) {
   const cardBg = isDark ? '#1E1E1E' : '#FFFFFF';
   const borderColor = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)';
@@ -16,11 +43,13 @@ export function AddTradeModal({ onClose, isDark, actionColor }: AddTradeModalPro
   const subText = isDark ? '#64748B' : '#94A3B8';
   const inputBg = isDark ? 'rgba(255,255,255,0.03)' : '#F8FAFC';
 
+  // Tracks which wizard step is visible (1 = execution prices, 2 = strategy & psychology).
   const [step, setStep] = useState(1);
 
   return (
     <View style={styles.overlay}>
       <View style={[styles.drawer, { backgroundColor: isDark ? '#121212' : '#F8FAFC' }]}>
+        {/* Sheet header with title and close button */}
         <View style={styles.header}>
           <Text style={[styles.title, { color: textColor }]}>Log New Trade</Text>
           <Pressable onPress={onClose} style={styles.closeBtn}>
@@ -31,6 +60,7 @@ export function AddTradeModal({ onClose, isDark, actionColor }: AddTradeModalPro
         <ScrollView
           keyboardShouldPersistTaps="always"
           canCancelContentTouches={Platform.OS === 'ios'} contentContainerStyle={styles.scrollContent}>
+          {/* Step 1: Instrument symbol, Buy/Sell side, lot volume, entry price, and stop loss */}
           {step === 1 && (
             <View style={[styles.card, { backgroundColor: cardBg, borderColor }]}>
               <Text style={[styles.sectionTitle, { color: textColor }]}>Step 1: Trade Execution</Text>
@@ -70,6 +100,7 @@ export function AddTradeModal({ onClose, isDark, actionColor }: AddTradeModalPro
             </View>
           )}
 
+          {/* Step 2: Strategy setup, written entry reasoning, emotional state, and Back/Save buttons */}
           {step === 2 && (
             <View style={[styles.card, { backgroundColor: cardBg, borderColor }]}>
               <Text style={[styles.sectionTitle, { color: textColor }]}>Step 2: Setup & Psychology</Text>
@@ -109,6 +140,7 @@ export function AddTradeModal({ onClose, isDark, actionColor }: AddTradeModalPro
   );
 }
 
+// Sheet overlay, form cards, input boxes, and primary button layout styles.
 const styles = StyleSheet.create({
   overlay: {
     ...StyleSheet.absoluteFillObject,

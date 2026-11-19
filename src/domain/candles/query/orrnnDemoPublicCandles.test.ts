@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/domain/candles/query/orrnnDemoPublicCandles.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Tests the query keys, caching lifetime, and request deduplication for
+//   public (signed-out guest) candle history charts on the Orrnn demo market.
+//   Ensures guest chart data stays isolated from logged-in accounts, stays
+//   cached across screen navigation, and never sends auth headers.
+// ============================================================================
+
 import { setPublicBrokerContext } from '../../../state/publicBrokerContext';
 import { publicBrokerFixture } from '../../../testFixtures/publicBroker';
 import assert from 'node:assert/strict';
@@ -20,6 +31,7 @@ const jsonResponse = (body: unknown) => new Response(JSON.stringify(body), {
   headers: { 'Content-Type': 'application/json' },
 });
 
+// Check that public query keys normalize timeframes and reject unsupported intervals
 test('public candle query keys isolate the anonymous namespace, symbol, and timeframe', () => {
   assert.deepEqual(
     getOrrnnDemoPublicCandleQueryKey('eurusd', '1m'),
@@ -39,6 +51,7 @@ test('public candle query keys isolate the anonymous namespace, symbol, and time
   assert.equal(resolveOrrnnDemoPublicCandleSelection('EURUSD', 'W1'), null);
 });
 
+// Check that public candle query options never garbage-collect cached chart history during the session
 test('public candle histories remain cached for the app session after their chart unmounts', () => {
   const options = getOrrnnDemoPublicCandleQueryOptions('EURUSD', 'M1');
 
@@ -46,6 +59,7 @@ test('public candle histories remain cached for the app session after their char
   assert.equal(options.gcTime, Number.POSITIVE_INFINITY);
 });
 
+// Check that simultaneous navigation warm-up and chart mount share a single anonymous network request
 test('navigation prefetch and the chart query join one public REST request and reuse its cache', async (t) => {
   setPublicBrokerContext(publicBrokerFixture());
   resetOrrnnDemoPublicMarketCatalogCache();

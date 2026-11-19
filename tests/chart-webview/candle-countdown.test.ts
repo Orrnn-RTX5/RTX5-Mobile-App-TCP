@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: tests/chart-webview/candle-countdown.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Source-contract tests for the live candle countdown timer (time left until
+//   the current chart bar closes) shown inside the price-axis badge on both
+//   native WebView and web charts. Checks timeframe binding, pausing when
+//   markets close or Renko bricks are active, boundary math, and badge layout.
+// ============================================================================
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -28,6 +39,7 @@ const webBadgeSource = readProjectFile(
   'src/features/chart/components/ChartCandleCountdownBadge.web.tsx',
 );
 
+// Checks that native passes the exact timeframe and data context into the WebView countdown and pauses when inactive/Renko
 test('native bridge binds the exact selected timeframe and series context to the countdown', () => {
   const normalizeBody = extractFunctionBody(webViewSource, 'normalizeCandleCountdownTimeframe');
   const setterBody = extractFunctionBody(webViewSource, 'setCandleCountdownTimeframe');
@@ -64,6 +76,7 @@ test('native bridge binds the exact selected timeframe and series context to the
   );
 });
 
+// Checks that confirmed market-closed symbols clear the countdown row right away and label the header "Market Closed"
 test('confirmed quote-closed charts remove the expired countdown immediately', () => {
   const resolveBody = extractFunctionBody(webViewSource, 'resolveCandleCountdownLabel');
   const activeSetterBody = extractFunctionBody(webViewSource, 'setCandleCountdownActive');
@@ -93,6 +106,7 @@ test('confirmed quote-closed charts remove the expired countdown immediately', (
   );
 });
 
+// Checks countdown bucket alignment, formatting (H1/H4/D1/W1/MN), context matching, and that ticking never fabricates candles
 test('WebView countdown aligns the active candle to the selected market bucket and never creates a candle', () => {
   const remainingBody = extractFunctionBody(webViewSource, 'getCandleCountdownRemainingSeconds');
   const bucketStartBody = extractFunctionBody(
@@ -202,6 +216,7 @@ test('WebView countdown aligns the active candle to the selected market bucket a
   );
 });
 
+// Checks that the native axis pill puts live price on top, countdown below, and exposes both bridge setters
 test('native live price badge renders price first and countdown directly below it', () => {
   const renderBody = extractFunctionBody(webViewSource, 'renderMarketPriceScaleBadge');
   const collectBody = extractFunctionBody(webViewSource, 'collectMarketPriceScaleBadge');
@@ -231,6 +246,7 @@ test('native live price badge renders price first and countdown directly below i
   );
 });
 
+// Checks that the web chart disables single-line built-in price labels in favor of the matching two-row countdown badge
 test('web chart replaces the one-row built-in label with the same two-row badge', () => {
   assertSourceContains(
     webSource,

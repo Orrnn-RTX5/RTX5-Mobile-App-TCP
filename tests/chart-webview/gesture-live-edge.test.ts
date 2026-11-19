@@ -1,9 +1,21 @@
+// ============================================================================
+// FILE: tests/chart-webview/gesture-live-edge.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Sandbox tests for live right-edge clamping and idle gesture settlement on
+//   the Chart WebView. Verifies that dragging or flicking past the live right
+//   edge never fights the user's finger or momentum, settles cleanly once at
+//   idle, keeps leftward history scrolling open, and blocks mid-gesture scale resets.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 import { CH_HTML } from '../../src/features/chart/rendering/ChartWebViewHtml';
 import { extractFunctionBody } from '../support/chartSourceTestUtils';
 
+// Extracts WebView live-edge clamping and idle-recovery helpers into a sandbox with controllable timers and gesture flags
 function harness() {
   const writes: Array<{ from: number; to: number }> = [];
   const recoveryWrites: string[] = [];
@@ -48,6 +60,7 @@ function harness() {
   return { context, runtime, writes, recoveryWrites, flush };
 }
 
+// Checks that overscrolling past the live right edge stays smooth during drag/momentum and snaps back exactly once at idle
 test('leftward overscroll never rewrites the viewport during a drag or its kinetic continuation; it settles once at idle', () => {
   const h = harness();
   h.context.lastPostedChartTouchActive = true;
@@ -78,6 +91,7 @@ test('leftward overscroll never rewrites the viewport during a drag or its kinet
   assert.equal(h.writes.length, 1, 'the settled edge must not oscillate');
 });
 
+// Checks that any active touch, vertical pan, or pinch gesture defers queued right-edge clamping until release
 test('unclassified touches, vertical gestures and pinch cannot trigger a queued boundary correction', () => {
   for (const flag of ['lastPostedChartTouchActive', 'verticalPricePanGestureActive', 'chartScaleGestureActive']) {
     const h = harness();
@@ -94,6 +108,7 @@ test('unclassified touches, vertical gestures and pinch cannot trigger a queued 
   }
 });
 
+// Checks that scrolling backward into older history is never clamped while excessive right-side whitespace clamps cleanly
 test('rightward history scrolling remains unconstrained and idle live-edge padding is retained', () => {
   const h = harness();
   for (let offset = 0; offset < 200; offset += 5) {
@@ -107,6 +122,7 @@ test('rightward history scrolling remains unconstrained and idle live-edge paddi
   assert.deepEqual(h.writes[0], { from: 60, to: 106.5 });
 });
 
+// Checks that a previously scheduled price-scale health pass skips execution if a touch, pan, or zoom gesture starts
 test('price-scale recovery queued before a gesture cannot resize or reset the chart after that gesture begins', () => {
   for (const flag of ['lastPostedChartTouchActive', 'horizontalScrollMotionActive', 'chartScaleGestureActive', 'verticalPricePanGestureActive']) {
     const h = harness();

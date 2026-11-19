@@ -1,3 +1,13 @@
+// ============================================================================
+// FILE: src/domain/candles/stream/liveCandleStream/historyPrefetchReuse.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Source-contract test verifying that chart history preloading checks the
+//   in-memory candle cache warmed up on the Quotes tab before making a second
+//   redundant REST network request for the same symbol and timeframe.
+// ============================================================================
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -7,6 +17,7 @@ const source = readFileSync(
   'utf8',
 );
 
+// Verify prefetch logic reads memory cache and returns early when enough candles are already loaded
 test('completed Quotes warm-up is reused before another candle REST prefetch', () => {
   const start = source.indexOf('export const runPrefetchHistory');
   const end = source.indexOf('\n};', start);

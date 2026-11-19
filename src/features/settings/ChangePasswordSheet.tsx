@@ -1,3 +1,26 @@
+// =============================================================================
+// FILE: src/features/settings/ChangePasswordSheet.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Displays a bottom-sheet form that lets a trader change either their Master
+// password (full trading access) or Investor password (read-only view access)
+// for the selected account.
+//
+// HOW IT WORKS:
+// - Uses react-hook-form + Zod (a schema validation library) to enforce password
+//   rules (8-15 characters, uppercase, lowercase, number, and special character)
+//   and shows a live green/red checklist as the user types.
+// - Sends the update to changePasswordAPI and, when changing a Master password
+//   for a saved account, also updates the securely stored password on the device.
+//
+// WORDS USED:
+// - Master vs. Investor password: In trading platforms like MT5/RTX5, the Master
+//   password allows placing trades, while the Investor password only allows
+//   viewing balances, charts, and trade history.
+// - Zod schema: A set of validation rules declared once in code so both the form
+//   errors and submit button obey the exact same rules.
+// =============================================================================
+
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 
 /**
@@ -22,8 +45,10 @@ import { changePasswordAPI } from '../../api/auth';
 import { setSavedAccountPassword, useSavedAccounts } from '../../state/savedAccounts';
 import { useUserPreferences } from '../../state/userPreferences';
 
+// Maximum allowed password length enforced by the trading server.
 const MAX_PASSWORD_LENGTH = 15;
 
+// Validation rules for the current and new password fields (must match PASSWORD_REQUIREMENTS below).
 const passwordSchema = z.object({
   oldPassword: z.string().min(1, 'Current password is required'),
   newPassword: z.string()
@@ -35,6 +60,7 @@ const passwordSchema = z.object({
     .regex(/[^A-Za-z0-9]/, 'Must contain at least 1 special character'),
 });
 
+// TypeScript form shape inferred directly from the Zod schema above.
 type PasswordFormValues = z.infer<typeof passwordSchema>;
 
 // Live UI checklist — each rule MUST mirror the zod schema above so the visible
@@ -47,6 +73,7 @@ const PASSWORD_REQUIREMENTS: { key: string; label: string; test: (value: string)
   { key: 'special', label: 'At least 1 special character (e.g. !@#$%)', test: (v) => /[^A-Za-z0-9]/.test(v) },
 ];
 
+// Props specifying which account and password role (Master vs. Investor) is being changed.
 interface Props {
   loginId: string;
   type: 'master' | 'investor';
@@ -58,16 +85,19 @@ interface Props {
  * A bottom sheet modal allowing the user to securely change their account password.
  */
 export function ChangePasswordSheet({ loginId, type, onClose, onSuccess }: Props) {
+  // Initialize react-hook-form with live onChange validation powered by the Zod schema.
   const { control, handleSubmit, setError, watch, formState: { errors } } = useForm<PasswordFormValues>({
     resolver: zodResolver(passwordSchema),
     mode: 'onChange',
   });
 
+  // Watch both password inputs so the live checklist and submit button enable state update on every keystroke.
   const newPasswordValue = watch('newPassword') ?? '';
   const oldPasswordValue = watch('oldPassword') ?? '';
   const allRequirementsMet = PASSWORD_REQUIREMENTS.every((req) => req.test(newPasswordValue));
   const canSubmit = allRequirementsMet && oldPasswordValue.length > 0;
 
+  // In-flight submission guard, theme styles, password eye-toggle flags, and safe-area sizing.
   const [isPending, setIsPending] = useState(false);
   const passwordChangeInFlightRef = useRef(false);
   const T = useTheme();
@@ -78,6 +108,7 @@ export function ChangePasswordSheet({ loginId, type, onClose, onSuccess }: Props
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
 
+  // Sends the password rotation request to the server and updates saved device credentials for Master passwords.
   const onSubmit = async (data: PasswordFormValues) => {
     if (passwordChangeInFlightRef.current) {
       return;
@@ -91,6 +122,7 @@ export function ChangePasswordSheet({ loginId, type, onClose, onSuccess }: Props
         new_password: data.newPassword,
       });
 
+      // Keep quick-switch saved credentials in sync if this account stores its Master password locally.
       if (type === 'master' && loginId) {
         const activeBrokerId = useUserPreferences.getState().brokerId;
         const savedAccount = useSavedAccounts.getState().accounts.find(
@@ -126,6 +158,7 @@ export function ChangePasswordSheet({ loginId, type, onClose, onSuccess }: Props
         canCancelContentTouches={Platform.OS === 'ios'}
         keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
       >
+      {/* Sheet title bar, account warning copy, and optional server error banner */}
       <View style={styles.sheetHeader}>
         <Text style={styles.title}>Change {type === 'master' ? 'Master' : 'Investor'} Password</Text>
         <Pressable hitSlop={15} onPress={onClose} style={styles.closeBtn}>
@@ -144,6 +177,7 @@ export function ChangePasswordSheet({ loginId, type, onClose, onSuccess }: Props
         </View>
       )}
 
+      {/* Password rotation form: current password, new password + live checklist, and submit button */}
       <View style={styles.form}>
         <View style={styles.field}>
           <Text style={styles.label}>Current password</Text>
@@ -195,6 +229,8 @@ export function ChangePasswordSheet({ loginId, type, onClose, onSuccess }: Props
               <Ionicons name={showNewPassword ? "eye-off-outline" : "eye-outline"} size={20} color={T.textMuted} />
             </Pressable>
           </View>
+
+          {/* Live pass/fail indicator list showing each password strength requirement */}
           <View style={styles.requirementsList}>
             {PASSWORD_REQUIREMENTS.map((req) => {
               const met = req.test(newPasswordValue);
@@ -218,6 +254,7 @@ export function ChangePasswordSheet({ loginId, type, onClose, onSuccess }: Props
           </View>
         </View>
 
+        {/* Primary submit button (disabled until all requirements and current password are satisfied) */}
         <Pressable
           style={[styles.submitBtn, (isPending || !canSubmit) && styles.submitBtnDisabled]}
           onPress={handleSubmit(onSubmit)}
@@ -235,7 +272,9 @@ export function ChangePasswordSheet({ loginId, type, onClose, onSuccess }: Props
   );
 }
 
+// Builds light/dark theme-aware styles for the Change Password bottom sheet.
 const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
+  // ── Sheet container, header title, and description ───────────────────────
   container: {
     backgroundColor: isDark ? '#1E1E1E' : '#FFFFFF',
     borderTopLeftRadius: 24,
@@ -278,6 +317,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     lineHeight: 18,
   },
 
+  // ── Password form fields, live strength checklist, and submit button ─────
   form: {
     gap: 16,
     paddingBottom: spacing.xl,

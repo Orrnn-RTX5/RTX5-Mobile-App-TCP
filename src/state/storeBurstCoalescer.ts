@@ -1,31 +1,52 @@
-/**
- * Shared Zustand subscriber coalescer for high-churn stores during market-order bursts.
- *
- * Keeps synchronous `store.getState()` reads live and exact for execution paths while
- * deferring React UI subscriber notifications until `isMarketOrderBurstActive()` clears
- * (or the fallback bound elapses), avoiding mid-burst Chart/Trade re-render stalls.
- */
+// =============================================================================
+// FILE: src/state/storeBurstCoalescer.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Smooths out rapid bursts of store updates (such as many live quotes or trade
+// events arriving while a user is firing back-to-back market orders) so React
+// screens do not freeze from re-rendering dozens of times mid-order.
+//
+// HOW IT WORKS:
+// - Synchronous reads (`store.getState()`) ALWAYS see the newest state right
+//   away, so order-execution code never works on stale data.
+// - React UI subscribers are temporarily paused and merged ("coalesced") into
+//   one single notification as soon as the market-order burst finishes (or when
+//   a safety maximum delay expires).
+//
+// WORDS USED:
+// - Coalescing: Merging many rapid updates into one combined update so the UI
+//   re-renders once with the latest state instead of stuttering on every tick.
+// - Zustand store: Our lightweight React state container where screens subscribe
+//   to changes in prices, positions, and balances.
+// =============================================================================
+
 import {
   getMarketOrderBurstRemainingMs,
   isMarketOrderBurstActive,
   subscribeMarketOrderBurst,
 } from '../api/orders/marketOrderInFlight';
 
+// Minimal Zustand store interface required to wrap subscriber notifications.
 type StoreApi<S> = {
   getState: () => S;
   subscribe: (listener: (state: S, prevState: S) => void) => () => void;
 };
 
+// Tuning knobs controlling fallback wait time, hard deferral cap, and optional
+// per-transition deferral checks.
 export type BurstCoalescedSubscribeOptions<S> = {
   fallbackMs?: number;
   maxDeferMs?: number;
   isDeferred?: (state: S, prevState: S) => boolean;
 };
 
+// Handle returned to the store so resets (like logout) can discard pending flushes.
 export type BurstCoalescedSubscribeController = {
   reset: () => void;
 };
 
+// Wraps a store's `subscribe` method so UI listeners are coalesced during active
+// market-order bursts while keeping direct `getState()` reads immediately up to date.
 export function installBurstCoalescedSubscribe<S>(
   api: StoreApi<S>,
   options: BurstCoalescedSubscribeOptions<S> = {},
@@ -38,6 +59,7 @@ export function installBurstCoalescedSubscribe<S>(
   let burstUnsubscribe: (() => void) | null = null;
   let deferStartedAtMs = 0;
 
+  // Unsubscribes from the market-order burst watcher when no flush is pending.
   const clearWakeup = () => {
     if (burstUnsubscribe) {
       burstUnsubscribe();
@@ -45,6 +67,7 @@ export function installBurstCoalescedSubscribe<S>(
     }
   };
 
+  // Cancels any scheduled fallback flush delay timer.
   const clearTimer = () => {
     if (notifyTimer) {
       clearTimeout(notifyTimer);
@@ -52,6 +75,8 @@ export function installBurstCoalescedSubscribe<S>(
     }
   };
 
+  // Delivers the latest merged state to all UI listeners once the burst clears
+  // (or once the hard `maxDeferMs` ceiling is reached so screens never starve).
   const flush = () => {
     clearTimer();
     const prevState = deferredPrevState;
@@ -61,6 +86,7 @@ export function installBurstCoalescedSubscribe<S>(
       return;
     }
 
+    // If a burst is still active and we have not hit the safety cap, snooze briefly.
     if (
       deferStartedAtMs > 0 &&
       isMarketOrderBurstActive() &&
@@ -73,6 +99,7 @@ export function installBurstCoalescedSubscribe<S>(
       return;
     }
 
+    // Notify every listener once with the newest state and the very first pre-burst state.
     clearWakeup();
     deferStartedAtMs = 0;
     deferredPrevState = null;
@@ -86,6 +113,8 @@ export function installBurstCoalescedSubscribe<S>(
     });
   };
 
+  // Arms both an immediate burst-end wakeup listener and a backup delay timer
+  // so deferred notifications always flush cleanly even if burst state lingers.
   const schedule = () => {
     if (deferStartedAtMs === 0) {
       deferStartedAtMs = Date.now();
@@ -114,6 +143,8 @@ export function installBurstCoalescedSubscribe<S>(
     (notifyTimer as { unref?: () => void }).unref?.();
   };
 
+  // Intercept every raw Zustand update: defer while a market-order burst (or custom
+  // deferral predicate) is active, otherwise forward synchronously right away.
   const rawSubscribe = api.subscribe;
   rawSubscribe((state, prevState) => {
     if (isMarketOrderBurstActive() || options.isDeferred?.(state, prevState)) {
@@ -135,6 +166,7 @@ export function installBurstCoalescedSubscribe<S>(
     });
   });
 
+  // Replace the store's public `subscribe` with our coalesced listener registry.
   api.subscribe = (listener) => {
     listeners.add(listener);
 
@@ -143,6 +175,7 @@ export function installBurstCoalescedSubscribe<S>(
     };
   };
 
+  // Expose a reset handle so store teardowns/logouts drop any queued notification.
   return {
     reset() {
       clearTimer();

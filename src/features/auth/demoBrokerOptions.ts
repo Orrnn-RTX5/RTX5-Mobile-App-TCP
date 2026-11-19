@@ -1,3 +1,13 @@
+// =============================================================================
+// FILE: src/features/auth/demoBrokerOptions.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Converts the broker directory response into the list of selectable broker
+// choices shown in the Demo Account form's "Origin broker" dropdown. Each entry
+// carries a broker ID, display name, and (when reachable) its validated server
+// connection record.
+// =============================================================================
+
 import type { BrokerDirectoryResult, ValidatedBrokerServer } from '../../api/broker';
 
 export type DemoBrokerOption = Readonly<{ brokerId: string; name: string; server?: ValidatedBrokerServer }>;

@@ -27,6 +27,13 @@
 //     mode, Chart symbol/timeframe/visual type/colors/display settings/drawings,
 //     One-Click trading bar, Trade & History summary drawers and date filters,
 //     Account identity & Demo/Real badges, and Interface theme & language.
+//
+// WORDS YOU WILL SEE (plain English for new engineers — see JUNIOR_DEVELOPER_GUIDE.md):
+// - Zustand store: a shared app-wide state box that screens subscribe to.
+// - Hydration: loading saved settings from phone storage into memory on startup.
+// - Coalesce: merging several rapid updates into one disk write after painting.
+// - Fail-closed: defaulting to the safe logged-out state if saved credentials
+//   are missing or corrupted instead of guessing.
 // ============================================================================
 
 // React Native key-value disk storage used to persist non-sensitive preferences and chart drawings.

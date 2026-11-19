@@ -1,3 +1,12 @@
+// =============================================================================
+// FILE: src/features/settings/SettingsScreen/SettingRow.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Renders one reusable row inside SettingsScreen: a tinted left icon square,
+// a title with an optional subtitle, and on the right either a custom control
+// (such as a toggle switch) or an optional notification badge + chevron arrow.
+// =============================================================================
+
 import React from 'react';
 import { Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -5,6 +14,7 @@ import { FastPressable } from '../../../ui/components/FastPressable';
 import type { ThemeColors } from '../../../ui/theme/glass';
 import type { SettingsStyles } from './styles';
 
+// Generous press-retention area so slight finger drift during a quick tap still triggers the row.
 const SETTINGS_ROW_PRESS_RETENTION_OFFSET = { top: 8, bottom: 8, left: 18, right: 18 } as const;
 
 /**
@@ -56,13 +66,18 @@ export const SettingRow = React.memo(function SettingRow({
       android_ripple={rightElement ? undefined : { color: `${color}24` }}
       accessibilityRole={onPress ? 'button' : undefined}
     >
+      {/* Leading tinted icon badge */}
       <View style={[styles.iconBox, { backgroundColor: `${color}1A` }, styles.iconBoxTint]}>
         <Ionicons name={icon} size={20} color={color} />
       </View>
+
+      {/* Primary option title and optional secondary description */}
       <View style={styles.rowTextWrap}>
         <Text style={styles.rowTitle}>{title}</Text>
         {sub && <Text style={styles.rowSub}>{sub}</Text>}
       </View>
+
+      {/* Trailing area: either a custom right control (like a Switch) or a badge + chevron arrow */}
       <View style={styles.rowRight}>
         {rightElement ? rightElement : (
           <>

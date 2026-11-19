@@ -1,8 +1,31 @@
+/**
+ * FILE: scripts/android/ensureDeviceTcpBridge.js
+ *
+ * WHAT THIS SCRIPT DOES (in simple words):
+ *   Starts the native binary TCP bridge (`librtx5tcp.so`) directly on a
+ *   USB-connected Android phone when developing inside Expo Go.
+ *   Because Expo Go does not include our custom native C/Rust library, this
+ *   helper compiles a tiny Java launcher (`bridge.jar`), pushes both files into
+ *   `/data/local/tmp` on the phone via ADB, and starts the bridge listening on
+ *   `127.0.0.1:18404` on the phone so the app can talk to the broker TCP server.
+ *
+ * HOW TO RUN IT / WHEN IT RUNS:
+ *   Not run directly — called automatically by `scripts/android/start-dev-client-usb.js`
+ *   when a USB Android phone is attached.
+ *
+ * WORDS USED:
+ *   - ABI (Application Binary Interface): the phone's CPU architecture (e.g. `arm64-v8a` or `x86_64`).
+ *   - `.so` file: a compiled native shared library for Android.
+ *   - `d8`: Android SDK tool that converts Java `.class` bytecode into Android DEX format inside a `.jar`.
+ *   - `app_process`: Android's built-in command for running a standalone Java `main` class on the phone.
+ */
+
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
+// Checks if the TCP bridge is already responding on port 18404 inside the connected Android phone.
 function isDeviceTcpBridgeRunning(adbCommand, env) {
   const probe = spawnSync(
     adbCommand,
@@ -12,13 +35,16 @@ function isDeviceTcpBridgeRunning(adbCommand, env) {
   return probe.status === 0 && Boolean(probe.stdout && probe.stdout.includes('"connected"'));
 }
 
+// Ensures the native TCP bridge is running on the USB phone; returns true if healthy, false if unavailable.
 function ensureDeviceTcpBridge({ adbCommand, projectRoot, state, env }) {
   try {
+    // Step 1: Fast path — skip setup if the bridge is already running on the phone.
     if (isDeviceTcpBridgeRunning(adbCommand, env)) {
       console.log('[tcp:bridge] Native Binary TCP Bridge (librtx5tcp.so) is active on phone (127.0.0.1:18404).');
       return true;
     }
 
+    // Step 2: Ask the phone for its CPU architecture (ABI) and pick the matching `.so` binary.
     const abiProbe = spawnSync(
       adbCommand,
       ['shell', 'getprop ro.product.cpu.abi'],
@@ -36,6 +62,7 @@ function ensureDeviceTcpBridge({ adbCommand, projectRoot, state, env }) {
       return false;
     }
 
+    // Step 3: Build a tiny cached Android DEX jar (`bridge.jar`) that loads `librtx5tcp.so` and starts it.
     const tmpDir = path.join(os.tmpdir(), 'rtx5bridge');
     fs.mkdirSync(tmpDir, { recursive: true });
     const jarPath = path.join(tmpDir, 'bridge.jar');
@@ -51,6 +78,7 @@ function ensureDeviceTcpBridge({ adbCommand, projectRoot, state, env }) {
         process.platform === 'win32' ? 'd8.bat' : 'd8',
       );
       if (fs.existsSync(javacPath) && fs.existsSync(d8Path)) {
+        // Generate a minimal Java entry point whose JNI method signature matches `com.rtx5.app.MainApplication`.
         const javaFile = path.join(tmpDir, 'MainApplication.java');
         fs.writeFileSync(
           javaFile,
@@ -67,6 +95,8 @@ function ensureDeviceTcpBridge({ adbCommand, projectRoot, state, env }) {
           ].join('\n'),
           'utf8',
         );
+
+        // Compile the Java source to Java 8 bytecode, then convert it to an Android-compatible DEX jar using `d8`.
         spawnSync(javacPath, ['--release', '8', '-d', tmpDir, javaFile], {
           env: { ...env, JAVA_HOME: state.java.path },
           stdio: 'ignore',
@@ -89,6 +119,7 @@ function ensureDeviceTcpBridge({ adbCommand, projectRoot, state, env }) {
       return false;
     }
 
+    // Step 4: Copy the native library and DEX jar onto the phone and start the bridge in the background.
     spawnSync(adbCommand, ['push', soPath, '/data/local/tmp/librtx5tcp.so'], {
       env,
       stdio: 'ignore',
@@ -108,6 +139,7 @@ function ensureDeviceTcpBridge({ adbCommand, projectRoot, state, env }) {
       { env, stdio: 'ignore', timeout: 10000 },
     );
 
+    // Step 5: Confirm the bridge status endpoint is now responding on port 18404.
     const active = isDeviceTcpBridgeRunning(adbCommand, env);
     if (active) {
       console.log('[tcp:bridge] Started Native Binary TCP Bridge (librtx5tcp.so) on phone (127.0.0.1:18404).');

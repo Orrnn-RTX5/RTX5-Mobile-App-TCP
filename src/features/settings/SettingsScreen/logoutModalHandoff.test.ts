@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/features/settings/SettingsScreen/logoutModalHandoff.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Tests the platform handoff when the user confirms logout inside the native
+//   confirmation popup. On iOS, the popup must finish its dismissal animation
+//   before opening Login (firing the confirm callback once), while Android
+//   confirms immediately and session changes cancel any stale pending logout.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -15,6 +26,7 @@ const compiled = ts.transpileModule(`${component.getText(source)}\nexports.rende
   compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText;
 
+// Helper that mounts the logout confirmation component in an isolated VM with minimal fake React hooks
 function mount(platform: string, onConfirm: () => void = () => {}) {
   const slots: any[] = [];
   const cleanups: Array<() => void> = [];
@@ -64,6 +76,7 @@ function mount(platform: string, onConfirm: () => void = () => {}) {
   };
 }
 
+// Verify iOS hides the popup first and waits for native dismissal before invoking confirm exactly once
 test('iOS closes its native logout Modal before authorizing Login and consumes callbacks once', () => {
   const dialog = mount('ios');
   assert.equal(dialog.render().props.visible, true);
@@ -79,6 +92,7 @@ test('iOS closes its native logout Modal before authorizing Login and consumes c
   assert.deepEqual(dialog.counts(), { confirms: 1, cancels: 0 });
 });
 
+// Verify cancelling or unmounting while iOS is dismissing blocks any stale dismissal from confirming
 test('cancellation or unmount revokes a pending native logout acknowledgement', () => {
   for (const cancel of ['cancel', 'unmount'] as const) {
     const dialog = mount('ios');
@@ -95,6 +109,7 @@ test('cancellation or unmount revokes a pending native logout acknowledgement', 
   assert.deepEqual(cancelled.counts(), { confirms: 0, cancels: 1 });
 });
 
+// Verify Android triggers confirm immediately on first press and ignores duplicate taps or dismiss events
 test('Android confirms immediately without waiting for an iOS-only dismissal event', () => {
   const dialog = mount('android');
   dialog.confirm();
@@ -103,6 +118,7 @@ test('Android confirms immediately without waiting for an iOS-only dismissal eve
   assert.deepEqual(dialog.counts(), { confirms: 1, cancels: 0 });
 });
 
+// Verify a delayed iOS dismissal cannot log out a newer session that replaced the original one
 test('a replacement session cannot be logged out by a delayed confirmation', () => {
   const sessionGuard = createLogoutConfirmationController();
   sessionGuard.open('session-1');

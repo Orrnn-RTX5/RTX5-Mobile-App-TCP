@@ -1,3 +1,25 @@
+// =============================================================================
+// FILE: src/features/auth/loginAccountLaunchCoverController.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Coordinates the pre-built `LoginAccountLaunchCover` outside of React so
+// tapping a broker in the Brokers list can flash that broker's Login screen
+// immediately while the real interactive Login modal mounts underneath.
+//
+// HOW IT WORKS:
+// 1. `arm()`: Called while a broker list is on screen so the hidden Login cover
+//    only exists in memory when needed (reference-counted via `armCount`).
+// 2. `prepare(broker)`: Called on finger-down (`onPressIn`) to tell the hidden
+//    cover which broker's name, server, and logo to render.
+// 3. `markReady(broker)`: Reported by the cover once React finishes painting
+//    that exact broker.
+// 4. `show(broker)`: Called on tap release — reveals the cover ONLY if the
+//    hidden page is already finished for that exact broker (preventing flashes
+//    of the wrong broker).
+// 5. Reuses `createDemoAccountLaunchCoverController` internally for the native
+//    opacity toggle, 2-frame release after dialog paint, and 2-second failsafe.
+// =============================================================================
+
 import type { ValidatedBrokerServer } from '../../api/broker';
 import {
   DEMO_ACCOUNT_LAUNCH_COVER_FAILSAFE_MS,
@@ -51,6 +73,8 @@ export type LoginAccountLaunchCoverController<Broker extends object> = Readonly<
 
 const LOGIN_ACCOUNT_LAUNCH_COVER_CONTROLLER_VERSION = 1;
 
+// Factory that builds an isolated Login launch-cover controller instance
+// (generic over the Broker object type so unit tests can use lightweight mocks).
 export function createLoginAccountLaunchCoverController<Broker extends object>(
   failsafeMs = DEMO_ACCOUNT_LAUNCH_COVER_FAILSAFE_MS,
 ): LoginAccountLaunchCoverController<Broker> {
@@ -183,6 +207,8 @@ export const loginAccountLaunchCoverController =
 controllerGlobal.__rtx5LoginAccountLaunchCoverController = loginAccountLaunchCoverController;
 controllerGlobal.__rtx5LoginAccountLaunchCoverControllerVersion = LOGIN_ACCOUNT_LAUNCH_COVER_CONTROLLER_VERSION;
 
+// Convenience wrappers used by broker lists and GuestFlowHost to drive the
+// shared app-wide Login launch cover.
 export function armLoginAccountLaunchCover() {
   return loginAccountLaunchCoverController.arm();
 }

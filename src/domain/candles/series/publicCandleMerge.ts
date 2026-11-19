@@ -1,3 +1,14 @@
+// =============================================================================
+// FILE: src/domain/candles/series/publicCandleMerge.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Merges two lists of public demo candles (such as REST history bars and live
+// WebSocket candle updates) into one chronologically sorted array capped at
+// `limit` bars (default 500). Because public bars carry cumulative volume,
+// matching timestamps replace instead of summing volume, closed bars are never
+// reopened by an unclosed update, and older `updateTime` snapshots are skipped.
+// =============================================================================
+
 import type { LiveCandle } from '../core/candleTypes';
 
 /** REST and live rows contain cumulative volume; replacements must not add it again. */

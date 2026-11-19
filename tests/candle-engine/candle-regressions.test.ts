@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: tests/candle-engine/candle-regressions.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Regression suite for core candlestick chart data bugs. Verifies that live
+//   bars merge cleanly into the latest history bucket without duplicating,
+//   wicks (High/Low extremes) stay intact, bad backend bars do not crash the
+//   chart, timestamps in milliseconds normalize cleanly, and 1,000+ bar histories survive.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -28,6 +39,7 @@ const t1000 = secondsUtc(2024, 3, 22, 10, 0, 0);
 const t1001 = secondsUtc(2024, 3, 22, 10, 1, 0);
 const t1002 = secondsUtc(2024, 3, 22, 10, 2, 0);
 
+// Checks that a live candle matching the latest history timestamp merges into one bar instead of splitting
 test('does not split live candle from latest history candle', () => {
   const history = [
     makeTrustedHistoryCandle(t1000, { open: 100, high: 110, low: 95, close: 105 }),
@@ -50,6 +62,7 @@ test('does not split live candle from latest history candle', () => {
   });
 });
 
+// Checks that missing minutes in history stay as natural gaps without inventing fake filler candles
 test('does not create artificial gaps', () => {
   const history = [
     makeTrustedHistoryCandle(t1000, { open: 100, high: 110, low: 95, close: 105 }),
@@ -62,6 +75,7 @@ test('does not create artificial gaps', () => {
   assert.equal(visible.some((candle) => candle.time === t1001), false);
 });
 
+// Checks that chart conversion preserves full High/Low wicks even when Open equals Close (doji bar)
 test('preserves candle wick high and low', () => {
   const live = makeBackendLiveCandle(t1001, {
     open: 100,
@@ -85,6 +99,7 @@ test('preserves candle wick high and low', () => {
   ]);
 });
 
+// Checks that applying the exact same live candle snapshot twice produces only one bar
 test('duplicate stream replay does not duplicate candles', () => {
   const map = createCandleMap();
   const first = makeBackendLiveCandle(t1001, { open: 105, high: 108, low: 101, close: 102 });
@@ -98,6 +113,7 @@ test('duplicate stream replay does not duplicate candles', () => {
   assertNoDuplicateCandleTimes(visible);
 });
 
+// Checks that corrupt backend bars with null or string prices are filtered out safely before rendering
 test('invalid backend candle does not crash chart', () => {
   const normalized = [
     normalizeHistoryCandle({ time: t1000, open: 100, high: 110, low: 95, close: 105, volume: 1 }),
@@ -110,6 +126,7 @@ test('invalid backend candle does not crash chart', () => {
   assertValidCandleSeries(visible);
 });
 
+// Checks that when history starts empty, the first live price tick still builds a valid opening bar
 test('empty history plus later live tick renders first live candle', () => {
   const map = createCandleMap([]);
   const tick = normalizeLiveTick({ symbol: 'EURUSD', timestamp: t1002, price: 103 }, 'M1', {
@@ -132,6 +149,7 @@ test('empty history plus later live tick renders first live candle', () => {
   ]);
 });
 
+// Checks that reloading caught-up REST history prunes matching live entries without duplicating the bar
 test('history reload after live update reconciles without duplication', () => {
   const map = createCandleMap([
     makeTrustedHistoryCandle(t1000, { open: 100, high: 110, low: 95, close: 105 }),
@@ -156,6 +174,7 @@ test('history reload after live update reconciles without duplication', () => {
   assertNoDuplicateCandleTimes(visible);
 });
 
+// Checks that millisecond timestamps convert cleanly into second-based timeframe buckets with no gaps
 test('timestamp unit normalization does not create false gaps', () => {
   assert.equal(getBucketStart(t1000 * 1000, 'M1'), t1000);
   assert.equal(getBucketStart((t1000 + 60) * 1000, 'M1'), t1001);
@@ -168,6 +187,7 @@ test('timestamp unit normalization does not create false gaps', () => {
   );
 });
 
+// Checks that combining 1,000 historical bars with a live candle preserves the entire scrollable history
 test('scrolling left retains previous candles', () => {
   const history = buildContiguousHistory(t1000, 1_000, 'M1', (index) => ({
     open: 100 + index,
@@ -186,6 +206,7 @@ test('scrolling left retains previous candles', () => {
   assert.equal(visible[1_000].time, t1000 + 1_000 * 60);
 });
 
+// Checks that candlestick adapter output keeps full OHLC data separate from the close-only line-chart adapter
 test('zoom/data-density path does not convert candlesticks into line data', () => {
   const candle = makeCandle(t1001, {
     open: 100,

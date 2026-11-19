@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/features/trade/modifyPositionCoordinatorSession.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit tests for session-boundary handling in the Modify Position (SL/TP)
+//   coordinator. Ensures routine auth token refreshes keep an in-flight SL/TP
+//   save and reconciliation alive, while switching brokers, accounts, API
+//   bases, namespaces, or epochs cleanly resets coordinator ownership.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -16,6 +27,7 @@ const baseSession = Object.freeze({
   sessionEpoch: 7,
 });
 
+// Check that rotating tokens within the same session keeps the same session key and skips coordinator reset
 test('modify-position ownership survives a credential refresh in the same session', () => {
   const beforeRefresh = buildModifyPositionSessionKey(baseSession);
   const afterRefresh = buildModifyPositionSessionKey({ ...baseSession });
@@ -25,6 +37,7 @@ test('modify-position ownership survives a credential refresh in the same sessio
   assert.equal(shouldResetModifyPositionCoordinator('activated'), false);
 });
 
+// Check that changing broker, login, API URL, cache namespace, epoch, or transition event changes ownership
 test('modify-position ownership changes at every real session boundary', () => {
   const current = buildModifyPositionSessionKey(baseSession);
 
@@ -56,6 +69,7 @@ test('modify-position ownership changes at every real session boundary', () => {
   assert.equal(shouldResetModifyPositionCoordinator('transition'), true);
 });
 
+// Check that a background token refresh event during a pending SL/TP update lets reconciliation finish cleanly
 test('credential refresh does not cancel an in-flight modify reconciliation', async () => {
   let releaseModify!: () => void;
   const modifyGate = new Promise<void>((resolve) => {

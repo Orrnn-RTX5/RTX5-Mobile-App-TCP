@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: tests/candle-engine/ohlc-generation.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit tests for applying server-supplied live OHLC (Open/High/Low/Close)
+//   candles into the local chart series. Confirms valid server OHLC values
+//   are stored verbatim, impossible OHLC bars (e.g. High < Open) are rejected,
+//   and bucket alignment works identically across all symbols and timeframes.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -6,6 +17,7 @@ import { createCandleMap, materializeCandleMap } from '../../src/domain/candles/
 import { SUPPORTED_TIMEFRAMES, alignTimeToBucket, normalizeSymbol } from '../../src/domain/candles/core/candles';
 import { secondsUtc } from '../support/candleTestUtils';
 
+// Checks that a valid server live candle writes its exact OHLC and volume aligned to the minute bucket
 test('backend live candle applies the supplied OHLC without local price reconstruction', () => {
   const map = createCandleMap();
   const result = applyLiveCandleToCandleMap(
@@ -36,6 +48,7 @@ test('backend live candle applies the supplied OHLC without local price reconstr
   ]);
 });
 
+// Checks that malformed OHLC values (High lower than Open/Close) are ignored before mutating chart data
 test('invalid backend live OHLC is rejected before it reaches the chart', () => {
   const map = createCandleMap();
   const result = applyLiveCandleToCandleMap(
@@ -58,6 +71,7 @@ test('invalid backend live OHLC is rejected before it reaches the chart', () => 
   assert.deepEqual(materializeCandleMap(map), []);
 });
 
+// Checks that OHLC bucket alignment behaves identically across forex, gold, crypto, and every supported timeframe
 test('backend OHLC bucketing is identical for every supported symbol and timeframe', () => {
   const symbols = ['EURUSDm', 'XAUUSD', 'BTCUSD', 'USDJPY.c'];
   const eventTime = secondsUtc(2024, 3, 22, 10, 37, 1);

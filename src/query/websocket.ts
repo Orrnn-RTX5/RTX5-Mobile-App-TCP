@@ -50,6 +50,13 @@
 // - Prevents cross-account or cross-symbol price flashes when switching accounts
 //   or symbols by binding every state commit to `ActiveBrokerSessionProvenance`
 //   and a synchronous `liveQuoteContextKey`.
+//
+// WORDS YOU WILL SEE (plain English for new engineers — see JUNIOR_DEVELOPER_GUIDE.md):
+// - Tick: one live price update (Bid = sell price, Ask = buy price) from the broker.
+// - Coalesce / batch: grouping many rapid ticks into one screen repaint per frame.
+// - Bounded REST fallback: making a few normal HTTP quote fetches when a WebSocket
+//   has not pushed a tick yet, then stopping automatically once live ticks arrive.
+// - Provenance: checking the active session tag so old-account ticks are ignored.
 // ============================================================================
 
 /**

@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: tests/candle-engine/websocket-reconnect.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit tests for WebSocket live candle recovery after a network drop. Checks
+//   that reconnected live updates resume smoothly on the active bucket, cannot
+//   rewrite closed REST history, preserve disconnect gaps until REST catches
+//   up, and stay strictly isolated per symbol/timeframe map.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -12,6 +23,7 @@ import {
 } from '../support/candleTestUtils';
 import type { Candle } from '../../src/state/tradingState';
 
+// Checks that a post-reconnect live snapshot updates the active candle in place with no duplicate bar
 test('backend reconnect resumes with authoritative live candle snapshots', () => {
   const history = buildContiguousHistory(secondsUtc(2024, 3, 22, 12, 0, 0), 2, 'M1');
   const map = createCandleMap(history);
@@ -63,6 +75,7 @@ test('backend reconnect resumes with authoritative live candle snapshots', () =>
   assertNoDuplicateCandleTimes(visible);
 });
 
+// Checks that a replayed snapshot landing inside the finalized history cutoff is rejected without altering history
 test('reconnect snapshot at the history cutoff cannot rewrite closed REST history', () => {
   const history = buildContiguousHistory(secondsUtc(2024, 3, 22, 12, 0, 0), 2, 'M1');
   const map = createCandleMap(history);
@@ -90,6 +103,7 @@ test('reconnect snapshot at the history cutoff cannot rewrite closed REST histor
   assert.equal(materializeCandleMap(map)[materializeCandleMap(map).length - 1].close, history[history.length - 1].close);
 });
 
+// Checks that a series stays in merged mode across a disconnect gap and after REST history fills the gap
 test('missed buckets during disconnect remain a visible backend gap in one merged series', () => {
   const staleHistory = buildContiguousHistory(secondsUtc(2024, 3, 22, 12, 0, 0), 2, 'M1');
   const liveAfterReconnect = [makeBackendLiveCandle(secondsUtc(2024, 3, 22, 12, 8, 0), { close: 1.4 })];
@@ -100,6 +114,7 @@ test('missed buckets during disconnect remain a visible backend gap in one merge
   assert.equal(resolveVisibleSeriesMode(caughtUpHistory, liveAfterReconnect, staleHistory, 'M1'), 'merged');
 });
 
+// Checks that live snapshots written to separate symbol/timeframe maps never bleed across charts
 test('backend live snapshots stay isolated by explicit symbol and timeframe before entering a chart series', () => {
   const eurUsdMap = createCandleMap();
   const xauUsdMap = createCandleMap();

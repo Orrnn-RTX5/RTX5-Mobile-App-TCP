@@ -13,19 +13,25 @@ import { useTranslation } from '../../../i18n/useTranslation';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { OVERLAY_MODAL_PROPS } from '../../../ui/overlayModalProps';
 
+// Callback invoked once after the user taps "Accept" on the disclaimer popup.
 export type OneClickDisclaimerConfirmCallback = () => void;
 
 type OneClickDisclaimerListener = (visible: boolean) => void;
 
+// Lightweight module-level pub/sub store so any screen (Chart, Trade, Settings)
+// can request the One-Click disclaimer popup without threading props through navigation.
 let disclaimerVisible = false;
 let pendingConfirmCallback: OneClickDisclaimerConfirmCallback | null = null;
 const disclaimerListeners = new Set<OneClickDisclaimerListener>();
 
+// Updates visibility and notifies every mounted host listener.
 function emitDisclaimerVisibility(nextVisible: boolean): void {
   disclaimerVisible = nextVisible;
   disclaimerListeners.forEach((listener) => listener(nextVisible));
 }
 
+// Opens the One-Click risk disclaimer popup and optionally stores an action
+// (such as enabling One-Click mode or executing the pending tap) to run on Accept.
 export function requestOneClickRiskDisclaimer(
   onConfirm?: OneClickDisclaimerConfirmCallback,
 ): void {
@@ -33,11 +39,14 @@ export function requestOneClickRiskDisclaimer(
   emitDisclaimerVisibility(true);
 }
 
+// Closes the disclaimer popup and discards any stored confirmation callback.
 export function dismissOneClickRiskDisclaimer(): void {
   pendingConfirmCallback = null;
   emitDisclaimerVisibility(false);
 }
 
+// Closes the disclaimer popup and returns (and clears) the pending callback so
+// the host can run it exactly once after the user taps "Accept".
 export function consumeOneClickRiskDisclaimerConfirm(): OneClickDisclaimerConfirmCallback | null {
   const callback = pendingConfirmCallback;
   pendingConfirmCallback = null;
@@ -46,10 +55,12 @@ export function consumeOneClickRiskDisclaimerConfirm(): OneClickDisclaimerConfir
   return callback;
 }
 
+// Returns whether the One-Click disclaimer popup is currently shown.
 export function getOneClickRiskDisclaimerVisible(): boolean {
   return disclaimerVisible;
 }
 
+// Subscribes to visibility changes and returns an unsubscribe cleanup function.
 export function subscribeOneClickRiskDisclaimer(
   listener: OneClickDisclaimerListener,
 ): () => void {
@@ -60,6 +71,7 @@ export function subscribeOneClickRiskDisclaimer(
   };
 }
 
+// Props for the centered One-Click Trading risk disclaimer dialog component.
 export type OneClickRiskDisclaimerOverlayProps = Readonly<{
   visible: boolean;
   isDark: boolean;
@@ -67,6 +79,8 @@ export type OneClickRiskDisclaimerOverlayProps = Readonly<{
   onAccept: () => void;
 }>;
 
+// Renders the dimmed backdrop and centered Reject / Accept confirmation card
+// warning users that One-Click orders execute immediately with no review step.
 export const OneClickRiskDisclaimerOverlay = memo(function OneClickRiskDisclaimerOverlay({
   visible,
   isDark,
@@ -75,6 +89,8 @@ export const OneClickRiskDisclaimerOverlay = memo(function OneClickRiskDisclaime
 }: OneClickRiskDisclaimerOverlayProps) {
   const { t } = useTranslation();
 
+  // Intercept Android's hardware back button while open so pressing Back rejects
+  // the disclaimer cleanly instead of leaving the underlying screen.
   useEffect(() => {
     if (!visible) return undefined;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -89,6 +105,7 @@ export const OneClickRiskDisclaimerOverlay = memo(function OneClickRiskDisclaime
     return null;
   }
 
+  // Pick light-mode or dark-mode surface, divider, and button label colors.
   const backdropColor = isDark ? 'rgba(0, 0, 0, 0.55)' : 'rgba(0, 0, 0, 0.35)';
   const cardBg = isDark ? '#242426' : '#FFFFFF';
   const dividerColor = isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(0, 0, 0, 0.12)';
@@ -98,6 +115,8 @@ export const OneClickRiskDisclaimerOverlay = memo(function OneClickRiskDisclaime
   const cancelColor = isDark ? '#E4E4E7' : '#374151';
   const confirmColor = isDark ? '#3B82F6' : '#2563EB';
 
+  // Render a dimmed full-screen press-to-dismiss backdrop behind the centered
+  // risk warning card containing the warning copy and split Reject / Accept buttons.
   return (
     <Modal
       {...OVERLAY_MODAL_PROPS}
@@ -186,6 +205,7 @@ export const OneClickRiskDisclaimerOverlay = memo(function OneClickRiskDisclaime
   );
 });
 
+// Layout and typography styles for the centered disclaimer card and split Reject/Accept bar.
 const styles = StyleSheet.create({
   root: {
     flex: 1,

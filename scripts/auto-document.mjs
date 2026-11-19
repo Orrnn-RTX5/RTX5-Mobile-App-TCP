@@ -1,8 +1,25 @@
+/**
+ * FILE: scripts/auto-document.mjs
+ *
+ * WHAT THIS SCRIPT DOES (in simple words):
+ *   One-off maintenance helper that scans every `.ts` and `.tsx` file under `src/`
+ *   and inserts a short default header comment at the top of any file that does
+ *   not already begin with a comment (`/*` or `//`).
+ *   It guesses the description based on the folder name (such as `api`, `features`,
+ *   `components`, `theme`, or `hooks`).
+ *
+ * HOW TO RUN IT:
+ *   node ./scripts/auto-document.mjs
+ *   (Run from the project root directory because it reads `process.cwd()/src`.)
+ */
+
 import fs from 'fs/promises';
 import path from 'path';
 
+// Root source folder to recursively scan for undocumented TypeScript files.
 const srcDir = path.join(process.cwd(), 'src');
 
+// Recursively walks `dir` and collects absolute paths of all `.ts` and `.tsx` files.
 // Recursive function to get all ts/tsx files
 async function getAllFiles(dir, fileList = []) {
   const files = await fs.readdir(dir);
@@ -20,6 +37,7 @@ async function getAllFiles(dir, fileList = []) {
   return fileList;
 }
 
+// Builds a single-line JSDoc banner inferred from the file's folder location inside `src/`.
 // Generates contextual documentation based on the specific path structure
 function generateDoc(relativePath) {
   const parts = relativePath.split(path.sep);
@@ -46,6 +64,7 @@ function generateDoc(relativePath) {
   return `/**\n * ${description}\n */\n`;
 }
 
+// Scans every discovered file and prepends a generated doc block if no leading comment exists.
 async function run() {
   const files = await getAllFiles(srcDir);
   let processed = 0;
@@ -54,6 +73,7 @@ async function run() {
     let content = await fs.readFile(file, 'utf8');
     const lines = content.split('\n');
     
+    // Step 1: Skip leading blank lines and `"use strict";` directives to inspect the real first line.
     // Scan for the first meaningful line
     let firstLineIndex = 0;
     while (firstLineIndex < lines.length && (lines[firstLineIndex].trim() === '' || lines[firstLineIndex].trim() === '"use strict";')) {
@@ -64,11 +84,13 @@ async function run() {
     
     const firstLine = lines[firstLineIndex].trim();
     
+    // Step 2: Leave files that already have a top-of-file comment completely untouched.
     // If it starts with /* or // we assume it's already documented
     if (firstLine.startsWith('/*') || firstLine.startsWith('//')) {
       continue;
     }
     
+    // Step 3: Generate and insert the header comment right before the first code line, then save.
     const relativePath = path.relative(srcDir, file);
     const docBlock = generateDoc(relativePath);
     
@@ -82,4 +104,5 @@ async function run() {
   console.log(`\nSuccessfully injected perfect module comments into ${processed} files.`);
 }
 
+// Execute the documentation pass and log any unexpected filesystem errors.
 run().catch(console.error);

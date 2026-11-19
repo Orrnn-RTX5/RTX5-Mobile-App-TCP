@@ -1,5 +1,7 @@
 # RTX5 Mobile App
 
+> **New to this codebase?** Start with [`JUNIOR_DEVELOPER_GUIDE.md`](./JUNIOR_DEVELOPER_GUIDE.md) for a plain-English architecture map, folder guide, and glossary of trading and engineering terms.
+
 ## New Windows laptop or desktop
 
 Use the repository-root

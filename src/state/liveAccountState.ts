@@ -28,9 +28,6 @@
 //     `staleMetricFlags` or `metricsStatus === 'unavailable'` is active.
 // ============================================================================
 
-/**
- * Core module: liveAccountState.ts
- */
 
 // Zustand store factory.
 import { create } from 'zustand';

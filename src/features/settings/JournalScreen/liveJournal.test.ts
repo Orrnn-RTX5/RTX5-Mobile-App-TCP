@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/features/settings/JournalScreen/liveJournal.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit tests for mapping live broker trades (both closed and open positions)
+//   into Trading Journal entries, computing R-multiples (profit/loss divided
+//   by initial stop-loss risk), merging with manual notes, filtering entries
+//   to the active local day, and advancing the selected date at midnight.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
@@ -15,6 +26,7 @@ import {
   filterJournalEntriesByRetention,
 } from './journalRetention';
 
+// Factory helper that builds a closed broker position fixture with optional field overrides
 function makeClosedPosition(overrides: Partial<ClosedPosition> & Record<string, unknown> = {}): ClosedPosition {
   return {
     ticket: 100,
@@ -37,6 +49,7 @@ function makeClosedPosition(overrides: Partial<ClosedPosition> & Record<string, 
   } as ClosedPosition;
 }
 
+// Factory helper that builds a user-authored manual journal entry fixture
 function makeManualEntry(overrides: Partial<TradeJournalEntry> = {}): TradeJournalEntry {
   return {
     id: 'manual-1',
@@ -53,6 +66,7 @@ function makeManualEntry(overrides: Partial<TradeJournalEntry> = {}): TradeJourn
   };
 }
 
+// Factory helper that builds an active open position fixture
 function makeOpenPosition(overrides: Partial<PositionItem> = {}): PositionItem {
   return {
     id: '501',
@@ -70,6 +84,7 @@ function makeOpenPosition(overrides: Partial<PositionItem> = {}): PositionItem {
   };
 }
 
+// Verify closed winning buy trades map net PnL (including swap/commission/fee), market type, and R-multiple
 test('mapClosedPositionToJournalEntry maps account history into a live journal entry', () => {
   const entry = mapClosedPositionToJournalEntry(makeClosedPosition({ fee: -0.25 }));
 
@@ -90,6 +105,7 @@ test('mapClosedPositionToJournalEntry maps account history into a live journal e
   assert.equal(entry.entryReason, 'EA close');
 });
 
+// Verify a losing sell trade records Loss and a negative R-multiple relative to its stop-loss distance
 test('mapClosedPositionToJournalEntry computes negative R for losing sell history', () => {
   const entry = mapClosedPositionToJournalEntry(
     makeClosedPosition({
@@ -113,6 +129,7 @@ test('mapClosedPositionToJournalEntry computes negative R for losing sell histor
   assert.equal(Number(entry.finalRMultiple?.toFixed(2)), -2);
 });
 
+// Verify active open positions convert into Open journal rows stamped with the snapshot timestamp
 test('mapOpenPositionToJournalEntry maps live open positions for snapshot activity', () => {
   const entry = mapOpenPositionToJournalEntry(
     makeOpenPosition(),
@@ -133,6 +150,7 @@ test('mapOpenPositionToJournalEntry maps live open positions for snapshot activi
   assert.equal(entry.result, 'Open');
 });
 
+// Verify merging live and manual entries keeps manual objects intact and sorts newest-first
 test('mergeJournalEntries preserves manual entries and sorts all rows by trade date', () => {
   const olderLive = mapClosedPositionToJournalEntry(makeClosedPosition({ ticket: 300, time_close: 1_700_000_000 }));
   const newerManual = makeManualEntry({
@@ -146,6 +164,7 @@ test('mergeJournalEntries preserves manual entries and sorts all rows by trade d
   assert.equal(merged[0], newerManual);
 });
 
+// Verify retention filtering keeps only entries within today's local calendar bounds (using createdAt fallback)
 test('filterJournalEntriesByRetention keeps only the current local calendar day', () => {
   const now = new Date(2026, 5, 12, 23, 59, 59, 999);
   const retainedFromMidnight = makeManualEntry({
@@ -182,6 +201,7 @@ test('filterJournalEntriesByRetention keeps only the current local calendar day'
   assert.deepEqual(visible.map((entry) => entry.id), ['retained-midnight', 'retained-end-of-day', 'fallback-retained']);
 });
 
+// Verify closed-history range filtering normalizes ms timestamps and uses update time when close time is absent
 test('filterClosedHistoryByRange keeps authoritative closes inside the Journal day', () => {
   const records = [
     makeClosedPosition({ ticket: 1, time_close: 1_700_000_000 }),
@@ -195,6 +215,7 @@ test('filterClosedHistoryByRange keeps authoritative closes inside the Journal d
   assert.deepEqual(visible.map((record) => record.ticket), [2, 4]);
 });
 
+// Verify midnight rollover advances the selected day only when viewing Today (or clamps future dates)
 test('Journal follows midnight only while the user is viewing Today', () => {
   assert.equal(
     advanceJournalSelectionForToday('2026-08-13', '2026-08-13', '2026-08-14'),

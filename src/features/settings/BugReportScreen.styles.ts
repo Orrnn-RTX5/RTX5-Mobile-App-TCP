@@ -1,7 +1,18 @@
+// =============================================================================
+// FILE: src/features/settings/BugReportScreen.styles.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Builds the light-mode and dark-mode StyleSheet (`makeBugReportStyles`) for
+// BugReportScreen, covering the report form inputs, category/severity picker
+// bottom sheets, attachment rows, upload progress bar, and submission receipt.
+// =============================================================================
+
 import { StyleSheet } from 'react-native';
 import { GDark, GLight } from '../../ui/theme/glass';
 
+// Builds theme-colored styles for the Bug Report form, attachment rows, progress bar, receipt, and option sheet.
 export const makeBugReportStyles = (dark: boolean) => {
+  // Light and dark color palette shared across all sections of the bug-report UI.
   const c = {
     bg: dark ? GDark.bg : GLight.bg,
     surface: dark ? GDark.glass2 : GLight.glass2,
@@ -18,6 +29,7 @@ export const makeBugReportStyles = (dark: boolean) => {
   };
 
   return StyleSheet.create({
+    // ── Screen container, header bar, intro copy, and card wrappers ──────────
     flex: { flex: 1, minWidth: 0 },
     screen: { flex: 1, backgroundColor: c.bg },
     accent: { color: c.accent },
@@ -36,6 +48,8 @@ export const makeBugReportStyles = (dark: boolean) => {
     optionalBadge: { color: c.muted, fontSize: 11, lineHeight: 17, fontWeight: '400' },
     help: { color: c.muted, fontSize: 12, lineHeight: 18 },
     fieldHelp: { color: c.muted, fontSize: 11, lineHeight: 17, marginTop: 6, textAlign: 'right', fontVariant: ['tabular-nums'] },
+
+    // ── Loading/error banners, form inputs, and category/severity rows ───────
     loading: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderRadius: 10, backgroundColor: c.surface },
     errorPanel: { padding: 14, borderRadius: 10, borderWidth: 1, borderColor: `${c.error}66`, backgroundColor: dark ? '#2C1C1C' : '#FFF5F4' },
     errorTitle: { color: c.error, fontSize: 13, fontWeight: '600', lineHeight: 19 },
@@ -54,6 +68,8 @@ export const makeBugReportStyles = (dark: boolean) => {
     selectorValue: { color: c.accent, fontSize: 14, lineHeight: 21, fontWeight: '500', flexShrink: 1, textAlign: 'right', textTransform: 'capitalize' },
     selectValueWrap: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', flex: 1, minWidth: 0, gap: 10 },
     selectorError: { color: c.error, fontSize: 12, lineHeight: 18, paddingHorizontal: 14, paddingBottom: 12 },
+
+    // ── Attachments list, sticky submit footer, and upload progress bar ──────
     file: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 12, borderWidth: 1, borderColor: c.border, borderRadius: 10, backgroundColor: c.input, marginBottom: 10, overflow: 'hidden' },
     fileIcon: { width: 32, height: 36, alignItems: 'center', justifyContent: 'center' },
     fileName: { color: c.text, fontSize: 14, lineHeight: 20, fontWeight: '500' },
@@ -71,6 +87,8 @@ export const makeBugReportStyles = (dark: boolean) => {
     pressed: { backgroundColor: c.accentSoft },
     disabled: { opacity: 0.45 },
     sendText: { color: '#FFFFFF', fontSize: 15, fontWeight: '600', lineHeight: 22 },
+
+    // ── Submission receipt screen, preview actions, and option picker sheet ──
     successContent: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28, paddingVertical: 36 },
     successIcon: { width: 72, height: 72, borderRadius: 36, alignItems: 'center', justifyContent: 'center', backgroundColor: dark ? GDark.upGlow : GLight.upGlow },
     successTitle: { color: c.positive, fontSize: 24, lineHeight: 32, fontWeight: '600', textAlign: 'center', marginTop: 20 },

@@ -39,11 +39,14 @@ const SETTINGS_DARK_CARD_BACKGROUND = '#1E1E1E';
  */
 const TRADE_SUMMARY_OVERSCROLL_BLEED = 96;
 
+// Builds the full set of visual styles for the Trade tab using the active theme colors.
 function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
   const screenBg = isDark ? SETTINGS_DARK_BACKGROUND : T.bg;
   const cardBg = isDark ? SETTINGS_DARK_CARD_BACKGROUND : T.glass2;
 
   return StyleSheet.create({
+    // --- Screen & Scrollable List Layout ---
+
     // Full-height screen container.
     screen: { flex: 1, minHeight: 0, backgroundColor: screenBg },
 
@@ -53,6 +56,9 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
 
     // `flexGrow: 1` allows touch-scrolling even when few items are open; `paddingBottom: 96` clears the bottom tab bar.
     listContent: { flexGrow: 1, paddingBottom: 96 },
+
+    // --- Live Market Feed Health Banner (stale or offline quote warning) ---
+
     marketDataBanner: {
       marginHorizontal: spacing.md,
       marginTop: spacing.sm,
@@ -93,6 +99,8 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
     },
 
     marketDataRetryText: { color: '#F59E0B', fontSize: 11, fontWeight: '700' },
+
+    // --- Pinned Floating P/L & Collapsible Account Breakdown Card ---
 
     /** Applied to the pinned Floating P/L card only while the account details are
      *  expanded: it drops its own bottom edge and rounding so the scrolling details
@@ -199,6 +207,8 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       flexShrink: 1,
     },
 
+    // --- Account Balance, Equity, Margin & Free Margin Metric Rows ---
+
     summaryMetricRow: {
       flexDirection: 'row',
       justifyContent: 'space-between',
@@ -242,6 +252,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       textTransform: 'uppercase',
     },
 
+    // Large Floating P/L figure with profit (green/blue) and loss (red) color tokens.
     floating: {
       fontSize: 24,
       fontWeight: '600',
@@ -259,6 +270,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       fontVariant: ['tabular-nums'],
     },
 
+    // Container for the vertical metric stack and the two-column metrics grid below it.
     summaryMetrics: { paddingTop: 14, paddingHorizontal: 16, paddingBottom: 14, gap: 7 },
     metricsCard: {
       borderTopWidth: 1,
@@ -290,6 +302,8 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       letterSpacing: 0,
     },
 
+    // --- Positions / Pending Orders Section Switcher & Bulk Operations Bar ---
+
     positionsHeader: {
       marginTop: spacing.md,
       marginHorizontal: spacing.md,
@@ -315,6 +329,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       gap: 4,
     },
 
+    // Individual tab pills ("Positions" / "Pending Orders") and count badges inside the switcher.
     sectionTab: {
       flex: 1,
       minWidth: 0,
@@ -361,6 +376,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       fontVariant: ['tabular-nums'],
     },
 
+    // Left header group (title + total P/L badge) and the pill-shaped Bulk action button.
     positionsHeaderLeft: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -396,7 +412,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       flexShrink: 0,
     },
 
-    /* Empty state */
+    /* Empty state shown when there are no open positions or pending orders */
     emptyState: {
       alignItems: 'center',
       justifyContent: 'center',
@@ -405,12 +421,16 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
 
     emptyTitle: { fontSize: 16, fontWeight: '600', marginTop: 12 },
     emptySub: { fontSize: 13, fontWeight: '500', marginTop: 4 },
+
+    // Label inside the pill-shaped "Bulk" button for closing or cancelling many trades at once.
     bulkButtonText: {
       fontSize: 11,
       fontWeight: '600',
       letterSpacing: 0,
       textTransform: 'uppercase',
     },
+
+    // --- One-Click Trading Status Banner ---
 
     oneClick: {
       marginTop: spacing.lg,
@@ -440,7 +460,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
 
     statusPillText: { fontSize: 10, fontWeight: '600', letterSpacing: 0 },
 
-    /* Header */
+    /* Top Navigation Header & Primary New Order Button */
     headerGrad: { paddingBottom: 0 },
     headerRow: {
       flexDirection: 'row',
@@ -492,7 +512,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
     newOrderHeaderBtnPressed: { backgroundColor: '#1D4ED8' },
     newOrderHeaderText: { color: '#fff', fontSize: 12, fontWeight: '700' },
 
-    /* P/L Section */
+    /* Floating Profit/Loss Headline & Trend Badge */
     plSection: { flex: 1 },
     floatingRow: {
       flexDirection: 'row',
@@ -513,7 +533,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
     trendDown: { backgroundColor: 'rgba(248,113,113,0.1)' },
     plMeta: { flexDirection: 'row', alignItems: 'center', marginTop: 4 },
 
-    /* Balance */
+    /* Quick Balance & Equity Readout */
     balanceQuick: { alignItems: 'flex-end', justifyContent: 'center' },
     balanceQuickLabel: {
       fontSize: 11,
@@ -540,7 +560,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       fontVariant: ['tabular-nums'],
     },
 
-    /* Exposure */
+    /* Net Currency Exposure Breakdown Card */
     exposureSection: {
       marginTop: spacing.md,
       marginHorizontal: spacing.md,
@@ -598,9 +618,11 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
   });
 }
 
+// Pre-built light and dark style tables so the Trade tab does not rebuild styles on every render.
 const DARK_TRADE_SCREEN_STYLES = createTradeScreenStyles(GDark, true);
 const LIGHT_TRADE_SCREEN_STYLES = createTradeScreenStyles(GLight, false);
 
+// Returns a cached style sheet for the standard light/dark themes, or builds one for custom palettes.
 export function makeTradeScreenStyles(T: ThemeColors, isDark: boolean) {
   if (T === GDark && isDark) return DARK_TRADE_SCREEN_STYLES;
   if (T === GLight && !isDark) return LIGHT_TRADE_SCREEN_STYLES;

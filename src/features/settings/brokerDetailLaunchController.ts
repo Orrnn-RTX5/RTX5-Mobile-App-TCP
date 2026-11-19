@@ -1,3 +1,29 @@
+// =============================================================================
+// FILE: src/features/settings/brokerDetailLaunchController.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Coordinates the instant "launch cover" for the Broker Detail screen. When a
+// user taps a broker row, this tiny state store tells BrokerDetailLaunchHost
+// which broker to preview and when to show/hide the cover while the full
+// BrokerDetailScreen route mounts underneath.
+//
+// HOW IT WORKS:
+// - Stores a frozen snapshot (`visible`, `navigationStarted`, `selection`, and
+//   `revision`) on `globalThis` so hot-reloads or split chunks share one single
+//   controller instance.
+// - Uses a monotonically increasing `revision` number and a 5-second fallback
+//   auto-hide timer so delayed callbacks from older taps can never hide a new
+//   launch or strand the cover permanently on screen.
+// - Provides helper functions to normalize broker selection data, start
+//   navigation after visual frames, and hide the cover once the real screen paints.
+//
+// WORDS USED:
+// - Snapshot: An immutable read-only object representing the current state,
+//   compatible with React's useSyncExternalStore.
+// - Visual applier: A callback registered by the host View to flip native
+//   opacity immediately via setNativeProps without waiting on React.
+// =============================================================================
+
 import { scheduleAfterVisualFrames } from '../../utils/afterVisualFrame';
 
 /**
@@ -6,6 +32,7 @@ import { scheduleAfterVisualFrames } from '../../utils/afterVisualFrame';
  * credentials and network responses never enter this global snapshot.
  */
 
+// Types for the selected broker metadata, directory records, immutable snapshot, and controller API.
 export type BrokerDetailLaunchSelection = Readonly<{
   brokerId: string;
   brokerName: string;
@@ -48,9 +75,11 @@ export type BrokerDetailLaunchController = Readonly<{
   subscribe: (listener: () => void) => () => void;
 }>;
 
+// Maximum time the launch cover may stay visible if route navigation stalls, plus global singleton version.
 const BROKER_DETAIL_LAUNCH_FALLBACK_MS = 5_000;
 const BROKER_DETAIL_LAUNCH_CONTROLLER_VERSION = 3;
 
+// Placeholder selection used before any broker has been prepared or tapped.
 const EMPTY_BROKER_DETAIL_SELECTION: BrokerDetailLaunchSelection = Object.freeze({
   brokerId: '',
   brokerName: 'Broker',
@@ -60,8 +89,10 @@ const EMPTY_BROKER_DETAIL_SELECTION: BrokerDetailLaunchSelection = Object.freeze
   brokerDomain: '',
 });
 
+// Safely trims an optional string to avoid null/undefined errors.
 const clean = (value: string | undefined) => String(value ?? '').trim();
 
+// Strips raw IP/port suffixes like "(1.2.3.4:443)" so users see a friendly server label instead of a raw address.
 const cleanServerLabel = (value: string | undefined, fallback: string) => {
   const cleaned = clean(value)
     .replace(/\s*\((?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\)\s*/g, '')
@@ -110,6 +141,7 @@ export function toBrokerDetailLaunchSelection(
   });
 }
 
+// Field-by-field comparison so repeated prepare/show calls with identical broker data skip redundant updates.
 const sameSelection = (
   left: BrokerDetailLaunchSelection,
   right: BrokerDetailLaunchSelection,
@@ -122,6 +154,7 @@ const sameSelection = (
   && left.brokerDomain === right.brokerDomain
 );
 
+// Creates a frozen state snapshot consumed by React subscribers.
 const createSnapshot = (
   visible: boolean,
   navigationStarted: boolean,
@@ -134,6 +167,7 @@ const createSnapshot = (
   revision,
 });
 
+// Factory creating an isolated BrokerDetailLaunchController instance (also used in unit tests).
 export function createBrokerDetailLaunchController(
   initialSelection: BrokerDetailLaunchSelection = EMPTY_BROKER_DETAIL_SELECTION,
 ): BrokerDetailLaunchController {
@@ -147,6 +181,7 @@ export function createBrokerDetailLaunchController(
     0,
   );
 
+  // Cancels any pending safety auto-hide delay timer.
   const clearFallbackTimer = () => {
     if (fallbackTimer) {
       clearTimeout(fallbackTimer);
@@ -154,11 +189,13 @@ export function createBrokerDetailLaunchController(
     }
   };
 
+  // Saves the new frozen snapshot and wakes up all subscribed components.
   const publish = (nextSnapshot: BrokerDetailLaunchSnapshot) => {
     snapshot = nextSnapshot;
     listeners.forEach((listener) => listener());
   };
 
+  // Immediately hides the launch cover natively and publishes the closed snapshot if it was visible.
   const hideCurrent = () => {
     clearFallbackTimer();
     visualApplier?.(false);
@@ -173,10 +210,13 @@ export function createBrokerDetailLaunchController(
   };
 
   return Object.freeze({
+    // Marks the launch handoff complete and removes the preview cover.
     complete: hideCurrent,
 
+    // Returns the latest immutable launch snapshot.
     getSnapshot: () => snapshot,
 
+    // Hides the cover; ignores stale calls whose revision does not match the current launch.
     hide: (revision) => {
       if (revision !== undefined && snapshot.revision !== revision) {
         return false;
@@ -185,11 +225,13 @@ export function createBrokerDetailLaunchController(
       return hideCurrent();
     },
 
+    // Returns true while the launch preview cover is currently displayed.
     isVisible: () => snapshot.visible,
 
     // The full route has painted, so the lightweight layer can be removed.
     markCovered: hideCurrent,
 
+    // Pre-populates the hidden cover with a broker's identity before a tap happens.
     prepare: (selection) => {
       const normalized = normalizeBrokerDetailLaunchSelection(selection);
       if (!snapshot.visible && sameSelection(snapshot.selection, normalized)) {
@@ -204,6 +246,7 @@ export function createBrokerDetailLaunchController(
       publish(createSnapshot(false, false, normalized, snapshot.revision + 1));
     },
 
+    // Hooks up the host view's immediate native-opacity toggle and syncs current visibility.
     registerVisualApplier: (applier) => {
       visualApplier = applier;
       applier(snapshot.visible);
@@ -215,6 +258,7 @@ export function createBrokerDetailLaunchController(
       };
     },
 
+    // Reveals the launch cover for the chosen broker and arms a 5-second safety auto-hide timer.
     show: (selection) => {
       clearFallbackTimer();
       const normalized = normalizeBrokerDetailLaunchSelection(selection);
@@ -240,6 +284,7 @@ export function createBrokerDetailLaunchController(
       return revision;
     },
 
+    // Single-flight flag marking that route navigation has started for this revision.
     startNavigation: (revision) => {
       if (
         !snapshot.visible
@@ -253,6 +298,7 @@ export function createBrokerDetailLaunchController(
       return true;
     },
 
+    // Subscribes a listener for snapshot updates and returns an unsubscribe cleanup function.
     subscribe: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -260,11 +306,13 @@ export function createBrokerDetailLaunchController(
   });
 }
 
+// Type augmentation for caching the shared controller singleton on globalThis across Fast Refresh reloads.
 type BrokerDetailLaunchControllerGlobal = typeof globalThis & {
   __rtx5BrokerDetailLaunchController?: BrokerDetailLaunchController;
   __rtx5BrokerDetailLaunchControllerVersion?: number;
 };
 
+// Reuse the existing global controller when its version and required methods match.
 const controllerGlobal = globalThis as BrokerDetailLaunchControllerGlobal;
 const existingController = controllerGlobal.__rtx5BrokerDetailLaunchController;
 
@@ -280,6 +328,7 @@ export const brokerDetailLaunchController =
 controllerGlobal.__rtx5BrokerDetailLaunchController = brokerDetailLaunchController;
 controllerGlobal.__rtx5BrokerDetailLaunchControllerVersion = BROKER_DETAIL_LAUNCH_CONTROLLER_VERSION;
 
+// Convenience helper wrappers around the singleton controller used by broker screens and hosts.
 export function completeBrokerDetailLaunch() {
   return brokerDetailLaunchController.complete();
 }
@@ -311,6 +360,7 @@ export function showBrokerDetailReturnLaunch(selection: BrokerDetailLaunchSelect
   return revision;
 }
 
+// Waits for the cover to paint, then runs the Expo Router push only if this launch revision is still active.
 export function scheduleBrokerDetailLaunchNavigation(
   revision: number,
   action: () => void,

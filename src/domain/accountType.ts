@@ -1,3 +1,30 @@
+// =============================================================================
+// FILE: src/domain/accountType.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Figures out whether a user's trading account is a Demo (virtual practice
+// money), Real (live money), Contest (competition), or Unknown account by
+// inspecting backend JSON responses. It also separately identifies the account's
+// lot denomination (Standard, Cent, or Micro) and safely merges new server info
+// into stored state without letting an incomplete response erase a known type.
+//
+// HOW IT WORKS:
+// - Different brokers send account type info in different JSON shapes (at the
+//   root, or nested under `account`, `user`, or `user.account`, and using
+//   varying field names like `account_type`, `is_demo`, or `group`).
+// - `resolveAccountEnvironment` checks those locations in strict priority order
+//   and never guesses when evidence is missing.
+// - `mergeAccountEnvironment` ensures stale responses from a previously active
+//   account never overwrite the newly active account's type.
+//
+// WORDS USED:
+// - Lot type (`standard`, `cent`, `micro`): The contract size unit used by the
+//   account (for example, a Cent account shows balances in cents instead of
+//   dollars). This is separate from whether the money is real or demo.
+// =============================================================================
+
+// Core domain types describing whether an account uses demo, real, or contest
+// funds, where that evidence came from, and what lot size denomination it uses.
 export type AccountEnvironment = 'demo' | 'real' | 'contest' | 'unknown';
 
 export type KnownAccountEnvironment = Exclude<AccountEnvironment, 'unknown'>;
@@ -64,6 +91,8 @@ const ENVIRONMENT_GROUP_ALIASES = ['group', 'Group', 'account_group', 'accountGr
 
 const LOT_TYPE_ALIASES = ['account_type', 'accountType', 'lot_type', 'lotType'] as const;
 
+// Safe object/property accessors and text parsers used while inspecting
+// arbitrary backend payloads without crashing on null or malformed values.
 function readRecord(value: unknown): UnknownRecord | null {
   try {
     return value !== null && typeof value === 'object' && !Array.isArray(value)

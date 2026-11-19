@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/ui/components/ActionSheet/retainedActionSheetVisualController.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit tests for the shared visual-state controller that pre-warms and
+//   reveals retained ActionSheet overlays before React finishes re-rendering.
+//   Checks revision tracking so old taps cannot hijack newer sheets, late
+//   registration replay, multi-host isolation, and config-swap parking.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -19,6 +30,7 @@ test.afterEach(() => {
   resetRetainedActionSheetVisualControllerForTests();
 });
 
+// Checks the full preview -> commit -> React handoff lifecycle for a single matching sheet key
 test('a matching retained preparation reveals only after the tap is committed', () => {
   const applied: RetainedActionSheetVisualSnapshot[] = [];
   registerRetainedActionSheetVisualApplier((snapshot) => {
@@ -43,6 +55,7 @@ test('a matching retained preparation reveals only after the tap is committed', 
   assert.equal(getRetainedActionSheetVisualSnapshot().mode, 'hidden');
 });
 
+// Checks that once a newer symbol preview starts, older gesture revisions cannot commit or cancel it
 test('stale gestures cannot commit or cancel a newer symbol preview', () => {
   const applied: RetainedActionSheetVisualSnapshot[] = [];
   registerRetainedActionSheetVisualApplier((snapshot) => {
@@ -66,6 +79,7 @@ test('stale gestures cannot commit or cancel a newer symbol preview', () => {
   );
 });
 
+// Checks that if a gesture cancels before the sheet host registers, the host immediately receives the hidden state
 test('a drag cancellation is retained when the native applier registers late', () => {
   const revision = requestRetainedActionSheetPreview('quotes|tap|XAUUSD');
   assert.equal(cancelRetainedActionSheetPreview(revision), true);
@@ -81,6 +95,7 @@ test('a drag cancellation is retained when the native applier registers late', (
   ]);
 });
 
+// Checks that syncing after content becomes ready applies the pending preview snapshot
 test('an exact pending preview can be synchronized after its content commits', () => {
   const applied: RetainedActionSheetVisualSnapshot[] = [];
   let contentReady = false;
@@ -96,6 +111,7 @@ test('an exact pending preview can be synchronized after its content commits', (
   assert.equal(applied.at(-1)?.visualKey, 'quotes|tap|ETHUSD');
 });
 
+// Checks that committing a key no mounted sheet owns returns false so the caller can fall back safely
 test('commit reports false when no mounted sheet owns the exact visual key', () => {
   registerRetainedActionSheetVisualApplier((snapshot) => (
     snapshot.mode === 'hidden' || snapshot.visualKey === 'quotes|tap|EURUSD'
@@ -107,6 +123,7 @@ test('commit reports false when no mounted sheet owns the exact visual key', () 
   assert.equal(cancelRetainedActionSheetPreview(revision), true);
 });
 
+// Checks that unregistering one mounted ActionSheet keeps other mounted sheets receiving updates
 test('multiple mounted ActionSheets keep their appliers until each one unregisters', () => {
   const firstApplied: RetainedActionSheetVisualSnapshot[] = [];
   const secondApplied: RetainedActionSheetVisualSnapshot[] = [];
@@ -130,6 +147,7 @@ test('multiple mounted ActionSheets keep their appliers until each one unregiste
   assert.equal(secondApplied.at(-1)?.visualKey, 'quotes|tap|BTCUSD');
 });
 
+// Checks that parking for a config swap only targets the host matching the outgoing visual key
 test('a config swap parks only the mounted host that owns the outgoing visual key', () => {
   const parked: string[] = [];
   const unregisterFirst = registerRetainedActionSheetHostParker((visualKey) => {

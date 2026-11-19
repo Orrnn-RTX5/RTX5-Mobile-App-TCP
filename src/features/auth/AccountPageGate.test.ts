@@ -1,3 +1,13 @@
+// ============================================================================
+// FILE: src/features/auth/AccountPageGate.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Tests the wrapper gate around the Trade and History tabs. Ensures signed-
+//   out guests can view those screens without forced login redirects, and
+//   verifies both Trade and History screens actually wrap themselves in it.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
@@ -12,6 +22,7 @@ const compiled = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React },
 }).outputText;
 
+// Helper that compiles and renders the page gate inside an isolated VM with a toggleable auth state
 function mount(page: 'Trade' | 'History') {
   let authenticated = false;
   const child = { privateAccountData: true };
@@ -44,6 +55,7 @@ function mount(page: 'Trade' | 'History') {
 }
 
 for (const page of ['Trade', 'History'] as const) {
+  // Check that Trade and History keep rendering their child tree for both guests and logged-in users
   test(`${page} renders its screen without redirecting to Login when logged out and resets key on auth change`, () => {
     const host = mount(page);
     const guestTree = host.render();
@@ -56,6 +68,7 @@ for (const page of ['Trade', 'History'] as const) {
   });
 }
 
+// Verify both Trade and History source files wrap their content in the shared page gate
 test('Trade and History use the same page gate for every route and retained mount', () => {
   for (const [file, page] of [
     ['src/features/trade/TradeScreen/TradeScreen.tsx', 'Trade'],

@@ -1,5 +1,15 @@
+// =============================================================================
+// FILE: src/features/settings/legalDocumentViewModel.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Stores the static text sections and metadata for the app's in-app Privacy
+// Policy (`PRIVACY_POLICY_DOCUMENT`) and Terms and Conditions (`TERMS_DOCUMENT`),
+// plus the `getLegalDocument` selector used by LegalDocumentScreen.
+// =============================================================================
+
 import type { Ionicons } from '@expo/vector-icons';
 
+// Data shapes for a single legal clause and a complete in-app policy document.
 export type LegalDocumentSection = {
   title: string;
   body: string;
@@ -13,6 +23,7 @@ export type LegalDocument = {
   sections: LegalDocumentSection[];
 };
 
+// In-app Privacy Policy content rendered offline without requiring network access.
 export const PRIVACY_POLICY_DOCUMENT: LegalDocument = {
   title: 'Privacy Policy',
   subtitle: 'How RTX5 handles app data, permissions, and deletion requests.',
@@ -46,6 +57,7 @@ export const PRIVACY_POLICY_DOCUMENT: LegalDocument = {
   ],
 };
 
+// In-app Terms and Conditions covering trading risk, account use, market data, and availability.
 export const TERMS_DOCUMENT: LegalDocument = {
   title: 'Terms and Conditions',
   subtitle: 'Terms for account access, market data, trading decisions, and platform use.',
@@ -87,6 +99,7 @@ export const TERMS_DOCUMENT: LegalDocument = {
   ],
 };
 
+// Returns the structured legal document object matching the requested route kind.
 export const getLegalDocument = (document: 'terms' | 'privacy') => (
   document === 'terms' ? TERMS_DOCUMENT : PRIVACY_POLICY_DOCUMENT
 );

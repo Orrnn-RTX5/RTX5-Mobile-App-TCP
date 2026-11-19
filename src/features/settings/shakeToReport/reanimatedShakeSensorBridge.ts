@@ -1,3 +1,17 @@
+// =============================================================================
+// FILE: src/features/settings/shakeToReport/reanimatedShakeSensorBridge.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Bridges raw accelerometer readings from Reanimated (reported in m/s² on the
+// UI thread) into the standard `ShakeSensor` interface expected by
+// `subscribeToShake` (in g-force units, dividing by 9.81 m/s²).
+//
+// WHY IT EXISTS:
+// Uses a generation counter so mounting/unmounting the native sensor triggers
+// React only when listeners start or stop (not on every 50ms motion sample),
+// and drops any queued samples left over from before the app went to background.
+// =============================================================================
+
 import type { MotionSample } from './shakeDetector';
 import type { ShakeSensor } from './shakeSubscription';
 

@@ -1,3 +1,29 @@
+// =============================================================================
+// FILE: src/features/settings/JournalScreen/components/TradeDetailDrawer.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Displays a read-only slide-up detail sheet ("Trade Details") when a user taps
+// an individual trade entry in the personal trade journal.
+//
+// HOW IT WORKS:
+// Shows the selected `TradeJournalEntry` across five stacked cards:
+// 1. Header summary: symbol, Buy/Sell direction, timestamp, dollar P&L, and
+//    R-multiple (e.g. `+3.1R`).
+// 2. Execution grid: entry price, stop loss, take profit, exit price, strategy,
+//    and chart timeframe.
+// 3. Analysis & Reason: why the trader entered the trade.
+// 4. Review & Lessons: what went right, mistakes made, and main takeaway.
+// 5. Screenshots: placeholder area reserved for before/after chart images.
+//
+// WORDS USED:
+// - SL / TP (Stop Loss / Take Profit): preset exit prices that cap losses or
+//   lock in profits automatically.
+// - R-multiple: final profit or loss divided by initial risk (e.g. `+2.0R`
+//   means the trade earned twice the amount originally risked).
+// - Timeframe: candle interval used to analyze the chart (e.g. `M15` = 15-minute
+//   candles, `H1` = 1-hour candles).
+// =============================================================================
+
 import { GDark, GLight } from '../../../../ui/theme/glass';
 import { FastPressable as Pressable } from '../../../../ui/components/FastPressable';
 import React from 'react';
@@ -6,6 +32,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { TradeJournalEntry } from '../types';
 import { formatBackendPrice } from '../../../../utils/backendPrice';
 
+// Full-height slide-up overlay that displays all recorded numbers and reflections for a single trade.
 export function TradeDetailDrawer({ trade, onClose, isDark }: { trade: TradeJournalEntry, onClose: () => void, isDark: boolean }) {
   const positiveColor = (isDark ? GDark : GLight).trading.profit;
   const cardBg = isDark ? '#1E1E1E' : '#FFFFFF';
@@ -14,6 +41,7 @@ export function TradeDetailDrawer({ trade, onClose, isDark }: { trade: TradeJour
   const subText = isDark ? '#64748B' : '#94A3B8';
   const accent = isDark ? '#22D3EE' : '#06B6D4';
 
+  // Derive signed profit/loss display and formatted risk-reward multiple (e.g. "+2.5R").
   const pnl = trade.pnlMoney ?? 0;
   const isWin = pnl > 0 || trade.result === 'Win';
   const rMultiple = typeof trade.finalRMultiple === 'number'
@@ -23,6 +51,7 @@ export function TradeDetailDrawer({ trade, onClose, isDark }: { trade: TradeJour
   return (
     <View style={styles.overlay}>
       <View style={[styles.drawer, { backgroundColor: isDark ? '#121212' : '#F8FAFC' }]}>
+        {/* Drawer header bar with title and close icon */}
         <View style={styles.header}>
           <Text style={[styles.title, { color: textColor }]}>Trade Details</Text>
           <Pressable onPress={onClose} style={styles.closeBtn}>
@@ -97,6 +126,7 @@ export function TradeDetailDrawer({ trade, onClose, isDark }: { trade: TradeJour
   );
 }
 
+// Small label/value cell used inside the two-column execution metrics grid.
 function DetailItem({ label, value, subText, textColor }: any) {
   return (
     <View style={styles.detailItem}>
@@ -106,6 +136,7 @@ function DetailItem({ label, value, subText, textColor }: any) {
   );
 }
 
+// Overlay drawer container, metric card grid, and screenshot placeholder styles.
 const styles = StyleSheet.create({
   overlay: {
     ...StyleSheet.absoluteFillObject,

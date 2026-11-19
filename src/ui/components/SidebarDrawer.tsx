@@ -20,9 +20,6 @@
 // Import low-latency `FastPressable` aliased as `Pressable` for instant drawer row and overlay taps.
 import { FastPressable as Pressable } from './FastPressable';
 
-/**
- * Reusable React Native UI component: SidebarDrawer.
- */
 
 // Import Ionicons vector icon set for menu row and theme selector icons.
 import { Ionicons } from '@expo/vector-icons';

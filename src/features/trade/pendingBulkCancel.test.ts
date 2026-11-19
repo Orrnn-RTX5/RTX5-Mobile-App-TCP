@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/features/trade/pendingBulkCancel.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit tests for bulk cancellation of pending orders (limit, stop, and
+//   stop-limit orders waiting to trigger). Protects selection filtering by
+//   side/account, strict one-by-one execution, skipping already-filled orders,
+//   stopping immediately on session or network errors, and preventing duplicate runs.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { PendingOrderReadModel } from '../../api/orders/pendingOrders';
@@ -14,6 +25,7 @@ const types = ['buy_limit', 'sell_limit', 'buy_stop', 'sell_stop', 'buy_stop_lim
 const rows = () => types.map((type, index) => order(index + 1, type));
 const options = (orders: readonly PendingOrderReadModel[]) => ({ namespace: 'test-account', accountLogin: '123', assertCurrent() {}, getPendingOrders: () => orders, cancel: async (_ticket: number): Promise<unknown> => undefined });
 
+// Checks that bulk mode parsing and selectors filter all 6 pending order types cleanly by side, account, and active status
 test('bulk selectors include all six pending types and isolate Buy/Sell, account and lifecycle', () => {
   const orders = [...rows(), order(7, 'buy_limit', { accountLogin: 456 }), order(8, 'sell_limit', { status: 'filled' }), order(1), order(-1)];
   assert.deepEqual(selectPendingOrdersForBulk(orders, 'all', 123).map(row => row.ticket), [1, 2, 3, 4, 5, 6]);
@@ -23,6 +35,7 @@ test('bulk selectors include all six pending types and isolate Buy/Sell, account
   for (const value of ['all', 'buy', 'sell']) assert.equal(parsePendingBulkMode(value), value);
 });
 
+// Checks that bulk cancellation deduplicates tickets, ignores newly added orders, and sends only one delete request at a time
 test('only reviewed tickets are deleted, exactly once, with one request in flight', async () => {
   let current = rows();
   const reviewed = current.slice(0, 3);
@@ -49,6 +62,7 @@ test('only reviewed tickets are deleted, exactly once, with one request in fligh
   assert.deepEqual(progress, [1, 2, 3]); assert.ok(current.some(row => row.ticket === 999));
 });
 
+// Checks that orders which fill or disappear mid-batch are safely skipped instead of failing
 test('orders that fill or disappear during a batch are skipped rather than cancelled', async () => {
   let current = rows();
   const attempted: number[] = [];
@@ -60,6 +74,7 @@ test('orders that fill or disappear during a batch are skipped rather than cance
   assert.deepEqual(attempted, [1]); assert.equal(result.cancelled, 1); assert.equal(result.skipped, 2);
 });
 
+// Checks that changing accounts or leaving the review screen halts all remaining unsent cancellations
 test('switching accounts or leaving the page stops unsent deletions', async () => {
   for (const name of ['StaleBrokerSessionError', 'PendingBulkCancelledError']) {
     let current = true; const attempted: number[] = [];
@@ -73,6 +88,7 @@ test('switching accounts or leaving the page stops unsent deletions', async () =
   }
 });
 
+// Checks that session-level, rate-limit, server, network, or uncertain errors halt the batch immediately without retrying
 for (const [label, error] of [
   ['read-only', createTradingApiError(403, { error: 'INVESTOR_READ_ONLY' })],
   ['expired session', createTradingApiError(401)],
@@ -91,6 +107,7 @@ for (const [label, error] of [
   assert.equal(result.stopError, error);
 });
 
+// Checks that an error specific to one ticket is recorded while the remaining orders continue cancelling
 test('a ticket-specific rejection is reported while unrelated reviewed orders continue', async () => {
   const attempted: number[] = [];
   const result = await runBulkPendingCancellation(rows().slice(0, 3), {
@@ -100,6 +117,7 @@ test('a ticket-specific rejection is reported while unrelated reviewed orders co
   assert.deepEqual(attempted, [1, 2, 3]); assert.equal(result.cancelled, 2); assert.equal(result.failed, 1);
 });
 
+// Checks that a second concurrent bulk run on the same account is rejected until the first run unlocks
 test('duplicate batches for an account are blocked and its lock is released after completion', async () => {
   let release!: () => void;
   const first = runBulkPendingCancellation([order(1)], { ...options(rows()), cancel: async () => new Promise<void>(resolve => { release = resolve; }) });
@@ -108,6 +126,7 @@ test('duplicate batches for an account are blocked and its lock is released afte
   assert.equal((await runBulkPendingCancellation([order(2)], options(rows()))).cancelled, 1);
 });
 
+// Checks that an expired account session or an empty order list never issues any cancel call
 test('an invalidated owner or empty selection never sends a deletion', async () => {
   const invalid = await runBulkPendingCancellation(rows(), { ...options(rows()), assertCurrent: () => { throw new Error('Account changed'); }, cancel: async () => assert.fail('must not send') });
   assert.equal(invalid.notAttempted, 6);

@@ -1,9 +1,34 @@
 /**
  * Trade Feature UI: OrderTicketScreen
- * 
- * Core order entry interface. Provides an interactive ticket configured for 
- * both Market Execution and Pending Orders, integrating live pricing from
- * quotes Websocket and immediate order submission to the trading backend.
+ *
+ * WHAT THIS FILE DOES (in simple words):
+ * Core order-entry screen where a trader opens a brand-new trade on any symbol
+ * (for example EURUSD or XAUUSD). Supports both Market Execution (instant BUY
+ * or SELL at the live Bid/Ask price) and Pending Orders (Buy/Sell Limit, Stop,
+ * and Stop Limit scheduled to trigger at a future price).
+ *
+ * HOW IT WORKS:
+ * 1. Renders an instant launch shell first (`OrderTicketInitialShell`) so opening
+ *    the screen feels immediate, then hands off to `OrderTicketInteractiveContent`.
+ * 2. Streams live Bid/Ask quotes, fetches broker symbol specs (min/max lot size,
+ *    tick precision, stop distance), and queries the server margin calculator
+ *    (debounced) to show exact required Margin and Account Leverage.
+ * 3. On BUY/SELL or Place Pending tap, validates permissions, investor read-only
+ *    status, live quote freshness, trading policy, and session identity before
+ *    calling `ordersApi.placeMarketOrder` or `ordersApi.placePendingOrder`.
+ * 4. Shows an anchored execution receipt stack (`ChartTradeReceiptStack`) for
+ *    live sent/confirmed fills and a feedback overlay (`TradeFeedbackModal`) for
+ *    broker rejections or unconfirmed outcomes.
+ *
+ * WORDS USED:
+ * - Bid / Ask / Spread: Sell price (`Bid`), Buy price (`Ask`), and the gap
+ *   between them measured in points (`Spread`).
+ * - Lots / Volume: Size of the trade; clamped to the symbol's min/max/step rules.
+ * - Margin / Leverage: Required collateral calculated by the broker and account
+ *   leverage ratio (such as `1:100`).
+ * - SL / TP: Stop Loss and Take Profit automatic protection exit prices.
+ * - Fill Policy (Immediate or Cancel): Fill what is available immediately and
+ *   cancel any unfilled remainder rather than queuing a partial order.
  */
 
 import { Ionicons } from '@expo/vector-icons';
@@ -154,6 +179,7 @@ const ORDER_TICKET_FULL_CONTENT_DELAY_MS = 0;
 const ORDER_TICKET_DIAGNOSTICS_ENABLED =
   typeof process !== 'undefined' && process.env.EXPO_PUBLIC_DEBUG_CHART_TRADE === 'true';
 
+// Optional debug loggers (enabled only when EXPO_PUBLIC_DEBUG_CHART_TRADE=true) that redact secrets before printing.
 const logOrderTicketDiagnostic = (...args: Parameters<typeof console.log>) => {
   if (ORDER_TICKET_DIAGNOSTICS_ENABLED) console.log(...args.map(redactDiagnosticValue));
 };
@@ -162,6 +188,7 @@ const warnOrderTicketDiagnostic = (...args: Parameters<typeof console.log>) => {
   if (ORDER_TICKET_DIAGNOSTICS_ENABLED) console.log(...args.map(redactDiagnosticValue));
 };
 
+// Validates and formats positive account leverage numbers into standard ratio text (such as "1:100").
 const isOrderTicketLeverageValue = (value: number | null | undefined): value is number => (
   typeof value === 'number' &&
   Number.isFinite(value) &&
@@ -178,6 +205,7 @@ export function OrderTicketScreen() {
   const contentReady = useDeferredRouteContentReady(ORDER_TICKET_FULL_CONTENT_DELAY_MS, isScreenFocused);
   const wasFocusedRef = useRef(false);
 
+  // Dismiss the pre-launch handoff shell whenever this route loses focus after having been active.
   useEffect(() => {
     if (isScreenFocused) {
       wasFocusedRef.current = true;
@@ -226,6 +254,7 @@ function OrderTicketInitialShell() {
   const router = useRouter();
   const backNavigationStartedRef = useRef(false);
 
+  // Safely returns to the screen that launched Order Ticket (Chart, Quotes, or Trade) if the user backs out during loading.
   const handleBack = useCallback(() => {
     if (backNavigationStartedRef.current) {
       return;
@@ -373,17 +402,21 @@ function OrderTicketInteractiveContent() {
   const heavyContentReady = isScreenFocused;
   const routeQueriesActive = isScreenFocused;
   const { data: marketSymbols = [], isFetching: marketSymbolsFetching } = useMarketSymbols(routeQueriesActive);
+
+  // Prompt unauthenticated demo users to log in before trading as soon as the ticket gains focus.
   useEffect(() => {
     if (!isScreenFocused || useUserPreferences.getState().isLoggedIn) return;
     requestOrrnnDemoTradeAuth({ kind: 'order-ticket', symbol: routeSymbol, side: routeSide ?? undefined, volume: tradeVolume, origin: resolvedOrigin });
   }, [isScreenFocused, routeSymbol, routeSide, tradeVolume, resolvedOrigin]);
 
+  // Reset the duplicate-back navigation guard whenever the screen becomes focused again.
   useEffect(() => {
     if (isScreenFocused) {
       backNavigationStartedRef.current = false;
     }
   }, [isScreenFocused]);
 
+  // Pops back to the originating tab (Chart, Quotes, or Trade) after the press frame paints smoothly.
   const handleOrderTicketBack = useCallback(() => {
     if (backNavigationStartedRef.current) {
       return;
@@ -399,6 +432,7 @@ function OrderTicketInteractiveContent() {
     });
   }, [originHref, router]);
 
+  // Update the active ticket symbol if a new navigation call passes a different route symbol param.
   useEffect(() => {
     if (routeSymbolRef.current === routeInitialSymbol) {
       return;
@@ -436,6 +470,7 @@ function OrderTicketInteractiveContent() {
   const [tpPrice, setTpPrice] = useState(initialTpPrice);
   const [symbolCatalogReady, setSymbolCatalogReady] = useState(false);
 
+  // Defer sorting the full broker symbol catalog until one frame after mount so the order form paints first.
   useEffect(() => {
     if (!isScreenFocused || symbolCatalogReady) {
       return;
@@ -448,6 +483,7 @@ function OrderTicketInteractiveContent() {
     return () => cancelAnimationFrame(frameId);
   }, [isScreenFocused, symbolCatalogReady]);
 
+  // Builds a deduplicated, alphabetically sorted list of tradable symbols for the top-right "$" symbol picker.
   const availableSymbols = useMemo(() => {
     if (!symbolCatalogReady) {
       return [];
@@ -473,6 +509,7 @@ function OrderTicketInteractiveContent() {
     return options;
   }, [marketSymbols, symbol, symbolCatalogReady]);
 
+  // Opens the isolated symbol picker sheet immediately on touch without re-rendering the live quote graph.
   const handleOpenSymbolPicker = useCallback(() => {
     runImmediateAction('orderTicket.symbol.open', () => {
       setSymbolCatalogReady(true);
@@ -480,6 +517,7 @@ function OrderTicketInteractiveContent() {
     });
   }, []);
 
+  // Switches the active symbol on the ticket when the trader picks a new instrument from the sheet.
   const handleSymbolSelect = useCallback((nextSymbol: string) => {
     const normalizedNextSymbol = nextSymbol.trim();
 
@@ -490,6 +528,7 @@ function OrderTicketInteractiveContent() {
     setSymbol(normalizedNextSymbol);
   }, [symbol]);
 
+  // Formats every available symbol into an action-sheet row with its full instrument name and selected indicator.
   const symbolPickerActions = useMemo(() => {
     if (!availableSymbols.length) {
       return [{
@@ -516,6 +555,7 @@ function OrderTicketInteractiveContent() {
     message: '',
   });
 
+  // Tracks the floating execution receipt stack and caches layout geometry so receipts appear cleanly above the action buttons.
   const [orderTicketReceiptController] = useState(createChartTradeReceiptStackController);
   const [orderTicketReceiptAnchor] = useState<OrderTicketReceiptAnchor>(() => {
     const anchor = createOrderTicketReceiptAnchor();
@@ -534,6 +574,7 @@ function OrderTicketInteractiveContent() {
     };
   });
 
+  // Routes confirmed fills to the inline receipt stack and surfaces rejections or unconfirmed errors in the feedback dialog.
   const nextReceiptIdRef = useRef(1);
   const showModal = useCallback((
     state: TradeFeedbackState,
@@ -575,6 +616,7 @@ function OrderTicketInteractiveContent() {
     setModalState(state);
   }, [orderTicketReceiptController]);
 
+  // Clear visible trade receipts and dialogs immediately whenever the user switches broker accounts or leaves this screen.
   useEffect(() => {
     let namespace = captureActiveBrokerSessionProvenance()?.cacheNamespace;
     const unsubscribe = subscribeActiveBrokerSession(() => {
@@ -592,6 +634,7 @@ function OrderTicketInteractiveContent() {
     };
   }, [orderTicketReceiptController]);
 
+  // Dismisses the trade feedback dialog when the user taps OK/Close.
   const handleModalClose = useCallback(() => {
     setModalState(prev => ({ ...prev, visible: false }));
   }, []);
@@ -618,6 +661,7 @@ function OrderTicketInteractiveContent() {
     ?? liveQuote?.lastReceivedAt
     ?? null;
 
+  // Re-check quote freshness once per second so if the live price stream goes silent, trading buttons disable promptly.
   const [quoteFreshnessNow, setQuoteFreshnessNow] = useState(() => Date.now());
   useEffect(() => {
     if (!isScreenFocused) return;
@@ -695,6 +739,7 @@ function OrderTicketInteractiveContent() {
     return { account_login: loginNum, symbol, side: 'buy', volume };
   }, [loginNum, routeQueriesActive, symbol, volume]);
 
+  // Debounce server margin calculator queries while the trader rapidly taps volume +/- buttons.
   const [marginCalcPayload, setMarginCalcPayload] = useState<MarginCalcPayload | null>(rawMarginCalcPayload);
   useEffect(() => {
     if (rawMarginCalcPayload === null) {
@@ -729,6 +774,7 @@ function OrderTicketInteractiveContent() {
     [ASK, BID, priceTickSize, instrumentMeta?.digits],
   );
 
+  // Smallest price point, minimum trigger offset from live Bid/Ask, and Stop Limit offset used to seed valid pending orders.
   const pricePointSize = useMemo(() => {
     if (priceTickSize > 0) {
       return priceTickSize;
@@ -747,11 +793,13 @@ function OrderTicketInteractiveContent() {
     [baseSymbol, pendingOffset, pricePointSize],
   );
 
+  // Rounds a proposed pending trigger, stop-limit, SL, or TP price onto the symbol's tick precision grid.
   const roundPendingPrice = useCallback(
     (value: number) => roundOrderTicketPrice(value, priceTickSize, priceDecimals),
     [priceDecimals, priceTickSize],
   );
 
+  // Picks a sensible initial trigger price on the valid side of live Bid/Ask when switching into a pending order type.
   const resolveDefaultPendingPrice = useCallback(
     (type: ChartOrderType) =>
       resolveOrderTicketDefaultPendingPrice({
@@ -786,6 +834,7 @@ function OrderTicketInteractiveContent() {
     || (Number.isFinite(slPrice) && slPrice > 0)
     || (Number.isFinite(tpPrice) && tpPrice > 0);
 
+  // Clear any entered SL/TP draft levels whenever the current order mode disables protection in backend capabilities.
   useEffect(() => {
     if (!protectionBackendLocked) {
       return;
@@ -797,6 +846,7 @@ function OrderTicketInteractiveContent() {
     setTpPrice(0);
   }, [protectionBackendLocked]);
 
+  // Reset SL/TP and pending trigger prices when switching to a different symbol so old prices never carry across instruments.
   const previousSymbolRef = useRef(symbol);
   useEffect(() => {
     if (previousSymbolRef.current === symbol) {
@@ -888,6 +938,7 @@ function OrderTicketInteractiveContent() {
     priceDecimals,
   ]);
 
+  // Tracks in-flight BUY/SELL market requests and pending-order locks without blocking rapid independent market clicks.
   const [pendingSide, setPendingSide] = useState<TradeSide | null>(null);
   const [tradeActionLocked, setTradeActionLocked] = useState(false);
   const marketPendingCountsRef = useRef({ buy: 0, sell: 0 });
@@ -926,6 +977,8 @@ function OrderTicketInteractiveContent() {
   const isPricePanelActionDisabled = (side: TradeSide) => pricePanelActionUnavailable || isSideActionDisabled(side);
   const getPricePanelActionOpacity = (side: TradeSide) =>
     pricePanelActionUnavailable || isSideActionDisabled(side) ? 0.5 : 1;
+
+  // Precomputed descriptors shared by both the top BID/ASK price tiles and the bottom SELL/BUY execution buttons.
   const tradeButtonActions: readonly OrderTicketTradeAction[] = [
     {
       side: TRADE_SIDE.sell,
@@ -959,6 +1012,7 @@ function OrderTicketInteractiveContent() {
   // Submit a market order. This path validates account context, builds the API
   // payload, handles backend rejection, and updates the positions list.
   const handlePlaceOrder = async (side: TradeSide) => {
+    // Guard 1: Record tap latency timestamp, check demo login, block read-only logins, enforce policy, and ensure market mode is active.
     // Tap time for the Journal's order latency telemetry.
     markTradeIntent();
     if (requestOrrnnDemoTradeAuth({
@@ -1008,6 +1062,7 @@ function OrderTicketInteractiveContent() {
       return;
     }
 
+    // Guard 2: Verify the symbol has a fresh executable Bid/Ask quote, valid auth token, and unchanged active broker account.
     const currentQuoteAvailability = resolveCurrentQuoteAvailability();
     if (!currentQuoteAvailability.allowed) {
       recordBlockedPriceAction('order_ticket_market_order', currentQuoteAvailability);
@@ -1031,6 +1086,7 @@ function OrderTicketInteractiveContent() {
       timestamp: new Date().toISOString(),
     });
 
+    // Verify local authentication token, numeric trading login, and active broker session match before sending the market order.
     if (!accountDetails?.id || !accountDetails?.credentials?.accessToken) {
       const feedback = createFrontendTradingError(
         'Authentication Error',
@@ -1147,6 +1203,7 @@ function OrderTicketInteractiveContent() {
         rawResponse: data,
       });
 
+      // Step 3: Check broker acceptance and execution evidence (ticket + fill price) before marking the receipt confirmed.
       if (['rejected', 'failed', 'error'].includes((data.status ?? '').toLowerCase())) {
         const feedback = classifyTradingError(
           { status: 400, data: { message: data.comment || `Server returned status: ${data.status}` } },
@@ -1198,6 +1255,7 @@ function OrderTicketInteractiveContent() {
         successFeedback.price = executionPrice;
       }
 
+      // Notify the Chart screen if this market order came from a chart SL/TP protection draft.
       if (
         routeProtectionDraftId &&
         resolvedOrigin === 'chart' &&
@@ -1220,6 +1278,7 @@ function OrderTicketInteractiveContent() {
       // coalesce summary refreshes through the same path as One-Click Trading.
       scheduleMarketOrderSummaryRefresh(queryClient, marketActionProvenance.cacheNamespace);
     } catch (error: any) {
+      // Step 4: Translate network or broker rejections into a readable error dialog and mark the receipt failed or unconfirmed.
       if (!isMarketOrderFeedbackCurrent(marketActionProvenance.cacheNamespace)) return;
       const feedback = classifyTradingError(error, { action: 'place-order' });
 
@@ -1273,6 +1332,7 @@ function OrderTicketInteractiveContent() {
     [setTradeVolume, volumeBounds],
   );
 
+  // Commits a typed lot size when the user finishes editing, or restores the last valid volume if left blank.
   const commitVolumeInput = useCallback(() => {
     if (!volumeInput.trim()) {
       setVolumeInput(formatTradeVolume(volume, volumeBounds));
@@ -1282,6 +1342,7 @@ function OrderTicketInteractiveContent() {
     updateVolume(volumeInput);
   }, [updateVolume, volume, volumeBounds, volumeInput]);
 
+  // Increments or decrements lot size by one broker volume step when tapping the - / + volume buttons.
   const adj = useCallback(
     (direction: -1 | 1) => {
       updateVolume(incrementTradeVolume(volume, direction, volumeBounds));
@@ -1289,12 +1350,14 @@ function OrderTicketInteractiveContent() {
     [updateVolume, volume, volumeBounds],
   );
 
+  // Picks the starting anchor price for the first SL/TP stepper tap (trigger price for pending orders, mid-price for market orders).
   const resolveProtectionPriceSeed = useCallback(() => {
     if (isPendingOrderType) return isStopLimitOrderType ? pendingStopLimitPrice : pendingEntryPrice;
     if (BID > 0 && ASK > 0) return (BID + ASK) / 2;
     return 0;
   }, [ASK, BID, isPendingOrderType, isStopLimitOrderType, pendingEntryPrice, pendingStopLimitPrice]);
 
+  // Steps the Stop Loss price up or down by 10 price points and enables SL protection.
   const adjustStopLoss = useCallback(
     (direction: -1 | 1) => {
       const seed = slEnabled && slPrice > 0 ? slPrice : resolveProtectionPriceSeed();
@@ -1318,6 +1381,7 @@ function OrderTicketInteractiveContent() {
     [pricePointSize, resolveProtectionPriceSeed, roundPendingPrice, slEnabled, slPrice, showModal, t],
   );
 
+  // Steps the Take Profit price up or down by 10 price points and enables TP protection.
   const adjustTakeProfit = useCallback(
     (direction: -1 | 1) => {
       const seed = tpEnabled && tpPrice > 0 ? tpPrice : resolveProtectionPriceSeed();
@@ -1340,6 +1404,7 @@ function OrderTicketInteractiveContent() {
     [pricePointSize, resolveProtectionPriceSeed, roundPendingPrice, tpEnabled, tpPrice, showModal, t],
   );
 
+  // Routes SL/TP stepper taps through the backend capability check before adjusting either protection level.
   const handleStopLevelAdjustment = useCallback(
     (target: 'sl' | 'tp', direction: -1 | 1) => {
       // Backend capability gate: keep both complete adjustment functions and
@@ -1363,6 +1428,7 @@ function OrderTicketInteractiveContent() {
   // Pending orders share market-order safety checks, then add price_open and
   // type so the backend can create the correct pending order.
   const handlePlacePendingOrder = async () => {
+    // Guard 1: Verify pending orders are enabled, user is authorized (not investor read-only), and live quotes are fresh.
     // A retained callback must not prompt for login or submit a preview draft.
     if (isPendingOrderPlacementBackendLocked(orderType)) return;
     if (requestOrrnnDemoTradeAuth({
@@ -1390,6 +1456,7 @@ function OrderTicketInteractiveContent() {
       return;
     }
 
+    // Verify live Bid/Ask quotes are fresh before allowing a pending order to be placed.
     const currentQuoteAvailability = resolveCurrentQuoteAvailability();
     if (!currentQuoteAvailability.allowed) {
       const pendingSideValue = getChartOrderSide(orderType);
@@ -1407,6 +1474,7 @@ function OrderTicketInteractiveContent() {
 
     if (tradeTapLockRef.current || tradeActionLocked || pendingSide !== null) return;
 
+    // Guard 2: Validate trigger price, stop-limit price, SL/TP distance rules, trading policy, auth token, and active account session.
     const pendingSideValue = getChartOrderSide(orderType);
     const pendingType = normalizePendingOrderType(orderType);
     if (!pendingPriceRulesReady({ digits: instrumentMeta?.digits, stopsLevel: instrumentMeta?.stopsLevel })) {
@@ -1433,6 +1501,7 @@ function OrderTicketInteractiveContent() {
       return;
     }
 
+    // Acquire the pending-order submission lock and confirm local credentials + broker session identity before sending.
     tradeTapLockRef.current = true;
     tradeTapLockSideRef.current = pendingSideValue;
     const releaseLock = () => {
@@ -1472,6 +1541,7 @@ function OrderTicketInteractiveContent() {
       return;
     }
 
+    // Step 3: Build the pending-order payload, send it to the broker, render the placement receipt, and refresh pending-order caches.
     let pendingReceiptId: number | undefined;
     try {
       const brokerIdForOrder = brokerId || undefined;
@@ -1506,6 +1576,7 @@ function OrderTicketInteractiveContent() {
       const data = await request;
       if (!isActiveBrokerSessionProvenanceCurrent(pendingActionProvenance)) return;
 
+      // Check whether the broker accepted the pending order and returned a ticket number before showing the placed receipt.
       if (['rejected', 'failed', 'error'].includes((data.status ?? '').toLowerCase())) {
         const feedback = classifyTradingError(
           { status: 400, data: { message: data.comment || `Server returned status: ${data.status}` } },
@@ -1549,6 +1620,7 @@ function OrderTicketInteractiveContent() {
         ['pendingOrders', 'ordersByLogin', 'accountOrders'],
       );
     } catch (error: any) {
+      // Step 4: Surface broker/network rejection details while ignoring stale responses from a previous account session.
       if (!isActiveBrokerSessionProvenanceCurrent(pendingActionProvenance)) return;
       const feedback = classifyTradingError(error, { action: 'place-order' });
       const rawMsg = redactSensitiveString(
@@ -1569,6 +1641,7 @@ function OrderTicketInteractiveContent() {
     }
   };
 
+  // Compute the current Bid-Ask spread measured in symbol price points for the header pillar and telemetry row.
   const rawSpreadPoints = pricePointSize > 0 && ASK > 0 && BID > 0 && Number.isFinite(ASK) && Number.isFinite(BID)
     ? Math.round((ASK - BID) / pricePointSize)
     : Number.NaN;
@@ -1832,6 +1905,7 @@ function OrderTicketInteractiveContent() {
             </FastPressable>
           </View>
 
+          {/* Inline Take Profit (TP) -/+ stepper and tap-to-clear label. */}
           <View style={styles.sltpGroup}>
             <FastPressable
               style={styles.sltpBtn}
@@ -1882,6 +1956,7 @@ function OrderTicketInteractiveContent() {
         <InfoRow label={t('Fill Policy')} value={t('Immediate or Cancel')} styles={styles} />
         <View style={styles.hairline} />
 
+        {/* Live Bid/Ask tick graph plus Spread, server-calculated Margin, Account Leverage, and stale-quote warning banner. */}
         <View style={styles.tradeFeedbackAnchor}>
           <View style={styles.executionGraphWrap}>
             {heavyContentReady ? (
@@ -2039,6 +2114,7 @@ function OrderTicketInteractiveContent() {
         isDark={isDark}
       />
 
+      {/* Isolated searchable symbol picker opened by the top-right "$" button. */}
       <OrderTicketSymbolPickerSheetHost
         ref={symbolPickerSheetRef}
         actions={symbolPickerActions}
@@ -2092,6 +2168,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
   const BUY_C = T.trading.buy.primary;
 
   return StyleSheet.create({
+    // Top screen shell, header bar, and symbol picker "$" button.
     root: { flex: 1, backgroundColor: BG },
     header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingBottom: 14, zIndex: 10 },
     backBtn: { width: 44, height: 44, alignItems: 'flex-start', justifyContent: 'center' },
@@ -2108,6 +2185,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderColor: T.border,
     },
 
+    // Top split BID / ASK quick-trade price panel with centered spread pillar.
     pricePanel: {
       flexDirection: 'row', direction: 'ltr', alignItems: 'center', marginHorizontal: -4, marginBottom: 12, borderRadius: 12, overflow: 'hidden',
       backgroundColor: SURFACE, borderWidth: 1, borderColor: T.border,
@@ -2143,6 +2221,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     rowValueWhite: { maxWidth: '100%', flexShrink: 1, color: WHITE, fontSize: 14, fontWeight: '600', fontVariant: ['tabular-nums'] },
     hairline: { height: 1, backgroundColor: LINE },
 
+    // Horizontal order-type selector pills (Market Execution, Limit, Stop, Stop Limit).
     orderTypeTabsScroll: { marginTop: 2 },
     orderTypeTabs: { gap: 4, paddingTop: 6, paddingBottom: 2, paddingRight: 0 },
     orderTypeTab: {
@@ -2175,6 +2254,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       color: WHITE,
     },
 
+    // Lot volume stepper, quick preset pills (0.01 - 1.00 lots), and inline SL/TP steppers.
     volSection: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8 },
     volStepper: { flexDirection: 'row', alignItems: 'center', height: 40, borderRadius: 8, backgroundColor: ELEVATED, overflow: 'hidden', borderWidth: 1, borderColor: T.border },
     volBtn: { width: 40, height: '100%', alignItems: 'center', justifyContent: 'center' },
@@ -2221,6 +2301,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     marketDataGuardText: { flex: 1, color: SUB, fontSize: 12, lineHeight: 17 },
 
+    // Primary SELL / BUY and Place Pending Order buttons, tick graph wrapper, and pending summary card.
     execRow: { flexDirection: 'row', direction: 'ltr', paddingHorizontal: 12, paddingVertical: 6, gap: 8 },
     execBtn: { flex: 1, borderRadius: 10, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', paddingVertical: 14, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 8, elevation: 6 },
     execButtonContent: { alignItems: 'center' },
@@ -2337,6 +2418,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       marginBottom: 12,
     },
 
+    // Execution feedback popup card layout (status icon, symbol/side pill, price, and detail columns).
     modalSymbolRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -2379,6 +2461,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       marginBottom: 16,
     },
 
+    // Three-column detail strip inside the execution feedback card (volume, ticket, timestamp).
     modalDetailsRow: {
       flexDirection: 'row',
       width: '100%',
@@ -2414,6 +2497,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)',
     },
 
+    // Feedback message body and bottom dismiss button inside the execution dialog.
     modalMessage: {
       color: SUB,
       fontSize: 14,

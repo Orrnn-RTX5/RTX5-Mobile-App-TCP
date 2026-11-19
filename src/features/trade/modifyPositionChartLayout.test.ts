@@ -1,7 +1,19 @@
+// ============================================================================
+// FILE: src/features/trade/modifyPositionChartLayout.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit tests for vertical label collision avoidance on the Modify Position
+//   mini-chart. Ensures distinct price markers (Ask, Bid, Stop Loss, Take
+//   Profit) are pushed apart by a minimum pixel gap so labels remain readable,
+//   while allowing nearly identical prices within tolerance to share a Y slot.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { resolveModifyPositionMarkerYPositions } from './modifyPositionChartLayout';
 
+// Check that four distinct nearby prices separate by at least the configured 24px gap
 test('modify position chart markers separate different prices that land on nearby pixels', () => {
   const positions = resolveModifyPositionMarkerYPositions(
     [
@@ -22,6 +34,7 @@ test('modify position chart markers separate different prices that land on nearb
   assert.equal(Math.abs((positions.bid ?? 0) - (positions.sl ?? 0)) >= 24, true);
 });
 
+// Check that two prices within the equality epsilon share the same Y position while distinct SL stays separated
 test('modify position chart markers overlap only for prices considered the same value', () => {
   const positions = resolveModifyPositionMarkerYPositions(
     [

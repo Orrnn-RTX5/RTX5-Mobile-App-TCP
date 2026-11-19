@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/features/settings/registerLaunchController.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit tests for the instant preview overlay controller used when opening
+//   the Demo Registration screen. Verifies revision guards, Back button
+//   coordination before/during/after route mount, two-frame paint scheduling,
+//   forced visual dismissal, and the 5-second route-commit safety watchdog.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -19,6 +30,7 @@ const GTA: BrokerDetailLaunchSelection = Object.freeze({
 
 type FrameCallback = (timestamp: number) => void;
 
+// Helper that stubs browser animation frames with a manually flushable queue for deterministic tests
 function installFrameQueue() {
   const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'requestAnimationFrame');
   let frameQueue: FrameCallback[] = [];
@@ -48,6 +60,7 @@ function installFrameQueue() {
   };
 }
 
+// Verify show, single-flight navigation start, and hide enforce exact revision numbers and frozen snapshots
 test('register launch reveals, navigates single-flight, and hides with revision guards', () => {
   const controller = createRegisterLaunchController();
   const visualEvents: boolean[] = [];
@@ -90,6 +103,7 @@ test('register launch reveals, navigates single-flight, and hides with revision 
   unsubscribe();
 });
 
+// Verify pressing Back before the route push begins simply cancels the preview without popping navigation
 test('requesting Back before register navigation starts cancels the preview intent', () => {
   const controller = createRegisterLaunchController();
   const revision = controller.show(GTA);
@@ -105,6 +119,7 @@ test('requesting Back before register navigation starts cancels the preview inte
   }
 });
 
+// Verify pressing Back mid-transition queues a single deferred back signal that triggers upon route mount
 test('Back after navigation starts waits for mount and duplicate Back is handled once', () => {
   const controller = createRegisterLaunchController();
   const revision = controller.show(GTA);
@@ -123,6 +138,7 @@ test('Back after navigation starts waits for mount and duplicate Back is handled
   }
 });
 
+// Verify pressing Back once the register screen is mounted instructs the caller to pop once
 test('Back requests pop immediately after the register route is mounted', () => {
   const controller = createRegisterLaunchController();
   const revision = controller.show(GTA);
@@ -140,6 +156,7 @@ test('Back requests pop immediately after the register route is mounted', () => 
   }
 });
 
+// Verify scheduled route navigation waits two preview paint frames and cancels if hidden early
 test('scheduled register navigation waits for two paints and cancels stale work', async () => {
   const frames = installFrameQueue();
 
@@ -176,6 +193,7 @@ test('scheduled register navigation waits for two paints and cancels stale work'
   }
 });
 
+// Verify scheduled cover removal waits two frames and cannot close a subsequent relaunch
 test('scheduled register cover removal cannot hide a newer launch', async () => {
   const frames = installFrameQueue();
 
@@ -207,6 +225,7 @@ test('scheduled register cover removal cannot hide a newer launch', async () => 
   }
 });
 
+// Verify unconditional hide always tells the visual applier to dismiss the native overlay layer
 test('hiding register launch always forces its native visual layer down', () => {
   const controller = createRegisterLaunchController();
   const visualEvents: boolean[] = [];
@@ -223,6 +242,7 @@ test('hiding register launch always forces its native visual layer down', () => 
   assert.deepEqual(visualEvents, [false]);
 });
 
+// Verify the 5-second safety watchdog stays armed after navigation starts and closes a stuck preview
 test('register preview keeps its five-second route-commit watchdog after navigation starts', () => {
   const originalSetTimeout = globalThis.setTimeout;
   const originalClearTimeout = globalThis.clearTimeout;

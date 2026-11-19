@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: tests/candle-engine/live-rollover.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit tests for candle rollover (moving from one completed time bucket to
+//   the next live bar). Checks clean next-bucket transitions, in-place updates
+//   within the same minute, preserving gaps for far-ahead live bars, and
+//   seamless REST catch-up reconciliation without duplicating candles.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -16,6 +27,7 @@ import {
   secondsUtc,
 } from '../support/candleTestUtils';
 
+// Checks that a live bar arriving for the next time bucket appends cleanly right after history
 test('history tail plus next-bucket backend live candle creates one clean live candle', () => {
   const history = buildContiguousHistory(secondsUtc(2024, 3, 22, 12, 0, 0), 1, 'M1');
   const nextTime = getExpectedNextCandleTime(history[0].time, 'M1');
@@ -29,6 +41,7 @@ test('history tail plus next-bucket backend live candle creates one clean live c
   assertValidCandleSeries(visible);
 });
 
+// Checks that multiple live updates inside the same 1-minute bucket update that bar in place
 test('same-bucket backend live candle snapshot replaces the active bucket instead of appending', () => {
   const bucket = secondsUtc(2024, 3, 22, 12, 1, 0);
   const map = createCandleMap();
@@ -50,6 +63,7 @@ test('same-bucket backend live candle snapshot replaces the active bucket instea
   ]);
 });
 
+// Checks that a live candle several buckets ahead stays in the merged series while leaving the gap untouched
 test('far-ahead backend live candle merges into one series while preserving the gap', () => {
   const history = buildContiguousHistory(secondsUtc(2024, 3, 22, 10, 0, 0), 3, 'M1');
   const detached = [makeBackendLiveCandle(secondsUtc(2024, 3, 22, 10, 10, 0), { close: 1.3 })];
@@ -65,6 +79,7 @@ test('far-ahead backend live candle merges into one series while preserving the 
   assertNoDuplicateCandleTimes(chartVisible);
 });
 
+// Checks that once REST history fills in a gap, merging with the active live bar remains duplicate-free
 test('REST catch-up keeps the same merged series without duplicate live buckets', () => {
   const start = secondsUtc(2024, 3, 22, 10, 0, 0);
   const staleHistory = buildContiguousHistory(start, 3, 'M1');

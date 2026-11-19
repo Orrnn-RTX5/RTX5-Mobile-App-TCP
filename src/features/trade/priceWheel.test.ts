@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/features/trade/priceWheel.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit and component tests for the scrollable Price Wheel picker used to
+//   adjust order prices by exact broker tick increments. Verifies tick math,
+//   min/max bounds, safe accessibility formatting for decimal prices, smooth
+//   finger/momentum scrolling, and programmatic repositioning from text edits.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
@@ -5,6 +16,7 @@ import test from 'node:test';
 import ts from 'typescript';
 import { PRICE_WHEEL_ROW_HEIGHT, priceAtWheelOffset, priceWheelRange } from './priceWheel';
 
+// Checks that scrolling up or down by rows selects exact multiples of the symbol tick size
 test('wheel rows select higher and lower prices in exact broker ticks', () => {
   const range = priceWheelRange(100, 0.25, 2)!;
   assert.equal(priceAtWheelOffset(range, (range.index + 3) * PRICE_WHEEL_ROW_HEIGHT).value, 100.75);
@@ -13,6 +25,7 @@ test('wheel rows select higher and lower prices in exact broker ticks', () => {
   assert.equal(priceAtWheelOffset(fx, (fx.index + 1) * PRICE_WHEEL_ROW_HEIGHT).value, 1.23457);
 });
 
+// Checks that the wheel clamps to positive valid ticks within min/max limits and rejects invalid steps
 test('the wheel contains only positive valid ticks within bounds', () => {
   const low = priceWheelRange(0.01, 0.01, 2)!;
   assert.equal(priceAtWheelOffset(low, -100).value, 0.01);
@@ -23,6 +36,7 @@ test('the wheel contains only positive valid ticks within bounds', () => {
   assert.equal(priceWheelRange(100, 0.00001, 2), null);
 });
 
+// Mounts PriceScrollWheel in an isolated React sandbox with fake scroll view refs and controlled timers
 function mountWheel() {
   const compiled = ts.transpileModule(readFileSync('src/features/trade/PriceScrollWheel.tsx', 'utf8'), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React },
@@ -88,6 +102,7 @@ function mountWheel() {
 
 const event = (y: number) => ({ nativeEvent: { contentOffset: { y } } });
 
+// Checks that decimal prices are exposed only as accessibility text so React Native integer fields never crash
 test('decimal wheel prices and bounds never enter Fabric integer accessibility fields', () => {
   const wheel = mountWheel();
   for (const price of [3999.72, 4001.62, 1.23456, 0.00000001, 3000000000.25]) {
@@ -99,6 +114,7 @@ test('decimal wheel prices and bounds never enter Fabric integer accessibility f
   }
 });
 
+// Checks that dragging updates the draft price right away, ignores programmatic scroll callbacks, and recenters cleanly once settled
 test('native scrolling edits the draft immediately, ignores programmatic events and recenters after settling', () => {
   const wheel = mountWheel();
   const { scroll } = wheel.render();
@@ -119,6 +135,7 @@ test('native scrolling edits the draft immediately, ignores programmatic events 
   assert.deepEqual(wheel.changes, [100.75], 'recentering must not overwrite the selected draft');
 });
 
+// Checks that fling momentum keeps advancing prices across multiple recentered scroll windows
 test('momentum continues selecting prices and repeated scrolls can pass the original window', () => {
   const wheel = mountWheel();
   for (let iteration = 1; iteration <= 3; iteration++) {
@@ -134,6 +151,7 @@ test('momentum continues selecting prices and repeated scrolls can pass the orig
   }
 });
 
+// Checks that external value updates and screen-reader increment/decrement actions move an idle wheel accurately
 test('typing, step buttons and accessibility can reposition a stopped wheel', () => {
   const wheel = mountWheel();
   wheel.render();

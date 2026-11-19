@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/ui/components/ActionSheet/dismissTimer.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit tests for frame-timing helpers used when closing an ActionSheet.
+//   Checks that post-dismiss callbacks wait one visual frame before firing,
+//   and visual handoff cleanup (keeping the sheet painted until a new screen
+//   covers it) waits two visual frames.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -5,6 +16,7 @@ import {
   scheduleDismissSettledAction,
 } from './dismissTimer';
 
+// Checks that settled post-dismiss callbacks do not run synchronously and fire after 1 animation frame
 test('action sheet settled actions run after one visual frame', () => {
   const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'requestAnimationFrame');
   let frameQueue: Array<(timestamp: number) => void> = [];
@@ -36,6 +48,7 @@ test('action sheet settled actions run after one visual frame', () => {
   }
 });
 
+// Checks that visual handoff cleanup waits for 2 animation frames so destination screens paint first
 test('retained destination close cleanup waits for two visual frames', () => {
   const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'requestAnimationFrame');
   let frameQueue: Array<(timestamp: number) => void> = [];

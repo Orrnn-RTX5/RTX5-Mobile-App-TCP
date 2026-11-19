@@ -1,6 +1,22 @@
+// =============================================================================
+// FILE: src/features/settings/aboutViewModel.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Holds the static data and pure helper functions behind the "About" screen:
+// the list of About actions (Rate, User Guide, Privacy Policy, Account Deletion,
+// Report a Bug), developer contact categories, app-store URL builders for iOS
+// and Android, email validation, and pre-filled support / account-deletion
+// `mailto:` message builders.
+//
+// WHY IT EXISTS:
+// Keeping formatting, store URLs, and email templates in a plain TypeScript
+// module keeps the About screen UI clean and makes this logic easy to unit test.
+// =============================================================================
+
 import type { Ionicons } from '@expo/vector-icons';
 import { DEFAULT_APP_LEGAL_LINKS } from '../../config/legalLinks';
 
+// Data types describing About rows, support categories, app-store targets, and email builder inputs.
 export type AboutActionId =
   | 'rate-experience'
   | 'user-guide'
@@ -50,8 +66,10 @@ export type AboutDeveloperMailOptions = {
   developerEmail?: string;
 };
 
+// Basic email syntax check (non-empty local part, "@", domain, and dot suffix).
 const CONTACT_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+// Default store identifiers, guide link, legal URLs, and developer support email.
 export const ABOUT_EXTERNAL_LINKS: AboutExternalLinks = {
   androidPackageName: 'com.rtx5.app',
   iosSearchTerm: 'RTX5',
@@ -61,6 +79,7 @@ export const ABOUT_EXTERNAL_LINKS: AboutExternalLinks = {
   developerEmail: DEFAULT_APP_LEGAL_LINKS.developerEmail,
 };
 
+// Ordered menu rows displayed on the main About screen.
 export const ABOUT_ACTIONS: AboutAction[] = [
   {
     id: 'rate-experience',
@@ -89,6 +108,7 @@ export const ABOUT_ACTIONS: AboutAction[] = [
   },
 ];
 
+// Selectable support categories offered when contacting the developer team.
 export const ABOUT_CONTACT_CATEGORIES: AboutContactCategory[] = [
   {
     id: 'bug-report',
@@ -122,6 +142,7 @@ export const ABOUT_CONTACT_CATEGORIES: AboutContactCategory[] = [
   },
 ];
 
+// Turns React Native's Platform.OS string ("ios", "android", "web") into a readable label.
 export function formatAboutPlatform(platform: string): string {
   switch (platform) {
     case 'ios':
@@ -135,6 +156,7 @@ export function formatAboutPlatform(platform: string): string {
   }
 }
 
+// Formats the visible version string shown on the About screen (e.g. "Version 1.2.3").
 export function resolveAboutBuildLabel({
   appVersion,
 }: {
@@ -146,10 +168,12 @@ export function resolveAboutBuildLabel({
   return `Version ${normalizedVersion}`;
 }
 
+// Picks the native app store URL and web fallback URL for "Rate your experience" on Android, iOS, or Web.
 export function getAboutStoreTarget(
   platform: string,
   links: AboutExternalLinks = ABOUT_EXTERNAL_LINKS,
 ): AboutStoreTarget {
+  // Android prefers the Google Play deep link, falling back to the Play Store web page.
   if (platform === 'android') {
     return {
       primaryUrl: `market://details?id=${encodeURIComponent(links.androidPackageName)}`,
@@ -158,6 +182,7 @@ export function getAboutStoreTarget(
     };
   }
 
+  // iOS opens the exact App Store listing if an ID is configured, otherwise searches by app name.
   const encodedSearchTerm = encodeURIComponent(links.iosSearchTerm);
   const iosAppStoreId = links.iosAppStoreId?.trim();
   if (platform === 'ios') {
@@ -176,6 +201,7 @@ export function getAboutStoreTarget(
     };
   }
 
+  // Web and any other platform fall back to standard browser store URLs.
   return {
     primaryUrl: `https://play.google.com/store/apps/details?id=${encodeURIComponent(links.androidPackageName)}`,
     fallbackUrl: `https://apps.apple.com/us/search?term=${encodedSearchTerm}`,
@@ -183,16 +209,19 @@ export function getAboutStoreTarget(
   };
 }
 
+// Looks up a support category object by its string ID, returning null if not found.
 export function getAboutContactCategory(categoryId: string): AboutContactCategory | null {
   return ABOUT_CONTACT_CATEGORIES.find((category) => category.id === categoryId) ?? null;
 }
 
+// Checks whether a user-entered email looks valid and fits within the RFC 254-character limit.
 export function isValidDeveloperContactEmail(email: string): boolean {
   const trimmedEmail = email.trim();
 
   return trimmedEmail.length <= 254 && CONTACT_EMAIL_PATTERN.test(trimmedEmail);
 }
 
+// Builds the pre-filled email body requesting account and personal-data deletion.
 export function buildAccountDeletionRequestMessage({
   accountId,
   server,
@@ -214,6 +243,7 @@ export function buildAccountDeletionRequestMessage({
   ].join('\n');
 }
 
+// Builds a URL-encoded `mailto:` link containing app version, platform, category, and user message.
 export function buildDeveloperMailto({
   appName,
   appVersion,
@@ -229,6 +259,8 @@ export function buildDeveloperMailto({
   const categoryLabel = category?.label ?? 'Unselected category';
   const trimmedTitle = title?.trim();
   const subject = trimmedTitle || `[${appName}] ${categoryLabel}`;
+
+  // Assemble structured metadata lines followed by a blank line and the user's message.
   const bodyLines = [
     `App: ${appName}`,
     `Version: ${appVersion}`,

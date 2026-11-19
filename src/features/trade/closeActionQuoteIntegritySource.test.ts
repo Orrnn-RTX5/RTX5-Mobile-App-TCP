@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/features/trade/closeActionQuoteIntegritySource.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Source-contract tests protecting live quote and session safety across all
+//   position-closing paths (single close, bulk close, quick swipe-close, and
+//   disabled Close By). Ensures positions can only close with a fresh, live
+//   executable quote and never submit a ticket belonging to an old account.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -6,6 +17,7 @@ import test from 'node:test';
 const readSource = (path: string): string =>
   readFileSync(resolve(process.cwd(), path), 'utf8');
 
+// Verify single-position close checks live executable quote availability both in UI state and on tap
 test('single-position close disables and rechecks against an exact executable quote', () => {
   const closePosition = readSource('src/features/trade/ClosePositionScreen.tsx');
 
@@ -16,6 +28,7 @@ test('single-position close disables and rechecks against an exact executable qu
   assert.match(closePosition, /quoteActionBlockMessage\(quoteAvailability\)/);
 });
 
+// Verify unsupported Close By stays disabled and unreachable from Trade and position rows
 test('unsupported Close By cannot submit an invalid non-atomic close request', () => {
   const closeBy = readSource('src/features/trade/CloseByScreen.tsx');
   const closePosition = readSource('src/features/trade/ClosePositionScreen.tsx');
@@ -30,6 +43,7 @@ test('unsupported Close By cannot submit an invalid non-atomic close request', (
   assert.doesNotMatch(closePosition, /handleOpenCloseBy|closePosition\.closeBy/);
 });
 
+// Verify Bulk Close subscribes to live quotes for every affected symbol and blocks if any quote is stale
 test('bulk close subscribes every affected symbol and blocks if any live quote is not executable', () => {
   const source = readSource('src/features/trade/BulkOperationScreen.tsx');
 
@@ -46,6 +60,7 @@ test('bulk close subscribes every affected symbol and blocks if any live quote i
   assert.match(source, /Boolean\(bulkQuoteBlock\)/);
 });
 
+// Verify one-tap row quick-close forwards its live quote and revalidates it before sending the close request
 test('row quick-close passes its current quote and validates it again inside the flow', () => {
   const flow = readSource('src/features/trade/closePositionFlow.ts');
   const row = readSource('src/ui/components/TradePositionRow/TradePositionRow.tsx');
@@ -56,6 +71,7 @@ test('row quick-close passes its current quote and validates it again inside the
   assert.match(row, /closePositionImmediately\(item, \{[\s\S]*quote: liveQuote,[\s\S]*resolvedLogin: tradingLogin/);
 });
 
+// Verify a mounted ClosePositionScreen verifies session namespace and login match before calling the close API
 test('retained single-position close cannot submit an old ticket through a new session', () => {
   const source = readSource('src/features/trade/ClosePositionScreen.tsx');
   const handler = source.slice(

@@ -1,8 +1,19 @@
+// =============================================================================
+// FILE: src/features/settings/BrokersScreen/styles.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Defines the shared StyleSheet factory (`makeBrokersStyles`) used by the
+// BrokerSubComponents helper UI elements (filter pills, metadata badges, logo
+// boxes, detail stats, and broker card modals) based on the active theme colors.
+// =============================================================================
+
 import { StyleSheet } from 'react-native';
 import { spacing } from '../../../ui/theme/index';
 import type { ThemeColors } from '../../../ui/theme/glass';
 
+// Builds theme-colored styles for broker subcomponents (search header, cards, badges, and detail popup).
 export const makeBrokersStyles = (T: ThemeColors) => StyleSheet.create({
+  // ── Page container, header card, search box, and filter pills ────────────
   page: { flex: 1 },
   headerCard: {
     marginTop: spacing.md, marginHorizontal: spacing.md,
@@ -33,6 +44,7 @@ export const makeBrokersStyles = (T: ThemeColors) => StyleSheet.create({
     textTransform: 'uppercase', letterSpacing: 0.8,
   },
 
+  // ── Broker list rows, logo thumbnails, metadata chips, and empty state ───
   listContent: {
     paddingHorizontal: spacing.md, paddingVertical: spacing.md,
     paddingBottom: spacing.xl + spacing.md,
@@ -76,6 +88,8 @@ export const makeBrokersStyles = (T: ThemeColors) => StyleSheet.create({
   infoButton: { width: 28, height: 28, alignItems: 'center', justifyContent: 'center' },
   emptyState: { marginTop: 28, alignItems: 'center' },
   emptyText: { marginTop: 8, color: T.textMuted, fontSize: 13 },
+
+  // ── Broker detail bottom popup, stat tiles, and action buttons ───────────
   modalOverlay: {
     flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.85)',
     justifyContent: 'flex-end', padding: spacing.md,

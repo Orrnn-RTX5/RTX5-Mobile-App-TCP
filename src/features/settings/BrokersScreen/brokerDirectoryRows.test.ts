@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/features/settings/BrokersScreen/brokerDirectoryRows.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit tests for transforming backend broker directory payloads into UI rows.
+//   Checks logo URL normalization, filtering placeholder TEST-NET rows,
+//   verifying approved server URLs, deduplicating entries in favor of approved
+//   records, and sorting (pinning MetaQuotes first, then alphabetical order).
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -12,6 +23,7 @@ import {
   sortBrokerDirectoryRows,
 } from './brokerDirectoryRows';
 
+// Factory helper that builds a minimal BrokerServer test fixture with caller overrides
 const broker = (
   overrides: Partial<BrokerServer> & Pick<BrokerServer, 'broker_id' | 'broker_name'>,
 ): BrokerServer => {
@@ -31,6 +43,7 @@ const broker = (
   };
 };
 
+// Factory helper that returns a complete valid broker record for the rich v1 directory schema
 const richDirectoryRecord = () => ({
   id: 7,
   broker_id: 'alpha-broker',
@@ -54,6 +67,7 @@ const richDirectoryRecord = () => ({
   created_at: 1_768_435_200,
 });
 
+// Check that logo URL normalization upgrades HTTP/protocol-relative URLs and resolves relative paths cleanly
 test('broker logo URLs normalize explicit origins without fabricating an unconfigured directory host', () => {
   assert.equal(
     normalizeBrokerLogoUrl(' http://cdn.example.com/logo.png '),
@@ -76,6 +90,7 @@ test('broker logo URLs normalize explicit origins without fabricating an unconfi
   );
 });
 
+// Check that logo resolution reads both top-level logo fields and nested branding objects
 test('broker logo resolver honors direct and nested backend fields', () => {
   assert.equal(
     resolveBrokerLogoUrl(broker({
@@ -97,6 +112,7 @@ test('broker logo resolver honors direct and nested backend fields', () => {
   );
 });
 
+// Check that raw v2 parsing drops placeholder TEST-NET IP brokers and preserves valid broker endpoints
 test('raw v2 hides TEST-NET rows and keeps exact valid server_url selectable', () => {
   const directory = parseBrokerDirectoryListingPayload([
     {
@@ -159,6 +175,7 @@ test('raw v2 hides TEST-NET rows and keeps exact valid server_url selectable', (
   });
 });
 
+// Check that a rich v1 approved directory payload maps to a fully selectable broker row
 test('supported rich envelope produces a selectable row with exact approved authority', () => {
   const directory = parseBrokerDirectoryListingPayload({
     schema_version: 'broker-directory.rich.v1',
@@ -183,6 +200,7 @@ test('supported rich envelope produces a selectable row with exact approved auth
   }]);
 });
 
+// Check that a mismatched server URL marks the row non-selectable and blanks its server URL for safety
 test('runtime row refuses an approved entry whose server_url differs from its resolved API base', () => {
   const approved = parseBrokerDirectoryListingPayload({
     schema_version: 'broker-directory.rich.v1',
@@ -205,6 +223,7 @@ test('runtime row refuses an approved entry whose server_url differs from its re
   assert.equal(rows[0].serverUrl, '');
 });
 
+// Check that duplicate broker IDs always keep the verified approved entry regardless of input order
 test('dedupe by broker ID always promotes the approved entry over identity-only data', () => {
   const approved = parseBrokerDirectoryListingPayload({
     schema_version: 'broker-directory.rich.v1',
@@ -230,6 +249,7 @@ test('dedupe by broker ID always promotes the approved entry over identity-only 
   }
 });
 
+// Check that directory sorting pins MetaQuotes to the top and sorts all remaining brokers alphabetically
 test('shared broker ordering pins MetaQuotes then sorts names', () => {
   const rows = buildBrokerDirectoryRows([
     { kind: 'identity_only', id: '1', brokerId: 'zeta', brokerName: 'Zeta Broker' },

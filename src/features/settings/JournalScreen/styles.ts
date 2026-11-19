@@ -1,6 +1,21 @@
+// =============================================================================
+// FILE: src/features/settings/JournalScreen/styles.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Defines the shared React Native StyleSheet for `JournalScreen`,
+// `JournalRouteFallback`, and journal card/timeline/note/calendar layouts in
+// both Light and Dark themes.
+//
+// HOW IT WORKS:
+// Pre-builds and caches two static StyleSheets (`DARK_JOURNAL_STYLES` and
+// `LIGHT_JOURNAL_STYLES`) for the standard app themes so `makeJournalStyles(T)`
+// returns instantaneously without re-allocating style objects on every render.
+// =============================================================================
+
 import { StyleSheet } from 'react-native';
 import { GDark, GLight, type ThemeColors } from '../../../ui/theme/glass';
 
+// Builds the Journal screen stylesheet from the active theme's surface, text, and profit/loss colors.
 function createJournalStyles(T: ThemeColors) {
   const bg = T.bgRoot;
   const surface = T.bgSecondary;
@@ -19,6 +34,7 @@ function createJournalStyles(T: ThemeColors) {
   const subtleFill = isDark ? 'rgba(148, 163, 184, 0.08)' : T.glass1;
 
   return StyleSheet.create({
+    // --- Screen Shell, Top Header Bar & Status Pill ---
     screen: {
       flex: 1,
       backgroundColor: bg,
@@ -116,6 +132,7 @@ function createJournalStyles(T: ThemeColors) {
       fontWeight: '600',
     },
 
+    // --- Session Summary Card & KPI Metric Strip ---
     container: {
       flex: 1,
     },
@@ -230,6 +247,7 @@ function createJournalStyles(T: ThemeColors) {
       backgroundColor: border,
     },
 
+    // --- Activity Toolbar & Category Filter Chips ---
     activityToolbar: {
       minHeight: 42,
       flexDirection: 'row',
@@ -314,6 +332,7 @@ function createJournalStyles(T: ThemeColors) {
       fontVariant: ['tabular-nums'],
     },
 
+    // --- Date Groups & Compact Terminal Log Rows ---
     dateGroup: {
       marginTop: 0,
       marginBottom: 10,
@@ -393,6 +412,7 @@ function createJournalStyles(T: ThemeColors) {
       lineHeight: 17,
     },
 
+    // --- Activity Timeline Cards & Two-Column Metric Grid ---
     timeline: {
       gap: 0,
     },
@@ -504,6 +524,7 @@ function createJournalStyles(T: ThemeColors) {
       letterSpacing: 0,
     },
 
+    // --- Add Note Action & Empty State Card ---
     addNoteButton: {
       minHeight: 42,
       borderRadius: 12,
@@ -564,6 +585,7 @@ function createJournalStyles(T: ThemeColors) {
       marginTop: 5,
     },
 
+    // --- Quick Note Bottom Sheet ---
     noteOverlay: {
       ...StyleSheet.absoluteFillObject,
       backgroundColor: 'rgba(0,0,0,0.58)',
@@ -636,6 +658,7 @@ function createJournalStyles(T: ThemeColors) {
       fontWeight: '700',
     },
 
+    // --- Date Picker Popup ---
     calendarOverlay: {
       ...StyleSheet.absoluteFillObject,
       backgroundColor: 'rgba(0,0,0,0.58)',
@@ -702,6 +725,7 @@ function createJournalStyles(T: ThemeColors) {
       fontWeight: '700',
     },
 
+    // --- Semantic Color Accents (Profit, Loss, Buy, Sell, Note) ---
     primaryText: { color: text },
     mutedText: { color: textMuted },
     profitText: { color: buy },
@@ -727,9 +751,11 @@ function createJournalStyles(T: ThemeColors) {
   });
 }
 
+// Pre-cached default dark and light stylesheets so Journal screens avoid rebuilding styles.
 const DARK_JOURNAL_STYLES = createJournalStyles(GDark);
 const LIGHT_JOURNAL_STYLES = createJournalStyles(GLight);
 
+// Returns a pre-cached Journal stylesheet for standard themes or builds one for custom palettes.
 export function makeJournalStyles(T: ThemeColors) {
   if (T === GDark) return DARK_JOURNAL_STYLES;
   if (T === GLight) return LIGHT_JOURNAL_STYLES;

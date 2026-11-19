@@ -1,3 +1,13 @@
+// ============================================================================
+// FILE: tests/chart-webview/chart-grid-style.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Source-contract tests for the dotted MT5-style chart grid, axis divider
+//   lines, hidden default crosshair, and asymmetric horizontal scroll edges
+//   (open left history edge, bounded live right edge) across native and web.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -25,6 +35,7 @@ const fixedGridOverlaySource = readProjectFile(
   'src/features/chart/components/ChartFixedHorizontalGridOverlay.tsx',
 );
 
+// Checks shared MT5 grid spacing constants, hidden built-in library grid/crosshair, and clean axis divider wiring
 test('native chart grid uses dotted MT5 guides behind candles', () => {
   assert.match(
     constantsSource,
@@ -183,6 +194,7 @@ test('native chart grid uses dotted MT5 guides behind candles', () => {
   );
 });
 
+// Checks that the WebView renders fixed horizontal guides and pan-synced vertical guides behind the transparent chart canvas
 test('WebView chart grid combines fixed horizontal guides with moving vertical guides', () => {
   assert.match(
     chartWebViewHtmlSource,
@@ -353,6 +365,7 @@ test('WebView chart grid combines fixed horizontal guides with moving vertical g
   );
 });
 
+// Checks that the web chart and fixed horizontal overlay share the same dotted cadence and hidden crosshair styling
 test('web chart and fixed horizontal overlay keep the same visible dotted grid style', () => {
   assert.match(
     webChartSource,
@@ -397,6 +410,7 @@ test('web chart and fixed horizontal overlay keep the same visible dotted grid s
   );
 });
 
+// Checks that the time scale leaves leftward historical panning unconstrained while capping rightward overscroll at the live edge
 test('chart time scale keeps older history open and bounds the live right edge', () => {
   assert.match(
     constantsSource,

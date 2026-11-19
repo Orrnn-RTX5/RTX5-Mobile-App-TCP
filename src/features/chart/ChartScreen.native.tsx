@@ -49,6 +49,8 @@
 //
 // Tip: the file is long, so use the editor's search. The comments above each block say what it
 // does and why; many tests read this file as text, so keep comment wording plain.
+// New to this codebase? See JUNIOR_DEVELOPER_GUIDE.md for plain-English definitions of chart,
+// trading, and architecture terms (OHLC, SL/TP, bid/ask, WebView bridge, epoch, retained host).
 // =============================================================================
 
 // Imports. This screen uses a very long list of helpers. They are grouped roughly like this:

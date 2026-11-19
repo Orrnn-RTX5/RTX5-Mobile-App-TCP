@@ -1,6 +1,17 @@
+// =============================================================================
+// FILE: src/features/settings/SettingsScreen/styles.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Defines and pre-builds the light and dark StyleSheets (`makeSettingsStyles`
+// and `SETTINGS_STYLES_BY_MODE`) for the main Settings screen, including the
+// top header bar, active account summary card, quick metric tiles, grouped
+// setting rows, badges, and the Logout button card.
+// =============================================================================
+
 import { StyleSheet } from 'react-native';
 import { GDark, GLight, type ThemeColors } from '../../../ui/theme/glass';
 
+// Fixed dark-mode palette tokens used across the main Settings screen surfaces and rows.
 const SETTINGS_DARK_BACKGROUND = '#121212';
 const SETTINGS_DARK_CARD_BACKGROUND = '#1E1E1E';
 const SETTINGS_DARK_ICON_BOX_BACKGROUND = '#1E1E1E';
@@ -13,17 +24,21 @@ const SETTINGS_DARK_ACCENT = '#347DFF';
 const SETTINGS_DARK_DANGER = '#FF5A5F';
 const SETTINGS_DARK_SHADOW = '#000000';
 
+// Picks the dark override or light theme canvas color for the Settings screen background.
 const resolveSettingsBackground = (T: ThemeColors, themeMode: 'light' | 'dark') =>
   themeMode === 'dark' ? SETTINGS_DARK_BACKGROUND : T.bg;
 
+// Picks the dark override or light glass surface color for grouped Settings cards.
 const resolveSettingsCardBackground = (T: ThemeColors, themeMode: 'light' | 'dark') =>
   themeMode === 'dark' ? SETTINGS_DARK_CARD_BACKGROUND : T.glass2;
 
+// Builds the complete light or dark StyleSheet for SettingsScreen and SettingRow.
 export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') => {
   const settingsBackground = resolveSettingsBackground(T, themeMode);
   const settingsCardBackground = resolveSettingsCardBackground(T, themeMode);
 
   return StyleSheet.create({
+  // --- Screen Shell, Search Bar & Card Elevation ---
   screen: { flex: 1, backgroundColor: settingsBackground },
   container: { flex: 1, backgroundColor: settingsBackground },
   content: { paddingBottom: 20 },
@@ -49,7 +64,7 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
     elevation: themeMode === 'light' ? 0 : 4,
   },
 
-  // Header
+  // --- Top Header Bar ---
   headerRow: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     paddingHorizontal: 16, paddingTop: 16, paddingBottom: 12,
@@ -72,7 +87,7 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
     borderWidth: 1, borderColor: themeMode === 'dark' ? SETTINGS_DARK_BORDER : T.borderMedium,
   },
 
-  // Account Card
+  // --- Active Trading Account Summary Card & Environment Ribbon ---
   accountCard: {
     marginHorizontal: 16, marginTop: 12, borderRadius: themeMode === 'dark' ? 22 : 20, padding: 20,
     borderWidth: 1, borderColor: themeMode === 'light' ? 'rgba(79,70,229,0.1)' : SETTINGS_DARK_BORDER,
@@ -131,7 +146,7 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
   chip: { flexDirection: 'row', alignItems: 'center', backgroundColor: themeMode === 'dark' ? SETTINGS_DARK_ICON_BOX_BACKGROUND : 'rgba(255,255,255,0.05)', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, gap: 5, borderWidth: 1, borderColor: themeMode === 'dark' ? SETTINGS_DARK_BORDER : 'rgba(255,255,255,0.1)' },
   chipText: { color: T.textSub, fontSize: 11, fontWeight: '500' },
 
-  // Metrics Row
+  // --- Quick Action Metric Tiles ---
   metricsRow: { flexDirection: 'row', gap: 10, marginHorizontal: 16, marginTop: 14 },
   metricBlock: {
     flex: 1, backgroundColor: settingsCardBackground, borderRadius: themeMode === 'dark' ? 22 : 16,
@@ -168,7 +183,7 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
   toggleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, height: 34 },
   toggleText: { color: themeMode === 'dark' ? SETTINGS_DARK_PRIMARY_TEXT : T.text, fontSize: 15, fontWeight: '600' },
 
-  // Sections
+  // --- Grouped Setting Rows, Badges & Logout Button ---
   sectionTitle: { color: themeMode === 'dark' ? SETTINGS_DARK_MUTED_TEXT : T.textMuted, fontSize: 12, fontWeight: '600', letterSpacing: 0.4, marginLeft: 20, marginTop: 28, marginBottom: 8, textTransform: 'uppercase' },
   singleRowCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: settingsCardBackground, marginHorizontal: 16, padding: 16, borderRadius: themeMode === 'dark' ? 22 : 16, borderWidth: 1, borderColor: themeMode === 'light' ? 'rgba(0,0,0,0.03)' : SETTINGS_DARK_BORDER, overflow: 'hidden', position: 'relative' },
   singleRowCardPressed: { backgroundColor: themeMode === 'dark' ? '#252525' : 'rgba(29, 78, 216, 0.06)', borderColor: themeMode === 'dark' ? 'rgba(52,125,255,0.26)' : 'rgba(29,78,216,0.18)' },
@@ -201,6 +216,7 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
 
 export type SettingsStyles = ReturnType<typeof makeSettingsStyles>;
 
+// Pre-built light and dark style tables so SettingsScreen swaps themes with zero rebuild cost.
 export const SETTINGS_STYLES_BY_MODE: Record<'light' | 'dark', SettingsStyles> = {
   dark: makeSettingsStyles(GDark, 'dark'),
   light: makeSettingsStyles(GLight, 'light'),

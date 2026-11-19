@@ -1,3 +1,30 @@
+// =============================================================================
+// FILE: src/domain/candles/renko.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Converts normal time-based OHLC candles into price-based Renko bricks. Unlike
+// regular candlesticks (which draw a new bar every minute/hour), a Renko chart
+// ignores time and only draws a new equal-sized "brick" whenever price moves up
+// or down by a set box size — filtering out small sideways market noise.
+//
+// HOW IT WORKS:
+// 1. Cleans, deduplicates, and sorts incoming candles chronologically.
+// 2. Picks a brick size: either the caller's manual size, or an automatic size
+//    calculated from recent volatility using Wilder's 14-period ATR (Average
+//    True Range), rounded to the broker's minimum price step.
+// 3. Walks closing prices using the classic 2-box reversal rule (1 brick move
+//    continues the trend; 2 full bricks opposite are required to reverse).
+// 4. Appends an optional live "projection" brick tracking the current price so
+//    the chart's live price line always matches the latest tick.
+// 5. Assigns strictly increasing synthetic timestamps so Lightweight Charts can
+//    plot multiple bricks created by a single big candle.
+//
+// WORDS USED:
+// - ATR (Average True Range): A standard measure of how far a symbol typically
+//   moves per candle, including gaps between candles.
+// - Projection brick: The final unfinished brick moving live with current price.
+// =============================================================================
+
 import { validateCandle } from './core/candleValidator';
 
 /**
@@ -12,6 +39,7 @@ const DEFAULT_RENKO_PRICE_FRACTION = 0.001;
 const MIN_SYNTHETIC_TIME_STEP = 0.000001;
 const PRICE_PRECISION_DIGITS = 15;
 
+// Input candle shape accepted by the Renko builder (standard OHLCV fields).
 export type RenkoSourceCandle = Readonly<{
   time: number;
   open: number;
@@ -86,6 +114,8 @@ const normalizeAtrPeriod = (value: number | undefined): number => {
 const normalizeMinimumPriceIncrement = (value: number | undefined): number | null =>
   isPositiveFiniteNumber(value) ? normalizePrice(value) : null;
 
+// Picks the broker's smallest tradable price step from candidate metadata fields,
+// falling back to the chart's displayed decimal step if none are valid.
 export const resolveRenkoMinimumPriceIncrement = (
   candidates: readonly unknown[],
   fallback: number,
@@ -128,6 +158,8 @@ const roundBrickSizeToIncrement = (
   return normalizePrice(incrementCount * minimumPriceIncrement);
 };
 
+// Cleans incoming source candles: drops invalid OHLC entries, deduplicates by
+// timestamp (keeping the latest), and returns them sorted oldest-to-newest.
 const normalizeSourceCandles = (
   candles: readonly RenkoSourceCandle[],
 ): NormalizedRenkoSourceCandle[] => {
@@ -255,6 +287,8 @@ export const resolveRenkoBrickSize = (
   options: ResolveRenkoBrickSizeOptions = {},
 ): number => resolveRenkoBrickSizeDetails(candles, options).brickSize;
 
+// Returns both the chosen automatic brick size and which method produced it
+// (`'atr'`, `'minimum_increment'`, `'price_fraction'`, or `'unavailable'`).
 export const resolveRenkoBrickSizeDetails = (
   candles: readonly RenkoSourceCandle[],
   options: ResolveRenkoBrickSizeOptions = {},
@@ -308,6 +342,8 @@ const resolveProjectionOpen = (
 const getStrictTimeStep = (time: number): number =>
   Math.max(MIN_SYNTHETIC_TIME_STEP, Math.abs(time) * Number.EPSILON * 4);
 
+// Assigns unique, strictly increasing `time` keys to draft bricks so multiple
+// bricks generated from one candle can coexist on Lightweight Charts' time axis.
 const assignSyntheticTimes = (drafts: readonly DraftRenkoBrick[]): RenkoBrick[] => {
   if (drafts.length === 0) {
     return [];

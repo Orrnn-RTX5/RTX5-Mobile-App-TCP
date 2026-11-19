@@ -33,6 +33,9 @@ import '../src/utils/installRuntimeConsole';
 // 5. Crash Protection & Updates: Wraps the app in Sentry error reporting and
 //    an ErrorBoundary, while keeping the OTA (over-the-air) update modal
 //    outside the ErrorBoundary so users can always install recovery updates.
+//
+// New to this codebase? Read JUNIOR_DEVELOPER_GUIDE.md in the repo root for
+// plain-English definitions of "retained host", "hydration", "epoch", and "OTA".
 // =============================================================================
 
 // Initialize Reanimated's native UI-thread animation runtime at startup.

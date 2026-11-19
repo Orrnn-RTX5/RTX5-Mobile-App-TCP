@@ -1,3 +1,12 @@
+// =============================================================================
+// FILE: src/features/settings/brokerDetailScreenPreload.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Pre-loads and caches the JavaScript module for BrokerDetailScreen in the
+// background so tapping a broker opens the login screen without waiting to
+// evaluate the module for the first time.
+// =============================================================================
+
 import type { ComponentType } from 'react';
 import { preloadDeferredRouteModule } from '../../ui/components/DeferredRouteMount';
 

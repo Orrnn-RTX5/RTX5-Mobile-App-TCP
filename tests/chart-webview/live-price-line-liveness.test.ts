@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: tests/chart-webview/live-price-line-liveness.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Source-contract tests keeping the live Bid price line and axis badge
+//   smooth and responsive even if animation frames pause (common on Android).
+//   Checks paired frame + fallback-timer scheduling, atomic candle/Bid
+//   revision commits, reusing one native line in place, and raw coordinate math.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -18,6 +29,7 @@ const candleStreamManagerSource = readFileSync(
   'utf8',
 );
 
+// Checks that WebView tick flushes race an animation frame against a bounded fallback timer and cancel both when either fires
 test('live tick scheduling keeps rAF plus a bounded timeout liveness fallback', () => {
   const scheduleBody = extractFunctionBody(source, 'schedulePendingTickFlush');
   const cancelBody = extractFunctionBody(source, 'cancelPendingTickFlush');
@@ -82,6 +94,7 @@ test('live tick scheduling keeps rAF plus a bounded timeout liveness fallback', 
   );
 });
 
+// Checks that live tick revisions only advance when both the candle update and Bid line paint succeed together
 test('exact Bid line and revision advance only with the accepted candle generation', () => {
   const flushBody = extractFunctionBody(source, 'flushPendingTick');
   const applyIndex = flushBody.indexOf('applyTickUpdate(tick)');
@@ -127,6 +140,7 @@ test('exact Bid line and revision advance only with the accepted candle generati
   );
 });
 
+// Checks that the native live candle stream manager also pairs animation frames with a fallback timer
 test('native candle aggregation also pairs rAF with a timeout watchdog', () => {
   assertSourceContains(
     candleStreamManagerSource,
@@ -141,6 +155,7 @@ test('native candle aggregation also pairs rAF with a timeout watchdog', () => {
   );
 });
 
+// Checks that live Bid price updates modify the existing price line via applyOptions instead of recreating it on every tick
 test('live Bid updates reuse one native line instead of recreating it per tick', () => {
   const body = extractFunctionBody(source, 'setLivePriceLine');
   const existingLineIndex = body.indexOf('if (bidPriceLine)');
@@ -175,6 +190,7 @@ test('live Bid updates reuse one native line instead of recreating it per tick',
   );
 });
 
+// Checks that the live horizontal Bid line uses full unrounded precision while only the axis badge text formats decimals
 test('live line keeps the raw Bid coordinate while only badge text is decimal-limited', () => {
   const normalizerBody = extractFunctionBody(source, 'normalizeMarketPriceLinePrice');
   const liveLineBody = extractFunctionBody(source, 'setLivePriceLine');
@@ -226,6 +242,7 @@ test('live line keeps the raw Bid coordinate while only badge text is decimal-li
   );
 });
 
+// Checks that the right-axis live price pill has its own fallback timer and replays cleanly after gestures finish
 test('right-axis live marker has its own watchdog and survives gesture deferral', () => {
   const scheduleBody = extractFunctionBody(source, 'scheduleMarketPriceScaleDomOnly');
   const flushBody = extractFunctionBody(source, 'flushMarketPriceScaleDomRefresh');

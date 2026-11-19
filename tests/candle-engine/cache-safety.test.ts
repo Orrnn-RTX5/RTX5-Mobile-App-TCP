@@ -1,3 +1,15 @@
+// ============================================================================
+// FILE: tests/candle-engine/cache-safety.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Safety tests for the chart candle cache (OHLC = Open/High/Low/Close bars
+//   stored in memory and Zustand state). Checks which cached histories are
+//   trustworthy enough to bootstrap a chart, prunes fake flat after-hours
+//   tails, bounds cache memory via LRU eviction, rejects corrupt bars, and
+//   keeps closed REST history safe from unclosed live bar overwrites.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test, { afterEach, beforeEach } from 'node:test';
 
@@ -58,6 +70,7 @@ afterEach(() => {
   __resetActiveBrokerSessionForTests();
 });
 
+// Checks that recent contiguous closed history qualifies as a safe instant chart seed
 test('old closed trusted cache can seed the chart when shape and recency are safe', () => {
   const now = secondsUtc(2024, 3, 22, 12, 10, 30);
   const cache = buildContiguousHistory(secondsUtc(2024, 3, 22, 12, 0, 0), 10, 'M1');
@@ -66,6 +79,7 @@ test('old closed trusted cache can seed the chart when shape and recency are saf
   assert.equal(isRenderableCandleBootstrapSeed(cache, 'M1', 8, 2, now), true);
 });
 
+// Checks that a single live bar without closed history is rejected from seeding the history cache
 test('thin live-only cache cannot seed the chart history path', () => {
   const liveOnly = [
     makeBackendLiveCandle(secondsUtc(2024, 3, 22, 12, 5, 0), { close: 1.3 }),
@@ -76,6 +90,7 @@ test('thin live-only cache cannot seed the chart history path', () => {
   assert.equal(useTradingState.getState().candles['EURUSD.M1'], undefined);
 });
 
+// Checks that genuine broker history containing natural market-close time gaps is still accepted as a seed
 test('backend M1 cache with market-close gaps can seed the chart', () => {
   const backendCache = [
     makeTrustedHistoryCandle(secondsUtc(2024, 3, 22, 12, 0, 0), { close: 1.1 }),
@@ -93,6 +108,7 @@ test('backend M1 cache with market-close gaps can seed the chart', () => {
   assert.deepEqual(useTradingState.getState().candles['EURUSD.M1'], backendCache);
 });
 
+// Checks that flat synthetic after-hours heartbeat candles are trimmed when pruning is enabled
 test('chart normalization can remove synthetic flat live candle tails after market close', () => {
   const realHistory = [
     makeTrustedHistoryCandle(secondsUtc(2024, 3, 22, 12, 0, 0), { close: 1.1 }),
@@ -140,6 +156,7 @@ test('chart normalization can remove synthetic flat live candle tails after mark
   ]);
 });
 
+// Checks that during open market hours, a freshly opened flat live bar is preserved rather than pruned
 test('chart normalization keeps synthetic-looking flat live tails while market is open', () => {
   const realHistory = [
     makeTrustedHistoryCandle(secondsUtc(2024, 3, 22, 12, 0, 0), { close: 1.1 }),
@@ -166,6 +183,7 @@ test('chart normalization keeps synthetic-looking flat live tails while market i
   ]);
 });
 
+// Checks that genuine flat bars (from history or with real volume) are never dropped during sanitization
 test('chart normalization keeps real flat backend candles and positive-volume flat live candles', () => {
   const realFlatHistory = makeTrustedHistoryCandle(secondsUtc(2024, 3, 22, 12, 0, 0), {
     open: 1.2,
@@ -194,6 +212,7 @@ test('chart normalization keeps real flat backend candles and positive-volume fl
   ]);
 });
 
+// Checks that CandleMemoryCache evicts the oldest symbol/timeframe entry and caps stored bars per context
 test('in-memory candle cache keeps only the most recent chart contexts', () => {
   const cache = new CandleMemoryCache(2, 3);
   const first = buildContiguousHistory(secondsUtc(2024, 3, 22, 12, 0, 0), 5, 'M1');
@@ -209,6 +228,7 @@ test('in-memory candle cache keeps only the most recent chart contexts', () => {
   assert.deepEqual(cache.get('S00003', 'M1').map((candle) => candle.time), third.slice(-3).map((candle) => candle.time));
 });
 
+// Checks that default runtime memory cache holds at least 10 recent charts while disk persistence stays capped at 8
 test('authenticated runtime cache retains at least ten visited chart contexts without growing the persisted cap', () => {
   assert.equal(MAX_CANDLE_CACHE_ENTRIES >= 10, true);
   assert.equal(MAX_PERSISTED_CANDLE_CACHE_ENTRIES, 8);
@@ -227,6 +247,7 @@ test('authenticated runtime cache retains at least ten visited chart contexts wi
   assert.equal(cache.get('S00009', 'M1').length, 10);
 });
 
+// Checks that Zustand candle storage enforces MAX_CANDLE_CACHE_ENTRIES by dropping the oldest entries
 test('zustand candle cache evicts older inactive histories instead of growing without bound', () => {
   const startTime = secondsUtc(2024, 3, 22, 12, 0, 0);
 
@@ -245,6 +266,7 @@ test('zustand candle cache evicts older inactive histories instead of growing wi
   assert.equal(keys.includes(`S${String(MAX_CANDLE_CACHE_ENTRIES + 2).padStart(5, '0')}.M1`), true);
 });
 
+// Checks that out-of-order and duplicate timestamps are sorted ascending and merged cleanly
 test('cache dedupes unsorted candle times before use', () => {
   const unsorted = [
     makeTrustedHistoryCandle(180, { close: 1.3 }),
@@ -259,6 +281,7 @@ test('cache dedupes unsorted candle times before use', () => {
   assert.equal(normalized[1].close, 1.25);
 });
 
+// Checks that malformed OHLC bars (where High is below Open) are discarded during normalization
 test('corrupted OHLC cache entries are rejected during normalization', () => {
   const corrupted = [
     makeCandle(60, { open: 1.2, high: 1.1, low: 1.0, close: 1.15 }),
@@ -270,6 +293,7 @@ test('corrupted OHLC cache entries are rejected during normalization', () => {
   assert.deepEqual(normalized.map((candle) => candle.time), [120]);
 });
 
+// Checks that persisting REST history saves only finalized closed candles and excludes the trailing open candle
 test('REST history merge stores only closed REST history in the bootstrap cache', () => {
   const restPayload = [
     makeCandle(60, { close: 1.1 }),
@@ -283,6 +307,7 @@ test('REST history merge stores only closed REST history in the bootstrap cache'
   assert.deepEqual(useTradingState.getState().candles['EURUSD.M1'], stored);
 });
 
+// Checks that a live bar sharing a timestamp with trusted closed history cannot overwrite the closed bar
 test('same-time backend live candle does not overwrite trusted closed history', () => {
   const trusted = makeTrustedHistoryCandle(120, { close: 1.1 });
   const live = makeBackendLiveCandle(120, { close: 1.9 });
@@ -291,6 +316,7 @@ test('same-time backend live candle does not overwrite trusted closed history', 
   assert.equal(useTradingState.getState().candles['EURUSD.M1'][0].close, 1.1);
 });
 
+// Checks that splitting REST candles separates finalized closed bars from the still-forming current candle on restart
 test('app restart during live candle relies on REST split to avoid trusting current candle', () => {
   const restartedPayload = [
     makeCandle(60, { close: 1.1 }),

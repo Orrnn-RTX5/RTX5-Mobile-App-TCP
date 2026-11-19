@@ -1,3 +1,13 @@
+// =============================================================================
+// FILE: src/features/trade/tradeFlow.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Small pure helper functions shared across Trade screens: finds a single open
+// position by ticket ID, formats friendly names for popular symbols and bulk
+// close modes, filters open positions for bulk closing (All, Profitable,
+// Losing, Buy, Sell, or by Symbol), and finds opposite-direction Close By pairs.
+// =============================================================================
+
 /**
  * Trade Feature Utilities: tradeFlow
  * 
@@ -11,12 +21,14 @@ import { normalizeSymbol } from '../../domain/symbols';
 import { dedupePositionsById } from '../../state/positionsState.helpers';
 import { resolveLivePositionPnl } from './livePositionMetrics';
 
+// Looks up a position matching `positionId` (accepting either a single string or route-param array).
 export function findPositionById(positions: PositionItem[], positionId?: string | string[]) {
   if (!positionId) return undefined;
   const normalized = Array.isArray(positionId) ? positionId[0] : positionId;
   return positions.find((position) => position.id === normalized);
 }
 
+// Returns a human-readable description for well-known symbols, or falls back to the raw symbol code.
 export function symbolDisplayName(symbol: string) {
   const map: Record<string, string> = {
     BTCUSD: 'Bitcoin vs US Dollar',
@@ -27,6 +39,7 @@ export function symbolDisplayName(symbol: string) {
   return map[normalizeSymbol(symbol)] ?? symbol;
 }
 
+// Maps a bulk-operation mode slug (e.g., 'profitable' or 'symbol:EURUSD') to its screen heading text.
 export function bulkModeLabel(mode?: string | string[]) {
   const normalized = Array.isArray(mode) ? mode[0] : mode;
   const symbolPrefix = 'symbol:';
@@ -51,6 +64,7 @@ export function bulkModeLabel(mode?: string | string[]) {
   }
 }
 
+// Filters and deduplicates open positions matching the selected bulk close mode using live P/L when quotes exist.
 export function filterPositionsForBulk(
   positions: PositionItem[],
   mode?: string | string[],
@@ -87,6 +101,7 @@ export function filterPositionsForBulk(
   return dedupePositionsById(positions);
 }
 
+// Finds opposite-direction open positions (BUY vs SELL) on the exact same symbol for Close By pairing.
 export function positionPairCandidates(positions: PositionItem[], position?: PositionItem) {
   if (!position) return [];
   const targetSymbol = normalizeSymbol(position.symbol);

@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/domain/candles/series/liveCandleAggregator.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit tests for merging real-time broker candle snapshots and live Bid
+//   quote ticks into the active chart candle map. Protects OHLC (Open, High,
+//   Low, Close) accuracy, volume accumulation, closed-candle finality, and
+//   protection against delayed/stale server snapshots or flat heartbeats.
+// ============================================================================
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -17,6 +28,7 @@ const BUCKET = 1_699_999_980;
 
 const buildEmptyMap = (): Map<number, MutableCandle> => new Map();
 
+// Reject live snapshots that fall on or before the already-closed historical cutoff time
 test('rejects backend live snapshots for the closed history cutoff bucket', () => {
   const candleMap = buildEmptyMap();
   const live: LiveCandle = {
@@ -38,6 +50,7 @@ test('rejects backend live snapshots for the closed history cutoff bucket', () =
   assert.equal(candleMap.size, 0);
 });
 
+// Store the first live snapshot for a new time bucket with its exact broker OHLC and volume
 test('first backend snapshot for a bucket writes broker OHLC unchanged', () => {
   const candleMap = buildEmptyMap();
   const result = applyLiveCandleToCandleMap(
@@ -58,6 +71,7 @@ test('first backend snapshot for a bucket writes broker OHLC unchanged', () => {
   });
 });
 
+// Replace the active bucket values when a newer live snapshot arrives from the broker
 test('backend update for the same bucket replaces previous broker OHLC', () => {
   const candleMap = buildEmptyMap();
   applyLiveCandleToCandleMap(
@@ -85,6 +99,7 @@ test('backend update for the same bucket replaces previous broker OHLC', () => {
   });
 });
 
+// Accept a final closing broker snapshot verbatim and mark the bucket as permanently closed
 test('closing backend snapshot accepts broker OHLC verbatim', () => {
   const candleMap = buildEmptyMap();
   applyLiveCandleToCandleMap(
@@ -120,6 +135,7 @@ test('closing backend snapshot accepts broker OHLC verbatim', () => {
   });
 });
 
+// Ignore any non-closing live update that arrives after the server already closed the candle
 test('non-closing backend snapshot cannot reopen a backend-closed live candle', () => {
   const candleMap = buildEmptyMap();
   applyLiveCandleToCandleMap(
@@ -148,6 +164,7 @@ test('non-closing backend snapshot cannot reopen a backend-closed live candle', 
   });
 });
 
+// Prevent an out-of-order older server snapshot from rolling back the close or high of a newer one
 test('backend server_time prevents delayed forming snapshots from overwriting newer ones', () => {
   const candleMap = buildEmptyMap();
   applyLiveCandleToCandleMap(
@@ -189,6 +206,7 @@ test('backend server_time prevents delayed forming snapshots from overwriting ne
   assert.equal(candleMap.get(BUCKET)?.lastBackendUpdateTime, BUCKET + 20);
 });
 
+// Ensure a rapid burst of quote ticks captures true open, highest high, lowest low, latest close, and total volume
 test('quote tick burst preserves every OHLC and volume contribution before render flush', () => {
   const candleMap = buildEmptyMap();
   const ticks = [
@@ -227,6 +245,7 @@ test('quote tick burst preserves every OHLC and volume contribution before rende
   });
 });
 
+// Verify a real boundary quote opens the next timeframe candle even if the price did not change
 test('first real flat no-volume quote opens the next bucket for every supported timeframe', () => {
   const referenceTime = Date.UTC(2026, 6, 27, 10, 7, 23) / 1000;
 
@@ -266,6 +285,7 @@ test('first real flat no-volume quote opens the next bucket for every supported 
   }
 });
 
+// Block untrusted flat heartbeat ticks from creating fake future candles while allowing real Bid moves
 test('untrusted flat receipt heartbeat cannot open a bucket but a moved Bid still can', () => {
   const candleMap = buildEmptyMap();
   applyQuoteTickExtensionToCandleMap(
@@ -307,6 +327,7 @@ test('untrusted flat receipt heartbeat cannot open a bucket but a moved Bid stil
   });
 });
 
+// Confirm a duplicate same-price heartbeat in the active bucket marks changed=false to avoid pointless redraws
 test('identical same-bucket tick without explicit volume leaves candle values unchanged', () => {
   const candleMap = buildEmptyMap();
   const first = applyQuoteTickExtensionToCandleMap(
@@ -355,6 +376,7 @@ test('identical same-bucket tick without explicit volume leaves candle values un
   );
 });
 
+// Confirm a same-price tick that carries positive trade volume still increments candle volume
 test('identical same-bucket tick with explicit positive volume updates volume', () => {
   const candleMap = buildEmptyMap();
   applyQuoteTickExtensionToCandleMap(
@@ -377,6 +399,7 @@ test('identical same-bucket tick with explicit positive volume updates volume', 
   assert.equal(candleMap.get(BUCKET)?.volume, 5);
 });
 
+// Confirm tick-supplied high and low bounds expand the active candle wicks properly
 test('quote tick high/low span expands candle wicks beyond close-only line', () => {
   const candleMap = buildEmptyMap();
   const first = applyQuoteTickExtensionToCandleMap(
@@ -401,6 +424,7 @@ test('quote tick high/low span expands candle wicks beyond close-only line', () 
   assert.equal(candleMap.get(BUCKET)?.close, 1.1002);
 });
 
+// Reject an older non-closing server candle when a fresher live quote tick already updated the bucket
 test('stale non-closing server candle cannot overwrite fresher quote-driven active candle', () => {
   const candleMap = buildEmptyMap();
   applyQuoteTickExtensionToCandleMap(
@@ -439,6 +463,7 @@ test('stale non-closing server candle cannot overwrite fresher quote-driven acti
   });
 });
 
+// Reject an older closing server candle when a fresher live quote tick already updated the bucket
 test('stale closing server candle cannot overwrite fresher quote-driven active candle', () => {
   const candleMap = buildEmptyMap();
   applyQuoteTickExtensionToCandleMap(

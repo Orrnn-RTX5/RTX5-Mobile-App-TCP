@@ -1,14 +1,37 @@
+// =============================================================================
+// FILE: src/features/settings/bugReportAttachments.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Validates, converts, sanitizes, and cleans up files that a user attaches to
+// a bug report before they are previewed and uploaded.
+//
+// HOW IT WORKS:
+// - Rejects files whose names contain active auth tokens, empty files, or files
+//   exceeding the broker's byte limit.
+// - Reads the file's leading magic bytes (not just its file extension) to verify
+//   it is a real PNG, JPEG, WebP, HEIC image, or plain-text log.
+// - Automatically converts iOS HEIC photos to PNG and decodes images to prove
+//   they are not corrupted.
+// - Scrubs access/refresh tokens out of plain-text logs before saving a safe
+//   preview copy in the app's cache folder; `releaseBugReportAttachment` deletes
+//   those temporary cache files once discarded or uploaded.
+// =============================================================================
+
 import { Platform } from 'react-native';
 import { captureActiveBrokerSession } from '../../state/activeBrokerSession';
 import { BugReportError, type BugReportAttachment, type BugReportOptions } from '../../api/bugReports';
 import { inspectBugReportFile, isPlainTextBytes, scrubBugReportLog } from './bugReportAttachmentPolicy';
 
+// Minimal metadata describing a file returned from the document picker.
 type PickedFile = { uri: string; name: string; file?: globalThis.File };
 
+// Validates, optionally converts (HEIC -> PNG) or scrubs (plain-text log), and verifies a selected attachment.
 export async function prepareBugReportAttachment(asset: PickedFile, options: BugReportOptions): Promise<BugReportAttachment> {
   // Load optional native capabilities only after a file has been selected.
   // Missing modules must not prevent app startup or a text-only bug report.
   const { File, Paths } = await import('expo-file-system');
+
+  // Step 1: Reject filenames containing active session tokens and check non-empty / max-size constraints.
   const selectionSession = captureActiveBrokerSession();
   const selectionSecrets = [selectionSession?.credentials.accessToken ?? '', selectionSession?.credentials.refreshToken ?? ''];
   if (selectionSecrets.some((secret) => secret && asset.name.includes(secret))) throw new BugReportError('validation', 'This filename contains sensitive session information. Choose another file.');
@@ -18,6 +41,8 @@ export async function prepareBugReportAttachment(asset: PickedFile, options: Bug
   const size = nativeFile?.size ?? blob!.size;
   if (!size) throw new BugReportError('validation', 'Empty or unreadable attachments cannot be uploaded.');
   if (size > options.maxFileBytes) throw new BugReportError('validation', 'This file exceeds the broker attachment size limit.');
+
+  // Step 2: Read the first 48 bytes to detect the actual image file format from magic bytes.
   let header: Uint8Array;
   if (nativeFile) {
     const handle = nativeFile.open();
@@ -27,6 +52,8 @@ export async function prepareBugReportAttachment(asset: PickedFile, options: Bug
   let mimeType = inspectBugReportFile(header);
   const imageTools = mimeType?.startsWith('image/') ? await import('expo-image-manipulator') : undefined;
   let ownedCache = false;
+
+  // Step 3: Convert iOS HEIC photos into standard PNG files stored in a temporary cache copy.
   if (mimeType === 'image/heic') {
     try {
       const context = imageTools!.ImageManipulator.manipulate(uri);
@@ -46,6 +73,7 @@ export async function prepareBugReportAttachment(asset: PickedFile, options: Bug
     }
   }
 
+  // Step 4: Decode standard images (PNG/JPEG/WebP) to guarantee they are intact and readable.
   let textPreview: string | undefined;
   if (mimeType?.startsWith('image/') && mimeType !== 'image/heic') {
     // Decode with the platform image library; magic bytes alone cannot prove an image is valid.
@@ -59,6 +87,7 @@ export async function prepareBugReportAttachment(asset: PickedFile, options: Bug
     }
   }
 
+  // Step 5: If not a recognized image, require strict UTF-8 plain text and scrub secrets into a clean cache file.
   if (!mimeType) {
     const bytes = nativeFile ? await nativeFile.bytes() : new Uint8Array(await blob!.arrayBuffer());
     if (!isPlainTextBytes(bytes)) throw new BugReportError('validation', 'The selected file is not a supported plain-text log.');
@@ -73,6 +102,7 @@ export async function prepareBugReportAttachment(asset: PickedFile, options: Bug
     }
   }
 
+  // Step 6: Re-verify final MIME type and byte size (especially after HEIC-to-PNG conversion or scrubbing).
   if (!mimeType || !['image/png', 'image/jpeg', 'image/webp', 'text/plain'].includes(mimeType)) throw new BugReportError('validation', 'Choose a valid PNG, JPEG, WebP or plain-text file.');
   const finalSize = nativeFile?.size ?? blob!.size;
   if (!finalSize || finalSize > options.maxFileBytes) {
@@ -83,6 +113,7 @@ export async function prepareBugReportAttachment(asset: PickedFile, options: Bug
   return { uri, name, mimeType, size: finalSize, contentVerified: true, reviewed: false, textPreview, blob, ownedCache };
 }
 
+// Deletes any temporary cache file created by prepareBugReportAttachment once it is removed or uploaded.
 export function releaseBugReportAttachment(file: BugReportAttachment) {
   if (file.ownedCache && Platform.OS !== 'web') {
     void import('expo-file-system').then(({ File }) => {

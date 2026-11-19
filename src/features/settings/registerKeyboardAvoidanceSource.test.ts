@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/features/settings/registerKeyboardAvoidanceSource.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Source-contract tests for the Demo Account registration form. Protects
+//   scrolling focused lower fields above the keyboard, optional last name and
+//   country-code phone formatting, broker route preflighting, consistent
+//   compact header layout with the launch preview, and searchable sheet sizing.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -5,6 +16,7 @@ import test from 'node:test';
 
 const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
 
+// Verify lower registration inputs measure their Y position and scroll above the keyboard on focus
 test('register demo form scrolls the focused lower fields above the keyboard', () => {
   const source = readSource('app/register.tsx');
 
@@ -38,6 +50,7 @@ test('register demo form scrolls the focused lower fields above the keyboard', (
   assert.doesNotMatch(source, /investorPassword|handleOpenCountryPicker|handleOpenOriginBrokerPicker/);
 });
 
+// Verify registration keeps last name optional and prepends the chosen country dial code to the phone number
 test('register demo form keeps last name optional and formats phone with selected dial code', () => {
   const source = readSource('app/register.tsx');
 
@@ -60,6 +73,7 @@ test('register demo form keeps last name optional and formats phone with selecte
   assert.match(source, /searchPlaceholder=\{t\('Search country codes\.\.\.'\)\}/);
 });
 
+// Verify registration resolves the Orrnn demo broker route dynamically and keeps currency/leverage read-only
 test('register demo form preflights the broker route and keeps contract metadata read-only', () => {
   const source = readSource('app/register.tsx');
 
@@ -82,6 +96,7 @@ test('register demo form preflights the broker route and keeps contract metadata
   assert.doesNotMatch(source, /handleOpenCurrencyPicker/);
 });
 
+// Verify both the real register screen and its instant launch preview share the exact same header styling
 test('register demo form and handoff preview use the same compact Demo Account heading without a card', () => {
   const source = readSource('app/register.tsx');
   const previewSource = readSource('src/features/settings/RegisterHandoffPreview.tsx');
@@ -98,6 +113,7 @@ test('register demo form and handoff preview use the same compact Demo Account h
   assert.match(source, /registerBtnText:\s*\{[\s\S]*fontSize: 16,[\s\S]*fontWeight: '600'/);
 });
 
+// Verify both searchable picker sheets on the register form configure large detent and Android resize avoidance
 test('register demo searchable action sheets use Android resize keyboard avoidance', () => {
   const source = readSource('app/register.tsx');
   const actionSheets = [...source.matchAll(/<ActionSheet\b[\s\S]*?\/>/g)].map((match) => match[0]);

@@ -1,3 +1,24 @@
+// =============================================================================
+// FILE: src/domain/pendingOrders.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Provides all price math, rounding, default-price generation, expiry handling,
+// and validation rules for pending trading orders (orders that wait to open
+// automatically once the market reaches a user-chosen trigger price).
+//
+// WORDS USED:
+// - Pending order types: Limit orders (buy lower / sell higher), Stop orders
+//   (buy higher / sell lower), and Stop Limit orders (when price hits the stop
+//   trigger, place a limit order at `priceLimit`).
+// - `digits` / `tickSize` / `stopsLevel`: Broker instrument rules — how many
+//   decimal places a price has, the smallest allowed price increment, and the
+//   minimum distance (in points) an order or SL/TP must sit away from market.
+// - SL / TP: Stop Loss (auto-close to cap loss) and Take Profit (auto-close to
+//   lock in profit).
+// - Time-in-force (`GTC`, `DAY`, `GTD`): How long a pending order stays active
+//   — Good-Til-Cancelled, end of today, or Good-Til-Date.
+// =============================================================================
+
 import type { PendingOrderType } from '../api/orders/types';
 
 export type PendingTimeInForce = 'GTC' | 'DAY' | 'GTD';
@@ -42,6 +63,9 @@ export const defaultPendingPrice = (
 export const pendingEntryPrice = (type: string, price: number, priceLimit?: number): number =>
   isStopLimitPendingType(type) ? Number(priceLimit) : price;
 
+// Validates a pending order's trigger price, optional stop-limit price, and
+// Stop Loss / Take Profit levels against live Bid/Ask and broker stopsLevel.
+// Returns a plain-English error message if invalid, or `null` when valid.
 export function validatePendingOrder(input: PendingPriceRules & {
   type: PendingOrderType;
   price: number;
@@ -92,6 +116,8 @@ export const endOfLocalDaySeconds = (now = new Date()): number => {
   return Math.floor(end.getTime() / 1000);
 };
 
+// Resolves the order expiration timestamp in Unix seconds (`null` for GTC,
+// end of today for DAY, or a validated future timestamp for GTD).
 export function pendingExpiry(
   timeInForce: PendingTimeInForce, value?: number | null, nowMs = Date.now(),
 ): number | null {

@@ -1,5 +1,17 @@
+// =============================================================================
+// FILE: src/features/settings/userGuideViewModel.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Stores the structured content for the in-app User Guide screen: the intro
+// banner (`GUIDE_MANUAL_INTRO`), 8 numbered guide chapters covering Quotes,
+// Charts, Trade, History, Economic Calendar & Journal, Accounts & Brokers,
+// Settings, and Safety Notes (`GUIDE_MANUAL_SECTIONS`), the disclaimer footer,
+// and `buildGuideSummary` for counting sections and tips.
+// =============================================================================
+
 import type { Ionicons } from '@expo/vector-icons';
 
+// Data shapes for each manual chapter card and the top overview statistics strip.
 export type GuideManualSection = {
   id: string;
   index: string;
@@ -16,6 +28,7 @@ export type GuideSummary = {
   localStateLabel: string;
 };
 
+// Static hero banner copy shown at the top of the User Guide screen.
 export const GUIDE_MANUAL_INTRO = {
   title: 'RTX5 Mobile App',
   subtitle: 'User Guide',
@@ -23,6 +36,7 @@ export const GUIDE_MANUAL_INTRO = {
     'This guide explains the main RTX5 mobile screens and the everyday actions available in the app. It is written for the RTX5 app experience and its own mobile workflows.',
 } as const;
 
+// Complete set of 8 numbered manual chapters covering every core workflow in the app.
 export const GUIDE_MANUAL_SECTIONS: GuideManualSection[] = [
   {
     id: 'quotes',
@@ -130,9 +144,11 @@ export const GUIDE_MANUAL_SECTIONS: GuideManualSection[] = [
   },
 ];
 
+// Regulatory notice displayed at the bottom of the manual clarifying it is not investment advice.
 export const GUIDE_FOOTER_NOTE =
   'RTX5 guide content explains app navigation and expected behavior. It is not trading advice, investment advice, or a recommendation to buy or sell any financial instrument.';
 
+// Counts total guide chapters and bullet points to populate the summary cards in the hero header.
 export function buildGuideSummary(sections: GuideManualSection[] = GUIDE_MANUAL_SECTIONS): GuideSummary {
   return {
     sectionCount: sections.length,

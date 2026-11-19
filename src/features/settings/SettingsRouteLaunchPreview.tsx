@@ -1,3 +1,12 @@
+// =============================================================================
+// FILE: src/features/settings/SettingsRouteLaunchPreview.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Renders a generic loading skeleton preview (header with Back button, hero
+// icon card, and 4 placeholder rows) shown briefly while a deferred Settings
+// sub-screen is loading its module or animating onto screen.
+// =============================================================================
+
 import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
 import {
@@ -12,6 +21,7 @@ import { useThemeMode } from '../../state/themeMode';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { useTheme, type ThemeColors } from '../../ui/theme/useTheme';
 
+// Props defining the preview header copy, icon glyph, and optional back button handler.
 type SettingsRouteLaunchPreviewProps = {
   title: string;
   subtitle?: string;
@@ -33,11 +43,14 @@ export function SettingsRouteLaunchPreview({
   const themeMode = useThemeMode();
   const insets = useSafeAreaInsets();
   const isDark = themeMode === 'dark';
+
+  // Memoize skeleton styles for the current theme and top status-bar inset.
   const styles = React.useMemo(() => makeStyles(T, isDark, insets.top), [T, isDark, insets.top]);
   const accentColor = isDark ? T.accent : '#1D4ED8';
 
   return (
     <View style={styles.screen}>
+      {/* Top header with immediate back button and route title */}
       <View style={styles.header}>
         <FastPressable
           hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
@@ -60,6 +73,7 @@ export function SettingsRouteLaunchPreview({
         <View style={styles.headerSpacer} />
       </View>
 
+      {/* Hero card placeholder displaying the target route's icon beside skeleton text bars */}
       <View style={styles.heroRow}>
         <View style={[styles.heroIcon, { backgroundColor: `${accentColor}1A` }]}>
           <Ionicons name={icon} size={24} color={accentColor} />
@@ -70,6 +84,7 @@ export function SettingsRouteLaunchPreview({
         </View>
       </View>
 
+      {/* Four list-row skeletons hinting at the upcoming Settings sub-page layout */}
       <View style={styles.sectionLabel} />
       {[0, 1, 2, 3].map((row) => (
         <View key={row} style={styles.previewRow}>
@@ -85,6 +100,7 @@ export function SettingsRouteLaunchPreview({
   );
 }
 
+// Builds theme-aware header, hero skeleton, and placeholder list-row styles.
 const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
   const background = T.bg;
   const surface = isDark ? '#1E1E1E' : '#FFFFFF';

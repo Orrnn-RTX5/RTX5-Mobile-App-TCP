@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/features/trade/orderTicketReceiptStack.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Tests how the Order Ticket screen turns trade results into non-blocking
+//   receipt banners (the stack of small confirmation rows) versus detailed
+//   error popups. Also checks that switching trading accounts clears old
+//   receipts and that newly sent orders show "sent" without a false "done".
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
@@ -24,6 +35,7 @@ const cleanupEffect = callback(node => ts.isCallExpression(node) && node.express
 
 const hidden = { visible: false, type: 'success' };
 
+// Builds an isolated sandbox that runs the real OrderTicketScreen receipt callbacks and cleanup effect
 function harness() {
   const controller = createChartTradeReceiptStackController();
   let modal: any = hidden, namespace = 'account-a', notify = () => {}, unsubscribed = false;
@@ -48,6 +60,7 @@ function confirmed(index: number) {
     symbol: 'BTCUSD', ticket: String(1000 + index), price: 81621.851234, volume: 0.01 };
 }
 
+// Checks that rapid confirmed trades each append their own receipt without dropping older rows or blocking the screen
 test('each confirmed ticket trade gets its own One-Click receipt, with no cap or replacement', () => {
   const h = harness();
   try {
@@ -65,6 +78,7 @@ test('each confirmed ticket trade gets its own One-Click receipt, with no cap or
   } finally { h.controller.dispose(); }
 });
 
+// Checks that broker errors or unverified fill replies open detailed error feedback instead of fake done receipts
 test('rejections and incomplete evidence retain detailed feedback without creating done receipts', () => {
   const h = harness();
   try {
@@ -80,6 +94,7 @@ test('rejections and incomplete evidence retain detailed feedback without creati
   } finally { h.controller.dispose(); }
 });
 
+// Checks that same-account token refresh keeps receipts visible, while switching accounts or unmounting wipes them
 test('ticket receipt cleanup preserves credential refreshes and clears account changes and unmount timers', () => {
   const h = harness();
   const cleanup = h.mount();
@@ -94,7 +109,7 @@ test('ticket receipt cleanup preserves credential refreshes and clears account c
   } finally { h.controller.dispose(); }
 });
 
-
+// Checks that a pending receipt updates in place on confirmation or timeout and stays gone after account cleanup
 test('an immediate submitted popup settles in place and cannot resurrect after account cleanup', () => {
   const h = harness();
   try {
@@ -112,6 +127,7 @@ test('an immediate submitted popup settles in place and cannot resurrect after a
   } finally { h.controller.dispose(); }
 });
 
+// Checks that the receipt row displays "sent" text immediately with no spinner or premature "done" label
 test('the ticket renders sent text immediately without a spinner or premature done label', () => {
   const ui = ts.createSourceFile('ChartTradeReceiptStack.tsx', readFileSync(
     'src/features/chart/components/ChartTradeReceiptStack.tsx', 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);

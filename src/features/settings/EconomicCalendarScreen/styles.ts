@@ -1,6 +1,18 @@
+// =============================================================================
+// FILE: src/features/settings/EconomicCalendarScreen/styles.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Creates and caches the StyleSheet used by EconomicCalendarScreen and
+// EconomicEventFiltersSheet (hero header card, Today/Tomorrow/This Week tabs,
+// currency filter chips, day sections, event rows, empty states, and the
+// slide-up filter sheet). Pre-built light and dark instances are reused to
+// avoid recreating styles on every render.
+// =============================================================================
+
 import { StyleSheet } from 'react-native';
 import { GDark, GLight, type ThemeColors } from '../../../ui/theme/glass';
 
+// Builds the full light or dark StyleSheet for the Economic Calendar screen and filter bottom sheet.
 function createEconomicCalendarStyles(T: ThemeColors, isDark: boolean) {
   const cardBg = isDark ? T.glass2 : '#FFFFFF';
   const raisedBg = isDark ? T.glass1 : '#F8FAFC';
@@ -10,6 +22,7 @@ function createEconomicCalendarStyles(T: ThemeColors, isDark: boolean) {
   const subtleText = isDark ? T.textMuted : '#94A3B8';
 
   return StyleSheet.create({
+    // ── Screen shell, hero header card, date tabs, and currency chips ────────
     screen: { backgroundColor: T.bg },
     scroll: { flex: 1 },
     content: { paddingHorizontal: 20, paddingTop: 20, paddingBottom: 32 },
@@ -63,6 +76,8 @@ function createEconomicCalendarStyles(T: ThemeColors, isDark: boolean) {
 
     chipText: { color: subtleText, fontSize: 12, fontWeight: '700' },
     chipTextActive: { color: isDark ? T.accent : '#4F46E5' },
+
+    // ── Day section headers and grouped economic event cards ─────────────────
     daySection: { marginBottom: 20 },
     dayHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, paddingHorizontal: 4 },
     dayHeaderLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
@@ -108,6 +123,8 @@ function createEconomicCalendarStyles(T: ThemeColors, isDark: boolean) {
     previewActual: { fontSize: 16, fontWeight: '700' },
     previewForecast: { color: subtleText, fontSize: 14, fontWeight: '700' },
     previewLabel: { color: isDark ? T.textDimmed : '#CBD5E1', fontSize: 10, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.5 },
+
+    // ── Expanded Actual/Forecast/Previous grid and empty/error states ────────
     expandedPanel: { paddingHorizontal: 16, paddingBottom: 20, paddingTop: 4 },
     valuesGrid: {
       flexDirection: 'row', borderRadius: 14, overflow: 'hidden',
@@ -137,6 +154,7 @@ function createEconomicCalendarStyles(T: ThemeColors, isDark: boolean) {
 
     emptyResetText: { color: isDark ? T.accent : '#4F46E5', fontSize: 14, fontWeight: '600' },
 
+    // ── Retained Event Filters bottom sheet host, card, and controls ─────────
     // Retained in-tree host is measured before the first tap; dim remains a
     // separate layer so the opaque sheet never inherits scrim opacity.
     filterSheetHost: {
@@ -222,9 +240,11 @@ function createEconomicCalendarStyles(T: ThemeColors, isDark: boolean) {
   });
 }
 
+// Cached pre-built StyleSheets for the standard Dark and Light glass themes.
 const DARK_ECONOMIC_CALENDAR_STYLES = createEconomicCalendarStyles(GDark, true);
 const LIGHT_ECONOMIC_CALENDAR_STYLES = createEconomicCalendarStyles(GLight, false);
 
+// Returns a cached StyleSheet for standard themes, or generates one on demand for custom palettes.
 export function makeEconomicCalendarStyles(T: ThemeColors, isDark: boolean) {
   if (T === GDark && isDark) return DARK_ECONOMIC_CALENDAR_STYLES;
   if (T === GLight && !isDark) return LIGHT_ECONOMIC_CALENDAR_STYLES;

@@ -1,3 +1,37 @@
+// =============================================================================
+// FILE: src/features/settings/JournalScreen/components/AnalyticsTab.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Renders the "Performance Desk" analytics view for the personal trade journal.
+// Given a list of `TradeJournalEntry` items, it crunches all closed trades and
+// shows key trading performance stats, an equity curve bar chart, top
+// strategies, session-by-session P&L, and a quick takeaway strip at the bottom.
+//
+// HOW IT WORKS:
+// Inside a `useMemo` block, it filters out still-open trades, sorts closed
+// trades chronologically, and computes:
+// - Net P&L, Win Rate, Profit Factor, Expectancy, Average R-multiple, and
+//   Average Discipline Score.
+// - Equity Curve points (using saved `accountBalanceAfter` when present, or a
+//   cumulative running balance built from each trade's `pnlMoney`).
+// - Strategy Edge (top 4 strategies sorted by absolute P&L) and Session Quality
+//   (total P&L grouped by trading session such as London or New York).
+//
+// WORDS USED:
+// - Net P&L (Profit & Loss): total money won minus total money lost across all
+//   closed trades.
+// - Win Rate: percentage of winning trades out of winning + losing trades.
+// - Profit Factor: gross profits divided by gross losses (above 1.0 means total
+//   wins are bigger than total losses; infinity when there are zero losses).
+// - Expectancy: average money earned (or lost) per trade (`totalPnl / trades`).
+// - R-multiple (`avgR`): a trade's result measured in units of initial risk
+//   (e.g. risking $100 and making $200 = +2.0R; losing $100 = -1.0R).
+// - Equity Curve: visual chart showing how the account balance rose or fell
+//   trade by trade over time.
+// - Trading Session: the global market window when a trade happened (Asian,
+//   London, New York, or London/New York Overlap).
+// =============================================================================
+
 import { GDark, GLight } from '../../../../ui/theme/glass';
 import React, { useMemo } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
@@ -6,6 +40,7 @@ import { fmt } from '../../../../utils/format';
 import { calculateWinRatePercentFromCounts } from '../../../../utils/winRate';
 import type { TradeJournalEntry } from '../types';
 
+// Props and visual tone categories for KPI metric tiles.
 type AnalyticsTabProps = {
   isDark: boolean;
   trades: TradeJournalEntry[];
@@ -13,15 +48,20 @@ type AnalyticsTabProps = {
 
 type MetricTone = 'positive' | 'negative' | 'neutral' | 'warning';
 
+// Renders the Performance Desk summary tiles, Equity Curve bar chart, Strategy
+// Edge breakdown, Session Quality table, and average-R insight banner.
 export function AnalyticsTab({ isDark, trades }: AnalyticsTabProps) {
+  // Memoize theme colors and stylesheet so toggling trades does not rebuild styles.
   const colors = useMemo(() => makePalette(isDark), [isDark]);
   const styles = useMemo(() => makeStyles(colors), [colors]);
 
+  // Crunch all closed trades into headline KPIs, equity curve bars, strategy totals, and session totals.
   const analytics = useMemo(() => {
     const closedTrades = trades
       .filter((trade) => trade.result && trade.result !== 'Open')
       .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 
+    // Step 1: Compute overall win/loss counts, net P&L, profit factor, expectancy, and average R.
     const totalTrades = closedTrades.length;
     const wins = closedTrades.filter((trade) => trade.result === 'Win');
     const losses = closedTrades.filter((trade) => trade.result === 'Loss');
@@ -34,8 +74,8 @@ export function AnalyticsTab({ isDark, trades }: AnalyticsTabProps) {
     const profitFactor = grossLoss > 0 ? grossProfit / grossLoss : grossProfit > 0 ? Number.POSITIVE_INFINITY : 0;
     const expectancy = totalTrades ? totalPnl / totalTrades : 0;
 
-    // The chart uses account balance when available; otherwise it builds a
-    // deterministic equity path from logged P&L so it never shows placeholders.
+    // Step 2: Build the chronological equity curve using saved post-trade balances when available,
+    // or a cumulative running balance derived from logged P&L so it never shows placeholders.
     const firstBalance = closedTrades.find((trade) => typeof trade.accountBalanceBefore === 'number')?.accountBalanceBefore ?? 0;
     let runningBalance = firstBalance;
     const equityPoints = closedTrades.map((trade) => {
@@ -48,6 +88,7 @@ export function AnalyticsTab({ isDark, trades }: AnalyticsTabProps) {
       };
     });
 
+    // Step 3: Aggregate P&L and win rate by strategy and keep the top 4 biggest contributors.
     const strategyRows = Array.from(
       closedTrades.reduce((map, trade) => {
         const current = map.get(trade.strategy) ?? { name: trade.strategy, pnl: 0, trades: 0, wins: 0, losses: 0 };
@@ -67,6 +108,7 @@ export function AnalyticsTab({ isDark, trades }: AnalyticsTabProps) {
       .sort((a, b) => Math.abs(b.pnl) - Math.abs(a.pnl))
       .slice(0, 4);
 
+    // Step 4: Group closed trades by market session (Asian, London, NY, Overlap) sorted by P&L.
     const sessionRows = Array.from(
       closedTrades.reduce((map, trade) => {
         const current = map.get(trade.session) ?? { name: trade.session, pnl: 0, trades: 0 };
@@ -96,12 +138,14 @@ export function AnalyticsTab({ isDark, trades }: AnalyticsTabProps) {
     };
   }, [trades]);
 
+  // Derive scaling bounds so the equity bars and strategy progress bars never divide by zero.
   const equityValues = analytics.equityPoints.map((point) => point.value);
   const minEquity = equityValues.length ? Math.min(...equityValues) : 0;
   const maxEquity = equityValues.length ? Math.max(...equityValues) : 0;
   const equityRange = Math.max(1, maxEquity - minEquity);
   const maxStrategyPnl = Math.max(1, ...analytics.strategyRows.map((row) => Math.abs(row.pnl)));
 
+  // Helper that renders one colored KPI card in the 2x2 summary grid.
   const renderMetric = (
     label: string,
     value: string,
@@ -123,6 +167,7 @@ export function AnalyticsTab({ isDark, trades }: AnalyticsTabProps) {
 
   return (
     <View style={styles.container}>
+      {/* Section heading and closed-trade counter pill */}
       <View style={styles.headerBlock}>
         <View>
           <Text style={styles.eyebrow}>Analytics</Text>
@@ -134,6 +179,7 @@ export function AnalyticsTab({ isDark, trades }: AnalyticsTabProps) {
         </View>
       </View>
 
+      {/* 2x2 summary grid: Net P&L, Win Rate, Profit Factor, and Discipline Score */}
       <View style={styles.metricGrid}>
         {renderMetric(
           'Net P&L',
@@ -165,6 +211,7 @@ export function AnalyticsTab({ isDark, trades }: AnalyticsTabProps) {
         )}
       </View>
 
+      {/* Equity curve bar chart with Start, Current, and Expectancy footer stats */}
       <View style={styles.card}>
         <View style={styles.cardHeader}>
           <View>
@@ -227,6 +274,7 @@ export function AnalyticsTab({ isDark, trades }: AnalyticsTabProps) {
         </View>
       </View>
 
+      {/* Side-by-side breakdown cards: top strategies by P&L and session-by-session performance */}
       <View style={styles.twoColumn}>
         <View style={[styles.card, styles.halfCard]}>
           <View style={styles.cardHeaderCompact}>
@@ -289,6 +337,7 @@ export function AnalyticsTab({ isDark, trades }: AnalyticsTabProps) {
         </View>
       </View>
 
+      {/* Bottom coaching takeaway based on whether average R-multiple is at least 1.0 */}
       <View style={styles.insightStrip}>
         <View style={styles.insightIcon}>
           <Ionicons name="bulb-outline" size={18} color={colors.warning} />
@@ -306,6 +355,7 @@ export function AnalyticsTab({ isDark, trades }: AnalyticsTabProps) {
   );
 }
 
+// Builds the Light or Dark color tokens used by the AnalyticsTab cards/charts.
 function makePalette(isDark: boolean) {
   return {
     bg: isDark ? '#121212' : '#F1F5F9',
@@ -323,8 +373,10 @@ function makePalette(isDark: boolean) {
   };
 }
 
+// Creates the React Native StyleSheet for AnalyticsTab from the active palette.
 function makeStyles(colors: ReturnType<typeof makePalette>) {
   return StyleSheet.create({
+    // --- Page Container & Top Header ---
     container: {
       paddingBottom: 36,
     },
@@ -375,6 +427,7 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       fontWeight: '600',
     },
 
+    // --- Summary KPI Metric Grid ---
     metricGrid: {
       flexDirection: 'row',
       flexWrap: 'wrap',
@@ -426,6 +479,7 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       marginTop: 3,
     },
 
+    // --- Shared Card Shell & Equity Curve Bar Chart ---
     card: {
       borderRadius: 14,
       padding: 12,
@@ -558,6 +612,7 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       backgroundColor: colors.border,
     },
 
+    // --- Two-Column Strategy & Session Breakdown ---
     twoColumn: {
       flexDirection: 'row',
       gap: 8,
@@ -637,6 +692,7 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       fontVariant: ['tabular-nums'],
     },
 
+    // --- Bottom Coaching Takeaway Strip ---
     insightStrip: {
       flexDirection: 'row',
       alignItems: 'flex-start',

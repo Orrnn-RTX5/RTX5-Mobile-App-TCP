@@ -1,3 +1,18 @@
+// =============================================================================
+// FILE: src/features/settings/HelpQuestionForm.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Displays a full-screen "Ask a question" modal form triggered from the Help
+// screen. Users type a short title (up to 120 chars) and question (up to 2000
+// chars), tap Submit, and see a confirmation state once the backend accepts it.
+//
+// HOW IT WORKS:
+// - Keeps the user's typed draft in state if they close the form early or if
+//   the network request fails, so nothing they wrote is accidentally lost.
+// - Prevents double-submissions with `submittingRef` and scrolls the question
+//   field cleanly above the on-screen keyboard.
+// =============================================================================
+
 import { Ionicons } from '@expo/vector-icons';
 import { useMemo, useRef, useState } from 'react';
 import { Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -8,9 +23,11 @@ import { OVERLAY_MODAL_PROPS } from '../../ui/overlayModalProps';
 import { GDark, GLight, type ThemeColors } from '../../ui/theme/glass';
 import { useTheme } from '../../ui/theme/useTheme';
 
+// Character caps enforced on the title and question fields.
 const MAX_QUESTION_LENGTH = 2000;
 const MAX_TITLE_LENGTH = 120;
 
+// Builds the stylesheet for this form using the active dark or light color palette.
 function buildHelpQuestionFormStyles(T: ThemeColors) {
   return StyleSheet.create({
     screen: { flex: 1, backgroundColor: T.bgRoot },
@@ -32,11 +49,14 @@ function buildHelpQuestionFormStyles(T: ThemeColors) {
   });
 }
 
+// Pre-built dark and light style tables so reopening the dialog does not rebuild styles.
 const DARK_HELP_QUESTION_STYLES = buildHelpQuestionFormStyles(GDark);
 const LIGHT_HELP_QUESTION_STYLES = buildHelpQuestionFormStyles(GLight);
 
+// Shape of the trimmed user draft passed to the submission handler.
 export type HelpQuestionDraft = { title: string; question: string };
 
+// Full-screen overlay dialog where users type a title and question for support.
 export function HelpQuestionForm({ visible, onClose, onSubmitQuestion }: {
   visible: boolean;
   onClose: () => void;
@@ -54,16 +74,21 @@ export function HelpQuestionForm({ visible, onClose, onSubmitQuestion }: {
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+
+  // Refs track live submission lock, input focus targets, and scroll position without causing re-renders.
   const submittingRef = useRef(false);
   const titleInputRef = useRef<TextInput>(null);
   const questionInputRef = useRef<TextInput>(null);
   const scrollRef = useRef<ScrollView>(null);
   const questionFocusedRef = useRef(false);
+
+  // Reuse cached dark or light styles unless a custom theme palette is active.
   const styles = useMemo(
     () => (T === GDark ? DARK_HELP_QUESTION_STYLES : T === GLight ? LIGHT_HELP_QUESTION_STYLES : buildHelpQuestionFormStyles(T)),
     [T],
   );
 
+  // Validates both fields, locks against duplicate taps, sends the draft, and updates feedback.
   const submitQuestion = async () => {
     if (!questionTitle.trim() || !question.trim() || submittingRef.current || submitted) return;
     if (!onSubmitQuestion) {
@@ -88,8 +113,11 @@ export function HelpQuestionForm({ visible, onClose, onSubmitQuestion }: {
     }
   };
 
+  // Skip rendering the overlay completely while hidden so it uses zero screen resources.
   if (!visible) return null;
   const disabled = !questionTitle.trim() || !question.trim() || submitting;
+
+  // Closes the overlay unless a network submission is currently in flight.
   const closeForm = () => {
     if (submittingRef.current) return;
     setSubmitted(false);
@@ -99,12 +127,15 @@ export function HelpQuestionForm({ visible, onClose, onSubmitQuestion }: {
   return (
     <Modal {...OVERLAY_MODAL_PROPS} visible animationType="none" onRequestClose={closeForm} onShow={() => { if (!submitted) titleInputRef.current?.focus(); }}>
       <KeyboardAvoidingView style={[styles.screen, { paddingLeft: insets.left, paddingRight: insets.right }]} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        {/* Top bar with close button and dialog heading */}
         <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
           <FastPressable onPress={closeForm} disabled={submitting} style={styles.close} accessibilityRole="button" accessibilityLabel={t('Close')} latencyLabel="help.question.close">
             <Ionicons name="close" size={24} color={T.text} />
           </FastPressable>
           <Text style={styles.title}>{t('Ask a question')}</Text>
         </View>
+
+        {/* Scrollable body showing either the confirmation screen or the editable form */}
         <ScrollView
           ref={scrollRef}
           onLayout={() => { if (questionFocusedRef.current) scrollRef.current?.scrollToEnd({ animated: true }); }}
@@ -113,6 +144,7 @@ export function HelpQuestionForm({ visible, onClose, onSubmitQuestion }: {
           contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
         >
           {submitted ? (
+            /* Confirmation view shown after the server accepts the question */
             <View style={styles.success} accessibilityLiveRegion="polite">
               <Ionicons name="checkmark-circle-outline" size={56} color={T.accent} />
               <Text style={styles.successTitle}>{t('Submitted')}</Text>
@@ -122,6 +154,7 @@ export function HelpQuestionForm({ visible, onClose, onSubmitQuestion }: {
               </FastPressable>
             </View>
           ) : <>
+          {/* Editable title field, multiline question box, character counter, and submit action */}
           <Text style={styles.body}>{t('Enter a title and your question, then tap Submit.')}</Text>
           <Text style={styles.label}>{t('Title')}</Text>
           <TextInput
@@ -160,6 +193,8 @@ export function HelpQuestionForm({ visible, onClose, onSubmitQuestion }: {
           <FastPressable onPress={() => { void submitQuestion(); }} disabled={disabled} style={[styles.button, disabled && styles.disabled]} accessibilityRole="button" accessibilityState={{ disabled, busy: submitting }} latencyLabel="help.question.submit">
             <Text style={styles.buttonText}>{t(submitting ? 'Submitting...' : 'Submit')}</Text>
           </FastPressable>
+
+          {/* Inline status banner displayed when submission is unavailable or fails */}
           {feedback ? (
             <Text style={styles.feedback} accessibilityLiveRegion="polite">
               {t(feedback)}

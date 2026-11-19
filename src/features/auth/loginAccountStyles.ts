@@ -1,8 +1,21 @@
+// =============================================================================
+// FILE: src/features/auth/loginAccountStyles.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Builds the React Native style sheet for the standard `variant="login"` layout
+// of `LoginAccountScreen.tsx` (header bar, title/subtitle, broker selector box,
+// Login ID & Password inputs, Remember me checkbox, Login button, and status
+// modal styles). Adjusts gutters and input heights for narrow phones, dark/light
+// themes, safe-area insets, and user accessibility font scaling (`fontScale`).
+// =============================================================================
+
 import { StyleSheet } from 'react-native';
 import type { EdgeInsets } from 'react-native-safe-area-context';
 import type { ThemeColors } from '../../ui/theme/glass';
 
+// Creates the themed StyleSheet for the standard Login Account screen layout.
 export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: number, fontScale: number) {
+  // Choose theme-appropriate surfaces and tighten horizontal side gutters on narrow phones.
   const pageBg = T.bg;
   const fieldBg = isDark ? T.glass1 : '#FFFFFF';
   const fieldBorder = isDark ? T.border : '#DFE7F1';
@@ -11,6 +24,7 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
   const pageGutter = width - insets.left - insets.right < 360 ? 20 : 34;
 
   return StyleSheet.create({
+    // --- Page Shell & Safe-Area Padding ---
     bg: {
       flex: 1,
       backgroundColor: T.bg,
@@ -83,7 +97,7 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
       marginTop: 12,
     },
 
-
+    /* Form Container */
     formContainer: {
       width: '100%',
       maxWidth: 760,
@@ -170,6 +184,7 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
       marginTop: 0,
     },
 
+    /* Broker Selector Dropdown Button & Health Hint */
     brokerPickerBtn: {
       width: 36,
       height: 36,
@@ -221,6 +236,7 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
       backgroundColor: 'transparent',
     },
 
+    /* Broker Logo Badge & Leading Icons */
     inputLeadingIcon: {
       width: 32,
       textAlign: 'center',
@@ -302,6 +318,7 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
       letterSpacing: 0,
     },
 
+    /* Register Account Prompt Footer */
     registerPromptRow: {
       flexDirection: 'row',
       flexWrap: 'wrap',

@@ -1,3 +1,13 @@
+// =============================================================================
+// FILE: src/features/auth/demoAccountPolicy.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Computes the broker name, leverage (e.g., 1:100), and account group to display
+// on the Demo Account form. Before signup, it previews the broker's public
+// defaults; after registration succeeds, it uses the actual leverage and
+// account group assigned by the server.
+// =============================================================================
+
 const text = (value: unknown): string => typeof value === 'string' ? value.trim() : '';
 
 const positiveLeverage = (value: unknown): number | undefined => {

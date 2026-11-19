@@ -1,3 +1,13 @@
+// ============================================================================
+// FILE: src/features/settings/brokerDetailKeyboardAvoidanceSource.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Source-contract test protecting keyboard handling on the Broker Detail
+//   login screen. Ensures iOS uses native automatic keyboard insets while
+//   Android uses resize mode and scrolls login actions above the keyboard.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -14,6 +24,7 @@ const sourceBetween = (source: string, startMarker: string, endMarker: string) =
   return source.slice(start, end);
 };
 
+// Verify BrokerDetailScreen keeps iOS native keyboard insets and Android auto-scroll behavior intact
 test('broker detail uses native iOS focus insets while preserving Android resize scrolling', () => {
   const source = readSource('src/features/settings/BrokerDetailScreen.tsx');
   const appConfig = JSON.parse(readSource('app.json'));

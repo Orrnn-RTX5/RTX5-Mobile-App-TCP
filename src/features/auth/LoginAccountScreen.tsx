@@ -1,3 +1,26 @@
+// =============================================================================
+// FILE: src/features/auth/LoginAccountScreen.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Renders the visual UI for signing into a trading account. Depending on the
+// props passed in by `GuestFlowHost`, it displays one of three layouts:
+// 1. `choicePopup={true}`: A bottom sheet ("Trading Account Required") shown
+//    when a guest taps Buy/Sell, letting them pick Create Demo Account, Login,
+//    or Keep without login.
+// 2. `variant="broker"`: The broker-focused login screen shown after selecting
+//    a broker from the Brokers list (broker card, "Open a demo account" button,
+//    Login/Password/Server fields, Save password checkbox, Forgot password).
+// 3. `variant="login"`: The classic "Login Account" screen with a broker server
+//    row, Login ID & Password inputs, Remember me checkbox, and register link.
+//
+// HOW IT WORKS:
+// - Purely presentational: holds only local UI state (show/hide password toggle,
+//   broken-logo fallback, and keyboard scroll offsets). All form values and
+//   network requests are managed by `GuestFlowHost.tsx`.
+// - Strips raw IP:port suffixes from server names before displaying them so
+//   users see clean broker/server names.
+// =============================================================================
+
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Image, KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -10,6 +33,8 @@ import { useTranslation } from '../../i18n/useTranslation';
 import { makeLoginAccountStyles } from './loginAccountStyles';
 import { makeBrokerAccountStyles } from './brokerAccountStyles';
 
+// Inputs, visual mode flags, and action callbacks supplied by GuestFlowHost
+// (or by LoginAccountLaunchCover when rendered in display-only preview mode).
 type Props = {
   variant: 'login' | 'broker'; choicePopup?: boolean; onChooseLogin?: () => void;
   brokerId: string; brokerName: string; serverName: string; logoUrl?: string;
@@ -30,14 +55,22 @@ type Props = {
 export function LoginAccountScreen(props: Props) {
   const T = useTheme(); const isDark = useIsDarkTheme(); const insets = useSafeAreaInsets();
   const { width, fontScale } = useWindowDimensions(); const { t } = useTranslation();
+
+  // Build themed stylesheets for both the standard Login screen and the Broker login layout.
   const loginStyles = useMemo(() => makeLoginAccountStyles(T, isDark, insets, width, fontScale), [T, isDark, insets, width, fontScale]);
   const brokerStyles = useMemo(() => makeBrokerAccountStyles(T, isDark, insets.top), [T, isDark, insets.top]);
+
+  // Local UI state for password masking, broken-logo fallback, and scroll position tracking.
   const [showPassword, setShowPassword] = useState(false); const [logoFailed, setLogoFailed] = useState(false);
   const scroll = useRef<ScrollView>(null); const passwordInput = useRef<TextInput>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const positions = useRef<Record<string, number>>({});
+
+  // Clear any pending scroll delay timer when unmounting, and retry logo image if broker URL changes.
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   useEffect(() => { setLogoFailed(false); }, [props.logoUrl]);
+
+  // Scrolls the focused credential input cleanly above the phone keyboard.
   const focus = (key: string) => {
     if (timer.current) clearTimeout(timer.current);
     const reveal = () => {
@@ -48,6 +81,7 @@ export function LoginAccountScreen(props: Props) {
     reveal(); timer.current = setTimeout(reveal, Platform.OS === 'android' ? 260 : 80);
   };
 
+  // Compute 2-letter monogram fallback initials and strip raw IP:port addresses from server labels.
   const initials = props.brokerName.split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase();
   const hasLogo = Boolean(props.logoUrl && !logoFailed);
   const visibleServerName = useMemo(() => {
@@ -63,17 +97,21 @@ export function LoginAccountScreen(props: Props) {
     return cleaned;
   }, [props.brokerId, props.brokerName, props.serverName]);
 
+  // Open the broker's HTTPS password recovery webpage, or show a helpful fallback alert.
   const recovery = () => {
     if (typeof props.recoveryUrl === 'string' && /^https:\/\//.test(props.recoveryUrl)) void Linking.openURL(props.recoveryUrl);
     else Alert.alert(t('Forgot password?'), t('Contact your broker for account recovery.'));
   };
 
+  // Shared inline feedback banners (pending order draft explanation, errors, rate-limit countdown).
   const feedback = <>
     {props.explanation ? <Text style={{ color: T.textSub, fontSize: 14, lineHeight: 20, marginBottom: 16 }}>{props.explanation}</Text> : null}
     {props.error ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ color: T.trading.sell.primary, marginBottom: 12 }}>{props.error}</Text> : null}
     {props.retryMessage ? <Text accessibilityLiveRegion="polite" style={{ color: T.textSub, marginBottom: 12 }}>{props.retryMessage}</Text> : null}
   </>;
 
+  // Reusable pieces shared between the broker-branded and standard login screens:
+  // loading spinner, password eye button, remember-password checkbox, and credential input box.
   const submitContent = props.busy ? <ActivityIndicator accessibilityLabel={t(props.hydrating ? 'Loading account and trading policy' : 'Submitting authentication')} color="#fff" /> : null;
   const eye = (style: any) => <Pressable accessibilityRole="button" accessibilityLabel={t(showPassword ? 'Hide password' : 'Show password')} style={style} onPress={() => setShowPassword(value => !value)} hitSlop={15}><Ionicons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={21} color={T.textSub} /></Pressable>;
   const remember = (styles: typeof loginStyles | typeof brokerStyles, label: string) => <Pressable style={styles.checkboxRow} accessibilityRole="checkbox" accessibilityLabel={t(label)} accessibilityState={{ checked: props.remember, disabled: props.busy }} disabled={props.busy} onPress={() => props.onRememberChange(!props.remember)} hitSlop={10}>
@@ -85,6 +123,8 @@ export function LoginAccountScreen(props: Props) {
     secureTextEntry={key === 'password' && !showPassword} textContentType="none" autoComplete="off"
     onFocus={() => focus(key)} returnKeyType={key === 'identity' ? 'next' : 'done'} onSubmitEditing={key === 'identity' ? () => passwordInput.current?.focus() : props.onSubmit} selectionColor={T.accent} cursorColor={T.accent} underlineColorAndroid="transparent" />;
 
+  // Layout 1: "Trading Account Required" bottom choice sheet shown when a guest
+  // taps Buy/Sell, offering Create Demo Account, Login, or Keep without login.
   if (props.choicePopup) {
     const draftSummary = props.explanation?.split('. ')[0]?.trim() || '';
     const isSellDraft = /^SELL\b/i.test(draftSummary);
@@ -125,6 +165,8 @@ export function LoginAccountScreen(props: Props) {
     </View>;
   }
 
+  // Layout 2: Broker-branded login screen shown after selecting a broker from
+  // the Brokers list (includes broker card, Open Demo Account action, and form card).
   if (props.variant === 'broker') {
     const styles = brokerStyles;
 
@@ -156,6 +198,8 @@ export function LoginAccountScreen(props: Props) {
     </View></Screen>;
   }
 
+  // Layout 3: Classic "Login Account" screen with a broker server picker row,
+  // Login ID & Password inputs, Remember me toggle, and register-demo link.
   const styles = loginStyles;
 
   return <KeyboardAvoidingView style={styles.bg} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>

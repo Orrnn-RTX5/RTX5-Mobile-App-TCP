@@ -11,8 +11,6 @@
 // ============================================================================
 
 /**
- * Core module: transactions.ts
- *
  * GET /accounts/{login}/history (contract v3) for the session account.
  */
 

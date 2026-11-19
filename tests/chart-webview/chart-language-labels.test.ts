@@ -1,3 +1,13 @@
+// ============================================================================
+// FILE: tests/chart-webview/chart-language-labels.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Source-contract and unit tests ensuring chart screen headers, loading
+//   messages, and radial menu labels route through the i18n translation helper
+//   instead of hardcoded English text, updating smoothly when language changes.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { existsSync, readFileSync } from 'node:fs';
@@ -38,6 +48,7 @@ const chartTapRadialMenuSource = (() => {
 
 const chartRuntimeLabelSource = `${nativeSource}\n${chartTapRadialMenuSource}`;
 
+// Checks that LivePriceHeader uses the translation hook rather than rendering a hardcoded "PRICE" string
 test('LivePriceHeader subscribes to i18n and renders translated Price label', () => {
   const start = liveHeadersSource.indexOf('const LivePriceHeader');
   const end = liveHeadersSource.indexOf('const LiveQuotePairHeader');
@@ -51,6 +62,7 @@ test('LivePriceHeader subscribes to i18n and renders translated Price label', ()
   assertSourceOmits(body, />PRICE</, 'LivePriceHeader must not render a hardcoded PRICE literal');
 });
 
+// Checks that every key static label in ChartScreen and its radial menu is wrapped in a translation call
 test('ChartScreen listed static runtime labels use translation calls', () => {
   for (const key of [
     'Loading chart data...',
@@ -67,6 +79,7 @@ test('ChartScreen listed static runtime labels use translation calls', () => {
   }
 });
 
+// Checks that chart "Price" and loading strings resolve accurately across English, Spanish, and German
 test('Price and chart loading labels update when language changes', () => {
   assert.equal(translate('Price', 'en'), 'Price');
   assert.equal(translate('Price', 'es'), 'Precio');

@@ -1,3 +1,32 @@
+// =============================================================================
+// FILE: src/features/settings/BrokersScreen/BrokersScreen.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Displays the searchable Brokers directory where users choose a brokerage
+// server to connect to. It powers both the standalone /settings/brokers route
+// (BrokersScreen) and the embedded guest picker inside the sign-in modal
+// (GuestBrokerPicker).
+//
+// HOW IT WORKS:
+// 1. Fetches the public broker directory via useBrokerDirectory and normalizes
+//    each entry into a selectable or locked (pending setup) card row.
+// 2. Filters brokers instantly as the user types in the "Find broker" box, and
+//    probes each broker's market-data status endpoint to show a live health dot.
+// 3. Tracks touch start/move coordinates so scrolling the list does not
+//    accidentally trigger a tap.
+// 4. When a user taps a broker, verifies server reachability via
+//    selectedBrokerHealthGate, switches the guest broker context, and opens
+//    the auth/login choice flow (using a pre-built launch cover for instant feel).
+//
+// WORDS USED:
+// - Identity-only directory: A directory response that includes broker names
+//   but not yet their connection URLs; those rows appear locked.
+// - Health gate / probe: Quick HTTP checks verifying whether a broker server
+//   or its market-data feed is reachable right now.
+// - Launch cover: A pre-rendered full-screen preview revealed on tap so screen
+//   transitions feel immediate with no blank frame.
+// =============================================================================
+
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 
 /**
@@ -79,6 +108,7 @@ import {
   selectedBrokerHealthGate,
 } from './selectedBrokerHealthGate';
 
+// Finger movement threshold (in pixels) above which a row press is treated as a scroll gesture.
 const BROKER_ROW_PRESS_CANCEL_MOVE_PX = 14;
 
 // TEMP-BT-START (temporary tap timing, removed before finishing)
@@ -93,6 +123,7 @@ const tempBtMark = (label: string) => {
 
 // TEMP-BT-END
 
+// Local types tracking broker rows and finger press/drag coordinates during row taps.
 type BrokerRow = BrokerDirectoryRow;
 
 type BrokerPressPoint = {
@@ -107,6 +138,8 @@ type BrokerPressGesture = {
   selection: BrokerDetailLaunchSelection | null;
 };
 
+// Reads the touch screen coordinates (pageX, pageY) from a press event,
+// returning null if the native event did not provide finite numbers.
 function getBrokerPressPoint(event: GestureResponderEvent): BrokerPressPoint | null {
   const { pageX, pageY } = event.nativeEvent;
   if (!Number.isFinite(pageX) || !Number.isFinite(pageY)) {
@@ -116,6 +149,8 @@ function getBrokerPressPoint(event: GestureResponderEvent): BrokerPressPoint | n
   return { pageX, pageY };
 }
 
+// Returns true if the finger moved farther than BROKER_ROW_PRESS_CANCEL_MOVE_PX,
+// indicating the user is scrolling the list rather than tapping a broker row.
 function hasBrokerPressMovedBeyondThreshold(start: BrokerPressPoint, end: BrokerPressPoint) {
   const deltaX = end.pageX - start.pageX;
   const deltaY = end.pageY - start.pageY;
@@ -145,7 +180,9 @@ export function GuestBrokerPicker(props: GuestBrokerPickerProps) {
   return <BrokerDirectoryScreen {...props} isScreenFocused />;
 }
 
+// Shared implementation backing both BrokersScreen (full route) and GuestBrokerPicker (embedded picker).
 function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, selectionError }: Partial<GuestBrokerPickerProps> & { isScreenFocused: boolean }) {
+  // Search box text, broken-logo tracking map, theme, safe-area insets, and navigation hooks.
   const setBrokerConnection = useUserPreferences((state) => state.setBrokerConnection);
   const [search, setSearch] = useState('');
   const [logoFailed, setLogoFailed] = useState<Record<string, boolean>>({});
@@ -154,6 +191,8 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
   const isDark = useIsDarkTheme();
   const insets = useSafeAreaInsets();
   const routerInstance = useRouter();
+
+  // Mirror screen focus into a ref so async health/selection callbacks can bail out after leaving.
   const brokerPickerFocusedRef = useRef(isScreenFocused);
   brokerPickerFocusedRef.current = isScreenFocused;
   useEffect(() => {
@@ -161,6 +200,7 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
     return () => { brokerPickerFocusedRef.current = false; };
   }, [isScreenFocused]);
 
+  // Arm the instant Login launch cover while the standalone Brokers screen is focused.
   useEffect(() => {
     // Only this route opens the Login dialog itself. Inside that dialog the
     // picker already lives in the dialog's own window, above any root layer.
@@ -170,6 +210,7 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
     return armLoginAccountLaunchCover();
   }, [isScreenFocused, onSelectBroker]);
 
+  // Track touch coordinates for tap-vs-scroll disambiguation and remember which launch cover we already removed.
   const brokerPressGestureRef = useRef<BrokerPressGesture>({
     start: null,
     handled: false,
@@ -202,6 +243,7 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
 
   const isIdentityOnlyDirectory = brokerDirectory?.mode === 'identity_only';
 
+  // Once the standalone Brokers route paints, dismiss the Brokers launch cover so the live list takes over.
   useLayoutEffect(() => {
     if (!isScreenFocused) {
       return;
@@ -225,6 +267,7 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
     scheduleBrokersLaunchCoverRemoval(launchSnapshot.revision);
   }, [isScreenFocused, onSelectBroker]);
 
+  // Filter brokers by name, ID, server, or region as the user types in the search box.
   const trimmedQuery = search.trim().toLowerCase();
   const isSearching = trimmedQuery.length > 0;
 
@@ -280,6 +323,7 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
     });
   };
 
+  // Records the initial finger position on press-in and pre-fills the hidden Login cover for instant reveal.
   const recordBrokerRowPressStart = (broker: BrokerRow, event: GestureResponderEvent) => {
     if (!broker.selectable) {
       brokerPressGestureRef.current = {
@@ -309,6 +353,7 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
     }
   };
 
+  // Cancels an in-progress row press once the list begins scrolling so dragging never opens a broker.
   const cancelBrokerRowPressForScroll = () => {
     const gesture = brokerPressGestureRef.current;
     if (!gesture.start && gesture.cancelled) {
@@ -323,6 +368,7 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
     };
   };
 
+  // Cancels the press if the user's finger slides past the drag threshold before lifting.
   const recordBrokerRowPressMove = (event: GestureResponderEvent) => {
     const gesture = brokerPressGestureRef.current;
     const current = getBrokerPressPoint(event);
@@ -335,6 +381,7 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
     }
   };
 
+  // Returns true if this press was already handled or turned into a scroll gesture; otherwise claims it once.
   const shouldIgnoreBrokerRowPress = (event: GestureResponderEvent) => {
     const gesture = brokerPressGestureRef.current;
     if (gesture.cancelled || gesture.handled) {
@@ -376,6 +423,7 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
       return;
     }
 
+    // Run a quick reachability check on the broker server before entering its login flow.
     const selection = toBrokerDetailLaunchSelection(broker);
     tempBtMark('tap'); // TEMP-BT
     void selectedBrokerHealthGate.run({
@@ -412,6 +460,7 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
     });
   }, [routerInstance, onBack]);
 
+  // Intercept Android hardware Back button on the standalone Brokers route so it uses the smooth return handoff.
   useEffect(() => {
     if (!isScreenFocused || onSelectBroker) return undefined;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -584,6 +633,8 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
   );
 }
 
+// Renders the inner row layout for one broker card: logo avatar, broker name,
+// live market-data status badge (or pending-setup notice), and chevron/lock icon.
 function BrokerDirectoryCardContent({
   broker,
   failed,
@@ -675,6 +726,8 @@ function BrokerAvatar({
   );
 }
 
+// Periodically polls a broker's /ws/feed/status endpoint while the screen is
+// focused and renders a colored dot + status label (e.g., "Market data available").
 function BrokerDirectoryHealthBadge({
   broker,
   enabled,
@@ -687,6 +740,7 @@ function BrokerDirectoryHealthBadge({
   const T = useTheme({ active: enabled });
   const [health, setHealth] = useState<BrokerDirectoryHealthResult | null>(null);
 
+  // Continuously probe the broker's feed status while this screen stays focused, expiring stale readings.
   useEffect(() => {
     if (!enabled || !broker.feedStatusUrl) {
       setHealth(null);
@@ -698,6 +752,7 @@ function BrokerDirectoryHealthBadge({
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
     let expiryTimer: ReturnType<typeof setTimeout> | null = null;
 
+    // Runs a single abortable health check, sets an expiration window, and schedules the next refresh afterward.
     const runProbe = async () => {
       if (stopped) return;
       const activeController = new AbortController();
@@ -728,6 +783,7 @@ function BrokerDirectoryHealthBadge({
     setHealth(null);
     void runProbe();
 
+    // Cancel pending probes and timers immediately when the screen blurs or unmounts.
     return () => {
       stopped = true;
       if (refreshTimer !== null) clearTimeout(refreshTimer);
@@ -736,6 +792,7 @@ function BrokerDirectoryHealthBadge({
     };
   }, [broker.feedStatusUrl, enabled]);
 
+  // Map probe state to a status message and green / red / amber indicator dot.
   const label = health?.label ?? (broker.feedStatusUrl ? 'Checking market data…' : 'Status not configured');
   const dotColor = health?.state === 'healthy'
     ? T.trading.profit
@@ -757,6 +814,7 @@ function BrokerDirectoryHealthBadge({
 
 const MT5_BLUE = '#0a84ff';
 
+// Builds theme-aware styles for the Brokers directory header, search bar, cards, and empty states.
 const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
   const pageBg = T.bg;
   const surface = isDark ? T.glass2 : '#FFFFFF';
@@ -765,6 +823,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
   const cardBorder = isDark ? T.border : 'rgba(15,23,42,0.08)';
 
   return StyleSheet.create({
+    // ── Outer screen, header bar, search bar, and directory warning banner ───
     page: {
       flex: 1,
       backgroundColor: pageBg,
@@ -855,6 +914,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       marginHorizontal: 20,
     },
 
+    // ── Broker list container and selectable/disabled broker row cards ───────
     brokerList: {
       flex: 1,
       backgroundColor: pageBg,
@@ -904,6 +964,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       marginLeft: 64,
     },
 
+    // ── Broker avatar, name/status copy, and live market-data health dot ─────
     avatar: {
       width: 46,
       height: 46,
@@ -998,6 +1059,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       justifyContent: 'center',
     },
 
+    // ── Loading / error / empty-search state and retry button ────────────────
     emptyState: {
       alignItems: 'center',
       paddingHorizontal: 24,

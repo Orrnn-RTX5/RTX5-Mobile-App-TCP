@@ -1,3 +1,28 @@
+// =============================================================================
+// FILE: src/features/settings/JournalScreen/BlownAccountJournalNavigator.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Runs invisibly in the background and automatically opens the Journal screen
+// if the user's active trading account gets "blown" — meaning its live equity
+// drops from a positive amount (> 0) down to zero or below (<= 0).
+//
+// HOW IT WORKS:
+// It renders `null` (no UI) and subscribes to `useLiveAccountState`. Whenever a
+// fresh, non-stale equity update arrives for the currently logged-in account,
+// it compares the new equity with the last remembered equity for that same
+// session scope. Only a genuine positive-to-zero/negative drop triggers
+// `showSidebarDestination('journal', 'programmatic')` so stale snapshots or
+// switching accounts never cause accidental navigation.
+//
+// WORDS USED:
+// - Equity: the real-time value of a trading account (balance + floating profit
+//   or loss from open trades).
+// - Blown account: an account whose equity falls to zero or negative after
+//   heavy losses or a stop-out.
+// - Session scope: a unique string identifying the active broker + account so
+//   numbers from one account are never compared against another account.
+// =============================================================================
+
 import { useEffect, useRef } from 'react';
 
 import { getActiveBrokerSession } from '../../../state/activeBrokerSession';
@@ -10,6 +35,8 @@ type EquityBaseline = {
   equity: number;
 };
 
+// Pure rule check: returns true only when an account's known equity moved from
+// strictly positive (> 0) to zero or negative (<= 0).
 export function shouldOpenJournalForEquityTransition(
   previousEquity: number | undefined,
   nextEquity: number,

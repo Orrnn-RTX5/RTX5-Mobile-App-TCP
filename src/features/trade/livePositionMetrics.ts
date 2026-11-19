@@ -1,14 +1,59 @@
+// =============================================================================
+// FILE: src/features/trade/livePositionMetrics.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Calculates and formats live Profit/Loss (P/L), live close prices, margin
+// usage, points moved, and combined open-position totals for every open trade
+// shown across the Trade list, charts, and account summary header.
+//
+// HOW IT WORKS:
+// - Has two closely related calculation paths:
+//   1. Strict backend-verified helpers (`readBackendPositionProfit`,
+//      `calculateLivePositionProfit`, `resolveTradeProfit`,
+//      `calculateOpenPositionsTotals`) that never guess contract sizes and only
+//      use extra precision when our formula matches the broker's rounded P/L
+//      within `BACKEND_PROFIT_ROUNDING_TOLERANCE` (~half a cent).
+//   2. Live tick-by-tick estimation helpers (`resolveLivePositionPrice`,
+//      `resolveLivePositionPnl`, `resolveLivePositionMargin`) that keep UI rows
+//      and charts moving smoothly on every Bid/Ask quote tick by calibrating a
+//      per-position price-to-P/L factor from the latest broker snapshot (cached
+//      in a `WeakMap` so each tick is fast and automatically resets on update).
+//
+// WORDS USED:
+// - P/L (or PnL): Profit and Loss on a trade.
+// - Bid / Ask: Current market Sell price (Bid) and Buy price (Ask). A BUY
+//   position closes at the Bid price; a SELL position closes at the Ask price.
+// - Contract size: Units per 1.00 lot (e.g., 100,000 for FX, 100 for gold,
+//   1 for crypto).
+// - Swap (Storage): Overnight financing fee/credit charged for holding a trade
+//   past market rollover.
+// - Commission: Broker transaction fee charged for opening/closing a trade.
+// - Margin: Collateral locked to hold an open position.
+// - Leverage: Ratio used to compute required margin (`notional / leverage`).
+// - Points (`pts`): Price movement counted in the smallest price tick unit
+//   (`10^-digits`), scaled by lot size relative to minimum volume.
+// - Stale quote: A market price older than `MARKET_QUOTE_STALE_AFTER_MS`,
+//   ignored so outdated ticks do not corrupt live P/L.
+// - WeakMap cache: A JavaScript map keyed by object reference that garbage-
+//   collects automatically when a position object is replaced by a fresh one.
+// =============================================================================
+
 import type { PositionItem, QuoteItem } from '../../domain/tradingModels';
 import { normalizeSymbol } from '../../domain/symbols.ts';
 import { MARKET_QUOTE_STALE_AFTER_MS } from '../../market/quotePolicy.ts';
 import { formatAccountAmount, readBackendNumber } from '../../utils/accountCurrency';
 
+// Optional partial quote shape accepted by live price/P&L calculators.
 export type QuoteLike = Partial<QuoteItem> | undefined;
 
+// Maximum age (in ms) before a live quote is considered stale and ignored.
 const LIVE_QUOTE_STALE_MS = MARKET_QUOTE_STALE_AFTER_MS;
 
+// Allowed half-cent difference when checking if our unrounded P/L agrees with the broker's rounded P/L.
 export const BACKEND_PROFIT_ROUNDING_TOLERANCE = 0.005 + 1e-9;
 
+// Picks how many decimal places to display for a live P/L value so tiny profits
+// (like +0.00420) stay readable while large profits stay compact (+125.40).
 export function resolveLivePositionPnlDecimals(value: number): number {
   const absValue = Math.abs(Number.isFinite(value) ? value : 0);
   if (absValue < 1) {
@@ -26,6 +71,7 @@ export function resolveLivePositionPnlDecimals(value: number): number {
   return 2;
 }
 
+// Formats a live P/L number with a leading "+" for gains and avoids "-0".
 export function formatLivePositionPnl(value: number, fixedDecimals?: number): string {
   const finiteValue = Number.isFinite(value) ? value : 0;
   const safeValue = Object.is(finiteValue, -0) ? 0 : finiteValue;
@@ -37,10 +83,12 @@ export function formatLivePositionPnl(value: number, fixedDecimals?: number): st
   return `${safeValue >= 0 ? '+' : ''}${safeValue.toFixed(decimals)}`;
 }
 
+// Parses a backend field into a finite number, or undefined if absent/invalid.
 function toFiniteNumber(value: unknown): number | undefined {
   return readBackendNumber(value);
 }
 
+// Normalizes broker timestamps (seconds, milliseconds, microseconds, or nanoseconds) into milliseconds.
 function toTimestampMs(value: unknown): number | undefined {
   const numeric = toFiniteNumber(value);
   if (numeric === undefined || numeric <= 0) {
@@ -54,11 +102,13 @@ function toTimestampMs(value: unknown): number | undefined {
   return Math.floor(numeric * 1000);
 }
 
+// Returns true when the quote is either undated or fresher than the stale-quote cutoff.
 function isUsableLiveQuote(quote: QuoteLike): boolean {
   const lastTickAt = toTimestampMs(quote?.lastReceivedAt) ?? toTimestampMs(quote?.lastTickAt);
   return lastTickAt === undefined || Date.now() - lastTickAt <= LIVE_QUOTE_STALE_MS;
 }
 
+// Reads the broker-reported profit on a position, or null when unavailable.
 export const readBackendPositionProfit = (position: any): number | null => {
   if (position?.hasBackendProfit === false || position?.pnl_available === false) return null;
   const value = readBackendNumber(
@@ -68,12 +118,15 @@ export const readBackendPositionProfit = (position: any): number | null => {
   return value ?? null;
 };
 
+// Reads the broker-reported used margin on a position, or null when unavailable.
 export const readBackendPositionMargin = (position: any): number | null => {
   if (position?.hasBackendMargin === false || position?.margin_available === false) return null;
   const value = readBackendNumber(position?.margin ?? position?.used_margin);
   return value !== undefined && value >= 0 ? value : null;
 };
 
+// Calculates raw position profit from (currentPrice - openPrice) * direction *
+// volume * contractSize, strictly requiring an explicit broker contract size.
 export const calculateLivePositionProfit = (
   position: any,
   contractSizesBySymbol?: ReadonlyMap<string, number>,
@@ -114,6 +167,8 @@ export const calculateLivePositionProfit = (
   return Number.isFinite(profit) ? profit : null;
 };
 
+// Returns the authoritative position profit: uses the higher-precision formula
+// only when it agrees with the broker's rounded profit within half a cent.
 export const resolveTradeProfit = (
   position: any,
   contractSizesBySymbol?: ReadonlyMap<string, number>,
@@ -134,10 +189,12 @@ export const resolveTradeProfit = (
   return { value: backend, precise: false };
 };
 
+// Computes favorable price change for the trade direction (+ for BUY rising or SELL falling).
 function getSignedPriceDelta(position: PositionItem, price: number): number {
   return position.side === 'buy' ? price - position.openPrice : position.openPrice - price;
 }
 
+// Estimates contract size for live tick-by-tick UI animation when the position omits one.
 function inferContractSize(position: PositionItem, quote?: QuoteLike): number {
   const explicitContractSize = toFiniteNumber(
     (position as any)?.contractSize ?? (position as any)?.contract_size,
@@ -164,14 +221,17 @@ function inferContractSize(position: PositionItem, quote?: QuoteLike): number {
     }
   }
 
+  // Metals (Gold/Silver) use 100 oz per standard lot.
   if (normalizedSymbol.startsWith('XAU') || normalizedSymbol.startsWith('XAG')) {
     return 100;
   }
 
+  // Major crypto CFDs use 1 coin per lot.
   if (isCryptoSymbol) {
     return 1;
   }
 
+  // Equity indices and energy/industrial commodities typically use 10 units per lot.
   if (
     normalizedSymbol.startsWith('US30') ||
     normalizedSymbol.startsWith('SPX') ||
@@ -188,6 +248,7 @@ function inferContractSize(position: PositionItem, quote?: QuoteLike): number {
     return 10;
   }
 
+  // Default forex standard lot size (100,000 units of base currency).
   return 100000;
 }
 
@@ -199,6 +260,7 @@ function inferContractSize(position: PositionItem, quote?: QuoteLike): number {
 // calibrated branch is cached; the contract-size fallback depends on the quote.
 const calibratedFactorCache = new WeakMap<PositionItem, number>();
 
+// Derives dollars-of-profit per 1.0 price move, calibrated from the broker's latest snapshot.
 function derivePriceToPnlFactor(position: PositionItem, quote?: QuoteLike): number {
   const cached = calibratedFactorCache.get(position);
   if (cached !== undefined) {
@@ -213,6 +275,7 @@ function derivePriceToPnlFactor(position: PositionItem, quote?: QuoteLike): numb
     toFiniteNumber(position.currentPrice) ?? position.openPrice,
   );
 
+  // If the trade has moved away from openPrice, calibrate the exact multiplier from broker P/L.
   if (Math.abs(snapshotDelta) > Number.EPSILON) {
     const calibratedFactor = baseProfit / snapshotDelta;
     if (Number.isFinite(calibratedFactor) && calibratedFactor !== 0) {
@@ -221,9 +284,12 @@ function derivePriceToPnlFactor(position: PositionItem, quote?: QuoteLike): numb
     }
   }
 
+  // Otherwise fall back to volume * contractSize while the trade sits right at its entry price.
   return (toFiniteNumber(position.volume) ?? 0) * inferContractSize(position, quote);
 }
 
+// Returns the live closing price for a position (Bid for BUY, Ask for SELL),
+// falling back to the position's last known price if the quote is missing/stale.
 export function resolveLivePositionPrice(position: PositionItem, quote?: QuoteLike): number {
   const fallbackPrice = toFiniteNumber(position.currentPrice) ?? toFiniteNumber(position.openPrice) ?? 0;
   const liveQuote = isUsableLiveQuote(quote) ? quote : undefined;
@@ -233,6 +299,8 @@ export function resolveLivePositionPrice(position: PositionItem, quote?: QuoteLi
   return position.side === 'buy' ? bid : ask;
 }
 
+// Estimates real-time tick-by-tick P/L (including swap & commission) for an
+// open position using the calibrated price-to-P/L factor and latest live quote.
 export function resolveLivePositionPnl(position: PositionItem, quote?: QuoteLike): number {
   const liveQuote = isUsableLiveQuote(quote) ? quote : undefined;
   const hasLiveSidePrice =
@@ -260,10 +328,12 @@ export function resolveLivePositionPnl(position: PositionItem, quote?: QuoteLike
   return Number.isFinite(livePnl) ? livePnl : (toFiniteNumber(position.pnl) ?? 0);
 }
 
+// Returns true if we have either a live quote price or an existing non-zero price movement to project from.
 function hasLivePriceOrSnapshotDelta(hasLiveSidePrice: boolean, snapshotDelta: number): boolean {
   return hasLiveSidePrice || Math.abs(snapshotDelta) > Number.EPSILON;
 }
 
+// Sums live tick-by-tick P/L across an array of open positions.
 export function sumLivePositionPnl(
   positions: PositionItem[],
   quotesBySymbol: Record<string, Partial<QuoteItem> | undefined> = {},
@@ -274,6 +344,8 @@ export function sumLivePositionPnl(
   );
 }
 
+// Resolves margin required for a single open position: prefers backend margin,
+// or estimates `(volume * contractSize * price) / leverage` when omitted.
 export function resolveLivePositionMargin(
   position: PositionItem,
   quote?: QuoteLike,
@@ -308,6 +380,7 @@ export function resolveLivePositionMargin(
   return Number.isFinite(margin) && margin > 0 ? margin : 0;
 }
 
+// Sums resolved margin across all open positions.
 export function sumLivePositionMargin(
   positions: PositionItem[],
   quotesBySymbol: Record<string, Partial<QuoteItem> | undefined> = {},
@@ -320,6 +393,7 @@ export function sumLivePositionMargin(
   );
 }
 
+// Formats a position's price movement as signed points (e.g., "+42 pts").
 export const formatPositionProfitPoints = (
   position: any,
   options?: {
@@ -363,6 +437,7 @@ export const formatPositionProfitPoints = (
 
   const volume = rawVolume !== undefined && rawVolume > 0 ? rawVolume : minVolume;
 
+  // Convert symbol precision digits into one point step (e.g., 5 digits -> 0.00001) and scale by lot size.
   const pointSize = Math.pow(10, -rawDigits);
   if (!Number.isFinite(pointSize) || pointSize <= 0) {
     return '';
@@ -380,6 +455,7 @@ export const formatPositionProfitPoints = (
   return `${points >= 0 ? '+' : ''}${points} pts`;
 };
 
+// Formats a position's profit either in account money or in points for UI rows.
 export const formatPositionProfitDisplay = (
   position: any,
   options?: {
@@ -413,6 +489,8 @@ export const formatPositionProfitDisplay = (
   return formatAccountAmount(resolved.value, digits, options?.showSign ?? true);
 };
 
+// Computes combined gross profit, net profit (after swap & commission), total
+// swap, and total commission across all open positions.
 export const calculateOpenPositionsTotals = (
   positions: readonly any[] | null | undefined,
   contractSizesBySymbol?: ReadonlyMap<string, number>,

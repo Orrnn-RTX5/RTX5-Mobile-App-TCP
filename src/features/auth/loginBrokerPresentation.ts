@@ -1,3 +1,17 @@
+// =============================================================================
+// FILE: src/features/auth/loginBrokerPresentation.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Resolves the exact broker ID, broker display name, server name, and logo URL
+// to show on the Login screen for a selected public broker. Both the real Login
+// modal (`GuestFlowHost`) and the pre-built `LoginAccountLaunchCover` call this
+// shared helper so their visuals always match 100%.
+//
+// HOW IT WORKS:
+// - Caches normalized directory rows in a `WeakMap` keyed by `directory.entries`
+//   so repeated broker taps do not re-sort or re-parse the broker list.
+// =============================================================================
+
 import type { BrokerDirectoryResult } from '../../api/broker';
 import type { PublicBrokerContext } from '../../state/publicBrokerContext';
 import { buildBrokerDirectoryRows } from '../settings/BrokersScreen/brokerDirectoryRows';

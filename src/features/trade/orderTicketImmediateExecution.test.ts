@@ -1,3 +1,16 @@
+// ============================================================================
+// FILE: src/features/trade/orderTicketImmediateExecution.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Execution-pipeline tests for the Order Ticket Buy and Sell buttons.
+//   Extracts and runs the real order handler to verify that each tap fires
+//   the broker network request immediately before UI busy-state renders,
+//   supports rapid concurrent clicks with ordered receipt matching, enforces
+//   policy/investor/quote guards, ignores slow margin preview requests, and
+//   activates buttons immediately on touch-down with zero delay.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
@@ -22,6 +35,7 @@ const visit = (node: ts.Node) => {
 visit(file);
 assert.ok(handler);
 
+// Helper that compiles and executes the OrderTicketScreen order handler and receipt controller in an isolated VM
 function harness(overrides: Record<string, unknown> = {}) {
   const requests: any[] = [], events: string[] = [], feedback: any[] = [];
   const completions: Array<(data: object) => void> = [];
@@ -88,6 +102,7 @@ function harness(overrides: Record<string, unknown> = {}) {
   };
 }
 
+// Verify each Buy/Sell tap fires the POST request first and allows additional clicks while still in flight
 test('ticket Buy/Sell starts each click before rendering without waiting for another request', async () => {
   for (const oneClickAccepted of [false, true]) for (const side of ['buy', 'sell']) {
     const h = harness({ oneClickAccepted });
@@ -105,6 +120,7 @@ test('ticket Buy/Sell starts each click before rendering without waiting for ano
   }
 });
 
+// Verify pending receipt upgrades in-place to the exact broker fill before background refresh runs
 test('ticket returns the exact broker result before background refresh with One Click ON or OFF', async () => {
   for (const oneClickAccepted of [false, true]) for (const side of ['buy', 'sell']) {
     const h = harness({ oneClickAccepted });
@@ -132,6 +148,7 @@ test('ticket returns the exact broker result before background refresh with One 
   }
 });
 
+// Verify policy rejections, read-only investor accounts, and stale/unavailable quotes block order dispatch
 test('ticket local account/symbol policy, investor access and current quotes still guard immediate execution', async () => {
   for (const overrides of [
     { checkOrderPolicy: () => 'Trading is disabled for this account.' },
@@ -144,6 +161,7 @@ test('ticket local account/symbol policy, investor access and current quotes sti
   }
 });
 
+// Verify slow or failed margin/market-status preview requests never block or delay sending a valid market order
 test('margin/status previews cannot delay a valid ticket Buy/Sell request', async () => {
   for (const side of ['buy', 'sell']) {
     const h = harness({
@@ -163,6 +181,7 @@ test('margin/status previews cannot delay a valid ticket Buy/Sell request', asyn
   assert.doesNotMatch(handler!.getText(file), /marginReady|policyReady|setTimeout|calculateMargin|useMarketStatus/);
 });
 
+// Verify 20 back-to-back trades each fire immediately upon settlement with no artificial cooldown lock
 test('a new explicit Buy/Sell click starts immediately after settlement without a cooldown', async () => {
   const h = harness();
   for (let click = 1; click <= 20; click++) {
@@ -177,6 +196,7 @@ test('a new explicit Buy/Sell click starts immediately after settlement without 
   }
 });
 
+// Verify 10 rapid clicks send 10 distinct intents and update their exact matching popups when replies arrive reversed
 test('10 rapid clicks dispatch 10 independent orders and retain 10 correctly matched popups in click order', async () => {
   for (const oneClickAccepted of [false, true]) for (const mode of ['buy', 'sell', 'mixed']) {
     const h = harness({ oneClickAccepted, routeProtectionDraftId: 'same-chart-draft' });
@@ -206,6 +226,7 @@ test('10 rapid clicks dispatch 10 independent orders and retain 10 correctly mat
   }
 });
 
+// Verify a broker failure on one concurrent order marks only that receipt failed while sibling orders still confirm
 test('one rejected request does not cancel or relabel the other concurrent orders', async () => {
   const h = harness();
   try {
@@ -225,6 +246,7 @@ test('one rejected request does not cancel or relabel the other concurrent order
   } finally { h.controller.dispose(); }
 });
 
+// Verify Buy/Sell pressables on OrderTicketScreen activate immediately on touch-start with zero press delay
 test('ticket market buttons activate on touch-down with no press delay', () => {
   for (const action of ['sellTradeAction.side', 'buyTradeAction.side', 'action.side']) {
     const start = source.indexOf(`onPress={() => { void handlePlaceOrder(${action}); }}`);

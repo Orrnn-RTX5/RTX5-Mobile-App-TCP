@@ -1,3 +1,34 @@
+// =============================================================================
+// FILE: src/features/settings/ChartPropertiesScreen.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Displays the "Chart Schema & Colors" settings screen where traders customize
+// how price charts look. It shows a live interactive chart preview (with real-
+// time Bid/Ask, Spread, OHLC values, timeframe selector, and price-source
+// switcher), a 2x2 grid of color scheme presets, and individual color pickers
+// for canvas and candle colors.
+//
+// HOW IT WORKS:
+// - Can run either as a normal Expo Router route OR inside a retained host
+//   layer (`hosted={true}`) above Chart Preferences; in hosted mode, live ticks
+//   and theme updates pause while hidden.
+// - Delays mounting the heavy WebView chart preview by 120ms so the header and
+//   cards paint immediately on the first frame.
+// - Uses `reanimated-color-picker` in a bottom sheet so dragging the color
+//   sliders stays smooth on the UI thread, only persisting to Zustand
+//   (`useUserPreferences`) when the user releases or taps Done.
+//
+// WORDS USED:
+// - Bid / Ask / Spread: Bid is the current sell price, Ask is the current buy
+//   price, and Spread is the gap between them in points.
+// - OHLC: Open, High, Low, Close — the four key prices of a single candlestick
+//   (hidden for Renko charts, which group price moves by box size, not time).
+// - Retained host / hosted mode: A screen kept mounted behind another screen
+//   so opening and closing it is instant.
+// - Zustand (`useUserPreferences`): The app's global state store saving user
+//   preferences such as chart colors, symbol, and timeframe.
+// =============================================================================
+
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 import { Ionicons } from '@expo/vector-icons';
 import { router, Stack } from 'expo-router';
@@ -93,12 +124,15 @@ const SCHEME_OPTIONS: Array<{ key: ChartColorScheme; label: string }> = [
   { key: 'custom', label: 'Custom' },
 ];
 
+// Ensures a hex string starts with "#" and is uppercase (defaults to #000000 if empty).
 const normalizeHex = (value: string) => {
   const trimmed = value.trim();
   if (!trimmed) return '#000000';
   return trimmed.startsWith('#') ? trimmed.toUpperCase() : `#${trimmed}`.toUpperCase();
 };
 
+// Validates and normalizes user-typed color input (hex, rgb/rgba, or "transparent"),
+// returning null when the input is incomplete or invalid.
 const normalizeChartColorInput = (value: string) => {
   const trimmed = value.trim();
   if (!trimmed) return null;
@@ -109,10 +143,13 @@ const normalizeChartColorInput = (value: string) => {
   return null;
 };
 
+// Checks if a chart color value is explicitly set to the CSS keyword "transparent".
 const isTransparent = (color?: string) => typeof color === 'string' && color.toLowerCase() === 'transparent';
 
+// Formats a live Bid/Ask or OHLC quote price using the backend symbol decimal precision.
 const formatQuote = (value?: number) => formatBackendPrice(value);
 
+// Imperative handle and props for the isolated timeframe picker host.
 type ChartPropertiesTimeframePickerHostHandle = Readonly<{
   open: () => void;
 }>;
@@ -143,10 +180,12 @@ const ChartPropertiesTimeframePickerHost = React.memo(React.forwardRef<
   mutedColor,
   onSelect,
 }, ref) {
+  // Dedicated external controller so opening/closing the picker does not re-render ChartPropertiesScreen.
   const [controller] = useState<ChartTimeframePickerController>(
     createChartTimeframePickerController,
   );
 
+  // Opens the timeframe overlay only while the parent Chart Properties screen is active.
   const open = useCallback(() => {
     if (!active) return;
     controller.show();
@@ -154,12 +193,14 @@ const ChartPropertiesTimeframePickerHost = React.memo(React.forwardRef<
 
   React.useImperativeHandle(ref, () => ({ open }), [open]);
 
+  // Automatically dismiss the timeframe picker if the host screen blurs or hides.
   useEffect(() => {
     if (!active) {
       controller.hide();
     }
   }, [active, controller]);
 
+  // Closes the picker and propagates the newly chosen timeframe back to user preferences.
   const handleSelect = useCallback((timeframe: string) => {
     controller.hide();
     onSelect(timeframe);
@@ -189,6 +230,7 @@ export type ChartPropertiesScreenProps = Readonly<{
   onHostedBack?: () => void;
 }>;
 
+// Main Chart Schema & Colors screen allowing live previewing and editing of chart themes and colors.
 export function ChartPropertiesScreen({
   hosted = false,
   hostedActive = false,
@@ -223,6 +265,7 @@ export function ChartPropertiesScreen({
 
 
 
+  // Subscribe to the user's chart symbol, timeframe, chart type, price source, and saved color palette.
   const chartSymbol = useUserPreferences((s) => s.chartSymbol);
   const chartTimeframe = useUserPreferences((s) => s.chartTimeframe);
   const chartVisualType = useUserPreferences((s) => s.chartVisualType);
@@ -234,6 +277,8 @@ export function ChartPropertiesScreen({
   const setChartColorScheme = useUserPreferences((s) => s.setChartColorScheme);
   const setChartColor = useUserPreferences((s) => s.setChartColor);
   const setPriceSource = useUserPreferences((s) => s.setPriceSource);
+
+  // Resolve the active palette against Light or Dark mode so the preview matches the real chart screen.
   const resolvedChartColors = useMemo(
     () => resolveChartColorsForTheme(chartColors, chartColorScheme, isDark),
     [chartColors, chartColorScheme, isDark],
@@ -253,6 +298,7 @@ export function ChartPropertiesScreen({
     };
   }, [isDark]);
 
+  // Detects when a manually edited "custom" palette still exactly matches one of the built-in presets.
   const effectiveColorScheme = useMemo<ChartColorScheme>(() => {
     if (chartColorScheme !== 'custom') {
       return chartColorScheme;
@@ -290,6 +336,7 @@ export function ChartPropertiesScreen({
     return 'custom';
   }, [chartColorScheme, resolvedChartColors, themedPresetColors]);
 
+  // Local state for picker popups, active color editor draft, preview candle count, and viewport resets.
   const [schemeModalOpen, setSchemeModalOpen] = useState(false);
   const [sourceModalOpen, setSourceModalOpen] = useState(false);
   const [visibleCandleCount, setVisibleCandleCount] = useState<number | null>(null);
@@ -305,10 +352,12 @@ export function ChartPropertiesScreen({
   const scrollViewRef = useRef<ScrollView | null>(null);
   const timeframePickerHostRef = useRef<ChartPropertiesTimeframePickerHostHandle>(null);
 
+  // Temporarily disables page scrolling while the user pans or zooms inside the embedded chart preview.
   const lockOuterScroll = useCallback(() => {
     scrollViewRef.current?.setNativeProps({ scrollEnabled: false });
   }, []);
 
+  // Re-enables page scrolling when the user lifts their finger from the chart preview.
   const unlockOuterScroll = useCallback(() => {
     scrollViewRef.current?.setNativeProps({ scrollEnabled: true });
   }, []);
@@ -323,12 +372,14 @@ export function ChartPropertiesScreen({
   const quoteActive = (hosted || navigationFocused) && !colorEditorOpen;
   const previewActive = previewContentReady && isScreenFocused && !colorEditorOpen;
 
+  // Reset the back-navigation lock whenever this screen becomes focused again.
   useEffect(() => {
     if (isScreenFocused) {
       backNavigationStartedRef.current = false;
     }
   }, [isScreenFocused]);
 
+  // Closes the hosted overlay immediately or navigates back to Chart Preferences on the next frame.
   const handleReturnFromSchema = useCallback(() => {
     if (backNavigationStartedRef.current) {
       return;
@@ -349,10 +400,12 @@ export function ChartPropertiesScreen({
     });
   }, [hosted, onHostedBack]);
 
+  // Opens the isolated timeframe selector overlay without triggering a full screen re-render.
   const handleOpenTimeframePicker = useCallback(() => {
     timeframePickerHostRef.current?.open();
   }, []);
 
+  // Saves a newly selected chart timeframe into global user preferences.
   const handleTimeframeSelect = useCallback((nextTimeframe: string) => {
     const preferences = useUserPreferences.getState();
     if (nextTimeframe !== preferences.chartTimeframe) {
@@ -364,10 +417,12 @@ export function ChartPropertiesScreen({
   const liveQuote = useLiveSymbolQuote(chartSymbol, quoteActive, 0);
   const { candles } = useLiveCandles(chartSymbol, chartTimeframe, previewActive);
 
+  // Clear the reported visible candle count whenever the symbol, timeframe, or chart style changes.
   useEffect(() => {
     setVisibleCandleCount(null);
   }, [chartSymbol, chartTimeframe, chartVisualType]);
 
+  // Sends an incremental reset command to recentre the interactive preview chart viewport.
   const handleResetPreviewViewport = useCallback(() => {
     setPreviewViewportCommand((current) => ({
       revision: (current?.revision ?? 0) + 1,
@@ -375,6 +430,7 @@ export function ChartPropertiesScreen({
     }));
   }, []);
 
+  // Cancel any pending animation frame callback for the color picker when unmounting.
   useEffect(() => {
     return () => {
       if (livePickerFrameRef.current !== null) {
@@ -383,6 +439,7 @@ export function ChartPropertiesScreen({
     };
   }, []);
 
+  // Checks if the user's draft color string is parseable by colorKit before computing RGB/HSV/HSL readouts.
   const isValidDraftColor = useMemo(() => {
     if (!draftColor || draftColor.length < 4) return false;
     if (draftColor.toLowerCase() === 'transparent') return false;
@@ -396,6 +453,7 @@ export function ChartPropertiesScreen({
     return false;
   }, [draftColor]);
 
+  // Convert the current draft color into RGB, HSV, and HSL numeric breakdowns for the color editor cards.
   const colorRgb = useMemo(() => {
     if (!isValidDraftColor) return { r: 0, g: 0, b: 0, a: 1 };
     try {
@@ -423,6 +481,7 @@ export function ChartPropertiesScreen({
     }
   }, [draftColor, isValidDraftColor]);
 
+  // Picks a safe hex value to feed into the native ColorPicker while the user is mid-typing a hex code.
   const pickerColorValue = useMemo(() => {
     const normalizedDraft = normalizeChartColorInput(draftColor);
     if (normalizedDraft && normalizedDraft !== 'transparent') return normalizedDraft;
@@ -436,6 +495,7 @@ export function ChartPropertiesScreen({
     return '#000000';
   }, [activeColorKey, draftColor, resolvedChartColors]);
 
+  // Build the two top stat tiles (active Bid/Ask price and live Spread in points).
   const liveSpreadPoints = calculateQuoteSpreadPoints(liveQuote?.bid, liveQuote?.ask, liveQuote?.digits);
   const snapshot = [
     {
@@ -452,6 +512,7 @@ export function ChartPropertiesScreen({
     },
   ];
 
+  // Select the current Bid or Ask live tick price (falling back to the opposite side if one is unavailable).
   const previewLastCandle = candles.length > 0 ? candles[candles.length - 1] : null;
   const livePreviewPrice = useMemo(() => {
     const primaryPrice = priceSource === 'ask' ? liveQuote?.ask : liveQuote?.bid;
@@ -467,6 +528,7 @@ export function ChartPropertiesScreen({
     return undefined;
   }, [liveQuote?.ask, liveQuote?.bid, priceSource]);
 
+  // Synthesize the live OHLC candle summary by blending the latest tick into the most recent historical candle.
   const previewLiveCandle = useMemo(() => {
     if (!previewLastCandle && livePreviewPrice === undefined) return null;
     if (!previewLastCandle && livePreviewPrice !== undefined) {
@@ -489,6 +551,7 @@ export function ChartPropertiesScreen({
     };
   }, [livePreviewPrice, previewLastCandle]);
 
+  // Format the four O/H/L/C labels and the interactive footer pills under the preview chart.
   const previewIsUp = previewLiveCandle ? previewLiveCandle.close >= previewLiveCandle.open : true;
   const previewOhlcItems = previewLiveCandle
     ? [
@@ -525,6 +588,7 @@ export function ChartPropertiesScreen({
     },
   ];
 
+  // Combine global chart display flags with the preview's volume-pane preference.
   const previewDisplay = useMemo(
     () => ({
       ...chartDisplay,
@@ -534,6 +598,7 @@ export function ChartPropertiesScreen({
     [chartDisplay, chartViewportShowVolumePane],
   );
 
+  // Converts an "rgb(...)" / "rgba(...)" CSS string into a 6-digit uppercase hex string for the color picker.
   const rgbaToHex = (rgba: string): string => {
     const match = rgba.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/);
     if (!match) return '#000000';
@@ -542,6 +607,7 @@ export function ChartPropertiesScreen({
     return '#' + [r, g, b].map(c => Number(c).toString(16).padStart(2, '0')).join('').toUpperCase();
   };
 
+  // Opens the color editor sheet pre-loaded with the tapped element's resolved hex color.
   const openColorEditor = (key: keyof ChartColorsConfig) => {
     setActiveColorKey(key);
     let color = resolvedChartColors[key] || '#000000';
@@ -554,6 +620,7 @@ export function ChartPropertiesScreen({
     setDraftColor(color);
   };
 
+  // Persists an edited chart color to Zustand, freezing preset colors first when transitioning into Custom mode.
   const commitChartColor = (key: keyof ChartColorsConfig, color: string) => {
     // Entering Custom from a preset scheme: freeze the palette the user is
     // actually seeing (theme-resolved) before the first commit. Otherwise the
@@ -577,6 +644,7 @@ export function ChartPropertiesScreen({
     }
   };
 
+  // Commits the final valid draft color and closes the color editor bottom sheet.
   const applyDraftColor = (value: string) => {
     if (!activeColorKey) return;
     const normalized = normalizeChartColorInput(value);
@@ -588,6 +656,7 @@ export function ChartPropertiesScreen({
     setActiveColorKey(null);
   };
 
+  // Updates the HEX input draft and commits immediately whenever the user types a complete valid color.
   const handleDraftColorChange = (value: string) => {
     setDraftColor(value);
     if (!activeColorKey) return;
@@ -597,6 +666,7 @@ export function ChartPropertiesScreen({
     }
   };
 
+  // Throttles live picker drag updates to one animation frame so RGB/HSV/HSL readouts stay smooth.
   const handlePickerColorChange = (value: string) => {
     pendingPickerDraftRef.current = value;
     if (livePickerFrameRef.current !== null) return;
@@ -611,6 +681,7 @@ export function ChartPropertiesScreen({
     });
   };
 
+  // Finalizes a color-picker drag release by committing the chosen color to user preferences.
   const handlePickerColorComplete = (value: string) => {
     pendingPickerDraftRef.current = null;
     if (livePickerFrameRef.current !== null) {
@@ -629,6 +700,8 @@ export function ChartPropertiesScreen({
   return (
     <Screen style={styles.screen}>
       <Stack.Screen options={{ headerShown: false }} />
+
+      {/* Top navigation header with Back arrow and "Chart Schema & Colors" title */}
       <View style={[styles.header, { paddingTop: Math.max(insets.top, 0) + 8 }]}>
         <View style={styles.headerRow}>
           <Pressable
@@ -648,11 +721,14 @@ export function ChartPropertiesScreen({
           <View style={styles.headerBackBtn} />
         </View>
       </View>
+
+      {/* Main scrollable settings body: live chart preview card + scheme grid + color rows */}
       <ScrollView
         ref={scrollViewRef}
         keyboardShouldPersistTaps="always"
         canCancelContentTouches={Platform.OS === 'ios'} style={styles.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
 
+        {/* Live chart preview card with Bid/Ask & Spread tiles, OHLC bar, chart canvas, and quick badges */}
         <View style={styles.previewCard}>
           <View style={styles.previewHeader}>
             <View>
@@ -874,6 +950,7 @@ export function ChartPropertiesScreen({
         onSelect={handleTimeframeSelect}
       />
 
+      {/* Quick Scheme selector popup opened from the preview footer badge */}
       {/* Android Modal owns a separate native window. Do not allocate closed
           windows while the hosted destination is completing its first paint. */}
       {schemeModalOpen ? (
@@ -904,6 +981,7 @@ export function ChartPropertiesScreen({
         </Modal>
       ) : null}
 
+      {/* Quick Price Source selector popup (Bid vs. Ask price) opened from the preview footer */}
       {sourceModalOpen ? (
         <Modal
           transparent
@@ -937,6 +1015,7 @@ export function ChartPropertiesScreen({
         </Modal>
       ) : null}
 
+      {/* Interactive Color Picker bottom sheet with hue/saturation panel, HEX input, and RGB/HSV/HSL readouts */}
       {activeColorKey !== null ? (
         <Modal
           transparent
@@ -1028,12 +1107,14 @@ export function ChartPropertiesScreen({
 
 
 
+// Builds light/dark theme-aware styles for the live chart preview, scheme grid, and color picker modal.
 function makeStyles(T: ThemeColors, isDark: boolean) {
   const preferencesBackground = isDark ? SETTINGS_DARK_BACKGROUND : T.bg;
   const preferencesCardBackground = isDark ? SETTINGS_DARK_CARD_BACKGROUND : '#FFFFFF';
   const preferencesSoftCardBackground = isDark ? SETTINGS_DARK_CARD_BACKGROUND : '#F8FAFC';
 
   return StyleSheet.create({
+    // ── Outer screen, top header bar, and scrollable body container ──────────
     screen: {
       backgroundColor: preferencesBackground,
     },
@@ -1091,6 +1172,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       marginBottom: 12,
     },
 
+    // ── Live chart preview card, Bid/Ask & Spread tiles, and OHLC ticker bar ─
     previewCard: {
       backgroundColor: preferencesCardBackground,
       borderRadius: 20,
@@ -1281,6 +1363,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '600',
     },
 
+    // ── Settings panel shell and shared navigation row styles ────────────────
     panel: {
       backgroundColor: preferencesCardBackground,
       borderRadius: 20,
@@ -1443,6 +1526,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       color: isDark ? '#F8FAFC' : '#0F172A',
     },
 
+    // ── Individual canvas/candle color picker rows ───────────────────────────
     colorGroup: {
       marginBottom: 16,
     },
@@ -1518,6 +1602,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       marginLeft: 58,
     },
 
+    // ── Quick selector popups & interactive Color Picker bottom sheet ────────
     modalBackdrop: {
       flex: 1,
       backgroundColor: 'rgba(0,0,0,0.55)',

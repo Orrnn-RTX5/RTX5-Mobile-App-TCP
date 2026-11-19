@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/features/settings/JournalScreen/serverJournal/journalResultCache.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit tests for the bounded LRU (least-recently-used) cache that stores
+//   server journal search results. Verifies maximum entry count, total row
+//   memory budget, skipping oversized responses without mutating them, and
+//   properly freeing row budget on key replacement or session clear.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createJournalResultCache, JOURNAL_CACHE_MAX_ENTRIES, JOURNAL_CACHE_MAX_ROWS } from './journalResultCache';
@@ -7,6 +18,7 @@ const rows = (count: number) => new Array<JournalLogEntry>(count).fill({
   code: 0, code_text: '', type: 1, type_text: '', datetime: 1, source: 'test', message: 'test',
 });
 
+// Verify cache keeps at most the max entry count and moves accessed keys to most-recently-used
 test('continuous journal search retains at most eight recent responses and promotes reused filters', () => {
   const cache = createJournalResultCache();
   const result = rows(1);
@@ -20,6 +32,7 @@ test('continuous journal search retains at most eight recent responses and promo
   assert.equal(cache.get('992'), result);
 });
 
+// Verify row-count budget evicts older results and skips caching results larger than the entire budget
 test('row budget evicts old responses without mutating or truncating large results', () => {
   const cache = createJournalResultCache();
   const large = rows(JOURNAL_CACHE_MAX_ROWS / 2 + 1);
@@ -34,6 +47,7 @@ test('row budget evicts old responses without mutating or truncating large resul
   assert.equal(cache.get('new'), large);
 });
 
+// Verify overwriting a key or clearing the cache reclaims its row budget for later queries
 test('replacement and session clearing release the correct row budget', () => {
   const cache = createJournalResultCache();
   cache.set('replace', rows(JOURNAL_CACHE_MAX_ROWS));

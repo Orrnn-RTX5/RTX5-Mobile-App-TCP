@@ -1,3 +1,15 @@
+// ============================================================================
+// FILE: src/features/specification/symbolSpecification.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit tests for the Symbol Specification screen model and payload parsers.
+//   Covers human-friendly instrument names, normalizing nested broker contract
+//   fields, isolating authoritative specs from live quote ticks, masking fields
+//   for trade-disabled symbols, triple-swap rollover days, market sessions, and
+//   tiered margin-rate formatting.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -20,6 +32,7 @@ import {
   withSpecificationSymbol,
 } from '../../api/specification';
 
+// Check that ticker-only labels are replaced with readable asset descriptions (like "Gold vs US Dollar")
 test('symbolDescription resolves fallback names and strips ticker-only descriptions', () => {
   assert.equal(getFallbackSymbolDescription('XAUUSD'), 'Gold vs US Dollar');
   assert.equal(getFallbackSymbolDescription('EURUSD'), 'Euro vs US Dollar');
@@ -32,6 +45,7 @@ test('symbolDescription resolves fallback names and strips ticker-only descripti
   assert.equal(resolveSymbolDescription('XAUUSDm', 'XAUUSDm'), 'Gold vs US Dollar');
 });
 
+// Check that nested contract specs, snake_case/camelCase keys, and MT5 numeric enums normalize into readable fields
 test('1. Nested & Alias Normalization: normalizes SYMBOL_*, snake_case, camelCase, and nested objects', () => {
   const snapshot = buildSymbolSpecificationSnapshot({
     symbol: 'EURUSD',
@@ -86,6 +100,7 @@ test('1. Nested & Alias Normalization: normalizes SYMBOL_*, snake_case, camelCas
   assert.equal(snapshot.swapShort, 1.15);
 });
 
+// Check that fallback instrument metadata strips live Bid/Ask/spread ticks and never overrides authoritative broker rules
 test('2. Authoritative Isolation: fallbackInstrument only supplies description and pageUrl and strips live tick fields', () => {
   const publicSource = getPublicSpecificationSource({
     symbol: 'BTCUSD',
@@ -124,6 +139,7 @@ test('2. Authoritative Isolation: fallbackInstrument only supplies description a
   assert.equal(formatSpecSpread(snapshot), null);
 });
 
+// Check that a trade-disabled instrument displays dashes for execution/volume settings while keeping overnight swap rates
 test('3. Trade-Disabled (trade_mode === 0) Behavior: masks execution/volume fields while preserving swaps', () => {
   const snapshot = buildSymbolSpecificationSnapshot({
     symbol: 'XAUUSD',
@@ -156,6 +172,7 @@ test('3. Trade-Disabled (trade_mode === 0) Behavior: masks execution/volume fiel
   assert.equal(formatSpecNumber(snapshot.swapShort) ?? '—', '8.2');
 });
 
+// Check that numeric or named triple-swap rollover days mark that weekday 3x and all other weekdays 1x
 test('4. Triple-Swap Rollover Derivation: populates Monday..Friday with 3x on rollover day', () => {
   const byNumber = buildSymbolSpecificationSnapshot({
     symbol: 'EURUSD',
@@ -184,6 +201,7 @@ test('4. Triple-Swap Rollover Derivation: populates Monday..Friday with 3x on ro
   });
 });
 
+// Check that quote/trade session seconds format as HH:MM ranges and tiered margin rates format cleanly
 test('5. Session & Margin Rate Formatting: formats 0..86400 seconds as 00:00..24:00 and parses tiered margin rates', () => {
   const snapshot = buildSymbolSpecificationSnapshot({
     symbol: 'EURUSD',
@@ -239,6 +257,7 @@ test('5. Session & Margin Rate Formatting: formats 0..86400 seconds as 00:00..24
   assert.ok(formatSpecDate(snapshot.marginRatesAsOf));
 });
 
+// Check that API envelope unwrapping attaches missing symbols and rejects mismatched symbol payloads
 test('unwrapInstrumentSpecification and withSpecificationSymbol validate symbol identity', () => {
   const unwrapped = unwrapInstrumentSpecification({
     data: { symbol: 'XAUUSD', digits: 2 },

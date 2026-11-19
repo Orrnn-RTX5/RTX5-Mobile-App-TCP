@@ -1,3 +1,23 @@
+// =============================================================================
+// FILE: src/features/specification/SymbolSpecificationModal.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Renders the "Symbol Specification" (Contract Properties) UI — both as an
+// embeddable scrollable view (`SymbolSpecificationSurface`) and as a full-screen
+// modal (`SymbolSpecificationModal`) opened from the Quotes or Chart screen.
+//
+// WHAT THE USER SEES:
+// - Key contract rules (digits, contract size, spread, stop level, min/max lot
+//   volume, swap long/short, execution mode).
+// - Margin rates table (initial & maintenance margin per order type).
+// - Commission tiers and daily quote/trade market-hours schedule (Sunday–Saturday).
+//
+// WORDS USED:
+// - Contract size: how many units of the underlying asset equal 1.00 lot.
+// - Swap: overnight financing fee or credit charged when holding a trade.
+// - Margin rate: collateral percentage or amount required to open/hold a trade.
+// =============================================================================
+
 import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -30,6 +50,8 @@ import {
   WEEKDAYS,
 } from './symbolSpecificationModel';
 
+// Props for the embeddable specification table surface (used inside both the
+// full-screen dialog and any inline specification panel).
 export interface SymbolSpecificationSurfaceProps {
   symbol: string;
   instrument?: unknown;
@@ -38,11 +60,14 @@ export interface SymbolSpecificationSurfaceProps {
   scrollable?: boolean;
 }
 
+// Props for the full-screen popup version, adding open/close control.
 export interface SymbolSpecificationModalProps extends SymbolSpecificationSurfaceProps {
   isOpen: boolean;
   onClose: () => void;
 }
 
+// Placeholder rows shown in the Margin Rates table when a broker server does
+// not send detailed per-order-type margin tiers, so the table keeps its shape.
 const DEFAULT_FALLBACK_MARGIN_RATES: readonly SymbolSpecificationMarginRate[] = [
   {
     label: 'Market Buy',
@@ -68,6 +93,8 @@ const DEFAULT_FALLBACK_MARGIN_RATES: readonly SymbolSpecificationMarginRate[] = 
   },
 ];
 
+// Turns server labels like "floatingRate" or "notional_value" into clean
+// lowercase words for the Margin Rates section header.
 const formatMarginHeadingPart = (value: string): string =>
   value
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
@@ -76,6 +103,8 @@ const formatMarginHeadingPart = (value: string): string =>
     .trim()
     .toLowerCase();
 
+// Validates a broker info URL so tapping the symbol banner only opens standard
+// web links (http or https) and ignores malformed or unsafe schemes.
 const safeWebUrl = (value: string | null): string | null => {
   if (!value) return null;
   try {
@@ -88,6 +117,8 @@ const safeWebUrl = (value: string | null): string | null => {
 
 type SpecStyles = ReturnType<typeof makeStyles>;
 
+// Maps each property value type to a small Ionicons badge displayed on the left
+// side of every specification row.
 const MARKER_ICON_MAP: Record<NonNullable<DisplayRow['kind']>, keyof typeof Ionicons.glyphMap> = {
   text: 'document-text-outline',
   integer: 'layers-outline',
@@ -96,6 +127,8 @@ const MARKER_ICON_MAP: Record<NonNullable<DisplayRow['kind']>, keyof typeof Ioni
   calendar: 'calendar-outline',
 };
 
+// Renders the tiny framed icon next to a row label and switches its tint when
+// the user taps to highlight that row.
 const PropertyMarker = ({
   kind = 'text',
   selected = false,
@@ -123,6 +156,9 @@ const PropertyMarker = ({
   );
 };
 
+// Renders a vertical list of two-column (label | value) specification rows.
+// Rows with a null value are omitted so optional fields only appear when the
+// broker actually provides them.
 const PropertyRows = ({
   rows,
   rowKeyPrefix = 'prop',
@@ -140,6 +176,8 @@ const PropertyRows = ({
   isDark: boolean;
   styles: SpecStyles;
 }) => {
+  // Drop rows that have no value at all (null means "hide row", whereas "—"
+  // means "keep row visible and show a muted dash").
   const availableRows = rows.filter(
     (row): row is DisplayRow & { value: string } => row.value !== null,
   );
@@ -199,6 +237,8 @@ const PropertyRows = ({
   );
 };
 
+// Renders a shaded full-width sub-heading bar (for example "Swap rates") that
+// separates major tables inside the specification card.
 const SectionHeading = ({
   title,
   rowKey,
@@ -232,6 +272,8 @@ const SectionHeading = ({
   );
 };
 
+// Renders the 7-day (Sunday through Saturday) market-hours table with separate
+// columns for "Quotes" (when prices stream) and "Trade" (when orders are allowed).
 const SessionTable = ({
   sessions,
   timeZone,
@@ -249,10 +291,15 @@ const SessionTable = ({
 }) => {
   const headerKey = 'sessions:header';
   const isHeaderSelected = selectedRowKey === headerKey;
+
+  // When the broker provides at least one session window, closed days (like
+  // Saturday) stay blank; when no schedule exists at all, every day shows "—".
   const hasAnySessionSchedule = sessions.some(
     s => s.quotes.length > 0 || s.trade.length > 0,
   );
 
+  // Render the 3-column header (Sessions + timezone, Quotes, Trade) followed by
+  // one row per weekday from Sunday through Saturday.
   return (
     <View accessibilityLabel="Sessions">
       <Pressable
@@ -347,6 +394,8 @@ const SessionTable = ({
   );
 };
 
+// Renders broker commission schedules (for example fee per lot or volume-based
+// commission tiers). Hidden completely when the symbol has no commission rows.
 const CommissionTable = ({
   schedules,
   selectedRowKey,
@@ -419,6 +468,8 @@ const CommissionTable = ({
   );
 };
 
+// Renders spread-margin definitions (paired Leg A and Leg B positions that
+// qualify for reduced collateral requirements). Omitted when none are configured.
 const MarginSpreadsTable = ({
   spreads,
   selectedRowKey,
@@ -489,6 +540,9 @@ const MarginSpreadsTable = ({
   );
 };
 
+// Renders the 5-column Margin Rates table showing Initial margin (collateral
+// needed to open a trade) and Maintenance margin (collateral needed to keep it
+// open), both as raw rates and as currency amounts per 1.00 lot.
 const MarginRatesTable = ({
   rates,
   mode,
@@ -510,6 +564,7 @@ const MarginRatesTable = ({
   isDark: boolean;
   styles: SpecStyles;
 }) => {
+  // Build the descriptive table heading from optional mode, basis, and currency metadata.
   const effectiveRates = rates.length > 0 ? rates : DEFAULT_FALLBACK_MARGIN_RATES;
   const headingDetails = [mode, basis]
     .filter((value): value is string => Boolean(value))
@@ -524,6 +579,8 @@ const MarginRatesTable = ({
   const asOfText = formatSpecDate(asOf);
   const perLotHeading = currency ? `${currency.toLowerCase()} / lot` : 'usd / lot';
 
+  // Formats a per-lot collateral number, prefixing "~" if the broker flagged it
+  // as an estimate and appending the row currency only when it differs from the header.
   const formatPerLot = (
     value: number | null,
     rowCurrency: string | null,
@@ -540,6 +597,8 @@ const MarginRatesTable = ({
   const headerKey = 'margin-rates:header';
   const isHeaderSelected = selectedRowKey === headerKey;
 
+  // Render the 5-column header (label, Initial, per-lot, Maint., per-lot) and
+  // each margin rate row, inserting a group sub-header whenever a tiered order type starts.
   return (
     <View accessibilityLabel="Margin rates">
       <Pressable
@@ -606,6 +665,7 @@ const MarginRatesTable = ({
       </Pressable>
 
       {effectiveRates.map((rate, index) => {
+        // Detect the first volume tier of a new order-type group so we render a group title row above it.
         const groupStart =
           Boolean(rate.range) &&
           (index === 0 || effectiveRates[index - 1]?.label !== rate.label);
@@ -745,6 +805,9 @@ const MarginRatesTable = ({
   );
 };
 
+// Main embeddable specification surface. Normalizes raw broker data into a
+// snapshot and renders the symbol banner, contract rules, swap rates,
+// commissions, trading sessions, spread margins, and margin rates tables.
 export const SymbolSpecificationSurface: React.FC<SymbolSpecificationSurfaceProps> = ({
   symbol,
   instrument,
@@ -754,20 +817,31 @@ export const SymbolSpecificationSurface: React.FC<SymbolSpecificationSurfaceProp
 }) => {
   const T = useTheme();
   const isDark = useIsDarkTheme();
+
+  // Recompute themed styles only when the active theme palette or dark mode changes.
   const styles = useMemo(() => makeStyles(T, isDark), [T, isDark]);
   const [selectedRowKey, setSelectedRowKey] = useState<string | null>(null);
+
+  // Merge live broker contract details with fallback catalog identity fields once per payload.
   const snapshot = useMemo(
     () => buildSymbolSpecificationSnapshot(instrument, fallbackInstrument),
     [fallbackInstrument, instrument],
   );
 
+  // Hedged margin (collateral for opposite Buy + Sell positions on the same
+  // symbol) can either be a fixed contract value or use the larger leg only.
   const hedgedMargin =
     snapshot.marginHedgedUseLeg === true
       ? 'calculate using larger leg'
       : formatSpecNumber(snapshot.marginHedged);
 
+  // When trading is disabled on a symbol, hide order-execution and lot-volume
+  // rules behind dashes so users are not misled into thinking orders work.
   const isTradeDisabled = snapshot.tradeMode?.trim().toLowerCase() === 'disabled';
 
+  // Core contract properties shown in the top key/value table:
+  // classification metadata, precision/spread/margin rules, execution/volume
+  // limits, overnight swaps, and optional bond/option contract fields.
   const mainRows: DisplayRow[] = [
     { label: 'ISIN', value: snapshot.isin, kind: 'text' },
     { label: 'Category', value: snapshot.category, kind: 'text' },
@@ -863,6 +937,8 @@ export const SymbolSpecificationSurface: React.FC<SymbolSpecificationSurfaceProp
     { label: 'Strike price', value: formatSpecNumber(snapshot.optionStrike), kind: 'decimal' },
   ];
 
+  // Build daily overnight swap multiplier rows (for example 3x on triple-swap
+  // Wednesday). Weekdays always render (with "—" if missing); weekends hide unless set.
   const swapRateRows: DisplayRow[] = WEEKDAYS.map(day => {
     const value = snapshot.swapRates[day.key];
     const isStandardWeekday = day.key !== 'sunday' && day.key !== 'saturday';
@@ -877,6 +953,8 @@ export const SymbolSpecificationSurface: React.FC<SymbolSpecificationSurfaceProp
     };
   });
 
+  // Resolve optional external webpage link, human-readable symbol description,
+  // and whether the fresh specification network request is still in flight.
   const pageUrl = safeWebUrl(snapshot.pageUrl);
   const displayDescription = resolveSymbolDescription(symbol, snapshot.description) || null;
   const isRequestPending = requestStatus === 'loading' || requestStatus === 'idle';
@@ -1014,6 +1092,7 @@ export const SymbolSpecificationSurface: React.FC<SymbolSpecificationSurfaceProp
     </View>
   );
 
+  // Allow callers to embed the raw card directly inside an existing scroll container.
   if (!scrollable) {
     return body;
   }
@@ -1029,6 +1108,8 @@ export const SymbolSpecificationSurface: React.FC<SymbolSpecificationSurfaceProp
   );
 };
 
+// Full-screen slide-up popup wrapper around SymbolSpecificationSurface, adding
+// a title bar (with help documentation link and close icon) and a bottom Close button.
 export const SymbolSpecificationModal: React.FC<SymbolSpecificationModalProps> = ({
   isOpen,
   symbol,
@@ -1039,6 +1120,8 @@ export const SymbolSpecificationModal: React.FC<SymbolSpecificationModalProps> =
 }) => {
   const T = useTheme();
   const isDark = useIsDarkTheme();
+
+  // Build themed dialog styles once per theme change.
   const styles = useMemo(() => makeStyles(T, isDark), [T, isDark]);
 
   if (!isOpen) return null;
@@ -1100,6 +1183,7 @@ export const SymbolSpecificationModal: React.FC<SymbolSpecificationModalProps> =
   );
 };
 
+// Builds the light/dark themed stylesheet for the specification popup and tables.
 function makeStyles(T: ThemeColors, isDark: boolean) {
   const cardBg = isDark ? '#1E1E1E' : '#FFFFFF';
   const cardBorder = isDark ? 'rgba(148,163,184,0.18)' : '#E3E8F0';
@@ -1108,6 +1192,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
   const sectionBorder = isDark ? 'rgba(255,255,255,0.09)' : '#E3E8F0';
 
   return StyleSheet.create({
+    // --- Dialog Shell & Top Header ---
     backdrop: {
       flex: 1,
       backgroundColor: 'rgba(0,0,0,0.65)',
@@ -1156,6 +1241,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderRadius: 8,
     },
 
+    // --- Scroll Surface & Symbol Identity Banner ---
     bodyOuter: {
       flex: 1,
       paddingHorizontal: 10,
@@ -1215,6 +1301,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       color: isDark ? '#60A5FA' : T.trading.buy.primary,
     },
 
+    // --- Specification Grid Rows, Headings & Value Typography ---
     gridRow: {
       minHeight: 34,
       flexDirection: 'row',
@@ -1310,6 +1397,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       textAlign: 'right',
     },
 
+    // --- Row Icon Badges & Multi-Column Tables (Sessions, Spreads, Margin Rates) ---
     markerBox: {
       width: 21,
       height: 21,
@@ -1392,6 +1480,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       paddingVertical: 5,
     },
 
+    // --- Loading Indicator & Dialog Footer ---
     loadingState: {
       minHeight: 180,
       alignItems: 'center',

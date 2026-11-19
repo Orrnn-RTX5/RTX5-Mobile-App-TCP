@@ -1,3 +1,35 @@
+// =============================================================================
+// FILE: src/features/settings/JournalScreen/serverJournal/useServerJournal.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Manages all network fetching, caching, auto-refreshing, prewarming, and
+// cancellation for the Server Journal (`GET /api/v2/journal`).
+//
+// HOW IT WORKS:
+// 1. Account safety: watches `sessionScope` (active broker + account). The
+//    moment the user switches accounts or logs out, the cache and state reset
+//    immediately so Account A's logs can NEVER flash inside Account B.
+// 2. Active lifecycle: while the Journal screen is visible and the app is in
+//    the foreground (`interactionLifecycle.isForeground()`), it loads logs
+//    immediately (showing any cached copy for that filter first) and polls
+//    every 15 seconds (`JOURNAL_AUTO_REFRESH_MS`). When backgrounded or left,
+//    it cancels in-flight HTTP requests with `AbortController` and stops
+//    polling.
+// 3. Stale-response guard: increments `requestSequenceRef` on every new fetch
+//    so if an older slow response finishes late, it is safely ignored.
+// 4. Hidden prewarm: when mounted off-screen (`prewarm: true`), waits 8 seconds
+//    (`JOURNAL_HIDDEN_PREWARM_DELAY_MS`) and performs a single silent fetch per
+//    account scope so opening the Journal the first time already shows rows.
+//
+// WORDS USED:
+// - Session scope: unique identifier for the currently authenticated broker +
+//   account; prevents cross-account data leaks.
+// - AbortController: standard browser/React Native signal used to cancel an
+//   in-flight HTTP request when filters change or the user leaves the screen.
+// - Prewarm: fetching data once in the background after startup settles so the
+//   screen appears populated instantly on first open.
+// =============================================================================
+
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { getJournalLogs } from '../../../../api/journal';
@@ -27,6 +59,8 @@ const INITIAL_STATE: JournalLoadState = {
   errorRequestKey: null,
 };
 
+// Builds a deterministic cache/request key from the active account scope plus
+// server filter parameters (mode, type, and trimmed search string).
 export const buildJournalRequestKey = (
   sessionScope: string,
   mode: number,

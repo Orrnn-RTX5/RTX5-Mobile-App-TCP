@@ -1,9 +1,22 @@
+// =============================================================================
+// FILE: src/features/auth/demoAccountStyles.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Builds the React Native style sheet (colors, spacing, input boxes, password
+// strength bars, legal checkbox, and gradient Register button) for
+// `DemoAccountScreen.tsx`. Adapts automatically to light/dark themes, safe-area
+// insets, narrow screens or large system font scales (switching two-column rows
+// to single-column), and extra bottom scroll padding when the keyboard is open.
+// =============================================================================
+
 import { Platform, StyleSheet } from 'react-native';
 import type { EdgeInsets } from 'react-native-safe-area-context';
 import type { ThemeColors } from '../../ui/theme/useTheme';
 
 /** Preserve the previous Demo Account screen's chrome, fields and blue action. */
 export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: number, fontScale: number, keyboardVisible = false) {
+  // Derive light/dark surface tokens, extra scroll clearance while the keyboard
+  // is open, and whether narrow screens or large fonts should stack paired fields.
   const pageBg = isDark ? T.bg : '#F2F4F8';
   const surface = isDark ? T.glass2 : '#FFFFFF';
   const raisedSurface = isDark ? T.glass1 : 'rgba(15,23,42,0.04)';
@@ -19,6 +32,7 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
   const singleColumn = width - insets.left - insets.right < 360 || fontScale > 1.3;
 
   return StyleSheet.create({
+    // --- Page Container & Top Header Bar ---
     bg: {
       flex: 1,
       backgroundColor: pageBg,
@@ -74,6 +88,7 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
       flexShrink: 0,
     },
 
+    // --- Scroll Body, Form Wrapper & Standard Input Shells ---
     scrollContent: {
       paddingBottom: (keyboardVisible ? REGISTER_KEYBOARD_BOTTOM_PADDING : 12) + insets.bottom,
       paddingTop: 16,
@@ -124,6 +139,7 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
       backgroundColor: surface,
     },
 
+    // --- Phone Country-Code Trigger & Paired Policy Columns ---
     phoneCodeButton: {
       minWidth: 54,
       minHeight: 36,
@@ -183,6 +199,7 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
       includeFontPadding: false,
     },
 
+    // --- Input Field Typography, Password Eye Toggle & Strength Meter ---
     input: {
       flex: 1,
       minWidth: 0,
@@ -235,6 +252,7 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
       fontWeight: '500',
     },
 
+    // --- Legal Terms Checkbox, Gradient Register CTA & Status Banners ---
     termsRow: {
       flexDirection: 'row',
       alignItems: 'flex-start',

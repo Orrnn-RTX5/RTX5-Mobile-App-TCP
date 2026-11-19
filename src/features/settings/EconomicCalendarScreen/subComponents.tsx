@@ -1,10 +1,25 @@
+// =============================================================================
+// FILE: src/features/settings/EconomicCalendarScreen/subComponents.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Small visual badges used inside EconomicCalendarScreen rows:
+// - PulseDot: A gently pulsing colored indicator shown on expanded event cards
+//   (automatically pauses when the app moves to the background to save battery).
+// - ImpactBadge: Renders a color-coded High / Medium / Low / Holiday pill or
+//   compact dot.
+// - CountryBadge: Renders a tiny two-letter country tag (e.g., US, EU, JP).
+// =============================================================================
+
 import React, { useEffect, useRef } from 'react';
 import { Animated, AppState, Text, View } from 'react-native';
 import type { ImpactLevel } from '../../../api/economicCalendar';
 import { COUNTRY_COLORS, DEFAULT_COUNTRY_COLOR, IMPACT_CONFIG } from './eventHelpers';
 
+// Animated glowing dot used on expanded event cards; pauses automatically when inactive or backgrounded.
 export function PulseDot({ color, size = 6, active = true }: { color: string; size?: number; active?: boolean }) {
   const pulse = useRef(new Animated.Value(1)).current;
+
+  // Start the native-driven pulse loop only while the row is expanded and the app is in the foreground.
   useEffect(() => {
     if (!active) { pulse.setValue(1); return; }
     const loop = Animated.loop(
@@ -34,6 +49,7 @@ export function PulseDot({ color, size = 6, active = true }: { color: string; si
   );
 }
 
+// Displays an impact severity indicator (either a compact colored dot or a labeled pill).
 export function ImpactBadge({ impact, compact }: { impact: ImpactLevel; compact?: boolean }) {
   const config = IMPACT_CONFIG[impact];
   if (compact) {
@@ -60,6 +76,7 @@ export function ImpactBadge({ impact, compact }: { impact: ImpactLevel; compact?
   );
 }
 
+// Compact two-letter country tag (e.g. "US", "EU", "JP") styled with the country's accent colors.
 export function CountryBadge({ country }: { country: string }) {
   const cfg = COUNTRY_COLORS[country] || DEFAULT_COUNTRY_COLOR;
 

@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: tests/candle-engine/live-history-symbol-timeframe-matrix.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   End-to-end matrix test running across every default trading symbol (with
+//   broker suffixes like "m", ".c", "pro") and every chart timeframe (M1 to MN).
+//   Verifies REST history splitting, WebSocket channel names, rejecting stale
+//   replays behind the closed cutoff, and merging live candles without duplicates.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -65,6 +76,7 @@ const getBasePrice = (symbol: string, symbolIndex: number, timeframeIndex: numbe
   return 1.05 + symbolIndex * 0.002 + timeframeIndex * 0.0001;
 };
 
+// Builds a realistic OHLC candle scaled to the symbol's base price level for matrix testing
 const makeMatrixCandle = (
   time: number,
   price: number,
@@ -82,6 +94,7 @@ const makeMatrixCandle = (
   });
 };
 
+// Checks history seeding, WebSocket channel matching, cutoff guards, and live merges across all symbol/timeframe pairs
 test('REST history plus backend live candles generate cleanly for every default symbol and timeframe', () => {
   const baseTime = secondsUtc(2024, 0, 1, 0, 0, 0);
 

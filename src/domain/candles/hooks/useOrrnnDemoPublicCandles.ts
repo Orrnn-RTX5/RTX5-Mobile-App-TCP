@@ -1,3 +1,29 @@
+// =============================================================================
+// FILE: src/domain/candles/hooks/useOrrnnDemoPublicCandles.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// React hook that powers the Chart screen for guest (not logged in) users. It
+// downloads initial historical candles via TanStack Query, then listens to the
+// public market WebSocket for live price bar updates, merges them together, and
+// provides `refresh` and `paginate` callbacks so scrolling left loads older
+// bars (up to 500 candles).
+//
+// HOW IT WORKS:
+// - Waits for the REST history query to settle before opening the live candle
+//   WebSocket subscription, and stays silent while the chart tab is hidden.
+// - Coalesces (batches) incoming WebSocket candle messages every 400ms so rapid
+//   ticks don't force the whole Chart screen to re-render dozens of times a
+//   second.
+// - Retains live bars across REST refetches so recent ticks aren't lost when
+//   history refreshes in the background.
+//
+// WORDS USED:
+// - TanStack Query (`useQuery`): A data-fetching and caching library that
+//   manages loading states, retries, and background refetches.
+// - WebSocket: A persistent live connection that pushes real-time market updates
+//   from the server without polling.
+// =============================================================================
+
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { orrnnDemoPublicMarketSocket } from '../../../api/ws/orrnnDemoPublicMarketSocket';
@@ -30,6 +56,7 @@ const INACTIVE_PUBLIC_CANDLE_LIVE_STATE: PublicCandleLiveState = {
   candles: EMPTY_PUBLIC_CANDLES,
 };
 
+// Merges one incoming live WebSocket candle into the current public chart series.
 const mergePublicCandle = (
   candles: readonly CandleParams[],
   incoming: CandleParams,
@@ -38,6 +65,8 @@ const mergePublicCandle = (
   return mergePublicBars(candles, [nextCandle], ORRNN_DEMO_PUBLIC_CANDLE_LIMIT);
 };
 
+// Combines freshly fetched REST history with any newer live candles already
+// received for the same symbol/timeframe so live progress is preserved.
 const mergePublicHistoryWithRetainedLiveCandles = (
   historyCandles: readonly CandleParams[],
   currentCandles: readonly CandleParams[],
@@ -49,6 +78,8 @@ const mergePublicHistoryWithRetainedLiveCandles = (
   return mergePublicBars(historyCandles, retainedLiveCandles, ORRNN_DEMO_PUBLIC_CANDLE_LIMIT);
 };
 
+// Main hook consumed by the Chart screen in guest/public mode. Returns the
+// merged candle array, loading/error status, and `refresh` / `paginate` helpers.
 export function useOrrnnDemoPublicCandles(
   symbol: string,
   timeframe: string,

@@ -1,3 +1,30 @@
+// =============================================================================
+// FILE: src/domain/candles/rendering/customCandlestickSeries.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Implements our custom candlestick drawing engine as a Lightweight Charts
+// plugin (using the HTML5 Canvas 2D API inside the Chart WebView). Replaces
+// Lightweight Charts' default candlestick drawer so we can draw crisp 1px inner
+// borders, centered wicks, hollow candles, wickless Renko bricks, separate
+// bullish/bearish opacities, and thin dense vertical lines when zoomed way out.
+//
+// KEY PARTS:
+// - `RTX5CustomCandlestickRenderer`: Loops over visible bars on each frame and
+//   paints wicks, borders, and bodies at exact physical bitmap pixel positions.
+// - `RTX5CustomCandlestickPaneView`: Adapter connecting Lightweight Charts'
+//   plugin lifecycle (auto-scaling, whitespace detection, default options) to
+//   the renderer above.
+// - Helper factories at the bottom for building series options and mapping
+//   app candles into Lightweight Charts' custom data format.
+//
+// WORDS USED:
+// - OHLC / Wick / Body: A candlestick's rectangular "body" spans Open to Close;
+//   its thin "wicks" extend up to High and down to Low.
+// - Bitmap coordinate space: Physical screen pixels (CSS pixels multiplied by
+//   the device's pixel ratio, e.g., 2x or 3x on Retina displays) so lines stay
+//   razor-sharp instead of blurry.
+// =============================================================================
+
 import type { CanvasRenderingTarget2D } from 'fancy-canvas';
 import {
   customSeriesDefaultOptions,
@@ -405,6 +432,8 @@ class RTX5CustomCandlestickPaneView
   }
 }
 
+// Merges caller-supplied theme colors, opacity, and visibility switches with
+// safe defaults to produce a full Lightweight Charts custom-series options object.
 export const buildRTX5CustomCandlestickSeriesOptions = ({
   candleOpacity = 1,
   bearishCandleOpacity = candleOpacity,
@@ -437,9 +466,11 @@ export const buildRTX5CustomCandlestickSeriesOptions = ({
   priceFormat,
 });
 
+// Creates a fresh Lightweight Charts custom-series pane view instance.
 export const createRTX5CustomCandlestickPaneView = () =>
   new RTX5CustomCandlestickPaneView();
 
+// Tags each OHLC candle with its bullish or bearish color for the custom series.
 export const mapCandlesToRTX5CustomCandlestickData = ({
   candles,
   bullishColor,

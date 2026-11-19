@@ -1,3 +1,31 @@
+// =============================================================================
+// FILE: src/features/settings/BrokersLaunchHost.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Renders a root-level "launch cover" (retained host) for the Brokers list
+// screen. When a user taps the "+" button on the Accounts screen, this hidden
+// overlay immediately becomes visible and displays BrokersLaunchShell so the
+// tap feels instant while the real /settings/brokers screen builds underneath.
+//
+// HOW IT WORKS:
+// - Subscribes to brokersLaunchController with useSyncExternalStore (React's
+//   hook for external state stores) and toggles native visibility directly via
+//   setNativeProps for 1-frame responsiveness.
+// - Lets the user tap a broker right from the cover (running a health check
+//   first via selectedBrokerHealthGate before switching guest broker and
+//   opening the auth flow).
+// - Handles Back button presses (including Android's hardware back button) and
+//   pre-warms the Demo Account form after the broker list has painted.
+//
+// WORDS USED:
+// - Retained host / launch cover: A full-screen view kept mounted at the root
+//   of the app at opacity 0 so it can appear instantly when navigating.
+// - Health gate: A quick server reachability check before letting a user enter
+//   a broker's login flow.
+// - Revision: A counter incremented on every show/hide so delayed callbacks
+//   only affect the exact launch they belong to.
+// =============================================================================
+
 import { usePathname, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { Alert, BackHandler, StyleSheet, View } from 'react-native';
@@ -26,6 +54,7 @@ import { openAuthFlow } from '../trade/authFlowState';
 import { scheduleAfterVisualFrame } from '../../utils/afterVisualFrame';
 import { ThemeModeRenderPriorityContext } from '../../state/themeMode';
 
+// Stacking styles for hiding vs. revealing the Brokers launch cover layer above Accounts.
 const BROKERS_LAUNCH_HIDDEN_STYLE = {
   elevation: 0,
   opacity: 0,
@@ -38,6 +67,8 @@ const BROKERS_LAUNCH_VISIBLE_STYLE = {
   zIndex: 34,
 } as const;
 
+// Immediately updates native opacity, stacking order, touch handling, and
+// screen-reader hiding on the cover layer without waiting for React to re-render.
 function writeBrokersLaunchVisibilityNow(layer: View | null, visible: boolean) {
   layer?.setNativeProps({
     accessibilityElementsHidden: !visible,
@@ -49,6 +80,7 @@ function writeBrokersLaunchVisibilityNow(layer: View | null, visible: boolean) {
 
 /** Shows the lightweight Brokers handoff above Accounts when requested. */
 export function BrokersLaunchHost() {
+  // Router hooks, double-back guard refs, native layer ref, and external visibility subscription.
   const router = useRouter();
   const pathname = usePathname();
   const pathnameRef = useRef(pathname);
@@ -64,6 +96,7 @@ export function BrokersLaunchHost() {
 
   pathnameRef.current = pathname;
 
+  // Temporarily ignores repeat Back taps while a back navigation transition is completing.
   const armBackGuard = useCallback((delayMs: number) => {
     if (backGuardTimerRef.current) clearTimeout(backGuardTimerRef.current);
     backGuardTimerRef.current = setTimeout(() => {
@@ -72,6 +105,7 @@ export function BrokersLaunchHost() {
     }, delayMs);
   }, []);
 
+  // Finishes a Back action once /settings/brokers is mounted: restores Accounts visually and pops back.
   const finishCommittedBack = useCallback((revision: number) => {
     const current = brokersLaunchController.getSnapshot();
     if (!current.visible || current.revision !== revision) {
@@ -91,6 +125,7 @@ export function BrokersLaunchHost() {
     });
   }, [armBackGuard, router]);
 
+  // If the user pressed Back while the Brokers route push was still in flight, pop it as soon as it lands.
   useEffect(() => {
     if (pathname !== '/settings/brokers') return;
     const pendingRevision = pendingBackRevisionRef.current;
@@ -98,6 +133,7 @@ export function BrokersLaunchHost() {
     finishCommittedBack(pendingRevision);
   }, [finishCommittedBack, pathname]);
 
+  // Handles Back taps on the launch cover (cancels directly if navigation hasn't started yet, else pops).
   const closeLaunch = useCallback(() => {
     const currentSnapshot = brokersLaunchController.getSnapshot();
     if (!currentSnapshot.visible || backInFlightRef.current) {
@@ -107,6 +143,7 @@ export function BrokersLaunchHost() {
     backInFlightRef.current = true;
     const navigationStarted = currentSnapshot.navigationStarted;
 
+    // Case 1: route push has not started — simply reveal Accounts again and hide this cover.
     if (!navigationStarted) {
       showSidebarDestination('accounts', 'route-sync');
       brokersLaunchController.hide(currentSnapshot.revision);
@@ -123,14 +160,17 @@ export function BrokersLaunchHost() {
       return;
     }
 
+    // Case 3: already on /settings/brokers — finish the pop immediately.
     finishCommittedBack(currentSnapshot.revision);
   }, [armBackGuard, finishCommittedBack]);
 
+  // Handles tapping a broker directly on the preview cover: checks server reachability, selects guest broker, and opens login.
   const selectBroker = useCallback((broker: BrokerDirectoryRow) => {
     if (!broker.selectable) {
       return;
     }
 
+    // Helper ensuring async health/selection callbacks only proceed if the user is still on this broker picker.
     const selectedLaunchRevision = brokersLaunchController.getSnapshot().revision;
     const isSelectedPickerStillActive = () => {
       const current = brokersLaunchController.getSnapshot();
@@ -145,6 +185,7 @@ export function BrokersLaunchHost() {
       );
     };
 
+    // Verify broker reachability before switching guest broker context and opening the auth flow.
     void selectedBrokerHealthGate.run({
       serverUrl: broker.serverUrl,
       onAvailable: () => {
@@ -166,6 +207,7 @@ export function BrokersLaunchHost() {
   }, [router]);
 
   useEffect(() => {
+    // Register our native visibility applier and pre-warm the Demo Account module after the cover paints.
     let cancelFormWarmup: (() => void) | null = null;
     const unregister = brokersLaunchController.registerVisualApplier(
       (visible) => {
@@ -192,6 +234,7 @@ export function BrokersLaunchHost() {
     };
   }, []);
 
+  // Clear any pending back-guard timer when the host unmounts.
   useEffect(() => () => {
     pendingBackRevisionRef.current = null;
     if (backGuardTimerRef.current) {
@@ -199,6 +242,7 @@ export function BrokersLaunchHost() {
     }
   }, []);
 
+  // Intercept Android hardware Back presses while this launch cover is on screen.
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (!brokersLaunchController.isVisible()) {
@@ -217,6 +261,7 @@ export function BrokersLaunchHost() {
     return () => subscription.remove();
   }, [closeLaunch]);
 
+  // Render the retained overlay layer and mount BrokersLaunchShell only when visible.
   return (
     <View pointerEvents="box-none" style={styles.hostRoot} testID="brokers-launch-host">
       <View
@@ -248,6 +293,7 @@ export function BrokersLaunchHost() {
   );
 }
 
+// Absolute fill and stacking styles for the launch host root and overlay layer.
 const styles = StyleSheet.create({
   hostRoot: {
     ...StyleSheet.absoluteFillObject,

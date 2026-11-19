@@ -1,3 +1,15 @@
+// =============================================================================
+// FILE: src/features/settings/bugReportRuntime.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Collects safe, non-sensitive diagnostic context (current route, app version,
+// OS version, screen size, timezone/locale, feed connection status, and active
+// chart symbol/quote age) right before the Bug Report screen opens. Also
+// provides the current account draft-scope key (`brokerId:accountLogin`) and a
+// close-guard hook so closing the Shake-to-Report modal still warns about
+// unsaved bug report drafts.
+// =============================================================================
+
 import * as Application from 'expo-application';
 import Constants from 'expo-constants';
 import { Dimensions, Platform } from 'react-native';
@@ -10,6 +22,7 @@ import { sidebarDestinationController } from '../../ui/components/sidebarDestina
 
 /** Capture before navigation/overlay visibility changes, never inspect storage or session dumps. */
 export function captureBugReportContext(pathname: string): BugReportContext {
+  // Read current route, active chart symbol (if on Chart), live quote freshness, and app/screen info.
   const route = sanitizeBugReportContext({ route: sidebarDestinationController.getSnapshot().activePath ?? pathname }).route ?? '';
   const chart = /chart/i.test(route);
   const preferences = useUserPreferences.getState();
@@ -25,6 +38,7 @@ export function captureBugReportContext(pathname: string): BugReportContext {
   let locale: Intl.ResolvedDateTimeFormatOptions | undefined;
   try { locale = Intl.DateTimeFormat().resolvedOptions(); } catch { /* Context is optional. */ }
 
+  // Pass every collected field through sanitizeBugReportContext so only allowlisted diagnostics leave the device.
   return sanitizeBugReportContext({
     route, page: `RTX Mobile / ${route.split('/').filter(Boolean).join(' / ') || 'Home'}`,
     ...(version ? { app_version: `RTX Mobile ${version}${build ? ` (build ${build})` : ''}` } : {}),
@@ -38,25 +52,32 @@ export function captureBugReportContext(pathname: string): BugReportContext {
   });
 }
 
+// Re-export draft persistence helpers and store one-shot diagnostic context captured before opening the form.
 export { readBugReportDraft, saveBugReportDraft, clearBugReportDraft } from './bugReportDraftState';
 let pendingContext: BugReportContext | undefined;
 
+// Snapshots diagnostic context right as the user taps "Report a Bug" or shakes the phone.
 export function primeBugReportContext(pathname: string) { pendingContext = captureBugReportContext(pathname); }
 
+// Consumes the primed diagnostic snapshot once (or captures fresh context if none was primed).
 export function takeBugReportContext(pathname: string) {
   const value = pendingContext ?? captureBugReportContext(pathname);
   pendingContext = undefined; return value;
 }
 
+// Returns a per-account key ("brokerId:login" or "signed-out") so drafts stay isolated between accounts.
 export function bugReportDraftScope(): string {
   const capture = captureActiveBrokerSession();
   return capture ? `${capture.session.brokerId}:${capture.session.accountLogin}` : 'signed-out';
 }
 
+// Optional callback registered by BugReportScreen so Back presses prompt before discarding unsaved edits.
 let closeGuard: (() => void) | undefined;
 
+// Registers BugReportScreen's unsaved-draft close guard and returns a cleanup unregister function.
 export function registerBugReportCloseGuard(guard: () => void) {
   closeGuard = guard; return () => { if (closeGuard === guard) closeGuard = undefined; };
 }
 
+// Invokes the registered close guard if active, or closes immediately via the fallback callback.
 export function requestBugReportClose(fallback: () => void) { if (closeGuard) closeGuard(); else fallback(); }

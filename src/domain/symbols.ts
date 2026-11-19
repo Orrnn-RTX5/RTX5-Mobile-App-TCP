@@ -1,3 +1,21 @@
+// =============================================================================
+// FILE: src/domain/symbols.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Standardizes market symbol names (like `" eur/usd "` -> `"EURUSD"`) for quote
+// subscriptions, caches, and trade orders, and provides a classifier
+// (`isCryptoSymbol`) that checks whether a symbol is a cryptocurrency pair
+// (such as `BTCUSD`, `ETHUSDT`, or a broker-suffixed name like `BTCUSD.pro`).
+//
+// HOW IT WORKS:
+// - `normalizeSymbol` trims whitespace, removes slashes, and uppercases the
+//   string while KEEPING broker suffixes (so `EURUSD` and `EURUSD.pro` stay
+//   strictly separate in caches and orders). Results are memoized in a bounded
+//   cache (max 1,024 entries) for fast lookup on hot quote ticks.
+// - `computeSymbolFamily` strips broker suffixes (like `.pro`, `ECN`, `m`) ONLY
+//   internally for `isCryptoSymbol` classification, never for cache/order keys.
+// =============================================================================
+
 const EXPLICIT_SYMBOL_ALIASES: Record<string, string> = {
   BTCUSDM: 'BTCUSD',
   ETHUSDM: 'ETHUSD',
@@ -89,6 +107,8 @@ export const normalizeSymbol = (symbol: string): string => {
   return result;
 };
 
+// Returns true if the symbol represents a cryptocurrency trading pair (even
+// when wrapped with broker-specific suffixes like `.pro` or `m`).
 export const isCryptoSymbol = (symbol: string): boolean => {
   // Family normalization is deliberately display/classification-only. It must
   // not leak into quote/cache/order identity, where broker suffixes are exact.

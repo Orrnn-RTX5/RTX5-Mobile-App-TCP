@@ -31,6 +31,14 @@
 //     When the user taps another account, `subscribeActiveBrokerSession` fires
 //     a `'transition'` event, and `BrokerAPI` immediately aborts all in-flight
 //     HTTP requests from the previous account so old data never flashes on screen.
+//
+// WORDS YOU WILL SEE (plain English for new engineers — see JUNIOR_DEVELOPER_GUIDE.md):
+// - Singleton: one shared instance of this API client used across the whole app.
+// - In-flight: an HTTP request that has been sent and is still waiting for a reply.
+// - Idempotency-Key: a unique ID sent on trade requests so network retries never
+//   place the same order twice.
+// - Session epoch / owner stamp: tags checked when a response arrives to make
+//   sure the user has not switched accounts or logged out meanwhile.
 // ============================================================================
 
 // Import active broker session capture, ownership validation, and subscription utilities

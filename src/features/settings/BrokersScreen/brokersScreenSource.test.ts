@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/features/settings/BrokersScreen/brokersScreenSource.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Source-contract tests for the Brokers directory screen. Protects row UI
+//   styling, real broker logo resolution, per-broker live health probing and
+//   cleanup, locking non-selectable identity-only rows, removing launch covers
+//   promptly, and running the selected-server health gate before opening login.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -5,6 +16,7 @@ import test from 'node:test';
 
 const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
 
+// Verify broker list rows display a clean icon button without a circular border or background shell
 test('broker rows render a plain chevron without a circular shell', () => {
   const source = readSource('src/features/settings/BrokersScreen/BrokersScreen.tsx');
   const contentStart = source.indexOf('function BrokerDirectoryCardContent');
@@ -27,6 +39,7 @@ test('broker rows render a plain chevron without a circular shell', () => {
   assert.doesNotMatch(selectBtnStyle, /borderRadius|borderWidth|borderColor|backgroundColor/);
 });
 
+// Verify broker rows load real backend logos or domain favicons without hardcoded domain tables
 test('broker rows resolve real broker logos before falling back to initials', () => {
   const source = readSource('src/features/settings/BrokersScreen/BrokersScreen.tsx');
   const directoryRowsSource = readSource(
@@ -52,6 +65,7 @@ test('broker rows resolve real broker logos before falling back to initials', ()
   assert.match(directoryRowsSource, /domain: resolution\.endpoints\.servicesDomain/);
 });
 
+// Verify each broker health badge probes only its own verified feed status endpoint
 test('each broker card probes only its own validated feed status endpoint', () => {
   const source = readSource('src/features/settings/BrokersScreen/BrokersScreen.tsx');
   const rows = readSource('src/features/settings/BrokersScreen/brokerDirectoryRows.ts');
@@ -69,6 +83,7 @@ test('each broker card probes only its own validated feed status endpoint', () =
   assert.doesNotMatch(health, /normalizeConfirmedFeedStatus|upstreamConnected|\.upstream_connected/);
 });
 
+// Verify broker health badges schedule refreshes and stale expiry timers and abort cleanly on unmount
 test('broker health badges refresh while focused, expire stale results, and clean up', () => {
   const source = readSource('src/features/settings/BrokersScreen/BrokersScreen.tsx');
   const badgeStart = source.indexOf('function BrokerDirectoryHealthBadge');
@@ -97,6 +112,7 @@ test('broker health badges refresh while focused, expire stale results, and clea
   assert.doesNotMatch(badgeSource, /setInterval\(/);
 });
 
+// Verify identity-only rows render as locked/disabled and are blocked across every selection entry point
 test('identity-only directory rows are visible but cannot authorize broker actions', () => {
   const source = readSource('src/features/settings/BrokersScreen/BrokersScreen.tsx');
   const launchShell = readSource('src/features/settings/BrokersLaunchShell.tsx');
@@ -121,6 +137,7 @@ test('identity-only directory rows are visible but cannot authorize broker actio
   assert.match(route, /const handleSelectBroker[\s\S]*if \(!broker\.selectable\) \{[\s\S]*return;/);
 });
 
+// Verify the Brokers screen removes its launch cover immediately upon focus without waiting for API loading
 test('the mounted route removes the retained cover even while the directory is loading', () => {
   const source = readSource('src/features/settings/BrokersScreen/BrokersScreen.tsx');
 
@@ -134,6 +151,7 @@ test('the mounted route removes the retained cover even while the directory is l
   assert.doesNotMatch(source, /brokerRecords\.length === 0/);
 });
 
+// Verify every broker selection path runs the live server health gate and alerts if unavailable
 test('every broker picker entry waits for exact selected-server health before opening login', () => {
   const screen = readSource('src/features/settings/BrokersScreen/BrokersScreen.tsx');
   const launchHost = readSource('src/features/settings/BrokersLaunchHost.tsx');

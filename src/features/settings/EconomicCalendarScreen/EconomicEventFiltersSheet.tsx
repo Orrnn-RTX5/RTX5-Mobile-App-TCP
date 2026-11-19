@@ -1,3 +1,27 @@
+// =============================================================================
+// FILE: src/features/settings/EconomicCalendarScreen/EconomicEventFiltersSheet.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Renders the slide-up "Event Filters" bottom sheet for the Economic Calendar,
+// letting traders choose which impact levels (High, Medium, Low) and whether
+// Bank Holidays should appear in the calendar list.
+//
+// HOW IT WORKS:
+// - Stays mounted inside the calendar screen and exposes `open()` / `close()`
+//   imperative methods via forwardRef so opening the sheet never forces the
+//   long event list underneath to re-render.
+// - Animates smoothly on the native thread (`useNativeDriver: true`), respects
+//   the device's "Reduce Motion" accessibility setting, handles Android hardware
+//   Back presses, and only passes the chosen filters back to the parent once
+//   the user taps "Apply Filters".
+//
+// WORDS USED:
+// - Draft selections: Temporary checkbox state held inside the sheet so changes
+//   can be discarded if the user taps the backdrop instead of Apply.
+// - Native driver: Runs slide/fade animations directly on the native UI thread
+//   for 60fps smoothness even while JavaScript is busy.
+// =============================================================================
+
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import React, {
@@ -32,6 +56,7 @@ const FILTER_APPLY_GRADIENT_LIGHT = ['#4F46E5', '#4338CA'] as const;
 const FILTER_APPLY_GRADIENT_START = { x: 0, y: 0 } as const;
 const FILTER_APPLY_GRADIENT_END = { x: 1, y: 0 } as const;
 
+// Imperative handle and props for opening/closing the retained Event Filters bottom sheet.
 export type EconomicEventFiltersSheetHandle = {
   open: () => void;
   close: () => void;
@@ -49,13 +74,14 @@ type EconomicEventFiltersSheetProps = {
  *
  * The host stays mounted and measured behind a React-owned visibility barrier.
  * Opening starts native-driven motion on touch-down without creating a native
- * Modal window or rebuilding the calendar. Only the card's translation and the
+ * popup window or rebuilding the calendar. Only the card's translation and the
  * separate backdrop's opacity animate; the card remains opaque and full-size.
  */
 export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
   EconomicEventFiltersSheetHandle,
   EconomicEventFiltersSheetProps
 >(function EconomicEventFiltersSheet({ selectedImpacts, onApply }, ref) {
+  // Theme state (deferred while hidden to avoid offscreen repaints), cached styles, and local draft set.
   const [visible, setVisible] = useState(false);
   const sheetThemeMode = useActiveOrDeferredThemeMode(visible, 760);
   const isDark = sheetThemeMode === 'dark';
@@ -75,6 +101,7 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
     () => new Set(selectedImpacts),
   );
 
+  // Refs for native-driver slide/fade animations, motion generation counter, and OS Reduce Motion flag.
   const visibleRef = useRef(false);
   const closingRef = useRef(false);
   const hostRef = useRef<View>(null);
@@ -89,6 +116,7 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
   const openedAtRef = useRef(0);
   const backdropColor = isDark ? 'rgba(0,0,0,0.72)' : 'rgba(0,0,0,0.3)';
 
+  // Immediately stops any animation, hides the overlay natively, parks it offscreen, and resets draft filters.
   const hideNow = useCallback(() => {
     ++motionGenerationRef.current;
     motionRef.current?.stop();
@@ -106,6 +134,7 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
     setDraftImpacts(new Set(selectedImpactsRef.current));
   }, [backdropOpacity, translateY]);
 
+  // Copies current parent filters into the draft set and slides the sheet up immediately on the native thread.
   const open = useCallback(() => {
     if (visibleRef.current) return;
     const reopening = closingRef.current;
@@ -147,6 +176,7 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
     });
   }, [backdropOpacity, translateY]);
 
+  // Slides the sheet back down and calls hideNow once the exit animation finishes.
   const dismiss = useCallback(() => {
     if (!visibleRef.current || closingRef.current) return false;
     visibleRef.current = false;
@@ -177,6 +207,7 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
     return true;
   }, [backdropOpacity, hideNow, translateY]);
 
+  // Records the measured sheet card height so closed offscreen translation matches the exact card size.
   const handleCardLayout = useCallback((event: LayoutChangeEvent) => {
     const height = event.nativeEvent.layout.height;
     if (!Number.isFinite(height) || height <= 0) return;
@@ -186,12 +217,14 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
 
   useImperativeHandle(ref, () => ({ open, close: hideNow }), [hideNow, open]);
 
+  // Keep draft selections synced with parent props while the sheet is closed.
   useEffect(() => {
     if (!visibleRef.current && !closingRef.current) {
       setDraftImpacts(new Set(selectedImpacts));
     }
   }, [selectedImpacts]);
 
+  // Read and subscribe to the OS "Reduce Motion" accessibility preference to snap instead of animating.
   useEffect(() => {
     let active = true;
     let preferenceChanged = false;
@@ -220,6 +253,7 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
     return () => { active = false; subscription.remove(); };
   }, [backdropOpacity, hideNow, translateY]);
 
+  // Stop any running animation and reset native visibility when the component unmounts.
   useEffect(() => () => {
     ++motionGenerationRef.current;
     motionRef.current?.stop();
@@ -228,6 +262,7 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
     hostRef.current?.setNativeProps({ pointerEvents: 'none', style: { opacity: 0 } });
   }, []);
 
+  // Intercept Android hardware Back presses while the filter sheet is open or animating closed.
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (closingRef.current) return true;
@@ -240,6 +275,7 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
     return () => subscription.remove();
   }, [dismiss]);
 
+  // Toggles an impact level or Bank Holidays inside the sheet's temporary draft set.
   const toggleDraftImpact = useCallback((impact: ImpactLevel) => {
     if (!visibleRef.current || closingRef.current) return;
     setDraftImpacts((current) => {
@@ -251,11 +287,13 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
     });
   }, []);
 
+  // Dismisses the sheet when tapping the dimmed backdrop (ignoring accidental taps right after opening).
   const handleBackdropPress = useCallback(() => {
     if (Date.now() - openedAtRef.current < EVENT_FILTER_OPEN_GUARD_MS) return;
     dismiss();
   }, [dismiss]);
 
+  // Dismisses the sheet and passes the chosen draft impact filters up to EconomicCalendarScreen.
   const handleApply = useCallback(() => {
     const nextImpacts = new Set(draftImpacts);
     if (dismiss()) onApply(nextImpacts);
@@ -297,6 +335,7 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
             unstable_pressDelay={0}
           />
 
+          {/* Animated bottom sheet card: header, Impact Level pills, Bank Holidays switch, and Apply button */}
           <Animated.View
             collapsable={false}
             style={[styles.modalCard, { transform: [{ translateY }] }]}
@@ -309,6 +348,7 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
               <Text style={styles.modalSub}>{t('Customize which events appear')}</Text>
             </View>
 
+            {/* Impact level multi-select row (High, Medium, Low) */}
             <Text style={styles.modalGroupTitle}>{t('IMPACT LEVEL')}</Text>
             <View style={styles.modalImpactRow}>
               {IMPACT_FILTERS.map((impact) => {
@@ -359,6 +399,7 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
               })}
             </View>
 
+            {/* Bank Holidays inclusion toggle */}
             <Text style={styles.modalGroupTitle}>{t('OTHER')}</Text>
             <FastPressable
               style={[
@@ -382,6 +423,7 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
               </View>
             </FastPressable>
 
+            {/* Primary gradient Apply Filters button */}
             <FastPressable
               style={styles.modalDoneBtn}
               onPress={handleApply}

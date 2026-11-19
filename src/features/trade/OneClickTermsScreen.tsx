@@ -34,13 +34,18 @@ import {
   type OneClickDisablePromptState,
 } from './OneClickDisableModal';
 
+// Displays the One-Click Trading risk terms, agreement toggle, and confirmation popup.
 export function OneClickTermsScreen() {
   const router = useRouter();
+
+  // Read and update the persisted One-Click Trading acceptance flag from user preferences.
   const oneClickAccepted = useUserPreferences((s) => s.oneClickAccepted);
   const setOneClickAccepted = useUserPreferences((s) => s.setOneClickAccepted);
   const T = useTheme();
   const isDark = useIsDarkTheme();
   const { t } = useTranslation();
+
+  // Recompute themed styles only when theme tokens or dark-mode state change.
   const styles = useMemo(() => makeStyles(T, isDark), [T, isDark]);
   const [oneClickDisablePrompt, setOneClickDisablePrompt] = useState<OneClickDisablePromptState | null>(null);
 
@@ -57,6 +62,7 @@ export function OneClickTermsScreen() {
     });
   }, [setOneClickAccepted, t]);
 
+  // Amber warning accent tones adapted for dark and light backgrounds.
   const warningAccent = isDark ? '#F59E0B' : '#D97706';
   const warningText = isDark ? '#FCD34D' : '#92400E';
 
@@ -135,6 +141,7 @@ export function OneClickTermsScreen() {
   );
 }
 
+// Builds dark/light themed styles for the terms card, risk badge, and agreement switch row.
 const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
   container: {
     padding: spacing.md,

@@ -1,3 +1,25 @@
+// =============================================================================
+// FILE: src/features/settings/BrokersLaunchShell.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Renders a lightweight, fast-to-paint preview of the Brokers directory screen.
+// It shows the header, a static "Find broker" search box, an optional warning
+// banner if the directory only returned broker names without server settings,
+// and up to the first 8 validated brokers from the cached directory.
+//
+// WHY IT EXISTS:
+// BrokersLaunchHost displays this shell for a split second while the full
+// interactive BrokersScreen (with live search, virtualized list, and health
+// polling) finishes mounting, so opening Brokers from Accounts feels instant.
+//
+// WORDS USED:
+// - Launch shell: A simplified visual stand-in rendered on the first frame.
+// - Identity-only directory: A state where the server listed broker names, but
+//   their connection URLs are not yet configured so rows show a lock icon.
+// - Style cache: A Map storing generated StyleSheets by theme and top safe-area
+//   inset so re-opening the shell avoids rebuilding styles.
+// =============================================================================
+
 import { Ionicons } from '@expo/vector-icons';
 import { memo, useMemo } from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
@@ -16,6 +38,7 @@ import {
   type BrokerDirectoryRow,
 } from './BrokersScreen/brokerDirectoryRows';
 
+// Props accepted by the lightweight Brokers preview frame.
 type BrokersLaunchShellProps = Readonly<{
   onBack: () => void;
   onSelectBroker?: (broker: BrokerDirectoryRow) => void;
@@ -34,16 +57,20 @@ export const BrokersLaunchShell = memo(function BrokersLaunchShell({
   backLatencyLabel = 'brokers.launch.back',
   dataActive = true,
 }: BrokersLaunchShellProps) {
+  // Read theme, localization, safe-area inset, and cached broker directory data.
   const T = useTheme();
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   const isDark = useIsDarkTheme();
   const { data: brokerDirectory } = useBrokerDirectory(dataActive);
+
+  // Pull cached StyleSheet matching the active theme and top status-bar height.
   const styles = useMemo(
     () => makeStyles(T, isDark, insets.top),
     [T, insets.top, isDark],
   );
 
+  // Build and sort at most 8 validated broker rows to display on the first frame.
   const previewRows = useMemo(() => {
     const liveRows = sortBrokerDirectoryRows(
       buildBrokerDirectoryRows(brokerDirectory?.entries),
@@ -59,6 +86,7 @@ export const BrokersLaunchShell = memo(function BrokersLaunchShell({
 
   return (
     <View style={styles.root} testID="brokers-launch-shell">
+      {/* Top navigation header with immediate Back button and "Brokers" title */}
       <View style={styles.header}>
         <FastPressable
           style={styles.iconButton}
@@ -79,11 +107,13 @@ export const BrokersLaunchShell = memo(function BrokersLaunchShell({
         <View style={styles.iconButton} pointerEvents="none" />
       </View>
 
+      {/* Non-interactive visual match for the broker search box while the full screen loads */}
       <View style={styles.searchRow} pointerEvents="none">
         <Ionicons name="search-outline" size={20} color={T.textMuted} />
         <Text style={styles.searchPlaceholder}>{t('Find broker')}</Text>
       </View>
 
+      {/* Warning banner shown when the server returned broker names without connection URLs */}
       {isIdentityOnlyDirectory && (
         <View style={styles.contractWarning} pointerEvents="none" accessibilityRole="alert">
           <Ionicons name="warning-outline" size={18} color="#F59E0B" />
@@ -93,12 +123,14 @@ export const BrokersLaunchShell = memo(function BrokersLaunchShell({
         </View>
       )}
 
+      {/* Preview list of up to 8 validated brokers (selectable rows can be tapped right away) */}
       <View style={styles.list} pointerEvents={onSelectBroker ? 'auto' : 'none'}>
         {previewRows.map((row) => {
           const logoUri = row.selectable
             ? row.logoUrl || buildBrokerDomainLogoUrl(row.domain)
             : '';
 
+          // Shared row visuals: broker logo/initials badge, name/status copy, and chevron or lock icon.
           const rowContent = (
             <>
               <View style={styles.avatar}>
@@ -131,6 +163,7 @@ export const BrokersLaunchShell = memo(function BrokersLaunchShell({
             </>
           );
 
+          // Render as an interactive button when the broker is configured and a selection handler is supplied.
           if (onSelectBroker && row.selectable) {
             return (
               <FastPressable
@@ -152,6 +185,7 @@ export const BrokersLaunchShell = memo(function BrokersLaunchShell({
             );
           }
 
+          // Otherwise render as a non-interactive preview card (dimmed when configuration is pending).
           return (
             <View
               key={row.brokerId}
@@ -172,8 +206,10 @@ export const BrokersLaunchShell = memo(function BrokersLaunchShell({
   );
 });
 
+// Cache of built StyleSheets keyed by "<light|dark>:<safeTop>" for instant re-opening.
 const BROKERS_LAUNCH_STYLES_CACHE = new Map<string, ReturnType<typeof buildBrokersLaunchStyles>>();
 
+// Returns cached light/dark styles for the standard themes to keep opening instant.
 function makeStyles(T: ThemeColors, isDark: boolean, safeTop: number) {
   if ((isDark && T === GDark) || (!isDark && T === GLight)) {
     const key = `${isDark ? 'dark' : 'light'}:${safeTop}`;
@@ -191,6 +227,7 @@ function makeStyles(T: ThemeColors, isDark: boolean, safeTop: number) {
   return buildBrokersLaunchStyles(T, isDark, safeTop);
 }
 
+// Constructs the StyleSheet matching BrokersScreen's card and header layout.
 function buildBrokersLaunchStyles(T: ThemeColors, isDark: boolean, safeTop: number) {
   const surface = isDark ? T.glass2 : '#FFFFFF';
   const softSurface = isDark ? 'rgba(255,255,255,0.045)' : '#F8FAFC';

@@ -1,9 +1,47 @@
+/**
+ * FILE: scripts/patch-react-native-dev-middleware.js
+ *
+ * WHAT THIS SCRIPT DOES (in simple words):
+ *   Comprehensive postinstall patcher that applies 10 idempotent compatibility,
+ *   startup, and tunnel-reliability fixes inside `node_modules/` right after
+ *   dependencies are installed:
+ *     1. React Native DevTools browser launcher (`DefaultBrowserLauncher.js`)
+ *     2. Bridges `@react-navigation/*` to `expo-router`'s vendored React
+ *        Navigation (SDK 58+) and restores v7/v8 runtime + TypeScript parity
+ *     3. Restores `StyleSheet.absoluteFillObject` in React Native 0.88+
+ *     4. Fixes `react-native-webview` default generic type (`P = {}`)
+ *     5. Restores `View`, `ScrollView`, and `TextInput` ref instance types
+ *     6. Hardens `@expo/ws-tunnel` & `@expo/cli` (ws@8 bridge, DNS fallbacks,
+ *        tunnel reconnects, bundle keep-alive heartbeats, TCP bridge routing)
+ *     7. Makes `expo export:embed` exit cleanly for Android Gradle release builds
+ *     8. Configures `@expo/cli` `ManifestMiddleware` for single-bundle mode
+ *     9. Patches `expo-router` & Metro for Frame-0 `X5StartupSplash`, HTTP/WS
+ *        proxying to `127.0.0.1:18404`, stable linking options, and single-shot
+ *        redirects
+ *    10. Forces Metro single-bundle mode (`lazy: false`) across parser, options,
+ *        serializer, and async-require so Expo Go never triggers split-bundle storms
+ *
+ * HOW TO RUN IT / WHEN IT RUNS:
+ *   - Automatically runs after `npm install` via `package.json` `postinstall`.
+ *   - Also re-run automatically before Metro starts in `scripts/android/start-dev-client-usb.js`.
+ *   - Manually via: node scripts/patch-react-native-dev-middleware.js
+ *
+ * SAFETY NOTE:
+ *   Every patch checks a marker or exact original snippet before writing, so
+ *   running this script multiple times is safe (idempotent).
+ */
+
 const fs = require('fs');
 const path = require('path');
 
 const projectRoot = path.join(__dirname, '..');
 const nodeModulesDir = path.join(projectRoot, 'node_modules');
 
+// ---------------------------------------------------------------------------
+// PATCH 1: React Native DevTools browser launcher (`DefaultBrowserLauncher.js`)
+// Resolves on process "spawn" (and detaches via unref) instead of waiting for
+// browser stdout "data", which could hang on Windows when opening DevTools.
+// ---------------------------------------------------------------------------
 // 1. Patch React Native DevTools browser launcher if present.
 const launcherPath = path.join(
   nodeModulesDir,
@@ -30,6 +68,12 @@ if (fs.existsSync(launcherPath)) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// PATCH 2: Bridge `@react-navigation/*` to `expo-router`'s vendored copy
+// Expo SDK 58+ bundles its own React Navigation inside `expo-router/build/react-navigation`.
+// Re-exporting every `@react-navigation/*` package from that single copy avoids
+// duplicate React Context instances crashing navigation hooks at runtime.
+// ---------------------------------------------------------------------------
 // 2. Bridge @react-navigation/* to expo-router's vendored react-navigation in SDK 58+.
 const vendoredReactNavRoot = path.join(nodeModulesDir, 'expo-router', 'build', 'react-navigation');
 if (fs.existsSync(vendoredReactNavRoot)) {
@@ -46,6 +90,8 @@ if (fs.existsSync(vendoredReactNavRoot)) {
   ];
   const scopeDir = path.join(nodeModulesDir, '@react-navigation');
   fs.mkdirSync(scopeDir, { recursive: true });
+
+  // Write thin wrapper `package.json`, `index.js`, and `index.d.ts` shims pointing to expo-router's copy.
   for (const pkgName of navPackages) {
     const targetDir = path.join(vendoredReactNavRoot, pkgName);
     if (!fs.existsSync(targetDir)) continue;
@@ -75,6 +121,7 @@ if (fs.existsSync(vendoredReactNavRoot)) {
   }
   console.log('[postinstall] Bridged @react-navigation/* to expo-router vendored navigation.');
 
+  // Helper that reads `filePath`, skips if `marker` is already present, applies `replacer`, and saves only on diff.
   // 2b. Patch expo-router vendored navigation types & runtime for RN v7/v8 compatibility.
   const patchFileOnce = (filePath, marker, replacer) => {
     if (!fs.existsSync(filePath)) return;
@@ -86,6 +133,7 @@ if (fs.existsSync(vendoredReactNavRoot)) {
     }
   };
 
+  // Restore missing React Navigation v7/v8 TypeScript fields (`beforeRemove`, `StaticConfig`, `DescriptorRoute`).
   const coreTypesPath = path.join(vendoredReactNavRoot, 'core', 'types.d.ts');
   patchFileOnce(coreTypesPath, 'UNSTABLE_routeNamesChangeBehavior', (src) =>
     src
@@ -107,6 +155,7 @@ if (fs.existsSync(vendoredReactNavRoot)) {
       ),
   );
 
+  // Allow optional static config argument on `createNavigatorFactory` return type.
   const createNavFactoryDtsPath = path.join(vendoredReactNavRoot, 'core', 'createNavigatorFactory.d.ts');
   patchFileOnce(createNavFactoryDtsPath, '(config?: any)', (src) =>
     src.replace(
@@ -115,6 +164,7 @@ if (fs.existsSync(vendoredReactNavRoot)) {
     ),
   );
 
+  // Allow optional `isCustomNavigator` third parameter in `withLayoutContext` types.
   const withLayoutContextDtsPath = path.join(nodeModulesDir, 'expo-router', 'build', 'layouts', 'withLayoutContext.d.ts');
   patchFileOnce(withLayoutContextDtsPath, 'isCustomNavigator?: boolean): ForwardRefExoticComponent', (src) =>
     src.replace(
@@ -123,6 +173,7 @@ if (fs.existsSync(vendoredReactNavRoot)) {
     ),
   );
 
+  // Re-export `BottomTabNavigatorProps` and keep `navigation` on `BottomTabBarProps` for custom tab bars.
   const bottomTabsIndexDtsPath = path.join(vendoredReactNavRoot, 'bottom-tabs', 'index.d.ts');
   patchFileOnce(bottomTabsIndexDtsPath, 'BottomTabNavigatorProps', (src) =>
     src.replace(
@@ -154,6 +205,7 @@ export type BottomTabNavigatorProps = import('../native').DefaultNavigatorOption
     ),
   );
 
+  // Fall back to `navigation` when older callers render `BottomTabBar` without v8 `emitter`/`navigateToTab` props.
   const bottomTabBarJsPath = path.join(vendoredReactNavRoot, 'bottom-tabs', 'views', 'BottomTabBar.js');
   patchFileOnce(bottomTabBarJsPath, 'emitter = emitter ?? navigation', (src) =>
     src.replace(
@@ -169,6 +221,7 @@ export type BottomTabNavigatorProps = import('../native').DefaultNavigatorOption
     ),
   );
 
+  // Emit the v7-style `beforeRemove` event before removal so screen exit guards keep working.
   const useDescriptorsJsPath = path.join(vendoredReactNavRoot, 'core', 'useDescriptors.js');
   patchFileOnce(useDescriptorsJsPath, "type: 'beforeRemove'", (src) =>
     src.replace(
@@ -195,6 +248,7 @@ export type BottomTabNavigatorProps = import('../native').DefaultNavigatorOption
     ),
   );
 
+  // Restore `preloadedRouteKeys`, `getInitialState`, and `getRehydratedState` type declarations for router consumers.
   const tabRouterDtsPath = path.join(vendoredReactNavRoot, 'routers', 'TabRouter.d.ts');
   patchFileOnce(tabRouterDtsPath, 'preloadedRouteKeys', (src) =>
     src.replace(
@@ -228,6 +282,8 @@ export type BottomTabNavigatorProps = import('../native').DefaultNavigatorOption
     ),
   );
 
+  // Add v7/v8 runtime compatibility to `extendRouter.js`: populates `preloadedRouteKeys`,
+  // implements `getInitialState` / `getRehydratedState`, and returns hybrid action-result objects.
   const extendRouterJsPath = path.join(vendoredReactNavRoot, 'routers', 'extendRouter.js');
   patchFileOnce(extendRouterJsPath, 'getInitialState (configOptions)', (src) =>
     src
@@ -318,6 +374,7 @@ export type BottomTabNavigatorProps = import('../native').DefaultNavigatorOption
       ),
   );
 
+  // Update `useNavigationBuilder.js` to accept raw state returns from custom routers and keep tab routes synced.
   const useNavBuilderJsPath = path.join(vendoredReactNavRoot, 'core', 'useNavigationBuilder.js');
   patchFileOnce(useNavBuilderJsPath, 'res && typeof res === \'object\' && !(\'state\' in res)', (src) =>
     src.replace(
@@ -357,6 +414,7 @@ export type BottomTabNavigatorProps = import('../native').DefaultNavigatorOption
       ),
   );
 
+  // Update `TabRouter.js` so all declared tab routes always stay present in `state.routes` (never silently dropped).
   const tabRouterJsPath = path.join(vendoredReactNavRoot, 'routers', 'TabRouter.js');
   patchFileOnce(tabRouterJsPath, 'ensureAllDeclaredRoutes', (src) =>
     src
@@ -466,6 +524,7 @@ export type BottomTabNavigatorProps = import('../native').DefaultNavigatorOption
       ),
   );
 
+  // Teach expo-router's global state reducers to unwrap both v8 `{ state, affectedRouteKey }` and raw v7 state returns.
   const globalStateRoot = path.join(nodeModulesDir, 'expo-router', 'build', 'global-state');
   const resolveNavDestPath = path.join(globalStateRoot, 'resolveNavigationDestination.js');
   patchFileOnce(resolveNavDestPath, 'const state = result.state ??', (src) =>
@@ -522,6 +581,11 @@ export type BottomTabNavigatorProps = import('../native').DefaultNavigatorOption
   );
 }
 
+// ---------------------------------------------------------------------------
+// PATCH 3: Restore `StyleSheet.absoluteFillObject` (RN 0.88+)
+// React Native 0.88 removed `absoluteFillObject` in favor of `absoluteFill`.
+// Re-exporting it in JS and both `.d.ts` files keeps existing UI libraries working.
+// ---------------------------------------------------------------------------
 // 3. Ensure StyleSheet.absoluteFillObject exists at runtime and in types for RN 0.88+.
 const styleSheetJsPath = path.join(
   nodeModulesDir,
@@ -585,6 +649,11 @@ if (fs.existsSync(styleSheetDeprecatedDtsPath)) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// PATCH 4: Fix `react-native-webview` default generic type (`P = {}`)
+// Using `P = undefined` causes TypeScript intersection `WebViewProps & undefined`
+// to collapse to `never`, breaking type-checking on `<WebView>` components.
+// ---------------------------------------------------------------------------
 // 4. Fix react-native-webview@14.0.1 default generic P = undefined reducing WebViewProps & P to never.
 const webviewDtsPath = path.join(nodeModulesDir, 'react-native-webview', 'index.d.ts');
 if (fs.existsSync(webviewDtsPath)) {
@@ -600,6 +669,11 @@ if (fs.existsSync(webviewDtsPath)) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// PATCH 5: Restore instance types for core RN components (RN 0.88)
+// Replaces circular `typeof $$View` aliases with `*Instance` so React refs to
+// View, ScrollView, and input fields type-check properly.
+// ---------------------------------------------------------------------------
 // 5. Restore instance type aliases for View, ScrollView, and TextInput in RN 0.88 types_generated.
 const patchInstanceType = (relPath, fromDecl, toDecl) => {
   const fullPath = path.join(nodeModulesDir, 'react-native', 'types_generated', relPath);
@@ -626,6 +700,11 @@ patchInstanceType(
   'declare type $$TextInput = TextInputInstance;',
 );
 
+// ---------------------------------------------------------------------------
+// PATCH 6: Hardening `@expo/ws-tunnel`, `ws`, and `@expo/cli` tunnel resilience
+// Applies five fixes so `npm start --tunnel` stays stable on flaky networks and
+// proxies broker TCP bridge paths (`/api/`, `/ws`, `/health`, etc.) to `127.0.0.1:18404`.
+// ---------------------------------------------------------------------------
 // 6. Ensure @expo/ws-tunnel resolves ws@8.x (with named WebSocket constructor) when root ws is 7.x.
 const rootWsIndexPath = path.join(nodeModulesDir, 'ws', 'index.js');
 if (fs.existsSync(rootWsIndexPath)) {
@@ -641,6 +720,7 @@ if (fs.existsSync(rootWsIndexPath)) {
   }
 }
 
+// Bridge `@expo/cli`'s bundled `ws@8` into `@expo/ws-tunnel/node_modules/ws` so named exports always resolve.
 const expoCliWsDir = path.join(nodeModulesDir, '@expo', 'cli', 'node_modules', 'ws');
 const wsTunnelDir = path.join(nodeModulesDir, '@expo', 'ws-tunnel');
 if (fs.existsSync(wsTunnelDir) && fs.existsSync(expoCliWsDir)) {
@@ -664,16 +744,19 @@ if (fs.existsSync(wsTunnelDir) && fs.existsSync(expoCliWsDir)) {
   );
 }
 
+// Patch `@expo/ws-tunnel/build/index.js` for public DNS fallback, retry/reconnect stability, bundle keep-alives, and TCP bridge routing.
 const wsTunnelIndexJsPath = path.join(wsTunnelDir, 'build', 'index.js');
 if (fs.existsSync(wsTunnelIndexJsPath)) {
   let tunnelSource = fs.readFileSync(wsTunnelIndexJsPath, 'utf8');
   let changed = false;
 
+  // 6a. Support both ws@8 named `WebSocket` and ws@7 default export constructors.
   if (tunnelSource.includes('new s.WebSocket(')) {
     tunnelSource = tunnelSource.replace('new s.WebSocket(', 'new (s.WebSocket || s)(');
     changed = true;
   }
 
+  // 6b. Add Cloudflare/Google public DNS lookup fallback when local ISP DNS fails to resolve Expo tunnel subdomains.
   const origCreateWsModule = '363:(e,t,r)=>{"use strict";Object.defineProperty(t,"__esModule",{value:true});t.createWebSocket=createWebSocket;const s=r(441);function createWebSocket(e){const t=new (s.WebSocket || s)(e,{skipUTF8Validation:true,maxPayload:1024*1024,perMessageDeflate:!process.versions.webcontainer});t.binaryType="arraybuffer";return t}}';
   const patchedCreateWsModule = '363:(e,t,r)=>{"use strict";Object.defineProperty(t,"__esModule",{value:true});t.createWebSocket=createWebSocket;const s=r(441);const dns=require("node:dns");function rtx5TunnelLookup(hostname,opts,cb){if(typeof opts==="function"){cb=opts;opts={}}else if(typeof opts==="number"){opts={family:opts}}else{opts=opts||{}}const wantAll=Boolean(opts.all);const deliver=ips=>wantAll?cb(null,ips.map(ip=>({address:ip,family:4}))):cb(null,ips[0],4);dns.lookup(hostname,opts,(err,address,family)=>{if(!err&&address&&(!wantAll||Array.isArray(address)&&address.length>0)){return cb(null,address,family)}const resolver=new dns.Resolver();try{resolver.setServers(["1.1.1.1","8.8.8.8","1.0.0.1","8.8.4.4"])}catch{}resolver.resolve4(hostname,(rErr,ips)=>{if(!rErr&&ips&&ips.length>0){return deliver(ips)}if(hostname.endsWith(".on.expo.app")){return resolver.resolve4("on.expo.app",(pErr,pIps)=>{if(!pErr&&pIps&&pIps.length>0)return deliver(pIps);return deliver(["104.18.20.213","104.18.21.213"])})}if(hostname.endsWith(".boltexpo.dev")){return resolver.resolve4("boltexpo.dev",(pErr,pIps)=>{if(!pErr&&pIps&&pIps.length>0)return deliver(pIps);return deliver(["172.67.219.71","104.21.65.231"])})}return cb(err||rErr)})})}function createWebSocket(e){let host="";try{host=new URL(String(e)).hostname}catch{}const isLocal=host==="localhost"||host==="127.0.0.1"||host==="[::1]";const t=new (s.WebSocket || s)(e,{skipUTF8Validation:true,maxPayload:1024*1024,perMessageDeflate:!process.versions.webcontainer,handshakeTimeout:3e4,...(isLocal?{}:{lookup:rtx5TunnelLookup})});t.binaryType="arraybuffer";t.on("error",(()=>{}));return t}}';
   if (!tunnelSource.includes('rtx5TunnelLookup') && tunnelSource.includes(origCreateWsModule)) {
@@ -681,6 +764,7 @@ if (fs.existsSync(wsTunnelIndexJsPath)) {
     changed = true;
   }
 
+  // 6c. Add initial connection retries (up to 3x), faster bounded reconnect backoff (max 5s, 20 tries), and safe socket shutdown.
   const origCreateTunnelFn = 'function createTunnel(){let e=null;let t="created";let r=0;let s=0;let n=null;let a=null;return{async start(c){if(t!=="stopped"){this.stop()}const{maxReconnect:i=10,onStatusChange:g}=c;const h=(0,o.makeContext)(c);if(e&&e.readyState===e.OPEN){return h.proxyUrl}const{promise:b,resolve:m,reject:C}=(0,u.withResolvers)();const onSocketClose=e=>{if(t!=="started")return;if(isIntentionalClose(e.code)||r>i){this.stop();return g?.("disconnected")}const s=Math.min(f*2**r,p);g?.("reconnecting");r+=1;this.stop();n=setTimeout((()=>{n=null;this.start(c)}),s)};const onHeartbeat=()=>{s++};const onMessage=t=>{try{s++;if(e)handleTunnelMessage(e,h,t)}catch(e){d(e)}};try{g?.("connecting");e=(0,l.createWebSocket)(h.apiUrl);t="started";e.once("error",C);e.once("open",m);e.once("close",onSocketClose);e.on("ping",onHeartbeat);e.on("pong",onHeartbeat);e.on("message",onMessage);await b;r=0;s=1;if(a){clearInterval(a)}a=setInterval((()=>{if(!e||e.readyState!==e.OPEN){}else if(s>0){s=0;e.ping()}else{e.terminate()}}),y);g?.("connected");return h.proxyUrl}catch(e){this.stop();throw e}finally{e?.on("error",(()=>{}))}},stop(){t="stopped";if(a){clearInterval(a);a=null}if(n){clearTimeout(n);n=null}e?.close();e=null}}}';
   const patchedCreateTunnelFn = 'function createTunnel(){let e=null;let t="created";let r=0;let s=0;let n=null;let a=null;return{async start(c,isReconnectAttempt=false){if(t!=="stopped"){this.stop()}const{maxReconnect:i=20,onStatusChange:g}=c;const h=(0,o.makeContext)(c);if(e&&e.readyState===e.OPEN){return h.proxyUrl}const scheduleReconnect=()=>{if(r>i){this.stop();g?.("disconnected");return false}const delay=Math.min(f*2**r,5e3);g?.("reconnecting");r+=1;this.stop();n=setTimeout((()=>{n=null;this.start(c,true).catch((err=>{d(err)}))}),delay);return true};const onSocketClose=ev=>{if(t!=="started")return;if(isIntentionalClose(ev?.code)){this.stop();return g?.("disconnected")}scheduleReconnect()};const onHeartbeat=()=>{s++};const onMessage=msg=>{try{s++;if(e)handleTunnelMessage(e,h,msg)}catch(err){d(err)}};const maxInitialAttempts=isReconnectAttempt?1:3;let lastErr;for(let attempt=1;attempt<=maxInitialAttempts;attempt++){const{promise:b,resolve:m,reject:C}=(0,u.withResolvers)();try{g?.("connecting");const sock=(0,l.createWebSocket)(h.apiUrl);e=sock;t="started";sock.once("error",C);sock.once("open",m);sock.once("close",onSocketClose);sock.on("ping",onHeartbeat);sock.on("pong",onHeartbeat);sock.on("message",onMessage);await b;r=0;s=1;if(a){clearInterval(a)}a=setInterval((()=>{if(!e||e.readyState!==e.OPEN){}else if(s>0){s=0;e.ping()}else{e.terminate()}}),y);g?.("connected");return h.proxyUrl}catch(err){lastErr=err;this.stop();if(!isReconnectAttempt&&attempt<maxInitialAttempts){await new Promise((res=>setTimeout(res,400*attempt)));continue}}}if(isReconnectAttempt){scheduleReconnect();return h.proxyUrl}throw lastErr},stop(){t="stopped";if(a){clearInterval(a);a=null}if(n){clearTimeout(n);n=null}const sock=e;e=null;if(sock){try{sock.on("error",(()=>{}));if(sock.readyState===0)sock.terminate();else sock.close()}catch{}}}}}';
   if (!tunnelSource.includes('isReconnectAttempt') && tunnelSource.includes(origCreateTunnelFn)) {
@@ -688,6 +772,7 @@ if (fs.existsSync(wsTunnelIndexJsPath)) {
     changed = true;
   }
 
+  // 6d. Stream periodic whitespace keep-alives during slow `.bundle` compilations so tunnel edge proxies do not drop idle HTTP responses.
   const origProxiedFetch = 'let g;let h=0;while(!g&&!f.aborted&&h++<i){if(h===1){c("Fetching",r.id,r.method,y)}else{c(`Retrying request (attempt ${h}/${i})`,r.id,r.method,y)}try{g=await(0,s.fetch)(y,{signal:d.signal,method:r.method,headers:o,body:p,connectTimeout:3e4});c(`Request completed (attempt ${h})`,r.id,r.method,g.status,y)}catch(e){if(e?.code!=="ECONNREFUSED"){break}else{c("Request failed for request ID",r.id,e);g=undefined;await wait((h+1)*100)}}}if(!g){u.delete(r.id);if(!f.aborted){e.send((0,n.encodeMessage)({type:n.MessageType.ResponseAbort,id:r.id,errored:true}))}return}try{for await(const t of encodeResponse(r.id,g,f)){await new Promise(((r,s)=>e.send(t,(e=>{if(e){s(e)}else{r()}}))))}}catch{e.send((0,n.encodeMessage)({type:n.MessageType.ResponseAbort,id:r.id,errored:true}))}finally{l.delete(r.id);u.delete(r.id)}';
   const prevPatchedProxiedFetch = 'let g;let h=0;while(!g&&!f.aborted&&h++<i){if(h===1){c("Fetching",r.id,r.method,y)}else{c(`Retrying request (attempt ${h}/${i})`,r.id,r.method,y)}try{g=await(0,s.fetch)(y,{signal:d.signal,method:r.method,headers:o,body:p,connectTimeout:3e4,redirect:"manual"});c(`Request completed (attempt ${h})`,r.id,r.method,g.status,y)}catch(e){if(e?.code!=="ECONNREFUSED"){break}else{c("Request failed for request ID",r.id,e);g=undefined;await wait((h+1)*100)}}}if(!g){u.delete(r.id);if(!f.aborted){e.send((0,n.encodeMessage)({type:n.MessageType.ResponseAbort,id:r.id,errored:true}))}return}try{for await(const t of encodeResponse(r.id,g,f)){await new Promise(((r,s)=>e.send(t,(e=>{if(e){s(e)}else{r()}}))))}}catch{e.send((0,n.encodeMessage)({type:n.MessageType.ResponseAbort,id:r.id,errored:true}))}finally{l.delete(r.id);u.delete(r.id)}';
   const prevPatchedProxiedFetch3e5 = prevPatchedProxiedFetch.replace('connectTimeout:3e4', 'connectTimeout:3e5');
@@ -702,6 +787,7 @@ if (fs.existsSync(wsTunnelIndexJsPath)) {
     }
   }
 
+  // 6e. Route broker TCP bridge HTTP and WebSocket paths directly to the host bridge on `127.0.0.1:18404`.
   const origGetTargetUrl = 'getTargetUrl(e){const r=new URL(e);if(r.protocol==="ws:"||r.protocol==="wss:"){r.port="";r.protocol=t.protocol==="https:"||t.protocol==="wss:"?"wss:":"ws:"}else if(r.protocol==="http:"||r.protocol==="https:"){r.port="";r.protocol=t.protocol==="https:"||t.protocol==="wss:"?"https:":"http:"}r.host=t.host;r.port=t.port;return r}';
   const patchedGetTargetUrl = 'getTargetUrl(e,asWs=false){const r=new URL(e);const isBridge=/^\\/(?:api\\/|ws(?:\\/|$)|health(?:\\/|$)|readiness(?:\\/|$)|livez(?:\\/|$)|readyz(?:\\/|$)|brand\\/|history(?:\\/|$)|fix-ws(?:\\/|$))/.test(r.pathname);if(asWs||r.protocol==="ws:"||r.protocol==="wss:"){r.port="";r.protocol=isBridge?"ws:":t.protocol==="https:"||t.protocol==="wss:"?"wss:":"ws:"}else if(r.protocol==="http:"||r.protocol==="https:"){r.port="";r.protocol=isBridge?"http:":t.protocol==="https:"||t.protocol==="wss:"?"https:":"http:"}r.host=isBridge?"127.0.0.1:18404":t.host;r.port=isBridge?"18404":t.port;return r}';
   if (!tunnelSource.includes('asWs=false') && tunnelSource.includes(origGetTargetUrl)) {
@@ -722,6 +808,7 @@ if (fs.existsSync(wsTunnelIndexJsPath)) {
   }
 }
 
+// Patch `@expo/cli`'s `AsyncWsTunnel.js` to fall back to the legacy tunnel endpoint if Expo account tunnel setup fails on port 8081.
 const asyncWsTunnelJsPath = path.join(
   nodeModulesDir,
   '@expo',
@@ -782,6 +869,7 @@ if (fs.existsSync(asyncWsTunnelJsPath)) {
   }
 }
 
+// Patch `@expo/cli/build/src/utils/errors.js` so transient tunnel DNS/network blips log a warning instead of killing Metro.
 const expoCliErrorsJsPath = path.join(
   nodeModulesDir,
   '@expo',
@@ -807,6 +895,11 @@ if (fs.existsSync(expoCliErrorsJsPath)) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// PATCH 7: Clean process exit for `expo export:embed` (Android Gradle builds)
+// Awaits dev-server shutdown and exits with code 0 after bundling so Gradle
+// release tasks never hang waiting on lingering background handles.
+// ---------------------------------------------------------------------------
 // 7. Ensure `expo export:embed` awaits devServerManager.stopAsync() and exits cleanly in Gradle Exec tasks.
 const exportEmbedAsyncPath = path.join(
   nodeModulesDir,
@@ -835,6 +928,11 @@ if (fs.existsSync(exportEmbedAsyncPath)) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// PATCH 8: `@expo/cli` `ManifestMiddleware.js` single-bundle configuration
+// Preserves relative manifest URLs when requested and sets `lazy: false` to stop
+// Expo from splitting every dynamic import into redundant network bundles.
+// ---------------------------------------------------------------------------
 // 8. Ensure @expo/cli ManifestMiddleware keeps relative manifest URLs when requested and disables
 // Metro lazy split-bundle storms (which otherwise re-bundle 1,000–2,500 duplicate modules per dynamic import).
 const manifestMiddlewarePath = path.join(
@@ -862,6 +960,11 @@ if (fs.existsSync(manifestMiddlewarePath)) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// PATCH 9: Immediate Frame-0 `X5StartupSplash`, Metro TCP bridge proxy, and
+// Expo Router runtime stability fixes (`renderRootComponent`, `MetroBundlerDevServer`,
+// `entry-classic`, `ExpoRoot`, `Redirect`, and `router-store` stub).
+// ---------------------------------------------------------------------------
 // 9. Patch expo-router renderRootComponent and entry-classic.js so entry.bundle renders
 // X5StartupSplash on Frame 0 (hiding the native white splash immediately) and defers
 // qualified-entry evaluation to the next tick so only a single X5 splash appears.
@@ -883,6 +986,9 @@ if (fs.existsSync(renderRootComponentPath)) {
   }
 }
 
+// 9b. Inject an HTTP + WebSocket reverse proxy into Metro (`MetroBundlerDevServer.js`)
+// forwarding broker/bridge paths (`/api/`, `/ws`, `/health`, `/brand/`, `/history`, `/fix-ws`)
+// to the host TCP bridge on `127.0.0.1:18404` so iOS/LAN/Tunnel Expo Go clients work seamlessly.
 const metroDevServerPath = path.join(
   nodeModulesDir,
   '@expo',
@@ -957,6 +1063,10 @@ if (fs.existsSync(metroDevServerPath)) {
   }
 }
 
+// 9c. Replace `expo-router/entry-classic.js` with our Frame-0 bootstrap entry that:
+//   - Rewrites `127.0.0.1:18404` HTTP/WS URLs to Metro's LAN/tunnel host in Expo Go / iOS
+//   - Immediately hides the native white splash and renders `X5StartupSplash` on Frame 0
+//   - Starts `startStartupWarmup()` before loading `qualified-entry` on the next tick
 const entryClassicPath = path.join(nodeModulesDir, 'expo-router', 'entry-classic.js');
 if (fs.existsSync(entryClassicPath)) {
   const entryClassicSrc = `// \`@expo/metro-runtime\` MUST be the first import to ensure Fast Refresh works
@@ -1166,6 +1276,7 @@ renderRootComponent(BootstrapApp);
   }
 }
 
+// 9d. Hoist `DEFAULT_LINKING_OPTIONS = {}` in `ExpoRoot.js` so `ContextNavigator` gets a stable object reference across renders.
 const expoRootPath = path.join(nodeModulesDir, 'expo-router', 'build', 'ExpoRoot.js');
 if (fs.existsSync(expoRootPath)) {
   const expoRootSrc = fs.readFileSync(expoRootPath, 'utf8');
@@ -1179,6 +1290,7 @@ if (fs.existsSync(expoRootPath)) {
   }
 }
 
+// 9e. Guard `<Redirect>` in `expo-router/build/link/Redirect.js` with a ref + memoized callback so it dispatches replace only once.
 const expoRedirectPath = path.join(nodeModulesDir, 'expo-router', 'build', 'link', 'Redirect.js');
 if (fs.existsSync(expoRedirectPath)) {
   const redirectSrc = fs.readFileSync(expoRedirectPath, 'utf8');
@@ -1227,6 +1339,7 @@ function Redirect({ href, relativeToDirectory, withAnchor }) {
   }
 }
 
+// 9f. Create a lightweight `router-store.js` stub if missing so older modules probing it do not throw module-not-found errors.
 const routerStoreStubPath = path.join(
   nodeModulesDir,
   'expo-router',
@@ -1241,6 +1354,13 @@ if (
   fs.writeFileSync(routerStoreStubPath, '"use strict";\nmodule.exports = { store: null };\n');
 }
 
+// ---------------------------------------------------------------------------
+// PATCH 10: Force single-bundle mode (`lazy: false`) across Metro & Expo
+// Expo Go on Android appends `lazy=true` to bundle URLs, which causes split
+// bundles that re-download thousands of duplicate modules over slow tunnels.
+// These four patches disable lazy splitting in the URL parser, CLI options,
+// JS serializer, and runtime async-require helper.
+// ---------------------------------------------------------------------------
 // 10. Prevent @expo/metro-config serializer, metro URL option parser, and expo asyncRequireModule
 // from enabling lazy split-bundle storms when Expo Go appends lazy=true on Android.
 const metroParseBundleOptionsPaths = [
@@ -1276,6 +1396,7 @@ for (const metroParseBundleOptionsPath of metroParseBundleOptionsPaths) {
   }
 }
 
+// 10b. Force `lazy: false` in `@expo/cli`'s Metro middleware URL option parser (`metroOptions.js`).
 const expoMetroOptionsPath = path.join(
   nodeModulesDir,
   '@expo',
@@ -1299,6 +1420,7 @@ if (fs.existsSync(expoMetroOptionsPath)) {
   }
 }
 
+// 10c. Patch `@expo/metro-config`'s JS serializer (`serializer/fork/js.js`) to only emit async split paths for web workers.
 const expoSerializerJsPath = path.join(
   nodeModulesDir,
   '@expo',
@@ -1336,6 +1458,7 @@ if (fs.existsSync(expoSerializerJsPath)) {
   }
 }
 
+// 10d. Patch `expo/build/async-require/asyncRequireModule.js` to short-circuit if a module is already inside the main bundle.
 const asyncRequireModulePath = path.join(
   nodeModulesDir,
   'expo',

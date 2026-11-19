@@ -1,3 +1,12 @@
+// =============================================================================
+// FILE: src/i18n/surfaces/settingsInfoSurface.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Translation strings (across all 15 app languages) for Settings informational
+// pages: Help Center / FAQ, User Guide, About, Journal, and Economic Calendar.
+// Merged into the main dictionary by `src/i18n/translations.ts`.
+// =============================================================================
+
 import type { LanguageCode } from '../../state/userPreferences';
 import type { Dictionary } from '../translations';
 

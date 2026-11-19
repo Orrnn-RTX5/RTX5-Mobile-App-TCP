@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: tests/chart-webview/chart-candle-diagnostics.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Source-contract tests for chart candle diagnostic logs and selection
+//   prefetch priority. Ensures ChartScreen and WebView keep structured
+//   sync/tick logs, send candle + exact Bid atomically, and prefetch history
+//   through the canonical candle engine when switching symbols or timeframes.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -9,6 +20,7 @@ import {
 
 const source = readChartScreenSource();
 
+// Checks that native ChartScreen keeps candle sync logs and pushes candle + exact Bid in one atomic bridge message
 test('ChartScreen keeps full-series diagnostics and exposes the canonical atomic live bridge path', () => {
   assertSourceContains(source, /\[CHART-CANDLES\]/, 'ChartScreen must log direct useLiveCandles output');
   assertSourceContains(source, /\[CHART-BRIDGE\] useLiveCandles_update/, 'ChartScreen must log candle hook updates');
@@ -19,6 +31,7 @@ test('ChartScreen keeps full-series diagnostics and exposes the canonical atomic
   assert.doesNotMatch(source, /\[CHART-BRIDGE\] inject_setLivePriceLine/, 'live Bid-line paints must not be logged as a separate delayed bridge call');
 });
 
+// Checks that the WebView bridge logs full reloads, queued ticks, applied ticks, and stale rejections
 test('WebView candle bridge keeps diagnostics while the live path is one atomic queued update', () => {
   const updateDataBody = extractFunctionBody(source, 'updateChartData');
   const applyTickBody = extractFunctionBody(source, 'applyTickUpdate');
@@ -37,6 +50,7 @@ test('WebView candle bridge keeps diagnostics while the live path is one atomic 
   assertSourceContains(applyTickBody, /tick\.time < lastBarTime[\s\S]*\[WEBVIEW-CANDLE\] applyTickUpdate_rejected/, 'WebView must log stale tick rejection');
 });
 
+// Checks that symbol/timeframe switches prefetch history via the canonical engine before heavy React state commits
 test('ChartScreen prioritizes the selected candle context before chart reconciliation', () => {
   assertSourceContains(source, /import \{ INITIAL_HISTORY_LIMIT, liveCandlesEngine \} from '\.\.\/\.\.\/api\/ws\/liveCandlesEngine'/, 'ChartScreen must be able to warm the canonical candle engine and share its initial-window boundary');
   assertSourceContains(source, /const prefetchChartTimeframeHistory = useCallback[\s\S]*liveCandlesEngine\.prefetchHistory/, 'ChartScreen must prefetch through the engine, not the WebView');

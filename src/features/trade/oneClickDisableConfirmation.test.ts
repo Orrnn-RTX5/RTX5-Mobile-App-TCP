@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/features/trade/oneClickDisableConfirmation.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit and source-contract tests for the One-Click Trading toggle confirmation
+//   flow. Ensures turning One-Click Trading on applies right away, turning it
+//   off prompts for Cancel/OK confirmation first, and both toggles in Settings
+//   and One-Click Terms use this shared guarded helper.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -11,6 +22,7 @@ import {
 
 const translate = (value: string) => value;
 
+// Check that switching One-Click Trading ON commits immediately without showing a confirmation alert
 test('enabling One-Click Trading commits immediately without a warning', () => {
   const committed: boolean[] = [];
   let alertCount = 0;
@@ -26,6 +38,7 @@ test('enabling One-Click Trading commits immediately without a warning', () => {
   assert.equal(alertCount, 0);
 });
 
+// Check that switching One-Click Trading OFF opens a Cancel/OK prompt and commits false only on OK
 test('disabling One-Click Trading waits for OK and Cancel leaves it enabled', () => {
   const committed: boolean[] = [];
   let capturedTitle = '';
@@ -59,6 +72,7 @@ test('disabling One-Click Trading waits for OK and Cancel leaves it enabled', ()
   assert.deepEqual(committed, [false]);
 });
 
+// Verify both SettingsScreen and OneClickTermsScreen wire their toggles through the guarded confirmation flow
 test('both One-Click preference switches use the guarded disable flow', () => {
   for (const path of [
     'src/features/settings/SettingsScreen/SettingsScreen.tsx',

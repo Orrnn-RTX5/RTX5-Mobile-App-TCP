@@ -1,3 +1,39 @@
+// =============================================================================
+// FILE: src/domain/candles/stream/liveCandleStream/manager.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Implements `LiveCandleStreamManager`, the central chart-data engine for the
+// app. Each open `(symbol, timeframe)` chart subscribes here to receive one
+// clean, sorted, immutable array of candles that smoothly combines historical
+// REST bars with real-time WebSocket candle snapshots and live Bid price ticks.
+//
+// HOW A CHART STREAM WORKS FROM START TO FINISH:
+// 1. Subscribe (`subscribe` -> `ensureEntry`): Creates a stream entry if needed,
+//    seeds it right away from RAM (`candleMemoryCache`) or phone disk storage
+//    (`persistedCandleCache`), and starts loading fresh REST history (or joins
+//    an in-flight background prefetch so duplicate requests never fire).
+// 2. Live updates (`ingestLiveCandle`, `extendActiveCandlesFromQuoteTick`):
+//    Buffers real-time events while cold history is loading, then batches and
+//    flushes them at up to ~60fps (`FLUSH_INTERVAL_MS = 16ms` + `requestAnimationFrame`)
+//    so rapid market bursts never freeze the UI.
+// 3. Left-scroll pagination (`paginateHistory`): Reveals already-retained older
+//    bars synchronously first, then fetches older pages from the backend.
+// 4. Commit & notify (`commit`): Merges history + live bars, sanitizes them,
+//    updates the RAM cache, skips notifying if nothing observable changed, and
+//    freezes the array before notifying subscribed React hooks.
+// 5. Cleanup (`unsubscribeListener` -> `disposeEntry`): When the last subscriber
+//    leaves, aborts active requests and cancels all timers/frames.
+//
+// WORDS USED:
+// - Prefetch / warm-up: Downloading chart history in the background before the
+//   user even taps into the Chart tab.
+// - Pagination cursor: The oldest timestamp already requested, so scrolling left
+//   over weekend/holiday gaps keeps moving backward instead of looping.
+// - `requestAnimationFrame` (rAF): Syncing a batch update to the screen's next
+//   display refresh (paired with a 16ms `setTimeout` fallback for hidden Android
+//   views where rAF can pause).
+// =============================================================================
+
 import { normalizeLiveCandle } from '../../normalization/candleNormalizer';
 import {
   applyLiveCandleToCandleMap,
@@ -51,6 +87,8 @@ import {
 } from './historyFetching';
 import { splitRestHistoryCandles, getConfiguredCandlePriceBasis } from '../../core/candleProvenance';
 
+// Multiplier widening the `from..to` time window requested during left-scroll
+// pagination so weekend/session gaps don't cause repeated empty pages.
 const getHistoryPageLookbackMultiplier = (timeframe: Timeframe): number => {
   if (timeframe === 'W1' || timeframe === 'MN') {
     return 1;
@@ -597,6 +635,8 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
     this.notify(entry);
   }
 
+  // Creates (or returns) the internal StreamEntry for a (symbol, timeframe)
+  // pair, immediately seeding it from RAM or disk cache before requesting REST.
   private ensureEntry(symbol: string, timeframe: Timeframe): StreamEntry {
     const key = this.getKey(symbol, timeframe);
     const existing = this.entries.get(key);
@@ -679,6 +719,8 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
     );
   }
 
+  // Initiates a fresh REST history load — or joins an already in-flight
+  // background prefetch for the same key to avoid duplicate network calls.
   private loadFreshHistory(entry: StreamEntry): void {
     const initialLoadLimit = Math.min(
       PAGINATED_HISTORY_LIMIT,
@@ -801,6 +843,8 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
     }
   }
 
+  // Aborts in-flight requests, cancels all timers/animation frames, clears
+  // event buffers, and removes the stream entry from memory.
   private disposeEntry(key: string): void {
     const entry = this.entries.get(key);
     if (!entry) {
@@ -837,6 +881,8 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
     this.entries.delete(key);
   }
 
+  // Queues an incoming live candle or quote tick: holds it in `bufferedEvents`
+  // while initial cold history loads, or schedules a batched frame flush otherwise.
   private enqueueLiveEvent(entry: StreamEntry, event: BufferedLiveEvent): void {
     if (!this.entries.has(entry.key)) {
       return;
@@ -862,6 +908,8 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
     this.scheduleFlush(entry);
   }
 
+  // Schedules a single coalesced flush of queued live events using both
+  // `requestAnimationFrame` and a 16ms timeout fallback (whichever fires first wins).
   private scheduleFlush(entry: StreamEntry): void {
     if (entry.flushFrame !== null || entry.flushTimer) {
       return;

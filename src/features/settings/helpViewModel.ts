@@ -1,6 +1,17 @@
+// =============================================================================
+// FILE: src/features/settings/helpViewModel.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Holds the Help & FAQ content and pure filtering/search helpers used by the
+// Help screen: the list of FAQ items across Account, Trading, Charts, and
+// Safety categories, category counters, keyword search (`selectHelpFaqItems`),
+// summary counts, and a pre-filled support `mailto:` link builder.
+// =============================================================================
+
 import type { Ionicons } from '@expo/vector-icons';
 import { DEFAULT_APP_LEGAL_LINKS } from '../../config/legalLinks';
 
+// Shared data shapes for FAQ categories, entries, counts, and email links.
 export type HelpFaqCategory = 'All' | 'Account' | 'Trading' | 'Charts' | 'Safety';
 
 export type HelpFaqItem = {
@@ -32,16 +43,20 @@ export type HelpMailtoOptions = {
   supportEmail?: string;
 };
 
+// Default support email address pulled from the central legal configuration.
 export const HELP_SUPPORT_EMAIL = DEFAULT_APP_LEGAL_LINKS.supportEmail;
 
+// Static copy displayed in the top hero card of the Help screen.
 export const HELP_HEADER = {
   title: 'FAQ',
   label: 'Help Center',
   body: 'Fast answers for the most common account, trading, chart, and safety questions inside RTX5.',
 } as const;
 
+// Ordered list of filter chips shown across the top of the FAQ list.
 export const HELP_CATEGORY_FILTERS: HelpFaqCategory[] = ['All', 'Account', 'Trading', 'Charts', 'Safety'];
 
+// Built-in FAQ entries grouped across Account, Trading, Charts, and Safety topics.
 export const HELP_FAQ_ITEMS: HelpFaqItem[] = [
   {
     id: 'connect-account',
@@ -109,6 +124,7 @@ export const HELP_FAQ_ITEMS: HelpFaqItem[] = [
   },
 ];
 
+// Returns only FAQ items matching the chosen topic, or the full list when "All" is chosen.
 export function filterHelpFaqItems(
   items: HelpFaqItem[] = HELP_FAQ_ITEMS,
   category: HelpFaqCategory = 'All',
@@ -116,6 +132,7 @@ export function filterHelpFaqItems(
   return category === 'All' ? items : items.filter((item) => item.category === category);
 }
 
+// Counts how many FAQ entries exist in each filter chip category so badges stay accurate.
 export function getHelpCategoryCounts(items: HelpFaqItem[] = HELP_FAQ_ITEMS): HelpCategoryCounts {
   return HELP_CATEGORY_FILTERS.reduce((counts, category) => {
     counts[category] = filterHelpFaqItems(items, category).length;
@@ -123,6 +140,7 @@ export function getHelpCategoryCounts(items: HelpFaqItem[] = HELP_FAQ_ITEMS): He
   }, {} as HelpCategoryCounts);
 }
 
+// Filters FAQ items by category first, then performs case-insensitive keyword matching across category, question, and answer.
 export function selectHelpFaqItems({
   items = HELP_FAQ_ITEMS,
   category = 'All',
@@ -141,6 +159,7 @@ export function selectHelpFaqItems({
   });
 }
 
+// Computes high-level totals (total questions and unique topic categories) for summary badges.
 export function buildHelpSummary(items: HelpFaqItem[] = HELP_FAQ_ITEMS): HelpSummary {
   return {
     faqCount: items.length,
@@ -148,6 +167,7 @@ export function buildHelpSummary(items: HelpFaqItem[] = HELP_FAQ_ITEMS): HelpSum
   };
 }
 
+// Builds a pre-filled support email URI with app version, build number, and platform metadata.
 export function buildHelpMailto({
   appName,
   appVersion,

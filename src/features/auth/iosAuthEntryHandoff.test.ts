@@ -1,3 +1,15 @@
+// ============================================================================
+// FILE: src/features/auth/iosAuthEntryHandoff.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Tests the iOS-specific handoff when opening Login or Demo Registration
+//   from a pushed route. On iOS, presenting an auth popup while a native
+//   screen is still dismissing can break animations, so iOS waits until
+//   navigation returns to Quotes before opening the auth flow (while Android
+//   keeps its immediate handoff).
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -18,6 +30,7 @@ import {
 test.beforeEach(() => { setPublicBrokerContext(publicBrokerFixture()); dismissAuthFlow(); });
 test.afterEach(() => { dismissAuthFlow(); setPublicBrokerContext(null); });
 
+// Check that deferred iOS auth entries stay hidden until Quotes is active and open only once
 test('iOS login and registration wait until their native entry route has returned to Quotes', () => {
   for (const [form, entry] of [['login', '/login'], ['demo', '/register-entry'], ['demo', '/register']] as const) {
     dismissAuthFlow();
@@ -33,6 +46,7 @@ test('iOS login and registration wait until their native entry route has returne
   }
 });
 
+// Check that dismissing, switching brokers, or navigating elsewhere cancels a pending deferred open
 test('Back, broker changes and unrelated navigation revoke a deferred native presentation', () => {
   for (const cancel of [
     () => dismissAuthFlow(),
@@ -47,6 +61,7 @@ test('Back, broker changes and unrelated navigation revoke a deferred native pre
   }
 });
 
+// Check that opening a newer auth screen directly invalidates any older queued deferred entry
 test('a newer direct authentication request cannot be replaced by an old pending entry', () => {
   deferAuthEntryUntilQuotes('demo', '/register-entry');
   openAuthFlow(undefined, 'login');
@@ -56,6 +71,7 @@ test('a newer direct authentication request cannot be replaced by an old pending
   assert.equal(getAuthFlowState().attempt, attempt);
 });
 
+// Check that invalid entry routes or missing public broker context cannot queue a deferred open
 test('an entry without a broker or from an unrelated route cannot queue a modal', () => {
   assert.equal(deferAuthEntryUntilQuotes('login', '/settings'), false);
   setPublicBrokerContext(null);
@@ -63,6 +79,7 @@ test('an entry without a broker or from an unrelated route cannot queue a modal'
   assert.equal(completeDeferredAuthEntry('/quotes'), false);
 });
 
+// Helper that compiles and runs the auth entry screen component under a mocked platform and focus state
 function renderEntry(platform: string, focused = true) {
   const replacements: Array<{ path: string; screenAtReplace: string }> = [];
   const exports: { AuthEntryScreen?: (props: { form: 'login' | 'demo' }) => null } = {};
@@ -91,18 +108,21 @@ function renderEntry(platform: string, focused = true) {
   return replacements;
 }
 
+// Verify iOS dismisses back to Quotes first before completing the deferred auth presentation
 test('the real iOS entry effect replaces its screen before requesting native presentation', () => {
   assert.deepEqual(renderEntry('ios'), [{ path: '/(tabs)/quotes', screenAtReplace: 'guest' }]);
   assert.equal(completeDeferredAuthEntry('/quotes'), true);
   assert.equal(getAuthFlowState().screen, 'demo');
 });
 
+// Verify Android opens the auth flow immediately while dismissing back to Quotes
 test('the real Android entry effect retains its existing modal-first handoff', () => {
   assert.deepEqual(renderEntry('android'), [{ path: '/(tabs)/quotes', screenAtReplace: 'demo' }]);
   assert.equal(completeDeferredAuthEntry('/quotes'), false);
   assert.equal(getAuthFlowState().screen, 'demo');
 });
 
+// Verify an unfocused (backgrounded) iOS entry screen does nothing and does not reopen auth
 test('a retained, blurred iOS entry cannot queue or reopen authentication', () => {
   assert.deepEqual(renderEntry('ios', false), []);
   assert.equal(completeDeferredAuthEntry('/quotes'), false);

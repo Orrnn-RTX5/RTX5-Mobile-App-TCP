@@ -1,3 +1,15 @@
+// ============================================================================
+// FILE: src/features/trade/bulkClose.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit and source-contract tests for closing multiple open trading positions
+//   in one batch ("Bulk Close"). Verifies sequential single-flight sending,
+//   stopping immediately on server/network/session outages while continuing
+//   past single-position rejections, preserving real error messages, and
+//   halting safely if the user switches accounts mid-batch.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -15,6 +27,7 @@ import {
   updateActiveBrokerSessionCredentials,
 } from '../../state/activeBrokerSession';
 
+// Verify an immediate 503 engine outage stops the batch after the first ticket and skips the rest
 test('503 ENGINE_CLOSE_UNAVAILABLE on the first close stops the batch without retries', async () => {
   const attempted: number[] = [];
   const summary = await runBulkClose([1, 2, 3, 4], async (ticket) => {
@@ -34,6 +47,7 @@ test('503 ENGINE_CLOSE_UNAVAILABLE on the first close stops the batch without re
   );
 });
 
+// Verify a single-position conflict (like 409 state changed) does not abort closing remaining positions
 test('ordinary failures do not stop the rest of the batch', async () => {
   const attempted: number[] = [];
   const summary = await runBulkClose([1, 2, 3], async (ticket) => {
@@ -48,6 +62,7 @@ test('ordinary failures do not stop the rest of the batch', async () => {
   assert.equal(summary.stopError, null);
 });
 
+// Verify an engine outage mid-batch keeps earlier successes and skips all remaining unsent tickets
 test('an engine outage later in the batch stops all subsequent sends', async () => {
   const attempted: number[] = [];
   const summary = await runBulkClose([1, 2, 3, 4], async (ticket) => {
@@ -63,6 +78,7 @@ test('an engine outage later in the batch stops all subsequent sends', async () 
   assert.ok(summary.stopError);
 });
 
+// Verify BulkOperationScreen delegates to sequential bulk close, shows real feedback, and checks account identity
 test('BulkOperationScreen presents the original error and guards each send against account switches', () => {
   const source = readFileSync(
     resolve(process.cwd(), 'src/features/trade/BulkOperationScreen.tsx'),
@@ -80,6 +96,7 @@ test('BulkOperationScreen presents the original error and guards each send again
   assert.doesNotMatch(source, /if \(!isScreenFocused\) \{\s*return <View/);
 });
 
+// Verify bulk close runs strictly one ticket at a time so requests never overlap concurrently
 test('only one close is in flight and every ticket is sent exactly once', async () => {
   let inFlight = 0;
   let peakInFlight = 0;
@@ -114,6 +131,7 @@ for (const { error, title, kind } of [
   { error: createTradingApiError(503, { error: 'NO_FRESH_QUOTE', message: 'Price unavailable' }), title: 'Request Rejected', kind: 'backend-rejection' },
   { error: createTradingApiError(202, { error: 'ORDER_CONFIRMATION_PENDING', message: 'Still processing' }), title: 'Confirmation Pending', kind: 'backend-rejection' },
 ]) {
+  // Verify each batch-stopping error halts subsequent sends and maps to its exact user feedback category
   test(`${title} stops remaining closes without retrying and preserves the actual feedback`, async () => {
     const attempted: number[] = [];
     const summary = await runBulkClose([1, 2, 3], async (ticket) => {
@@ -134,6 +152,7 @@ for (const { error, title, kind } of [
   });
 }
 
+// Verify a single-symbol Market Closed rejection still closes other tickets and reports Market Closed
 test('position-specific failures preserve the real rejection while other positions close', async () => {
   const error = createTradingApiError(409, { error: 'MARKET_CLOSED', message: 'Closed for this symbol' });
   const attempted: number[] = [];
@@ -149,6 +168,7 @@ test('position-specific failures preserve the real rejection while other positio
   assert.equal(resolveBulkCloseFeedback(summary)?.status, 409);
 });
 
+// Verify a fatal network error occurring after a single-position rejection becomes the reported alert
 test('a later batch-wide error takes priority over an earlier position rejection', async () => {
   const summary = await runBulkClose([1, 2, 3], async (ticket) => {
     if (ticket === 1) throw createTradingApiError(409, { error: 'MARKET_CLOSED' });
@@ -158,12 +178,14 @@ test('a later batch-wide error takes priority over an earlier position rejection
   assert.equal(resolveBulkCloseFeedback(summary)?.title, 'Trading Connection Failed');
 });
 
+// Verify passing an empty ticket list sends zero requests and produces no error alert
 test('empty batches send nothing and have no error feedback', async () => {
   const summary = await runBulkClose([], async () => { assert.fail('must not send'); });
   assert.equal(summary.failed, 0);
   assert.equal(resolveBulkCloseFeedback(summary), null);
 });
 
+// Verify rotating auth tokens mid-batch allows continuing, whereas switching accounts stops further sends
 test('a token refresh keeps the batch current, but an account switch prevents further sends', async () => {
   __resetActiveBrokerSessionForTests();
   try {

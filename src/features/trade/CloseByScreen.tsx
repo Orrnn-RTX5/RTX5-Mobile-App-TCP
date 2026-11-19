@@ -1,3 +1,29 @@
+// =============================================================================
+// FILE: src/features/trade/CloseByScreen.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Displays the "Close By" screen for an open position, showing the selected
+// source position alongside opposite-direction open positions on the same symbol
+// (for example, pairing a BUY EURUSD position with a SELL EURUSD position).
+//
+// WHY SUBMISSION IS DISABLED HERE:
+// True "Close By" requires an atomic broker API command that closes both
+// opposite tickets together so the trader only pays one spread. Because the
+// active strict backend API contract does not expose an atomic pair-close
+// endpoint, this screen works as a safe read-only fallback that explains Close
+// By is unavailable and keeps the submit button disabled so users close each
+// position individually instead.
+//
+// WORDS USED:
+// - Close By (Pair-close): Netting a BUY position and a SELL position on the
+//   same symbol against each other in one atomic broker transaction.
+// - Hosted vs Routed mode: This component can render either inside the instant
+//   `TradePositionActionHost` overlay (`hosted={true}`) or as a regular Expo
+//   Router screen (`hosted={false}`).
+// - Executable quote: Live Bid/Ask quote stream for the symbol used to show
+//   real-time closing prices and floating P/L.
+// =============================================================================
+
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 
 /**
@@ -29,6 +55,7 @@ import { resolveLivePositionPnl, resolveLivePositionPrice } from './livePosition
 import { hideTradePositionActionHost } from './tradePositionActionHostController';
 import { useExecutableQuote } from '../quotes/useExecutableQuote';
 
+// Dark-mode palette constants and standard message shown while atomic Close By is unsupported.
 const CANVAS_DARK = '#121212';
 const CARD_DARK = '#1E1E1E';
 const DIVIDER_DARK = 'rgba(255,255,255,0.06)';
@@ -36,11 +63,13 @@ const DIVIDER_DARK = 'rgba(255,255,255,0.06)';
 const CLOSE_BY_UNAVAILABLE_MESSAGE =
   'Close By is unavailable for this API contract. Close each position individually.';
 
+// Cached slice of position state held while this screen is hidden in the background.
 type RetainedCloseByPositionState = Pick<
   ReturnType<typeof usePositionsState.getState>,
   'positions' | 'positionSnapshots'
 >;
 
+// Props used when rendering Close By inside the instant overlay host vs as a regular route.
 export type CloseByScreenProps = Readonly<{
   hosted?: boolean;
   hostedActive?: boolean;
@@ -48,12 +77,14 @@ export type CloseByScreenProps = Readonly<{
   onHostedBack?: () => void;
 }>;
 
+// Read-only Close By screen showing the selected trade alongside opposite trades on the same symbol.
 export function CloseByScreen({
   hosted = false,
   hostedActive = true,
   hostedPositionId = null,
   onHostedBack,
 }: CloseByScreenProps = {}) {
+  // Resolve the position ticket ID from host props (overlay mode) or route query params.
   const params = useLocalSearchParams<{ positionId?: string }>();
   const positionId = hosted
     ? (hostedPositionId ?? undefined)
@@ -65,10 +96,13 @@ export function CloseByScreen({
   const themeActive = isScreenFocused;
   const T = useTheme({ active: themeActive });
   const { t } = useTranslation();
+
+  // Rebuild stylesheets only when the active theme colors or dark-mode flag change.
   const styles = useMemo(() => makeStyles(T, isDark), [T, isDark]);
   const insets = useSafeAreaInsets();
   const screenBg = isDark ? CANVAS_DARK : T.bg;
 
+  // Keep the last visible positions snapshot frozen when unfocused so background ticks do not re-render.
   const retainedPositionStateRef = useRef<RetainedCloseByPositionState | null>(null);
   if (retainedPositionStateRef.current === null) {
     const initialPositionState = usePositionsState.getState();
@@ -97,26 +131,31 @@ export function CloseByScreen({
 
   const resolvedLogin = resolveTradingLoginString();
 
+  // Look up the chosen source position, falling back to its cached snapshot if still syncing.
   const sourcePosition = useMemo(
     () => findPositionById(positions, positionId) ?? primedPosition,
     [positions, positionId, primedPosition]
   );
 
+  // Filter open positions on the same symbol with the opposite direction (BUY vs SELL).
   const candidates = useMemo(
     () => positionPairCandidates(positions, sourcePosition),
     [positions, sourcePosition]
   );
 
+  // Subscribe to live Bid/Ask quotes for the source symbol while this screen is active.
   const { quote: executableQuote } = useExecutableQuote(
     sourcePosition?.symbol ?? '',
     themeActive && Boolean(sourcePosition?.symbol),
   );
 
+  // Helper to read the latest closing price (Bid for BUY, Ask for SELL) for a displayed position.
   const getLivePrice = (position: typeof sourcePosition) => {
     if (!position) return 0;
     return resolveLivePositionPrice(position, executableQuote);
   };
 
+  // Helper to compute live floating P/L for a displayed position using the latest quote.
   const getLivePnl = (position: typeof sourcePosition) => {
     if (!position) return 0;
     return resolveLivePositionPnl(position, executableQuote);
@@ -124,14 +163,17 @@ export function CloseByScreen({
 
   const [selectedPairId, setSelectedPairId] = useState<string>('');
 
+  // If the screen opens before positions finish loading, trigger a one-time positions refresh.
   useEffect(() => {
     if (isScreenFocused && !sourcePosition && resolvedLogin) {
       void usePositionsState.getState().refreshPositions(resolvedLogin);
     }
   }, [isScreenFocused, resolvedLogin, sourcePosition]);
 
+  // Default selection to the first available opposite-side candidate.
   const activePairId = selectedPairId || candidates[0]?.id || '';
 
+  // Dismisses the overlay host when hosted, or navigates back to the Trade tab when routed.
   const leaveScreen = useCallback(() => {
     if (hosted) {
       if (onHostedBack) {
@@ -146,10 +188,12 @@ export function CloseByScreen({
     safeRouterBack(router, '/(tabs)/trade');
   }, [hosted, onHostedBack]);
 
+  // Render an empty canvas when mounted inside the pre-warmed overlay host while hidden.
   if (hosted && !isScreenFocused) {
     return <View style={[styles.root, { backgroundColor: screenBg }]} />;
   }
 
+  // Reusable top bar with safe-area padding, back button, and centered screen title.
   const header = (
     <>
       <View style={{ height: insets.top, backgroundColor: screenBg }} />
@@ -170,6 +214,7 @@ export function CloseByScreen({
     </>
   );
 
+  // Fallback view shown if the source position cannot be found or already closed.
   if (!sourcePosition) {
     return (
       <View style={[styles.root, { backgroundColor: screenBg, paddingLeft: insets.left, paddingRight: insets.right }]}>
@@ -186,6 +231,10 @@ export function CloseByScreen({
   const sourceIsBuy = sourcePosition.side === 'buy';
   const sourcePnl = getLivePnl(sourcePosition);
 
+  // Main layout:
+  // 1. Source Position summary card (ticket, live P/L, symbol, side/volume, live close price)
+  // 2. Opposite-side position cards the user can preview-select (or empty state)
+  // 3. Unavailability notice explaining pair-close is disabled on this API contract + disabled CTA
   return (
     <View style={[styles.root, { backgroundColor: screenBg, paddingLeft: insets.left, paddingRight: insets.right }]}>
       {header}
@@ -293,6 +342,7 @@ export function CloseByScreen({
   );
 }
 
+// Builds theme-aware styles for light and dark mode Close By views.
 const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
   root: { flex: 1 },
   customHeader: {

@@ -1,3 +1,19 @@
+// =============================================================================
+// FILE: src/features/trade/OrderTickExecutionGraph/OrderTickExecutionGraph.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Renders the live Bid/Ask tick trace SVG graph displayed on the Order Ticket
+// and position-edit screens, complete with horizontal grid lines, right-axis
+// price labels, and non-overlapping Ask/Bid price badges for the latest tick.
+//
+// HOW IT WORKS:
+// - `OrderTickExecutionGraph`: Pure SVG presentation component taking an array
+//   of `TickPoint` values, computing auto-scaled Y bounds, SVG paths for Ask
+//   and Bid lines, and clamped badge positions so Ask and Bid pills never collide.
+// - `LiveOrderTickExecutionGraph`: Thin wrapper that accumulates real-time
+//   ticks via `useOrderExecutionTicks` and passes them into the SVG renderer.
+// =============================================================================
+
 /**
  * Order tick execution graph — renders a live bid/ask trace with badged
  * latest-tick price labels on the right axis. Pure presentation; the
@@ -29,6 +45,7 @@ import {
   type OrderTickExecutionGraphProps,
 } from './types';
 
+// Pure SVG tick-trace renderer for Bid and Ask lines with right-axis price badges.
 export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGraph({
   ticks,
   height = DEFAULT_GRAPH_HEIGHT,
@@ -38,6 +55,7 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
   isDark = false,
   backgroundColor,
 }: OrderTickExecutionGraphProps) {
+  // Measure the card width on layout, starting with a window-width estimate so frame 1 can draw.
   const { width: windowWidth } = useWindowDimensions();
   const [measuredWidth, setMeasuredWidth] = useState(0);
   const layoutWidth = measuredWidth > 0
@@ -51,6 +69,7 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
   const gridColor = isDark ? 'rgba(148,163,184,0.2)' : '#D3D8E0';
   const labelColor = isDark ? '#94A3B8' : '#7B8794';
 
+  // Keep up to the latest 120 valid ticks; duplicate a lone first tick so a flat horizontal line draws.
   const visibleTicks = useMemo(() => {
     const nextTicks = ticks.filter(isValidTickPoint).slice(-120);
     if (nextTicks.length === 1) {
@@ -63,6 +82,7 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
     return nextTicks;
   }, [ticks]);
 
+  // Estimate the smallest price increment so flat markets still have a visible vertical range.
   const fallbackTickSize = useMemo(
     () => resolveFallbackTickSize(visibleTicks, priceDecimals),
     [priceDecimals, visibleTicks],
@@ -73,6 +93,7 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
     (height - GRAPH_TOP_PADDING - GRAPH_BOTTOM_PADDING) / Math.max(GRAPH_LABEL_COUNT, 1),
   );
 
+  // Compute padded vertical min/max bounds across all visible Bid and Ask prices.
   const { chartMin, chartMax } = useMemo(() => {
     if (visibleTicks.length === 0) {
       return { chartMin: 0, chartMax: fallbackTickSize * 6 };
@@ -96,6 +117,7 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
     };
   }, [fallbackTickSize, visibleTicks]);
 
+  // Precompute plot rectangle edges and price span for coordinate projection helpers.
   const plotWidth = Math.max(0, layoutWidth - GRAPH_RIGHT_AXIS_WIDTH - GRAPH_LEFT_PADDING);
   const plotHeight = Math.max(0, gridLineSpacing * Math.max(GRAPH_LABEL_COUNT - 1, 0));
   const plotLeft = GRAPH_LEFT_PADDING;
@@ -109,6 +131,7 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
   const chartSpan = Math.max(chartMax - chartMin, fallbackTickSize);
   const latestTick = visibleTicks[visibleTicks.length - 1];
 
+  // Maps a tick's array index to its horizontal pixel X coordinate inside the plot area.
   const xForTick = (index: number, total: number) => {
     if (total <= 1) {
       return plotLeft;
@@ -117,9 +140,11 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
     return plotLeft + (index / (total - 1)) * plotWidth;
   };
 
+  // Maps a numeric market price to its vertical pixel Y coordinate (higher price = smaller Y).
   const yForPrice = (price: number) =>
     GRAPH_TOP_PADDING + plotHeight - ((price - chartMin) / chartSpan) * plotHeight;
 
+  // Builds an SVG path string ("M x y L x y ...") tracing either the Ask or Bid series.
   const buildTracePath = (side: 'bid' | 'ask') => {
     const total = visibleTicks.length;
     if (total === 0) return '';
@@ -132,6 +157,7 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
     return path;
   };
 
+  // Memoize the Ask and Bid SVG path strings so they rebuild only when ticks or layout change.
   const askPath = useMemo(
     () => (layoutWidth > 0 ? buildTracePath('ask') : ''),
     [layoutWidth, visibleTicks, chartMin, chartSpan, plotWidth, plotHeight],
@@ -142,6 +168,7 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
     [layoutWidth, visibleTicks, chartMin, chartSpan, plotWidth, plotHeight],
   );
 
+  // Generate evenly spaced horizontal reference price levels from chartMax down to chartMin.
   const priceLevels = useMemo(
     () =>
       Array.from({ length: GRAPH_LABEL_COUNT }, (_, index) =>
@@ -153,6 +180,7 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
   const bottomGuidePriceLevel =
     chartMin - chartSpan / Math.max(GRAPH_LABEL_COUNT - 1, 1);
 
+  // Position the right-axis Ask and Bid price pills while separating them if spread is very tight.
   const badgePositions = useMemo(() => {
     if (!latestTick) return null;
 
@@ -171,6 +199,7 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
     return { askTop, bidTop };
   }, [latestTick, plotHeight]);
 
+  // Captures the real container width once React Native measures the card.
   const handleLayout = (event: LayoutChangeEvent) => {
     const nextWidth = Math.round(event.nativeEvent.layout.width);
     if (nextWidth > 0) {
@@ -178,6 +207,11 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
     }
   };
 
+  // Render the SVG layers in back-to-front order (or a spinner while awaiting the first tick):
+  // 1. Dashed horizontal grid lines
+  // 2. Soft glow + crisp Ask and Bid trace lines
+  // 3. Right-axis price labels and bottom guide line
+  // 4. Connector ticks and colored right-axis Ask/Bid latest-price badges
   return (
     <View style={[styles.card, { height, backgroundColor: surfaceColor }]} onLayout={handleLayout}>
       {layoutWidth > 0 && visibleTicks.length > 0 ? (
@@ -257,6 +291,7 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
   );
 });
 
+// Stateful wrapper that collects incoming live ticks for `symbol` and renders the SVG graph.
 export const LiveOrderTickExecutionGraph = React.memo(function LiveOrderTickExecutionGraph(
   props: LiveOrderTickExecutionGraphProps,
 ) {
@@ -275,6 +310,7 @@ export const LiveOrderTickExecutionGraph = React.memo(function LiveOrderTickExec
   );
 });
 
+// Container styling clipping the SVG canvas cleanly inside rounded corners.
 const styles = StyleSheet.create({
   card: {
     width: '100%',

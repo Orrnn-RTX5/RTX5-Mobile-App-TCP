@@ -13,9 +13,6 @@
 //   have contract specs ready immediately.
 // ============================================================================
 
-/**
- * Core module: market.ts
- */
 
 // Import `useSyncExternalStore` to observe public guest broker selection changes.
 import { useSyncExternalStore } from 'react';

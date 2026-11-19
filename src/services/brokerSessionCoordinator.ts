@@ -26,6 +26,15 @@
 //   - Defers non-critical legacy cleanup and preference disk flushes behind
 //     `scheduleAfterFirstFrame` / `scheduleAfterVisualFrame` so login, restore,
 //     and logout screen transitions render without frame drops.
+//
+// WORDS YOU WILL SEE (plain English for new engineers — see JUNIOR_DEVELOPER_GUIDE.md):
+// - Serialized authority: only one login/switch/logout transition runs at a time
+//   so two taps can never leave half-switched account state.
+// - Routing manifest: the saved record of which verified broker URLs belong to
+//   the signed-in session.
+// - Epoch: an incrementing session counter used to ignore stale network callbacks.
+// - Fail-closed: refusing to restore a session and signing out safely when any
+//   stored URL, token, or broker approval check fails.
 // =============================================================================
 
 // Atomic writer that persists credentials and the routing manifest to secure storage in parallel.

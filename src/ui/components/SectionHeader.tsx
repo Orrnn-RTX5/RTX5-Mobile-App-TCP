@@ -9,9 +9,6 @@
 //     `'•••'`).
 // =============================================================================
 
-/**
- * Reusable React Native UI component: SectionHeader.
- */
 
 // Import core React Native layout (`View`), text (`Text`), and stylesheet (`StyleSheet`) primitives.
 import { StyleSheet, Text, View } from 'react-native';

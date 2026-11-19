@@ -1,6 +1,17 @@
+// =============================================================================
+// FILE: src/features/settings/HelpScreen.styles.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Defines and caches the light-mode and dark-mode StyleSheets (`makeHelpStyles`)
+// for the Help & FAQ screen, styling the top summary card, search bar, "Ask a
+// question" prompt card, category filter chips, expandable FAQ rows, and empty
+// search state.
+// =============================================================================
+
 import { StyleSheet } from 'react-native';
 import { GDark, GLight, type ThemeColors } from '../../ui/theme/glass';
 
+// Builds the complete Help & FAQ stylesheet for the requested theme colors and dark/light mode.
 function buildHelpStyles(T: ThemeColors, isDark = false) {
   const palette = {
     screen: isDark ? '#121212' : '#F2F4F8',
@@ -26,6 +37,7 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
   };
 
   return StyleSheet.create({
+    // --- Screen Shell & Top Navigation Header ---
     screen: {
       flex: 1,
       backgroundColor: palette.screen,
@@ -96,6 +108,7 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       paddingBottom: 36,
     },
 
+    // --- Help Hero Summary Card & Search Bar ---
     summaryPanel: {
       borderRadius: 16,
       borderWidth: 1,
@@ -211,6 +224,7 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       justifyContent: 'center',
     },
 
+    // --- Ask-a-Question Status Card ---
     questionOption: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -274,6 +288,7 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       marginTop: 3,
     },
 
+    // --- Horizontal Category Filter Chips ---
     filterRail: {
       gap: 8,
       paddingTop: 14,
@@ -333,6 +348,7 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       backgroundColor: isDark ? 'rgba(96,165,250,0.22)' : '#FFFFFF',
     },
 
+    // --- FAQ Section Header & Collapsible Accordion Rows ---
     listHeader: {
       minHeight: 44,
       flexDirection: 'row',
@@ -480,6 +496,7 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       letterSpacing: 0,
     },
 
+    // --- Empty Search Results Panel ---
     emptyPanel: {
       borderRadius: 15,
       borderWidth: 1,
@@ -520,9 +537,11 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
   });
 }
 
+// Cached standard dark and light stylesheets so switching themes avoids re-allocating styles.
 const DARK_HELP_STYLES = buildHelpStyles(GDark, true);
 const LIGHT_HELP_STYLES = buildHelpStyles(GLight, false);
 
+// Returns a pre-cached Help stylesheet for the standard palettes, or builds one on demand for custom themes.
 export const makeHelpStyles = (T: ThemeColors, isDark = false) => {
   if (isDark && T === GDark) return DARK_HELP_STYLES;
   if (!isDark && T === GLight) return LIGHT_HELP_STYLES;

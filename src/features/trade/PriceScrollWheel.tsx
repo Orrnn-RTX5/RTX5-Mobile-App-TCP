@@ -1,15 +1,34 @@
+// =============================================================================
+// FILE: src/features/trade/PriceScrollWheel.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Renders a native 3-row snapping vertical scroll wheel (like an iOS picker)
+// for choosing exact tick-aligned prices (Entry, Stop Loss, Take Profit).
+//
+// HOW IT WORKS:
+// - Renders a sliding window of +/- 50 ticks around the current price (via
+//   `priceWheelRange`) and snaps every row to `PRICE_WHEEL_ROW_HEIGHT` (36px).
+// - After each drag/momentum scroll settles, it silently re-centers the 101-row
+//   window around the newly picked price so the user can keep scrolling as far
+//   up or down as they want without hitting an artificial edge.
+// - Also supports VoiceOver/TalkBack `increment` and `decrement` actions.
+// =============================================================================
+
 import React, { useEffect, useRef, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, Text, View, type NativeScrollEvent, type NativeSyntheticEvent, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import { PRICE_WHEEL_ROW_HEIGHT, priceAtWheelOffset, priceWheelRange } from './priceWheel';
 
+// Props configuring the wheel's current price, tick increment, bounds, and change callbacks.
 type Props = {
   value: number; step: number; decimals: number; min?: number; max?: number; label: string;
   textStyle?: StyleProp<TextStyle>; selectionStyle?: StyleProp<ViewStyle>; children?: React.ReactNode;
   onChange: (value: number) => void; onScrollStart: () => void;
 };
 
+// Snapping 3-row vertical price picker that re-centers after each scroll gesture for infinite range.
 /** A native snapping wheel. Scrolling edits the draft; the popup owns OK/Cancel. */
 export function PriceScrollWheel(props: Props) {
+  // Keep latest props and active tick window in refs so scroll callbacks never read stale values.
   const latest = useRef(props); latest.current = props;
   const [range, setRange] = useState(() => priceWheelRange(props.value, props.step, props.decimals, props.min, props.max));
   const rangeRef = useRef(range);
@@ -18,7 +37,11 @@ export function PriceScrollWheel(props: Props) {
   const scrolling = useRef(false);
   const emitted = useRef(props.value);
   const settleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Cancels any pending post-drag settle delay if momentum starts or the component unmounts.
   const clearSettle = () => { if (settleTimer.current) clearTimeout(settleTimer.current); settleTimer.current = null; };
+
+  // Rebuilds the +/-50-tick window centered on `value` and jumps silently to the middle row.
   const reset = (value: number) => {
     const p = latest.current;
     const next = priceWheelRange(value, p.step, p.decimals, p.min, p.max);
@@ -26,6 +49,7 @@ export function PriceScrollWheel(props: Props) {
     scroll.current?.scrollTo({ y: (next?.index ?? 0) * PRICE_WHEEL_ROW_HEIGHT, animated: false });
   };
 
+  // Re-center the wheel whenever the parent changes value, tick step, decimals, or bounds externally.
   useEffect(() => {
     const current = rangeRef.current;
     if (props.value === emitted.current && current?.step === props.step && current?.digits === props.decimals
@@ -34,7 +58,10 @@ export function PriceScrollWheel(props: Props) {
     clearSettle(); scrolling.current = false; emitted.current = props.value; reset(props.value);
   }, [props.value, props.step, props.decimals, props.min, props.max]);
 
+  // Clean up any pending settle timer on unmount.
   useEffect(() => () => { clearSettle(); scrolling.current = false; }, []);
+
+  // Translates the live vertical scroll offset into a tick-aligned price and emits changes.
   const update = (offset: number) => {
     if (!scrolling.current || !rangeRef.current) return;
     const next = priceAtWheelOffset(rangeRef.current, offset);
@@ -44,6 +71,7 @@ export function PriceScrollWheel(props: Props) {
     latest.current.onChange(next.value);
   };
 
+  // Finalizes the gesture at the resting offset and silently re-centers the tick window around it.
   const settle = (offset: number) => {
     if (!scrolling.current) return;
     clearSettle(); update(offset); scrolling.current = false;
@@ -52,12 +80,14 @@ export function PriceScrollWheel(props: Props) {
     reset(emitted.current);
   };
 
+  // Schedules a brief settle delay on finger lift in case momentum scrolling does not follow.
   const endDrag = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const offset = event.nativeEvent.contentOffset.y;
     update(offset); clearSettle();
     settleTimer.current = setTimeout(() => settle(offset), 150);
   };
 
+  // Render the 3-row clipping viewport, snapping scroll list, and centered selection highlight rails.
   return <View style={styles.viewport} accessibilityRole="adjustable" accessibilityLabel={props.label}
     accessibilityHint="Scroll up or down to select a price"
 
@@ -95,6 +125,7 @@ export function PriceScrollWheel(props: Props) {
   </View>;
 }
 
+// Fixed 3-row viewport geometry and centered highlight indicator lines.
 const styles = StyleSheet.create({
   viewport: { height: PRICE_WHEEL_ROW_HEIGHT * 3, width: '100%', overflow: 'hidden' },
   scroll: { flex: 1 },

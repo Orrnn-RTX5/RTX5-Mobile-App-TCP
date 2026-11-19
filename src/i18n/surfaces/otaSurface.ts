@@ -1,3 +1,12 @@
+// =============================================================================
+// FILE: src/i18n/surfaces/otaSurface.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Translation strings (across all 15 app languages) for the Over-the-Air (OTA)
+// app update popup modal ("Update available", "Installing update", retry text).
+// Merged into the main dictionary by `src/i18n/translations.ts`.
+// =============================================================================
+
 import type { LanguageCode } from '../../state/userPreferences';
 
 export const otaSurface: Record<LanguageCode, Record<string, string>> = {

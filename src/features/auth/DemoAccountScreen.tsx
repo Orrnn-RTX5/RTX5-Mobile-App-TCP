@@ -1,3 +1,33 @@
+// =============================================================================
+// FILE: src/features/auth/DemoAccountScreen.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Renders the Demo Account registration form where a user creates a free
+// practice trading account with virtual money. It collects the user's name,
+// email, phone number (with a searchable country dialing code picker), master
+// password, password confirmation, and investor password, shows the broker's
+// demo account rules (currency, leverage, starting balance), lets them pick an
+// origin broker, and checks that they agreed to legal terms before submitting.
+//
+// HOW IT WORKS:
+// - This component focuses on display, local form validation, password strength
+//   indicators, and keeping the active input scrolled above the phone keyboard.
+// - Actual network submission and session creation live in `GuestFlowHost.tsx`.
+// - When `preview={true}` is passed (used by `DemoAccountLaunchCover`), it
+//   renders an identical visual frame without keyboard listeners, autofill, or
+//   picker sheets so it stays lightweight in the background.
+//
+// WORDS USED:
+// - Demo account: A practice trading account funded with virtual money so users
+//   can learn trading without risking real cash.
+// - Master password vs. Investor password: The master password allows placing
+//   and closing trades; the investor password gives read-only viewing access.
+// - Leverage (e.g., 1:100): A multiplier brokers provide so a smaller balance
+//   can control a larger trade size.
+// - ActionSheet: A slide-up bottom sheet used here to search/select a broker or
+//   phone country code.
+// =============================================================================
+
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Linking, Platform, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -14,8 +44,12 @@ import { ActionSheet } from '../../ui/components/ActionSheet';
 import type { DemoBrokerOption } from './demoBrokerOptions';
 import { DEFAULT_PHONE_COUNTRY, PHONE_COUNTRIES, phoneCountrySearchDetails } from './phoneCountries';
 
+// Identifiers for each text input on the form, used to track scroll positions
+// so the active field stays visible when the on-screen keyboard opens.
 type Field = 'firstName' | 'lastName' | 'email' | 'phone' | 'investorPassword' | 'password' | 'confirmation';
 
+// All form values, broker metadata, and callbacks passed in by GuestFlowHost
+// (or dummy values when rendered inside DemoAccountLaunchCover).
 type Props = {
   name: string; email: string; investorPassword: string; password: string; confirmation: string;
   onNameChange: (value: string) => void; onEmailChange: (value: string) => void;
@@ -43,7 +77,12 @@ export function DemoAccountScreen(props: Props) {
   const { width, fontScale } = useWindowDimensions();
   const { t } = useTranslation();
   const [keyboardVisible, setKeyboardVisible] = useState(false);
+
+  // Build responsive styles whenever theme, viewport size, font scale, or keyboard state changes.
   const styles = useMemo(() => makeDemoAccountStyles(T, isDark, insets, width, fontScale, keyboardVisible), [T, isDark, insets, width, fontScale, keyboardVisible]);
+
+  // Local visibility toggles and immediate refs mirroring password inputs so
+  // rapid autofill followed by a Register tap validates the newest characters.
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmation, setShowConfirmation] = useState(false);
   const [showInvestorPassword, setShowInvestorPassword] = useState(false);
@@ -53,6 +92,8 @@ export function DemoAccountScreen(props: Props) {
   passwordValue.current = props.password;
   investorPasswordValue.current = props.investorPassword;
   confirmationValue.current = props.confirmation;
+
+  // Split full name into first/last boxes and track local checkbox, error, and picker sheet state.
   const [firstName, setFirstName] = useState(() => props.name.split(/\s+/)[0] ?? '');
   const [lastName, setLastName] = useState(() => props.name.split(/\s+/).slice(1).join(' '));
   const [termsAccepted, setTermsAccepted] = useState(false);
@@ -67,13 +108,18 @@ export function DemoAccountScreen(props: Props) {
   const fieldPositions = useRef<Partial<Record<Field, number>>>({});
   const focusedField = useRef<Field | null>(null);
   const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Scrolls the form so the currently focused input stays comfortably above the keyboard.
   const revealFocusedField = () => {
     const position = focusedField.current ? fieldPositions.current[focusedField.current] : undefined;
     if (position === undefined) return;
     scroll.current?.scrollTo({ y: Math.max(0, position - (Platform.OS === 'android' ? 232 : 176)), animated: true });
   };
 
+  // Cancel any pending scroll timer when the screen unmounts.
   useEffect(() => () => { if (focusTimer.current) clearTimeout(focusTimer.current); }, []);
+
+  // Track keyboard open/close so bottom scroll padding expands while typing.
   useEffect(() => {
     // The hidden preview must not re-render whenever a keyboard opens elsewhere.
     if (props.preview) return undefined;
@@ -83,12 +129,14 @@ export function DemoAccountScreen(props: Props) {
     return () => { show.remove(); hide.remove(); };
   }, [props.preview]);
 
+  // Once the keyboard finishes opening, nudge the scroll view on the next paint frame.
   useEffect(() => {
     if (!keyboardVisible) return;
     const frame = requestAnimationFrame(revealFocusedField);
     return () => cancelAnimationFrame(frame);
   }, [keyboardVisible]);
 
+  // Validate all registration inputs locally before asking GuestFlowHost to call the server.
   const requestRegistration = () => {
     if (props.busy || props.disabled || !termsAccepted) return;
     const error = validateDemoForm({ name: props.name, email: props.email, investorPassword: investorPasswordValue.current, password: passwordValue.current, confirmation: confirmationValue.current });
@@ -97,16 +145,21 @@ export function DemoAccountScreen(props: Props) {
     props.onSubmit();
   };
 
+  // Remember which input gained focus and scroll it into view right away plus
+  // once more after the keyboard slide animation settles.
   const focusField = (field: Field) => {
     if (focusTimer.current) clearTimeout(focusTimer.current);
     focusedField.current = field;
     revealFocusedField(); focusTimer.current = setTimeout(revealFocusedField, Platform.OS === 'android' ? 260 : 80);
   };
 
+  // Only accept secure HTTPS links for external legal and recovery documents.
   const legalUrl = (value: unknown) => typeof value === 'string' && /^https:\/\//.test(value) ? value : '';
   const termsUrl = legalUrl(props.termsUrl); const privacyUrl = legalUrl(props.privacyUrl);
   const recoveryUrl = legalUrl(props.recoveryUrl);
   const disabled = props.busy || props.disabled || !termsAccepted;
+
+  // Build selectable broker rows for the "Origin broker" bottom sheet.
   const brokerActions = useMemo(() => props.brokerOptions.length ? props.brokerOptions.map(broker => ({
     label: broker.name,
     selected: broker.brokerId === props.brokerId,
@@ -130,6 +183,9 @@ export function DemoAccountScreen(props: Props) {
 
   const iconColor = isDark ? T.textSub : T.textMuted;
   const accentColor = isDark ? T.accent : T.trading.buy.primary;
+
+  // Renders one labeled form input row, optionally adding a show/hide password
+  // eye button and a 4-bar strength meter (length, letters, digits, symbols).
   const field = (key: Field, label: string, placeholder: string, value: string, change: (value: string) => void, icon: React.ComponentProps<typeof Ionicons>['name'], secure = false) => {
     const visible = key === 'investorPassword'
       ? showInvestorPassword
@@ -149,6 +205,7 @@ export function DemoAccountScreen(props: Props) {
         ? visible ? 'Hide confirm master password' : 'Show confirm master password'
         : visible ? 'Hide master password' : 'Show master password';
 
+    // Score password strength on 4 checks: 8+ chars, letters, digits, and special symbols.
     const strength = value ? [value.length >= 8, /[A-Za-z]/.test(value), /[0-9]/.test(value), /[^A-Za-z0-9]/.test(value)].filter(Boolean).length : 0;
     const passwordValid = value.length >= 8 && /[A-Za-z]/.test(value) && /[0-9]/.test(value);
     const strengthColor = !strength ? '#64748B' : passwordValid ? '#22C55E' : strength >= 2 ? '#F59E0B' : '#EF4444';
@@ -192,7 +249,10 @@ export function DemoAccountScreen(props: Props) {
     );
   };
 
+  // Renders an inline tappable legal link (Terms, Privacy Policy, or Account Recovery).
   const legalLink = (label: string, url: string) => <Text accessibilityRole={url ? 'link' : undefined} style={styles.linkText} onPress={url ? () => { void Linking.openURL(url); } : undefined}>{t(label)}</Text>;
+
+  // Renders a read-only box showing broker-assigned demo rules (Currency, Leverage, Initial balance).
   const policyField = (label: string, icon: React.ComponentProps<typeof Ionicons>['name'], value = '--', paired = false) => <View style={paired ? styles.halfColumn : styles.inputRow}>
     <Text style={styles.inputLabel}>{t(label)}</Text>
     <View style={styles.inputShell} accessible accessibilityLabel={`${t(label)}: ${value === '--' ? t('Assigned by your broker') : value}`}>
@@ -201,6 +261,10 @@ export function DemoAccountScreen(props: Props) {
     </View>
   </View>;
 
+  // Render the full Demo Account registration page: top header, keyboard-avoiding
+  // scrollable form (identity, phone + country code, master/investor passwords,
+  // read-only broker policy fields, origin broker picker, terms checkbox, and
+  // Register CTA), plus the two searchable bottom picker sheets (skipped in preview mode).
   return <View style={styles.bg} pointerEvents={props.preview ? 'none' : undefined}>
     <View style={styles.headerRow}>
       <Pressable accessibilityRole="button" accessibilityLabel={t('Back')} onPress={props.onBack} hitSlop={10} activateOnTouchStart latencyLabel="register.back" latencyBudgetMs={50} style={styles.headerBackButton}>

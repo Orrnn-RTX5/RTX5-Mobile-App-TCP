@@ -1,15 +1,28 @@
+// =============================================================================
+// FILE: src/features/settings/SettingsEnterpriseScreen.styles.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Provides the shared theme-aware StyleSheet (`makeSettingsEnterpriseScreenStyles`)
+// and header gradient colors (`getHeaderGradient`) used by all components in
+// SettingsEnterpriseComponents.tsx.
+// =============================================================================
+
 import { StyleSheet } from 'react-native';
 import type { ThemeColors } from '../../ui/theme/glass';
 import { radius, spacing } from '../../ui/theme/index';
 
+// Shared amber highlight token used for caution states in enterprise info screens.
 export const SETTINGS_WARNING = '#F59E0B';
 
+// Returns the 3-stop background gradient colors for the top command header card.
 export const getHeaderGradient = (isDark: boolean): readonly [string, string, string] =>
   (isDark
     ? ['#1E1E1E', '#1E1E1E', '#1E1E1E']
     : ['#FFFFFF', '#F8FAFC', '#EEF2F7']) as readonly [string, string, string];
 
+// Builds the shared enterprise settings stylesheet for the active dark or light theme.
 export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
+  // --- Scroll Containers ---
   list: {
     flex: 1,
   },
@@ -26,6 +39,7 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     paddingBottom: spacing.xl,
   },
 
+  // --- Command Hero Header & Status Badge ---
   commandHeader: {
     marginHorizontal: spacing.md,
     marginTop: spacing.md,
@@ -162,6 +176,7 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     textTransform: 'uppercase',
   },
 
+  // --- Header Search Input & Telemetry Metric Tiles ---
   searchBox: {
     marginTop: spacing.md,
     minHeight: 42,
@@ -221,6 +236,7 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     textTransform: 'uppercase',
   },
 
+  // --- Filter Pill Rail & Coverage Strip ---
   filterRail: {
     paddingHorizontal: spacing.md,
     paddingTop: spacing.md,
@@ -318,6 +334,7 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     fontWeight: '500',
   },
 
+  // --- Featured Lead Card & Section Headers ---
   leadCard: {
     marginHorizontal: spacing.md,
     marginTop: spacing.sm,
@@ -433,6 +450,7 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     overflow: 'hidden',
   },
 
+  // --- List Rows, Metadata Badges & Tag Chips ---
   row: {
     marginHorizontal: spacing.md,
     flexDirection: 'row',
@@ -556,6 +574,7 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     letterSpacing: 0,
   },
 
+  // --- Guardrail Checklist & Numbered Steps ---
   guardrailList: {
     marginHorizontal: spacing.md,
     marginTop: spacing.xs,
@@ -646,6 +665,7 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     fontWeight: '500',
   },
 
+  // --- Unread Indicators, Trust Footer & Empty State ---
   trailingBlock: {
     alignItems: 'flex-end',
     justifyContent: 'space-between',

@@ -1,6 +1,17 @@
-/**
- * Core module: candles.ts
- */
+// =============================================================================
+// FILE: src/domain/candles/query/candles.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// TanStack Query hooks and cache keys for fetching historical price bars
+// (candlesticks) for an authenticated broker session (`useCandleHistory`,
+// `useLatestDailyCandle`).
+//
+// HOW IT WORKS:
+// - Every query key includes the active account's `cacheNamespace` so candle
+//   history from one broker/account never leaks into another.
+// - Merges fetched history bars into the local candle cache so switching
+//   symbols or timeframes on the Chart screen feels instant.
+// =============================================================================
 
 import { useQuery } from '@tanstack/react-query';
 import { commitCandleHistoryResponse, getCandleHistory } from '../api/candles';

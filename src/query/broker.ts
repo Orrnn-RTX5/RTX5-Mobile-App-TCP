@@ -14,9 +14,6 @@
 //   tapping "+" on the Accounts screen reveals the broker list immediately.
 // ============================================================================
 
-/**
- * Core module: broker.ts
- */
 
 // Import TanStack Query's `useQuery` hook.
 import { useQuery } from '@tanstack/react-query';

@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: tests/chart-webview/pending-order-preview.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   DOM sandbox tests for drawing persisted pending orders and interactive
+//   pending order draft previews (Buy/Sell Limit, Stop, Stop Limit) on the
+//   Chart WebView. Verifies Buy/Sell colors, drag ring handles, off-pane edge
+//   arrows, z-index priority over same-price levels, and the drag magnifier.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -9,6 +20,7 @@ import { extractFunctionBody } from '../../src/features/chart/testing/chartStabi
 
 const source = readFileSync(resolve(process.cwd(), 'src/features/chart/rendering/ChartWebViewHtml.ts'), 'utf8');
 
+// Minimal fake DOM element used to inspect style, text, attributes, and click wiring in Node
 class Element {
   style: Record<string, string> = {};
   childNodes: any[] = [];
@@ -31,6 +43,7 @@ class Element {
   removeChild(child: Element) { this.childNodes.splice(this.childNodes.indexOf(child), 1); child.parentNode = null; }
 }
 
+// Loads the real WebView overlay DOM helpers into an isolated VM sandbox with fake price projection and panning
 const createRuntime = () => {
   const layer = new Element();
   let priceOffset = 0;
@@ -104,6 +117,7 @@ const createRuntime = () => {
   };
 };
 
+// Checks that tapping an active pending order label sends a scoped edit message and pointer handlers ignore it as a chart drag
 test('persisted pending labels send a scoped edit action and bypass chart gestures', () => {
   const runtime = createRuntime();
   const messages: unknown[] = [];
@@ -124,6 +138,7 @@ test('persisted pending labels send a scoped edit action and bypass chart gestur
   }
 });
 
+// Checks that persisted Buy/Sell Limit orders render dashed side-colored lines/boxes, track panning, hide offscreen, and clear cleanly
 test('pending Buy Limit and Sell Limit use Buy/Sell colors, with exact guide prices after pan', () => {
   const runtime = createRuntime();
   const messages: unknown[] = [];
@@ -184,6 +199,7 @@ const draft = (type: string, price = 100) => ({
   dragKey: 'entry', lineStyle: 0, lineWidth: 1, labelPlacement: 'line',
 });
 
+// Checks that all 6 pending order draft types render a dotted line, centered ring handle, and right-axis price pill
 test('all six pending drafts render a side-colored dotted line, centered ring and exact axis value', () => {
   for (const type of ['Buy Limit', 'Sell Limit', 'Buy Stop', 'Sell Stop', 'Buy Stop Limit', 'Sell Stop Limit']) {
     const runtime = createRuntime();
@@ -210,6 +226,7 @@ test('all six pending drafts render a side-colored dotted line, centered ring an
   }
 });
 
+// Checks that dragging a draft line or panning the chart moves its handle, label, and price box in sync and clears when hidden
 test('dragging and panning keep the ring, label and price box on the draft price', () => {
   const runtime = createRuntime();
   const line = draft('Buy Limit');
@@ -230,6 +247,7 @@ test('dragging and panning keep the ring, label and price box on the draft price
   assert.equal(Object.keys(runtime.nodes).length, 0, 'hiding the draft removes every draft decoration');
 });
 
+// Checks that a Stop Limit secondary price displays an up/down edge indicator when scrolled off-pane and a black ring when visible
 test('stop-limit secondary shows a black handle in view and a direction label beyond the plot', () => {
   const runtime = createRuntime();
   const line = { ...draft('Buy Stop Limit', 220), id: 'chart-trade-stop-limit-preview', color: '#000000', title: 'STOP LIMIT PRICE', dragKey: 'stopLimit' };
@@ -257,6 +275,7 @@ test('stop-limit secondary shows a black handle in view and a direction label be
   assert.equal(Object.keys(runtime.nodes).length, 0);
 });
 
+// Checks that only recognized trade preview and pending order line IDs qualify for right-axis trade price boxes
 test('draft axis eligibility excludes unrelated chart overlay IDs', () => {
   const runtime = createRuntime();
   for (const id of ['chart-trade-entry-preview', 'chart-trade-stop-limit-preview', 'chart-trade-sl-preview', 'chart-trade-tp-preview', 'order-entry-42']) {
@@ -268,6 +287,7 @@ test('draft axis eligibility excludes unrelated chart overlay IDs', () => {
   }
 });
 
+// Checks that active draft price boxes always render above same-price persisted lines regardless of payload ordering
 test('persisted pending and protection levels cannot suppress same-price draft badges in either payload order', () => {
   for (const persistedId of ['order-entry-42', 'order-sl-42', 'sl-42', 'tp-42']) {
     const runtime = createRuntime();
@@ -293,6 +313,7 @@ test('persisted pending and protection levels cannot suppress same-price draft b
   }
 });
 
+// Checks that dragging a pending draft shows the colored magnifier loupe while keeping the draft label and axis pill visible
 test('pending drag magnifier follows the active entry or stop-limit while keeping their labels and values visible', () => {
   const runtime = createRuntime();
   const entry = draft('Sell Stop Limit');

@@ -1,7 +1,18 @@
+// ============================================================================
+// FILE: src/features/auth/authRetryCountdown.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit tests for the login/signup rate-limit cooldown timer ("Retry-After"
+//   countdown). Verifies that ticks fire once per second until the exact
+//   deadline, stop automatically after expiry, and cancel cleanly on dismiss.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { scheduleAuthRetryCountdown } from './authRetryCountdown';
 
+// Helper that replaces system clock and timers with a controllable fake clock for deterministic tests
 function withClock(run: (clock: { advance: (ms: number) => void; pending: () => number }) => void) {
   const originalNow = Date.now;
   const originalSetTimeout = globalThis.setTimeout;
@@ -40,6 +51,7 @@ function withClock(run: (clock: { advance: (ms: number) => void; pending: () => 
   }
 }
 
+// Check that the countdown emits right away, ticks to a fractional end time, and leaves zero stray timers
 test('Retry-After countdown publishes immediately and stops exactly at a fractional deadline', () => {
   withClock(clock => {
     const updates: number[] = [];
@@ -53,6 +65,7 @@ test('Retry-After countdown publishes immediately and stops exactly at a fractio
   });
 });
 
+// Check that cancelling the countdown clears pending timers and tolerates being called twice
 test('dismissing authentication cancels remaining countdown work', () => {
   withClock(clock => {
     const updates: number[] = [];
@@ -66,6 +79,7 @@ test('dismissing authentication cancels remaining countdown work', () => {
   });
 });
 
+// Check that an already-expired deadline publishes once to clear the UI without scheduling a timer
 test('reopening after expiry clears the displayed wait without starting another timer', () => {
   withClock(clock => {
     const updates: number[] = [];

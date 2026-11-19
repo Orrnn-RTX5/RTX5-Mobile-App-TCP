@@ -1,3 +1,19 @@
+// =============================================================================
+// FILE: src/features/settings/LegalDocumentScreen.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Displays either the app's Terms and Conditions (`document="terms"`) or
+// Privacy Policy (`document="privacy"`), pulling the structured text sections
+// from legalDocumentViewModel.
+//
+// HOW IT WORKS:
+// - Works both as a normal route and inside About's retained detail host
+//   (`hosted={true}`).
+// - On the Terms view, shows a yellow Trading Risk Notice banner plus a link
+//   to the Privacy Policy web page. On the Privacy view, optionally shows a
+//   "View online version" link if a web URL is configured for the build.
+// =============================================================================
+
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useCallback, useMemo } from 'react';
@@ -10,8 +26,10 @@ import { Screen } from '../../ui/components/Screen';
 import { safeRouterBack } from '../../utils/navigation';
 import { getLegalDocument, type LegalDocument } from './legalDocumentViewModel';
 
+// Identifies whether this screen renders the Terms of Service or Privacy Policy copy.
 export type LegalDocumentKind = 'terms' | 'privacy';
 
+// Props supporting both standalone navigation and embedded presentation inside the About screen host.
 export type LegalDocumentScreenProps = Readonly<{
   document: LegalDocumentKind;
 
@@ -34,6 +52,8 @@ export function LegalDocumentScreen({
   const insets = useSafeAreaInsets();
   const themeActive = !hosted || hostedActive;
   const isDark = useIsDarkTheme({ active: themeActive });
+
+  // Memoize theme styles, selected legal document sections, and external privacy URL.
   const styles = useMemo(() => makeStyles(isDark), [isDark]);
   const legalDocument = useMemo(() => getLegalDocument(document), [document]);
   const privacyPolicyUrl = useMemo(
@@ -45,6 +65,7 @@ export function LegalDocumentScreen({
   const backIconColor = isDark ? '#F8FAFC' : '#050505';
   const isTermsDocument = document === 'terms';
 
+  // Returns to the parent About host when embedded, or navigates back safely on a normal route.
   const handleBack = useCallback(() => {
     if (hosted && onHostedBack) {
       onHostedBack();
@@ -54,6 +75,7 @@ export function LegalDocumentScreen({
     safeRouterBack(router, '/settings/about');
   }, [hosted, onHostedBack, router]);
 
+  // Launches the Privacy Policy link from the Terms screen in the external browser (falling back to an alert with the URL).
   const openPrivacyPolicy = useCallback(async () => {
     if (!privacyPolicyUrl) {
       return;
@@ -90,6 +112,7 @@ export function LegalDocumentScreen({
 
   return (
     <Screen noBottomInset style={styles.screen}>
+      {/* Sticky header bar with back button and document title */}
       <View style={[styles.header, { paddingTop: Math.max(insets.top, 0) + 8 }]}>
         <FastPressable
           onPress={handleBack}
@@ -107,6 +130,7 @@ export function LegalDocumentScreen({
         <Text style={styles.headerTitle} numberOfLines={1}>{legalDocument.title}</Text>
       </View>
 
+      {/* Scrollable legal document: hero card, optional risk warning, numbered sections, and web link */}
       <ScrollView
         keyboardShouldPersistTaps="always"
         canCancelContentTouches={Platform.OS === 'ios'}
@@ -115,6 +139,8 @@ export function LegalDocumentScreen({
         showsVerticalScrollIndicator={false}
       >
         <LegalHero document={legalDocument} iconColor={iconColor} styles={styles} />
+
+        {/* Amber trading risk disclosure banner displayed only on the Terms document */}
         {isTermsDocument ? (
           <View style={styles.noticePanel}>
             <View style={styles.noticeIcon}>
@@ -128,6 +154,8 @@ export function LegalDocumentScreen({
             </View>
           </View>
         ) : null}
+
+        {/* Numbered policy clauses rendered as clean stacked cards */}
         <View style={styles.sectionList}>
           {legalDocument.sections.map((section, index) => (
             <View key={section.title} style={styles.section}>
@@ -139,6 +167,8 @@ export function LegalDocumentScreen({
             </View>
           ))}
         </View>
+
+        {/* Terms page only: quick link out to the Privacy Policy web page */}
         {isTermsDocument && privacyPolicyUrl ? (
           <FastPressable
             style={styles.privacyLink}
@@ -174,6 +204,7 @@ export function LegalDocumentScreen({
   );
 }
 
+// Renders the top summary card showing the legal document's icon, title, subtitle, and updated date.
 function LegalHero({
   document,
   iconColor,
@@ -197,6 +228,7 @@ function LegalHero({
   );
 }
 
+// Builds light/dark theme-aware styles for LegalDocumentScreen.
 const makeStyles = (isDark: boolean) => {
   const palette = {
     bg: isDark ? '#121212' : '#F6F8FB',
@@ -212,6 +244,7 @@ const makeStyles = (isDark: boolean) => {
   };
 
   return StyleSheet.create({
+    // --- Screen Shell & Top Navigation Header ---
     screen: {
       flex: 1,
       backgroundColor: palette.bg,
@@ -255,6 +288,7 @@ const makeStyles = (isDark: boolean) => {
       paddingBottom: 34,
     },
 
+    // --- Document Hero Card ---
     hero: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -312,6 +346,7 @@ const makeStyles = (isDark: boolean) => {
       textTransform: 'uppercase',
     },
 
+    // --- Trading Risk Warning Banner ---
     noticePanel: {
       flexDirection: 'row',
       alignItems: 'flex-start',
@@ -355,6 +390,7 @@ const makeStyles = (isDark: boolean) => {
       marginTop: 3,
     },
 
+    // --- Numbered Clause Cards & External Web Link Button ---
     sectionList: {
       marginTop: 14,
       gap: 10,

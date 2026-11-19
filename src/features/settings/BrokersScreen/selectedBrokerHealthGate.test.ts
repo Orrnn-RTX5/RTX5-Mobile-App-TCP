@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: src/features/settings/BrokersScreen/selectedBrokerHealthGate.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit tests for the broker reachability gate run when a user taps a broker.
+//   Verifies health URL derivation (/health), single retry on timeout only,
+//   blocking login with the exact unavailable message when unreachable, and
+//   preventing double-tap duplicate probes or double-opening login.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -7,6 +18,7 @@ import {
   probeSelectedBrokerHealth,
 } from './selectedBrokerHealthGate';
 
+// Check that valid HTTPS server URLs normalize to their root /health endpoint while HTTP/empty return blank
 test('selected broker health URL maps service root and REST base to /health', () => {
   assert.equal(
     buildSelectedBrokerHealthUrl('https://services.growtradingacademy.com'),
@@ -32,6 +44,7 @@ test('selected broker health URL maps service root and REST base to /health', ()
   assert.equal(buildSelectedBrokerHealthUrl(''), '');
 });
 
+// Check that probing hits only the selected broker's health endpoint and treats non-OK or errors as false
 test('selected broker probe uses only the selected server and requires an HTTP success', async () => {
   const requestedUrls: string[] = [];
   const available = await probeSelectedBrokerHealth(
@@ -61,6 +74,7 @@ test('selected broker probe uses only the selected server and requires an HTTP s
   );
 });
 
+// Check that abort timeouts retry once, whereas immediate offline errors or HTTP failures fail without retry
 test('selected broker probe retries a timeout once but never an HTTP or network failure', async () => {
   const timeout = () => Object.assign(new Error('Request timed out after 3000ms'), { name: 'AbortError' });
   let calls = 0;
@@ -109,6 +123,7 @@ test('selected broker probe retries a timeout once but never an HTTP or network 
   assert.equal(calls, 1);
 });
 
+// Check that an unhealthy server invokes the unavailable callback with the exact user message and does not open login
 test('failed selected broker health leaves login closed and reports the exact message', async () => {
   const opened: string[] = [];
   const unavailableMessages: string[] = [];
@@ -126,6 +141,7 @@ test('failed selected broker health leaves login closed and reports the exact me
   assert.equal(gate.isPending(), false);
 });
 
+// Check that a healthy server invokes the available callback once for the selected URL
 test('successful selected broker health opens the exact selected row once', async () => {
   const probedServerUrls: string[] = [];
   const openedServerUrls: string[] = [];
@@ -146,6 +162,7 @@ test('successful selected broker health opens the exact selected row once', asyn
   assert.deepEqual(openedServerUrls, [selectedServerUrl]);
 });
 
+// Check that a second tap while a health probe is still running is ignored so login only opens once
 test('double taps cannot start a second health probe or open login twice', async () => {
   let finishProbe!: (available: boolean) => void;
   let probeCount = 0;

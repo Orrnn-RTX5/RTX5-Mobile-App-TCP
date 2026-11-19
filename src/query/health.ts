@@ -8,9 +8,6 @@
 //   while the screen is focused and active.
 // ============================================================================
 
-/**
- * Core module: health.ts
- */
 
 // Import TanStack Query's `useQuery` hook.
 import { useQuery } from '@tanstack/react-query';

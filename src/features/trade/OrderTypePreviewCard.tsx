@@ -1,3 +1,28 @@
+// =============================================================================
+// FILE: src/features/trade/OrderTypePreviewCard.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Displays a compact interactive SVG "Live Market Graph" card on the Order
+// Ticket showing recent Bid, Ask, and Mid price lines plus current ASK/BID
+// price badges on the right axis. When a pending order type (Limit, Stop, or
+// Stop Limit) is selected, it also draws a dashed Trigger price line that the
+// user can drag up and down with their finger to pick the pending entry price.
+//
+// HOW IT WORKS:
+// - Uses `buildOrderTicketPreviewSeries` to turn recent candles + live Bid/Ask
+//   into a smooth line series, then scales all visible prices into SVG X/Y
+//   coordinates.
+// - Attaches a React Native `PanResponder` overlay (`dragLayer`) only for
+//   pending orders so vertical finger drags convert touch Y coordinates back
+//   into tick-rounded prices via `onPendingEntryPriceChange`.
+//
+// WORDS USED:
+// - Trigger price: The target market price at which a pending order activates.
+// - Mid price: The midpoint halfway between Bid and Ask `(bid + ask) / 2`.
+// - PanResponder: React Native touch-gesture recognizer used here to drag the
+//   horizontal trigger price line smoothly up and down.
+// =============================================================================
+
 import { formatBackendPrice } from '../../utils/backendPrice';
 import { useCallback, useMemo, useState } from 'react';
 import { LayoutChangeEvent, PanResponder, StyleSheet, Text, View } from 'react-native';
@@ -26,6 +51,7 @@ import {
   roundOrderTicketPrice,
 } from './orderTicketPreviewUtils';
 
+// Fixed layout geometry for the mini SVG canvas, right price axis, and draggable trigger pill.
 const CHART_HEIGHT = 166;
 const RIGHT_AXIS_WIDTH = 88;
 const HORIZONTAL_PADDING = 6;
@@ -33,6 +59,7 @@ const VERTICAL_PADDING = 14;
 const TRIGGER_PILL_WIDTH = 96;
 const TRIGGER_PILL_HEIGHT = 28;
 
+// Props supplied by the Order Ticket to render the live price preview and handle trigger drags.
 type OrderTypePreviewCardProps = {
   symbol: string;
   candles: CandleParams[];
@@ -46,6 +73,7 @@ type OrderTypePreviewCardProps = {
   isDark: boolean;
 };
 
+// Interactive mini SVG chart displaying live Bid/Ask/Mid lines and a draggable pending trigger line.
 export function OrderTypePreviewCard({
   symbol,
   candles,
@@ -60,16 +88,19 @@ export function OrderTypePreviewCard({
 }: OrderTypePreviewCardProps) {
   const [layoutWidth, setLayoutWidth] = useState(0);
 
+  // Convert recent candles + live Bid/Ask into a fixed-length series for the preview lines.
   const previewPoints = useMemo(
     () => buildOrderTicketPreviewSeries({ candles, bid, ask }),
     [ask, bid, candles],
   );
 
+  // Determine how many decimal places to display for spread and tick-snapped trigger prices.
   const decimals = useMemo(
     () => resolveOrderTicketPriceDecimals(tickSize, bid, ask),
     [ask, bid, tickSize],
   );
 
+  // Resolve order direction and the active pending trigger price (falling back to live Ask/Bid).
   const isPendingOrder = isPendingChartOrderType(orderType);
   const orderSide = getChartOrderSide(orderType);
   const triggerColor = orderSide === 'buy' ? T.trading.buy.primary : T.trading.sell.primary;
@@ -81,6 +112,7 @@ export function OrderTypePreviewCard({
     ? pendingEntryPrice
     : roundOrderTicketPrice(fallbackTriggerPrice, tickSize, decimals);
 
+  // Gather every positive price shown on the chart so vertical scaling always frames them cleanly.
   const visibleLevels = useMemo(() => {
     const values = [
       bid,
@@ -95,6 +127,7 @@ export function OrderTypePreviewCard({
     return values.filter((value) => Number.isFinite(value) && value > 0);
   }, [ask, bid, isPendingOrder, previewPoints, resolvedTriggerPrice]);
 
+  // Add breathing room above and below the visible price range so lines never hug the canvas border.
   const range = useMemo(() => {
     const minPrice = visibleLevels.length > 0 ? Math.min(...visibleLevels) : Math.min(bid, ask, 0);
     const maxPrice = visibleLevels.length > 0 ? Math.max(...visibleLevels) : Math.max(bid, ask, 0);
@@ -107,6 +140,7 @@ export function OrderTypePreviewCard({
     };
   }, [ask, bid, tickSize, visibleLevels]);
 
+  // Memoize theme styles and precompute drawable canvas coordinates.
   const styles = useMemo(() => makeStyles(T, isDark), [T, isDark]);
   const drawableWidth = Math.max(layoutWidth - RIGHT_AXIS_WIDTH - HORIZONTAL_PADDING * 2, 0);
   const chartRightX = HORIZONTAL_PADDING + drawableWidth;
@@ -114,11 +148,13 @@ export function OrderTypePreviewCard({
   const chartTopY = VERTICAL_PADDING;
   const rangeSpan = Math.max(range.max - range.min, 0.0001);
 
+  // Maps a price value into a vertical SVG pixel position (higher prices sit near chartTopY).
   const yPos = (value: number) => {
     const progress = (value - range.min) / rangeSpan;
     return chartBottomY - progress * (chartBottomY - chartTopY);
   };
 
+  // Maps a sample index into a horizontal SVG pixel position across the plot area.
   const xPos = (index: number, total: number) => {
     if (total <= 1) {
       return HORIZONTAL_PADDING;
@@ -127,9 +163,11 @@ export function OrderTypePreviewCard({
     return HORIZONTAL_PADDING + (index / (total - 1)) * drawableWidth;
   };
 
+  // Builds an SVG polyline path ("M x y L x y ...") from an array of prices.
   const buildPath = (values: number[]) =>
     values.map((value, index) => `${index === 0 ? 'M' : 'L'} ${xPos(index, values.length)} ${yPos(value)}`).join(' ');
 
+  // Closes a line path down to the bottom edge to create the gradient-filled area beneath Mid.
   const buildAreaPath = (linePath: string, total: number) => {
     if (!linePath) {
       return '';
@@ -138,6 +176,7 @@ export function OrderTypePreviewCard({
     return `${linePath} L ${xPos(total - 1, total)} ${chartBottomY} L ${xPos(0, total)} ${chartBottomY} Z`;
   };
 
+  // Compute SVG paths and trigger pill placement for the current render.
   const midpointSeries = previewPoints.map((point) => (point.bid + point.ask) / 2);
   const bidPath = layoutWidth > 0 ? buildPath(previewPoints.map((point) => point.bid)) : '';
   const askPath = layoutWidth > 0 ? buildPath(previewPoints.map((point) => point.ask)) : '';
@@ -158,10 +197,12 @@ export function OrderTypePreviewCard({
     ? 'Drag the dotted trigger line up or down to set the pending price on the live graph.'
     : 'Live bid and ask data update this same graph on every order-type tab.';
 
+  // Captures the measured card width so the SVG scales to fill the container.
   const handleLayout = (event: LayoutChangeEvent) => {
     setLayoutWidth(event.nativeEvent.layout.width);
   };
 
+  // Converts a vertical touch coordinate inside the chart back into a tick-rounded pending price.
   const applyPendingEntryFromTouchY = useCallback(
     (touchY: number) => {
       if (!isPendingOrder || !onPendingEntryPriceChange || layoutWidth <= 0) {
@@ -190,6 +231,7 @@ export function OrderTypePreviewCard({
     ],
   );
 
+  // Captures vertical finger drags over the chart when a pending order type is active.
   const pendingLinePanResponder = useMemo(
     () =>
       PanResponder.create({
@@ -205,6 +247,11 @@ export function OrderTypePreviewCard({
     [applyPendingEntryFromTouchY, isPendingOrder, layoutWidth],
   );
 
+  // Render the preview card:
+  // 1. Header with symbol, spread readout, and LIVE / DRAG PRICE badge
+  // 2. Color legend row (Bid, Ask, Mid, plus Trigger when placing a pending order)
+  // 3. SVG chart (dashed grid, gradient Mid fill, Bid/Ask lines, draggable trigger line, ASK/BID tags)
+  // 4. Invisible drag overlay (pending orders only) and helper footer text
   return (
     <View style={styles.card} onLayout={handleLayout}>
       <View style={styles.headerRow}>
@@ -344,6 +391,7 @@ export function OrderTypePreviewCard({
   );
 }
 
+// Small colored dot + text label used in the chart legend row.
 function Legend({
   swatch,
   label,
@@ -361,6 +409,7 @@ function Legend({
   );
 }
 
+// Builds theme-aware styles for the live preview card and legend.
 function makeStyles(T: ThemeColors, isDark: boolean) {
   return StyleSheet.create({
     card: {

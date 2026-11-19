@@ -1,3 +1,21 @@
+// =============================================================================
+// FILE: src/features/settings/BrokersScreen/brokerDirectoryHealth.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Checks whether a broker's market-data feed is currently healthy so each row
+// on the Brokers screen can display a simple status badge ("Market data
+// available", "Prices delayed", "Provider unavailable", or "Market data status
+// unavailable").
+//
+// HOW IT WORKS:
+// - probeBrokerDirectoryHealth sends a timed GET request (3s timeout) to the
+//   broker's `/ws/feed/status` endpoint.
+// - classifyBrokerDirectoryHealth translates the JSON payload verdict into a
+//   frozen status object with a plain-English label.
+// - Refresh (30s) and expiration (45s) timers ensure stale green badges never
+//   linger on screen if the network stalls.
+// =============================================================================
+
 import { timedFetch } from '../../../utils/apiLatency';
 import { normalizeFeedStatusVerdict } from '../../../market/feedHealthProbe';
 

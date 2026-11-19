@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: tests/chart-webview/chart-warm-context-activation.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Source-contract tests for instant loader-free switching back to recently
+//   viewed chart symbols/timeframes (warm WebView context activation). Checks
+//   bounded LRU tracking, exact activation handshakes, retry script retention,
+//   terminal error states after failed recovery, and context-scoped overlays.
+// ============================================================================
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -8,6 +19,7 @@ import {
 
 const source = readChartScreenSource();
 
+// Checks that painted symbol/timeframe contexts are cached in a 16-entry LRU scoped to WebView generation and visual shell
 test('painted chart contexts are tracked in a generation and visual-shell scoped LRU', () => {
   assertSourceContains(
     source,
@@ -34,6 +46,7 @@ test('painted chart contexts are tracked in a generation and visual-shell scoped
   );
 });
 
+// Checks that revisiting a warm symbol activates the cached WebView surface before committing the symbol preference
 test('a warm symbol is activated before its exact same-turn preference commit', () => {
   assertSourceContains(
     source,
@@ -60,6 +73,7 @@ test('a warm symbol is activated before its exact same-turn preference commit', 
   );
 });
 
+// Checks that only an exact matching CHART_CONTEXT_ACTIVATED hit keeps the WebView visible without a spinner
 test('only the exact activation reply grants loader-free visible ownership', () => {
   assertSourceContains(
     source,
@@ -80,6 +94,7 @@ test('only the exact activation reply grants loader-free visible ownership', () 
   );
 });
 
+// Checks that pending full-series replacements keep their exact replay script so watchdog retries re-execute idempotently
 test('usable full replacements retain and replay their complete idempotent transaction', () => {
   assertSourceContains(
     source,
@@ -118,6 +133,7 @@ test('usable full replacements retain and replay their complete idempotent trans
   );
 });
 
+// Checks that exhausting all remount attempts surfaces a clear chart error instead of spinning forever
 test('terminal paint recovery ends in an explicit error instead of an infinite spinner', () => {
   assertSourceContains(
     source,
@@ -132,6 +148,7 @@ test('terminal paint recovery ends in an explicit error instead of an infinite s
   );
 });
 
+// Checks that outgoing symbol replacements defer while a warm activation is in flight and replay if activation cancels
 test('outgoing full replacements cannot overtake a pending warm activation', () => {
   assertSourceContains(
     source,
@@ -157,6 +174,7 @@ test('outgoing full replacements cannot overtake a pending warm activation', () 
   );
 });
 
+// Checks that an exact history-backed CHART_READY resets the paint-stall recovery counter back to zero
 test('an exact usable CHART_READY resets the bounded paint-stall budget', () => {
   assertSourceContains(
     source,
@@ -165,6 +183,7 @@ test('an exact usable CHART_READY resets the bounded paint-stall budget', () => 
   );
 });
 
+// Checks that all native overlay update bridge calls tag their payload with the current chart data context
 test('native overlay bridge writes carry their exact chart context', () => {
   const contextScopedOverlayCalls = [
     ...source.matchAll(

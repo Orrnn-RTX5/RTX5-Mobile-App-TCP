@@ -1,3 +1,22 @@
+// =============================================================================
+// FILE: src/features/trade/OrderTicketLaunchShell.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Renders the lightweight, non-interactive look-alike skeleton of the New Order
+// ticket screen shown for a split second while the full interactive Order
+// Ticket route mounts. This makes tapping Buy/Sell/New Order feel instant.
+//
+// HOW IT WORKS:
+// - Reads already-cached live Bid/Ask/Spread from `useLiveQuoteSnapshot` (doing
+//   zero extra network fetches) and pre-fills the user's default lot volume from
+//   `useUserPreferences`.
+// - Freezes theme lookups when `active={false}` and caches static dark/light
+//   `StyleSheet` objects at module scope so toggling app themes or idle renders
+//   cost almost nothing.
+// - Only the Back button is interactive here; as soon as the real Order Ticket
+//   screen mounts, this shell is hidden.
+// =============================================================================
+
 import { Ionicons } from '@expo/vector-icons';
 import { memo, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
@@ -13,6 +32,7 @@ import { formatBackendPrice } from '../../utils/backendPrice';
 import { hasDisplayableLiveQuotePrice } from '../quotes/liveQuoteSnapshot';
 import { useLiveQuoteSnapshot } from '../quotes/useLiveQuotes';
 
+// Props controlling which symbol to display, Back handling, and whether live ticks repaint.
 type OrderTicketLaunchShellProps = Readonly<{
   symbol: string;
   onBack: () => void;
@@ -32,6 +52,7 @@ export const OrderTicketLaunchShell = memo(function OrderTicketLaunchShell({
   backLatencyLabel = 'orderTicket.shell.back',
   active = false,
 }: OrderTicketLaunchShellProps) {
+  // Normalize the incoming symbol name and read safe-area insets for header/bottom spacing.
   const normalizedSymbol = normalizeSymbol(symbol || 'EURUSD');
   const insets = useSafeAreaInsets();
 
@@ -39,14 +60,20 @@ export const OrderTicketLaunchShell = memo(function OrderTicketLaunchShell({
   const T = useTheme({ active });
   const { t } = useTranslation();
   const isDark = useIsDarkTheme({ active });
+
+  // Pre-fill the lot volume label from the user's saved default trade volume preference.
   const tradeVolume = useUserPreferences((s) => s.tradeVolume);
   const resolvedVolume = tradeVolume > 0 ? tradeVolume : 0.01;
   const volumeLabel = resolvedVolume.toFixed(2);
+
+  // Look up the cached dark/light stylesheet without rebuilding styles on every render.
   const styles = useMemo(() => makeStyles(T, isDark), [T, isDark]);
   const sellColor = T.trading.sell.primary;
   const buyColor = T.trading.buy.primary;
   const sellBackground = isDark ? 'rgba(255,59,48,0.08)' : 'rgba(220,38,38,0.06)';
   const buyBackground = isDark ? 'rgba(52,125,255,0.14)' : 'rgba(37,99,235,0.08)';
+
+  // Read cached Bid/Ask/Spread prices without triggering any extra network requests.
   const liveQuote = useLiveQuoteSnapshot(normalizedSymbol, active);
   const displayable = hasDisplayableLiveQuotePrice(liveQuote);
   const bidText = displayable && typeof liveQuote?.bid === 'number'
@@ -61,6 +88,10 @@ export const OrderTicketLaunchShell = memo(function OrderTicketLaunchShell({
     ? parseFloat(Number(liveQuote.spread).toFixed(1)).toString()
     : '--';
 
+  // Render the look-alike Order Ticket layout so the handoff to the real ticket looks seamless:
+  // 1. Header with interactive Back button and symbol name
+  // 2. Live SELL (Bid) / Spread / BUY (Ask) price banner
+  // 3. Non-interactive placeholders matching Order Type, Volume, SL/TP, Execution Graph, Metrics, and SELL/BUY CTAs
   return (
     <View
       style={[styles.root, { paddingBottom: insets.bottom }]}
@@ -201,6 +232,7 @@ export const OrderTicketLaunchShell = memo(function OrderTicketLaunchShell({
   );
 });
 
+// Creates the StyleSheet for the Order Ticket launch skeleton using the active theme palette.
 function createOrderTicketShellStyles(T: ThemeColors, isDark: boolean) {
   const elevated = T.glass1;
 
@@ -530,9 +562,11 @@ function createOrderTicketShellStyles(T: ThemeColors, isDark: boolean) {
   });
 }
 
+// Pre-built dark and light stylesheets reused across mounts to keep shell creation near-zero cost.
 const DARK_ORDER_TICKET_SHELL_STYLES = createOrderTicketShellStyles(GDark, true);
 const LIGHT_ORDER_TICKET_SHELL_STYLES = createOrderTicketShellStyles(GLight, false);
 
+// Returns a pre-cached stylesheet for the standard dark/light themes, or builds one for custom themes.
 function makeStyles(T: ThemeColors, isDark: boolean) {
   if (T === GDark && isDark) return DARK_ORDER_TICKET_SHELL_STYLES;
   if (T === GLight && !isDark) return LIGHT_ORDER_TICKET_SHELL_STYLES;

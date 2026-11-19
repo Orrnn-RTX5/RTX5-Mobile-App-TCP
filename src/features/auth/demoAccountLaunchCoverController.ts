@@ -1,3 +1,22 @@
+// =============================================================================
+// FILE: src/features/auth/demoAccountLaunchCoverController.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Manages the visibility of the pre-built `DemoAccountLaunchCover` outside of
+// React state so tapping "New Account" can reveal the cover instantaneously on
+// the very same touch event without waiting for a React re-render.
+//
+// HOW IT WORKS:
+// - `DemoAccountLaunchCover` registers a callback (`registerVisualApplier`) that
+//   flips native opacity/pointerEvents directly.
+// - Calling `show()` reveals the cover and starts a 2-second failsafe timer so
+//   a failed modal can never leave a stuck cover blocking touches.
+// - Once the real modal reports it is shown, `releaseAfterPresented()` waits 2
+//   visual frames (so the modal is fully painted) and then hides the cover.
+// - Stores the singleton controller on `globalThis` so Expo Fast Refresh during
+//   development keeps the same instance instead of losing the registered layer.
+// =============================================================================
+
 import { scheduleAfterVisualFrames } from '../../utils/afterVisualFrame';
 
 /**
@@ -29,6 +48,8 @@ export const DEMO_ACCOUNT_LAUNCH_COVER_FAILSAFE_MS = 2000;
 const DEMO_ACCOUNT_LAUNCH_COVER_RELEASE_FRAMES = 2;
 const DEMO_ACCOUNT_LAUNCH_COVER_CONTROLLER_VERSION = 1;
 
+// Factory that creates an isolated launch-cover controller instance (also used
+// directly by unit tests and reused internally by the Login launch cover).
 export function createDemoAccountLaunchCoverController(
   failsafeMs = DEMO_ACCOUNT_LAUNCH_COVER_FAILSAFE_MS,
 ): DemoAccountLaunchCoverController {
@@ -130,6 +151,7 @@ export const demoAccountLaunchCoverController =
 controllerGlobal.__rtx5DemoAccountLaunchCoverController = demoAccountLaunchCoverController;
 controllerGlobal.__rtx5DemoAccountLaunchCoverControllerVersion = DEMO_ACCOUNT_LAUNCH_COVER_CONTROLLER_VERSION;
 
+// Convenience wrappers around the shared app-wide Demo launch cover controller.
 export function showDemoAccountLaunchCover() {
   return demoAccountLaunchCoverController.show();
 }

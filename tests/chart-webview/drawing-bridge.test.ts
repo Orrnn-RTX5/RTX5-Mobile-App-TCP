@@ -1,3 +1,14 @@
+// ============================================================================
+// FILE: tests/chart-webview/drawing-bridge.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Source-contract tests for the chart Drawing Tools bridge between React
+//   Native and the WebView (trend lines, Fibonacci, text notes, lock/hide).
+//   Checks exposed window APIs, clean manager teardown on re-init, drawing
+//   persistence/hydration, iOS touch ordering, and WKWebView pointer events.
+// ============================================================================
+
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -12,6 +23,7 @@ import {
 const source = readChartScreenSource();
 const readProjectSource = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
 
+// Checks that all expected drawing-tool control functions remain attached to the WebView window object
 test('required drawing bridge functions remain exposed on window', () => {
   [
     'setDrawingTool',
@@ -28,6 +40,7 @@ test('required drawing bridge functions remain exposed on window', () => {
   });
 });
 
+// Checks that _doInitChart removes any prior DrawingToolsManager before creating a fresh instance for the new series
 test('drawing manager is recreated on chart init and removed before re-init', () => {
   const body = extractFunctionBody(source, '_doInitChart');
 
@@ -35,6 +48,7 @@ test('drawing manager is recreated on chart init and removed before re-init', ()
   assertSourceContains(body, /new window\.DrawingToolsManager\(chart, series\)/, 'drawing manager must be recreated for the current series');
 });
 
+// Checks that saved drawings replay into the WebView only after focus, hydration, and canvas readiness, keyed by ready epoch
 test('native drawing sync restores serialized drawings after chart ready epoch changes', () => {
   assertSourceContains(
     source,
@@ -55,6 +69,7 @@ test('native drawing sync restores serialized drawings after chart ready epoch c
   );
 });
 
+// Checks that DRAWINGS_CHANGED messages sanitize records, guard against accidental empty wipes, and persist changed signatures
 test('DRAWINGS_CHANGED sanitizes payload and persists only when signature changes', () => {
   assertSourceContains(
     source,
@@ -63,6 +78,7 @@ test('DRAWINGS_CHANGED sanitizes payload and persists only when signature change
   );
 });
 
+// Checks that lock-all, hide-all, and stay-in-drawing flags bridge only once WebView and canvas are ready
 test('drawing lock hide and sticky state are pushed after WebView chart is ready', () => {
   assertSourceContains(
     source,
@@ -71,6 +87,7 @@ test('drawing lock hide and sticky state are pushed after WebView chart is ready
   );
 });
 
+// Checks that opening Drawing Tools closes chart overlays first, uses press-in triggers on iOS, and avoids accidental scroll triggers
 test('drawing tools open path is resilient to iOS chart overlay touch ordering', () => {
   const drawingFeatureSource = readProjectSource('src/features/chart/components/ChartDrawingToolsFeature.tsx');
   const drawingToolsSource = readProjectSource('src/features/chart/drawingTools/index.ts');
@@ -140,6 +157,7 @@ test('drawing tools open path is resilient to iOS chart overlay touch ordering',
   );
 });
 
+// Checks that the WebView drawing manager adapts PointerEvent streams on iOS WKWebView and suppresses the tap radial menu
 test('drawing WebView touch bridge supports iOS pointer events', () => {
   const enhancedDrawingSource = readProjectSource('src/features/chart/plugins/enhancedDrawingToolsString.ts');
 

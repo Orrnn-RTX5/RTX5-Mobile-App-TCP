@@ -1,3 +1,21 @@
+// =============================================================================
+// FILE: src/features/settings/shakeToReport/ShakeToReportBugHost.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Root-level host that powers "Shake to Report a Bug" across the whole mobile
+// app (iOS and Android). When a user shakes their phone while the app is open
+// (and they are not already on the Bug Report screen), this host captures the
+// current screen's diagnostic context, dismisses the keyboard, and opens
+// BugReportScreen inside a full-screen modal.
+//
+// HOW IT WORKS:
+// - Connects ReanimatedShakeMotionSensor (hardware accelerometer) ->
+//   createReanimatedShakeSensorBridge -> subscribeToShake (foreground-only
+//   lifecycle + 3-second cooldown + 3-impulse shake detector).
+// - Only mounts the hardware sensor component while `sensorGeneration > 0` so
+//   no battery is used when the app is in the background.
+// =============================================================================
+
 import { usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -13,6 +31,7 @@ import { subscribeToShake } from './shakeSubscription';
 import { createReanimatedShakeSensorBridge } from './reanimatedShakeSensorBridge';
 import { ReanimatedShakeMotionSensor } from './ReanimatedShakeMotionSensor';
 
+// Global host mounted near the app root that listens for phone shakes and opens the Bug Report overlay.
 export function ShakeToReportBugHost() {
   const T = useTheme();
   const pathname = usePathname();
@@ -20,11 +39,14 @@ export function ShakeToReportBugHost() {
   pathnameRef.current = pathname;
   const openRef = useRef(false);
   const [visible, setVisible] = useState(false);
+
+  // Create one sensor bridge instance and track its active generation so hardware polling stops in background.
   const sensorBridge = useMemo(createReanimatedShakeSensorBridge, []);
   const sensorGeneration = useSyncExternalStore(
     sensorBridge.subscribeActivity, sensorBridge.getSnapshot, sensorBridge.getSnapshot,
   );
 
+  // Wire up foreground-only shake detection on iOS and Android, blocking duplicate openings on Bug Report routes.
   useEffect(() => {
     if (Platform.OS !== 'android' && Platform.OS !== 'ios') return;
 
@@ -47,6 +69,7 @@ export function ShakeToReportBugHost() {
     });
   }, [sensorBridge]);
 
+  // Closes the Bug Report overlay and unlocks future shake triggers.
   const close = useCallback(() => {
     setVisible(false);
     openRef.current = false;
@@ -54,6 +77,7 @@ export function ShakeToReportBugHost() {
 
   return (
     <>
+      {/* Mount the native motion sensor only while the bridge has an active foreground listener */}
       {sensorGeneration > 0 && (Platform.OS === 'android' || Platform.OS === 'ios') ? (
         <ReanimatedShakeMotionSensor
           key={sensorGeneration}
@@ -61,6 +85,8 @@ export function ShakeToReportBugHost() {
           onSample={sensorBridge.emit}
         />
       ) : null}
+
+      {/* Full-screen Bug Report popup presented above whichever app screen the user shook from */}
       <Modal
         {...OVERLAY_MODAL_PROPS}
         visible={visible}
@@ -75,6 +101,7 @@ export function ShakeToReportBugHost() {
   );
 }
 
+// Wraps BugReportScreen with fresh safe-area insets and matching status-bar contrast inside the overlay.
 function ShakeBugReportPage({ onClose }: { onClose: () => void }) {
   const insets = useSafeAreaInsets();
   const dark = useIsDarkTheme();

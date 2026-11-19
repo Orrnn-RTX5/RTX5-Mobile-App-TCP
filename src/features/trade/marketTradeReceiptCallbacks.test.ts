@@ -1,8 +1,21 @@
+// ============================================================================
+// FILE: src/features/trade/marketTradeReceiptCallbacks.test.ts
+// ============================================================================
+//
+// WHAT THIS FILE TESTS (in simple words):
+//   Unit tests for wiring market-order API responses into the floating trade
+//   receipt stack. Verifies out-of-order concurrent fills keep exact order and
+//   ignore duplicates, cleared or switched sessions never resurrect old popups,
+//   and missing fill evidence or network errors show "unconfirmed" rather than
+//   falsely displaying a completed fill.
+// ============================================================================
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createChartTradeReceiptStackController } from '../chart/components/chartTradeReceiptStackController';
 import { createMarketTradeReceiptCallbacks } from './marketTradeReceiptCallbacks';
 
+// Verify 10 concurrent trades resolving out of order match their exact tickets/prices and ignore duplicate callbacks
 test('ten concurrent mixed trades retain ten ordered popups when responses arrive out of order', () => {
   const controller = createChartTradeReceiptStackController({ terminalDismissMs: 0 });
   const callbacks = Array.from({ length: 10 }, (_, i) => createMarketTradeReceiptCallbacks(controller, {
@@ -27,6 +40,7 @@ test('ten concurrent mixed trades retain ten ordered popups when responses arriv
   });
 });
 
+// Verify clearing the receipt stack or switching sessions prevents delayed responses from reappearing
 test('account switch or cleared screen cannot resurrect old trade receipts', () => {
   for (const clear of [true, false]) {
     const controller = createChartTradeReceiptStackController({ terminalDismissMs: 0 });
@@ -42,6 +56,7 @@ test('account switch or cleared screen cannot resurrect old trade receipts', () 
   }
 });
 
+// Verify accepted responses lacking ticket/price evidence and network failures both mark the receipt unconfirmed
 test('missing execution evidence and transport uncertainty never show a completed trade', () => {
   const controller = createChartTradeReceiptStackController({ terminalDismissMs: 0 });
   const accepted = createMarketTradeReceiptCallbacks(controller,

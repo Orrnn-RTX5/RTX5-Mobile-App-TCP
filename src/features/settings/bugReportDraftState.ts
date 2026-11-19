@@ -1,3 +1,13 @@
+// =============================================================================
+// FILE: src/features/settings/bugReportDraftState.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Stores in-progress bug report drafts in memory (keyed by account session
+// scope so drafts survive navigating to Login and back without mixing accounts)
+// and provides `createBugReportSubmissionGate`, a simple busy-lock that prevents
+// tapping Submit twice while a report is already uploading.
+// =============================================================================
+
 import type { BugReportDraft } from '../../api/bugReports';
 
 // Process-memory drafts survive login recovery; account scope never leaves the device.

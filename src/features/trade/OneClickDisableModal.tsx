@@ -12,6 +12,7 @@ import { FastPressable } from '../../ui/components/FastPressable';
 import { OVERLAY_MODAL_PROPS } from '../../ui/overlayModalProps';
 import type { OneClickDisableAlertButton } from './oneClickDisableConfirmation';
 
+// Structured prompt data needed to display the confirmation dialog.
 export type OneClickDisablePromptState = Readonly<{
   title: string;
   message: string;
@@ -21,6 +22,7 @@ export type OneClickDisablePromptState = Readonly<{
   onConfirm?: () => void;
 }>;
 
+// Normalizes the title, message, and two button descriptors into a dialog prompt object.
 /**
  * Converts the `requestOneClickPreferenceChange` alert payload into modal state.
  */
@@ -42,6 +44,7 @@ export function createOneClickDisablePromptState(
   };
 }
 
+// Props accepted by the confirmation popup component.
 export type OneClickDisableModalProps = Readonly<{
   prompt: OneClickDisablePromptState | null;
   isDark: boolean;
@@ -56,22 +59,26 @@ export const OneClickDisableModal = memo(function OneClickDisableModal({
   isDark,
   onClose,
 }: OneClickDisableModalProps) {
+  // Render nothing while there is no active confirmation request.
   if (!prompt) {
     return null;
   }
 
+  // Close the dialog first, then invoke any cancel callback so state updates feel instant.
   const handleCancel = () => {
     const cancelCallback = prompt.onCancel;
     onClose();
     cancelCallback?.();
   };
 
+  // Close the dialog first, then commit the disable action so the switch turns off cleanly.
   const handleConfirm = () => {
     const confirmCallback = prompt.onConfirm;
     onClose();
     confirmCallback?.();
   };
 
+  // Pick high-contrast dark or light colors for the backdrop, dialog card, dividers, and labels.
   const overlayBg = isDark ? 'rgba(0, 0, 0, 0.55)' : 'rgba(0, 0, 0, 0.35)';
   const cardBg = isDark ? '#242426' : '#FFFFFF';
   const dividerColor = isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(0, 0, 0, 0.12)';
@@ -81,6 +88,7 @@ export const OneClickDisableModal = memo(function OneClickDisableModal({
   const cancelColor = isDark ? '#E4E4E7' : '#374151';
   const confirmColor = isDark ? '#3B82F6' : '#2563EB';
 
+  // Render centered translucent overlay with tap-outside dismiss and Cancel / Confirm action bar.
   return (
     <Modal
       {...OVERLAY_MODAL_PROPS}
@@ -162,6 +170,7 @@ export const OneClickDisableModal = memo(function OneClickDisableModal({
   );
 });
 
+// Static layout styles for the centered overlay card and two-button footer.
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,

@@ -1,3 +1,38 @@
+// =============================================================================
+// FILE: src/features/auth/GuestFlowHost.tsx
+//
+// WHAT THIS FILE DOES (in simple words):
+// Acts as the central "brain" and modal host for guest browsing, broker
+// selection, signing in, and creating a demo account. It sits near the root of
+// the app and owns one shared full-screen `Modal` that switches cleanly between
+// the broker picker, the "Trading Account Required" choice sheet, the Login
+// form, and the Demo Account signup form — plus the two pre-built instant
+// launch covers (`DemoAccountLaunchCover` and `LoginAccountLaunchCover`).
+//
+// KEY RESPONSIBILITIES:
+// 1. Startup guest broker: Automatically connects guests to a working public
+//    broker feed on launch so live Quotes and Charts work right away, and falls
+//    back to another broker if a guest feed fails.
+// 2. Broker configuration: Fetches public broker settings (and demo group
+//    defaults like leverage, currency, and starting balance on local TCP setups).
+// 3. Authentication & session commit: Submits login or demo registration
+//    requests, handles rate-limit retry countdowns, saves passwords if the user
+//    opted in, commits the authenticated broker session, and triggers app
+//    hydration (loading account details, trading policies, and allowed symbols).
+// 4. Trade intent handoff: If a guest tapped Buy/Sell before signing in, opens
+//    a pre-filled order ticket for review once login and hydration succeed.
+//
+// WORDS USED:
+// - Public broker context: The currently selected broker's public server URLs
+//   used for unauthenticated (guest) market quotes and auth endpoints.
+// - Hydration (`bootstrapApp`): Fetching the user's account profile, balances,
+//   trading rules, and allowed symbols from the server right after signing in.
+// - Cache namespace (`cacheNamespace`): A unique key identifying a specific
+//   broker + account session so cached data never mixes across accounts.
+// - Launch cover: A pre-rendered, display-only snapshot shown for a split
+//   second while the real native Modal mounts on top.
+// =============================================================================
+
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Keyboard, Modal } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -53,10 +88,14 @@ function releaseLaunchCoversAfterPresented() {
   releaseLoginAccountLaunchCoverAfterPresented();
 }
 
+// Main root host component that coordinates guest broker selection, login,
+// demo signup, and the shared full-screen authentication dialog.
 export function GuestFlowHost() {
   const T = useTheme();
   const pathname = usePathname();
   const previousPath = useRef(pathname);
+
+  // Subscribe to shared auth flow state, active public broker endpoints, and broker directory.
   const flow = useSyncExternalStore(subscribeAuthFlow, getAuthFlowState, getAuthFlowState);
   const context = useSyncExternalStore(subscribePublicBrokerContext, getPublicBrokerContext, getPublicBrokerContext);
   const brokerId = useUserPreferences(state => state.brokerId);
@@ -64,6 +103,9 @@ export function GuestFlowHost() {
   const directory = useBrokerDirectory();
   const demoBrokerOptions = useMemo(() => getDemoBrokerOptions(directory.data), [directory.data]);
   const selectedDemoBroker = demoBrokerOptions.find(broker => broker.brokerId === flow.context?.brokerId);
+
+  // Form inputs (backed by immediate refs for instant autofill), broker config,
+  // error messages, rate-limit retry timer, and broker-picker sheet visibility.
   const [name, setName, nameValue] = useImmediateField(''); const [identity, setIdentity, identityValue] = useImmediateField('');
   const [password, setPassword, passwordValue] = useImmediateField(''); const [confirmation, setConfirmation, confirmationValue] = useImmediateField('');
   const [investorPassword, setInvestorPassword, investorPasswordValue] = useImmediateField('');
@@ -84,11 +126,15 @@ export function GuestFlowHost() {
   if (flow.screen === 'choice') loginVariant.current = flow.variant ?? 'broker';
   else if (flow.screen === 'guest' || flow.screen === 'ready') loginVariant.current = 'login';
 
+  // Track the in-flight login attempt and any session commit started by this dialog.
   const authorization = useRef<BrokerSessionCommitAuthorization | null>(null);
   const committedNamespace = useRef<string | null>(null);
   const submitting = useRef<number | null>(null);
   const busy = flow.screen === 'submitting' || flow.screen === 'hydrating';
   const visible = !['guest', 'ready'].includes(flow.screen);
+
+  // Whenever the auth flow resets back to guest, wipe all sensitive form inputs
+  // and cancel any unfinished session commit authorization.
   useEffect(() => subscribeAuthFlow(() => {
     if (getAuthFlowState().screen !== 'guest') return;
     brokerPickerRequest.current += 1;
@@ -103,14 +149,18 @@ export function GuestFlowHost() {
     setRegisteredAccount(null);
   }), []);
 
+  // Clean up any pending authorization or open auth flow if the root host unmounts.
   useEffect(() => () => { brokerPickerRequest.current += 1; cancelBrokerSessionCommitAuthorization(authorization.current); dismissAuthFlow(); }, []);
+
+  // Close the broker picker on navigation and cancel abandoned login flows if
+  // the user navigates away to an unrelated screen.
   useEffect(() => {
     const previous = previousPath.current; previousPath.current = pathname;
     if (previous !== pathname) { brokerPickerRequest.current += 1; setBrokerPickerVisible(false); }
     if (completeDeferredAuthEntry(pathname)) return;
     if (previous === pathname || ['guest', 'ready'].includes(getAuthFlowState().screen)) return;
 
-    // Child entry effects can open the modal before this route effect runs.
+    // Child entry effects can open the dialog before this route effect runs.
     // Keep both steps of that owned handoff; unrelated navigation still cancels.
     if (retainAuthEntryHandoff(pathname)) return;
     const committed = committedNamespace.current;
@@ -118,6 +168,8 @@ export function GuestFlowHost() {
     if (committed && captureActiveBrokerSession()?.session.cacheNamespace === committed) void logoutBrokerSession();
   }, [pathname]);
 
+  // Reconcile the active public broker context against the latest broker directory,
+  // auto-selecting a working startup guest feed on initial launch if none is set.
   useEffect(() => {
     if (!directory.data) return;
     const activeSelection = captureActiveBrokerSession();
@@ -167,6 +219,8 @@ export function GuestFlowHost() {
     } catch (error) { setPublicBrokerContext(null); setLocalError(error instanceof Error ? error.message : 'Invalid broker configuration.'); }
   }, [directory.data, brokerId, context, isLoggedIn, visible, brokerPickerVisible]);
 
+  // Clear stale broker config and sensitive form inputs when switching to another broker
+  // (while keeping typed login credentials if the user stayed on the same login broker).
   const shouldFetchBrokerConfig = Boolean(context);
   useEffect(() => {
     const currentFlow = getAuthFlowState();
@@ -178,6 +232,8 @@ export function GuestFlowHost() {
     setLocalError('');
   }, [context]);
 
+  // Fetch the selected broker's public configuration (legal URLs, demo signup toggle,
+  // and default demo currency/leverage/balance — merging demo-groups on local TCP setups).
   useEffect(() => {
     if (!context || !shouldFetchBrokerConfig) return;
     const controller = new AbortController();
@@ -189,6 +245,8 @@ export function GuestFlowHost() {
       return () => controller.abort();
     }
 
+    // Local TCP gateways publish demo leverage/currency/balance under a separate
+    // demo-groups endpoint; fetch both endpoints together and merge the preferred demo group.
     void Promise.allSettled([
       publicBrokerFetch('/broker/config?broker_id=' + encodeURIComponent(context.brokerId), controller.signal)
         .then(response => { if (!response.ok) throw new Error(); return response.json(); })
@@ -230,6 +288,8 @@ export function GuestFlowHost() {
     return () => controller.abort();
   }, [context, shouldFetchBrokerConfig]);
 
+  // For signed-out guests, fetch the public market catalog to seed the Quotes
+  // watchlist and Chart symbol with active pairs; fall back to another broker on failure.
   useEffect(() => {
     if (!context || isLoggedIn || visible) return;
     const controller = new AbortController();
@@ -237,6 +297,8 @@ export function GuestFlowHost() {
       if (!isPublicBrokerContextCurrent(context)) return;
       const preferences = useUserPreferences.getState();
       if (preferences.isLoggedIn) return;
+
+      // Prefer symbols that currently have live Bid or Ask prices over unquoted entries.
       const quotedSet = new Set(
         Array.isArray(catalog.quotes)
           ? catalog.quotes
@@ -259,6 +321,7 @@ export function GuestFlowHost() {
       const saved = preferences.quoteSymbols.filter(symbol => candidatePool.includes(symbol));
       preferences.setQuoteSymbols(saved.length ? saved : prioritizedPool.slice(0, 6)); preferences.setHasSetInitialSymbols(true);
     }).catch(() => {
+      // Mark this broker's guest feed as failed and automatically try the next fallback broker.
       if (controller.signal.aborted || !isPublicBrokerContextCurrent(context) || useUserPreferences.getState().isLoggedIn) return;
       failedGuestBrokersRef.current.add(context.brokerId.trim().toLowerCase());
       const fallback = directory.data ? resolveStartupGuestBroker(directory.data.selectableServers, failedGuestBrokersRef.current) : null;
@@ -270,12 +333,15 @@ export function GuestFlowHost() {
     return () => controller.abort();
   }, [context, directory.data, isLoggedIn, visible]);
 
+  // Run the once-per-second retry countdown while the auth dialog is showing a rate limit.
   useEffect(() => {
     if (!retryAt || !visible) return;
     return scheduleAuthRetryCountdown(retryAt, setNow);
   }, [retryAt, visible]);
 
   const demoAllowed = isDemoRegistrationEnabled(config);
+
+  // Dismiss the auth dialog, clear password inputs, and roll back any incomplete session.
   const close = () => {
     const committed = committedNamespace.current;
     dismissAuthFlow(); setPassword(''); setConfirmation('');
@@ -289,6 +355,9 @@ export function GuestFlowHost() {
   };
 
   const submit = async () => {
+    // Submits either Login or Demo Registration, commits the authenticated session,
+    // hydrates account rules/symbols, and routes to Quotes or a pre-filled Order Ticket.
+    // Prevent duplicate submits, respect rate-limit cooldowns, and ensure demo signup is allowed.
     const currentFlow = getAuthFlowState();
     if (submitting.current || ['submitting', 'hydrating'].includes(currentFlow.screen) || retryAt > Date.now() && rateForm === currentFlow.form || ambiguous && currentFlow.form === 'demo' || !currentFlow.context || currentFlow.form === 'demo' && !demoAllowed) return;
     let body: string | Record<string, unknown>;
@@ -296,9 +365,11 @@ export function GuestFlowHost() {
       setLocalError('Choose an available broker from the broker list.'); return;
     }
 
+    // Build and validate the request payload using immediate input refs.
     try { body = currentFlow.form === 'demo' ? demoRegistrationBody({ name: nameValue.current, email: identityValue.current, investorPassword: investorPasswordValue.current, password: passwordValue.current, confirmation: confirmationValue.current }, currentFlow.context.brokerId) : loginRequestBody(identityValue.current, passwordValue.current, currentFlow.context.brokerId); }
     catch (error) { setLocalError((error as Error).message); return; }
 
+    // Transition the auth flow into "submitting" and lock a unique attempt token.
     const operation = beginAuthSubmission(); if (!operation) return;
     Keyboard.dismiss();
     const attempt = operation.state.attempt; const selected = operation.state.context!;
@@ -307,6 +378,7 @@ export function GuestFlowHost() {
     const submittedPassword = passwordValue.current; const submittedRemember = rememberValue.current;
     const authStartedAt = Date.now();
     try {
+      // 1) Authenticate with the broker's login or demo-registration endpoint.
       const session = await authenticateGuest(selected, operation.state.form === 'demo' ? 'register' : 'login', body, operation.signal);
       if (__DEV__) console.info('[AuthTiming] authentication response', Date.now() - authStartedAt);
       if (!isAuthAttemptCurrent(attempt)) return;
@@ -314,6 +386,8 @@ export function GuestFlowHost() {
       setAuthProgress(attempt, 'hydrating');
       let hydration: ReturnType<typeof bootstrapApp> | undefined;
       let didNavigate = false;
+
+      // 2) Commit the authenticated broker session into app state and kick off hydration.
       const capture = await commitBrokerSession({
         verifiedContext: selected,
         session: { ...selected.endpoints, accountLogin: session.accountLogin, investor: session.investor },
@@ -331,7 +405,7 @@ export function GuestFlowHost() {
 
           // Finish the ordinary login in this same activation turn. Waiting
           // for the coordinator Promise first permits a full intermediate
-          // authenticated render underneath the still-visible login modal.
+          // authenticated render underneath the still-visible login dialog.
           if (completeAuthenticatedLogin(attempt)) {
             didNavigate = true;
             committedNamespace.current = null; setPassword(''); setConfirmation('');
@@ -341,6 +415,7 @@ export function GuestFlowHost() {
             if (__DEV__) console.info('[AuthTiming] dashboard navigation', Date.now() - authStartedAt);
           }
 
+          // Launch background hydration (profile, balances, symbols) and optional password save.
           const startSessionWork = () => {
             if (!isAuthAttemptCurrent(attempt) || captureActiveBrokerSession()?.session.cacheNamespace !== active.session.cacheNamespace) return;
             hydration = Promise.resolve().then(() => bootstrapApp({ accountLogin: session.accountLogin, expectedProvenance: getActiveBrokerSessionProvenance(active.session), waitFor: 'trading' }));
@@ -372,6 +447,8 @@ export function GuestFlowHost() {
         return;
       }
 
+      // 3) For demo signup or Buy/Sell draft handoff, verify trading policy and
+      // authorized symbols before navigating to Quotes or the pre-filled Order Ticket.
       committedNamespace.current = capture.session.cacheNamespace;
       const hydrated = await (hydration ?? bootstrapApp({ accountLogin: session.accountLogin, expectedProvenance: getActiveBrokerSessionProvenance(capture.session), waitFor: 'trading' }));
       if (!isAuthAttemptCurrent(attempt)) return;
@@ -391,6 +468,7 @@ export function GuestFlowHost() {
         router.replace({ pathname: '/trade/order-ticket', params: { symbol: authorizedSymbol, side: intent.side, origin: intent.origin ?? 'trade' } });
       } else router.dismissTo('/(tabs)/quotes');
     } catch (error) {
+      // Record rate-limit deadlines and ambiguous demo errors so the user sees actionable guidance.
       if (!isAuthAttemptCurrent(attempt)) return;
       if (error instanceof GuestAuthError) { setRetryAt(error.retryAt); setRateForm(operation.state.form); setAmbiguous(error.ambiguous); }
       setAuthProgress(attempt, 'recoverable-error', error instanceof Error ? error.message : 'Authentication could not be completed.');
@@ -398,6 +476,7 @@ export function GuestFlowHost() {
   };
 
   const changeBroker = () => {
+    // Opens the searchable broker switcher sheet while pausing the active auth form.
     if (!beginAuthBrokerSelection()) return;
     Keyboard.dismiss();
     brokerPickerRequest.current += 1;
@@ -405,6 +484,7 @@ export function GuestFlowHost() {
     setLocalError('');
   };
 
+  // Closes the broker switcher sheet without changing the selected broker.
   const closeBrokerPicker = () => {
     if (brokerPickerRequest.current !== pickerRequest) return;
     brokerPickerRequest.current += 1;
@@ -413,6 +493,7 @@ export function GuestFlowHost() {
     setLocalError('');
   };
 
+  // Switches the origin broker directly from inside the Demo Account signup form.
   const selectDemoBroker = useCallback((id: string) => {
     const current = getAuthFlowState();
     if (current.form !== 'demo' || ['submitting', 'hydrating'].includes(current.screen)) return;
@@ -428,6 +509,8 @@ export function GuestFlowHost() {
   // ticks. Keep their normalization/sort work off those input renders.
   // Shared with the pre-built Login launch copy, which must show the same values.
   const loginBroker = useMemo(() => resolveLoginBrokerPresentation(directory.data, flow.context), [directory.data, flow.context]);
+
+  // Build rows for the searchable "Select Broker" bottom sheet (or a retry row if empty).
   const brokerPickerActions = useMemo(() => {
     const servers = directory.data?.selectableServers ?? [];
     if (!servers.length) return [{
@@ -457,9 +540,13 @@ export function GuestFlowHost() {
     }));
   }, [directory.data, directory.isFetching, directory.refetch, context, brokerPickerVisible, pickerRequest]);
 
+  // Prepare pending order-draft summary text and demo policy display values
+  // (currency, leverage, starting virtual balance) for both the live dialog and launch cover.
   const explanation = flow.intent ? `${flow.intent.side?.toUpperCase()} ${flow.intent.symbol} · ${flow.intent.volume} lots. After authentication, you will review an order draft. The order will not be sent automatically.` : undefined;
   const activeRegisteredMeta = registeredAccount?.attempt === flow.attempt ? registeredAccount.metadata : undefined;
   const demoPolicy = resolveDemoAccountPolicy(config, flow.context?.name ?? '', activeRegisteredMeta);
+
+  // Extracts a strictly positive finite starting balance from broker metadata or config.
   const resolvePositiveBalance = (val: unknown): number | undefined => {
     if (typeof val !== 'number' && typeof val !== 'string') return undefined;
     if (typeof val === 'string' && !val.trim()) return undefined;
@@ -468,6 +555,7 @@ export function GuestFlowHost() {
     return Number.isFinite(n) && n > 0 ? n : undefined;
   };
 
+  // Picks the demo account currency from server registration metadata first, then broker defaults.
   const resolveCurrency = (meta?: Record<string, unknown>, cfg?: any): string | undefined => {
     const m = typeof meta?.currency === 'string' ? meta.currency.trim() : '';
     if (m) return m;
@@ -494,6 +582,9 @@ export function GuestFlowHost() {
   const coverDemoBroker = demoBrokerOptions.find(broker => broker.brokerId === context?.brokerId);
   const coverDemoError = localError || (directory.data && !coverDemoBroker?.server ? 'Choose an available broker from the broker list.' : !demoAllowed ? 'Demo signup is disabled. Login and guest browsing are available.' : '');
 
+  // Render the pre-built instant launch covers alongside one shared full-screen
+  // dialog that hosts the broker picker, Demo Account form, Login form, and
+  // the searchable broker switcher sheet.
   return <>
     {/* A constant animation type keeps one native dialog through choice,
         Login, Demo and broker changes, avoiding competing iOS presentations. */}

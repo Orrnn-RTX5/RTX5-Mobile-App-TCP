@@ -1,9 +1,27 @@
+// =============================================================================
+// FILE: src/features/trade/OrderTickExecutionGraph/types.ts
+//
+// WHAT THIS FILE DOES (in simple words):
+// Defines the TypeScript data shapes (props and data points) and default pixel
+// layout constants for the Order Tick Execution Graph — the live mini line chart
+// that plots real-time Bid and Ask price movements on order/position screens.
+//
+// WORDS USED:
+// - Tick: A single price update received from the broker at a moment in time.
+// - Bid: The current market price at which a trader can SELL an instrument.
+// - Ask: The current market price at which a trader can BUY an instrument.
+// - Price decimals: How many digits after the decimal point a symbol uses
+//   (for example, 5 digits for EURUSD like 1.08452, or 2 digits for XAUUSD).
+// =============================================================================
+
+// One observed price update from the broker at a given timestamp.
 export type TickPoint = {
   time: number;
   bid: number;
   ask: number;
 };
 
+// Props for the pure SVG presentation graph component.
 export type OrderTickExecutionGraphProps = {
   ticks: TickPoint[];
   height?: number;
@@ -14,6 +32,7 @@ export type OrderTickExecutionGraphProps = {
   backgroundColor?: string;
 };
 
+// Props for the live wrapper that feeds real-time Bid/Ask quotes into the tick history hook.
 export type LiveOrderTickExecutionGraphProps = {
   symbol: string;
   bid?: number | null;
@@ -29,6 +48,7 @@ export type LiveOrderTickExecutionGraphProps = {
   backgroundColor?: string;
 };
 
+// Default dimensions, padding, right-axis badge geometry, and stroke weights for the SVG graph.
 export const DEFAULT_GRAPH_HEIGHT = 296;
 export const DEFAULT_MAX_TICKS = 100;
 export const GRAPH_LEFT_PADDING = 10;

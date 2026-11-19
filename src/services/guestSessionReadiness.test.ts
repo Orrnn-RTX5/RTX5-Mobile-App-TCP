@@ -27,9 +27,11 @@ test('guest shortcut requires completed secure cleanup and synchronously invalid
   const readiness = createGuestSessionReadiness();
   let epoch = 0;
   const input = { hasActiveSession: false, hasAuthenticatedPreferences: false, invalidate: () => { epoch += 1; } };
+
   // Before secure storage is proven empty, `tryPrepare` returns `false` without calling `invalidate`.
   assert.equal(readiness.tryPrepare(input), false, 'initial memory state is not proof that storage is empty');
   assert.equal(epoch, 0);
+
   // Once `markSecureAuthorityEmpty()` is called, `tryPrepare` returns `true` and increments `epoch` on every selection.
   readiness.markSecureAuthorityEmpty();
   assert.equal(readiness.tryPrepare(input), true);
@@ -45,12 +47,15 @@ test('a queued restore, logout or commit blocks the shortcut until every mutatio
   const input = { hasActiveSession: false, hasAuthenticatedPreferences: false, invalidate: () => {} };
   const finishFirst = readiness.beginMutation();
   const finishSecond = readiness.beginMutation();
+
   // Blocked while two mutations are pending.
   assert.equal(readiness.tryPrepare(input), false);
+
   // Calling `finishFirst()` twice only completes the first mutation; `finishSecond` is still pending.
   finishFirst();
   finishFirst();
   assert.equal(readiness.tryPrepare(input), false, 'finishing one mutation twice cannot hide another queued writer');
+
   // Completing `finishSecond()` unblocks `tryPrepare`.
   finishSecond();
   assert.equal(readiness.tryPrepare(input), true);

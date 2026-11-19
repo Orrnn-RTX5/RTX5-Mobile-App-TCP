@@ -24,10 +24,13 @@ export function isInvestorReadOnlySession(
 ): boolean {
   // Null or undefined payloads are not investor sessions.
   if (!payload) return false;
+
   // An explicit boolean `investor: true` flag marks the session as read-only.
   if (payload.investor === true) return true;
+
   // Normalize `login_type` / `loginType` string and check if it equals `'investor'`.
   const loginType = String(payload.login_type ?? payload.loginType ?? '').trim().toLowerCase();
+
   return loginType === 'investor';
 }
 
@@ -40,13 +43,16 @@ export function readInvestorSessionFlag(payload: unknown): boolean | undefined {
   // Ignore null, primitive, or array payloads.
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return undefined;
   const root = payload as Record<string, unknown>;
+
   // If the backend explicitly sent a boolean `investor` property, return it directly.
   if (typeof root.investor === 'boolean') return root.investor;
+
   // Otherwise check if a non-empty `login_type` or `loginType` string was provided.
   const loginType = root.login_type ?? root.loginType;
   if (typeof loginType === 'string' && loginType.trim()) {
     return isInvestorReadOnlySession(root);
   }
+
   // Return undefined when neither field is present so existing session state is preserved.
   return undefined;
 }

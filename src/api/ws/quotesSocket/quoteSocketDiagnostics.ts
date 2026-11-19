@@ -49,14 +49,18 @@ export const redactMarketSocketUrl = (url: string): string => {
   // Look for the first question mark or hash sign. The answer is its position
   // in the text, or -1 when the address has neither of them.
   const queryOrFragmentStart = url.search(/[?#]/);
+
   // Build the address without the query part and without the fragment part.
   const withoutQuery =
     // Was nothing found?
     queryOrFragmentStart === -1
+
       // Nothing found: the address is already clean, so keep all of it.
       ? url
+
       // Something found: keep only the text that comes before it.
       : url.slice(0, queryOrFragmentStart);
+
   // Last safety step: let the shared redactor hide any secret that may still
   // be left in the text, then give the safe address back to the caller.
   return redactSensitiveString(withoutQuery);

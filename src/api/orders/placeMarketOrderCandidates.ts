@@ -29,6 +29,7 @@ export const getAcceptedSymbolCacheKey = (cacheNamespace: string, symbol: string
 const pushUniqueSymbol = (candidates: string[], symbol: string | null | undefined) => {
   // Remove spaces around the symbol. A missing symbol becomes empty text.
   const clean = (symbol ?? '').trim();
+
   // Skip empty symbols and duplicates.
   if (clean && !candidates.includes(clean)) {
     candidates.push(clean);
@@ -43,22 +44,28 @@ const pushUniqueSymbol = (candidates: string[], symbol: string | null | undefine
 export function buildMarketOrderSymbolCandidates({
   // Symbol string requested by the calling screen.
   callerSymbol,
+
   // Optional symbol spelling previously accepted by the server in this session.
   acceptedSymbol,
+
   // Optional symbol spelling found in the cached instrument catalog for this session.
   cachedCatalogSymbol,
 }: {
   // Required caller symbol string.
   callerSymbol: string;
+
   // Optional previously accepted symbol string.
   acceptedSymbol?: string | null;
+
   // Optional cached catalog symbol string.
   cachedCatalogSymbol?: string | null;
 }): string[] {
   // The result list. It starts empty.
   const candidates: string[] = [];
+
   // The standard key of the symbol the caller asked for. Every candidate must have this same key.
   const exactSymbolKey = normalizeSymbol(callerSymbol);
+
   // Helper: add a spelling only when it is the exact same instrument as the caller's symbol.
   const pushExactIdentity = (symbol: string | null | undefined) => {
     // Only accept candidates whose normalized identity key matches `exactSymbolKey`.
@@ -73,8 +80,10 @@ export function buildMarketOrderSymbolCandidates({
   // Never retry a guessed base symbol or a different suffix/alias.
   // 1st priority: try the spelling that the server already accepted in this session.
   pushExactIdentity(acceptedSymbol);
+
   // 2nd priority: try the caller's own spelling.
   pushExactIdentity(callerSymbol);
+
   // 3rd priority: try the broker's instrument catalog spelling from memory.
   pushExactIdentity(cachedCatalogSymbol);
 

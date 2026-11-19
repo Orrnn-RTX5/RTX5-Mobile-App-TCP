@@ -40,10 +40,13 @@ import {
   isActiveBrokerSessionOwnerStampCurrent,
   type ActiveBrokerSessionOwnerStamp,
 } from '../state/activeBrokerSession';
+
 // Latency-instrumented fetch wrapper with built-in timeout support.
 import { timedFetch } from '../utils/apiLatency';
+
 // Runtime dispatcher that records a normalized `/ws/feed/status` reading in `feedHealthRuntime`.
 import { reportFeedServerStatus } from './feedHealthRuntime';
+
 // Types representing a normalized server status reading and its 3-way verdict.
 import type {
   FeedServerStatus,
@@ -83,6 +86,7 @@ const readProviders = (record: Record<string, unknown>): Record<string, unknown>
 export const normalizeFeedStatusVerdict = (
   // Raw parsed JSON body from `/ws/feed/status`.
   payload: unknown,
+
   // Wall-clock timestamp (ms) when the status reading was observed.
   observedAt: number,
 ): FeedServerStatus | null => {
@@ -93,13 +97,16 @@ export const normalizeFeedStatusVerdict = (
   // Read the `providers` array and `symbols_fresh` (or camelCase `symbolsFresh`) count.
   const providers = readProviders(record);
   const symbolsFresh = nonNegativeInteger(record.symbols_fresh ?? record.symbolsFresh);
+
   // Reject payloads that contain neither `symbols_fresh` nor any `providers` entries.
   if (symbolsFresh === null && providers.length === 0) return null;
 
   // Check if at least one provider entry explicitly reports `connected: true`.
   const providerConnected = providers.some((provider) => provider.connected === true);
+
   // Check if at least one symbol is currently fresh (`symbols_fresh > 0`).
   const hasFreshSymbols = (symbolsFresh ?? 0) > 0;
+
   // Determine the 3-way verdict (`healthy`, `down`, or `degraded`).
   let verdict: FeedServerVerdict;
   if (hasFreshSymbols && providerConnected) {
@@ -134,14 +141,19 @@ export const probeActiveFeedHealth = async (
   // Snapshot the active broker session and its credential/epoch owner stamp.
   const capture = captureActiveBrokerSession();
   const owner = captureActiveBrokerSessionOwnerStamp();
+
   // If no session is signed in, do not probe.
   if (!capture || !owner) return null;
+
   // Read the exact `feedStatusUrl` from the active session.
   const statusUrl = cleanString(capture.session.feedStatusUrl);
+
   // If the broker session has no status URL configured, exit early.
   if (!statusUrl) return null;
+
   // Derive the `{ brokerId, accountLogin, sessionEpoch }` identity for reporting the result.
   const identity = getActiveBrokerSessionIdentity(capture.session);
+
   // If the caller supplied an `expectedOwner` and any field no longer matches the current session, abort.
   if (
     expectedOwner &&
@@ -158,6 +170,7 @@ export const probeActiveFeedHealth = async (
 
   // Cancel any earlier in-flight probe before starting this new one.
   activeProbeController?.abort();
+
   // Create a fresh `AbortController` for this request.
   const controller = new AbortController();
   activeProbeController = controller;
@@ -174,14 +187,19 @@ export const probeActiveFeedHealth = async (
       source: 'marketHealth',
       timeoutMs: FEED_STATUS_PROBE_TIMEOUT_MS,
     });
+
     // Discard non-2xx responses or responses that arrived after the session owner changed.
     if (!response.ok || !isActiveBrokerSessionOwnerStampCurrent(owner)) return null;
+
     // Parse the JSON body and classify the status reading at `Date.now()`.
     const verdict = normalizeFeedStatusVerdict(await response.json(), Date.now());
+
     // Discard unrecognizable payloads or payloads whose session changed during JSON parsing.
     if (!verdict || !isActiveBrokerSessionOwnerStampCurrent(owner)) return null;
+
     // Record the validated diagnostic verdict in `feedHealthRuntime`.
     reportFeedServerStatus(identity, verdict);
+
     return verdict;
   } catch {
     // Network errors, timeouts, or aborts resolve quietly to `null`.

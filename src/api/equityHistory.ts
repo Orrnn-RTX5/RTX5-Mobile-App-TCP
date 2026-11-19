@@ -31,12 +31,16 @@ import { apiClient } from './apiClient';
 export interface EquityDataPoint {
   // Account equity at this timestamp
   equity: number;
+
   // Account balance at this timestamp
   balance: number;
+
   // Used margin at this timestamp
   margin: number;
+
   // Available free margin at this timestamp
   free_margin: number;
+
   /** Unix seconds. */
   time: number;
 }
@@ -70,9 +74,11 @@ export function resolveEquityHistoryRange(
   // Normalize period string and alias '24h' to '1d'
   const normalized = String(period ?? '').trim().toLowerCase();
   const key = (normalized === '24h' ? '1d' : normalized) as EquityHistoryPeriod;
+
   // Look up span in seconds (defaulting to 24h for unrecognized period strings)
   const spanSeconds = PERIOD_SECONDS[key] ?? PERIOD_SECONDS[DEFAULT_EQUITY_HISTORY_PERIOD];
   const to = Math.floor(nowMs / 1000);
+
   return { from: to - spanSeconds, to };
 }
 
@@ -85,9 +91,11 @@ export function buildEquityHistoryPath(
   if (!/^\d+$/.test(normalizedLogin)) {
     throw new Error('Login ID is required to fetch equity history');
   }
+
   const params = new URLSearchParams();
   params.set('from', String(Math.floor(range.from)));
   params.set('to', String(Math.floor(range.to)));
+
   return `/account/${encodeURIComponent(normalizedLogin)}/equity?${params.toString()}`;
 }
 
@@ -96,6 +104,7 @@ const finiteNumber = (value: unknown): number | undefined => {
   if (value === null || value === undefined) return undefined;
   if (typeof value === 'string' && value.trim() === '') return undefined;
   const parsed = Number(value);
+
   return Number.isFinite(parsed) ? parsed : undefined;
 };
 
@@ -117,6 +126,7 @@ export function parseEquityHistoryRows(body: unknown): EquityDataPoint[] {
       time,
     });
   }
+
   // Sort chronologically so chart series render left-to-right
   return points.sort((left, right) => left.time - right.time);
 }
@@ -145,6 +155,7 @@ export async function getEquityHistory(
     } catch (e) {
       // Ignored
     }
+
     throw new Error(`API Error ${response.status}: ${errorMsg}`);
   }
 

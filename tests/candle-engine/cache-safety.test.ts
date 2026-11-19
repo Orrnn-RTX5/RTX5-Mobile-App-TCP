@@ -49,8 +49,10 @@ beforeEach(() => {
     refreshToken: '',
     expiresAt: '2099-01-01T00:00:00.000Z',
   });
+
   resetCandleCache();
 });
+
 afterEach(() => {
   resetCandleCache();
   __resetActiveBrokerSessionForTests();
@@ -96,11 +98,13 @@ test('chart normalization can remove synthetic flat live candle tails after mark
     makeTrustedHistoryCandle(secondsUtc(2024, 3, 22, 12, 0, 0), { close: 1.1 }),
     makeTrustedHistoryCandle(secondsUtc(2024, 3, 22, 12, 1, 0), { close: 1.2 }),
   ];
+
   const liveMove = {
     ...makeBackendLiveCandle(secondsUtc(2024, 3, 22, 12, 2, 0), { close: 1.25, volume: 4 }),
     source: 'live_candle' as const,
     closed: false,
   };
+
   const flatHeartbeatTail = [
     {
       time: secondsUtc(2024, 3, 22, 12, 3, 0),
@@ -141,6 +145,7 @@ test('chart normalization keeps synthetic-looking flat live tails while market i
     makeTrustedHistoryCandle(secondsUtc(2024, 3, 22, 12, 0, 0), { close: 1.1 }),
     makeTrustedHistoryCandle(secondsUtc(2024, 3, 22, 12, 1, 0), { close: 1.2 }),
   ];
+
   const flatLiveTail = {
     time: secondsUtc(2024, 3, 22, 12, 2, 0),
     open: 1.2,
@@ -169,6 +174,7 @@ test('chart normalization keeps real flat backend candles and positive-volume fl
     close: 1.2,
     volume: 15,
   });
+
   const realFlatLive = {
     time: secondsUtc(2024, 3, 22, 12, 1, 0),
     open: 1.2,

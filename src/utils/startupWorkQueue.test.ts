@@ -23,8 +23,10 @@
 
 // Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Import the built-in Node test runner function.
 import test from 'node:test';
+
 // Import the startup background work predicate and queue factory under test.
 import { allowsStartupBackgroundWork, createStartupWorkQueue } from './startupWorkQueue';
 
@@ -47,6 +49,7 @@ function fixture(tasks: Array<() => void | Promise<unknown>>) {
     },
     onError: error => errors.push(error),
   });
+
   return {
     queue, callbacks, errors,
     setAllowed(value: boolean) { allowed = value; queue.refresh(); },
@@ -104,6 +107,7 @@ test('an in-flight import finishes once but its successor waits for eligibility 
     () => { loaded.push(0); return new Promise<void>(resolve => { finish = resolve; }); },
     () => { loaded.push(1); },
   ]);
+
   f.queue.setActive(true);
   f.runIdleTurn();
   f.setAllowed(false);
@@ -157,6 +161,7 @@ test('startup prewarming only runs outside authentication with verified broker a
     assert.equal(allowsStartupBackgroundWork('inactive', screen, true), false);
     assert.equal(allowsStartupBackgroundWork('active', screen, false), false);
   }
+
   for (const screen of ['choice', 'login', 'demo', 'submitting', 'hydrating', 'recoverable-error']) {
     assert.equal(allowsStartupBackgroundWork('active', screen, true), false);
   }

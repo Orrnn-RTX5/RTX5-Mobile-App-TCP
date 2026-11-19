@@ -17,6 +17,7 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
   const actionTintBg = isDark ? T.glass1 : 'rgba(37,99,235,0.08)';
   const REGISTER_KEYBOARD_BOTTOM_PADDING = Platform.OS === 'android' ? 220 : 120;
   const singleColumn = width - insets.left - insets.right < 360 || fontScale > 1.3;
+
   return StyleSheet.create({
     bg: {
       flex: 1,
@@ -25,12 +26,15 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
       paddingLeft: insets.left,
       paddingRight: insets.right,
     },
+
     container: {
       flex: 1,
     },
+
     scrollViewport: {
       flex: 1,
     },
+
     headerRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -42,6 +46,7 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
       zIndex: 10,
       elevation: 0,
     },
+
     headerBackButton: {
       width: 44,
       height: 44,
@@ -51,6 +56,7 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
       padding: 0,
       flexShrink: 0,
     },
+
     headerTitle: {
       color: T.text,
       flex: 1,
@@ -61,15 +67,18 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
       textAlign: 'center',
       paddingHorizontal: 12,
     },
+
     headerRightSpacer: {
       width: 44,
       height: 44,
       flexShrink: 0,
     },
+
     scrollContent: {
       paddingBottom: (keyboardVisible ? REGISTER_KEYBOARD_BOTTOM_PADDING : 12) + insets.bottom,
       paddingTop: 16,
     },
+
     formContainer: {
       position: 'relative',
       paddingHorizontal: width - insets.left - insets.right < 360 ? 16 : 24,
@@ -77,13 +86,16 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
       maxWidth: 760,
       alignSelf: 'center',
     },
+
     inputRow: {
       marginBottom: 11,
     },
+
     inputRowIcon: {
       width: 22,
       textAlign: 'center',
     },
+
     inputLabel: {
       color: heroTitleColor,
       fontSize: 14,
@@ -92,12 +104,14 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
       marginBottom: 6,
       letterSpacing: 0,
     },
+
     inputOptionalLabel: {
       color: secondaryText,
       fontSize: 13,
       lineHeight: 18,
       fontWeight: '500',
     },
+
     inputShell: {
       minHeight: 48,
       flexDirection: 'row',
@@ -109,6 +123,7 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
       borderColor: border,
       backgroundColor: surface,
     },
+
     phoneCodeButton: {
       minWidth: 54,
       minHeight: 36,
@@ -121,28 +136,33 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
       borderRadius: 7,
       backgroundColor: raisedSurface,
     },
+
     phoneCodeText: {
       color: fieldText,
       fontSize: 14,
       fontWeight: '600',
       includeFontPadding: false,
     },
+
     phoneCodeDivider: {
       width: 1,
       height: 28,
       backgroundColor: border,
     },
+
     twoColumnRow: {
       flexDirection: singleColumn ? 'column' : 'row',
       gap: 8,
       alignItems: 'flex-start',
       marginBottom: 11,
     },
+
     halfColumn: {
       flex: singleColumn ? undefined : 1,
       alignSelf: 'stretch',
       minWidth: 0,
     },
+
     selectShell: {
       minHeight: 48,
       flexDirection: 'row',
@@ -154,6 +174,7 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
       borderColor: border,
       backgroundColor: surface,
     },
+
     selectValue: {
       flex: 1,
       color: fieldText,
@@ -161,6 +182,7 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
       fontWeight: '500',
       includeFontPadding: false,
     },
+
     input: {
       flex: 1,
       minWidth: 0,
@@ -181,6 +203,7 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
       textAlignVertical: 'center',
       includeFontPadding: false,
     },
+
     eyeIconBtn: {
       width: 30,
       height: 30,
@@ -189,6 +212,7 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
       justifyContent: 'center',
       backgroundColor: 'transparent',
     },
+
     passwordStrengthRow: {
       flexDirection: 'row',
       gap: 4,
@@ -196,18 +220,21 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
       marginTop: 10,
       marginBottom: 5,
     },
+
     passwordStrengthBar: {
       flex: 1,
       height: 4,
       borderRadius: 2,
       backgroundColor: isDark ? divider : 'rgba(100,116,139,0.42)',
     },
+
     passwordStrengthText: {
       color: mutedText,
       fontSize: 12,
       lineHeight: 16,
       fontWeight: '500',
     },
+
     termsRow: {
       flexDirection: 'row',
       alignItems: 'flex-start',
@@ -215,6 +242,7 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
       marginTop: 2,
       marginBottom: 14,
     },
+
     checkbox: {
       width: 22,
       height: 22,
@@ -225,9 +253,11 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
       borderColor: primaryBlue,
       backgroundColor: actionTintBg,
     },
+
     checkboxChecked: {
       backgroundColor: primaryBlue,
     },
+
     termsText: {
       flex: 1,
       color: secondaryText,
@@ -235,10 +265,12 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
       lineHeight: 20,
       fontWeight: '500',
     },
+
     linkText: {
       color: primaryBlue,
       fontWeight: '600',
     },
+
     registerBtn: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -254,6 +286,7 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
       shadowOffset: { width: 0, height: 8 },
       elevation: 6,
     },
+
     registerGradient: {
       flex: 1,
       minHeight: 54,
@@ -265,15 +298,18 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
       paddingHorizontal: 18,
       paddingVertical: 14,
     },
+
     registerBtnPressed: {
       opacity: 0.85,
       transform: [{ scale: 0.98 }],
     },
+
     registerBtnDisabled: {
       opacity: 0.55,
       shadowOpacity: 0,
       elevation: 0,
     },
+
     registerBtnText: {
       flexShrink: 1,
       textAlign: 'center',
@@ -282,20 +318,24 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
       fontWeight: '600',
       letterSpacing: 0,
     },
+
     loginPromptContainer: {
       flexDirection: 'row',
       justifyContent: 'center',
       marginTop: 24,
     },
+
     loginPromptText: {
       color: T.textSub,
       fontSize: 14,
     },
+
     loginLinkText: {
       color: T.accent,
       fontSize: 14,
       fontWeight: '600',
     },
+
     inlineStatus: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -308,10 +348,12 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
       borderColor: isDark ? border : 'rgba(59,130,246,0.18)',
       backgroundColor: isDark ? surface : 'rgba(59,130,246,0.06)',
     },
+
     inlineStatusError: {
       borderColor: isDark ? 'rgba(239,68,68,0.32)' : 'rgba(239,68,68,0.22)',
       backgroundColor: isDark ? 'rgba(239,68,68,0.10)' : 'rgba(239,68,68,0.06)',
     },
+
     inlineStatusText: {
       color: T.textSub,
       fontSize: 11,

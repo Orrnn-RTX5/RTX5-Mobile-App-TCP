@@ -45,19 +45,24 @@ export function createCoalescedWriter<K,V>(
   // write: the function that really saves the data. It receives the whole batch
   // as a list of [key, value] pairs. Its Promise ends when the saving is done.
   write: (entries: ReadonlyArray<readonly [K,V]>) => Promise<void>,
+
   // onError: called when "write" fails, so the caller can log or handle the
   // problem. It receives the error and the batch that could not be saved.
   onError: (error: unknown, entries: ReadonlyArray<readonly [K,V]>) => void,
+
   // delayMs: how long to wait (in milliseconds) before saving. Default: 16 ms.
   delayMs = 16,
 ) {
   // The waiting list. A Map keeps one value per key, so setting the same key
   // again replaces the older value. This is how "only the newest value" works.
   const pending = new Map<K,V>();
+
   // The wait-timer that is running now, or null when no timer is running.
   let timer: ReturnType<typeof setTimeout> | null = null;
+
   // The save that is running right now, or null when nothing is being saved.
   let active: Promise<void> | null = null;
+
   // Becomes true after cancel() is called. From then on the helper does nothing.
   let cancelled = false;
 
@@ -65,23 +70,30 @@ export function createCoalescedWriter<K,V>(
   const flush = async (): Promise<void> => {
     // A timer may still be counting down. Stop it, because we are saving now.
     if (timer) { clearTimeout(timer); timer = null; }
+
     // The helper was cancelled, so do not save anything.
     if (cancelled) return;
+
     // Another save is still running. Wait for it to finish, then start again
     // from the top. This makes sure two saves never run at the same time.
     if (active) { await active; return flush(); }
+
     // Nothing is waiting, so there is nothing to save.
     if (!pending.size) return;
+
     // Copy the waiting values into a list, then empty the waiting list so new
     // values can start collecting for the next batch.
     const entries = [...pending.entries()]; pending.clear();
+
     // Start the save and remember it in "active".
     //  - Promise.resolve().then(...) runs "write" a tiny moment later. If
     //    "write" crashes, the crash becomes a failed Promise, not a thrown error.
     //  - .catch(...) sends any failure to onError, so "active" itself never fails.
     active = Promise.resolve().then(() => write(entries)).catch(error => onError(error,entries));
+
     // Wait here until the save is finished.
     try { await active; }
+
     // This part always runs, even when something went wrong:
     //  - mark that no save is running any more;
     //  - if new values arrived during the save, start a timer to save them too.
@@ -101,8 +113,10 @@ export function createCoalescedWriter<K,V>(
     // enqueue: put a value into the waiting list (or replace the old value of
     // that key) and make sure a timer is running. After cancel() it does nothing.
     enqueue(key: K,value: V) { if (!cancelled) { pending.set(key,value); schedule(); } },
+
     // flush: save right now, without waiting for the timer to end.
     flush,
+
     // cancel: stop for good. Mark as cancelled, forget the waiting values and
     // stop the timer. A save that has already started is not interrupted.
     cancel() { cancelled = true; pending.clear(); if (timer) clearTimeout(timer); timer = null; },

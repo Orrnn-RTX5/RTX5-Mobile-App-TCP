@@ -38,25 +38,30 @@ test('position structural signature ignores price and P/L-only ticks', () => {
     sl: 1.07,
     tp: 1.09,
   }];
+
   const afterTick = [{ ...before[0], currentPrice: 1.082, pnl: 2 }];
 
   assert.equal(
     buildChartPositionStructuralSignature(afterTick),
     buildChartPositionStructuralSignature(before),
   );
+
   // Each structural change gives a different signature.
   assert.notEqual(
     buildChartPositionStructuralSignature([{ ...afterTick[0], tp: 1.095 }]),
     buildChartPositionStructuralSignature(before),
   );
+
   assert.notEqual(
     buildChartPositionStructuralSignature([{ ...afterTick[0], volume: 0.02 }]),
     buildChartPositionStructuralSignature(before),
   );
+
   assert.notEqual(
     buildChartPositionStructuralSignature([{ ...afterTick[0], swap: -0.25 }]),
     buildChartPositionStructuralSignature(before),
   );
+
   assert.notEqual(
     buildChartPositionStructuralSignature([{ ...afterTick[0], commission: -0.1 }]),
     buildChartPositionStructuralSignature(before),
@@ -70,12 +75,14 @@ test('marker candle signature ignores forming OHLC changes but tracks candle-tim
     { time: 100, open: 1, high: 2, low: 0.5, close: 1.5 },
     { time: 160, open: 1.5, high: 2, low: 1, close: 1.8 },
   ];
+
   const formingTick = [before[0], { ...before[1], high: 2.2, close: 2.1 }];
 
   assert.equal(
     buildChartMarkerCandleTimeSignature(formingTick),
     buildChartMarkerCandleTimeSignature(before),
   );
+
   assert.notEqual(
     buildChartMarkerCandleTimeSignature([...formingTick, { ...formingTick[1], time: 220 }]),
     buildChartMarkerCandleTimeSignature(before),
@@ -90,6 +97,7 @@ test('native Chart isolates static markers and slow React commits without delayi
     resolve(process.cwd(), 'src/features/chart/ChartScreen.native.tsx'),
     'utf8',
   );
+
   const tradeOverlayBridgeSource = readFileSync(
     resolve(
       process.cwd(),
@@ -101,6 +109,7 @@ test('native Chart isolates static markers and slow React commits without delayi
   // React state for quotes and candles is updated at most every 400 ms.
   assert.match(source, /const CHART_SCREEN_QUOTE_COMMIT_INTERVAL_MS = 400/);
   assert.match(source, /const CHART_SCREEN_CANDLE_COMMIT_INTERVAL_MS = 400/);
+
   // The trade overlay bridge listens to the quote with no delay, waits for real feed data, and
   // draws nothing itself. It is keyed by the quote scope, so it restarts on a new symbol or
   // account.
@@ -108,8 +117,10 @@ test('native Chart isolates static markers and slow React commits without delayi
   assert.match(tradeOverlayBridgeSource, /hasLiveQuoteFeedData\(liveQuote\)/);
   assert.match(tradeOverlayBridgeSource, /return null/);
   assert.match(source, /key=\{chartTradeDisplayQuoteScopeKey\}/);
+
   // Live candles use the 400 ms update interval.
   assert.match(source, /useLiveCandles\(\s*chartSymbol,\s*chartTimeframe,\s*chartDataActive,\s*CHART_SCREEN_CANDLE_COMMIT_INTERVAL_MS/);
+
   // The direct paint reads candles straight from the candle engine, puts the exact live quote into
   // the last candle and price line, and sends it to the WebView in one step.
   assert.match(
@@ -117,11 +128,13 @@ test('native Chart isolates static markers and slow React commits without delayi
     /const readRenderableCanonicalCandles = useCallback\(\(\) => \{[\s\S]*liveCandlesEngine\.getCandles\(chartSymbol, chartTimeframe\)/,
     'the direct paint path must read the canonical engine rather than a delayed React snapshot',
   );
+
   assert.match(
     source,
     /const paintCanonicalLiveTick = \(allowUnchangedSnapshot = false\) => \{[\s\S]*const exactQuote = readExactChartQuoteForScope\([\s\S]*updateLiveTick\(/,
     'each direct paint must atomically project the exact quote into the WebView candle and price line',
   );
+
   // When the screen resumes, one paint runs at once; after that, engine updates are merged into at
   // most one paint per frame.
   assert.match(
@@ -129,12 +142,15 @@ test('native Chart isolates static markers and slow React commits without delayi
     /livePaintPending = true;\s*pendingAllowUnchangedSnapshot = true;\s*flushCanonicalLivePaint\(\);[\s\S]*liveCandlesEngine\.subscribe\(\s*chartSymbol,\s*chartTimeframe,\s*scheduleCanonicalLivePaint/,
     'resume must flush immediately while engine updates use the frame-coalesced canonical paint scheduler',
   );
+
   // The old separate price line flush is gone.
   assert.doesNotMatch(source, /requestMarketPriceLineFlush|pendingMarketPriceLinesRef/);
+
   // Markers and price lines are remembered values (recalculated only when their inputs change);
   // price lines are built without candles.
   assert.match(source, /const overlayMarkers = useMemo\([\s\S]*buildChartOverlayMarkers/);
   assert.match(source, /const overlayPriceLines = useMemo\([\s\S]*candles: EMPTY_DISPLAY_CANDLES/);
+
   // No query "data" field that falls back to a new empty list when unpacked. That would make a new
   // list on every render and break the remembered values above.
   assert.doesNotMatch(source, /data:\s*\w+\s*=\s*\[\]/);
@@ -145,5 +161,6 @@ test('native Chart isolates static markers and slow React commits without delayi
     source.indexOf('const overlayPriceLines = useMemo'),
     source.indexOf('const overlayPayload = useMemo'),
   );
+
   assert.doesNotMatch(priceLinesMemo, /closedPositions|overlayCandles/);
 });

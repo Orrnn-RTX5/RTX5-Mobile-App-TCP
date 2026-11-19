@@ -27,14 +27,17 @@
  */
 // Import active broker session reader
 import { captureActiveBrokerSession } from '../state/activeBrokerSession';
+
 // Import timedFetch so latency contract tests see the explicit dependency
 import { timedFetch } from '../utils/apiLatency';
+
 // Import URL builders and fallback error message helper from brokerRouting
 import {
   DEFAULT_API_BASE_URL,
   buildApiUrl,
   getBrokerBackendDomainUnavailableMessage,
 } from './brokerRouting';
+
 // Import the core `brokerApi` singleton and its request/response types
 import {
   brokerApi,
@@ -51,6 +54,7 @@ export const getActiveApiBaseUrl = () => {
   if (!capture) {
     throw new Error(getBrokerBackendDomainUnavailableMessage());
   }
+
   return capture.session.apiBase;
 };
 
@@ -73,17 +77,22 @@ export const decodeBrokerIdFromToken = (token: string | undefined | null): strin
     // Split standard 3-part JWT (`header.payload.signature`)
     const parts = token.split('.');
     if (parts.length !== 3) return null;
+
     // Convert base64url characters (`-` and `_`) to standard base64 (`+` and `/`)
     const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+
     // Pad the base64 string to a multiple of 4 characters
     const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+
     // Decode using browser `atob` when available or Node `Buffer` in tests
     const decoded =
       typeof atob === 'function'
         ? atob(padded)
         : Buffer.from(padded, 'base64').toString('utf-8');
+
     // Parse the JSON payload object
     const claims = JSON.parse(decoded);
+
     // Return the broker identifier claim from any supported claim key
     return (
       claims.broker_id ||

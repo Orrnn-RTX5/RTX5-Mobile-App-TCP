@@ -54,6 +54,7 @@ export type ChartSymbolPickerSheetSnapshot = Readonly<{
 // Functions to call whenever the state changes (the sheet view subscribes here).
 // A tiny external store lets one top-level host survive continuous chart renders.
 const listeners = new Set<() => void>();
+
 // Current state. Starts empty and closed.
 let snapshot: ChartSymbolPickerSheetSnapshot = Object.freeze({
   config: null,
@@ -61,10 +62,12 @@ let snapshot: ChartSymbolPickerSheetSnapshot = Object.freeze({
   revision: 0,
   visible: false,
 });
+
 // True from the moment the sheet opens until it is closed.
 // These fields separate the currently visible interaction from a newer config
 // that must wait until close.
 let interactionActive = false;
+
 // New rows that arrived while the sheet was open; they are used after it closes.
 let deferredConfig: ChartSymbolPickerSheetConfig | null = null;
 
@@ -83,6 +86,7 @@ const publishSnapshot = (
     revision: snapshot.revision + 1,
     visible,
   });
+
   listeners.forEach((listener) => listener());
 };
 
@@ -111,12 +115,15 @@ export function preloadChartSymbolPickerSheet(config: ChartSymbolPickerSheetConf
     deferredConfig = config;
     return false;
   }
+
   // Same settings as before: nothing to do.
   if (snapshot.config === config) {
     return false;
   }
+
   // Put the new rows into the hidden sheet.
   publishSnapshot(config, false);
+
   return true;
 }
 
@@ -133,6 +140,7 @@ export function showChartSymbolPickerSheet(config: ChartSymbolPickerSheetConfig)
     if (snapshot.config !== config) {
       deferredConfig = config;
     }
+
     return false;
   }
 
@@ -140,6 +148,7 @@ export function showChartSymbolPickerSheet(config: ChartSymbolPickerSheetConfig)
   deferredConfig = null;
   interactionActive = true;
   publishSnapshot(config, true);
+
   return true;
 }
 
@@ -153,6 +162,7 @@ export function hideChartSymbolPickerSheet() {
   const wasActive =
     interactionActive
     || snapshot.visible;
+
   interactionActive = false;
 
   // Use rows that arrived while the sheet was open, if there are any; otherwise keep the current
@@ -161,6 +171,7 @@ export function hideChartSymbolPickerSheet() {
   // hiding; swapping rows while visible would reveal a mismatched sheet.
   const nextConfig = deferredConfig ?? snapshot.config;
   deferredConfig = null;
+
   // Only publish when something changed: the sheet was open, or the rows are new.
   if (snapshot.visible || snapshot.config !== nextConfig) {
     // Recreate only after a real visible interaction. The replacement mounts
@@ -168,6 +179,7 @@ export function hideChartSymbolPickerSheet() {
     // surface before another symbol tap can reveal it.
     publishSnapshot(nextConfig, false, wasVisible);
   }
+
   return wasActive;
 }
 
@@ -185,6 +197,7 @@ export function disposeChartSymbolPickerSheet() {
   // The top-level host calls this only on a real unmount.
   interactionActive = false;
   deferredConfig = null;
+
   // Only tell listeners if there was something to clear.
   if (snapshot.config !== null || snapshot.visible) {
     publishSnapshot(null, false);
@@ -203,5 +216,6 @@ export function resetChartSymbolPickerSheetControllerForTests() {
     revision: 0,
     visible: false,
   });
+
   listeners.forEach((listener) => listener());
 }

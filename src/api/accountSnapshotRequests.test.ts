@@ -15,6 +15,7 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
+
 // Import active broker session test utilities
 import {
   __resetActiveBrokerSessionForTests,
@@ -23,12 +24,16 @@ import {
   getActiveBrokerSessionIdentity,
   updateActiveBrokerSessionCredentials,
 } from '../state/activeBrokerSession';
+
 // Import account summary API and mapper
 import { getAccountSummary, mapAccountSummaryApiResponse } from './account';
+
 // Import account detail API, error class, and mapper
 import { AccountsApiError, getAccountByIdResult, mapRawAccount } from './accounts';
+
 // Import low-level single-flight snapshot fetcher
 import { fetchAccountSnapshotResponse } from './accountSnapshotRequests';
+
 // Import stale session error class
 import { StaleBrokerSessionError } from './brokerApi';
 
@@ -58,15 +63,18 @@ function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason: unknown) => void;
   const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+
   return { promise, resolve, reject };
 }
 
 // Save and restore global fetch around each test
 let originalFetch: typeof globalThis.fetch;
+
 test.beforeEach(() => {
   originalFetch = globalThis.fetch;
   __resetActiveBrokerSessionForTests();
 });
+
 test.afterEach(() => { globalThis.fetch = originalFetch; });
 
 // Verify that overlapping bootstrap, summary, and detail calls share 1 HTTP fetch while keeping separate `previous` fallbacks
@@ -80,6 +88,7 @@ test('bootstrap, summary and detail share one account read while preserving each
   const bootstrap = fetchAccountSnapshotResponse('10001');
   const summary = getAccountSummary('10001', mapAccountSummaryApiResponse({ balance: 1000, equity: 1100 }));
   const detail = getAccountByIdResult(10001, mapRawAccount({ login: 10001, balance: 1000, equity: 1200, leverage: 100, credit: 0 }));
+
   // Resolve the single HTTP response with balance=1500 and omitted equity
   response.resolve(json({ login: 10001, balance: 1500, group: 'demo\\standard' }));
   const [raw, mappedSummary, mappedDetail] = await Promise.all([bootstrap, summary, detail]);
@@ -147,6 +156,7 @@ test('backend failures keep caller-specific errors and release the shared reques
     assert.ok(result[1].reason instanceof AccountsApiError);
     assert.equal(result[1].reason.statusCode, 503);
   }
+
   await assert.rejects(getAccountSummary('10001'), /API Error 503/);
   assert.equal(requests, 2);
 });
@@ -160,6 +170,7 @@ test('network rejection releases the in-flight snapshot without caching failure'
     if (requests === 1) throw new TypeError('offline');
     return json({ login: 10001, balance: 900 });
   }) as typeof fetch;
+
   await assert.rejects(getAccountSummary('10001'), /offline/);
   assert.equal((await getAccountSummary('10001')).balance, 900);
   assert.equal(requests, 2);
@@ -175,8 +186,10 @@ test('switching broker while a snapshot is pending rejects old callers and start
     const path = String(url);
     urls.push(path);
     if (path.includes('broker-a')) { sent.resolve(); return oldResponse.promise; }
+
     return json({ login: 10001, balance: 2000 });
   }) as typeof fetch;
+
   const previous = Promise.allSettled([getAccountSummary('10001'), getAccountByIdResult('10001')]);
   await sent.promise;
   activate('broker-b');
@@ -186,6 +199,7 @@ test('switching broker while a snapshot is pending rejects old callers and start
     assert.equal(result.status, 'rejected');
     if (result.status === 'rejected') assert.ok(result.reason instanceof StaleBrokerSessionError);
   }
+
   assert.equal(urls.length, 2);
 });
 
@@ -199,13 +213,16 @@ test('credential rotation isolates pending reads even when broker and login are 
     const token = new Headers(options?.headers).get('Authorization');
     tokens.push(token);
     if (token === 'Bearer access-broker-a') { sent.resolve(); return oldResponse.promise; }
+
     return json({ login: 10001, balance: 2000 });
   }) as typeof fetch;
+
   const previous = Promise.allSettled([fetchAccountSnapshotResponse('10001')]);
   await sent.promise;
   updateActiveBrokerSessionCredentials(getActiveBrokerSessionIdentity(capture.session), {
     ...capture.credentials, accessToken: 'rotated-access',
   });
+
   assert.equal((await getAccountSummary('10001')).balance, 2000);
   oldResponse.resolve(json({ login: 10001, balance: 1000 }));
   const [result] = await previous;

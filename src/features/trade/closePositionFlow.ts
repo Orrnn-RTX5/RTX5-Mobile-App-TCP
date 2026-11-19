@@ -41,11 +41,14 @@ const resolveExecutableClosePrice = (
   if (typeof quotePrice === 'number' && Number.isFinite(quotePrice) && quotePrice > 0) {
     return quotePrice;
   }
+
   const currentPrice = Number(position.currentPrice);
   if (Number.isFinite(currentPrice) && currentPrice > 0) {
     return currentPrice;
   }
+
   const openPrice = Number(position.openPrice);
+
   return Number.isFinite(openPrice) && openPrice > 0 ? openPrice : undefined;
 };
 
@@ -71,6 +74,7 @@ export async function closePositionConfirmed(position: PositionItem, options: Re
       closeTimeSeconds: response?.time,
       accountLogin: provenance.identity.accountLogin,
     });
+
     state.finishOptimisticClose(position.id);
     void invalidateSessionQueryRoots(appQueryClient, provenance.cacheNamespace, CLOSE_INVALIDATION_KEYS);
     globalThis.setTimeout?.(() => {
@@ -117,6 +121,7 @@ export function closePositionImmediately(
   })) {
     return;
   }
+
   const quoteAvailability = resolveSessionQuoteActionAvailability(options.quote, Date.now());
   if (!quoteAvailability.allowed) {
     recordBlockedPriceAction('close_position_flow', quoteAvailability);
@@ -124,7 +129,9 @@ export function closePositionImmediately(
       'Market Data Unavailable',
       quoteActionBlockMessage(quoteAvailability),
     );
+
     Alert.alert(feedback.title, feedback.message);
+
     return;
   }
 
@@ -134,6 +141,7 @@ export function closePositionImmediately(
       'Position Error',
       'The position ticket is still loading. Try again in a moment.',
     );
+
     Alert.alert(feedback.title, feedback.message);
     return;
   }
@@ -144,9 +152,11 @@ export function closePositionImmediately(
       'Authentication Error',
       'The app does not have a valid local trading session. Log in again before closing a position.',
     );
+
     Alert.alert(feedback.title, feedback.message);
     return;
   }
+
   const actionProvenance = getActiveBrokerSessionProvenance(sessionCapture.session);
 
   // Remove the row instantly; restore it if the broker rejects the close.
@@ -157,6 +167,7 @@ export function closePositionImmediately(
     closePrice: fallbackClosePrice,
     accountLogin: options.resolvedLogin ?? actionProvenance.identity.accountLogin,
   });
+
   initialState.beginOptimisticClose(ticketId);
 
   void positionsApi
@@ -170,6 +181,7 @@ export function closePositionImmediately(
         closeTimeSeconds: response?.time,
         accountLogin: options.resolvedLogin ?? actionProvenance.identity.accountLogin,
       });
+
       state.finishOptimisticClose(ticketId);
 
       void invalidateSessionQueryRoots(
@@ -177,6 +189,7 @@ export function closePositionImmediately(
         actionProvenance.cacheNamespace,
         CLOSE_INVALIDATION_KEYS,
       );
+
       setTimeout(() => {
         if (!isActiveBrokerSessionProvenanceCurrent(actionProvenance)) return;
         void invalidateSessionQueryRoots(

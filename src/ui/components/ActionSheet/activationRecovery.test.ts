@@ -9,7 +9,8 @@ import { scheduleAfterVisualFrame } from '../../../utils/afterVisualFrame';
 function createParkedSheet() {
   const source = readFileSync(resolve(process.cwd(), 'src/ui/components/ActionSheet/ActionSheet.tsx'), 'utf8').replace(/\r\n/g, '\n');
   const start = source.indexOf('        if (mt5ConfigSwapRevealCancelRef.current === null) {');
-  const end = source.indexOf("\n      }\n      if (activeEntryMotion === 'mt5Slide' && !retainedMt5RevealInFlight)", start);
+  const endMatch = source.slice(start).match(/\n      \}\n+\s*if \(activeEntryMotion === 'mt5Slide' && !retainedMt5RevealInFlight\)/);
+  const end = endMatch?.index !== undefined ? start + endMatch.index : -1;
   assert.ok(start >= 0 && end > start);
   const reveal = { current: null as (() => void) | null };
   const animation = { current: null as (() => void) | null };
@@ -32,6 +33,7 @@ function createParkedSheet() {
     overlayOpacity: {}, sheetTranslateY: {}, mt5HostOpacity: {}, mt5OverlayOpacity: {}, mt5SheetTranslateY: {},
     resolveMt5EntryTranslateY: () => 400,
   }) as () => void;
+
   return { open, visible, parked, pending, reveal, animation, get animations() { return animations; }, get reveals() { return reveals; } };
 }
 
@@ -47,6 +49,7 @@ for (const interruptSecondFrame of [false, true]) {
         frames[0](0);
         await new Promise(resolve => setTimeout(resolve, 0));
       }
+
       await new Promise(resolve => setTimeout(resolve, 250));
       assert.equal(sheet.parked.current, false);
       assert.equal(sheet.pending.current, false);

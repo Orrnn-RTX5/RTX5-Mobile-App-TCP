@@ -179,8 +179,10 @@ const collectSpecificationRecords = (value: unknown): Record<string, unknown>[] 
         visit(nested, depth + 1);
       });
     }
+
     records.push(record);
   };
+
   visit(root, 0);
 
   return records;
@@ -202,6 +204,7 @@ const readRaw = (
       if (normalizedKeys.has(normalizeSpecificationKey(key))) return value;
     }
   }
+
   return undefined;
 };
 
@@ -212,6 +215,7 @@ const readString = (
   const value = readRaw(records, keys);
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
+
   return trimmed || null;
 };
 
@@ -222,6 +226,7 @@ const readNumber = (
   const value = readRaw(records, keys);
   if (typeof value !== 'number' && typeof value !== 'string') return null;
   const parsed = typeof value === 'number' ? value : Number(value.trim());
+
   return Number.isFinite(parsed) ? parsed : null;
 };
 
@@ -232,6 +237,7 @@ const parseBoolean = (value: unknown): boolean | null => {
   const normalized = value.trim().toLowerCase().replace(/[\s-]+/g, '_');
   if (['true', 'yes', 'enabled', 'active', 'open', 'floating', '1'].includes(normalized)) return true;
   if (['false', 'no', 'disabled', 'inactive', 'closed', 'fixed', '0'].includes(normalized)) return false;
+
   return null;
 };
 
@@ -276,8 +282,10 @@ const readMode = (
       : typeof value === 'string' && /^-?\d+$/.test(value.trim())
         ? Number(value)
         : null;
+
   if (numeric !== null && Number.isFinite(numeric)) return numericLabels[numeric] ?? String(numeric);
   if (typeof value === 'string') return titleCase(value) || null;
+
   return null;
 };
 
@@ -290,20 +298,25 @@ const decodeFlags = (
     const values = value
       .map(item => (typeof item === 'string' ? titleCase(item) : String(item ?? '').trim()))
       .filter(Boolean);
+
     return values.length > 0 ? values.join(', ') : null;
   }
+
   if (typeof value === 'string' && !/^\d+$/.test(value.trim())) {
     const values = value
       .split(/[,|]/)
       .map(item => titleCase(item))
       .filter(Boolean);
+
     return values.length > 0 ? values.join(', ') : null;
   }
+
   const numeric = typeof value === 'number' ? value : Number(value);
   if (!Number.isFinite(numeric)) return null;
   if (options.allMask !== undefined && (numeric & options.allMask) === options.allMask) return 'All';
   if (numeric === 0) return options.zeroLabel === undefined ? 'None' : options.zeroLabel;
   const values = labels.filter(([flag]) => (numeric & flag) === flag).map(([, label]) => label);
+
   return values.length > 0 ? values.join(', ') : String(numeric);
 };
 
@@ -311,9 +324,11 @@ const findRecordValue = (record: Record<string, unknown>, aliases: readonly stri
   const normalizedAliases = new Set(
     aliases.map(alias => alias.toLowerCase().replace(/[^a-z0-9]/g, '')),
   );
+
   for (const [key, value] of Object.entries(record)) {
     if (normalizedAliases.has(key.toLowerCase().replace(/[^a-z0-9]/g, ''))) return value;
   }
+
   return undefined;
 };
 
@@ -321,9 +336,11 @@ const normalizeWeekday = (value: unknown): WeekdayKey | null => {
   if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < WEEKDAYS.length) {
     return WEEKDAYS[value].key;
   }
+
   if (typeof value !== 'string') return null;
   const normalized = value.trim().toLowerCase();
   if (/^[0-6]$/.test(normalized)) return WEEKDAYS[Number(normalized)].key;
+
   return (
     WEEKDAYS.find(
       day =>
@@ -349,6 +366,7 @@ const buildSwapRates = (
     'swap_multipliers',
     'swapMultipliers',
   ]);
+
   const candidateRecord = asRecord(candidate);
 
   if (candidateRecord) {
@@ -380,6 +398,7 @@ const buildSwapRates = (
       `swap_${day.key}`,
       `${day.key}_swap_multiplier`,
     ]);
+
     const numeric = typeof value === 'number' ? value : Number(value);
     if (Number.isFinite(numeric)) rates[day.key] = numeric;
     else if (typeof value === 'string' && value.trim()) rates[day.key] = value.trim();
@@ -403,11 +422,13 @@ const buildSwapRates = (
       'three_day_swap_day',
       'threeDaySwapDay',
     ]);
+
     const rolloverDay = normalizeWeekday(rawRollover);
     if (rolloverDay) {
       (['monday', 'tuesday', 'wednesday', 'thursday', 'friday'] as const).forEach(dayKey => {
         rates[dayKey] = dayKey === rolloverDay ? 3 : 1;
       });
+
       if (rolloverDay === 'sunday' || rolloverDay === 'saturday') {
         rates[rolloverDay] = 3;
       }
@@ -423,12 +444,14 @@ const formatClockValue = (value: unknown): string | null => {
     if (/^\d+(?:\.\d+)?$/.test(trimmed)) return formatClockValue(Number(trimmed));
     return trimmed || null;
   }
+
   if (typeof value !== 'number' || !Number.isFinite(value)) return null;
   if (value >= 0 && value <= 86_400) {
     if (value === 86_400) return '24:00';
     const minutes = Math.floor(value / 60);
     return `${String(Math.floor(minutes / 60) % 24).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
   }
+
   return String(value);
 };
 
@@ -444,8 +467,10 @@ const formatSessionRanges = (value: unknown): string[] => {
       const end = formatClockValue(value[1]);
       if (start && end) return [`${start}-${end}`];
     }
+
     return value.flatMap(formatSessionRanges);
   }
+
   const record = asRecord(value);
   if (!record) {
     const formatted = formatClockValue(value);
@@ -465,6 +490,7 @@ const formatSessionRanges = (value: unknown): string[] => {
       record.open_seconds ??
       record.openSeconds,
   );
+
   const end = formatClockValue(
     record.end ??
       record.to ??
@@ -476,8 +502,10 @@ const formatSessionRanges = (value: unknown): string[] => {
       record.close_seconds ??
       record.closeSeconds,
   );
+
   if (start && end) return [`${start}-${end}`];
   const valueText = formatClockValue(record.value ?? record.time);
+
   return valueText ? [valueText] : [];
 };
 
@@ -499,9 +527,11 @@ const populateSessionsByDay = (
         const quotesValue = dayRecord
           ? findRecordValue(dayRecord, ['quotes', 'quote', 'quote_sessions', 'quoteSessions'])
           : undefined;
+
         const tradeValue = dayRecord
           ? findRecordValue(dayRecord, ['trade', 'trading', 'trade_sessions', 'tradeSessions'])
           : undefined;
+
         if (quotesValue !== undefined || tradeValue !== undefined) {
           row.quotes = formatSessionRanges(quotesValue);
           row.trade = formatSessionRanges(tradeValue);
@@ -512,6 +542,7 @@ const populateSessionsByDay = (
         }
       }
     });
+
     return;
   }
 
@@ -526,6 +557,7 @@ const populateSessionsByDay = (
         entryRecord.dayOfWeek ??
         entryRecord.name,
     );
+
     if (!day) return;
     const row = target.get(day)!;
     if (kind) {
@@ -542,11 +574,13 @@ const populateSessionsByDay = (
         entryRecord.quote ??
         entryRecord.quote_sessions ??
         entryRecord.quoteSessions;
+
       const tradeValue =
         entryRecord.trade ??
         entryRecord.trading ??
         entryRecord.trade_sessions ??
         entryRecord.tradeSessions;
+
       if (quotesValue !== undefined || tradeValue !== undefined) {
         row.quotes = formatSessionRanges(quotesValue);
         row.trade = formatSessionRanges(tradeValue);
@@ -565,10 +599,12 @@ const buildSessions = (
   const byDay = new Map<WeekdayKey, { quotes: string[]; trade: string[] }>(
     WEEKDAYS.map(day => [day.key, { quotes: [], trade: [] }]),
   );
+
   populateSessionsByDay(
     byDay,
     readRaw(records, ['sessions', 'market_sessions', 'marketSessions']),
   );
+
   populateSessionsByDay(
     byDay,
     readRaw(records, [
@@ -579,6 +615,7 @@ const buildSessions = (
     ]),
     'quotes',
   );
+
   populateSessionsByDay(
     byDay,
     readRaw(records, [
@@ -604,10 +641,13 @@ const formatMarginRangeBound = (value: unknown): string | null => {
     const raw = String(value);
     const [integer, fraction] = raw.split('.');
     const grouped = integer.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+
     return fraction === undefined ? grouped : `${grouped}.${fraction}`;
   }
+
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
+
   return trimmed || null;
 };
 
@@ -620,6 +660,7 @@ const readMarginRange = (record: Record<string, unknown>): string | null => {
     record.volume_range ??
     record.volumeRange ??
     record.range;
+
   if (typeof explicit === 'string' && explicit.trim()) return explicit.trim();
   if (Array.isArray(explicit) && explicit.length >= 2) {
     const from = formatMarginRangeBound(explicit[0]);
@@ -646,6 +687,7 @@ const readMarginRange = (record: Record<string, unknown>): string | null => {
       rangeRecord?.minimum ??
       rangeRecord?.min,
   );
+
   const to = formatMarginRangeBound(
     record.notional_to ??
       record.notionalTo ??
@@ -664,9 +706,11 @@ const readMarginRange = (record: Record<string, unknown>): string | null => {
       rangeRecord?.maximum ??
       rangeRecord?.max,
   );
+
   if (from && to) return `${from} - ${to}`;
   if (from) return `>= ${from}`;
   if (to) return `<= ${to}`;
+
   return null;
 };
 
@@ -683,6 +727,7 @@ const buildMarginRate = (
     typeof labelValue === 'string' && labelValue.trim()
       ? titleCase(labelValue)
       : titleCase(fallbackLabel);
+
   const initial = readNullableNumber(
     record.initial ??
       record.initial_rate ??
@@ -691,6 +736,7 @@ const buildMarginRate = (
       record.initialMarginRate ??
       record.rate,
   );
+
   const maintenance = readNullableNumber(
     record.maintenance ??
       record.maintenance_rate ??
@@ -698,6 +744,7 @@ const buildMarginRate = (
       record.maintenance_margin_rate ??
       record.maintenanceMarginRate,
   );
+
   const initialPerLot = readNullableNumber(
     record.initial_per_lot ??
       record.initialPerLot ??
@@ -706,6 +753,7 @@ const buildMarginRate = (
       record.initial_margin_per_lot ??
       record.initialMarginPerLot,
   );
+
   const maintenancePerLot = readNullableNumber(
     record.maintenance_per_lot ??
       record.maintenancePerLot ??
@@ -714,16 +762,20 @@ const buildMarginRate = (
       record.maintenance_margin_per_lot ??
       record.maintenanceMarginPerLot,
   );
+
   const currencyValue = record.currency ?? record.margin_currency ?? record.marginCurrency;
   const currency =
     typeof currencyValue === 'string' && currencyValue.trim()
       ? currencyValue.trim()
       : inheritedCurrency;
+
   if ([initial, maintenance, initialPerLot, maintenancePerLot].every(entry => entry === null)) {
     return null;
   }
+
   const sharedApproximate =
     parseBoolean(record.per_lot_approximate ?? record.perLotApproximate) ?? false;
+
   return {
     label,
     range: readMarginRange(record),
@@ -783,10 +835,12 @@ const collectMarginRates = (
     record.currencyCode ??
     record.margin_currency ??
     record.marginCurrency;
+
   const recordCurrency =
     typeof recordCurrencyValue === 'string' && recordCurrencyValue.trim()
       ? recordCurrencyValue.trim()
       : inheritedCurrency;
+
   const direct = buildMarginRate(value, fallbackLabel, recordCurrency);
   if (direct) return [direct];
 
@@ -802,6 +856,7 @@ const collectMarginRates = (
     record.groups ??
     record.rows ??
     record.entries;
+
   if (nestedRates !== undefined) {
     return collectMarginRates(nestedRates, nestedLabel, recordCurrency);
   }
@@ -830,6 +885,7 @@ const buildMarginRateSection = (
     'order_margin_rates',
     'orderMarginRates',
   ]);
+
   const container = asRecord(value);
   const explicitMode = readMarginRateDescriptor(
     container,
@@ -837,9 +893,11 @@ const buildMarginRateSection = (
     records,
     ['margin_rates_mode', 'marginRatesMode', 'margin_rate_mode', 'marginRateMode'],
   );
+
   const floating = container
     ? readBoolean([container], ['floating', 'is_floating', 'isFloating'])
     : readBoolean(records, ['margin_rates_floating', 'marginRatesFloating']);
+
   const mode = explicitMode ?? (floating === null ? null : floating ? 'floating' : 'fixed');
   const basis = readMarginRateDescriptor(
     container,
@@ -857,12 +915,14 @@ const buildMarginRateSection = (
     records,
     ['margin_rates_basis', 'marginRatesBasis', 'margin_rate_basis', 'marginRateBasis'],
   );
+
   const currency = readMarginRateDescriptor(
     container,
     ['currency', 'currency_code', 'currencyCode', 'margin_currency', 'marginCurrency'],
     records,
     ['margin_rates_currency', 'marginRatesCurrency', 'margin_rate_currency', 'marginRateCurrency'],
   );
+
   const rawAsOf =
     (container
       ? readRaw(
@@ -888,10 +948,12 @@ const buildMarginRateSection = (
       'margin_rates_effective_at',
       'marginRatesEffectiveAt',
     ]);
+
   const rates = collectMarginRates(value, 'Rate', currency);
   const rowCurrencies = [
     ...new Set(rates.map(rate => rate.currency).filter((entry): entry is string => Boolean(entry))),
   ];
+
   const resolvedCurrency = currency ?? (rowCurrencies.length === 1 ? rowCurrencies[0] : null);
 
   return {
@@ -917,6 +979,7 @@ const displayList = (value: unknown): string | null => {
     const entries = value.map(displayScalar).filter((entry): entry is string => Boolean(entry));
     return entries.length > 0 ? entries.join(', ') : null;
   }
+
   return displayScalar(value);
 };
 
@@ -930,11 +993,13 @@ const buildCommissionTier = (value: unknown): SymbolSpecificationCommissionTier 
   const explicitDisplay = displayScalar(
     record.value_display ?? record.valueDisplay ?? record.display ?? record.description,
   );
+
   const amount = displayScalar(record.value ?? record.amount ?? record.rate ?? record.commission);
   const currency = displayScalar(record.currency ?? record.currency_code ?? record.currencyCode);
   const unit = displayScalar(record.unit ?? record.per ?? record.measure);
   const renderedValue = explicitDisplay ?? [amount, currency, unit].filter(Boolean).join(' ');
   if (!renderedValue) return null;
+
   return {
     label: displayScalar(record.label ?? record.name ?? record.type),
     range: readMarginRange(record),
@@ -952,6 +1017,7 @@ const buildCommissionSchedules = (
     'commission_schedule',
     'commissionSchedule',
   ]);
+
   const scheduleValues = Array.isArray(raw) ? raw : raw === undefined ? [] : [raw];
   const schedules = scheduleValues.flatMap((entry, index) => {
     const record = asRecord(entry);
@@ -959,6 +1025,7 @@ const buildCommissionSchedules = (
       const tier = buildCommissionTier(entry);
       return tier ? [{ title: 'Commission', description: null, tiers: [tier] }] : [];
     }
+
     const nested = record.tiers ?? record.ranges ?? record.rows ?? record.entries;
     const tierValues = Array.isArray(nested) ? nested : nested === undefined ? [record] : [nested];
     const tiers = tierValues.flatMap(tierValue => {
@@ -967,13 +1034,16 @@ const buildCommissionSchedules = (
           .map(buildCommissionTier)
           .filter((tier): tier is SymbolSpecificationCommissionTier => Boolean(tier));
       }
+
       const tier = buildCommissionTier(tierValue);
       return tier ? [tier] : [];
     });
+
     if (tiers.length === 0) return [];
     const title =
       displayScalar(record.title ?? record.name ?? record.label) ??
       (index === 0 ? 'Commission' : `Commission ${index + 1}`);
+
     const explicitDescription = displayScalar(record.description ?? record.summary);
     const descriptor = [
       displayScalar(record.charge_mode ?? record.chargeMode ?? record.timing),
@@ -983,12 +1053,14 @@ const buildCommissionSchedules = (
       .filter((part): part is string => Boolean(part))
       .map(part => titleCase(part).toLowerCase())
       .join(', ');
+
     return [{ title, description: explicitDescription ?? (descriptor || null), tiers }];
   });
 
   if (schedules.length > 0) return schedules;
   const scalar = readRaw(records, ['commission', 'commission_per_lot', 'commissionPerLot']);
   const tier = buildCommissionTier(scalar);
+
   return tier ? [{ title: 'Commission', description: null, tiers: [tier] }] : [];
 };
 
@@ -1002,6 +1074,7 @@ const buildMarginSpreads = (
     'spreadDefinitions',
     'spreads',
   ]);
+
   const container = asRecord(raw);
   const values = Array.isArray(raw)
     ? raw
@@ -1017,25 +1090,31 @@ const buildMarginSpreads = (
     const legA = displayList(
       record.leg_a ?? record.legA ?? record.a ?? record.first_leg ?? record.firstLeg,
     );
+
     const legB = displayList(
       record.leg_b ?? record.legB ?? record.b ?? record.second_leg ?? record.secondLeg,
     );
+
     if (!legA || !legB) return [];
     const explicitMargin = displayScalar(
       record.margin_display ?? record.marginDisplay ?? record.margin,
     );
+
     const marginType = displayScalar(record.margin_type ?? record.marginType ?? record.type);
     const initial = displayScalar(
       record.initial_margin ?? record.initialMargin ?? record.initial,
     );
+
     const maintenance = displayScalar(
       record.maintenance_margin ?? record.maintenanceMargin ?? record.maintenance,
     );
+
     const currency = displayScalar(record.currency);
     const valuesText =
       initial || maintenance
         ? [initial ?? '', maintenance ?? '', currency].filter(Boolean).join(' / ')
         : null;
+
     return [
       {
         name: displayScalar(record.name ?? record.label ?? record.title) ?? `Spread ${index + 1}`,
@@ -1096,6 +1175,7 @@ const readSwapMode = (
     'swap_display',
     'swapDisplay',
   ]);
+
   if (resolved) return resolved;
   const raw = readRaw(records, ['swap_mode', 'swapMode', 'swap_type', 'swapType']);
   const numeric =
@@ -1104,6 +1184,7 @@ const readSwapMode = (
       : typeof raw === 'string' && /^-?\d+$/.test(raw.trim())
         ? Number(raw)
         : null;
+
   const enumName = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
   if (
     enumName === 'POINTS' ||
@@ -1113,6 +1194,7 @@ const readSwapMode = (
   ) {
     return 'In points';
   }
+
   if (enumName.includes('CURRENCY_SYMBOL') && currencies.base) return currencies.base;
   if (enumName.includes('CURRENCY_MARGIN') && currencies.margin) return currencies.margin;
   if (enumName.includes('CURRENCY_DEPOSIT') && currencies.deposit) return currencies.deposit;
@@ -1121,6 +1203,7 @@ const readSwapMode = (
   if (numeric === 3 && currencies.margin) return currencies.margin;
   if (numeric === 4 && currencies.deposit) return currencies.deposit;
   if (numeric === 9 && currencies.profit) return currencies.profit;
+
   return readMode(records, ['swap_mode', 'swapMode', 'swap_type', 'swapType'], SWAP_MODES);
 };
 
@@ -1142,7 +1225,9 @@ const readSwapRolloverDay = (records: readonly Record<string, unknown>[]): strin
     'three_day_swap_day',
     'threeDaySwapDay',
   ]);
+
   const day = normalizeWeekday(value);
+
   return day
     ? WEEKDAYS.find(entry => entry.key === day)!.label
     : typeof value === 'string'
@@ -1162,24 +1247,29 @@ const readSpecificationDescription = (
       typeof record.symbol === 'string' && record.symbol.trim()
         ? record.symbol.trim()
         : symbolFromRecords;
+
     for (const key of keys) {
       const value = record[key];
       if (typeof value !== 'string') continue;
       const normalized = normalizeSymbolDescriptionText(recordSymbol, value);
       if (normalized) return normalized;
     }
+
     for (const [key, value] of Object.entries(record)) {
       if (typeof value !== 'string' || !normalizedKeys.has(normalizeSpecificationKey(key))) {
         continue;
       }
+
       const normalized = normalizeSymbolDescriptionText(recordSymbol, value);
       if (normalized) return normalized;
     }
+
     if (recordSymbol && typeof record.name === 'string') {
       const normalized = normalizeSymbolDescriptionText(recordSymbol, record.name);
       if (normalized) return normalized;
     }
   }
+
   return null;
 };
 
@@ -1197,6 +1287,7 @@ export const buildSymbolSpecificationSnapshot = (
     3: 'Close only',
     4: 'Full access',
   });
+
   const tradingEnabled = readBoolean(records, [
     'trading_enabled',
     'tradingEnabled',
@@ -1205,18 +1296,21 @@ export const buildSymbolSpecificationSnapshot = (
     'isEnabled',
     'status',
   ]);
+
   const rawFillingMode = readRaw(records, [
     'filling_mode',
     'fillingMode',
     'trade_fill_flags',
     'tradeFillFlags',
   ]);
+
   const rawExpirationMode = readRaw(records, [
     'expiration_mode',
     'expirationMode',
     'order_expiration_flags',
     'orderExpirationFlags',
   ]);
+
   const rawOrderMode = readRaw(records, ['order_mode', 'orderMode', 'order_flags', 'orderFlags']);
   const rawStartTime = readRaw(records, ['start_time', 'startTime']);
   const rawExpirationTime = readRaw(records, ['expiration_time', 'expirationTime']);
@@ -1227,18 +1321,21 @@ export const buildSymbolSpecificationSnapshot = (
     'base_currency',
     'baseCurrency',
   ]);
+
   const profitCurrency = readString(records, [
     'currency_profit',
     'currencyProfit',
     'profit_currency',
     'profitCurrency',
   ]);
+
   const marginCurrency = readString(records, [
     'currency_margin',
     'currencyMargin',
     'margin_currency',
     'marginCurrency',
   ]);
+
   const depositCurrency = readString(records, [
     'currency_deposit',
     'currencyDeposit',
@@ -1580,9 +1677,11 @@ export const formatSpecDate = (value: number | string | null): string | null => 
     if (!Number.isFinite(parsed)) return value;
     value = parsed;
   }
+
   const numeric = Number(value);
   if (!Number.isFinite(numeric) || numeric <= 0) return null;
   const timestamp = numeric > 1_000_000_000_000 ? numeric : numeric * 1000;
+
   return new Intl.DateTimeFormat('en-US', {
     year: 'numeric',
     month: 'short',
@@ -1601,8 +1700,10 @@ export const formatSpecSpread = (snapshot: SymbolSpecificationSnapshot): string 
   ) {
     return 'floating';
   }
+
   if (snapshot.spread !== null) return formatSpecNumber(snapshot.spread);
   if (snapshot.spreadFloating === false || normalizedMode === 'fixed') return 'fixed';
+
   return snapshot.spreadMode;
 };
 
@@ -1613,7 +1714,9 @@ export const formatSpecContractSize = (snapshot: SymbolSpecificationSnapshot): s
   const forexUnit = snapshot.calculationMode?.toLowerCase().startsWith('forex')
     ? snapshot.baseCurrency
     : null;
+
   const unit = snapshot.contractSizeUnit ?? forexUnit;
+
   return `${formatted}${unit ? ` ${unit}` : ''}`;
 };
 
@@ -1624,6 +1727,7 @@ export const getPublicSpecificationSource = (instrument: unknown): unknown => {
     brokerSpec && typeof brokerSpec === 'object' && !Array.isArray(brokerSpec)
       ? brokerSpec
       : instrument;
+
   const specification = { ...(source as Record<string, unknown>) };
   [
     'bid',
@@ -1642,5 +1746,6 @@ export const getPublicSpecificationSource = (instrument: unknown): unknown => {
     'has_quote',
     'hasQuote',
   ].forEach(key => delete specification[key]);
+
   return specification;
 };

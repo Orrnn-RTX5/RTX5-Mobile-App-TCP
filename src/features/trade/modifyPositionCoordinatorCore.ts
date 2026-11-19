@@ -135,6 +135,7 @@ const createDeferred = (): Deferred => {
   const promise = new Promise<ModifyPositionCoordinatorResult>((next) => {
     resolve = next;
   });
+
   return Object.freeze({ promise, resolve });
 };
 
@@ -154,6 +155,7 @@ const errorStatus = (error: unknown): number | undefined => {
     const status = (response as Record<string, unknown>).status;
     return typeof status === 'number' ? status : undefined;
   }
+
   return undefined;
 };
 
@@ -167,6 +169,7 @@ const retryAfterSeconds = (error: unknown): number | null => {
         ? (source.response as Record<string, unknown>).headers
         : null
   ) as Record<string, unknown> | null;
+
   return parseRetryAfterSeconds(headers?.['retry-after']);
 };
 
@@ -182,12 +185,14 @@ const classifyPutError = (error: unknown): PutOutcome => {
   ) {
     return Object.freeze({ kind: 'unknown', error });
   }
+
   const deterministicNoApplyStatus =
     status === 400 ||
     status === 401 ||
     status === 403 ||
     status === 422 ||
     status === 429;
+
   return status !== undefined && status >= 400 && status < 500 && status !== 408
     ? Object.freeze({
         kind: 'rejected',
@@ -202,10 +207,12 @@ const resolveRowTicket = (row: Record<string, unknown>): number | null => {
   if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) {
     return value;
   }
+
   if (typeof value === 'string' && /^[1-9]\d*$/.test(value.trim())) {
     const parsed = Number(value);
     return Number.isSafeInteger(parsed) ? parsed : null;
   }
+
   return null;
 };
 
@@ -243,6 +250,7 @@ export class ModifyPositionCoordinatorCore {
     const listeners = this.listeners.get(key) ?? new Set<() => void>();
     listeners.add(listener);
     this.listeners.set(key, listeners);
+
     return () => {
       listeners.delete(listener);
       if (listeners.size === 0) this.listeners.delete(key);
@@ -267,10 +275,12 @@ export class ModifyPositionCoordinatorCore {
         ticket: entry.queuedJob.input.ticket,
         request: entry.queuedJob.input.request,
       }));
+
       entry.queuedJob = Object.freeze({ input, deferred });
       this.patchState(entry, {
         queuedLatestIntent: input.request,
       });
+
       return deferred.promise;
     }
 
@@ -279,9 +289,11 @@ export class ModifyPositionCoordinatorCore {
       deferred,
       generation: this.generation,
     });
+
     entry.activeJob = activeJob;
     entry.lastInput = input;
     void this.runMutationJob(entry, activeJob);
+
     return deferred.promise;
   }
 
@@ -295,6 +307,7 @@ export class ModifyPositionCoordinatorCore {
     const ticketSet = tickets === undefined
       ? null
       : new Set(tickets.map((ticket) => String(ticket)));
+
     for (const [key, entry] of this.entries) {
       if (ticketSet && !ticketSet.has(key)) continue;
       if (
@@ -304,16 +317,19 @@ export class ModifyPositionCoordinatorCore {
       ) {
         continue;
       }
+
       if (!entry.lastInput) continue;
       if (entry.idleHintInFlight && !entry.idleHintAllowsTrailing) {
         continue;
       }
+
       this.patchState(entry, { hintQueued: true });
       this.record('websocket_hint', entry.lastInput, {
         mutationEpoch: entry.state.mutationEpoch,
         socketEpoch: entry.state.socketSubscriptionEpoch,
         mutationInFlight: entry.state.mutationInFlight,
       });
+
       if (!entry.activeJob && !entry.idleHintInFlight) {
         void this.runIdleHint(entry);
       }
@@ -332,20 +348,24 @@ export class ModifyPositionCoordinatorCore {
           entry.state.phase === 'reconciling'
         ),
       );
+
       if (entry.idleHintInFlight) {
         // A socket epoch change invalidates the current GET and must force one
         // eligible replacement even during the otherwise bounded trailing pass.
         entry.idleHintAllowsTrailing = true;
       }
+
       this.patchState(entry, {
         socketSubscriptionEpoch: this.socketSubscriptionEpoch,
         hintQueued: shouldRefresh,
       });
+
       if (entry.lastInput && shouldRefresh) {
         this.record('socket_subscription', entry.lastInput, {
           socketEpoch: this.socketSubscriptionEpoch,
         });
       }
+
       if (shouldRefresh && entry.lastInput && !entry.activeJob && !entry.idleHintInFlight) {
         void this.runIdleHint(entry);
       }
@@ -361,11 +381,13 @@ export class ModifyPositionCoordinatorCore {
         ticket: entry.activeJob.input.ticket,
         request: entry.activeJob.input.request,
       }));
+
       entry.queuedJob?.deferred.resolve(Object.freeze({
         status: 'session_changed',
         ticket: entry.queuedJob.input.ticket,
         request: entry.queuedJob.input.request,
       }));
+
       this.entries.delete(key);
       this.emit(key);
     }
@@ -377,6 +399,7 @@ export class ModifyPositionCoordinatorCore {
     if (existing?.sessionKey === input.sessionKey) {
       return existing;
     }
+
     const entry: TicketEntry = {
       state: Object.freeze({
         ...EMPTY_STATE,
@@ -386,8 +409,10 @@ export class ModifyPositionCoordinatorCore {
       idleHintInFlight: false,
       idleHintAllowsTrailing: false,
     };
+
     this.entries.set(key, entry);
     this.emit(key);
+
     return entry;
   }
 
@@ -426,6 +451,7 @@ export class ModifyPositionCoordinatorCore {
       phase: 'pending',
       lastResult: undefined,
     });
+
     this.record('request_start', input, { mutationEpoch, attemptId });
 
     let putOutcome: PutOutcome;
@@ -435,6 +461,7 @@ export class ModifyPositionCoordinatorCore {
         this.dependencies.mutationTimeoutMs,
         'request',
       );
+
       putOutcome = Object.freeze({ kind: 'acknowledged' });
       this.record('request_end', input, {
         mutationEpoch,
@@ -450,6 +477,7 @@ export class ModifyPositionCoordinatorCore {
         outcome: putOutcome.kind,
         status: errorStatus(error),
       });
+
       if (errorStatus(error) === 429) {
         const seconds = retryAfterSeconds(error);
         if (seconds) {
@@ -473,16 +501,19 @@ export class ModifyPositionCoordinatorCore {
         request: input.request,
         error: putOutcome.error,
       }));
+
       return;
     }
 
     this.patchState(entry, {
       mutationInFlight: false,
+
       // Any websocket hint observed before this point is subsumed by the
       // causally newer mandatory authoritative GET.
       hintQueued: false,
       phase: 'reconciling',
     });
+
     let result = await this.dispatchReconciliation(
       entry,
       input,
@@ -519,6 +550,7 @@ export class ModifyPositionCoordinatorCore {
       ticket: input.ticket,
       request: input.request,
     });
+
     this.completeActiveJob(entry, job, finalResult);
   }
 
@@ -533,6 +565,7 @@ export class ModifyPositionCoordinatorCore {
     this.patchState(entry, {
       hintQueued: false,
     });
+
     const mutationEpoch = entry.state.mutationEpoch;
     try {
       await this.dispatchReconciliation(
@@ -552,11 +585,13 @@ export class ModifyPositionCoordinatorCore {
       const shouldRunTrailing = Boolean(
         entry.idleHintAllowsTrailing && entry.state.hintQueued && !entry.activeJob,
       );
+
       entry.idleHintInFlight = false;
       entry.idleHintAllowsTrailing = false;
       if (!entry.activeJob && entry.state.hintQueued) {
         this.patchState(entry, { hintQueued: false });
       }
+
       if (shouldRunTrailing) {
         void this.runIdleHint(entry, false);
       }
@@ -579,6 +614,7 @@ export class ModifyPositionCoordinatorCore {
         ? { reconciliationFloorSequence: sequence, phase: 'reconciling' as const }
         : {}),
     });
+
     this.record('reconciliation_start', input, {
       mutationEpoch,
       sequence,
@@ -592,6 +628,7 @@ export class ModifyPositionCoordinatorCore {
         this.dependencies.reconciliationTimeoutMs,
         'reconciliation',
       );
+
       if (!this.isReconciliationEligible(
         entry,
         input,
@@ -601,6 +638,7 @@ export class ModifyPositionCoordinatorCore {
       )) {
         return null;
       }
+
       const snapshot = positions.find((row) => resolveRowTicket(row) === input.ticket);
       let authoritativeSnapshot: Record<string, unknown> | undefined;
       if (snapshot) {
@@ -613,6 +651,7 @@ export class ModifyPositionCoordinatorCore {
           price_tp: normalizeReconciledProtectionValue(snapshot.price_tp),
         });
       }
+
       // A reconciliation GET returns the whole open-position ledger, but this
       // ticket coordinator owns only its exact target. Committing unrelated
       // rows lets an older GET for ticket A roll back a newer ticket B.
@@ -622,6 +661,7 @@ export class ModifyPositionCoordinatorCore {
         sequence,
         attemptId: entry.state.activeAttemptId,
       });
+
       if (!this.isReconciliationEligible(
         entry,
         input,
@@ -661,15 +701,18 @@ export class ModifyPositionCoordinatorCore {
             : {}),
         });
       }
+
       this.patchState(entry, {
         phase: result.status,
         lastResult: result,
       });
+
       this.record('reconciliation_end', input, {
         mutationEpoch,
         sequence,
         outcome: result.status,
       });
+
       return result;
     } catch (error) {
       if (!this.isReconciliationEligible(
@@ -681,22 +724,26 @@ export class ModifyPositionCoordinatorCore {
       )) {
         return null;
       }
+
       const result = Object.freeze({
         status: putOutcome.kind === 'rejected' ? 'rejected' as const : 'unknown' as const,
         ticket: input.ticket,
         request: input.request,
         error: putOutcome.kind === 'rejected' ? putOutcome.error : error,
       });
+
       this.patchState(entry, {
         phase: result.status,
         lastResult: result,
       });
+
       this.record('reconciliation_end', input, {
         mutationEpoch,
         sequence,
         outcome: result.status,
         status: errorStatus(error),
       });
+
       return result;
     }
   }
@@ -723,6 +770,7 @@ export class ModifyPositionCoordinatorCore {
         : result.status,
       lastResult: result,
     });
+
     job.deferred.resolve(result);
     entry.activeJob = undefined;
 
@@ -735,11 +783,14 @@ export class ModifyPositionCoordinatorCore {
         deferred: queued.deferred,
         generation: this.generation,
       });
+
       entry.activeJob = nextJob;
       entry.lastInput = queued.input;
       void this.runMutationJob(entry, nextJob);
+
       return;
     }
+
     if (entry.state.hintQueued && !entry.idleHintInFlight) {
       void this.runIdleHint(entry);
     }
@@ -751,6 +802,7 @@ export class ModifyPositionCoordinatorCore {
       ticket: job.input.ticket,
       request: job.input.request,
     });
+
     job.deferred.resolve(result);
     if (entry.activeJob !== job) return;
     entry.activeJob = undefined;
@@ -759,6 +811,7 @@ export class ModifyPositionCoordinatorCore {
       ticket: entry.queuedJob.input.ticket,
       request: entry.queuedJob.input.request,
     }));
+
     entry.queuedJob = undefined;
   }
 
@@ -774,19 +827,23 @@ export class ModifyPositionCoordinatorCore {
       this.finishSessionChangedJob(entry, job);
       return;
     }
+
     let sessionCurrent: boolean;
     try {
       sessionCurrent = this.dependencies.isSessionCurrent(job.input.sessionKey);
     } catch {
       sessionCurrent = true;
     }
+
     if (!sessionCurrent) {
       this.finishSessionChangedJob(entry, job);
       return;
     }
+
     this.record('coordinator_error', job.input, {
       message: error instanceof Error ? error.message : String(error),
     });
+
     this.completeActiveJob(entry, job, Object.freeze({
       status: 'unknown',
       ticket: job.input.ticket,
@@ -803,6 +860,7 @@ export class ModifyPositionCoordinatorCore {
     const controller = typeof AbortController === 'undefined'
       ? null
       : new AbortController();
+
     // Start synchronously so the API layer captures the same broker/session
     // owner before submit() returns. Deferring this call to a microtask would
     // let an immediate account switch retarget an old ticket to a new session.
@@ -812,6 +870,7 @@ export class ModifyPositionCoordinatorCore {
     } catch (error) {
       pending = Promise.reject(error);
     }
+
     if (!Number.isFinite(timeoutMs) || !(Number(timeoutMs) > 0)) {
       return pending;
     }
@@ -824,6 +883,7 @@ export class ModifyPositionCoordinatorCore {
         clearTimeout(timer);
         callback();
       };
+
       const timer = setTimeout(() => {
         controller?.abort();
         finish(() => reject(new ModifyPositionStageTimeoutError(
@@ -831,6 +891,7 @@ export class ModifyPositionCoordinatorCore {
           Number(timeoutMs),
         )));
       }, Number(timeoutMs));
+
       pending.then(
         (value) => finish(() => resolve(value)),
         (error) => finish(() => reject(error)),

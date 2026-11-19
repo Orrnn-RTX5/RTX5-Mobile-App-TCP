@@ -26,6 +26,7 @@ export type { ThemeColors };
  */
 export function useTheme(options?: { active?: boolean }): ThemeColors {
   const themeMode = useThemeMode(options);
+
   // Selects and memoizes the full Light (`GLight`) or Dark (`GDark`) UI token palette for component styles
   return useMemo(() => (themeMode === 'light' ? GLight : GDark), [themeMode]);
 }

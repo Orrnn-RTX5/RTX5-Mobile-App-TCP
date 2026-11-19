@@ -90,6 +90,7 @@ test('backend normalizers reject impossible OHLC instead of repairing high and l
     low: 98,
     close: 100,
   });
+
   const badHistoryLow = normalizeHistoryCandle({
     time: t1000,
     open: 100,
@@ -97,6 +98,7 @@ test('backend normalizers reject impossible OHLC instead of repairing high and l
     low: 102,
     close: 100,
   });
+
   const badLive = normalizeLiveCandle({
     symbol: 'XAUUSD',
     timeframe: 'M1',
@@ -142,6 +144,7 @@ test('history candle with a valid large wick is preserved for backend-visible di
     close: 49_325.24,
     volume: 1,
   });
+
   assert.ok(largeWickBtc);
 
   const good = makeCandle(t1001, {
@@ -150,6 +153,7 @@ test('history candle with a valid large wick is preserved for backend-visible di
     low: 81_217.59,
     close: 81_222.95,
   });
+
   const sanitized = sanitizeCandlesForChart([
     {
       time: t1000,
@@ -208,6 +212,7 @@ test('chart sanitizer keeps all structurally valid history candles across price-
       close: 49_325,
     }),
   ];
+
   const currentBackend = makeCandle(t1002, {
     open: 81_237.42,
     high: 81_238.7,
@@ -227,12 +232,14 @@ test('isolated structurally valid outlier candle is preserved between coherent n
     low: 80_250,
     close: 80_320,
   });
+
   const outlier = makeCandle(t1001, {
     open: 49_100,
     high: 49_250,
     low: 49_000,
     close: 49_200,
   });
+
   const after = makeCandle(t1002, {
     open: 80_330,
     high: 80_380,
@@ -252,18 +259,21 @@ test('short isolated outlier runs are preserved without filling missing candles'
     low: 80_250,
     close: 80_320,
   });
+
   const outlierOne = makeCandle(t1001, {
     open: 49_100,
     high: 49_250,
     low: 49_000,
     close: 49_200,
   });
+
   const outlierTwo = makeCandle(t1002, {
     open: 49_220,
     high: 49_260,
     low: 49_100,
     close: 49_180,
   });
+
   const after = makeCandle(secondsUtc(2024, 3, 22, 10, 3, 0), {
     open: 80_330,
     high: 80_380,
@@ -343,6 +353,7 @@ test('series validator stays clean for a sorted deduped all-symbol candle series
 
 test('rapid timeframe sequence M1 -> M5 -> M15 produces deterministic buckets per timeframe', () => {
   const ts = secondsUtc(2024, 3, 22, 10, 7, 30);
+
   // M1 bucket of 10:07:30 is 10:07:00; M5 bucket is 10:05:00; M15 bucket is 10:00:00.
   assert.equal(getBucketStart(ts, 'M1'), secondsUtc(2024, 3, 22, 10, 7, 0));
   assert.equal(getBucketStart(ts, 'M5'), secondsUtc(2024, 3, 22, 10, 5, 0));
@@ -401,12 +412,14 @@ test('latest live snapshot wins same-bucket OHLC and volume', () => {
     makeBackendLiveCandle(t, { open: 100, high: 100, low: 100, close: 100, volume: 1 }),
     'M1',
   );
+
   // Newer snapshot extends high and updates close.
   applyLiveCandleToCandleMap(
     map,
     makeBackendLiveCandle(t, { open: 100, high: 105, low: 99, close: 103, volume: 5 }),
     'M1',
   );
+
   // Even newer snapshot reduces close further.
   applyLiveCandleToCandleMap(
     map,
@@ -434,6 +447,7 @@ test('large 10000 candle history merges with one live candle without duplicating
     low: 99.5 + index,
     close: 100 + index,
   }));
+
   const live = [
     makeBackendLiveCandle(startTime + 10_000 * 60, { open: 10_100, high: 10_101, low: 10_099, close: 10_100.5 }),
   ];
@@ -464,6 +478,7 @@ test('history reload with overlapping latest bucket merges into one candle (no d
     ...initial,
     makeTrustedHistoryCandle(start + 5 * 60, { open: 1.2, high: 1.25, low: 1.18, close: 1.22 }),
   ];
+
   visible = buildFreshHistoryLiveCandleSeries(reloaded, [], 'M1');
   assert.equal(visible.length, 6);
   assertNoDuplicateCandleTimes(visible);
@@ -480,6 +495,7 @@ test('out-of-order REST history candles normalize into strictly sorted, deduped 
 
   const normalized = sortAndDedupeCandles(unsorted);
   assert.deepEqual(normalized.map((c) => c.time), [t1000, t1001, t1002]);
+
   // Duplicate timestamps keep the first open, latest close, and merged wicks.
   assert.equal(normalized[1].close, 1.25);
 });
@@ -542,6 +558,7 @@ test('backend live candle for a missing bucket fills the visible gap (between li
     'M1',
     { historyCutoffTime: t1000 },
   );
+
   const backfill = applyLiveCandleToCandleMap(
     map,
     makeBackendLiveCandle(secondsUtc(2024, 3, 22, 10, 3, 0), { open: 104, high: 106, low: 103, close: 105 }),
@@ -557,11 +574,13 @@ test('backend live candle for a missing bucket fills the visible gap (between li
     visible.map((c) => c.time),
     [t1000, secondsUtc(2024, 3, 22, 10, 3, 0), secondsUtc(2024, 3, 22, 10, 5, 0)],
   );
+
   // Real backend gap at 10:01, 10:02, 10:04 stays visible (no fake candles).
   assert.equal(
     visible.some((c) => c.time === secondsUtc(2024, 3, 22, 10, 1, 0)),
     false,
   );
+
   assert.equal(
     visible.some((c) => c.time === secondsUtc(2024, 3, 22, 10, 4, 0)),
     false,
@@ -581,11 +600,13 @@ test('backend live candle for a missing bucket above tail keeps subsequent live 
     makeBackendLiveCandle(t + 5 * 60, { open: 100, high: 102, low: 99, close: 101 }),
     'M1',
   );
+
   applyLiveCandleToCandleMap(
     map,
     makeBackendLiveCandle(t + 3 * 60, { open: 99, high: 101, low: 98, close: 100 }),
     'M1',
   );
+
   // Subsequent live update for the most-recent bucket (5 minutes in) must
   // still be applied — the backfill must not "lock" the live stream.
   const continuing = applyLiveCandleToCandleMap(
@@ -600,6 +621,7 @@ test('backend live candle for a missing bucket above tail keeps subsequent live 
     visible.map((c) => c.time),
     [t + 3 * 60, t + 5 * 60],
   );
+
   // Same-bucket update wins for the active candle.
   const active = visible.find((c) => c.time === t + 5 * 60);
   assert.deepEqual(active, {
@@ -628,6 +650,7 @@ test('end-to-end: REST history with gap, plus backend live forward, plus live ba
       close: 106,
     }),
   ];
+
   const map = createCandleMap(history);
   const cutoff = history[history.length - 1].time;
 
@@ -637,12 +660,14 @@ test('end-to-end: REST history with gap, plus backend live forward, plus live ba
     'M1',
     { historyCutoffTime: cutoff },
   );
+
   applyLiveCandleToCandleMap(
     map,
     makeBackendLiveCandle(secondsUtc(2024, 3, 22, 10, 5, 0), { open: 106, high: 109, low: 105, close: 108 }),
     'M1',
     { historyCutoffTime: cutoff },
   );
+
   // Same-bucket replay for 10:04 with newer OHLC — must update in place.
   const replay = applyLiveCandleToCandleMap(
     map,
@@ -662,8 +687,10 @@ test('end-to-end: REST history with gap, plus backend live forward, plus live ba
       secondsUtc(2024, 3, 22, 10, 5, 0),
     ],
   );
+
   assertNoDuplicateCandleTimes(visible);
   assertValidCandleSeries(visible);
+
   // Real REST history gap at 10:01 and 10:02 stays missing.
   assert.equal(visible.some((c) => c.time === t1001), false);
   assert.equal(visible.some((c) => c.time === t1002), false);
@@ -680,6 +707,7 @@ test('replay live candle older than history cutoff is dropped without disturbing
 
   assert.equal(result.ignored, true);
   assert.equal(result.reason, 'older_than_history_cutoff');
+
   // History remains intact, no candle close was overwritten.
   const visible = materializeCandleMap(map);
   assert.equal(visible.length, 5);

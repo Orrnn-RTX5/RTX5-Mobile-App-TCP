@@ -152,18 +152,22 @@ test('filterJournalEntriesByRetention keeps only the current local calendar day'
     id: 'retained-midnight',
     date: new Date(2026, 5, 12, 0, 0, 0, 0).toISOString(),
   });
+
   const retainedUntilEndOfDay = makeManualEntry({
     id: 'retained-end-of-day',
     date: new Date(2026, 5, 12, 23, 59, 0, 0).toISOString(),
   });
+
   const expiredPreviousDay = makeManualEntry({
     id: 'expired-previous-day',
     date: new Date(2026, 5, 11, 23, 59, 59, 999).toISOString(),
   });
+
   const expiredNextDay = makeManualEntry({
     id: 'expired-next-day',
     date: new Date(2026, 5, 13, 0, 0, 0, 0).toISOString(),
   });
+
   const fallbackRetained = makeManualEntry({
     id: 'fallback-retained',
     date: 'bad-date',
@@ -196,10 +200,12 @@ test('Journal follows midnight only while the user is viewing Today', () => {
     advanceJournalSelectionForToday('2026-08-13', '2026-08-13', '2026-08-14'),
     '2026-08-14',
   );
+
   assert.equal(
     advanceJournalSelectionForToday('2026-08-10', '2026-08-13', '2026-08-14'),
     '2026-08-10',
   );
+
   assert.equal(
     advanceJournalSelectionForToday('2026-08-15', '2026-08-13', '2026-08-14'),
     '2026-08-14',

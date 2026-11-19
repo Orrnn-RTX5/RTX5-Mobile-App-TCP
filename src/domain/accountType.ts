@@ -1,5 +1,7 @@
 export type AccountEnvironment = 'demo' | 'real' | 'contest' | 'unknown';
+
 export type KnownAccountEnvironment = Exclude<AccountEnvironment, 'unknown'>;
+
 export type TradingAccountType = KnownAccountEnvironment;
 
 export type LotType = 'standard' | 'cent' | 'micro' | 'unknown';
@@ -86,6 +88,7 @@ function readCandidateRecords(payload: unknown): Array<UnknownRecord | null> {
   const account = readRecord(readField(root, 'account'));
   const user = readRecord(readField(root, 'user'));
   const nestedUserAccount = readRecord(readField(user, 'account'));
+
   return [root, account, user, nestedUserAccount];
 }
 
@@ -108,6 +111,7 @@ function resolveEnvironmentText(value: unknown): KnownAccountEnvironment | undef
   ) {
     return 'contest';
   }
+
   if (normalized.includes('real') || normalized.includes('live')) return 'real';
 
   return undefined;
@@ -138,6 +142,7 @@ function readFirstTextMatch<T>(
       if (resolved !== undefined) return resolved;
     }
   }
+
   return undefined;
 }
 
@@ -147,10 +152,12 @@ function readFirstDemoBoolean(
   for (const record of records) {
     for (const alias of DEMO_BOOLEAN_ALIASES) {
       const value = readField(record, alias);
+
       // Only JSON booleans are authoritative. String/number truthiness is not.
       if (typeof value === 'boolean') return value ? 'demo' : 'real';
     }
   }
+
   return undefined;
 }
 
@@ -160,10 +167,12 @@ function readFirstContestBoolean(
   for (const record of records) {
     for (const alias of CONTEST_BOOLEAN_ALIASES) {
       const value = readField(record, alias);
+
       // `false` means only "not contest"; it does not prove a Real account.
       if (value === true) return 'contest';
     }
   }
+
   return undefined;
 }
 
@@ -179,10 +188,12 @@ function readFirstContestBoolean(
  * Each phase uses root -> account -> user -> user.account container priority.
  */
 export function resolveAccountEnvironment(payload: unknown): AccountEnvironment;
+
 export function resolveAccountEnvironment(
   payload: unknown,
   includeEvidence: true,
 ): AccountEnvironmentEvidence;
+
 export function resolveAccountEnvironment(
   payload: unknown,
   includeEvidence = false,
@@ -210,6 +221,7 @@ export function resolveAccountEnvironment(
   if (group) {
     return result(resolveEnvironmentText(group) ?? 'unknown', 'backend-group');
   }
+
   return result('unknown', 'unknown');
 }
 
@@ -228,6 +240,7 @@ export function readRawAccountGroup(payload: unknown): string | undefined {
       }
     }
   }
+
   return undefined;
 }
 

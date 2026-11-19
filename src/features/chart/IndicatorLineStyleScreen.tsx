@@ -18,6 +18,7 @@
 
 // A faster button than React Native's Pressable, used here under the same name.
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
+
 /**
  * Chart Feature UI: IndicatorLineStyleScreen
  *
@@ -67,6 +68,7 @@ export function IndicatorLineStyleScreen() {
   const line = useIndicatorEditState((s) =>
     s.styleLines.find((l) => l.key === lineKey),
   );
+
   const updateLine = useIndicatorEditState((s) => s.updateLine);
 
   // useMemo remembers the styles and only rebuilds them when the theme colors change.
@@ -88,6 +90,7 @@ export function IndicatorLineStyleScreen() {
           >
             <Ionicons name="arrow-back" size={24} color={T.text} />
           </Pressable>
+
           {/* Title in the middle, and an empty box on the right so the title stays centered. */}
           <View style={styles.headerTitleWrap} pointerEvents="none">
             <Text style={styles.headerTitle}>{t('Line')}</Text>
@@ -112,6 +115,7 @@ export function IndicatorLineStyleScreen() {
         >
           <Ionicons name="arrow-back" size={24} color={T.text} />
         </Pressable>
+
         {/* The line's name in the middle (one text line only), and an empty box on the right to
             keep it centered. */}
         <View style={styles.headerTitleWrap} pointerEvents="none">
@@ -144,6 +148,7 @@ export function IndicatorLineStyleScreen() {
             {MT5_COLOR_PALETTE.map((c) => {
               // Is this the line's current color? (Compared without upper/lower case.)
               const selected = c.toLowerCase() === line.color.toLowerCase();
+
               return (
                 <Pressable
                   key={c}
@@ -186,6 +191,7 @@ export function IndicatorLineStyleScreen() {
                     )}
                   </>
                 }
+
                 // Tapping the row sets this style. No arrow on the right, because the row does not
                 // open a screen.
                 onPress={() => updateLine(lineKey, { style: opt.value as LineStyle })}
@@ -193,6 +199,7 @@ export function IndicatorLineStyleScreen() {
                 isDark={isDark}
                 showChevron={false}
               />
+
               {/* A thin line between rows, but not after the last row. */}
               {idx < LINE_STYLE_OPTIONS.length - 1 && <Separator isDark={isDark} />}
             </View>
@@ -216,12 +223,14 @@ export function IndicatorLineStyleScreen() {
                     )}
                   </>
                 }
+
                 // Tapping the row sets this width.
                 onPress={() => updateLine(lineKey, { width: w })}
                 T={T}
                 isDark={isDark}
                 showChevron={false}
               />
+
               {/* A thin line between rows, but not after the last row. */}
               {idx < WIDTHS.length - 1 && <Separator isDark={isDark} />}
             </View>
@@ -236,11 +245,13 @@ export function IndicatorLineStyleScreen() {
 // blue least). Used to pick a readable check mark color.
 function isLight(hex: string): boolean {
   const h = hex.replace('#', '');
+
   // Not a 6-digit color: treat it as dark.
   if (h.length !== 6) return false;
   const r = parseInt(h.slice(0, 2), 16);
   const g = parseInt(h.slice(2, 4), 16);
   const b = parseInt(h.slice(4, 6), 16);
+
   return (r * 0.299 + g * 0.587 + b * 0.114) > 186;
 }
 
@@ -252,6 +263,7 @@ function makeStyles(bgColor: string, isDark: boolean, textColor: string) {
       flex: 1,
       backgroundColor: bgColor,
     },
+
     // The top bar: a row with a thin line under it.
     header: {
       flexDirection: 'row',
@@ -262,6 +274,7 @@ function makeStyles(bgColor: string, isDark: boolean, textColor: string) {
       borderBottomColor: isDark ? 'rgba(255,255,255,0.08)' : '#E3E8F0',
       backgroundColor: bgColor,
     },
+
     // The fixed-size box for the back button (and the empty box on the right).
     headerBackBtn: {
       width: 32,
@@ -269,23 +282,27 @@ function makeStyles(bgColor: string, isDark: boolean, textColor: string) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     // The centered title area and the title text.
     headerTitleWrap: {
       flex: 1,
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     headerTitle: {
       color: textColor,
       fontSize: 17,
       fontWeight: '500',
       letterSpacing: 0.3,
     },
+
     // The line sample in the "Preview" card.
     previewRow: {
       alignItems: 'center',
       paddingVertical: 18,
     },
+
     // The color grid: squares wrap onto new rows.
     colorGrid: {
       flexDirection: 'row',
@@ -293,6 +310,7 @@ function makeStyles(bgColor: string, isDark: boolean, textColor: string) {
       gap: 8,
       padding: 12,
     },
+
     // One color square with a light border.
     colorCell: {
       width: 40,
@@ -303,6 +321,7 @@ function makeStyles(bgColor: string, isDark: boolean, textColor: string) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     // The chosen square gets a thicker blue border.
     colorCellSelected: {
       borderWidth: 2,

@@ -18,6 +18,7 @@ const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 
 const querySource = readSource('src/query/orders.ts');
 const orderSource = readSource('src/api/orders/placeMarketOrder.ts');
 const reconciliationSource = readSource('src/api/orders/marketPositionReconciliation.ts');
+
 const coordinatorSource = readSource(
   'src/api/orders/marketOrderReconciliationCoordinator.ts',
 );
@@ -44,6 +45,7 @@ test('market execution responses never create a fabricated position', () => {
     orderSource,
     /assertOrderSessionCurrent\(\);\s*const confirmedPosition = confirmedPositionFill\(finalData\);\s*if \(confirmedPosition\) usePositionsState\.getState\(\)\.upsertPosition\(confirmedPosition\);/,
   );
+
   assert.equal([...orderSource.matchAll(/\.upsertPosition\(/g)].length, 1);
   assert.doesNotMatch(reconciliationSource, /\.upsertPosition\(/);
   assert.match(orderSource, /applyPositionsSnapshot\(/);
@@ -69,10 +71,12 @@ test('requested SL and TP are never painted as backend-confirmed after market ex
     reconciliationSource,
     /response\?*\.price_(?:sl|tp)|\b(?:sl|tp):\s*response/,
   );
+
   assert.match(
     reconciliationSource,
     /position\.price_sl \?\? null[\s\S]*position\.price_tp \?\? null/,
   );
+
   assert.doesNotMatch(orderSource, /commitPositions:[\s\S]{0,300}price_sl|commitPositions:[\s\S]{0,300}price_tp/);
 });
 

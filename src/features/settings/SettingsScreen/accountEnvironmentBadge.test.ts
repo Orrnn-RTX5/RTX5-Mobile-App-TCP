@@ -10,10 +10,13 @@
 //
 // Node's checking tool.
 import assert from 'node:assert/strict';
+
 // Node's test function.
 import test from 'node:test';
+
 // mapRawAccount = the real function that turns the server's account data into the app's shape.
 import { mapRawAccount } from '../../../api/accountsMapper';
+
 // The functions and the badge table that we want to test.
 import {
   resolveAccountEnvironmentBadgeTheme,
@@ -32,6 +35,7 @@ test('unrecognized backend groups show Undefined instead of a cached Real, Demo 
   for (const group of ['standard', 'VIP-2026', 'CUSTOM\\Premium', 'cent', 'micro']) {
     // Build the account with that group.
     const account = mapRawAccount({ ...rawAccount, group });
+
     // Try each kind that the session could have remembered.
     for (const accountType of ['real', 'demo', 'contest'] as const) {
       // Ask which badge the Settings card should show.
@@ -39,8 +43,10 @@ test('unrecognized backend groups show Undefined instead of a cached Real, Demo 
         accountType,
         source: 'backend-group',
       });
+
       // The answer must be "unknown" (the group name is printed if this fails).
       assert.equal(environment, 'unknown', group);
+
       // And the label of that badge is "Undefined".
       assert.equal(SETTINGS_ACCOUNT_ENVIRONMENT_BADGES[environment].label, 'Undefined');
     }
@@ -53,23 +59,30 @@ test('recognized backend types and groups still identify the Settings account', 
   const cases = [
     // "demo" in the group -> demo (capital letters do not matter).
     { payload: { group: 'DeMo\\STD' }, expected: 'demo' },
+
     // "live" in the group -> real.
     { payload: { group: 'live/STD' }, expected: 'real' },
+
     // "contest", "competition" and "tournament" in the group -> contest.
     { payload: { group: 'contest/STD' }, expected: 'contest' },
     { payload: { group: 'competition/STD' }, expected: 'contest' },
     { payload: { group: 'tournament/STD' }, expected: 'contest' },
+
     // An explicit account_type field wins, even with a group that says nothing.
     { payload: { group: 'VIP', account_type: 'real' }, expected: 'real' },
+
     // An explicit is_demo flag.
     { payload: { group: 'VIP', is_demo: true }, expected: 'demo' },
+
     // An explicit is_contest flag.
     { payload: { group: 'VIP', is_contest: true }, expected: 'contest' },
   ] as const;
+
   // Check every case.
   for (const { payload, expected } of cases) {
     // Build the account with the extra fields.
     const account = mapRawAccount({ ...rawAccount, ...payload });
+
     // The session knows nothing here, so the answer must come from the account.
     assert.equal(resolveSettingsAccountEnvironment(account, {
       accountType: 'unknown',
@@ -87,6 +100,7 @@ test('missing account details retain verified evidence but never a default Real 
     assert.equal(resolveSettingsAccountEnvironment(account, {
       accountType: 'demo', source: 'backend-group',
     }), 'demo');
+
     // These three sources are not proof.
     for (const source of ['unknown', 'initial-fallback', 'legacy-persisted'] as const) {
       // The session says "real" but without proof -> show unknown, not Real.
@@ -105,18 +119,22 @@ test('saved account display reclassifies old group guesses without inheriting th
     assert.equal(resolveSavedAccountEnvironmentForDisplay({
       accountType, accountEnvironmentSource: 'backend-group', rawGroup: 'VIP-2026',
     }), 'unknown');
+
     // Group "demo/STD" -> demo, even from an old stored entry.
     assert.equal(resolveSavedAccountEnvironmentForDisplay({
       accountType, accountEnvironmentSource: 'legacy-persisted', rawGroup: 'demo/STD',
     }), 'demo');
+
     // Group "live/STD" -> real.
     assert.equal(resolveSavedAccountEnvironmentForDisplay({
       accountType, accountEnvironmentSource: 'backend-group', rawGroup: 'live/STD',
     }), 'real');
+
     // Group "competition/STD" -> contest.
     assert.equal(resolveSavedAccountEnvironmentForDisplay({
       accountType, accountEnvironmentSource: 'backend-group', rawGroup: 'competition/STD',
     }), 'contest');
+
     // The backend gave the kind explicitly -> keep it, even with an unknown group.
     assert.equal(resolveSavedAccountEnvironmentForDisplay({
       accountType, accountEnvironmentSource: 'backend-explicit', rawGroup: 'VIP-2026',
@@ -132,6 +150,7 @@ test('saved accounts without identifying evidence show Undefined', () => {
     const environment = resolveSavedAccountEnvironmentForDisplay({
       accountType: 'real', accountEnvironmentSource: source,
     });
+
     // The badge must still be "Undefined".
     assert.equal(SETTINGS_ACCOUNT_ENVIRONMENT_BADGES[environment].label, 'Undefined');
   }
@@ -144,16 +163,19 @@ test('resolveAccountEnvironmentBadgeTheme uses light surfaces in light theme and
     resolveAccountEnvironmentBadgeTheme(SETTINGS_ACCOUNT_ENVIRONMENT_BADGES.demo, 'dark'),
     { label: 'Demo', color: '#4ADE80', backgroundColor: '#143D28' },
   );
+
   // Dark theme, hero header: the same as the dark card.
   assert.deepEqual(
     resolveAccountEnvironmentBadgeTheme(SETTINGS_ACCOUNT_ENVIRONMENT_BADGES.demo, 'dark', 'hero'),
     { label: 'Demo', color: '#4ADE80', backgroundColor: '#143D28' },
   );
+
   // Light theme, normal card: light colours with a border.
   assert.deepEqual(
     resolveAccountEnvironmentBadgeTheme(SETTINGS_ACCOUNT_ENVIRONMENT_BADGES.demo, 'light', 'card'),
     { label: 'Demo', color: '#15803D', backgroundColor: '#DCFCE7', borderColor: '#BBF7D0' },
   );
+
   // Light theme, hero header: white text on a see-through background with a border.
   assert.deepEqual(
     resolveAccountEnvironmentBadgeTheme(SETTINGS_ACCOUNT_ENVIRONMENT_BADGES.demo, 'light', 'hero'),
@@ -169,6 +191,7 @@ test('resolveAccountEnvironmentBadgeTheme uses light surfaces in light theme and
   for (const environment of ['demo', 'real', 'contest', 'unknown'] as const) {
     // Take the badge from the table.
     const badge = SETTINGS_ACCOUNT_ENVIRONMENT_BADGES[environment];
+
     // Work out its three looks.
     const lightCardResolved = resolveAccountEnvironmentBadgeTheme(badge, 'light', 'card');
     const lightHeroResolved = resolveAccountEnvironmentBadgeTheme(badge, 'light', 'hero');
@@ -178,12 +201,15 @@ test('resolveAccountEnvironmentBadgeTheme uses light surfaces in light theme and
     assert.equal(lightCardResolved.label, badge.label);
     assert.equal(lightHeroResolved.label, badge.label);
     assert.equal(darkResolved.label, badge.label);
+
     // Light and dark backgrounds must be different colours.
     assert.notEqual(lightCardResolved.backgroundColor, darkResolved.backgroundColor);
     assert.notEqual(lightHeroResolved.backgroundColor, darkResolved.backgroundColor);
+
     // Light card colours must be 6-digit hex codes like #A1B2C3.
     assert.match(lightCardResolved.backgroundColor, /^#[0-9A-F]{6}$/i);
     assert.match(lightCardResolved.color, /^#[0-9A-F]{6}$/i);
+
     // Both light looks must have a border colour.
     assert.ok(lightCardResolved.borderColor);
     assert.ok(lightHeroResolved.borderColor);

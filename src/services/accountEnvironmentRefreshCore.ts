@@ -19,8 +19,10 @@
 export type AccountEnvironmentRefreshOrderToken = Readonly<{
   // Scoped account key (`brokerId:accountLogin`).
   accountKey: string;
+
   // Composite session/credential owner key that initiated the refresh.
   ownerKey: string;
+
   // Monotonically increasing sequence number assigned by the tracker.
   generation: number;
 }>;
@@ -32,6 +34,7 @@ export type AccountEnvironmentRefreshOrder = Readonly<{
     ownerKey: string,
     accountKey: string,
   ) => AccountEnvironmentRefreshOrderToken;
+
   // Returns `true` only if `token` is the latest issued token and matches `expectedOwnerKey` and `expectedAccountKey`.
   isCurrent: (
     token: AccountEnvironmentRefreshOrderToken | undefined,
@@ -57,10 +60,12 @@ const readExactIdentity = (value: unknown): string => {
   if (typeof value === 'string') {
     return value.trim();
   }
+
   // Convert finite numbers to their exact string representation; reject `NaN` and `±Infinity`.
   if (typeof value === 'number' && Number.isFinite(value)) {
     return String(value);
   }
+
   // Return empty string for booleans, objects, arrays, `null`, or `undefined`.
   return '';
 };
@@ -72,6 +77,7 @@ const readField = (
 ): unknown => {
   // Guard against null container records.
   if (!record) return undefined;
+
   // Catch any synchronous getter or proxy error and treat the field as absent.
   try {
     return record[key];
@@ -91,6 +97,7 @@ export function createAccountEnvironmentRefreshOrder():
   AccountEnvironmentRefreshOrder {
   // Monotonic counter incremented on every `begin(...)` call.
   let latestGeneration = 0;
+
   // Reference to the single most recently issued token (`null` before the first `begin` call).
   let currentToken: AccountEnvironmentRefreshOrderToken | null = null;
 
@@ -103,12 +110,14 @@ export function createAccountEnvironmentRefreshOrder():
     ): AccountEnvironmentRefreshOrderToken {
       // Increment the monotonic generation counter.
       latestGeneration += 1;
+
       // Create and freeze the token for this refresh attempt, superseding all earlier tokens.
       currentToken = Object.freeze({
         accountKey,
         ownerKey,
         generation: latestGeneration,
       });
+
       // Return the newly issued token to the caller.
       return currentToken;
     },
@@ -151,10 +160,12 @@ export function readRawAccountLogin(payload: unknown): string {
   for (const container of containers) {
     // Skip absent or non-object nested containers.
     if (!container) continue;
+
     // Check each supported login field alias in priority order.
     for (const alias of ['login', 'account_login', 'accountLogin'] as const) {
       // Read and normalize the field value without numeric coercion.
       const identity = readExactIdentity(readField(container, alias));
+
       // Return the first non-empty login string found.
       if (identity) return identity;
     }

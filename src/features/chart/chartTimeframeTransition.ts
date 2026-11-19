@@ -40,6 +40,7 @@ type TimeframeTransition<T> = {
 export function createChartTimeframeTransition<T>(schedule: Schedule, timeoutMs = 10_000) {
   // Counts requests; a switch only acts while its number is still the newest.
   let revision = 0;
+
   // Cancel functions for the waiting frame and the safety timer.
   let cancelFrame: (() => void) | undefined;
   let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -60,8 +61,10 @@ export function createChartTimeframeTransition<T>(schedule: Schedule, timeoutMs 
     const requestedRevision = revision;
     let finished = false;
     let preparing = false;
+
     // True while this switch is still running, still the newest, and still wanted by the screen.
     const current = () => !finished && revision === requestedRevision && transition.isCurrent();
+
     // Ends the switch once. Late or repeated calls are ignored.
     const finish = (activated: boolean) => {
       if (!current()) return;
@@ -70,29 +73,36 @@ export function createChartTimeframeTransition<T>(schedule: Schedule, timeoutMs 
       timeout = undefined;
       transition.commit(activated);
     };
+
     // Safety timer: if nothing finished in time, end the switch as failed.
     // A failed transport must still reach the normal chart error/retry path.
     timeout = setTimeout(() => finish(false), timeoutMs);
+
     // Slow path: get the candle data, then send it to the chart. Runs at most once, and only while
     // the switch is still current.
     const prepare = () => {
       if (!current() || preparing) return;
       preparing = true;
+
       // Start the work on the next tick. Load data only if the switch is still wanted.
       Promise.resolve().then(() => current() ? transition.prepare() : undefined).then(
         data => {
           // The user moved on while the data loaded, or nothing was loaded: stop quietly.
           if (!current() || data === undefined) return;
+
           // The chart could not take the data (for example no candles): end the switch as failed.
           if (!transition.activatePrepared(data, finish)) finish(false);
         },
+
       // Any error while loading also ends the switch as failed.
       ).catch(() => finish(false));
     };
+
     // The first step runs when the caller's schedule says so (ChartScreen: at once, in the tap).
     // Mapping and sending candles only happens on the slow path, after a cache miss.
     cancelFrame = schedule(() => {
       cancelFrame = undefined;
+
       // The switch was cancelled before this step ran.
       if (!current()) return;
       try {

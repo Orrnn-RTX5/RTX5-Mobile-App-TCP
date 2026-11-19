@@ -18,12 +18,16 @@
 
 // Strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Node's built-in test runner.
 import test from 'node:test';
+
 // Real React Navigation `TabRouter` and action type used to test live state transitions.
 import { TabRouter, type NavigationAction } from '@react-navigation/routers';
+
 // Function under test that commits a deferred tab press to React Navigation.
 import { commitFastTabPress } from './commitFastTabPress';
+
 // Fast-tab visual controller utilities used to verify optimistic scene state and recovery.
 import { clearFastTabVisual, fastTabVisualController, showFastTabVisual } from './fastTabVisualController';
 
@@ -31,16 +35,22 @@ import { clearFastTabVisual, fastTabVisualController, showFastTabVisual } from '
 function createNavigator() {
   // Initialize a `TabRouter` starting on `'quotes'`.
   const router = TabRouter({ initialRouteName: 'quotes', backBehavior: 'firstRoute' });
+
   // Static route configuration for the 4 test tabs.
   const options = { routeNames: ['quotes', 'chart', 'history', 'settings'], routeParamList: {}, routeGetIdList: {} };
+
   // Current live navigation state managed by `router`.
   let state = router.getInitialState(options);
+
   // Whether `tabPress` events should report `defaultPrevented: true`.
   let prevented = false;
+
   // Number of `navigation.dispatch(...)` calls executed.
   let dispatches = 0;
+
   // Optional side-effect hook invoked during `navigation.emit(...)`.
   let onEmit = () => {};
+
   // Minimal `TabPressNavigation` implementation backed by `router` and `state`.
   const navigation = {
     getState: () => state,
@@ -54,6 +64,7 @@ function createNavigator() {
       if (next) state = router.getRehydratedState(next, options);
     },
   };
+
   // Return the navigation helper and test inspection utilities.
   return {
     navigation: navigation as Parameters<typeof commitFastTabPress>[0],
@@ -73,13 +84,16 @@ test('rapid return taps read current TabRouter focus and reconcile the optimisti
   try {
     // Capture the `'quotes'` route object while `'quotes'` is initially focused.
     const originalQuotesRoute = host.route('quotes'); // captured while Quotes was focused
+
     // Optimistically reveal `'chart'` and commit the press.
     const chart = showFastTabVisual('chart');
     assert.equal(commitFastTabPress(host.navigation, host.route('chart'), chart), true);
     assert.equal(host.focused, 'chart');
+
     // Immediately tap back to `'quotes'` using `originalQuotesRoute` before React re-renders.
     const quotes = showFastTabVisual('quotes');
     commitFastTabPress(host.navigation, originalQuotesRoute, quotes);
+
     // Verify `commitFastTabPress` read live focus (`'chart'`), dispatched back to `'quotes'`, and cleared the optimistic route.
     assert.equal(host.focused, 'quotes', 'the callback must dispatch even if Quotes was focused when it rendered');
     assert.equal(host.dispatches, 2);
@@ -96,9 +110,11 @@ test('same-tab taps confirm focus without dispatch, so a later Back can change t
     // Tap the already-focused `'quotes'` tab.
     const revision = showFastTabVisual('quotes');
     commitFastTabPress(host.navigation, host.route('quotes'), revision);
+
     // Verify no navigation action was dispatched, yet the optimistic visual snapshot was cleared (`routeName === null`).
     assert.equal(host.dispatches, 0);
     assert.equal(fastTabVisualController.getSnapshot().routeName, null);
+
     // Simulate a subsequent programmatic/Back route change to `'history'` and verify visual appliers receive `'history'`.
     fastTabVisualController.setActualRouteName('history');
     const scenes: string[] = [];
@@ -118,9 +134,11 @@ test('prevented tab presses restore the real scene immediately', () => {
   try {
     // Configure `navigation.emit` to prevent default on `tabPress`.
     host.prevent();
+
     // Optimistically reveal `'chart'`, then attempt to commit.
     const revision = showFastTabVisual('chart');
     assert.equal(commitFastTabPress(host.navigation, host.route('chart'), revision), false);
+
     // Verify no dispatch occurred, focus remained on `'quotes'`, and the visual scene reverted to `'quotes'`.
     assert.equal(host.dispatches, 0);
     assert.equal(host.focused, 'quotes');
@@ -137,8 +155,10 @@ test('a newer selection made by a tab listener supersedes the older dispatch', (
   try {
     // Start an optimistic switch to `'chart'`.
     const revision = showFastTabVisual('chart');
+
     // During `navigation.emit`, simulate a listener switching to `'history'` (incrementing the controller revision).
     host.onEmit(() => { showFastTabVisual('history'); });
+
     // Verify the `'chart'` commit returns `false`, does not dispatch, and leaves `'history'` as the active visual route.
     assert.equal(commitFastTabPress(host.navigation, host.route('chart'), revision), false);
     assert.equal(host.dispatches, 0);

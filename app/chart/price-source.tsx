@@ -14,5 +14,6 @@
 
 // Import the ChartPriceSourceScreen UI component from the chart features folder.
 import { ChartPriceSourceScreen } from '../../src/features/chart/ChartPriceSourceScreen';
+
 // Export ChartPriceSourceScreen as the default route component so Expo Router displays it at "/chart/price-source".
 export default ChartPriceSourceScreen;

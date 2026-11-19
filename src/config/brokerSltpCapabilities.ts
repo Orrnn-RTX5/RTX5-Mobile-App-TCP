@@ -50,6 +50,7 @@ export const CANONICAL_SLTP_BROKER_IDS = [
   'gta_broker', // GTA (also known as 'grow-trading-academy', see SECTION 5)
   'myprop-trade', // MyProp
   'nexa', // Nexa
+
   // Backend contract v3 (6.5). The gateway ids are exact and case-sensitive
   // ("trivanta-markets", "Orrnn"); capability lookup matches them ignoring
   // case, so "Orrnn" and "orrnn" share the canonical id 'orrnn'.
@@ -76,20 +77,27 @@ export type CanonicalSltpBrokerId = (typeof CANONICAL_SLTP_BROKER_IDS)[number];
 export type BrokerSltpCapabilities = Readonly<{
   // SL/TP can be saved on a position that is already open.
   existingPositionPersistence: boolean;
+
   // The server watches the price and closes the position when the SL or TP
   // price is reached (so it does not depend on the phone being on).
   serverManagedTriggerClose: boolean;
+
   // SL/TP can be sent together with a NEW market order.
   newMarketOrderProtection: boolean;
+
   // SL/TP can be sent together with a NEW pending order.
   pendingOrderProtection: boolean;
+
   // Trailing stop: a Stop Loss that moves along when the price moves in your favour.
   trailingStop: boolean;
+
   // The broker sends live rules for SL/TP, such as the smallest allowed
   // distance between the current price and the SL/TP price.
   dynamicConstraints: boolean;
+
   // The broker sends back a clear confirmation that the SL/TP was accepted.
   venueBrokerConfirmation: boolean;
+
   // Sending the same change twice can never apply it twice ("idempotency"),
   // because every change carries a revision number.
   revisionIdempotencySafety: boolean;
@@ -169,6 +177,7 @@ export const BROKER_SLTP_CAPABILITIES: Readonly<
   gta_broker: MARKET_AND_POSITION_SLTP_CAPABILITIES,
   'myprop-trade': MARKET_AND_POSITION_SLTP_CAPABILITIES,
   nexa: MARKET_AND_POSITION_SLTP_CAPABILITIES,
+
   // Contract 6.5: market-order and position SL/TP ON; pending-order SL/TP and
   // trailing stop stay OFF until QA passes.
   'trivanta-markets': MARKET_AND_POSITION_SLTP_CAPABILITIES,
@@ -195,23 +204,29 @@ export function canonicalBrokerId(
   // Clean the text: remove spaces at the ends, then make it lower case.
   // "?." keeps this safe when raw is null or undefined (value becomes undefined).
   const value = raw?.trim().toLowerCase();
+
   // Nothing given (undefined or empty text) -> no broker.
   if (!value) return null;
+
   // From here on, compare with each known id. Only an exact match counts.
   if (value === 'achiever-financials') return 'achiever-financials';
+
   // Two names for the same broker: both give 'gta_broker'.
   if (value === 'grow-trading-academy' || value === 'gta_broker') {
     return 'gta_broker';
   }
+
   if (value === 'orrnn-demo') return 'orrnn-demo';
   if (value === 'myprop-trade') return 'myprop-trade';
   if (value === 'nexa') return 'nexa';
   if (value === 'trivanta-markets') return 'trivanta-markets';
+
   // Exact match only: 'orrnn-demo' above stays a separate broker.
   if (value === 'orrnn') return 'orrnn';
   if (value === 'yo4x') return 'yo4x';
   if (value === 'animeshfx') return 'animeshfx';
   if (value === 'fxtrust-tcp') return 'fxtrust-tcp';
+
   // Not in our list.
   return null;
 }
@@ -231,10 +246,12 @@ export function resolveBrokerSltpCapabilities(
 ): BrokerSltpCapabilities {
   // Try to match the id to a known broker.
   const canonicalId = canonicalBrokerId(brokerId);
+
   // Case 1: known broker. Look up its flags in the table.
   if (canonicalId) {
     return BROKER_SLTP_CAPABILITIES[canonicalId];
   }
+
   // Case 2: not a known broker, but we do have an id (text that is not just
   // spaces). It gets the same "market + position" set as the known brokers.
   // So a new broker that is not in the table yet still gets SL/TP on market
@@ -242,6 +259,7 @@ export function resolveBrokerSltpCapabilities(
   if (typeof brokerId === 'string' && brokerId.trim().length > 0) {
     return MARKET_AND_POSITION_SLTP_CAPABILITIES;
   }
+
   // Case 3: no broker id at all. Everything OFF.
   return NO_BROKER_SLTP_CAPABILITIES;
 }
@@ -293,6 +311,7 @@ export function getSltpUnavailableMessage(
       return 'SL/TP is unavailable for the requested Trivanta Markets trade flow. Only market-order and existing-position SL/TP are enabled.';
     case 'orrnn':
       return 'SL/TP is unavailable for the requested Orrnn trade flow. Only market-order and existing-position SL/TP are enabled.';
+
     // Note: 'yo4x', 'animeshfx' and 'fxtrust-tcp' have no case of their own,
     // so they also get the default message below.
     default:

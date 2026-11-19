@@ -25,6 +25,7 @@ test('a chart config destination is not revealed until its mounted revision lays
   controller.registerVisualApplier((destination) => {
     events.push(`visual:${destination ?? 'hidden'}`);
   });
+
   // Forget the call made at registration time.
   events.length = 0;
   controller.subscribe(() => {

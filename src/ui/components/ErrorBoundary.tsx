@@ -17,18 +17,25 @@
 
 // Import low-latency `FastPressable` aliased as `Pressable` so recovery buttons respond on touch-down.
 import { FastPressable as Pressable } from './FastPressable';
+
 // Import React class `Component` base and error boundary types (`ErrorInfo`, `ReactNode`).
 import React, { Component, ErrorInfo, ReactNode } from 'react';
+
 // Import React Native UI primitives for the dark recovery screen.
 import { ActivityIndicator, Platform, ScrollView, Text, StyleSheet } from 'react-native';
+
 // Import safe-area provider and view so the recovery screen respects notches even if a parent provider crashed.
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+
 // Import Ionicons for warning, cloud-download, and refresh button icons.
 import { Ionicons } from '@expo/vector-icons';
+
 // Import `expo-updates` to check for, download, and reload into an OTA fix directly from the crash screen.
 import * as Updates from 'expo-updates';
+
 // Import startup diagnostic logger to persist crash details locally.
 import { logStartupError } from '../../utils/startupDiagnostics';
+
 // Import Sentry error reporter to upload the exception and React component stack trace.
 import { captureErrorBoundaryException } from '../../services/sentry';
 
@@ -42,12 +49,16 @@ interface Props {
 interface State {
   // `true` when a descendant component has thrown an unhandled render/lifecycle error.
   hasError: boolean;
+
   // The captured `Error` instance, or `null` when healthy.
   error: Error | null;
+
   // Monotonically increasing key applied to the child Fragment so "Tap to Reload" forces a fresh remount.
   resetKey: number;
+
   // Current status of the in-boundary OTA update recovery flow.
   installStatus: 'idle' | 'working' | 'error';
+
   // Human-readable error message displayed if the OTA recovery check/download fails.
   installError: string | null;
 }
@@ -80,6 +91,7 @@ export class ErrorBoundary extends Component<Props, State> {
     logStartupError('error-boundary.caught', error, {
       componentStack: errorInfo.componentStack,
     });
+
     // Forward the exception and React component stack trace to Sentry.
     captureErrorBoundaryException(error, errorInfo);
   }
@@ -108,6 +120,7 @@ export class ErrorBoundary extends Component<Props, State> {
 
     // Show the spinner inside the primary CTA button and clear any previous error message.
     this.setState({ installStatus: 'working', installError: null });
+
     // Run the async OTA check, download, and app reload sequence.
     void (async () => {
       try {
@@ -122,6 +135,7 @@ export class ErrorBoundary extends Component<Props, State> {
             return;
           }
         }
+
         // Already pending from a previous download.
         if (Updates.latestContext.isUpdatePending || !Updates.isEmbeddedLaunch) {
           try {
@@ -132,6 +146,7 @@ export class ErrorBoundary extends Component<Props, State> {
             // fall through
           }
         }
+
         // Inform the user if no newer OTA bundle exists on the update channel.
         this.setState({
           installStatus: 'error',
@@ -144,6 +159,7 @@ export class ErrorBoundary extends Component<Props, State> {
           error instanceof Error && error.message.trim()
             ? error.message
             : 'Could not download the update. Check your connection and try again.';
+
         this.setState({ installStatus: 'error', installError: message });
       }
     })();
@@ -154,6 +170,7 @@ export class ErrorBoundary extends Component<Props, State> {
     if (this.state.hasError) {
       // Track whether the OTA download/reload flow is currently active to disable buttons and show a spinner.
       const installing = this.state.installStatus === 'working';
+
       // Determine whether to render the "Install latest update" primary button.
       const showOtaInstall = canInstallOtaFromBoundary();
 
@@ -166,12 +183,15 @@ export class ErrorBoundary extends Component<Props, State> {
         <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="always" canCancelContentTouches={Platform.OS === 'ios'}>
           {/* Red warning triangle icon at the top of the crash card */}
           <Ionicons name="warning-outline" size={64} color="#F87171" style={styles.icon} />
+
           {/* Primary crash headline */}
           <Text style={styles.title}>Something went wrong</Text>
+
           {/* Reassuring subtitle explaining that server-side trading positions are unaffected */}
           <Text style={styles.subtitle}>
             An unexpected error occurred in the trading UI. Your positions are safe on the server.
           </Text>
+
           {/* Optional inline error banner if an OTA update check or download failed */}
           {this.state.installError ? (
             <Text style={styles.installError}>{this.state.installError}</Text>
@@ -195,6 +215,7 @@ export class ErrorBoundary extends Component<Props, State> {
               ) : (
                 <Ionicons name="cloud-download-outline" size={18} color="#FFF" />
               )}
+
               {/* Button label reflecting current OTA installation progress */}
               <Text style={styles.buttonText}>
                 {installing ? 'Installing update…' : 'Install latest update'}
@@ -232,6 +253,7 @@ export class ErrorBoundary extends Component<Props, State> {
 const styles = StyleSheet.create({
   // Full-screen dark background container (`#121212`).
   surface: { flex: 1, backgroundColor: '#121212' },
+
   // Centered scroll content container with generous 24px padding and top z-index priority.
   container: {
     flexGrow: 1,
@@ -241,10 +263,12 @@ const styles = StyleSheet.create({
     padding: 24,
     zIndex: 99999,
   },
+
   // Spacing below the 64px red warning icon.
   icon: {
     marginBottom: 16,
   },
+
   // Bold white headline ("Something went wrong").
   title: {
     color: '#F8FAFC',
@@ -254,6 +278,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     letterSpacing: -0.5,
   },
+
   // Muted slate-grey reassurance text explaining that trading positions remain safe on the server.
   subtitle: {
     color: '#94A3B8',
@@ -263,6 +288,7 @@ const styles = StyleSheet.create({
     marginBottom: 16,
     lineHeight: 22,
   },
+
   // Soft red error message shown when the OTA update check/download fails.
   installError: {
     color: '#FCA5A5',
@@ -273,6 +299,7 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     paddingHorizontal: 8,
   },
+
   // Sky-blue pill button for the primary "Install latest update" recovery action.
   buttonPrimary: {
     flexDirection: 'row',
@@ -288,6 +315,7 @@ const styles = StyleSheet.create({
     minHeight: 48,
     marginBottom: 12,
   },
+
   // Royal-blue pill button for the secondary "Tap to Reload" action.
   buttonSecondary: {
     flexDirection: 'row',
@@ -302,10 +330,12 @@ const styles = StyleSheet.create({
     maxWidth: 400,
     minHeight: 48,
   },
+
   // Reduced opacity state while an OTA update is actively downloading/installing.
   buttonDisabled: {
     opacity: 0.75,
   },
+
   // High-contrast bold white button label text.
   buttonText: {
     flexShrink: 1,

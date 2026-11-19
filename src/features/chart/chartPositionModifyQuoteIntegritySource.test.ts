@@ -32,21 +32,26 @@ test('native chart position SL/TP modification is live-quote and owner-provenanc
   // It checks the quote is usable now and shows a block message if not.
   assert.match(body, /resolveSessionQuoteActionAvailability\(chartLiveQuote, Date\.now\(\)\)/);
   assert.match(body, /quoteActionBlockMessage\(quoteAvailability\)/);
+
   // It remembers the session when it starts and checks it is still the same later.
   assert.match(body, /captureModifyPositionSessionKey\(\)/);
   assert.match(body, /isModifyPositionSessionKeyCurrent\(modifySessionKey\)/);
+
   // A buy is checked against the bid and a sell against the ask (the price each would close at).
   assert.match(body, /position\.side === 'buy'[\s\S]*quoteAvailability\.bid[\s\S]*quoteAvailability\.ask/);
+
   // If the account changed or the session is no longer current, it stops.
   assert.match(
     body,
     /String\(accountLogin\) !== sessionCapture\.session\.accountLogin[\s\S]*!isModifySessionCurrent\(\)/,
   );
+
   // The request goes through the shared modify function with the exact ticket and account.
   assert.match(
     body,
     /submitModifyPosition\(\{[\s\S]*ticket: position\.id,[\s\S]*accountLogin: sessionCapture\.session\.accountLogin/,
   );
+
   // No direct API call, no local "pretend it changed" patch, no request cancelling, and no direct
   // use of the stored access token.
   assert.doesNotMatch(body, /positionsApi\.modifyPosition|applyLocalStopPatch|AbortController/);

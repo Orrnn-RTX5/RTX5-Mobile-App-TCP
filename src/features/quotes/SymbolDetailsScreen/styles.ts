@@ -36,6 +36,7 @@ export function makeSymbolDetailsStyles(T: ThemeColors, isDark: boolean) {
   const nestedSurface = isDark ? '#1E1E1E' : T.glass1;
   const cardBorder = isDark ? 'rgba(148,163,184,0.18)' : T.border;
   const nestedBorder = isDark ? 'rgba(148,163,184,0.14)' : T.border;
+
   return {
     // Flags: two round flag images side by side, the second one overlapping the first, or one
     // rounded icon box for metals, crypto and indices.
@@ -46,6 +47,7 @@ export function makeSymbolDetailsStyles(T: ThemeColors, isDark: boolean) {
       img: { width: 40, height: 40, borderRadius: 20 },
       iconWrap: { width: 44, height: 44, borderRadius: 14, backgroundColor: isDark ? 'rgba(59,130,246,0.08)' : T.glass1, borderWidth: 1, borderColor: isDark ? 'rgba(59,130,246,0.15)' : 'rgba(0,0,0,0.04)', alignItems: 'center', justifyContent: 'center', marginRight: 14 },
     }),
+
     // Section card: rounded card with a shadow, a header row with a small icon box and an
     // upper-case grey title.
     sec: StyleSheet.create({
@@ -54,12 +56,14 @@ export function makeSymbolDetailsStyles(T: ThemeColors, isDark: boolean) {
       iconBox: { width: 26, height: 26, borderRadius: 7, backgroundColor: isDark ? 'rgba(96,165,250,0.1)' : 'rgba(37,99,235,0.08)', alignItems: 'center', justifyContent: 'center' },
       title: { color: T.textSub, fontSize: 12, fontWeight: '600', letterSpacing: 0.4, textTransform: 'uppercase' },
     }),
+
     // Table row: label on the left, right-aligned value (equal-width digits) with a line below.
     rw: StyleSheet.create({
       row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: T.border },
       key: { color: T.textSub, fontSize: 13, fontWeight: '500', letterSpacing: 0.2 },
       val: { color: T.text, fontSize: 14, fontWeight: '500', fontVariant: ['tabular-nums'], maxWidth: '65%', textAlign: 'right', letterSpacing: 0 },
     }),
+
     // Metric pill: a small rounded box with an icon and label on top and the value below.
     mp: StyleSheet.create({
       chip: { flex: 1, backgroundColor: isDark ? nestedSurface : T.glass2, shadowColor: isDark ? '#000' : '#475569', shadowOffset: { width: 0, height: 2 }, shadowOpacity: isDark ? 0 : 0.03, shadowRadius: 8, elevation: 0, borderWidth: 1, borderColor: nestedBorder, borderRadius: 12, paddingVertical: 12, paddingHorizontal: 4, alignItems: 'center' },
@@ -67,6 +71,7 @@ export function makeSymbolDetailsStyles(T: ThemeColors, isDark: boolean) {
       lbl: { color: T.textMuted, fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.4, fontWeight: '500' },
       val: { color: T.text, fontSize: 16, fontWeight: '600', fontVariant: ['tabular-nums'], letterSpacing: 0 },
     }),
+
     // Range bar: a thin track, a colored fill from the left, and a round knob at the price
     // position.
     rangeB: StyleSheet.create({
@@ -74,6 +79,7 @@ export function makeSymbolDetailsStyles(T: ThemeColors, isDark: boolean) {
       fill: { position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 2 },
       knob: { position: 'absolute', top: -6, width: 14, height: 14, borderRadius: 7, borderWidth: 2, marginLeft: -7, backgroundColor: cardBg },
     }),
+
     // Sentiment bar: title, percent texts on both sides, a two-color bar in the middle, and BUYERS
     // / SELLERS labels below.
     mom: StyleSheet.create({
@@ -81,8 +87,10 @@ export function makeSymbolDetailsStyles(T: ThemeColors, isDark: boolean) {
       header: { marginBottom: 12 },
       title: { color: T.textMuted, fontSize: 11, fontWeight: '600', letterSpacing: 0.4 },
       barRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+
       // Percent texts have a fixed width so the bar does not move when the numbers change.
       pctText: { fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums'], width: 38 },
+
       // The bar track holds the green and the red part next to each other.
       barTrack: { flex: 1, height: 6, borderRadius: 3, flexDirection: 'row', overflow: 'hidden', backgroundColor: T.border },
       barFillLeft: { height: 6 },
@@ -90,11 +98,13 @@ export function makeSymbolDetailsStyles(T: ThemeColors, isDark: boolean) {
       labelRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 6, paddingHorizontal: 48 },
       label: { fontSize: 10, fontWeight: '500', letterSpacing: 0.4 },
     }),
+
     // Session dots: a grey dot, and a glowing green one for the active session.
     ses: StyleSheet.create({
       dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: T.borderMedium },
       dotActive: { backgroundColor: T.up, shadowColor: T.up, shadowOpacity: 0.6, shadowRadius: 4, shadowOffset: { width: 0, height: 0 } },
     }),
+
     // Top bar pieces: the bar row, square back and icon buttons, the center group, the green
     // "live" dot, and the category text.
     nav: StyleSheet.create({
@@ -106,6 +116,7 @@ export function makeSymbolDetailsStyles(T: ThemeColors, isDark: boolean) {
       rightGroup: { flexDirection: 'row', gap: 6 },
       iconBtn: { width: 38, height: 38, borderRadius: 12, backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : T.glass1, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: isDark ? 'rgba(255,255,255,0.06)' : T.border },
     }),
+
     // The big main card: rounded with a shadow, a light top edge (dark mode), the header row, the
     // big price row, the metric pills row and the day range card.
     glassHero: StyleSheet.create({
@@ -113,16 +124,19 @@ export function makeSymbolDetailsStyles(T: ThemeColors, isDark: boolean) {
       borderHighlight: { position: 'absolute', top: 0, left: 0, right: 0, height: 1, backgroundColor: 'rgba(255,255,255,0.15)' },
       header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingTop: 8, paddingBottom: 0 },
       priceRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingBottom: 8, gap: 10 },
+
       // The big price, with a soft text shadow in dark mode.
       bigPrice: { fontSize: 40, fontWeight: '700', fontVariant: ['tabular-nums'], letterSpacing: 0, textShadowColor: isDark ? 'rgba(0,0,0,0.4)' : 'transparent', textShadowOffset: { width: 0, height: 2 }, textShadowRadius: 6 },
       ptsTxt: { color: T.textSub, fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums'], marginTop: 4 },
       metricsRow: { flexDirection: 'row', gap: 8, paddingHorizontal: 14, marginBottom: 6 },
+
       // Day range card and its low / range / high texts.
       rangeCard: { marginHorizontal: 14, marginBottom: 8, backgroundColor: nestedSurface, borderRadius: 12, borderWidth: 1, borderColor: nestedBorder, paddingVertical: 10 },
       rangeTop: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 14, paddingBottom: 8 },
       rangeLbl: { color: T.textMuted, fontSize: 11, fontWeight: '500', letterSpacing: 0.4, marginBottom: 4 },
       rangeVal: { color: T.text, fontSize: 16, fontWeight: '600', fontVariant: ['tabular-nums'] },
     }),
+
     // Symbol text, full name, a status badge, and the change pill with its text.
     hero: StyleSheet.create({
       sym: { color: T.text, fontSize: 24, fontWeight: '700', letterSpacing: 0 },
@@ -133,39 +147,47 @@ export function makeSymbolDetailsStyles(T: ThemeColors, isDark: boolean) {
       changePill: { flexDirection: 'row', alignItems: 'center', gap: 3 },
       changeTxt: { fontSize: 14, fontWeight: '600', fontVariant: ['tabular-nums'] },
     }),
+
     // SELL / BUY panel: the box, the spread badge that hangs from the top edge, the row of the two
     // sides (always left to right), each side's label, arrow and price (the last digits bigger),
     // the middle divider with the pip badge, and the status strip at the bottom.
     ticker: StyleSheet.create({
       container: { marginHorizontal: 14, marginBottom: 8, borderRadius: 16, borderWidth: 1, borderColor: nestedBorder, backgroundColor: nestedSurface, position: 'relative', overflow: 'hidden' },
+
       // The spread badge hangs centered from the top edge, rounded only at the bottom.
       spreadBadge: { position: 'absolute', top: -1, alignSelf: 'center', zIndex: 10, backgroundColor: isDark ? 'rgba(15,20,35,0.95)' : T.glass2, borderBottomLeftRadius: 10, borderBottomRightRadius: 10, paddingHorizontal: 14, paddingVertical: 5, borderWidth: 1, borderTopWidth: 0, borderColor: T.border, flexDirection: 'row', alignItems: 'center', gap: 6 },
       spreadVal: { color: T.text, fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums'] },
       spreadLbl: { color: T.textSub, fontSize: 10, fontWeight: '600', letterSpacing: 0.4 },
+
       // Row of SELL, divider and BUY. Always left to right, also in right-to-left languages, so
       // SELL stays on the left.
       inner: { flexDirection: 'row', direction: 'ltr', alignItems: 'stretch' },
+
       // One button side, its label row, label text and small round arrow.
       side: { flex: 1, alignItems: 'center', position: 'relative', paddingTop: 26, paddingBottom: 12 },
       sideHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },
       sideLabel: { fontSize: 12, fontWeight: '600', letterSpacing: 0.4 },
       arrowWrap: { width: 16, height: 16, borderRadius: 8, backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : T.border, alignItems: 'center', justifyContent: 'center' },
+
       // Price line: the main part, and the last two digits a little bigger and colored.
       priceWrap: { flexDirection: 'row', alignItems: 'baseline' },
       priceBase: { color: T.text, fontSize: 20, fontWeight: '600', fontVariant: ['tabular-nums'], letterSpacing: 0 },
       pipHighlight: { fontSize: 24, fontWeight: '700', fontVariant: ['tabular-nums'], letterSpacing: 0 },
       accentBar: { width: '80%', height: 3, borderRadius: 1.5, marginTop: 4, opacity: 0.9 },
+
       // Middle column: a thin vertical line and the white pip badge on top of it.
       dividerCol: { alignItems: 'center', justifyContent: 'center', width: 44, position: 'relative' },
       dividerLine: { width: 1, backgroundColor: T.border, position: 'absolute', top: 0, bottom: 0 },
       pipBadge: { backgroundColor: isDark ? 'rgba(255,255,255,0.75)' : '#FFFFFF', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 4, zIndex: 2, alignItems: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 1.5 }, shadowOpacity: 0.1, shadowRadius: 3, elevation: 2, marginTop: 14 },
       pipVal: { color: isDark ? '#000' : T.text, fontSize: 12, fontWeight: '600', fontVariant: ['tabular-nums'] },
       pipUnit: { color: isDark ? '#000' : '#64748B', fontSize: 9, fontWeight: '600', letterSpacing: 0.4 },
+
       // Status strip at the bottom of the panel, with the dot and text.
       infoStrip: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 8 },
       infoItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
       infoTxt: { color: T.textSub, fontSize: 13, fontWeight: '600' },
     }),
+
     // Action buttons: a row of two equal buttons. Trade Now is blue with a glow; Full Chart is a
     // card-colored button with a border.
     act: StyleSheet.create({

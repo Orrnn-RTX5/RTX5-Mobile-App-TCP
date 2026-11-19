@@ -92,6 +92,7 @@ export type PersistedDrawingStyle = {
   opacity?: number;
   arrowHeadLength?: number;
   arrowHeadWidth?: number;
+
   // Inside fill and border.
   fillColor?: string;
   previewFillColor?: string;
@@ -100,17 +101,20 @@ export type PersistedDrawingStyle = {
   borderStyle?: 'solid' | 'dashed' | 'dotted';
   selectedBorderColor?: string;
   hoverBorderColor?: string;
+
   // Handle fill, label colors and background.
   handleFillColor?: string;
   labelBackgroundColor?: string;
   labelTextColor?: string;
   labelColor?: string;
   backgroundColor?: string;
+
   // Switches for border, background, fill and label.
   showBorder?: boolean;
   showBackground?: boolean;
   showFill?: boolean;
   showLabel?: boolean;
+
   // Other line and text options: colors, font size, font family and weight, line width.
   lineColor?: string;
   textColor?: string;
@@ -118,15 +122,18 @@ export type PersistedDrawingStyle = {
   fontFamily?: string;
   fontWeight?: number | string;
   lineWidth?: number;
+
   // The anchor line (a guide line some tools draw from their first point).
   anchorLineColor?: string;
   anchorLineWidth?: number;
   anchorLineStyle?: 'solid' | 'dashed' | 'dotted';
+
   // Fill see-through amount, label background, and the middle line of channels and boxes.
   fillOpacity?: number;
   labelBackground?: string;
   midlineColor?: string;
   midlineStyle?: 'solid' | 'dashed' | 'dotted';
+
   // Switches for the extra labels and parts of measuring and Fibonacci tools.
   showLevelLabels?: boolean;
   showPriceLabels?: boolean;
@@ -140,6 +147,7 @@ export type PersistedDrawingStyle = {
   showAnchorLine?: boolean;
   showLabels?: boolean;
   showHandles?: boolean;
+
   // Size, border and color of the drag handles, and the corner radius.
   handleSize?: number;
   handleRadius?: number;
@@ -148,10 +156,12 @@ export type PersistedDrawingStyle = {
   handleBorderWidth?: number;
   handleColor?: string;
   borderRadius?: number;
+
   // Inner padding of text boxes and whether the anchor dot is shown.
   paddingX?: number;
   paddingY?: number;
   showAnchor?: boolean;
+
   // Text alignment, where the label sits, and whether labels avoid covering each other.
   align?: 'left' | 'center' | 'right';
   labelPosition?:
@@ -322,13 +332,16 @@ export type PersistedChartDrawing = {
   symbol?: string;
   timeframe?: string;
   paneId?: string;
+
   /** Split-chart window owner. `paneId` above remains the chart-series pane. */
   chartWindowPaneId?: string;
+
   // Name, hidden flag, anchor points and text.
   label: string;
   hidden: boolean;
   points: PersistedChartDrawingPoint[];
   text?: string;
+
   // Look, and the options of "Text Level" drawings.
   style?: PersistedDrawingStyle;
   levelLine?: PersistedTextLevelLineStyle;
@@ -338,6 +351,7 @@ export type PersistedChartDrawing = {
   showPriceAxisLabel?: boolean;
   levelType?: PersistedTextLevelType;
   followLastPrice?: boolean;
+
   // Tool-specific parts: Fibonacci levels, Elliott waves, XABCD ratios, the position risk plan,
   // extend options, highlight box options and alert data.
   levels?: PersistedFibLevel[];
@@ -348,10 +362,12 @@ export type PersistedChartDrawing = {
   zoneType?: PersistedHighlightBoxZoneType;
   extendUntil?: PersistedHighlightBoxExtendUntil;
   alertMetadata?: PersistedDrawingAlertMetadata;
+
   // Fibonacci options: reversed direction, and the two special zones.
   reverse?: boolean;
   goldenPocket?: PersistedFibZoneRange;
   oteZone?: PersistedFibZoneRange;
+
   // Locked (cannot be moved), selected, and created / last changed times.
   locked?: boolean;
   selected?: boolean;
@@ -487,6 +503,7 @@ function isSerializedChartTime(value: unknown): value is SerializedChartTime {
 
   // A day object needs whole numbers for year, month and day.
   const candidate = value as Partial<Record<'year' | 'month' | 'day', unknown>>;
+
   return (
     Number.isInteger(candidate.year) &&
     Number.isInteger(candidate.month) &&
@@ -502,6 +519,7 @@ function sanitizeDrawingPoint(value: unknown): PersistedChartDrawingPoint | null
   }
 
   const candidate = value as Partial<PersistedChartDrawingPoint>;
+
   // The time and the price are required.
   if (!isSerializedChartTime(candidate.time) || typeof candidate.price !== 'number' || !Number.isFinite(candidate.price)) {
     return null;
@@ -533,6 +551,7 @@ function sanitizeDrawingText(value: unknown): string | undefined {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 120);
+
   // Nothing left after cleaning: no text.
   return text.length > 0 ? text : undefined;
 }
@@ -549,6 +568,7 @@ function sanitizeDrawingStyle(value: unknown): PersistedDrawingStyle | undefined
   // Start with an empty style and add each valid option.
   const candidate = value as Partial<PersistedDrawingStyle>;
   const style: PersistedDrawingStyle = {};
+
   // Line colors, width, line style, opacity and arrow head size.
   if (typeof candidate.color === 'string') style.color = candidate.color;
   if (typeof candidate.selectedColor === 'string') style.selectedColor = candidate.selectedColor;
@@ -557,9 +577,11 @@ function sanitizeDrawingStyle(value: unknown): PersistedDrawingStyle | undefined
   if (candidate.lineStyle === 'solid' || candidate.lineStyle === 'dashed' || candidate.lineStyle === 'dotted') {
     style.lineStyle = candidate.lineStyle;
   }
+
   if (typeof candidate.opacity === 'number' && Number.isFinite(candidate.opacity)) style.opacity = candidate.opacity;
   if (typeof candidate.arrowHeadLength === 'number' && Number.isFinite(candidate.arrowHeadLength)) style.arrowHeadLength = candidate.arrowHeadLength;
   if (typeof candidate.arrowHeadWidth === 'number' && Number.isFinite(candidate.arrowHeadWidth)) style.arrowHeadWidth = candidate.arrowHeadWidth;
+
   // Fill, border and handle colors.
   if (typeof candidate.fillColor === 'string') style.fillColor = candidate.fillColor;
   if (typeof candidate.previewFillColor === 'string') style.previewFillColor = candidate.previewFillColor;
@@ -568,9 +590,11 @@ function sanitizeDrawingStyle(value: unknown): PersistedDrawingStyle | undefined
   if (candidate.borderStyle === 'solid' || candidate.borderStyle === 'dashed' || candidate.borderStyle === 'dotted') {
     style.borderStyle = candidate.borderStyle;
   }
+
   if (typeof candidate.selectedBorderColor === 'string') style.selectedBorderColor = candidate.selectedBorderColor;
   if (typeof candidate.hoverBorderColor === 'string') style.hoverBorderColor = candidate.hoverBorderColor;
   if (typeof candidate.handleFillColor === 'string') style.handleFillColor = candidate.handleFillColor;
+
   // Label and background colors, and on/off switches for border, background, fill and label.
   if (typeof candidate.labelBackgroundColor === 'string') style.labelBackgroundColor = candidate.labelBackgroundColor;
   if (typeof candidate.labelTextColor === 'string') style.labelTextColor = candidate.labelTextColor;
@@ -580,11 +604,13 @@ function sanitizeDrawingStyle(value: unknown): PersistedDrawingStyle | undefined
   if (typeof candidate.showBackground === 'boolean') style.showBackground = candidate.showBackground;
   if (typeof candidate.showFill === 'boolean') style.showFill = candidate.showFill;
   if (typeof candidate.showLabel === 'boolean') style.showLabel = candidate.showLabel;
+
   // Line and text color, and font size, family and weight.
   if (typeof candidate.lineColor === 'string') style.lineColor = candidate.lineColor;
   if (typeof candidate.textColor === 'string') style.textColor = candidate.textColor;
   if (typeof candidate.fontSize === 'number' && Number.isFinite(candidate.fontSize)) style.fontSize = candidate.fontSize;
   if (typeof candidate.fontFamily === 'string') style.fontFamily = candidate.fontFamily;
+
   // Font weight may be a number (like 600) or text (like "bold").
   if (
     (typeof candidate.fontWeight === 'number' && Number.isFinite(candidate.fontWeight)) ||
@@ -592,6 +618,7 @@ function sanitizeDrawingStyle(value: unknown): PersistedDrawingStyle | undefined
   ) {
     style.fontWeight = candidate.fontWeight;
   }
+
   // Line width, the anchor line, fill opacity, label background, and the middle line.
   if (typeof candidate.lineWidth === 'number' && Number.isFinite(candidate.lineWidth)) style.lineWidth = candidate.lineWidth;
   if (typeof candidate.anchorLineColor === 'string') style.anchorLineColor = candidate.anchorLineColor;
@@ -599,12 +626,14 @@ function sanitizeDrawingStyle(value: unknown): PersistedDrawingStyle | undefined
   if (candidate.anchorLineStyle === 'solid' || candidate.anchorLineStyle === 'dashed' || candidate.anchorLineStyle === 'dotted') {
     style.anchorLineStyle = candidate.anchorLineStyle;
   }
+
   if (typeof candidate.fillOpacity === 'number' && Number.isFinite(candidate.fillOpacity)) style.fillOpacity = candidate.fillOpacity;
   if (typeof candidate.labelBackground === 'string') style.labelBackground = candidate.labelBackground;
   if (typeof candidate.midlineColor === 'string') style.midlineColor = candidate.midlineColor;
   if (candidate.midlineStyle === 'solid' || candidate.midlineStyle === 'dashed' || candidate.midlineStyle === 'dotted') {
     style.midlineStyle = candidate.midlineStyle;
   }
+
   // On/off switches for labels, prices, percents, ranges, bar count, middle line, zones and
   // handles.
   if (typeof candidate.showLevelLabels === 'boolean') style.showLevelLabels = candidate.showLevelLabels;
@@ -619,6 +648,7 @@ function sanitizeDrawingStyle(value: unknown): PersistedDrawingStyle | undefined
   if (typeof candidate.showAnchorLine === 'boolean') style.showAnchorLine = candidate.showAnchorLine;
   if (typeof candidate.showLabels === 'boolean') style.showLabels = candidate.showLabels;
   if (typeof candidate.showHandles === 'boolean') style.showHandles = candidate.showHandles;
+
   // Handle sizes and colors, corner radius, inner padding and the anchor switch.
   if (typeof candidate.handleSize === 'number' && Number.isFinite(candidate.handleSize)) style.handleSize = candidate.handleSize;
   if (typeof candidate.handleRadius === 'number' && Number.isFinite(candidate.handleRadius)) style.handleRadius = candidate.handleRadius;
@@ -630,10 +660,12 @@ function sanitizeDrawingStyle(value: unknown): PersistedDrawingStyle | undefined
   if (typeof candidate.paddingX === 'number' && Number.isFinite(candidate.paddingX)) style.paddingX = candidate.paddingX;
   if (typeof candidate.paddingY === 'number' && Number.isFinite(candidate.paddingY)) style.paddingY = candidate.paddingY;
   if (typeof candidate.showAnchor === 'boolean') style.showAnchor = candidate.showAnchor;
+
   // Text alignment: only left, center or right.
   if (candidate.align === 'left' || candidate.align === 'center' || candidate.align === 'right') {
     style.align = candidate.align;
   }
+
   // Label position: only the listed places are allowed.
   if (
     candidate.labelPosition === 'left' ||
@@ -648,6 +680,7 @@ function sanitizeDrawingStyle(value: unknown): PersistedDrawingStyle | undefined
   ) {
     style.labelPosition = candidate.labelPosition;
   }
+
   // Move labels so they do not cover each other.
   if (typeof candidate.avoidLabelOverlap === 'boolean') style.avoidLabelOverlap = candidate.avoidLabelOverlap;
 
@@ -664,6 +697,7 @@ function sanitizeFibLevel(value: unknown, index: number): PersistedFibLevel | nu
   }
 
   const candidate = value as Partial<PersistedFibLevel>;
+
   // No real level value: drop it.
   if (typeof candidate.value !== 'number' || !Number.isFinite(candidate.value)) {
     return null;
@@ -695,6 +729,7 @@ function sanitizeFibLevels(value: unknown): PersistedFibLevel[] | undefined {
   const levels = value
     .map((level, index) => sanitizeFibLevel(level, index))
     .filter((level): level is PersistedFibLevel => level !== null);
+
   return levels.length > 0 ? levels : undefined;
 }
 
@@ -706,6 +741,7 @@ function sanitizeElliottWave(value: unknown, index: number): PersistedElliottWav
   }
 
   const candidate = value as Partial<PersistedElliottWave>;
+
   // No label text: drop it.
   if (typeof candidate.label !== 'string') {
     return null;
@@ -727,6 +763,7 @@ function sanitizeElliottWaves(value: unknown): PersistedElliottWave[] | undefine
   const waves = value
     .map((wave, index) => sanitizeElliottWave(wave, index))
     .filter((wave): wave is PersistedElliottWave => wave !== null);
+
   return waves.length > 0 ? waves : undefined;
 }
 
@@ -739,6 +776,7 @@ function sanitizeXabcdRatio(value: unknown, index: number): PersistedXabcdRatio 
   }
 
   const candidate = value as Partial<PersistedXabcdRatio>;
+
   return {
     id: typeof candidate.id === 'string' && candidate.id.trim().length > 0 ? candidate.id.trim() : `ratio_${index + 1}`,
     target: typeof candidate.target === 'number' && Number.isFinite(candidate.target) && candidate.target > 0
@@ -757,6 +795,7 @@ function sanitizeXabcdRatios(value: unknown): PersistedXabcdRatio[] | undefined 
   const ratios = value
     .map((ratio, index) => sanitizeXabcdRatio(ratio, index))
     .filter((ratio): ratio is PersistedXabcdRatio => ratio !== null);
+
   return ratios.length > 0 ? ratios : undefined;
 }
 
@@ -775,6 +814,7 @@ function sanitizePositionPlan(value: unknown): PersistedPositionPlan | undefined
   }
 
   const candidate = value as Partial<PersistedPositionPlan>;
+
   return {
     stopPrice: sanitizePositionPlanNumber(candidate.stopPrice, Number.MAX_SAFE_INTEGER),
     accountSize: sanitizePositionPlanNumber(candidate.accountSize, Number.MAX_SAFE_INTEGER),
@@ -790,6 +830,7 @@ function sanitizeFibZoneRange(value: unknown): PersistedFibZoneRange | undefined
   }
 
   const candidate = value as Partial<PersistedFibZoneRange>;
+
   // A zone without two real end values is dropped.
   if (
     typeof candidate.from !== 'number' ||
@@ -855,6 +896,7 @@ function sanitizeTextLevelLabelOffset(value: unknown): PersistedTextLevelLabelOf
   const candidate = value as Partial<PersistedTextLevelLabelOffset>;
   const x = typeof candidate.x === 'number' && Number.isFinite(candidate.x) ? candidate.x : 0;
   const y = typeof candidate.y === 'number' && Number.isFinite(candidate.y) ? candidate.y : 0;
+
   return { x, y };
 }
 
@@ -867,6 +909,7 @@ function sanitizeTextLevelLineStyle(value: unknown): PersistedTextLevelLineStyle
   }
 
   const candidate = value as Partial<PersistedTextLevelLineStyle>;
+
   return {
     enabled: candidate.enabled !== false,
     extendMode: sanitizeExtendMode(candidate.extendMode) ?? 'right',
@@ -923,6 +966,7 @@ function sanitizeAlertMetadata(value: unknown): PersistedDrawingAlertMetadata | 
     const items = value
       .map((item) => sanitizeAlertMetadata(item))
       .filter((item): item is PersistedDrawingAlertMetadata => item !== undefined);
+
     return items;
   }
 
@@ -982,6 +1026,7 @@ function sanitizePersistedChartDrawing(
   }
 
   const candidate = value as Partial<PersistedChartDrawing>;
+
   // Unknown kind (for example from a newer or broken version): drop it.
   if (!isChartDrawingKind(candidate.kind)) {
     return null;
@@ -1017,6 +1062,7 @@ function sanitizePersistedChartDrawing(
   return {
     id,
     kind: candidate.kind,
+
     // Text fields are kept only when not empty, and trimmed: tool type, symbol, timeframe, chart
     // pane and split-window owner.
     type: typeof candidate.type === 'string' && candidate.type.trim().length > 0 ? candidate.type.trim() : undefined,
@@ -1026,21 +1072,25 @@ function sanitizePersistedChartDrawing(
     chartWindowPaneId: typeof candidate.chartWindowPaneId === 'string' && candidate.chartWindowPaneId.trim().length > 0
       ? candidate.chartWindowPaneId.trim()
       : undefined,
+
     // Name, hidden flag and the cleaned points.
     label,
     hidden: Boolean(candidate.hidden),
     points,
+
     // Text, style and the "Text Level" options.
     text: sanitizeDrawingText(candidate.text),
     style: sanitizeDrawingStyle(candidate.style),
     levelLine: sanitizeTextLevelLineStyle(candidate.levelLine),
     labelPosition: sanitizeTextLevelLabelPosition(candidate.labelPosition),
     labelOffset: sanitizeTextLevelLabelOffset(candidate.labelOffset),
+
     // Switches for price labels and for following the last price.
     showPrice: typeof candidate.showPrice === 'boolean' ? candidate.showPrice : undefined,
     showPriceAxisLabel: typeof candidate.showPriceAxisLabel === 'boolean' ? candidate.showPriceAxisLabel : undefined,
     levelType: sanitizeTextLevelType(candidate.levelType),
     followLastPrice: typeof candidate.followLastPrice === 'boolean' ? candidate.followLastPrice : undefined,
+
     // Tool-specific parts, each cleaned by its own helper.
     levels: sanitizeFibLevels(candidate.levels),
     waves: sanitizeElliottWaves(candidate.waves),
@@ -1050,10 +1100,12 @@ function sanitizePersistedChartDrawing(
     zoneType: sanitizeHighlightBoxZoneType(candidate.zoneType),
     extendUntil: sanitizeHighlightBoxExtendUntil(candidate.extendUntil),
     alertMetadata: sanitizeAlertMetadata(candidate.alertMetadata),
+
     // Fibonacci options.
     reverse: Boolean(candidate.reverse),
     goldenPocket: sanitizeFibZoneRange(candidate.goldenPocket),
     oteZone: sanitizeFibZoneRange(candidate.oteZone),
+
     // Locked and selected flags, and the created / changed times.
     locked: Boolean(candidate.locked),
     selected: Boolean(candidate.selected),
@@ -1075,6 +1127,7 @@ export function sanitizePersistedChartDrawings(value: unknown): PersistedChartDr
     .map((item, index) => sanitizePersistedChartDrawing(item, index))
     .filter((item): item is PersistedChartDrawing => item !== null);
 }
+
 // The app's standard symbol key maker, used by getChartDrawingBucketKey above. (Imports are loaded
 // before the file runs, so placing it at the end still works.)
 import { normalizeSymbol } from '../../domain/symbols';

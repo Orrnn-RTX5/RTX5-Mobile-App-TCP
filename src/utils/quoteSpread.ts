@@ -66,12 +66,16 @@ export const resolveQuoteDisplayDigits = (
 
   // 3. Fallback to standard market conventions when metadata hasn't arrived yet.
   const normalizedSymbol = symbol.trim().toUpperCase().replace(/\//g, '');
+
   // JPY currency pairs (e.g. USDJPY, EURJPY.c) use 3 decimal places.
   if (/^[A-Z]{3}JPY(?:$|[._A-Z0-9])/.test(normalizedSymbol)) return 3;
+
   // Precious metals and major crypto pairs (XAU, XAG, BTC, ETH) use 2 decimal places.
   if (/^(?:XAU|XAG|BTC|ETH)/.test(normalizedSymbol)) return 2;
+
   // Prices >= 100 default to 2 decimal places; standard forex pairs (< 100) default to 5.
   const bidValue = toFiniteNumber(bid);
+
   return bidValue !== undefined && bidValue >= 100 ? 2 : 5;
 };
 
@@ -95,5 +99,6 @@ export const calculateQuoteSpreadPoints = (
   const scale = 10 ** safeDigits;
   const bidPoints = Math.round(safeBid * scale);
   const askPoints = Math.round(safeAsk * scale);
+
   return Math.max(0, askPoints - bidPoints);
 };

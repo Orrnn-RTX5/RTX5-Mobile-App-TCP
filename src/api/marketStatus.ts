@@ -41,18 +41,25 @@ export type MarketStatusPhase =
 export interface MarketStatusDTO {
   // Broker symbol name (e.g., "EURUSD", "XAUUSD").
   symbol: string;
+
   // Normalized high-level market phase ('open', 'closed', 'pre_market', 'after_hours', or 'unknown').
   status: MarketStatusPhase;
+
   /** Unix timestamp (seconds) for the active/next session, when supplied. */
   session_open?: number;
+
   /** Unix timestamp (seconds) for the active/previous session, when supplied. */
   session_close?: number;
+
   /** Whether this symbol's backend quote stream is currently price-forming. */
   quote_open?: boolean;
+
   /** Whether this symbol currently accepts trades. Kept separate from quotes. */
   trade_open?: boolean;
+
   /** Backend clock in Unix seconds, when supplied. */
   server_time?: number;
+
   // Optional human-readable status or reason string from the server (e.g., "Weekend close").
   message?: string;
 }
@@ -70,6 +77,7 @@ const unwrapMarketStatusRecord = (payload: unknown): Record<string, unknown> => 
     const nested = asRecord(record[key]);
     if (nested) return nested;
   }
+
   return record;
 };
 
@@ -79,6 +87,7 @@ const pick = (record: Record<string, unknown>, keys: readonly string[]): unknown
     const value = record[key];
     if (value !== undefined && value !== null && value !== '') return value;
   }
+
   return undefined;
 };
 
@@ -91,6 +100,7 @@ const toOptionalBoolean = (value: unknown): boolean | undefined => {
     if (['true', '1', 'yes', 'open'].includes(normalized)) return true;
     if (['false', '0', 'no', 'closed'].includes(normalized)) return false;
   }
+
   return undefined;
 };
 
@@ -110,6 +120,7 @@ const toUnixSeconds = (value: unknown): number | undefined => {
   }
 
   if (numeric === undefined || numeric <= 0) return undefined;
+
   // Broker adapters may expose JavaScript milliseconds or Unix seconds.
   return Math.floor(numeric > 10_000_000_000 ? numeric / 1000 : numeric);
 };
@@ -122,6 +133,7 @@ const normalizePhase = (value: unknown): MarketStatusPhase => {
   if (normalized === 'closed' || normalized === 'close' || normalized === 'market_closed') return 'closed';
   if (normalized === 'pre_market' || normalized === 'premarket') return 'pre_market';
   if (normalized === 'after_hours' || normalized === 'afterhours') return 'after_hours';
+
   return 'unknown';
 };
 
@@ -132,6 +144,7 @@ export const normalizeMarketStatusPayload = (
 ): MarketStatusDTO => {
   // Unwrap any outer response container.
   const record = unwrapMarketStatusRecord(payload);
+
   // Pick the symbol and message fields across common backend naming conventions.
   const symbolValue = pick(record, ['symbol', 'Symbol', 'instrument', 'code']);
   const messageValue = pick(record, ['message', 'reason', 'status_message', 'statusMessage']);
@@ -140,6 +153,7 @@ export const normalizeMarketStatusPayload = (
   const tradeOpen = toOptionalBoolean(
     pick(record, ['trade_open', 'tradeOpen', 'trading_open', 'tradingOpen', 'tradable']),
   );
+
   // Contract v3 sends {symbol, quote_open, trade_open, message, server_time}
   // with no status key. trade_open is authoritative: open when true, closed
   // when false. A legacy status string is used only when trade_open is absent.
@@ -182,6 +196,7 @@ export const normalizeMarketStatusPayload = (
  */
 export const normalizeMarketStatusListPayload = (payload: unknown): MarketStatusDTO[] => {
   const record = asRecord(payload);
+
   // Accept a top-level array or an array nested under `data` or `items`.
   const rows = Array.isArray(payload)
     ? payload
@@ -190,6 +205,7 @@ export const normalizeMarketStatusListPayload = (payload: unknown): MarketStatus
       : Array.isArray(record?.items)
         ? record?.items as unknown[]
         : [];
+
   // Normalize each row and keep only entries that resolved a non-empty symbol.
   return rows
     .map((row) => normalizeMarketStatusPayload(row))
@@ -206,6 +222,7 @@ export const resolveMarketStatusClosedMessage = (
   // Only show a supplementary closed message when the market phase is explicitly 'closed'.
   if (!status || status.status !== 'closed') return null;
   const message = typeof status.message === 'string' ? status.message.trim() : '';
+
   // Omit redundant "closed" text when the badge already says Closed.
   return message && message.toLowerCase() !== 'closed' ? message : null;
 };
@@ -219,6 +236,7 @@ export async function fetchAllMarketStatuses(): Promise<MarketStatusDTO[]> {
   if (!res.ok) {
     throw new Error('Failed to fetch market status');
   }
+
   return normalizeMarketStatusListPayload(await res.json());
 }
 
@@ -231,5 +249,6 @@ export async function fetchMarketStatus(symbol: string): Promise<MarketStatusDTO
   if (!res.ok) {
     throw new Error(`Failed to fetch market status for ${symbol}`);
   }
+
   return normalizeMarketStatusPayload(await res.json(), symbol);
 }

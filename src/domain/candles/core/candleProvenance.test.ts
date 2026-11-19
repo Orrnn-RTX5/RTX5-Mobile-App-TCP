@@ -19,15 +19,19 @@
 
 // Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Import the test runner from Node's built-in test module.
 import test from 'node:test';
 
 // Import timeframe normalization and next-bucket timestamp helpers under test.
 import { getExpectedNextCandleTime, normalizeTimeframe } from './candles';
+
 // Import the REST history splitter function under test.
 import { splitRestHistoryCandles } from './candleProvenance';
+
 // Import the `TrustedHistoryCandle` type for constructing typed test fixtures.
 import type { TrustedHistoryCandle } from './candleProvenance';
+
 // Import the canonical `Candle` type.
 import type { Candle } from '../../../state/tradingState';
 
@@ -38,16 +42,22 @@ const BASE_TIME = 1713744000;
 const makeCandle = (time: number, close: number = 1.1, closed?: boolean): Candle & { closed?: boolean } => ({
   // Unix timestamp in seconds at the start of the candle bucket.
   time,
+
   // Set open equal to `close` for a simple valid flat candle.
   open: close,
+
   // Set high equal to `close` so `high >= open/close/low` holds.
   high: close,
+
   // Set low equal to `close` so `low <= open/close/high` holds.
   low: close,
+
   // Closing price of the test candle.
   close,
+
   // Fixed positive tick volume for test fixtures.
   volume: 10,
+
   // Attach `closed` only when explicitly passed so undefined means "unmarked".
   ...(closed === undefined ? {} : { closed }),
 });
@@ -63,8 +73,10 @@ test('splitRestHistoryCandles treats the unmarked last REST candle as current/fo
 
   // Earlier bars (60, 120) must be classified as closed trusted history.
   assert.deepEqual(closedHistory.map((candle) => candle.time), [60, 120]);
+
   // The final unmarked bar (180) must be separated as the still-forming `currentCandle`.
   assert.equal(currentCandle?.time, 180);
+
   // Trusted history bars must be stamped with `source: 'rest'` and `closed: true`.
   assert.equal(closedHistory[0].source, 'rest');
   assert.equal(closedHistory[0].closed, true);
@@ -81,6 +93,7 @@ test('splitRestHistoryCandles accepts an explicitly closed last REST candle', ()
 
   // Both bars (60 and 120) must be retained in `closedHistory`.
   assert.deepEqual(closedHistory.map((candle) => candle.time), [60, 120]);
+
   // No forming candle remains because the last bar was explicitly closed.
   assert.equal(currentCandle, null);
 });
@@ -94,8 +107,10 @@ test('splitRestHistoryCandles supports all chart timeframes including MN1 alias'
   for (const timeframe of timeframes) {
     // Normalize the timeframe (e.g., `'MN1'` -> `'MN'`).
     const normalizedTimeframe = normalizeTimeframe(timeframe);
+
     // Compute the next bucket start timestamp after `BASE_TIME`.
     const nextTime = getExpectedNextCandleTime(BASE_TIME, normalizedTimeframe);
+
     // Split two explicitly closed bars at `BASE_TIME` and `nextTime`.
     const { closedHistory } = splitRestHistoryCandles(
       [
@@ -116,6 +131,7 @@ test('splitRestHistoryCandles supports all chart timeframes including MN1 alias'
 test('D1 bucket stepping stays calendar-based so backend weekend gaps remain explicit', () => {
   // 2024-04-19T00:00:00Z (Friday 00:00 UTC).
   const fridayOpen = 1713484800;
+
   // 2024-04-20T00:00:00Z (Saturday 00:00 UTC).
   const saturdayOpen = 1713571200;
 
@@ -133,6 +149,7 @@ test('splitRestHistoryCandles does not let same-time live data rewrite trusted R
     priceBasis: 'bid',
     serverTimeframe: 'M1',
   };
+
   // Construct a live forming candle at the same timestamp 120 with close 1.5.
   const live: Candle & { source: 'live_candle'; closed: false } = {
     ...makeCandle(120, 1.5),

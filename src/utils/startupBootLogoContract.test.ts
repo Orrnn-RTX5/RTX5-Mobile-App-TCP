@@ -24,8 +24,10 @@
 
 // Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Import readFileSync to inspect source files on disk.
 import { readFileSync } from 'node:fs';
+
 // Import the built-in Node test runner function.
 import test from 'node:test';
 
@@ -38,6 +40,7 @@ const readBootEntryTemplate = () => {
   const start = patch.indexOf('const entryClassicSrc = `');
   const end = patch.indexOf('const currentEntryClassic', start);
   assert.ok(start > 0 && end > start, 'boot entry template must stay in the postinstall patch');
+
   return patch.slice(start, end);
 };
 
@@ -53,6 +56,7 @@ test('the boot logo holds for real startup work only, never for a minimum displa
     root,
     /\.finally\(\(\) => \{[\s\S]*?initialSessionRestoreDone = true;\s*if \(!cancelled\) \{\s*setSessionRestoreComplete\(true\);\s*\}\s*\}\);/,
   );
+
   assert.doesNotMatch(entry, /X5_STARTUP_SPLASH_PULSE_CYCLE_DURATION_MS|splashStartMs|setAppReady/);
   assert.match(
     entry,
@@ -66,6 +70,7 @@ test('the boot logo is steady instead of pulsing down to a dimmed logo', () => {
   const splash = read('src/components/X5StartupSplash.tsx');
 
   assert.match(entry, /React\.createElement\(X5StartupSplash, \{[\s\S]*?singleSplash: true,/);
+
   // singleSplash reveals once to full opacity and holds there.
   assert.match(splash, /if \(singleSplash\) \{[\s\S]*?Animated\.timing\(pulse, \{\s*toValue: 1,/);
   assert.match(splash, /outputRange: singleSplash \? \[0\.42, 1\] : \[0\.32, 1\]/);
@@ -81,6 +86,7 @@ test('first-screen reads start before the app module graph is evaluated', () => 
   const appRequire = entry.indexOf("require('expo-router/build/qualified-entry')");
   assert.ok(warmupCall > 0, 'the boot entry must start the warm-up');
   assert.ok(appRequire > warmupCall, 'the warm-up must be dispatched before the app is evaluated');
+
   // An optional head start may never be able to block the launch.
   assert.match(
     entry,
@@ -103,6 +109,7 @@ test('first-screen reads start before the app module graph is evaluated', () => 
   assert.match(warmup, /if \(startupWarmupStarted\) return;\s*startupWarmupStarted = true;/);
   assert.match(root, /useFonts\(STARTUP_ICON_FONTS\)/);
   assert.match(root, /useEffect\(\(\) => \{[\s\S]*?void prefetchBrokerServers\(\)\.catch\(\(\) => undefined\);\s*\}, \[\]\)/);
+
   // The warm-up must stay a plain read: it may not restore or activate a session.
   assert.doesNotMatch(warmup, /restoreBrokerSession|activateBrokerSession|SecureStore|brokerSessionStorage/);
 });
@@ -117,11 +124,13 @@ test('the boot logo is lifted by the first real screen, not by the redirect hop'
 
   assert.match(reveal, /const pathname = usePathname\(\);\s*const firstScreenCommitted = pathname !== '\/';/);
   assert.match(reveal, /if \(firstScreenCommitted\) \{\s*return scheduleAfterVisualFrame\(reveal\);\s*\}/);
+
   // A redirect that never resolves must not strand the user on the logo.
   assert.match(
     reveal,
     /const fallback = setTimeout\(reveal, STARTUP_FIRST_SCREEN_FALLBACK_MS\);\s*return \(\) => clearTimeout\(fallback\);/,
   );
+
   assert.match(reveal, /revealedRef\.current = true;[\s\S]*?notifyBootLogoReady\(\);/);
   assert.match(root, /const InnerLayout = memo\(function InnerLayout\(\) \{[\s\S]*?<StartupFirstScreenReveal \/>/);
 
@@ -131,8 +140,10 @@ test('the boot logo is lifted by the first real screen, not by the redirect hop'
     root.indexOf('if (hasHydrated && sessionRestoreComplete && fontsReady) {'),
     root.indexOf('}, [hasHydrated, sessionRestoreComplete, fontsReady]);'),
   );
+
   assert.match(readyEffect, /return scheduleAfterVisualFrame\(\(\) => \{\s*void SplashScreen\.hideAsync\(\);\s*\}\);/);
   assert.doesNotMatch(readyEffect, /__rtx5NotifyAppReady|notifyBootLogoReady/);
+
   // The hard safety net still exists for a wedged startup.
   assert.match(root, /const fallback = setTimeout\(\(\) => \{[\s\S]*?__rtx5NotifyAppReady[\s\S]*?\}, 8000\);/);
 });

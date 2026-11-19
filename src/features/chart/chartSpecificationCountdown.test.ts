@@ -28,12 +28,15 @@ const source = readFileSync(resolve(process.cwd(), 'src/features/chart/ChartSpec
 const formatter = source.slice(source.indexOf('function fmtCountdown('), source.indexOf('export function ChartSpecificationScreen'));
 const effectStart = source.indexOf('  useEffect(() => {', source.indexOf('const [countdown, setCountdown]'));
 const effect = source.slice(effectStart, source.indexOf('\n  const volumeBounds', effectStart));
+
 // The effect must rerun when focus or the target time changes.
 assert.match(effect, /\[isScreenFocused, targetTs\]/);
+
 // Compile both pieces and wrap them in a function that receives fake versions of everything.
 const compiled = ts.transpileModule(formatter + effect, {
   compilerOptions: { target: ts.ScriptTarget.ES2020 },
 }).outputText;
+
 const runEffect = new Function('useEffect', 'AppState', 'targetTs', 'isScreenFocused', 'setCountdown', 'Date', 'setTimeout', 'clearTimeout', compiled);
 
 // Helper: run the effect with a fake host. The clock starts at 10.25 seconds and the target is 13
@@ -45,6 +48,7 @@ function createHost(focused = true, targetTs = 13) {
   const updates: string[] = [];
   const timers = new Map<number, { due: number; run: () => void }>();
   const listeners = new Set<(state: string) => void>();
+
   // A fake app state that can switch between active and background and tell its listeners.
   const appState = {
     currentState: 'active',
@@ -53,6 +57,7 @@ function createHost(focused = true, targetTs = 13) {
       return { remove: () => listeners.delete(listener) };
     },
   };
+
   // Run the effect: the fake "useEffect" runs it at once and keeps its clean-up function. Timers
   // are stored with their due time so the test can move time forward.
   runEffect(
@@ -61,16 +66,19 @@ function createHost(focused = true, targetTs = 13) {
     (run: () => void, delay: number) => { const id = ++nextTimerId; timers.set(id, { due: now + delay, run }); return id; },
     (id: number) => timers.delete(id),
   );
+
   return {
     updates,
     timers,
     listeners,
     cleanup: () => cleanup?.(),
+
     // Change the app state and tell the listeners.
     setAppState: (state: string) => {
       appState.currentState = state;
       for (const listener of listeners) listener(state);
     },
+
     // Move the fake clock forward, running every timer that falls due on the way, in time order.
     advance: (ms: number) => {
       const until = now + ms;
@@ -81,6 +89,7 @@ function createHost(focused = true, targetTs = 13) {
         now = next[1].due;
         next[1].run();
       }
+
       now = until;
     },
   };

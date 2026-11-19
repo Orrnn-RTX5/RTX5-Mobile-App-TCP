@@ -40,6 +40,7 @@ test('fresh row is live only when both quote and active feed permit execution', 
     resolveQuoteRowFreshness(freshQuote, { actionsAllowed: true }, NOW),
     { status: 'live', label: null, executable: true },
   );
+
   assert.deepEqual(
     resolveQuoteRowFreshness(freshQuote, {
       actionsAllowed: false,
@@ -60,6 +61,7 @@ test('old local/source timestamps and stale feed health remain stale and non-exe
     }, { actionsAllowed: true }, NOW),
     { status: 'stale', label: 'STALE', executable: false },
   );
+
   assert.deepEqual(
     resolveQuoteRowFreshness(freshQuote, {
       actionsAllowed: false,
@@ -80,6 +82,7 @@ test('snapshot prices are delayed and a fresh websocket row schedules one expiry
     }, { actionsAllowed: true }, NOW),
     { status: 'delayed', label: 'DELAYED', executable: false },
   );
+
   assert.equal(getQuoteRowFreshnessRefreshDelayMs(freshQuote, NOW), 14_001);
   assert.equal(getQuoteRowFreshnessRefreshDelayMs({
     ...freshQuote,
@@ -105,6 +108,7 @@ test('QuotesScreen keeps freshness safety while showing percentage change beside
   assert.doesNotMatch(source, /\{hasDelayedPrice \? \(/);
   assert.doesNotMatch(source, /rowFreshness\.label/);
   assert.doesNotMatch(source, /sc\.freshnessBadge/);
+
   // Card surface stays on the normal Quotes palette even when the quote is stale.
   assert.match(source, /borderColor: cardBorder/);
   assert.match(source, /\{ backgroundColor: cardBackground \}/);

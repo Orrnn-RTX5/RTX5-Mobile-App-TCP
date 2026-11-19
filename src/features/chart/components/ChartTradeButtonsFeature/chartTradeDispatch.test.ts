@@ -115,6 +115,7 @@ test('the order request starts before receipt rendering and without a scheduling
     dispatch: () => { events.push('POST'); },
     emitPending: () => { events.push('loading'); },
   });
+
   assert.deepEqual(events, ['POST', 'loading']);
 });
 
@@ -127,6 +128,7 @@ test('a synchronous rejection is never overwritten by a pending receipt', () => 
     dispatch: () => { events.push('rejected'); return false; },
     emitPending: () => { events.push('loading'); },
   });
+
   assert.deepEqual(events, ['rejected']);
 });
 
@@ -139,5 +141,6 @@ test('a thrown request failure does not leave an endless loading receipt', () =>
     dispatch: () => { throw new Error('request failed'); },
     emitPending: () => { pending = true; },
   }), /request failed/);
+
   assert.equal(pending, false);
 });

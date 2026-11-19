@@ -17,12 +17,14 @@ export function createLoginBrokerPickerStore(): LoginBrokerPickerStore {
     open = next;
     listeners.forEach((listener) => listener());
   };
+
   return {
     isOpen: () => open,
     open: () => setOpen(true),
     close: () => setOpen(false),
     subscribe: (listener) => {
       listeners.add(listener);
+
       return () => {
         listeners.delete(listener);
       };

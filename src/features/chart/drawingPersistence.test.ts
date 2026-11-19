@@ -56,12 +56,14 @@ test('sanitizePersistedChartDrawings keeps only structurally valid drawing recor
         { time: 1710003600, price: 1.2365, dataIndex: 11, paneId: 'main', timestamp: 1710003600 },
       ],
     },
+
     // A measure tool with only one point. It needs two, so it must be dropped.
     {
       id: 'bad_measure',
       kind: 'measure',
       points: [{ time: 1710000000, price: 1.2 }],
     },
+
     // A Fibonacci zone with one good level and one level that is not a number, plus the "golden
     // pocket" and "OTE" zone settings.
     {
@@ -86,6 +88,7 @@ test('sanitizePersistedChartDrawings keeps only structurally valid drawing recor
           showPrice: true,
           showPercent: true,
         },
+
         // A level whose value is not a number. It must be dropped.
         { id: 'bad_level', value: Number.NaN, visible: true, label: 'Bad' },
       ],
@@ -95,6 +98,7 @@ test('sanitizePersistedChartDrawings keeps only structurally valid drawing recor
         labelPosition: 'right',
         showPercentLabels: true,
       },
+
       // The "golden pocket" band (0.618 to 0.65) and the OTE (optimal trade entry) band settings.
       goldenPocket: {
         enabled: true,
@@ -115,6 +119,7 @@ test('sanitizePersistedChartDrawings keeps only structurally valid drawing recor
         { time: 1710003600, price: 1.3, dataIndex: 25 },
       ],
     },
+
     // A text drawing with no name. Its time is a calendar date object instead of a number.
     {
       id: 'text_1',
@@ -122,6 +127,7 @@ test('sanitizePersistedChartDrawings keeps only structurally valid drawing recor
       points: [{ time: { year: 2026, month: 4, day: 14 }, price: 1.245 }],
       text: 'TXT',
     },
+
     // A text level marked "entry" whose text holds an HTML script tag. The tag must be removed. It
     // also has a level line and label style settings.
     {
@@ -132,6 +138,7 @@ test('sanitizePersistedChartDrawings keeps only structurally valid drawing recor
       hidden: false,
       paneId: 'main',
       points: [{ time: 1710000000, price: 1.0845, dataIndex: 32, paneId: 'main' }],
+
       // Text with an HTML script tag, to prove unsafe tags are removed.
       text: '<script>Entry</script>',
       levelType: 'entry',
@@ -160,6 +167,7 @@ test('sanitizePersistedChartDrawings keeps only structurally valid drawing recor
         align: 'center',
       },
     },
+
     // A highlight box (demand zone) that extends until the price touches it, with many style
     // settings and alert data. The alert data holds bad values (not a number, infinity, a
     // function).
@@ -170,6 +178,7 @@ test('sanitizePersistedChartDrawings keeps only structurally valid drawing recor
       label: 'Demand Zone',
       zoneType: 'demand',
       extendUntil: 'price-touch',
+
       // Many box style settings: fill, border, label, middle line, ranges shown, and handle sizes.
       style: {
         fillColor: 'rgba(59, 130, 246, 0.16)',
@@ -201,6 +210,7 @@ test('sanitizePersistedChartDrawings keeps only structurally valid drawing recor
         handleBorderWidth: 2,
         handleFillColor: '#FFFFFF',
       },
+
       // Alert data with bad values mixed in: a "not a number", an infinity and a function.
       alertMetadata: {
         enabled: true,
@@ -218,6 +228,7 @@ test('sanitizePersistedChartDrawings keeps only structurally valid drawing recor
         { time: 1710003600, price: 1.25 },
       ],
     },
+
     // A highlight box with an unknown zone type and an unknown extend rule. Both must be cleared.
     {
       id: 'highlight_invalid_metadata',
@@ -235,12 +246,14 @@ test('sanitizePersistedChartDrawings keeps only structurally valid drawing recor
   // Six records survive, in order, with their names. The unnamed text gets a default name.
   assert.equal(drawings.length, 6);
   assert.deepEqual(getChartDrawingLabels(drawings), ['Trend Line 1', 'Fib Zone 1', 'Text 4', 'Entry', 'Demand Zone', 'Invalid metadata']);
+
   // The trend line keeps its extension, lock, line style and point details.
   assert.equal(drawings[0]?.extendMode, 'right');
   assert.equal(drawings[0]?.locked, true);
   assert.equal(drawings[0]?.style?.lineStyle, 'dashed');
   assert.equal(drawings[0]?.points[0]?.dataIndex, 10);
   assert.equal(drawings[0]?.points[0]?.paneId, 'main');
+
   // The Fib zone keeps only its good level and keeps its zone settings and reverse flag.
   assert.equal(drawings[1]?.type, 'fibZone');
   assert.equal(drawings[1]?.levels?.length, 1);
@@ -249,6 +262,7 @@ test('sanitizePersistedChartDrawings keeps only structurally valid drawing recor
   assert.equal(drawings[1]?.goldenPocket?.to, 0.65);
   assert.equal(drawings[1]?.oteZone?.enabled, false);
   assert.equal(drawings[1]?.reverse, true);
+
   // The text keeps its text. The text level keeps its settings, and its text is now just "Entry".
   assert.equal(drawings[2]?.text, 'TXT');
   assert.equal(drawings[3]?.kind, 'textLevel');
@@ -262,6 +276,7 @@ test('sanitizePersistedChartDrawings keeps only structurally valid drawing recor
   assert.equal(drawings[3]?.style?.backgroundColor, 'rgba(41, 98, 255, 0.85)');
   assert.equal(drawings[3]?.style?.showAnchor, true);
   assert.equal(drawings[3]?.style?.align, 'center');
+
   // The highlight box keeps every style setting.
   assert.equal(drawings[4]?.kind, 'brush');
   assert.equal(drawings[4]?.type, 'highlightBox');
@@ -272,6 +287,7 @@ test('sanitizePersistedChartDrawings keeps only structurally valid drawing recor
   assert.equal(drawings[4]?.style?.borderColor, '#3B82F6');
   assert.equal(drawings[4]?.style?.borderWidth, 1.5);
   assert.equal(drawings[4]?.style?.borderStyle, 'dashed');
+
   // Border, label, fill and middle line settings are all kept.
   assert.equal(drawings[4]?.style?.selectedBorderColor, '#5B9DFF');
   assert.equal(drawings[4]?.style?.hoverBorderColor, '#8AB4FF');
@@ -284,6 +300,7 @@ test('sanitizePersistedChartDrawings keeps only structurally valid drawing recor
   assert.equal(drawings[4]?.style?.showMidline, true);
   assert.equal(drawings[4]?.style?.midlineColor, '#787B86');
   assert.equal(drawings[4]?.style?.midlineStyle, 'dotted');
+
   // Range display, label position and handle sizes are kept too.
   assert.equal(drawings[4]?.style?.showPriceRange, true);
   assert.equal(drawings[4]?.style?.showPercentRange, true);
@@ -294,6 +311,7 @@ test('sanitizePersistedChartDrawings keeps only structurally valid drawing recor
   assert.equal(drawings[4]?.style?.handleRadius, 4);
   assert.equal(drawings[4]?.style?.selectedHandleRadius, 5);
   assert.equal(drawings[4]?.style?.handleBorderWidth, 2);
+
   // The alert data keeps only plain values: the bad number, the infinity and the function are
   // gone.
   assert.deepEqual(drawings[4]?.alertMetadata, {
@@ -305,6 +323,7 @@ test('sanitizePersistedChartDrawings keeps only structurally valid drawing recor
     },
     steps: [1, 'notify', false],
   });
+
   // Unknown zone type and extend rule are removed.
   assert.equal(drawings[5]?.zoneType, undefined);
   assert.equal(drawings[5]?.extendUntil, undefined);
@@ -341,6 +360,7 @@ test('sanitizePersistedChartDrawings supports the added TradingView-style drawin
         lineStyle: 'dotted',
       },
     },
+
     // A vertical line, a ray, and an extended line that goes on both ways.
     {
       id: 'vertical_saved',
@@ -364,6 +384,7 @@ test('sanitizePersistedChartDrawings supports the added TradingView-style drawin
         width: 3,
       },
     },
+
     // Arrow with head size, Fib extension with one level, and a three-point parallel channel.
     {
       id: 'arrow_saved',
@@ -390,6 +411,7 @@ test('sanitizePersistedChartDrawings supports the added TradingView-style drawin
       kind: 'parallelChannel',
       points: [{ time: 1, price: 90 }, { time: 3, price: 94 }, { time: 2, price: 88 }],
     },
+
     // Shapes: rectangle, ellipse, and a five-point free hand line.
     {
       id: 'rectangle_saved',
@@ -402,6 +424,7 @@ test('sanitizePersistedChartDrawings supports the added TradingView-style drawin
       },
       points: [{ time: 1, price: 90 }, { time: 3, price: 94 }],
     },
+
     // An ellipse and a free hand line.
     {
       id: 'ellipse_saved',
@@ -428,6 +451,7 @@ test('sanitizePersistedChartDrawings supports the added TradingView-style drawin
         price: 90 + index,
       })),
     },
+
     // A short position tool with a bad account size and a risk above 100%.
     {
       id: 'short_position_saved',
@@ -435,6 +459,7 @@ test('sanitizePersistedChartDrawings supports the added TradingView-style drawin
       points: [{ time: 1, price: 90 }, { time: 3, price: 86 }],
       position: { stopPrice: 92, accountSize: 'bad', riskPercent: 250 },
     },
+
     // An Elliott wave with two good waves, one wave with no id, and one entry that is just text.
     {
       id: 'elliott_saved',
@@ -450,6 +475,7 @@ test('sanitizePersistedChartDrawings supports the added TradingView-style drawin
         price: 90 + (index % 2 === 0 ? 0 : 4) + index,
       })),
     },
+
     // An XABCD pattern with a good ratio, a ratio that is text, a negative ratio, and a text
     // entry.
     {
@@ -488,6 +514,7 @@ test('sanitizePersistedChartDrawings supports the added TradingView-style drawin
     'elliottWave',
     'xabcd',
   ]);
+
   // A missing name gets a default name. Lines, arrow, Fib, channel and shapes keep their settings.
   assert.equal(drawings[0]?.label, 'Horizontal Line 1');
   assert.equal(drawings[1]?.type, 'horizontalRay');
@@ -500,6 +527,7 @@ test('sanitizePersistedChartDrawings supports the added TradingView-style drawin
   assert.equal(drawings[5]?.style?.arrowHeadLength, 16);
   assert.equal(drawings[5]?.style?.arrowHeadWidth, 13);
   assert.equal(drawings[5]?.style?.lineStyle, 'dotted');
+
   // The Fib extension keeps its level, the channel keeps its three points, and shapes keep styles.
   assert.equal(drawings[6]?.levels?.[0]?.value, 1.618);
   assert.equal(drawings[7]?.points.length, 3);
@@ -510,16 +538,19 @@ test('sanitizePersistedChartDrawings supports the added TradingView-style drawin
   assert.equal(drawings[10]?.type, 'freehand');
   assert.equal(drawings[10]?.points.length, 5);
   assert.equal(drawings[10]?.style?.lineStyle, 'dashed');
+
   // Short position: the stop stays, the bad account size becomes empty, and the risk is capped at
   // 100.
   assert.equal(drawings[11]?.position?.stopPrice, 92);
   assert.equal(drawings[11]?.position?.accountSize, null);
   assert.equal(drawings[11]?.position?.riskPercent, 100);
+
   // Elliott wave: the text entry is dropped, and the wave without an id gets one from its place.
   assert.equal(drawings[12]?.waves?.length, 3);
   assert.equal(drawings[12]?.waves?.[0]?.visible, false);
   assert.equal(drawings[12]?.waves?.[1]?.label, 'A');
   assert.equal(drawings[12]?.waves?.[2]?.id, 'wave_3');
+
   // XABCD: the text entry is dropped, bad and negative targets become empty, and a missing id is
   // made.
   assert.equal(drawings[13]?.ratios?.length, 3);

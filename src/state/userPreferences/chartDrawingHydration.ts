@@ -35,8 +35,10 @@ import {
 type DrawingPreferences = {
   // Currently selected chart symbol (e.g. `'GBPUSD'`).
   chartSymbol: string;
+
   // UI list of drawing label strings for the currently active `chartSymbol`.
   chartDrawings: string[];
+
   // Map of normalized symbol bucket keys to their persisted drawing arrays.
   chartDrawingRecordsBySymbol: PersistedChartDrawingsBySymbol;
 };
@@ -45,13 +47,16 @@ type DrawingPreferences = {
 export function completeChartDrawingHydration(
   // Latest live store state at the moment the asynchronous disk read resolves.
   current: DrawingPreferences,
+
   // Snapshot of `chartDrawingRecordsBySymbol` captured right before the disk read started.
   beforeRead: PersistedChartDrawingsBySymbol,
+
   // Sanitized drawing records read from the dedicated `rtx5-chart-drawing-records-v1` storage key.
   stored: PersistedChartDrawingsBySymbol,
 ): Pick<DrawingPreferences, 'chartDrawingRecordsBySymbol' | 'chartDrawings'> & { hasHydrated: true } {
   // Start by referencing the current in-memory drawing map (copy-on-write if any bucket changes).
   let records = current.chartDrawingRecordsBySymbol;
+
   // Preserve the legacy preference fallback when the separate drawing file is
   // absent/invalid/empty, matching the existing restore behavior.
   if (Object.values(stored).some(drawings => drawings.length > 0)) {
@@ -60,17 +65,22 @@ export function completeChartDrawingHydration(
       // If a bucket was edited/cleared during the asynchronous read, the newer
       // runtime value owns it. Other unchanged buckets can still be restored.
       if (current.chartDrawingRecordsBySymbol[bucket] !== beforeRead[bucket]) continue;
+
       // Lazily shallow-clone `records` on the first bucket we actually update so `current` is never mutated in place.
       if (records === current.chartDrawingRecordsBySymbol) records = { ...records };
+
       // Assign the already-sanitized drawing array for this symbol bucket.
       records[bucket] = drawings;
     }
   }
+
   // Resolve the normalized bucket key for whichever `chartSymbol` is currently selected in the UI.
   const activeBucket = getChartDrawingBucketKey(current.chartSymbol);
+
   // Publish the merged drawing map, the active symbol's drawing labels, and `hasHydrated: true` in one state update.
   return {
     chartDrawingRecordsBySymbol: records,
+
     // Recompute `chartDrawings` labels only if the active symbol's bucket changed during hydration.
     chartDrawings: records[activeBucket] === current.chartDrawingRecordsBySymbol[activeBucket]
       ? current.chartDrawings

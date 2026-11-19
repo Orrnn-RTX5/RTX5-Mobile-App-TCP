@@ -32,8 +32,10 @@
 export const TRADE_SIDE = {
   // The side used when the user wants to buy.
   buy: 'buy',
+
   // The side used when the user wants to sell.
   sell: 'sell',
+
   // "as const" (next line) freezes the values, so TypeScript knows they are
   // exactly 'buy' and 'sell' and not just "any text".
 } as const;
@@ -100,6 +102,7 @@ export function normalizeTradeSide(value: unknown): TradeSide | null {
 export function assertTradeSide(value: unknown): TradeSide {
   // Clean the value. "side" is now 'buy', 'sell' or null.
   const side = normalizeTradeSide(value);
+
   // A valid side was found, so hand it back.
   if (side) {
     return side;

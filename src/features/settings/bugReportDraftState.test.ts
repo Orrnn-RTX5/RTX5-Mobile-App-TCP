@@ -15,6 +15,7 @@ test('double taps cannot schedule concurrent preflights/submissions and lock rel
   assert.equal(gate.isBusy(), false);
   assert.equal(await gate.run(async () => { sends++; }), true); assert.equal(sends, 2);
 });
+
 test('draft and ordered attachments survive auth recovery and remain isolated by broker/account', () => {
   const draft: BugReportDraft = { title: 'Chart freezes', description: 'Quotes continue updating', category: 'market_data', severity: 'high', attachments: [{ uri: 'file:///scrubbed.txt', name: 'log.txt', mimeType: 'text/plain', size: 100, contentVerified: true, reviewed: true }] };
   saveBugReportDraft('broker-a:100', draft);

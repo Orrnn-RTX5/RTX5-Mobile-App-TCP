@@ -55,6 +55,7 @@ export const buildChartInitSignature = (
   const normalizedEpoch = Number.isSafeInteger(dataContextEpoch) && dataContextEpoch >= 0
     ? dataContextEpoch
     : -1;
+
   return `${CHART_INIT_CONTEXT_EPOCH_PREFIX}${normalizedEpoch}|${snapshotSignature}`;
 };
 
@@ -66,7 +67,9 @@ export const readChartInitContextEpoch = (initSignature: string): number => {
   if (!match) {
     return -1;
   }
+
   const epoch = Number(match[1]);
+
   return Number.isSafeInteger(epoch) ? epoch : -1;
 };
 
@@ -88,6 +91,7 @@ export const shouldAcceptChartReady = (
 ): boolean => {
   // The epoch the ready message was built for.
   const readyDataContextEpoch = readChartInitContextEpoch(ready.initSignature);
+
   return (
     // It must have a signature and a valid epoch, match the current state, and match the latest
     // send.

@@ -59,12 +59,14 @@ const styles = StyleSheet.create({
     paddingLeft: 52,
     paddingRight: spacing.sm,
   },
+
   button: {
     width: 52,
     height: 48,
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   titleWrap: {
     position: 'absolute',
     left: 0,
@@ -73,6 +75,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   title: {
     fontSize: 17,
     fontWeight: '500',

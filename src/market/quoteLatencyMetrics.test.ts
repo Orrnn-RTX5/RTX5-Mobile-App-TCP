@@ -21,6 +21,7 @@
 
 // Strict assertion helpers from Node.js.
 import assert from 'node:assert/strict';
+
 // Node's built-in test runner.
 import test from 'node:test';
 
@@ -55,6 +56,7 @@ const recordCompleteSample = (
     cacheTimestampMs: receivedTimestampMs + receiptToCacheMs,
     cacheMonotonicTimestampMs,
   });
+
   recordQuoteRowVisible({
     sessionKey,
     updateSeq,
@@ -76,30 +78,35 @@ test('records deterministic p50/p95/p99 for each quote latency stage', () => {
     p95Ms: 300,
     p99Ms: 300,
   });
+
   assert.deepEqual(snapshot.stages.receiptToCache, {
     count: 3,
     p50Ms: 10,
     p95Ms: 15,
     p99Ms: 15,
   });
+
   assert.deepEqual(snapshot.stages.cacheToVisibleRow, {
     count: 3,
     p50Ms: 20,
     p95Ms: 30,
     p99Ms: 30,
   });
+
   assert.deepEqual(snapshot.stages.receiptToVisibleRow, {
     count: 3,
     p50Ms: 30,
     p95Ms: 45,
     p99Ms: 45,
   });
+
   assert.deepEqual(snapshot.stages.sourceToVisibleRow, {
     count: 3,
     p50Ms: 230,
     p95Ms: 345,
     p99Ms: 345,
   });
+
   assert.equal(snapshot.pendingVisibilitySamples, 0);
 });
 
@@ -130,6 +137,7 @@ test('rejects negative and incompatible-clock deltas instead of poisoning percen
     cacheTimestampMs: 900,
     cacheMonotonicTimestampMs: 400,
   });
+
   recordQuoteRowVisible({
     sessionKey: 'opaque-session-a',
     updateSeq: 1,
@@ -213,6 +221,7 @@ test('ignores a stale row frame from an earlier session epoch', () => {
     cacheTimestampMs: 1_001,
     cacheMonotonicTimestampMs: 10_001,
   });
+
   recordQuoteCacheCommit({
     sessionKey: 'opaque-session-new',
     updateSeq: 1,
@@ -227,6 +236,7 @@ test('ignores a stale row frame from an earlier session epoch', () => {
     updateSeq: 1,
     visibleMonotonicTimestampMs: 20_010,
   });
+
   assert.equal(getQuoteLatencyMetricsSnapshot().pendingVisibilitySamples, 1);
 
   recordQuoteRowVisible({
@@ -234,6 +244,7 @@ test('ignores a stale row frame from an earlier session epoch', () => {
     updateSeq: 1,
     visibleMonotonicTimestampMs: 20_011,
   });
+
   const snapshot = getQuoteLatencyMetricsSnapshot();
   assert.equal(snapshot.pendingVisibilitySamples, 0);
   assert.equal(snapshot.stages.cacheToVisibleRow.count, 1);

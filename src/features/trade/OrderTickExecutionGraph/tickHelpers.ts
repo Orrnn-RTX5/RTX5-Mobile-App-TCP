@@ -37,6 +37,7 @@ export const createInitialTickHistory = (
   if (!isValidTickPoint(latestTick)) {
     return [];
   }
+
   return [latestTick];
 };
 

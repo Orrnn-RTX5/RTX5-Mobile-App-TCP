@@ -67,9 +67,11 @@ export const DemoAccountLaunchCover = memo(function DemoAccountLaunchCover({
   const layerRef = useRef<View>(null);
   const hasBuiltOnceRef = useRef(false);
   const retainedThemeMode = useThemeModeState((state) => state.retainedThemeMode);
+
   // The theme the mounted copy was built for; null while no copy exists.
   const [builtThemeMode, setBuiltThemeMode] = useState<ThemeMode | null>(null);
   const built = available && builtThemeMode !== null && builtThemeMode === retainedThemeMode;
+
   // Picking another broker changes these values in the same turn that
   // builds the Login dialog. The hidden copy follows afterwards at low
   // priority instead of adding a whole form re-render to that tap.
@@ -77,6 +79,7 @@ export const DemoAccountLaunchCover = memo(function DemoAccountLaunchCover({
     () => ({ brokerId, brokerName, brokerOptions, leverage, initialBalance, currency, error, retryMessage, termsUrl, privacyUrl, recoveryUrl }),
     [brokerId, brokerName, brokerOptions, leverage, initialBalance, currency, error, retryMessage, termsUrl, privacyUrl, recoveryUrl],
   );
+
   const shown = useDeferredValue(liveValues);
 
   useEffect(() => {
@@ -93,29 +96,35 @@ export const DemoAccountLaunchCover = memo(function DemoAccountLaunchCover({
     if (!available || builtThemeMode !== null) {
       return undefined;
     }
+
     let cancelled = false;
     let cancelIdle: (() => void) | undefined;
     const build = () => {
       if (cancelled) {
         return;
       }
+
       if (!isStartupBackgroundWorkAllowed()) {
         // Authentication is open or the app is in the background: try later.
         cancelIdle = scheduleIdleWork(build, {
           delayMs: DEMO_ACCOUNT_COVER_REBUILD_DELAY_MS,
           timeoutMs: DEMO_ACCOUNT_COVER_IDLE_TIMEOUT_MS,
         });
+
         return;
       }
+
       hasBuiltOnceRef.current = true;
       setBuiltThemeMode(useThemeModeState.getState().retainedThemeMode);
     };
+
     cancelIdle = scheduleIdleWork(build, {
       delayMs: hasBuiltOnceRef.current
         ? DEMO_ACCOUNT_COVER_REBUILD_DELAY_MS
         : DEMO_ACCOUNT_COVER_BUILD_DELAY_MS,
       timeoutMs: DEMO_ACCOUNT_COVER_IDLE_TIMEOUT_MS,
     });
+
     return () => {
       cancelled = true;
       cancelIdle?.();
@@ -126,6 +135,7 @@ export const DemoAccountLaunchCover = memo(function DemoAccountLaunchCover({
     if (!built) {
       return undefined;
     }
+
     // Registered only while a finished copy exists, so a tap can never reveal
     // an empty layer. Unregistering hides it.
     return demoAccountLaunchCoverController.registerVisualApplier((visible) => {

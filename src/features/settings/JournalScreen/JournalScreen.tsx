@@ -29,6 +29,7 @@ export const JournalScreenInner = React.memo(function JournalScreenInner({ isScr
   const routeBodyReady = useRetainedRouteContentReady(
     isScreenFocused, JOURNAL_BODY_PREWARM_DELAY_MS,
   );
+
   const T = useTheme();
   const isDark = useIsDarkTheme();
   const panelThemeMode = useActiveOrDeferredThemeMode(isScreenFocused, 640);

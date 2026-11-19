@@ -19,18 +19,25 @@
 
 // Import native application version/build metadata from `expo-application`.
 import * as Application from 'expo-application';
+
 // Import Expo Constants to read `expoConfig` and `easConfig` metadata.
 import Constants from 'expo-constants';
+
 // Import `expo-updates` to inspect OTA channel, runtimeVersion, and embedded launch state.
 import * as Updates from 'expo-updates';
+
 // Import Platform from React Native to log the current OS (`'ios'`, `'android'`, `'web'`).
 import { Platform } from 'react-native';
+
 // Import default API and public broker directory fallback URLs.
 import { DEFAULT_API_BASE_URL, PUBLIC_BROKER_DIRECTORY_BASE_URL } from '../api/brokerRouting';
+
 // Import the human-readable app display version string.
 import { APP_DISPLAY_VERSION } from '../config/appDisplayVersion';
+
 // Import the startup error serializer helper.
 import { serializeStartupError } from './errorSerialization';
+
 // Import secret redaction helpers so no sensitive values can leak into startup logs.
 import { redactDiagnosticValue, redactSensitiveString } from './securityRedaction';
 
@@ -129,6 +136,7 @@ export function installGlobalStartupErrorHandlers() {
   globalHandlersInstalled = true;
 
   const globalRef = globalThis as GlobalWithReactNativeHandlers;
+
   // Chain onto any existing `ErrorUtils` global handler so React Native's default behavior still runs.
   const previousGlobalHandler = globalRef.ErrorUtils?.getGlobalHandler?.();
   globalRef.ErrorUtils?.setGlobalHandler?.((error, isFatal) => {
@@ -142,6 +150,7 @@ export function installGlobalStartupErrorHandlers() {
     const reason = event && typeof event === 'object' && 'reason' in event
       ? (event as { reason?: unknown }).reason
       : event;
+
     logStartupError('unhandled-promise-rejection', reason);
     previousUnhandledRejection?.(event);
   };

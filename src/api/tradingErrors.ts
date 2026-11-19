@@ -17,6 +17,7 @@
 
 // Import sensitive string redactor so tokens/passwords never leak into UI error banners.
 import { redactSensitiveString } from '../utils/securityRedaction';
+
 // Import active broker session reader to tailor broker-specific copy (such as `orrnn-demo` TRADE_DISABLED).
 import { captureActiveBrokerSession } from '../state/activeBrokerSession';
 
@@ -55,16 +56,22 @@ export type TradingIssueKind =
 export interface TradingErrorFeedback {
   // Subsystem origin of the failure.
   origin: TradingIssueOrigin;
+
   // Semantic category of the failure.
   kind: TradingIssueKind;
+
   // Short alert/banner title (e.g., "Order Rejected", "Market Closed", "Session Expired").
   title: string;
+
   // User-friendly, redacted explanation message.
   message: string;
+
   // Optional HTTP status code when the error came from an HTTP response.
   status?: number;
+
   // Optional cooldown duration in seconds when rate-limited (HTTP 429).
   retryAfterSeconds?: number | null;
+
   // Optional redacted diagnostic detail string.
   detail?: string | null;
 }
@@ -105,6 +112,7 @@ const BROKER_ERROR_MESSAGES: Record<string, string> = {
   INSUFFICIENT_MARGIN: 'Insufficient margin. You do not have enough funds to open this position.',
   ORDER_REJECTED: 'The broker rejected the order. Check market status, volume, and SL/TP values, then try again.',
   INVALID_SL_TP: 'Invalid Stop Loss or Take Profit levels. Please check your price offsets.',
+
   // 403
   BROKER_REQUIRED: 'Your broker session is incomplete. Please log in again.',
   BROKER_NOT_FOUND: 'The selected broker is unavailable. Please contact your broker.',
@@ -116,8 +124,10 @@ const BROKER_ERROR_MESSAGES: Record<string, string> = {
   INVESTOR_READ_ONLY: 'You are logged in with a read-only (investor) password. Trading is not allowed on this login.',
   ACCOUNT_UNAVAILABLE: 'Your trading account is temporarily unavailable. Please try again later or contact support.',
   TRADE_ROUTE_NOT_CONFIGURED: 'Trading is not configured for this broker account. Please contact your broker.',
+
   // 404
   ORDER_COMMAND_NOT_FOUND: 'The order confirmation could not be found. Check your positions before trading again.',
+
   // 409
   IDEMPOTENCY_CONFLICT: 'This request id was already used for a different trade. Please submit the trade again.',
   IDEMPOTENCY_KEY_REUSED: 'This trade request was already used for different order details. Please submit it again.',
@@ -131,12 +141,15 @@ const BROKER_ERROR_MESSAGES: Record<string, string> = {
   ORDER_COMMAND_REJECTED: 'The trading server rejected the order command. Please try again.',
   MARKET_SESSION_CHANGED: 'The market session changed while your request was processed. Please try again.',
   ACCOUNT_IDENTITY_CHANGED: 'Your trading account changed while the request was processed. Please log in again.',
+
   // 429 (no Retry-After header; the client waits 2 seconds)
   ORDER_RATE_LIMITED: 'Too many orders were sent. Wait 2 seconds and try again.',
   TOO_MANY_ORDERS: 'Too many orders were sent. Wait 2 seconds and try again.',
+
   // 500
   INTERNAL_ERROR: 'The trading server hit an internal error. Check your positions before trying again.',
   DATABASE_ERROR: 'The trading server could not save the request. Check your positions before trying again.',
+
   // 503
   NO_FRESH_QUOTE: 'No fresh market price is available yet. Wait for the next quote and try again.',
   SOURCE_MISMATCH: 'The broker price feed is temporarily unavailable. Please try again shortly.',
@@ -151,12 +164,14 @@ const BROKER_ERROR_MESSAGES: Record<string, string> = {
   MARKET_SCHEDULE_UNAVAILABLE: 'The market schedule is unavailable, so trading is paused for this symbol.',
   MISSING_FX_RATE: 'A required conversion rate is unavailable. Please try again shortly.',
   CALCULATION_SCHEMA_NOT_READY: 'Trading calculations are temporarily unavailable. Please try again shortly.',
+
   // App-local: a 202 order/close did not reach a final state within 30 s.
   ORDER_CONFIRMATION_PENDING: 'The server accepted the request but has not confirmed it yet. Check your positions before trying again.',
 };
 
 /** Codes returned without Retry-After; the contract asks the client to wait 2 s. */
 export const ORDER_RATE_LIMIT_CODES: ReadonlySet<string> = new Set(['ORDER_RATE_LIMITED', 'TOO_MANY_ORDERS']);
+
 // Default 2-second wait duration for `ORDER_RATE_LIMITED` / `TOO_MANY_ORDERS` when `Retry-After` is absent.
 export const ORDER_RATE_LIMIT_WAIT_SECONDS = 2;
 
@@ -207,6 +222,7 @@ const extractDataMessage = (data: unknown): string | null => {
   }
 
   const record = data as Record<string, unknown>;
+
   return (
     cleanMessage(record.detail)
     || cleanMessage(record.message)
@@ -225,6 +241,7 @@ const extractDataCode = (data: unknown): string | null => {
   }
 
   const record = data as Record<string, unknown>;
+
   // Gateway error envelopes use `{ error: "ERROR_CODE", message: "..." }`.
   // Treat that canonical string as the code before checking legacy aliases.
   const canonicalError = cleanMessage(record.error);
@@ -233,6 +250,7 @@ const extractDataCode = (data: unknown): string | null => {
     cleanMessage(record.code) ||
     cleanMessage(record.error_code) ||
     cleanMessage(record.errorCode);
+
   if (directCode) {
     return directCode.toUpperCase();
   }
@@ -257,6 +275,7 @@ const getErrorStatus = (error: unknown): number | undefined => {
   }
 
   const responseStatus = (response as Record<string, unknown>).status;
+
   return typeof responseStatus === 'number' ? responseStatus : undefined;
 };
 
@@ -277,6 +296,7 @@ const getErrorHeaders = (error: unknown): Record<string, string> => {
   }
 
   const responseHeaders = (response as Record<string, unknown>).headers;
+
   return responseHeaders && typeof responseHeaders === 'object'
     ? (responseHeaders as Record<string, string>)
     : {};
@@ -322,6 +342,7 @@ export const parseRetryAfterSeconds = (value: unknown): number | null => {
   if (typeof value === 'number') {
     return Number.isSafeInteger(value) && value > 0 ? value : null;
   }
+
   if (typeof value !== 'string') {
     return null;
   }
@@ -330,7 +351,9 @@ export const parseRetryAfterSeconds = (value: unknown): number | null => {
   if (!/^\d+$/.test(normalized)) {
     return null;
   }
+
   const seconds = Number(normalized);
+
   return Number.isSafeInteger(seconds) && seconds > 0 ? seconds : null;
 };
 
@@ -345,6 +368,7 @@ const looksLikeNetworkFailure = (detail: string | null): boolean => {
   }
 
   const normalized = detail.toLowerCase();
+
   return [
     'failed to fetch',
     'network request failed',
@@ -467,6 +491,7 @@ export const classifyTradingError = (
   const headers = getErrorHeaders(error);
   const brokerCode = extractDataCode(getErrorData(error));
   const rawDetail = getErrorMessage(error);
+
   // Redact any tokens, passwords, or secret query parameters before exposing `detail` to the UI.
   const detail = rawDetail ? redactSensitiveString(rawDetail) : null;
   const retryAfterSeconds = getRetryAfterSeconds(headers);
@@ -533,6 +558,7 @@ export const classifyTradingError = (
 
   if (brokerCode && mappedBrokerMessage) {
     const sessionCode = SESSION_CODES.has(brokerCode);
+
     return {
       origin: sessionCode ? 'session' : 'backend',
       kind: sessionCode ? 'session-expired' : 'backend-rejection',
@@ -602,6 +628,7 @@ export const classifyTradingError = (
   // Classify client-side network failures and request timeouts.
   if (looksLikeNetworkFailure(detail)) {
     const timedOut = Boolean(detail && /timed out|timeout/i.test(detail));
+
     return {
       origin: 'api',
       kind: 'backend-unavailable',

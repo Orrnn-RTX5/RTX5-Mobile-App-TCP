@@ -98,6 +98,7 @@
 
 // Pass the socket class on, so other code can use its type from this folder.
 export { QuotesWebSocketService } from './QuotesWebSocketService';
+
 // Pass on the shape of one price update. Screens use it for the ticks they get.
 export type { QuoteTickEvent } from '../quoteTickNormalizer';
 

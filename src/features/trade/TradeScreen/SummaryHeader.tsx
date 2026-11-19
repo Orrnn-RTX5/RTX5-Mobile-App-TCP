@@ -174,6 +174,7 @@ export const TradeSummaryDetailsHeader = React.memo(({
   const totalSwap = useMemo(() => {
     return positions.reduce((sum: number, pos: any) => sum + (Number.isFinite(pos.swap) ? pos.swap : 0), 0);
   }, [positions]);
+
   const isPositionsSection = activeSection === 'positions';
   const isPendingSection = activeSection === 'pending';
   const bulkDisabled =
@@ -362,6 +363,7 @@ export const useTradeLiveAccountSummary = ({
   resolvedLogin: number | undefined;
   active: boolean;
   restAccountSummary?: ApiAccountSummary;
+
   /** Live-quote commit throttle; the always-mounted tab-bar badge slows this down. */
   quoteCommitIntervalMs?: number;
 }) => {
@@ -387,11 +389,13 @@ export const useTradeLiveAccountSummary = ({
         : null,
     [restAccountSummary],
   );
+
   const selectedFallbackAccount = active ? (restTradingAccount ?? selectedTradingAccount) : null;
   const retainedTradingAccountRef = React.useRef(selectedFallbackAccount);
   if (active) {
     retainedTradingAccountRef.current = selectedFallbackAccount;
   }
+
   const tradingAccount = active ? selectedFallbackAccount : retainedTradingAccountRef.current;
 
   const selectedLiveAcc = useLiveAccountState(
@@ -410,10 +414,12 @@ export const useTradeLiveAccountSummary = ({
         : null,
     ),
   );
+
   const retainedLiveAccRef = React.useRef(selectedLiveAcc);
   if (active && selectedLiveAcc) {
     retainedLiveAccRef.current = selectedLiveAcc;
   }
+
   const liveAcc = selectedLiveAcc ?? retainedLiveAccRef.current ?? EMPTY_TRADE_LIVE_ACCOUNT;
   const accountLeverage =
     (restAccountSummary?.leverage && restAccountSummary.leverage > 0
@@ -422,20 +428,24 @@ export const useTradeLiveAccountSummary = ({
     (selectedTradingAccount?.leverage && selectedTradingAccount.leverage > 0
       ? selectedTradingAccount.leverage
       : undefined);
+
   const livePositionsState = usePositionsState((state) => (active ? state.positions : null));
   const livePositions = useMemo(() => {
     if (!active || !livePositionsState || livePositionsState.length === 0 || positions.length === 0) {
       return positions;
     }
+
     const byId = new Map(livePositionsState.map((position) => [position.id, position]));
     return positions.map((position) => byId.get(position.id) ?? position);
   }, [active, livePositionsState, positions]);
+
   const liveQuoteSymbols = useMemo(() => Array.from(new Set(positions.map((position) => position.symbol))), [positions]);
   const liveQuotes = useLiveSymbolQuotes(liveQuoteSymbols, active, quoteCommitIntervalMs);
   const account = useMemo(() => {
     if (resolvedLogin === undefined) {
       return EMPTY_TRADE_ACCOUNT_SUMMARY;
     }
+
     const summary = buildTradeAccountSummary(liveAcc, tradingAccount);
     if (
       livePositions.length === 0 &&
@@ -452,6 +462,7 @@ export const useTradeLiveAccountSummary = ({
         liveAcc.staleMetricFlags?.margin_free === true ||
         Boolean(tradingAccount?.staleMetrics?.includes('equity')) ||
         Boolean(tradingAccount?.staleMetrics?.includes('freeMargin'));
+
       return resolveRenderableTradeAccountSummary(
         {
           ...summary,
@@ -465,6 +476,7 @@ export const useTradeLiveAccountSummary = ({
         0,
       );
     }
+
     const floating = resolveTradeFloatingPnl(summary.floating, livePositions, hydratedLogin, resolvedLogin, liveQuotes);
     const margin = resolveTradeUsedMargin(
       summary.margin,
@@ -475,6 +487,7 @@ export const useTradeLiveAccountSummary = ({
       liveQuotes,
       accountLeverage,
     );
+
     return resolveRenderableTradeAccountSummary(summary, floating, margin);
   }, [accountLeverage, hydratedLogin, liveAcc, livePositions, liveQuotes, resolvedLogin, tradingAccount]);
 
@@ -501,6 +514,7 @@ export const TradeSummaryHeader = React.memo(({ positions, hydratedLogin, resolv
     active,
     restAccountSummary,
   });
+
   return (
     <TradeAccountSummaryContext.Provider value={account}>
       {!scrollSummary ? <TradeFloatingSummaryHeader positions={positions} s={s} T={T} isDark={isDark} /> : null}
@@ -516,5 +530,6 @@ const TradeFloatingSummaryHeader = React.memo(({ positions, s, T, isDark }: { po
   const toggleSummaryDetails = useCallback(() => {
     setTradeSummaryDetailsVisible(!detailsVisible);
   }, [detailsVisible, setTradeSummaryDetailsVisible]);
+
   return <LiveUnrealizedPnLHeader account={account} s={s} T={T} isDark={isDark} detailsVisible={detailsVisible} hasOpenPositions={positions.length > 0} onToggleDetails={toggleSummaryDetails} />;
 });

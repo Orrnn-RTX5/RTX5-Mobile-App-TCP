@@ -20,11 +20,14 @@ import type { DrawingToolCommandDefinition } from './types';
 export const undoDrawingToolAction: DrawingToolCommandDefinition = {
   // Name shown in the menus.
   actionLabel: 'Undo Drawing',
+
   // Greyed out only when the chart says there is nothing to undo. When the chart has not told us
   // yet, the row stays pressable.
   isDisabled: ({ canUndoDrawing }) => canUndoDrawing === false,
+
   // Key used to find the handler that runs when the row is pressed.
   key: 'undoDrawing',
+
   // Draws the undo arrow icon in the given color.
   renderIcon: (color) => <TvUndo color={color} />,
 };

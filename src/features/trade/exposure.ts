@@ -48,6 +48,7 @@ const lookupMapOrRecordNumber = (
     const val = (source as ReadonlyMap<string, number>).get(key);
     return readBackendNumber(val);
   }
+
   return readBackendNumber((source as Record<string, unknown>)[key]);
 };
 
@@ -60,7 +61,9 @@ const lookupMapOrRecordString = (
     const val = (source as ReadonlyMap<string, string>).get(key);
     return typeof val === 'string' && val.trim() ? val.trim().toUpperCase() : undefined;
   }
+
   const val = (source as Record<string, unknown>)[key];
+
   return typeof val === 'string' && val.trim() ? val.trim().toUpperCase() : undefined;
 };
 
@@ -81,6 +84,7 @@ export const extractPositionBaseAsset = (
     lookupMapOrRecordString(baseCurrenciesBySymbol, rawSymbol) ??
     instrumentsBySymbol?.get(rawSymbol)?.base_currency?.trim().toUpperCase() ??
     instrumentsBySymbol?.get(rawSymbol)?.baseCurrency?.trim().toUpperCase();
+
   if (catalogBase) {
     return catalogBase;
   }
@@ -89,9 +93,11 @@ export const extractPositionBaseAsset = (
   if (/^[A-Z]{6}/.test(cleaned)) {
     return cleaned.slice(0, 3);
   }
+
   if (/^[A-Z0-9]{3,10}$/.test(cleaned)) {
     return cleaned;
   }
+
   return null;
 };
 
@@ -178,6 +184,7 @@ export const calculateAccountExposure = ({
         contractSizesBySymbol,
         instrumentsBySymbol,
       );
+
       if (contractSize === null) {
         // Skip position rather than guessing contract size
         continue;
@@ -188,11 +195,13 @@ export const calculateAccountExposure = ({
         baseCurrenciesBySymbol,
         instrumentsBySymbol,
       );
+
       if (!baseAsset) continue;
 
       const volume = readBackendNumber(
         position?.volume ?? position?.volume_lots ?? position?.quantity,
       );
+
       const currentPrice = readBackendNumber(
         position?.currentPrice ??
           position?.current_price ??
@@ -201,6 +210,7 @@ export const calculateAccountExposure = ({
           position?.open_price ??
           position?.price_open,
       );
+
       if (volume === undefined || volume <= 0 || currentPrice === undefined || currentPrice <= 0) {
         continue;
       }
@@ -215,6 +225,7 @@ export const calculateAccountExposure = ({
         accountLeverage !== null
           ? (volume * contractSize * currentPrice) / accountLeverage
           : (readBackendNumber(position?.margin ?? position?.used_margin) ?? 0);
+
       const signedPositionMargin = direction * rawPositionMargin;
 
       const existing = assetMap.get(baseAsset);

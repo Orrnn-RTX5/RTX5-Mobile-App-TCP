@@ -26,6 +26,7 @@ test('high-frequency backend live candle snapshots keep one stable active bucket
       },
       'M1',
     );
+
     assert.equal(result.ignored, false);
   }
 
@@ -50,6 +51,7 @@ test('stale backend burst items after a newer snapshot cannot rewind close', () 
     { symbol: 'EURUSD', timeframe: 'M1', time: bucket + 50, open: 1.1, high: 1.2, low: 1.0, close: 1.18, volume: 50 },
     'M1',
   );
+
   const staleResults = [10, 20, 30].map((offset) =>
     applyLiveCandleToCandleMap(
       map,
@@ -63,5 +65,6 @@ test('stale backend burst items after a newer snapshot cannot rewind close', () 
     'merged_out_of_order_live_candle',
     'merged_out_of_order_live_candle',
   ]);
+
   assert.equal(materializeCandleMap(map)[0].close, 1.18);
 });

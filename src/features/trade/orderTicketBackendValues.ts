@@ -37,12 +37,15 @@ export function resolveOrderTicketRequiredMargin(
   if (options?.isLoading || options?.isError || !response || typeof response !== 'object') {
     return null;
   }
+
   const record = response as Record<string, unknown>;
   const nestedData =
     record.data && typeof record.data === 'object'
       ? (record.data as Record<string, unknown>)
       : null;
+
   const parsed = readBackendNumber(record.required_margin ?? nestedData?.required_margin);
+
   return parsed !== undefined && parsed >= 0 ? parsed : null;
 }
 
@@ -62,6 +65,7 @@ export function formatOrderTicketRequiredMargin(
     record && typeof record.currency === 'string' && record.currency.trim()
       ? record.currency.trim().toUpperCase()
       : '';
+
   const accountCurrency = resolveAccountCurrency(account);
   const currency = responseCurrency || accountCurrency;
 
@@ -79,6 +83,7 @@ export function formatOrderTicketRequiredMargin(
   if (options?.includeCurrency && currency) {
     return `${formatted} ${currency}`;
   }
+
   return formatted;
 }
 
@@ -92,6 +97,8 @@ export function orderTicketMarginDisplay(value: unknown, currency: unknown): str
   ) {
     return '--';
   }
+
   const amount = formatExactBackendValue(parsed);
+
   return currency === 'USD' ? `-$${amount}` : `-${amount} ${currency}`;
 }

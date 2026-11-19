@@ -17,6 +17,7 @@
 
 // Import useLocalSearchParams from Expo Router to read query parameters (like ?document=terms) from the route URL.
 import { useLocalSearchParams } from 'expo-router';
+
 // Import the LegalDocumentScreen UI component and the TypeScript union type ('terms' | 'privacy') for valid document kinds.
 import { LegalDocumentScreen, type LegalDocumentKind } from '../../src/features/settings/LegalDocumentScreen';
 
@@ -24,6 +25,7 @@ import { LegalDocumentScreen, type LegalDocumentKind } from '../../src/features/
 export default function LegalDocumentRoute() {
   // Extract the optional "document" query parameter from the current URL.
   const { document } = useLocalSearchParams<{ document?: string }>();
+
   // Choose 'terms' only when explicitly requested (?document=terms); otherwise default safely to 'privacy'.
   const documentKind: LegalDocumentKind = document === 'terms' ? 'terms' : 'privacy';
 

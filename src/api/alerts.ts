@@ -50,16 +50,22 @@ const ALERT_CONDITIONS: readonly AlertCondition[] = ['above', 'below', 'cross'];
 export interface PriceAlert {
   // Unique server-assigned alert ID
   id: number;
+
   // Instrument symbol being watched (e.g., 'EURUSD')
   symbol: string;
+
   // Trigger condition ('above', 'below', or 'cross') shown as a badge in the UI
   condition: AlertCondition;
+
   // Target trigger price displayed on the alert card
   price: number;
+
   // Optional user note displayed under the alert symbol/price
   message: string;
+
   /** Whether the alert has already been triggered */
   triggered: boolean;
+
   /** Unix timestamp (seconds) when the alert was created; 0 when absent. */
   created_at: number;
 }
@@ -68,10 +74,13 @@ export interface PriceAlert {
 export interface CreateAlertPayload {
   // Instrument symbol selected in the Create Alert form
   symbol: string;
+
   // Condition direction selected in the Create Alert form
   condition: AlertCondition;
+
   // Target price entered by the user
   price: number;
+
   /** Optional human-readable note shown when alert fires */
   message?: string;
 }
@@ -80,6 +89,7 @@ export interface CreateAlertPayload {
 export interface DeleteAlertResult {
   // ID of the deleted alert
   id: number;
+
   // Deletion confirmation status
   status: 'deleted';
 }
@@ -93,12 +103,14 @@ const finiteNumber = (value: unknown): number | undefined => {
   if (value === null || value === undefined) return undefined;
   if (typeof value === 'string' && value.trim() === '') return undefined;
   const parsed = Number(value);
+
   return Number.isFinite(parsed) ? parsed : undefined;
 };
 
 // Normalizes an arbitrary condition string to `'above' | 'below' | 'cross'` or null
 export function normalizeAlertCondition(value: unknown): AlertCondition | null {
   const normalized = String(value ?? '').trim().toLowerCase();
+
   return (ALERT_CONDITIONS as readonly string[]).includes(normalized)
     ? (normalized as AlertCondition)
     : null;
@@ -109,13 +121,16 @@ export function mapPriceAlert(row: unknown): PriceAlert | null {
   // Ignore non-object rows
   if (!row || typeof row !== 'object' || Array.isArray(row)) return null;
   const record = row as Record<string, unknown>;
+
   // Parse required numeric and string fields
   const id = finiteNumber(record.id);
   const price = finiteNumber(record.price);
   const condition = normalizeAlertCondition(record.condition);
   const symbol = typeof record.symbol === 'string' ? record.symbol.trim() : '';
+
   // Drop malformed rows missing any required field
   if (id === undefined || price === undefined || !condition || !symbol) return null;
+
   // Return the normalized PriceAlert object for the AlertsScreen list
   return {
     id,
@@ -136,6 +151,7 @@ export function mapPriceAlertList(body: unknown): PriceAlert[] {
     : Array.isArray((body as { data?: unknown } | null)?.data)
       ? (body as { data: unknown[] }).data
       : [];
+
   // Map each row and filter out any null (malformed) entries
   return rows
     .map(mapPriceAlert)
@@ -146,6 +162,7 @@ export function mapPriceAlertList(body: unknown): PriceAlert[] {
 export function buildCreateAlertBody(payload: CreateAlertPayload): CreateAlertPayload {
   // Trim the optional message and omit the key entirely when blank
   const message = payload.message?.trim();
+
   return {
     symbol: payload.symbol,
     condition: payload.condition,
@@ -167,11 +184,13 @@ export const alertsApi = {
   getAlerts: async (): Promise<PriceAlert[]> => {
     // Request the user's price alerts from the active broker's v2 endpoint
     const response = await apiClient('/alerts');
+
     // Throw structured error object if the server returned a non-2xx status
     if (!response.ok) {
       const err = await response.json().catch(() => ({}));
       throw { response: { data: err, status: response.status } };
     }
+
     // Parse and normalize the alert list for the AlertsScreen UI
     return mapPriceAlertList(await response.json());
   },
@@ -187,13 +206,16 @@ export const alertsApi = {
       method: 'POST',
       body: JSON.stringify(buildCreateAlertBody(payload)),
     });
+
     // Throw structured error object on failure so the UI modal can display the message
     if (!response.ok) {
       const err = await response.json().catch(() => ({}));
       throw { response: { data: err, status: response.status } };
     }
+
     // Parse the 201 response and merge the submitted message if the response omitted it
     const created = await response.json().catch(() => ({}));
+
     return mapPriceAlert({ message: payload.message ?? '', ...(created as object) }) ?? {};
   },
 
@@ -205,13 +227,16 @@ export const alertsApi = {
   deleteAlert: async (id: number): Promise<DeleteAlertResult> => {
     // Send DELETE request for the specified alert ID
     const response = await apiClient(`/alerts/${encodeURIComponent(String(id))}`, { method: 'DELETE' });
+
     // Surface non-2xx errors to the UI mutation handler
     if (!response.ok) {
       const err = await response.json().catch(() => ({}));
       throw { response: { data: err, status: response.status } };
     }
+
     // Parse optional JSON body and return the normalized deletion result
     const body = await response.json().catch(() => null) as Record<string, unknown> | null;
+
     return { id: finiteNumber(body?.id) ?? id, status: 'deleted' };
   },
 };

@@ -43,11 +43,13 @@ import {
 // Parse the Chart screen source into a syntax tree.
 const source = readFileSync('src/features/chart/ChartScreen.native.tsx', 'utf8');
 const tree = ts.createSourceFile('chart.tsx', source, ts.ScriptTarget.ESNext, true, ts.ScriptKind.TSX);
+
 // The code texts to find: the activate callback, the toolbar press handler, and the expression
 // that says if the toolbar is locked.
 let activationCallback = '';
 let activationHandlerCallback = '';
 let toolbarLockExpression = '';
+
 // Walk the tree and copy each of the three pieces of code by the name of its variable. For the two
 // callbacks, take the first argument of the call (the function given to the hook).
 const visit = (node: ts.Node) => {
@@ -66,13 +68,17 @@ const visit = (node: ts.Node) => {
       }
     }
   }
+
   ts.forEachChild(node, visit);
 };
+
 visit(tree);
+
 // Stop early with a clear message if one of them is missing.
 assert.ok(activationCallback, 'the native toolbar activation callback must exist');
 assert.ok(activationHandlerCallback, 'the native toolbar press handler must exist');
 assert.ok(toolbarLockExpression, 'the native toolbar capability state must exist');
+
 // Turn the three pieces into one small plain JavaScript module that exports them.
 const compiledActivation = ts.transpileModule(`
   exports.activate = ${activationCallback};
@@ -106,6 +112,7 @@ const createPanel = (
     handleActivate?: (confirmation: { paneId: string }) => void;
     toolbarLocked?: boolean;
   } = {};
+
   // The fake screen. Values like the order type and panel mode can change while the test runs.
   const sandbox = {
     exports,
@@ -126,12 +133,14 @@ const createPanel = (
     resolveChartWindowCommandOwnerPaneId: (confirmation: { paneId: string }) => confirmation.paneId,
     runImmediateAction: (_name: string, callback: () => void) => callback(),
     activateDirectChartProtection: () => exports.activate!(),
+
     // Showing or hiding the panel is recorded and updates the fake panel state.
     snapTradeSheet: (mode: string, instant = false) => {
       presentations.push({ mode, instant });
       sandbox.chartTradeSheetMode = mode;
       sandbox.showChartTradeSheet = mode !== 'hidden';
     },
+
     // Setters update the fake state; reset and new-draft calls are recorded.
     setChartTradeOrderType: (next: ChartOrderType) => { sandbox.chartTradeOrderType = next; },
     setChartDirectProtectionActive: (active: boolean) => { sandbox.chartDirectProtectionActive = active; },
@@ -140,6 +149,7 @@ const createPanel = (
     },
     createChartProtectionDraftId: () => 'new-market-draft',
     captureChartProtectionDraftBaseline: (draftId: string) => { baselines.push(draftId); },
+
     // Other calls do nothing here. Animation frames run at once.
     setSelectedChartPositionTicket: () => {},
     setInvalidatedChartPositionSymbol: () => {},
@@ -151,8 +161,10 @@ const createPanel = (
     Keyboard: { dismiss: () => {} },
     requestAnimationFrame: (callback: () => void) => { callback(); },
   };
+
   // Run the module in the sandbox and return easy handles for the tests.
   runInNewContext(compiledActivation, sandbox);
+
   return {
     state: sandbox,
     resets,
@@ -161,6 +173,7 @@ const createPanel = (
     activate: () => exports.activate!(),
     pressToolbar: () => exports.handleActivate!({ paneId: 'chart-pane' }),
     toolbarLocked: exports.toolbarLocked,
+
     // Whether guide lines would be drawn on the chart right now.
     hasGuides: () => shouldShowChartTradePreviewOnChart({
       showChartTradeSheet: sandbox.showChartTradeSheet,
@@ -204,6 +217,7 @@ test('toolbar appearance and press access agree for pending-only, unavailable, a
     { pendingOrderPreview: false, pendingOrders: false, sltp: NO_BROKER_SLTP_CAPABILITIES, locked: true },
     { pendingOrderPreview: false, pendingOrders: false, sltp: MARKET_AND_POSITION_SLTP_CAPABILITIES, locked: false },
   ];
+
   for (const { locked, ...capabilities } of scenarios) {
     const panel = createPanel('Market Execution', false, false, capabilities);
     assert.equal(panel.toolbarLocked, locked);
@@ -245,20 +259,25 @@ test('a retained SL/TP callback stops immediately after logout and works again a
 test('retained SL/TP editing actions do nothing without a current trading session', () => {
   for (const name of ['handleEnableChartTradeStops', 'handleToggleChartTradeStopLevel', 'handleOpenChartTradeStopStepper']) {
     let callback = '';
+
     // Find the action by name and copy the function given to its hook.
     const find = (node: ts.Node) => {
       if (ts.isVariableDeclaration(node) && node.name.getText(tree) === name
         && node.initializer && ts.isCallExpression(node.initializer)) {
         callback = node.initializer.arguments[0].getText(tree);
       }
+
       ts.forEachChild(node, find);
     };
+
     find(tree); assert.ok(callback, name);
+
     // Compile it and run it with nothing but the session check. If it tried to do anything else,
     // it would crash, so "does not throw" proves it stopped right away.
     const action = runInNewContext(ts.transpileModule(`(${callback})`, {
       compilerOptions: { target: ts.ScriptTarget.ES2022 },
     }).outputText, { hasTradingSession: () => false });
+
     // No other dependencies are available: reaching an editor, popup, draft
     // setter or transport after logout fails this check.
     assert.doesNotThrow(() => action('sl'));

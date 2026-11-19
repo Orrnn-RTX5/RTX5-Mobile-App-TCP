@@ -24,14 +24,17 @@ export const stayInDrawingModeDrawingToolAction: DrawingToolCommandDefinition = 
   actionLabel: ({ stickyDrawingMode }) => (
     stickyDrawingMode ? 'Disable Stay in Drawing Mode' : 'Enable Stay in Drawing Mode'
   ),
+
   /**
    * Function to determine if this tool command is currently active based on state.
    * @param state The current state of drawing tools commands.
    * @returns true if the command is active, false otherwise.
    */
   isActive: ({ stickyDrawingMode }) => stickyDrawingMode,
+
   /** The unique key identifying this command action. */
   key: 'stayInDrawingMode',
+
   /**
    * Function to render the icon for this tool.
    * @param color The theme color to apply to the icon.

@@ -30,6 +30,7 @@ import { readExecutionQuote, registerExecutionQuoteReader } from '../../market/e
 
 // The fixed "current time" for the fake clock.
 const now = 1_800_000_000_000;
+
 // Starts a fake logged-in broker session for the given account number (addresses and tokens are
 // made up).
 const activate = (accountLogin = '10001') => sessions.activateBrokerSession(sessions.beginActiveBrokerSessionTransition(), {
@@ -46,10 +47,12 @@ function harness(t: TestContext) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now });
   activate();
   const exports: Record<string, any> = {};
+
   // A fake shared trading store and fake user settings (logged in to broker-a).
   const tradingState = { quotes: {} as Record<string, unknown>, setQuote: () => {} };
   const prefs = { brokerId: 'broker-a', isLoggedIn: true };
   let releaseExecutionReader = () => {};
+
   // What each import of the store file is replaced with. Network access throws, so the test fails
   // if the store tries to load anything from the server.
   const dependencies: Record<string, unknown> = {
@@ -72,6 +75,7 @@ function harness(t: TestContext) {
       quoteLatencyMonotonicNow: () => 0, recordQuoteCacheCommit: () => {}, resetQuoteLatencyMetrics: () => {},
     },
     '../../market/quoteSnapshotReconcileRuntime': { subscribeQuoteSnapshotReconcile: () => () => {} },
+
     // The real "price for placing orders" registry is used, and the release function is kept so it
     // can be cleaned up after the test.
     '../../market/executionQuoteSource': {
@@ -85,6 +89,7 @@ function harness(t: TestContext) {
     './quoteSnapshotContinuity': continuity,
     './liveQuoteSnapshot': snapshots,
   };
+
   // Read the store source and add a few lines that expose its private maps for inspection.
   const source = readFileSync(resolve(process.cwd(), 'src/features/quotes/useLiveQuotes.ts'), 'utf8');
   const inspection = `
@@ -95,6 +100,7 @@ function harness(t: TestContext) {
     });
     exports.ingestVolume = ingestRestQuoteVolumeOnly;
   `;
+
   // Turn the TypeScript into JavaScript and run it in the sandbox. Asking for an import that is
   // not in the list above is an error.
   vm.runInNewContext(ts.transpileModule(source, {
@@ -106,8 +112,10 @@ function harness(t: TestContext) {
       return dependencies[name];
     },
   });
+
   // Clean everything up after each test so tests do not affect each other.
   t.after(() => { releaseExecutionReader(); exports.resetLiveQuoteSnapshotRuntimeState(); sessions.__resetActiveBrokerSessionForTests(); t.mock.timers.reset(); });
+
   // Renews the session's access token (same account, new token), as happens during normal use.
   const rotate = (generation: number) => {
     const capture = sessions.captureActiveBrokerSession()!;
@@ -115,11 +123,13 @@ function harness(t: TestContext) {
       ...capture.credentials, accessToken: `token-${generation}`,
     }), true);
   };
+
   // Sends one live price update for a symbol, as the price feed would.
   const tick = (symbol = 'EURUSD.pro', bid = 1.1, immediate = true) => exports.ingestLiveQuoteTick({
     symbol, rawSymbol: symbol, bid, ask: bid + .0002, timestamp: Date.now(), receivedAt: Date.now(), feedTickAt: Date.now(),
     transport: 'websocket', stale: false, tradable: true, degraded: false,
   }, immediate);
+
   return { runtime: exports, rotate, tick, tradingState };
 }
 
@@ -159,6 +169,7 @@ test('100 credential rotations retain only current snapshots and listeners with 
     rotate(generation);
     assert.equal(runtime.inspect().snapshots, 0, 'rotation eagerly releases old generation entries');
     assert.equal(runtime.inspect().listeners, 0);
+
     // The kept copy has the same price and times as before, but is marked stale, not tradable and
     // degraded. Reading it twice gives the very same object.
     const retained = runtime.getCurrentLiveQuoteSnapshot('EURUSD.pro');
@@ -167,11 +178,13 @@ test('100 credential rotations retain only current snapshots and listeners with 
     assert.equal(retained.feedTickAt, previous.feedTickAt);
     assert.equal(retained.stale, true); assert.equal(retained.tradable, false); assert.equal(retained.degraded, true);
     assert.strictEqual(runtime.getCurrentLiveQuoteSnapshot('EURUSD.pro'), retained, 'same-scope reads keep snapshot identity stable');
+
     // A screen subscribes again for the new session, and the old subscription is removed
     // afterwards (like a late cleanup).
     const nextUnsubscribe = runtime.subscribeLiveQuoteSnapshots(['EURUSD.pro'], () => notifications++);
     unsubscribe(); // A delayed old effect cleanup cannot remove the new listener.
     t.mock.timers.tick(1);
+
     // New ticks arrive: exactly one more notification, two live prices, one listener, and every
     // stored key belongs to the current session.
     tick('EURUSD.pro', 1.1 + generation / 10_000);
@@ -186,6 +199,7 @@ test('100 credential rotations retain only current snapshots and listeners with 
     assert.ok(runtime.inspect().keys.every((key: string) => key.startsWith(prefix)));
     unsubscribe = nextUnsubscribe;
   }
+
   unsubscribe();
   assert.equal(runtime.inspect().listeners, 0);
 });
@@ -201,6 +215,7 @@ test('inactive rotations release old scopes without a subsequent quote read, tic
     assert.equal(runtime.inspect().listeners, 0);
     assert.equal(runtime.inspect().continuity, 1);
   }
+
   assert.equal(runtime.getCurrentLiveQuoteSnapshot('EURUSD.pro').bid, 1.1);
   assert.equal(runtime.getCurrentLiveQuoteSnapshot('EURUSD.pro').tradable, false);
 });

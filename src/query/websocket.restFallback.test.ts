@@ -66,6 +66,7 @@ test('live symbol REST repair retries transient failures but stops for an exact 
     source,
     /const liveQuote = useTradingState\.getState\(\)\.quotes\[entry\.symbol\];[\s\S]*if \(isFreshLiveQuote\(liveQuote\) && hasExactQuotePair\(liveQuote\)\) \{\s*return 'resolved';\s*\}/,
   );
+
   assert.match(source, /LIVE_SYMBOL_REST_RETRY_DELAYS_MS = \[0, 750, 2_000, 4_000\] as const/);
   assert.match(source, /const scheduleRestQuoteSnapshotFallback = \(entry: RestQuoteFallbackEntry\): void =>/);
   assert.match(source, /if \(outcome !== 'retry'\) \{\s*entry\.completed = true;/);
@@ -74,6 +75,7 @@ test('live symbol REST repair retries transient failures but stops for an exact 
     source,
     /entry\.completed && !hasObservedDirectSymbolTick\(entry\)[\s\S]*entry\.attemptCount = 0;[\s\S]*entry\.completed = false;/,
   );
+
   assert.match(source, /clearTimeout\(activeEntry\.retryTimer\)/);
   assert.match(source, /clearTimeout\(entry\.retryTimer\)/);
   assert.doesNotMatch(source, /setInterval\s*\(/);

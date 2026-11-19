@@ -26,6 +26,7 @@ test('perfect REST history plus next live bucket produces merged visible mode', 
     makeTrustedHistoryCandle(secondsUtc(2024, 3, 22, 10, 1, 0)),
     makeTrustedHistoryCandle(secondsUtc(2024, 3, 22, 10, 2, 0)),
   ];
+
   const live = [makeBackendLiveCandle(secondsUtc(2024, 3, 22, 10, 3, 0), { close: 1.3 })];
 
   assert.equal(resolveVisibleSeriesMode(history, live, history, 'M1'), 'merged');
@@ -37,6 +38,7 @@ test('perfect REST history plus next live bucket produces merged visible mode', 
     secondsUtc(2024, 3, 22, 10, 2, 0),
     secondsUtc(2024, 3, 22, 10, 3, 0),
   ]);
+
   assertNoDuplicateCandleTimes(visible);
 });
 
@@ -52,6 +54,7 @@ test('detached live candle merges with history while preserving the backend gap'
     secondsUtc(2024, 3, 22, 10, 2, 0),
     secondsUtc(2024, 3, 22, 10, 10, 0),
   ]);
+
   assertNoDuplicateCandleTimes(visible);
 });
 
@@ -66,6 +69,7 @@ test('two-bucket live gap stays visible as a backend gap in one merged series', 
     ...history.map((candle) => candle.time),
     secondsUtc(2024, 3, 22, 10, 4, 0),
   ]);
+
   assertNoDuplicateCandleTimes(visible);
 });
 
@@ -93,6 +97,7 @@ test('REST current candle and WebSocket live candle never create duplicate same-
     makeCandle(secondsUtc(2024, 3, 22, 10, 1, 0), { close: 1.2 }),
     makeCandle(secondsUtc(2024, 3, 22, 10, 2, 0), { close: 1.25 }),
   ];
+
   const liveSameBucket = makeBackendLiveCandle(secondsUtc(2024, 3, 22, 10, 2, 0), { close: 1.27 });
 
   const { closedHistory, currentCandle } = splitRestHistoryCandles(restPayload, 'M1', 'bid');
@@ -100,6 +105,7 @@ test('REST current candle and WebSocket live candle never create duplicate same-
     secondsUtc(2024, 3, 22, 10, 0, 0),
     secondsUtc(2024, 3, 22, 10, 1, 0),
   ]);
+
   assert.equal(currentCandle?.time, liveSameBucket.time);
 
   const visible = materializeCanonicalHistoryAndLiveCandles(closedHistory, [liveSameBucket], 'M1');
@@ -114,10 +120,12 @@ test('REST current candle is not promoted into the live stream history cutoff', 
     makeCandle(secondsUtc(2024, 3, 22, 10, 0, 0), { close: 1.1 }),
     makeCandle(secondsUtc(2024, 3, 22, 10, 5, 0), { close: 1.5 }),
   ];
+
   const { closedHistory, currentCandle } = splitRestHistoryCandles(restPayload, 'M1', 'bid');
   assert.deepEqual(closedHistory.map((candle) => candle.time), [
     secondsUtc(2024, 3, 22, 10, 0, 0),
   ]);
+
   assert.equal(currentCandle?.time, secondsUtc(2024, 3, 22, 10, 5, 0));
 
   const candleMap = createCandleMap(closedHistory);
@@ -134,6 +142,7 @@ test('REST current candle is not promoted into the live stream history cutoff', 
     'M1',
     { historyCutoffTime: closedHistory[closedHistory.length - 1]?.time ?? null },
   );
+
   const visible = materializeCandleMap(candleMap);
 
   assert.equal(result.ignored, false);
@@ -151,6 +160,7 @@ test('duplicate and unsorted REST candles are normalized before merge', () => {
     makeCandle(120, { close: 1.2 }),
     makeCandle(120, { close: 1.25, high: 1.25 }),
   ];
+
   const normalized = markTrustedHistorySeries(sortAndDedupeCandles(unsorted), 'M1', 'bid');
 
   assert.deepEqual(normalized.map((candle) => candle.time), [60, 120, 180]);

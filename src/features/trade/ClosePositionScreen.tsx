@@ -1,4 +1,5 @@
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
+
 /**
  * Trade Feature UI: ClosePositionScreen
  *
@@ -70,6 +71,7 @@ function isValidCloseTicket(value: unknown): value is string | number {
 
 function isRenderableClosePosition(position: PositionItem | undefined): position is PositionItem {
   const symbol = position?.symbol?.trim();
+
   return Boolean(
     position &&
     symbol &&
@@ -102,6 +104,7 @@ export function ClosePositionScreen({
   const positionId = hosted
     ? (hostedPositionId ?? undefined)
     : (Array.isArray(params.positionId) ? params.positionId[0] : params.positionId);
+
   const [submitted, setSubmitted] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
   const [actionLocked, setActionLocked] = useState(false);
@@ -127,6 +130,7 @@ export function ClosePositionScreen({
       positionSnapshots: initialPositionState.positionSnapshots,
     };
   }
+
   const positionState = usePositionsState(
     useShallow((state): RetainedClosePositionState => (
       isScreenFocused
@@ -134,49 +138,60 @@ export function ClosePositionScreen({
         : retainedPositionStateRef.current as RetainedClosePositionState
     )),
   );
+
   if (isScreenFocused) {
     retainedPositionStateRef.current = positionState;
   }
+
   const positions = positionState.positions;
   const primedPosition = positionId
     ? positionState.positionSnapshots[Array.isArray(positionId) ? positionId[0] : positionId]
     : undefined;
+
   const resolvedPosition = useMemo(
     () => findPositionById(positions, positionId) ?? primedPosition,
     [positions, positionId, primedPosition]
   );
+
   const activeCacheNamespace = useSyncExternalStore(
     subscribeActiveCacheNamespace,
     getActiveCacheNamespaceSnapshot,
     getServerActiveCacheNamespaceSnapshot,
   );
+
   const [stablePosition, setStablePosition] = useState<ScopedStablePosition | null>(() =>
     isRenderableClosePosition(resolvedPosition) && activeCacheNamespace
       ? { position: resolvedPosition, cacheNamespace: activeCacheNamespace }
       : null,
   );
+
   useEffect(() => {
     setStablePosition((current) => {
       if (!activeCacheNamespace) {
         return null;
       }
+
       // A session transition invalidates the retained ticket immediately. Do
       // not bind a still-rendered old position to the newly active session.
       if (current && current.cacheNamespace !== activeCacheNamespace) {
         return null;
       }
+
       if (isRenderableClosePosition(resolvedPosition)) {
         return {
           position: resolvedPosition,
           cacheNamespace: activeCacheNamespace,
         };
       }
+
       return current;
     });
   }, [activeCacheNamespace, resolvedPosition]);
+
   const position = stablePosition?.cacheNamespace === activeCacheNamespace
     ? stablePosition.position
     : null;
+
   const positionCacheNamespace = position ? stablePosition?.cacheNamespace ?? '' : '';
   const resolvedLogin = resolveTradingLoginString();
 
@@ -185,6 +200,7 @@ export function ClosePositionScreen({
     availability: quoteAvailability,
     getCurrentAvailability,
   } = useExecutableQuote(position?.symbol ?? '', themeActive && Boolean(position?.symbol));
+
   const livePrice = position ? resolveLivePositionPrice(position, executableQuote) : 0;
   const livePnl = position ? resolveLivePositionPnl(position, executableQuote) : 0;
 
@@ -206,15 +222,18 @@ export function ClosePositionScreen({
       clearTimeout(actionReleaseTimeoutRef.current);
       actionReleaseTimeoutRef.current = null;
     }
+
     const finalize = () => {
       actionLockRef.current = false;
       setActionLocked(false);
       actionReleaseTimeoutRef.current = null;
     };
+
     if (delay > 0) {
       actionReleaseTimeoutRef.current = setTimeout(finalize, delay);
       return;
     }
+
     finalize();
   }, []);
 
@@ -225,8 +244,10 @@ export function ClosePositionScreen({
       } else {
         hideTradePositionActionHost();
       }
+
       return;
     }
+
     safeRouterBack(router, '/(tabs)/trade');
   }, [hosted, onHostedBack]);
 
@@ -238,6 +259,7 @@ export function ClosePositionScreen({
     })) {
       return;
     }
+
     // Investor (read-only) login: the server would answer 403 INVESTOR_READ_ONLY.
     if (blockInvestorTradeAction(t)) return;
     if (!position || actionLockRef.current || isClosing) {
@@ -255,6 +277,7 @@ export function ClosePositionScreen({
           ),
         ),
       );
+
       return;
     }
 
@@ -271,6 +294,7 @@ export function ClosePositionScreen({
           ),
         ),
       );
+
       releaseActionLock();
       return;
     }
@@ -285,9 +309,11 @@ export function ClosePositionScreen({
           ),
         ),
       );
+
       releaseActionLock();
       return;
     }
+
     const actionProvenance = captureActiveBrokerSessionProvenance();
     if (
       !actionProvenance ||
@@ -304,6 +330,7 @@ export function ClosePositionScreen({
           ),
         ),
       );
+
       releaseActionLock();
       return;
     }
@@ -319,6 +346,7 @@ export function ClosePositionScreen({
       profit: fallbackProfit,
       accountLogin: resolvedLogin,
     });
+
     initialState.beginOptimisticClose(ticketId);
     setSubmitted(true);
     leaveScreen();
@@ -333,12 +361,14 @@ export function ClosePositionScreen({
           closeTimeSeconds: response?.time,
           accountLogin: resolvedLogin,
         });
+
         state.finishOptimisticClose(ticketId);
         void invalidateSessionQueryRoots(
           appQueryClient,
           actionProvenance.cacheNamespace,
           ['positionHistory', 'accountDeals', 'deals', 'positions', 'ordersByLogin', 'accountSummary', 'transactions'],
         );
+
         setTimeout(() => {
           if (!isActiveBrokerSessionProvenanceCurrent(actionProvenance)) return;
           void invalidateSessionQueryRoots(
@@ -347,6 +377,7 @@ export function ClosePositionScreen({
             ['positionHistory', 'accountDeals', 'deals', 'positions', 'ordersByLogin', 'accountSummary', 'transactions'],
           );
         }, 1200);
+
         if (resolvedLogin) {
           void state.refreshPositions(resolvedLogin);
         }
@@ -517,6 +548,7 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: isDark ? DIVIDER_DARK : T.borderSubtle,
   },
+
   headerBtn: { width: 44, height: 48, alignItems: 'center', justifyContent: 'center' },
   headerTitle: {
     flex: 1,
@@ -525,6 +557,7 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
     textAlign: 'center',
     letterSpacing: 0.15,
   },
+
   contentWrap: { flex: 1 },
   scrollContent: { flexGrow: 1, paddingTop: 12 },
   subTitle: {
@@ -535,6 +568,7 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
     marginBottom: 12,
     paddingHorizontal: spacing.md,
   },
+
   card: {
     marginHorizontal: spacing.md,
     padding: 16,
@@ -543,12 +577,14 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
     borderColor: isDark ? DIVIDER_DARK : T.borderMedium,
     backgroundColor: isDark ? CARD_DARK : T.glass2,
   },
+
   cardTop: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: 12,
   },
+
   cardTopLeft: { flex: 1, minWidth: 0 },
   ticket: {
     color: T.textMuted,
@@ -557,18 +593,21 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
     fontVariant: ['tabular-nums'],
     marginBottom: 4,
   },
+
   symbol: {
     color: T.text,
     fontSize: 22,
     fontWeight: '700',
     letterSpacing: 0.2,
   },
+
   instrument: {
     marginTop: 2,
     color: T.textMuted,
     fontSize: 13,
     fontWeight: '500',
   },
+
   sideBadge: {
     alignItems: 'flex-end',
     paddingHorizontal: 10,
@@ -576,6 +615,7 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
     borderRadius: 10,
     gap: 2,
   },
+
   sideBadgeBuy: { backgroundColor: 'rgba(37,99,235,0.12)' },
   sideBadgeSell: { backgroundColor: 'rgba(220,38,38,0.12)' },
   sideBadgeText: { fontSize: 12, fontWeight: '700', letterSpacing: 0.4 },
@@ -587,26 +627,31 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
     backgroundColor: isDark ? DIVIDER_DARK : T.borderSubtle,
     marginVertical: 14,
   },
+
   metricRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingVertical: 8,
   },
+
   metricLabel: {
     color: T.textMuted,
     fontSize: 13,
     fontWeight: '500',
   },
+
   metricValue: {
     color: T.text,
     fontSize: 15,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
+
   metricValueMuted: {
     color: T.textSub,
   },
+
   pnlBlock: {
     marginTop: 8,
     paddingHorizontal: 12,
@@ -617,17 +662,20 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
+
   pnlLabel: {
     color: T.text,
     fontSize: 14,
     fontWeight: '600',
   },
+
   pnlValue: {
     fontSize: 18,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
     color: T.text,
   },
+
   negative: { color: T.trading.loss },
   positive: { color: T.trading.profit },
   statusBox: {
@@ -637,14 +685,17 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
     borderWidth: 1,
     padding: 14,
   },
+
   statusBoxSuccess: {
     borderColor: `${T.trading.profit}55`,
     backgroundColor: T.upGlow,
   },
+
   statusBoxError: {
     borderColor: isDark ? 'rgba(239,68,68,0.34)' : 'rgba(220,38,38,0.24)',
     backgroundColor: T.downGlow,
   },
+
   statusText: { fontSize: 13, fontWeight: '600', lineHeight: 18 },
   statusTextSuccess: { color: T.trading.profit },
   statusTextError: { color: T.trading.loss },
@@ -653,6 +704,7 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
     marginHorizontal: spacing.md,
     gap: 10,
   },
+
   primaryBtn: {
     borderRadius: 14,
     alignItems: 'center',
@@ -660,12 +712,14 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
     paddingVertical: 15,
     backgroundColor: T.trading.sell.primary,
   },
+
   primaryBtnText: {
     color: '#FFFFFF',
     fontSize: 16,
     fontWeight: '700',
     letterSpacing: 0.2,
   },
+
   secondaryBtn: {
     borderRadius: 14,
     alignItems: 'center',
@@ -675,10 +729,12 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
     borderWidth: 1,
     borderColor: isDark ? DIVIDER_DARK : T.borderMedium,
   },
+
   secondaryBtnText: {
     color: T.text,
     fontSize: 15,
     fontWeight: '600',
   },
+
   btnDisabled: { opacity: 0.55 },
 });

@@ -23,14 +23,19 @@ import { makeBugReportStyles } from './BugReportScreen.styles';
 import { createBugReportSubmissionGate } from './bugReportDraftState';
 
 type Props = Readonly<{ active?: boolean; insetsTop: number; insetsBottom: number; onClose: () => void }>;
+
 type Styles = ReturnType<typeof makeBugReportStyles>;
+
 const subscribeSession = (notify: () => void) => subscribeActiveBrokerSession(() => notify());
 const emptyDraft = (): BugReportDraft => ({ title: '', description: '', category: '', severity: '', attachments: [] });
+
 const visibleDraft = (draft: BugReportDraft): BugReportDraft => ({
   ...draft,
+
   // Removed fields must not be sent or block submission from an older saved draft.
   stepsToReproduce: undefined, expectedBehavior: undefined, actualBehavior: undefined, occurredAt: undefined,
 });
+
 const hasContent = (draft: BugReportDraft) => !!(draft.title || draft.description || draft.attachments?.length || draft.classificationEdited);
 
 export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClose }: Props) {
@@ -69,10 +74,12 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
       saveBugReportDraft(scopeRef.current, next); return next;
     });
   }, []);
+
   useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; uploadRef.current?.abort(); };
   }, []);
+
   useEffect(() => {
     if (sessionScope === 'signed-out' || sessionScope === scopeRef.current) return;
     saveBugReportDraft(scopeRef.current, latestDraftRef.current);
@@ -81,6 +88,7 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
     setReceipt(undefined); setFailure(undefined); setErrors({}); setServerReadOnly(false);
     setPreview(undefined);
   }, [sessionScope, pathname]);
+
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController(); const requestScope = sessionScope;
@@ -93,6 +101,7 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
     }).catch((error) => {
       if (!controller.signal.aborted) setOptionsFailure(error instanceof BugReportError ? error : new BugReportError('server', 'The report options could not be loaded. Please retry.'));
     }).finally(() => { if (!controller.signal.aborted) setOptionsLoading(false); });
+
     return () => controller.abort();
   }, [active, optionsAttempt, sessionScope, updateDraft]);
 
@@ -101,30 +110,37 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
     latestDraftRef.current.attachments?.forEach(releaseBugReportAttachment);
     leavingRef.current = true; close();
   }, []);
+
   const requestClose = useCallback((close = onClose) => {
     if (busyRef.current.isBusy()) {
       Alert.alert(t('Sending report'), t('Cancel the upload? Acceptance may be uncertain.'), [
         { text: t('Keep sending'), style: 'cancel' }, { text: t('Cancel upload'), onPress: () => uploadRef.current?.abort() },
       ]); return;
     }
+
     if (picking) return;
     if (!receipt && hasContent(latestDraftRef.current)) {
       Alert.alert(t('Discard report draft?'), t('Your text and selected attachments will be removed.'), [
         { text: t('Keep draft'), style: 'cancel' }, { text: t('Discard'), style: 'destructive', onPress: () => discardAndClose(close) },
       ]); return;
     }
+
     leavingRef.current = true; close();
   }, [discardAndClose, onClose, picking, receipt, t]);
+
   useEffect(() => {
     if (!active) return;
     const unregister = registerBugReportCloseGuard(() => requestClose());
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => { requestClose(); return true; });
+
     return () => { unregister(); subscription.remove(); };
   }, [active, requestClose]);
+
   useEffect(() => (navigation as any).addListener('beforeRemove', (event: any) => {
     if (!active || leavingRef.current) return;
     event.preventDefault(); requestClose(() => navigation.dispatch(event.data.action));
   }), [active, navigation, requestClose]);
+
   useEffect(() => navigation.addListener('focus', () => { leavingRef.current = false; }), [navigation]);
   const signIn = () => {
     saveBugReportDraft(scopeRef.current, latestDraftRef.current);
@@ -140,6 +156,7 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
       if ((currentDraft.attachments?.length ?? 0) + assets.length > options.maxAttachments) throw new BugReportError('validation', `Choose no more than ${options.maxAttachments} attachments.`);
       for (const asset of assets) prepared.push(await prepareBugReportAttachment(asset, options));
       const next = [...(currentDraft.attachments ?? []), ...prepared];
+
       // New files require review; temporarily mark them reviewed for size validation.
       const error = validateBugReport({ ...currentDraft, attachments: next.map((file) => ({ ...file, reviewed: true })) }, options).attachments;
       if (error) throw new BugReportError('validation', error);
@@ -151,6 +168,7 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
       if (mountedRef.current) Alert.alert(t('Attachment not added'), t(error instanceof BugReportError ? error.message : 'The file could not be read. Try another file.'));
     }
   };
+
   const chooseFiles = async () => {
     if (pickingRef.current || busyRef.current.isBusy() || !options?.enabled) return;
     pickingRef.current = true; setPicking(true);
@@ -168,6 +186,7 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
     const snapshot = visibleDraft(latestDraftRef.current); const requestScope = scopeRef.current;
     const nextErrors = validateBugReport(snapshot, options); setErrors(nextErrors);
     if (Object.keys(nextErrors).length) { Keyboard.dismiss(); scrollRef.current?.scrollTo({ y: 0, animated: true }); return; }
+
     // Lock before any asynchronous preflight, including NetInfo.
     await busyRef.current.run(async () => {
       setSubmitting(true); setProgress(0); setFailure(undefined);
@@ -195,6 +214,7 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
       }
     });
   };
+
   const confirmSubmit = () => {
     if (busyRef.current.isBusy() || blocked || confirmationRef.current) return;
     if (failure?.kind !== 'uncertain') { void submit(); return; }
@@ -204,6 +224,7 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
       { text: t('Retry anyway'), onPress: () => { confirmationRef.current = false; void submit(); } },
     ], { cancelable: true, onDismiss: () => { confirmationRef.current = false; } });
   };
+
   const textField = (key: 'title' | 'description', label: string, placeholder: string, limit?: number, multiline = false) => (
     <View style={styles.field}>
       <Text style={styles.label}>{t(label)}</Text>
@@ -216,7 +237,9 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
       {errors[key] ? <Text style={styles.error}>{t(errors[key]!)}</Text> : null}
     </View>
   );
+
   const files = draft.attachments ?? []; const previewFile = preview === undefined ? undefined : files[preview];
+
   return <Screen noBottomInset style={styles.screen}>
     <View style={[styles.header, { paddingTop: insetsTop + 6 }]}>
       <FastPressable onPress={() => requestClose()} activateOnPressIn style={styles.back} accessibilityRole="button" accessibilityLabel={t('Go back')}><Ionicons name="arrow-back" size={22} color={styles.headerTitle.color} /></FastPressable>
@@ -302,6 +325,7 @@ function Options({ label, items, value, onChange, error, disabled, active, style
   const insets = useSafeAreaInsets(); const { height } = useWindowDimensions();
   useEffect(() => { if (!active) setOpen(false); }, [active]);
   const selected = items.find((item) => item.value === value);
+
   return <View>
     <FastPressable disabled={disabled} onPress={() => { Keyboard.dismiss(); setOpen(true); }} style={[styles.selectorRow, disabled && styles.disabled]} accessibilityRole="button" accessibilityLabel={`${label}: ${selected?.label ?? ''}`} accessibilityState={{ disabled, expanded: open }}>
       <Text style={styles.selectorLabel}>{label}</Text><Text style={[styles.selectorValue, styles.flex]} numberOfLines={1}>{selected?.label ?? t('Select')}</Text><Ionicons name="chevron-down" size={16} color={styles.help.color} />

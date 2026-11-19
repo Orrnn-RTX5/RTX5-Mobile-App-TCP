@@ -21,6 +21,7 @@ import type { DrawingToolCommandDefinition } from './types';
 export const unlockAllDrawingsToolAction: DrawingToolCommandDefinition = {
   /** The label displayed for this action in the UI, such as in menus or action sheets. */
   actionLabel: 'Unlock All Drawings',
+
   /**
    * Only offered when at least one drawing is individually locked while the
    * global lock-all toggle is off (that toggle already reads "Unlock All
@@ -28,8 +29,10 @@ export const unlockAllDrawingsToolAction: DrawingToolCommandDefinition = {
    */
   isVisible: ({ chartLockAll, hasDrawings, hasLockedDrawings }) =>
     hasDrawings !== false && !chartLockAll && hasLockedDrawings === true,
+
   /** The unique key identifying this command action. */
   key: 'unlockAllDrawings',
+
   /**
    * Function to render the icon for this tool.
    * @param color The theme color to apply to the icon.

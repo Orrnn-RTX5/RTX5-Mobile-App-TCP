@@ -18,6 +18,7 @@
 
 // Types and helpers used to build the lines.
 import { resolveLiveChartPnlColor } from './livePnlColors';
+
 /**
  * Builders for the price-line layer of chart overlays — pending orders,
  * price alerts, and the potential stop-out warning line.
@@ -59,11 +60,13 @@ export const buildPendingOrderLines = (
     const slValue = Number(order.price_sl);
     const tpValue = Number(order.price_tp);
     const stopLimitValue = Number(order.stopLimitPrice ?? order.stop_limit_price ?? order.price_stop_limit);
+
     // Order type in capitals, for example "SELL LIMIT". The order counts as a sell when its side
     // says so or its type starts with SELL.
     const pendingType = normalizeOrderType(order.type).toUpperCase();
     const isSell = order.side === 'sell' || /^SELL\b/.test(pendingType);
     const entryColor = isSell ? (sellColor || '#DC2626') : (colors.tradeOpen || '#2962FF');
+
     // Label for the side part, for example "BUY LIMIT". Adds the side in front when the type does
     // not say it.
     const typeLabel = /BUY|SELL/.test(pendingType)
@@ -79,6 +82,7 @@ export const buildPendingOrderLines = (
         lineWidth: 1,
         lineStyle: CHART_LINE_STYLE.Dashed,
         axisLabelVisible: false,
+
         // Full text such as "#123 BUY LIMIT 0.10 @ 1.0850", plus the two label parts: type and
         // lots.
         title: buildPendingOrderLabel(order),
@@ -87,6 +91,7 @@ export const buildPendingOrderLines = (
         labelSideColor: entryColor,
         labelValueColor: entryColor,
         labelPlacement: 'line',
+
         // Only when the chart knows the current login session: attach the order's ticket so the
         // chart can offer actions for it.
         ...(scope ? { pendingOrderControl: { ...scope, ticket: order.ticket, symbol: order.symbol } } : {}),
@@ -102,6 +107,7 @@ export const buildPendingOrderLines = (
         lineWidth: 1,
         lineStyle: CHART_LINE_STYLE.Dashed,
         axisLabelVisible: false,
+
         // Label such as "BUY STOP LIMIT 0.10".
         title: `${order.side === 'buy' ? 'BUY' : 'SELL'} STOP LIMIT ${Number(order.volume).toFixed(2)}`,
         labelPlacement: 'line',
@@ -113,11 +119,13 @@ export const buildPendingOrderLines = (
       accumulator.push({
         id: `order-tp-${order.ticket}`,
         price: tpValue,
+
         // The user's TP/SL colour, or the profit colour that reads best on the background.
         color: colors.tradeTpSl || resolveLiveChartPnlColor(1, colors.background, '#4597FF'),
         lineWidth: 1,
         lineStyle: CHART_LINE_STYLE.Solid,
         axisLabelVisible: false,
+
         // Label such as "TP, + 25.00, 250 points", measured from the order price.
         title: formatTpSlOverlayLabel(
           'tp',
@@ -140,6 +148,7 @@ export const buildPendingOrderLines = (
         lineWidth: 1,
         lineStyle: CHART_LINE_STYLE.Solid,
         axisLabelVisible: false,
+
         // Label such as "SL, - 10.00, 100 points", measured from the order price.
         title: formatTpSlOverlayLabel(
           'sl',
@@ -174,6 +183,7 @@ export const buildPriceAlertLines = (
     .map((alert) => ({
       id: `alert-${alert.id}`,
       price: alert.price,
+
       // Colour and label depend on the alert condition.
       color: alert.condition === 'above'
         ? '#10B981'
@@ -183,6 +193,7 @@ export const buildPriceAlertLines = (
       lineWidth: 1,
       lineStyle: CHART_LINE_STYLE.SparseDotted,
       axisLabelVisible: false,
+
       // Label text for the three alert kinds.
       title: alert.condition === 'above'
         ? 'ALERT ABOVE'
@@ -211,6 +222,7 @@ export const buildPotentialStopOutLine = (
 
   const equity = Number(liveAccount.equity ?? 0);
   const margin = Number(liveAccount.margin ?? 0);
+
   // Equity or margin missing or zero: cannot estimate.
   if (!Number.isFinite(equity) || !Number.isFinite(margin) || equity <= 0 || margin <= 0) {
     return null;
@@ -239,12 +251,14 @@ export const buildPotentialStopOutLine = (
     Math.max(1, positions.reduce((sum, position) => sum + Math.abs(position.volume), 0));
 
   const currentPrice = Number.isFinite(candlePrice) && candlePrice! > 0 ? candlePrice! : weightedPositionPrice;
+
   // No usable current price.
   if (!Number.isFinite(currentPrice) || currentPrice <= 0) return null;
 
   // How far price may move. Overall long (more buys): stop-out is below; overall short: above.
   const priceDelta = lossBudget / Math.abs(totalExposure);
   const stopOutPrice = currentPrice - Math.sign(totalExposure) * priceDelta;
+
   // The estimate falls below zero: no line.
   if (!Number.isFinite(stopOutPrice) || stopOutPrice <= 0) return null;
 

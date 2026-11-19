@@ -61,6 +61,7 @@ test('never leaks retained prices between broker/account/symbol scopes', () => {
 // the newer quote from the live feed is kept.
 test('delayed observer snapshots cannot replace a newer direct websocket quote', () => {
   const scopeKey = 'future-broker-x:account-7:XAUUSD';
+
   // The newer quote, with its receive time, server tick time and a steady clock time.
   const direct = captureExactChartQuote(scopeKey, {
     bid: 4400.8,
@@ -69,6 +70,7 @@ test('delayed observer snapshots cannot replace a newer direct websocket quote',
     feedTickAt: 1_785_000_000_180,
     receiptMonotonicAt: 10_200.5,
   });
+
   // An older quote for the same scope, with earlier times on every clock.
   const delayedOlder = captureExactChartQuote(scopeKey, {
     bid: 4400.65,
@@ -90,11 +92,13 @@ test('equal-order replay keeps current while a strictly newer quote advances', (
     ask: 101,
     receivedAt: 1_785_000_000_100,
   });
+
   const equalReplay = captureExactChartQuote(scopeKey, {
     bid: 99,
     ask: 100,
     receivedAt: 1_785_000_000_100,
   });
+
   const newer = captureExactChartQuote(scopeKey, {
     bid: 102,
     ask: 103,

@@ -153,21 +153,28 @@
 // stored as text, pasted into the page so it runs inside the WebView. This one is the script for
 // the action bar and status of each open position on the chart.
 import { POSITION_CONTROLS_WEBVIEW_JS } from './positionControlsScript';
+
 // Small price formatter script, so prices in the page are written like in the rest of the app.
 import { VALUE_BASED_PRICE_WEBVIEW_JS } from "../../../utils/backendPrice";
+
 // The whole Lightweight Charts library as one text string (made by a build script). Pasting it in
 // means the page loads nothing from the internet.
 import { LIGHTWEIGHT_CHARTS_JS } from "./lightweightChartsBundle";
+
 // Our own candle drawing code, so wicks and bodies stay sharp and centred on phone screens.
 import { RTX5_CUSTOM_CANDLESTICK_SERIES_WEBVIEW_JS } from "../../../domain/candles/rendering/customCandlestickSeriesWebView";
+
 // The drawing tools (trend lines, Fibonacci, text and more) and their manager.
 import { ENHANCED_DRAWING_TOOLS_JS } from "../plugins/enhancedDrawingToolsString";
+
 // Shared chart numbers: area line width, how many bars to show, bar spacing, grid spacing, axis
 // widths, candle opacity and magnet distance. They are copied into the page as numbers, so the app
 // and the page use the same values.
 import { CHART_AREA_LINE_WIDTH, CHART_AREA_TIME_SCALE_MIN_BAR_SPACING, CHART_AREA_VISIBLE_BAR_MAX, CHART_AREA_VISIBLE_BAR_MIN, CHART_AREA_VISIBLE_BAR_TARGET_PX, CHART_AXIS_DIVIDER_STROKE_WIDTH, CHART_BEARISH_CANDLE_RENDER_OPACITY, CHART_CANDLE_RENDER_OPACITY, CHART_DEFAULT_VISIBLE_BAR_MAX, CHART_DEFAULT_VISIBLE_BAR_TARGET_PX, CHART_DEFAULT_VISIBLE_BAR_MIN, CHART_DEFAULT_TIME_SCALE_BAR_SPACING, CHART_DEFAULT_RESET_BAR_SPACING_MAX, CHART_DEFAULT_RESET_BAR_SPACING_MIN, CHART_DEFAULT_TIME_SCALE_RIGHT_OFFSET, CHART_DEFAULT_TIME_SCALE_MIN_BAR_SPACING, CHART_DRAWING_MAGNET_THRESHOLD_PX, CHART_GRID_DASH_PATTERN, CHART_GRID_FIRST_INTERIOR_HORIZONTAL_OFFSET, CHART_GRID_HORIZONTAL_LINE_COUNT, CHART_GRID_HORIZONTAL_SPACING, CHART_GRID_STROKE_WIDTH, CHART_GRID_VERTICAL_SPACING, CHART_RIGHT_PRICE_SCALE_MINIMUM_WIDTH, CHART_TIME_SCALE_FIX_LEFT_EDGE, CHART_TIME_SCALE_FIX_RIGHT_EDGE } from "../ChartScreen.constants";
+
 // Length of one candle in seconds for each timeframe, used by the countdown under the live price.
 import { CHART_CANDLE_COUNTDOWN_FIXED_SECONDS } from "../chartCandleCountdown";
+
 // Numbers and a small script for the MT5-style price axis drag (zooming prices by dragging the
 // right axis up or down).
 import {
@@ -177,6 +184,7 @@ import {
   MT5_PRICE_SCALE_OCTAVES_PER_PLOT,
   MT5_PRICE_SCALE_GESTURE_WEBVIEW_JS,
 } from "../mt5PriceScaleGesture";
+
 // Height, font size and weight of the right price axis labels, shared with other chart code.
 import {
   CHART_PRICE_SCALE_LABEL_FONT_SIZE,

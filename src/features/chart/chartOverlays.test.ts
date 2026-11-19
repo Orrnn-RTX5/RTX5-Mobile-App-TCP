@@ -60,6 +60,7 @@ const TEST_CHART_COLORS = {
 const candles: ChartOverlayCandle[] = Array.from({ length: 40 }, (_, index) => {
   const open = 1.1 + index * 0.001;
   const close = open + (index % 2 === 0 ? 0.0004 : -0.0002);
+
   return {
     time: 1_700_000_000 + index * 60,
     open,
@@ -86,6 +87,7 @@ test('BUY and SELL entry controls use a side-colored dotted line at the exact br
         currentPrice: 1.2, pnl: 3, swap: 0, openTime: new Date(candles[0].time * 1000).toISOString() }],
       positionControlScope: { sessionScope: 'account', dataContextSig: 'EURUSD:M1', chartGeneration: 1, symbol: 'EURUSD' },
     });
+
     const entry = payload.priceLines.find((line) => line.id === 'open-21')!;
     assert.equal(entry.price, 1.123456);
     assert.equal(entry.color, side === 'buy' ? '#FFA500' : '#EF5350');
@@ -169,6 +171,7 @@ test('buildChartOverlayPayload maps open positions for the chart symbol with the
     liveAccount: null,
     showOnChart: BOTH_SIDES,
   };
+
   // Build once with SL/TP dragging allowed (the broker supports changing them).
   const payload = buildChartOverlayPayload({
     accountCurrency: 'USD',
@@ -181,6 +184,7 @@ test('buildChartOverlayPayload maps open positions for the chart symbol with the
     payload.priceLines.map((line: any) => line.id).sort(),
     ['sl-1', 'open-1', 'tp-1'].sort(),
   );
+
   // The entry line: thin, dashed, in the trade open color, with the label "BUY 0.20" and the
   // profit "+42.00 USD", placed on the line itself.
   const openLine = payload.priceLines.find((line: any) => line.id === 'open-1');
@@ -193,6 +197,7 @@ test('buildChartOverlayPayload maps open positions for the chart symbol with the
   assert.equal(openLine?.labelSideColor, TEST_CHART_COLORS.tradeOpen);
   assert.equal(openLine?.labelValueColor, TEST_CHART_COLORS.tradeOpen);
   assert.equal(openLine?.labelPlacement, 'line');
+
   // The SL and TP lines are thin with labels on the line. TP text is green, SL text is red.
   assert.equal(payload.priceLines.find((line: any) => line.id === 'tp-1')?.lineWidth, 1);
   assert.equal(payload.priceLines.find((line: any) => line.id === 'sl-1')?.lineWidth, 1);
@@ -202,13 +207,16 @@ test('buildChartOverlayPayload maps open positions for the chart symbol with the
     payload.priceLines.find((line: any) => line.id === 'tp-1')?.labelValueColor,
     TEST_CHART_COLORS.tradeTpSl,
   );
+
   assert.equal(
     payload.priceLines.find((line: any) => line.id === 'sl-1')?.labelValueColor,
     TEST_CHART_COLORS.tradeStopOut,
   );
+
   // With dragging allowed, SL and TP get drag keys that name the position and the level.
   assert.equal(payload.priceLines.find((line: any) => line.id === 'tp-1')?.dragKey, buildChartPositionStopDragKey('1', 'tp'));
   assert.equal(payload.priceLines.find((line: any) => line.id === 'sl-1')?.dragKey, buildChartPositionStopDragKey('1', 'sl'));
+
   // One entry marker: an up arrow at the entry price (it is a buy).
   assert.equal(payload.markers.length, 1);
   assert.equal(payload.markers[0].price, 1.11111);
@@ -220,6 +228,7 @@ test('buildChartOverlayPayload maps open positions for the chart symbol with the
     lockedPayload.priceLines.find((line: any) => line.id === 'tp-1')?.dragKey,
     undefined,
   );
+
   assert.equal(
     lockedPayload.priceLines.find((line: any) => line.id === 'sl-1')?.dragKey,
     undefined,
@@ -236,14 +245,17 @@ test('SL/TP projected labels use the position side instead of assuming every SL 
     formatTpSlOverlayLabel('sl', 'XAUUSD', 'buy', 4053.25, 4057.76, 0.01),
     'SL, + 4.51, 451 points',
   );
+
   assert.equal(
     formatTpSlOverlayLabel('sl', 'XAUUSD', 'buy', 4053.25, 4048.74, 0.01),
     'SL, - 4.51, 451 points',
   );
+
   assert.equal(
     formatTpSlOverlayLabel('sl', 'XAUUSD', 'sell', 4053.25, 4048.74, 0.01),
     'SL, + 4.51, 451 points',
   );
+
   assert.equal(
     formatTpSlOverlayLabel('sl', 'XAUUSD', 'sell', 4053.25, 4057.76, 0.01),
     'SL, - 4.51, 451 points',
@@ -268,6 +280,7 @@ test('SL/TP protection colors stay type-owned when their projected P/L signs are
         pnl: 0,
         swap: 0,
         openTime: new Date(candles[5].time * 1000).toISOString(),
+
         // Deliberately invert the usual price relationship to prove that the
         // signed value remains financial while the color remains semantic.
         sl: 4057.76,
@@ -399,6 +412,7 @@ test('an exact SL or TP hit removes the full matching overlay while preserving a
     sl: 1.106,
     tp: 1.116,
   };
+
   const peerPosition = {
     ...hitPosition,
     id: 'peer-602',
@@ -415,6 +429,7 @@ test('an exact SL or TP hit removes the full matching overlay while preserving a
       [{ ticket: hitPosition.id, event }],
       { preserveMissingExisting: true },
     );
+
     const payload = buildChartOverlayPayload({
     accountCurrency: 'USD',
       chartSymbol: 'EURUSD',
@@ -425,6 +440,7 @@ test('an exact SL or TP hit removes the full matching overlay while preserving a
       liveAccount: null,
       showOnChart: BOTH_SIDES,
     });
+
     const lineIds = payload.priceLines.map((line) => line.id).sort();
 
     assert.deepEqual(remainingPositions.map((position) => position.id), [peerPosition.id], event);
@@ -444,6 +460,7 @@ test('buildChartOverlayPayload updates open position labels from live bid and as
     accountCurrency: 'USD',
     chartSymbol: 'BTCUSD',
     candles,
+
     // Two buys and one sell on BTC. Each has a server P/L of 999 (plus or minus) that does not
     // match the live prices on purpose, so the test can tell which value the label uses.
     positions: [
@@ -486,6 +503,7 @@ test('buildChartOverlayPayload updates open position labels from live bid and as
     ],
     colors: TEST_CHART_COLORS,
     sellColor: '#EF5350',
+
     // Live bid and ask (sell and buy prices) given to the builder.
     liveBid: 61025.3,
     liveAsk: 60950,
@@ -506,11 +524,13 @@ test('buildChartOverlayPayload updates open position labels from live bid and as
   assert.equal(sideTextById.get('open-buy-live'), 'BUY 0.01');
   assert.equal(valueTextById.get('open-buy-live'), '-999.00 USD');
   assert.equal(valueColorById.get('open-buy-live'), TEST_CHART_COLORS.tradeOpen);
+
   // Second buy: server P/L is positive, shown as is. The color does not change with profit.
   assert.equal(titleById.get('open-buy-loss-live'), 'BUY 0.01, +999.00 USD');
   assert.equal(colorById.get('open-buy-loss-live'), TEST_CHART_COLORS.tradeOpen);
   assert.equal(valueTextById.get('open-buy-loss-live'), '+999.00 USD');
   assert.equal(valueColorById.get('open-buy-loss-live'), TEST_CHART_COLORS.tradeOpen);
+
   // The sell (with a broker suffix): label and colors in the sell color.
   assert.equal(titleById.get('open-sell-live'), 'SELL 0.02, -999.00 USD');
   assert.equal(colorById.get('open-sell-live'), '#EF5350');
@@ -550,6 +570,7 @@ test('per-tick open-position patches update only label values and preserve line 
       openTime: new Date(candles[6].time * 1000).toISOString(),
     },
   ];
+
   // The full payload built once, and a copy of each line's fixed parts to compare later.
   const basePayload = buildChartOverlayPayload({
     accountCurrency: 'USD',
@@ -563,6 +584,7 @@ test('per-tick open-position patches update only label values and preserve line 
     liveAccount: null,
     showOnChart: BOTH_SIDES,
   });
+
   const geometryBefore = basePayload.priceLines.map((line) => ({
     id: line.id,
     price: line.price,
@@ -589,6 +611,7 @@ test('per-tick open-position patches update only label values and preserve line 
       showOnChart: BOTH_SIDES,
     }),
   );
+
   // Second tick: the server P/L of both positions turns negative.
   const secondPayload = applyChartOpenPositionLabelPatches(
     firstPayload,
@@ -613,13 +636,16 @@ test('per-tick open-position patches update only label values and preserve line 
   assert.equal(firstPayload.priceLines.find((line) => line.id === 'open-sell-tick')?.labelValueText, '+0.20 USD');
   assert.equal(secondPayload.priceLines.find((line) => line.id === 'open-buy-tick')?.labelValueText, '-0.10 USD');
   assert.equal(secondPayload.priceLines.find((line) => line.id === 'open-sell-tick')?.labelValueText, '-0.20 USD');
+
   // The profit text always has the same color as the side text (no red/green flipping).
   for (const line of firstPayload.priceLines) {
     assert.equal(line.labelValueColor, line.labelSideColor);
   }
+
   for (const line of secondPayload.priceLines) {
     assert.equal(line.labelValueColor, line.labelSideColor);
   }
+
   // The fixed parts of every line are unchanged after two ticks.
   assert.deepEqual(
     secondPayload.priceLines.map((line) => ({
@@ -634,6 +660,7 @@ test('per-tick open-position patches update only label values and preserve line 
     })),
     geometryBefore,
   );
+
   // The markers list is the very same object, so the WebView does not redraw markers.
   assert.equal(secondPayload.markers, basePayload.markers);
 });
@@ -702,6 +729,7 @@ test('cold or stale chart labels use the same position snapshot fallback as Trad
     sellColor: '#EF5350',
     liveBid: 9,
     liveAsk: 10,
+
     // A live quote received at time 1 (long ago), so it counts as stale.
     liveQuote: { bid: 9, ask: 10, lastReceivedAt: 1 },
     liveAccount: null,
@@ -737,6 +765,7 @@ test('buildChartOverlayPayload does not substitute bid for a missing sell-side a
     ],
     colors: TEST_CHART_COLORS,
     sellColor: '#EF5350',
+
     // Only a live bid is given; there is no live ask.
     liveBid: 1.199,
     liveAccount: null,
@@ -790,6 +819,7 @@ test('buildChartOverlayPayload filters open trades by side via the buy/sell togg
     liveAccount: null,
     showOnChart: { buyTrade: true, sellTrade: false, slTpLevels: true },
   });
+
   assert.deepEqual(
     buyOnly.priceLines.map((line: any) => line.id),
     ['open-buy-1'],
@@ -806,6 +836,7 @@ test('buildChartOverlayPayload filters open trades by side via the buy/sell togg
     liveAccount: null,
     showOnChart: { buyTrade: false, sellTrade: true, slTpLevels: true },
   });
+
   assert.deepEqual(
     sellOnly.priceLines.map((line: any) => line.id),
     ['open-sell-1'],
@@ -822,6 +853,7 @@ test('buildChartOverlayPayload filters open trades by side via the buy/sell togg
     liveAccount: null,
     showOnChart: BOTH_SIDES,
   });
+
   assert.deepEqual(
     both.priceLines.map((line: any) => line.id).sort(),
     ['open-buy-1', 'open-sell-1'].sort(),
@@ -839,6 +871,7 @@ test('buildChartOverlayPayload still renders pattern markers from the drawing to
     high: candle.open + index * 0.0003 + 0.0007,
     low: candle.open + index * 0.0003 - 0.0008,
   }));
+
   patternCandles[6] = {
     ...patternCandles[6],
     open: 1.204,
@@ -938,6 +971,7 @@ test('buildChartOverlayPayload shows or hides trades directly from the buy/sell 
     ...baseInput,
     showOnChart: BOTH_SIDES,
   });
+
   const hiddenPayload = buildChartOverlayPayload({
     accountCurrency: 'USD',
     ...baseInput,
@@ -948,6 +982,7 @@ test('buildChartOverlayPayload shows or hides trades directly from the buy/sell 
     visiblePayload.priceLines.map((line: any) => line.id).sort(),
     ['open-1', 'sl-1', 'tp-1'].sort(),
   );
+
   assert.equal(hiddenPayload.priceLines.length, 0);
 });
 
@@ -1033,6 +1068,7 @@ test('buildChartOverlayPayload keeps each stacked open position line visible', (
     accountCurrency: 'USD',
     chartSymbol: 'GBPUSD',
     candles,
+
     // Ten positions with the same entry price and different profits.
     positions: Array.from({ length: 10 }, (_unused, index) => ({
       id: `stack-${index + 1}`,
@@ -1055,6 +1091,7 @@ test('buildChartOverlayPayload keeps each stacked open position line visible', (
   const stackedLines = payload.priceLines.filter(
     (line: any) => line.id.startsWith('open-') && line.price === 1.34266,
   );
+
   // Ten lines with ten different ids, none shows a box on the price axis by itself (the WebView
   // draws those boxes), and all have their label on the line.
   // MT5-parity: rapid same-price entries remain visible as concentrated

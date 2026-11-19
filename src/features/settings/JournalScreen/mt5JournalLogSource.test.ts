@@ -35,10 +35,12 @@ test('server journal panel: focused refresh, abortable latest-wins loads, clipbo
   assert.match(api, /timeoutMs: JOURNAL_REQUEST_TIMEOUT_MS/);
   assert.match(api, /'Request timed out after 30 seconds'/);
   assert.match(api, /`HTTP Error: \$\{response\.status\}`/);
+
   // Production binaries ship no clipboard native module (OTA runtime lock).
   assert.doesNotMatch(panel, /expo-clipboard/);
   assert.match(panel, /Share\.share\(\{ message: buildJournalTsv\(filteredLogs\) \}\)/);
   assert.match(panel, /const canCopy = ownsCurrentRequest && filteredLogs\.length > 0/);
+
   // Runs of one repeated server line fold into a single row, so they cannot
   // push a trade row and its latency off screen; the count stays truthful.
   assert.match(panel, /const filteredLogs = useMemo\(\(\) => collapseRepeatedJournalRows\(filterJournalRows\(reconciledLogs, \{/);
@@ -77,11 +79,13 @@ test('journal live trade queries refresh without cancelling each other', () => {
   assert.doesNotMatch(liveJournalSource, /\.isFetching|\.isLoading/);
   assert.match(dealsQuerySource, /getDealsQueryKey\(cacheNamespace, login, from, to\)/);
   assert.match(dealsQuerySource, /fetchAccountDealsWithLoginFallback\(login, from, to\)/);
+
   // Paged /account/deals is primary; /deals/{login} is only the fallback.
   assert.match(
     dealsQuerySource,
     /await fetchAccountDealHistory\(\{ from, to \}\)[\s\S]*catch \(accountError\)[\s\S]*getLoginDealsWithRangeFallback\(login, from, to\)/,
   );
+
   assert.match(dealsQuerySource, /if \(!shouldRetryDealsWithoutRange\(error\)\) throw error/);
   assert.match(dealsQuerySource, /subscribed: options\.subscribed/);
 });
@@ -140,6 +144,7 @@ test('terminal journal store writes MT5-like trade lines', () => {
   assert.match(source, /retainRecentEntries/);
   assert.match(source, /recordAppActionJournalEvent/);
   assert.match(source, /recordAccountJournalEvent/);
+
   // Web-terminal wording: a start row, then the "Timing" + "Order ... filled" pair.
   assert.match(source, /message: `\$\{formatLoginPrefix\(login\)\}Trade started: \$\{buildMarketOrderText\(payload\)\}`/);
   assert.match(source, /Timing \$\{tradeText\}`/);

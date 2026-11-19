@@ -28,6 +28,7 @@
 
 // Dark and light design-system token palettes (used for theme-aware TP/SL profit accent colors).
 import { GDark, GLight } from '../../ui/theme/glass';
+
 // Shared preference types for color schemes, color tokens, and chart display flags.
 import type {
   ChartColorScheme,
@@ -44,24 +45,33 @@ export const CHART_COLOR_SCHEME_PRESETS: Record<Exclude<ChartColorScheme, 'custo
     colors: {
       // UI: Dark charcoal chart canvas background (`#121212`).
       background: '#121212',
+
       // UI: White price-scale, time-scale, and crosshair label text (`#FFFFFF`).
       foreground: '#FFFFFF',
+
       // UI: Subtle translucent white grid lines on the dark chart canvas.
       grid: 'rgba(255,255,255,0.18)',
+
       // UI: Bullish (up) candle body & border color (emerald green `#10B981`).
       candlesUptrend: '#10B981',
+
       // UI: Bearish (down) candle body & border color (red `#EF4444`).
       candlesDowntrend: '#EF4444',
+
       // UI: Inner fill color of hollow candles (matches the dark `#121212` canvas).
       hollowBody: '#121212',
+
       // UI: Bullish OHLC bar color (linked to `candlesUptrend`).
       barsUptrend: '#10B981',
+
       // UI: Bearish OHLC bar color (linked to `candlesDowntrend`).
       barsDowntrend: '#EF4444',
+
       // UI: Line and Area chart stroke color (`#10B981`).
       lineBody: '#10B981',
     },
   },
+
   // Preset 2: High-contrast daylight palette with royal blue uptrend and red downtrend candles.
   black_on_white: {
     // Human-readable title rendered on the preset card in the Schema & Colors screen.
@@ -69,24 +79,33 @@ export const CHART_COLOR_SCHEME_PRESETS: Record<Exclude<ChartColorScheme, 'custo
     colors: {
       // UI: Pure white chart canvas background (`#FFFFFF`).
       background: '#FFFFFF',
+
       // UI: Deep slate axis text and crosshair labels (`#0F172A`).
       foreground: '#0F172A',
+
       // UI: Soft dark grid lines (`rgba(0,0,0,0.09)`) visible against a white canvas.
       grid: 'rgba(0,0,0,0.09)',
+
       // UI: Bullish (up) candle body & border color (royal blue `#2563EB`).
       candlesUptrend: '#2563EB',
+
       // UI: Bearish (down) candle body & border color (red `#EF4444`).
       candlesDowntrend: '#EF4444',
+
       // UI: Inner fill color of hollow candles (matches the white `#FFFFFF` canvas).
       hollowBody: '#FFFFFF',
+
       // UI: Bullish OHLC bar color (linked to `candlesUptrend`).
       barsUptrend: '#2563EB',
+
       // UI: Bearish OHLC bar color (linked to `candlesDowntrend`).
       barsDowntrend: '#EF4444',
+
       // UI: Line and Area chart stroke color (`#2563EB`).
       lineBody: '#2563EB',
     },
   },
+
   // Preset 3: High-visibility gold/amber palette on a dark canvas.
   yellow_on_black: {
     // Human-readable title rendered on the preset card in the Schema & Colors screen.
@@ -94,20 +113,28 @@ export const CHART_COLOR_SCHEME_PRESETS: Record<Exclude<ChartColorScheme, 'custo
     colors: {
       // UI: Dark charcoal chart canvas background (`#121212`).
       background: '#121212',
+
       // UI: White axis text and crosshair labels (`#FFFFFF`).
       foreground: '#FFFFFF',
+
       // UI: Subtle translucent white grid lines on the dark chart canvas.
       grid: 'rgba(255,255,255,0.18)',
+
       // UI: Bullish (up) candle body & border color (bright yellow `#FACC15`).
       candlesUptrend: '#FACC15',
+
       // UI: Bearish (down) candle body & border color (warm amber `#F59E0B`).
       candlesDowntrend: '#F59E0B',
+
       // UI: Inner fill color of hollow candles (matches the dark `#121212` canvas).
       hollowBody: '#121212',
+
       // UI: Bullish OHLC bar color (linked to `candlesUptrend`).
       barsUptrend: '#FACC15',
+
       // UI: Bearish OHLC bar color (linked to `candlesDowntrend`).
       barsDowntrend: '#F59E0B',
+
       // UI: Line and Area chart stroke color (`#FACC15`).
       lineBody: '#FACC15',
     },
@@ -121,10 +148,13 @@ export const DEFAULT_CHART_COLOR_SCHEME: Exclude<ChartColorScheme, 'custom'> = '
 export const DEFAULT_CHART_COLORS: ChartColorsConfig = {
   // Spread all canvas and series colors from the default `'green_on_black'` preset.
   ...CHART_COLOR_SCHEME_PRESETS[DEFAULT_CHART_COLOR_SCHEME].colors,
+
   // UI: Horizontal entry-price line color for open positions and pending orders (`#2962FF`).
   tradeOpen: '#2962FF',
+
   // UI: Horizontal Take Profit / Stop Loss line accent color on the chart.
   tradeTpSl: GDark.trading.profit,
+
   // UI: Horizontal potential Stop-Out warning line color (`#DC2626`).
   tradeStopOut: '#DC2626',
 };
@@ -144,6 +174,7 @@ const createStructuralColorSet = (values: readonly string[]): Set<string> =>
 const isNearBlackChartColor = (color: string): boolean => {
   // Normalize the input color string for case- and space-insensitive matching.
   const normalized = normalizeStructuralChartColor(color);
+
   // Check exact hex/named black representations.
   if (normalized === '#000' || normalized === '#000000' || normalized === 'black') {
     return true;
@@ -157,6 +188,7 @@ const isNearBlackChartColor = (color: string): boolean => {
 
   // Extract channel strings and optional alpha value.
   const [, red, green, blue, alpha] = rgbMatch;
+
   // Fully transparent colors (`alpha <= 0`) are not considered opaque near-black lines.
   if (alpha !== undefined && Number(alpha) <= 0) {
     return false;
@@ -170,10 +202,12 @@ const isNearBlackChartColor = (color: string): boolean => {
 const parseOpaqueRgbChartColor = (color: string): { red: number; green: number; blue: number } | null => {
   // Normalize whitespace and casing.
   const normalized = normalizeStructuralChartColor(color);
+
   // Handle CSS named `'white'`.
   if (normalized === 'white') {
     return { red: 255, green: 255, blue: 255 };
   }
+
   // Handle CSS named `'black'`.
   if (normalized === 'black') {
     return { red: 0, green: 0, blue: 0 };
@@ -183,12 +217,15 @@ const parseOpaqueRgbChartColor = (color: string): { red: number; green: number; 
   const hex = normalized.match(/^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i);
   if (hex) {
     const value = hex[1];
+
     // Expand 3-digit shorthand (`#abc` -> `aa`, `bb`, `cc`) or slice 2-char hex bytes.
     const red = value.length === 3 ? parseInt(value[0] + value[0], 16) : parseInt(value.slice(0, 2), 16);
     const green = value.length === 3 ? parseInt(value[1] + value[1], 16) : parseInt(value.slice(2, 4), 16);
     const blue = value.length === 3 ? parseInt(value[2] + value[2], 16) : parseInt(value.slice(4, 6), 16);
+
     // For 8-digit hex (`#rrggbbaa`), normalize the alpha byte into `0..1`.
     const alpha = value.length === 8 ? parseInt(value.slice(6, 8), 16) / 255 : 1;
+
     // Return `null` when fully transparent; otherwise return the parsed RGB channels.
     return alpha <= 0 ? null : { red, green, blue };
   }
@@ -201,6 +238,7 @@ const parseOpaqueRgbChartColor = (color: string): { red: number; green: number; 
 
   // Extract channel strings and optional alpha.
   const [, red, green, blue, alpha] = rgb;
+
   // Reject completely transparent colors.
   if (alpha !== undefined && Number(alpha) <= 0) {
     return null;
@@ -241,10 +279,13 @@ const isDarkChartColor = (color: string): boolean => {
 const LIGHT_THEME_CHART_FALLBACKS: StructuralChartColors = {
   // UI: White chart canvas (`#FFFFFF`).
   background: CHART_COLOR_SCHEME_PRESETS.black_on_white.colors.background,
+
   // UI: Dark slate axis text (`#0F172A`).
   foreground: CHART_COLOR_SCHEME_PRESETS.black_on_white.colors.foreground,
+
   // UI: Subtle dark grid lines (`rgba(0,0,0,0.09)`).
   grid: CHART_COLOR_SCHEME_PRESETS.black_on_white.colors.grid,
+
   // UI: White hollow candle fill (`#FFFFFF`) matching the light canvas.
   hollowBody: CHART_COLOR_SCHEME_PRESETS.black_on_white.colors.hollowBody,
 };
@@ -253,10 +294,13 @@ const LIGHT_THEME_CHART_FALLBACKS: StructuralChartColors = {
 const DARK_THEME_CHART_FALLBACKS: StructuralChartColors = {
   // UI: Dark charcoal chart canvas (`#121212`).
   background: CHART_COLOR_SCHEME_PRESETS.green_on_black.colors.background,
+
   // UI: White axis text (`#FFFFFF`).
   foreground: DEFAULT_CHART_COLORS.foreground,
+
   // UI: Subtle white grid lines (`rgba(255,255,255,0.18)`).
   grid: DEFAULT_CHART_COLORS.grid,
+
   // UI: Dark hollow candle fill (`#121212`) matching the dark canvas.
   hollowBody: CHART_COLOR_SCHEME_PRESETS.green_on_black.colors.hollowBody,
 };
@@ -273,6 +317,7 @@ const BUILTIN_STRUCTURAL_VALUES: Record<keyof StructuralChartColors, Set<string>
     CHART_COLOR_SCHEME_PRESETS.black_on_white.colors.background,
     CHART_COLOR_SCHEME_PRESETS.yellow_on_black.colors.background,
   ]),
+
   // Known preset axis foreground colors.
   foreground: createStructuralColorSet([
     DEFAULT_CHART_COLORS.foreground,
@@ -280,6 +325,7 @@ const BUILTIN_STRUCTURAL_VALUES: Record<keyof StructuralChartColors, Set<string>
     CHART_COLOR_SCHEME_PRESETS.black_on_white.colors.foreground,
     CHART_COLOR_SCHEME_PRESETS.yellow_on_black.colors.foreground,
   ]),
+
   // Known preset and historical grid line colors.
   grid: createStructuralColorSet([
     'rgba(255,255,255,0.04)',
@@ -293,6 +339,7 @@ const BUILTIN_STRUCTURAL_VALUES: Record<keyof StructuralChartColors, Set<string>
     CHART_COLOR_SCHEME_PRESETS.black_on_white.colors.grid,
     CHART_COLOR_SCHEME_PRESETS.yellow_on_black.colors.grid,
   ]),
+
   // Known preset and legacy hollow candle body fill colors.
   hollowBody: createStructuralColorSet([
     '#080B11', // previous dark chart default
@@ -318,6 +365,7 @@ export function resolveChartColorsForTheme(
 
   // Clone into a mutable result object.
   const resolvedColors = { ...mergedColors };
+
   // Existing installations retain the former default in saved preferences.
   // Default TP/SL accents follow the app theme; other custom picks stay intact.
   const defaultTradeColors = ['#089981', GDark.trading.profit, GLight.trading.profit];
@@ -327,10 +375,13 @@ export function resolveChartColorsForTheme(
     // UI: Flip default TP/SL line accent between dark-theme blue (`#4597FF`) and light-theme blue (`#1D4ED8`).
     resolvedColors.tradeTpSl = (isDark ? GDark : GLight).trading.profit;
   }
+
   // Select the structural fallback palette matching the current app theme (`isDark`).
   const themeStructuralColors = isDark ? DARK_THEME_CHART_FALLBACKS : LIGHT_THEME_CHART_FALLBACKS;
+
   // Built-in schemes (`green_on_black`, `black_on_white`, `yellow_on_black`) always align their canvas to the app theme.
   const forceThemeStructure = Boolean(chartColorScheme && chartColorScheme !== 'custom');
+
   // Detect when a `'custom'` scheme has a light background in Dark Mode or a dark background in Light Mode.
   const canvasBrightnessMismatchesTheme = chartColorScheme === 'custom' && (
     isDark ? isLightChartColor(mergedColors.background) : isDarkChartColor(mergedColors.background)
@@ -339,8 +390,10 @@ export function resolveChartColorsForTheme(
   // Inspect each structural key (`background`, `foreground`, `grid`, `hollowBody`) and apply theme overrides where appropriate.
   (Object.keys(themeStructuralColors) as Array<keyof StructuralChartColors>).forEach((key) => {
     const normalizedValue = normalizeStructuralChartColor(mergedColors[key]);
+
     // Guard against a near-black grid line becoming invisible on a dark canvas.
     const isInvisibleDarkGrid = key === 'grid' && isDark && isNearBlackChartColor(mergedColors[key]);
+
     // Hollow body is a candle fill, not canvas structure. A deliberate custom
     // pick (any non-preset value) must survive every theme override — only
     // preset/default hollow fills keep auto-following the app theme so hollow
@@ -349,9 +402,11 @@ export function resolveChartColorsForTheme(
       key === 'hollowBody' &&
       chartColorScheme === 'custom' &&
       !BUILTIN_STRUCTURAL_VALUES.hollowBody.has(normalizedValue);
+
     if (isExplicitCustomHollowBody) {
       return;
     }
+
     // Replace with the theme's structural color if using a built-in scheme, if custom canvas brightness conflicts with the app theme,
     // or if an unset scheme uses a built-in/invisible structural color.
     if (
@@ -371,36 +426,50 @@ export function resolveChartColorsForTheme(
 export const DEFAULT_CHART_DISPLAY_SETTINGS: ChartDisplaySettings = {
   // UI: Show the symbol ticker pill at the top-left of the chart.
   showTicker: true,
+
   // O/H/L/C under the symbol picker is part of the primary chart header.
   showOHLC: true,
+
   // UI: Show the floating/docked One-Click BUY / SELL quick trading bar on the chart.
   showQuickTradingButtons: true,
+
   // Bid is shown by default; the independent Ask guide is opt-in.
   showLivePriceLine: true,
+
   // Legacy keys kept for persisted preference migration only.
   showBidPriceLine: true,
+
   // UI: Hide the secondary red Ask horizontal price line by default until enabled in Chart Settings.
   showAskPriceLine: false,
+
   // true = show the colored axis label (box) for the last-close price on the
   // right price scale. This is standard in all professional trading apps
   // (MT5, TradingView, Dhan). Note: this no longer controls priceLineVisible
   // on the series - the live price line is the only horizontal line on the
   // chart canvas.
   showLastPriceLine: true,
+
   // UI: Render vertical and horizontal background grid lines on the chart canvas.
   showGrid: true,
+
   // UI: Render vertical dashed session/period boundary lines on the chart canvas.
   periodSeparators: true,
+
   // UI: Render tick-volume histogram bars at the bottom of the chart when the volume pane is enabled.
   showTickVolumes: true,
+
   // UI: Hide real exchange volume histogram by default (most FX symbols use tick volume).
   showRealVolumes: false,
+
   // UI: Hide text descriptions next to drawn chart objects unless turned on.
   showObjectDescriptions: false,
+
   // UI: Show horizontal open-position and pending-order entry/SL/TP level lines on the chart.
   showTradeLevels: true,
+
   // UI: Show historical deal entry/exit markers on the chart canvas.
   showTradeHistory: true,
+
   // Off by default — hold-and-drag repositioning of the symbol/OHLC header is
   // an opt-in from the chart's 3-dot menu.
   movableSymbolHeader: false,

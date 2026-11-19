@@ -24,11 +24,13 @@ import {
 // Links (refs) the parent gives us: the chart object, the price series (to turn a price into a
 // screen height) and the HTML box that holds the chart.
 type ChartRef = Readonly<{ current: IChartApi | null }>;
+
 type SeriesRef = Readonly<{
   current: null | {
     priceToCoordinate?: (price: number) => number | null;
   };
 }>;
+
 type ContainerRef = Readonly<{ current: HTMLDivElement | null }>;
 
 // The newest candle: when it opened and its open and close prices.
@@ -87,8 +89,10 @@ export const ChartCandleCountdownBadge = React.memo(function ChartCandleCountdow
   const badgeRef = useRef<HTMLDivElement | null>(null);
   const priceRef = useRef<HTMLSpanElement | null>(null);
   const countdownRef = useRef<HTMLSpanElement | null>(null);
+
   // Holds the refresh function made inside the effect below, so the second effect can call it.
   const refreshRef = useRef<(() => void) | null>(null);
+
   // The latest prop values. They are copied in on every redraw (just below), so the timer does not
   // need to restart when a prop changes.
   const livePropsRef = useRef<LiveProps>({
@@ -100,6 +104,7 @@ export const ChartCandleCountdownBadge = React.memo(function ChartCandleCountdow
     upColor,
     visible,
   });
+
   livePropsRef.current = {
     active,
     candle,
@@ -138,8 +143,10 @@ export const ChartCandleCountdownBadge = React.memo(function ChartCandleCountdow
     // The parent can replace the chart object, so we check each time.
     const ensureVisibleRangeSubscription = () => {
       const nextChart = chartRef.current;
+
       // Already listening to this chart: nothing to do.
       if (nextChart === subscribedChart) return;
+
       // Stop listening to the old chart first.
       if (subscribedChart) {
         try {
@@ -148,7 +155,9 @@ export const ChartCandleCountdownBadge = React.memo(function ChartCandleCountdow
           // The prior chart may already have been disposed.
         }
       }
+
       subscribedChart = nextChart;
+
       // Start listening to the new chart. If that fails, remember that we listen to nothing.
       if (subscribedChart) {
         try {
@@ -197,6 +206,7 @@ export const ChartCandleCountdownBadge = React.memo(function ChartCandleCountdow
 
       // Screen height (in pixels) of the last price on the chart.
       const coordinate = series.priceToCoordinate(currentCandle.close);
+
       // The price is outside what the chart can place (for example scrolled far away): hide the
       // badge.
       if (typeof coordinate !== 'number' || !Number.isFinite(coordinate)) {
@@ -210,13 +220,16 @@ export const ChartCandleCountdownBadge = React.memo(function ChartCandleCountdow
         candleOpenTime: currentCandle.time,
         timeframe: current.timeframe,
       });
+
       const countdownLabel = formatChartCandleCountdown(remainingSeconds, current.timeframe);
+
       // With a countdown the badge has two rows (price + time), without it one taller row.
       const hasCountdown = countdownLabel !== null;
       const priceRowHeight = hasCountdown ? PRICE_ROW_HEIGHT : SINGLE_ROW_HEIGHT;
       const badgeHeight = hasCountdown
         ? PRICE_ROW_HEIGHT + COUNTDOWN_ROW_HEIGHT
         : SINGLE_ROW_HEIGHT;
+
       // Work out how far the chart's right edge is from the right edge of the badge's parent box,
       // so the badge sits exactly on the price scale.
       const chartRoot = container.firstElementChild as HTMLElement | null;
@@ -227,12 +240,15 @@ export const ChartCandleCountdownBadge = React.memo(function ChartCandleCountdow
         0,
         Math.round(parentWidth - (container.offsetLeft + renderedChartWidth)),
       );
+
       // Width of the right price scale, so the badge is as wide as the scale (at least the minimum
       // width).
       const scale = chart.priceScale('right') as unknown as { width?: () => number };
       const scaleWidth = typeof scale.width === 'function' ? scale.width() : BADGE_MIN_WIDTH;
+
       // Green when the candle is up (close at or above open), red when it is down.
       const color = currentCandle.close >= currentCandle.open ? current.upColor : current.downColor;
+
       // Keep the number of digits between 0 and 10.
       const safeDecimals = Math.max(0, Math.min(10, Math.floor(current.displayDecimals)));
 
@@ -244,10 +260,12 @@ export const ChartCandleCountdownBadge = React.memo(function ChartCandleCountdow
       badge.style.width = `${Math.max(BADGE_MIN_WIDTH, Math.round(scaleWidth || 0))}px`;
       badge.style.height = `${badgeHeight}px`;
       badge.style.background = color;
+
       // Write the price text with the right number of digits.
       priceNode.style.height = `${priceRowHeight}px`;
       priceNode.style.lineHeight = `${priceRowHeight}px`;
       priceNode.textContent = currentCandle.close.toFixed(safeDecimals);
+
       // Write the time left, or hide that row. Long labels (with days) use a smaller font.
       countdownNode.style.display = hasCountdown ? 'block' : 'none';
       countdownNode.textContent = countdownLabel ?? '';
@@ -258,6 +276,7 @@ export const ChartCandleCountdownBadge = React.memo(function ChartCandleCountdow
     // with the real time. Each run refreshes and plans the next one.
     const scheduleNextSecond = () => {
       if (disposed) return;
+
       // Wait until the next full second plus a small margin, never less than 50 ms.
       const delay = Math.max(50, 1_000 - (Date.now() % 1_000) + 16);
       timerHandle = setTimeout(() => {
@@ -269,6 +288,7 @@ export const ChartCandleCountdownBadge = React.memo(function ChartCandleCountdow
 
     // Make the refresh function available to the second effect.
     refreshRef.current = refresh;
+
     // Refresh when the user drags, swipes or scrolls the mouse wheel over the chart, and when the
     // chart box changes size. Passive listeners never block scrolling.
     const container = chartContainerRef.current;
@@ -281,6 +301,7 @@ export const ChartCandleCountdownBadge = React.memo(function ChartCandleCountdow
         resizeObserver.observe(container);
       }
     }
+
     // Draw the badge once right away, then start the one-second timer.
     refresh();
     scheduleNextSecond();
@@ -298,6 +319,7 @@ export const ChartCandleCountdownBadge = React.memo(function ChartCandleCountdow
         container.removeEventListener('touchmove', scheduleRefreshFrame);
         container.removeEventListener('wheel', scheduleRefreshFrame);
       }
+
       if (subscribedChart) {
         try {
           subscribedChart.timeScale().unsubscribeVisibleLogicalRangeChange(scheduleRefreshFrame);
@@ -342,6 +364,7 @@ export const ChartCandleCountdownBadge = React.memo(function ChartCandleCountdow
     >
       {/* First row: the price text. */}
       <span ref={priceRef} style={{ display: 'block', fontSize: 12 }} />
+
       {/* Second row: the countdown text. */}
       <span
         ref={countdownRef}

@@ -34,6 +34,7 @@ import {
   resolveCandlesWsUrl,
   resolveCandleWsTimeframe,
 } from './candlesSocketProtocol';
+
 // The helper that cleans one live candle from the server (tested at the end).
 import { normalizeLiveCandle } from '../normalization/candleNormalizer';
 
@@ -41,11 +42,13 @@ import { normalizeLiveCandle } from '../normalization/candleNormalizer';
 test('resolveCandlesWsUrl accepts only an exact validated trading websocket', () => {
   // No address at all -> not allowed.
   assert.equal(resolveCandlesWsUrl(undefined), '');
+
   // A clean secure address on an approved host -> given back unchanged.
   assert.equal(
     resolveCandlesWsUrl('wss://services.alpha-broker.com/ws/v2'),
     'wss://services.alpha-broker.com/ws/v2',
   );
+
   // The same address with a query part (a token) -> not allowed. The stored
   // base address must never carry a token; the broker API adds it later.
   assert.equal(resolveCandlesWsUrl('wss://services.alpha-broker.com/ws/v2?token=redacted'), '');
@@ -56,8 +59,10 @@ test('resolveCandlesWsUrl accepts only an exact validated trading websocket', ()
 test('resolveCandlesWsUrl rejects cleartext, raw-IP, and REST origins without synthesis', () => {
   // Not encrypted (plain ws) -> not allowed.
   assert.equal(resolveCandlesWsUrl('ws://services.alpha-broker.com/ws/v2'), '');
+
   // A raw IP number instead of a host name -> not allowed.
   assert.equal(resolveCandlesWsUrl('wss://69.197.178.27/ws/v2'), '');
+
   // A web (https) REST address instead of a socket address -> not allowed.
   assert.equal(resolveCandlesWsUrl('https://services.alpha-broker.com/api/v2'), '');
 });
@@ -70,6 +75,7 @@ test('resolveCandleWsTimeframe maps app timeframes to backend live-channel token
   assert.equal(resolveCandleWsTimeframe('M5'), '5m');
   assert.equal(resolveCandleWsTimeframe('H1'), '1h');
   assert.equal(resolveCandleWsTimeframe('MN'), '1M');
+
   // Three minutes, two hours and nonsense are not supported -> null.
   assert.equal(resolveCandleWsTimeframe('M3'), null);
   assert.equal(resolveCandleWsTimeframe('H2'), null);
@@ -81,6 +87,7 @@ test('resolveCandleWsTimeframe maps app timeframes to backend live-channel token
 test('createCandleChannel preserves exact broker symbols and uses backend websocket timeframe tokens', () => {
   // A symbol with a dot suffix keeps the suffix.
   assert.equal(createCandleChannel('EURUSD.c', 'M1'), 'candles.EURUSD.C.1m');
+
   // A symbol with a letter suffix keeps the letter.
   assert.equal(createCandleChannel('XAUUSDm', 'H1'), 'candles.XAUUSDM.1h');
 });
@@ -106,6 +113,7 @@ test('getCandlePayloadItems unwraps v2 snapshot and update payloads', () => {
       ],
     },
   };
+
   // Layout 2, an update: a data object holding one candle field.
   const update = {
     channel: 'candles.EURUSD.1m',
@@ -113,6 +121,7 @@ test('getCandlePayloadItems unwraps v2 snapshot and update payloads', () => {
       candle: { time: 1777431600, open: 1.17074, high: 1.1708, low: 1.1707, close: 1.17078, volume: 5 },
     },
   };
+
   // Layout 3, a direct update: the data object IS the candle.
   const directUpdate = {
     channel: 'candles.EURUSD.1m',
@@ -132,8 +141,10 @@ test('getCandlePayloadItems unwraps v2 snapshot and update payloads', () => {
 
   // The snapshot gives both candles.
   assert.equal(getCandlePayloadItems(snapshot).length, 2);
+
   // The update gives a list with its one candle.
   assert.deepEqual(getCandlePayloadItems(update), [update.data.candle]);
+
   // The direct update gives a list with the data object itself.
   assert.deepEqual(getCandlePayloadItems(directUpdate), [directUpdate.data]);
 });
@@ -160,13 +171,17 @@ test('normalizeLiveCandle keeps candle bucket time separate from backend server_
 
   // A candle came out.
   assert.ok(candle);
+
   // The start time is 11:30:00 in Unix seconds.
   assert.equal(candle.time, 1782819000);
+
   // The update time is 11:30:12 in Unix seconds (the half second is dropped).
   assert.equal(candle.updateTime, 1782819012);
+
   // The symbol is kept and the timeframe is in the app spelling.
   assert.equal(candle.symbol, 'XAUUSD');
   assert.equal(candle.timeframe, 'M1');
+
   // The candle is still growing (not closed).
   assert.equal(candle.closed, false);
 });
@@ -191,9 +206,11 @@ test('normalizeLiveCandle maps bridge tf and keeps server candle time as Unix se
   // A candle came out with the app timeframe spelling.
   assert.ok(candle);
   assert.equal(candle.timeframe, 'M1');
+
   // The time is still in seconds (not turned into milliseconds).
   assert.equal(candle.time, 1_777_431_660);
   assert.equal(candle.time * 1000, 1_777_431_660_000);
+
   // The candle is still growing (not closed).
   assert.equal(candle.closed, false);
 });

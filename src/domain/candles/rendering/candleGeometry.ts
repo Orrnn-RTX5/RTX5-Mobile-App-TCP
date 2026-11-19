@@ -81,9 +81,11 @@ export const getOptimalCandlestickBodyWidth = (barSpacing: number, pixelRatio: n
     (barSpacingReducingCoeff *
       Math.atan(Math.max(barSpacingSpecialCaseTo, barSpacing) - barSpacingSpecialCaseTo)) /
       (Math.PI * 0.5);
+
   const requestedWidth = Math.floor(barSpacing * coeff * pixelRatio);
   const scaledBarSpacing = Math.floor(barSpacing * pixelRatio);
   const optimalWidth = Math.min(requestedWidth, scaledBarSpacing);
+
   return Math.max(Math.floor(pixelRatio), optimalWidth);
 };
 
@@ -148,6 +150,7 @@ export const createCenteredSpan = (
   if ((nextWidth % 2 === 1) !== requiresOddWidth) {
     nextWidth = Math.max(0, nextWidth - 1);
   }
+
   let span = createCenteredSpanAtWidth(center, nextWidth);
 
   while (span.left < minAllowedLeft && nextWidth > minCenteredWidth) {
@@ -214,10 +217,13 @@ export const createCandleGeometry = ({
 export type CandleWickRects = {
   /** Top Y of the upper-wick rect; draw height `upperHeight` downward from here. */
   upperWickTop: number;
+
   /** Upper-wick rect height in px. 0 ⇒ no upper wick to draw. */
   upperHeight: number;
+
   /** Top Y of the lower-wick rect (one px below the body bottom). */
   lowerWickTop: number;
+
   /** Lower-wick rect height in px. 0 ⇒ no lower wick to draw. */
   lowerHeight: number;
 };
@@ -227,12 +233,16 @@ export type CandleWickRectsInput = {
   high: number;
   low: number;
   close: number;
+
   /** Rounded Y of the body top (the higher-priced of open/close). */
   bodyTop: number;
+
   /** Rounded Y of the body bottom (the lower-priced of open/close). */
   bodyBottom: number;
+
   /** Rounded Y of the high price. */
   wickTop: number;
+
   /** Rounded Y of the low price. */
   wickBottom: number;
 };
@@ -274,12 +284,14 @@ export const computeCandleWickRects = ({
     // Real wick that rounded onto the body edge — pull it 1px clear so it shows.
     upperWickTop = bodyTop - 1;
   }
+
   const upperHeight = hasUpperWick ? Math.max(0, bodyTop - upperWickTop) : 0;
 
   let lowerWickBottom = wickBottom;
   if (hasLowerWick && lowerWickBottom <= bodyBottom) {
     lowerWickBottom = bodyBottom + 1;
   }
+
   const lowerHeight = hasLowerWick ? Math.max(0, lowerWickBottom - bodyBottom) : 0;
 
   return {
@@ -336,6 +348,7 @@ const createCenteredSpanAtWidth = (center: number, width: number): CandleSpan =>
       width: 0,
     };
   }
+
   const left = Math.round(center - normalizedWidth / 2);
 
   return {

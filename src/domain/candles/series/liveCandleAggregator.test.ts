@@ -103,6 +103,7 @@ test('closing backend snapshot accepts broker OHLC verbatim', () => {
     volume: 28,
     closed: true,
   };
+
   const result = applyLiveCandleToCandleMap(candleMap, closingSnapshot, TIMEFRAME, {
     historyCutoffTime: BUCKET - 60,
   });
@@ -205,6 +206,7 @@ test('quote tick burst preserves every OHLC and volume contribution before rende
       TIMEFRAME,
       { historyCutoffTime: BUCKET - 60 },
     );
+
     assert.equal(result.ignored, false);
   }
 
@@ -240,6 +242,7 @@ test('first real flat no-volume quote opens the next bucket for every supported 
       timeframe,
       { historyCutoffTime: bucket - 1 },
     );
+
     const nextBucket = getExpectedNextCandleTime(bucket, timeframe);
     const boundaryQuote = applyQuoteTickExtensionToCandleMap(
       candleMap,
@@ -312,6 +315,7 @@ test('identical same-bucket tick without explicit volume leaves candle values un
     TIMEFRAME,
     { historyCutoffTime: BUCKET - 60 },
   );
+
   const beforeHeartbeat = { ...candleMap.get(BUCKET) };
 
   const heartbeat = applyQuoteTickExtensionToCandleMap(
@@ -332,6 +336,7 @@ test('identical same-bucket tick without explicit volume leaves candle values un
     close: 4175.6,
     volume: 0,
   });
+
   assert.deepEqual(
     {
       open: candleMap.get(BUCKET)?.open,
@@ -380,6 +385,7 @@ test('quote tick high/low span expands candle wicks beyond close-only line', () 
     TIMEFRAME,
     { historyCutoffTime: BUCKET - 60 },
   );
+
   const second = applyQuoteTickExtensionToCandleMap(
     candleMap,
     { price: 1.1002, high: 1.1010, low: 1.0990, time: BUCKET + 2, volume: 1 },

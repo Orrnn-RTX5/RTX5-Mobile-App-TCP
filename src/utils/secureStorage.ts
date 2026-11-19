@@ -19,6 +19,7 @@
 
 // Import Expo SecureStore API for hardware-backed iOS Keychain and Android Keystore storage.
 import * as SecureStore from 'expo-secure-store';
+
 // Import Platform from React Native to detect iOS vs. Android vs. web.
 import { Platform } from 'react-native';
 
@@ -62,6 +63,7 @@ export const getSecureItemAsync = async (key: string, throwOnError = false): Pro
     if (Platform.OS !== 'web') {
       console.error('[SecureStorage] Failed to read secure item', { key, error });
     }
+
     if (throwOnError) throw error;
     return null;
   }

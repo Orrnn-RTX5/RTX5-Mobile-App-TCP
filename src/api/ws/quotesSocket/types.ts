@@ -47,6 +47,7 @@ import type { QuoteTickEvent } from '../quoteTickNormalizer';
 // A listener that wants the updates of ONE symbol only.
 // Example: a row on the Quotes screen that shows EURUSD.
 export type SymbolTickListener = (tick: QuoteTickEvent) => void;
+
 // A listener that wants the updates of EVERY symbol.
 // Example: code that watches the whole feed.
 export type GlobalTickListener = (tick: QuoteTickEvent) => void;

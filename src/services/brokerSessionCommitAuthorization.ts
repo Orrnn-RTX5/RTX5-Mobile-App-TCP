@@ -20,6 +20,7 @@
 export type BrokerSessionCommitAuthorization = Readonly<{
   // Monotonically increasing identifier for this attempt.
   attemptId: number;
+
   // Active broker session epoch captured when the user initiated the attempt.
   startingSessionEpoch: number;
 }>;
@@ -37,6 +38,7 @@ export class StaleBrokerSessionCommitError extends Error {
 
 // Monotonically increasing sequence counter for issued and consumed tickets.
 let authorizationSequence = 0;
+
 // Identifier of the single currently valid ticket (`0` before any ticket is issued).
 let activeAuthorizationId = 0;
 
@@ -51,6 +53,7 @@ export const issueBrokerSessionCommitAuthorization = (
   // Advance the sequence and set the new value as the sole active `attemptId`.
   authorizationSequence += 1;
   activeAuthorizationId = authorizationSequence;
+
   // Return the frozen authorization ticket bound to `startingSessionEpoch`.
   return Object.freeze({
     attemptId: activeAuthorizationId,
@@ -66,6 +69,7 @@ export const cancelBrokerSessionCommitAuthorization = (
   if (!authorization || authorization.attemptId !== activeAuthorizationId) {
     return;
   }
+
   // Advance `activeAuthorizationId` past `authorization.attemptId` so the cancelled ticket can never be consumed.
   authorizationSequence += 1;
   activeAuthorizationId = authorizationSequence;

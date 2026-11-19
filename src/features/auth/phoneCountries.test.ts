@@ -10,6 +10,7 @@ const actions = PHONE_COUNTRIES.map(country => ({
   subtitle: phoneCountrySearchDetails(country),
   countrySearch: { names: [country.name], isoCode: country.code, callingCodes: country.dialCodes },
 }));
+
 const search = (query: string) => filterActionSheetActions(actions, query, value => value).map(action => action.country.code);
 
 test('the offline catalog covers all ISO countries and additional dialing regions with flags and valid prefixes', () => {
@@ -22,6 +23,7 @@ test('the offline catalog covers all ISO countries and additional dialing region
     assert.ok([...country.flag].every(letter => letter.codePointAt(0)! >= 0x1F1E6 && letter.codePointAt(0)! <= 0x1F1FF));
     assert.ok(country.dialCodes.every(code => /^\+[1-9]\d{0,6}$/.test(code)));
   }
+
   assert.equal(DEFAULT_PHONE_COUNTRY.code, 'US');
   assert.equal(DEFAULT_PHONE_COUNTRY.flag, '🇺🇸');
   assert.deepEqual(DEFAULT_PHONE_COUNTRY.dialCodes, ['+1']);
@@ -54,6 +56,7 @@ test('ind excludes Argentina and numeric searches include every matching prefix'
     const digits = query.replace(/\D/g, '');
     assert.deepEqual(search(query), PHONE_COUNTRIES.filter(country => country.dialCodes.some(code => query.trim().startsWith('+') ? code.slice(1).startsWith(digits) : code.includes(digits))).map(country => country.code));
   }
+
   assert.ok(search('29').includes('ER'));
   assert.ok(search(' IN ').includes('IN'));
 });

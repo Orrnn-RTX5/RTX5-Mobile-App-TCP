@@ -18,34 +18,43 @@
 
 // Import the Journal route cache key and loader function.
 import { JOURNAL_ROUTE_CACHE_KEY, loadJournalScreenRoute } from '../features/settings/JournalScreen/deferredRoute';
+
 // Import the Register screen preloader.
 import { preloadRegisterScreen } from '../features/settings/registerScreenPreload';
+
 // Import the Accounts screen cache key and loader function.
 import {
   ACCOUNTS_ROUTE_MODULE_CACHE_KEY,
   loadAccountsScreenRoute,
 } from '../features/settings/accountsScreenPreload';
+
 // Import the Brokers directory screen cache key and loader function.
 import {
   BROKERS_ROUTE_MODULE_CACHE_KEY,
   loadBrokersScreenRoute,
 } from '../features/settings/BrokersScreen/brokersScreenPreload';
+
 // Import the Broker Detail login screen cache key and loader function.
 import {
   BROKER_DETAIL_ROUTE_MODULE_CACHE_KEY,
   loadBrokerDetailScreenRoute,
 } from '../features/settings/brokerDetailScreenPreload';
+
 // Import the shared deferred route module cache preloader.
 import { preloadDeferredRouteModule } from '../ui/components/DeferredRouteMount';
+
 // Import the idle scheduler so module preloading yields to animations and touch events.
 import { scheduleIdleWork } from './startupScheduler';
 
 // Delay before warming the first Settings destination module (0ms -> next idle slot).
 const SETTINGS_ROUTE_MODULE_WARMUP_INITIAL_DELAY_MS = 0;
+
 // Delay between warming consecutive Settings destination modules (12ms).
 const SETTINGS_ROUTE_MODULE_WARMUP_BATCH_DELAY_MS = 12;
+
 // Maximum idle timeout for the first warmup step (350ms).
 const SETTINGS_ROUTE_MODULE_WARMUP_INITIAL_TIMEOUT_MS = 350;
+
 // Maximum idle timeout for each subsequent warmup step (500ms).
 const SETTINGS_ROUTE_MODULE_WARMUP_BATCH_TIMEOUT_MS = 500;
 
@@ -99,6 +108,7 @@ export function warmSettingsRouteModules() {
         delayMs: SETTINGS_ROUTE_MODULE_WARMUP_BATCH_DELAY_MS,
         timeoutMs: SETTINGS_ROUTE_MODULE_WARMUP_BATCH_TIMEOUT_MS,
       });
+
       cancelScheduledWork.push(cancel);
     }
   };
@@ -108,6 +118,7 @@ export function warmSettingsRouteModules() {
     delayMs: SETTINGS_ROUTE_MODULE_WARMUP_INITIAL_DELAY_MS,
     timeoutMs: SETTINGS_ROUTE_MODULE_WARMUP_INITIAL_TIMEOUT_MS,
   });
+
   cancelScheduledWork.push(cancelInitialWarmup);
 
   // Return a cleanup callback that cancels any pending idle timers and resets the start flag if incomplete.
@@ -116,6 +127,7 @@ export function warmSettingsRouteModules() {
     if (cursor < SETTINGS_ROUTE_MODULE_LOADERS.length) {
       settingsRouteWarmupStarted = false;
     }
+
     cancelScheduledWork.forEach((cancel) => cancel());
     cancelScheduledWork.length = 0;
   };

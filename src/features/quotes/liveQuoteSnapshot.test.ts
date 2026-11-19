@@ -44,6 +44,7 @@ test('a websocket tick replaces REST non-tradable provenance instead of carrying
     tradable: false,
     degraded: true,
   });
+
   const next = applyLiveQuoteTickToSnapshot('EURUSD', previous, {
     symbol: 'EURUSD',
     bid: 1.1001,
@@ -71,6 +72,7 @@ test('live quote snapshots use only backend change percent, including explicit z
     timestamp: 1_777_410_001,
     receivedAt: 1_777_410_001_000,
   }, 1);
+
   const zero = applyLiveQuoteTickToSnapshot('GBPUSD', undefined, {
     symbol: 'GBPUSD',
     bid: 1.25,
@@ -80,6 +82,7 @@ test('live quote snapshots use only backend change percent, including explicit z
     timestamp: 1_777_410_002,
     receivedAt: 1_777_410_002_000,
   }, 2);
+
   const missing = applyLiveQuoteTickToSnapshot('XAUUSD', undefined, {
     symbol: 'XAUUSD',
     bid: 105,
@@ -100,12 +103,14 @@ test('missing or invalid backend daily change never falls back to previous close
   const previous = buildInitialLiveQuoteSnapshot('XAUUSD', {
     bid: 100, ask: 100.1, open: 90, changePct: 42,
   });
+
   for (const changePct of [undefined, NaN, Infinity, -Infinity]) {
     const next = applyLiveQuoteTickToSnapshot('XAUUSD', previous, {
       symbol: 'XAUUSD', bid: 105, ask: 105.1,
       previousClose: 100, dailyOpen: 95, open: 90, changePct,
       receivedAt: 1_777_410_001_000, timestamp: 1_777_410_001_000,
     }, 1);
+
     assert.ok(next);
     assert.equal(next.changePct, undefined);
     assert.equal(next.bid, 105);
@@ -184,6 +189,7 @@ test('applyLiveQuoteTickToSnapshot tracks previous bid ask on real price movemen
     },
     1,
   );
+
   // A second tick with different prices.
   const moved = applyLiveQuoteTickToSnapshot(
     'GBPUSD.c',
@@ -218,6 +224,7 @@ test('applyLiveQuoteTickToSnapshot tracks previous bid ask on real price movemen
     },
     3,
   );
+
   assert.equal(differentBrokerInstrument, moved);
 });
 
@@ -238,6 +245,7 @@ test('applyLiveQuoteTickToSnapshot derives spread from displayed bid ask instead
     },
     1,
   );
+
   const xauusd = applyLiveQuoteTickToSnapshot(
     'XAUUSD',
     undefined,

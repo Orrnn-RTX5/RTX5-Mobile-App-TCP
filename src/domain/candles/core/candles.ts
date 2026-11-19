@@ -13,6 +13,7 @@ import {
   normalizeHistoryCandles,
   normalizeLiveCandle,
 } from '../normalization/candleNormalizer';
+
 // Import map-based candle series merging and deduplicating sort utilities.
 import {
   createCandleMap,
@@ -22,6 +23,7 @@ import {
   mergeHistoryAndLiveMaps,
   sortAndDedupeCandles as canonicalSortAndDedupeCandles,
 } from '../series/candleSeriesMerger';
+
 // Import geometric candle validators and development diagnostic loggers.
 import {
   type CandleValidationContext,
@@ -29,6 +31,7 @@ import {
   validateCandle,
   validateCandles,
 } from './candleValidator';
+
 // Import timeframe constants, alias normalizers, and UTC bucket boundary calculators.
 import {
   CANDLE_HISTORY_TIMEFRAMES,
@@ -51,12 +54,14 @@ import {
   toRestCandleTf,
   SUPPORTED_TIMEFRAMES,
 } from './timeframeUtils';
+
 // Import the canonical `Candle` type.
 import type { Candle } from './candleTypes';
 
 // Re-export core types and timeframe/validation utilities for downstream candle domain consumers.
 export type { Candle } from './candleTypes';
 export type { CandleValidationContext } from './candleValidator';
+
 export {
   CANDLE_HISTORY_TIMEFRAMES,
   BRIDGE_CANDLE_TIMEFRAMES,
@@ -82,18 +87,24 @@ export {
 
 // Maximum number of candles retained in a single merged series in memory (2,500 bars).
 export const MAX_CANDLE_SERIES_LENGTH = 2_500;
+
 // Default limit requested when fetching a full candle history series (2,500 bars).
 export const DEFAULT_CANDLE_HISTORY_LIMIT = MAX_CANDLE_SERIES_LENGTH;
+
 // Minimum number of valid candles required to consider a cached series trustworthy for cold bootstrap (8 bars).
 export const MIN_TRUSTED_BOOTSTRAP_CANDLE_COUNT = 8;
+
 // Keep enough chart contexts in the authenticated runtime cache for a normal
 // multi-symbol browsing session. The smaller persisted cap below remains
 // intentionally separate so this does not increase AsyncStorage usage.
 export const MAX_CANDLE_CACHE_ENTRIES = 24;
+
 // Maximum number of `Symbol.Timeframe` series persisted to AsyncStorage per session (8 entries).
 export const MAX_PERSISTED_CANDLE_CACHE_ENTRIES = 8;
+
 // Garbage-collection TTL in milliseconds for inactive TanStack Query candle history entries (60 seconds).
 export const CANDLE_HISTORY_QUERY_GC_MS = 60_000;
+
 // Number of daily (`D1`) candles fetched when computing daily change / high / low summaries (2 bars: yesterday + today).
 export const LATEST_DAILY_CANDLE_HISTORY_LIMIT = 2;
 
@@ -117,6 +128,7 @@ export type CandleStreamEvent =
 export type NormalizedIncomingCandle = {
   // The validated and normalized `Candle` object.
   candle: Candle;
+
   // True if the raw payload explicitly included finite `high` AND `low` numbers (rather than synthesized from open/close).
   hasExplicitHighLow: boolean;
 };
@@ -141,6 +153,7 @@ export const normalizeTimestampToBucket = (
 ): number | null => {
   // Convert the raw value (seconds, ms, us, ns, ISO string, or Date) to Unix seconds.
   const timestamp = normalizeTimestampToSeconds(value);
+
   // Snap the resulting Unix seconds to the start of the `timeframe` bucket, or return `null` if invalid.
   return timestamp === null ? null : alignTimeToBucket(timestamp, timeframe);
 };
@@ -159,6 +172,7 @@ export const isBucketAlignedCandle = (candle: Pick<Candle, 'time'>, timeframe: s
 
   // Normalize the timeframe string to a canonical `Timeframe`.
   const normalizedTimeframe = normalizeTimeframe(timeframe);
+
   // Daily, Weekly, and Monthly bars from broker servers may use broker session-open offsets, so accept their timestamps as aligned.
   if (normalizedTimeframe === 'D1' || normalizedTimeframe === 'W1' || normalizedTimeframe === 'MN') {
     return true;
@@ -186,9 +200,11 @@ export const parseIncomingCandlePayload = (
   const record = input && typeof input === 'object' && !Array.isArray(input)
     ? (input as Record<string, unknown>)
     : {};
+
   const nested = record.candle && typeof record.candle === 'object' && !Array.isArray(record.candle)
     ? (record.candle as Record<string, unknown>)
     : record;
+
   // Determine whether both a finite high key ('high' | 'h' | 'High' | 'H') and a finite low key ('low' | 'l' | 'Low' | 'L') were present.
   const hasExplicitHighLow =
     ['high', 'h', 'High', 'H'].some((key) => Number.isFinite(Number(nested[key]))) &&
@@ -212,6 +228,7 @@ export const dedupeIncomingCandlePayloads = (
       });
     }
   }
+
   // Return deduplicated entries sorted in ascending timestamp order.
   return Array.from(byTime.values()).sort((left, right) => left.candle.time - right.candle.time);
 };
@@ -223,6 +240,7 @@ export const extractIncomingCandlePayloads = (
 ): NormalizedIncomingCandle[] => {
   // Accumulator for parsed incoming candle entries.
   const parsed: NormalizedIncomingCandle[] = [];
+
   // Helper that parses a single candidate item and pushes it if valid.
   const push = (value: unknown) => {
     const entry = parseIncomingCandlePayload(value, timeframe);
@@ -308,9 +326,11 @@ export const hasDetachedShortCandleTail = (
     if (getBucketGapCount(normalized[index].time, normalized[index + 1].time, timeframe) <= 1) {
       continue;
     }
+
     // Report `true` if the number of bars after that multi-bucket gap is `<= maxDetachedTailCandles`.
     return normalized.length - (index + 1) <= maxDetachedTailCandles;
   }
+
   return false;
 };
 
@@ -344,6 +364,7 @@ export const isRecentCandleBootstrapSeed = (
   for (let index = 0; index < maxStalenessBuckets; index += 1) {
     allowed = getExpectedNextCandleTime(allowed, timeframe);
   }
+
   // Series is considered recent if `nowInSeconds` has not passed `allowed`.
   return nowInSeconds <= allowed;
 };
@@ -374,6 +395,7 @@ export const hasExcessiveLivePriceGap = (
   const normalized = sortAndDedupeCandles(candles);
   const last = normalized[normalized.length - 1];
   const incomingTime = normalizeTimestampToBucket(timestamp, timeframe);
+
   // Return `true` when the incoming tick is strictly newer than `last.time` by more than `maxGapCandles` buckets.
   return Boolean(
     last &&
@@ -392,8 +414,10 @@ export const pruneLiveCandlesCoveredByHistory = (
   // Sort and deduplicate both history and live series.
   const history = sortAndDedupeCandles(historyCandles);
   const live = sortAndDedupeCandles(liveCandles);
+
   // Keep only live bars with timestamps strictly greater than the last authoritative history bar.
   const historyLast = history[history.length - 1]?.time;
+
   return historyLast === undefined ? live : live.filter((candle) => candle.time > historyLast);
 };
 
@@ -422,10 +446,12 @@ export const mergeRecentHistoryIntoCandles = (
 ): Candle[] => {
   // Build a timestamp-keyed map from the existing candles.
   const map = createCandleMap(candles);
+
   // Merge each deduplicated recent REST bar into the map as closed history.
   for (const candle of sortAndDedupeCandles(recentHistory)) {
     mergeCandleIntoMap(map, candle, { source: 'history', closed: true, volumeStrategy: 'sum' });
   }
+
   // Materialize the merged map back into a sorted array bounded to `MAX_CANDLE_SERIES_LENGTH`.
   return materializeCandleMap(map, MAX_CANDLE_SERIES_LENGTH);
 };

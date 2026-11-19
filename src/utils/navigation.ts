@@ -18,6 +18,7 @@
 
 // Import the visual-frame scheduler that waits for one painted frame (with a 120ms fallback).
 import { scheduleAfterVisualFrame } from './afterVisualFrame';
+
 // Import the lifecycle handler registrar to cancel pending back actions if the app is backgrounded/blurred.
 import { registerInteractionLifecycleHandler } from './interactionLifecycle';
 
@@ -48,6 +49,7 @@ export function safeRouterBack(router: BackRouter, fallbackHref: any = '/') {
 
 // Holds the cancel function for any currently queued back navigation so rapid taps coalesce.
 let cancelPendingBackNavigation: (() => void) | null = null;
+
 // If the OS suspends interactions (app backgrounded or blurred), cancel any pending back pop.
 registerInteractionLifecycleHandler(phase => {
   if (phase === 'suspend') {
@@ -65,16 +67,20 @@ export function scheduleBackNavigationAfterVisualFrame(action: () => void): () =
   // Multiple taps while the same screen is still visible represent one pop.
   // Keep the latest request and recover if the native frame is interrupted.
   cancelPendingBackNavigation?.();
+
   // Schedule `action` to run right after the next visual frame paints.
   const cancelFrame = scheduleAfterVisualFrame(() => {
     cancelPendingBackNavigation = null;
     action();
   });
+
   // Create a cancellation closure that cancels the frame timer and clears the module pointer.
   const cancel = () => {
     cancelFrame();
     if (cancelPendingBackNavigation === cancel) cancelPendingBackNavigation = null;
   };
+
   cancelPendingBackNavigation = cancel;
+
   return cancel;
 }

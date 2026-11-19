@@ -11,6 +11,7 @@ export function resolveLoginFieldScrollOffset(input: {
   if (!Object.values(input).every(Number.isFinite) || viewportHeight <= 0 || fieldHeight <= 0) {
     return scrollOffset;
   }
+
   const gap = 16;
   const visibleTop = viewportTop + gap;
   const visibleBottom = Math.min(viewportTop + viewportHeight, keyboardTop) - gap;
@@ -19,8 +20,10 @@ export function resolveLoginFieldScrollOffset(input: {
   if (fieldBottom > visibleBottom) {
     return Math.max(0, scrollOffset + fieldBottom - visibleBottom);
   }
+
   if (fieldTop < visibleTop) {
     return Math.max(0, scrollOffset + fieldTop - visibleTop);
   }
+
   return scrollOffset;
 }

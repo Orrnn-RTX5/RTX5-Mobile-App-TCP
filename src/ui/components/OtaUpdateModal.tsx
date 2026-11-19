@@ -16,10 +16,13 @@
 
 // Import `useMemo` to memoize theme-dependent styles.
 import { useMemo } from 'react';
+
 // Import active theme hook and color palette type.
 import { useTheme, type ThemeColors } from '../theme/useTheme';
+
 // Import i18n translation hook for localized modal strings.
 import { useTranslation } from '../../i18n/useTranslation';
+
 // Import core React Native primitives (`Modal`, `Pressable`, `ActivityIndicator`, layout and text views).
 import {
   ActivityIndicator,
@@ -31,8 +34,10 @@ import {
   Text,
   View,
 } from 'react-native';
+
 // Import safe-area provider and view so the modal dialog respects hardware notches inside its own Modal window.
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+
 // Import the controller state/callbacks contract from the OTA update manager.
 import type { OtaUpdatePromptController } from '../../utils/otaUpdates';
 
@@ -47,31 +52,43 @@ type OtaUpdateModalProps = OtaUpdatePromptController;
 export function OtaUpdateModal({
   // Whether the OTA update prompt modal should be displayed on screen.
   visible,
+
   // Current stage of the OTA update lifecycle (`'available' | 'downloading' | 'restarting' | 'error'`).
   status,
+
   // Download/install completion percentage (`0` to `100`).
   progressPercent,
+
   // Optional error message string when `status === 'error'`.
   errorMessage,
+
   // Callback to start downloading and installing the OTA update.
   onInstall,
+
   // Callback to retry downloading after an error.
   onRetry,
+
   // Callback to dismiss/defer the prompt ("Later").
   onDismiss,
 }: OtaUpdateModalProps) {
   // Subscribe to theme updates only while the modal is visible on screen.
   const T = useTheme({ active: visible });
+
   // Access the localization translator function `t`.
   const { t } = useTranslation();
+
   // Rebuild the modal stylesheet only when the active theme palette changes.
   const styles = useMemo(() => makeStyles(T), [T]);
+
   // True while the update bundle is actively downloading or restarting the app (disables dismissal and buttons).
   const isInstalling = status === 'downloading' || status === 'restarting';
+
   // Show the progress bar and spinner section whenever installation is in progress.
   const showProgress = isInstalling;
+
   // Choose the primary CTA button label based on whether the previous attempt failed.
   const buttonText = t(status === 'error' ? 'Retry install' : 'Install latest version');
+
   // Bind the primary CTA button to `onRetry` on error or `onInstall` otherwise.
   const handlePress = status === 'error' ? onRetry : onInstall;
 
@@ -83,18 +100,25 @@ export function OtaUpdateModal({
   // Render the hardware-accelerated full-screen modal overlay containing the update card.
   return (
     <Modal
+
       // Control native modal visibility.
       visible={visible}
+
       // Render over a translucent dark backdrop so the underlying screen is dimmed.
       transparent
+
       // Allow Android hardware back button to dismiss the modal only when an install is not actively running.
       onRequestClose={() => { if (!isInstalling) onDismiss(); }}
+
       // Smoothly fade the modal backdrop and card in/out.
       animationType="fade"
+
       // Extend the dimmed backdrop behind the Android status bar.
       statusBarTranslucent
+
       // Keep the underlying view hierarchy mounted beneath the full-screen modal on iOS.
       presentationStyle="overFullScreen"
+
       // Keep above any crashed error UI / absolute overlays.
       hardwareAccelerated
     >
@@ -110,6 +134,7 @@ export function OtaUpdateModal({
           <Text style={styles.title}>
             {t(status === 'error' ? 'Update failed' : 'Update available')}
           </Text>
+
           {/* Descriptive body copy or specific error explanation */}
           <Text style={styles.message}>
             {status === 'error'
@@ -127,10 +152,12 @@ export function OtaUpdateModal({
                 </Text>
                 <Text style={styles.progressValue}>{progressPercent}%</Text>
               </View>
+
               {/* Horizontal progress bar track and accent-colored fill bar */}
               <View style={styles.progressTrack} accessible accessibilityRole="progressbar" accessibilityLabel={t('Installing update')} accessibilityValue={{ min: 0, max: 100, now: progressPercent }}>
                 <View style={[styles.progressFill, { width: `${progressPercent}%` }]} />
               </View>
+
               {/* Indeterminate activity spinner below the progress bar */}
               <ActivityIndicator color={T.accent} />
             </View>
@@ -143,6 +170,7 @@ export function OtaUpdateModal({
             disabled={isInstalling}
             onPress={handlePress}
             hitSlop={16}
+
             // Large min hit target — users reported the install control was untappable.
             style={({ pressed }) => [
               styles.button,
@@ -154,6 +182,7 @@ export function OtaUpdateModal({
               {isInstalling ? t('Installing...') : buttonText}
             </Text>
           </Pressable>
+
           {/* Secondary "Later" dismissal button, hidden once download/installation has started */}
           {!isInstalling ? (
             <Pressable accessibilityRole="button" accessibilityLabel={t('Later')} onPress={onDismiss} style={styles.laterButton}>
@@ -175,8 +204,10 @@ const makeStyles = (T: ThemeColors) => StyleSheet.create({
     flex: 1,
     backgroundColor: 'rgba(0, 0, 0, 0.78)',
   },
+
   // Flex-fill scroll container.
   scroll: { flex: 1, minHeight: 0 },
+
   // Center the dialog panel vertically and horizontally with 16px outer margin.
   content: {
     flexGrow: 1,
@@ -184,6 +215,7 @@ const makeStyles = (T: ThemeColors) => StyleSheet.create({
     justifyContent: 'center',
     padding: 16,
   },
+
   // Dialog card surface (max 360px wide, elevated glass surface with subtle border).
   panel: {
     width: '100%',
@@ -196,12 +228,14 @@ const makeStyles = (T: ThemeColors) => StyleSheet.create({
     elevation: 24,
     zIndex: 100000,
   },
+
   // Bold 20px modal title text.
   title: {
     color: T.text,
     fontSize: 20,
     fontWeight: '700',
   },
+
   // Secondary 14px body message below the title.
   message: {
     marginTop: 10,
@@ -209,17 +243,20 @@ const makeStyles = (T: ThemeColors) => StyleSheet.create({
     fontSize: 14,
     lineHeight: 20,
   },
+
   // Vertical stack containing the progress header, progress bar track, and spinner.
   progressSection: {
     gap: 12,
     marginTop: 20,
   },
+
   // Space-between row for the progress phase label and numeric percentage.
   progressHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
+
   // Left-side status text ("Installing update" / "Finishing update").
   progressLabel: {
     flexShrink: 1,
@@ -227,12 +264,14 @@ const makeStyles = (T: ThemeColors) => StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
   },
+
   // Right-side accent-colored percentage readout (`0%`..`100%`).
   progressValue: {
     color: T.accent,
     fontSize: 13,
     fontWeight: '700',
   },
+
   // 8px-tall rounded pill track for the download progress bar.
   progressTrack: {
     height: 8,
@@ -240,12 +279,14 @@ const makeStyles = (T: ThemeColors) => StyleSheet.create({
     borderRadius: 999,
     backgroundColor: T.glass3,
   },
+
   // Accent-colored fill bar whose width scales from `0%` to `100%`.
   progressFill: {
     height: '100%',
     borderRadius: 999,
     backgroundColor: T.accent,
   },
+
   // Primary CTA button (min 52px height, accent background).
   button: {
     alignItems: 'center',
@@ -257,18 +298,23 @@ const makeStyles = (T: ThemeColors) => StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 14,
   },
+
   // Pressed state style for the primary CTA button.
   buttonPressed: {
     backgroundColor: T.accent,
   },
+
   // Dimmed opacity while the install is in progress.
   buttonDisabled: {
     opacity: 0.72,
   },
+
   // Secondary "Later" dismissal button below the primary button.
   laterButton: { minHeight: 48, marginTop: 8, alignItems: 'center', justifyContent: 'center' },
+
   // Muted text style for the "Later" button.
   laterText: { color: T.textSub, fontSize: 15 },
+
   // Bold white label inside the primary CTA button.
   buttonText: {
     textAlign: 'center',

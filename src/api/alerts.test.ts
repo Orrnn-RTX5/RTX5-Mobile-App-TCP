@@ -39,6 +39,7 @@ test('POST /alerts body carries only symbol, condition, price and an optional me
     buildCreateAlertBody({ symbol: 'EURUSD', condition: 'cross', price: 1.14, message: '  hit  ' }),
     { symbol: 'EURUSD', condition: 'cross', price: 1.14, message: 'hit' },
   );
+
   assert.deepEqual(
     buildCreateAlertBody({ symbol: 'EURUSD', condition: 'above', price: 1.14, message: '   ' }),
     { symbol: 'EURUSD', condition: 'above', price: 1.14 },
@@ -61,10 +62,12 @@ test('GET /alerts is a bare array; invalid rows are dropped', () => {
     { id: 3, symbol: 'BTCUSD', condition: 'sideways', price: 1 },
     { symbol: 'XAUUSD', condition: 'above', price: 1 },
   ]);
+
   assert.equal(alerts.length, 2);
   assert.deepEqual(alerts[0], {
     id: 1, symbol: 'EURUSD', condition: 'below', price: 1.13, message: 'dip', triggered: true, created_at: 1790241500,
   });
+
   assert.equal(alerts[1].condition, 'cross');
   assert.deepEqual(mapPriceAlertList({ data: [{ id: 5, symbol: 'EURUSD', condition: 'above', price: 1 }] }).length, 1);
   assert.deepEqual(mapPriceAlertList(null), []);

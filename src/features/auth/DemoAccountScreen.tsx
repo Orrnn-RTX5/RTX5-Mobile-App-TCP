@@ -15,6 +15,7 @@ import type { DemoBrokerOption } from './demoBrokerOptions';
 import { DEFAULT_PHONE_COUNTRY, PHONE_COUNTRIES, phoneCountrySearchDetails } from './phoneCountries';
 
 type Field = 'firstName' | 'lastName' | 'email' | 'phone' | 'investorPassword' | 'password' | 'confirmation';
+
 type Props = {
   name: string; email: string; investorPassword: string; password: string; confirmation: string;
   onNameChange: (value: string) => void; onEmailChange: (value: string) => void;
@@ -25,6 +26,7 @@ type Props = {
   busy: boolean; hydrating: boolean; disabled: boolean;
   termsUrl?: unknown; privacyUrl?: unknown; recoveryUrl?: unknown;
   onSubmit: () => void; onBack: () => void; onLogin: () => void; onChangeBroker: () => void;
+
   /**
    * Display-only copy for the instant launch cover: the same first frame as
    * the real form, but it takes no input, keeps no keyboard listeners, mounts
@@ -58,6 +60,7 @@ export function DemoAccountScreen(props: Props) {
   const [brokerPickerOpen, setBrokerPickerOpen] = useState(false);
   const [countryPickerOpen, setCountryPickerOpen] = useState(false);
   const [phoneCountry, setPhoneCountry] = useState(DEFAULT_PHONE_COUNTRY);
+
   // The public registration DTO accepts identity fields only; phone stays in this form.
   const [phoneNumber, setPhoneNumber] = useState('');
   const scroll = useRef<ScrollView | null>(null);
@@ -69,19 +72,23 @@ export function DemoAccountScreen(props: Props) {
     if (position === undefined) return;
     scroll.current?.scrollTo({ y: Math.max(0, position - (Platform.OS === 'android' ? 232 : 176)), animated: true });
   };
+
   useEffect(() => () => { if (focusTimer.current) clearTimeout(focusTimer.current); }, []);
   useEffect(() => {
     // The hidden preview must not re-render whenever a keyboard opens elsewhere.
     if (props.preview) return undefined;
     const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
     const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardVisible(false));
+
     return () => { show.remove(); hide.remove(); };
   }, [props.preview]);
+
   useEffect(() => {
     if (!keyboardVisible) return;
     const frame = requestAnimationFrame(revealFocusedField);
     return () => cancelAnimationFrame(frame);
   }, [keyboardVisible]);
+
   const requestRegistration = () => {
     if (props.busy || props.disabled || !termsAccepted) return;
     const error = validateDemoForm({ name: props.name, email: props.email, investorPassword: investorPasswordValue.current, password: passwordValue.current, confirmation: confirmationValue.current });
@@ -89,11 +96,13 @@ export function DemoAccountScreen(props: Props) {
     setFormError('');
     props.onSubmit();
   };
+
   const focusField = (field: Field) => {
     if (focusTimer.current) clearTimeout(focusTimer.current);
     focusedField.current = field;
     revealFocusedField(); focusTimer.current = setTimeout(revealFocusedField, Platform.OS === 'android' ? 260 : 80);
   };
+
   const legalUrl = (value: unknown) => typeof value === 'string' && /^https:\/\//.test(value) ? value : '';
   const termsUrl = legalUrl(props.termsUrl); const privacyUrl = legalUrl(props.privacyUrl);
   const recoveryUrl = legalUrl(props.recoveryUrl);
@@ -105,6 +114,7 @@ export function DemoAccountScreen(props: Props) {
     subtitle: broker.server ? undefined : t('Connection settings unavailable'),
     onPress: () => { setBrokerPickerOpen(false); props.onSelectBroker(broker.brokerId); },
   })) : [{ label: t('Broker list unavailable'), disabled: true }], [props.brokerOptions, props.brokerId, props.busy, props.onSelectBroker, t]);
+
   // Keep the retained picker populated between opens. Clearing its rows during
   // dismissal makes the next country change rebuild the visible list.
   // The display-only preview mounts no picker, so it builds no country rows.
@@ -117,6 +127,7 @@ export function DemoAccountScreen(props: Props) {
     disabled: props.busy || !country.dialCodes.length,
     onPress: () => setPhoneCountry(country),
   })), [phoneCountry.code, props.busy, props.preview, t]);
+
   const iconColor = isDark ? T.textSub : T.textMuted;
   const accentColor = isDark ? T.accent : T.trading.buy.primary;
   const field = (key: Field, label: string, placeholder: string, value: string, change: (value: string) => void, icon: React.ComponentProps<typeof Ionicons>['name'], secure = false) => {
@@ -125,19 +136,23 @@ export function DemoAccountScreen(props: Props) {
       : key === 'confirmation'
         ? showConfirmation
         : showPassword;
+
     const toggleVisibility = key === 'investorPassword'
       ? setShowInvestorPassword
       : key === 'confirmation'
         ? setShowConfirmation
         : setShowPassword;
+
     const visibilityLabel = key === 'investorPassword'
       ? visible ? 'Hide investor password' : 'Show investor password'
       : key === 'confirmation'
         ? visible ? 'Hide confirm master password' : 'Show confirm master password'
         : visible ? 'Hide master password' : 'Show master password';
+
     const strength = value ? [value.length >= 8, /[A-Za-z]/.test(value), /[0-9]/.test(value), /[^A-Za-z0-9]/.test(value)].filter(Boolean).length : 0;
     const passwordValid = value.length >= 8 && /[A-Za-z]/.test(value) && /[0-9]/.test(value);
     const strengthColor = !strength ? '#64748B' : passwordValid ? '#22C55E' : strength >= 2 ? '#F59E0B' : '#EF4444';
+
     return (
       <View style={styles.inputRow} onLayout={event => {
         fieldPositions.current[key] = event.nativeEvent.layout.y;
@@ -176,6 +191,7 @@ export function DemoAccountScreen(props: Props) {
       </View>
     );
   };
+
   const legalLink = (label: string, url: string) => <Text accessibilityRole={url ? 'link' : undefined} style={styles.linkText} onPress={url ? () => { void Linking.openURL(url); } : undefined}>{t(label)}</Text>;
   const policyField = (label: string, icon: React.ComponentProps<typeof Ionicons>['name'], value = '--', paired = false) => <View style={paired ? styles.halfColumn : styles.inputRow}>
     <Text style={styles.inputLabel}>{t(label)}</Text>
@@ -184,6 +200,7 @@ export function DemoAccountScreen(props: Props) {
       <Text style={styles.selectValue} numberOfLines={1}>{value}</Text>
     </View>
   </View>;
+
   return <View style={styles.bg} pointerEvents={props.preview ? 'none' : undefined}>
     <View style={styles.headerRow}>
       <Pressable accessibilityRole="button" accessibilityLabel={t('Back')} onPress={props.onBack} hitSlop={10} activateOnTouchStart latencyLabel="register.back" latencyBudgetMs={50} style={styles.headerBackButton}>

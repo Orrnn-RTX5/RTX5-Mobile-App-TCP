@@ -23,12 +23,16 @@
 
 // Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Import readFileSync to inspect component source code on disk.
 import { readFileSync } from 'node:fs';
+
 // Import resolve to construct absolute paths from the project root.
 import { resolve } from 'node:path';
+
 // Import the built-in Node test runner function.
 import test from 'node:test';
+
 // Import the five retained host controllers to test their runtime visual/publish sequencing.
 import { createChartConfigDestinationController } from '../features/chart/chartConfigDestinationController';
 import { createChartSettingsHostController } from '../features/chart/chartSettingsHostController';
@@ -48,6 +52,7 @@ test('retained launch shells keep their instant header but drop inactive preview
 
   assert.match(chartHost, /<ChartActionLaunchShell\s+active=\{visualActive\}/);
   assert.match(chartShell, /<View style=\{\[styles\.header/);
+
   // Objects and Indicators are the exceptions: they keep a display-only copy of their real page
   // (see objectsLaunchPageSource.test.ts and radialMenuInstantSource.test.ts). The placeholder
   // bodies still drop. Comment lines may sit between the branch and its first destination.
@@ -83,17 +88,21 @@ test('inactive retained hosts keep native layers but unmount full interactive sc
     chartConfigHost,
     /const mounted = snapshot\.visible && snapshot\.destination === destination/,
   );
+
   assert.match(chartConfigHost, /\{mounted \? \(\s*<View[\s\S]*onLayout=/);
   assert.match(chartConfigHost, /hostedActive=\{active\}/);
   for (const destination of ['schema-colors', 'price-source', 'open-order-mode', 'alerts']) {
     assert.match(chartConfigHost, new RegExp(`\\{destination === '${destination}' \\? \\(`));
   }
+
   for (const destination of ['privacy-policy', 'account-deletion', 'contact-developer']) {
     assert.match(aboutHost, new RegExp(`\\{active && destination === '${destination}' \\? \\(`));
   }
+
   for (const destination of ['close', 'close-by', 'modify']) {
     assert.match(tradeHost, new RegExp(`\\{active && destination === '${destination}' \\? \\(`));
   }
+
   assert.doesNotMatch(tradeHost, /useState|latched|panelHidden/);
 });
 
@@ -129,6 +138,7 @@ test('retained host controllers reveal wrappers only when their body is safe to 
     const current = chartConfig.getSnapshot();
     chartConfigEvents.push(`publish:${current.destination}:${current.ready}`);
   });
+
   const chartConfigRevision = chartConfig.show('alerts');
   assert.deepEqual(chartConfigEvents, ['publish:alerts:false']);
   chartConfigEvents.length = 0;

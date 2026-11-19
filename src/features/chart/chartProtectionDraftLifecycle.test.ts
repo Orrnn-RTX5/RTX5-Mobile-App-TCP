@@ -72,6 +72,7 @@ test('pre-existing ticket presence does not confirm an unconfirmed netting submi
     tp: 4060,
     openTime: '2026-07-24T00:00:00.000Z',
   } as const;
+
   // Take a "signature" (a short summary) of the position before sending.
   const baselineSignature = buildChartProtectionPositionSignature(position);
 
@@ -84,6 +85,7 @@ test('pre-existing ticket presence does not confirm an unconfirmed netting submi
     }),
     false,
   );
+
   assert.equal(
     hasChartProtectionDraftReconciled({
       baselineSignature,
@@ -111,6 +113,7 @@ test('new-ticket presence or exact terminal history reconciles the draft', () =>
     }),
     true,
   );
+
   assert.equal(
     hasChartProtectionDraftReconciled({
       currentPosition: null,
@@ -133,6 +136,7 @@ test('chart protection execution events are exact-draft and unsubscribe cleanly'
     executionConfirmed: false,
     ticket: ' 123 ',
   });
+
   unsubscribe();
   publishChartProtectionDraftExecution({
     draftId: 'draft-2',

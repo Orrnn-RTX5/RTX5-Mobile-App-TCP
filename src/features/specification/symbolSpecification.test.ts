@@ -161,6 +161,7 @@ test('4. Triple-Swap Rollover Derivation: populates Monday..Friday with 3x on ro
     symbol: 'EURUSD',
     swap_rollover3days: 3,
   });
+
   assert.deepEqual(byNumber.swapRates, {
     monday: 1,
     tuesday: 1,
@@ -173,6 +174,7 @@ test('4. Triple-Swap Rollover Derivation: populates Monday..Friday with 3x on ro
     symbol: 'BTCUSD',
     swap_rollover_day: 'friday',
   });
+
   assert.deepEqual(byName.swapRates, {
     monday: 1,
     tuesday: 1,
@@ -241,10 +243,12 @@ test('unwrapInstrumentSpecification and withSpecificationSymbol validate symbol 
   const unwrapped = unwrapInstrumentSpecification({
     data: { symbol: 'XAUUSD', digits: 2 },
   });
+
   assert.deepEqual(unwrapped, { symbol: 'XAUUSD', digits: 2 });
   assert.deepEqual(withSpecificationSymbol({ digits: 2 }, 'XAUUSD'), {
     digits: 2,
     symbol: 'XAUUSD',
   });
+
   assert.equal(withSpecificationSymbol({ symbol: 'EURUSD', digits: 5 }, 'XAUUSD'), null);
 });

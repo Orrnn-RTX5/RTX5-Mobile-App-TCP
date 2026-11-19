@@ -25,10 +25,13 @@
 
 // Import TanStack Query hooks for queries, mutations, and cache invalidation.
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+
 // Import the positions API client and raw DTO types.
 import { positionsApi, Position, ClosedPosition } from '../api/positions';
+
 // Import the UI-facing `PositionItem` domain model.
 import { PositionItem } from '../domain/tradingModels';
+
 // Import session-scoping helpers so position queries and mutations stay bound to the active session.
 import {
   getSessionQueryCacheNamespace,
@@ -39,6 +42,7 @@ import {
 
 // Root query key for open positions cache entries.
 export const POSITIONS_KEY = 'positions';
+
 // Root query key for closed position history cache entries.
 export const POSITION_HISTORY_KEY = 'positionHistory';
 
@@ -81,9 +85,11 @@ const beginPositionHistoryLoad = (queryKey: readonly unknown[]) => {
   positionHistoryLoadSequence += 1;
   const load = positionHistoryLoadSequence;
   runningPositionHistoryLoads.set(key, load);
+
   return {
     // Returns true if a newer load has started for the same `queryKey`, signalling the window walker to stop early.
     isSuperseded: () => runningPositionHistoryLoads.get(key) !== load,
+
     // Removes this load from the tracking map when it finishes, if it was still the latest load.
     end: () => {
       if (runningPositionHistoryLoads.get(key) === load) runningPositionHistoryLoads.delete(key);
@@ -124,13 +130,16 @@ type PollingQueryOptions = {
   refetchOnMount?: boolean | 'always';
   staleTime?: number;
   subscribed?: boolean;
+
   /**
    * @deprecated The v3 history endpoint ignores limit/offset. Kept only so
    * existing callers keep an isolated cache entry; it is not sent.
    */
   pageLimit?: number;
+
   /** Maximum number of from/to time windows to walk (see closedHistory.ts). */
   maxPages?: number;
+
   /** Optional history range in unix seconds. */
   from?: number;
   to?: number;
@@ -163,6 +172,7 @@ function mapPositionToItem(dto: Position): PositionItem {
     volume: dto.volume,
     openPrice: dto.price_open,
     currentPrice: dto.price_current,
+
     // Backend `profit` is price profit. The row P/L shown to users is net P/L,
     // so swap and commission must be included exactly once. The v3 gateway
     // does not send `commission`; a missing value means 0.
@@ -191,10 +201,13 @@ export function usePositionsQuery(
 ) {
   // Read the active authenticated broker session snapshot.
   const session = useActiveBrokerQuerySession();
+
   // Resolve the session's immutable cache namespace.
   const cacheNamespace = getSessionQueryCacheNamespace(session);
+
   // Enable only when a session and login exist and the caller allows execution.
   const enabled = Boolean(session) && !!login && (options.enabled ?? true);
+
   // Register and return the TanStack Query observer for open positions.
   return useQuery({
     queryKey: getPositionsQueryKey(cacheNamespace, login),
@@ -229,10 +242,12 @@ export function usePositionHistoryQuery(
     options.from,
     options.to,
   );
+
   return useQuery({
     queryKey,
     queryFn: () => {
       const load = beginPositionHistoryLoad(queryKey);
+
       return runSessionBoundQuery(
         cacheNamespace,
         () => positionsApi.getPositionHistory(login!, {
@@ -251,6 +266,7 @@ export function usePositionHistoryQuery(
     placeholderData: (previousData) => {
       if (previousData) return previousData;
       if (options.pageLimit !== undefined || options.maxPages !== undefined) return undefined;
+
       return queryClient.getQueryData?.<ClosedPosition[]>(
         getPositionHistoryQueryKey(cacheNamespace, login),
       );
@@ -261,6 +277,7 @@ export function usePositionHistoryQuery(
         ?? ((query) => resolvePositionHistoryPollMs(query.state.status === 'error'))
       : false,
     refetchOnMount: options.refetchOnMount,
+
     // An invalidation always marks the data stale, so a close is never served
     // from cache. Without one, re-entering a screen must not repeat the walk.
     staleTime: options.staleTime ?? POSITION_HISTORY_FALLBACK_POLL_MS,
@@ -275,8 +292,10 @@ export function usePositionHistoryQuery(
 export function useClosePositionMutation() {
   // Access the shared QueryClient to invalidate affected caches after a position is closed.
   const queryClient = useQueryClient();
+
   // Read the active authenticated broker session snapshot.
   const session = useActiveBrokerQuerySession();
+
   // Resolve the session's immutable cache namespace.
   const cacheNamespace = getSessionQueryCacheNamespace(session);
 

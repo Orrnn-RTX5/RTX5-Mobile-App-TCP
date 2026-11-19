@@ -34,6 +34,7 @@
 
 // A button that reacts quickly to touches, used here under the usual name for a button.
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
+
 /**
  * Chart Feature UI: ChartAnalyticsScreen
  * 
@@ -67,9 +68,11 @@ import { scheduleChartActionLaunchCovered } from './chartActionLaunchController'
 // The five periods of the Performance card.
 // Performance periods — labels only; values computed dynamically from candle data
 const PERF_LABELS = ['Hour', 'Today', 'Week', 'Month', 'Year'] as const;
+
 // Length of each period in minutes (an hour is 60, a day 1440, and so on). "Today" means the last
 // 24 hours.
 const PERF_CANDLE_COUNTS: Record<string, number> = { Hour: 60, Today: 1440, Week: 10080, Month: 43200, Year: 525600 };
+
 // How many minutes one candle covers on each chart timeframe (M1 = 1 minute, H1 = 1 hour...).
 const TIMEFRAME_MINUTES: Record<string, number> = {
   M1: 1,
@@ -173,6 +176,7 @@ function getDecimals(sym: string): number {
 function generateSmoothPath(points: { x: number, y: number }[]) {
   // No points: no line.
   if (points.length === 0) return '';
+
   // Start at the first point, then add one curve to each next point.
   let d = `M ${points[0].x},${points[0].y}`;
   for (let i = 0; i < points.length - 1; i++) {
@@ -180,6 +184,7 @@ function generateSmoothPath(points: { x: number, y: number }[]) {
     const p2 = points[i + 1];
     d += ` C ${p1.x + (p2.x - p1.x) / 2},${p1.y} ${p1.x + (p2.x - p1.x) / 2},${p2.y} ${p2.x},${p2.y}`;
   }
+
   return d;
 }
 
@@ -193,25 +198,31 @@ export function ChartAnalyticsScreen() {
     launchRevision?: string;
     symbol: string;
   }>();
+
   // Router, theme colours, dark mode flag and the space of the phone's status bar.
   const router = useRouter();
   const T = useTheme();
   const isDark = useIsDarkTheme();
   const insets = useSafeAreaInsets();
+
   // useMemo = remembers a calculated value and only recalculates when the listed inputs change.
   // Here: the styles for the current theme.
   const styles = useMemo(() => makeStyles(T, isDark), [T, isDark]);
+
   // True while this page is the one on screen. Live data only streams while it is.
   const isScreenFocused = useIsFocused();
+
   // The launch revision as a number, or undefined when the page was opened another way.
   const parsedLaunchRevision = Number(launchRevision);
   const resolvedLaunchRevision = Number.isFinite(parsedLaunchRevision)
     ? parsedLaunchRevision
     : undefined;
+
   // useRef = a box that keeps a value between redraws without causing a redraw. Here: whether the
   // page has been laid out, and which launch revision was already handled.
   const launchBodyLaidOutRef = useRef(false);
   const scheduledCoverageRevisionRef = useRef<number | null>(null);
+
   // useCallback = keeps the same function between redraws so children do not redraw for nothing.
   // Removes the instant-open cover once this page is on screen and laid out (only once per
   // launch).
@@ -225,20 +236,24 @@ export function ChartAnalyticsScreen() {
     ) {
       return;
     }
+
     // Remember this launch and ask the controller to remove the cover after the next frames.
     scheduledCoverageRevisionRef.current = resolvedLaunchRevision;
     scheduleChartActionLaunchCovered('analytics', resolvedLaunchRevision);
   }, [isScreenFocused, resolvedLaunchRevision]);
+
   // Called when the page has its size: mark it laid out and try to remove the cover.
   const handleLaunchBodyLayout = useCallback(() => {
     launchBodyLaidOutRef.current = true;
     scheduleLaunchCoverageIfReady();
   }, [scheduleLaunchCoverageIfReady]);
+
   // useEffect = runs after the screen is drawn and again when the listed values change. Try again
   // when focus or the launch revision changes.
   useEffect(() => {
     scheduleLaunchCoverageIfReady();
   }, [scheduleLaunchCoverageIfReady]);
+
   const { t } = useTranslation();
 
   // The symbol to show (EUR/USD when none was given) and the user's chosen chart timeframe.
@@ -251,6 +266,7 @@ export function ChartAnalyticsScreen() {
   const liveQuotes = useMarketData([currentSymbol], isScreenFocused);
   const liveQuote = liveQuotes[currentSymbol];
   const livePrice = liveQuote?.bid ?? 0;
+
   // Number of decimals: from the server when known, else the guess above.
   const decimals = liveQuote?.digits ?? getDecimals(currentSymbol);
 
@@ -264,24 +280,29 @@ export function ChartAnalyticsScreen() {
   const rangeData = useMemo(() => {
     // No candles yet: all zero and no curve points.
     if (candles.length === 0) return { low: 0, high: 0, open: 0, current: 0, points: [] as { time: string; price: number }[] };
+
     // Find the date (in UTC) of the newest candle and keep only candles of that same date.
     const latestCandle = candles[candles.length - 1];
     const latestDayKey = new Date(latestCandle.time * 1000).toISOString().slice(0, 10);
     const dayCandles = candles.filter(
       (c) => new Date(c.time * 1000).toISOString().slice(0, 10) === latestDayKey,
     );
+
     // If none match (should not happen), use all candles.
     const activeRangeCandles = dayCandles.length > 0 ? dayCandles : candles;
+
     // Lowest low, highest high, first open of the day, and the newest close as the current price.
     const low = Math.min(...activeRangeCandles.map(c => c.low));
     const high = Math.max(...activeRangeCandles.map(c => c.high));
     const open = activeRangeCandles[0].open;
     const current = latestCandle.close;
+
     // The last 20 candles become curve points (time text and close price). Not drawn at the
     // moment.
     // Sample last 20 candles for sparkline
     const sample = candles.slice(-20);
     const points = sample.map(c => ({ time: formatTime(c.time), price: c.close }));
+
     return { low, high, open, current, points };
   }, [candles]);
 
@@ -290,23 +311,29 @@ export function ChartAnalyticsScreen() {
   const performanceData = useMemo(() => {
     // Current price: newest candle close, or the live price.
     const current = rangeData.current || livePrice;
+
     // No price or no candles yet: show 0.00% for every period.
     if (!current || candles.length === 0) {
       return PERF_LABELS.map((label) => ({ label, change: 0, isDown: false }));
     }
+
     // Minutes per candle on the chosen timeframe (1 if unknown).
     const tfMinutes = TIMEFRAME_MINUTES[String(chartTimeframe).toUpperCase()] || 1;
+
     return PERF_LABELS.map((label) => {
       // How many candles back the period starts. If fewer candles are loaded, the oldest loaded
       // candle is used instead, so long periods may show the same value as shorter ones.
       const barsForPeriod = Math.max(1, Math.round(PERF_CANDLE_COUNTS[label] / tfMinutes));
       const lookback = Math.min(barsForPeriod, candles.length);
       const pastCandle = candles[Math.max(0, candles.length - lookback)];
+
       // The price at the start of the period: the open of the newest candle when the period is one
       // candle long, otherwise the close of the older candle.
       const pastPrice = (lookback === 1 ? pastCandle?.open : pastCandle?.close) || current;
+
       // Change in percent, rounded to 2 decimals, and whether it went down.
       const change = pastPrice !== 0 ? ((current - pastPrice) / pastPrice) * 100 : 0;
+
       return { label, change: Math.round(change * 100) / 100, isDown: change < 0 };
     });
   }, [candles, chartTimeframe, rangeData.current, livePrice]);
@@ -340,6 +367,7 @@ export function ChartAnalyticsScreen() {
     >
       {/* Hide the default navigation header; the page draws its own. */}
       <Stack.Screen options={{ headerShown: false }} />
+
       {/* Header bar below the status bar: back arrow, title "Analytics · symbol", and an empty box
           so the title stays centred. */}
       <View style={[styles.header, { paddingTop: Math.max(insets.top, 0) + 8 }]}>
@@ -354,6 +382,7 @@ export function ChartAnalyticsScreen() {
             {/* Back arrow icon. */}
             <Ionicons name="arrow-back" size={24} color={T.text} />
           </Pressable>
+
           {/* Centred title "Analytics · symbol". It ignores touches so it never blocks the back
               button. */}
           <View style={styles.headerTitleWrap} pointerEvents="none">
@@ -361,10 +390,12 @@ export function ChartAnalyticsScreen() {
               {t('Analytics')} · {currentSymbol}
             </Text>
           </View>
+
           {/* Empty box as wide as the back button, to keep the title centred. */}
           <View style={styles.headerBackBtn} />
         </View>
       </View>
+
       {/* The scrolling body with all cards. */}
       <ScrollView
         keyboardShouldPersistTaps="always"
@@ -372,6 +403,7 @@ export function ChartAnalyticsScreen() {
 
         {/* Performance card: one column per period with an arrow and the change in percent. Up is
             shown in the buy colour, down in the sell colour. */}
+
         {/* Performance Block — Dynamic from candle data */}
         <View style={styles.card}>
           <Text style={styles.cardHeader}>{t('Performance Snapshot')}</Text>
@@ -380,6 +412,7 @@ export function ChartAnalyticsScreen() {
               <React.Fragment key={item.label}>
                 {/* Thin line between columns. */}
                 {i !== 0 && <View style={styles.perfDivider} />}
+
                 {/* One column: period name, then an up or down arrow and the change without its
                     sign. */}
                 <View style={styles.perfItem}>
@@ -405,12 +438,14 @@ export function ChartAnalyticsScreen() {
           const current = livePrice || rangeData.current;
           const range = rangeData.high - rangeData.low;
           const positionPct = range > 0 ? Math.max(0, Math.min(100, ((current - rangeData.low) / range) * 100)) : 50;
+
           // Daily change in percent from the feed. Its sign sets the accent colour; grey when
           // missing.
           const changePct = liveQuote?.changePct;
           const hasDailyChange = typeof changePct === 'number' && Number.isFinite(changePct);
           const isUp = typeof changePct === 'number' && changePct >= 0;
           const accentColor = hasDailyChange ? (isUp ? T.trading.profit : T.trading.sell.primary) : T.textMuted;
+
           // Range size as a percent of the price (how much the price moves in a day).
           const volatilityPct = current > 0 ? (range / current) * 100 : 0;
 
@@ -439,6 +474,7 @@ export function ChartAnalyticsScreen() {
 
               {/* Big price and a pill with the daily change: profit colour with an up arrow, red
                   with a down arrow, or grey with a dash when there is no daily change. */}
+
               {/* Hero: split-decimal price + signed change pill */}
               <View style={styles.rangeHeroRow}>
                 <Text style={styles.rangeHeroPrice} numberOfLines={1} adjustsFontSizeToFit>
@@ -464,6 +500,7 @@ export function ChartAnalyticsScreen() {
 
               {/* The range bar: filled from the left up to the price position, with a round marker
                   at the price. Fill and marker use the accent colour (profit colour, red or grey). */}
+
               {/* Range bar */}
               <View style={styles.rangeBarSection}>
                 <View style={styles.rangeBarOuter}>
@@ -501,12 +538,14 @@ export function ChartAnalyticsScreen() {
               {/* Four small numbers in a row, split by thin lines: open price, range size (with the
                   symbol's decimals), volatility in percent, and the daily change in the accent
                   colour. */}
+
               {/* Premium stats grid: Open / Range / Volatility / Change */}
               <View style={styles.rangeStatsRow}>
                 <View style={styles.rangeStatItem}>
                   <Text style={styles.rangeStatLabel}>{t('Open')}</Text>
                   <Text style={styles.rangeStatValue}>{formatBackendPrice(rangeData.open)}</Text>
                 </View>
+
                 {/* Thin line between two numbers. */}
                 <View style={styles.rangeStatDivider} />
                 <View style={styles.rangeStatItem}>
@@ -514,12 +553,14 @@ export function ChartAnalyticsScreen() {
                   <Text style={styles.rangeStatValue}>{range.toFixed(decimals)}</Text>
                 </View>
                 <View style={styles.rangeStatDivider} />
+
                 {/* Volatility: the day's range as a percent of the price. */}
                 <View style={styles.rangeStatItem}>
                   <Text style={styles.rangeStatLabel}>{t('Volatility')}</Text>
                   <Text style={styles.rangeStatValue}>{volatilityPct.toFixed(2)}%</Text>
                 </View>
                 <View style={styles.rangeStatDivider} />
+
                 {/* Daily change from the feed, coloured like the change pill. */}
                 <View style={styles.rangeStatItem}>
                   <Text style={styles.rangeStatLabel}>{t('Change')}</Text>
@@ -552,6 +593,7 @@ export function ChartAnalyticsScreen() {
                         <Text style={styles.leverageChipText}>{item.leverage}</Text>
                       </View>
                     </View>
+
                     {/* The news events behind this period, cut to one line. */}
                     <Text style={styles.listDesc} numberOfLines={1}>{item.events}</Text>
                   </View>
@@ -559,6 +601,7 @@ export function ChartAnalyticsScreen() {
                 </View>
               </React.Fragment>
             ))}
+
             {/* "View All Periods" / "Show Less" link, shown only when there are more rows than the
                 preview. */}
             {HMR_PERIODS.length > HMR_PREVIEW_COUNT && (
@@ -588,6 +631,7 @@ export function ChartAnalyticsScreen() {
                 <Text style={styles.signalPrimaryAction}>{t('Buy Opportunity')}</Text>
                 <Text style={styles.signalSubAction}>{currentSymbol} • {t('Intraday')}</Text>
               </View>
+
               {/* Badge: dot in the profit colour and "Active" for an active signal, grey dot and
                   "Expired" otherwise. */}
               <View style={[styles.signalBadge, isSignalActive && styles.signalBadgeActive]}>
@@ -612,12 +656,14 @@ export function ChartAnalyticsScreen() {
                 <Text style={[styles.signalMetricVal, { color: T.text }]}>1.1550</Text>
               </View>
               <View style={styles.signalMetricDiv} />
+
               {/* Target price in the buy colour. */}
               <View style={styles.signalMetricCol}>
                 <Text style={styles.signalMetricLabel}>{t('Target')}</Text>
                 <Text style={[styles.signalMetricVal, { color: T.trading.buy.primary }]}>1.1680</Text>
               </View>
               <View style={styles.signalMetricDiv} />
+
               {/* Stop loss price in the sell colour. */}
               <View style={styles.signalMetricCol}>
                 <Text style={styles.signalMetricLabel}>{t('Stop Loss')}</Text>
@@ -631,6 +677,7 @@ export function ChartAnalyticsScreen() {
                 <Ionicons name="pie-chart" size={12} color={T.textMuted} />
                 <Text style={styles.signalSecText}>{t('Risk/Reward')} 1:2.4</Text>
               </View>
+
               {/* Confidence badge with a shield icon. */}
               <View style={styles.signalSecBadge}>
                 <Ionicons name="shield-checkmark" size={12} color={T.textMuted} />
@@ -656,6 +703,7 @@ export function ChartAnalyticsScreen() {
                   <View style={styles.eventTexts}>
                     <View style={styles.eventTitleRow}>
                       <Text style={styles.eventTitle}>{item.title}</Text>
+
                       {/* Importance pill: grey "LOW" by default, red "HIGH" for importance 3 or
                           more, orange "MED" for importance 2. */}
                       {(() => {
@@ -672,6 +720,7 @@ export function ChartAnalyticsScreen() {
                         );
                       })()}
                     </View>
+
                     {/* Country code and when the event happens. */}
                     <View style={styles.eventMetaRow}>
                       <Text style={styles.eventMeta}>{item.countryCode}  ·  {item.time}</Text>
@@ -680,6 +729,7 @@ export function ChartAnalyticsScreen() {
                 </View>
               </React.Fragment>
             ))}
+
             {/* "Economic Calendar" / "Show Less" link to open or close the card. */}
             {UPCOMING_EVENTS.length > EVENTS_PREVIEW_COUNT && (
               <Pressable style={styles.linkBtn} onPress={() => toggleSection(setEventsExpanded)}>
@@ -710,9 +760,11 @@ export function ChartAnalyticsScreen() {
                     <View style={styles.newsMetaRow}>
                       <Text style={styles.newsPair}>{item.pair}</Text>
                       <Ionicons name={item.change >= 0 ? 'arrow-up' : 'arrow-down'} size={10} color={item.change >= 0 ? T.trading.buy.primary : T.trading.sell.primary} />
+
                       {/* Change in percent without its sign (the arrow shows the direction); buy
                           colour when up. */}
                       <Text style={[styles.newsChange, item.change >= 0 && { color: T.trading.buy.primary }]}>{Math.abs(item.change).toFixed(2)}%</Text>
+
                       {/* Empty space that pushes the age to the right edge. */}
                       <View style={styles.newsMetaSpacer} />
                       <Text style={styles.newsTime}>{item.time}</Text>
@@ -721,6 +773,7 @@ export function ChartAnalyticsScreen() {
                 </View>
               </React.Fragment>
             ))}
+
             {/* "More Updates" / "Show Less" link to open or close the card. */}
             {LATEST_NEWS.length > NEWS_PREVIEW_COUNT && (
               // Tap to open or close the list, with an arrow pointing up or down.
@@ -749,9 +802,11 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       flex: 1,
       backgroundColor: T.bg,
     },
+
     scrollContent: {
       paddingTop: spacing.md,
     },
+
     // Header bar with a thin bottom line, its row, the back button box and the centred title.
     header: {
       paddingHorizontal: 16,
@@ -760,30 +815,35 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderBottomColor: isDark ? T.borderSubtle : T.border,
       backgroundColor: T.bg,
     },
+
     // The row inside the header: back button, title, empty box.
     headerRow: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
     },
+
     headerBackBtn: {
       width: 32,
       height: 32,
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     // The title area takes all free space and centres the title.
     headerTitleWrap: {
       flex: 1,
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     headerTitle: {
       color: T.text,
       fontSize: 16,
       fontWeight: '500',
       letterSpacing: 0,
     },
+
     // The rounded card around each section, with a soft shadow (stronger in dark mode).
     card: {
       marginHorizontal: spacing.md,
@@ -799,6 +859,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       shadowRadius: isDark ? 16 : 8,
       elevation: isDark ? 4 : 1,
     },
+
     // Row holding a card title and an icon.
     cardHeaderRow: {
       flexDirection: 'row',
@@ -806,6 +867,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       marginBottom: spacing.md,
     },
+
     // Small grey upper-case card title.
     cardHeader: {
       color: T.textMuted,
@@ -815,21 +877,25 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       textTransform: 'uppercase',
       marginBottom: 14,
     },
+
     // Performance card: the row of periods, one column, the thin line between columns.
     perfBlock: {
       flexDirection: 'row',
       alignItems: 'center',
       paddingVertical: 2,
     },
+
     perfItem: {
       flex: 1,
       alignItems: 'center',
     },
+
     perfDivider: {
       width: 1,
       height: 26,
       backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : T.borderSubtle,
     },
+
     // Period name above the value.
     perfLabel: {
       color: T.textMuted,
@@ -839,6 +905,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       textTransform: 'uppercase',
       marginBottom: 6,
     },
+
     // Arrow and percent side by side; the percent in sell colour (down) or buy colour (up).
     // Numbers use same-width digits so they do not jump when they change.
     perfChangeRow: {
@@ -846,12 +913,14 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       gap: 2,
     },
+
     perfValRed: {
       color: T.trading.sell.primary,
       fontSize: 14,
       fontWeight: '700',
       fontVariant: ['tabular-nums'],
     },
+
     perfValBlue: {
       color: T.trading.buy.primary,
       fontSize: 14,
@@ -867,6 +936,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       marginBottom: 4,
     },
+
     // Rounded "Live" pill tinted with the profit colour.
     rangeLivePill: {
       flexDirection: 'row',
@@ -879,6 +949,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderWidth: 1,
       borderColor: `${T.trading.profit}33`,
     },
+
     // Small dot and the upper-case "Live" text, in the profit colour.
     rangeLiveDot: {
       width: 6,
@@ -886,6 +957,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderRadius: 3,
       backgroundColor: T.trading.profit,
     },
+
     rangeLiveText: {
       color: T.trading.profit,
       fontSize: 11,
@@ -893,6 +965,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       letterSpacing: 0.4,
       textTransform: 'uppercase',
     },
+
     // Big price row: the price itself and the daily change pill.
     // Hero row
     rangeHeroRow: {
@@ -901,6 +974,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'space-between',
       marginBottom: 14,
     },
+
     // The big price: large bold digits of equal width; it takes the free space.
     rangeHeroPrice: {
       color: T.text,
@@ -910,6 +984,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       letterSpacing: -0.3,
       flex: 1,
     },
+
     // The daily change pill and its text. Colours are set in the JSX by the change sign.
     rangeChangePill: {
       flexDirection: 'row',
@@ -920,6 +995,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderRadius: 8,
       borderWidth: 1,
     },
+
     rangeChangePillText: {
       fontSize: 12,
       fontWeight: '600',
@@ -935,6 +1011,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'space-between',
       marginBottom: 16,
     },
+
     rangePositionLabel: {
       color: T.textMuted,
       fontSize: 12,
@@ -942,18 +1019,21 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       letterSpacing: 0.4,
       textTransform: 'uppercase',
     },
+
     // Zone name and percent, lined up on the text baseline.
     rangePositionRight: {
       flexDirection: 'row',
       alignItems: 'baseline',
       gap: 8,
     },
+
     rangePositionZone: {
       fontSize: 11,
       fontWeight: '600',
       letterSpacing: 0.4,
       textTransform: 'uppercase',
     },
+
     rangePositionPct: {
       color: T.text,
       fontSize: 14,
@@ -966,10 +1046,12 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     rangeBarSection: {
       marginBottom: 16,
     },
+
     rangeBarOuter: {
       position: 'relative',
       paddingVertical: 12,
     },
+
     // The grey track of the bar.
     rangeBarTrack: {
       height: 6,
@@ -978,6 +1060,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       position: 'relative',
       justifyContent: 'center',
     },
+
     // The coloured part of the bar, from the left edge. Its width is set in the JSX.
     rangeBarFill: {
       position: 'absolute',
@@ -987,6 +1070,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderRadius: 3,
       zIndex: 2,
     },
+
     // Round marker centred on the price position (negative margins move its middle onto the spot).
     rangeBarThumb: {
       position: 'absolute',
@@ -1003,15 +1087,18 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       shadowRadius: 3,
       elevation: 2,
     },
+
     // Low and High labels with their prices, under the bar.
     rangeEndpointsRow: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       marginTop: 6,
     },
+
     rangeEndpointCol: {
       alignItems: 'flex-start',
     },
+
     // Small "Low"/"High" label and the price under it.
     rangeEndpointLabel: {
       color: T.textMuted,
@@ -1021,6 +1108,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       textTransform: 'uppercase',
       marginBottom: 2,
     },
+
     rangeEndpointValue: {
       color: T.text,
       fontSize: 13,
@@ -1037,15 +1125,18 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderTopColor: isDark ? 'rgba(255,255,255,0.06)' : T.borderSubtle,
       paddingTop: 14,
     },
+
     rangeStatItem: {
       flex: 1,
       alignItems: 'center',
     },
+
     rangeStatDivider: {
       width: 1,
       height: 28,
       backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : T.borderSubtle,
     },
+
     // Label above each small number, and the number itself.
     rangeStatLabel: {
       color: T.textMuted,
@@ -1055,6 +1146,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       textTransform: 'uppercase',
       marginBottom: 4,
     },
+
     rangeStatValue: {
       color: T.textSub,
       fontSize: 12,
@@ -1067,29 +1159,34 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     listContainer: {
       paddingBottom: 4,
     },
+
     listItem: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
       paddingVertical: 13,
     },
+
     // Text block of a row; the time row holds the time and the leverage chip.
     listTexts: {
       flex: 1,
       paddingRight: 16,
     },
+
     listTimeRow: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 8,
       marginBottom: 4,
     },
+
     listTime: {
       color: T.text,
       fontSize: 14,
       fontWeight: '600',
       fontVariant: ['tabular-nums'],
     },
+
     // Small grey chip with the leverage (for example 1:200).
     leverageChip: {
       paddingHorizontal: 6,
@@ -1097,6 +1194,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderRadius: 5,
       backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.05)',
     },
+
     leverageChipText: {
       color: T.textMuted,
       fontSize: 10,
@@ -1104,6 +1202,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       letterSpacing: 0.3,
       fontVariant: ['tabular-nums'],
     },
+
     // Event names under the time.
     listDesc: {
       color: T.textSub,
@@ -1111,17 +1210,20 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       lineHeight: 18,
       fontWeight: '500',
     },
+
     // Thin line above every row except the first.
     divider: {
       borderTopWidth: 1,
       borderTopColor: isDark ? 'rgba(255,255,255,0.06)' : T.borderSubtle,
     },
+
     // The "View All" / "Show Less" link under a list: button, text and icon row.
     linkBtn: {
       marginTop: spacing.sm,
       alignItems: 'center',
       paddingVertical: 14,
     },
+
     linkText: {
       color: T.trading.buy.hover,
       fontSize: 13,
@@ -1129,11 +1231,13 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       letterSpacing: 0.4,
       textTransform: 'uppercase',
     },
+
     linkRow: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
     },
+
     // Signal card: the entry / target / stop loss box, its columns, dividers, labels and values.
     signalMetricsGrid: {
       flexDirection: 'row',
@@ -1144,15 +1248,18 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderColor: isDark ? 'rgba(255,255,255,0.06)' : T.borderSubtle,
       paddingVertical: 12,
     },
+
     signalMetricCol: {
       flex: 1,
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     signalMetricDiv: {
       width: 1,
       backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : T.borderSubtle,
     },
+
     // Label and value of the entry / target / stop loss prices.
     signalMetricLabel: {
       color: T.textMuted,
@@ -1162,17 +1269,20 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       textTransform: 'uppercase',
       marginBottom: 4,
     },
+
     signalMetricVal: {
       fontSize: 15,
       fontWeight: '600',
       fontVariant: ['tabular-nums'],
     },
+
     // The small risk/reward and confidence badges.
     signalSecondaryMetrics: {
       flexDirection: 'row',
       gap: 12,
       marginTop: 16,
     },
+
     signalSecBadge: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1182,15 +1292,18 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       paddingVertical: 4,
       borderRadius: 6,
     },
+
     signalSecText: {
       color: T.textSub,
       fontSize: 11,
       fontWeight: '600',
     },
+
     // Signal card top part: the row with the round icon, the "Buy Opportunity" texts.
     signalsContainer: {
       paddingBottom: 4,
     },
+
     signalHeroRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1199,6 +1312,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderBottomWidth: 1,
       borderBottomColor: isDark ? 'rgba(255,255,255,0.06)' : T.borderSubtle,
     },
+
     // Round circle with a light up-colour tint around the trend icon.
     signalOrb: {
       width: 44,
@@ -1209,9 +1323,11 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'center',
       marginRight: 12,
     },
+
     signalHeroTexts: {
       flex: 1,
     },
+
     // "Buy Opportunity" in the buy colour, and the symbol line under it.
     signalPrimaryAction: {
       color: T.trading.buy.primary,
@@ -1220,12 +1336,14 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       letterSpacing: 0.3,
       textTransform: 'uppercase',
     },
+
     signalSubAction: {
       color: T.textMuted,
       fontSize: 12,
       fontWeight: '600',
       marginTop: 2,
     },
+
     // The Active/Expired badge: grey by default, profit colour when active, with a glowing dot or
     // a grey dot.
     signalBadge: {
@@ -1239,10 +1357,12 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderWidth: 1,
       borderColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.05)',
     },
+
     signalBadgeActive: {
       backgroundColor: T.upGlow,
       borderColor: `${T.trading.profit}33`,
     },
+
     // Glowing dot in the profit colour for an active signal; plain grey dot for an expired one.
     signalActiveDot: {
       width: 6,
@@ -1255,12 +1375,14 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       shadowRadius: 4,
       elevation: 2,
     },
+
     signalInactiveDot: {
       width: 6,
       height: 6,
       borderRadius: 3,
       backgroundColor: T.textMuted,
     },
+
     // Badge text; profit colour when the signal is active.
     signalBadgeText: {
       color: T.text,
@@ -1269,30 +1391,36 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       textTransform: 'uppercase',
       letterSpacing: 0.4,
     },
+
     signalBadgeTextActive: {
       color: T.trading.profit,
     },
+
     // Signal title and description text.
     signalBody: {
       marginBottom: 4,
     },
+
     signalTitle: {
       color: T.text,
       fontSize: 16,
       fontWeight: '600',
       marginBottom: 6,
     },
+
     signalDesc: {
       color: T.textSub,
       fontSize: 14,
       lineHeight: 20,
     },
+
     // Events card: each row, the round flag picture, texts, title row, title, and the country/time
     // line.
     eventItem: {
       flexDirection: 'row',
       paddingVertical: 13,
     },
+
     // Round flag picture with a thin border.
     flagIcon: {
       width: 28,
@@ -1302,16 +1430,19 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderWidth: 1,
       borderColor: isDark ? 'rgba(255,255,255,0.1)' : T.borderSubtle,
     },
+
     eventTexts: {
       flex: 1,
       justifyContent: 'center',
     },
+
     eventTitleRow: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
       marginBottom: 5,
     },
+
     // Event title (takes the free space) and the country/time line.
     eventTitle: {
       color: T.text,
@@ -1320,15 +1451,18 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       flex: 1,
       marginRight: 8,
     },
+
     eventMetaRow: {
       flexDirection: 'row',
       alignItems: 'center',
     },
+
     eventMeta: {
       color: T.textMuted,
       fontSize: 12.5,
       fontWeight: '500',
     },
+
     // The importance pill (LOW / MED / HIGH) with its dot and text.
     impactPill: {
       flexDirection: 'row',
@@ -1338,16 +1472,19 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       paddingVertical: 3,
       borderRadius: 6,
     },
+
     impactDot: {
       width: 5,
       height: 5,
       borderRadius: 2.5,
     },
+
     impactPillText: {
       fontSize: 10,
       fontWeight: '600',
       letterSpacing: 0.4,
     },
+
     // News card: each row, the picture, the headline, the bottom line with symbol, change and age,
     // and the spacer that pushes the age to the right.
     newsItem: {
@@ -1355,6 +1492,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       paddingVertical: 13,
       alignItems: 'center',
     },
+
     // Rounded square news picture with a grey background while it loads.
     newsImage: {
       width: 52,
@@ -1363,9 +1501,11 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       marginRight: 12,
       backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : T.glass1,
     },
+
     newsTexts: {
       flex: 1,
     },
+
     // Headline text, then the bottom line with the symbol, change and age.
     newsTitle: {
       color: T.text,
@@ -1374,25 +1514,30 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       lineHeight: 19,
       marginBottom: 6,
     },
+
     newsMetaRow: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
     },
+
     newsMetaSpacer: {
       flex: 1,
     },
+
     // Symbol name, the change (sell colour unless the JSX makes it the buy colour) and the age.
     newsPair: {
       color: T.textSub,
       fontSize: 12,
       fontWeight: '600',
     },
+
     newsChange: {
       color: T.trading.sell.primary,
       fontSize: 12,
       fontWeight: '600',
     },
+
     newsTime: {
       color: T.textMuted,
       fontSize: 12,

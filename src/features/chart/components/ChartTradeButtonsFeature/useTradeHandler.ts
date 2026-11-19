@@ -62,6 +62,7 @@ import { markTradeIntent } from '../../../../utils/tradeIntent';
 // Debug logging is off unless the build sets a special environment flag.
 const CHART_TRADE_DIAGNOSTICS_ENABLED =
   typeof process !== 'undefined' && process.env.EXPO_PUBLIC_DEBUG_CHART_TRADE === 'true';
+
 // A growing number that gives every accepted tap its own receipt id (shared by all buttons).
 let nextChartTradeReceiptId = 1;
 
@@ -95,6 +96,7 @@ type TradeFeedback = {
   executedAt?: string;
   executionConfirmed?: boolean;
   protectionDraftId?: string;
+
   /** Immutable chart-window owner captured when the action was submitted. */
   chartWindowPaneId?: string;
 };
@@ -130,14 +132,18 @@ export type TradeHandlerOptions = {
   stopLossPrice?: number | null;
   takeProfitPrice?: number | null;
   protectionDraftId?: string;
+
   // Smallest price step of the symbol, used to check SL / TP distances.
   pointSize?: number;
   lotSize: number;
   quoteActionAllowed: boolean;
+
   /** Imperative per-symbol read used at tap time, never a render snapshot. */
   getCurrentQuoteActionAvailability: () => QuoteActionAvailability;
+
   /** Optional visible-pane gate, rechecked synchronously on every trade tap. */
   isSymbolExecutionOwner?: () => boolean;
+
   /** Stable owner used to keep asynchronous trade feedback in its source pane. */
   chartWindowPaneId?: string;
   onTradeResult?: (feedback: TradeFeedback) => void;
@@ -169,18 +175,24 @@ export function useTradeHandler({
   // between redraws without causing a redraw.
   const executionDisabledRef = React.useRef(executionDisabled);
   executionDisabledRef.current = executionDisabled;
+
   // The symbol the main chart shows now.
   const currentChartSymbol = useUserPreferences((s) => s.chartSymbol);
+
   // True when nobody is logged in (the public demo): a tap then asks the user to sign in.
   const isPublicDemoTradePrompt = useUserPreferences(
     (state) => !state.isLoggedIn,
   );
+
   // Function that sends an order to the server.
   const placeOrder = usePlaceOrderExecutor();
+
   // Which sides (buy, sell) of this symbol have a market order on its way right now.
   const pendingMarketSides = usePendingMarketOrderSides(symbol);
+
   // Whether the buttons are still on screen; late answers are not shown after they are gone.
   const mountedRef = React.useRef(true);
+
   // Keep the newest callbacks, pane id and price check in refs, so late server answers and taps
   // always use the current ones.
   const onTradeResultRef = React.useRef(onTradeResult);
@@ -191,6 +203,7 @@ export function useTradeHandler({
   chartWindowPaneIdRef.current = chartWindowPaneId;
   const currentQuoteActionAvailabilityRef = React.useRef(getCurrentQuoteActionAvailability);
   currentQuoteActionAvailabilityRef.current = getCurrentQuoteActionAvailability;
+
   // Asks "may we trade with the current price?" right now. If the check itself fails, the answer
   // is "no price", so trading is blocked (safe default). useCallback = keeps the same function
   // between redraws so children do not redraw for nothing.
@@ -201,12 +214,15 @@ export function useTradeHandler({
       return { allowed: false, reason: 'missing_quote' };
     }
   }, []);
+
   const symbolExecutionOwnerRef = React.useRef(isSymbolExecutionOwner);
   symbolExecutionOwnerRef.current = isSymbolExecutionOwner;
+
   // Checks that these buttons may trade this symbol now. A chart window can give its own check;
   // otherwise the symbol must match the main chart's symbol.
   const resolveSymbolExecutionOwnership = React.useCallback(() => {
     const customOwnershipCheck = symbolExecutionOwnerRef.current;
+
     // Use the chart window's own check. An error in it counts as "no".
     if (customOwnershipCheck) {
       try {
@@ -216,12 +232,15 @@ export function useTradeHandler({
         return false;
       }
     }
+
     return normalizeSymbol(useUserPreferences.getState().chartSymbol) === normalizeSymbol(symbol);
   }, [symbol]);
+
   // The same check for drawing (enables or disables the buttons on screen).
   const isCurrentChartSymbol = isSymbolExecutionOwner
     ? resolveSymbolExecutionOwnership()
     : normalizeSymbol(currentChartSymbol) === normalizeSymbol(symbol);
+
   // Shows a result message (for example an error) through the parent's callback, tagged with the
   // chart window it belongs to. Errors while showing it are only logged.
   const emitTradeResult = React.useCallback((
@@ -240,6 +259,7 @@ export function useTradeHandler({
       warnChartTradeDiagnostic('[Trade] result presentation failed', error);
     }
   }, []);
+
   // Sends a receipt update (pending, confirmed, failed...) for one accepted trade to the receipt
   // stack, with its id, side, symbol, volume, chart window and message.
   const emitTradeQueueEvent = React.useCallback((
@@ -249,10 +269,12 @@ export function useTradeHandler({
   ) => {
     // The buttons are gone: send nothing.
     if (!mountedRef.current) return;
+
     // Tag the message with the chart window the trade came from, so it shows in that window.
     const ownedFeedback = feedback && acceptedTrade.chartWindowPaneId
       ? { ...feedback, chartWindowPaneId: acceptedTrade.chartWindowPaneId }
       : feedback;
+
     // Send the receipt update. The pane id and message are added only when they exist. Errors
     // while showing it are only logged; they must not affect the trade.
     try {
@@ -271,6 +293,7 @@ export function useTradeHandler({
       warnChartTradeDiagnostic('[Trade] receipt presentation failed', error);
     }
   }, []);
+
   // Reports the final result of an accepted trade: through the receipt stack when there is one,
   // otherwise as a normal result message.
   const reportAcceptedTradeResult = (
@@ -283,6 +306,7 @@ export function useTradeHandler({
       emitTradeQueueEvent(acceptedTrade, status, feedback);
       return;
     }
+
     // Backward-compatible fallback for any chart button host that has not yet
     // mounted the independent MT5-style receipt stack.
     emitTradeResult(feedback, acceptedTrade.chartWindowPaneId);
@@ -300,6 +324,7 @@ export function useTradeHandler({
   const dispatchAcceptedChartTrade = (acceptedTrade: AcceptedChartTrade) => {
     // Side details (buy or sell, labels, which price it uses).
     const action = getChartTradeAction(acceptedTrade.side);
+
     // Build the order request for the server, with a unique id for this tap (so the server can
     // spot a duplicate of the same tap).
     // Every accepted tap reaches this function independently in the same turn.
@@ -312,6 +337,7 @@ export function useTradeHandler({
       stopLossPrice: acceptedTrade.stopLossPrice,
       takeProfitPrice: acceptedTrade.takeProfitPrice,
     }), frontendIntentId: acceptedTrade.frontendIntentId };
+
     // Time between the tap being accepted and the request starting, for latency logs.
     const requestStartedAtMs = getApiLatencyNow();
     const dispatchDelayMs = Math.max(
@@ -329,6 +355,7 @@ export function useTradeHandler({
       mode: 'immediate-concurrent',
       timestamp: new Date().toISOString(),
     });
+
     // Debug log of the exact request sent to the server.
     logChartTradeDiagnostic('[TRADE-PAYLOAD]', {
       queueId: acceptedTrade.id,
@@ -347,6 +374,7 @@ export function useTradeHandler({
     if (acceptedTrade.protectionDraftId) {
       publishChartProtectionDraftSubmission(acceptedTrade.protectionDraftId);
     }
+
     // Only the first answer counts (success, error or cancelled). Later ones are ignored.
     let settled = false;
     const claimSettlement = () => {
@@ -354,18 +382,22 @@ export function useTradeHandler({
       settled = true;
       return true;
     };
+
     // Send the order. The callbacks below run when the server answers.
     placeOrder(payload, {
       // The server answered without a network error.
       onSuccess: (data: any) => {
         if (!claimSettlement()) return;
+
         // The buttons are gone: free the SL / TP draft and show nothing.
         if (!mountedRef.current) {
           if (acceptedTrade.protectionDraftId) {
             releaseChartProtectionDraftSubmission(acceptedTrade.protectionDraftId);
           }
+
           return;
         }
+
         // How long the server took, for the debug log.
         const backendMs = Math.max(0, Math.round(getApiLatencyNow() - requestStartedAtMs));
         logChartTradeDiagnostic('[TRADE-RESPONSE]', {
@@ -377,8 +409,10 @@ export function useTradeHandler({
           backendMs,
           rawResponse: data,
         });
+
         // The server can answer "OK" at network level but still say the order was rejected.
         const responseStatus = String(data?.status ?? '').trim().toLowerCase();
+
         // The broker refused the order: turn its message into a friendly error and mark the
         // receipt failed.
         if (['rejected', 'failed', 'error'].includes(responseStatus)) {
@@ -391,6 +425,7 @@ export function useTradeHandler({
             },
             { action: 'place-order' },
           );
+
           // The red error message for the receipt.
           const rejectedFeedback: TradeFeedback = {
             visible: true,
@@ -399,6 +434,7 @@ export function useTradeHandler({
             message: feedback.message,
             side: action.side,
           };
+
           // Report the failure, and always free the SL / TP draft afterwards.
           try {
             reportAcceptedTradeResult(acceptedTrade, 'failed', rejectedFeedback);
@@ -407,12 +443,16 @@ export function useTradeHandler({
               releaseChartProtectionDraftSubmission(acceptedTrade.protectionDraftId);
             }
           }
+
           return;
         }
+
         // Check the answer for proof of execution (a ticket number and a fill price).
         const executionEvidence = resolveBrokerExecutionEvidence(data);
+
         // Build the success message. Two cases:
         const executionFeedback: TradeFeedback = executionEvidence.confirmed
+
           // Full proof: "Order Executed" with ticket, price, volume and time.
           ? {
             visible: true,
@@ -429,6 +469,7 @@ export function useTradeHandler({
               ? { protectionDraftId: acceptedTrade.protectionDraftId }
               : {}),
           }
+
           // No full proof: the broker accepted the request, but the user should check Positions or
           // Orders. Ticket and price are shown only when the server sent them.
           : {
@@ -439,6 +480,7 @@ export function useTradeHandler({
             message: 'The broker accepted the request but did not return both a ticket and execution price. Verify it in Positions or Orders before acting on it.',
             side: action.side,
             symbol: acceptedTrade.symbol,
+
             // Add the ticket and price only when the server sent them.
             ...(executionEvidence.ticket !== undefined
               ? { ticket: String(executionEvidence.ticket) }
@@ -451,6 +493,7 @@ export function useTradeHandler({
               ? { protectionDraftId: acceptedTrade.protectionDraftId }
               : {}),
           };
+
         // Mark the receipt confirmed or unconfirmed.
         reportAcceptedTradeResult(
           acceptedTrade,
@@ -458,10 +501,12 @@ export function useTradeHandler({
           executionFeedback,
         );
       },
+
       // The request failed (network error, server error, refused by the app's own checks).
       onError: (err: any) => {
         if (!claimSettlement()) return;
         const backendMs = Math.max(0, Math.round(getApiLatencyNow() - requestStartedAtMs));
+
         // Turn the error into a friendly title and message, and log the details for debugging.
         const feedback = classifyTradingError(err, { action: 'place-order' });
         warnChartTradeDiagnostic('[TRADE-RESPONSE]', {
@@ -473,7 +518,9 @@ export function useTradeHandler({
           backendMs,
           rawResponse: err?.response?.data ?? err?.data ?? err,
         });
+
         warnChartTradeDiagnostic('[Trade] error', feedback.kind, feedback.title, '|', feedback.detail ?? feedback.message);
+
         // Mark the receipt failed and always free the SL / TP draft.
         const rejectedFeedback: TradeFeedback = {
           visible: true,
@@ -482,6 +529,7 @@ export function useTradeHandler({
           message: feedback.message,
           side: action.side,
         };
+
         // Always free the SL / TP draft, even if showing the receipt fails.
         try {
           reportAcceptedTradeResult(acceptedTrade, 'failed', rejectedFeedback);
@@ -491,12 +539,14 @@ export function useTradeHandler({
           }
         }
       },
+
       // Runs when the request ends with no success or error answer (for example the user switched
       // broker account meanwhile).
       onSettled: () => {
         // Broker-session changes intentionally suppress stale response data.
         // Remove only this receipt and release only its exact draft in that case.
         if (!claimSettlement()) return;
+
         // Remove this receipt and free its SL / TP draft.
         try {
           emitTradeQueueEvent(acceptedTrade, 'cancelled');
@@ -507,6 +557,7 @@ export function useTradeHandler({
         }
       },
     });
+
     // True when the request is still open (normal case).
     return !settled;
   };
@@ -516,8 +567,10 @@ export function useTradeHandler({
     // Trading is switched off for these buttons: ignore the tap.
     if (executionDisabledRef.current) return;
     const action = getChartTradeAction(side);
+
     // The chart symbol right now (read fresh, not from the last redraw).
     const stateChartSymbol = useUserPreferences.getState().chartSymbol;
+
     // These buttons no longer belong to the shown symbol or chart window (an old tap): log and
     // ignore it.
     if (!resolveSymbolExecutionOwnership()) {
@@ -532,8 +585,10 @@ export function useTradeHandler({
         reason: isSymbolExecutionOwner ? 'stale-chart-window' : 'stale-symbol',
         timestamp: new Date().toISOString(),
       });
+
       return;
     }
+
     // Not logged in (public demo): show the sign-in prompt instead of trading.
     if (requestOrrnnDemoTradeAuth({
       // Tell the prompt what the user tried to do, so it can continue after sign-in.
@@ -544,6 +599,7 @@ export function useTradeHandler({
     })) {
       return;
     }
+
     // One-click trading is OFF: open the Order Ticket screen with this symbol and side.
     // Read at tap time so a retained chart callback respects setting changes.
     if (!useUserPreferences.getState().oneClickAccepted) {
@@ -553,6 +609,7 @@ export function useTradeHandler({
           symbol,
           side: action.side,
           origin: 'chart',
+
           // Pass the SL / TP prices, the SL / TP draft and the comment only when they are set.
           ...(Number.isFinite(Number(stopLossPrice)) && Number(stopLossPrice) > 0 ? { sl: String(stopLossPrice) } : {}),
           ...(Number.isFinite(Number(takeProfitPrice)) && Number(takeProfitPrice) > 0 ? { tp: String(takeProfitPrice) } : {}),
@@ -560,15 +617,19 @@ export function useTradeHandler({
           ...(comment?.trim() ? { comment: comment.trim() } : {}),
         },
       });
+
       return;
     }
+
     // First-time one-click trade before disclaimer acceptance: open the short risk disclaimer.
     if (useUserPreferences.getState().oneClickDisclaimerAccepted === false) {
       if (typeof requestOneClickRiskDisclaimer === 'function') {
         requestOneClickRiskDisclaimer(() => executeTrade(side));
       }
+
       return;
     }
+
     // Main chart buttons only: the chart symbol changed after the redraw, so ignore this old tap.
     // Normalize once — hot path used to normalize both sides twice.
     if (!isSymbolExecutionOwner && normalizeSymbol(stateChartSymbol) !== normalizeSymbol(symbol)) {
@@ -583,6 +644,7 @@ export function useTradeHandler({
         reason: 'stale-symbol',
         timestamp: new Date().toISOString(),
       });
+
       return;
     }
 
@@ -591,6 +653,7 @@ export function useTradeHandler({
     // Split panes render independently, so a render-captured quote must not
     // block a newly fresh pane or authorize one whose final tick went stale.
     const currentQuoteAvailability = resolveCurrentQuoteActionAvailability();
+
     // No fresh price (market closed, feed stale, no data): record it and show "Market Data
     // Unavailable".
     if (!currentQuoteAvailability.allowed) {
@@ -602,6 +665,7 @@ export function useTradeHandler({
         message: quoteActionBlockMessage(currentQuoteAvailability),
         side: action.side,
       });
+
       return;
     }
 
@@ -613,6 +677,7 @@ export function useTradeHandler({
     const normalizedTakeProfitPrice = Number(takeProfitPrice);
     const hasStopLossPrice = Number.isFinite(normalizedStopLossPrice) && normalizedStopLossPrice > 0;
     const hasTakeProfitPrice = Number.isFinite(normalizedTakeProfitPrice) && normalizedTakeProfitPrice > 0;
+
     // Login token and trading account number.
     const authState = useUserPreferences.getState();
     const authToken = authState.accountDetails?.credentials?.accessToken;
@@ -636,6 +701,7 @@ export function useTradeHandler({
         message: 'Please sign in to your trading account before placing orders.',
         side: action.side,
       });
+
       return;
     }
 
@@ -647,6 +713,7 @@ export function useTradeHandler({
         message: 'No active trading account is selected. Open the account menu and choose one, then try again.',
         side: action.side,
       });
+
       return;
     }
 
@@ -658,6 +725,7 @@ export function useTradeHandler({
         message: `Volume must be greater than 0. Current: ${lotSize}`,
         side: action.side,
       });
+
       return;
     }
 
@@ -673,6 +741,7 @@ export function useTradeHandler({
         message: getActiveSltpUnavailableMessage(),
         side: action.side,
       });
+
       return;
     }
 
@@ -701,11 +770,13 @@ export function useTradeHandler({
           message: protectionValidation.message,
           side: action.side,
         });
+
         return;
       }
     }
 
     logChartTradeDiagnostic('[Trade] one-click path, login=', tradingLogin);
+
     // All checks passed: describe this trade with a new receipt id and a unique id for the server.
     const acceptedTrade: AcceptedChartTrade = {
       id: nextChartTradeReceiptId,
@@ -721,11 +792,14 @@ export function useTradeHandler({
       ...(chartWindowPaneId ? { chartWindowPaneId } : {}),
       acceptedAtMs: getApiLatencyNow(),
     };
+
     nextChartTradeReceiptId += 1;
+
     // Send the order now, then show its pending receipt.
     try {
       dispatchChartTradeImmediately({
         trade: acceptedTrade,
+
         // Show the "pending" receipt and log it.
         emitPending: (trade) => {
           emitTradeQueueEvent(trade, 'pending');
@@ -740,6 +814,7 @@ export function useTradeHandler({
         },
         dispatch: dispatchAcceptedChartTrade,
       });
+
     // Sending failed at once: show a failed receipt and free the SL / TP draft.
     } catch (error) {
       const feedback = classifyTradingError(error, { action: 'place-order' });
@@ -750,6 +825,7 @@ export function useTradeHandler({
         message: feedback.message,
         side: action.side,
       };
+
       // Always free the SL / TP draft, even if showing the receipt fails.
       try {
         reportAcceptedTradeResult(acceptedTrade, 'failed', dispatchFailure);
@@ -765,6 +841,7 @@ export function useTradeHandler({
   // action" (measured for speed).
   const handleTrade = (side: TradeSide) => {
     if (executionDisabledRef.current) return;
+
     // Tap time for the Journal's order latency telemetry.
     markTradeIntent();
     return runCriticalTradeAction(`chart.${variant}.trade.${side}`, () => executeTrade(side));
@@ -773,6 +850,7 @@ export function useTradeHandler({
   // True when an order for this side is on its way. Buy and sell are two bits in one number (1 =
   // buy, 2 = sell).
   const isChartTradeActionBusy = (side: TradeSide) => Boolean(pendingMarketSides & (side === 'buy' ? 1 : 2));
+
   // Both buttons are disabled when trading is switched off, the symbol is not current, or the
   // price is not tradable.
   const chartTradeActionDisabled = executionDisabled || resolveChartTradeActionDisabled({
@@ -780,6 +858,7 @@ export function useTradeHandler({
     oneClickAccepted: true,
     quoteActionAllowed,
   });
+
   // This side-specific signal is reserved for in-flight feedback. Quote
   // readiness disables and dims both controls through chartTradeActionDisabled.
   const isChartTradeActionVisuallyLocked = (side: TradeSide) => isChartTradeActionBusy(side);

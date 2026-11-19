@@ -13,6 +13,7 @@ type BrokerDetailLaunchShellProps = Readonly<{
   selection: BrokerDetailLaunchSelection;
   onBack: () => void;
   onOpenDemo?: () => void;
+
   /**
    * Contract v3 sign-up gate (public /broker/config flags), resolved by the
    * caller so this first frame stays data-free. Both default to shown.
@@ -32,6 +33,7 @@ const formatBrokerDisplayName = (selection: BrokerDetailLaunchSelection) => {
   const id = selection.brokerId.trim();
   if (!id) return name;
   if (!name) return id;
+
   return name.toLowerCase().includes(id.toLowerCase()) ? name : `${id} ${name}`;
 };
 
@@ -54,10 +56,12 @@ export const BrokerDetailLaunchShell = memo(function BrokerDetailLaunchShell({
   const hasActiveRealAccount = useUserPreferences(
     (state) => state.isLoggedIn && state.accountType === 'real',
   );
+
   const styles = useMemo(
     () => makeStyles(T, isDark, insets.top),
     [T, insets.top, isDark],
   );
+
   const displayName = formatBrokerDisplayName(selection) || t('Broker');
   const server = selection.brokerServer || selection.brokerId || t('Server');
 
@@ -176,6 +180,7 @@ const LaunchOptionsPanel = memo(function LaunchOptionsPanel({
 }) {
   // Brokers that disable sign-up (registration flags false) show no options.
   if (!showDemo && !showReal) return null;
+
   return (
     <View style={styles.optionPanel}>
       {showDemo ? (
@@ -342,6 +347,7 @@ function makeStyles(T: ThemeColors, isDark: boolean, safeTop: number) {
   const softSurface = isDark ? 'rgba(255,255,255,0.045)' : '#F8FAFC';
   const divider = isDark ? T.borderSubtle : 'rgba(15,23,42,0.08)';
   const border = isDark ? T.border : 'rgba(15,23,42,0.08)';
+
   return StyleSheet.create({
     page: { flex: 1, backgroundColor: T.bg },
     header: { flexDirection: 'row', alignItems: 'center', paddingLeft: 16, paddingRight: 16, paddingTop: safeTop + 8, paddingBottom: 12, gap: 8, backgroundColor: T.bg },

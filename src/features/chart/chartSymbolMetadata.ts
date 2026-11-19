@@ -21,9 +21,11 @@ import { isCryptoSymbol } from '../../domain/symbols';
 const normalizeChartSymbolKey = (symbol: string): string => {
   // Upper case, and only letters and digits (removes dots, dashes, spaces).
   const compact = symbol.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+
   // Remove account-type words that brokers add at the end (micro, pro, raw, standard, cent,
   // ECN...).
   const withoutNamedSuffix = compact.replace(/(?:MICRO|PRO|RAW|STD|STP|CENT|ECN)$/i, '');
+
   // Six letters plus one extra letter, like EURUSDM: if the extra letter is a common broker mark
   // (C, E or M), drop it to get the plain pair.
   if (withoutNamedSuffix.length > 6 && /^[A-Z]{6}[A-Z]$/.test(withoutNamedSuffix)) {
@@ -32,6 +34,7 @@ const normalizeChartSymbolKey = (symbol: string): string => {
       return withoutNamedSuffix.slice(0, -1);
     }
   }
+
   return withoutNamedSuffix;
 };
 
@@ -112,11 +115,13 @@ const EXTENDED_SYMBOL_NAMES: Record<string, string> = {
   JP225: 'Nikkei 225 Index',
   AUS200: 'ASX 200 Index',
   HK50: 'Hang Seng Index',
+
   // Energies
   USOIL: 'US Crude Oil (WTI)',
   UKOIL: 'UK Crude Oil (Brent)',
   NATGAS: 'Natural Gas',
   NGAS: 'Natural Gas',
+
   // Commodities
   COPPER: 'Copper',
 };
@@ -128,7 +133,9 @@ const resolveMetalName = (key: string): string | null => {
   if (METAL_NAMES[metalCode]) {
     return METAL_NAMES[metalCode];
   }
+
   const alias = Object.keys(METAL_ALIASES).find((name) => key.startsWith(name));
+
   return alias ? METAL_ALIASES[alias] : null;
 };
 
@@ -213,6 +220,7 @@ export const resolveChartSymbolKey = (symbol: string): string => normalizeChartS
  */
 export const resolveChartSymbolCategory = (symbol: string): string | null => {
   const key = normalizeChartSymbolKey(symbol);
+
   // Empty name: no group.
   if (!key) {
     return null;
@@ -266,6 +274,7 @@ export const resolveChartSymbolCategory = (symbol: string): string | null => {
  */
 export const resolveChartSymbolFullName = (symbol: string): string => {
   const key = normalizeChartSymbolKey(symbol);
+
   // Nothing usable after cleaning: show the name as given.
   if (!key) {
     return symbol;
@@ -285,6 +294,7 @@ export const resolveChartSymbolFullName = (symbol: string): string => {
     const metalPrefix = METAL_NAMES[key.slice(0, 3)]
       ? key.slice(0, 3)
       : Object.keys(METAL_ALIASES).find((name) => key.startsWith(name)) ?? '';
+
     const quote = metalPrefix ? key.slice(metalPrefix.length) : '';
     return quote ? `${metalName} / ${CURRENCY_NAMES[quote] ?? quote}` : `${metalName} Spot`;
   }

@@ -80,31 +80,43 @@ type SnapshotListener = () => void;
 
 // The price store. Key = "scope|SYMBOL" (see the scope helpers below), value = newest snapshot.
 const snapshotsBySymbol = new Map<string, LiveQuoteSnapshot | undefined>();
+
 // Keeps the last price per symbol when only the login token is renewed, so the screen does not go
 // blank for a moment. Those kept prices are marked as "not tradable" until a new tick arrives.
 const quoteSnapshotContinuity = new QuoteSnapshotContinuity();
+
 // Who wants to hear about each symbol. Key = the same "scope|SYMBOL" key as the price store.
 const listenersBySymbol = new Map<string, Set<SnapshotListener>>();
+
 // Symbols whose price changed but whose listeners have not been told yet (waiting for the timer).
 const pendingNotifySymbols = new Set<string>();
+
 // A counter that goes up on every accepted update, so each snapshot gets a unique, increasing
 // number.
 let updateSeq = 0;
+
 // Goes up on every full reset. A REST answer that started before a reset is thrown away.
 let quoteRuntimeGeneration = 0;
+
 // Handle for a pending "next animation frame" notification. In this file it is only ever
 // cancelled; the timer below is what actually schedules notifications.
 let notifyAnimationFrame: number | null = null;
+
 // Handle for the pending short timer that tells listeners about changed prices.
 let notifyTimer: ReturnType<typeof setTimeout> | null = null;
+
 // How many pauses are active right now. While above zero, listeners are not told about changes.
 let snapshotNotificationPauseDepth = 0;
+
 // The safety timers that end each pause automatically. Kept so a reset can cancel them.
 const snapshotPauseTimers = new Set<ReturnType<typeof setTimeout>>();
+
 // Wait about one screen frame (16 ms) before telling screens, so many ticks become one redraw.
 const WATCHLIST_QUOTE_NOTIFY_INTERVAL_MS = 16;
+
 // If no tick has arrived for 2 seconds, the price counts as old and REST may replace it.
 const QUOTE_REST_SNAPSHOT_STALE_MS = 2_000;
+
 // Default length of a pause: 2.5 seconds, after which it ends by itself.
 const QUOTE_SNAPSHOT_NOTIFICATION_PAUSE_MS = 2_500;
 
@@ -118,13 +130,16 @@ const getQuoteCacheNamespace = (): string =>
   (() => {
     // Read the chosen broker and whether the user is logged in.
     const { brokerId, isLoggedIn } = useUserPreferences.getState();
+
     // A guest browsing a public broker's market (not logged in): use that market's own fixed key.
     if (isOrrnnDemoPublicMarketSelection({ brokerId, isLoggedIn })) {
       return ORRNN_DEMO_PUBLIC_CACHE_NAMESPACE;
     }
+
     // Logged-in user: read the current session's "owner stamp" (broker, account, token
     // generation).
     const owner = captureActiveBrokerSessionOwnerStamp();
+
     // Build the key from the session's storage name plus the token generation and token identity,
     // so a renewed token gives a new key.
     if (owner) {
@@ -134,6 +149,7 @@ const getQuoteCacheNamespace = (): string =>
           owner.credentialIdentity,
         ].join(':');
     }
+
     // No active session (for example during logout): no key.
     return '';
   })();
@@ -150,6 +166,7 @@ const getQuoteDisplayScope = () => ({
   sessionKey: isOrrnnDemoPublicMarketSelection(useUserPreferences.getState())
     ? ORRNN_DEMO_PUBLIC_CACHE_NAMESPACE
     : captureActiveBrokerSession()?.session.cacheNamespace ?? '',
+
   // The stricter key that includes the login token.
   credentialKey: getQuoteCacheNamespace(),
 });
@@ -163,10 +180,13 @@ let snapshotCacheScope = { sessionKey: '', credentialKey: '' };
 const synchronizeQuoteSnapshotScope = (): string => {
   // Work out the current credential key.
   const namespace = getQuoteCacheNamespace();
+
   // Nothing changed since last time (the normal case): keep everything.
   if (snapshotCacheScope.credentialKey === namespace) return namespace;
+
   // Something changed. Read the new session key and credential key.
   const nextScope = getQuoteDisplayScope();
+
   // Same account, only the login token was renewed: copy every current price into the continuity
   // store so rows can keep showing the last price (marked "not tradable") until new ticks come.
   if (snapshotCacheScope.sessionKey === nextScope.sessionKey) {
@@ -176,27 +196,33 @@ const synchronizeQuoteSnapshotScope = (): string => {
     for (const snapshot of snapshotsBySymbol.values()) {
       if (snapshot) quoteSnapshotContinuity.retain(snapshotCacheScope, snapshot.symbol, snapshot);
     }
+
   // Different broker, account or logout: forget all old prices completely.
   } else {
     quoteSnapshotContinuity.clear();
   }
+
   // Remember the new scope.
   snapshotCacheScope = nextScope;
+
   // Empty the price store, drop all listeners and forget changes that were waiting to be
   // announced. Listeners belong to the old scope; screens subscribe again because their scope key
   // changed.
   snapshotsBySymbol.clear();
   listenersBySymbol.clear();
   pendingNotifySymbols.clear();
+
   // Cancel any notification that was still scheduled for the old scope.
   if (notifyAnimationFrame !== null) {
     cancelAnimationFrame(notifyAnimationFrame);
     notifyAnimationFrame = null;
   }
+
   if (notifyTimer) {
     clearTimeout(notifyTimer);
     notifyTimer = null;
   }
+
   // Give the caller the new credential key.
   return namespace;
 };
@@ -207,8 +233,10 @@ const synchronizeQuoteSnapshotScope = (): string => {
 const subscribeQuoteCacheNamespace = (listener: () => void): (() => void) => {
   // The guest public broker was chosen or changed.
   const unsubscribePublic = subscribePublicBrokerContext(listener);
+
   // The logged-in session started, ended, or renewed its token.
   const unsubscribeSession = subscribeActiveBrokerSession(() => listener());
+
   // The user logged in or out, or picked another broker. Other preference changes are ignored.
   const unsubscribePreferences = useUserPreferences.subscribe((state, previous) => {
     if (
@@ -218,6 +246,7 @@ const subscribeQuoteCacheNamespace = (listener: () => void): (() => void) => {
       listener();
     }
   });
+
   // Clean-up: stop all three subscriptions.
   return () => {
     unsubscribeSession();
@@ -286,6 +315,7 @@ const flushPendingNotifications = (): void => {
     cancelAnimationFrame(notifyAnimationFrame);
     notifyAnimationFrame = null;
   }
+
   if (notifyTimer) {
     clearTimeout(notifyTimer);
     notifyTimer = null;
@@ -326,6 +356,7 @@ export const pauseLiveQuoteSnapshotNotifications = (
 ): (() => void) => {
   // Count this pause.
   snapshotNotificationPauseDepth += 1;
+
   // Remembers whether this pause has already ended, so calling release twice does no harm.
   let released = false;
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -336,15 +367,19 @@ export const pauseLiveQuoteSnapshotNotifications = (
     if (released) {
       return;
     }
+
     released = true;
+
     // Cancel the safety timer, because the pause is ending now.
     if (timeoutId) {
       clearTimeout(timeoutId);
       snapshotPauseTimers.delete(timeoutId);
       timeoutId = null;
     }
+
     // Remove this pause from the count (never below zero).
     snapshotNotificationPauseDepth = Math.max(0, snapshotNotificationPauseDepth - 1);
+
     // That was the last pause: announce all price changes that waited.
     if (snapshotNotificationPauseDepth === 0) {
       flushPendingNotifications();
@@ -354,6 +389,7 @@ export const pauseLiveQuoteSnapshotNotifications = (
   // Safety timer that ends the pause by itself.
   timeoutId = setTimeout(release, Math.max(0, durationMs));
   snapshotPauseTimers.add(timeoutId);
+
   return release;
 };
 
@@ -370,10 +406,12 @@ subscribePublicQuoteInvalidation(symbol => {
   if (!isOrrnnDemoPublicMarketSelection(useUserPreferences.getState())) return;
   for (const key of getSnapshotKeys(symbol)) {
     const scopedKey = scopeQuoteSnapshotKey(key);
+
     // Copy of the current price (or the one in app state) with the "unavailable" flags set.
     const retained = markQuoteSnapshotUnavailable(
       snapshotsBySymbol.get(scopedKey) ?? getStateQuote(key),
     );
+
     // Store it, keep it for continuity too, and tell the screen straight away.
     snapshotsBySymbol.set(scopedKey, retained);
     quoteSnapshotContinuity.retain(getQuoteDisplayScope(), key, retained);
@@ -417,6 +455,7 @@ const getStateQuote = (symbol: string): LiveQuoteSnapshot | undefined => {
   const state = useTradingState.getState();
   const symbolKey = normalizeQuoteSymbolKey(symbol);
   const baseSymbol = normalizeSymbol(symbol);
+
   return buildInitialLiveQuoteSnapshot(
     symbol,
     state.quotes[symbolKey] ?? state.quotes[baseSymbol],
@@ -428,6 +467,7 @@ const getStateQuote = (symbol: string): LiveQuoteSnapshot | undefined => {
 const ensureSnapshot = (symbol: string): LiveQuoteSnapshot | undefined => {
   const normalizedSymbol = normalizeQuoteSymbolKey(symbol);
   const scopedKey = scopeQuoteSnapshotKey(normalizedSymbol);
+
   // No symbol or no active user: nothing to return.
   if (!normalizedSymbol || !scopedKey) return undefined;
 
@@ -441,6 +481,7 @@ const ensureSnapshot = (symbol: string): LiveQuoteSnapshot | undefined => {
       scopedKey,
       snapshot,
     );
+
     // Also save it as the last known price for a future token renewal.
     quoteSnapshotContinuity.retain(displayScope, normalizedSymbol, snapshot);
   }
@@ -453,6 +494,7 @@ const subscribeSnapshot = (symbol: string, listener: SnapshotListener): (() => v
   const keys = getSnapshotKeys(symbol)
     .map(scopeQuoteSnapshotKey)
     .filter(Boolean);
+
   // No active user or no symbol: nothing to listen to, so return a clean-up that does nothing.
   if (keys.length === 0) return () => {};
 
@@ -463,6 +505,7 @@ const subscribeSnapshot = (symbol: string, listener: SnapshotListener): (() => v
       listeners = new Set();
       listenersBySymbol.set(key, listeners);
     }
+
     listeners.add(listener);
   }
 
@@ -519,6 +562,7 @@ export const subscribeLiveQuoteSnapshots = (
   listener: SnapshotListener,
 ): (() => void) => {
   const normalizedSymbols = uniqueQuoteSymbolKeys(symbols);
+
   // No symbols given: nothing to do.
   if (normalizedSymbols.length === 0) {
     return () => {};
@@ -528,6 +572,7 @@ export const subscribeLiveQuoteSnapshots = (
   const unsubscribers = normalizedSymbols.map((symbol) =>
     subscribeSnapshot(symbol, listener),
   );
+
   return () => {
     unsubscribers.forEach((unsubscribe) => unsubscribe());
   };
@@ -539,9 +584,11 @@ export const subscribeLiveQuoteSnapshots = (
  */
 export const getLiveQuoteFreshnessAnchorForSymbols = (symbols: string[]): number => {
   const normalizedSymbols = uniqueQuoteSymbolKeys(symbols);
+
   return normalizedSymbols.reduce((latest, symbol) => {
     // Look at each symbol's snapshot in turn.
     const snapshot = resolveSnapshot(symbol);
+
     // No bid/ask price yet for this symbol: skip it.
     if (!hasDisplayableLiveQuotePrice(snapshot)) {
       return latest;
@@ -549,6 +596,7 @@ export const getLiveQuoteFreshnessAnchorForSymbols = (symbols: string[]): number
 
     // Keep the latest update time seen so far.
     const freshnessAnchor = getQuoteFreshnessAnchor(snapshot);
+
     return freshnessAnchor === undefined ? latest : Math.max(latest, freshnessAnchor);
   }, 0);
 };
@@ -560,19 +608,24 @@ export const getLiveQuoteFreshnessAnchorForSymbols = (symbols: string[]): number
 export const ingestLiveQuoteTick = (tick: QuoteTickEvent, notifyImmediately = true): void => {
   const symbol = getTickSymbolKey(tick);
   const scopedKey = scopeQuoteSnapshotKey(symbol);
+
   // No symbol in the tick, or no active user: ignore it.
   if (!symbol || !scopedKey) return;
 
   // The current snapshot to merge the tick into.
   const previous = ensureSnapshot(symbol);
+
   // Give this update the next sequence number.
   const nextUpdateSeq = ++updateSeq;
+
   // Merge the tick into the snapshot. A bad tick (wrong symbol, missing price, ask below bid)
   // leaves the previous snapshot as it was.
   const next = applyLiveQuoteTickToSnapshot(symbol, previous, tick, nextUpdateSeq);
+
   // Save the result and also keep it as the last known price.
   snapshotsBySymbol.set(scopedKey, next);
   quoteSnapshotContinuity.retain(getQuoteDisplayScope(), symbol, next);
+
   // A live websocket tick that was really accepted (the snapshot carries the new sequence number):
   // record timing data for the latency diagnostics.
   if (tick.transport === 'websocket' && next?.updateSeq === nextUpdateSeq) {
@@ -586,6 +639,7 @@ export const ingestLiveQuoteTick = (tick: QuoteTickEvent, notifyImmediately = tr
       cacheMonotonicTimestampMs: quoteLatencyMonotonicNow(),
     });
   }
+
   // Tell the screens about the change (now or on the short timer).
   scheduleSymbolNotification(scopedKey, notifyImmediately);
 };
@@ -596,6 +650,7 @@ export const ingestLiveQuoteTick = (tick: QuoteTickEvent, notifyImmediately = tr
 // data is unusable.
 const ingestRestQuoteSnapshot = (requestedSymbol: string, payload: unknown): boolean => {
   const now = Date.now();
+
   // Clean up the server data into the standard tick shape. The requested symbol is added first, so
   // it is used when the server row has no symbol field of its own.
   const normalized = normalizeQuoteTickPayload(
@@ -612,10 +667,13 @@ const ingestRestQuoteSnapshot = (requestedSymbol: string, payload: unknown): boo
   }
 
   const { update } = normalized;
+
   // Use the server's time for the quote, or "now" if it sent none.
   const timestamp = update.timestamp ?? now;
+
   // Only treat the time as the market's own tick time when it really came from the price feed.
   const feedTickAt = update.timestampSource === 'feed' ? timestamp : undefined;
+
   // Merge it into this store like a tick, but flagged as a REST snapshot, not tradable and
   // degraded ("lower quality"). The last argument false means: use the batching timer, not an
   // instant redraw.
@@ -636,10 +694,12 @@ const ingestRestQuoteSnapshot = (requestedSymbol: string, payload: unknown): boo
       spread: update.spread,
       volume: update.volume,
       digits: update.digits,
+
       // Mark it as REST data that may not be used to place an order, and as lower quality.
       transport: 'rest_snapshot',
       tradable: false,
       degraded: true,
+
       // The market's own time (if known), the time the app received it, and the quote time.
       feedTickAt,
       receivedAt: now,
@@ -647,6 +707,7 @@ const ingestRestQuoteSnapshot = (requestedSymbol: string, payload: unknown): boo
     },
     false,
   );
+
   // Copy the same price into the shared trading state so other parts of the app see it too.
   // Optional fields are only copied when the server sent them.
   useTradingState.getState().setQuote(update.rawSymbol || update.symbol, {
@@ -660,14 +721,17 @@ const ingestRestQuoteSnapshot = (requestedSymbol: string, payload: unknown): boo
     ...(update.low !== undefined ? { low: update.low } : {}),
     ...(update.open !== undefined ? { open: update.open } : {}),
     ...(update.spread !== undefined ? { spread: update.spread } : {}),
+
     // Volume is marked as coming from the server, which is the only trusted source of volume.
     ...(update.volume !== undefined ? { volume: update.volume, volumeSource: 'backend' as const } : {}),
     ...(update.digits !== undefined ? { digits: update.digits } : {}),
+
     // The same "REST, not tradable, lower quality" flags in the shared trading state.
     transport: 'rest_snapshot',
     tradable: false,
     degraded: true,
   });
+
   return true;
 };
 
@@ -679,6 +743,7 @@ const ingestRestQuoteSnapshot = (requestedSymbol: string, payload: unknown): boo
 // This applies the volume without disturbing the live price.
 const ingestRestQuoteVolumeOnly = (requestedSymbol: string, payload: unknown): void => {
   const now = Date.now();
+
   // Clean up the server row the same way as above.
   const normalized = normalizeQuoteTickPayload(
     {
@@ -687,12 +752,14 @@ const ingestRestQuoteVolumeOnly = (requestedSymbol: string, payload: unknown): v
     },
     now,
   );
+
   // Unreadable row: ignore it.
   if (!normalized.ok) {
     return;
   }
 
   const { update } = normalized;
+
   // Read the volume. Missing or negative volume means there is nothing to add.
   const volume = normalizeQuoteVolume(update.volume);
   if (volume === undefined) {
@@ -702,15 +769,18 @@ const ingestRestQuoteVolumeOnly = (requestedSymbol: string, payload: unknown): v
   // Find the store key for this symbol.
   const symbolKey = normalizeQuoteSymbolKey(update.rawSymbol ?? update.symbol);
   const scopedKey = scopeQuoteSnapshotKey(symbolKey);
+
   // No active user: stop.
   if (!scopedKey) {
     return;
   }
+
   // The current snapshot. If there is none there is no price to attach the volume to, so stop.
   const previous = ensureSnapshot(symbolKey);
   if (!previous) {
     return;
   }
+
   // The same server volume is already shown: skip, so the row does not redraw for nothing.
   if (previous.volumeSource === 'backend' && normalizeQuoteVolume(previous.volume) === volume) {
     return;
@@ -724,6 +794,7 @@ const ingestRestQuoteVolumeOnly = (requestedSymbol: string, payload: unknown): v
     volumeSource: 'backend',
     updateSeq: ++updateSeq,
   });
+
   scheduleSymbolNotification(scopedKey);
 
   // Also put the volume on the trading-state quote, but only if that quote already exists.
@@ -751,12 +822,15 @@ const asQuoteSnapshotArray = (payload: unknown): unknown[] => {
     if (Array.isArray(record.data)) {
       return record.data;
     }
+
     if (Array.isArray(record.items)) {
       return record.items;
     }
+
     if (Array.isArray(record.quotes)) {
       return record.quotes;
     }
+
     // No list inside: treat the object itself as one quote.
     return [record];
   }
@@ -782,6 +856,7 @@ const needsRestQuoteSnapshot = (symbol: string, now = Date.now()): boolean => {
   if (isRestQuotePriceStale(symbol, now)) {
     return true;
   }
+
   // A single REST request may backfill display-only volume; it never becomes a
   // high-frequency live-price loop.
   return !hasBackendQuoteVolume(resolveSnapshot(symbol));
@@ -801,8 +876,10 @@ const fetchRestQuoteSnapshots = async (
 
   // The store keys that were asked for, so unrelated rows in the answer can be ignored.
   const requestedKeys = new Set(symbols.flatMap(getSnapshotKeys));
+
   // Build the comma-separated symbol list, made safe for a web address.
   const symbolsQuery = symbols.map(encodeURIComponent).join(',');
+
   // Remember who is logged in when the request starts. If nobody is, do not send it.
   const sessionCapture = captureActiveBrokerSession();
   const requestOwner = captureActiveBrokerSessionOwnerStamp();
@@ -818,6 +895,7 @@ const fetchRestQuoteSnapshots = async (
 
   // Read the answer body.
   const payload = await response.json();
+
   // The app was reset, or the session or login token changed while waiting: the answer belongs to
   // someone else, so drop it.
   if (
@@ -826,21 +904,25 @@ const fetchRestQuoteSnapshots = async (
   ) {
     return;
   }
+
   // Handle each quote row in the answer.
   asQuoteSnapshotArray(payload).forEach((snapshot) => {
     const record = snapshot && typeof snapshot === 'object'
       ? (snapshot as Record<string, unknown>)
       : null;
+
     // Read the row's symbol (the server has used "symbol", "Symbol" and "s"). Skip rows with none.
     const symbol = String(record?.symbol ?? record?.Symbol ?? record?.s ?? '');
     if (!symbol) {
       return;
     }
+
     // Skip rows for symbols that were not asked for.
     const matchesRequestedSymbol = getSnapshotKeys(symbol).some((key) => requestedKeys.has(key));
     if (!matchesRequestedSymbol) {
       return;
     }
+
     // Check again now, because a live tick may have arrived while the request was on its way.
     if (isRestQuotePriceStale(symbol)) {
       // Price stale/absent — safe to adopt the whole REST snapshot.
@@ -877,6 +959,7 @@ const useRestQuoteSnapshotRepair = (
 
     // Becomes true on clean-up so late work stops.
     let cancelled = false;
+
     // Remember the reset counter so answers from before a reset are thrown away.
     const requestGeneration = quoteRuntimeGeneration;
 
@@ -915,6 +998,7 @@ const useRestQuoteSnapshotRepair = (
     // Run another pass each time the quote socket has reconnected and restored its subscriptions.
     const unsubscribeReconcile = subscribeQuoteSnapshotReconcile((identity) => {
       const capture = captureActiveBrokerSession();
+
       // Ignore the signal when the hook was cleaned up, nobody is logged in, the credential key
       // changed, or the signal is for a different session.
       if (
@@ -925,6 +1009,7 @@ const useRestQuoteSnapshotRepair = (
       ) {
         return;
       }
+
       void repairSnapshots();
     });
 
@@ -943,12 +1028,14 @@ const useRestQuoteSnapshotRepair = (
 export function useLiveQuoteSubscription(symbol: string, active: boolean): void {
   // Current credential key; the feed restarts when the user, account or token changes.
   const cacheNamespace = useActiveQuoteCacheNamespace();
+
   // The store keys for this symbol. useMemo = remembers a calculated value and only recalculates
   // when the listed inputs change.
   const symbolKeys = useMemo(
     () => getSnapshotKeys(symbol),
     [symbol],
   );
+
   // The keys as one text, used as a stable value for the effect below.
   const symbolKeysKey = symbolKeys.join('|');
 
@@ -960,11 +1047,13 @@ export function useLiveQuoteSubscription(symbol: string, active: boolean): void 
 
     // Create the store entries now so the screen can show a starting price straight away.
     symbolKeys.forEach(ensureSnapshot);
+
     // Guest public market uses the public socket; a logged-in user uses the broker's quotes
     // socket.
     const socket = cacheNamespace === ORRNN_DEMO_PUBLIC_CACHE_NAMESPACE
       ? orrnnDemoPublicMarketSocket
       : quotesWsService;
+
     // Subscribe and write each tick into the store (treated as a websocket tick if it does not
     // say). The returned function unsubscribes when the effect cleans up.
     return socket.subscribeToSymbol(symbol, (tick) => {
@@ -986,6 +1075,7 @@ export function useWatchlistLiveQuotes(
 ): string[] {
   // Current credential key; feeds restart when it changes.
   const cacheNamespace = useActiveQuoteCacheNamespace();
+
   // The list as text, so new arrays with the same symbols do not restart anything.
   const symbolsKey = JSON.stringify(symbols);
 
@@ -994,11 +1084,13 @@ export function useWatchlistLiveQuotes(
     () => Array.from(new Set(symbols.map((symbol) => normalizeQuoteSymbolKey(symbol)).filter(Boolean))),
     [symbolsKey],
   );
+
   // The store keys for all symbols, no duplicates.
   const normalizedSymbols = useMemo(
     () => uniqueQuoteSymbolKeys(symbols),
     [symbolsKey],
   );
+
   // Both lists as text, used to decide when the effect below must restart.
   const subscriptionSymbolsKey = subscriptionSymbols.join('|');
   const normalizedSymbolsKey = normalizedSymbols.join('|');
@@ -1011,8 +1103,10 @@ export function useWatchlistLiveQuotes(
 
     // Create the store entries now so rows show a starting price straight away.
     normalizedSymbols.forEach(ensureSnapshot);
+
     // Quick lookup of the symbols this hook cares about.
     const symbolSet = new Set(normalizedSymbols);
+
     // Called for every tick. Ticks for other symbols are ignored; the rest go into the store and
     // the screen is told at once.
     const listener = (tick: QuoteTickEvent) => {
@@ -1037,6 +1131,7 @@ export function useWatchlistLiveQuotes(
     const unsubscribers = subscriptionSymbols.map((symbol) =>
       quotesWsService.subscribeToSymbol(symbol, listener),
     );
+
     return () => {
       unsubscribers.forEach((unsubscribe) => unsubscribe());
     };
@@ -1071,20 +1166,25 @@ export function useLiveQuoteSnapshot(
 ): LiveQuoteSnapshot | undefined {
   // Current credential key.
   const cacheNamespace = useActiveQuoteCacheNamespace();
+
   // The cleaned symbol name.
   const normalizedSymbol = useMemo(() => normalizeQuoteSymbolKey(symbol), [symbol]);
+
   // Make sure the redraw interval is a whole, non-negative number.
   const safeRenderIntervalMs = Math.max(0, Math.floor(renderIntervalMs));
+
   // A key for "this symbol for this user while active". Empty when there is nothing to show.
   const renderScopeKey = active && cacheNamespace && normalizedSymbol
     ? `${cacheNamespace}|${normalizedSymbol}`
     : '';
+
   // The value last shown in slow-redraw mode, together with the key it belongs to. useRef = a box
   // that keeps a value between redraws without causing a redraw.
   const renderSnapshotRef = useRef<{
     scopeKey: string;
     value: LiveQuoteSnapshot | undefined;
   }>({ scopeKey: '', value: undefined });
+
   // The symbol, user or active flag changed: load the right starting value at once, so the screen
   // never shows the old symbol's price.
   if (renderSnapshotRef.current.scopeKey !== renderScopeKey) {
@@ -1116,9 +1216,11 @@ export function useLiveQuoteSnapshot(
         scopeKey: renderScopeKey,
         value: resolveSnapshot(normalizedSymbol),
       };
+
       // The pending redraw timer, and a flag set on clean-up.
       let renderTimer: ReturnType<typeof setTimeout> | null = null;
       let cancelled = false;
+
       // Called on every change. Starts one timer if none is running; when it fires, the newest
       // value is saved and React is told to redraw once. Changes during the wait are covered by
       // the same timer.
@@ -1126,9 +1228,11 @@ export function useLiveQuoteSnapshot(
         if (renderTimer) {
           return;
         }
+
         const delayMs = isMarketOrderBurstActive()
           ? Math.max(safeRenderIntervalMs, getMarketOrderBurstRemainingMs() + 16)
           : safeRenderIntervalMs;
+
         // Leading ticks update the in-memory snapshot synchronously; one
         // trailing notification then commits the latest value to this screen.
         renderTimer = setTimeout(() => {
@@ -1136,18 +1240,23 @@ export function useLiveQuoteSnapshot(
           if (cancelled) {
             return;
           }
+
           if (isMarketOrderBurstActive()) {
             notifyAtRenderCadence();
             return;
           }
+
           renderSnapshotRef.current = {
             scopeKey: renderScopeKey,
             value: resolveSnapshot(normalizedSymbol),
           };
+
           listener();
         }, delayMs);
+
         (renderTimer as { unref?: () => void }).unref?.();
       };
+
       // Listen through the slow-redraw function.
       const unsubscribe = subscribeSnapshot(normalizedSymbol, notifyAtRenderCadence);
 
@@ -1158,6 +1267,7 @@ export function useLiveQuoteSnapshot(
           clearTimeout(renderTimer);
           renderTimer = null;
         }
+
         unsubscribe();
       };
     },
@@ -1175,6 +1285,7 @@ export function useLiveQuoteSnapshot(
       if (!active || !cacheNamespace || !normalizedSymbol) {
         return undefined;
       }
+
       return safeRenderIntervalMs === 0
         ? resolveSnapshot(normalizedSymbol)
         : renderSnapshotRef.current.value;
@@ -1199,6 +1310,7 @@ export function useLiveQuoteFreshnessAnchor(symbols: string[], active: boolean):
     () => uniqueQuoteSymbolKeys(symbols),
     [symbolsKey],
   );
+
   const normalizedSymbolsKey = normalizedSymbols.join('|');
 
   // Listen to all the symbols, but only while active and logged in.
@@ -1236,20 +1348,25 @@ export function useLiveQuoteFreshnessAnchor(symbols: string[], active: boolean):
 export const resetLiveQuoteSnapshotRuntimeState = (): void => {
   // Bump the reset counter so REST answers still on their way are thrown away.
   quoteRuntimeGeneration += 1;
+
   // Clear the latency diagnostics.
   resetQuoteLatencyMetrics();
+
   // Cancel any planned redraw.
   if (notifyAnimationFrame !== null) {
     cancelAnimationFrame(notifyAnimationFrame);
     notifyAnimationFrame = null;
   }
+
   if (notifyTimer) {
     clearTimeout(notifyTimer);
     notifyTimer = null;
   }
+
   // Cancel all pause safety timers.
   snapshotPauseTimers.forEach((timer) => clearTimeout(timer));
   snapshotPauseTimers.clear();
+
   // Empty the price store, scope, continuity copy, listeners and waiting list, and set the pause
   // count and sequence counter back to zero.
   snapshotsBySymbol.clear();

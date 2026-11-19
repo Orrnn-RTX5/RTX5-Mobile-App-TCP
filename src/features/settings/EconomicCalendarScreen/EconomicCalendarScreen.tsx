@@ -1,4 +1,5 @@
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
+
 /**
  * Settings Feature UI: EconomicCalendarScreen
  *
@@ -45,9 +46,11 @@ import {
 } from './EconomicEventFiltersSheet';
 
 const ECON_CALENDAR_IDLE_PREWARM_DELAY_MS = 6000;
+
 // Mount the retained calendar body before it is selected so the first sidebar
 // reveal is complete. Live refreshes remain focus-only.
 const ECON_CALENDAR_BODY_PREWARM_DELAY_MS = 0;
+
 // Event rows kept mounted while the calendar is hidden. This covers more than
 // one screen of rows, so a Settings/sidebar tap reveals a finished list; rows
 // below it join after the reveal without blocking the tap. Bounding the hidden
@@ -58,9 +61,11 @@ const ECON_SEGMENT_GRADIENT_START = { x: 0, y: 0 } as const;
 const ECON_SEGMENT_GRADIENT_END = { x: 1, y: 0 } as const;
 
 type CalendarSection = Readonly<{ date: string; events: EconomicEvent[] }>;
+
 type RenderedCalendarSection = Readonly<{
   date: string;
   events: EconomicEvent[];
+
   /** Full section size, so a shortened section still reports its real count. */
   totalEvents: number;
 }>;
@@ -77,9 +82,11 @@ function selectRenderedSections(
     const events = section.events.length > remainingRows
       ? section.events.slice(0, remainingRows)
       : section.events;
+
     rendered.push({ date: section.date, events, totalEvents: section.events.length });
     remainingRows -= events.length;
   }
+
   return rendered;
 }
 
@@ -91,6 +98,7 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
   const routeBodyReady = useRetainedRouteContentReady(
     isScreenFocused, ECON_CALENDAR_BODY_PREWARM_DELAY_MS,
   );
+
   const screenThemeMode = useActiveOrDeferredThemeMode(isScreenFocused, 720);
   const isDark = screenThemeMode === 'dark';
   const T = isDark ? GDark : GLight;
@@ -125,6 +133,7 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
   useEffect(() => {
     if (!routeBodyReady || !appForeground || prewarmCompletedRef.current) return;
     let disposed = false;
+
     // MT5-parity prewarm: this shell stays mounted (inactive) in the sidebar
     // destination host from boot. Load the verified feed with
     // LIVE events once during idle boot time so the FIRST sidebar visit
@@ -143,6 +152,7 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
         }
       }).catch(() => undefined);
     }, ECON_CALENDAR_IDLE_PREWARM_DELAY_MS);
+
     return () => {
       disposed = true;
       clearTimeout(prewarmTimer);
@@ -174,6 +184,7 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
     refreshRef.current = refresh;
     refresh();
     const interval = setInterval(refresh, 5 * 60 * 1000);
+
     return () => {
       disposed = true;
       refreshRef.current = () => {};
@@ -203,6 +214,7 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
 
   const sections = useMemo(() => {
     const raw = getEventsForTab(activeTab, dataEvents);
+
     return raw.map((section) => ({
       ...section,
       events: section.events.filter((e) => {
@@ -224,6 +236,7 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
     ),
     [fullListActive, sections],
   );
+
   const darkSegmentGradientColors = useMemo(
     () => [T.accent, T.trading.buy.active] as const,
     [T.accent, T.trading.buy.active],
@@ -232,6 +245,7 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
   const expandEvent = useCallback((eventId: string) => {
     setExpandedEventId(eventId);
   }, []);
+
   const collapseEvent = useCallback(() => {
     setExpandedEventId(null);
   }, []);
@@ -299,6 +313,7 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
             <View style={styles.segmentRow}>
               {DATE_TABS.map((tab) => {
                 const isActive = activeTab === tab;
+
                 return (
                   <Pressable key={tab} style={[styles.segmentBtn, isActive && styles.segmentBtnActive]} onPress={() => setActiveTab(tab)}>
                     {isActive && (
@@ -333,6 +348,7 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
             >
               {CURRENCY_FILTERS.map((cur) => {
                 const isActive = selectedCurrency === cur;
+
                 return (
                   <Pressable key={cur} style={[styles.chipBtn, isActive && styles.chipBtnActive]} onPress={() => setSelectedCurrency(cur)}>
                     <Text style={[styles.chipText, isActive && styles.chipTextActive]}>
@@ -445,9 +461,11 @@ export function EconomicCalendarScreen() {
 type EconomicEventRowProps = {
   event: EconomicEvent;
   isFirst: boolean;
+
   /** Position in the full section, so a shortened hidden list keeps row styles stable. */
   isLast: boolean;
   expanded: boolean;
+
   /** Only the expanded row animates, and only while the screen is visible. */
   pulseActive: boolean;
   styles: EconomicCalendarStyles;

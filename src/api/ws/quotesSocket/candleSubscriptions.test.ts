@@ -28,6 +28,7 @@ import {
   buildFeedCandleSubscriptionMessages,
   createCandleFeedSubscription,
 } from './candleSubscriptions';
+
 // The timeframe translators from the candle core (for the live feed and for
 // the web candle history).
 import {
@@ -43,10 +44,12 @@ test('toBridgeCandleTf maps app timeframes to /ws/feed candle tf keys', () => {
   assert.equal(toBridgeCandleTf('M5'), '5m');
   assert.equal(toBridgeCandleTf('M15'), '15m');
   assert.equal(toBridgeCandleTf('M30'), '30m');
+
   // Hours and day: H1, H4, D1 become 1h, 4h, 1d.
   assert.equal(toBridgeCandleTf('H1'), '1h');
   assert.equal(toBridgeCandleTf('H4'), '4h');
   assert.equal(toBridgeCandleTf('D1'), '1d');
+
   // /ws/feed accepts only 1m/M1, 5m, 15m, 30m, 1h, 4h, 1d.
   // Week and month are not streamed, so the answer is null.
   assert.equal(toBridgeCandleTf('W1'), null);
@@ -58,10 +61,12 @@ test('toBridgeCandleTf maps app timeframes to /ws/feed candle tf keys', () => {
 test('REST candle requests always use M1-style timeframes (1m returns 400 INVALID_TIMEFRAME)', () => {
   // Feed spelling in, app spelling out.
   assert.equal(toRestCandleTf('1m'), 'M1');
+
   // App spelling stays the same.
   assert.equal(toRestCandleTf('M1'), 'M1');
   assert.equal(toRestCandleTf('H1'), 'H1');
   assert.equal(toRestCandleTf('D1'), 'D1');
+
   // The other month spelling is turned into the one the server knows.
   assert.equal(toRestCandleTf('MN1'), 'MN');
 });
@@ -78,6 +83,7 @@ test('candle subscriptions use /ws/feed subscribe_candles, one message per symbo
   assert.ok(eurUsd);
   assert.ok(xauUsd);
   assert.ok(btcUsd);
+
   // EURUSD is passed twice, but only three messages come out.
   assert.deepEqual(
     buildFeedCandleSubscriptionMessages('subscribe', [eurUsd, xauUsd, btcUsd, eurUsd]),
@@ -87,6 +93,7 @@ test('candle subscriptions use /ws/feed subscribe_candles, one message per symbo
       { type: 'subscribe_candles', symbol: 'BTCUSD', tf: '1d' },
     ],
   );
+
   // The stop command is built the same way.
   assert.deepEqual(
     buildFeedCandleSubscriptionMessages('unsubscribe', [eurUsd]),
@@ -98,6 +105,7 @@ test('candle subscriptions use /ws/feed subscribe_candles, one message per symbo
 test('timeframes the feed cannot stream produce no candle subscription', () => {
   // Week: no record.
   assert.equal(createCandleFeedSubscription('EURUSD', 'W1'), null);
+
   // Month: no record.
   assert.equal(createCandleFeedSubscription('EURUSD', 'MN'), null);
 });

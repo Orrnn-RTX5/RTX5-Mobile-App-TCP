@@ -50,6 +50,7 @@ import type { Candle } from '../../../../state/tradingState';
 // the newest candle. Good for code that only cares about the latest price.
 /** Callback triggered when only the most recent candle in a series changes (tick update). */
 export type TickListener = (symbol: string, tf: string, mutatedCandles: Candle[]) => void;
+
 // Kind 2: it gets the market name, the timeframe and the WHOLE list of candles
 // every time anything changes. Good for code that redraws everything.
 /** Callback triggered when the entire series array updates or a new candle is appended. */
@@ -58,6 +59,7 @@ export type ArrayListener = (symbol: string, tf: string, allCandles: Candle[]) =
 // The shape of one change event of a candle stream. An event says what kind
 // of change happened: a full new list, a changed last candle, or a new candle.
 import type { CandleStreamEvent } from '../../core/candles';
+
 // Kind 3: it gets one change event at a time. Good for a chart that wants to
 // apply only the small change instead of redrawing all candles.
 /** Callback triggered for granular, event-based updates on the stream (append, replace, sync). */
@@ -75,16 +77,21 @@ export type SubscriptionState = {
   // The unique name of this stream: the symbol and the timeframe joined
   // together. It is used to find the record again in the list.
   key: string;
+
   // The market name, already cleaned into its standard form.
   symbol: string;
+
   // The timeframe, already cleaned into its standard form (M1, H1, ...).
   tf: string;
+
   // How many parts of the app use this stream right now. The stream is only
   // stopped when this number goes back to zero.
   consumerCount: number;
+
   // The list of candles the service saw the last time. It is compared with
   // the next list to find out what changed (one candle or many).
   candles: Candle[];
+
   // The function that stops listening to the live candle engine for this
   // stream, or null when no such listening was started.
   engineUnsubscribe: (() => void) | null;

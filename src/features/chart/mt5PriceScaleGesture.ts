@@ -178,6 +178,7 @@ export function resolveMt5PriceScaleDragRange(
   if (!input || typeof input !== 'object') {
     return null;
   }
+
   // Read all input values.
   const {
     anchorRatio,
@@ -193,6 +194,7 @@ export function resolveMt5PriceScaleDragRange(
     startFrom,
     startTo,
   } = input;
+
   // Every value must be a real number (not text, not NaN, not infinity).
   if (
     typeof startFrom !== 'number' ||
@@ -223,6 +225,7 @@ export function resolveMt5PriceScaleDragRange(
 
   // The price range size at the start of the drag.
   const startSpan = startTo - startFrom;
+
   // Sizes, steps and tuning numbers must be above zero (the two octave limits may be zero).
   if (
     !(startSpan > 0) ||
@@ -247,6 +250,7 @@ export function resolveMt5PriceScaleDragRange(
   // the exact price under the finger across the drag.
   const resolvedAnchorRatio = anchorRatio;
   const anchorPrice = startTo - resolvedAnchorRatio * startSpan;
+
   // The finger has not moved: keep the start range.
   if (deltaY === 0) {
     return {
@@ -256,12 +260,14 @@ export function resolveMt5PriceScaleDragRange(
       to: startTo,
     };
   }
+
   // Turn the drag distance into octaves (a full chart height = 4 octaves), limited to the maximum
   // in both directions.
   const dragOctaves = Math.max(
     -maxDragOctaves,
     Math.min(maxDragOctaves, (octavesPerPlot * deltaY) / plotHeight),
   );
+
   // How many times wider than normal the range may get.
   // Zoom-in must reach the symbol's actual smallest displayed increment. A
   // reference-relative floor (referenceSpan / 16) stopped large-price symbols
@@ -269,6 +275,7 @@ export function resolveMt5PriceScaleDragRange(
   // The WebView supplies an exact logical floor projected from its full-height
   // owned axis; the interval-based value remains a safe non-DOM fallback.
   const boundFactor = Math.pow(2, boundOctaves);
+
   // The smallest range: the exact value from the WebView when given, otherwise a few price steps.
   const minSpan =
     typeof minimumSpan === 'number' &&
@@ -276,15 +283,18 @@ export function resolveMt5PriceScaleDragRange(
     minimumSpan > 0
       ? minimumSpan
       : minMove * minVisibleTickIntervals;
+
   // The largest range.
   // Keep the existing reference-relative limit in the zoom-out direction.
   const maxSpan = Math.max(referenceSpan, minSpan) * boundFactor;
+
   // New range size: start size doubled or halved once per octave, kept between smallest and
   // largest.
   const span = Math.max(
     minSpan,
     Math.min(maxSpan, startSpan * Math.pow(2, dragOctaves)),
   );
+
   // Place the new range so the anchor price stays at the same height on screen.
   const to = anchorPrice + resolvedAnchorRatio * span;
 

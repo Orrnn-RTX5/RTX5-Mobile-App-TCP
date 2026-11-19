@@ -21,6 +21,7 @@ export const commitQuoteSnapshotIfSessionCurrent = (
   if (!provenance || !isActiveBrokerSessionProvenanceCurrent(provenance)) {
     return false;
   }
+
   // Execute the caller's state-commit callback and report success.
   commit();
   return true;

@@ -62,6 +62,7 @@ test('quote tick extends close of an existing live candle in the active bucket',
   assert.equal(active.time, t1001);
   assert.equal(active.close, 1.115);
   assert.equal(active.high, 1.115);
+
   // Low stays at backend-supplied minimum.
   assert.equal(active.low, 1.102);
 });
@@ -88,6 +89,7 @@ test('quote tick widens wick high and low symmetrically as price swings', () => 
 
 test('quote tick falls back to seeding from REST current candle when no live candle exists yet', () => {
   const map = createCandleMap();
+
   // No backend live message yet; REST returned a "current" candle at t1001.
   const restCurrent = {
     time: t1001,
@@ -112,6 +114,7 @@ test('quote tick falls back to seeding from REST current candle when no live can
   assert.equal(active.time, t1001);
   assert.equal(active.close, 1.115);
   assert.equal(active.high, 1.115);
+
   // Low stays at REST-supplied minimum.
   assert.equal(active.low, 1.103);
 });
@@ -167,6 +170,7 @@ test('backend live candle snapshot overwrites quote-observed wick extremes', () 
 
   const candles = materializeCandleMap(map);
   const active = candles[candles.length - 1];
+
   // Backend snapshots are authoritative and correct quote-expanded geometry.
   assert.equal(active.time, t1001);
   assert.equal(active.open, 1.105);
@@ -222,6 +226,7 @@ test('quote tick for a closed history bucket is rejected (closed history is immu
 
   assert.equal(result.ignored, true);
   assert.equal(result.reason, 'older_than_history_cutoff');
+
   // History unchanged: both closed candles intact.
   const candles = materializeCandleMap(map);
   const closedFirst = candles.find((c) => c.time === t1000);
@@ -256,6 +261,7 @@ test('quote tick with invalid price is dropped without mutating the map', () => 
       { price: bad, time: t1001 + 5 },
       'M1',
     );
+
     assert.equal(result.ignored, true);
     assert.equal(result.reason, 'invalid_price');
   }
@@ -281,6 +287,7 @@ test('quote tick with invalid timestamp is dropped without mutating the map', ()
       { price: 1.115, time: bad },
       'M1',
     );
+
     assert.equal(result.ignored, true);
     assert.equal(result.reason, 'invalid_timestamp');
   }
@@ -304,6 +311,7 @@ test('repeated identical same-bucket ticks without explicit volume leave candle 
     { price: 1.106, time: t1001 + 5 },
     'M1',
   );
+
   assert.equal(first.ignored, false);
   assert.equal(first.changed, false);
 
@@ -314,6 +322,7 @@ test('repeated identical same-bucket ticks without explicit volume leave candle 
       { price: 1.106, time: t1001 + 6 + i },
       'M1',
     );
+
     assert.equal(result.ignored, false);
     assert.equal(result.changed, false);
   }
@@ -519,6 +528,7 @@ test('quote tick across multiple subsequent backend snapshots keeps latest backe
     makeBackendLiveCandle(t1001, { open: 1.0, high: 1.08, low: 0.98, close: 1.04, updateTime: t1001 + 20 }),
     'M1',
   );
+
   candles = materializeCandleMap(map);
   active = candles[candles.length - 1];
   assert.equal(active.high, 1.08);

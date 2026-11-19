@@ -153,6 +153,7 @@ test('margin level uses a fresh backend source or zero when both sources omitted
     balance: 10000, credit: 0, floating: 0, equity: 10000,
     margin: 100, freeMargin: 9900, marginLevel: 87952.5, currency: 'USD',
   };
+
   assert.equal(buildTradeAccountSummary({
     margin_level: 0, metricFlags: { margin_level: false },
   }, { ...stored, staleMetrics: [] }).marginLevel, 87952.5);
@@ -173,6 +174,7 @@ test('margin level uses a fresh backend source or zero when both sources omitted
   assert.equal(buildTradeAccountSummary({
     margin_level: 12345, metricFlags: { margin_level: true }, staleMetricFlags: { margin_level: true },
   }, stored).marginLevel, 0);
+
   assert.equal(buildTradeAccountSummary({}, null).marginLevel, 0);
 });
 
@@ -355,6 +357,7 @@ test('estimated position margin does not replace a missing backend margin level'
     0.2,
     usedMargin,
   );
+
   assert.equal(Number(summary.margin.toFixed(2)), 8.16);
   assert.equal(Number(summary.freeMargin.toFixed(2)), 9992.04);
   assert.equal(summary.marginLevel, 0);

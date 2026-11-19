@@ -124,6 +124,7 @@ test('does not use backend update timestamps as candle bucket time', () => {
     }),
     null,
   );
+
   assert.equal(
     normalizeHistoryCandle({
       timestamp: 1_713_744_000,
@@ -146,6 +147,7 @@ test('preserves backend closed flags through REST history normalization', () => 
     ],
     'M1',
   );
+
   const { closedHistory, currentCandle } = splitRestHistoryCandles(normalized, 'M1', 'bid');
 
   assert.deepEqual(closedHistory.map((item) => item.time), [60, 120, 180]);
@@ -160,6 +162,7 @@ test('preserves backend open current-candle flags through REST history normaliza
     ],
     'M1',
   );
+
   const { closedHistory, currentCandle } = splitRestHistoryCandles(normalized, 'M1', 'bid');
 
   assert.deepEqual(closedHistory.map((item) => item.time), [60]);
@@ -251,6 +254,7 @@ test('backend live candle overwrites the same-time history bucket with the broke
   });
 
   assert.equal(result.changed, true);
+
   // Backend snapshots are authoritative for OHLCV: the broker's live candle
   // fully replaces the same-time history bucket, including the open price.
   // (Merging — preserving history's open — silently freezes the active bar's
@@ -268,6 +272,7 @@ test('backend live candle snapshots inside one timeframe bucket overwrite to one
     { time: 1_713_744_005, open: 100, high: 101, low: 99, close: 100.5, volume: 3 },
     'M1',
   );
+
   applyLiveCandleToCandleMap(
     map,
     { time: 1_713_744_045, open: 100, high: 102, low: 98, close: 101, volume: 4 },
@@ -328,6 +333,7 @@ test('history plus buffered backend live events merge through a timestamp-keyed 
     { time: 1_713_744_000, open: 1, high: 1.1, low: 0.9, close: 1.05, volume: 10 },
     { time: 1_713_744_060, open: 1.05, high: 1.2, low: 1.01, close: 1.15, volume: 12 },
   ];
+
   const map = createCandleMap(history);
 
   const buffered = [
@@ -359,6 +365,7 @@ test('M1 REST history seeds the backend current candle so first websocket candle
       ],
       'M1',
     );
+
     const { closedHistory, currentCandle } = splitRestHistoryCandles(history, 'M1', 'bid');
     const seed = buildRestHistorySeedCandles(closedHistory, currentCandle);
     const map = createCandleMap(seed.candles);
@@ -372,6 +379,7 @@ test('M1 REST history seeds the backend current candle so first websocket candle
       'M1',
       { historyCutoffTime: seed.closedHistoryLastTime },
     );
+
     assert.equal(sameBucket.ignored, false, symbol);
     assert.deepEqual(materializeCandleMap(map).map((item) => item.time), [base, base + 60, base + 120], symbol);
 
@@ -381,6 +389,7 @@ test('M1 REST history seeds the backend current candle so first websocket candle
       'M1',
       { historyCutoffTime: seed.closedHistoryLastTime },
     );
+
     assert.equal(nextBucket.ignored, false, symbol);
     assert.deepEqual(materializeCandleMap(map).map((item) => item.time), [base, base + 60, base + 120, base + 180], symbol);
   }
@@ -391,6 +400,7 @@ test('backend live candles at the closed history cutoff boundary cannot rewrite 
     { time: 1_713_744_000, open: 1, high: 1.1, low: 0.9, close: 1.05, volume: 10 },
     { time: 1_713_744_060, open: 1.05, high: 1.2, low: 1.01, close: 1.15, volume: 12 },
   ];
+
   const map = createCandleMap(history);
 
   // Buckets at or before historyCutoffTime are already closed REST history.
@@ -427,6 +437,7 @@ test('older backend live candle snapshots can widen wicks without rewinding clos
     { time: 1_713_744_045, open: 100, high: 105, low: 99, close: 104, volume: 10 },
     'M1',
   );
+
   const stale = applyLiveCandleToCandleMap(
     map,
     { time: 1_713_744_015, open: 100, high: 106, low: 98, close: 100.5, volume: 2 },
@@ -435,6 +446,7 @@ test('older backend live candle snapshots can widen wicks without rewinding clos
 
   assert.equal(stale.ignored, false);
   assert.equal(stale.reason, 'merged_out_of_order_live_candle');
+
   // Wicks widen from the older snapshot, but `close` stays anchored to the
   // newer snapshot. Volume is the broker's cumulative tick count, so we keep
   // the higher count (the latest one) rather than summing both numbers — the

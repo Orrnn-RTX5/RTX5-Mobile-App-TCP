@@ -22,16 +22,20 @@ import {
   // resolveAccountEnvironment = works out demo/real/contest from backend data such as the group
   // name.
   resolveAccountEnvironment,
+
   // AccountEnvironment = the type 'demo' | 'real' | 'contest' | 'unknown'.
   type AccountEnvironment,
+
   // AccountEnvironmentSource = the type that says where the answer came from.
   type AccountEnvironmentSource,
+
   // BackendAccountEnvironmentSource = the same idea, but only answers that came from the backend.
   type BackendAccountEnvironmentSource,
 } from '../../../domain/accountType';
 
 // The two themes of the app.
 export type AccountEnvironmentBadgeThemeMode = 'light' | 'dark';
+
 // Where the badge is drawn: on a normal card, or on the big coloured "hero" header.
 export type AccountEnvironmentBadgeSurface = 'card' | 'hero';
 
@@ -39,14 +43,18 @@ export type AccountEnvironmentBadgeSurface = 'card' | 'hero';
 export type AccountEnvironmentBadgeDefinition = Readonly<{
   // label = the text on the badge.
   label: string;
+
   // color = text colour in DARK theme.
   color: string;
+
   // backgroundColor = background colour in DARK theme.
   backgroundColor: string;
+
   // The next three are for LIGHT theme on a normal card: text, background and border colour.
   lightColor: string;
   lightBackgroundColor: string;
   lightBorderColor: string;
+
   // The next three are for LIGHT theme on the hero header: text, background and border colour.
   heroLightColor: string;
   heroLightBackgroundColor: string;
@@ -58,6 +66,7 @@ export type ResolvedAccountEnvironmentBadge = Readonly<{
   label: string;
   color: string;
   backgroundColor: string;
+
   // borderColor is optional. The dark theme badge has no border.
   borderColor?: string;
 }>;
@@ -77,6 +86,7 @@ export const SETTINGS_ACCOUNT_ENVIRONMENT_BADGES = {
     heroLightBackgroundColor: 'rgba(255, 255, 255, 0.18)',
     heroLightBorderColor: 'rgba(255, 255, 255, 0.28)',
   },
+
   // REAL account badge (yellow / amber).
   real: {
     label: 'Real',
@@ -89,6 +99,7 @@ export const SETTINGS_ACCOUNT_ENVIRONMENT_BADGES = {
     heroLightBackgroundColor: 'rgba(250, 204, 21, 0.22)',
     heroLightBorderColor: 'rgba(253, 224, 71, 0.36)',
   },
+
   // CONTEST account badge (blue).
   contest: {
     label: 'Contest',
@@ -101,6 +112,7 @@ export const SETTINGS_ACCOUNT_ENVIRONMENT_BADGES = {
     heroLightBackgroundColor: 'rgba(56, 189, 248, 0.24)',
     heroLightBorderColor: 'rgba(125, 211, 252, 0.36)',
   },
+
   // UNKNOWN account badge (grey). The user sees the word "Undefined".
   unknown: {
     label: 'Undefined',
@@ -113,6 +125,7 @@ export const SETTINGS_ACCOUNT_ENVIRONMENT_BADGES = {
     heroLightBackgroundColor: 'rgba(255, 255, 255, 0.12)',
     heroLightBorderColor: 'rgba(255, 255, 255, 0.22)',
   },
+
 // "as const" keeps the exact values. "satisfies" makes TypeScript check that every
 // account kind has a badge and that no field is missing.
 } as const satisfies Record<AccountEnvironment, AccountEnvironmentBadgeDefinition>;
@@ -122,8 +135,10 @@ export const SETTINGS_ACCOUNT_ENVIRONMENT_BADGES = {
 export function resolveAccountEnvironmentBadgeTheme(
   // badge = one entry of the table above.
   badge: AccountEnvironmentBadgeDefinition,
+
   // themeMode = 'light' or 'dark'.
   themeMode: AccountEnvironmentBadgeThemeMode,
+
   // surface = 'card' or 'hero'. If it is not given, 'card' is used.
   surface: AccountEnvironmentBadgeSurface = 'card',
 ): ResolvedAccountEnvironmentBadge {
@@ -138,6 +153,7 @@ export function resolveAccountEnvironmentBadgeTheme(
         borderColor: badge.heroLightBorderColor,
       };
     }
+
     // Light theme on a normal card: use the three "light" colours.
     return {
       label: badge.label,
@@ -146,6 +162,7 @@ export function resolveAccountEnvironmentBadgeTheme(
       borderColor: badge.lightBorderColor,
     };
   }
+
   // DARK theme (card and hero look the same): use the dark colours, with no border.
   return {
     label: badge.label,
@@ -163,6 +180,7 @@ export function resolveSettingsAccountEnvironment(
     accountEnvironment: AccountEnvironment;
     accountEnvironmentSource: BackendAccountEnvironmentSource;
   } | undefined,
+
   // session = what the login session remembers about this account.
   session: { accountType: AccountEnvironment; source: AccountEnvironmentSource },
 ): AccountEnvironment {
@@ -173,6 +191,7 @@ export function resolveSettingsAccountEnvironment(
   if (account && (
     // the server gave a clear kind (demo/real/contest),
     account.accountEnvironment !== 'unknown'
+
     // OR the answer was worked out from a group name the server sent. If that group
     // name was not recognised, the honest answer is "unknown" (Undefined).
     || account.accountEnvironmentSource === 'backend-group'
@@ -180,11 +199,14 @@ export function resolveSettingsAccountEnvironment(
     // Use the answer from the fresh account details.
     return account.accountEnvironment;
   }
+
   // CASE 2: there are no useful fresh details. Trust the session only if its answer
   // came from the backend ('backend-explicit' or 'backend-group').
   return session.source === 'backend-explicit' || session.source === 'backend-group'
+
     // Trusted: use the kind remembered by the session.
     ? session.accountType
+
     // Not trusted (an old guess or a fallback): show "unknown".
     : 'unknown';
 }
@@ -194,8 +216,10 @@ export function resolveSettingsAccountEnvironment(
 export function resolveSavedAccountEnvironmentForDisplay(account: {
   // accountType = the kind that was stored with the saved account.
   accountType: AccountEnvironment;
+
   // accountEnvironmentSource = where that stored kind came from.
   accountEnvironmentSource: AccountEnvironmentSource;
+
   // rawGroup = the exact group name from the broker, if it was stored.
   rawGroup?: string;
 }): AccountEnvironment {
@@ -207,11 +231,13 @@ export function resolveSavedAccountEnvironmentForDisplay(account: {
     // That is the strongest proof, so use it.
     return account.accountType;
   }
+
   // RULE 2: we have a stored group name. Work the kind out again from that name,
   // using today's rules. This fixes old entries that were saved as "Real" by mistake.
   if (account.rawGroup?.trim()) {
     return resolveAccountEnvironment({ group: account.rawGroup });
   }
+
   // RULE 3: there is no group name. Use the same trust check as the active account,
   // with "no fresh details" (undefined) as the first input.
   return resolveSettingsAccountEnvironment(undefined, {

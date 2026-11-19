@@ -117,6 +117,7 @@ test('pane-local trade visibility controls buy/sell and persisted SL/TP lines', 
     ...DEFAULT_CHART_SHOW_ON_CHART,
     buyTrade: false,
   });
+
   // Same settings as the default, but with SL/TP lines hidden.
   const hiddenStopsLines = buildFor('BTCUSD', {
     ...DEFAULT_CHART_SHOW_ON_CHART,
@@ -145,6 +146,7 @@ test('pane-owned draft guides merge without making persisted protection draggabl
     labelPlacement: 'line' as const,
     dragKey: 'draft-only',
   };
+
   const lines = buildFor('BTCUSD', DEFAULT_CHART_SHOW_ON_CHART, [draft]);
 
   // The draft keeps its drag key, while all the saved lines of the position stay not draggable.

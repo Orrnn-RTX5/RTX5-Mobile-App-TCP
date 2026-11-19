@@ -25,6 +25,7 @@ const sliceCallback = (name: string) => {
   assert.ok(start >= 0, `${name} was not found`);
   const end = source.indexOf('\n  }, [', start);
   assert.ok(end > start, `${name} has no dependency list`);
+
   return source.slice(start, source.indexOf(']);', end) + 3);
 };
 
@@ -33,10 +34,12 @@ test('the timeframe switch asks the WebView for its cached chart in the tap itse
     source,
     /const runChartTimeframeTransitionStepNow = \(work: \(\) => void\) => \{\s*work\(\);\s*return \(\) => \{\};\s*\};/,
   );
+
   assert.match(
     source,
     /createChartTimeframeTransition<ReturnType<typeof sanitizeCandlesForChart>>\(\s*runChartTimeframeTransitionStepNow,?\s*\)/,
   );
+
   assert.match(
     source,
     /const readTargetHistory = \(\) => readChartTimeframeSwitchHistory\(nextSymbol, nextTimeframe\);/,
@@ -57,6 +60,7 @@ test('a cached timeframe swap closes the tap menu state together with its own up
     /const deferredAnchor = deferredChartTapMenuCloseRef\.current;\s*if \(deferredAnchor === null\) return;\s*deferredChartTapMenuCloseRef\.current = null;\s*setChartTapMenuAnchor\(\(currentAnchor\) => \(currentAnchor === deferredAnchor \? null : currentAnchor\)\);/,
     'only the menu that was open at the tap closes; a menu opened again since stays open',
   );
+
   assert.match(source, /chartTapMenuAnchorRef\.current = chartTapMenuAnchor;/);
 
   // Every way the cached swap ends finishes the held-back close.
@@ -64,10 +68,12 @@ test('a cached timeframe swap closes the tap menu state together with its own up
     sliceCallback('settleChartContextActivation'),
     /pendingChartContextActivationRef\.current = null;\s*clearTimeout\(pending\.timeout\);\s*flushDeferredChartTapMenuClose\(\);[\s\S]*if \(message\.hit !== true\)[\s\S]*pending\.commit\(true\);/,
   );
+
   assert.match(
     sliceCallback('cancelPendingChartContextActivation'),
     /=> \{\s*\/\/[^\n]*\n\s*flushDeferredChartTapMenuClose\(\);\s*\/\/[^\n]*\n\s*timeframeTransition\.cancel\(\);/,
   );
+
   assert.match(
     sliceCallback('requestWarmChartContextActivation'),
     /const commitFallback = \(\) => \{[\s\S]*pendingChartContextActivationRef\.current = null;\s*clearTimeout\(pending\.timeout\);\s*flushDeferredChartTapMenuClose\(\);/,
@@ -85,21 +91,25 @@ test('the other timeframes are prepared in the WebView in the background, gently
     /isScreenFocused\s*&& webViewReady\s*&& chartCanvasReady\s*&& chartType !== 'renko'\s*&& lastPaintedChartDataContextSig === chartDataContextSig;/,
     'the preload waits until the current chart has painted',
   );
+
   assert.match(
     preload,
     /const stillCurrent = \(\) => \(\s*!cancelled\s*&& isScreenFocusedRef\.current\s*&& chartMarketDataCacheNamespaceRef\.current === cacheNamespace\s*&& chartWebViewGenerationRef\.current === generation\s*&& chartVisualShellSigRef\.current === visualShellSig/,
   );
+
   assert.match(preload, /window\.cacheChartContextSnapshot\(/);
   assert.match(
     preload,
     /if \(known && known\.generation === generation && known\.visualShellSig === visualShellSig\) \{\s*scheduleNext\(0\);/,
     'timeframes the WebView already holds are skipped',
   );
+
   assert.match(
     preload,
     /void prefetchChartSelectionHistory\(symbol, timeframe\)[\s\S]*if \(!stillCurrent\(\)\) return;[\s\S]*scheduleNext\(CHART_TIMEFRAME_PRELOAD_DOWNLOAD_GAP_MS\);/,
     'one download at a time, then a pause',
   );
+
   assert.match(preload, /scheduleNext\(CHART_TIMEFRAME_PRELOAD_START_DELAY_MS\);/);
   assert.match(preload, /return \(\) => \{\s*cancelled = true;\s*cancelScheduled\?\.\(\);/);
 });

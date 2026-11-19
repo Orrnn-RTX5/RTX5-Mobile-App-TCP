@@ -7,9 +7,11 @@ import ts from 'typescript';
 import type { EconomicEvent } from '../../../api/economicCalendar';
 
 const source = readFileSync(resolve(process.cwd(), 'src/features/settings/EconomicCalendarScreen/EconomicCalendarScreen.tsx'), 'utf8');
+
 // Execute the real screen's data/effect hooks without mounting native drawing.
 const dataHooks = source.slice(0, source.indexOf('  const openEventFilters ='))
   + '  return { dataEvents, fetchError, refresh: () => refreshRef.current() };\n});';
+
 const compiled = ts.transpileModule(dataHooks, {
   compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React },
 }).outputText;
@@ -26,6 +28,7 @@ function mount(focused = true, foreground = true) {
     if (!slots[index] || !same(deps, slots[index].deps)) slots[index] = { deps, value: factory() };
     return slots[index].value;
   };
+
   const react = {
     memo: (component: unknown) => component,
     useState(initial: unknown) {
@@ -50,6 +53,7 @@ function mount(focused = true, foreground = true) {
       });
     },
   };
+
   const requests: Array<(events: EconomicEvent[]) => void> = [];
   const intervals = new Map<number, () => void>();
   const timers = new Map<number, () => void>();
@@ -59,6 +63,7 @@ function mount(focused = true, foreground = true) {
     '../../../hooks/useAppForeground': { useAppForeground: () => foreground },
     '../../../ui/components/DeferredRouteMount': { useRetainedRouteContentReady: () => true },
     '../../../ui/theme/useTheme': { useTheme: () => ({}) },
+
     // The screen resolves its palette from the deferred theme clock.
     '../../../ui/theme/glass': { GDark: {}, GLight: {} },
     '../../../state/themeMode': { useIsDarkTheme: () => false, useActiveOrDeferredThemeMode: () => 'light' },
@@ -72,6 +77,7 @@ function mount(focused = true, foreground = true) {
       fetchEconomicCalendarData: () => new Promise(resolve => requests.push(resolve)),
     },
   };
+
   const exports = {} as { EconomicCalendarScreenInner: (props: { isScreenFocused: boolean }) => any };
   runInNewContext(compiled, {
     exports,
@@ -81,6 +87,7 @@ function mount(focused = true, foreground = true) {
     setInterval: (task: () => void) => { intervals.set(++timerId, task); return timerId; },
     clearInterval: (id: number) => intervals.delete(id),
   });
+
   const render = (nextFocused = focused, nextForeground = foreground) => {
     focused = nextFocused;
     foreground = nextForeground;
@@ -90,9 +97,12 @@ function mount(focused = true, foreground = true) {
     const scheduled = pendingEffects;
     pendingEffects = [];
     scheduled.forEach(effect => effect());
+
     return result;
   };
+
   render();
+
   return {
     render, requests, timers, intervals,
     prewarm: () => { const pending = [...timers.values()]; timers.clear(); pending.forEach(task => task()); },

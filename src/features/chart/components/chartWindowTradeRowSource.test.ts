@@ -18,14 +18,17 @@ import test from 'node:test';
 
 // The components folder, and the three source files read once as text.
 const componentDirectory = __dirname;
+
 const tradeRowSource = readFileSync(
   path.join(componentDirectory, 'ChartWindowTradeRow.tsx'),
   'utf8',
 );
+
 const tradeButtonsSource = readFileSync(
   path.join(componentDirectory, 'ChartTradeButtonsFeature', 'ChartTradeButtonsFeature.tsx'),
   'utf8',
 );
+
 const tradeHandlerSource = readFileSync(
   path.join(componentDirectory, 'ChartTradeButtonsFeature', 'useTradeHandler.ts'),
   'utf8',
@@ -47,6 +50,7 @@ test('secondary windows reuse the production chart trade controls', () => {
     tradeRowSource,
     /const paneLotInvalid = lotInvalid[\s\S]*!isValidTradeVolume\(lotSize, context\.volumeBounds\)/,
   );
+
   assert.match(tradeRowSource, /lotInvalid=\{paneLotInvalid\}/);
   assert.doesNotMatch(tradeRowSource, /stopLossPrice|takeProfitPrice|protectionDraftId/);
 });
@@ -63,6 +67,7 @@ test('secondary trade execution has a fail-closed tap-time pane ownership gate',
     tradeHandlerSource,
     /const executeTrade = \(side: TradeSide\) => \{[\s\S]*if \(!resolveSymbolExecutionOwnership\(\)\)/,
   );
+
   assert.match(tradeHandlerSource, /resolveSymbolExecutionOwnership\(\)[\s\S]*dispatchChartTradeImmediately\(\{/);
   assert.doesNotMatch(tradeHandlerSource, /tradeQueueRef|processNextQueuedTrade|clearQueuedTrades/);
   assert.match(tradeHandlerSource, /reason: isSymbolExecutionOwner \? 'stale-chart-window' : 'stale-symbol'/);

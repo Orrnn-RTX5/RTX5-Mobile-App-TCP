@@ -36,8 +36,10 @@ import { beginAuthSubmission, completeAuthenticatedLogin, dismissAuthFlow, getAu
 import { setPublicBrokerContext } from '../state/publicBrokerContext';
 import { publicBrokerFixture } from '../testFixtures/publicBroker';
 import { registerExecutionQuoteReader } from '../market/executionQuoteSource';
+
 // Helper: activates a test broker session for login `10001` (optionally marked `investor` read-only).
 const activate = (investor = false) => activateBrokerSession(beginActiveBrokerSessionTransition(), { brokerId: 'Nexa', accountLogin: '10001', apiBase: 'https://services.example.com/api/v2', feedWsBase: 'wss://services.example.com/ws/feed', feedStatusUrl: 'https://services.example.com/ws/feed/status', servicesDomain: 'services.example.com', configVersion: 'test', investor }, { accessToken: 'jwt', refreshToken: '', expiresAt: '2099-01-01T00:00:00.000Z' });
+
 // Sample instrument and order body fixtures.
 const instrument = { symbol: 'EURUSD.pro', trade_mode: 4, volume_min: .01, volume_max: 10, volume_step: .01 };
 const body = { account_login: 10001, symbol: 'EURUSD.pro', side: 'buy', volume: '.02' };
@@ -50,21 +52,26 @@ test('enabled BTCUSD submits directly and preserves broker rejections and local 
   const order = { ...body, symbol: btc.symbol, volume: '.05' };
   const paths: string[] = [];
   let rejection: string | null = null;
+
   // Register a live websocket quote reader returning a fresh executable quote for BTCUSD.
   const release = registerExecutionQuoteReader((namespace, symbol) => {
     assert.equal(namespace, capture.session.cacheNamespace); assert.equal(symbol, btc.symbol);
     return { bid: 82866.18, ask: 82921.1, lastReceivedAt: Date.now(), transport: 'websocket', tradable: true, stale: false };
   });
+
   t.after(() => { release(); globalThis.fetch = original; api.dispose(); __resetActiveBrokerSessionForTests(); });
+
   // Mock `fetch` to record requested paths and return either a 200 fill or a 400 broker rejection.
   globalThis.fetch = (async (url, init) => {
     const path = new URL(String(url)).pathname; paths.push(path);
     assert.equal(path, '/api/v2/orders');
     assert.deepEqual(JSON.parse(String(init?.body)), order);
+
     return rejection
       ? new Response(JSON.stringify({ error: rejection }), { status: 400 })
       : new Response(JSON.stringify({ ticket: 123, price: 82921.1 }));
   }) as typeof fetch;
+
   // Hydrate trading access with the given catalog.
   const hydrate = (catalog: unknown) => acceptTradingHydration(capture.session.cacheNamespace, {}, { login: 10001, status: 'active' }, catalog);
   assert.equal(hydrate([btc]), true);
@@ -72,6 +79,7 @@ test('enabled BTCUSD submits directly and preserves broker rejections and local 
   const submission = request();
   assert.deepEqual(paths, ['/api/v2/orders'], 'POST starts in the initiating call with no preview request');
   await submission;
+
   // Verify broker-side rejections (`MARKET_CLOSED`, `NOT_ENOUGH_MONEY`) return untouched.
   for (const error of ['MARKET_CLOSED', 'NOT_ENOUGH_MONEY']) {
     paths.length = 0; rejection = error;
@@ -80,6 +88,7 @@ test('enabled BTCUSD submits directly and preserves broker rejections and local 
     assert.deepEqual(await response.json(), { error });
     assert.deepEqual(paths, ['/api/v2/orders']);
   }
+
   // Verify disabled (`trade_mode: 0`), close-only (`3`), short-only (`2` for buy), and `enabled: false` instruments fail before `fetch`.
   for (const restricted of [{ ...btc, trade_mode: 0 }, { ...btc, trade_mode: 3 }, { ...btc, trade_mode: 2 }, { ...btc, enabled: false }]) {
     paths.length = 0; hydrate([restricted]);
@@ -99,20 +108,26 @@ test('fresh chart snapshots pass risk checks when the batched quote store is emp
     assert.equal(owner, namespace); assert.equal(symbol, body.symbol);
     return liveQuote;
   });
+
   t.after(() => { release(); globalThis.fetch = original; api.dispose(); __resetActiveBrokerSessionForTests(); });
   globalThis.fetch = (async url => {
     const path = String(url); if (path.endsWith('/orders')) orders++;
+
     return new Response(JSON.stringify(path.includes('/market/status/') ? { trade_open: true }
       : path.includes('/calculate/margin') ? { required_margin: 1, free_margin: 100, max_lots: 2 } : {}));
   }) as typeof fetch;
+
   acceptTradingHydration(namespace, {}, { login: 10001 }, [instrument]);
   const request = () => api.request('/orders', { method: 'POST', body: JSON.stringify(body) });
+
   // Empty store + fresh live reader -> order succeeds.
   useTradingState.setState({ quotes: {} });
   await request(); assert.equal(orders, 1);
+
   // Stale store + fresh live reader -> order succeeds.
   useTradingState.getState().setQuote(body.symbol, { ...liveQuote, stale: true });
   await request(); assert.equal(orders, 2);
+
   // Fresh store + stale live reader -> order is rejected.
   useTradingState.getState().setQuote(body.symbol, liveQuote);
   liveQuote = { ...liveQuote, stale: true };
@@ -134,13 +149,16 @@ test('unavailable live snapshots and quotes invalidated during credential refres
     if (invalidateDuringRefresh) liveQuote = { ...fresh, tradable: false };
     return lease;
   };
+
   const release = registerExecutionQuoteReader(() => liveQuote);
   t.after(() => { release(); globalThis.fetch = original; api.dispose(); __resetActiveBrokerSessionForTests(); });
   globalThis.fetch = (async url => {
     const path = String(url); if (path.endsWith('/orders')) orders++;
+
     return new Response(JSON.stringify(path.includes('/market/status/') ? { trade_open: true }
       : { required_margin: 1, free_margin: 100, max_lots: 2 }));
   }) as typeof fetch;
+
   acceptTradingHydration(capture.session.cacheNamespace, {}, { login: 10001 }, [instrument]);
   useTradingState.getState().setQuote(body.symbol, fresh);
   const request = () => api.request('/orders', { method: 'POST', body: JSON.stringify(body) });
@@ -181,6 +199,7 @@ test('hydrated investor permissions restrict a master-looking response before a 
   assert.equal(acceptTradingHydration(capture.session.cacheNamespace, { investor: true }, { login: 10001 }, [instrument]), true);
   assert.throws(() => assertTradingSession(capture.session.cacheNamespace), /read-only/);
 });
+
 // TEST 6: Zero orders are sent during hydration or mismatched broker hydration; one valid order sends exactly one request.
 test('order transport stays at zero through authentication/hydration and until an explicitly invoked valid order', async t => {
   __resetActiveBrokerSessionForTests(); const original = fetch; const capture = activate(); const api = new BrokerAPI();
@@ -195,6 +214,7 @@ test('order transport stays at zero through authentication/hydration and until a
   useTradingState.getState().setQuote('EURUSD.pro', { bid: 1, ask: 1.1, lastReceivedAt: Date.now(), transport: 'websocket', tradable: true, stale: false });
   await api.request('/orders', { method: 'POST', body: JSON.stringify(body) }); assert.equal(orders, 1);
 });
+
 // TEST 7: Investor sessions, stale/untradable quotes, invalid lot steps, and `trade_enabled: false` accounts all reject before transport.
 test('investor, stale quotes, invalid volume and disabled accounts block transport', async t => {
   __resetActiveBrokerSessionForTests(); const original = fetch; const api = new BrokerAPI();

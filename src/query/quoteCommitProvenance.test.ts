@@ -88,6 +88,7 @@ test('queued quote commit from broker A is discarded after broker B activates', 
       expiresAt: '2099-01-01T00:00:00.000Z',
     },
   );
+
   let committed = 0;
 
   assert.equal(commitQuoteSnapshotIfSessionCurrent(provenance, () => committed += 1), false);
@@ -106,6 +107,7 @@ test('queued quote commit is discarded after credentials rotate in the same sess
       expiresAt: '2099-01-02T00:00:00.000Z',
     },
   );
+
   let committed = 0;
 
   assert.equal(commitQuoteSnapshotIfSessionCurrent(provenance, () => committed += 1), false);

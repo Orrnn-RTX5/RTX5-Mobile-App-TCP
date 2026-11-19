@@ -66,6 +66,7 @@ export const DEFAULT_APP_LEGAL_LINKS: AppLegalLinks = {
 const resolveConfiguredValue = (value: string | undefined, fallback: string) => {
   // Remove spaces at both ends. "?." keeps this safe when value is undefined.
   const trimmed = value?.trim();
+
   // An empty text counts as "false", so "||" picks the fallback in that case.
   return trimmed || fallback;
 };
@@ -113,6 +114,7 @@ export const resolveLegalUrl = (
 ) => {
   // Remove spaces at both ends of the first link (safe if it is null/undefined).
   const normalizedPrimary = primaryUrl?.trim();
+
   // The pattern between the two slashes means "starts with http:// or https://".
   // How to read it: the caret (^) means "at the very start", "s?" means "the
   // letter s may or may not be there", each backslash-slash pair is one "/"
@@ -124,6 +126,7 @@ export const resolveLegalUrl = (
 
   // The first link is missing or not a web link: check the fallback the same way.
   const normalizedFallback = fallbackUrl.trim();
+
   // Use the fallback if it is a web link, otherwise give back empty text.
   // ("condition ? A : B" means "if condition is true use A, otherwise B".)
   return /^https?:\/\//i.test(normalizedFallback) ? normalizedFallback : '';

@@ -17,19 +17,25 @@
 
 // Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Import readFileSync to inspect source files on disk.
 import { readFileSync } from 'node:fs';
+
 // Import dirname and resolve to compute paths relative to this test file.
 import { dirname, resolve } from 'node:path';
+
 // Import the built-in Node test runner function.
 import test from 'node:test';
+
 // Import fileURLToPath to convert `import.meta.url` to a filesystem path.
 import { fileURLToPath } from 'node:url';
 
 // Resolve the directory containing this test file (`src/utils`).
 const currentDir = dirname(fileURLToPath(import.meta.url));
+
 // Read `otaUpdates.ts` and `OtaUpdateModal.tsx` source texts.
 const otaSource = readFileSync(resolve(currentDir, 'otaUpdates.ts'), 'utf8');
+
 const modalSource = readFileSync(
   resolve(currentDir, '../ui/components/OtaUpdateModal.tsx'),
   'utf8',
@@ -50,6 +56,7 @@ test('ota update prompt waits for user install and exposes download progress', (
   assert.match(modalSource, /Update available/);
   assert.doesNotMatch(modalSource, /Update \$\{targetVersion\} available/);
   assert.match(modalSource, /progressPercent/);
+
   // RN Pressable so install stays tappable after crashes (no FastPressable import).
   assert.match(modalSource, /from 'react-native'/);
   assert.match(modalSource, /<Pressable[\s\S]*onPress=\{handlePress\}/);

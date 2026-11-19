@@ -53,6 +53,7 @@ const evaluateCountdownRuntime = () => {
     isFinite,
     setTimeout: () => 1,
   };
+
   vm.runInNewContext(LIVE_CHART_PREVIEW_COUNTDOWN_SCRIPT, sandbox);
   return sandbox;
 };
@@ -66,8 +67,10 @@ test('split preview embeds the canonical M1 through calendar-month countdown map
       (LIVE_CHART_PREVIEW_COUNTDOWN_SCRIPT.match(new RegExp(`"${timeframe}":`, 'g')) ?? []).length,
       1,
     );
+
     assert.equal(typeof seconds === 'number' || seconds === null, true);
   }
+
   assert.match(LIVE_CHART_PREVIEW_COUNTDOWN_SCRIPT, /Object\.prototype\.hasOwnProperty\.call/);
 });
 
@@ -76,6 +79,7 @@ test('split preview embeds the canonical M1 through calendar-month countdown map
 // closes on 1 March.
 test('split preview countdown uses exact UTC bucket boundaries for every timeframe family', () => {
   const runtime = evaluateCountdownRuntime();
+
   // Sample times: an M1 candle open, a time in the middle of a week, and a February date in 2028.
   // Month numbers start at 0, so 7 is August and 1 is February.
   const m1OpenMs = Date.UTC(2026, 7, 13, 12, 15, 0);
@@ -87,6 +91,7 @@ test('split preview countdown uses exact UTC bucket boundaries for every timefra
     runtime.resolvePreviewCountdownBucketStartSeconds(w1BarMs / 1000, 'W1'),
     Date.UTC(2026, 7, 10, 0, 0, 0) / 1000,
   );
+
   assert.equal(
     runtime.resolvePreviewCountdownCloseTimeMs(leapMonthBarMs / 1000, 'MN'),
     Date.UTC(2028, 2, 1, 0, 0, 0),
@@ -97,6 +102,7 @@ test('split preview countdown uses exact UTC bucket boundaries for every timefra
 // same remaining seconds and the same label text as the main chart.
 test('every divided-pane timeframe matches the default chart countdown and label', () => {
   const runtime = evaluateCountdownRuntime();
+
   // One sample candle open time per timeframe.
   const cases = [
     ['M1', Date.UTC(2026, 7, 10, 10, 7, 0)],
@@ -127,6 +133,7 @@ test('every divided-pane timeframe matches the default chart countdown and label
       timeframe,
       nowMs,
     });
+
     const actual = runtime.getPreviewCandleCountdownRemainingSeconds(nowMs);
 
     assert.equal(actual, expected, `${timeframe} remaining seconds must match`);
@@ -143,6 +150,7 @@ test('every divided-pane timeframe matches the default chart countdown and label
 // seconds left. The script must never change candle data itself.
 test('countdown requires the exact painted pane context and never advances candle data', () => {
   const runtime = evaluateCountdownRuntime();
+
   // The app asked for AUDCAD, but the screen still shows XAUUSD from an older generation.
   runtime.previewCountdownRequestedContextKey = 'session:AUDCAD:M1';
   runtime.previewCountdownRequestedGeneration = 4;
@@ -152,6 +160,7 @@ test('countdown requires the exact painted pane context and never advances candl
   runtime.previewCountdownLastBarTime = Date.UTC(2026, 7, 13, 12, 15, 0) / 1000;
 
   assert.equal(runtime.getPreviewCandleCountdownRemainingSeconds(Date.UTC(2026, 7, 13, 12, 15, 10)), null);
+
   // Now the painted data matches the request.
   runtime.previewCountdownSeriesContextKey = runtime.previewCountdownRequestedContextKey;
   runtime.previewCountdownSeriesGeneration = runtime.previewCountdownRequestedGeneration;
@@ -167,14 +176,17 @@ test('WebView owns a second-aligned timer and an ordered price then countdown ba
     LIVE_CHART_PREVIEW_COUNTDOWN_SCRIPT,
     /Math\.max\(50, 1000 - \(Date\.now\(\) % 1000\) \+ 16\)/,
   );
+
   assert.match(
     LIVE_CHART_PREVIEW_COUNTDOWN_SCRIPT,
     /requestedKey !== previewCountdownRequestedContextKey[\s\S]*requestedGeneration !== previewCountdownRequestedGeneration/,
   );
+
   assert.match(
     LIVE_CHART_PREVIEW_COUNTDOWN_SCRIPT,
     /badge\.appendChild\(priceRow\);[\s\S]*badge\.appendChild\(countdownRow\);/,
   );
+
   assert.match(
     LIVE_CHART_PREVIEW_COUNTDOWN_SCRIPT,
     /countdownRow\.setAttribute\('data-rtx5-role', 'candle-countdown'\)/,
@@ -186,6 +198,7 @@ test('WebView owns a second-aligned timer and an ordered price then countdown ba
 // must set left and width from these numbers and not use an old fixed maximum width.
 test('preview live-price badge stays inside the measured right price-scale boundary', () => {
   const runtime = evaluateCountdownRuntime();
+
   // A fake chart host and a fake chart whose right price axis is 64 pixels wide.
   runtime.chartHost = { clientWidth: 410 };
   runtime.chart = {
@@ -209,6 +222,7 @@ test('preview live-price badge stays inside the measured right price-scale bound
     LIVE_CHART_PREVIEW_COUNTDOWN_SCRIPT,
     /badge\.style\.left = axisMetrics\.axisLeft[\s\S]*badge\.style\.right = 'auto'[\s\S]*badge\.style\.width = axisMetrics\.axisWidth/,
   );
+
   assert.doesNotMatch(LIVE_CHART_PREVIEW_COUNTDOWN_SCRIPT, /Math\.min\(82/);
 });
 
@@ -225,6 +239,7 @@ test('preview bridge binds countdown to painted data and the auxiliary symbol ma
     previewSource,
     /setPreviewCountdownSeriesContext\([\s\S]*dataContextKey,[\s\S]*dataGeneration,[\s\S]*window\._lastChartData/,
   );
+
   assert.match(previewSource, /setPreviewCandleCountdown\([\s\S]*timeframe[\s\S]*previewDataContextKey[\s\S]*previewDataGeneration/);
   assert.match(previewSource, /line\.role === 'live' && previewCountdownActive/);
   assert.match(auxiliarySource, /useMarketStatus\([\s\S]*symbol,[\s\S]*isScreenFocused,[\s\S]*isScreenFocused/);
@@ -233,5 +248,6 @@ test('preview bridge binds countdown to painted data and the auxiliary symbol ma
     auxiliarySource,
     /isScreenFocused[\s\S]*chartDisplay\.showLivePriceLine[\s\S]*marketSessionPolicy\.quotePhase !== 'closed'/,
   );
+
   assert.match(auxiliarySource, /candleCountdownActive=\{candleCountdownActive\}/);
 });

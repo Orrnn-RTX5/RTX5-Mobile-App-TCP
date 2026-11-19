@@ -1,4 +1,5 @@
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
+
 /**
  * Settings -> Language Preference (Language picker)
  *
@@ -100,19 +101,23 @@ export const InterfaceScreenInner = memo(function InterfaceScreenInner({
   const T = useTheme();
   const isDark = useIsDarkTheme();
   const insets = useSafeAreaInsets();
+
   // Read store language without useTranslation() so this screen is not forced
   // through the shared t() callback identity churn on every language field tick.
   const storedLanguage = useUserPreferences((s) => s.language);
   const setStoredLanguage = useUserPreferences((s) => s.setLanguage);
   const language = normalizeLanguageCode(storedLanguage);
   const [visualLanguage, setVisualLanguage] = useState<LanguageCode>(language);
+
   // Prewarmed while hidden like the other retained destinations. Focus always
   // wins, so a visit before the idle prewarm still mounts the list in its
   // first focused render (never a blank body).
   const retainedListReady = useRetainedRouteContentReady(
     isScreenFocused, INTERFACE_LIST_PREWARM_DELAY_MS,
   );
+
   const showLanguageList = isScreenFocused || retainedListReady;
+
   // The retained list keeps its scroll offset; each visit starts at the top.
   const languageListRef = useRef<ScrollView>(null);
   useEffect(() => {
@@ -120,8 +125,10 @@ export const InterfaceScreenInner = memo(function InterfaceScreenInner({
       languageListRef.current?.scrollTo({ y: 0, animated: false });
     }
   }, [isScreenFocused]);
+
   const styles = useMemo(() => makeStyles(T, isDark, insets.top), [T, isDark, insets.top]);
   const accentColor = T.accent ?? '#2563EB';
+
   // Section title follows optimistic language without waiting on the store.
   const sectionLabel = useMemo(
     () => translate('Select language', visualLanguage),
@@ -167,6 +174,7 @@ export const InterfaceScreenInner = memo(function InterfaceScreenInner({
     if (hideSidebarDestination()) {
       return;
     }
+
     safeRouterBack(router, '/(tabs)/settings');
   }, []);
 
@@ -227,10 +235,13 @@ function makeStyles(T: ThemeColors, isDark: boolean, safeTop: number) {
     if (cached) {
       return cached;
     }
+
     const created = buildInterfaceStyles(T, isDark, safeTop);
     INTERFACE_STYLES_CACHE.set(key, created);
+
     return created;
   }
+
   return buildInterfaceStyles(T, isDark, safeTop);
 }
 
@@ -245,6 +256,7 @@ function buildInterfaceStyles(T: ThemeColors, isDark: boolean, safeTop: number) 
       paddingBottom: 12,
       backgroundColor: isDark ? '#121212' : T.bg,
     },
+
     backBtn: {
       width: 40,
       height: 40,
@@ -253,6 +265,7 @@ function buildInterfaceStyles(T: ThemeColors, isDark: boolean, safeTop: number) 
       justifyContent: 'center',
       backgroundColor: T.glass1,
     },
+
     headerTitleSpacer: { flex: 1 },
     inactiveBody: { flex: 1 },
     sectionLabel: {
@@ -264,6 +277,7 @@ function buildInterfaceStyles(T: ThemeColors, isDark: boolean, safeTop: number) 
       paddingHorizontal: 20,
       paddingVertical: 12,
     },
+
     listContent: { paddingHorizontal: 16, paddingBottom: 40 },
     row: {
       flexDirection: 'row',
@@ -277,6 +291,7 @@ function buildInterfaceStyles(T: ThemeColors, isDark: boolean, safeTop: number) 
       borderWidth: 1,
       borderColor: T.border,
     },
+
     rowText: { flex: 1 },
     nativeName: { fontSize: 16, fontWeight: '600', color: T.text },
     englishName: { fontSize: 12, color: T.textMuted, marginTop: 2 },

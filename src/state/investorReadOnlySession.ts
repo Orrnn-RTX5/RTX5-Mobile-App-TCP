@@ -22,6 +22,7 @@
  */
 // Domain predicate that checks whether a session descriptor has `investor === true`.
 import { isInvestorReadOnlySession } from '../api/investorSession';
+
 // Active broker session reader and session type.
 import {
   getActiveBrokerSession,
@@ -30,6 +31,7 @@ import {
 
 // UI: Alert dialog title shown when a read-only investor session attempts to place/modify/close a trade.
 export const INVESTOR_READ_ONLY_TITLE = 'Read-Only Account';
+
 // UI: Alert dialog body text explaining why trading is disabled for an investor login.
 export const INVESTOR_READ_ONLY_MESSAGE =
   'You are logged in with a read-only (investor) password. Trading is not allowed on this login.';

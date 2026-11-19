@@ -8,12 +8,16 @@
 
 // Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Import readFileSync to verify session teardown calls `resetInstrumentMetaCache()`.
 import { readFileSync } from 'node:fs';
+
 // Import resolve to build absolute paths to source files under inspection.
 import { resolve } from 'node:path';
+
 // Import the built-in Node test runner.
 import test from 'node:test';
+
 // Import instrument metadata cache functions under test.
 import {
   getCachedInstrumentMeta,
@@ -32,17 +36,21 @@ test('shared catalog consumers normalize each row once and keep metadata object 
     symbol: `SYMBOL-${index}.pro`,
     get digits() { digitReads += 1; return 5; },
   }));
+
   // Prime the cache for session-a for the first time.
   primeInstrumentMetaCacheFromCatalogPayload(payload, 'session-a');
   const first = getCachedInstrumentMeta('SYMBOL-2999.pro', 'session-a');
   const firstPassReads = digitReads;
   assert.ok(firstPassReads >= payload.length);
+
   // Prime the cache 20 more times with the same payload object (simulating multiple UI/query consumers).
   for (let consumer = 0; consumer < 20; consumer += 1) {
     primeInstrumentMetaCacheFromCatalogPayload(payload, 'session-a');
   }
+
   // Confirm subsequent consumers reused the WeakMap entry without reading raw row getters again.
   assert.equal(digitReads, firstPassReads, 'subsequent consumers must not inspect every raw row again');
+
   // Confirm object identity is preserved in session-a and isolated from session-b.
   assert.strictEqual(getCachedInstrumentMeta('SYMBOL-2999.pro', 'session-a'), first);
   assert.equal(getCachedInstrumentMeta('SYMBOL-2999.pro', 'session-b'), undefined);
@@ -53,10 +61,12 @@ test('new catalog response objects are normalized immediately and remain scoped'
   // Prime session-a with digits: 5.
   primeInstrumentMetaCacheFromCatalogPayload([{ symbol: 'EURUSD', digits: 5 }], 'session-a');
   const original = getCachedInstrumentMeta('EURUSD', 'session-a');
+
   // Prime session-a with a new response array where digits changed to 3.
   primeInstrumentMetaCacheFromCatalogPayload([{ symbol: 'EURUSD', digits: 3 }], 'session-a');
   assert.equal(getCachedInstrumentMeta('EURUSD', 'session-a')?.digits, 3);
   assert.notStrictEqual(getCachedInstrumentMeta('EURUSD', 'session-a'), original);
+
   // Prime session-b with digits: 2 and verify both sessions keep their own metadata.
   primeInstrumentMetaCacheFromCatalogPayload([{ symbol: 'EURUSD', digits: 2 }], 'session-b');
   assert.equal(getCachedInstrumentMeta('EURUSD', 'session-a')?.digits, 3);
@@ -67,6 +77,7 @@ test('new catalog response objects are normalized immediately and remain scoped'
 // and that `teardownBrokerSessionRuntime` invokes `resetInstrumentMetaCache()`.
 test('session teardown releases all historical catalog scopes and their normalization cache', () => {
   const payload = [{ symbol: 'EURUSD', digits: 5 }];
+
   // Simulate 100 sequential session lifecycles.
   for (let session = 0; session < 100; session += 1) {
     const namespace = `session-${session}`;
@@ -75,11 +86,13 @@ test('session teardown releases all historical catalog scopes and their normaliz
     resetInstrumentMetaCache();
     assert.equal(getCachedInstrumentMeta('EURUSD', namespace), undefined);
   }
+
   // A retained response cannot resurrect a previously normalized value after
   // reset. It must be read again when a new owner explicitly primes it.
   payload[0].digits = 3;
   primeInstrumentMetaCacheFromCatalogPayload(payload, 'new-session');
   assert.equal(getCachedInstrumentMeta('EURUSD', 'new-session')?.digits, 3);
+
   // Inspect brokerSessionCoordinator.ts to ensure runtime teardown calls resetInstrumentMetaCache().
   const coordinator = readFileSync(resolve(process.cwd(), 'src/services/brokerSessionCoordinator.ts'), 'utf8');
   const teardown = coordinator.slice(coordinator.indexOf('export const teardownBrokerSessionRuntime'), coordinator.indexOf('const failClosed'));

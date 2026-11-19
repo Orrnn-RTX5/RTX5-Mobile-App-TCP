@@ -1,11 +1,13 @@
 import { createShakeDetector, type MotionSample } from './shakeDetector';
 
 type Subscription = { remove: () => void };
+
 export type ShakeSensor = {
   isAvailableAsync: () => Promise<boolean>;
   setUpdateInterval: (intervalMs: number) => void;
   addListener: (listener: (sample: MotionSample) => void) => Subscription;
 };
+
 type Lifecycle = {
   readonly currentState: string | null;
   addEventListener: (event: 'change', listener: (state: string) => void) => Subscription;
@@ -41,6 +43,7 @@ export function subscribeToShake({ loadSensor, lifecycle, canOpen, onShake, now 
     try {
       const sensor = await loadSensor();
       if (!isCurrent() || !await sensor.isAvailableAsync() || !isCurrent()) return;
+
       // 20 Hz is enough for a hand shake, well below Android's 200 Hz cap.
       sensor.setUpdateInterval(50);
       sensorSubscription = sensor.addListener((sample) => {
@@ -50,6 +53,7 @@ export function subscribeToShake({ loadSensor, lifecycle, canOpen, onShake, now 
           detector.reset();
           return;
         }
+
         const sampleTime = Number.isFinite(sample.timestamp) ? sample.timestamp! * 1000 : time;
         if (detector.add(sample, sampleTime)) {
           lastOpenedAt = time;
@@ -68,6 +72,7 @@ export function subscribeToShake({ loadSensor, lifecycle, canOpen, onShake, now 
     stop();
     if (foreground) void start();
   });
+
   if (foreground) void start();
 
   return () => {

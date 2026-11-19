@@ -15,6 +15,7 @@
 import { LiveCandleStreamManager } from './manager';
 
 export { LiveCandleStreamManager } from './manager';
+
 export {
   EMPTY_CANDLES,
   DEFAULT_HISTORY_LIMIT,
@@ -23,6 +24,7 @@ export {
   MAX_BUFFERED_LIVE_EVENTS,
   FLUSH_INTERVAL_MS,
 } from './types';
+
 export type {
   CandleParams,
   StreamListener,

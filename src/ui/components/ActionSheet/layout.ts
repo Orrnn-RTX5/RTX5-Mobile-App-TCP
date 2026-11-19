@@ -65,20 +65,28 @@ type VisibilityBarrierInput = {
 
 // Safe minimum fallback window height (260px) if both window and screen dimensions report 0 during early boot.
 const MIN_FALLBACK_HEIGHT = 260;
+
 // Minimum 12px bottom breathing room below the last action row even on devices without a gesture bar.
 const MIN_BOTTOM_INSET = 12;
+
 // Fixed 24px bottom inset on Android when a system navigation/gesture bar is present, avoiding transient oversized OS inset spikes.
 const ANDROID_STABLE_BOTTOM_INSET = 24;
+
 // Minimum pixel height (360px) for a `detent="large"` sheet on very short screens.
 const LARGE_DETENT_MIN_HEIGHT = 360;
+
 // Target window height ratio (88% of available height) for `detent="large"` sheets (e.g., Drawing Tools, Symbol Picker).
 const LARGE_DETENT_HEIGHT_RATIO = 0.88;
+
 // Minimum pixel height (320px) for a searchable `detent="adaptive"` sheet.
 const SEARCHABLE_ADAPTIVE_MIN_HEIGHT = 320;
+
 // Target window height ratio (54% of available height) for searchable `detent="adaptive"` sheets so the list doesn't collapse when filtering.
 const SEARCHABLE_ADAPTIVE_HEIGHT_RATIO = 0.54;
+
 // Minimum pixel height (420px) for a non-searchable `detent="adaptive"` sheet.
 const ADAPTIVE_MIN_HEIGHT = 420;
+
 // Target window height ratio (46% of available height) for non-searchable `detent="adaptive"` sheets.
 const ADAPTIVE_HEIGHT_RATIO = 0.46;
 

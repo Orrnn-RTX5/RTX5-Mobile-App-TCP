@@ -62,15 +62,18 @@ test('background lifecycle suspends every non-quote socket before foreground val
   assert.match(layout, /isCurrent: \(identity\) => isActiveBrokerSessionCurrent\(identity\)/);
   assert.match(layout, /validate: \(\) => brokerApi\.getValidAccessToken\(false\)/);
   assert.match(layout, /refresh: \(identity\) => bootstrapApp\(\{ accountLogin: identity\.accountLogin \}\)/);
+
   // The layout listens to network changes and stops listening on clean-up.
   assert.match(layout, /NetInfo\.addEventListener/);
   assert.match(layout, /unsubscribeNetwork\(\)/);
+
   // In the recovery file the order must be: token check, then continue the
   // sockets, then reload the data. Each search starts after the one before.
   const recovery = readSource('src/services/foregroundSessionRecovery.ts');
   const validated = recovery.indexOf('if (!token) throw');
   const resume = recovery.indexOf('options.resume()', validated);
   const refresh = recovery.indexOf('options.refresh(identity)', resume);
+
   // All three were found, and in this order.
   assert.ok(validated > -1 && resume > validated && refresh > resume);
 });
@@ -126,14 +129,19 @@ test('broker realtime and candles use capped full jitter and do not reset on TCP
   for (const source of [broker, candles]) {
     // The shared retry wait helper.
     assert.match(source, /resolveFullJitterBackoffMs\(\{/);
+
     // A timer that checks if the connection stayed up long enough.
     assert.match(source, /startStableConnectionTimer\(socket, identity\)/);
+
     // The shared "is the connection really healthy?" helper.
     assert.match(source, /hasStableConnectionSucceeded\(\{/);
+
     // A counter of good messages since the socket opened.
     assert.match(source, /acceptedPayloadCount \+= 1/);
+
     // A step that marks the connection as healthy.
     assert.match(source, /markConnectionHealthy\(\)/);
+
     // The open handler (the text from it up to the message handler) must
     // NOT set the retry counter back to zero.
     const onOpen = source.slice(source.indexOf('socket.onopen ='), source.indexOf('socket.onmessage ='));
@@ -156,14 +164,18 @@ test('quote socket recovers after active-session credentials refresh without any
   // It listens to session events and reacts to the "credentials updated" one.
   assert.match(quotes, /subscribeActiveBrokerSession/);
   assert.match(quotes, /event\.type !== 'credentials_updated'/);
+
   // It reports the refresh to the feed health tracking.
   assert.match(quotes, /reportFeedCredentialsRefreshed\(identity\)/);
+
   // Prices stay on screen but are marked old and not tradable, instead of
   // being wiped.
   assert.match(quotes, /markQuoteMarketDataUnavailable\(\)/);
   assert.doesNotMatch(quotes, /resetQuoteMarketData\(\)/);
+
   // The wish to reconnect follows whether any screen still needs prices.
   assert.match(quotes, /this\.shouldReconnect = this\.hasActiveDemand\(\)/);
+
   // Contract v3: /ws/feed has no token, so there is no rejected-URL latch and
   // no forced access-token refresh from the quote socket.
   // (The names below are old code that must not come back.)
@@ -186,9 +198,11 @@ test('quote socket callbacks and timers are fenced by credential owner generatio
   assert.match(quotes, /captureActiveBrokerSessionOwnerStamp/);
   assert.match(quotes, /isActiveBrokerSessionOwnerStampCurrent\(owner\)/);
   assert.match(quotes, /socketOwnerStamp/);
+
   // The fallback after an error before the socket opened also carries it.
   assert.match(quotes, /schedulePreOpenErrorFallback\(socket, owner, identity\)/);
   assert.match(quotes, /QUOTE_WS_PREOPEN_ERROR_CLOSE_WAIT_MS/);
+
   // The feed health check takes and checks the stamp too.
   assert.match(health, /captureActiveBrokerSessionOwnerStamp/);
   assert.match(health, /isActiveBrokerSessionOwnerStampCurrent\(owner\)/);
@@ -204,10 +218,13 @@ test('quote socket opens right after URL resolve and the status endpoint can nev
   const connectStart = quotes.indexOf('public connect(): void');
   const connectEnd = quotes.indexOf('private openResolvedSocket(', connectStart);
   const connectSource = quotes.slice(connectStart, connectEnd);
+
   // It opens the socket with the resolved address,
   assert.match(connectSource, /this\.openResolvedSocket\(resolved\)/);
+
   // and it does not wait for any health check first.
   assert.doesNotMatch(connectSource, /probeActiveFeedHealth|healthConfirmed|shouldPauseForConfirmedHealth/);
+
   // Old "health blocks the socket" code must not exist anywhere in the file.
   assert.doesNotMatch(quotes, /feedHealthBlocksSocketConnection|stopForHealthBlock|scheduleHealthProbe/);
 });
@@ -223,16 +240,21 @@ test('every quote-socket close reconnects with backoff (503 restart included)', 
   const closeStart = quotes.indexOf('socket.onclose = (event) =>');
   const closeEnd = quotes.indexOf('socket.onerror = () =>', closeStart);
   const closeSource = quotes.slice(closeStart, closeEnd);
+
   // The close is logged as a network (transport) problem, never as a login one.
   assert.match(closeSource, /category: 'transport'/);
   assert.doesNotMatch(closeSource, /category: 'authentication'/);
+
   // It never switches the reconnect wish off.
   assert.doesNotMatch(closeSource, /this\.shouldReconnect = false/);
+
   // It reports the close to the feed health tracking.
   assert.match(closeSource, /reportFeedSocketClosed\(identity\)/);
+
   // A socket that closed before it ever opened goes through a special step
   // that retries the same broker price socket.
   assert.match(closeSource, /markBrokerSocketUnavailable\(socketUrl, 'closed before open'\)/);
+
   // It closes quietly and right after that plans the reconnect (only spaces
   // and line breaks are allowed between the two lines).
   assert.match(closeSource, /this\.teardownSocket\(false\);\s*this\.attemptReconnect\(\);/);
@@ -247,6 +269,7 @@ test('quote socket sends no app-level ping and tolerates unsupported_request err
   // No ping message and no heartbeat timer.
   assert.doesNotMatch(quotes, /type: 'ping'/);
   assert.doesNotMatch(quotes, /startHeartbeat|heartbeatInterval/);
+
   // A helper reads server errors, and the unsupported request error is known.
   assert.match(quotes, /const extractFeedError = /);
   assert.match(quotes, /unsupported_request/);
@@ -263,30 +286,39 @@ test('silence watchdog greys prices at 8 s and reconnects only after 60 s with t
   const watchdogStart = quotes.indexOf('private startWatchdog(): void');
   const watchdogEnd = quotes.indexOf('private stopWatchdog(): void', watchdogStart);
   const watchdogSource = quotes.slice(watchdogStart, watchdogEnd);
+
   // It asks a shared helper what to do for this length of silence,
   assert.match(watchdogSource, /decideQuoteSocketSilenceAction\(silentFor\)/);
+
   // reports the silence,
   assert.match(watchdogSource, /reportFeedSilence\(this\.socketIdentity, now\)/);
+
   // and has a "check the market, then reconnect" step.
   assert.match(watchdogSource, /action === 'check_market_then_reconnect'/);
+
   // The 8 s stage never tears the socket down.
   // (Cut out the part between the silence length and that step.)
   const staleStage = watchdogSource.slice(
     watchdogSource.indexOf('const silentFor'),
     watchdogSource.indexOf("action === 'check_market_then_reconnect'"),
   );
+
   // That part exists,
   assert.ok(staleStage.length > 0);
+
   // and it does not close or rebuild the socket.
   assert.doesNotMatch(staleStage, /teardownSocket|triggerInvisibleReconnect|markBrokerSocketUnavailable/);
+
   // The reconnect step: load the market hours, check if the market is open
   // (if loading fails, assume open), stop when it is closed, else reconnect.
   assert.match(
     watchdogSource,
     /fetchAllMarketStatuses\(\)[\s\S]*isMarketOpenForSymbols\(statuses, symbols\)[\s\S]*\.catch\(\(\) => true\)[\s\S]*if \(!marketOpen\) \{[\s\S]*return;[\s\S]*this\.triggerInvisibleReconnect\(\)/,
   );
+
   // /ws/feed/status is probed on demand at the silence check only.
   assert.match(watchdogSource, /void probeActiveFeedHealth\(owner\)/);
+
   // Backoff still resets only after sustained valid traffic (3 ticks, 3 s).
   assert.match(quotes, /this\.acceptedTicksSinceOpen >= 3 &&[\s\S]*receivedAt - this\.connectedAt >= 3_000[\s\S]*this\.reconnectAttempts = 0/);
 });
@@ -299,8 +331,10 @@ test('NetInfo failures use the same advancing reconnect policy and telemetry', (
 
   // A failed network question plans a normal retry with its own reason name.
   assert.match(quotes, /\.catch\(\(\) => \{[\s\S]*this\.scheduleNextBackoffReconnect\('network_status_failed'\)/);
+
   // The retry uses the shared helper and the current retry counter.
   assert.match(quotes, /resolveNextReconnectAttempt\(\{[\s\S]*currentAttempt: this\.reconnectAttempts/);
+
   // Each planned retry is recorded with its reason and its try number.
   assert.match(quotes, /recordMarketDataEvent\('reconnect_scheduled',[\s\S]*trigger,[\s\S]*attempt: decision\.attempt/);
 });
@@ -317,6 +351,7 @@ test('quote socket open and subscription ACK telemetry require the current sessi
     quotes,
     /socket\.onopen = \(\) => \{[\s\S]*isActiveBrokerSessionOwnerStampCurrent\(owner\)[\s\S]*recordMarketDataEvent\('socket_open',[\s\S]*brokerId: identity\.brokerId[\s\S]*sessionEpoch: identity\.sessionEpoch/,
   );
+
   // Subscription answer: read the socket's identity and stamp, check the
   // stamp, then write the event with the symbol count and session epoch.
   assert.match(
@@ -335,6 +370,7 @@ test('broker and legacy trade sockets cannot write executable quotes', () => {
   // No price-writing names in either file.
   assert.doesNotMatch(broker, /setQuote|handleTick|ticks\.|calculateFloatingPnlFromTick/);
   assert.doesNotMatch(legacy, /setQuote|extendActiveCandlesFromQuoteTick/);
+
   // The old socket actively refuses price channels.
   assert.match(legacy, /normalized === 'prices' \|\| normalized\.startsWith\('quotes\.'\)/);
 });
@@ -348,20 +384,24 @@ test('a momentary zero-demand window (chart symbol switch) keeps the quote socke
 
   // The grace time is 1500 ms.
   assert.match(quotes, /const QUOTE_WS_IDLE_TEARDOWN_GRACE_MS = 1_500;/);
+
   // Both demand-sync paths defer teardown instead of closing on the spot.
   assert.match(
     quotes,
     /private syncActiveSymbols\(\): void \{[\s\S]*?this\.scheduleIdleTeardown\(\);[\s\S]*?\n  \}/,
   );
+
   assert.match(
     quotes,
     /private syncActiveCandleSubscriptions\(\): void \{[\s\S]*?if \(!this\.hasActiveDemand\(\)\) \{\s*this\.scheduleIdleTeardown\(\);/,
   );
+
   // The deferred teardown re-checks demand, and every real teardown (logout,
   // suspend, session change) cancels a pending one.
   assert.match(
     quotes,
     /private scheduleIdleTeardown\(\): void \{[\s\S]*?if \(this\.hasActiveDemand\(\)\) \{\s*return;\s*\}[\s\S]*?this\.teardownSocket\(\);[\s\S]*?QUOTE_WS_IDLE_TEARDOWN_GRACE_MS\);/,
   );
+
   assert.match(quotes, /private teardownSocket\(resetDemand: boolean = false\): void \{[\s\S]*?this\.cancelIdleTeardown\(\);/);
 });

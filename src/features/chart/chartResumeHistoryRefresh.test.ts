@@ -29,6 +29,7 @@ const createHarness = () => {
     waitForFirstLiveTick: (onTick) => {
       calls.subscribed += 1;
       listeners.push(onTick);
+
       return () => {
         calls.released += 1;
         listeners = listeners.filter((listener) => listener !== onTick);
@@ -36,10 +37,12 @@ const createHarness = () => {
     },
     refreshHistory: () => { calls.refresh += 1; },
   });
+
   return {
     calls,
     refresh,
     advance: (ms: number) => { nowMs += ms; },
+
     // A live price arrives: call every listener that is still waiting.
     tick: () => { for (const listener of [...listeners]) listener(); },
     waiting: () => listeners.length,
@@ -70,6 +73,7 @@ test('a real absence reloads the candles once, on the first live price', () => {
 
   h.tick();
   assert.equal(h.calls.refresh, 1);
+
   // The price listener is released after the first price.
   assert.equal(h.calls.released, 1);
   assert.equal(h.waiting(), 0);
@@ -116,6 +120,7 @@ test('leaving again before the first price keeps the reload owed', () => {
 
 test('the time away is counted from the first moment the app left', () => {
   const h = createHarness();
+
   // iOS reports "inactive" and then "background" for one departure.
   h.refresh.handleAppState('inactive');
   h.advance(CHART_RESUME_HISTORY_REFRESH_MIN_AWAY_MS - 5_000);
@@ -162,6 +167,7 @@ test('a price that arrives while the listener is being set up still reloads once
   const calls = { refresh: 0, released: 0 };
   const refresh = createChartResumeHistoryRefresh({
     now: () => nowMs,
+
     // This feed answers at once, before it has returned its "stop" function.
     waitForFirstLiveTick: (onTick) => {
       onTick();
@@ -169,6 +175,7 @@ test('a price that arrives while the listener is being set up still reloads once
     },
     refreshHistory: () => { calls.refresh += 1; },
   });
+
   refresh.handleAppState('background');
   nowMs += 60_000;
   refresh.handleAppState('active');
@@ -182,6 +189,7 @@ test('the chart screen connects the reload to the app state, live prices and can
     resolve(process.cwd(), 'src/features/chart/ChartScreen.native.tsx'),
     'utf8',
   );
+
   const start = source.indexOf('const resumeHistoryRefresh = createChartResumeHistoryRefresh({');
   assert.ok(start >= 0, 'the chart screen must create the resume reload helper');
   const effect = source.slice(start, source.indexOf('\n  }, [', start) + 60);
@@ -192,6 +200,7 @@ test('the chart screen connects the reload to the app state, live prices and can
   assert.match(effect, /AppState\.addEventListener\('change', resumeHistoryRefresh\.handleAppState\)/);
   assert.match(effect, /subscription\.remove\(\);\s*resumeHistoryRefresh\.dispose\(\);/);
   assert.match(effect, /\}, \[chartSymbol, chartTimeframe, isPublicDemoMarket\]\);/);
+
   // The guest market does not use the candle engine, so it is skipped.
   assert.match(
     source.slice(Math.max(0, start - 120), start),

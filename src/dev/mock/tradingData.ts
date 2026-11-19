@@ -36,8 +36,10 @@
 // only the type; it disappears from the built app.
 // QuoteItem = one price line of a symbol. PositionItem = one open trade.
 import type { QuoteItem, PositionItem } from '../../domain/tradingModels';
+
 // Pass the same two types on, so code can also import them from this file.
 export type { QuoteItem, PositionItem } from '../../domain/tradingModels';
+
 /**
  * Core module: tradingData.ts
  */
@@ -64,8 +66,10 @@ function buildForex(base: string, quote: string, price: number, spreadPips: numb
   // Pairs priced in Japanese yen have big prices (like 151.245), so they use
   // fewer decimals and a bigger pip.
   const isJpy = quote === 'JPY';
+
   // Decimals: 3 for yen pairs, 5 for all others.
   const digits = isJpy ? 3 : 5;
+
   // Size of one pip: 10 to the power of -2 (0.01) for yen pairs, and
   // 10 to the power of -4 (0.0001) for all others.
   const pip = Math.pow(10, -(isJpy ? 2 : 4));
@@ -84,6 +88,7 @@ function buildForex(base: string, quote: string, price: number, spreadPips: numb
     changePct: rn(-0.8, 0.8), // today's change: a random -0.8% to +0.8%
     high: dailyHigh, // today's highest price
     low: dailyLow, // today's lowest price
+
     // Today's opening price: 0.1% to 0.5% above or below the price.
     // The coin flip (Math.random() > 0.5) chooses up (+1) or down (-1).
     open: price * (1 + (Math.random() > 0.5 ? 1 : -1) * rn(0.001, 0.005)),
@@ -94,6 +99,7 @@ function buildForex(base: string, quote: string, price: number, spreadPips: numb
     maxVolume: 100, // the biggest trade: 100 lots
     stepVolume: 0.01, // trade sizes go up in steps of 0.01 lot
     tickSize: pip / 10, // the smallest price step: one tenth of a pip
+
     // The money value of one tick for 1 lot (one fixed number, for simplicity).
     tickValue: 10, // simplified
     swapLong: rn(-5, -1), // overnight fee for a BUY trade (always a cost here)
@@ -119,6 +125,7 @@ function buildCrypto(sym: string, price: number, tradeAllowed: boolean = false):
   // Today's high and low: 2% to 5% above and below the price.
   const dailyHigh = price * (1 + rn(0.02, 0.05));
   const dailyLow = price * (1 - rn(0.02, 0.05));
+
   return {
     symbol: sym,
     bid: price,
@@ -129,6 +136,7 @@ function buildCrypto(sym: string, price: number, tradeAllowed: boolean = false):
     high: dailyHigh,
     low: dailyLow,
     open: price * (1 + rn(-0.02, 0.02)), // opening price: within 2% of the price
+
     // A random volume. Coins priced at 1000 or less get 1000 times more,
     // because people trade many more units of cheap coins.
     volume: Math.floor(rn(50, 5000) * (price > 1000 ? 1 : 1000)),

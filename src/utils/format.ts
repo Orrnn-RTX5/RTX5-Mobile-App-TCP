@@ -28,35 +28,42 @@ export const formatPrice = (value: number, decimals?: number) => {
 export const fmt = {
   // Formats a price to `decimals` places (clamped to 0..8, default 2).
   price: formatPrice,
+
   // Formats profit/loss with an explicit leading '+' for non-negative numbers and 2 decimal places.
   pnl: (value: number) => {
     const safe = Number.isFinite(value) ? value : 0;
     return `${safe >= 0 ? '+' : ''}${safe.toFixed(2)}`;
   },
+
   // Formats precise profit/loss with an explicit leading '+' and 2 decimal places.
   pnlPrecise: (value: number) => {
     const safe = Number.isFinite(value) ? value : 0;
     return `${safe >= 0 ? '+' : ''}${safe.toFixed(2)}`;
   },
+
   // Formats a percentage with a leading '+' for non-negative values, 2 decimals, and a trailing '%'.
   pct: (value: number) => {
     const safe = Number.isFinite(value) ? value : 0;
     return `${safe >= 0 ? '+' : ''}${safe.toFixed(2)}%`;
   },
+
   // Formats a whole number with comma thousand separators (e.g., "12,345").
   int: (value: number) => {
     const safe = Number.isFinite(value) ? value : 0;
     const fixed = safe.toFixed(0);
     return fixed.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   },
+
   // Formats a decimal number with comma thousand separators and 2 decimal places (e.g., "1,233.73").
   decimal: (value: number) => {
     const safe = Number.isFinite(value) ? value : 0;
     const fixed = safe.toFixed(2);
     const parts = fixed.split('.');
     parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+
     return parts.join('.');
   },
+
   // Strips forward slashes from symbol tickers (e.g., "EUR/USD" -> "EURUSD") for UI labels.
   symbol: (symbol?: string) => (symbol || '').replace(/\//g, ''),
 };

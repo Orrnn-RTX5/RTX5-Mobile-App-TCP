@@ -31,20 +31,25 @@ import { roundOrderTicketPrice } from '../../trade/orderTicketPreviewUtils';
 
 // One drawn element of the fake React tree, and the kinds of value the popup can edit.
 type Element = { type: string; props: Record<string, any>; children: unknown[] };
+
 type EditorKind = 'price' | 'stopLimitPrice' | 'volume' | 'sl' | 'tp';
 
 // Read the trade controls file and the native chart screen as syntax trees.
 const controls = ts.createSourceFile('controls.tsx',
   readFileSync('src/features/chart/components/ChartTradeControls.tsx', 'utf8'),
   ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+
 const native = ts.createSourceFile('native.tsx',
   readFileSync('src/features/chart/ChartScreen.native.tsx', 'utf8'),
   ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+
 // Find the popup component in the controls file and turn it into plain JavaScript that exports a
 // render function. The test fails at once if the component is missing.
 const component = controls.statements.find(node =>
   ts.isFunctionDeclaration(node) && node.name?.text === 'ChartStepperModal');
+
 assert.ok(component);
+
 const compiledComponent = ts.transpileModule(`${component.getText(controls)}\nexports.render = ChartStepperModal;`, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React, module: ts.ModuleKind.CommonJS },
 }).outputText;
@@ -56,6 +61,7 @@ function evaluate<T>(code: string, scope: Record<string, unknown>): T {
   runInNewContext(ts.transpileModule(`exports.value = (${code});`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText, { exports, ...scope });
+
   return exports.value!;
 }
 
@@ -68,10 +74,13 @@ function nativeCallback(name: string): string {
       && node.initializer && ts.isCallExpression(node.initializer)) {
       result = node.initializer.arguments[0].getText(native);
     }
+
     ts.forEachChild(node, visit);
   };
+
   visit(native);
   assert.ok(result, `${name} must be present in the native screen`);
+
   return result;
 }
 
@@ -93,10 +102,13 @@ function nativeEditorProps(kind: EditorKind) {
         });
       }
     }
+
     ts.forEachChild(node, visit);
   };
+
   visit(native);
   assert.equal(Object.keys(props).length, 2);
+
   return props;
 }
 
@@ -105,6 +117,7 @@ function descendants(node: unknown): Element[] {
   if (Array.isArray(node)) return node.flatMap(descendants);
   if (!node || typeof node !== 'object' || !('type' in node)) return [];
   const element = node as Element;
+
   return [element, ...element.children.flatMap(descendants)];
 }
 
@@ -112,6 +125,7 @@ function descendants(node: unknown): Element[] {
 function textContent(node: unknown): string {
   if (Array.isArray(node)) return node.map(textContent).join('');
   if (typeof node === 'string' || typeof node === 'number') return String(node);
+
   return node && typeof node === 'object' && 'children' in node
     ? textContent((node as Element).children) : '';
 }
@@ -132,9 +146,11 @@ function mount(kind: EditorKind, options: {
   let changed = false;
   let closes = 0;
   let keyboardDismisses = 0;
+
   // True when a hook's input list did not change, the same check React uses.
   const sameDependencies = (before: unknown[] | undefined, next: unknown[]) =>
     !!before && before.length === next.length && next.every((value, index) => Object.is(value, before[index]));
+
   // A tiny React. Elements are plain objects. State and refs live in slots by call order.
   // Callbacks are kept while their inputs stay the same. Effects run after a draw when their
   // inputs change.
@@ -143,6 +159,7 @@ function mount(kind: EditorKind, options: {
     useState: (initial: unknown) => {
       const index = cursor++;
       if (!(index in slots)) slots[index] = typeof initial === 'function' ? initial() : initial;
+
       // The state setter. It marks the popup for another draw when the value really changes.
       return [slots[index], (next: unknown) => {
         const value = typeof next === 'function' ? next(slots[index]) : next;
@@ -166,6 +183,7 @@ function mount(kind: EditorKind, options: {
       slots[index] = dependencies;
     },
   };
+
   // Run the popup code with the fake React and simple names for the native parts. The keyboard
   // hide call is counted.
   const exports: { render?: (props: object) => Element } = {};
@@ -178,6 +196,7 @@ function mount(kind: EditorKind, options: {
     useTranslation: () => ({ t: (value: string) => value }),
     formatBackendPrice, parsePositiveDecimalInput, sanitizeTradeVolumeDraft,
   });
+
   // The props the chart screen would give the popup. Commits and closes are recorded.
   const props = {
     visible: true, title: kind === 'price' ? 'Price' : kind,
@@ -187,6 +206,7 @@ function mount(kind: EditorKind, options: {
     onCommit: (value: number) => { commits.push(value); options.onCommit?.(value); },
     onClose: () => { closes++; },
   };
+
   // Draws the popup and runs its effects, again and again until no state changes. If it does not
   // settle within 10 draws the test fails, because that would mean an endless redraw loop.
   const render = () => {
@@ -199,8 +219,10 @@ function mount(kind: EditorKind, options: {
       tree = exports.render!(props);
       effects.splice(0).forEach(effect => effect());
     } while (changed);
+
     return tree;
   };
+
   // Find the text box, or a button by its label. A missing button fails the test.
   const input = (tree = render()) => descendants(tree).find(node => node.type === 'TextInput');
   const button = (label: string, tree = render()) => {
@@ -208,6 +230,7 @@ function mount(kind: EditorKind, options: {
     assert.ok(found, `${label} button must be present`);
     return found;
   };
+
   // The helpers each test uses.
   return {
     render, input, button, commits,
@@ -226,6 +249,7 @@ test('native pending price and stop-limit editors expose numeric input while SL/
     assert.equal(input.props.keyboardType, 'decimal-pad');
     assert.equal(input.props.selectTextOnFocus, true);
   }
+
   for (const kind of ['sl', 'tp'] as const) assert.equal(mount(kind).input(), undefined);
 });
 
@@ -235,6 +259,7 @@ test('pending entry and stop-limit prices commit the latest typed decimal even b
   for (const kind of ['price', 'stopLimitPrice'] as const) {
     for (const decimal of ['4009.25', '4009,25']) {
       const modal = mount(kind);
+
       // Use the same drawn tree for typing and pressing OK, as a very fast tap would.
       const tree = modal.render();
       modal.input(tree)!.props.onChangeText(decimal);
@@ -317,6 +342,7 @@ test('the scrolling price wheel updates the draft, survives live quotes and requ
   for (const kind of ['price', 'stopLimitPrice'] as const) {
     const modal = mount(kind, { step: 0.25 });
     const tree = modal.render();
+
     // The wheel uses the same step as the buttons. Type a price, then scroll, then a live price
     // arrives.
     const wheel = modal.wheel(tree)!;
@@ -330,6 +356,7 @@ test('the scrolling price wheel updates the draft, survives live quotes and requ
     modal.button('OK', tree).props.onPress();
     assert.deepEqual(modal.commits, [4009.75]);
   }
+
   // SL and TP: scroll and press OK on the same drawn tree.
   assert.equal(mount('volume').wheel(), undefined);
   for (const kind of ['sl', 'tp'] as const) {
@@ -380,18 +407,22 @@ test('live initial-price updates preserve an edited draft and a new opening rece
 test('native price confirmation snaps to the broker tick and changes only the pending draft', () => {
   for (const kind of ['price', 'stopLimitPrice'] as const) {
     const changes: Array<{ kind: string; value: number }> = [];
+
     // Load the screen's real rounding function and its real commit handler.
     const roundTradePrice = evaluate<(value: number) => number>(nativeCallback('roundTradePrice'), {
       roundOrderTicketPrice, chartProtectionTickSize: 0.25, displayDecimals: 2,
     });
+
     const onCommit = evaluate<(value: number) => void>(nativeCallback('handleCommitChartStepperValue'), {
       chartStepperEditor: { kind }, roundTradePrice,
       setChartTradePrice: (value: number) => changes.push({ kind: 'price', value }),
       setChartTradeStopLimitPrice: (value: number) => changes.push({ kind: 'stopLimitPrice', value }),
+
       // A trap: any use of the trade API or of the position update fails the test.
       ordersApi: new Proxy({}, { get: () => { throw new Error('editing a draft must never call a trade API'); } }),
       commitChartTradeSheetStopsForPosition: () => { throw new Error('pending price editing must not modify a position'); },
     });
+
     // Type 4009.38, press OK: the draft becomes 4009.5 (the nearest 0.25 step).
     const modal = mount(kind, { onCommit });
     modal.input()!.props.onChangeText('4009.38');
@@ -411,6 +442,7 @@ test('dragging the pending price cards changes only entry/stop-limit drafts and 
   const update = (key: string) => (value: number | ((current: number) => number)) => {
     changes[key] = typeof value === 'function' ? value(changes[key]) : value;
   };
+
   // Load the screen's real drag handler with the panel open for a stop-limit pending order.
   // Changing SL, TP or calling the trade API fails the test.
   const apply = evaluate<(key: string, value: number) => void>(nativeCallback('applyChartTradePreviewDragPrice'), {
@@ -423,6 +455,7 @@ test('dragging the pending price cards changes only entry/stop-limit drafts and 
     setChartTradeTpPrice: () => assert.fail('entry drag must not modify TP'),
     ordersApi: new Proxy({}, { get: () => { throw new Error('dragging cannot submit any trade'); } }),
   });
+
   apply('entry', 110.25);
   apply('stopLimit', 109.5);
   assert.deepEqual(changes, { entry: 110.25, stopLimit: 109.5 });

@@ -45,8 +45,10 @@ test('only the newest concurrent login attempt can commit', () => {
     () => consumeBrokerSessionCommitAuthorization(older, 4),
     StaleBrokerSessionCommitError,
   );
+
   // Consuming `newer` at matching epoch `4` succeeds once.
   assert.doesNotThrow(() => consumeBrokerSessionCommitAuthorization(newer, 4));
+
   // Re-consuming `newer` throws `StaleBrokerSessionCommitError` because tickets are one-shot.
   assert.throws(
     () => consumeBrokerSessionCommitAuthorization(newer, 4),

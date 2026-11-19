@@ -14,6 +14,7 @@
 
 // Import `memo` from React to isolate the Trade screen from unnecessary parent navigator re-renders.
 import { memo } from 'react';
+
 // Import the main TradeScreen component that displays live account metrics, open positions, and pending orders.
 import { TradeScreen } from '../../src/features/trade/TradeScreen';
 

@@ -28,6 +28,7 @@ const ignore = () => {};
 export type LoginAccountLaunchCoverProps = Readonly<{
   /** The directory the dialog resolves the selected broker's label and logo from. */
   directory: BrokerDirectoryResult | undefined;
+
   /** The dialog's current "Save password" choice. */
   remember: boolean;
 }>;
@@ -50,11 +51,13 @@ export const LoginAccountLaunchCover = memo(function LoginAccountLaunchCover({
     loginAccountLaunchCoverController.isArmed,
     loginAccountLaunchCoverController.isArmed,
   );
+
   const prepared = useSyncExternalStore(
     loginAccountLaunchCoverController.subscribe,
     loginAccountLaunchCoverController.getPrepared,
     loginAccountLaunchCoverController.getPrepared,
   );
+
   const [built, setBuilt] = useState(false);
 
   useEffect(() => {
@@ -63,6 +66,7 @@ export const LoginAccountLaunchCover = memo(function LoginAccountLaunchCover({
       setBuilt(false);
       return undefined;
     }
+
     return scheduleIdleWork(() => setBuilt(true), {
       delayMs: LOGIN_ACCOUNT_COVER_BUILD_DELAY_MS,
       timeoutMs: LOGIN_ACCOUNT_COVER_IDLE_TIMEOUT_MS,
@@ -76,6 +80,7 @@ export const LoginAccountLaunchCover = memo(function LoginAccountLaunchCover({
     if (!broker) {
       return null;
     }
+
     try {
       // The context the selection is about to publish. A record that cannot
       // be selected never gets a copy.
@@ -89,6 +94,7 @@ export const LoginAccountLaunchCover = memo(function LoginAccountLaunchCover({
     if (!built) {
       return undefined;
     }
+
     // Registered only while the page exists. Unregistering hides it.
     return loginAccountLaunchCoverController.registerVisualApplier((visible) => {
       layerRef.current?.setNativeProps({

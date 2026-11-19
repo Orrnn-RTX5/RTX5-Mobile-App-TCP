@@ -1,4 +1,5 @@
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
+
 /**
  * Settings Feature UI: ChangePasswordSheet
  * 
@@ -89,15 +90,18 @@ export function ChangePasswordSheet({ loginId, type, onClose, onSuccess }: Props
         current_password: data.oldPassword,
         new_password: data.newPassword,
       });
+
       if (type === 'master' && loginId) {
         const activeBrokerId = useUserPreferences.getState().brokerId;
         const savedAccount = useSavedAccounts.getState().accounts.find(
           (acc) => acc.login === String(loginId) && (!activeBrokerId || acc.brokerId === activeBrokerId),
         );
+
         if (savedAccount?.hasCredentials) {
           await setSavedAccountPassword(savedAccount.brokerId, savedAccount.login, data.newPassword).catch(() => undefined);
         }
       }
+
       onSuccess();
     } catch (err: any) {
       setError('root.serverError', {
@@ -194,10 +198,12 @@ export function ChangePasswordSheet({ loginId, type, onClose, onSuccess }: Props
           <View style={styles.requirementsList}>
             {PASSWORD_REQUIREMENTS.map((req) => {
               const met = req.test(newPasswordValue);
+
               // Highlight unmet rules in red once the user has typed something (or
               // tried to submit), neutral grey before they start.
               const showFailed = !met && (newPasswordValue.length > 0 || !!errors.newPassword);
               const color = met ? T.up : showFailed ? T.down : T.textMuted;
+
               return (
                 <View key={req.key} style={styles.requirementRow}>
                   <Ionicons
@@ -240,16 +246,19 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     borderBottomWidth: 0,
     borderColor: isDark ? 'rgba(148,163,184,0.16)' : 'rgba(15,23,42,0.08)',
   },
+
   scroll: {
     flexShrink: 1,
     minHeight: 0,
   },
+
   sheetHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 12,
   },
+
   title: {
     flex: 1,
     minWidth: 0,
@@ -257,27 +266,33 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     fontSize: 18,
     fontWeight: '700',
   },
+
   closeBtn: {
     padding: 4,
   },
+
   subtitle: {
     color: T.textSub,
     fontSize: 13,
     marginBottom: 20,
     lineHeight: 18,
   },
+
   form: {
     gap: 16,
     paddingBottom: spacing.xl,
   },
+
   field: {
     gap: 6,
   },
+
   label: {
     color: T.text,
     fontSize: 13,
     fontWeight: '600',
   },
+
   inputWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -286,6 +301,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     borderColor: isDark ? 'rgba(148,163,184,0.18)' : '#D1D5DB',
     borderRadius: 12,
   },
+
   input: {
     flex: 1,
     minWidth: 0,
@@ -294,32 +310,39 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     paddingVertical: 14,
     fontSize: 15,
   },
+
   eyeBtn: {
     padding: 14,
     justifyContent: 'center',
     alignItems: 'center',
   },
+
   inputError: {
     borderColor: T.downGlow,
   },
+
   fieldError: {
     color: T.down,
     fontSize: 12,
     marginTop: 2,
   },
+
   requirementsList: {
     marginTop: 8,
     gap: 5,
   },
+
   requirementRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
   },
+
   requirementText: {
     fontSize: 12,
     flex: 1,
   },
+
   errorBox: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -331,11 +354,13 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     borderRadius: 12,
     marginBottom: 16,
   },
+
   errorText: {
     color: T.down,
     fontSize: 13,
     flex: 1,
   },
+
   submitBtn: {
     backgroundColor: '#2563EB',
     paddingVertical: 16,
@@ -344,9 +369,11 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     justifyContent: 'center',
     marginTop: 8,
   },
+
   submitBtnDisabled: {
     opacity: 0.7,
   },
+
   submitBtnText: {
     flexShrink: 1,
     textAlign: 'center',

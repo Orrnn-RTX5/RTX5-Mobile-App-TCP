@@ -13,6 +13,7 @@
 
 // Import the authenticated broker HTTP client.
 import { apiClient } from './apiClient';
+
 // Import default filter constants, option lists, response normalizer, and types from the JournalScreen model.
 import {
   JOURNAL_DEFAULT_MODE,
@@ -46,8 +47,10 @@ export {
 
 // Maximum time (30 seconds) to wait for a server journal query before showing a timeout error in the UI.
 export const JOURNAL_REQUEST_TIMEOUT_MS = 30_000;
+
 // User-facing timeout message displayed on the Server Journal screen when a query exceeds 30 seconds.
 const TIMEOUT_MESSAGE = 'Request timed out after 30 seconds';
+
 // Single-space wildcard filter required by the MT5 WebTerminal journal contract when no search text is entered.
 export const JOURNAL_MATCH_ALL_FILTER = ' ';
 
@@ -57,8 +60,10 @@ export const JOURNAL_MATCH_ALL_FILTER = ' ';
 export type JournalQuery = {
   // Time-range mode selector (e.g., today, last 3 days, week, all).
   mode?: number;
+
   // Log entry type category selector (e.g., all, trade, system, auth).
   type?: number;
+
   // Optional free-text search string entered in the Journal search bar.
   filter?: string;
 };
@@ -70,10 +75,13 @@ export type JournalQuery = {
 export function buildJournalQuery(params: JournalQuery = {}): string {
   // Fall back to default mode when not specified by the UI filter state.
   const mode = params.mode ?? JOURNAL_DEFAULT_MODE;
+
   // Fall back to default log type when not specified by the UI filter state.
   const type = params.type ?? JOURNAL_DEFAULT_TYPE;
+
   // Trim user search text or default to the single-space match-all wildcard.
   const filter = params.filter?.trim() || JOURNAL_MATCH_ALL_FILTER;
+
   // Return the URL-encoded query parameter string.
   return [
     `mode=${encodeURIComponent(String(mode))}`,
@@ -92,6 +100,7 @@ const readErrorMessage = async (response: Response): Promise<string> => {
   } catch {
     // Fall through to the status message.
   }
+
   // Fallback status error shown in the Journal UI when the body has no JSON message.
   return `HTTP Error: ${response.status}`;
 };
@@ -118,15 +127,18 @@ export async function getJournalLogs(
   } catch (error) {
     // Re-throw immediately if the caller's AbortSignal cancelled the request.
     if (options.signal?.aborted) throw error;
+
     // Normalize low-level timeout errors into the user-facing 30-second timeout copy.
     const message = error instanceof Error ? error.message : '';
     if (/timed out/i.test(message)) throw new Error(TIMEOUT_MESSAGE);
     throw error instanceof Error ? error : new Error(String(error));
   }
+
   // Throw an Error with the server's message or HTTP status code on non-2xx responses.
   if (!response.ok) {
     throw new Error(await readErrorMessage(response));
   }
+
   // Normalize and return the parsed journal response (`{ count, logs }`) for UI rendering.
   return normalizeJournalResponse(await response.json());
 }

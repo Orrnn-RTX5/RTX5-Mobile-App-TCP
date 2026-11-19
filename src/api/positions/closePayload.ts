@@ -77,6 +77,7 @@ export type ClosePositionVolume = number | string;
  */
 // Type representing an empty freeze-locked object `{}` for a full position close.
 export type FullClosePositionBody = Readonly<Record<string, never>>;
+
 /** Body of a PARTIAL close: only the size to close, always as a number. */
 // Type representing `{ volume: number }` for a partial position close.
 export type PartialClosePositionBody = Readonly<{ volume: number }>;
@@ -89,8 +90,10 @@ export type PartialClosePositionBody = Readonly<{ volume: number }>;
 export type PreparedClosePositionRequest = Readonly<{
   // The data for the server (`{}` for full close, `{ volume }` for partial close).
   body: FullClosePositionBody | PartialClosePositionBody;
+
   // Extra info for the in-app Journal (present on partial close only).
   journalPayload?: Readonly<{ volume: number }>;
+
 // End of `PreparedClosePositionRequest`.
 }>;
 
@@ -102,16 +105,22 @@ export type PreparedClosePositionRequest = Readonly<{
 export type ClosePositionRequestDescriptor = Readonly<{
   // Broker ticket of the trade, kept as text so 64-bit integers never lose precision.
   ticket: string;
+
   // Address path on the server, for example "/positions/2002/close".
   endpoint: string;
+
   // HTTP method. A close is always sent as POST.
   method: 'POST';
+
   // The unique id of this close action (`client_order_id`).
   clientOrderId: string;
+
   // The final JSON text that is sent to the server.
   body: string;
+
   // Extra info for the Journal (present on partial close only).
   journalPayload?: Readonly<{ volume: number }>;
+
 // End of `ClosePositionRequestDescriptor`.
 }>;
 
@@ -122,6 +131,7 @@ export type ClosePositionRequestDescriptor = Readonly<{
 // One shared empty body for every full close. `Object.freeze` locks the
 // object, so no code can add a field to it by accident.
 const FULL_CLOSE_BODY: FullClosePositionBody = Object.freeze({});
+
 // A pattern that describes a plain positive decimal number written as text.
 // Accepted: "1", "1.", "1.5" and ".5".
 // Not accepted: a minus sign, letters, spaces, or short forms like "1e3".
@@ -154,25 +164,32 @@ export const normalizeClosePositionTicket = (ticket: string | number): string =>
     if (!Number.isSafeInteger(ticket) || ticket <= 0) {
       // Reject zero, negative, fractional, NaN, or unsafe number tickets.
       throw new TypeError('Position close requires a positive broker ticket.');
+
     // End of numeric validity check.
     }
+
     // Valid -> return it as text.
     return String(ticket);
+
   // End of number branch.
   }
 
   // ----- The ticket was given as TEXT -----
   // Remove spaces at the start and at the end.
   const normalized = ticket.trim();
+
   // Test 1: the text has digits only (so "abc", "1.5", "-1" and "" fail).
   // Test 2: at least one digit is not zero (so "0" and "000" fail).
   if (!/^\d+$/.test(normalized) || !/[1-9]/.test(normalized)) {
     // Reject non-numeric or all-zero ticket strings.
     throw new TypeError('Position close requires a positive broker ticket.');
+
   // End of string validity check.
   }
+
   // Valid -> return the text as it is, so no digit is lost (even for 64-bit tickets).
   return normalized;
+
 // End of `normalizeClosePositionTicket`.
 };
 
@@ -191,6 +208,7 @@ export const normalizeClosePositionTicket = (ticket: string | number): string =>
 export const buildFullClosePositionRequestPayload = (): PreparedClosePositionRequest => ({
   // Always use the same locked, empty object `{}`.
   body: FULL_CLOSE_BODY,
+
 // End of `buildFullClosePositionRequestPayload`.
 });
 
@@ -210,10 +228,12 @@ export const buildFullClosePositionRequestPayload = (): PreparedClosePositionReq
 export const buildPartialClosePositionRequestPayload = (
   // Requested lot size to close (either a number or a decimal string).
   volume: ClosePositionVolume,
+
 // Returns the frozen partial-close body and matching journal payload.
 ): PreparedClosePositionRequest => {
   // When the size is text, remove the spaces around it. A number stays as it is.
   const normalizedVolume = typeof volume === 'string' ? volume.trim() : volume;
+
   // Refuse the value when:
   if (
     // 1) It is text, but does not look like a plain positive decimal number; or
@@ -223,17 +243,21 @@ export const buildPartialClosePositionRequestPayload = (
   ) {
     // Throw a TypeError instead of ever falling back to a full close.
     throw new TypeError('Partial close volume must be a positive number or decimal string.');
+
   // End of format/type check.
   }
 
   // Turn the value into a real number (the text "0.0100" becomes 0.01).
   const parsedVolume = Number(normalizedVolume);
+
   // It must be a normal number (not NaN, not Infinity) and greater than 0.
   if (!Number.isFinite(parsedVolume) || parsedVolume <= 0) {
     // Reject 0, negative numbers, NaN, and Infinity.
     throw new TypeError('Partial close volume must be a positive number or decimal string.');
+
   // End of numeric range check.
   }
+
   // Strip binary float noise (0.1 + 0.2) without changing a real lot value.
   // Simple words: a computer sometimes stores 0.3 as 0.30000000000000004.
   // Rounding to 8 decimal places removes that tiny error and leaves a real
@@ -244,10 +268,13 @@ export const buildPartialClosePositionRequestPayload = (
   return {
     // Goes into the JSON body sent to the server.
     body: Object.freeze({ volume: numericVolume }),
+
     // Goes into the in-app Journal row for this partial close.
     journalPayload: Object.freeze({ volume: numericVolume }),
+
   // End of returned object.
   };
+
 // End of `buildPartialClosePositionRequestPayload`.
 };
 
@@ -271,35 +298,47 @@ export const buildPartialClosePositionRequestPayload = (
 export const buildClosePositionRequestDescriptor = (
   // Broker ticket of the position to close (number or numeric string).
   ticketId: string | number,
+
   // Prepared full-close or partial-close payload from Step 1.
   request: PreparedClosePositionRequest,
+
   // Optional pre-generated `client_order_id` (used by deterministic tests).
   clientOrderId?: string,
+
 // Returns an immutable `ClosePositionRequestDescriptor`.
 ): ClosePositionRequestDescriptor => {
   // Check the ticket and get it as text (this throws when it is not valid).
   const ticket = normalizeClosePositionTicket(ticketId);
+
   // Use the id that was passed in. When none was passed, create a new one.
   // (`a ?? b` means: use `a`, but when `a` is null or undefined use `b`.)
   const resolvedClientOrderId = clientOrderId ?? createClosePositionClientOrderId(ticket);
+
   // Build the descriptor and lock it, so it cannot be changed afterwards.
   return Object.freeze({
     // The checked ticket, as text.
     ticket,
+
     // Address path of the close request.
     endpoint: `/positions/${ticket}/close`,
+
     // HTTP method is always POST for closing a position.
     method: 'POST',
+
     // The unique id of this close action.
     clientOrderId: resolvedClientOrderId,
+
     // The final JSON text. The id is written first. `...request.body` then
     // adds the fields of the prepared body: nothing for a full close, and
     // `volume` for a partial close.
     body: JSON.stringify({ client_order_id: resolvedClientOrderId, ...request.body }),
+
     // Add `journalPayload` only when the request has one (a partial close).
     // For a full close an empty object is spread here, which adds nothing.
     ...(request.journalPayload ? { journalPayload: request.journalPayload } : {}),
+
   // End of frozen descriptor object.
   });
+
 // End of `buildClosePositionRequestDescriptor`.
 };

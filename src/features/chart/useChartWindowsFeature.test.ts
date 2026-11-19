@@ -43,11 +43,13 @@ const createDifferentContextSplit = (): ChartWindowState => {
     symbol: 'EURUSD',
     timeframe: 'M1',
   });
+
   state = openNewChartWindow(state);
   state = updateActiveChartWindowContext(state, {
     symbol: 'GBPUSD',
     timeframe: 'M5',
   });
+
   return selectChartWindowPane(state, 'chart-window-1');
 };
 
@@ -90,6 +92,7 @@ test('cancel, blur, or an unrelated context leaves the pre-removal state intact'
     ),
     null,
   );
+
   // The engine shows a chart that has nothing to do with this removal: no commit.
   assert.equal(
     commitConfirmedChartWindowPaneRemoval(
@@ -99,6 +102,7 @@ test('cancel, blur, or an unrelated context leaves the pre-removal state intact'
     ),
     null,
   );
+
   // Both panes are still there.
   assert.deepEqual(original.panes.map((pane) => pane.id), [
     'chart-window-1',
@@ -116,6 +120,7 @@ test('target confirmation commits removal against the latest reorder and layout 
     ['chart-window-1'],
     { symbol: 'EURUSD', timeframe: 'M1' },
   );
+
   // The newest state: pane 2 moved to first place and a vertical layout.
   const latestState = setChartWindowLayout(
     moveChartWindowPane(original, 'chart-window-2', 0),
@@ -136,6 +141,7 @@ test('target confirmation commits removal against the latest reorder and layout 
     symbol: 'GBPUSD',
     timeframe: 'M5',
   }]);
+
   assert.equal(committed.activePaneId, 'chart-window-2');
 });
 
@@ -143,12 +149,14 @@ test('target confirmation commits removal against the latest reorder and layout 
 // the same symbol and timeframe. Then the result is ready at once.
 test('inactive or same-context active removal can commit immediately', () => {
   const differentContextSplit = createDifferentContextSplit();
+
   // Remove pane 2 while pane 1 is active: no switch needed.
   const inactivePlan = planChartWindowPaneRemoval(
     differentContextSplit,
     ['chart-window-2'],
     { symbol: 'EURUSD', timeframe: 'M1' },
   );
+
   assert.equal(inactivePlan.requiresContextCommit, false);
   assert.deepEqual(inactivePlan.nextState.panes.map((pane) => pane.id), [
     'chart-window-1',
@@ -159,12 +167,14 @@ test('inactive or same-context active removal can commit immediately', () => {
     symbol: 'EURUSD',
     timeframe: 'M1',
   }));
+
   // Remove pane 2 when both show the same chart: no switch needed.
   const sameContextPlan = planChartWindowPaneRemoval(
     duplicateSplit,
     ['chart-window-2'],
     { symbol: 'EURUSD', timeframe: 'M1' },
   );
+
   assert.equal(sameContextPlan.requiresContextCommit, false);
   assert.deepEqual(sameContextPlan.nextState.panes.map((pane) => pane.id), [
     'chart-window-1',
@@ -184,6 +194,7 @@ test('pane-selection confirmation carries the exact target and confirmed context
     source,
     /onSelectionConfirmed\?\.\(\s*pendingTransition\.targetPane,\s*\{ symbol, timeframe \},\s*\)/,
   );
+
   assert.match(source, /onSelectionConfirmed\?\.\(pane, currentContext\)/);
   assert.match(source, /onSelectionConfirmed\?\.\(pane, currentContextRef\.current\)/);
 });
@@ -205,12 +216,14 @@ test('controller separates explicit toolbar targeting from engine-only activatio
   assert.match(source, /claimToolbarTarget: \(paneId: string\) => void/);
   assert.match(source, /runOnToolbarTarget: \(/);
   assert.match(source, /updateToolbarTargetContext: \(patch: Partial<ChartWindowContext>\) => void/);
+
   // Only the tap path passes the extra "take the toolbar target" flag.
   assert.match(
     source,
     /requestPaneSelection\(pane, onSelectionConfirmed, true\)/,
     'a real pane tap must be the only selection path that requests explicit ownership',
   );
+
   assert.match(
     source,
     /const selectPane = useCallback[\s\S]*requestPaneSelection\(pane, onSelectionConfirmed\);/,
@@ -225,6 +238,7 @@ test('pointer-down intent claims ownership without prematurely moving the full e
     resolve(process.cwd(), 'src/features/chart/useChartWindowsFeature.ts'),
     'utf8',
   );
+
   // Cut out only the claim function from the source text.
   const claimStart = source.indexOf('const claimToolbarTarget = useCallback');
   const claimEnd = source.indexOf('const selectPane = useCallback', claimStart);
@@ -246,6 +260,7 @@ test('an immediate toolbar press waits for a pending cross-context pane tap', ()
     resolve(process.cwd(), 'src/features/chart/useChartWindowsFeature.ts'),
     'utf8',
   );
+
   // Cut out only the run-on-target function. The pending tap must be checked before the current
   // state is read.
   const runStart = source.indexOf('const runOnToolbarTarget = useCallback');
@@ -258,11 +273,13 @@ test('an immediate toolbar press waits for a pending cross-context pane tap', ()
       < runSource.indexOf('const currentState = stateRef.current'),
     'pending tap intent must be checked before null/all broadcast state',
   );
+
   // A pending pane tap is detected, and the toolbar command is added to that tap's confirmation.
   assert.match(
     runSource,
     /pendingToolbarTarget\?\.kind === 'select-pane'[\s\S]*pendingToolbarTarget\.selectFromTap/,
   );
+
   assert.match(
     runSource,
     /pendingTransitionRef\.current = Object\.freeze\(\{[\s\S]*onSelectionConfirmed:[\s\S]*confirmToolbarTarget/,
@@ -278,6 +295,7 @@ test('toolbar context updates commit only after the target global context confir
     resolve(process.cwd(), 'src/features/chart/useChartWindowsFeature.ts'),
     'utf8',
   );
+
   // Cut out only the context update function.
   const updateStart = source.indexOf('const updateToolbarTargetContext = useCallback');
   const updateEnd = source.indexOf('const toggleRemoval = useCallback', updateStart);
@@ -292,10 +310,12 @@ test('toolbar context updates commit only after the target global context confir
     /const cumulativePatch = Object\.freeze[\s\S]*pendingToolbarUpdate\?\.toolbarContextPatch[\s\S]*updateToolbarTargetChartWindowContext\([\s\S]*toolbarTargetState,[\s\S]*cumulativePatch/,
     'rapid toolbar context changes must merge instead of losing the pending tap target',
   );
+
   assert.match(updateSource, /kind: 'update-toolbar-context'/);
   assert.match(updateSource, /expectedToolbarTargetPaneId: currentState\.toolbarTargetPaneId/);
   assert.match(updateSource, /toolbarTargetPaneIdToCommit/);
   assert.match(updateSource, /onCommitContextRef\.current\(targetPane\.symbol, targetPane\.timeframe\)/);
+
   // The new state is saved only when the confirmed step was a toolbar context update.
   assert.match(
     source,

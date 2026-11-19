@@ -9,6 +9,7 @@ const sourceCandidates = [
   resolve(process.cwd(), 'src/features/chart/rendering/ChartWebViewHtml.ts'),
   resolve(process.cwd(), 'rtx5-app/src/features/chart/rendering/ChartWebViewHtml.ts'),
 ];
+
 const sourcePath = sourceCandidates.find((candidate) => existsSync(candidate));
 assert.ok(sourcePath, 'ChartWebViewHtml.ts was not found from the test working directory');
 const source = readFileSync(sourcePath, 'utf8');
@@ -29,6 +30,7 @@ const buildCacheHarness = () => {
     source,
     'updateCachedChartContextSnapshotWithDatum',
   );
+
   return new Function(`
     var CHART_CONTEXT_SNAPSHOT_CACHE_CAPACITY = ${capacity};
     var cachedChartContextSnapshots = Object.create(null);
@@ -105,6 +107,7 @@ test('document-local context cache keeps at least twelve symbols with LRU promot
     ),
     true,
   );
+
   assert.equal(cache.read('context-1', 'candles'), null, 'least-recent context must be evicted');
   assert.ok(cache.read('context-0', 'candles'), 'promoted context must survive eviction');
   assert.equal(
@@ -142,6 +145,7 @@ test('accepted active-context ticks refresh the cached tail without copying the 
     ),
     true,
   );
+
   assert.equal(
     cache.updateDatum(
       'EURUSD:M1',
@@ -151,6 +155,7 @@ test('accepted active-context ticks refresh the cached tail without copying the 
     ),
     true,
   );
+
   assert.equal(
     cache.updateDatum(
       'EURUSD:M1',
@@ -202,11 +207,13 @@ test('init and replacement paints cache only after non-empty setData succeeds', 
     initBody.slice(initSetData, initRemember + 240),
     /series\.setData\(mapped\);[\s\S]*mapped\.length > 0[\s\S]*rememberCachedChartContextSnapshot\([\s\S]*resolvedDataContextSig,[\s\S]*seriesType,[\s\S]*lastRawSeriesData,[\s\S]*lastDisplayDecimals/,
   );
+
   assert.ok(updateSetData >= 0 && updateRemember > updateSetData);
   assert.ok(
     updateAcknowledgement > updateRemember,
     'cache bookkeeping must follow setData but cannot delay the tokenized paint acknowledgement',
   );
+
   assert.match(
     updateBody.slice(updateSetData, updateAcknowledgement),
     /mapped\.length > 0 && paintedDataContextSig[\s\S]*rememberCachedChartContextSnapshot\([\s\S]*lastDisplayDecimals[\s\S]*catch \(_contextCacheUpdateError\) \{\}/,
@@ -224,6 +231,7 @@ test('warm activation uses cached precision and clears old-context presentation 
     /readCachedChartContextSnapshot\([\s\S]*requestedDataContextSig,[\s\S]*seriesType[\s\S]*cachedDisplayDecimals = cachedSnapshot\.displayDecimals[\s\S]*targetDisplayDecimals =[\s\S]*cachedDisplayDecimals[\s\S]*requestedDisplayDecimals/,
     'cached target precision must win over the caller fallback',
   );
+
   // A switch to another account or symbol removes every outgoing decoration and must not rebuild
   // the outgoing overlays. Only a timeframe change on the same account and symbol keeps its price
   // lines (see chart-timeframe-switch-presentation.test.ts).
@@ -232,11 +240,13 @@ test('warm activation uses cached precision and clears old-context presentation 
     /var keepSymbolPresentation =[\s\S]*requestedSymbolScope !== ''[\s\S]*chartContextSymbolScope\(lastInitDataContextSig\)[\s\S]*if \(keepSymbolPresentation\) \{\s*clearChartTimeframePresentationForActivation\(\);\s*\} else \{\s*clearChartContextPresentationForActivation\(\);\s*\}[\s\S]*setDisplayDecimals\(targetDisplayDecimals\);[\s\S]*updateChartData\(cachedSnapshot\.data, \{[\s\S]*resetVisibleRange: true,[\s\S]*suppressContextOverlayRebuild: !keepSymbolPresentation,[\s\S]*dataContextSig: requestedDataContextSig,[\s\S]*paintToken: requestedPaintToken/,
     'warm activation must reset context presentation and use the normal full replacement path',
   );
+
   assert.match(
     clearBody,
     /lastLivePrice = null;[\s\S]*lastBidPrice = null;[\s\S]*lastAskPrice = null;[\s\S]*clearMarketPriceLineRefs\(\)[\s\S]*_overlayPayload = emptyOverlayPayload[\s\S]*clearOverlayPriceLines\(\)[\s\S]*clearOverlayMarkers\(\)[\s\S]*setSerializedDrawings\(\[\]\)/,
     'outgoing symbol prices, trade overlays, markers, and drawings must be removed before activation',
   );
+
   assert.doesNotMatch(clearBody, /clearDrawings\(|removeAllDrawings/);
   assert.match(
     updateBody,
@@ -257,20 +267,24 @@ test('activation reports an explicit hit only after synchronous replacement succ
     activationBody.slice(applyIndex),
     /didApplyCachedSnapshot !== true[\s\S]*postChartContextActivated\([\s\S]*false[\s\S]*return false;[\s\S]*postChartContextActivated\([\s\S]*true[\s\S]*return true;/,
   );
+
   assert.match(
     activationBody,
     /catch \(_cachedContextActivationError\) \{[\s\S]*postChartContextActivated\([\s\S]*false[\s\S]*return false;/,
     'an unexpected activation rejection must still resolve the native request as a miss',
   );
+
   assert.match(
     postBody,
     /type: 'CHART_CONTEXT_ACTIVATED'[\s\S]*requestId:[\s\S]*dataContextSig: dataContextSig \|\| ''[\s\S]*paintToken: paintToken \|\| ''[\s\S]*hit: hit === true/,
   );
+
   assert.match(
     updateBody,
     /Queued is not the same as synchronously applied[\s\S]*return false;[\s\S]*series\.setData\(mapped\)[\s\S]*scheduleMarketPriceScaleDomOnly\(\);[\s\S]*return true;[\s\S]*catch \(e\)[\s\S]*return false;/,
     'updateChartData must distinguish queued, failed, and synchronously applied work',
   );
+
   assert.match(
     source,
     /window\.activateCachedChartContext = activateCachedChartContext;/,
@@ -301,6 +315,7 @@ test('first timeframe visit activates prepared exact history before selection co
     applied = { context: options.dataContextSig, data };
     return allowPaint;
   });
+
   const m5 = [{ time: 300, open: 1.2, high: 1.3, low: 1.1, close: 1.25 }];
   assert.equal(cache.read('session:EURUSD:M5', 'candles'), null);
   assert.equal(activate('session:EURUSD:M5', 'session:EURUSD:M5:1', 5, 1, m5), true);

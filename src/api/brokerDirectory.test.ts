@@ -20,6 +20,7 @@
 
 // Import strict assertion library from Node
 import assert from 'node:assert/strict';
+
 // Import Node's built-in test runner
 import test from 'node:test';
 
@@ -29,6 +30,7 @@ import {
   parseBrokerDirectoryListingPayload,
   parseBrokerDirectoryPayload,
 } from './broker';
+
 // Import endpoint resolver for direct routing assertions
 import { resolveBrokerEndpointSet } from './brokerRouting';
 
@@ -64,6 +66,7 @@ const rawV2Record = (overrides: Record<string, unknown> = {}) => ({
   enabled: true,
   active: true,
   server_url: 'https://services.growtradingacademy.com',
+
   // Raw-v2 routing must ignore this alias and use server_url exactly.
   market_api_url: 'https://services.growtradingacademy.com',
   feed_wss_url: 'wss://services.growtradingacademy.com/ws/feed',
@@ -107,6 +110,7 @@ test('versioned rich directory parser returns only exact validated endpoints', (
     records[0].feed_status_https_url,
     'https://services.alpha-broker.com/ws/feed/status',
   );
+
   assert.equal(records[0].trade_wss_url, 'wss://services.alpha-broker.com/ws/v2');
 });
 
@@ -205,11 +209,13 @@ test('live-shaped raw v2 Achiever, GTA, MyProp, and Orrnn Demo rows remain selec
       ['Nexa', 'https://nexa.orrnn.com'],
     ],
   );
+
   // REST base is derived from the exact service-root server_url.
   assert.equal(
     result.selectableServers[2].market_api_url,
     'https://services.myprop.trade/api/v2',
   );
+
   assert.equal('future_capability' in result.selectableServers[0], false);
   assert.equal('notes' in result.selectableServers[0], false);
 
@@ -231,6 +237,7 @@ test('raw v2 requires enabled true and excludes disabled or explicitly inactive 
     broker_id: 'active-omitted',
     broker_name: 'Active Omitted Broker',
   });
+
   Reflect.deleteProperty(activeAbsent, 'active');
 
   const result = parseBrokerDirectoryListingPayload([
@@ -245,6 +252,7 @@ test('raw v2 requires enabled true and excludes disabled or explicitly inactive 
     result.selectableServers.map((record) => record.broker_id),
     ['active-omitted'],
   );
+
   assert.equal('active' in result.selectableServers[0], false);
 });
 
@@ -267,6 +275,7 @@ test('raw v2 requires server metadata and an HTTP/HTTPS protocol declaration', (
   const caseInsensitive = parseBrokerDirectoryListingPayload([
     rawV2Record({ protocol: 'HTTPS' }),
   ]);
+
   assert.equal(caseInsensitive.selectableServers[0].protocol, 'https');
 });
 
@@ -291,6 +300,7 @@ test('TEST-NET 203.0.113.0/24 rows are hidden from known endpoint and IP fields'
     result.selectableServers.map((record) => record.broker_id),
     ['gta_broker'],
   );
+
   assert.deepEqual(
     result.entries.map((entry) => entry.kind === 'v2_server' ? entry.server.broker_id : ''),
     ['gta_broker'],
@@ -315,12 +325,14 @@ test('documented legacy value wrapper is identity-only and unknown envelopes sti
     brokerId: 'legacy-broker',
     brokerName: 'Legacy Broker',
   }]);
+
   assert.deepEqual(legacyResult.approvedServers, []);
 
   expectSchemaError(
     () => parseBrokerDirectoryListingPayload({ directory: [richDirectoryRecord()] }),
     'missing_schema_version',
   );
+
   expectSchemaError(
     () => parseBrokerDirectoryListingPayload({
       schema_version: 'broker-directory.rich.v2',
@@ -360,6 +372,7 @@ test('unversioned arrays and envelopes fail closed as release-contract blockers'
     active: undefined,
     config_version: undefined,
   };
+
   expectSchemaError(() => parseBrokerDirectoryPayload([liveRow]), 'missing_schema_version');
   expectSchemaError(
     () => parseBrokerDirectoryPayload({ brokers: [liveRow] }),
@@ -376,6 +389,7 @@ test('unknown schema versions and missing per-record approvals fail closed', () 
     }),
     'unsupported_schema_version',
   );
+
   for (const [field, code] of [
     ['enabled', 'missing_enabled_approval'],
     ['active', 'missing_active_approval'],
@@ -418,6 +432,7 @@ test('invalid records are rejected without hiding unrelated valid brokers', () =
       { ...richDirectoryRecord(), broker_id: 'disabled-broker', enabled: false },
     ],
   });
+
   assert.deepEqual(records.map((record) => record.broker_id), ['alpha-broker']);
 
   expectSchemaError(
@@ -441,6 +456,7 @@ test('ambiguous record collections and conflicting endpoint aliases are rejected
     }),
     'ambiguous_directory_records',
   );
+
   expectSchemaError(
     () => parseBrokerDirectoryPayload({
       schema_version: 'broker-directory.rich.v1',
@@ -521,6 +537,7 @@ test('contract v3 target rows (no enabled key) are selectable with exact endpoin
         'https://trivanta.orrnn.com/api/v2',
         'wss://trivanta.orrnn.com/ws/feed',
         'https://trivanta.orrnn.com/ws/feed/status',
+
         // trade_wss_url is not sent; it is derived as wss://{host}/ws/v2.
         'wss://trivanta.orrnn.com/ws/v2',
       ],
@@ -559,6 +576,7 @@ test('contract v3 extra alias keys holding identical values are not a conflict',
     result.selectableServers.map((server) => server.broker_id),
     ['trivanta-markets', 'Orrnn'],
   );
+
   assert.equal(result.selectableServers[0].feed_wss_url, 'wss://trivanta.orrnn.com/ws/feed');
 });
 
@@ -620,6 +638,7 @@ test('raw-IP rows for any broker without a published hostname stay rejected', ()
     ...row,
     broker_id: `unlisted-broker-${index}`,
   }));
+
   // Every row fails, so the listing surfaces an error instead of an empty list.
   assert.throws(
     () => parseBrokerDirectoryListingPayload(unpinnedRows),
@@ -653,6 +672,7 @@ test('a hostname row with ws:// or http:// feed endpoints stays rejected', () =>
     feed_wss_url: 'wss://services.unlisted-broker.com/ws/feed',
     feed_status_https_url: 'https://services.unlisted-broker.com/ws/feed/status',
   };
+
   expectSchemaError(
     () => parseBrokerDirectoryListingPayload([{
       ...unlisted,
@@ -660,6 +680,7 @@ test('a hostname row with ws:// or http:// feed endpoints stays rejected', () =>
     }]),
     'invalid_feed_endpoint',
   );
+
   expectSchemaError(
     () => parseBrokerDirectoryListingPayload([{
       ...unlisted,
@@ -667,6 +688,7 @@ test('a hostname row with ws:// or http:// feed endpoints stays rejected', () =>
     }]),
     'invalid_status_endpoint',
   );
+
   expectSchemaError(
     () => parseBrokerDirectoryListingPayload([{
       ...unlisted,
@@ -706,6 +728,7 @@ test('a valid directory row is accepted while raw-IP rows are rejected without p
     feed_wss_url: 'wss://api.orrnn.com/ws/feed',
     feed_status_https_url: 'https://api.orrnn.com/ws/feed/status',
   };
+
   const moved = parseBrokerDirectoryListingPayload([movedOrrnn]);
   assert.equal(moved.selectableServers[0].server_url, 'https://api.orrnn.com');
 });

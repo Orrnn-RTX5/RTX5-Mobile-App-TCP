@@ -62,12 +62,16 @@ type FooterLotPickerMode = 'absolute' | 'increase' | 'decrease';
 // Extra touch area around the lot arrows and around the lot value.
 const LOT_ADJUST_HIT_SLOP = { top: 8, bottom: 8, left: 6, right: 6 } as const;
 const LOT_VALUE_HIT_SLOP = { top: 8, bottom: 8, left: 0, right: 0 } as const;
+
 // Move the lot arrows a little toward the middle on wide screens.
 const LOT_CHEVRON_INWARD_MARGIN = 20;
+
 // Frame-rate commits so bid/ask motion is visible while still coalescing bursts.
 const TRADE_BUTTON_QUOTE_COMMIT_INTERVAL_MS = 16;
+
 // Prices are always white on the colored tiles.
 const TRADE_BUTTON_PRICE_TEXT_COLOR = '#FFFFFF';
+
 // Id that links the lot text field to its "Apply" bar above the iPhone keyboard.
 const IOS_LOT_INPUT_ACCESSORY_ID = 'chart-trade-lot-input-accessory';
 
@@ -86,6 +90,7 @@ type ChartTradeButtonsProps = {
   takeProfitPrice?: number | null;
   protectionDraftId?: string;
   pointSize?: number;
+
   // Lot box callbacks: edit by tapping the value, open the picker, typing in place (draft text,
   // end of typing, submit), and the step down / up buttons.
   onEditLot?: () => void;
@@ -100,18 +105,22 @@ type ChartTradeButtonsProps = {
   onDecreaseLot?: () => void;
   onIncreaseLot?: () => void;
   variant?: 'compact' | 'mt5-market';
+
   /** Keep quotes and lot editing visible without offering market execution. */
   executionDisabled?: boolean;
   active?: boolean;
+
   // Last known prices from the chart, shown while the live price is not there yet.
   fallbackBid?: number | null;
   fallbackAsk?: number | null;
   isSymbolExecutionOwner?: () => boolean;
+
   /** Stable chart-window owner for asynchronous receipt placement. */
   chartWindowPaneId?: string;
   isDark: boolean;
   buyColor: string;
   sellColor: string;
+
   // MT5-style invalid manual lot: when true, show `invalidLotDisplay` flagged in
   // red and block BUY/SELL until the user enters a valid step/range.
   lotInvalid?: boolean;
@@ -142,6 +151,7 @@ const ChartTradeButtonPriceText = React.memo(function ChartTradeButtonPriceText(
   // No per-tick color animation. JS-thread color tweens on every bid/ask tick
   // made the horizontal BUY/SELL strip blink on iOS and Android.
   const priceParts = splitFormattedChartTradePrice(text);
+
   return (
     // One line of white text that shrinks to fit; smaller in narrow panes.
     <Text
@@ -158,6 +168,7 @@ const ChartTradeButtonPriceText = React.memo(function ChartTradeButtonPriceText(
       testID={testID}
     >
       {priceParts.leading}
+
       {/* The big last digits, inside the same line. */}
       {priceParts.trailing ? (
         <Text style={baseStyles.actionBtnPriceTrailingText}>
@@ -179,11 +190,14 @@ export const ChartTradeButtons = React.memo(function ChartTradeButtons(
   // Current broker session and whether it is a read-only investor login.
   const activeSession = useActiveBrokerQuerySession();
   const investorReadOnly = useInvestorReadOnlySession();
+
   // Key made of the account session and the symbol.
   const displayQuoteScopeKey =
     `${activeSession?.cacheNamespace ?? ''}:${props.symbol.trim().toUpperCase()}`;
+
   // Investor (read-only) logins cannot trade: the Buy/Sell footer is hidden.
   if (investorReadOnly) return null;
+
   return (
     // A new key (other account or symbol) makes React build a fresh inner bar.
     <ChartTradeButtonsSessionScoped
@@ -229,20 +243,25 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
   sellColor,
   lotInvalid = false,
   invalidLotDisplay = '',
+
   // The parent may ask for the narrow layout.
   compactPane: requestedCompactPane = false,
   displayQuoteScopeKey,
 }: ChartTradeButtonsSessionScopedProps) {
   // Screen width and the user's text size setting.
   const { width: windowWidth, fontScale } = useWindowDimensions();
+
   // Measured width of this bar (null until measured). useState = a value the screen remembers;
   // changing it redraws the screen.
   const [controlWidth, setControlWidth] = React.useState<number | null>(null);
+
   // Use the narrow layout when asked, or when the bar is narrower than 360 points.
   // Measure the pane itself: tablet split charts can be narrower than the window.
   const compactPane = requestedCompactPane || (controlWidth ?? windowWidth) < 360;
+
   // Make the row taller when the user picked a bigger text size.
   const footerRowHeight = Math.ceil(COMPACT_TRADE_FOOTER_ROW_HEIGHT * Math.max(1, fontScale));
+
   // Last good bid / ask shown, with the account and symbol key it belongs to. useRef = a box that
   // keeps a value between redraws without causing a redraw.
   const retainedDisplayQuoteRef = React.useRef<{
@@ -250,6 +269,7 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
     bid: number;
     ask: number;
   } | null>(null);
+
   // Live price for the symbol, plus a function that reads the very latest price at tap time.
   // This shared hook adds the one-second freshness clock and feed-health
   // subscription that a quote-only render path cannot provide. The controls
@@ -258,9 +278,11 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
     quote: liveQuote,
     getCurrentExecutableQuoteState,
   } = useExecutableQuote(symbol, active, TRADE_BUTTON_QUOTE_COMMIT_INTERVAL_MS);
+
   // Not logged in (public demo), and whether one-click trading is on.
   const isPublicDemoTradePrompt = useUserPreferences((state) => !state.isLoggedIn);
   const oneClickAccepted = useUserPreferences((state) => state.oneClickAccepted);
+
   // With one-click trading OFF, a tap opens the Order Ticket. Load that screen's code and data in
   // advance so it opens fast. useEffect = runs after the screen is drawn and again when the listed
   // values change.
@@ -271,22 +293,27 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
       ORDER_TICKET_ROUTE_MODULE_CACHE_KEY,
       loadOrderTicketScreenRoute,
     );
+
     prefetchOrderTicketData(resolveTradingLoginString(), symbol);
   }, [active, oneClickAccepted, symbol]);
+
   // May we trade with the price of this redraw? Used to enable or disable the buttons.
   const quoteActionAvailability = resolveChartTradeQuoteAvailability({
     quote: liveQuote,
     isPublicDemoTradePrompt,
   });
+
   // The same check, but with the very latest price, run at tap time. useCallback = keeps the same
   // function between redraws so children do not redraw for nothing.
   const getCurrentQuoteActionAvailability = React.useCallback(() => {
     const current = getCurrentExecutableQuoteState();
+
     return resolveChartTradeQuoteAvailability({
       quote: current.quote,
       isPublicDemoTradePrompt,
     });
   }, [getCurrentExecutableQuoteState, isPublicDemoTradePrompt]);
+
   // Prices to show: live, or the chart's last known prices.
   // Must pass a single options object — positional args crash when liveQuote is
   // null/undefined (destructure of undefined) and tripped the trading ErrorBoundary after OTA.
@@ -296,8 +323,10 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
     fallbackBid,
     fallbackAsk,
   });
+
   const resolvedDisplayBid = Number(resolvedDisplayQuote?.bid);
   const resolvedDisplayAsk = Number(resolvedDisplayQuote?.ask);
+
   // Both prices are real: remember them as the last good prices for this account and symbol.
   if (
     Number.isFinite(resolvedDisplayBid) &&
@@ -311,11 +340,13 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
       ask: resolvedDisplayAsk,
     };
   }
+
   // Use the remembered prices only if they belong to the current account and symbol.
   const retainedDisplayQuote =
     retainedDisplayQuoteRef.current?.scopeKey === displayQuoteScopeKey
       ? retainedDisplayQuoteRef.current
       : null;
+
   // Final prices on the tiles: current ones, else the remembered ones, else 0.
   // Visual continuity only: route blur clears the live execution quote, but
   // the retained footer keeps its last numeric Bid/Ask instead of flashing
@@ -324,31 +355,38 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
     Number.isFinite(resolvedDisplayBid) && resolvedDisplayBid > 0
       ? resolvedDisplayBid
       : retainedDisplayQuote?.bid ?? 0;
+
   const displayAsk =
     Number.isFinite(resolvedDisplayAsk) && resolvedDisplayAsk > 0
       ? resolvedDisplayAsk
       : retainedDisplayQuote?.ask ?? 0;
+
   // Price texts; "---" when there is no price at all.
   const hasDisplayBid = Number.isFinite(displayBid) && displayBid > 0;
   const hasDisplayAsk = Number.isFinite(displayAsk) && displayAsk > 0;
   const formattedBid = hasDisplayBid ? formatBackendPrice(displayBid) : '---';
   const formattedAsk = hasDisplayAsk ? formatBackendPrice(displayAsk) : '---';
+
   // Lot text. An invalid typed lot is shown as the user typed it (in red, below).
   const formattedLotSize = formatTradeVolume(lotSize, volumeBounds);
   const lotDisplayText = lotInvalid && invalidLotDisplay ? invalidLotDisplay : formattedLotSize;
+
   // Which lot actions the parent supports: edit the value, open the picker.
   const hasLotValueEditor = typeof onEditLot === 'function';
   const lotEditorAction = hasLotValueEditor ? onEditLot : undefined;
   const lotPickerAction = typeof onOpenLotEditor === 'function' ? onOpenLotEditor : undefined;
+
   // What each arrow does: open the lot picker when there is one, else step the lot, else nothing.
   const decreaseLotPressBehavior = resolveFooterLotChevronPressBehavior({
     hasStepAction: typeof onDecreaseLot === 'function',
     hasLotPickerAction: typeof lotPickerAction === 'function',
   });
+
   const increaseLotPressBehavior = resolveFooterLotChevronPressBehavior({
     hasStepAction: typeof onIncreaseLot === 'function',
     hasLotPickerAction: typeof lotPickerAction === 'function',
   });
+
   // Can the lot still go down / up one step within the allowed lot limits?
   const { canDecreaseLot, canIncreaseLot } = resolveFooterLotChevronState({
     lotSize,
@@ -356,15 +394,18 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
     hasDecreaseAction: decreaseLotPressBehavior !== 'none',
     hasIncreaseAction: increaseLotPressBehavior !== 'none',
   });
+
   // An arrow is usable when it opens the picker, or when one more step is allowed.
   const canOpenDecreaseLotPicker = decreaseLotPressBehavior === 'picker' && typeof lotPickerAction === 'function';
   const canOpenIncreaseLotPicker = increaseLotPressBehavior === 'picker' && typeof lotPickerAction === 'function';
   const canUseDecreaseLotControl = canOpenDecreaseLotPicker || canDecreaseLot;
   const canUseIncreaseLotControl = canOpenIncreaseLotPicker || canIncreaseLot;
+
   // Tap on the lot value: edit it, or open the picker to type a value. A long press opens the
   // picker.
   const handleLotCenterPress = lotEditorAction ?? (lotPickerAction ? () => lotPickerAction('absolute') : undefined);
   const handleLotCenterLongPress = lotPickerAction ? () => lotPickerAction('absolute') : undefined;
+
   // What the down arrow does on tap: step down, open the picker in "smaller" mode, or nothing.
   // useMemo = remembers a calculated value and only recalculates when the listed inputs change.
   const handleDecreaseLotPress = React.useMemo(() => {
@@ -373,8 +414,10 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
     if (decreaseLotPressBehavior === 'picker' && lotPickerAction) {
       return () => lotPickerAction('decrease');
     }
+
     return undefined;
   }, [canUseDecreaseLotControl, decreaseLotPressBehavior, lotPickerAction, onDecreaseLot]);
+
   // What the up arrow does on tap: step up, open the picker in "bigger" mode, or nothing.
   const handleIncreaseLotPress = React.useMemo(() => {
     if (!canUseIncreaseLotControl) return undefined;
@@ -382,8 +425,10 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
     if (increaseLotPressBehavior === 'picker' && lotPickerAction) {
       return () => lotPickerAction('increase');
     }
+
     return undefined;
   }, [canUseIncreaseLotControl, increaseLotPressBehavior, lotPickerAction, onIncreaseLot]);
+
   // "Apply" on the iPhone keyboard bar: submit the typed lot.
   const handleLotAccessoryApply = React.useCallback(() => {
     onLotDraftSubmit?.();
@@ -413,9 +458,11 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
     onTradeResult,
     onTradeQueueEvent,
   });
+
   // The lot box is disabled only when the bar is not for the current chart symbol.
   // Lot chrome only cares about identity + invalid draft — not quote integrity.
   const tradeControlsDisabled = !isCurrentChartSymbol;
+
   // Buy / Sell are blocked when the handler says so (wrong symbol, no tradable price) or the lot
   // size is invalid.
   // The helper includes both selected-symbol identity and executable quote
@@ -426,12 +473,13 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
   const themeStyles = isDark ? darkStyles : lightStyles;
   const sellAction = getChartTradeAction('sell');
   const buyAction = getChartTradeAction('buy');
+
   // Tile colors stay fixed (sell red, buy blue); they never change with the price.
   // Keep each side visually stable while quote values update: Sell is always
   // red and Buy is always blue.
   const sellTileColor = sellColor;
-  // const buyTileColor = buyColor;
-  const buyTileColor = '#22C55E';
+  const buyTileColor = buyColor;
+
   // The lot box: down arrow, the lot value (or a text field while typing), up arrow. It is built
   // once here and placed in the layout below.
   const lotControl = (
@@ -472,6 +520,7 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
           ]}
         />
       </Pressable>
+
       {/* While typing a lot size: a number field and, on iPhone, an "Apply" bar over the keyboard. */}
       {isLotEditing ? (
         <>
@@ -491,12 +540,14 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
               showSoftInputOnFocus
               caretHidden={false}
               onSubmitEditing={onLotDraftSubmit}
+
               // On iPhone, link the field to the "Apply" bar below.
               inputAccessoryViewID={Platform.OS === 'ios' ? IOS_LOT_INPUT_ACCESSORY_ID : undefined}
               placeholder={formattedLotSize}
               placeholderTextColor="#94A3B8"
             />
           </View>
+
           {/* iPhone only: a bar above the keyboard with an "Apply" button (the number keyboard has
               no Done key). */}
           {Platform.OS === 'ios' ? (
@@ -515,6 +566,7 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
             </InputAccessoryView>
           ) : null}
         </>
+
       // Not typing: the lot value as a button (tap to edit, long press to open the picker).
       ) : (
         <Pressable
@@ -542,6 +594,7 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
           </Text>
         </Pressable>
       )}
+
       {/* Up arrow button: bigger lot. Dimmed and disabled when it cannot be used. */}
       <Pressable
         style={[
@@ -608,12 +661,12 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
             {lotDisplayText} Lots · {formattedBid}
           </Text>
         </Pressable>
+
         {/* Big BUY button, same rules as SELL. */}
         <Pressable
           style={[
             baseStyles.chartTradeMarketActionButton,
-            // { backgroundColor: buyColor },
-            { backgroundColor: buyTileColor },
+            { backgroundColor: buyColor },
             buyBusy && baseStyles.chartTradeMarketActionButtonBusy,
             tradeBlocked && baseStyles.chartTradeActionButtonDisabled,
           ]}
@@ -642,6 +695,7 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
   return (
     <View
       style={[baseStyles.tradeControlsRow, themeStyles.tradeControlsRow, { minHeight: footerRowHeight }]}
+
       // Measure the row width, so a narrow pane can switch to the compact layout.
       onLayout={(event) => {
         const nextWidth = Math.round(event.nativeEvent.layout.width);
@@ -674,6 +728,7 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
           activateOnPressIn
           activateOnTouchStart
           unstable_pressDelay={0}
+
           // Name used when the app measures how fast taps react.
           latencyLabel="chart.trade.sell"
           accessibilityRole="button"
@@ -691,6 +746,7 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
       {/* Lot box slot in the middle (narrower in compact mode). */}
       <View style={[baseStyles.actionLotSlot, compactPane && baseStyles.actionLotSlotCompact, themeStyles.actionLotSlot, { height: footerRowHeight }]}>
         {lotControl}
+
         {/* When not typing, draw the arrows and lot value again on top, as a picture only (it
             ignores touches; the real buttons are underneath). This keeps the text centered and
             stable. */}
@@ -716,6 +772,7 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
                 ]}
               />
             </View>
+
             {/* The lot value; red when invalid. */}
             <Text
               style={[textBaseStyles.actionLotValue, baseStyles.actionLotCommittedValue, themeStyles.actionLotValue, lotInvalid && { color: INVALID_LOT_COLOR }]}
@@ -724,6 +781,7 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
                     >
               {lotDisplayText}
             </Text>
+
             {/* Right part of the overlay: the up arrow, dimmed when it cannot be used. */}
             <View style={[
               baseStyles.actionLotCommittedIconBox,

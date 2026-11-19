@@ -16,6 +16,7 @@ for (const platform of ['android', 'ios']) {
       configFile: path.join(app, 'babel.config.js'),
       caller: { name: 'metro', bundler: 'metro', platform, engine: 'hermes', isDev: false, isServer: false },
     });
+
     assert.match(code, /__workletHash/);
     let prepare!: () => { x: number; y: number; z: number; timeMs: number };
     let react!: (sample: ReturnType<typeof prepare>, previous: ReturnType<typeof prepare> | null) => void;
@@ -27,6 +28,7 @@ for (const platform of ['android', 'ios']) {
       exports, Date, Error,
       require: (name: string) => {
         assert.equal(name, 'react-native-reanimated', 'the legacy OTA must use its existing native module');
+
         return {
           SensorType: { ACCELEROMETER: 1 },
           useAnimatedSensor: (type: number, config: Record<string, unknown>) => {
@@ -41,11 +43,13 @@ for (const platform of ['android', 'ios']) {
         };
       },
     };
+
     context.global = context;
     vm.runInNewContext(code, context, { filename: file });
     assert.equal(exports.ReanimatedShakeMotionSensor?.({
       generation: 7, onSample: (...args: unknown[]) => samples.push(args),
     }), null);
+
     assert.deepEqual(configuration, { type: 1, interval: 50, adjustToInterfaceOrientation: false });
     const initial = prepare();
     react(initial, null);

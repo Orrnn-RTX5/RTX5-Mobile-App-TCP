@@ -77,6 +77,7 @@ const DAILY_SEPARATOR_TIMEFRAMES = new Set(['M1', 'M5', 'M15', 'M30', 'H1', 'H4'
 // Splits a time into its UTC year, month, day of month and the start of its week.
 const toUtcParts = (timeSeconds: number) => {
   const date = new Date(timeSeconds * 1000);
+
   return {
     year: date.getUTCFullYear(),
     month: date.getUTCMonth(),
@@ -92,6 +93,7 @@ const getUtcWeekStartSeconds = (date: Date): number => {
   const dayStartSeconds = Math.floor(
     Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()) / 1000,
   );
+
   const daysSinceMonday = (date.getUTCDay() + 6) % 7;
   return dayStartSeconds - daysSinceMonday * 24 * 60 * 60;
 };
@@ -150,12 +152,15 @@ const hasLargeGap = (
   gapMultiplier: number,
 ): boolean => {
   const expectedSeconds = getTimeframeSeconds(timeframe);
+
   // Unknown step length: cannot judge a gap.
   if (!Number.isFinite(expectedSeconds) || expectedSeconds <= 0) {
     return false;
   }
+
   const expectedNextTime = getExpectedNextCandleTime(previousTime, timeframe);
   const gapThreshold = expectedSeconds * Math.max(1, gapMultiplier);
+
   return currentTime > previousTime && currentTime - previousTime > gapThreshold && currentTime > expectedNextTime;
 };
 
@@ -186,6 +191,7 @@ export const getPeriodSeparators = (
   for (let index = 1; index < candles.length; index += 1) {
     const previousTime = candles[index - 1]?.time;
     const currentTime = candles[index]?.time;
+
     // Skip pairs with a broken time.
     if (!isFinitePositiveTime(previousTime) || !isFinitePositiveTime(currentTime)) {
       continue;
@@ -210,6 +216,7 @@ export const getPeriodSeparators = (
       index,
       type: separatorType,
     });
+
     seenTimes.add(currentTime);
   }
 
@@ -237,8 +244,10 @@ export const getMarketCloseSeparator = (
     : typeof sessionClose === 'string' && sessionClose.trim()
       ? Number(sessionClose)
       : Number.NaN;
+
   // Very large numbers are milliseconds; turn them into seconds.
   const closeSeconds = parsedClose > 10_000_000_000 ? parsedClose / 1000 : parsedClose;
+
   // No real close time.
   if (!Number.isFinite(closeSeconds) || closeSeconds <= 0) {
     return null;
@@ -250,10 +259,12 @@ export const getMarketCloseSeparator = (
   // Walk the candles from oldest to newest.
   for (let index = 0; index < candles.length; index += 1) {
     const candleTime = candles[index]?.time;
+
     // Skip candles with a broken time.
     if (!isFinitePositiveTime(candleTime)) {
       continue;
     }
+
     // This candle started before the close: remember it and keep going.
     // The backend close is exclusive. Direct comparison respects broker-local
     // D1/W1/MN rollovers instead of forcing those candles onto UTC buckets.
@@ -261,6 +272,7 @@ export const getMarketCloseSeparator = (
       boundaryIndex = index;
       continue;
     }
+
     // The first candle at or after the close: stop.
     break;
   }

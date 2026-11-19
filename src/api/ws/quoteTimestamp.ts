@@ -75,6 +75,7 @@ const coerceQuoteTimestampCandidate = (value: unknown): number | null => {
 
   // From here the value is a text. Remove spaces at the start and the end.
   const trimmed = value.trim();
+
   // An empty text has no time in it.
   if (!trimmed) {
     return null;
@@ -82,6 +83,7 @@ const coerceQuoteTimestampCandidate = (value: unknown): number | null => {
 
   // Case 3: the text holds a plain number, like "1713705000". Convert it.
   const numeric = Number(trimmed);
+
   // If the conversion gave a real positive number, use it.
   if (Number.isFinite(numeric) && numeric > 0) {
     return numeric;
@@ -90,6 +92,7 @@ const coerceQuoteTimestampCandidate = (value: unknown): number | null => {
   // Case 4: the text is a written date, like 2024-04-21T10:30:03Z.
   // The built-in date reader turns it into milliseconds.
   const parsed = Date.parse(trimmed);
+
   // Use the result if the date was understood. Otherwise give up with null.
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 };
@@ -106,21 +109,29 @@ export const resolveQuoteTickTimestamp = (
   payload: {
     // A general time field. The unit is not known for sure.
     timestamp?: unknown;
+
     // A time field that is clearly in milliseconds.
     timestampMs?: unknown;
+
     // Another general time field (on the price feed it is in seconds).
     time?: unknown;
+
     // The same field, but clearly in milliseconds.
     timeMs?: unknown;
+
     // A very short name some servers use for the time.
     t?: unknown;
+
     // The time of the last price the server saw for this symbol.
     lastTickAt?: unknown;
+
     // The server clock when it sent the message.
     serverTime?: unknown;
+
     // The server clock, clearly in milliseconds.
     serverTimeMs?: unknown;
   },
+
   // What to return when no field is usable. If the caller gives nothing,
   // the fallback is null, which means "no time known".
   fallbackMs: number | null = null,
@@ -132,10 +143,12 @@ export const resolveQuoteTickTimestamp = (
     payload.timestampMs,
     payload.timeMs,
     payload.serverTimeMs,
+
     // Then the general fields, where the unit must be guessed later.
     payload.timestamp,
     payload.time,
     payload.t,
+
     // Last the fields that are about the server, not about this exact price.
     payload.lastTickAt,
     payload.serverTime,
@@ -145,6 +158,7 @@ export const resolveQuoteTickTimestamp = (
   for (const candidate of candidates) {
     // Try to read a usable time from this field.
     const normalized = coerceQuoteTimestampCandidate(candidate);
+
     // If it worked, stop here and return it. Later fields are ignored.
     if (normalized !== null) {
       return normalized;
@@ -168,6 +182,7 @@ export const resolveQuoteTickTimestamp = (
 export const normalizeQuoteTickTimestampToMs = (value: unknown): number | null => {
   // First turn the raw value into a positive number (or null).
   const normalized = coerceQuoteTimestampCandidate(value);
+
   // Not a usable time: say so with null.
   if (normalized === null) {
     return null;
@@ -175,10 +190,13 @@ export const normalizeQuoteTickTimestampToMs = (value: unknown): number | null =
 
   // Very big number: it is in nanoseconds. Divide by one million to get ms.
   if (normalized > 4.2e16) return Math.floor(normalized / 1_000_000);
+
   // Big number: it is in microseconds. Divide by one thousand to get ms.
   if (normalized > 4.2e13) return Math.floor(normalized / 1_000);
+
   // Medium number: it is already in milliseconds. Only drop any fraction.
   if (normalized > 4.2e10) return Math.floor(normalized);
+
   // Small number: it is in seconds. Multiply by one thousand to get ms.
   return Math.floor(normalized * 1000);
 };

@@ -20,6 +20,7 @@ export const LoginBrokerPickerSheet = memo(function LoginBrokerPickerSheet({
   ...sheetProps
 }: LoginBrokerPickerSheetProps) {
   const open = useLoginBrokerPickerOpen(store);
+
   return (
     <ActionSheet
       {...sheetProps}

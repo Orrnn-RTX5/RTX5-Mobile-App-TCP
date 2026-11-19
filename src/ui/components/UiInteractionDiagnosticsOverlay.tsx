@@ -17,22 +17,29 @@
 
 // Import low-latency `FastPressable` aliased as `Pressable` for the HUD badge and sample rows.
 import { FastPressable as Pressable } from './FastPressable';
+
 // Import React and state/memo/effect hooks.
 import React, { useEffect, useMemo, useState } from 'react';
+
 // Import React Native layout, text, and stylesheet primitives.
 import { StyleSheet, Text, View } from 'react-native';
+
 // Import safe-area inset hook so the top-right HUD badge sits cleanly below the device status bar / notch.
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
 // Import the dev interaction diagnostics Zustand store hook.
 import { useUiInteractionDiagnostics } from '../../dev/uiInteractionDiagnostics';
+
 // Import formatting helpers for sample kinds, summary metrics, and detailed trace breakdowns.
 import {
   buildUiPerformanceTraceMetrics,
   formatUiPerformanceSampleKind,
   formatUiPerformanceSampleMetrics,
 } from '../../dev/uiPerformanceDiagnostics.helpers';
+
 // Import active theme hook for panel text and border colors.
 import { useTheme } from '../theme/useTheme';
+
 // Import dark-mode flag hook to switch the HUD surface between dark slate and translucent white.
 import { useIsDarkTheme } from '../../state/themeMode';
 
@@ -48,10 +55,13 @@ export function UiInteractionDiagnosticsOverlay() {
   const enabled = useUiInteractionDiagnostics((state) => state.enabled);
   const samples = useUiInteractionDiagnostics((state) => state.samples);
   const clearSamples = useUiInteractionDiagnostics((state) => state.clearSamples);
+
   // Track whether the full 300px inspector panel is expanded below the badge.
   const [expanded, setExpanded] = useState(false);
+
   // Track which sample row is currently selected for detailed trace inspection.
   const [selectedSampleId, setSelectedSampleId] = useState<string | null>(null);
+
   // Read active theme palette, dark-mode flag, and hardware safe-area insets.
   const T = useTheme();
   const isDark = useIsDarkTheme();
@@ -59,16 +69,19 @@ export function UiInteractionDiagnosticsOverlay() {
 
   // Grab the newest recorded sample (index 0) for the collapsed badge readout.
   const latest = samples[0] ?? null;
+
   // Look up the full sample object matching `selectedSampleId` when a row is selected.
   const selectedSample = useMemo(
     () => samples.find((sample) => sample.id === selectedSampleId) ?? null,
     [samples, selectedSampleId],
   );
+
   // Pick the badge border color based on the newest sample's severity (`slow` = red, `warning` = amber, ok = emerald, idle = slate).
   const tone = useMemo(() => {
     if (!latest) return '#64748B';
     if (latest.severity === 'slow') return '#DC2626';
     if (latest.severity === 'warning') return '#D97706';
+
     return '#059669';
   }, [latest]);
 
@@ -122,6 +135,7 @@ export function UiInteractionDiagnosticsOverlay() {
           <Text style={[styles.badgeTitle, { color: T.text }]}>
             UI {latest ? formatMetric(latest.nextFrameMs) : '--'}
           </Text>
+
           {/* Subtitle showing the action/navigation label of the most recent sample */}
           <Text style={[styles.badgeSubtitle, { color: T.textMuted }]}>
             {latest ? latest.label : 'Waiting for taps'}
@@ -162,10 +176,12 @@ export function UiInteractionDiagnosticsOverlay() {
                 </Pressable>
               </View>
             </View>
+
             {/* Persistence hint */}
             <Text style={[styles.panelHint, { color: T.textDimmed }]}>
               Samples persist on this device in dev mode, so slow paths can be checked later without reproducing everything again.
             </Text>
+
             {/* List up to 8 most recent samples, or an empty-state prompt when no samples exist */}
             {samples.length === 0 ? (
               <Text style={[styles.emptyText, { color: T.textMuted }]}>
@@ -204,10 +220,12 @@ export function UiInteractionDiagnosticsOverlay() {
                   >
                     {formatUiPerformanceSampleKind(sample)}
                   </Text>
+
                   {/* Sample identifier label (e.g. `sidebar.menu.Trade`) */}
                   <Text style={[styles.sampleLabel, { color: T.text }]} numberOfLines={1}>
                     {sample.label}
                   </Text>
+
                   {/* Formatted timing metrics summary */}
                   <Text
                     style={[
@@ -218,6 +236,7 @@ export function UiInteractionDiagnosticsOverlay() {
                   >
                     {formatUiPerformanceSampleMetrics(sample)}
                   </Text>
+
                   {/* Optional extra context line (such as route pathname or symbol) */}
                   {sample.context ? (
                     <Text style={[styles.sampleContext, { color: T.textDimmed }]} numberOfLines={1}>
@@ -227,6 +246,7 @@ export function UiInteractionDiagnosticsOverlay() {
                 </Pressable>
               ))
             )}
+
             {/* Detailed breakdown card shown when a specific sample row is selected */}
             {selectedSample ? (
               <View
@@ -249,6 +269,7 @@ export function UiInteractionDiagnosticsOverlay() {
                 ))}
               </View>
             ) : null}
+
             {/* Footer legend explaining sample kind abbreviations and long-press clear gesture */}
             <Text style={[styles.panelHint, { color: T.textDimmed }]}>
               Tap a sample to open its full time trace. `ACT` action, `NAV` navigation, `STALL` JS thread blocked, `FEED` quote gap. Long-press the badge to clear.
@@ -270,6 +291,7 @@ const styles = StyleSheet.create({
     zIndex: 99999,
     elevation: 99999,
   },
+
   // Compact top-right pill badge.
   badge: {
     maxWidth: 220,
@@ -279,18 +301,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 8,
   },
+
   // Bold 12px latency readout (`UI 14ms`).
   badgeTitle: {
     fontSize: 12,
     fontWeight: '800',
     letterSpacing: 0.2,
   },
+
   // 10px action label below the latency readout.
   badgeSubtitle: {
     marginTop: 2,
     fontSize: 10,
     fontWeight: '600',
   },
+
   // Expanded 300px-wide diagnostics inspector card.
   panel: {
     width: 300,
@@ -299,6 +324,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     padding: 12,
   },
+
   // Space-between top header row inside the expanded panel.
   panelHeader: {
     flexDirection: 'row',
@@ -306,31 +332,37 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: 10,
   },
+
   // Right-aligned row of "Hide" and "Clear" buttons.
   panelActions: {
     flexDirection: 'row',
     alignItems: 'center',
   },
+
   // Bold 13px panel title.
   panelTitle: {
     fontSize: 13,
     fontWeight: '800',
   },
+
   // Padding around "Hide" and "Clear" header buttons.
   panelAction: {
     paddingHorizontal: 6,
     paddingVertical: 4,
   },
+
   // 11px bold label for "Hide" and "Clear" buttons.
   panelActionText: {
     fontSize: 11,
     fontWeight: '700',
   },
+
   // Empty-state copy when no samples have been recorded yet.
   emptyText: {
     fontSize: 11,
     lineHeight: 16,
   },
+
   // Selectable row card for each performance sample in the list.
   sampleRow: {
     borderWidth: 1,
@@ -340,30 +372,35 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 7,
   },
+
   // 10px extra-bold uppercase category badge (`ACT`, `NAV`, `STALL`, `FEED`).
   sampleKind: {
     fontSize: 10,
     fontWeight: '900',
     letterSpacing: 0.5,
   },
+
   // 11px bold sample label text.
   sampleLabel: {
     marginTop: 2,
     fontSize: 11,
     fontWeight: '700',
   },
+
   // 10px severity-colored timing metrics summary line.
   sampleMetrics: {
     marginTop: 2,
     fontSize: 10,
     fontWeight: '700',
   },
+
   // 10px muted context line below the metrics.
   sampleContext: {
     marginTop: 1,
     fontSize: 10,
     lineHeight: 13,
   },
+
   // Sub-card displaying all key-value trace metrics for the currently selected sample.
   traceCard: {
     marginTop: 4,
@@ -372,12 +409,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 10,
   },
+
   // Bold 11px title at the top of the trace breakdown card.
   traceTitle: {
     fontSize: 11,
     fontWeight: '800',
     marginBottom: 8,
   },
+
   // Key-value metric row inside `traceCard`.
   traceRow: {
     flexDirection: 'row',
@@ -386,12 +425,14 @@ const styles = StyleSheet.create({
     gap: 12,
     marginBottom: 5,
   },
+
   // Left-side metric name in `traceCard`.
   traceLabel: {
     flexShrink: 0,
     fontSize: 10,
     fontWeight: '700',
   },
+
   // Right-aligned metric value in `traceCard`.
   traceValue: {
     flex: 1,
@@ -400,6 +441,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     textAlign: 'right',
   },
+
   // Small 10px instructional footer hint text.
   panelHint: {
     marginTop: 8,

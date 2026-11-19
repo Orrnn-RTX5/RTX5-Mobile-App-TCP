@@ -49,6 +49,7 @@ type ChartDrawingToolsSidebarProps = {
   activeTool: string;
   chartHideAll: boolean;
   chartLockAll: boolean;
+
   // Colors from the chart theme. The optional ones replace the default sidebar colors when given.
   colors: {
     background?: string;
@@ -58,6 +59,7 @@ type ChartDrawingToolsSidebarProps = {
     textMuted: string;
   };
   drawingMagnetMode: boolean;
+
   // True when the chart is in full (expanded) mode. Then the sidebar sits next to the chart;
   // otherwise it floats over the left edge of the chart.
   isChartExpanded: boolean;
@@ -72,6 +74,7 @@ type ChartDrawingToolsSidebarProps = {
   onToggleStickyMode: () => void;
   onUndoDrawing: () => void;
   onZoomTool: () => void;
+
   // When false the sidebar is not drawn at all.
   showDrawingToolbar: boolean;
   stickyDrawingMode: boolean;
@@ -110,6 +113,7 @@ const baseStyles = StyleSheet.create({
     justifyContent: 'center',
     borderLeftWidth: 1,
   },
+
   // The pencil button itself.
   toolbarIconButton: {
     width: 26,
@@ -117,6 +121,7 @@ const baseStyles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   // The left sidebar: always exactly 54 points wide, with a line on its right side.
   leftToolbar: {
     width: 54,
@@ -126,6 +131,7 @@ const baseStyles = StyleSheet.create({
     flexGrow: 0,
     borderRightWidth: 1,
   },
+
   // Extra style when the sidebar floats over the chart: pinned to the left edge, full height, on
   // top.
   leftToolbarOverlay: {
@@ -137,12 +143,14 @@ const baseStyles = StyleSheet.create({
     height: '100%',
     borderRightWidth: 1,
   },
+
   // Inside the sidebar: icons centered in one column with small gaps.
   leftToolbarContent: {
     alignItems: 'center',
     paddingVertical: 12,
     gap: 4,
   },
+
   // One square tool button with rounded corners.
   toolIcon: {
     width: 40,
@@ -151,6 +159,7 @@ const baseStyles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: 6,
   },
+
   // The blue "+" button at the top, with a soft shadow on iOS.
   toolIconPrimary: {
     marginBottom: 2,
@@ -159,6 +168,7 @@ const baseStyles = StyleSheet.create({
     shadowRadius: 8,
     elevation: 0,
   },
+
   // The short line between groups of tools.
   toolSeparator: {
     width: 20,
@@ -172,17 +182,21 @@ const lightStyles = StyleSheet.create({
   toolbarSlot: {
     borderLeftColor: 'rgba(0,0,0,0.08)',
   },
+
   leftToolbar: {
     backgroundColor: '#FFFFFF',
     borderRightColor: '#E3E8F0',
   },
+
   leftToolbarOverlay: {
     backgroundColor: '#FFFFFF',
     borderRightColor: '#E3E8F0',
   },
+
   toolIconActive: {
     backgroundColor: 'rgba(59, 130, 246, 0.1)',
   },
+
   toolSeparator: {
     backgroundColor: '#E3E8F0',
   },
@@ -193,17 +207,21 @@ const darkStyles = StyleSheet.create({
   toolbarSlot: {
     borderLeftColor: 'rgba(255,255,255,0.08)',
   },
+
   leftToolbar: {
     backgroundColor: '#121212',
     borderRightColor: 'rgba(255,255,255,0.08)',
   },
+
   leftToolbarOverlay: {
     backgroundColor: '#121212',
     borderRightColor: 'rgba(255,255,255,0.08)',
   },
+
   toolIconActive: {
     backgroundColor: 'rgba(59, 130, 246, 0.15)',
   },
+
   toolSeparator: {
     backgroundColor: 'rgba(255,255,255,0.08)',
   },
@@ -264,6 +282,7 @@ export function ChartDrawingToolsSidebar({
   stickyDrawingMode,
 }: ChartDrawingToolsSidebarProps) {
   const themeStyles = isDark ? darkStyles : lightStyles;
+
   // The current on / off states, used to show which command icons are "on".
   const commandState: DrawingToolsCommandState = {
     chartHideAll,
@@ -271,6 +290,7 @@ export function ChartDrawingToolsSidebar({
     drawingMagnetMode,
     stickyDrawingMode,
   };
+
   // One tap function per command (undo, redo, zoom, magnet, sticky, lock, hide, clear), built from
   // the callbacks we received.
   const commandHandlers: DrawingToolCommandHandlers = createDrawingToolsCommandHandlers({
@@ -283,6 +303,7 @@ export function ChartDrawingToolsSidebar({
     onUndoDrawing,
     onZoomTool,
   });
+
   // Draws one icon of the sidebar. There are two kinds of entries:
   // a tool you select (then draw with), and a command that acts at once.
   const renderSidebarEntry = (entry: DrawingToolSidebarEntry) => {
@@ -295,6 +316,7 @@ export function ChartDrawingToolsSidebar({
         <Pressable
           key={entry.definition.tool}
           style={[baseStyles.toolIcon, active && themeStyles.toolIconActive]}
+
           // Tapping makes this the current drawing tool.
           onPress={() => onSelectTool(entry.definition.tool)}
           activateOnPressIn
@@ -316,6 +338,7 @@ export function ChartDrawingToolsSidebar({
       <Pressable
         key={entry.definition.key}
         style={[baseStyles.toolIcon, active && themeStyles.toolIconActive]}
+
         // Tapping runs the command that matches this entry.
         onPress={commandHandlers[entry.definition.key]}
         activateOnPressIn
@@ -336,6 +359,7 @@ export function ChartDrawingToolsSidebar({
   // The sidebar is a vertical scroll list so all tools fit on short screens.
   return (
     <ScrollView
+
       // Taps work even while the keyboard is open. On iOS, a drag on a button scrolls the list
       // instead.
       keyboardShouldPersistTaps="always"
@@ -343,6 +367,7 @@ export function ChartDrawingToolsSidebar({
       style={[
         baseStyles.leftToolbar,
         themeStyles.leftToolbar,
+
         // In normal mode the bar floats over the chart. Theme colors from the chart replace the
         // defaults when they are given.
         !isChartExpanded && baseStyles.leftToolbarOverlay,
@@ -368,6 +393,7 @@ export function ChartDrawingToolsSidebar({
       >
         <TvRadialPlus color="#FFFFFF" />
       </Pressable>
+
       {/* Each group of icons (main tools, undo/redo, measure and zoom, drawing state, clear), with
           a separator line after every group except the last. */}
       {DRAWING_TOOL_SIDEBAR_GROUPS.map((group, groupIndex) => (
@@ -395,6 +421,7 @@ export function ChartDrawingToolsSidebar({
 export function ChartDrawingToolsActionSheet({
   chartHideAll,
   chartLockAll,
+
   // Default icon colors: red for dangerous actions (clear all), gray for the rest.
   dangerIconColor = '#DC2626',
   drawingMagnetMode,
@@ -428,6 +455,7 @@ export function ChartDrawingToolsActionSheet({
       compactText
       presentation="mt5Plain"
       showActionIcons
+
       // Only build rows that are visible first (about 12), the rest later, so the sheet opens
       // fast.
       deferOffscreenActions
@@ -436,8 +464,10 @@ export function ChartDrawingToolsActionSheet({
       detent="large"
       instantOpen
       entryMotion="mt5Slide"
+
       // Keep the sheet at full height when the search keyboard opens.
       keepFullHeightOnKeyboard
+
       // Build the list rows from the drawing tool definitions, with the current on / off states
       // and the callbacks.
       actions={createDrawingToolsActionSheetActions({

@@ -13,10 +13,13 @@
 
 // Import trading hydration helper so order readiness checks pass in tests
 import { acceptTradingHydration } from '../services/tradingAccess';
+
 // Import trading state store to seed live quotes for market order readiness tests
 import { useTradingState } from '../state/tradingState';
+
 // Import strict assertion library from Node
 import assert from 'node:assert/strict';
+
 // Import Node's built-in test runner
 import test from 'node:test';
 
@@ -32,6 +35,7 @@ import {
   updateActiveBrokerSessionCredentials,
   type ActiveBrokerSessionEvent,
 } from '../state/activeBrokerSession';
+
 // Import BrokerAPI class and refresh helpers under test
 import {
   AUTH_REFRESH_TIMEOUT_MS,
@@ -64,13 +68,16 @@ const activateUnhydrated = (brokerId = 'broker-a') => activateBrokerSession(
 
 // Sample market order request body used across order mutation tests
 const testOrderBody = JSON.stringify({ account_login: 10001, symbol: 'XAUUSD', side: 'buy', volume: '.03' });
+
 // Helper: activates a test broker session and hydrates account + XAUUSD instrument + live quote
 const activate = (brokerId = 'broker-a') => {
   const capture = activateUnhydrated(brokerId);
   acceptTradingHydration(capture.session.cacheNamespace, {}, { login: 10001 }, [{ symbol: 'XAUUSD', trade_mode: 4, volume_min: .01, volume_max: 100, volume_step: .01 }]);
   useTradingState.getState().setQuote('XAUUSD', { bid: 2000, ask: 2001, transport: 'websocket', lastReceivedAt: Date.now(), stale: false, tradable: true });
+
   return capture;
 };
+
 // Type representing a rotated credential lease in tests
 type TestCredentialLease = Readonly<{
   accessToken: string;
@@ -87,8 +94,10 @@ const rotateCredentials = (accessToken = 'access-rotated'): TestCredentialLease 
     accessToken,
     refreshToken: `${capture.credentials.refreshToken}-rotated`,
   }), true);
+
   const owner = captureActiveBrokerSessionOwnerStamp();
   assert.ok(owner);
+
   return Object.freeze({ accessToken, owner });
 };
 
@@ -98,6 +107,7 @@ const currentCredentialLease = (): TestCredentialLease => {
   const owner = captureActiveBrokerSessionOwnerStamp();
   assert.ok(capture);
   assert.ok(owner);
+
   return Object.freeze({
     accessToken: capture.credentials.accessToken,
     owner,
@@ -145,6 +155,7 @@ test('a 401 with no refresh credential invalidates the unrecoverable session', a
   const requestedUrls: string[] = [];
   globalThis.fetch = (async (input) => {
     requestedUrls.push(String(input));
+
     return new Response(JSON.stringify({ detail: 'expired' }), {
       status: 401,
       headers: { 'Content-Type': 'application/json' },
@@ -173,6 +184,7 @@ test('refresh response requires both rotated access and refresh credentials', ()
     refresh_token: 'refresh-2',
     expires_at: '2099-01-01T00:00:00.000Z',
   });
+
   assert.equal(normalized.accessToken, 'access-2');
   assert.equal(normalized.refreshToken, 'refresh-2');
 
@@ -180,6 +192,7 @@ test('refresh response requires both rotated access and refresh credentials', ()
     () => normalizeBrokerRefreshResponse({ access_token: 'access-2' }),
     /rotated refresh token/,
   );
+
   assert.throws(
     () => normalizeBrokerRefreshResponse({ refresh_token: 'refresh-2' }),
     /access token/,
@@ -205,6 +218,7 @@ test('refresh response ignores any feed token and never returns feed auth', () =
     'expiresAt',
     'refreshToken',
   ]);
+
   assert.equal(normalized.brokerId, 'trivanta-markets');
   assert.equal(normalized.accountLogin, '200074');
 });
@@ -217,6 +231,7 @@ test('refresh expires_at is read as epoch seconds (and ms is still tolerated)', 
     expires_at: 1_790_327_807,
     expires_in: 86_400,
   });
+
   assert.equal(seconds.expiresAt, new Date(1_790_327_807_000).toISOString());
 
   const milliseconds = normalizeBrokerRefreshResponse({
@@ -224,6 +239,7 @@ test('refresh expires_at is read as epoch seconds (and ms is still tolerated)', 
     refresh_token: 'r',
     expires_at: 1_790_327_807_000,
   });
+
   assert.equal(milliseconds.expiresAt, new Date(1_790_327_807_000).toISOString());
 });
 
@@ -238,10 +254,12 @@ test('refresh identity: broker_id preserves case and account_login preserves int
     ),
     null,
   );
+
   assert.equal(
     resolveRefreshIdentityMismatch({ brokerId: 'trivanta-markets' }, { brokerId: 'trivanta-markets', accountLogin: 1 }),
     null,
   );
+
   assert.equal(resolveRefreshIdentityMismatch({ accountLogin: '200074.0' }, orrnnSession), 'account_identity_mismatch');
   assert.equal(resolveRefreshIdentityMismatch({}, orrnnSession), null);
 
@@ -249,6 +267,7 @@ test('refresh identity: broker_id preserves case and account_login preserves int
     resolveRefreshIdentityMismatch({ brokerId: 'trivanta-markets' }, orrnnSession),
     'broker_identity_mismatch',
   );
+
   assert.equal(
     resolveRefreshIdentityMismatch({ brokerId: 'orrnn', accountLogin: '200075' }, orrnnSession),
     'account_identity_mismatch',
@@ -277,6 +296,7 @@ test('refresh is single-flight: concurrent callers share one rotation', async ()
       forceRefresh: boolean,
     ) => Promise<TestCredentialLease>;
   };
+
   testApi.performRefresh = async () => {
     performCount += 1;
     await new Promise<void>((resolve) => { releaseRefresh = resolve; });
@@ -302,6 +322,7 @@ test('ten distinct market orders survive one shared preflight credential refresh
     ...capture.credentials,
     expiresAt: new Date(Date.now() + 30_000).toISOString(),
   });
+
   const api = new BrokerAPI();
   let refreshCount = 0;
   let releaseRefresh!: () => void;
@@ -309,6 +330,7 @@ test('ten distinct market orders survive one shared preflight credential refresh
   const testApi = api as unknown as {
     performRefresh: (identity: unknown) => Promise<TestCredentialLease>;
   };
+
   testApi.performRefresh = async () => {
     refreshCount++;
     await refreshReady;
@@ -319,15 +341,19 @@ test('ten distinct market orders survive one shared preflight credential refresh
       refreshToken: 'refresh-shared-order-refresh',
       expiresAt: '2099-01-01T00:00:00.000Z',
     });
+
     return currentCredentialLease();
   };
+
   const sentBodies: Record<string, unknown>[] = [];
   globalThis.fetch = (async (_input, init) => {
     assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer access-shared-order-refresh');
     const body = JSON.parse(String(init?.body));
     sentBodies.push(body);
+
     return new Response(JSON.stringify({ client_order_id: body.client_order_id, status: 'filled' }), { status: 200 });
   }) as typeof globalThis.fetch;
+
   const ids = Array.from({ length: 10 }, (_, index) => `order-refresh-click-${index}`);
   try {
     const requests = ids.map(clientOrderId => api.request('/orders', {
@@ -335,6 +361,7 @@ test('ten distinct market orders survive one shared preflight credential refresh
       body: JSON.stringify({ ...JSON.parse(testOrderBody), client_order_id: clientOrderId }),
       headers: { 'Idempotency-Key': clientOrderId },
     }));
+
     assert.equal(refreshCount, 1);
     assert.equal(sentBodies.length, 0, 'only actual credential refresh must finish before authorized POSTs');
     releaseRefresh();
@@ -418,10 +445,12 @@ test('preflight refresh adopts its exact credential owner before the first send'
       forceRefresh: boolean,
     ) => Promise<TestCredentialLease>;
   };
+
   testApi.getValidAccessTokenForCapture = async (_capture, _identity, forceRefresh) => {
     tokenChecks.push(forceRefresh);
     return rotateCredentials('access-preflight-refreshed');
   };
+
   globalThis.fetch = (async (_input, init) => {
     capturedAuthorization = new Headers(init?.headers).get('Authorization') ?? '';
     return new Response('{}', { status: 200 });
@@ -448,6 +477,7 @@ test('trade mutations receive scoped idempotency keys while non-trade calls do n
       headers: new Headers(init?.headers),
       body: init?.body,
     });
+
     return new Response('{}', { status: 200 });
   }) as typeof globalThis.fetch;
 
@@ -471,10 +501,12 @@ test('trade mutations receive scoped idempotency keys while non-trade calls do n
     assert.equal(request.url, 'https://services.broker-a.com/api/v2/positions/12345/close');
     assert.equal(request.body, '{"mode":"full"}');
   });
+
   requests.slice(0, 6).forEach((request) => {
     assert.equal(request.headers.get('Authorization'), 'Bearer access-broker-a');
     assert.equal(request.headers.get('Content-Type'), 'application/json');
   });
+
   api.dispose();
 });
 
@@ -489,10 +521,12 @@ test('50 parallel order mutations enter transport before any settles and use dis
   const allStarted = new Promise<void>((resolve) => {
     notifyAllStarted = resolve;
   });
+
   globalThis.fetch = (async (_input, init) => {
     if (String(_input).includes('/market/status/')) return new Response('{"trade_open":true}');
     if (String(_input).includes('/calculate/margin')) return new Response('{"required_margin":1,"free_margin":100000,"max_lots":100}');
     requestHeaders.push(new Headers(init?.headers));
+
     return new Promise<Response>((resolve) => {
       resolveResponses.push(resolve);
       if (requestHeaders.length === rapidOrderCount) notifyAllStarted?.();
@@ -506,6 +540,7 @@ test('50 parallel order mutations enter transport before any settles and use dis
     volume: '0.03',
     type: 'market',
   });
+
   const requests = Array.from(
     { length: rapidOrderCount },
     () => api.request('/orders', { method: 'POST', body }),
@@ -526,6 +561,7 @@ test('50 parallel order mutations enter transport before any settles and use dis
     responses.map((response) => response.status),
     Array.from({ length: rapidOrderCount }, () => 200),
   );
+
   api.dispose();
 });
 
@@ -538,6 +574,7 @@ test('trade idempotency preserves a caller-provided retry key', async () => {
     if (String(_input).includes('/market/status/')) return new Response(JSON.stringify({ trade_open: true }));
     if (String(_input).includes('/calculate/margin')) return new Response(JSON.stringify({ required_margin: 1, free_margin: 100000, max_lots: 100 }));
     capturedKey = new Headers(init?.headers).get('Idempotency-Key') ?? '';
+
     return new Response('{}', { status: 200 });
   }) as typeof globalThis.fetch;
 
@@ -564,21 +601,26 @@ test('non-replayable mutation causally rebinds its settled 401 after refresh wit
       forceRefresh: boolean,
     ) => Promise<TestCredentialLease>;
   };
+
   testApi.getValidAccessTokenForCapture = async (_capture, _identity, forceRefresh) => {
     tokenChecks.push(forceRefresh);
+
     return forceRefresh
       ? rotateCredentials('access-refreshed')
       : currentCredentialLease();
   };
+
   globalThis.fetch = (async (input, init) => {
     requests.push({
       url: String(input),
       authorization: new Headers(init?.headers).get('Authorization') ?? '',
     });
+
     assert.equal(
       Object.prototype.hasOwnProperty.call(init ?? {}, 'replayAfterAuthRefresh'),
       false,
     );
+
     return new Response(
       JSON.stringify({ error: 'UNAUTHORIZED', message: 'Expired token.' }),
       {
@@ -600,6 +642,7 @@ test('non-replayable mutation causally rebinds its settled 401 after refresh wit
     url: 'https://services.broker-a.com/api/v2/positions/12345',
     authorization: 'Bearer access-broker-a',
   }]);
+
   api.dispose();
 });
 
@@ -616,14 +659,18 @@ test('default 401 handling still replays eligible requests once with the refresh
       forceRefresh: boolean,
     ) => Promise<TestCredentialLease>;
   };
+
   testApi.getValidAccessTokenForCapture = async (_capture, _identity, forceRefresh) => {
     tokenChecks.push(forceRefresh);
+
     return forceRefresh
       ? rotateCredentials('access-refreshed')
       : currentCredentialLease();
   };
+
   globalThis.fetch = (async (_input, init) => {
     authorizations.push(new Headers(init?.headers).get('Authorization') ?? '');
+
     return authorizations.length === 1
       ? new Response(
         JSON.stringify({ error: 'UNAUTHORIZED', message: 'Expired token.' }),
@@ -646,6 +693,7 @@ test('default 401 handling still replays eligible requests once with the refresh
     'Bearer access-broker-a',
     'Bearer access-refreshed',
   ]);
+
   api.dispose();
 });
 
@@ -658,15 +706,18 @@ test('external credential rotation during a 401 refresh rejects instead of repla
   const refreshStarted = new Promise<void>((resolve) => {
     notifyRefreshStarted = resolve;
   });
+
   let requestCount = 0;
   globalThis.fetch = ((input) => {
     requestCount += 1;
     if (String(input).endsWith('/auth/refresh')) {
       notifyRefreshStarted?.();
+
       return new Promise<Response>((resolve) => {
         resolveRefresh = resolve;
       });
     }
+
     return Promise.resolve(new Response(
       JSON.stringify({ error: 'UNAUTHORIZED', message: 'Expired token.' }),
       {
@@ -721,8 +772,10 @@ test('delayed 2xx completion is discarded after an external credential rotation'
   const fetchStarted = new Promise<void>((resolve) => {
     notifyFetchStarted = resolve;
   });
+
   globalThis.fetch = (() => {
     notifyFetchStarted?.();
+
     return new Promise<Response>((resolve) => {
       resolveFetch = resolve;
     });
@@ -749,8 +802,10 @@ test('delayed fetch error is replaced by stale ownership after credential rotati
   const fetchStarted = new Promise<void>((resolve) => {
     notifyFetchStarted = resolve;
   });
+
   globalThis.fetch = (() => {
     notifyFetchStarted?.();
+
     return new Promise<Response>((_resolve, reject) => {
       rejectFetch = reject;
     });
@@ -775,6 +830,7 @@ test('absolute endpoints outside the active API base are rejected', async () => 
     api.request('https://services.broker-b.com/api/v2/positions'),
     /outside the active broker API base/,
   );
+
   api.dispose();
 });
 
@@ -801,6 +857,7 @@ test('a legacy feed token or feed auth context passed at activation is never use
       tradeWsBase: 'wss://service.orrnn.com/ws/v2',
       feedStatusUrl: 'https://service.orrnn.com/ws/feed/status',
       servicesDomain: 'service.orrnn.com',
+
       // Pre-v3 callers could still hand over a feed auth context.
       feedAuthContext: {
         mode: 'query',
@@ -816,6 +873,7 @@ test('a legacy feed token or feed auth context passed at activation is never use
       expiresAt: '2099-01-01T00:00:00.000Z',
     },
   );
+
   const capture = captureActiveBrokerSession();
   assert.ok(capture);
   assert.equal('feedAuthContext' in capture.session, false);
@@ -845,12 +903,14 @@ test('trade socket uses the validated /ws/v2 route derived during session commit
       expiresAt: '2099-01-01T00:00:00.000Z',
     },
   );
+
   const api = new BrokerAPI();
 
   assert.equal(
     await api.getWebSocketUrl(),
     'wss://services.broker-a.com/ws/v2?token=access-a',
   );
+
   api.dispose();
 });
 
@@ -863,11 +923,13 @@ test('JSON body completion is discarded when the session epoch changes during pa
   const bodyStarted = new Promise<void>((resolve) => {
     notifyBodyStarted = resolve;
   });
+
   globalThis.fetch = (async () => ({
     ok: true,
     status: 200,
     json: () => {
       notifyBodyStarted?.();
+
       return new Promise((resolve) => {
         resolveBody = resolve;
       });
@@ -903,6 +965,7 @@ test('cache commit helper rejects a parsed response after an epoch transition', 
     ),
     StaleBrokerSessionError,
   );
+
   api.dispose();
 });
 
@@ -915,11 +978,13 @@ test('raw response body readers reject an epoch change while decoding', async ()
   const textStarted = new Promise<void>((resolve) => {
     notifyTextStarted = resolve;
   });
+
   globalThis.fetch = (async () => ({
     ok: true,
     status: 200,
     text: () => {
       notifyTextStarted?.();
+
       return new Promise<string>((resolve) => {
         resolveText = resolve;
       });
@@ -945,11 +1010,13 @@ test('delayed error-body parsing is discarded after credential rotation', async 
   const bodyStarted = new Promise<void>((resolve) => {
     notifyBodyStarted = resolve;
   });
+
   globalThis.fetch = (async () => ({
     ok: false,
     status: 422,
     json: () => {
       notifyBodyStarted?.();
+
       return new Promise((resolve) => {
         resolveBody = resolve;
       });
@@ -985,5 +1052,6 @@ test('cache commit helper rejects a parsed response after credential rotation', 
     ),
     StaleBrokerSessionError,
   );
+
   api.dispose();
 });

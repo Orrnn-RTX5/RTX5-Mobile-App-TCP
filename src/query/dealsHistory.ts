@@ -9,6 +9,7 @@
 
 // Import the Deal DTO type from the deals API module.
 import type { Deal } from '../api/deals';
+
 // Import timestamp unit normalizer that converts seconds, ms, microseconds, or nanoseconds to ms.
 import { coerceTimestampToMs } from '../features/history/historyDateRange';
 
@@ -74,10 +75,12 @@ const getRangeErrorText = (error: unknown): string => {
   const response = record.response && typeof record.response === 'object'
     ? record.response as Record<string, unknown>
     : undefined;
+
   const data = record.data ?? response?.data;
   const dataRecord = data && typeof data === 'object'
     ? data as Record<string, unknown>
     : undefined;
+
   return [
     record.message,
     dataRecord?.message,
@@ -96,9 +99,11 @@ export const shouldRetryDealsWithoutRange = (error: unknown): boolean => {
   const response = record.response && typeof record.response === 'object'
     ? record.response as Record<string, unknown>
     : undefined;
+
   const status = typeof record.status === 'number'
     ? record.status
     : response?.status;
+
   // Only 400 Bad Request or 422 Unprocessable Entity can indicate an unsupported query parameter.
   if (status !== 400 && status !== 422) return false;
 
@@ -107,6 +112,7 @@ export const shouldRetryDealsWithoutRange = (error: unknown): boolean => {
   const text = getRangeErrorText(error);
   const namesRangeField = /\b(from|to|date range|time range)\b/.test(text);
   const rejectsField = /\b(unsupported|not supported|unknown|unexpected|unrecognized|extra|not permitted|not allowed|invalid parameter)\b/.test(text);
+
   return namesRangeField && rejectsField;
 };
 
@@ -127,12 +133,16 @@ export const filterDealsByTimeRange = (
 
   return deals.filter((deal) => {
     const seconds = normalizeDealTimeSeconds(deal.time);
+
     // Keep deals with unparseable timestamps rather than silently dropping records.
     if (seconds == null) return true;
+
     // Enforce inclusive lower bound `from`.
     if (from != null && seconds < from) return false;
+
     // Enforce exclusive upper bound `to`.
     if (to != null && seconds >= to) return false;
+
     return true;
   });
 };

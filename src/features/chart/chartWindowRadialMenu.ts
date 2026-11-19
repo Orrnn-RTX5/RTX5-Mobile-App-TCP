@@ -76,6 +76,7 @@ export const resolveChartWindowPaneGesture = (
 ): ChartWindowPaneGesture | null => {
   // The message is empty or not an object.
   if (!payload || typeof payload !== 'object') return null;
+
   // Read each field as a number; anything that is not a number becomes null.
   const candidate = payload as Record<string, unknown>;
   const x = toFiniteNumber(candidate.x);
@@ -83,6 +84,7 @@ export const resolveChartWindowPaneGesture = (
   const width = toFiniteNumber(candidate.width);
   const height = toFiniteNumber(candidate.height);
   const generation = toFiniteNumber(candidate.dataGeneration);
+
   // A missing price is allowed (tap outside the price area); a present price must be a number.
   const price = candidate.price === null || candidate.price === undefined
     ? null
@@ -152,9 +154,11 @@ export const isChartWindowRadialMenuRequestConfirmed = (
   request.paneId === pane.id
   && request.symbol === pane.symbol
   && request.timeframe === pane.timeframe
+
   // The full chart has switched to that window's symbol and timeframe.
   && pane.symbol === context.symbol
   && pane.timeframe === context.timeframe
+
   // The user has not switched to another trading account since the tap.
   && request.gesture.ownerCredentialScopeKey === currentCredentialScopeKey
 );
@@ -183,6 +187,7 @@ export const mapChartWindowGestureToMenuAnchor = (
   // Where the tap was, as a share of the window width and height, kept between 0 and 1.
   const xRatio = Math.min(1, Math.max(0, gesture.x / gesture.width));
   const yRatio = Math.min(1, Math.max(0, gesture.y / gesture.height));
+
   // Same share of the full chart size, plus the price under the finger.
   return Object.freeze({
     x: xRatio * bounds.width,

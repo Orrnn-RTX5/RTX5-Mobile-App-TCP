@@ -84,44 +84,55 @@ export function createChartTimeframePickerController(): ChartTimeframePickerCont
 
   return {
     version: CONTROLLER_VERSION,
+
     // Returns the current state.
     getSnapshot: () => snapshot,
+
     // Adds a listener; the returned function removes it.
     subscribe: (listener: () => void) => {
       listeners.add(listener);
+
       return () => {
         listeners.delete(listener);
       };
     },
+
     // Opens the panel and returns the new revision number, so the caller can later close exactly
     // this opening.
     show: () => {
       const revision = snapshot.revision + 1;
+
       // Native reveal first so the first paint never waits on ChartScreen.
       applyNative(true);
       publish(true, revision);
+
       return revision;
     },
+
     // Closes the panel.
     hide: (revision?: number) => {
       // The caller wants to close an older opening, but the panel changed since then: ignore it.
       if (revision !== undefined && snapshot.revision !== revision) {
         return;
       }
+
       // Already closed and no specific opening was named: nothing to do.
       if (!snapshot.visible && revision === undefined) {
         return;
       }
+
       // Hide the native view first, then update the state.
       const nextRevision = snapshot.revision + 1;
       applyNative(false);
       publish(false, nextRevision);
     },
+
     // The panel view registers its "show / hide now" function. It runs once at once so the view
     // matches the current state; the returned function removes it.
     registerApplier: (applier: ChartTimeframePickerApplier) => {
       appliers.add(applier);
       applier(snapshot.visible);
+
       return () => {
         appliers.delete(applier);
       };
@@ -133,6 +144,7 @@ export function createChartTimeframePickerController(): ChartTimeframePickerCont
 // only if it has the same version and the expected functions.
 const controllerGlobal = globalThis as ChartTimeframePickerGlobal;
 const existingController = controllerGlobal.__rtx5ChartTimeframePickerController;
+
 /**
  * The one shared timeframe picker controller for the Chart screen.
  */
@@ -144,6 +156,7 @@ export const chartTimeframePickerController =
     && typeof existingController.registerApplier === 'function'
     ? existingController
     : createChartTimeframePickerController();
+
 // Save it on the global object for the next hot reload.
 controllerGlobal.__rtx5ChartTimeframePickerController = chartTimeframePickerController;
 

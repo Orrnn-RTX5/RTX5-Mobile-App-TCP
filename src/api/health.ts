@@ -27,6 +27,7 @@ import {
   getActiveBrokerSessionIdentity,
   isActiveBrokerSessionCurrent,
 } from '../state/activeBrokerSession';
+
 // Import latency-instrumented fetch wrapper
 import { timedFetch } from '../utils/apiLatency';
 
@@ -34,10 +35,13 @@ import { timedFetch } from '../utils/apiLatency';
 export interface HealthResponse {
   // Operational status string (e.g., 'ok', 'healthy')
   status: string;
+
   // Optional server timestamp
   timestamp?: number;
+
   // Optional service version string
   version?: string;
+
   // Additional broker-specific status fields
   [key: string]: unknown;
 }
@@ -51,10 +55,13 @@ export async function getHealth(): Promise<HealthResponse> {
   if (!capture) {
     throw new Error('No active broker session is available for the health check.');
   }
+
   // Extract the session identity (brokerId, accountLogin, sessionEpoch)
   const identity = getActiveBrokerSessionIdentity(capture.session);
+
   // Read the validated `feedStatusUrl` from the session manifest
   const statusUrl = capture.session.feedStatusUrl;
+
   // Execute a GET request to `statusUrl` with latency telemetry
   const response = await timedFetch(statusUrl, {
     headers: { accept: 'application/json' },
@@ -69,6 +76,7 @@ export async function getHealth(): Promise<HealthResponse> {
   if (!isActiveBrokerSessionCurrent(identity)) {
     throw new Error('Broker session changed during the health check.');
   }
+
   // Reject on non-2xx HTTP status codes
   if (!response.ok) {
     throw new Error(`Gateway unhealthy: HTTP ${response.status}`);
@@ -76,9 +84,11 @@ export async function getHealth(): Promise<HealthResponse> {
 
   // Parse the JSON health response body
   const body = await response.json() as HealthResponse;
+
   // Verify the session is still current after decoding the JSON body
   if (!isActiveBrokerSessionCurrent(identity)) {
     throw new Error('Broker session changed while reading the health response.');
   }
+
   return body;
 }

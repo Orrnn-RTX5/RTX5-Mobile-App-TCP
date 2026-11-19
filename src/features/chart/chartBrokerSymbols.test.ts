@@ -48,8 +48,10 @@ test('catalog loading and empty catalogs do not switch symbols or invent availab
 test('symbols deduplicate case-insensitively while preserving broker suffixes', () => {
   assert.deepEqual(buildAvailableChartSymbols(' eurusd ', ['eurusd', ' EURUSD ', '', 'EURUSD.pro']),
     ['EURUSD', 'EURUSD.pro']);
+
   // A saved name with the wrong case is fixed to the broker's spelling.
   assert.equal(resolveBrokerChartSymbol('eurusd', ['EURUSD']), 'EURUSD');
+
   // A saved name that is not in the catalog is replaced by the first catalog symbol, which here is
   // the broker's suffixed gold.
   assert.equal(resolveBrokerChartSymbol('XAUUSD', ['XAUUSD.pro']), 'XAUUSD.pro');

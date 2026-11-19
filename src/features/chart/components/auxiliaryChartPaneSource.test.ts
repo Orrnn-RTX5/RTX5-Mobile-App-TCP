@@ -69,6 +69,7 @@ test('auxiliary header matches ticker metadata and live OHLC without a second ca
   const paneSource = readSource('src/features/chart/components/AuxiliaryChartPane.tsx');
   const headerSource = readSource('src/features/chart/components/ChartSymbolHeaderOverlay.tsx');
   const previewSource = readSource('src/features/chart/preview/LiveChartPreview.native.tsx');
+
   // Cut out the place where the pane uses the header, to check which props it passes.
   const headerInvocationStart = paneSource.indexOf('<ChartSymbolHeaderOverlay');
   const headerInvocationEnd = paneSource.indexOf('/>', headerInvocationStart);
@@ -83,15 +84,18 @@ test('auxiliary header matches ticker metadata and live OHLC without a second ca
   assert.match(headerSource, /CHART_OHLC_LOW_COLOR = '#F23645'/);
   assert.match(headerSource, /\{showTicker \? \(/);
   assert.match(headerSource, /\{showOHLC && !compact \? \(/);
+
   // The header area appears when the ticker is on, or when OHLC is on and the chart is not Renko.
   assert.match(
     paneSource,
     /\(chartDisplay\.showTicker \|\| \(chartDisplay\.showOHLC && chartVisualType !== 'renko'\)\)/,
   );
+
   assert.match(
     paneSource,
     /showOHLC=\{chartDisplay\.showOHLC && chartVisualType !== 'renko'\}/,
   );
+
   assert.match(paneSource, /minHeight: density\.headerHeight/);
   assert.doesNotMatch(paneSource, /useLiveCandles/);
   assert.match(previewSource, /onLatestCandleChange\?\.\(\{ symbol, timeframe, candle: latestPreviewCandle \}\)/);
@@ -103,6 +107,7 @@ test('auxiliary header matches ticker metadata and live OHLC without a second ca
 test('auxiliary header overlays the chart below the retained top-axis boundary', () => {
   const paneSource = readSource('src/features/chart/components/AuxiliaryChartPane.tsx');
   const headerSource = readSource('src/features/chart/components/ChartSymbolHeaderOverlay.tsx');
+
   // Cut out the header style block of the pane.
   const headerStyleStart = paneSource.indexOf('header: {');
   const headerStyleEnd = paneSource.indexOf('\n  headerContent:', headerStyleStart);
@@ -113,15 +118,18 @@ test('auxiliary header overlays the chart below the retained top-axis boundary',
     paneSource,
     /styles\.header,[\s\S]*minHeight: density\.headerHeight,[\s\S]*backgroundColor: 'transparent'/,
   );
+
   // The chart surface comes before the floating header in the code, so the header is drawn on top.
   assert.ok(
     paneSource.indexOf('style={styles.chartSurface}')
       < paneSource.indexOf('pointerEvents="box-none"'),
   );
+
   assert.match(
     headerStyleSource,
     /position: 'absolute',[\s\S]*top: 1,[\s\S]*right: CHART_RIGHT_PRICE_SCALE_MINIMUM_WIDTH/,
   );
+
   assert.match(paneSource, /chartSurface:\s*\{[\s\S]*position: 'relative'/);
   assert.doesNotMatch(paneSource, /backgroundColor: isDark \? '#171717' : '#F8FAFC'/);
   assert.doesNotMatch(headerStyleSource, /borderBottomWidth/);
@@ -141,6 +149,7 @@ test('auxiliary chart reports its window-space surface frame for pane-local over
     source,
     /measureInWindow\(\(x, y, width, height\) => \{[\s\S]*onChartSurfaceFrameChange\?\.\(\{ x, y, width, height \}\)/,
   );
+
   assert.match(
     source,
     /requestAnimationFrame\(handleChartSurfaceLayout\)[\s\S]*paneId/,
@@ -185,6 +194,7 @@ test('each pane owns an exact callback-only SELL lot BUY row', () => {
 // the lot size, so the row data does not change on every price tick.
 test('production trade-row context stays structural across live quote and lot ticks', () => {
   const source = readSource('src/features/chart/components/AuxiliaryChartPane.tsx');
+
   // Cut out the row data type and the place where the row data is built.
   const typeStart = source.indexOf('export type AuxiliaryChartTradeRowRenderContext');
   const typeEnd = source.indexOf('export type AuxiliaryChartPaneProps', typeStart);
@@ -217,6 +227,7 @@ test('auxiliary production trade row owns its symbol volume contract', () => {
     source,
     /const paneVolumeBounds = useMemo<TradeVolumeBounds>\(\(\) => \(\{[\s\S]*minVolume: instrumentMeta\?\.minVolume[\s\S]*maxVolume: instrumentMeta\?\.maxVolume[\s\S]*stepVolume: instrumentMeta\?\.stepVolume/,
   );
+
   assert.match(source, /volumeBounds: paneVolumeBounds/);
   assert.match(source, /formatTradeVolume\(lotSize, paneVolumeBounds\)/);
   assert.match(source, /resolveTradeVolumeBounds\(paneVolumeBounds\)/);
@@ -237,10 +248,12 @@ test('production auxiliary trade row preserves both shared horizontal dividers',
     paneSource,
     /styles\.renderedTradeRow,[\s\S]*minHeight: Math\.max\(COMPACT_TRADE_FOOTER_ROW_HEIGHT, density\.tradeRowHeight\)/,
   );
+
   assert.match(
     paneSource,
     /renderedTradeRow:\s*\{[\s\S]*minHeight: COMPACT_TRADE_FOOTER_ROW_HEIGHT,[\s\S]*overflow: 'visible'/,
   );
+
   assert.doesNotMatch(paneSource, /styles\.renderedTradeRow, \{ height:/);
   assert.match(
     stylesSource,
@@ -268,6 +281,7 @@ test('native preview is bundled, bounded, and reports pane taps without an overl
   assert.match(source, /var dataContextKey = window\._previewDataContextKey \|\| ''/);
   assert.match(source, /var dataGeneration = Number\(window\._previewDataGeneration\) \|\| 0/);
   assert.match(source, /dataContextKey: dataContextKey,[\s\S]*dataGeneration: dataGeneration/);
+
   // Both tap kinds are checked by the shared gesture helper before use.
   assert.equal((source.match(/resolveChartWindowPaneGesture\(/g) ?? []).length, 2);
 });
@@ -285,6 +299,7 @@ test('auxiliary chart receives the normal chart scale and volume preferences', (
     paneSource,
     /<LiveChartPreviewNative[\s\S]*fullChartParity[\s\S]*autoScaleEnabled=\{chartAutoScaleEnabled\}[\s\S]*verticalScrollingLocked=\{chartVerticalScrollingLocked\}[\s\S]*showVolumePane=\{chartViewportShowVolumePane\}/,
   );
+
   assert.match(previewSource, /setPreviewChartAutoScaleEnabled/);
   assert.match(previewSource, /setPreviewVerticalScrollingLocked/);
 });
@@ -304,9 +319,11 @@ test('native preview debounces taps, resets price direction, and recovers WebVie
   const nativeDelay = Number(
     source.match(/const PREVIEW_PANE_DOUBLE_TAP_WINDOW_MS = (\d+)/)?.[1],
   );
+
   const documentDelay = Number(
     source.match(/var PREVIEW_PANE_DOUBLE_TAP_MAX_DELAY_MS = (\d+)/)?.[1],
   );
+
   // Both numbers exist and the app side waits longer, to leave time for the message to cross the
   // bridge.
   assert.ok(Number.isFinite(nativeDelay));
@@ -315,6 +332,7 @@ test('native preview debounces taps, resets price direction, and recovers WebVie
     nativeDelay > documentDelay,
     'native single-tap promotion needs bridge margin above double-tap recognition',
   );
+
   // A double tap must be within 320 ms and 24 pixels.
   assert.match(source, /var PREVIEW_PANE_DOUBLE_TAP_MAX_DELAY_MS = 320/);
   assert.match(source, /var PREVIEW_PANE_DOUBLE_TAP_MAX_DISTANCE_PX = 24/);
@@ -322,36 +340,43 @@ test('native preview debounces taps, resets price direction, and recovers WebVie
     source,
     /previousTap\.dataContextKey === dataContextKey[\s\S]*previousTap\.dataGeneration === dataGeneration[\s\S]*elapsed <= PREVIEW_PANE_DOUBLE_TAP_MAX_DELAY_MS[\s\S]*dx \* dx \+ dy \* dy <= maxDistanceSquared/,
   );
+
   assert.match(
     source,
     /lastPaneTap = isDoubleTap[\s\S]*\{ x: x, y: y, at: now, dataContextKey: dataContextKey, dataGeneration: dataGeneration \}/,
   );
+
   // A data change saves the new key and version and resets the tap pairing.
   assert.match(
     source,
     /previewContextChanged[\s\S]*window\._previewDataGeneration = generation;[\s\S]*window\._previewDataContextKey = key;[\s\S]*if \(previewContextChanged\) resetPaneTapPairing\(\)/,
   );
+
   // A single tap fires after a timer; the toolbar claim happens before that timer starts; a double
   // tap cancels the waiting single tap.
   assert.match(
     source,
     /schedulePaneSingleTap[\s\S]*setTimeout\([\s\S]*onTap\(gesture\)[\s\S]*PREVIEW_PANE_DOUBLE_TAP_WINDOW_MS/,
   );
+
   assert.match(
     source,
     /data\.type === 'PANE_TAP'[\s\S]*onTapIntent\?\.\(gesture\);[\s\S]*schedulePaneSingleTap\(gesture\)/,
     'toolbar ownership must be claimed before waiting to confirm a single tap',
   );
+
   assert.match(
     source,
     /commitPaneDoubleTap[\s\S]*clearPendingPaneSingleTap\(\);[\s\S]*onDoubleTap\?\.\(gesture\)/,
   );
+
   // The last price and its up/down direction are cleared when the login or the symbol changes.
   assert.match(source, /useActiveBrokerCredentialScopeKey\(\)/);
   assert.match(
     source,
     /lastPreviewLinePriceRef\.current = null;[\s\S]*lastPreviewLineDirectionRef\.current = 'up';[\s\S]*\[brokerCredentialScopeKey, symbol\]/,
   );
+
   // On a new load or a crash (iOS and Android names), reset the bridge and reload the WebView.
   assert.match(source, /onLoadStart=\{resetWebViewBridgeState\}/);
   assert.match(source, /onContentProcessDidTerminate=\{recoverWebViewProcess\}/);
@@ -360,6 +385,7 @@ test('native preview debounces taps, resets price direction, and recovers WebVie
     source,
     /resetWebViewBridgeState[\s\S]*setWebViewReady\(false\)[\s\S]*structuralSignatureRef\.current = ''/,
   );
+
   assert.match(source, /recoverWebViewProcess[\s\S]*webViewRef\.current\?\.reload\(\)/);
 });
 

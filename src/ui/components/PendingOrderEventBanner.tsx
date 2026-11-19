@@ -15,14 +15,19 @@
 
 // Import React Native `Text` and `View` primitives for the floating toast stack.
 import { Text, View } from 'react-native';
+
 // Import safe-area inset hook so the floating banner stack clears the status bar / notch.
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
 // Import the pending-order notifications Zustand store selector and dismissal action.
 import { usePendingOrderNotifications, dismissPendingOrderNotification } from '../../state/pendingOrderNotifications';
+
 // Import the active broker query session hook to filter notifications to the current account namespace.
 import { useActiveBrokerQuerySession } from '../../query/authenticatedQueryScope';
+
 // Import the theme palette hook for glass background, accent border, and text colors.
 import { useTheme } from '../theme/useTheme';
+
 // Import `FastPressable` so tapping a notification banner dismisses it without delay.
 import { FastPressable } from './FastPressable';
 
@@ -30,16 +35,22 @@ import { FastPressable } from './FastPressable';
 export function PendingOrderEventBanner() {
   // Subscribe to the array of pending-order notification items in global state.
   const notifications = usePendingOrderNotifications(state => state.notifications);
+
   // Read the active authenticated broker/account query session.
   const session = useActiveBrokerQuerySession();
+
   // Read device safe-area insets to position the banner stack below the top notch/status bar.
   const insets = useSafeAreaInsets();
+
   // Keep only notifications belonging to the currently active broker account cache namespace.
   const current = notifications.filter(row => row.namespace === session?.cacheNamespace);
+
   // Subscribe to theme colors only when at least one banner is currently visible.
   const T = useTheme({ active: current.length > 0 });
+
   // Render nothing at all when there are no active notifications for this account.
   if (!current.length) return null;
+
   // Render an absolute-positioned top container (`box-none` so empty areas pass touches through) with a card per notification.
   return <View pointerEvents="box-none" style={{ position: 'absolute', top: insets.top + 8, left: 12, right: 12, zIndex: 10000, elevation: 30, gap: 8 }}>
     {/* Map each active notification to a tappable glass alert card with an accent border */}

@@ -63,6 +63,7 @@ test('each broker card probes only its own validated feed status endpoint', () =
     source,
     /probeBrokerDirectoryHealth\([\s\S]*broker\.feedStatusUrl,[\s\S]*activeController\.signal/,
   );
+
   assert.doesNotMatch(health, /broker_id=|URLSearchParams|market_api_url/);
   assert.match(health, /normalizeFeedStatusVerdict\(payload, observedAt\)/);
   assert.doesNotMatch(health, /normalizeConfirmedFeedStatus|upstreamConnected|\.upstream_connected/);
@@ -82,14 +83,17 @@ test('broker health badges refresh while focused, expire stale results, and clea
     badgeSource,
     /expiryTimer = setTimeout\([\s\S]*setHealth\(null\)[\s\S]*BROKER_DIRECTORY_HEALTH_RESULT_MAX_AGE_MS/,
   );
+
   assert.match(
     badgeSource,
     /refreshTimer = setTimeout\([\s\S]*void runProbe\(\)[\s\S]*BROKER_DIRECTORY_HEALTH_REFRESH_INTERVAL_MS/,
   );
+
   assert.match(
     badgeSource,
     /return \(\) => \{[\s\S]*stopped = true[\s\S]*clearTimeout\(refreshTimer\)[\s\S]*clearTimeout\(expiryTimer\)[\s\S]*controller\?\.abort\(\)/,
   );
+
   assert.doesNotMatch(badgeSource, /setInterval\(/);
 });
 
@@ -124,6 +128,7 @@ test('the mounted route removes the retained cover even while the directory is l
     source,
     /useLayoutEffect\(\(\) => \{[\s\S]*if \(!isScreenFocused\)[\s\S]*scheduleBrokersLaunchCoverRemoval\(launchSnapshot\.revision\)[\s\S]*\}, \[isScreenFocused, onSelectBroker\]\)/,
   );
+
   assert.match(source, /if \(onSelectBroker\) return;/);
   assert.doesNotMatch(source, /directoryQuerySettled/);
   assert.doesNotMatch(source, /brokerRecords\.length === 0/);
@@ -152,6 +157,7 @@ test('every broker picker entry waits for exact selected-server health before op
       source,
       /onUnavailable: \(\) => \{[\s\S]*Alert\.alert\(SELECTED_BROKER_UNAVAILABLE_MESSAGE\)/,
     );
+
     assert.ok(
       source.indexOf('selectedBrokerHealthGate.run({') < source.indexOf('showBrokerDetailLaunch(')
       || !source.includes('showBrokerDetailLaunch('),

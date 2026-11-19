@@ -29,6 +29,7 @@ export const RTX_MARKET_DATA_SOURCES = new Set([
 export type QuoteFreshnessInput = {
   // Quote timestamp in epoch milliseconds.
   timeMs?: number | null;
+
   // Optional explicit stale flag from the backend feed.
   stale?: boolean;
 };
@@ -42,6 +43,7 @@ export const isMarketQuoteStale = (
   if (!quote || quote.stale === true) {
     return true;
   }
+
   // Coerce `timeMs` to a number and mark stale if non-finite, `<= 0`, or older than 15,000 ms.
   const timeMs = Number(quote.timeMs);
   return !Number.isFinite(timeMs) || timeMs <= 0 || now - timeMs > MARKET_QUOTE_STALE_AFTER_MS;

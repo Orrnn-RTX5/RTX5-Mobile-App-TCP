@@ -42,8 +42,10 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
     name: 'Average Directional Movement Index',
     shortName: 'ADX',
     category: 'trend',
+
     // Settings: Period 14, applied to the close price.
     parameters: [periodParam(14), applyToParam('close')],
+
     // Lines: ADX (green), +DI (blue), -DI (red).
     styles: [
       line('adx', 'ADX', '#32CD32'),
@@ -53,6 +55,7 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
     defaultLevels: [],
     levelsEnabled: true,
   },
+
   // Bollinger Bands: a middle moving average with an upper and a lower band. The bands sit
   // "Deviations" standard deviations away from the middle, so they widen when prices move a lot.
   bollingerBands: {
@@ -63,6 +66,7 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
     parameters: [
       periodParam(20),
       shiftParam(0),
+
       // Band distance: default 2, from 0 to 10, shown with 3 decimals.
       { kind: 'number', key: 'deviations', label: 'Deviations', default: 2, min: 0, max: 10, step: 0.1, decimals: 3 },
       applyToParam('close'),
@@ -73,6 +77,7 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
       line('lower', 'Lower Band', '#1E90FF'),
     ],
   },
+
   // Envelopes: two lines a fixed percent above and below a moving average.
   envelopes: {
     id: 'envelopes',
@@ -84,6 +89,7 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
       maMethodParam('simple'),
       applyToParam('close'),
       shiftParam(0),
+
       // Distance of the lines from the average, in percent (default 0.1%).
       { kind: 'number', key: 'deviation', label: 'Deviation (%)', default: 0.1, min: 0, max: 100, step: 0.01, decimals: 3 },
     ],
@@ -92,6 +98,7 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
       line('lower', 'Lower', '#1E90FF'),
     ],
   },
+
   // Ichimoku Kinko Hyo: a Japanese trend system with five lines and a cloud.
   ichimoku: {
     id: 'ichimoku',
@@ -112,6 +119,7 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
       line('chikou', 'Chikou Span', '#808080'),
     ],
   },
+
   // Moving Average: the average price over the last "Period" candles (default 13), drawn on the
   // price chart.
   movingAverage: {
@@ -127,6 +135,7 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
     ],
     styles: [line('ma', 'Moving Average', '#FF0000')],
   },
+
   // Parabolic SAR: dots that follow the price and jump to the other side when the trend turns.
   parabolicSar: {
     id: 'parabolicSar',
@@ -138,9 +147,11 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
       { kind: 'number', key: 'step', label: 'Step', default: 0.02, min: 0, max: 10, step: 0.01, decimals: 3 },
       { kind: 'number', key: 'maximum', label: 'Maximum', default: 0.2, min: 0, max: 10, step: 0.01, decimals: 3 },
     ],
+
     // Drawn as gold dots (a dotted line, 2 wide).
     styles: [line('sar', 'SAR', '#FFD700', 2, 'dotted')],
   },
+
   // Standard Deviation: how far prices spread around their average (how much the market moves).
   standardDeviation: {
     id: 'standardDeviation',
@@ -150,6 +161,7 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
     parameters: [periodParam(20), shiftParam(0), maMethodParam('simple'), applyToParam('close')],
     styles: [line('stdDev', 'StdDev', '#1E90FF')],
   },
+
   // ZigZag: joins the main tops and bottoms and ignores small moves.
   zigZag: {
     id: 'zigZag',
@@ -178,6 +190,7 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
     styles: [line('atr', 'ATR', '#1E90FF')],
     levelsEnabled: true,
   },
+
   // Bears Power: how far the low price is below an average (seller strength). Level line at 0.
   bearsPower: {
     id: 'bearsPower',
@@ -189,6 +202,7 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
     defaultLevels: [0],
     levelsEnabled: true,
   },
+
   // Bulls Power: how far the high price is above an average (buyer strength). Level line at 0.
   bullsPower: {
     id: 'bullsPower',
@@ -200,6 +214,7 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
     defaultLevels: [0],
     levelsEnabled: true,
   },
+
   // CCI (Commodity Channel Index): how far the price is from its average. Uses the typical price.
   // Level lines at -100 and 100.
   cci: {
@@ -212,6 +227,7 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
     defaultLevels: [-100, 100],
     levelsEnabled: true,
   },
+
   // DeMarker: compares recent highs and lows to spot over-bought / over-sold markets. Level lines
   // at 0.3 and 0.7.
   deMarker: {
@@ -224,6 +240,7 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
     defaultLevels: [0.3, 0.7],
     levelsEnabled: true,
   },
+
   // Force Index: price change multiplied by volume. Level line at 0.
   forceIndex: {
     id: 'forceIndex',
@@ -235,6 +252,7 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
     defaultLevels: [0],
     levelsEnabled: true,
   },
+
   // MACD: the gap between a fast and a slow moving average, plus a slower signal line. Level line
   // at 0.
   macd: {
@@ -257,6 +275,7 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
     defaultLevels: [0],
     levelsEnabled: true,
   },
+
   // Momentum: the price now compared with the price "Period" candles ago (100 = no change). Level
   // line at 100.
   momentum: {
@@ -269,6 +288,7 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
     defaultLevels: [100],
     levelsEnabled: true,
   },
+
   // OsMA (Moving Average of Oscillator): the gap between the MACD line and its signal line. Level
   // line at 0.
   osma: {
@@ -286,6 +306,7 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
     defaultLevels: [0],
     levelsEnabled: true,
   },
+
   // RSI (Relative Strength Index): a 0 to 100 strength value. Above 70 is often called
   // over-bought, below 30 over-sold, so level lines sit at 30 and 70.
   rsi: {
@@ -298,6 +319,7 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
     defaultLevels: [30, 70],
     levelsEnabled: true,
   },
+
   // RVI (Relative Vigor Index): compares the close with the open to judge trend strength, with a
   // signal line. Level line at 0.
   rvi: {
@@ -313,6 +335,7 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
     defaultLevels: [0],
     levelsEnabled: true,
   },
+
   // Stochastic Oscillator: where the close sits inside the recent high-low range (0 to 100). Level
   // lines at 20 and 80.
   stochastic: {
@@ -326,6 +349,7 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
       { kind: 'number', key: 'dPeriod', label: '%D Period', default: 3, min: 1, max: 10000 },
       { kind: 'number', key: 'slowing', label: 'Slowing', default: 3, min: 1, max: 10000 },
       maMethodParam('simple'),
+
       // Price field: use lows/highs or closes to find the range.
       {
         kind: 'select', key: 'priceField', label: 'Price field',
@@ -343,6 +367,7 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
     defaultLevels: [20, 80],
     levelsEnabled: true,
   },
+
   // Williams' Percent Range: like the stochastic but from 0 down to -100. Level lines at -80 and
   // -20.
   williamsR: {
@@ -369,6 +394,7 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
     styles: [line('ad', 'A/D', '#32CD32')],
     levelsEnabled: true,
   },
+
   // Market Profile: how much trading happened at each price, per day, week or month. It marks the
   // busiest price ("Point of Control") and the price area that holds most trading ("Value Area").
   marketProfile: {
@@ -387,6 +413,7 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
         ],
         default: 'day',
       },
+
       // Value Area: the share of trading the value area must hold (default 70%), and the row size.
       { kind: 'number', key: 'valueArea', label: 'Value Area (%)', default: 70, min: 1, max: 100 },
       { kind: 'number', key: 'rowSize', label: 'Row size', default: 24, min: 1, max: 1000 },
@@ -397,6 +424,7 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
       line('valueArea', 'Value Area', '#32CD32'),
     ],
   },
+
   // MFI (Money Flow Index): like RSI but uses price and volume. Level lines at 20 and 80.
   moneyFlowIndex: {
     id: 'moneyFlowIndex',
@@ -408,6 +436,7 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
     defaultLevels: [20, 80],
     levelsEnabled: true,
   },
+
   // OBV (On Balance Volume): a running total that adds volume on up candles and subtracts it on
   // down candles.
   onBalanceVolume: {
@@ -419,6 +448,7 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
     styles: [line('obv', 'OBV', '#1E90FF')],
     levelsEnabled: true,
   },
+
   // Volumes: one bar per candle, green when the price went up and red when it went down. No
   // settings.
   volumes: {
@@ -450,6 +480,7 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
     defaultLevels: [0],
     levelsEnabled: true,
   },
+
   // Alligator: three smoothed moving averages (Jaws, Teeth, Lips), each shifted forward in time.
   // They use the median price.
   alligator: {
@@ -474,6 +505,7 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
       line('lips', 'Lips', '#32CD32'),
     ],
   },
+
   // AO (Awesome Oscillator): the gap between a short and a long average of the median price, as
   // green / red bars. No settings; level line at 0.
   awesomeOscillator: {
@@ -489,6 +521,7 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
     defaultLevels: [0],
     levelsEnabled: true,
   },
+
   // Fractals: small marks above local tops and below local bottoms. No settings.
   fractals: {
     id: 'fractals',
@@ -501,6 +534,7 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
       line('down', 'Down Fractal', '#1E90FF'),
     ],
   },
+
   // Gator Oscillator: how far apart the Alligator's three lines are, as bars above and below zero.
   // It uses the same settings as the Alligator. Level line at 0.
   gatorOscillator: {
@@ -525,6 +559,7 @@ export const INDICATOR_REGISTRY: Record<string, IndicatorMeta> = {
     defaultLevels: [0],
     levelsEnabled: true,
   },
+
   // BW MFI (Market Facilitation Index): price range per unit of volume. Bars get one of four
   // colors (Green, Fade, Fake, Squat) from how the index and the volume changed. No settings.
   marketFacilitationIndex: {

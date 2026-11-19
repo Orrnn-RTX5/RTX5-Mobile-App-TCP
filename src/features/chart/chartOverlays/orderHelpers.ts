@@ -43,6 +43,7 @@ export const formatPositionVolumeLabel = (value: number): string =>
  */
 export const formatSignedUsdOverlayLabel = (value: number): string => {
   const safeValue = Number.isFinite(value) ? value : 0;
+
   // Treat minus zero as zero so it never shows as "-0.00".
   const normalizedValue = Object.is(safeValue, -0) ? 0 : safeValue;
   const sign = normalizedValue > 0 ? '+' : normalizedValue < 0 ? '-' : '';
@@ -92,6 +93,7 @@ export const calculateOpenPositionLivePnl = ({
 }: OpenPositionLivePnlInput): number | null => {
   const safeOpenPrice = Number(openPrice);
   const safeVolume = Number(volume);
+
   // The price the trade would close at now: a buy closes at the bid (sell price), a sell closes at
   // the ask (buy price). If one is missing, the other is used.
   const closePrice = Number(side === 'sell' ? ask ?? bid : bid ?? ask);
@@ -156,6 +158,7 @@ export const calculatePositionTargetPnl = ({
 
   // A sell earns when price goes down, so its direction is reversed.
   const directionMultiplier = side === 'sell' ? -1 : 1;
+
   return (
     (safeTargetPrice - safeEntryPrice) *
     directionMultiplier *
@@ -183,6 +186,7 @@ export const formatTpSlOverlayValueLabel = (
     entryPrice,
     targetPrice,
   });
+
   // Not enough data to calculate: show no value.
   if (projectedPnl === null) {
     return '';
@@ -194,6 +198,7 @@ export const formatTpSlOverlayValueLabel = (
     1,
     Math.round(Math.abs(targetPrice - entryPrice) / pointSize),
   );
+
   // Build "+ 25.00" or "- 10.00" (with a space after the sign; no sign for zero).
   const normalizedPnl = Object.is(projectedPnl, -0) ? 0 : projectedPnl;
   const sign = normalizedPnl > 0 ? '+' : normalizedPnl < 0 ? '-' : '';
@@ -222,6 +227,7 @@ export const formatTpSlOverlayLabel = (
     targetPrice,
     volume,
   );
+
   // No value could be calculated (for example the volume is missing): show only "TP" or "SL".
   if (!valueLabel) {
     return kind.toUpperCase();
@@ -267,6 +273,7 @@ export const isActivePendingOrder = (order: LoginOrder): boolean => {
   if (!isPendingOrderType(normalizedType)) return false;
 
   const normalizedStatus = normalizeOrderStatus(order.status);
+
   return !TERMINAL_ORDER_STATUSES.has(normalizedStatus);
 };
 
@@ -277,6 +284,7 @@ export const buildPendingOrderLabel = (order: LoginOrder): string => {
   const normalizedType = normalizeOrderType(order.type);
   const upperType = toUpper(normalizedType);
   const side = toUpper(order.side);
+
   // Use the type as it is when it already says buy or sell; otherwise put the side in front.
   const typeLabel =
     upperType.includes('BUY') || upperType.includes('SELL')

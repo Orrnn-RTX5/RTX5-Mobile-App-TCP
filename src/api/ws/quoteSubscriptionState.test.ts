@@ -87,6 +87,7 @@ test('quote transport expansion never subscribes guessed base symbols for broker
   assert.deepEqual(resolveQuoteTransportSymbols('XAUUSDm'), ['XAUUSDm']);
   assert.deepEqual(resolveQuoteTransportSymbols('AUDCAD'), ['AUDCAD']);
   assert.deepEqual(resolveQuoteTransportSymbols('EURUSD.X1782'), ['EURUSD.X1782']);
+
   // A list gives the same list, nothing added.
   assert.deepEqual(
     expandQuoteTransportSymbols(['GBPUSD.c', 'GBPUSD', 'XAUUSDm']),
@@ -128,14 +129,18 @@ test('quote websocket service sends subscription diffs and tracks acknowledgemen
   assert.match(source, /private pendingSubscribeSymbols: Set<string> = new Set\(\)/);
   assert.match(source, /private pendingUnsubscribeSymbols: Set<string> = new Set\(\)/);
   assert.match(source, /private confirmedSymbols: Set<string> = new Set\(\)/);
+
   // It has a method that sends only the difference to the wanted set.
   assert.match(source, /private sendSubscriptionDiff\(nextDesiredSymbols: Set<string>\): void/);
+
   // On the feed protocol it sends unsubscribe and subscribe messages.
   assert.match(source, /this\.usesFeedProtocol\(\)[\s\S]*\{ type: 'unsubscribe', symbols: unsubscribeSymbols \}/);
   assert.match(source, /this\.usesFeedProtocol\(\)[\s\S]*\{ type: 'subscribe', symbols: subscribeSymbols \}/);
+
   // It reads the server's confirmation messages.
   assert.match(source, /const ack = extractSubscriptionAck\(payload\)/);
   assert.match(source, /this\.handleSubscriptionAckPayload\(payload\)/);
+
   // A price that arrives also counts as a confirmation for its symbol names.
   assert.match(source, /this\.markSymbolsConfirmed\(\[symbol, tick\.symbol, tick\.rawSymbol \?\? ''\]\)/);
 });

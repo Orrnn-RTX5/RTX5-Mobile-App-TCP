@@ -32,6 +32,7 @@ export function useSymbolSpecification(
 
   const brokerAccountScopeKey = useMemo(() => {
     if (session?.cacheNamespace) return session.cacheNamespace;
+
     return [
       selectedBrokerId || 'default',
       selectedBrokerServerUrl || 'default',
@@ -48,6 +49,7 @@ export function useSymbolSpecification(
     symbol: string;
     instrument: Readonly<Record<string, unknown>>;
   } | null>(null);
+
   const [specificationRequestStatus, setSpecificationRequestStatus] =
     useState<SpecificationRequestStatus>('idle');
   const [specificationRequestKey, setSpecificationRequestKey] = useState<string | null>(null);
@@ -63,6 +65,7 @@ export function useSymbolSpecification(
       setRefreshedSpecification(null);
       setSpecificationRequestKey(requestKey);
       setSpecificationRequestStatus('ready');
+
       return undefined;
     }
 
@@ -71,6 +74,7 @@ export function useSymbolSpecification(
         ? prev
         : null,
     );
+
     setSpecificationRequestKey(requestKey);
     setSpecificationRequestStatus('loading');
 
@@ -84,11 +88,13 @@ export function useSymbolSpecification(
           setSpecificationRequestStatus('unavailable');
           return;
         }
+
         setRefreshedSpecification({
           scopeKey: brokerAccountScopeKey,
           symbol: normalizedSymbol,
           instrument,
         });
+
         setSpecificationRequestStatus('ready');
       })
       .catch(() => {
@@ -106,6 +112,7 @@ export function useSymbolSpecification(
     const cachedMeta = normalizedSymbol
       ? getCachedInstrumentMeta(normalizedSymbol, session?.cacheNamespace)
       : undefined;
+
     const rawFallback = catalogFallback ?? cachedMeta;
     return getPublicSpecificationSource(rawFallback);
   }, [catalogFallback, normalizedSymbol, session?.cacheNamespace]);
@@ -126,6 +133,7 @@ export function useSymbolSpecification(
     if (!isAuthenticated) {
       return fallbackSource;
     }
+
     if (
       refreshedSpecification &&
       refreshedSpecification.scopeKey === brokerAccountScopeKey &&
@@ -133,6 +141,7 @@ export function useSymbolSpecification(
     ) {
       return refreshedSpecification.instrument;
     }
+
     return undefined;
   }, [
     brokerAccountScopeKey,

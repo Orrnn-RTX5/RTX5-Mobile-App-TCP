@@ -28,6 +28,7 @@ export class SymbolQuoteBatch<T> {
     const next = { ...committed };
     this.pending.forEach((value, symbol) => { next[symbol] = value; });
     this.pending.clear();
+
     return next;
   }
 

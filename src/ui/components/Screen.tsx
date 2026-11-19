@@ -21,6 +21,7 @@
 
 // Import React context utilities (`createContext`, `useContext`) and `PropsWithChildren` type.
 import { createContext, useContext, type PropsWithChildren } from 'react';
+
 // Import React Native layout, keyboard-avoidance, scroll, and styling primitives.
 import {
   KeyboardAvoidingView,
@@ -31,8 +32,10 @@ import {
   type ViewProps,
   ViewStyle,
 } from 'react-native';
+
 // Import `useSafeAreaInsets` to read device bottom home-indicator and left/right cutout insets.
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
 // Import the active theme palette hook for the screen background color (`T.bg`).
 import { useTheme } from '../theme/useTheme';
 
@@ -41,6 +44,7 @@ export const SCREEN_H_PAD = 16;
 
 // Context boolean indicating whether an ancestor `Screen` has already applied left/right safe-area insets.
 const ScreenSideInsetsContext = createContext(false);
+
 /** Shared headers skip side insets when their parent Screen already applied them. */
 export const useScreenSideInsetsHandled = () => useContext(ScreenSideInsetsContext);
 
@@ -48,14 +52,19 @@ export const useScreenSideInsetsHandled = () => useContext(ScreenSideInsetsConte
 type ScreenProps = PropsWithChildren<{
   /** Wrap content in a ScrollView */
   scroll?: boolean;
+
   /** Extra style on the inner container */
   style?: ViewStyle;
+
   /** Skip bottom safe-area padding (e.g. when FlatList handles its own padding) */
   noBottomInset?: boolean;
+
   /** Opt out only when the screen already applies left/right safe-area insets. */
   noSideInset?: boolean;
+
   /** Optional native layout acknowledgement for retained route handoffs. */
   onLayout?: ViewProps['onLayout'];
+
   /** Keep a native root when a caller needs a reliable onLayout signal. */
   collapsable?: boolean;
 }>;
@@ -64,33 +73,46 @@ type ScreenProps = PropsWithChildren<{
 export function Screen({
   // Screen body elements.
   children,
+
   // Optional `collapsable` flag forwarded to the root native View.
   collapsable,
+
   // When `true`, omits bottom safe-area padding (useful when a inner list manages its own bottom inset).
   noBottomInset = false,
+
   // When `true`, skips applying left/right safe-area insets on this wrapper.
   noSideInset = false,
+
   // Optional `onLayout` callback fired when the root native view finishes layout.
   onLayout,
+
   // When `true`, wraps `children` in a `KeyboardAvoidingView` and vertical scroll container.
   scroll = false,
+
   // Optional style overrides applied to the content container.
   style,
 }: ScreenProps) {
   // Read the active theme palette (`T.bg` sets the root screen canvas color).
   const T = useTheme();
+
   // Read hardware safe-area insets (top, bottom, left, right).
   const insets = useSafeAreaInsets();
+
   // Check whether an outer `Screen` wrapper already applied horizontal safe-area insets.
   const parentHandlesSides = useScreenSideInsetsHandled();
+
   // Apply left/right insets only if neither disabled via `noSideInset` nor already handled by a parent `Screen`.
   const handleSides = !noSideInset && !parentHandlesSides;
+
   // Flatten caller `style` (when non-scrolling) so any explicit `paddingLeft`/`paddingRight` can be added to the safe-area inset.
   const rootStyle = scroll ? undefined : StyleSheet.flatten(style);
+
   // Extract caller-specified left padding (falling back to `paddingHorizontal` or `padding` or `0`).
   const leftPadding = rootStyle?.paddingLeft ?? rootStyle?.paddingHorizontal ?? rootStyle?.padding ?? 0;
+
   // Extract caller-specified right padding (falling back to `paddingHorizontal` or `padding` or `0`).
   const rightPadding = rootStyle?.paddingRight ?? rootStyle?.paddingHorizontal ?? rootStyle?.padding ?? 0;
+
   // Build horizontal safe-area padding object when landscape/cutout side insets are present.
   const sidePadding = handleSides && (insets.left > 0 || insets.right > 0)
     ? {
@@ -98,6 +120,7 @@ export function Screen({
         paddingRight: insets.right + (typeof rightPadding === 'number' ? rightPadding : 0),
       }
     : undefined;
+
   // Compute bottom safe-area padding (0 when `noBottomInset` is true, otherwise at least 8px or `insets.bottom`).
   const bottomPad = noBottomInset ? 0 : Math.max(insets.bottom, 8);
 

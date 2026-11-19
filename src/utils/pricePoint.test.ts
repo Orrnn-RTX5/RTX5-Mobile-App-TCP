@@ -17,8 +17,10 @@
 
 // Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Import the built-in Node test runner function.
 import test from 'node:test';
+
 // Import the point size derivation, resolution, and formatting functions under test.
 import { derivePointFromDigits, formatPointSize, resolveTradePositionPointValue } from './pricePoint';
 
@@ -27,6 +29,7 @@ test('point size follows broker quote precision, including zero and fine digits'
   for (const [digits, point] of [[0, 1], [2, 0.01], [3, 0.001], [5, 0.00001], [12, 1e-12]]) {
     assert.equal(derivePointFromDigits(digits), point);
   }
+
   for (const digits of [-1, 2.5, 13, NaN, Infinity, undefined]) {
     assert.equal(derivePointFromDigits(digits), undefined);
   }

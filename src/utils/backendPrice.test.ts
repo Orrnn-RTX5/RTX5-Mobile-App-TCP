@@ -27,6 +27,7 @@ test('one integer digit, including zero, uses four rounded decimal places', () =
     ['  1.12345678901234567890  ', '1.1235'], ['.5', '0.5000'],
     [1.234567891e-9, '0.0000'], ['1.20e-9', '0.0000'],
   ];
+
   for (const [value, expected] of cases) assert.equal(formatBackendPrice(value), expected);
 });
 
@@ -37,6 +38,7 @@ test('three and four integer digits use two rounded decimal places', () => {
     [4122.237, '4122.24'], [100, '100.00'], [1000, '1000.00'],
     [-1234.567, '-1234.57'], ['158.23000', '158.23'], ['00123.456', '123.46'],
   ];
+
   for (const [value, expected] of cases) assert.equal(formatBackendPrice(value), expected);
 });
 
@@ -48,6 +50,7 @@ test('two and five or more integer digits use two decimals without floating-poin
     [123456.7890123, '123456.79'], ['  58.87100  ', '58.87'],
     ['42', '42.00'], ['82669.50000', '82669.50'], ['1.20e5', '120000.00'],
   ];
+
   for (const [value, expected] of cases) assert.equal(formatBackendPrice(value), expected);
   assert.equal(formatBackendPrice(1.23456789e21), '1234567890000000000000.00');
   for (const price of [Number.MAX_VALUE, 1e21]) {
@@ -90,6 +93,7 @@ test('Android WebView labels use the same value-based rounding and trailing zero
     '1.1', '100.1', '  42  ', '0x10', '', null, undefined, NaN, Infinity]) {
     assert.equal(formatWebViewPrice(value), formatBackendPrice(value));
   }
+
   assert.equal(formatWebViewPrice(1.1), '1.1000');
   assert.equal(formatWebViewPrice(100.1), '100.10');
 });

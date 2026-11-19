@@ -19,12 +19,14 @@ import {
   getActiveBrokerSessionIdentity,
   updateActiveBrokerSessionCredentials,
 } from '../state/activeBrokerSession.ts';
+
 // Import the credential scope key helper under test.
 import { getActiveBrokerCredentialScopeKey } from './authenticatedQueryScope.ts';
 
 test('market-data credential scope rotates while the account cache namespace stays stable', () => {
   // Start from a clean active-session state.
   __resetActiveBrokerSessionForTests();
+
   // Activate a broker session with initial credentials (`access-1` / `refresh-1`).
   const capture = activateBrokerSession(
     beginActiveBrokerSessionTransition(),
@@ -44,6 +46,7 @@ test('market-data credential scope rotates while the account cache namespace sta
       expiresAt: '2099-01-01T00:00:00.000Z',
     },
   );
+
   // Record the initial cacheNamespace and credential scope key before token rotation.
   const cacheNamespace = capture.session.cacheNamespace;
   const before = getActiveBrokerCredentialScopeKey();

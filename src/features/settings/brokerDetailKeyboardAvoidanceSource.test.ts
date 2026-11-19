@@ -10,6 +10,7 @@ const sourceBetween = (source: string, startMarker: string, endMarker: string) =
   assert.notEqual(start, -1, `Missing source marker: ${startMarker}`);
   const end = source.indexOf(endMarker, start + startMarker.length);
   assert.notEqual(end, -1, `Missing source marker: ${endMarker}`);
+
   return source.slice(start, end);
 };
 
@@ -21,16 +22,19 @@ test('broker detail uses native iOS focus insets while preserving Android resize
     'const scrollLoginActionsAboveKeyboard',
     'const handleLoginInputFocus',
   );
+
   const focusSource = sourceBetween(
     source,
     'const handleLoginInputFocus',
     'const handleLoginInputBlur',
   );
+
   const layoutSource = sourceBetween(
     source,
     'const handleLoginScrollLayout',
     'useEffect(() => {',
   );
+
   const keyboardEffectStart = source.indexOf('useEffect(() => {', source.indexOf('const handleLoginScrollLayout'));
   assert.notEqual(keyboardEffectStart, -1, 'Missing keyboard subscription effect');
   const keyboardEffectEnd = source.indexOf('useEffect(() => {', keyboardEffectStart + 1);
@@ -52,6 +56,7 @@ test('broker detail uses native iOS focus insets while preserving Android resize
     keyboardEffectSource,
     /loginInputFocusedRef\.current[\s\S]*scrollLoginActionsAboveKeyboard\(40\);/,
   );
+
   assert.match(source, /enabled=\{Platform\.OS !== 'ios'\}/);
   assert.match(source, /behavior=\{Platform\.OS === 'ios' \? undefined : 'height'\}/);
   assert.doesNotMatch(source, /behavior=\{Platform\.OS === 'ios' \? 'padding'/);

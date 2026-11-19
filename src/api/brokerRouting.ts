@@ -44,40 +44,58 @@ export const BROKER_BACKEND_DOMAIN_UNAVAILABLE_MESSAGE =
 export type BrokerServiceDiscovery = {
   // Optional tag indicating whether the record came from 'rich' or 'v2_raw' directory parsing
   directory_source?: 'rich' | 'v2_raw' | null;
+
   // Optional numeric or string row identifier
   id?: string | number | null;
+
   // Broker tenant identifier
   broker_id?: string | null;
+
   // Whether the broker row is enabled
   enabled?: boolean | null;
+
   // Whether the broker row is active
   active?: boolean | null;
+
   // Optional status string (e.g., 'active', 'disabled', 'suspended')
   status?: string | null;
+
   // Whether the broker's platform license is active
   license_active?: boolean | null;
+
   // Alternate boolean license flag
   licensed?: boolean | null;
+
   // Version stamp for the broker's configuration
   config_version?: string | number | null;
+
   // Schema version stamp for the directory payload
   schema_version?: string | number | null;
+
   // Approved services domain authority (e.g., 'services.alpha-broker.com')
   services_domain?: string | null;
+
   // Explicit REST API base URL
   market_api_url?: string | null;
+
   // Primary HTTPS URL for quote feed health status
   feed_status_https_url?: string | null;
+
   // Alias for quote feed health status URL
   feed_status_url?: string | null;
+
   // Alias for quote feed WebSocket URL
   feed_ws_url?: string | null;
+
   // Primary WSS URL for the live quote feed (`wss://<host>/ws/feed`)
   feed_wss_url?: string | null;
+
   // Alias for authenticated trade WebSocket URL
   trade_ws_url?: string | null;
+
   // Primary WSS URL for the authenticated trade WebSocket (`wss://<host>/ws/v2`)
   trade_wss_url?: string | null;
+
   // Broker service root URL (`https://<host>`)
   server_url?: string | null;
 
@@ -106,18 +124,25 @@ export type BrokerServiceDiscovery = {
 export type ValidatedBrokerEndpointSet = Readonly<{
   // Exact broker tenant ID
   brokerId: string;
+
   // Validated REST API base URL (`https://<host>/api/v2`)
   apiBase: string;
+
   // Validated quote feed WebSocket URL (`wss://<host>/ws/feed`)
   feedWsBase: string;
+
   // Validated quote feed status URL (`https://<host>/ws/feed/status`)
   feedStatusUrl: string;
+
   // Validated trade WebSocket URL (`wss://<host>/ws/v2`)
   tradeWsBase?: string;
+
   // Lowercase host authority shared by all endpoints
   servicesDomain: string;
+
   // Normalized configuration version string
   configVersion: string;
+
   // Optional direct Binary TCP address (`IP:port`) for the local clientcore bridge
   tcpAddr?: string;
 }>;
@@ -160,11 +185,14 @@ type StrictUrlOptions = {
 
 // Regex matching dotted-quad IPv4 host strings
 const IPV4_PATTERN = /^(?:\d{1,3}\.){3}\d{1,3}$/;
+
 // Regex matching RFC 5737 TEST-NET-3 (`203.0.113.0/24`) placeholder IP addresses
 const BLOCKED_TEST_NET_BROKER_IP_PATTERN =
   /(?:^|[^0-9])203\.0\.113\.(?:25[0-5]|2[0-4]\d|1\d{2}|[1-9]?\d)(?:$|[^0-9])/;
+
 // Reserved non-public hostname suffixes that must never be accepted for cloud broker routing
 const RESERVED_HOST_SUFFIXES = ['.local', '.localhost', '.internal', '.invalid'] as const;
+
 // Known broker record fields inspected for blocked TEST-NET IP addresses
 const BROKER_ROUTING_ADDRESS_FIELDS = [
   'server',
@@ -203,6 +231,7 @@ export function containsBlockedTestNetBrokerIp(value: unknown): boolean {
     if (typeof candidate === 'string') {
       return BLOCKED_TEST_NET_BROKER_IP_PATTERN.test(candidate);
     }
+
     if (!candidate || typeof candidate !== 'object') return false;
     if (visited.has(candidate)) return false;
     visited.add(candidate);
@@ -210,6 +239,7 @@ export function containsBlockedTestNetBrokerIp(value: unknown): boolean {
     if (Array.isArray(candidate)) {
       return candidate.some(visitDomainMap);
     }
+
     return Object.values(candidate as Record<string, unknown>).some(visitDomainMap);
   };
 
@@ -223,6 +253,7 @@ export function containsBlockedTestNetBrokerIp(value: unknown): boolean {
 // Internal helper: returns true if `hostname` is a valid IPv4 literal (0-255 octets)
 const isIpv4Host = (hostname: string): boolean => {
   if (!IPV4_PATTERN.test(hostname)) return false;
+
   return hostname.split('.').every((part) => {
     const value = Number(part);
     return Number.isInteger(value) && value >= 0 && value <= 255;
@@ -238,6 +269,7 @@ const isIpLiteral = (hostname: string): boolean => {
 // Internal helper: returns true if `hostname` is a local loopback or Android emulator bridge host
 const isLoopbackBridgeHost = (hostname: string): boolean => {
   const normalized = hostname.trim().replace(/^\[|\]$/g, '').toLowerCase();
+
   return (
     normalized === '127.0.0.1' ||
     normalized === 'localhost' ||
@@ -254,6 +286,7 @@ const isApprovedPublicHostname = (hostname: string): boolean => {
   if (isIpLiteral(normalized) || !normalized.includes('.')) {
     return false;
   }
+
   return !RESERVED_HOST_SUFFIXES.some((suffix) => normalized.endsWith(suffix));
 };
 
@@ -267,6 +300,7 @@ const isMatchingServiceProtocol = (
   if (!isLoopbackBridgeHost(hostname)) return false;
   if (expectedProtocol === 'https:' && actualProtocol === 'http:') return true;
   if (expectedProtocol === 'wss:' && actualProtocol === 'ws:') return true;
+
   return false;
 };
 
@@ -293,6 +327,7 @@ const normalizeStrictServiceUrl = (
     }
 
     const pathname = url.pathname === '/' ? '' : trimTrailingSlash(url.pathname);
+
     return `${url.protocol}//${url.host}${pathname}${options.allowQuery ? url.search : ''}`;
   } catch {
     return '';
@@ -324,9 +359,11 @@ export function ensureBrokerRestApiBase(serverUrl?: string | null): string {
     if (!pathname) {
       return `${url.protocol}//${url.host}/api/v2`;
     }
+
     if (API_VERSION_PATH_PATTERN.test(pathname)) {
       return normalized;
     }
+
     // Non-version paths are left exact; callers must not invent segments.
     return normalized;
   } catch {
@@ -348,9 +385,11 @@ export function toBrokerServiceRoot(serverUrl?: string | null): string {
     if (!pathname) {
       return `${url.protocol}//${url.host}`;
     }
+
     if (API_VERSION_PATH_PATTERN.test(pathname)) {
       return `${url.protocol}//${url.host}`;
     }
+
     return normalized;
   } catch {
     return '';
@@ -379,6 +418,7 @@ export function deriveBrokerTradeWsBase(serverUrl?: string | null): string {
 type ApprovedServiceAuthority = {
   // Lowercase `host` (including port if specified)
   authority: string;
+
   // Lowercase `hostname` (without port)
   hostname: string;
 };
@@ -402,6 +442,7 @@ const parseApprovedServicesDomain = (value: string | undefined | null): Approved
     ) {
       return null;
     }
+
     return {
       authority: url.host.toLowerCase(),
       hostname: url.hostname.toLowerCase(),
@@ -425,6 +466,7 @@ const resolveExplicitEndpoint = (
   const presentValues = values
     .map((value) => String(value ?? '').trim())
     .filter(Boolean);
+
   if (presentValues.length === 0) {
     return { value: '', conflict: false, present: false };
   }
@@ -433,7 +475,9 @@ const resolveExplicitEndpoint = (
   if (normalized.some((value) => !value)) {
     return { value: '', conflict: false, present: true };
   }
+
   const unique = Array.from(new Set(normalized));
+
   return {
     value: unique.length === 1 ? unique[0] : '',
     conflict: unique.length > 1,
@@ -472,7 +516,9 @@ const resolveCompatibleRawV2Endpoint = (
   const compatible = values
     .map((value) => normalizeStrictServiceUrl(value, protocol))
     .filter((value) => value && endpointHostMatches(value, approved));
+
   const unique = Array.from(new Set(compatible));
+
   return {
     value: unique.length === 1 ? unique[0] : '',
     conflict: unique.length > 1,
@@ -491,15 +537,18 @@ const resolveRawV2BrokerEndpointSet = (
   if (!brokerId) {
     return resolutionError('missing_broker_id', 'Broker record is missing broker_id.');
   }
+
   if (Object.prototype.hasOwnProperty.call(record, 'enabled') && record.enabled !== true) {
     if (record.enabled === false) {
       return resolutionError('disabled', `Broker "${brokerId}" is disabled.`);
     }
+
     return resolutionError(
       'missing_enabled_approval',
       `Broker "${brokerId}" is missing an explicit enabled approval.`,
     );
   }
+
   const brokerStatus = String(record.status ?? '').trim().toLowerCase();
   if (
     (Object.prototype.hasOwnProperty.call(record, 'active') && record.active !== true) ||
@@ -507,6 +556,7 @@ const resolveRawV2BrokerEndpointSet = (
   ) {
     return resolutionError('inactive', `Broker "${brokerId}" is inactive.`);
   }
+
   if (record.license_active === false || record.licensed === false) {
     return resolutionError('unlicensed', `Broker "${brokerId}" is not licensed for mobile routing.`);
   }
@@ -525,6 +575,7 @@ const resolveRawV2BrokerEndpointSet = (
     authority: parsedServiceRoot.host.toLowerCase(),
     hostname: parsedServiceRoot.hostname.toLowerCase(),
   };
+
   const explicitFeedCandidates = [record.feed_wss_url, record.feed_ws_url, record.feed_url]
     .filter((value) => Boolean(String(value ?? '').trim()));
   const feed = resolveCompatibleRawV2Endpoint(
@@ -534,16 +585,19 @@ const resolveRawV2BrokerEndpointSet = (
     'wss:',
     approved,
   );
+
   const status = resolveCompatibleRawV2Endpoint(
     [record.feed_status_https_url, record.feed_status_url],
     'https:',
     approved,
   );
+
   const trade = resolveCompatibleRawV2Endpoint(
     [record.trade_wss_url, record.trade_ws_url],
     'wss:',
     approved,
   );
+
   const hasExplicitTradeEndpoint = [record.trade_wss_url, record.trade_ws_url]
     .some((value) => Boolean(String(value ?? '').trim()));
 
@@ -553,18 +607,21 @@ const resolveRawV2BrokerEndpointSet = (
       `Broker "${brokerId}" exposes conflicting compatible endpoint aliases.`,
     );
   }
+
   if (!feed.value) {
     return resolutionError(
       'invalid_feed_endpoint',
       `Broker "${brokerId}" has no compatible exact WSS feed endpoint.`,
     );
   }
+
   if (!status.value) {
     return resolutionError(
       'invalid_status_endpoint',
       `Broker "${brokerId}" has no compatible exact HTTPS feed status endpoint.`,
     );
   }
+
   if (hasExplicitTradeEndpoint && !trade.value) {
     return resolutionError(
       'invalid_trade_endpoint',
@@ -621,6 +678,7 @@ export function resolveBrokerEndpointSet(record: BrokerServiceDiscovery): Broker
       'Broker record contains a blocked TEST-NET placeholder endpoint.',
     );
   }
+
   if (record.directory_source === 'v2_raw') {
     return resolveRawV2BrokerEndpointSet(record);
   }
@@ -629,6 +687,7 @@ export function resolveBrokerEndpointSet(record: BrokerServiceDiscovery): Broker
   if (!brokerId) {
     return resolutionError('missing_broker_id', 'Broker record is missing broker_id.');
   }
+
   if (record.enabled !== true) {
     if (record.enabled !== false) {
       return resolutionError(
@@ -636,8 +695,10 @@ export function resolveBrokerEndpointSet(record: BrokerServiceDiscovery): Broker
         `Broker "${brokerId}" is missing an explicit enabled approval.`,
       );
     }
+
     return resolutionError('disabled', `Broker "${brokerId}" is disabled.`);
   }
+
   const brokerStatus = String(record.status ?? '').trim().toLowerCase();
   if (record.active !== true) {
     if (record.active !== false) {
@@ -646,14 +707,18 @@ export function resolveBrokerEndpointSet(record: BrokerServiceDiscovery): Broker
         `Broker "${brokerId}" is missing an explicit active approval.`,
       );
     }
+
     return resolutionError('inactive', `Broker "${brokerId}" is inactive.`);
   }
+
   if (['disabled', 'inactive', 'suspended', 'revoked', 'deleted'].includes(brokerStatus)) {
     return resolutionError('inactive', `Broker "${brokerId}" is inactive.`);
   }
+
   if (record.license_active === false || record.licensed === false) {
     return resolutionError('unlicensed', `Broker "${brokerId}" is not licensed for mobile routing.`);
   }
+
   if (record.license_active !== true && record.licensed !== true) {
     return resolutionError(
       'missing_license_approval',
@@ -673,6 +738,7 @@ export function resolveBrokerEndpointSet(record: BrokerServiceDiscovery): Broker
   if (!rawServicesDomain) {
     return resolutionError('missing_services_domain', `Broker "${brokerId}" is missing services_domain.`);
   }
+
   const approvedDomain = parseApprovedServicesDomain(rawServicesDomain);
   if (!approvedDomain) {
     return resolutionError('invalid_services_domain', `Broker "${brokerId}" has an invalid services_domain.`);
@@ -684,6 +750,7 @@ export function resolveBrokerEndpointSet(record: BrokerServiceDiscovery): Broker
     [record.feed_status_https_url, record.feed_status_url],
     'https:',
   );
+
   const trade = resolveExplicitEndpoint([record.trade_wss_url, record.trade_ws_url], 'wss:');
 
   if (!api.present || !feed.present || !status.present) {
@@ -692,25 +759,31 @@ export function resolveBrokerEndpointSet(record: BrokerServiceDiscovery): Broker
       `Broker "${brokerId}" does not expose the required rich direct-endpoint set.`,
     );
   }
+
   if (api.conflict || feed.conflict || status.conflict || trade.conflict) {
     return resolutionError(
       'conflicting_endpoint_fields',
       `Broker "${brokerId}" exposes conflicting endpoint aliases.`,
     );
   }
+
   if (!api.value) {
     return resolutionError('invalid_api_endpoint', `Broker "${brokerId}" has an invalid HTTPS API endpoint.`);
   }
+
   const restApiBase = ensureBrokerRestApiBase(api.value);
   if (!restApiBase) {
     return resolutionError('invalid_api_endpoint', `Broker "${brokerId}" has an invalid HTTPS API endpoint.`);
   }
+
   if (!feed.value) {
     return resolutionError('invalid_feed_endpoint', `Broker "${brokerId}" has an invalid WSS feed endpoint.`);
   }
+
   if (!status.value) {
     return resolutionError('invalid_status_endpoint', `Broker "${brokerId}" has an invalid HTTPS feed status endpoint.`);
   }
+
   if (trade.present && !trade.value) {
     return resolutionError('invalid_trade_endpoint', `Broker "${brokerId}" has an invalid WSS trade endpoint.`);
   }
@@ -718,6 +791,7 @@ export function resolveBrokerEndpointSet(record: BrokerServiceDiscovery): Broker
   const derivedTradeWsBase = !trade.present && isBrokerServerUrlForApiBase(record.server_url, restApiBase)
     ? deriveBrokerTradeWsBase(record.server_url)
     : '';
+
   const tradeWsBase = trade.value || derivedTradeWsBase;
 
   const endpoints = [restApiBase, feed.value, status.value, ...(tradeWsBase ? [tradeWsBase] : [])];
@@ -766,6 +840,7 @@ export function revalidateBrokerSessionEndpointSet(
   input: BrokerSessionEndpointSetInput,
 ): BrokerEndpointResolution {
   const tradeWsBase = input.tradeWsBase || deriveBrokerTradeWsBase(input.apiBase);
+
   return resolveBrokerEndpointSet({
     broker_id: input.brokerId,
     enabled: true,
@@ -854,6 +929,7 @@ export function isBrokerServiceBaseUrl(serverUrl?: string | null): boolean {
 // Builds a user-facing error message when a broker's endpoints are invalid or unapproved
 export function getBrokerBackendDomainUnavailableMessage(brokerId?: string | null): string {
   const normalizedBrokerId = String(brokerId ?? '').trim();
+
   return normalizedBrokerId
     ? `Broker endpoints are missing, invalid, or not approved for broker "${normalizedBrokerId}".`
     : BROKER_BACKEND_DOMAIN_UNAVAILABLE_MESSAGE;
@@ -907,10 +983,12 @@ export function buildApiUrl(endpoint: string, apiBaseUrl: string): string {
     ) {
       throw new Error('Absolute API endpoint is outside the active broker API base.');
     }
+
     return normalizedEndpoint;
   }
 
   const normalizedEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+
   return `${normalizedBase}${normalizedEndpoint}`;
 }
 
@@ -930,6 +1008,7 @@ export function buildVersionedBrokerApiUrl(
   if (!serviceRoot) {
     throw new Error('API base URL is missing or invalid.');
   }
+
   return buildApiUrl(endpoint, `${serviceRoot}/api/${version}`);
 }
 

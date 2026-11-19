@@ -29,6 +29,7 @@ export class CandleMemoryCache {
     }
 
     entry.updatedAt = this.nextUpdatedAt();
+
     return entry.candles.map((candle) => ({ ...candle }));
   }
 
@@ -40,7 +41,9 @@ export class CandleMemoryCache {
       candles: safeCandles,
       updatedAt: this.nextUpdatedAt(),
     });
+
     this.trim();
+
     return safeCandles;
   }
 

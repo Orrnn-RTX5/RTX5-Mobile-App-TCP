@@ -45,10 +45,12 @@ test('the last server update stays fixed when client receipt time advances', () 
     feedTickAt: serverTime, timestamp: serverTime,
     receivedAt: serverTime + 500,
   }, 1);
+
   const next = applyLiveQuoteTickToSnapshot('EURUSD', first, {
     symbol: 'EURUSD', bid: 1.2, ask: 1.2001,
     timestamp: serverTime + 120_000, receivedAt: serverTime + 120_000,
   }, 2);
+
   assert.equal(formatQuoteUpdatedTime([next]), '07:00:45');
   assert.equal(next?.lastReceivedAt, serverTime + 120_000);
 });
@@ -59,6 +61,7 @@ test('missing server timestamps never display the client clock as broker time', 
     symbol: 'EURUSD', bid: 1.1, ask: 1.1001,
     timestamp: serverTime, receivedAt: serverTime,
   }, 1);
+
   assert.equal(localOnly?.feedTickAt, undefined);
   assert.equal(formatQuoteUpdatedTime([localOnly]), '--');
   assert.equal(formatQuoteUpdatedTime([]), '--');
@@ -70,6 +73,7 @@ test('missing server timestamps never display the client clock as broker time', 
 // changes.
 test('broker switching and hidden screens retain no independent device clock', () => {
   const source = readFileSync(resolve(process.cwd(), 'src/features/quotes/QuotesScreen.tsx'), 'utf8');
+
   // Cut out the clock component's code (up to the speed counter component).
   const start = source.indexOf('function BrokerQuoteUpdatedTime(');
   const end = source.indexOf('function TickCounter(', start);

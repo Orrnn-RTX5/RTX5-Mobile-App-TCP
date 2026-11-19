@@ -107,28 +107,40 @@ type ServerHealthVerdict = 'unknown' | FeedServerVerdict;
 export type FeedHealthState = Readonly<{
   // Bound session identity, or `null` when no session is bound.
   identity: FeedHealthIdentity | null;
+
   // Current high-level health status.
   status: FeedHealthStatus;
+
   // Current granular reason category.
   reasonCategory: FeedHealthReasonCategory;
+
   // Whether the session has a valid quote WebSocket URL configured.
   transportConfigured: boolean;
+
   // Whether session credentials are approved.
   credentialApproved: boolean;
+
   // Custom staleness thresholds, or `null` when using the default 8 s window.
   thresholds: FeedHealthThresholds | null;
+
   // Schedule phase (`'unknown'`, `'open'`, or `'scheduled_closed'`).
   marketSchedule: FeedMarketSchedule;
+
   // Latest diagnostic verdict from `/ws/feed/status` (`'unknown'` until probed).
   serverVerdict: ServerHealthVerdict;
+
   /** True after a socket close until the next accepted websocket tick. */
   transportInterrupted: boolean;
+
   // Epoch timestamp (ms) when the last `/ws/feed/status` reading was observed.
   lastServerStatusAt?: number;
+
   // Epoch timestamp (ms) when the last websocket tick (even if marked stale/degraded) arrived.
   lastLocalTickAt?: number;
+
   // Epoch timestamp (ms) when the last acceptable (non-stale, non-degraded) websocket tick arrived.
   lastSuccessAt?: number;
+
   // Whether the latest websocket tick was acceptable (`stale !== true && degraded !== true`).
   localTickAcceptable: boolean;
 }>;
@@ -153,6 +165,7 @@ export type FeedHealthEvent =
       identity: FeedHealthIdentity;
       transportConfigured: boolean;
       credentialApproved: boolean;
+
       /** undefined preserves an existing same-session policy; null clears it. */
       thresholds?: FeedHealthThresholds | null;
     }
@@ -201,6 +214,7 @@ const normalizeIdentity = (identity: FeedHealthIdentity): FeedHealthIdentity => 
 // Returns `true` when `identity` has non-empty `brokerId` and `accountLogin` plus a positive safe integer `sessionEpoch`.
 export const isValidFeedHealthIdentity = (identity: FeedHealthIdentity): boolean => {
   const normalized = normalizeIdentity(identity);
+
   return Boolean(
     normalized.brokerId &&
     normalized.accountLogin &&
@@ -218,6 +232,7 @@ export const sameFeedHealthIdentity = (
   if (!left || !right) return false;
   const normalizedLeft = normalizeIdentity(left);
   const normalizedRight = normalizeIdentity(right);
+
   return normalizedLeft.brokerId === normalizedRight.brokerId &&
     normalizedLeft.accountLogin === normalizedRight.accountLogin &&
     normalizedLeft.sessionEpoch === normalizedRight.sessionEpoch;
@@ -238,6 +253,7 @@ const normalizeThresholds = (
   ) {
     return null;
   }
+
   return Object.freeze({ localTickStaleAfterMs, serverStatusStaleAfterMs });
 };
 
@@ -274,6 +290,7 @@ const evaluateBoundHealth = (state: FeedHealthState, now: number): FeedHealthSta
   if (!state.identity || !state.transportConfigured) {
     return withStatus(state, 'disabled_unconfigured', 'session_unconfigured');
   }
+
   // Unapproved credentials -> `'auth_failed'`.
   if (!state.credentialApproved) {
     return withStatus(state, 'auth_failed', 'credentials_unavailable');
@@ -296,23 +313,28 @@ const evaluateBoundHealth = (state: FeedHealthState, now: number): FeedHealthSta
   if (state.serverVerdict === 'down' && serverVerdictIsCurrent) {
     return withStatus(state, 'provider_down', 'provider_connectivity');
   }
+
   // If the socket closed and has not yet delivered a new tick, report `'reconnecting'`.
   if (state.transportInterrupted) {
     return withStatus(state, 'reconnecting', 'transport_interrupted');
   }
+
   // If ticks arrived previously in this session but have now aged out (or were flagged stale/degraded), report `'stale_or_degraded'`.
   if (state.lastLocalTickAt) {
     // Ticks arrived before but stopped (or were marked stale by the hub).
     return withStatus(state, 'stale_or_degraded', 'local_tick_stale');
   }
+
   // If no ticks have arrived and `/ws/feed/status` reported `'degraded'`, surface `'stale_or_degraded'`.
   if (state.serverVerdict === 'degraded') {
     return withStatus(state, 'stale_or_degraded', 'server_degraded');
   }
+
   // If `/ws/feed/status` is `'healthy'` (or `'unknown'`) while waiting for the first tick, stay in `'connecting'`.
   if (state.serverVerdict === 'healthy') {
     return withStatus(state, 'connecting', 'awaiting_live_tick');
   }
+
   return withStatus(state, 'connecting', 'awaiting_live_tick');
 };
 
@@ -329,10 +351,12 @@ const bindSession = (
   // Normalize identity and check if we are re-binding the exact same session.
   const identity = normalizeIdentity(event.identity);
   const sameSession = sameFeedHealthIdentity(state.identity, identity);
+
   // Preserve existing thresholds when re-binding the same session with `thresholds: undefined`.
   const thresholds = event.thresholds === undefined && sameSession
     ? state.thresholds
     : normalizeThresholds(event.thresholds);
+
   // Build the base state (preserving tick/status history if `sameSession` is true, else starting fresh).
   const base: FeedHealthState = sameSession
     ? Object.freeze({
@@ -368,10 +392,12 @@ const serverStatusState = (
   if (!observedAt) {
     return state;
   }
+
   const verdict: ServerHealthVerdict =
     health.verdict === 'healthy' || health.verdict === 'degraded' || health.verdict === 'down'
       ? health.verdict
       : 'unknown';
+
   return evaluateBoundHealth(
     Object.freeze({ ...state, serverVerdict: verdict, lastServerStatusAt: observedAt }),
     observedAt,
@@ -387,12 +413,14 @@ export const reduceFeedHealth = (
   if (event.type === 'BIND_SESSION') {
     return bindSession(state, event);
   }
+
   // Handle session unbinding (logout / clear).
   if (event.type === 'UNBIND_SESSION') {
     return event.reasonCategory
       ? Object.freeze({ ...initialFeedHealthState, reasonCategory: event.reasonCategory })
       : initialFeedHealthState;
   }
+
   // Ignore all other events if no session is bound or if `event.identity` does not match `state.identity`.
   if (!state.identity || !sameFeedHealthIdentity(state.identity, event.identity)) {
     return state;
@@ -411,8 +439,10 @@ export const reduceFeedHealth = (
       if (!receivedAt || !validPrices || event.transport !== 'websocket') {
         return state;
       }
+
       // A tick is acceptable only when neither `stale` nor `degraded` is `true`.
       const localTickAcceptable = event.stale !== true && event.degraded !== true;
+
       return evaluateBoundHealth(Object.freeze({
         ...state,
         lastLocalTickAt: receivedAt,
@@ -506,6 +536,7 @@ export const feedHealthAllowsPriceActions = (
   ) {
     return false;
   }
+
   const evaluatedAt = finiteTimestamp(now);
   return Boolean(evaluatedAt && hasFreshAcceptableTick(state, evaluatedAt));
 };

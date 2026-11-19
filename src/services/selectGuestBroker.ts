@@ -18,49 +18,65 @@
 
 // Validated broker directory server record type.
 import type { ValidatedBrokerServer } from '../api/broker';
+
 // Broker directory lookup and binary TCP target switcher.
 import { getBrokerDirectoryForBroker, switchTcpBroker } from '../api/broker';
+
 // Public broker context validator and setter.
 import { createPublicBrokerContext, setPublicBrokerContext } from '../state/publicBrokerContext';
+
 // Persisted user preferences store.
 import { useUserPreferences } from '../state/userPreferences';
+
 // Active broker session reader used to check whether an authenticated session is currently active.
 import { captureActiveBrokerSession } from '../state/activeBrokerSession';
+
 // Monotonic counter ensuring only the latest broker selection attempt can commit.
 let selection = 0;
+
 // Looks up `brokerId` in the broker directory and selects it if no newer selection or caller cancellation occurred.
 export async function selectGuestBrokerById(brokerId: string, isCurrent: () => boolean = () => true) {
   // Increment and capture the sequence number for this selection attempt.
   const attempt = ++selection;
+
   // Fetch the directory entry for `brokerId`.
   const directory = await getBrokerDirectoryForBroker(brokerId);
+
   // Return `false` if a newer selection started while awaiting the directory or if the caller cancelled (`!isCurrent()`).
   if (attempt !== selection || !isCurrent()) return false;
+
   // Locate the matching broker record in `selectableServers`; throw if no longer supported.
   const record = directory.selectableServers.find(row => row.broker_id === brokerId);
   if (!record) throw new Error('This broker is no longer supported by the current directory.');
+
   // Delegate to `selectGuestBroker(record)`.
   return selectGuestBroker(record);
 }
+
 // Validates `record`, switches the binary TCP target, updates `PublicBrokerContext`, and updates guest preferences when logged out.
 export async function selectGuestBroker(record: ValidatedBrokerServer) {
   // Validate `record` first so an invalid or cleartext broker configuration throws before replacing the current selection.
   createPublicBrokerContext(record); // validate before discarding the previous selection
+
   // Advance `selection` so any older in-flight `selectGuestBrokerById` call becomes stale.
   ++selection;
+
   // Point the binary TCP client at the selected broker in the background.
   if (typeof switchTcpBroker === 'function') {
     void switchTcpBroker(record);
   }
+
   // Public selection cancels the previous auth form and its requests. Only a
   // successful, verified session commit may replace the authenticated account.
   setPublicBrokerContext(record);
+
   // If no user session is active in preferences or memory, reset guest quote symbols and persist the selected broker in UI preferences.
   const preferences = useUserPreferences.getState();
   if (!preferences.isLoggedIn && !captureActiveBrokerSession()) {
     preferences.setQuoteSymbols([]); preferences.setHasSetInitialSymbols(false);
     preferences.setBrokerConnection(record.broker_id, '', record.logo_url ?? '');
   }
+
   // Return `true` to indicate the broker selection succeeded.
   return true;
 }

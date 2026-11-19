@@ -27,6 +27,7 @@ test('user guide sections cover actual RTX5 mobile app surfaces in order', () =>
     'settings',
     'safety',
   ]);
+
   assert.equal(new Set(GUIDE_MANUAL_SECTIONS.map((section) => section.id)).size, GUIDE_MANUAL_SECTIONS.length);
   assert.equal(GUIDE_MANUAL_SECTIONS.every((section) => section.bullets.length >= 3), true);
 });

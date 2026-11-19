@@ -126,6 +126,7 @@ const BALANCE_KEYS = ['balance_amount', 'balance', 'Balance'] as const;
 const CREDIT_KEYS = ['credit_amount', 'credit', 'credit_bonus', 'bonus'] as const;
 const EQUITY_KEYS = ['equity_amount', 'equity', 'Equity'] as const;
 const MARGIN_KEYS = ['used_margin', 'margin_used', 'margin', 'marginUsed'] as const;
+
 const FREE_MARGIN_KEYS = [
   'free_margin_amount',
   'freeMargin',
@@ -133,6 +134,7 @@ const FREE_MARGIN_KEYS = [
   'margin_free',
   'margin_available',
 ] as const;
+
 const FLOATING_PNL_KEYS = [
   'floating_pnl',
   'floating',
@@ -141,6 +143,7 @@ const FLOATING_PNL_KEYS = [
   'unrealized_pl',
   'unrealizedPnL',
 ] as const;
+
 const MARGIN_LEVEL_KEYS = ['marginLevel', 'margin_level'] as const;
 
 // Combined list of all metric field names used to detect whether an object already contains direct metric fields.
@@ -221,6 +224,7 @@ export const extractAccountMetrics = (raw: unknown): Record<string, unknown> | n
         nextWrapper = candidate;
         break;
       }
+
       if (typeof candidate === 'string') {
         const parsedCandidate = tryParseJsonRecord(candidate);
         if (parsedCandidate) {
@@ -239,6 +243,7 @@ export const extractAccountMetrics = (raw: unknown): Record<string, unknown> | n
       } else {
         current = nextWrapper;
       }
+
       continue;
     }
 
@@ -278,19 +283,23 @@ const readFirstMetricValue = (
     if (num !== undefined) {
       let moneyCurrency: string | undefined;
       let moneyScale: number | undefined;
+
       // If the metric was sent as a structured money object `{ amount, currency, scale/digits }`, extract its currency and scale.
       if (isPlainRecord(rawVal)) {
         if (typeof rawVal.currency === 'string' && rawVal.currency.trim()) {
           moneyCurrency = rawVal.currency.trim().toUpperCase();
         }
+
         const scaleNum = readBackendNumber(rawVal.scale ?? rawVal.digits ?? rawVal.currency_digits);
         if (scaleNum !== undefined && Number.isInteger(scaleNum) && scaleNum >= 0 && scaleNum <= 18) {
           moneyScale = scaleNum;
         }
       }
+
       return { value: num, moneyCurrency, moneyScale };
     }
   }
+
   return { value: undefined };
 };
 
@@ -310,11 +319,14 @@ const parseBackendTimestampMs = (value: unknown): number | null => {
   if (value === null || value === undefined || value === '' || typeof value === 'boolean') {
     return null;
   }
+
   if (typeof value === 'number') {
     if (!Number.isFinite(value) || value <= 0) return null;
+
     // Values below 10^11 are Unix timestamps in seconds; convert them to milliseconds.
     return value < 1e11 ? value * 1000 : value;
   }
+
   if (typeof value === 'string') {
     const trimmed = value.trim();
     if (!trimmed) return null;
@@ -323,9 +335,12 @@ const parseBackendTimestampMs = (value: unknown): number | null => {
       if (numeric <= 0) return null;
       return numeric < 1e11 ? numeric * 1000 : numeric;
     }
+
     const parsed = Date.parse(trimmed);
+
     return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
   }
+
   return null;
 };
 
@@ -380,10 +395,12 @@ export const accountMetricsUnavailable = (
     if (parsedMs === null) {
       return true;
     }
+
     // Reject timestamps more than 5 seconds in the future.
     if (parsedMs > nowMs + 5000) {
       return true;
     }
+
     // Reject timestamps older than the caller's `maxAgeMs` threshold.
     if (Number.isFinite(maxAgeMs) && maxAgeMs >= 0 && nowMs - parsedMs > maxAgeMs) {
       return true;
@@ -471,6 +488,7 @@ export const normalizeAccountMetrics = (
     record.hasBackendMargin !== false &&
     marginField.value !== undefined &&
     marginField.value >= 0;
+
   const hasBackendFreeMargin =
     !unavailable && record.hasBackendFreeMargin !== false && freeMarginField.value !== undefined;
   const hasBackendFloatingPnL =
@@ -478,6 +496,7 @@ export const normalizeAccountMetrics = (
     record.hasBackendFloatingPnL !== false &&
     record.hasBackendUnrealizedPL !== false &&
     floatingField.value !== undefined;
+
   const hasBackendUnrealizedPL = hasBackendFloatingPnL;
   const hasBackendMarginLevel =
     !unavailable && record.hasBackendMarginLevel !== false && marginLevelField.value !== undefined;
@@ -528,6 +547,7 @@ export const normalizeAccountMetrics = (
     record.account_number ??
     record.accountNumber ??
     record.id;
+
   const login =
     rawLogin !== undefined && rawLogin !== null && String(rawLogin).trim() !== ''
       ? String(rawLogin).trim()
@@ -652,6 +672,7 @@ export const mergeAccountMetricsSnapshots = <T extends Record<string, any>>(
         incomingNormalized.currencyDigits !== null
           ? incomingNormalized.currencyDigits
           : (current.currencyDigits ?? resolveAccountCurrencyDigits(mergedCurrency));
+
       const mergedLeverage = incomingNormalized.leverage ?? current.leverage;
 
       return {
@@ -670,6 +691,7 @@ export const mergeAccountMetricsSnapshots = <T extends Record<string, any>>(
         // Older publication_token: reject incoming snapshot completely.
         return current as T & NormalizedAccountMetrics;
       }
+
       if (cmp === 0) {
         // Identical publication_token: only fill in missing profile metadata.
         const mergedCurrency = current.currency || incomingNormalized.currency;
@@ -677,7 +699,9 @@ export const mergeAccountMetricsSnapshots = <T extends Record<string, any>>(
           current.currencyDigits !== null && current.currencyDigits !== undefined
             ? current.currencyDigits
             : incomingNormalized.currencyDigits;
+
         const mergedLeverage = current.leverage ?? incomingNormalized.leverage;
+
         return {
           ...current,
           ...(mergedCurrency ? { currency: mergedCurrency } : {}),
@@ -694,6 +718,7 @@ export const mergeAccountMetricsSnapshots = <T extends Record<string, any>>(
     incomingNormalized.currencyDigits !== null
       ? incomingNormalized.currencyDigits
       : (current.currencyDigits ?? resolveAccountCurrencyDigits(mergedCurrency));
+
   const mergedLeverage = incomingNormalized.leverage ?? current.leverage;
 
   return {
@@ -718,6 +743,7 @@ export const resolveTradeAccountMetrics = (
   options?: { maxAgeMs?: number; nowMs?: number },
 ): TradeAccountMetrics => {
   const maxAgeMs = options?.maxAgeMs ?? Number.POSITIVE_INFINITY;
+
   // If no account payload is present or the snapshot is stale/unavailable, return all nulls for the UI.
   if (!account || accountMetricsUnavailable(account, { maxAgeMs, nowMs: options?.nowMs })) {
     return {

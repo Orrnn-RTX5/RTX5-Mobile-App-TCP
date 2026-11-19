@@ -21,10 +21,13 @@
 
 // Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Import readFileSync to inspect source code files on disk.
 import { readFileSync } from 'node:fs';
+
 // Import resolve to build absolute paths from the project root.
 import { resolve } from 'node:path';
+
 // Import the built-in Node test runner function.
 import test from 'node:test';
 
@@ -44,16 +47,19 @@ test('inactive root launch hosts keep only their lightweight wrapper mounted', (
     brokerDetailHost,
     /\{renderVisible \? \(\s*<BrokerDetailLaunchShell[\s\S]*?\) : null\}/,
   );
+
   // Verify RegisterLaunchHost renders `<RegisterHandoffPreview>` only when `renderVisible` is truthy.
   assert.match(
     registerHost,
     /\{renderVisible \? \(\s*<RegisterHandoffPreview[\s\S]*?\) : null\}/,
   );
+
   // Verify BrokersLaunchHost renders `<BrokersLaunchShell>` only when `renderVisible` is truthy.
   assert.match(
     brokersHost,
     /\{renderVisible \? \(\s*<BrokersLaunchShell[\s\S]*?\) : null\}/,
   );
+
   // Verify OrderTicketLaunchHost renders `<OrderTicketLaunchShell>` only when `snapshot.visible` is truthy.
   assert.match(
     orderTicketHost,

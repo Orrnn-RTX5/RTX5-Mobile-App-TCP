@@ -14,6 +14,7 @@
 
 // Import `memo` from React so we can shield the Settings screen from parent navigator re-renders.
 import { memo } from 'react';
+
 // Import the main SettingsScreen component that renders account cards and app configuration rows.
 import { SettingsScreen } from '../../src/features/settings/SettingsScreen';
 

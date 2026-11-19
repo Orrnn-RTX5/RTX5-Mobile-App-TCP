@@ -1,4 +1,5 @@
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
+
 /**
  * Settings Feature UI: QRCodeSheet
  * 
@@ -68,11 +69,13 @@ const makeStyles = (T: ThemeColors) => StyleSheet.create({
     borderTopRightRadius: 24,
     flexShrink: 1,
   },
+
   content: {
     padding: spacing.xl,
     paddingTop: 24,
     alignItems: 'center',
   },
+
   title: {
     textAlign: 'center',
     color: '#fff',
@@ -80,16 +83,19 @@ const makeStyles = (T: ThemeColors) => StyleSheet.create({
     fontWeight: '500',
     marginBottom: 32,
   },
+
   qrContainer: {
     marginBottom: 32,
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   qrWrapper: {
     padding: 16,
     backgroundColor: '#fff',
     borderRadius: 8,
   },
+
   descText: {
     color: '#A0AEC0', // Soft grey text
     fontSize: 14,

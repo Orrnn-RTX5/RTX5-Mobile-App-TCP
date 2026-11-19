@@ -10,18 +10,23 @@ import { clearSavedLoginPassword } from '../state/savedLoginCredentials';
 
 const accountsPath = 'src/features/settings/AccountsScreen.tsx';
 const alertsPath = 'src/features/chart/PriceAlertsScreen/PriceAlertsScreen.tsx';
+
 function source(path: string) {
   return ts.createSourceFile(path, readFileSync(resolve(process.cwd(), path), 'utf8'),
     ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 }
+
 function evaluate(code: string, scope: Record<string, unknown>) {
   const exports: Record<string, any> = {};
   const compiled = ts.transpileModule(`exports.handler = ${code};`, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.React },
   }).outputText;
+
   runInNewContext(compiled, { exports, ...scope });
+
   return exports.handler;
 }
+
 function handler(path: string, name: string, scope: Record<string, unknown>) {
   const file = source(path);
   let expression: ts.Expression | undefined;
@@ -29,13 +34,17 @@ function handler(path: string, name: string, scope: Record<string, unknown>) {
     if (ts.isFunctionDeclaration(node) && node.name?.text === name) {
       expression = node as unknown as ts.Expression;
     }
+
     if (ts.isVariableDeclaration(node) && node.name.getText(file) === name) {
       expression = node.initializer;
       if (expression && ts.isCallExpression(expression)) expression = expression.arguments[0];
     }
+
     ts.forEachChild(node, visit);
   };
+
   visit(file); assert.ok(expression, `missing ${name}`);
+
   return evaluate(expression.getText(file).replace(/^export\s+/, ''), scope);
 }
 
@@ -48,6 +57,7 @@ test('alert creation blocks malformed prices and sends the complete decimal valu
       setFormError: (value: string) => { error = value; },
       createAlert: (payload: any) => { requests.push(payload); },
     });
+
     submit();
     if (price === '1,25') { assert.equal(requests[0].price, 1.25); assert.equal(error, ''); }
     else { assert.equal(requests.length, 0); assert.ok(error.includes('valid price')); }
@@ -64,6 +74,7 @@ test('failed alert deletion shows feedback, releases pending state, and allows r
     setDeletingAlertIds: (value: Set<number>) => { displayed = value; },
     deleteAlert: (_id: number, value: any) => { callbacks = value; sends += 1; },
   });
+
   remove(17); remove(17); assert.equal(sends, 1); assert.ok(displayed.has(17));
   callbacks.onError(); callbacks.onSettled();
   assert.ok(error.includes('Failed to delete')); assert.equal(displayed.size, 0);
@@ -84,6 +95,7 @@ test('Accounts Back dismisses each popup before allowing screen navigation', () 
         hideAccountsActionSheet: () => calls.push('actions'),
       }) },
     });
+
     assert.equal(dismiss(), kind !== 'none');
     assert.deepEqual(calls, kind === 'none' ? [] : [kind]);
   }
@@ -101,6 +113,7 @@ test('clear password waits for both secure stores and reports failure without fa
       setSuccessMessage: () => calls.push('success'), t: (value: string) => value,
       Alert: { alert: () => calls.push('error') }, console: { error: () => {} }, redactAuthPayload: () => 'redacted',
     });
+
     const first = clear(); await clear(); await first;
     assert.deepEqual(calls, ['password', 'autofill', fail ? 'error' : 'success']);
     assert.equal(lock.current, false);
@@ -112,6 +125,7 @@ test('symbol bell navigates to real alerts with the selected symbol', () => {
   handler('src/features/quotes/SymbolDetailsScreen/SymbolDetailsScreen.tsx', 'handleOpenPriceAlerts', {
     symbol: 'EURUSD', router: { push: (value: any) => { request = value; } },
   })();
+
   assert.equal(request.pathname, '/chart/alerts'); assert.equal(request.params.symbol, 'EURUSD');
 });
 
@@ -127,6 +141,7 @@ test('forget password treats an unreadable autofill keychain as failure', async 
     t: (value: string) => value, Alert: { alert: () => calls.push('error') },
     console: { error: () => {} }, redactAuthPayload: () => 'redacted',
   });
+
   await clear(); assert.deepEqual(calls, ['error']);
 });
 
@@ -137,6 +152,7 @@ test('secure reader propagates errors when clearing passwords while retaining ex
     SecureStore: { getItemAsync: async () => { throw new Error('keychain locked'); } },
     console: { error: () => {} },
   });
+
   assert.ok(file.statements.length > 0);
   assert.equal(await storageRead('key'), null);
   await assert.rejects(storageRead('key', true), /keychain locked/);
@@ -148,6 +164,7 @@ test('secure password removal updates only its account metadata after successful
       { brokerId: 'A', login: '123', hasCredentials: true },
       { brokerId: 'B', login: '123', hasCredentials: true },
     ] };
+
     let finish!: () => void;
     const removed = new Promise<void>((resolve) => { finish = resolve; });
     const remove = handler('src/state/savedAccounts.ts', 'removeSavedAccountPassword', {
@@ -157,6 +174,7 @@ test('secure password removal updates only its account metadata after successful
       removeSecureItemAsync: async () => { await removed; if (fail) throw new Error('keychain failed'); },
       useSavedAccounts: { setState: (updater: any) => { state = updater(state); } },
     });
+
     const pending = remove('A', '123');
     assert.equal(state.accounts[0].hasCredentials, true);
     finish();
@@ -176,6 +194,7 @@ test('alert list distinguishes failed requests from empty results and offers ret
       }
     }
   });
+
   assert.ok(renderExpression);
   const flatten = (node: any): any[] => typeof node === 'object' && node !== null
     ? [node, ...(node.children ?? []).flat(Infinity).flatMap(flatten)] : [node];
@@ -185,6 +204,7 @@ test('alert list distinguishes failed requests from empty results and offers ret
     const scope: Record<string, any> = {
       React, styles: {}, T: { trading: { buy: { primary: '' }, sell: { primary: '' } } },
       screenBg: '', insets: { top: 0, bottom: 0 }, isDark: false,
+
       // A background refetch is in flight; the user has not pulled to refresh.
       t: (value: string) => value, alerts: [], sorted: [], isLoading: false, isError, isRefetching: true,
       isPullRefreshing: false, handlePullRefresh: () => {},
@@ -193,6 +213,7 @@ test('alert list distinguishes failed requests from empty results and offers ret
       setPrice: () => {}, setMessage: () => {},
       Platform: { OS: 'ios' }, Ionicons: 'Icon', ActivityIndicator: 'Loading',
     };
+
     for (const component of ['View', 'Text', 'TextInput', 'ScrollView', 'RefreshControl', 'Pressable', 'KeyboardAvoidingView']) scope[component] = component;
     const nodes = flatten(evaluate(`() => (${renderExpression.getText(file)})`, scope)());
     assert.equal(nodes.includes('No alerts set'), !isError);
@@ -203,6 +224,7 @@ test('alert list distinguishes failed requests from empty results and offers ret
       false,
       'the mount refetch and the 30s poll must not drop the pull spinner over the list',
     );
+
     if (isError) {
       const retry = nodes.find((node) => node?.type === 'Pressable' && flatten(node).includes('Retry'));
       assert.ok(retry); retry.props.onPress(); assert.equal(retries, 1);

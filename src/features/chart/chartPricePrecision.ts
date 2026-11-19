@@ -26,6 +26,7 @@ import {
 
 // Decimals used when nothing is known.
 const DEFAULT_CHART_DISPLAY_DECIMALS = 2;
+
 // Symbol details with 8 or more decimals, more than 2 above what the prices show, are treated as
 // too precise.
 const OVER_PRECISE_METADATA_DECIMALS = 8;
@@ -131,6 +132,7 @@ export const resolveChartDisplayDecimals = ({
     normalizeChartDisplayDecimals(instrumentDigits),
     inferredPriceDecimals,
   );
+
   if (instrumentDecimals !== undefined) {
     return instrumentDecimals;
   }
@@ -140,6 +142,7 @@ export const resolveChartDisplayDecimals = ({
     normalizeChartPriceStepDecimals(instrumentPoint),
     inferredPriceDecimals,
   );
+
   if (instrumentPointDecimals !== undefined) {
     return instrumentPointDecimals;
   }
@@ -149,6 +152,7 @@ export const resolveChartDisplayDecimals = ({
     normalizeChartPriceStepDecimals(instrumentTickSize),
     inferredPriceDecimals,
   );
+
   if (instrumentTickSizeDecimals !== undefined) {
     return instrumentTickSizeDecimals;
   }
@@ -159,6 +163,7 @@ export const resolveChartDisplayDecimals = ({
       normalizeChartDisplayDecimals(liveQuoteDigits),
       inferredPriceDecimals,
     );
+
     if (liveQuoteDecimals !== undefined) {
       return liveQuoteDecimals;
     }
@@ -169,6 +174,7 @@ export const resolveChartDisplayDecimals = ({
     normalizeChartPriceStepDecimals(liveQuotePoint),
     inferredPriceDecimals,
   );
+
   if (liveQuotePointDecimals !== undefined) {
     return liveQuotePointDecimals;
   }
@@ -178,6 +184,7 @@ export const resolveChartDisplayDecimals = ({
     normalizeChartPriceStepDecimals(liveQuoteTickSize),
     inferredPriceDecimals,
   );
+
   if (liveQuoteTickSizeDecimals !== undefined) {
     return liveQuoteTickSizeDecimals;
   }

@@ -64,6 +64,7 @@ import { normalizeSymbol } from '../../domain/symbols';
 export type ModifyPositionRequest = Readonly<{
   // Optional new Stop Loss price (`0` or `null` clears Stop Loss).
   price_sl?: number | null;
+
   // Optional new Take Profit price (`0` or `null` clears Take Profit).
   price_tp?: number | null;
 }>;
@@ -88,20 +89,28 @@ export type ModifyPositionRequest = Readonly<{
 export type ModifyPositionAckWire = Readonly<{
   // Ticket of the trade that was changed.
   ticket: number;
+
   // Symbol of that trade, for example "EURUSD".
   symbol: string;
+
   // A valid answer always says exactly "modified".
   status: 'modified';
+
   // When the change happened, in Unix time (SECONDS).
   time: number;
+
   // New Stop Loss (short name). null = removed.
   sl?: number | null;
+
   // New Stop Loss (standard name). null = removed.
   price_sl?: number | null;
+
   // New Take Profit (short name). null = removed.
   tp?: number | null;
+
   // New Take Profit (standard name). null = removed.
   price_tp?: number | null;
+
   /**
    * v3 optimistic-concurrency counter, passed through when present.
    * (A counter the server raises on every change of the trade; it is only
@@ -109,6 +118,7 @@ export type ModifyPositionAckWire = Readonly<{
    */
   // Optional state version string returned by the v3 gateway.
   state_version?: string;
+
 // End of `ModifyPositionAckWire`.
 }>;
 
@@ -120,22 +130,31 @@ export type ModifyPositionAckWire = Readonly<{
 export type KnownModifyPositionErrorCode =
   // The request was not valid.
   | 'INVALID_INPUT'
+
   // The login session is not valid any more.
   | 'UNAUTHORIZED'
+
   // The trade (or the account) was not found.
   | 'NOT_FOUND'
+
   // The market price is too old.
   | 'STALE_QUOTE'
+
   // Too many requests in a short time.
   | 'RATE_LIMITED'
+
   // The server could not save the change.
   | 'DATABASE_ERROR'
+
   // No fresh market price is available yet.
   | 'NO_FRESH_QUOTE'
+
   // The broker price feed is temporarily unavailable.
   | 'SOURCE_MISMATCH'
+
   // The trade changed while the request was processed.
   | 'POSITION_STATE_CHANGED'
+
   // SL/TP protection is temporarily unavailable.
   | 'TRIGGER_CAPTURE_UNAVAILABLE';
 
@@ -149,10 +168,13 @@ export type ModifyPositionErrorWire = Readonly<{
   // `(string & {})` is a TypeScript trick: it allows ANY text, while the
   // editor still suggests the known codes when you type.
   error: KnownModifyPositionErrorCode | (string & {});
+
   // A human-readable text that explains the error.
   message: string;
+
   // Any extra field the server adds in the future is allowed and kept.
   [futureField: string]: unknown;
+
 // End of `ModifyPositionErrorWire`.
 }>;
 
@@ -170,8 +192,10 @@ export type ReconciliablePosition<TExistingPosition> =
   TExistingPosition & Readonly<{
     // Numeric broker ticket of the open position.
     ticket: number;
+
     // Current Stop Loss price (`null` or `0` or omitted = none).
     price_sl?: number | null;
+
     // Current Take Profit price (`null` or `0` or omitted = none).
     price_tp?: number | null;
   }>;
@@ -215,6 +239,7 @@ const MAX_SUPPORTED_UNIX_SECONDS = 253_402_300_799;
 export class AmbiguousModifyPositionOutcomeError extends Error {
   // A fixed code text, so other code can recognise this kind of error.
   public readonly code = 'AMBIGUOUS_MODIFY_POSITION_OUTCOME';
+
   // The HTTP status of the answer that caused the error, when it is known.
   public readonly status?: number;
 
@@ -222,12 +247,16 @@ export class AmbiguousModifyPositionOutcomeError extends Error {
   constructor(message: string, status?: number) {
     // Let the normal `Error` class keep the message text.
     super(message);
+
     // The name shown in stack traces and logs.
     this.name = 'AmbiguousModifyPositionOutcomeError';
+
     // Remember the HTTP status (may be `undefined`).
     this.status = status;
+
   // End of constructor.
   }
+
 // End of `AmbiguousModifyPositionOutcomeError` class.
 }
 
@@ -254,32 +283,39 @@ export class AmbiguousModifyPositionOutcomeError extends Error {
 export const normalizePositiveSafeIntegerPathSegment = (
   // Candidate ticket or account login (number or string).
   value: string | number,
+
   // Human-readable label included in `TypeError` messages.
   label: string,
+
 // Returns a frozen `{ numeric, path }` pair.
 ): Readonly<{ numeric: number; path: string }> => {
   // Work with text: a number is turned into text, a text loses its outer spaces.
   const raw = typeof value === 'number' ? String(value) : value.trim();
+
   // The text must be digits only, and the first digit must be 1-9
   // (so there is no sign, no dot, no letter and no leading zero).
   if (!/^[1-9]\d*$/.test(raw)) {
     // Reject non-decimal, zero, negative, fractional, or leading-zero values.
     throw new TypeError(`${label} must be a positive decimal integer.`);
+
   // End of regex check.
   }
 
   // Turn the text into a number.
   const numeric = Number(raw);
+
   // The number must fit exactly in JavaScript (a "safe integer").
   // Above 9,007,199,254,740,991 JavaScript numbers lose their last digits.
   if (!Number.isSafeInteger(numeric) || numeric <= 0) {
     // Reject integers larger than `Number.MAX_SAFE_INTEGER`.
     throw new TypeError(`${label} must be a positive JavaScript-safe integer.`);
+
   // End of safe-integer check.
   }
 
   // Valid: give back the number and its clean text form, locked against changes.
   return Object.freeze({ numeric, path: String(numeric) });
+
 // End of `normalizePositiveSafeIntegerPathSegment`.
 };
 
@@ -300,12 +336,15 @@ export const normalizePositiveSafeIntegerPathSegment = (
 export const normalizeModifyPositionRequest = (
   // Caller-supplied modification request.
   value: ModifyPositionRequest,
+
 // Returns a frozen, stripped `ModifyPositionRequest`.
 ): ModifyPositionRequest => {
   // Look at the input as a plain object, so that we can read any field of it.
   const source = value as unknown as Record<string, unknown>;
+
   // The clean copy that we build step by step.
   const normalized: { price_sl?: number | null; price_tp?: number | null } = {};
+
   // How many of the two fields were present in the input.
   let touched = 0;
 
@@ -313,18 +352,24 @@ export const normalizeModifyPositionRequest = (
   for (const key of ['price_sl', 'price_tp'] as const) {
     // The field is not in the input -> it stays unchanged. Skip it.
     if (!hasOwn(source, key)) continue;
+
     // Count it as present (even when its value turns out to be invalid).
     touched += 1;
+
     // The value that was given for this field.
     const candidate = source[key];
+
     // null means "remove this SL/TP". It is allowed; copy it as it is.
     if (candidate === null) {
       // Preserve `null` on `normalized[key]`.
       normalized[key] = null;
+
       // Move on to the next key.
       continue;
+
     // End of `null` check.
     }
+
     // Anything else must be a normal number (not NaN, not Infinity) of 0 or
     // more. Text such as "1.08", undefined and negative numbers are refused.
     if (
@@ -339,16 +384,21 @@ export const normalizeModifyPositionRequest = (
       throw new TypeError(
         `Modify Position ${key} must be null or a finite non-negative number.`,
       );
+
     // End of numeric check.
     }
+
     // A valid number (0 is kept as 0, it means "remove"). Copy it.
     normalized[key] = candidate;
+
   // End of loop over `['price_sl', 'price_tp']`.
   }
+
   // Neither field was present: there is nothing to change. Refuse.
   if (touched === 0) {
     // Reject empty `{}` requests.
     throw new TypeError('Modify Position requires at least one changed SL/TP field.');
+
   // End of `touched === 0` check.
   }
 
@@ -358,6 +408,7 @@ export const normalizeModifyPositionRequest = (
   // fields such as a login or a symbol can never be sent by accident.)
   // `Object.freeze` locks the result so nobody can change it later.
   return Object.freeze(normalized);
+
 // End of `normalizeModifyPositionRequest`.
 };
 
@@ -388,18 +439,24 @@ export const normalizeModifyPositionRequest = (
 const parseEcho = (
   // Raw response object from the server.
   record: Record<string, unknown>,
+
   // Short field name (`'sl'` or `'tp'`).
   currentKey: 'sl' | 'tp',
+
   // Canonical field name (`'price_sl'` or `'price_tp'`).
   canonicalKey: 'price_sl' | 'price_tp',
+
   // Value that we submitted (`number` or `null`).
   submitted: number | null,
+
 // Returns the verified echoed number or `null` (when cleared).
 ): number | null => {
   // Is the short name (`sl` or `tp`) an own property of the answer?
   const currentPresent = hasOwn(record, currentKey);
+
   // Is the canonical name (`price_sl` or `price_tp`) an own property of the answer?
   const canonicalPresent = hasOwn(record, canonicalKey);
+
   // Neither name is there: the server did not confirm the value we sent.
   if (!currentPresent && !canonicalPresent) {
     // Throw an ambiguous-outcome error because the touched field was not echoed.
@@ -407,13 +464,16 @@ const parseEcho = (
       `Modify Position acknowledgement is missing ${currentKey}/${canonicalKey}.`,
       200,
     );
+
   // End of presence check.
   }
 
   // Read the echoed value under the short name (`undefined` when missing).
   const current = record[currentKey];
+
   // Read the echoed value under the canonical name (`undefined` when missing).
   const canonical = record[canonicalKey];
+
   // ----- Case A: we asked to REMOVE the value (we sent 0 or null) -----
   if (submitted === 0 || submitted === null) {
     // Every name that is present must hold exactly null.
@@ -428,10 +488,13 @@ const parseEcho = (
         `Modify Position clear acknowledgement has an impossible ${currentKey}/${canonicalKey} echo.`,
         200,
       );
+
     // End of clear-echo check.
     }
+
     // Confirmed: the value is removed (`null`).
     return null;
+
   // End of Case A.
   }
 
@@ -458,11 +521,13 @@ const parseEcho = (
       `Modify Position acknowledgement does not exactly echo ${currentKey}/${canonicalKey}.`,
       200,
     );
+
   // End of set-echo check.
   }
 
   // Confirmed: the server repeated exactly the value we sent.
   return submitted;
+
 // End of `parseEcho`.
 };
 
@@ -481,15 +546,19 @@ const parseEcho = (
 export const parseModifyPositionAck = (
   // Untrusted parsed JSON body from the HTTP 200 response.
   value: unknown,
+
   // Expected ticket, symbol, and request fields that were submitted.
   expected: Readonly<{
     // Submitted position ticket.
     ticket: string | number;
+
     // Expected symbol of the position.
     symbol: string;
+
     // Submitted SL/TP request object.
     request: ModifyPositionRequest;
   }>,
+
 // Returns a frozen, validated `ModifyPositionAckWire`.
 ): ModifyPositionAckWire => {
   // Check 1: the answer must be a plain object (not empty, not a list).
@@ -499,22 +568,28 @@ export const parseModifyPositionAck = (
       'Modify Position returned a non-object acknowledgement.',
       200,
     );
+
   // End of Check 1.
   }
 
   // From here on, treat the answer as an object with text keys.
   const record = value as Record<string, unknown>;
+
   // The four fields that every valid answer must have.
   const requiredKeys = [
     // Position ticket number.
     'ticket',
+
     // Instrument symbol string.
     'symbol',
+
     // Status string (`'modified'`).
     'status',
+
     // Modification timestamp in Unix seconds.
     'time',
   ] as const;
+
   // Check 2: all four must be the answer's OWN fields.
   // (`.some(...)` is true when at least one of them is missing.)
   if (requiredKeys.some((key) => !hasOwn(record, key))) {
@@ -523,13 +598,16 @@ export const parseModifyPositionAck = (
       'Modify Position acknowledgement is missing required fields.',
       200,
     );
+
   // End of Check 2.
   }
 
   // Clean versions of what we sent (these also re-check our own input).
   const expectedTicket = normalizePositiveSafeIntegerPathSegment(expected.ticket, 'Position ticket');
+
   // Validate and normalize the expected request object.
   const request = normalizeModifyPositionRequest(expected.request);
+
   // Check 3: the ticket must be a whole number above 0 that fits exactly in
   // JavaScript, and it must be the SAME ticket that we sent.
   if (
@@ -547,6 +625,7 @@ export const parseModifyPositionAck = (
       'Modify Position acknowledgement ticket does not match the submitted ticket.',
       200,
     );
+
   // End of Check 3.
   }
 
@@ -554,10 +633,12 @@ export const parseModifyPositionAck = (
   // Both sides are brought to the standard form first, so "EUR/USD" and
   // "eurusd" both count as "EURUSD". A symbol that is not text becomes "".
   const expectedSymbol = normalizeSymbol(expected.symbol);
+
   // Normalize the symbol returned by the server (or `''` if not a string).
   const actualSymbol = typeof record.symbol === 'string'
     ? normalizeSymbol(record.symbol)
     : '';
+
   // Refuse when either symbol is empty, or when they are different.
   if (!expectedSymbol || !actualSymbol || actualSymbol !== expectedSymbol) {
     // Reject mismatched or empty symbols.
@@ -565,8 +646,10 @@ export const parseModifyPositionAck = (
       'Modify Position acknowledgement symbol does not match the selected position.',
       200,
     );
+
   // End of Check 4.
   }
+
   // Check 5: the status must be exactly the word "modified".
   if (record.status !== 'modified') {
     // Reject any status other than `'modified'`.
@@ -574,8 +657,10 @@ export const parseModifyPositionAck = (
       'Modify Position acknowledgement status is not modified.',
       200,
     );
+
   // End of Check 5.
   }
+
   // Check 6: the time must be a whole number above 0, in SECONDS (not
   // milliseconds), and not later than the year 9999.
   if (
@@ -593,6 +678,7 @@ export const parseModifyPositionAck = (
       'Modify Position acknowledgement time is not a valid Unix-seconds value.',
       200,
     );
+
   // End of Check 6.
   }
 
@@ -603,35 +689,49 @@ export const parseModifyPositionAck = (
   // (see parseEcho above). A field we did not send stays `undefined` here.
   // (`request.price_sl ?? null` turns a missing value into null.)
   const sl = hasOwn(request as unknown as Record<string, unknown>, 'price_sl')
+
     // Verify `sl` / `price_sl` echo when `price_sl` was submitted.
     ? parseEcho(record, 'sl', 'price_sl', request.price_sl ?? null)
+
     // Leave `undefined` when `price_sl` was not part of the request.
     : undefined;
+
   const tp = hasOwn(request as unknown as Record<string, unknown>, 'price_tp')
+
     // Verify `tp` / `price_tp` echo when `price_tp` was submitted.
     ? parseEcho(record, 'tp', 'price_tp', request.price_tp ?? null)
+
     // Leave `undefined` when `price_tp` was not part of the request.
     : undefined;
+
   // All checks passed. Build a clean answer and lock it against changes.
   return Object.freeze({
     // The confirmed ticket.
     ticket: record.ticket,
+
     // The symbol exactly as the server wrote it.
     symbol: record.symbol as string,
+
     // Always "modified" here.
     status: 'modified',
+
     // When the change happened (seconds).
     time: record.time,
+
     // Add the SL under both names, but only when we sent an SL.
     ...(sl !== undefined ? { sl, price_sl: sl } : {}),
+
     // Add the TP under both names, but only when we sent a TP.
     ...(tp !== undefined ? { tp, price_tp: tp } : {}),
+
     // Pass the change counter along as text, when the server sent one.
     ...(record.state_version !== undefined && record.state_version !== null
       ? { state_version: String(record.state_version) }
       : {}),
+
   // End of frozen acknowledgement object.
   });
+
 // End of `parseModifyPositionAck`.
 };
 
@@ -651,16 +751,20 @@ export const parseModifyPositionAck = (
 export const parseModifyPositionError = (
   // Untrusted error response body.
   value: unknown,
+
 // Returns a frozen `ModifyPositionErrorWire` or `null`.
 ): ModifyPositionErrorWire | null => {
   // Not a plain object -> it is not an error answer we understand.
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     // Return `null` for non-objects.
     return null;
+
   // End of plain-object check.
   }
+
   // Treat it as an object with text keys.
   const record = value as Record<string, unknown>;
+
   // `error` and `message` must both be texts that are not empty
   // (a text with only spaces also counts as empty).
   if (
@@ -675,18 +779,24 @@ export const parseModifyPositionError = (
   ) {
     // Return `null` when either `error` or `message` is missing or blank.
     return null;
+
   // End of `error`/`message` check.
   }
+
   // Copy every field, then replace `error` and `message` with trimmed versions.
   return Object.freeze({
     // Preserve any additional fields sent by the backend (e.g., `request_id`, `details`, `retryable`).
     ...record,
+
     // Trimmed error code string.
     error: record.error.trim() as ModifyPositionErrorWire['error'],
+
     // Trimmed human-readable message string.
     message: record.message.trim(),
+
   // End of frozen error object.
   });
+
 // End of `parseModifyPositionError`.
 };
 
@@ -710,17 +820,22 @@ export const normalizeReconciledProtectionValue = (value: unknown): number => {
   if (value === null || value === undefined) {
     // Map `null` and `undefined` to `0`.
     return 0;
+
   // End of null/undefined check.
   }
+
   // A normal number that is 0 or more -> use it as it is.
   if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
     // Return the valid non-negative price number.
     return value;
+
   // End of valid-number check.
   }
+
   // Anything else is broken data: we cannot tell what the real value is.
   throw new AmbiguousModifyPositionOutcomeError(
     'Modify Position reconciliation returned a malformed SL/TP value.',
   );
+
 // End of `normalizeReconciledProtectionValue`.
 };

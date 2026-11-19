@@ -23,6 +23,7 @@ test('about actions match the reference screen order and labels', () => {
     ['account-deletion', 'Request Account Deletion'],
     ['contact-developer', 'Report a Bug'],
   ]);
+
   assert.equal(new Set(ABOUT_ACTIONS.map((action) => action.id)).size, ABOUT_ACTIONS.length);
 });
 
@@ -36,6 +37,7 @@ test('about contact categories cover supportable app areas with deterministic id
     'account-deletion',
     'other',
   ]);
+
   assert.equal(new Set(ids).size, ids.length);
 });
 
@@ -80,6 +82,7 @@ test('about developer mailto includes selected category and device context', () 
     title: 'Chart issue',
     message: 'Chart freezes after symbol change.',
   });
+
   const decoded = decodeURIComponent(mailto);
 
   assert.match(mailto, /^mailto:support@rtx5\.app\?/);
@@ -127,6 +130,7 @@ test('about account deletion request is available as an in-app contact category'
   assert.match(screenSource, /setContactTitle\(\(current\) => \(current\.trim\(\)\.length > 0 \? current : 'Account deletion request'\)\)/);
   assert.match(screenSource, /buildAccountDeletionRequestMessage\(\{/);
   assert.match(screenSource, /categoryLocked=\{isAccountDeletion\}/);
+
   // The configured privacy web address is now the "View online version" link
   // on the in-app privacy page; About itself opens that page in the app.
   const legalScreenSource = readSource('src/features/settings/LegalDocumentScreen.tsx');
@@ -206,10 +210,12 @@ test('about action rows open via retained hosts on the immediate press path', ()
     screenSource,
     /const handleAboutAction = useCallback\(\(action: AboutAction\) => \{[\s\S]*runImmediateAction\(`about\.\$\{action\.id\}\.open`/,
   );
+
   assert.match(
     screenSource,
     /activateOnPressIn[\s\S]*activateOnTouchStart[\s\S]*unstable_pressDelay=\{0\}[\s\S]*latencyLabel=\{`about\.\$\{action\.id\}`\}/,
   );
+
   assert.match(hostSource, /AboutDetailDestinationHost/);
   assert.match(hostSource, /privacy-policy|account-deletion|contact-developer/);
   assert.match(hostSource, /setNativeProps/);

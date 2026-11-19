@@ -79,6 +79,7 @@
 // and spaces. The second does the same (with a small cache) and gives the
 // key the whole app uses to find a symbol.
 import { normalizeQuoteSymbolKey, normalizeSymbol } from '../../domain/symbols';
+
 // Picks the best time field of a message (see quoteTimestamp.ts).
 import { resolveQuoteTickTimestamp } from './quoteTimestamp';
 
@@ -92,61 +93,84 @@ import { resolveQuoteTickTimestamp } from './quoteTimestamp';
 export type QuoteTickEvent = {
   // The app's standard symbol key (upper case, cleaned).
   symbol: string;
+
   // The symbol as read from the message (after basic cleaning).
   rawSymbol?: string;
+
   // The sell price and the buy price. Always present.
   bid: number;
   ask: number;
+
   // The last traded price, if the server sends one.
   last?: number;
+
   // Today's highest and lowest price.
   high?: number;
   low?: number;
+
   // Today's first price (two names for the same value).
   open?: number;
   dailyOpen?: number;
+
   // Yesterday's last price.
   previousClose?: number;
+
   // How much the price changed today, in percent.
   changePct?: number;
+
   // The gap between ask and bid, as sent by the server.
   spread?: number;
+
   // How much trading happened (or how many ticks).
   volume?: number;
+
   // How many numbers after the decimal point a price has.
   digits?: number;
+
   // The smallest price step, and the smallest allowed price move.
   point?: number;
   tickSize?: number;
+
   // The server's counter for this tick (text or number).
   sequence?: string | number;
+
   // The server's own id for this tick.
   tickId?: string;
+
   // Which price provider sent it, and which server is the trusted owner of it.
   source?: string;
   authority?: string;
+
   // The state of the market for this symbol, as the hub sees it.
   /** Hub quote state: live | delayed | inactive | no_quote | source_mismatch. */
   marketState?: string;
+
   // How the price arrived: by live socket, or by a normal web request.
   transport?: 'websocket' | 'rest_snapshot';
+
   // Is the price old? May it be used to trade?
   stale?: boolean;
   tradable?: boolean;
+
   // How old the price is, in milliseconds and in seconds, said by the server.
   ageMs?: number;
   ageSec?: number;
+
   // Is the price incomplete, and why (only one reason exists: no ask).
   degraded?: boolean;
   degradationReason?: 'missing_ask';
+
   // The price time as sent by the feed, in milliseconds (if it had one).
   feedTickAt?: number;
+
   // A forward-only clock reading taken when the price arrived. It is used to
   // measure delay, because it cannot jump when the phone clock is changed.
   /** Monotonic process-local timestamp captured beside receivedAt. */
   receiptMonotonicAt?: number;
+
   // The phone clock time when the price arrived (ms).
   receivedAt: number;
+
   // The time of the price itself (ms). Always present here.
   timestamp: number;
 };
@@ -159,52 +183,70 @@ export type NormalizedQuoteFeedUpdate = {
   // The app's standard symbol key, and the symbol as read from the message.
   symbol: string;
   rawSymbol: string;
+
   // The sell price and the buy price. Always present and checked.
   bid: number;
   ask: number;
+
   // The last traded price, if sent.
   last?: number;
+
   // Today's highest and lowest price.
   high?: number;
   low?: number;
+
   // Today's first price (two names for the same value).
   open?: number;
   dailyOpen?: number;
+
   // Yesterday's last price (only when it is known, so never zero).
   previousClose?: number;
+
   // Today's change in percent.
   changePct?: number;
+
   // The gap between ask and bid, as sent by the server.
   spread?: number;
+
   // How much trading happened (never negative).
   volume?: number;
+
   // Number of decimals, smallest price step, smallest allowed price move.
   digits?: number;
   point?: number;
   tickSize?: number;
+
   // The server's counter for this tick, and its id.
   sequence?: string | number;
   tickId?: string;
+
   // The price provider, and the server that is the trusted owner of it.
   source?: string;
   authority?: string;
+
   // The state of the market for this symbol, as the hub sees it.
   /** Hub quote state: live | delayed | inactive | no_quote | source_mismatch. */
   marketState?: string;
+
   // Is the price old? May it be used to trade?
   stale?: boolean;
   tradable?: boolean;
+
   // How old the price is, said by the server (ms and seconds).
   ageMs?: number;
   ageSec?: number;
+
   // Is the price incomplete, and why.
   degraded?: boolean;
   degradationReason?: 'missing_ask';
+
   // The price time, kept in the unit the server used. Null when unknown.
   timestamp: number | null;
+
   // Where the time came from: the message itself, the receive time the
   // caller gave, or nowhere.
   timestampSource: 'feed' | 'received_at' | 'missing';
+
   // The names of the top-level fields of the message. Useful when looking
   // for the cause of a problem in the logs.
   rawKeys: string[];
@@ -214,9 +256,11 @@ export type NormalizedQuoteFeedUpdate = {
 export type QuoteTickNormalizationResult =
   // Shape 1: success. The clean update is inside.
   | { ok: true; update: NormalizedQuoteFeedUpdate }
+
   // Shape 2: failure, with the reason and the field names of the message.
   | {
       ok: false;
+
       // Why it failed: the message was not an object, it had no symbol, it
       // had no valid bid and ask, or the server said it has no price.
       reason: 'missing_payload' | 'missing_symbol' | 'missing_bid_ask' | 'no_quote';
@@ -232,29 +276,41 @@ export type QuoteTickNormalizationResult =
 
 // Names of the symbol field (some servers use just one letter).
 const SYMBOL_KEYS = ['symbol', 'Symbol', 'SYMBOL', 's', 'S', 'instrument', 'instrumentSymbol'];
+
 // Names of a channel or topic field. The symbol can be read from its text
 // when there is no symbol field.
 const CHANNEL_KEYS = ['channel', 'topic', 'stream'];
+
 // Names of the sell price field.
 const BID_KEYS = ['bid', 'Bid', 'BID', 'bidPrice', 'BidPrice', 'bid_price', 'b', 'B'];
+
 // Names of the buy price field.
 const ASK_KEYS = ['ask', 'Ask', 'ASK', 'askPrice', 'AskPrice', 'ask_price', 'a', 'A'];
+
 // Names of the last traded price field (a plain price or a close also count).
 const LAST_KEYS = ['last', 'Last', 'LAST', 'lastPrice', 'LastPrice', 'last_price', 'price', 'p', 'P', 'close', 'c'];
+
 // Names of today's first price.
 const OPEN_KEYS = ['open', 'Open', 'OPEN', 'daily_open', 'dailyOpen', 'dayOpen'];
+
 // Names of yesterday's last price.
 const PREVIOUS_CLOSE_KEYS = ['previous_close', 'previousClose', 'prev_close', 'prevClose'];
+
 // Names of today's highest price. Some servers send the highest bid.
 const HIGH_KEYS = ['high', 'High', 'HIGH', 'high_bid', 'highBid', 'daily_high', 'dailyHigh', 'dayHigh'];
+
 // Names of today's lowest price. Some servers send the lowest bid.
 const LOW_KEYS = ['low', 'Low', 'LOW', 'low_bid', 'lowBid', 'daily_low', 'dailyLow', 'dayLow'];
+
 // Names of today's change in percent.
 const CHANGE_KEYS = ['changePct', 'dailyChangePct', 'daily_change_pct', 'change_pct', 'changePercent'];
+
 // Names of the spread field.
 const SPREAD_KEYS = ['spread', 'Spread', 'SPREAD'];
+
 // Names of the volume field (real volume or a count of ticks).
 const VOLUME_KEYS = ['volume', 'Volume', 'VOL', 'tick_volume', 'tickVolume'];
+
 // Names of the "number of decimals" field. There are many, because each
 // server (and each version) chose its own name.
 const DIGITS_KEYS = [
@@ -262,10 +318,12 @@ const DIGITS_KEYS = [
   'digits',
   'Digits',
   'DIGITS',
+
   // Names that use the word precision.
   'precision',
   'pricePrecision',
   'price_precision',
+
   // Names that say digits of the symbol, the price or the quote.
   'symbolDigits',
   'symbol_digits',
@@ -273,15 +331,19 @@ const DIGITS_KEYS = [
   'price_digits',
   'quoteDigits',
   'quote_digits',
+
   // The precision of the quote.
   'quotePrecision',
   'quote_precision',
+
   // Names that say decimal places.
   'decimalPlaces',
   'decimal_places',
 ];
+
 // Names of the smallest price step field.
 const POINT_KEYS = ['point', 'Point', 'POINT', 'pricePoint', 'price_point'];
+
 // Names of the smallest allowed price move.
 const TICK_SIZE_KEYS = [
   // The plain name in several spellings (one even uses a dash).
@@ -290,21 +352,28 @@ const TICK_SIZE_KEYS = [
   'TICK_SIZE',
   'tick_size',
   'tick-size',
+
   // The same with the word price in front.
   'priceTickSize',
   'price_tick_size',
+
   // A longer name used by some servers for the same idea.
   'minimumPriceIncrement',
   'minimum_price_increment',
 ];
+
 // Names of the tick counter (sequence) field.
 const SEQUENCE_KEYS = ['sequence', 'seq', 'source_seq', 'sourceSeq', 'sequenceId', 'sourceSequence'];
+
 // Names of the market state field (live, delayed, ...).
 const MARKET_STATE_KEYS = ['market_state', 'marketState'];
+
 // Names of the tick id field.
 const TICK_ID_KEYS = ['tick_id', 'tickId', 'source_tick_id', 'sourceTickId'];
+
 // Names of the price provider field.
 const SOURCE_KEYS = ['source', 'feed_source', 'feedSource', 'provider'];
+
 // Names of the "trusted owner" field.
 const AUTHORITY_KEYS = ['authority', 'feed_authority', 'feedAuthority'];
 
@@ -330,19 +399,23 @@ const getCandidateRecords = (input: Record<string, unknown>): Record<string, unk
   const nestedPrice = asRecord(input.price);
   const nestedMessage = asRecord(input.message);
   const nestedEvent = asRecord(input.event);
+
   // Two levels deep: a quote, tick or price object inside the data object.
   // Only looked at when the data object exists.
   const nestedDataQuote = nestedData ? asRecord(nestedData.quote) : null;
   const nestedDataTick = nestedData ? asRecord(nestedData.tick) : null;
   const nestedDataPrice = nestedData ? asRecord(nestedData.price) : null;
+
   // Two levels deep: the same three inside the payload object.
   const nestedPayloadQuote = nestedPayload ? asRecord(nestedPayload.quote) : null;
   const nestedPayloadTick = nestedPayload ? asRecord(nestedPayload.tick) : null;
   const nestedPayloadPrice = nestedPayload ? asRecord(nestedPayload.price) : null;
+
   // Put them in search order...
   return [
     // ...first the message itself,
     input,
+
     // ...then the one-level-deep objects,
     nestedQuote,
     nestedData,
@@ -351,6 +424,7 @@ const getCandidateRecords = (input: Record<string, unknown>): Record<string, unk
     nestedPrice,
     nestedMessage,
     nestedEvent,
+
     // ...then the two-levels-deep objects.
     nestedDataQuote,
     nestedDataTick,
@@ -358,6 +432,7 @@ const getCandidateRecords = (input: Record<string, unknown>): Record<string, unk
     nestedPayloadQuote,
     nestedPayloadTick,
     nestedPayloadPrice,
+
   // ...and drop the places that do not exist (null).
   ].filter((record): record is Record<string, unknown> => record !== null);
 };
@@ -379,6 +454,7 @@ const pickFirstValue = (
     for (const key of keys) {
       // Read the field.
       const value = record[key];
+
       // A real value: stop the search and return it.
       if (value !== undefined && value !== null && value !== '') {
         return value;
@@ -395,6 +471,7 @@ const pickFirstValue = (
 const toFinitePrice = (value: unknown): number | null => {
   // Keep a number as it is; turn anything else into a number.
   const parsed = typeof value === 'number' ? value : Number(value);
+
   // Accept only a real number above zero.
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 };
@@ -404,6 +481,7 @@ const toFinitePrice = (value: unknown): number | null => {
 const toFiniteOptionalNumber = (value: unknown): number | undefined => {
   // Keep a number as it is; turn anything else into a number.
   const parsed = typeof value === 'number' ? value : Number(value);
+
   // Accept it only when it is a real number.
   return Number.isFinite(parsed) ? parsed : undefined;
 };
@@ -413,6 +491,7 @@ const toFiniteOptionalNumber = (value: unknown): number | undefined => {
 const toPositiveOptionalNumber = (value: unknown): number | undefined => {
   // First read it as a normal optional number.
   const parsed = toFiniteOptionalNumber(value);
+
   // Then keep it only when it is above zero.
   return parsed !== undefined && parsed > 0 ? parsed : undefined;
 };
@@ -422,6 +501,7 @@ const toPositiveOptionalNumber = (value: unknown): number | undefined => {
 const toNonNegativeOptionalNumber = (value: unknown): number | undefined => {
   // First read it as a normal optional number.
   const parsed = toFiniteOptionalNumber(value);
+
   // Then keep it only when it is zero or more.
   return parsed !== undefined && parsed >= 0 ? parsed : undefined;
 };
@@ -436,6 +516,7 @@ const toCleanString = (value: unknown): string | undefined => {
 
   // Turn it into text and remove the outer spaces.
   const cleaned = String(value).trim();
+
   // Empty text means "no value".
   return cleaned ? cleaned : undefined;
 };
@@ -454,26 +535,32 @@ export const parseQuoteSequence = (value: unknown): string | number | undefined 
   if (typeof value === 'number') {
     return Number.isSafeInteger(value) && value >= 0 ? value : undefined;
   }
+
   // Neither number nor text: there is no sequence.
   if (typeof value !== 'string') {
     return undefined;
   }
+
   // Remove the outer spaces of the text.
   const trimmed = value.trim();
+
   // Empty text: there is no sequence.
   if (!trimmed) {
     return undefined;
   }
+
   // The text holds only digits: try to turn it into a number, so two
   // sequences can be compared as numbers (bigger means newer).
   if (/^\d+$/.test(trimmed)) {
     // Turn the digit text into a number.
     const parsed = Number(trimmed);
+
     // Use the number only when it is safe (not too long to keep all digits).
     if (Number.isSafeInteger(parsed)) {
       return parsed;
     }
   }
+
   // Any other text (letters, or digits too long for a safe number) is kept
   // as text, exactly as sent, so no digit is lost.
   return trimmed;
@@ -485,6 +572,7 @@ export const parseQuoteSequence = (value: unknown): string | number | undefined 
 const toKnownPreviousClose = (value: unknown): number | undefined => {
   // Read it as a normal optional number.
   const parsed = toFiniteOptionalNumber(value);
+
   // Keep it only when it is above zero.
   return parsed !== undefined && parsed > 0 ? parsed : undefined;
 };
@@ -495,17 +583,22 @@ const toKnownPreviousClose = (value: unknown): number | undefined => {
 const toOptionalBoolean = (value: unknown): boolean | undefined => {
   // Already a yes/no value: use it.
   if (typeof value === 'boolean') return value;
+
   // A number: zero means no, any other number means yes.
   if (typeof value === 'number') return value !== 0;
+
   // Text: only four words are understood.
   if (typeof value === 'string') {
     // Remove outer spaces and use small letters, so TRUE and true match.
     const normalized = value.trim().toLowerCase();
+
     // The word true or the digit one mean yes.
     if (normalized === 'true' || normalized === '1') return true;
+
     // The word false or the digit zero mean no.
     if (normalized === 'false' || normalized === '0') return false;
   }
+
   // Anything else: unknown.
   return undefined;
 };
@@ -516,6 +609,7 @@ const toOptionalBoolean = (value: unknown): boolean | undefined => {
 const extractSymbolFromChannel = (value: unknown): string => {
   // Read the channel name as clean text.
   const channel = toCleanString(value);
+
   // No channel name: no symbol.
   if (!channel) {
     return '';
@@ -524,6 +618,7 @@ const extractSymbolFromChannel = (value: unknown): string => {
   // Split the name at every dot, colon or slash, trim each part, and drop
   // empty parts.
   const parts = channel.split(/[.:/]/).map((part) => part.trim()).filter(Boolean);
+
   // We need at least two parts: the kind of channel and the symbol.
   if (parts.length < 2) {
     return '';
@@ -531,6 +626,7 @@ const extractSymbolFromChannel = (value: unknown): string => {
 
   // The first part says what kind of channel it is (in small letters).
   const prefix = parts[0].toLowerCase();
+
   // Only price channels carry a symbol we may use. Other kinds (for example
   // candles or orders) are ignored here.
   if (!['quote', 'quotes', 'tick', 'ticks', 'price', 'prices'].includes(prefix)) {
@@ -565,14 +661,17 @@ const withSessionRecords = (records: Record<string, unknown>[]): Record<string, 
 const resolveTimestamp = (
   // The places to look inside the message.
   records: Record<string, unknown>[],
+
   // The time to use when the message has none (or null for "none").
   fallbackMs: number | null,
+
 // The answer: the time (or null) and where it came from.
 ): { timestamp: number | null; timestampSource: NormalizedQuoteFeedUpdate['timestampSource'] } => {
   // Try to find a time inside the message itself.
   const fromFeed = resolveQuoteTickTimestamp({
     // A general time field (unit not known for sure).
     timestamp: pickFirstValue(records, ['timestamp', 'Timestamp', 'TIMESTAMP']),
+
     // Time fields that are in milliseconds. This also covers the times the
     // hub and the price provider stamped on the price.
     timestampMs: pickFirstValue(records, [
@@ -589,6 +688,7 @@ const resolveTimestamp = (
       'hub_ingest_timestamp',
       'hubIngestTimestamp',
     ]),
+
     // /ws/feed `time` is Unix seconds (scaled later by
     // normalizeQuoteTickTimestampToMs); timestamp_ms above always wins.
     time: pickFirstValue(records, [
@@ -602,12 +702,16 @@ const resolveTimestamp = (
       'quote_time_unix',
       'quoteTimeUnix',
     ]),
+
     // Tick time fields that are clearly in milliseconds.
     timeMs: pickFirstValue(records, ['time_ms', 'timeMs', 'tick_time_ms', 'tickTimeMs', 'source_time_ms', 'sourceTimeMs']),
+
     // Very short names some servers use for the time.
     t: pickFirstValue(records, ['t', 'T', 'ts', 'TS']),
+
     // The time of the last price the server saw for this symbol.
     lastTickAt: pickFirstValue(records, ['lastTickAt', 'last_tick_at', 'last_tick_time']),
+
     // Server clock fields: when the server made, changed or received the
     // message. They are the least exact, so they are tried last.
     serverTime: pickFirstValue(records, [
@@ -622,6 +726,7 @@ const resolveTimestamp = (
       'receivedAt',
       'received_at',
     ]),
+
     // The same server clock fields, clearly in milliseconds.
     serverTimeMs: pickFirstValue(records, [
       'serverTimeMs',
@@ -641,6 +746,7 @@ const resolveTimestamp = (
   // No time in the message. Ask the same helper with no fields at all, so
   // it simply gives back the fallback time (or null).
   const fallback = resolveQuoteTickTimestamp({}, fallbackMs);
+
   // No fallback either: the time is unknown. Otherwise use the fallback and
   // say it is the receive time, not the real price time.
   return fallback === null
@@ -655,12 +761,14 @@ const resolveTimestamp = (
 export const normalizeQuoteTickPayload = (
   // The raw message (any type, because we do not trust what arrives).
   payload: unknown,
+
   // The time to use when the message has no time of its own, normally the
   // time we received it. Null (the default) means "do not invent a time".
   fallbackTimestampMs: number | null = null,
 ): QuoteTickNormalizationResult => {
   // Step 1: the message must be a plain object.
   const input = asRecord(payload);
+
   // It is not: fail with "missing payload" (and no field names to report).
   if (!input) {
     return { ok: false, reason: 'missing_payload', rawKeys: [] };
@@ -668,17 +776,23 @@ export const normalizeQuoteTickPayload = (
 
   // Step 2: all the places inside the message where fields may be.
   const records = getCandidateRecords(input);
+
   // The top-level field names, for problem reports.
   const rawKeys = Object.keys(input);
+
   // Step 3: find the symbol. First from a symbol field...
   const explicitSymbol = pickFirstValue(records, SYMBOL_KEYS);
+
   // ...and also from a channel name, in case there is no symbol field.
   const channelSymbol = extractSymbolFromChannel(pickFirstValue(records, CHANNEL_KEYS));
+
   // Use the symbol field when it exists, else the channel symbol. Turn it
   // into text and clean it (trim, upper case, no slash or space).
   const rawSymbol = normalizeQuoteSymbolKey(String(explicitSymbol ?? channelSymbol ?? ''));
+
   // The app's standard key for this symbol.
   const symbol = normalizeSymbol(rawSymbol);
+
   // No symbol at all: we cannot know whose price this is. Fail.
   if (!symbol) {
     return { ok: false, reason: 'missing_symbol', rawKeys };
@@ -694,10 +808,13 @@ export const normalizeQuoteTickPayload = (
 
   // Step 5: read the sell price (a positive number, or null).
   const bid = toFinitePrice(pickFirstValue(records, BID_KEYS));
+
   // Read the raw buy price value...
   const rawAsk = pickFirstValue(records, ASK_KEYS);
+
   // ...and turn it into a positive number (or null).
   const ask = toFinitePrice(rawAsk);
+
   // Both prices are needed, and the buy price can never be below the sell
   // price. A price like that would be wrong on screen and in trading. Fail.
   if (bid === null || ask === null || ask < bid) {
@@ -707,51 +824,68 @@ export const normalizeQuoteTickPayload = (
   // Step 6: the optional facts.
   // The last traded price (a positive number), or undefined.
   const last = toFinitePrice(pickFirstValue(records, LAST_KEYS)) ?? undefined;
+
   // For the daily facts also look inside the session objects.
   const metricRecords = withSessionRecords(records);
+
   // Today's first price (any real number).
   const dailyOpen = toFiniteOptionalNumber(pickFirstValue(metricRecords, OPEN_KEYS));
+
   // Yesterday's last price (only when known, so zero is dropped).
   const previousClose = toKnownPreviousClose(pickFirstValue(metricRecords, PREVIOUS_CLOSE_KEYS));
+
   // /ws/feed has no top-level high/low: daily extremes come from
   // session.high_bid / session.low_bid, reached through metricRecords.
   // Today's highest and lowest price (above zero only).
   const high = toPositiveOptionalNumber(pickFirstValue(metricRecords, HIGH_KEYS));
   const low = toPositiveOptionalNumber(pickFirstValue(metricRecords, LOW_KEYS));
+
   // Today's change in percent (may be negative).
   const changePct = toFiniteOptionalNumber(pickFirstValue(metricRecords, CHANGE_KEYS));
+
   // The spread as sent by the server.
   const spread = toFiniteOptionalNumber(pickFirstValue(metricRecords, SPREAD_KEYS));
+
   // The volume (zero or more).
   // Backend volume/tick_volume may be absent, but it should never be negative.
   const volume = toNonNegativeOptionalNumber(pickFirstValue(metricRecords, VOLUME_KEYS));
+
   // The number of decimals of a price.
   const digits = toFiniteOptionalNumber(pickFirstValue(metricRecords, DIGITS_KEYS));
+
   // The smallest price step and the smallest allowed price move (above zero).
   const point = toPositiveOptionalNumber(pickFirstValue(metricRecords, POINT_KEYS));
   const tickSize = toPositiveOptionalNumber(pickFirstValue(metricRecords, TICK_SIZE_KEYS));
+
   // The tick counter (a number when safe, else text).
   const sequence = parseQuoteSequence(pickFirstValue(metricRecords, SEQUENCE_KEYS));
+
   // Text facts: market state, tick id, price provider and trusted owner.
   const marketState = toCleanString(pickFirstValue(metricRecords, MARKET_STATE_KEYS));
   const tickId = toCleanString(pickFirstValue(metricRecords, TICK_ID_KEYS));
   const source = toCleanString(pickFirstValue(metricRecords, SOURCE_KEYS));
   const authority = toCleanString(pickFirstValue(metricRecords, AUTHORITY_KEYS));
+
   // Yes/no facts: is the price old?
   const stale = toOptionalBoolean(pickFirstValue(metricRecords, ['stale', 'is_stale', 'isStale']));
+
   // Is the price incomplete?
   const degraded = toOptionalBoolean(
     pickFirstValue(metricRecords, ['degraded', 'is_degraded', 'isDegraded']),
   );
+
   // May the price be used to trade?
   const tradable = toOptionalBoolean(pickFirstValue(metricRecords, ['tradable', 'trade_allowed', 'tradeAllowed']));
+
   // How old the server says the price is, in ms and in seconds (zero or more).
   const ageMs = toNonNegativeOptionalNumber(pickFirstValue(metricRecords, ['age_ms', 'ageMs']));
   const ageSec = toNonNegativeOptionalNumber(pickFirstValue(metricRecords, ['age_sec', 'ageSec']));
+
   // Step 7: the price time and where it came from. Only the normal places
   // are searched here, not the session objects (a session time is not the
   // time of this price).
   const resolvedTimestamp = resolveTimestamp(records, fallbackTimestampMs);
+
   // Step 8: return the clean update.
   return {
     // Success.
@@ -763,9 +897,11 @@ export const normalizeQuoteTickPayload = (
       bid,
       ask,
       last,
+
       // Today's first price is given under both names, for older readers.
       open: dailyOpen,
       dailyOpen,
+
       // The other daily facts.
       previousClose,
       high,
@@ -773,27 +909,33 @@ export const normalizeQuoteTickPayload = (
       changePct,
       spread,
       volume,
+
       // The price format facts.
       digits,
       point,
       tickSize,
+
       // Where the tick came from and how it is counted.
       sequence,
       tickId,
       source,
       authority,
+
       // The market state is added only when the server sent one. This way the
       // field is truly absent (not present with an empty value) otherwise.
       ...(marketState === undefined ? {} : { marketState }),
+
       // The yes/no facts and the age.
       stale,
       degraded,
       tradable,
       ageMs,
       ageSec,
+
       // The price time and where it came from.
       timestamp: resolvedTimestamp.timestamp,
       timestampSource: resolvedTimestamp.timestampSource,
+
       // The top-level field names, for problem reports.
       rawKeys,
     },

@@ -45,6 +45,7 @@ import { useIsFocused } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Alert, ScrollView, Share, StyleSheet, Text, View, Platform } from 'react-native';
+
 // Data: the quote type, live market data, theme and user settings, the logged-in session, orders,
 // receipts, instrument details, account, alerts and daily candles.
 import type { QuoteItem } from '../../../domain/tradingModels';
@@ -64,6 +65,7 @@ import { useInstrumentMeta } from '../../../query/instruments';
 import { useAccountSummary } from '../../../query/account';
 import { useAlertsQuery } from '../../../query/alerts';
 import { useLatestDailyCandle } from '../../../domain/candles/query/candles';
+
 // Helpers: account number, price formatting, buyers/sellers calculation, trade checks, error texts
 // and navigation.
 import { resolveTradingLogin, resolveTradingLoginString, useResolvedTradingLogin } from '../../../state/tradingLogin';
@@ -91,6 +93,7 @@ import { useTranslation } from '../../../i18n/useTranslation';
 import { dCol, getMeta, normalizeTradingSessions } from './instrumentMeta';
 import { MetricPill, MomentumBar, RangeBar, Row, Section } from './SubComponents';
 import { makeSymbolDetailsStyles } from './styles';
+
 // Fast-open helpers: the light shell and launch controller for this screen, deferred loading, and
 // the order ticket's launch controller.
 import { QuoteInfoLaunchShell } from '../QuoteInfoLaunchShell';
@@ -115,6 +118,7 @@ import {
   scheduleOrderTicketLaunchNavigation,
   showOrderTicketLaunch,
 } from '../../trade/orderTicketLaunchController';
+
 // Other parts: frame timing, tab switching, the feed health banner, the login prompt, trade
 // timing, and the specification table.
 import { scheduleAfterVisualFrame } from '../../../utils/afterVisualFrame';
@@ -181,6 +185,7 @@ const formatDetailPrice = (value: number | null | undefined) =>
 export function SymbolDetailsScreen() {
   // True while this screen is the one on top (focused).
   const isScreenFocused = useIsFocused();
+
   // The launch controller's state. useSyncExternalStore = reads a value kept outside React and
   // redraws when it changes.
   const launchSnapshot = useSyncExternalStore(
@@ -188,6 +193,7 @@ export function SymbolDetailsScreen() {
     quoteInfoLaunchController.getSnapshot,
     quoteInfoLaunchController.getSnapshot,
   );
+
   // True while the root launch shell for Properties is covering the screen.
   // Optimistic cover already hides mount cost — mount the body on the same
   // focus frame so markCovered can swap as soon as the interactive tree paints.
@@ -195,8 +201,10 @@ export function SymbolDetailsScreen() {
   // not torn down while the deferred 2-frame timer is still catching up.
   const launchCovers = launchSnapshot.visible
     && launchSnapshot.destination === 'properties';
+
   // Becomes true (and stays true) once the screen has been focused.
   const deferredReady = useDeferredRouteContentReady(0, isScreenFocused);
+
   // Once the screen is focused and ready (or covered by the shell), the real body is drawn and
   // stays drawn for the life of this screen. useRef = a box that keeps a value between redraws
   // without causing a redraw.
@@ -211,12 +219,15 @@ export function SymbolDetailsScreen() {
   if (isScreenFocused && (deferredReady || launchCovers)) {
     bodyMountedRef.current = true;
   }
+
   // Whether to draw the real body.
   const contentReady = bodyMountedRef.current;
+
   // The symbol from the route address (BTCUSD if missing), cleaned. useMemo = remembers a value
   // until its inputs change.
   const { symbol: routeSymbol = 'BTCUSD' } = useLocalSearchParams<{ symbol?: string }>();
   const symbol = useMemo(() => normalizeSymbol(routeSymbol), [routeSymbol]);
+
   // Remembers whether the screen was focused before, and whether a Back tap is already running.
   const wasFocusedRef = useRef(false);
   const backNavigationStartedRef = useRef(false);
@@ -228,6 +239,7 @@ export function SymbolDetailsScreen() {
     if (isScreenFocused) {
       wasFocusedRef.current = true;
       backNavigationStartedRef.current = false;
+
       // The real body is drawn: the shell cover can be removed.
       // Keep the optimistic layer visible until this route has produced its
       // own painted body. Focus can arrive before the native stack surface is
@@ -235,6 +247,7 @@ export function SymbolDetailsScreen() {
       if (contentReady) {
         markQuoteInfoLaunchCovered('properties');
       }
+
       return;
     }
 
@@ -255,11 +268,14 @@ export function SymbolDetailsScreen() {
     if (backNavigationStartedRef.current) {
       return;
     }
+
     backNavigationStartedRef.current = true;
+
     // Show the cover.
     // Re-cover with the root retained shell first so stack pop never flashes
     // a laggy Quotes remount (same class as RegisterLaunch back cover).
     const coverRevision = beginQuoteInfoBackCover('properties', symbol);
+
     // After one frame: go back (to Quotes if there is no history), then remove the cover after two
     // more frames.
     scheduleBackNavigationAfterVisualFrame(() => {
@@ -272,6 +288,7 @@ export function SymbolDetailsScreen() {
   if (!contentReady) {
     return (
       <QuoteInfoLaunchShell
+
         // Focus-gated: this branch also renders for the boot-prefetched route
         // instance, which must not hold a live per-tick quote subscription
         // while hidden. The root QuoteInfoLaunchHost cover carries the live
@@ -295,8 +312,10 @@ export function SymbolDetailsScreen() {
  */
 export type SymbolDetailsInteractiveContentProps = Readonly<{
   onBack: () => void;
+
   /** When set (launch host), wins over the route param. */
   symbol?: string;
+
   /**
    * Sidebar-style activity gate for pre-mounted launch hosts: warm while the
    * action sheet is open, then go fully live on the same tap turn as show().
@@ -315,12 +334,14 @@ export function SymbolDetailsInteractiveContent({
 }: SymbolDetailsInteractiveContentProps) {
   // Translation function for the texts.
   const { t } = useTranslation();
+
   // The symbol: the given one, else the one from the route address, cleaned.
   const { symbol: routeSymbol = 'BTCUSD' } = useLocalSearchParams<{ symbol?: string }>();
   const symbol = useMemo(
     () => normalizeSymbol(symbolOverride || routeSymbol),
     [routeSymbol, symbolOverride],
   );
+
   // Saved user settings: change the chart's symbol, the chart's timeframe, and whether one-click
   // trading is on.
   const setChartSymbol = useUserPreferences((s) => s.setChartSymbol);
@@ -329,23 +350,29 @@ export function SymbolDetailsInteractiveContent({
   const setOneClickAccepted = useUserPreferences((s) => s.setOneClickAccepted);
   const setOneClickDisclaimerAccepted = useUserPreferences((s) => s.setOneClickDisclaimerAccepted);
   const [pendingOneClickSide, setPendingOneClickSide] = useState<'buy' | 'sell' | null>(null);
+
   // True when the user is not logged in (only browsing). Then trade taps ask the user to log in.
   const isPublicDemoTradePrompt = useUserPreferences(
     (state) => !state.isLoggedIn,
   );
+
   // Sends a market order. The receipt controller shows the small pop-up receipts for sent orders.
   const placeOrder = usePlaceOrderExecutor();
   const { controller: tradeReceiptController, createTradeReceipt } = useMarketTradeReceipts();
+
   // Active = the given flag, or "this screen is in front".
   const isScreenFocused = useIsFocused();
   const active = activeOverride ?? isScreenFocused;
+
   // The user's price alerts. The bell icon is filled when this symbol has an alert that has not
   // fired yet.
   const { data: alerts = [] } = useAlertsQuery({ enabled: active });
   const alertOn = alerts.some((alert) => !alert.triggered && normalizeSymbol(alert.symbol) === symbol);
+
   // The trading account number, as text.
   const resolvedLogin = useResolvedTradingLogin();
   const accountLoginString = resolvedLogin !== undefined ? String(resolvedLogin) : undefined;
+
   // Opens the Price Alerts screen for this symbol.
   const handleOpenPriceAlerts = useCallback(() => {
     router.push({ pathname: '/chart/alerts', params: { symbol } });
@@ -366,11 +393,13 @@ export function SymbolDetailsInteractiveContent({
       // A reveal is already queued for this press; a repeat tap is one request.
       return;
     }
+
     // Start loading the candles early and set the chart's symbol.
     // Dispatch the exact public/authenticated history warm-up before changing
     // the retained Chart context and revealing its route.
     void prefetchChartSelectionHistory(symbol, chartTimeframe);
     setChartSymbol(symbol);
+
     // Quote Details is a root-stack route ABOVE the tab navigator. Pushing
     // '/(tabs)/chart' from here does not switch tabs: it stacks a second, cold
     // copy of the whole tab navigator (all five screens and a new chart
@@ -396,6 +425,7 @@ export function SymbolDetailsInteractiveContent({
   const isDark = useIsDarkTheme();
   const insets = useSafeAreaInsets();
   const s = useMemo(() => makeSymbolDetailsStyles(T, isDark), [T, isDark]);
+
   // Screen background color.
   const screenBg = isDark ? '#121212' : T.bg;
 
@@ -403,9 +433,11 @@ export function SymbolDetailsInteractiveContent({
   // table data.
   const { data: remoteMeta } = useInstrumentMeta(symbol, active);
   const spec = useSymbolSpecification(symbol, active, remoteMeta);
+
   // Whether the full specification pop-up is open. useState = a value the screen remembers;
   // changing it redraws the screen.
   const [specModalOpen, setSpecModalOpen] = useState(false);
+
   // Account summary (used for the leverage), only while active and when an account is known.
   const { data: accountSummary } = useAccountSummary(accountLoginString, {
     enabled: active && !!accountLoginString,
@@ -419,6 +451,7 @@ export function SymbolDetailsInteractiveContent({
       ORDER_TICKET_ROUTE_MODULE_CACHE_KEY,
       loadOrderTicketScreenRoute,
     );
+
     prefetchOrderTicketData(accountLoginString, symbol);
   }, [accountLoginString, active, symbol]);
 
@@ -433,12 +466,14 @@ export function SymbolDetailsInteractiveContent({
       changePct: resolveDetailNumber(liveQuote?.changePct) ?? Number.NaN,
       high: resolveDetailNumber(liveQuote?.high) ?? Number.NaN,
       low: resolveDetailNumber(liveQuote?.low) ?? Number.NaN,
+
       // Contract size and swaps prefer the server's instrument details.
       contractSize: resolveDetailNumber(remoteMeta?.contractSize, liveQuote?.contractSize) ?? 0,
       swapLong: resolveDetailNumber(remoteMeta?.swapLong, liveQuote?.swapLong) ?? Number.NaN,
       swapShort: resolveDetailNumber(remoteMeta?.swapShort, liveQuote?.swapShort) ?? Number.NaN,
       spread: resolveDetailNumber(liveQuote?.spread) ?? 0,
     } as QuoteItem;
+
     // Server details are known: they replace the matching quote fields. Server details are known:
     // they replace the matching quote fields (contract size, volume limits, point and tick size,
     // margins and currencies).
@@ -454,9 +489,11 @@ export function SymbolDetailsInteractiveContent({
       base.baseCurrency = remoteMeta.baseCurrency ?? base.baseCurrency;
       base.profitCurrency = remoteMeta.profitCurrency ?? base.profitCurrency;
     }
+
     // Swap for buy (long) and sell (short) positions, from the server first.
     base.swapLong = resolveDetailNumber(remoteMeta?.swapLong, base.swapLong) ?? Number.NaN;
     base.swapShort = resolveDetailNumber(remoteMeta?.swapShort, base.swapShort) ?? Number.NaN;
+
     return base;
   }, [liveQuote, symbol, remoteMeta]);
 
@@ -465,6 +502,7 @@ export function SymbolDetailsInteractiveContent({
   const meta = useMemo(() => {
     const localMeta = getMeta(symbol);
     if (!remoteMeta) return localMeta;
+
     return {
       // Start from the local values; each server value wins when present. Trading hours are
       // cleaned to one text format.
@@ -484,11 +522,14 @@ export function SymbolDetailsInteractiveContent({
 
   // Number of decimals in the price (2 when unknown).
   const d = q.digits ?? 2;
+
   // Color for the change: green up, red down, grey when unknown.
   const hasDailyChange = Number.isFinite(q.changePct);
   const col = hasDailyChange ? dCol(q.changePct, T) : T.textMuted;
+
   // Mid price: halfway between sell and buy.
   const mid = ((q.bid || 0) + (q.ask || 0)) / 2;
+
   // Price texts, and each split into the main part and the last two decimals (shown highlighted,
   // like MT5).
   const bidPriceText = formatDetailPrice(q.bid);
@@ -502,6 +543,7 @@ export function SymbolDetailsInteractiveContent({
     () => calculateMarketSentiment(q, dailyRangeCandle),
     [dailyRangeCandle, q],
   );
+
   const dynHigh = marketSentiment.dayHigh;
   const dynLow = marketSentiment.dayLow;
 
@@ -511,6 +553,7 @@ export function SymbolDetailsInteractiveContent({
     if (dailyRangeCandle) {
       baseOpen = dailyRangeCandle.open;
     }
+
     return baseOpen;
   }, [dailyRangeCandle, q.bid, q.close, q.open]);
 
@@ -520,38 +563,47 @@ export function SymbolDetailsInteractiveContent({
     if (dailyRangeCandle) {
       baseVol = dailyRangeCandle.volume;
     }
+
     return baseVol;
   }, [dailyRangeCandle, q.volume]);
 
   // The day's range in price and in percent of the low.
   const rng = dynHigh - dynLow;
   const rPct = dynLow > 0 && dynLow !== Infinity ? (rng / dynLow) * 100 : 0;
+
   // Where the price sits in the day's range, 0 to 100 percent.
   const rangePositionPct = marketSentiment.rangePositionPct;
+
   // The smallest price step for the shown decimals, and the instrument's point size (server
   // first).
   const pip = 1 / Math.pow(10, d);
   const point = remoteMeta?.point ?? q.point ?? q.tickSize ?? pip;
+
   // Account leverage as "1:100" style text, or "--".
   const resolvedLeverage = accountSummary?.leverage && accountSummary.leverage > 0
     ? accountSummary.leverage
     : undefined;
+
   const leverageText = resolvedLeverage && resolvedLeverage > 0
     ? `1:${formatDetailNumber(resolvedLeverage)}`
     : '--';
+
   // Swap values, and whether any is known.
   const swapLong = resolveDetailNumber(remoteMeta?.swapLong, q.swapLong);
   const swapShort = resolveDetailNumber(remoteMeta?.swapShort, q.swapShort);
   const hasSwapRates = (swapLong !== undefined && Number.isFinite(swapLong))
     || (swapShort !== undefined && Number.isFinite(swapShort));
+
   // Spread in points: the quote's spread, or calculated from ask minus bid, or 0.
   const rawSpreadPoints = q.spread && q.spread > 0
     ? q.spread
     : Number.isFinite(q.bid) && Number.isFinite(q.ask) && point > 0
       ? Math.abs(q.ask - q.bid) / point
       : 0;
+
   // Spread in pips. For prices with 5 or 3 decimals one pip is 10 points.
   const spp = (rawSpreadPoints / (d === 5 || d === 3 ? 10 : 1)).toFixed(1);
+
   // Tick value: from the quote, or a rough guess from the mid price.
   const ctk = q.tickValue ?? (Number.isFinite(mid) && mid > 0 ? 10 / mid : undefined);
 
@@ -560,9 +612,12 @@ export function SymbolDetailsInteractiveContent({
   const ptsRaw = Number.isFinite(q.bid) && Number.isFinite(dynOpen)
     ? (q.bid - dynOpen) / (pip || 1)
     : Number.NaN;
+
   const pts = Number.isFinite(ptsRaw) ? `${ptsRaw >= 0 ? '+' : ''}${ptsRaw.toFixed(0)}` : '--';
+
   // Is the day's change up?
   const isUp = q.changePct >= 0;
+
   // The market counts as open when the live price may be traded and the server does not forbid
   // trading.
   const isMarketOpen = quoteActionAvailability.allowed && q.tradeAllowed !== false;
@@ -592,6 +647,7 @@ export function SymbolDetailsInteractiveContent({
 
       // Open the share menu.
       await Share.share({ message, title: `${displayName} - Live Quote` });
+
     // The user closed the menu or sharing failed: nothing to do.
     } catch (_err) {
       // User cancelled or share failed silently
@@ -605,6 +661,7 @@ export function SymbolDetailsInteractiveContent({
   const handleTrade = (side: 'buy' | 'sell') => {
     // Tap time for the Journal's order latency telemetry.
     markTradeIntent();
+
     // No valid trading session: the login pop-up opens (remembering what the user wanted to do),
     // and nothing else happens here.
     if (requestOrrnnDemoTradeAuth({
@@ -615,6 +672,7 @@ export function SymbolDetailsInteractiveContent({
     })) {
       return;
     }
+
     // One-click trading is off: open the order ticket for this symbol and side, and load its data.
     if (!useUserPreferences.getState().oneClickAccepted) {
       // Navigate before prefetching; opening the ticket never submits an order.
@@ -622,10 +680,12 @@ export function SymbolDetailsInteractiveContent({
       prefetchOrderTicketData(resolveTradingLoginString(), symbol);
       return;
     }
+
     if (useUserPreferences.getState().oneClickDisclaimerAccepted === false) {
       if (typeof setPendingOneClickSide === 'function') {
         setPendingOneClickSide(side);
       }
+
       return;
     }
 
@@ -645,6 +705,7 @@ export function SymbolDetailsInteractiveContent({
         t('Authentication Error'),
         t('The active broker session is unavailable. Log in again before placing an order.'),
       );
+
       Alert.alert(feedback.title, feedback.message);
       return;
     }
@@ -657,6 +718,7 @@ export function SymbolDetailsInteractiveContent({
         t('Account Error'),
         t('The app could not resolve the active trading account from local state. Select an account and try again.'),
       );
+
       Alert.alert(feedback.title, feedback.message);
       return;
     }
@@ -685,6 +747,7 @@ export function SymbolDetailsInteractiveContent({
         trailing_step: 0,
         magic: 0
       },
+
       // The receipt pop-up for this order, tied to the current session.
       createTradeReceipt({ symbol, side, volume: resolvedVolume }, actionProvenance.cacheNamespace),
     );
@@ -701,6 +764,7 @@ export function SymbolDetailsInteractiveContent({
     })) {
       return;
     }
+
     // Show the ticket shell now, then open the real ticket after one frame. If opening fails, hide
     // the shell.
     // Same handoff as Quotes > New Order: paint the lightweight ticket shell
@@ -715,6 +779,7 @@ export function SymbolDetailsInteractiveContent({
         hideOrderTicketLaunch(launchRevision);
       }
     });
+
     // Start loading the ticket's data.
     prefetchOrderTicketData(resolveTradingLoginString(), symbol);
   }, [symbol]);
@@ -742,6 +807,7 @@ export function SymbolDetailsInteractiveContent({
           >
             <Ionicons name="arrow-back" size={24} color={T.text} />
           </Pressable>
+
           {/* Title "Quote Details". */}
           <Text style={{ flex: 1, textAlign: 'center', fontSize: 16, fontWeight: '500', color: T.text }}>
             {t('Quote Details')}
@@ -781,6 +847,7 @@ export function SymbolDetailsInteractiveContent({
               <Text style={s.hero.sym}>{symbol.replace(/m$/i, '').replace(/\//g, '')}</Text>
               <Text style={s.hero.name}>{meta.name}</Text>
             </View>
+
             {/* Price Alerts bell (yellow and filled when an alert is set) and Share button. */}
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingTop: 6, marginRight: -8 }}>
               {/* Opens on touch-down like the other launchers on this screen.
@@ -794,6 +861,7 @@ export function SymbolDetailsInteractiveContent({
                 onPress={handleOpenPriceAlerts}>
                 <Ionicons name={alertOn ? 'notifications' : 'notifications-outline'} size={22} color={alertOn ? '#FACC15' : T.textSub} />
               </Pressable>
+
               {/* Share button. */}
               <Pressable style={{ paddingHorizontal: 6, paddingVertical: 4 }} onPress={handleShare}>
                 <Ionicons name="share-outline" size={22} color={T.textSub} />
@@ -818,6 +886,7 @@ export function SymbolDetailsInteractiveContent({
           <View style={s.ticker.container}>
             {isDark && <BlurView intensity={30} tint="dark" style={StyleSheet.absoluteFillObject} />}
             {isDark && <LinearGradient colors={['rgba(0,0,0,0.6)', 'rgba(0,0,0,0.2)']} start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }} style={StyleSheet.absoluteFillObject} />}
+
             {/* Spread badge at the top. */}
             <View style={s.ticker.spreadBadge}>
               <Text style={s.ticker.spreadVal}>{parseFloat(Number(rawSpreadPoints || 0).toFixed(2)).toString()}</Text>
@@ -839,6 +908,7 @@ export function SymbolDetailsInteractiveContent({
                 latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
               >
                 <LinearGradient colors={[isDark ? 'rgba(239,68,68,0.08)' : 'rgba(239,68,68,0.02)', 'transparent']} start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }} style={StyleSheet.absoluteFillObject} />
+
                 {/* "SELL" label with a down arrow. */}
                 <View style={s.ticker.sideHeader}>
                   <Text style={[s.ticker.sideLabel, { color: T.down }]}>{t('SELL')}</Text>
@@ -846,6 +916,7 @@ export function SymbolDetailsInteractiveContent({
                     <Ionicons name="caret-down" size={10} color={T.down} style={{ marginTop: 1 }} />
                   </View>
                 </View>
+
                 {/* Sell price; the last two decimals are highlighted. Long prices shrink to fit. */}
                 <View style={s.ticker.priceWrap}>
                   <Text style={s.ticker.priceBase} numberOfLines={1} adjustsFontSizeToFit>
@@ -875,6 +946,7 @@ export function SymbolDetailsInteractiveContent({
                 latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
               >
                 <LinearGradient colors={[T.upGlow, 'transparent']} start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }} style={StyleSheet.absoluteFillObject} />
+
                 {/* "BUY" label with an up arrow. */}
                 <View style={s.ticker.sideHeader}>
                   <Text style={[s.ticker.sideLabel, { color: T.up }]}>{t('BUY')}</Text>
@@ -882,6 +954,7 @@ export function SymbolDetailsInteractiveContent({
                     <Ionicons name="caret-up" size={10} color={T.up} style={{ marginTop: -1 }} />
                   </View>
                 </View>
+
                 {/* Buy price with the last two decimals highlighted. */}
                 <View style={s.ticker.priceWrap}>
                   <Text style={s.ticker.priceBase} numberOfLines={1} adjustsFontSizeToFit>
@@ -900,6 +973,7 @@ export function SymbolDetailsInteractiveContent({
                   s.nav.liveDot,
                   { marginRight: 2, backgroundColor: isMarketOpen ? T.up : T.textMuted, shadowColor: isMarketOpen ? T.up : 'transparent' }
                 ]} />
+
                 {/* Status text: open, closed by the server, or no usable data. */}
                 <Text style={[s.ticker.infoTxt, { fontSize: 11, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.4, color: T.textSub }]}>
                   {isMarketOpen ? t('Live Market Data') : q.tradeAllowed === false ? t('Market Closed') : t('Market Data Unavailable')}
@@ -925,17 +999,20 @@ export function SymbolDetailsInteractiveContent({
                 <Text style={s.glassHero.rangeLbl}>{t('LOW')}</Text>
                 <Text style={s.glassHero.rangeVal}>{formatDetailPrice(dynLow !== Infinity ? dynLow : q.bid)}</Text>
               </View>
+
               {/* Day range in percent, in the change color. */}
               <View style={{ alignItems: 'center' }}>
                 <Text style={s.glassHero.rangeLbl}>{t('Day Range').toUpperCase()}</Text>
                 <Text style={[s.glassHero.rangeVal, { color: col }]}>{(rPct || 0).toFixed(2)}%</Text>
               </View>
+
               {/* Day high. */}
               <View style={{ alignItems: 'flex-end' }}>
                 <Text style={s.glassHero.rangeLbl}>{t('HIGH')}</Text>
                 <Text style={s.glassHero.rangeVal}>{formatDetailPrice(dynHigh)}</Text>
               </View>
             </View>
+
             {/* The range bar. */}
             <View style={{ paddingHorizontal: 14, paddingTop: 6 }}>
               <RangeBar pos={rangePositionPct} color={col} />
@@ -950,6 +1027,7 @@ export function SymbolDetailsInteractiveContent({
         <View style={s.act.row}>
           {/* Blue "Trade Now" button with a lightning icon: opens the order ticket. */}
           <Pressable
+
             // Slightly faded while pressed. Reacts on touch-down for speed.
             style={({ pressed }) => [s.act.btn, s.act.buyBtn, pressed && { opacity: 0.85 }]}
             activateOnPressIn
@@ -964,6 +1042,7 @@ export function SymbolDetailsInteractiveContent({
             <Ionicons name="flash" size={15} color="#fff" />
             <Text style={s.act.buyTxt}>{t('Trade Now')}</Text>
           </Pressable>
+
           {/* "Full Chart" button: switches to the Chart tab on this symbol. */}
           <Pressable
             style={({ pressed }) => [s.act.btn, s.act.chartBtn, pressed && { opacity: 0.85 }]}
@@ -991,6 +1070,7 @@ export function SymbolDetailsInteractiveContent({
         </View>
 
       </ScrollView>
+
       {/* Full specification pop-up, controlled by the open flag above. */}
       <SymbolSpecificationModal
         isOpen={specModalOpen}
@@ -1018,6 +1098,7 @@ export function SymbolDetailsInteractiveContent({
           }
         }}
       />
+
       {/* Layer over the whole screen for the order receipt pop-ups. It lets touches pass through to
           the screen below. */}
       <View pointerEvents="box-none" style={[StyleSheet.absoluteFillObject, { zIndex: 24 }]}>

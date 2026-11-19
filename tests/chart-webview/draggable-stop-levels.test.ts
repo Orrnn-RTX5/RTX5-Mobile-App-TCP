@@ -9,12 +9,14 @@ import { extractFunctionBody } from '../support/chartSourceTestUtils';
 
 const assigned = (name: string) => extractFunctionBody(
   CH_HTML.replace(`var ${name} = function`, `function ${name}`), name);
+
 const declaration = (name: string, parameters: string) => `function ${name}(${parameters}) {${extractFunctionBody(CH_HTML, name)}}`;
 const priceFunctions = [declaration('isTradeStopDragKey', 'dragKey'), declaration('withDraggedOverlayLinePrice', 'line,price')].join('\n');
 const formatPrice = (price: number) => price.toFixed(2);
 
 function node() {
   const attributes: Record<string, string> = {};
+
   return { attributes, style: {} as Record<string, string>,
     setAttribute: (name: string, value: string) => { attributes[name] = value; },
     getAttribute: (name: string) => attributes[name],
@@ -30,6 +32,7 @@ test('SL/TP label and axis handles identify the exact ticket even when another l
     resolveDraggableOverlayPriceLines: () => [first, second],
     series: { priceToCoordinate: (price: number) => price }, pickDraggableOverlayLineAtY: () => first,
   });
+
   assert.equal(resolve({ target: { closest: () => handle } }).hit.dragKey, second.dragKey);
   assert.equal(resolve({ target: { closest: () => null } }).hit.dragKey, first.dragKey);
 });
@@ -42,10 +45,12 @@ test('explicit handles and bare executed SL/TP lines both drag immediately via d
     setTimeout: (callback: () => void) => { hold = callback; return 1; },
     beginTradeLineDrag: () => { starts++; return true; },
   };
+
   const begin = runInNewContext(`(function(event,resolvedHit){${assigned('beginTradeLineDragFromHit')}})`, context);
   for (const dragKey of ['sl', 'tp', 'position-stop:sl:81', 'position-stop:tp:81']) {
     assert.equal(begin({}, { hit: { dragKey }, handle: true }), true);
   }
+
   assert.equal(starts, 4);
   assert.equal(hold, undefined);
   assert.equal(begin({}, { hit: { dragKey: 'position-stop:sl:81' }, handle: false }), true);
@@ -65,6 +70,7 @@ test('price-axis touches choose scaling except when the trader explicitly grabs 
     isRightPriceScaleGesturePoint: () => true, isVerticalChartMovementBlocked: () => false,
     beginRightPriceScaleGesture: () => { actions.push('axis-scale'); return true; },
   };
+
   const down = runInNewContext(`(function(event){${assigned('onPointerDown')}})`, context);
   down({}); handle = true; down({});
   assert.deepEqual(actions, ['axis-scale', 'stop-drag']);
@@ -78,6 +84,7 @@ test('grabbing above or below the line preserves its price offset through moveme
     isValidPriceRange: (range: any) => range && range.to > range.from,
     resolvePrimaryPaneMetrics: () => ({ plotTop: 0, plotHeight: 100 }),
   };
+
   const resolve = runInNewContext(`(function(point,dragState){${assigned('resolveTradeLineDragPrice')}})`, context);
   assert.equal(resolve({ y: 62 }), 150, 'touching 12px below the line must not move it');
   assert.equal(resolve({ y: 72 }), 140);
@@ -95,10 +102,12 @@ test('SL and TP prices update locally and survive older native payloads without 
       _appliedOverlayPayload: null, _overlayPriceLinesByDragKey: {}, formatChartBrokerPrice: formatPrice,
       activeTradeLineDrag: { dragKey, lastPrice: 102.25 },
     };
+
     const runtime = runInNewContext(`${priceFunctions}
       ${declaration('syncOverlayPayloadDragLinePrice', 'dragKey,price')}
       ${declaration('preserveActiveTradeLineDragPayload', 'payload')}
       ({syncOverlayPayloadDragLinePrice,preserveActiveTradeLineDragPayload})`, context);
+
     runtime.syncOverlayPayloadDragLinePrice(dragKey, 102.25);
     const line = context._overlayPayload.priceLines[0];
     assert.equal(line.price, 102.25); assert.equal(line.labelValueText, '102.25');
@@ -114,6 +123,7 @@ test('stop handles refresh their labels and remove drag ownership when permissio
   const runtime = runInNewContext(`${priceFunctions}
     ${declaration('configureTradeStopDragHandle', 'node,line')}
     ({configureTradeStopDragHandle})`, { formatChartBrokerPrice: formatPrice });
+
   for (const dragKey of ['sl', 'tp', 'position-stop:sl:81', 'position-stop:tp:81']) {
     const handle = node();
     runtime.configureTradeStopDragHandle(handle, { dragKey, price: 102.25 });
@@ -139,6 +149,7 @@ test('cancelling either a draft or executed stop restores its starting price and
       postChartTradeLineDrag: (phase: string, key: string, price: number) => messages.push({ phase, key, price }),
       scheduleTradeLineDragDomRefresh() {}, stopChartEvent() {}, Date,
     };
+
     const finish = runInNewContext(`(function(event,cancelled){${assigned('finishTradeLineDrag')}})`, context);
     assert.equal(finish({}, true), true);
     assert.deepEqual(prices, [100]);
@@ -157,6 +168,7 @@ test('draft and position drag messages carry the current chart context and exact
     positionStopDragRequestId: 0, positionControlRequestId: 0, lastInitDataContextSig: 'EURUSD:M1',
     window: { ReactNativeWebView: { postMessage: (value: string) => messages.push(JSON.parse(value)) } },
   };
+
   const post = runInNewContext(`(function(phase,dragKey,price){${extractFunctionBody(CH_HTML, 'postChartTradeLineDrag')}})`, context);
   post('start', 'position-stop:sl:81', 100); post('end', 'position-stop:sl:81', 102.25); post('cancel', 'tp', 120);
   assert.equal(messages[0].positionId, '81'); assert.equal(messages[0].requestId, messages[1].requestId);
@@ -170,8 +182,10 @@ test('native draft state follows move and cancel events using broker tick roundi
   const visit = (node: ts.Node) => {
     if (ts.isVariableDeclaration(node) && ['handleChartTradePreviewDragMessage', 'applyChartTradePreviewDragPrice'].includes(node.name.getText(source))
       && node.initializer && ts.isCallExpression(node.initializer)) callbacks[node.name.getText(source)] = node.initializer.arguments[0].getText(source);
+
     ts.forEachChild(node, visit);
   };
+
   visit(source); assert.equal(Object.keys(callbacks).length, 2);
   const prices: any[] = []; const exports: any = {};
   runInNewContext(ts.transpileModule(`const applyChartTradePreviewDragPrice = ${callbacks.applyChartTradePreviewDragPrice};
@@ -182,6 +196,7 @@ test('native draft state follows move and cancel events using broker tick roundi
     setChartTradeSlPrice: (update: (price: number) => number) => prices.push(['sl', update(100)]),
     setChartTradeTpPrice: (update: (price: number) => number) => prices.push(['tp', update(120)]),
   });
+
   exports.handle({ dragKey: 'sl', phase: 'move', price: 102.37 });
   exports.handle({ dragKey: 'sl', phase: 'cancel', price: 100 });
   exports.handle({ dragKey: 'tp', phase: 'end', price: 120.38 });

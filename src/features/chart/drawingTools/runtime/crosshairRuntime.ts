@@ -19,6 +19,7 @@ import type { EnhancedDrawingToolRuntime } from '../types';
 export const crosshairEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
   // Empty on purpose: the drawing engine already handles the crosshair.
   script: '',
+
   // Tool id, the same as in the crosshair menu entry.
   tool: 'crosshair',
 };

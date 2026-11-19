@@ -11,6 +11,7 @@
 
 // Import `useCallback` to memoize the session-bound refresh function.
 import { useCallback } from 'react';
+
 // Import `useQueryClient` and `QueryClient` type from TanStack Query.
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 
@@ -19,6 +20,7 @@ import {
   getSessionQueryCacheNamespace,
   useActiveBrokerQuerySession,
 } from './authenticatedQueryScope';
+
 // Import the closed-position history query root key.
 import { POSITION_HISTORY_KEY } from './positions';
 
@@ -48,8 +50,10 @@ export function refetchStalePositionHistory(
 export function useRefetchStalePositionHistory(): () => Promise<void> {
   // Access the shared QueryClient instance.
   const queryClient = useQueryClient();
+
   // Resolve the active broker session's immutable cache namespace.
   const cacheNamespace = getSessionQueryCacheNamespace(useActiveBrokerQuerySession());
+
   // Return a memoized zero-arg callback that triggers `refetchStalePositionHistory` for the active session.
   return useCallback(
     () => refetchStalePositionHistory(queryClient, cacheNamespace),

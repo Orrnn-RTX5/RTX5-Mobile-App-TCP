@@ -32,22 +32,27 @@ test('modify-position ownership changes at every real session boundary', () => {
     buildModifyPositionSessionKey({ ...baseSession, brokerId: 'other-broker' }),
     current,
   );
+
   assert.notEqual(
     buildModifyPositionSessionKey({ ...baseSession, accountLogin: '14002' }),
     current,
   );
+
   assert.notEqual(
     buildModifyPositionSessionKey({ ...baseSession, apiBase: 'https://other.example/api/v2' }),
     current,
   );
+
   assert.notEqual(
     buildModifyPositionSessionKey({ ...baseSession, cacheNamespace: 'achiever:14001:runtime:8' }),
     current,
   );
+
   assert.notEqual(
     buildModifyPositionSessionKey({ ...baseSession, sessionEpoch: 8 }),
     current,
   );
+
   assert.equal(shouldResetModifyPositionCoordinator('transition'), true);
 });
 
@@ -56,11 +61,13 @@ test('credential refresh does not cancel an in-flight modify reconciliation', as
   const modifyGate = new Promise<void>((resolve) => {
     releaseModify = resolve;
   });
+
   let reconciliationReads = 0;
   const core = new ModifyPositionCoordinatorCore({
     modify: () => modifyGate,
     readPositions: async (input) => {
       reconciliationReads += 1;
+
       return [{
         ticket: input.ticket,
         symbol: input.symbol,
@@ -71,6 +78,7 @@ test('credential refresh does not cancel an in-flight modify reconciliation', as
     commitPosition: () => {},
     isSessionCurrent: () => true,
   });
+
   const resultPromise = core.submit(Object.freeze({
     ticket: 701,
     symbol: 'EURUSD',
@@ -83,6 +91,7 @@ test('credential refresh does not cancel an in-flight modify reconciliation', as
     'credentials_updated',
     () => core.resetSession(),
   );
+
   releaseModify();
 
   assert.equal((await resultPromise).status, 'saved');

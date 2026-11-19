@@ -68,6 +68,7 @@ const quoteHasExpiredTimestamp = (
 ): boolean => {
   // No quote at all is not "expired" (it is just missing).
   if (!quote) return false;
+
   // Read every time and age the quote carries: the receive time (or tick time), the server's tick
   // time, and the age the server reported in milliseconds or seconds.
   const receivedAt = positiveFiniteNumber(quote.lastReceivedAt ?? quote.lastTickAt);
@@ -96,13 +97,16 @@ export const resolveQuoteRowFreshness = (
 ): QuoteRowFreshnessModel => {
   // Ask the shared trade check whether this quote could be used for an order right now.
   const availability = resolveQuoteActionAvailability(quote, now);
+
   // Did the feed health say that prices are old?
   const feedExplicitlyStale = Boolean(
     feedHealth.reasonCategory && STALE_FEED_REASONS.has(feedHealth.reasonCategory),
   );
+
   // Tradable only when the quote passes the check, the feed health allows trade actions, and the
   // feed is not marked stale.
   const executable = availability.allowed && feedHealth.actionsAllowed && !feedExplicitlyStale;
+
   // Everything is fine: the row is live and shows no label.
   if (executable) {
     return Object.freeze({ status: 'live', label: null, executable: true });
@@ -133,6 +137,7 @@ export const getQuoteRowFreshnessRefreshDelayMs = (
 ): number | null => {
   // No quote, or already marked stale: no timer.
   if (!quote || quote.stale === true) return null;
+
   // When the price was received. Missing, or in the future: no timer.
   const receivedAt = positiveFiniteNumber(quote.lastReceivedAt ?? quote.lastTickAt);
   if (!receivedAt || now < receivedAt) return null;
@@ -145,9 +150,11 @@ export const getQuoteRowFreshnessRefreshDelayMs = (
 
   // Time passed since the price arrived.
   const elapsedSinceReceipt = now - receivedAt;
+
   // The age the server reported when it sent the price (in ms, and in seconds turned into ms).
   const reportedAgeMs = positiveFiniteNumber(quote.ageMs) ?? 0;
   const reportedAgeSecMs = (positiveFiniteNumber(quote.ageSec) ?? 0) * 1_000;
+
   // The real age of the price now: the largest of the time since receipt, the time since the
   // server tick, and the server-reported age plus the time since receipt.
   const effectiveAgeMs = Math.max(
@@ -156,6 +163,7 @@ export const getQuoteRowFreshnessRefreshDelayMs = (
     reportedAgeMs + elapsedSinceReceipt,
     reportedAgeSecMs + elapsedSinceReceipt,
   );
+
   // Already older than 15 seconds (or the age can not be worked out): no timer.
   if (!Number.isFinite(effectiveAgeMs) || effectiveAgeMs > MARKET_QUOTE_STALE_AFTER_MS) {
     return null;

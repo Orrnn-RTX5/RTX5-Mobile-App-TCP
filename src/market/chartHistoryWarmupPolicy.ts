@@ -15,6 +15,7 @@
 
 // Type definition for the per-symbol market status payload returned by the backend API.
 import type { MarketStatusDTO } from '../api/marketStatus';
+
 // History bar count constants: 500 bars when closed (`CLOSED_MARKET_HISTORY_WARM_LIMIT`) vs 120 bars (`INITIAL_HISTORY_LIMIT`).
 import {
   CLOSED_MARKET_HISTORY_WARM_LIMIT,

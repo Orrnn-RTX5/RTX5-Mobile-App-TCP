@@ -122,11 +122,14 @@ export type AuxiliaryChartPaneProps = Readonly<{
   paneId?: string;
   symbol: string;
   timeframe: string;
+
   /** The only runtime gate: both visible panes stay live; hidden routes stop. */
   isScreenFocused: boolean;
   isDark: boolean;
+
   // How the two windows are placed (side by side or one above the other).
   layout?: ChartWindowLayout;
+
   // Optional fixed width / height from the parent. When missing, the pane measures itself.
   bounds?: Partial<AuxiliaryChartPaneBounds>;
   lotSize: number;
@@ -134,10 +137,12 @@ export type AuxiliaryChartPaneProps = Readonly<{
   testID?: string;
   tradeDisabled?: boolean;
   showTradeRow?: boolean;
+
   // Pane-only chart look (colors, display options). When missing, the global user settings are
   // used.
   visualPreferences?: ChartWindowVisualPreferences;
   drawings?: readonly PersistedChartDrawing[];
+
   // A one-time command for the chart view, such as "jump to the newest bar". The revision number
   // grows each time so the same command can be sent again.
   viewportCommand?: Readonly<{
@@ -145,27 +150,36 @@ export type AuxiliaryChartPaneProps = Readonly<{
     type: 'scrollToLastBar' | 'resetVerticalScale' | 'resetViewport';
   }>;
   overlayPriceLines?: readonly PreviewOverlayPriceLine[];
+
   /** Structurally memoized active-account positions supplied by ChartScreen. */
   positions: readonly PositionItem[];
+
   /** Window-space bounds of the chart surface, excluding the pane trade row. */
   onChartSurfaceFrameChange?: (frame: AuxiliaryChartSurfaceFrame) => void;
+
   /** Pointer-down ownership for the whole window, including header and trade row. */
   onPaneTouchStart?: () => void;
+
   /** Immediate plot-tap intent, emitted before single-vs-double confirmation. */
   onTapIntent?: (gesture: ChartWindowPaneGesture) => void;
   onPress?: (gesture: ChartWindowPaneGesture) => void;
+
   /** Alias for onPress used by chart-surface integrations. */
   onTap?: (gesture: ChartWindowPaneGesture) => void;
   onDoublePress?: (gesture: ChartWindowPaneGesture) => void;
+
   /** Alias for onDoublePress used by WebView tap messages. */
   onDoubleTap?: (gesture: ChartWindowPaneGesture) => void;
+
   // Called when the user taps the symbol name in the header (opens the symbol picker).
   onSymbolPress?: () => void;
+
   // Callbacks for the built-in trade row buttons: Sell, Buy, lot down, lot up.
   onSell?: (context: AuxiliaryChartTradeActionContext) => void;
   onBuy?: (context: AuxiliaryChartTradeActionContext) => void;
   onDecreaseLot?: (context: AuxiliaryChartTradeActionContext) => void;
   onIncreaseLot?: (context: AuxiliaryChartTradeActionContext) => void;
+
   // When given, the parent draws its own trade row and the built-in one below is not used.
   renderTradeRow?: (context: AuxiliaryChartTradeRowRenderContext) => React.ReactNode;
 }>;
@@ -185,6 +199,7 @@ const resolveBoundStyle = (
   const width = typeof bounds?.width === 'number' && bounds.width > 0
     ? Math.floor(bounds.width)
     : undefined;
+
   const height = typeof bounds?.height === 'number' && bounds.height > 0
     ? Math.floor(bounds.height)
     : undefined;
@@ -207,6 +222,7 @@ export const AuxiliaryChartPane = memo(function AuxiliaryChartPane(
 ) {
   // The broker account session that is active right now (or nothing when logged out).
   const session = useActiveBrokerQuerySession();
+
   // Key only by broker-session ownership. Symbol/timeframe changes must flow
   // through the existing preview bridge so the initialized WebView survives.
   const scopeKey = session?.cacheNamespace ?? 'no-session';
@@ -229,6 +245,7 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
   timeframe,
   isScreenFocused,
   isDark,
+
   // Default values for props the parent may leave out.
   layout = 'horizontal',
   bounds,
@@ -258,6 +275,7 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
 }: AuxiliaryChartPaneProps) {
   // Pick the dark or light color set of the app.
   const theme = isDark ? GDark : GLight;
+
   // Read the user's global chart settings from the preferences store. useShallow = only redraw
   // when one of these picked values really changes, not every time any other preference changes.
   const globalVisualPreferences = useUserPreferences(
@@ -274,6 +292,7 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
       priceSource: state.priceSource,
     })),
   );
+
   // Use the pane's own look when the parent gave one, otherwise the global settings.
   const {
     chartColors,
@@ -287,47 +306,58 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
     chartShowOnChart,
     priceSource,
   } = visualPreferences ?? globalVisualPreferences;
+
   // Final chart colors for the current light or dark mode. useMemo = remembers a calculated value
   // and only recalculates when the listed inputs change.
   const resolvedChartColors = useMemo(
     () => resolveChartColorsForTheme(chartColors, chartColorScheme, isDark),
     [chartColorScheme, chartColors, isDark],
   );
+
   // The pane's own measured size, used when the parent gives no size. useState = a value the
   // screen remembers; changing it redraws the screen.
   const [measuredBounds, setMeasuredBounds] = useState<AuxiliaryChartPaneBounds>({
     width: 0,
     height: 0,
   });
+
   // Link to the chart area view, so we can ask where it is on the screen. useRef = a box that
   // keeps a value between redraws without causing a redraw.
   const chartSurfaceRef = useRef<View>(null);
+
   // One text key for "this symbol on this timeframe". An invisible separator character keeps the
   // two parts apart.
   const headerContextKey = `${symbol}\u0000${timeframe}`;
+
   // The newest candle the chart reported, used for the OHLC numbers in the header. It is stored
   // together with the symbol / timeframe key it belongs to.
   const [latestHeaderCandleState, setLatestHeaderCandleState] = useState<Readonly<{
     contextKey: string;
     candle: PreviewSourceCandle | null;
   }>>({ contextKey: '', candle: null });
+
   // Only show the stored candle if it belongs to the current symbol and timeframe. Right after the
   // user switches symbol, the old candle is hidden instead of showing wrong numbers.
   const latestHeaderCandle = latestHeaderCandleState.contextKey === headerContextKey
     ? latestHeaderCandleState.candle
     : null;
+
   // Use the parent's size when it gave one, otherwise our own measured size.
   const effectiveBounds = bounds?.width || bounds?.height ? bounds : measuredBounds;
+
   // Choose compact or full sizes (header height, trade row height, how many candles to keep) from
   // the pane size and layout.
   const density = useMemo(
     () => resolveAuxiliaryChartPaneDensity(effectiveBounds, layout),
     [effectiveBounds, layout],
   );
+
   const boundStyle = useMemo(() => resolveBoundStyle(bounds), [bounds]);
+
   // Each tap callback has two accepted names; use whichever one the parent passed.
   const singleTapAction = onTap ?? onPress;
   const doubleTapAction = onDoubleTap ?? onDoublePress;
+
   // Called by the chart when its newest candle changes. Saves it for the header. useCallback =
   // keeps the same function between redraws so children do not redraw for nothing.
   const handleLatestHeaderCandleChange = useCallback((payload: Readonly<{
@@ -336,9 +366,11 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
     candle: PreviewSourceCandle | null;
   }>) => {
     const payloadContextKey = `${payload.symbol}\u0000${payload.timeframe}`;
+
     // The candle is for a symbol or timeframe the pane no longer shows (a late message): ignore
     // it.
     if (payloadContextKey !== headerContextKey) return;
+
     // Keep the old state object when nothing changed, so the header does not redraw for nothing.
     setLatestHeaderCandleState((current) => (
       current.contextKey === payloadContextKey && current.candle === payload.candle
@@ -353,6 +385,7 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
     if (bounds?.width && bounds?.height) return;
     const width = Math.max(0, Math.floor(event.nativeEvent.layout.width));
     const height = Math.max(0, Math.floor(event.nativeEvent.layout.height));
+
     // Only store a new size when it really changed, to avoid extra redraws.
     setMeasuredBounds((current) => (
       current.width === width && current.height === height
@@ -360,6 +393,7 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
         : { width, height }
     ));
   }, [bounds?.height, bounds?.width]);
+
   // Finds where the chart area sits on the whole phone screen and tells the parent.
   const handleChartSurfaceLayout = useCallback(() => {
     chartSurfaceRef.current?.measureInWindow((x, y, width, height) => {
@@ -371,9 +405,11 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
       ) {
         return;
       }
+
       onChartSurfaceFrameChange?.({ x, y, width, height });
     });
   }, [onChartSurfaceFrameChange]);
+
   // Measure the chart area again on the next frame whenever focus, layout, pane or trade row
   // visibility changes, because these can move the chart area. useEffect = runs after the screen
   // is drawn and again when the listed values change; the function it returns cleans up (here:
@@ -396,19 +432,23 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
     isScreenFocused,
     QUOTE_RENDER_INTERVAL_MS,
   );
+
   // Details of the symbol from the server: digits, smallest price step, min / max / step lot size.
   const { data: instrumentMeta } = useInstrumentMeta(symbol, isScreenFocused);
+
   // Whether the market for this symbol is open or closed right now.
   const { data: marketStatus } = useMarketStatus(
     symbol,
     isScreenFocused,
     isScreenFocused,
   );
+
   // Turn the market status into simple chart rules (for example "prices are closed").
   const marketSessionPolicy = useMemo(
     () => resolveChartMarketSessionPolicy(marketStatus),
     [marketStatus],
   );
+
   // Show the "time left in this candle" countdown only when the screen is focused, the chart type
   // is time based (not Renko), the live price line is on and the market is open.
   // Renko closes on price movement rather than a clock boundary, so divided
@@ -418,9 +458,11 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
     && chartVisualType !== 'renko'
     && chartDisplay.showLivePriceLine
     && marketSessionPolicy.quotePhase !== 'closed';
+
   // Current sell (bid) and buy (ask) prices, or null when none has arrived yet.
   const bid = toPositivePrice(quote?.bid);
   const ask = toPositivePrice(quote?.ask);
+
   // How many digits after the decimal point to show for this symbol. It uses the instrument
   // details first and the live price details as backup.
   const displayDecimals = useMemo(() => resolveChartDisplayDecimals({
@@ -447,8 +489,10 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
     quote?.point,
     quote?.tickSize,
   ]);
+
   // Keep the digits between 0 and 10 so a strange server value cannot break the display.
   const safeDisplayDecimals = Math.max(0, Math.min(10, displayDecimals));
+
   // Allowed lot sizes for this pane's own symbol (min, max, step). They must come from this
   // symbol, not from the symbol in the main chart.
   const paneVolumeBounds = useMemo<TradeVolumeBounds>(() => ({
@@ -460,19 +504,24 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
     instrumentMeta?.minVolume,
     instrumentMeta?.stepVolume,
   ]);
+
   // Price and lot texts for the built-in trade row. "---" means no price yet.
   const formattedBid = bid === null ? '---' : formatBackendPrice(bid);
   const formattedAsk = ask === null ? '---' : formatBackendPrice(ask);
   const formattedLot = formatTradeVolume(lotSize, paneVolumeBounds);
+
   // Fill in safe defaults for any missing lot limit.
   const normalizedVolumeBounds = resolveTradeVolumeBounds(paneVolumeBounds);
+
   // The arrows are active only while the lot is above the minimum / below the maximum. The tiny
   // extra number avoids rounding errors with decimal lot sizes.
   const canDecreaseLot = lotSize > normalizedVolumeBounds.minVolume + 1e-9;
   const canIncreaseLot = lotSize < normalizedVolumeBounds.maxVolume - 1e-9;
+
   // Sell and Buy are disabled when the parent says so, or else when live trading is not allowed
   // now.
   const actionsDisabled = tradeDisabled ?? !availability.allowed;
+
   // Horizontal lines to draw on the chart: the account's open trades on this symbol (entry, stop
   // loss, take profit) plus any extra lines the parent sent for this pane.
   const combinedOverlayPriceLines = useMemo(
@@ -508,6 +557,7 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
     bid,
     ask,
   }), [ask, bid, lotSize, paneId, symbol, timeframe]);
+
   // The information passed to the parent's own trade row (symbol, digits, lot limits, compact or
   // not).
   const tradeRowRenderContext = useMemo<AuxiliaryChartTradeRowRenderContext>(() => Object.freeze({
@@ -559,15 +609,18 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
             priceSource={priceSource}
             isDark={isDark}
             chartType={chartVisualType}
+
             // Keep this chart running; the hidden case is handled by the other branch below.
             active
             commitIntervalMs={density.candleCommitIntervalMs}
             maxCandles={density.maxCandles}
+
             // Give the chart the price we already listen to, and tell it not to open its own price
             // subscription, so the symbol is not subscribed twice.
             liveQuoteOverride={quote ?? undefined}
             manageQuoteSubscription={false}
             candleCountdownActive={candleCountdownActive}
+
             // Ask the preview to look and behave like the main full chart.
             fullChartParity
             autoScaleEnabled={chartAutoScaleEnabled}
@@ -578,13 +631,16 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
             showObjectDescriptions={chartDisplay.showObjectDescriptions === true}
             viewportCommand={viewportCommand}
             overlayPriceLines={combinedOverlayPriceLines}
+
             // Tap callbacks: first touch, confirmed single tap, double tap.
             onTapIntent={onTapIntent}
             onTap={singleTapAction}
             onDoubleTap={doubleTapAction}
+
             // The chart reports its newest candle here so the header can show its OHLC values.
             onLatestCandleChange={handleLatestHeaderCandleChange}
           />
+
         // Screen not focused: show only an empty box in the chart color. The WebView is removed so
         // it uses no memory or battery in the background.
         ) : (
@@ -593,8 +649,10 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
             testID={`${testID}-hidden-surface`}
           />
         )}
+
         {/* Show the header only when the symbol name or the OHLC values are turned on. OHLC = open,
             high, low, close prices of a candle. */}
+
         {/* The symbol can still identify a Renko pane, but OHLC belongs to one
             timed source candle and is therefore hidden for price bricks. */}
         {(chartDisplay.showTicker || (chartDisplay.showOHLC && chartVisualType !== 'renko')) ? (
@@ -642,6 +700,7 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
           {/* Let the parent draw its own trade row with this pane's symbol details. */}
           {renderTradeRow(tradeRowRenderContext)}
         </View>
+
       // Otherwise draw the built-in trade row: SELL button, lot box, BUY button.
       ) : <View
         style={[
@@ -663,6 +722,7 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
           ]}
           onPress={() => onSell?.(actionContext)}
           disabled={actionsDisabled || !onSell || bid === null}
+
           // React as soon as the finger touches, not when it lifts, so trading feels fast.
           activateOnPressIn
           accessibilityRole="button"
@@ -670,6 +730,7 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
           testID={`${testID}-sell`}
         >
           <Text style={styles.tradeLabel}>SELL</Text>
+
           {/* Bid price text. It shrinks to fit when the pane is narrow. */}
           <Text
             style={[styles.priceText, density.compact && styles.compactPriceText]}
@@ -705,10 +766,12 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
             <Ionicons
               name="chevron-down"
               size={density.compact ? 11 : 12}
+
               // A faint arrow color shows that the button cannot be used.
               color={!onDecreaseLot || !canDecreaseLot ? theme.textFaint : theme.textMuted}
             />
           </Pressable>
+
           {/* The current lot size text. */}
           <Text
             style={[
@@ -723,6 +786,7 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
           >
             {formattedLot}
           </Text>
+
           {/* Up arrow: make the lot bigger. Disabled at the maximum lot. */}
           <Pressable
             style={styles.lotAdjustButton}
@@ -756,6 +820,7 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
           testID={`${testID}-buy`}
         >
           <Text style={styles.tradeLabel}>BUY</Text>
+
           {/* Ask price text, shrinks to fit like the bid. */}
           <Text
             style={[styles.priceText, density.compact && styles.compactPriceText]}
@@ -781,6 +846,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderWidth: 1.5,
   },
+
   // Header strip pinned to the top of the chart. It stops before the price scale on the right and
   // sits above the chart (high zIndex / elevation).
   header: {
@@ -794,11 +860,13 @@ const styles = StyleSheet.create({
     zIndex: 30,
     elevation: 24,
   },
+
   // Inner part of the header that takes all the free width.
   headerContent: {
     flex: 1,
     minWidth: 0,
   },
+
   // Chart area that takes all the height left above the trade row.
   chartSurface: {
     flex: 1,
@@ -806,10 +874,12 @@ const styles = StyleSheet.create({
     minHeight: 1,
     position: 'relative',
   },
+
   // Empty box shown instead of the chart while the screen is not focused.
   hiddenSurface: {
     flex: 1,
   },
+
   // Box around a trade row drawn by the parent. It does not shrink and lets the content overflow.
   renderedTradeRow: {
     minWidth: 0,
@@ -817,6 +887,7 @@ const styles = StyleSheet.create({
     flexShrink: 0,
     overflow: 'visible',
   },
+
   // The built-in trade row: one horizontal line with borders on top and bottom.
   tradeRow: {
     flexDirection: 'row',
@@ -825,6 +896,7 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderBottomWidth: 1,
   },
+
   // SELL and BUY buttons share the free width equally.
   tradeButton: {
     flex: 1,
@@ -834,6 +906,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     position: 'relative',
   },
+
   // Small "SELL" / "BUY" word in the top left corner of the button.
   tradeLabel: {
     position: 'absolute',
@@ -845,6 +918,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 0.2,
   },
+
   // Big white price text in the middle of the button. Tabular numbers keep the digits the same
   // width so the price does not jump when it changes.
   priceText: {
@@ -857,15 +931,18 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     includeFontPadding: false,
   },
+
   // Smaller price text for narrow panes.
   compactPriceText: {
     fontSize: 12,
     lineHeight: 17,
   },
+
   // Half see-through look for disabled buttons.
   disabledControl: {
     opacity: 0.5,
   },
+
   // The lot box between the buttons.
   lotSlot: {
     flexShrink: 0,
@@ -874,12 +951,14 @@ const styles = StyleSheet.create({
     borderLeftWidth: 1,
     borderRightWidth: 1,
   },
+
   // The up / down arrow buttons inside the lot box.
   lotAdjustButton: {
     width: 27,
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   // Lot size text in the middle of the lot box.
   lotText: {
     flex: 1,
@@ -892,6 +971,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     includeFontPadding: false,
   },
+
   // Smaller lot text for narrow panes.
   compactLotText: {
     fontSize: 11,

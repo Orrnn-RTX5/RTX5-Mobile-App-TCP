@@ -31,22 +31,31 @@
 
 // Import `create` from Zustand to construct the reactive positions store.
 import { create } from 'zustand';
+
 // Import AsyncStorage to persist and hydrate session-scoped open position caches on device.
 import AsyncStorage from '@react-native-async-storage/async-storage';
+
 // Import the storage key prefix shared with the session cache janitor.
 import { OPEN_POSITIONS_SESSION_CACHE_STORAGE_PREFIX } from './sessionCacheStorage';
+
 // Import the normalized frontend `PositionItem` domain model.
 import type { PositionItem } from '../domain/tradingModels';
+
 // Import account summary helpers to opportunistically refresh account metrics when positions refresh.
 import { getAccountSummary, hasRecentAccountSummarySync } from '../api/account';
+
 // Import the positions REST client and backend DTO types (`Position`, `ClosedPosition`).
 import { positionsApi, type ClosedPosition, type Position } from '../api/positions';
+
 // Import the shared React Query client so terminal position events can invalidate history/deal queries.
 import { appQueryClient } from './providers/AppProviders';
+
 // Import helper to resolve the currently active trading login string.
 import { resolveTradingLoginString } from './tradingLogin';
+
 // Import helper to invalidate React Query roots scoped to the current authenticated session.
 import { invalidateCurrentSessionQueryRoots } from '../query/authenticatedQueryScope';
+
 // Import trading error classification and Retry-After header parsing utilities.
 import {
   classifyTradingError,
@@ -55,8 +64,10 @@ import {
   type TradingApiError,
   type TradingErrorFeedback,
 } from '../api/tradingErrors';
+
 // Import the sentinel symbol constant and DTO-to-PositionItem mapper.
 import { UNKNOWN_POSITION_SYMBOL, mapPositionToItem } from './positionsMapper';
+
 // Import pure position merging, deduplication, lookup, and terminal-detection helpers.
 import {
   arePositionItemsShallowEqual,
@@ -67,6 +78,7 @@ import {
   isTerminalPositionUpdate,
   shouldClearPositionsForLoginSwitch,
 } from './positionsState.helpers';
+
 // Import active broker session capture, identity comparison, and transition subscription helpers.
 import {
   captureActiveBrokerSession,
@@ -75,6 +87,7 @@ import {
   subscribeActiveBrokerSession,
   type ActiveBrokerSessionIdentity,
 } from './activeBrokerSession';
+
 // Import the mutation barrier helpers so background position polls do not clobber SL/TP edits.
 import {
   canCommitUncoordinatedPositionsRead,
@@ -82,6 +95,7 @@ import {
   hasProtectedPositionsMutation,
   invalidatePendingPositionsReads,
 } from './positionsMutationBarrier';
+
 // Import shared burst-coalescing store subscriber helper so live updates avoid mid-burst redraws.
 import {
   installBurstCoalescedSubscribe,
@@ -92,14 +106,19 @@ import {
 export type ClosedPositionRecordDetails = Readonly<{
   // Final execution close price if reported by the close response.
   closePrice?: number;
+
   // Final realized profit/loss if reported by the close response.
   profit?: number;
+
   // Final accumulated swap fee if reported by the close response.
   swap?: number;
+
   // Final broker commission if reported by the close response.
   commission?: number;
+
   // Unix timestamp in seconds when the position closed.
   closeTimeSeconds?: number;
+
   // Account login string or number owning the closed position.
   accountLogin?: string | number | null;
 }>;
@@ -108,54 +127,75 @@ export type ClosedPositionRecordDetails = Readonly<{
 type PositionsState = {
   // UI: List of open positions rendered on the Trade screen and drawn as price lines on the Chart.
   positions: PositionItem[];
+
   // UI: Per-ticket snapshots keyed by ticket ID so Modify/Close Position screens open instantly with prefilled data.
   positionSnapshots: Record<string, PositionItem>;
+
   // Session-retained history of open positions seen during the active session (used to synthesize closed records if a ticket disappears).
   knownOpenPositions: PositionItem[];
+
   // UI: Locally synthesized closed positions merged into the History screen until backend history catches up.
   recentlyClosedPositions: ClosedPosition[];
+
   // UI: True while an authoritative REST positions refresh is in flight for the active account.
   isLoading: boolean;
+
   // Account login string of the most recent REST fetch initiation.
   lastFetchLogin: string | null;
+
   // Account login string whose positions have been hydrated from cache or REST.
   hydratedLogin: string | null;
+
   // UI: Classified error feedback from the last failed positions refresh, if any.
   lastError: TradingErrorFeedback | null;
+
   // Directly replaces the open positions array (filtering out any optimistically closing tickets).
   setPositions: (positions: PositionItem[]) => void;
+
   // Resets all open, snapshot, known, and recently closed positions in the store.
   clearPositions: () => void;
+
   // UI: Primes a single position snapshot by ticket ID before opening the Modify or Close Position screen.
   primePositionSnapshot: (position: PositionItem) => void;
+
   // Clears one primed position snapshot by ID, or all snapshots when called without arguments.
   clearPositionSnapshot: (positionId?: string | number) => void;
+
   // UI: Records a locally synthesized closed position so it appears immediately on the History tab.
   recordClosedPosition: (position: PositionItem, details?: ClosedPositionRecordDetails) => void;
+
   // UI: Removes a single position by ticket ID from the open positions list and snapshots.
   removePosition: (positionId: string | number) => void;
+
   // UI: Immediately hides a position row when the user taps Close and suppresses it from polls for 60s.
   beginOptimisticClose: (positionId: string | number) => void;
+
   // Finalizes an optimistic close after the backend confirms the close request.
   finishOptimisticClose: (positionId: string | number) => void;
+
   // UI: Restores a position row back into the open list if an optimistic close request fails.
   rollbackOptimisticClose: (position: PositionItem) => void;
+
   // Merges a batch of raw backend position DTOs into the store.
   applyPositionsSnapshot: (
     dtos: any[],
     accountLogin?: string,
     options?: Parameters<typeof buildMergedPositions>[2],
   ) => void;
+
   // Reconciles a single position ticket from the Modify Position coordinator's authoritative read.
   applyPositionReconciliation: (
     positionId: string | number,
     dto: Record<string, unknown> | undefined,
     accountLogin?: string,
   ) => void;
+
   // Applies an incremental single-position WebSocket or optimistic update.
   upsertPosition: (dto: any) => void;
+
   // UI: Hydrates cached open positions from AsyncStorage so the Trade screen paints without an empty flash.
   hydrateCachedPositions: (accountLogin: string) => Promise<void>;
+
   // UI: Fetches authoritative open positions from `GET /positions/{login}` for the Trade screen and Chart.
   refreshPositions: (accountLogin: string) => Promise<void>;
 };
@@ -163,14 +203,19 @@ type PositionsState = {
 // Opt-in diagnostic logging flag controlled via `EXPO_PUBLIC_DEBUG_POSITIONS_STATE=true`.
 const DEBUG_POSITIONS_STATE =
   typeof process !== 'undefined' && process.env.EXPO_PUBLIC_DEBUG_POSITIONS_STATE === 'true';
+
 // Fallback cooldown (in seconds) when the positions endpoint returns HTTP 429 without a Retry-After header.
 const DEFAULT_RATE_LIMIT_BACKOFF_SECONDS = 30;
+
 // Per-session-namespace map storing the epoch millisecond timestamp until which REST refreshes are rate-limited.
 const positionsRateLimitUntilByNamespace = new Map<string, number>();
+
 // Storage key prefix for persisted open-position snapshots in AsyncStorage.
 const OPEN_POSITIONS_CACHE_PREFIX = OPEN_POSITIONS_SESSION_CACHE_STORAGE_PREFIX;
+
 // Duration (60 seconds) during which an optimistically closed ticket is suppressed from stale polls.
 const OPTIMISTIC_CLOSE_SUPPRESS_MS = 60_000;
+
 // After a close tap we hide that ticket immediately. This guard stops a stale
 // positions poll from briefly adding the same position back before backend sync.
 const optimisticCloseUntilByPositionId = new Map<string, number>();
@@ -179,16 +224,22 @@ const optimisticCloseUntilByPositionId = new Map<string, number>();
 type CachedOpenPositionsPayload = {
   // Schema version tag (version 2 requires full broker/account/sessionEpoch binding).
   version: 2;
+
   // Unique cache namespace of the active broker session.
   cacheNamespace: string;
+
   // Canonical broker identifier.
   brokerId: string;
+
   // Account login string.
   accountLogin: string;
+
   // Monotonic session epoch from the active broker session controller.
   sessionEpoch: number;
+
   // Epoch milliseconds when the cache entry was written.
   savedAt: number;
+
   // Normalized array of open positions.
   positions: PositionItem[];
 };
@@ -197,14 +248,19 @@ type CachedOpenPositionsPayload = {
 type PositionsCacheScope = Readonly<{
   // Session cache namespace string.
   cacheNamespace: string;
+
   // Broker ID string.
   brokerId: string;
+
   // Account login string.
   accountLogin: string;
+
   // Session epoch number.
   sessionEpoch: number;
+
   // Full active broker session identity used to verify the session is still current.
   identity: ActiveBrokerSessionIdentity;
+
   // Local reset generation counter to invalidate in-flight operations across session resets.
   resetGeneration: number;
 }>;
@@ -213,24 +269,31 @@ type PositionsCacheScope = Readonly<{
 type PendingOpenPositionsCacheWrite = Readonly<{
   // Captured session scope for the write.
   scope: PositionsCacheScope;
+
   // Normalized positions array to persist.
   positions: PositionItem[];
+
   // Compact content signature used to skip redundant writes.
   signature: string;
 }>;
 
 // Pending debounced cache writes keyed by `cacheNamespace`.
 const pendingOpenPositionsCacheWrites = new Map<string, PendingOpenPositionsCacheWrite>();
+
 // Last written or scheduled cache signature per `cacheNamespace` to avoid duplicate disk I/O.
 const latestOpenPositionsCacheSignatureByNamespace = new Map<string, string>();
+
 // Active 250ms debounce timer handle for flushing queued open-position cache writes.
 let openPositionsCacheWriteTimer: ReturnType<typeof setTimeout> | null = null;
+
 // Monotonically increasing counter bumped whenever `resetPositionsSessionState` runs.
 let positionsCacheResetGeneration = 0;
+
 // When a refresh is already in flight for an account, later callers (post-trade
 // sync, Trade tab focus) used to no-op and never re-run. Queue one follow-up so
 // a place-order success always lands in positionsState after the in-flight fetch.
 const pendingPositionsRefreshLogins = new Set<string>();
+
 // Map of currently running `refreshPositions` promises keyed by normalized account login.
 const positionsRefreshInFlightByLogin = new Map<string, Promise<void>>();
 
@@ -258,6 +321,7 @@ const capturePositionsCacheScope = (
 ): PositionsCacheScope | null => {
   // Read the active broker session snapshot.
   const capture = captureActiveBrokerSession();
+
   // If no authenticated session is active, caching is disabled.
   if (!capture) {
     return null;
@@ -265,6 +329,7 @@ const capturePositionsCacheScope = (
 
   // Normalize the requested login (defaulting to the active session's login).
   const normalizedLogin = String(accountLogin ?? capture.session.accountLogin).trim();
+
   // Reject if the login is blank or does not match the active session's account login.
   if (!normalizedLogin || normalizedLogin !== capture.session.accountLogin) {
     return null;
@@ -285,6 +350,7 @@ const capturePositionsCacheScope = (
 const isPositionsCacheScopeCurrent = (scope: PositionsCacheScope): boolean => {
   // Capture the current active broker session.
   const capture = captureActiveBrokerSession();
+
   // Confirm no session reset occurred, the namespace matches, and the session identity is still current.
   return (
     scope.resetGeneration === positionsCacheResetGeneration &&
@@ -309,6 +375,7 @@ const resolvePositionId = (value: unknown): string | null => {
 
   // Trim and return non-empty string IDs.
   const normalized = String(id).trim();
+
   return normalized ? normalized : null;
 };
 
@@ -348,12 +415,14 @@ const isPositionOptimisticallyClosing = (positionId: string | number | null | un
 // Caches parsed `openTime` millisecond timestamps per item so O(N log N) sorting
 // during multi-order bursts allocates zero `Date` objects.
 const openTimeMsCache = new WeakMap<object, { raw: unknown; ms: number }>();
+
 const parseOpenTimeMs = (item: Pick<PositionItem, 'openTime'>): number => {
   const cached = openTimeMsCache.get(item);
   if (cached && cached.raw === item.openTime) return cached.ms;
   const ms = Date.parse(item.openTime);
   const resolved = Number.isFinite(ms) ? ms : 0;
   openTimeMsCache.set(item, { raw: item.openTime, ms: resolved });
+
   return resolved;
 };
 
@@ -364,6 +433,7 @@ const sortPositionsNewestFirst = (positions: PositionItem[]): PositionItem[] =>
 // Filters out any positions that are currently marked as optimistically closing.
 const withoutOptimisticallyClosingPositions = (positions: PositionItem[]): PositionItem[] => {
   const filtered = positions.filter((position) => !isPositionOptimisticallyClosing(position.id));
+
   // Preserve the input identity when nothing was removed so unchanged
   // snapshots do not fan out as store updates to every subscribed screen.
   return filtered.length === positions.length ? positions : filtered;
@@ -408,24 +478,29 @@ const flushOpenPositionsCacheWrites = () => {
   // Process each pending namespace write.
   writes.forEach(([, pendingWrite]) => {
     const { scope, positions, signature } = pendingWrite;
+
     // Skip if the broker session changed or was reset since the write was scheduled.
     if (!isPositionsCacheScopeCurrent(scope)) {
       return;
     }
 
     const key = getOpenPositionsCacheKey(scope.cacheNamespace);
+
     // When no open positions remain, remove the AsyncStorage key rather than storing an empty array.
     if (positions.length === 0) {
       void AsyncStorage.removeItem(key).catch((error) => {
         if (latestOpenPositionsCacheSignatureByNamespace.get(scope.cacheNamespace) === signature) {
           latestOpenPositionsCacheSignatureByNamespace.delete(scope.cacheNamespace);
         }
+
         warnPositionsStateDiagnostic('[PositionsState] Failed to clear cached positions', error);
       });
+
       return;
     }
 
     const normalizedPositions = normalizeCachedPositions(positions);
+
     // Build the versioned cache envelope bound to the session's namespace, broker, login, and epoch.
     const payload: CachedOpenPositionsPayload = {
       version: 2,
@@ -436,11 +511,13 @@ const flushOpenPositionsCacheWrites = () => {
       savedAt: Date.now(),
       positions: normalizedPositions,
     };
+
     // Persist the JSON payload to AsyncStorage and roll back the signature cache on failure.
     void AsyncStorage.setItem(key, JSON.stringify(payload)).catch((error) => {
       if (latestOpenPositionsCacheSignatureByNamespace.get(scope.cacheNamespace) === signature) {
         latestOpenPositionsCacheSignatureByNamespace.delete(scope.cacheNamespace);
       }
+
       warnPositionsStateDiagnostic('[PositionsState] Failed to persist cached positions', error);
     });
   });
@@ -469,6 +546,7 @@ const scheduleOpenPositionsCacheWrite = (accountLogin: string | null | undefined
     positions: positions.slice(),
     signature,
   });
+
   // Keep coalescing into the existing 250ms timer if one is already armed.
   if (openPositionsCacheWriteTimer) {
     return;
@@ -482,6 +560,7 @@ const readCachedOpenPositions = async (scope: PositionsCacheScope): Promise<Posi
   try {
     // Read the raw JSON string from the namespace-specific key.
     const rawValue = await AsyncStorage.getItem(getOpenPositionsCacheKey(scope.cacheNamespace));
+
     // Abort if nothing was stored or the session changed while awaiting AsyncStorage.
     if (!rawValue || !isPositionsCacheScopeCurrent(scope)) {
       return [];
@@ -526,17 +605,20 @@ const parsePositionOpenTimeSeconds = (openTime: unknown, fallbackSeconds: number
   if (typeof openTime === 'number' && Number.isFinite(openTime) && openTime > 0) {
     return openTime > 4.2e10 ? Math.floor(openTime / 1000) : Math.floor(openTime);
   }
+
   // Handle numeric strings or ISO-8601 date strings.
   if (typeof openTime === 'string' && openTime.trim() !== '') {
     const asNumber = Number(openTime);
     if (Number.isFinite(asNumber) && asNumber > 0) {
       return asNumber > 4.2e10 ? Math.floor(asNumber / 1000) : Math.floor(asNumber);
     }
+
     const parsedMs = new Date(openTime).getTime();
     if (Number.isFinite(parsedMs) && parsedMs > 0) {
       return Math.floor(parsedMs / 1000);
     }
   }
+
   return fallbackSeconds;
 };
 
@@ -548,6 +630,7 @@ const mergeKnownOpenPositions = (
   if (incoming.length === 0) {
     return existing;
   }
+
   // Fast path for single-item live updates when below the 500-entry eviction threshold:
   // avoid allocating a Map or cloning the array when nothing actually changed.
   if (incoming.length === 1 && existing.length < MAX_RETAINED_SESSION_POSITIONS) {
@@ -556,18 +639,22 @@ const mergeKnownOpenPositions = (
     if (!id || !position.symbol || position.symbol === UNKNOWN_POSITION_SYMBOL) {
       return existing;
     }
+
     const candidate = clonePositionForCache(position);
     for (let index = existing.length - 1; index >= 0; index -= 1) {
       if (String(existing[index].id ?? '').trim() === id) {
         if (arePositionItemsShallowEqual(existing[index], candidate)) {
           return existing;
         }
+
         break;
       }
     }
   }
+
   const byId = new Map<string, PositionItem>();
   let existingAllValidAndUnique = existing.length < MAX_RETAINED_SESSION_POSITIONS;
+
   // Seed with existing known positions that have a valid ticket ID and symbol.
   existing.forEach((position) => {
     const id = String(position.id ?? '').trim();
@@ -575,12 +662,15 @@ const mergeKnownOpenPositions = (
       if (byId.has(id)) {
         existingAllValidAndUnique = false;
       }
+
       byId.set(id, position);
     } else {
       existingAllValidAndUnique = false;
     }
   });
+
   let changed = !existingAllValidAndUnique;
+
   // Overwrite with newer snapshots and move updated entries to the end of insertion order.
   incoming.forEach((position) => {
     const id = String(position.id ?? '').trim();
@@ -594,14 +684,18 @@ const mergeKnownOpenPositions = (
       } else {
         changed = true;
       }
+
       byId.delete(id);
       byId.set(id, candidate);
     }
   });
+
   if (!changed && existing.length < MAX_RETAINED_SESSION_POSITIONS) {
     return existing;
   }
+
   const values = [...byId.values()];
+
   // Retain at most the newest 500 positions in session memory.
   return values.length > MAX_RETAINED_SESSION_POSITIONS
     ? values.slice(values.length - MAX_RETAINED_SESSION_POSITIONS)
@@ -615,6 +709,7 @@ const findKnownPositionById = (
 ): PositionItem | undefined => {
   const targetId = String(positionId).trim();
   if (!targetId) return undefined;
+
   return (
     state.positions.find((position) => String(position.id) === targetId) ??
     state.positionSnapshots[targetId] ??
@@ -646,11 +741,13 @@ const buildSynthesizedClosedPosition = (
   if (!position || !position.symbol || position.symbol === UNKNOWN_POSITION_SYMBOL) {
     return null;
   }
+
   // Require a positive numeric ticket ID.
   const ticket = Number(String(position.id ?? '').trim());
   if (!Number.isFinite(ticket) || ticket <= 0) {
     return null;
   }
+
   // Resolve open and close prices from explicit details, DTO fields, or last known current/open price.
   const priceOpen = toPositiveNumberOption(position.openPrice) ?? toPositiveNumberOption(dto?.price_open);
   const priceClose =
@@ -661,36 +758,44 @@ const buildSynthesizedClosedPosition = (
     toPositiveNumberOption(dto?.price_current) ??
     toPositiveNumberOption(position.currentPrice) ??
     priceOpen;
+
   if (!priceOpen || !priceClose) {
     return null;
   }
+
   // Resolve open and close timestamps in Unix seconds, ensuring `closeTimeSeconds >= openTimeSeconds`.
   const nowSeconds = Math.floor(Date.now() / 1000);
   const openTimeSeconds = parsePositionOpenTimeSeconds(
     dto?.time_create ?? position.openTime,
     nowSeconds,
   );
+
   const dtoCloseTimeSeconds = parsePositionOpenTimeSeconds(
     dto?.time_close ?? dto?.time_update,
     0,
   );
+
   const rawCloseTimeSeconds =
     (typeof details?.closeTimeSeconds === 'number' && Number.isFinite(details.closeTimeSeconds) && details.closeTimeSeconds > 0
       ? Math.floor(details.closeTimeSeconds)
       : dtoCloseTimeSeconds > 0
         ? dtoCloseTimeSeconds
         : nowSeconds);
+
   const closeTimeSeconds = Math.max(openTimeSeconds, rawCloseTimeSeconds);
+
   // Resolve account login and realized profit, swap, and commission metrics.
   const loginNumber = Number(accountLogin ?? details?.accountLogin ?? resolveTradingLoginString()) || 0;
   const profit =
     toFiniteNumberOption(details?.profit) ??
     toFiniteNumberOption(dto?.profit) ??
     (Number(position.pnl) || 0);
+
   const swap =
     toFiniteNumberOption(details?.swap) ??
     toFiniteNumberOption(dto?.swap) ??
     (Number(position.swap) || 0);
+
   const commission =
     toFiniteNumberOption(details?.commission) ??
     toFiniteNumberOption(dto?.commission) ??
@@ -721,17 +826,20 @@ const upsertRecentlyClosedPositions = (
   if (additions.length === 0) {
     return existing;
   }
+
   const byTicket = new Map<number, ClosedPosition>();
   additions.forEach((closed) => {
     if (Number.isFinite(closed.ticket) && closed.ticket > 0) {
       byTicket.set(closed.ticket, closed);
     }
   });
+
   existing.forEach((closed) => {
     if (Number.isFinite(closed.ticket) && closed.ticket > 0 && !byTicket.has(closed.ticket)) {
       byTicket.set(closed.ticket, closed);
     }
   });
+
   return [...byTicket.values()].slice(0, MAX_RETAINED_SESSION_POSITIONS);
 };
 
@@ -762,6 +870,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
   lastFetchLogin: null,
   hydratedLogin: null,
   lastError: null,
+
   // UI: Replaces the open positions list (e.g. from a direct caller) and schedules a cache write.
   setPositions: (positions) => {
     const nextPositions = withoutOptimisticallyClosingPositions(dedupePositionsById(positions));
@@ -772,6 +881,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
       knownOpenPositions: mergeKnownOpenPositions(state.knownOpenPositions, nextPositions),
     }));
   },
+
   // Clears all position state in memory.
   clearPositions: () =>
     set({
@@ -784,6 +894,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
       lastFetchLogin: null,
       hydratedLogin: null,
     }),
+
   // UI: Caches a copy of `position` in `positionSnapshots[id]` so Modify/Close Position screens render immediately.
   primePositionSnapshot: (position) =>
     set((state) => ({
@@ -793,6 +904,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
       },
       knownOpenPositions: mergeKnownOpenPositions(state.knownOpenPositions, [position]),
     })),
+
   // Clears a single primed ticket snapshot or all primed snapshots.
   clearPositionSnapshot: (positionId) =>
     set((state) => {
@@ -802,14 +914,17 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
 
       const nextSnapshots = { ...state.positionSnapshots };
       delete nextSnapshots[String(positionId)];
+
       return { positionSnapshots: nextSnapshots };
     }),
+
   // UI: Synthesizes and stores a `ClosedPosition` record so the History tab shows a just-closed trade right away.
   recordClosedPosition: (position, details) =>
     set((state) => {
       const accountLogin =
         details?.accountLogin ?? state.lastFetchLogin ?? state.hydratedLogin ?? resolveTradingLoginString();
       const closedRecord = buildSynthesizedClosedPosition(position, accountLogin, details);
+
       return {
         knownOpenPositions: mergeKnownOpenPositions(state.knownOpenPositions, [position]),
         recentlyClosedPositions: closedRecord
@@ -817,6 +932,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
           : state.recentlyClosedPositions,
       };
     }),
+
   // UI: Removes `positionId` from `positions` and `positionSnapshots`, synthesizing a closed record if optimistically closing.
   removePosition: (positionId) =>
     set((state) => {
@@ -826,9 +942,11 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
       const removedPosition = isPositionOptimisticallyClosing(positionId)
         ? findKnownPositionById(state, positionId)
         : undefined;
+
       const closedRecord = removedPosition
         ? buildSynthesizedClosedPosition(removedPosition, accountLogin)
         : null;
+
       return {
         positions: nextPositions,
         positionSnapshots: Object.fromEntries(
@@ -842,16 +960,19 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
           : state.recentlyClosedPositions,
       };
     }),
+
   // UI: Marks `positionId` as optimistically closing for 60s and removes it immediately from the Trade/Chart UI.
   beginOptimisticClose: (positionId) => {
     markPositionOptimisticallyClosing(positionId);
     get().removePosition(positionId);
   },
+
   // Refreshes the 60s suppression window and ensures `positionId` is removed after close confirmation.
   finishOptimisticClose: (positionId) => {
     markPositionOptimisticallyClosing(positionId);
     get().removePosition(positionId);
   },
+
   // UI: Clears optimistic-close suppression and puts `position` back into the open list if the close request failed.
   rollbackOptimisticClose: (position) => {
     clearPositionOptimisticallyClosing(position.id);
@@ -860,9 +981,11 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
         position,
         ...state.positions.filter((item) => String(item.id) !== String(position.id)),
       ]));
+
       const accountLogin = state.lastFetchLogin ?? state.hydratedLogin ?? resolveTradingLoginString();
       scheduleOpenPositionsCacheWrite(accountLogin, restoredPositions);
       const rolledBackTicket = Number(String(position.id ?? '').trim());
+
       return {
         positions: restoredPositions,
         positionSnapshots: {
@@ -876,21 +999,25 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
       };
     });
   },
+
   // UI: Merges an array of position DTOs into the store, invalidating history queries and synthesizing closed rows for any removed tickets.
   applyPositionsSnapshot: (dtos, accountLogin, options) =>
     set((state) => {
       const incomingDtos = Array.isArray(dtos)
         ? dtos.filter((dto) => !isPositionOptimisticallyClosing(resolvePositionId(dto)))
         : [];
+
       const nextPositions = withoutOptimisticallyClosingPositions(
         buildMergedPositions(state.positions, incomingDtos, options),
       );
+
       const terminalPositionIds = new Set(
         incomingDtos
           .filter(isTerminalPositionUpdate)
           .map(resolvePositionId)
           .filter((id): id is string => Boolean(id)),
       );
+
       const isAuthoritative = options?.preserveMissingExisting !== true;
       const nextPositionIds = new Set(nextPositions.map((position) => String(position.id)));
       const removedPositionIds = new Set(terminalPositionIds);
@@ -902,6 +1029,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
           }
         }
       }
+
       for (const id of [...removedPositionIds]) {
         if (isPositionOptimisticallyClosing(id)) {
           removedPositionIds.delete(id);
@@ -924,6 +1052,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
             nextLogin,
           )
         : false;
+
       const synthesizedClosed: ClosedPosition[] = [];
       if (!loginChanged && removedPositionIds.size > 0) {
         removedPositionIds.forEach((id) => {
@@ -935,13 +1064,16 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
             undefined,
             matchingDto && typeof matchingDto === 'object' ? (matchingDto as Record<string, unknown>) : undefined,
           );
+
           if (closedRecord) {
             synthesizedClosed.push(closedRecord);
           }
         });
       }
+
       terminalPositionIds.forEach(markPositionOptimisticallyClosing);
       scheduleOpenPositionsCacheWrite(nextLogin, nextPositions);
+
       return {
         positions: nextPositions,
         positionSnapshots: removedPositionIds.size > 0
@@ -969,9 +1101,11 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
       if (!targetId) {
         return {};
       }
+
       if (isPositionOptimisticallyClosing(targetId)) {
         return {};
       }
+
       if (dto && resolvePositionId(dto) !== targetId) {
         // The coordinator must never let one ticket write another ticket.
         return {};
@@ -980,6 +1114,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
       const existingIndex = state.positions.findIndex(
         (position) => String(position.id) === targetId,
       );
+
       const nextLogin =
         accountLogin ??
         state.lastFetchLogin ??
@@ -991,6 +1126,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
           state.positionSnapshots,
           targetId,
         );
+
         if (existingIndex < 0 && !hasPrimedSnapshot) {
           return {
             lastFetchLogin: accountLogin ?? state.lastFetchLogin,
@@ -1002,6 +1138,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
         const nextPositions = state.positions.filter(
           (position) => String(position.id) !== targetId,
         );
+
         if (existingIndex >= 0) {
           scheduleOpenPositionsCacheWrite(nextLogin, nextPositions);
           void invalidateCurrentSessionQueryRoots(appQueryClient, [
@@ -1011,6 +1148,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
             'accountSummary',
           ]);
         }
+
         const knownPosition = findKnownPositionById(state, targetId);
         const closedRecord = buildSynthesizedClosedPosition(
           knownPosition,
@@ -1018,6 +1156,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
           undefined,
           dto,
         );
+
         return {
           positions: nextPositions,
           positionSnapshots: Object.fromEntries(
@@ -1038,6 +1177,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
         existing,
         { preserveMissingProtection: false },
       );
+
       if (
         String(reconciled.id) !== targetId ||
         reconciled.symbol === UNKNOWN_POSITION_SYMBOL
@@ -1051,10 +1191,13 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
       } else {
         nextPositions.push(reconciled);
       }
+
       const normalizedPositions = sortPositionsNewestFirst(
         dedupePositionsById(nextPositions),
       );
+
       scheduleOpenPositionsCacheWrite(nextLogin, normalizedPositions);
+
       return {
         positions: normalizedPositions,
         knownOpenPositions: mergeKnownOpenPositions(state.knownOpenPositions, [reconciled]),
@@ -1070,6 +1213,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
     if (shouldDeferUiNotify) {
       deferPositionsUiNotificationsDepth += 1;
     }
+
     try {
       set((state) => {
         if (isPositionOptimisticallyClosing(resolvePositionId(dto))) {
@@ -1081,6 +1225,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
           const terminalId = resolvePositionId(dto);
           if (terminalId) markPositionOptimisticallyClosing(terminalId);
           invalidatePendingPositionsReads();
+
           // A position was closed (SL/TP hit, server-side close, etc.).
           // Invalidate history even if the open event was never observed. This
           // lets an exact terminal ticket clear an awaiting Chart SL/TP draft
@@ -1091,6 +1236,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
             'deals',
             'accountSummary',
           ]);
+
           const existing = findExistingPosition(state.positions, dto);
           if (!existing) {
             return {};
@@ -1104,6 +1250,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
             undefined,
             dto && typeof dto === 'object' ? (dto as Record<string, unknown>) : undefined,
           );
+
           return {
             positions: nextPositions,
             positionSnapshots: Object.fromEntries(
@@ -1121,14 +1268,17 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
           || existing.openPrice !== newItem.openPrice || existing.sl !== newItem.sl || existing.tp !== newItem.tp) {
           invalidatePendingPositionsReads();
         }
+
         if (!existing && newItem.symbol === UNKNOWN_POSITION_SYMBOL) {
           return {};
         }
+
         const source = dto && typeof dto === 'object' ? (dto as Record<string, unknown>) : {};
         const incomingClientCreatedAt =
           typeof source.clientCreatedAt === 'number' && Number.isFinite(source.clientCreatedAt)
             ? source.clientCreatedAt
             : undefined;
+
         // When the ticket already exists with a broker-confirmed openTime/state (e.g., WS
         // `position.opened` arrived before `0x39`), keep its authoritative openTime and converged
         // state instead of overwriting with a local fallback timestamp or un-converging it.
@@ -1136,6 +1286,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
           if (existing.openTime) {
             newItem.openTime = existing.openTime;
           }
+
           if (existing.clientCreatedAt !== undefined) {
             newItem.clientCreatedAt = incomingClientCreatedAt;
           } else {
@@ -1151,6 +1302,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
         } else {
           delete newItem.clientCreatedAt;
         }
+
         newItem.clientModifiedAt = existing?.clientModifiedAt;
 
         const existsIdx = state.positions.findIndex((position) => position.id === newItem.id);
@@ -1171,6 +1323,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
           ) {
             return {};
           }
+
           return {
             ...(nextKnownOpenPositions !== state.knownOpenPositions
               ? { knownOpenPositions: nextKnownOpenPositions }
@@ -1197,6 +1350,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
           existing &&
           state.positions[existsIdx] === existing &&
           existing.openTime === newItem.openTime;
+
         const sortedPositions = canSkipResort
           ? nextPositions
           : dedupePositionsById(nextPositions).sort(
@@ -1217,6 +1371,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
           existing.pnlReported !== newItem.pnlReported ||
           existing.clientCreatedAt !== newItem.clientCreatedAt ||
           existing.clientModifiedAt !== newItem.clientModifiedAt;
+
         if (cacheSignificantChanged) {
           scheduleOpenPositionsCacheWrite(accountLogin, sortedPositions);
         }
@@ -1289,9 +1444,11 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
         latestState.lastFetchLogin ?? latestState.hydratedLogin,
         normalizedLogin,
       );
+
       const nextPositions = loginChanged
         ? cachedPositions
         : dedupePositionsById([...latestState.positions, ...cachedPositions]);
+
       const sanitizedPositions = withoutOptimisticallyClosingPositions(nextPositions);
 
       // This is only a device-cache hydrate. The focused refresh still asks the
@@ -1332,7 +1489,9 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
         // (or completed) the follow-up refresh.
         return;
       }
+
       pendingPositionsRefreshLogins.delete(normalizedLogin);
+
       return get().refreshPositions(normalizedLogin);
     }
 
@@ -1342,6 +1501,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
         '[PositionsState] refreshPositions skipped: no matching active broker session for login',
         normalizedLogin,
       );
+
       return;
     }
 
@@ -1351,6 +1511,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
       if (hasProtectedPositionsMutation() && get().hydratedLogin === normalizedLogin) {
         return;
       }
+
       const rateLimitUntilMs = positionsRateLimitUntilByNamespace.get(cacheScope.cacheNamespace) ?? 0;
       if (rateLimitUntilMs > Date.now()) {
         if (get().hydratedLogin !== normalizedLogin) {
@@ -1358,6 +1519,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
           if (!isPositionsCacheScopeCurrent(cacheScope)) {
             return;
           }
+
           set((latestState) => ({
             ...(isPositionsCacheScopeCurrent(cacheScope)
               ? {
@@ -1379,6 +1541,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
               : {}),
           }));
         }
+
         return;
       }
 
@@ -1388,6 +1551,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
               isLoading: true,
               lastFetchLogin: normalizedLogin,
               lastError: null,
+
               // Drop old-account positions immediately so the chart never keeps
               // drawing stale trades while a new account fetch is in flight.
               positions: shouldClearPositionsForLoginSwitch(latestState.lastFetchLogin, normalizedLogin)
@@ -1448,6 +1612,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
               ),
             });
           }
+
           return;
         }
 
@@ -1455,18 +1620,22 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
           if (isPositionsCacheScopeCurrent(cacheScope)) {
             set({ isLoading: false });
           }
+
           return;
         }
+
         const mutationBarrierSnapshot = capturePositionsMutationBarrier();
         if (!hasRecentAccountSummarySync(normalizedLogin)) {
           void getAccountSummary(normalizedLogin).catch(() => undefined);
         }
+
         // Contract v3: GET /positions/{login} returns ALL open positions; no
         // limit/offset paging (the old limit=50 default hid positions).
         const data = await positionsApi.getPositions(login);
         if (!isPositionsCacheScopeCurrent(cacheScope)) {
           return;
         }
+
         if (!canCommitUncoordinatedPositionsRead(mutationBarrierSnapshot)) {
           // The shared Modify Position coordinator owns the authoritative read
           // while its PUT/reconciliation job is active. A poll that overlapped
@@ -1520,17 +1689,22 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
           if (!isPositionsCacheScopeCurrent(cacheScope)) {
             return {};
           }
+
           const nextPositions = withoutOptimisticallyClosingPositions(
             buildMergedPositions(latestState.positions, positionsArray),
           );
+
           const nextPositionIds = new Set(nextPositions.map((position) => String(position.id)));
           const disappearedOpenPositions = latestState.positions.filter(
             (position) => !nextPositionIds.has(String(position.id)),
           );
+
           const synthesizedClosed = disappearedOpenPositions
             .map((position) => buildSynthesizedClosedPosition(position, normalizedLogin))
             .filter((item): item is ClosedPosition => item !== null);
+
           scheduleOpenPositionsCacheWrite(normalizedLogin, nextPositions);
+
           return {
             positions: nextPositions,
             knownOpenPositions: mergeKnownOpenPositions(latestState.knownOpenPositions, nextPositions),
@@ -1547,6 +1721,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
         if (!isPositionsCacheScopeCurrent(cacheScope)) {
           return;
         }
+
         const feedback = classifyTradingError(e, { action: 'load-positions' });
         if (feedback.kind === 'rate-limit') {
           const retryAfterSeconds =
@@ -1558,6 +1733,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
         } else {
           warnPositionsStateDiagnostic('[PositionsState] Failed to fetch positions', e);
         }
+
         set({
           isLoading: false,
           lastError: feedback,
@@ -1575,11 +1751,13 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
       if (positionsRefreshInFlightByLogin.get(normalizedLogin) === flight) {
         positionsRefreshInFlightByLogin.delete(normalizedLogin);
       }
+
       if (pendingPositionsRefreshLogins.has(normalizedLogin)) {
         pendingPositionsRefreshLogins.delete(normalizedLogin);
         void get().refreshPositions(normalizedLogin);
       }
     });
+
     positionsRefreshInFlightByLogin.set(normalizedLogin, flight);
     await flight;
   },
@@ -1595,11 +1773,13 @@ export const resetPositionsSessionState = (): void => {
   positionsCacheResetGeneration += 1;
   positionsBurstCoalescer?.reset();
   deferPositionsUiNotificationsDepth = 0;
+
   // Cancel any pending debounced AsyncStorage flush timer.
   if (openPositionsCacheWriteTimer) {
     clearTimeout(openPositionsCacheWriteTimer);
     openPositionsCacheWriteTimer = null;
   }
+
   // Clear all per-namespace and per-login tracking maps and sets.
   pendingOpenPositionsCacheWrites.clear();
   latestOpenPositionsCacheSignatureByNamespace.clear();
@@ -1607,6 +1787,7 @@ export const resetPositionsSessionState = (): void => {
   positionsRefreshInFlightByLogin.clear();
   positionsRateLimitUntilByNamespace.clear();
   optimisticCloseUntilByPositionId.clear();
+
   // Reset the Zustand store back to its empty initial state.
   usePositionsState.setState({
     positions: [],

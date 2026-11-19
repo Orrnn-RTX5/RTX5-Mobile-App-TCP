@@ -20,10 +20,13 @@ function callbackSource(name: string): string {
       assert.ok(node.initializer && ts.isCallExpression(node.initializer));
       callback = node.initializer.arguments[0];
     }
+
     ts.forEachChild(node, visit);
   }
+
   visit(source);
   assert.ok(callback, `Production callback ${name} must exist`);
+
   return callback.getText(source);
 }
 
@@ -33,10 +36,13 @@ function variableInitializerSource(name: string): string {
     if (ts.isVariableDeclaration(node) && node.name.getText(source) === name) {
       initializer = node.initializer;
     }
+
     ts.forEachChild(node, visit);
   }
+
   visit(source);
   assert.ok(initializer, `Production variable ${name} must exist`);
+
   return initializer.getText(source);
 }
 
@@ -48,10 +54,13 @@ function visibilityEffect(): ts.CallExpression {
       && node.arguments[0]?.getText(source).includes('const mt5DismissAlreadyCompleted')) {
       effect = node;
     }
+
     ts.forEachChild(node, visit);
   }
+
   visit(source);
   assert.ok(effect, 'Production visibility layout effect must exist');
+
   return effect;
 }
 
@@ -62,6 +71,7 @@ function createSheet(entryMotion: 'instant' | 'mt5Slide') {
     stopAnimation() {},
     setValue(next: number) { this.value = next; },
   });
+
   const overlay: Record<string, unknown> = { pointerEvents: 'auto', style: { opacity: 1 } };
   const body: Record<string, unknown> = { pointerEvents: 'auto' };
   let barrier = true;
@@ -111,13 +121,16 @@ function createSheet(entryMotion: 'instant' | 'mt5Slide') {
     startActionSheetEntryAnimation() {},
     scheduleAfterVisualFrame: (action: () => void) => { action(); return () => {}; },
   };
+
   const context = createContext(environment);
   const evaluateCallback = (text: string) => runInContext(ts.transpileModule(`(${text})`, {
     compilerOptions: { target: ts.ScriptTarget.ES2020 },
   }).outputText, context);
+
   Object.assign(environment, {
     hideMt5ActionSheetHostNow: evaluateCallback(callbackSource('hideMt5ActionSheetHostNow')),
   });
+
   const effect = visibilityEffect();
   const commitVisibility = evaluateCallback(effect.arguments[0].getText(source)) as () => void;
   let previousDependencies: unknown[] | undefined;
@@ -127,10 +140,13 @@ function createSheet(entryMotion: 'instant' | 'mt5Slide') {
     const changed = !previousDependencies || dependencies.some((value, index) => (
       !Object.is(value, previousDependencies?.[index])
     ));
+
     previousDependencies = dependencies;
     if (changed) commitVisibility();
+
     return changed;
   };
+
   return {
     environment,
     overlay,

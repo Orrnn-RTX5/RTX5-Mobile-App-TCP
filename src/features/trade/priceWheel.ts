@@ -10,6 +10,7 @@ export function priceWheelRange(value: number, step: number, decimals: number, m
   const tick = Math.min(maximum, Math.max(minimum, Math.round((Number.isFinite(value) ? value : step) / step)));
   const first = Math.max(minimum, tick - HALF_WINDOW);
   const last = Math.min(maximum, tick + HALF_WINDOW);
+
   return { first, last, tick, step, digits, min, max, index: tick - first };
 }
 
@@ -18,5 +19,6 @@ export type PriceWheelRange = NonNullable<ReturnType<typeof priceWheelRange>>;
 export function priceAtWheelOffset(range: PriceWheelRange, offset: number) {
   const index = Math.min(range.last - range.first, Math.max(0,
     Math.round((Number.isFinite(offset) ? offset : range.index * PRICE_WHEEL_ROW_HEIGHT) / PRICE_WHEEL_ROW_HEIGHT)));
+
   return { index, value: Number(((range.first + index) * range.step).toFixed(range.digits)) };
 }

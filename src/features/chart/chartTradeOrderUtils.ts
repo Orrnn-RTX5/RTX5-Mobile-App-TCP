@@ -113,6 +113,7 @@ export const getChartOrderSide = (
   if (orderType === 'Market Execution') {
     return marketSide;
   }
+
   // Pending types start with their side in the name ("Sell Limit" means sell).
   return orderType.toLowerCase().startsWith('sell') ? 'sell' : 'buy';
 };
@@ -151,9 +152,11 @@ export const validateChartTradeProtectionLevels = ({
     if (!hasValidPrice(slPrice)) {
       return { valid: false, message: 'Stop Loss price must be greater than 0.' };
     }
+
     if (side === 'buy' && slPrice >= entryPrice - epsilon) {
       return { valid: false, message: 'Stop Loss must be below entry for buy orders.' };
     }
+
     if (side === 'sell' && slPrice <= entryPrice + epsilon) {
       return { valid: false, message: 'Stop Loss must be above entry for sell orders.' };
     }
@@ -164,9 +167,11 @@ export const validateChartTradeProtectionLevels = ({
     if (!hasValidPrice(tpPrice)) {
       return { valid: false, message: 'Take Profit price must be greater than 0.' };
     }
+
     if (side === 'buy' && tpPrice <= entryPrice + epsilon) {
       return { valid: false, message: 'Take Profit must be above entry for buy orders.' };
     }
+
     if (side === 'sell' && tpPrice >= entryPrice - epsilon) {
       return { valid: false, message: 'Take Profit must be below entry for sell orders.' };
     }
@@ -193,6 +198,7 @@ export const resolveDefaultStopLimitPrice = (
 
   // A negative offset is treated as zero.
   const normalizedOffset = Math.max(0, stopLimitOffset);
+
   return orderType === 'Buy Stop Limit'
     ? roundPrice(Math.max(0, entryPrice - normalizedOffset))
     : roundPrice(entryPrice + normalizedOffset);
@@ -211,22 +217,27 @@ const normalizeChartTradeFillPolicyLabel = (value: unknown): ChartTradeFillPolic
   if (!normalized) {
     return null;
   }
+
   // Fill or kill.
   if (normalized === 'fok' || normalized === 'fillorkill') {
     return 'FOK';
   }
+
   // Immediate or cancel.
   if (normalized === 'ioc' || normalized === 'immediateorcancel') {
     return 'IOC';
   }
+
   // Return (keep the unfilled rest as an order).
   if (normalized === 'return') {
     return 'Return';
   }
+
   // Book or cancel.
   if (normalized === 'boc' || normalized === 'bookorcancel') {
     return 'BOC';
   }
+
   return null;
 };
 
@@ -241,6 +252,7 @@ const resolveChartTradeFillPolicyCandidate = (value: unknown): ChartTradeFillPol
         return normalized;
       }
     }
+
     return null;
   }
 
@@ -252,6 +264,7 @@ const resolveChartTradeFillPolicyCandidate = (value: unknown): ChartTradeFillPol
         return normalized;
       }
     }
+
     return null;
   }
 
@@ -319,8 +332,10 @@ export const isPendingChartTradeValid = ({
   // Live prices; null while the server has not sent a real price yet.
   const liveBid = Number.isFinite(bid) && bid > 0 ? bid : null;
   const liveAsk = Number.isFinite(ask) && ask > 0 ? ask : null;
+
   // A very small margin so rounding errors do not decide the result.
   const epsilon = Math.max(Math.abs(pointSize) * 1e-5, Number.EPSILON * Math.max(1, entryPrice) * 8);
+
   // The price gap must be above zero and at least the broker's minimum distance.
   const farEnough = (delta: number) => delta > epsilon && delta + epsilon >= minDistance;
 
@@ -328,15 +343,19 @@ export const isPendingChartTradeValid = ({
     // Buy Limit: entry must be below the ask.
     case 'Buy Limit':
       return liveAsk !== null && farEnough(liveAsk - entryPrice);
+
     // Sell Limit: entry must be above the bid.
     case 'Sell Limit':
       return liveBid !== null && farEnough(entryPrice - liveBid);
+
     // Buy Stop: entry must be above the ask.
     case 'Buy Stop':
       return liveAsk !== null && farEnough(entryPrice - liveAsk);
+
     // Sell Stop: entry must be below the bid.
     case 'Sell Stop':
       return liveBid !== null && farEnough(liveBid - entryPrice);
+
     // Stop limit orders: same rule as the stop order, plus a real second (limit) price.
     case 'Buy Stop Limit':
       return liveAsk !== null && farEnough(entryPrice - liveAsk) && Number.isFinite(stopLimitPrice) && Number(stopLimitPrice) > 0;
@@ -365,6 +384,7 @@ export const resolveStablePendingChartTradeEnabled = ({
   // UI stability must not invent a broker minimum distance. Re-evaluate the
   // same strict backend rule against the latest authoritative quote.
   void previouslyEnabled;
+
   return isPendingChartTradeValid({
     orderType,
     entryPrice,

@@ -10,13 +10,16 @@
 //
 // Node's checking tool.
 import assert from 'node:assert/strict';
+
 // Node's test function.
 import test from 'node:test';
+
 // The two functions that we want to test.
 import {
   buildContractSizeMap,
   calculateEquityFromTick,
 } from './equity';
+
 // Type only: the shape of one open position.
 import type { PositionItem } from '../../dev/mock/tradingData';
 
@@ -40,16 +43,20 @@ test('calculateEquityFromTick returns backend position pnl without frontend tick
   const result = calculateEquityFromTick({
     // Balance 1000.
     balance: 1000,
+
     // One position with a backend pnl of 100.
     positions: [{ ...basePosition, pnl: 100 }],
+
     // A new price. It must not change the result.
     tick: { symbol: 'EURUSD', price: 1.101 },
+
     // A contract size table. It must not change the result either.
     contractSizes: buildContractSizeMap([{ symbol: 'EURUSD', contractSize: 100000 }]),
   });
 
   // floating = 100 (the backend pnl).
   assert.equal(Math.round(result.floating), 100);
+
   // equity = 1000 (the balance).
   assert.equal(Math.round(result.equity), 1000);
 });
@@ -58,6 +65,7 @@ test('calculateEquityFromTick returns backend position pnl without frontend tick
 test('calculateEquityFromTick preserves sell position backend pnl without frontend tick calculation', () => {
   const result = calculateEquityFromTick({
     balance: 1000,
+
     // A sell position with a backend pnl of 100.
     positions: [{ ...basePosition, side: 'sell', pnl: 100 }],
     tick: { symbol: 'EURUSD', price: 1.099 },
@@ -65,6 +73,7 @@ test('calculateEquityFromTick preserves sell position backend pnl without fronte
 
   // floating = 100.
   assert.equal(Math.round(result.floating), 100);
+
   // equity = 1000.
   assert.equal(Math.round(result.equity), 1000);
 });
@@ -73,6 +82,7 @@ test('calculateEquityFromTick preserves sell position backend pnl without fronte
 test('calculateEquityFromTick sums backend pnl values across symbols', () => {
   const result = calculateEquityFromTick({
     balance: 1000,
+
     // Two positions: 100 on EURUSD and 25 on GBPUSD.
     positions: [
       { ...basePosition, pnl: 100 },
@@ -83,6 +93,7 @@ test('calculateEquityFromTick sums backend pnl values across symbols', () => {
 
   // floating = 100 + 25 = 125.
   assert.equal(Math.round(result.floating), 125);
+
   // equity = 1000.
   assert.equal(Math.round(result.equity), 1000);
 });
@@ -109,6 +120,7 @@ test('calculateEquityFromTick preserves backend USDJPY snapshot pnl directly', (
 
   // floating = 332, exactly as the backend said.
   assert.equal(Number(result.floating.toFixed(1)), 332);
+
   // equity = 1000.
   assert.equal(Number(result.equity.toFixed(1)), 1000);
 });
@@ -133,6 +145,7 @@ test('calculateEquityFromTick returns backend net pnl without re-adding swap or 
 
   // floating = 98, unchanged.
   assert.equal(Number(result.floating.toFixed(2)), 98);
+
   // equity = 1000.
   assert.equal(Number(result.equity.toFixed(2)), 1000);
 });

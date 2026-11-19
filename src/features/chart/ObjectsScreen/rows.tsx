@@ -54,15 +54,18 @@ export function ActionRow({
           <View style={[styles.rowIconWrap, { backgroundColor: `${accent}18` }]}>
             <Icon color={accent} />
           </View>
+
           {/* Title and description text. */}
           <View style={styles.rowCopy}>
             <Text style={styles.rowTitle}>{label}</Text>
             <Text style={styles.rowSubtitle}>{description}</Text>
           </View>
         </View>
+
         {/* Arrow on the right that says "this opens something". */}
         <Ionicons name="chevron-forward" size={18} color={isDark ? '#475569' : '#94A3B8'} />
       </Pressable>
+
       {/* Optional thin divider line under the row. */}
       {showDivider ? <View style={styles.panelDivider} /> : null}
     </>
@@ -94,6 +97,7 @@ export function ToggleRow({
         <Text style={styles.rowTitle}>{label}</Text>
         <Text style={styles.rowSubtitle}>{description}</Text>
       </View>
+
       {/* The switch: blue when on, grey when off. */}
       <Switch
         value={value}

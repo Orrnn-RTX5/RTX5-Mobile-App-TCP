@@ -46,6 +46,7 @@ beforeEach(() => {
     refreshToken: '',
     expiresAt: '2099-01-01T00:00:00.000Z',
   });
+
   resetCandleCache();
 });
 
@@ -79,6 +80,7 @@ test('syncMergedCandleCache refuses to persist backend live candles as history',
     priceBasis: 'bid',
     serverTimeframe: 'M1',
   };
+
   const live: BackendLiveCandle = {
     ...makeCandle(120, 1.2),
     source: 'live_candle',
@@ -102,6 +104,7 @@ test('syncMergedCandleCache never promotes same-time backend live candle into cl
     priceBasis: 'bid',
     serverTimeframe: 'M1',
   };
+
   const live: BackendLiveCandle = {
     ...makeCandle(120, 1.5),
     source: 'live_candle',

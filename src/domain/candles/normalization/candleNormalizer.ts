@@ -11,8 +11,10 @@
 
 // Import canonical candle, live candle, and raw record types.
 import type { Candle, LiveCandle, RawCandle } from '../core/candleTypes';
+
 // Import development rejection logger and geometric candle validator.
 import { logInvalidCandleInDevelopment, validateCandle } from '../core/candleValidator';
+
 // Import low-level record narrowing, field extraction, and sanitization helpers.
 import {
   asRecord,
@@ -24,6 +26,7 @@ import {
   pickNormalizedSymbol,
   pickNormalizedTimeframe,
 } from '../core/candleUtils';
+
 // Import timestamp-to-Unix-seconds normalizer.
 import { normalizeTimestampToSeconds } from '../core/timeframeUtils';
 
@@ -61,6 +64,7 @@ const hasOhlcRangeViolation = (fields: {
   close: number | null;
 }): boolean => {
   const { time, open, high, low, close } = fields;
+
   // Missing fields are handled separately as `:missing_ohlc`, not a range violation.
   if (
     time === null ||
@@ -111,6 +115,7 @@ const normalizeBackendCandle = (raw: unknown, label: string): Candle | null => {
       timestamp: fields.time,
       raw,
     });
+
     return null;
   }
 
@@ -126,6 +131,7 @@ const normalizeBackendCandle = (raw: unknown, label: string): Candle | null => {
     logInvalidCandleInDevelopment(`${label}:invalid_ohlc`, raw);
     return null;
   }
+
   // Attach the explicit boolean `closed` flag when present on the wire payload.
   return closed === null ? candle : ({ ...candle, closed } as Candle);
 };
@@ -153,6 +159,7 @@ export const normalizeLiveCandle = (raw: unknown): LiveCandle | null => {
   const normalizedSymbol = pickNormalizedSymbol(record);
   const normalizedTimeframe = pickNormalizedTimeframe(record);
   const updateTime = pickBackendUpdateTime(record);
+
   // Return the `LiveCandle` with defined metadata properties attached.
   return {
     ...candle,

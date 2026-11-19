@@ -78,12 +78,16 @@ function renderEntry(platform: string, focused = true) {
         usePathname: () => '/register-entry',
         router: { dismissTo: (path: string) => replacements.push({ path, screenAtReplace: getAuthFlowState().screen }) },
       };
+
       if (name.endsWith('publicBrokerContext')) return publicContext;
       if (name.endsWith('authFlowState')) return authFlow;
+
       return { hideRegisterLaunch() {}, hideBrokerDetailLaunch() {} };
     },
   });
+
   exports.AuthEntryScreen!({ form: 'demo' });
+
   return replacements;
 }
 

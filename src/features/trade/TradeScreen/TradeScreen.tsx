@@ -77,6 +77,7 @@ const TRADE_BULK_ACTION_ICON_DARK = '#EEF1F5';
 const TRADE_POSITION_CLOSE_ACTION_LIGHT = '#000000';
 const TRADE_POSITION_CLOSE_ACTION_DARK = '#EEF1F5';
 const TRADE_POSITION_CLOSE_ACTION_FONT_WEIGHT = '400';
+
 // Live WS quote subscriptions start as soon as Trade is focused, MT5-style.
 // The heavier backend ledger refresh still waits for first paint below.
 // MT5 shows cached rows immediately, then keeps the live trade ledger current.
@@ -122,6 +123,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
   const setChartSymbol = useUserPreferences((s) => s.setChartSymbol);
   const activeBrokerLabel = useUserPreferences((state) => state.accountDetails?.server || state.brokerId);
   const showTradeActionSheet = useUIState((st) => st.showTradeActionSheet);
+
   // Investor (read-only) logins get no close/modify/trade/bulk actions.
   const investorReadOnly = useInvestorReadOnlySession();
   const retainedFeedHealthRef = useRef(getFeedHealthRenderSnapshot());
@@ -131,18 +133,22 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
   if (isLiveScreenFocused) {
     retainedFeedHealthRef.current = feedHealth;
   }
+
   const activeCapture = captureActiveBrokerSession();
   const activeFeedIdentity = activeCapture ? getActiveBrokerSessionIdentity(activeCapture.session) : null;
   const feedHealthModel = useMemo(() => {
     if (!activeFeedIdentity || !feedHealthStateMatchesIdentity(feedHealth, activeFeedIdentity)) {
       return null;
     }
+
     return buildFeedHealthBannerModel(feedHealth, activeBrokerLabel || activeFeedIdentity.brokerId);
   }, [activeBrokerLabel, activeFeedIdentity, feedHealth]);
+
   const retryActiveFeed = useCallback(() => {
     if (!activeFeedIdentity || !isActiveBrokerSessionCurrent(activeFeedIdentity) || !requestFeedHealthRetry(activeFeedIdentity)) {
       return;
     }
+
     quotesWsService.connect();
   }, [activeFeedIdentity]);
 
@@ -157,16 +163,19 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
       lastError: state.lastError,
     })),
   );
+
   const { positionsSignature, lastFetchLogin, hydratedLogin, lastError } = tradeLedgerRenderState;
   const positions = useMemo(
     () => usePositionsState.getState().positions,
     [hydratedLogin, isScreenFocused, lastFetchLogin, positionsSignature],
   );
+
   // Actions are stable Zustand members; keeping them in separate selectors
   // prevents the hidden Trade tree from following unrelated store mutations.
   const refreshPositions = usePositionsState((state) => state.refreshPositions);
   const hydrateCachedPositions = usePositionsState((state) => state.hydrateCachedPositions);
   const primePositionSnapshot = usePositionsState((state) => state.primePositionSnapshot);
+
   // Use the reactive login hook here. If the Trade tab is already mounted while
   // login state hydrates, this rerenders immediately and starts cache/fetch work.
   const resolvedLogin = useResolvedTradingLogin();
@@ -202,6 +211,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
       frameId = globalThis.requestAnimationFrame(markReady);
     } else {
       const timerId = setTimeout(markReady, 16);
+
       return () => {
         cancelled = true;
         clearTimeout(timerId);
@@ -254,6 +264,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
   const { data: accountSummary } = useAccountSummary(accountLoginString, {
     enabled: tradeFetchActive && !!accountLoginString,
   });
+
   const accountLeverage = typeof accountSummary?.leverage === 'number' && Number.isFinite(accountSummary.leverage) && accountSummary.leverage > 0 ? accountSummary.leverage : null;
 
   const pnlCurrency = useTradingState((state: any) => state.account?.currency) || accountSummary?.currency || 'USD';
@@ -261,10 +272,12 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     () => (resolvedLogin !== undefined ? dedupePositionsById(positions.filter((position) => isRenderablePositionSymbol(position.symbol))) : EMPTY_POSITIONS),
     [positions, resolvedLogin],
   );
+
   const totalVolume = useMemo(
     () => renderablePositions.reduce((sum, p) => sum + (p.volume || 0), 0),
     [renderablePositions],
   );
+
   const positionsListSignature = useMemo(() => renderablePositions.map((position) => position.id).join('|'), [renderablePositions]);
   const rowActivationKey = useMemo(
     // FlatList rows are memoized, so this key tells them when their "live row"
@@ -272,6 +285,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     () => `${positionRowsActive ? '1' : '0'}:${isDark ? 'dark' : 'light'}:${activeSection}:${Array.from(viewablePositionIds).sort().join('|')}`,
     [activeSection, isDark, positionRowsActive, viewablePositionIds],
   );
+
   const flatListExtraData = useMemo(
     () => ({
       accountLeverage,
@@ -305,6 +319,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     if (requestOrrnnDemoTradeAuth({ kind: 'bulk-action', bulkMode: mode })) {
       return;
     }
+
     router.push({ pathname: '/trade/bulk', params: { mode } });
   }, []);
 
@@ -353,6 +368,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     positionCloseActionColor,
     bulkActionSheetConfig,
   });
+
   themeSheetRefs.current.textMuted = T.textMuted;
   themeSheetRefs.current.positionCloseActionColor = positionCloseActionColor;
   themeSheetRefs.current.bulkActionSheetConfig = bulkActionSheetConfig;
@@ -385,6 +401,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
           ) {
             return;
           }
+
           useUIState.getState().hideTradeActionSheet();
           router.push({
             pathname: '/trade/pending-bulk',
@@ -393,6 +410,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
         },
       })),
     };
+
     runImmediateAction('trade.pendingBulk.open', () => showTradeActionSheet(config));
   }, [bulkActionIconColor, investorReadOnly, pendingOrders, showTradeActionSheet, t, tradeFetchActive]);
 
@@ -401,6 +419,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
       showPendingBulkSheet();
       return;
     }
+
     showBulkSheet();
   }, [activeSection, showBulkSheet, showPendingBulkSheet]);
 
@@ -418,6 +437,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     if (!isScreenFocused) {
       return;
     }
+
     preloadTradeActionSheet('trade', bulkActionSheetConfig);
   }, [bulkActionSheetConfig, isScreenFocused, preloadTradeActionSheet]);
 
@@ -450,6 +470,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
                     ) {
                       return;
                     }
+
                     primePositionSnapshot(item);
                     showTradePositionAction('close', item.id);
                   },
@@ -468,10 +489,12 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
                     ) {
                       return;
                     }
+
                     if (isExistingPositionModifyBackendLocked()) {
                       Alert.alert(t(SLTP_COMING_SOON_TITLE), t(getActiveSltpUnavailableMessage()));
                       return;
                     }
+
                     primePositionSnapshot(item);
                     showTradePositionAction('modify', item.id);
                   },
@@ -490,10 +513,12 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
                     ) {
                       return;
                     }
+
                     router.navigate({
                       pathname: '/trade/order-ticket',
                       params: { symbol: item.symbol, origin: 'trade' },
                     });
+
                     prefetchOrderTicketData(String(resolvedLogin ?? ''), item.symbol);
                   },
                 },
@@ -509,10 +534,12 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
             },
           ],
         });
+
         preloadDeferredRouteModule(
           ORDER_TICKET_ROUTE_MODULE_CACHE_KEY,
           loadOrderTicketScreenRoute,
         );
+
         prefetchOrderTicketData(String(resolvedLogin ?? ''), item.symbol);
       });
     },
@@ -552,6 +579,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
           ) : null}
         </View>
       ) : null}
+
       {/* Pinned Floating P/L header + single live account summary context provider wrapping the scrolling FlatList. */}
       <TradeSummaryHeader positions={renderablePositions} hydratedLogin={hydratedLogin} resolvedLogin={resolvedLogin} s={s} T={T} isDark={isDark} active={tradeLiveActive} restAccountSummary={accountSummary} scrollSummary={scrollSummary}>
         {/* Main vertical scrolling list for the Trade screen:

@@ -46,38 +46,53 @@ import { apiClient } from './apiClient';
 export interface Deal {
   // Unique MT5 deal ticket number
   ticket: number;
+
   // Ticket number of the order that generated this deal
   order_ticket: number;
+
   /**
    * Not sent by the v3 gateway on either deals endpoint (contract 6.4). Kept
    * optional-at-runtime for older builds; derived history falls back to
    * per-symbol FIFO pairing when it is missing.
    */
   position_ticket?: number;
+
   // Numeric MT5 account login ID
   account_login: number;
+
   // Instrument symbol name (e.g., 'EURUSD')
   symbol: string;
+
   /** Deal action type — "deal_buy" or "deal_sell" */
   action: string;
+
   /** Deal entry direction — "entry_in" (open) or "entry_out" (close) */
   entry: string;
+
   // Executed volume in lots
   volume: number;
+
   // Execution price
   price: number;
+
   // Realized profit or loss in account currency
   profit: number;
+
   // Rollover swap charged or credited
   swap: number;
+
   // Broker commission charged
   commission: number;
+
   // Processing fee charged
   fee: number;
+
   // Expert Advisor (EA) magic number (0 for manual trades)
   magic: number;
+
   // Broker or user comment attached to the deal
   comment: string;
+
   /** Unix timestamp of deal execution */
   time: number;
 }
@@ -92,19 +107,24 @@ export function validateDeal(value: unknown): Deal {
   // Ensure `value` is a plain object
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new InvalidDealsResponseError();
   const row = value as Record<string, unknown>;
+
   // Helper: parses a finite number (or returns `fallback` when the property is null/undefined)
   const number = (key: string, fallback?: number): number => {
     const raw = row[key];
     if (raw == null && fallback !== undefined) return fallback;
     const parsed = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() ? Number(raw) : NaN;
     if (!Number.isFinite(parsed)) throw new InvalidDealsResponseError();
+
     return parsed;
   };
+
   // Require non-empty string `symbol`, `action`, and `entry`
   if (typeof row.symbol !== 'string' || typeof row.action !== 'string' || !row.action || typeof row.entry !== 'string' || !row.entry) throw new InvalidDealsResponseError();
+
   // Require positive integer `ticket` and `account_login`, and positive `time`
   const ticket = number('ticket'), account_login = number('account_login'), time = number('time');
   if (!Number.isSafeInteger(ticket) || ticket <= 0 || !Number.isSafeInteger(account_login) || account_login <= 0 || time <= 0) throw new InvalidDealsResponseError();
+
   // Return normalized Deal record
   return {
     ticket, account_login, time, symbol: row.symbol, action: row.action, entry: row.entry,
@@ -124,6 +144,7 @@ export const readDealsPayload = (json: unknown, depth = 0): Deal[] => {
   for (const key of ['data', 'deals', 'items', 'records', 'rows', 'result', 'history']) {
     if (key in payload) return readDealsPayload(payload[key], depth + 1);
   }
+
   throw new InvalidDealsResponseError();
 };
 
@@ -131,16 +152,20 @@ export const readDealsPayload = (json: unknown, depth = 0): Deal[] => {
 export type DealHistoryResult = {
   // All validated deals collected across pages
   deals: Deal[];
+
   // True if all pages were fetched until a short/empty page; false if truncated
   complete: boolean;
+
   // Reason why history is incomplete ('page-limit', 'repeated-page', 'legacy-fallback'), or null when complete
   reason: 'page-limit' | 'repeated-page' | 'legacy-fallback' | null;
+
   // Epoch milliseconds when the fetch completed
   fullFetchedAt: number;
 };
 
 /** Contract 6.4: /account/deals returns at most 1000 rows per page. */
 export const ACCOUNT_DEALS_PAGE_SIZE = 1000;
+
 /** Safety cap for one full-history walk (50k deals). */
 export const ACCOUNT_DEALS_MAX_PAGES = 50;
 
@@ -182,19 +207,24 @@ export const fetchAccountDealHistory = async (
   // Walk pages sequentially up to `maxPages`
   for (let page = 0; page < maxPages; page += 1) {
     const rows = readDealsPayload(await fetchPage(ACCOUNT_DEALS_PAGE_SIZE, offset, options.from, options.to));
+
     // An empty page means all deals have been read
     if (rows.length === 0) return result(true);
+
     // Stop if the server returned the exact same page again (ignored offset)
     const signature = dealPageSignature(rows);
     if (seenSignatures.has(signature)) return result(false, 'repeated-page');
     seenSignatures.add(signature);
     deals.push(...rows);
+
     // A page shorter than 1000 rows is the final page
     if (rows.length < ACCOUNT_DEALS_PAGE_SIZE) return result(true);
+
     // Emit first-page progress so the History UI can render immediately while remaining pages load
     if (page === 0) {
       options.onProgress?.(result(false));
     }
+
     offset += rows.length;
   }
 
@@ -243,6 +273,7 @@ export const dealsApi = {
       limit: String(limit),
       offset: String(offset),
     });
+
     if (from != null) params.set('from', String(from));
     if (to != null) params.set('to', String(to));
 
@@ -281,6 +312,7 @@ export const dealsApi = {
       limit: String(limit),
       offset: String(offset),
     });
+
     if (from != null) params.set('from', String(from));
     if (to != null) params.set('to', String(to));
 
@@ -297,6 +329,7 @@ export const dealsApi = {
 
 // Default page chunk size for `fetchDealsWithFallback`
 export const DEALS_HISTORY_CHUNK_SIZE = 500;
+
 // Maximum number of deal rows collected by `fetchDealsWithFallback`
 export const DEALS_HISTORY_MAX_ROWS = 500_000;
 
@@ -312,10 +345,12 @@ export function deduplicateDeals<T extends Record<string, any>>(deals: readonly 
       rawKey !== undefined && rawKey !== null && String(rawKey).trim() !== ''
         ? String(rawKey).trim()
         : null;
+
     if (key === null) {
       result.push(deal);
       continue;
     }
+
     if (!byId.has(key)) {
       byId.set(key, deal);
       result.push(deal);
@@ -330,6 +365,7 @@ const isDealEndpointFallbackStatus = (error: unknown): boolean => {
   if (!error || typeof error !== 'object') return false;
   const record = error as Record<string, any>;
   const status = Number(record.status ?? record.response?.status);
+
   return status === 404 || status === 501;
 };
 
@@ -389,12 +425,14 @@ export async function fetchDealsWithFallback(options: {
     if (seenSignatures.has(sig)) {
       break;
     }
+
     seenSignatures.add(sig);
 
     collected.push(...page);
     if (page.length < pageSize) {
       break;
     }
+
     offset += pageSize;
   }
 

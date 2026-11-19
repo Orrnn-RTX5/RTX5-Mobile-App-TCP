@@ -25,12 +25,14 @@
 
 // Import TanStack Query's `useQuery` hook.
 import { useQuery } from '@tanstack/react-query';
+
 // Import calculator API methods and request payload types.
 import {
   calculatorsApi,
   MarginCalcPayload,
   ProfitCalcPayload,
 } from '../api/calculators';
+
 // Import session-scoping helpers to isolate calculator caches per broker session.
 import {
   getSessionQueryCacheNamespace,
@@ -69,8 +71,10 @@ export const getProfitCalculationQueryKey = (
 export function useMarginCalculation(payload: MarginCalcPayload | null) {
   // Read the active authenticated broker session snapshot.
   const session = useActiveBrokerQuerySession();
+
   // Resolve the session's immutable cache namespace.
   const cacheNamespace = getSessionQueryCacheNamespace(session);
+
   // Enable the query only when a session exists and the payload has valid account_login, symbol, and positive volume.
   const enabled =
     Boolean(session) &&
@@ -83,15 +87,19 @@ export function useMarginCalculation(payload: MarginCalcPayload | null) {
   return useQuery({
     // Key the cache entry by session namespace and full calculation input payload.
     queryKey: getMarginCalculationQueryKey(cacheNamespace, payload),
+
     // Execute the POST calculation inside the session-bound provenance guard.
     queryFn: () => runSessionBoundQuery(
       cacheNamespace,
       () => calculatorsApi.calculateMargin(payload!),
     ),
+
     // Gate execution on valid session and input fields.
     enabled,
+
     // Cache for 30s — live prices shift margin slightly but not dramatically
     staleTime: 30_000,
+
     // Retry once on transient failure.
     retry: 1,
   });
@@ -112,8 +120,10 @@ export function useMarginCalculation(payload: MarginCalcPayload | null) {
 export function useProfitCalculation(payload: ProfitCalcPayload | null) {
   // Read the active authenticated broker session snapshot.
   const session = useActiveBrokerQuerySession();
+
   // Resolve the session's immutable cache namespace.
   const cacheNamespace = getSessionQueryCacheNamespace(session);
+
   // Enable the query only when a session exists and symbol, volume, open_price, and close_price are all positive/valid.
   const enabled =
     Boolean(session) &&
@@ -127,15 +137,19 @@ export function useProfitCalculation(payload: ProfitCalcPayload | null) {
   return useQuery({
     // Key the cache entry by session namespace and full profit calculation payload.
     queryKey: getProfitCalculationQueryKey(cacheNamespace, payload),
+
     // Execute the POST calculation inside the session-bound provenance guard.
     queryFn: () => runSessionBoundQuery(
       cacheNamespace,
       () => calculatorsApi.calculateProfit(payload!),
     ),
+
     // Gate execution on valid session and input fields.
     enabled,
+
     // Keep identical profit scenario results fresh for 30 seconds.
     staleTime: 30_000,
+
     // Retry once on transient failure.
     retry: 1,
   });

@@ -61,6 +61,7 @@ const getBasePrice = (symbol: string, symbolIndex: number, timeframeIndex: numbe
   if (symbol.startsWith('XPD')) return 950 + timeframeIndex * 4;
   if (symbol.startsWith('XPT')) return 1_000 + timeframeIndex * 4;
   if (symbol.endsWith('JPY')) return 140 + symbolIndex * 0.1 + timeframeIndex * 0.01;
+
   return 1.05 + symbolIndex * 0.002 + timeframeIndex * 0.0001;
 };
 
@@ -70,6 +71,7 @@ const makeMatrixCandle = (
   overrides: Partial<Candle> & Record<string, unknown> = {},
 ): Candle => {
   const step = Math.max(price * 0.0005, 0.0001);
+
   return makeCandle(time, {
     open: price,
     high: price + step * 2,
@@ -104,6 +106,7 @@ test('REST history plus backend live candles generate cleanly for every default 
         makeTrustedHistoryCandle(t1, { ...makeMatrixCandle(t1, basePrice * 1.001), serverTimeframe: timeframe }),
         makeTrustedHistoryCandle(t2, { ...makeMatrixCandle(t2, basePrice * 1.002), serverTimeframe: timeframe }),
       ];
+
       const restCurrent = makeMatrixCandle(currentTime, basePrice * 1.003, {
         closed: false,
         source: 'rest_current',
@@ -114,6 +117,7 @@ test('REST history plus backend live candles generate cleanly for every default 
         timeframe,
         'bid',
       );
+
       const seed = buildRestHistorySeedCandles(trustedClosed, currentCandle);
       assert.equal(seed.closedHistoryLastTime, t2, `${label} closed cutoff`);
       assert.equal(seed.currentCandleTime, currentTime, `${label} REST current`);
@@ -141,6 +145,7 @@ test('REST history plus backend live candles generate cleanly for every default 
         timeframe,
         { historyCutoffTime: seed.closedHistoryLastTime },
       );
+
       assert.equal(closedReplay.ignored, true, `${label} rejects closed replay`);
       assert.equal(closedReplay.reason, 'older_than_history_cutoff', `${label} closed replay reason`);
 
@@ -154,6 +159,7 @@ test('REST history plus backend live candles generate cleanly for every default 
         timeframe,
         { historyCutoffTime: seed.closedHistoryLastTime },
       );
+
       const nextLive = applyLiveCandleToCandleMap(
         liveMap,
         makeBackendLiveCandle(nextTime, {
@@ -182,6 +188,7 @@ test('REST history plus backend live candles generate cleanly for every default 
         [t0, t1, t2, currentTime, nextTime],
         `${label} visible times`,
       );
+
       assert.equal(visible[2].close, closedHistory[2].close, `${label} closed history unchanged`);
       assert.equal(visible[3].close, currentLive.candle?.close, `${label} current live wins REST current`);
       assert.equal(visible[4].close, nextLive.candle?.close, `${label} next live appended`);

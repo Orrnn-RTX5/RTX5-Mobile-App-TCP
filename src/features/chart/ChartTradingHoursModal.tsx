@@ -14,6 +14,7 @@
 
 // FastPressable is the app's quick-reacting touchable, used here under the usual name Pressable.
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
+
 /**
  * Chart Feature UI: ChartTradingHoursModal
  *
@@ -40,6 +41,7 @@ import { useTheme, ThemeColors } from '../../ui/theme/useTheme';
 type Props = {
   visible: boolean;
   onClose: () => void;
+
   /** Sessions from instrument spec API: [day, hours] tuples in GMT */
   sessions?: Array<[string, string]>;
   isLoading?: boolean;
@@ -79,6 +81,7 @@ function gmtTimeToLocal(timeStr: string): { time: string; dayOffset: number } {
   // Turn minutes back into "HH:MM" with two digits each.
   const localH = Math.floor(totalMinutes / 60);
   const localM = totalMinutes % 60;
+
   return {
     time: `${String(localH).padStart(2, '0')}:${String(localM).padStart(2, '0')}`,
     dayOffset,
@@ -100,20 +103,25 @@ function convertSessionToLocal(hoursStr: string): string {
     // Split "start - end" (normal dash or long dash). Anything else is shown as it is.
     const parts = seg.split(/\s*[-–]\s*/);
     if (parts.length !== 2) return seg;
+
     // Open the whole day: keep it as a full day in any time zone.
     if (parts[0] === '00:00' && parts[1] === '24:00') {
       return '00:00 - 24:00';
     }
+
     const start = gmtTimeToLocal(parts[0]);
     const end = gmtTimeToLocal(parts[1]);
+
     // The period ends at midnight GMT and that becomes exactly midnight locally:
     // show "24:00" instead of "00:00" so it reads as the end of the day.
     if (parts[1] === '24:00' && end.time === '00:00' && start.dayOffset === 0) {
       return `${start.time} - 24:00`;
     }
+
     // When the end time falls on the next day, add "(+1d)".
     const dayShift = end.dayOffset - start.dayOffset;
     const suffix = dayShift > 0 ? ' (+1d)' : '';
+
     return `${start.time} - ${end.time}${suffix}`;
   });
 
@@ -137,6 +145,7 @@ function buildSchedule(
   // One row per day. Missing days show a dash. In local mode, convert the hours.
   return ALL_DAYS.map((day) => {
     const gmtHours = map.get(day) ?? '-';
+
     return {
       day,
       hours: mode === 'GMT' ? gmtHours : convertSessionToLocal(gmtHours),
@@ -206,6 +215,7 @@ export function ChartTradingHoursModal({ visible, onClose, sessions, isLoading }
             >
               <Text style={[styles.segmentText, segment === 'GMT' && styles.segmentTextActive]}>GMT</Text>
             </Pressable>
+
             {/* Local time button. */}
             <Pressable
               style={[styles.segmentBtn, segment === 'Local time' && styles.segmentBtnActive]}
@@ -232,6 +242,7 @@ export function ChartTradingHoursModal({ visible, onClose, sessions, isLoading }
                   <Text style={styles.hoursText}>{item.hours}</Text>
                 </View>
               ))}
+
               {/* Empty space at the bottom so the last row is not hidden behind the phone's home
                   bar. */}
               <View style={{ height: Math.max(insets.bottom, 24) }} />
@@ -254,6 +265,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       backgroundColor: 'rgba(0,0,0,0.6)',
       justifyContent: 'flex-end',
     },
+
     // The sheet: rounded top corners, at most 90% of the screen height.
     modalContainer: {
       backgroundColor: isDark ? T.bg : '#FFFFFF',
@@ -261,28 +273,33 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderTopRightRadius: 20,
       maxHeight: '90%',
     },
+
     // The small grey bar at the top of the sheet.
     dragHandleContainer: {
       alignItems: 'center',
       paddingVertical: 12,
     },
+
     dragHandle: {
       width: 40,
       height: 4,
       borderRadius: 2,
       backgroundColor: isDark ? 'rgba(255,255,255,0.2)' : '#CBD5E1',
     },
+
     // Inner padding, and the big title.
     content: {
       paddingHorizontal: 20,
       paddingBottom: 20,
     },
+
     modalTitle: {
       fontSize: 22,
       fontWeight: '700',
       color: T.text,
       marginBottom: 24,
     },
+
     // The frame of the GMT / Local time switch.
     segmentContainer: {
       flexDirection: 'row',
@@ -293,6 +310,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderColor: isDark ? 'rgba(255,255,255,0.08)' : '#E2E8F0',
       marginBottom: 24,
     },
+
     // Each half of the switch takes half the width.
     segmentBtn: {
       flex: 1,
@@ -300,6 +318,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       borderRadius: 6,
     },
+
     // The chosen half gets a light background and a soft shadow.
     segmentBtnActive: {
       backgroundColor: isDark ? T.glass2 : '#F8FAFC',
@@ -309,24 +328,29 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       shadowRadius: 1,
       elevation: 1,
     },
+
     // Switch text: grey normally, darker and bolder when chosen.
     segmentText: {
       fontSize: 15,
       color: T.textMuted,
       fontWeight: '500',
     },
+
     segmentTextActive: {
       color: T.text,
       fontWeight: '600',
     },
+
     // Space around the loading spinner, and padding at the end of the list.
     loadingContainer: {
       paddingVertical: 40,
       alignItems: 'center',
     },
+
     scheduleList: {
       paddingBottom: 20,
     },
+
     // One day row: day name on the left, hours on the right.
     scheduleRow: {
       flexDirection: 'row',
@@ -334,12 +358,14 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       paddingVertical: 16,
     },
+
     // Day name text.
     dayText: {
       fontSize: 15,
       color: T.text,
       fontWeight: '400',
     },
+
     // Hours text: grey, right-aligned, and it may wrap when a day has several periods.
     hoursText: {
       fontSize: 14,

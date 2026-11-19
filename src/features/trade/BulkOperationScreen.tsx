@@ -1,4 +1,5 @@
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
+
 /**
  * Trade Feature UI: BulkOperationScreen
  *
@@ -83,9 +84,11 @@ export function BulkOperationScreen() {
   const positions = usePositionsState((state) => (
     retainLivePositions ? state.positions : retainedPositionsRef.current
   ));
+
   if (retainLivePositions) {
     retainedPositionsRef.current = positions;
   }
+
   const resolvedLogin = resolveTradingLoginString();
   const screenBg = isDark ? CANVAS_DARK : T.bg;
 
@@ -94,6 +97,7 @@ export function BulkOperationScreen() {
     const translated = t(rawTitle);
     if (translated !== rawTitle) return translated;
     const symbolTitle = /^Close (.+) Positions$/.exec(rawTitle);
+
     return symbolTitle
       ? t('Close {symbol} Positions').replace('{symbol}', symbolTitle[1])
       : translated;
@@ -103,45 +107,55 @@ export function BulkOperationScreen() {
     () => positions.filter((position) => isRenderablePositionSymbol(position.symbol)),
     [positions],
   );
+
   const allPositionSymbols = useMemo(
     () => Array.from(new Set(renderablePositions.map((position) => position.symbol))),
     [renderablePositions],
   );
+
   const allPositionQuotes = useLiveSymbolQuotes(
     allPositionSymbols,
     isScreenFocused && allPositionSymbols.length > 0 && (mode === 'profitable' || mode === 'losing'),
     0,
   );
+
   const affectedPositions = useMemo(
     () => filterPositionsForBulk(renderablePositions, mode, allPositionQuotes),
     [renderablePositions, mode, allPositionQuotes]
   );
+
   const affectedSymbols = useMemo(
     () => Array.from(new Set(affectedPositions.map((position) => position.symbol))),
     [affectedPositions],
   );
+
   const quotes = useLiveSymbolQuotes(
     affectedSymbols,
     isScreenFocused && affectedSymbols.length > 0,
     0,
   );
+
   const retainedFeedHealthRef = useRef(getFeedHealthRenderSnapshot());
   const subscribeFocusedFeedHealth = useCallback(
     (listener: () => void) => (isScreenFocused ? subscribeFeedHealth(listener) : () => undefined),
     [isScreenFocused],
   );
+
   const getFocusedFeedHealthSnapshot = useCallback(
     () => (isScreenFocused ? getFeedHealthRenderSnapshot() : retainedFeedHealthRef.current),
     [isScreenFocused],
   );
+
   const feedHealth = useSyncExternalStore(
     subscribeFocusedFeedHealth,
     getFocusedFeedHealthSnapshot,
     getFocusedFeedHealthSnapshot,
   );
+
   if (isScreenFocused) {
     retainedFeedHealthRef.current = feedHealth;
   }
+
   const [quoteFreshnessNow, setQuoteFreshnessNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -157,8 +171,10 @@ export function BulkOperationScreen() {
         return availability;
       }
     }
+
     return null;
   }, [affectedPositions, quotes]);
+
   const bulkQuoteBlock = useMemo(
     () => resolveBulkQuoteBlock(quoteFreshnessNow),
     [feedHealth, quoteFreshnessNow, resolveBulkQuoteBlock],
@@ -171,14 +187,17 @@ export function BulkOperationScreen() {
     ),
     [affectedPositions, quotes],
   );
+
   const totalVolume = useMemo(
     () => affectedPositions.reduce((sum, position) => sum + (position.volume || 0), 0),
     [affectedPositions],
   );
+
   const symbolCount = useMemo(
     () => new Set(affectedPositions.map((position) => position.symbol)).size,
     [affectedPositions],
   );
+
   const extraPreviewCount = Math.max(0, affectedPositions.length - PREVIEW_LIMIT);
 
   const handleExecute = useCallback(async () => {
@@ -194,6 +213,7 @@ export function BulkOperationScreen() {
     })) {
       return;
     }
+
     // Investor (read-only) login: the server would answer 403 INVESTOR_READ_ONLY.
     if (blockInvestorTradeAction(t)) return;
     if (runningRef.current || affectedPositions.length === 0) {
@@ -212,6 +232,7 @@ export function BulkOperationScreen() {
           ),
         ),
       );
+
       return;
     }
 
@@ -226,8 +247,10 @@ export function BulkOperationScreen() {
           ),
         ),
       );
+
       return;
     }
+
     const actionProvenance = captureActiveBrokerSessionProvenance();
     if (!actionProvenance) return;
 
@@ -248,6 +271,7 @@ export function BulkOperationScreen() {
         profit: Number.isFinite(liveClosePnl) ? liveClosePnl : undefined,
         accountLogin: resolvedLogin,
       });
+
       state.beginOptimisticClose(position.id);
     }
 
@@ -266,6 +290,7 @@ export function BulkOperationScreen() {
         },
       },
     );
+
     if (!isActiveBrokerSessionCurrent(actionProvenance.identity)) {
       runningRef.current = false;
       setIsRunning(false);
@@ -287,6 +312,7 @@ export function BulkOperationScreen() {
       actionProvenance.cacheNamespace,
       ['positionHistory', 'accountDeals', 'deals', 'positions', 'ordersByLogin', 'accountSummary', 'transactions'],
     );
+
     setTimeout(() => {
       if (!isActiveBrokerSessionCurrent(actionProvenance.identity)) return;
       void invalidateSessionQueryRoots(
@@ -393,6 +419,7 @@ export function BulkOperationScreen() {
           {affectedPositions.slice(0, PREVIEW_LIMIT).map((position, index) => {
             const livePnl = resolveLivePositionPnl(position, quotes[position.symbol]);
             const isBuy = position.side === 'buy';
+
             return (
               <View
                 key={position.id}
@@ -516,22 +543,26 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: isDark ? DIVIDER_DARK : T.borderSubtle,
   },
+
   headerBtn: {
     width: 44,
     height: 48,
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   headerTitleWrap: {
     flex: 1,
     paddingHorizontal: 8,
   },
+
   headerTitle: {
     textAlign: 'center',
     fontSize: 17,
     fontWeight: '500',
     letterSpacing: 0.15,
   },
+
   scrollView: { flex: 1 },
   scrollContent: { flexGrow: 1, paddingTop: 12 },
   subTitle: {
@@ -542,6 +573,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     marginBottom: 14,
     paddingHorizontal: spacing.md,
   },
+
   summaryCard: {
     marginHorizontal: spacing.md,
     marginBottom: 18,
@@ -552,25 +584,30 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     borderColor: isDark ? DIVIDER_DARK : T.borderSubtle,
     backgroundColor: isDark ? CARD_DARK : T.glass2,
   },
+
   summaryRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingVertical: 12,
   },
+
   summaryRowBorder: {
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: isDark ? DIVIDER_DARK : T.borderSubtle,
   },
+
   summaryLabel: {
     fontSize: 13,
     fontWeight: '500',
   },
+
   summaryValue: {
     fontSize: 15,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
+
   sectionLabel: {
     marginHorizontal: spacing.md,
     marginBottom: 8,
@@ -580,6 +617,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     letterSpacing: 0.8,
     textTransform: 'uppercase',
   },
+
   previewCard: {
     marginHorizontal: spacing.md,
     borderRadius: 16,
@@ -588,6 +626,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     backgroundColor: isDark ? CARD_DARK : T.glass2,
     overflow: 'hidden',
   },
+
   previewRow: {
     paddingHorizontal: 16,
     paddingVertical: 13,
@@ -596,10 +635,12 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     alignItems: 'center',
     gap: 12,
   },
+
   previewRowBorder: {
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: isDark ? DIVIDER_DARK : T.borderSubtle,
   },
+
   previewLeft: { flex: 1, minWidth: 0 },
   ticket: {
     fontSize: 11,
@@ -608,23 +649,27 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     color: T.textMuted,
     marginBottom: 4,
   },
+
   symbolLine: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     flexWrap: 'wrap',
   },
+
   symbolText: {
     fontSize: 15,
     fontWeight: '700',
     textTransform: 'uppercase',
     color: T.text,
   },
+
   sideChip: {
     borderRadius: 4,
     paddingHorizontal: 6,
     paddingVertical: 2,
   },
+
   sideChipBuy: { backgroundColor: 'rgba(37,99,235,0.12)' },
   sideChipSell: { backgroundColor: 'rgba(220,38,38,0.12)' },
   sideChipText: {
@@ -632,6 +677,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     fontWeight: '700',
     textTransform: 'lowercase',
   },
+
   sideTextBuy: { color: T.trading.buy.primary },
   sideTextSell: { color: T.trading.sell.primary },
   volumeText: {
@@ -640,12 +686,14 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     color: T.textMuted,
     fontVariant: ['tabular-nums'],
   },
+
   previewPnl: {
     fontSize: 15,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
     color: T.text,
   },
+
   moreText: {
     paddingHorizontal: 16,
     paddingVertical: 12,
@@ -656,6 +704,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: isDark ? DIVIDER_DARK : T.borderSubtle,
   },
+
   emptyBox: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -663,12 +712,14 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     paddingHorizontal: spacing.md,
     gap: 10,
   },
+
   emptyText: {
     textAlign: 'center',
     color: T.textMuted,
     fontSize: 14,
     fontWeight: '500',
   },
+
   statusBox: {
     marginHorizontal: spacing.md,
     marginTop: spacing.md,
@@ -676,14 +727,17 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     borderWidth: 1,
     padding: 14,
   },
+
   statusBoxSuccess: {
     borderColor: `${T.trading.profit}55`,
     backgroundColor: T.upGlow,
   },
+
   statusBoxError: {
     borderColor: isDark ? 'rgba(239,68,68,0.34)' : 'rgba(220,38,38,0.24)',
     backgroundColor: T.downGlow,
   },
+
   statusText: { fontSize: 13, fontWeight: '600', lineHeight: 18 },
   statusTextSuccess: { color: T.trading.profit },
   statusTextError: { color: T.trading.loss },
@@ -696,18 +750,22 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     justifyContent: 'center',
     paddingVertical: 15,
   },
+
   executeDisabled: {
     opacity: 0.45,
   },
+
   executeText: {
     color: '#FFFFFF',
     fontSize: 16,
     fontWeight: '700',
     letterSpacing: 0.2,
   },
+
   danger: {
     color: T.trading.loss,
   },
+
   positive: {
     color: T.trading.profit,
   },

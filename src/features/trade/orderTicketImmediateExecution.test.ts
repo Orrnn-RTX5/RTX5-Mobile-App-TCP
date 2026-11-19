@@ -12,11 +12,13 @@ const source = readFileSync('src/features/trade/OrderTicketScreen.tsx', 'utf8');
 const file = ts.createSourceFile('OrderTicketScreen.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 let handler: ts.Expression | undefined;
 let modalHandler: ts.Expression | undefined;
+
 const visit = (node: ts.Node) => {
   if (ts.isVariableDeclaration(node) && node.name.getText(file) === 'handlePlaceOrder') handler = node.initializer;
   if (ts.isVariableDeclaration(node) && node.name.getText(file) === 'showModal' && node.initializer && ts.isCallExpression(node.initializer)) modalHandler = node.initializer.arguments[0];
   ts.forEachChild(node, visit);
 };
+
 visit(file);
 assert.ok(handler);
 
@@ -70,12 +72,15 @@ function harness(overrides: Record<string, unknown> = {}) {
     logOrderTicketDiagnostic() {}, warnOrderTicketDiagnostic() {}, t: (value: string) => value,
     ...overrides,
   };
+
   applyFeedback = runInNewContext(ts.transpileModule(`(${modalHandler!.getText(file)})`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText, scope);
+
   const press = runInNewContext(ts.transpileModule(`(${handler!.getText(file)})`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText, scope);
+
   return { press, requests, events, feedback, scope, controller,
     complete: (data: object, index = completions.length - 1) => completions[index](data),
     reject: (index = completions.length - 1) => completions[index]({ status: 'rejected' }),
@@ -145,12 +150,14 @@ test('margin/status previews cannot delay a valid ticket Buy/Sell request', asyn
       marginFetching: true, marginError: true, serverMargin: undefined,
       marketStatus: undefined, marketSymbols: [],
     });
+
     const completion = h.press(side);
     assert.equal(h.requests.length, 1, 'dispatch must not wait for preview API responses');
     assert.equal(h.events[0], 'POST');
     h.reject(); await completion;
     assert.equal(h.feedback[0].type, 'error', 'the broker still rejects invalid market/margin conditions');
   }
+
   const availability = source.slice(source.indexOf('const tradePolicyErrors ='), source.indexOf('const pricePanelActionUnavailable'));
   assert.doesNotMatch(availability, /marginFetching|marginReady|serverMargin|marketStatus|marketSymbols/);
   assert.doesNotMatch(handler!.getText(file), /marginReady|policyReady|setTimeout|calculateMargin|useMarketStatus/);
@@ -191,6 +198,7 @@ test('10 rapid clicks dispatch 10 independent orders and retain 10 correctly mat
         assert.equal(rows[index].feedback?.price, 81621 + index / 100);
         assert.equal(rows[index].side, sides[index]);
       }
+
       assert.equal(h.feedback.length, 10);
       assert.equal(h.controller.getSnapshot().length, 10, 'sent-to-done updates cannot replace another trade or add duplicate receipts');
       assert.equal(h.scope.marketPendingCounts.buy + h.scope.marketPendingCounts.sell, 0);
@@ -210,6 +218,7 @@ test('one rejected request does not cancel or relabel the other concurrent order
       h.complete({ status: 'filled', position_ticket: String(900 + index), price: 81621.85 }, index);
       await pending[index];
     }
+
     assert.deepEqual(h.controller.getSnapshot().map(row => row.status), ['confirmed', 'failed', 'confirmed']);
     assert.equal(h.requests.length, 3);
     assert.equal(h.scope.marketPendingCounts.buy + h.scope.marketPendingCounts.sell, 0);

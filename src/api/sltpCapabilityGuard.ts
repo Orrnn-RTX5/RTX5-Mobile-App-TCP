@@ -23,12 +23,16 @@ import {
   resolveBrokerSltpCapabilities,
   type BrokerSltpCapabilities,
 } from '../config/brokerSltpCapabilities';
+
 // Import active broker session reader to resolve capabilities for the currently logged-in broker.
 import { captureActiveBrokerSession } from '../state/activeBrokerSession';
+
 // Import StaleBrokerSessionError thrown when no active broker session exists.
 import { StaleBrokerSessionError } from './brokerApi';
+
 // Import TradingApiError factory so capability rejections integrate with `classifyTradingError`.
 import { createTradingApiError } from './tradingErrors';
+
 // Import pending order placement feature availability flag.
 import { PENDING_ORDER_PLACEMENT_AVAILABLE } from '../config/pendingOrderAvailability';
 
@@ -72,7 +76,9 @@ export const hasMarketOrderProtectionIntent = (
     if (!hasOwn(payload, key) || payload[key] === undefined || payload[key] === null) {
       return false;
     }
+
     const numeric = Number(payload[key]);
+
     // The market endpoint's legacy aliases historically use literal zero as
     // "unset". Canonical `sl`/`tp` zero remains a submitted (invalid) value.
     return !Number.isFinite(numeric) || numeric !== 0;
@@ -117,6 +123,7 @@ const getActiveCapabilities = (): Readonly<{
 }> => {
   const capture = captureActiveBrokerSession();
   if (!capture) throw new StaleBrokerSessionError();
+
   return Object.freeze({
     brokerId: capture.session.brokerId,
     capabilities: resolveBrokerSltpCapabilities(capture.session.brokerId),
@@ -143,6 +150,7 @@ export function assertActiveMarketProtectionAllowed(
 ): void {
   const protectionIntent = hasMarketOrderProtectionIntent(payload);
   const trailingIntent = hasTrailingStopIntent(payload);
+
   // Allow plain market orders without SL/TP or trailing stop to proceed immediately.
   if (!protectionIntent && !trailingIntent) return;
 
@@ -164,6 +172,7 @@ export function assertActivePendingProtectionAllowed(
 ): void {
   const protectionIntent = hasPendingOrderProtectionIntent(payload);
   const trailingIntent = hasTrailingStopIntent(payload);
+
   // Allow pending orders without SL/TP or trailing stop to proceed past this guard.
   if (!protectionIntent && !trailingIntent) return;
 

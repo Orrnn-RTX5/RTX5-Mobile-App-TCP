@@ -35,12 +35,14 @@ test('divided live-price color follows the forming candle instead of tick fallba
     fallbackDirection: 'down',
     colors,
   }), colors.candlesUptrend);
+
   assert.equal(resolvePreviewLivePriceColor({
     fullChartParity: true,
     latestCandle: { open: 101, close: 100 },
     fallbackDirection: 'up',
     colors,
   }), colors.candlesDowntrend);
+
   assert.equal(resolvePreviewLivePriceColor({
     fullChartParity: true,
     latestCandle: { open: 100, close: 100 },
@@ -75,5 +77,6 @@ test('trade overlays cannot override the divided live-price badge color', () => 
     source,
     /setPreviewCandleCountdown\([\s\S]*\$\{JSON\.stringify\(liveColor\)\}/,
   );
+
   assert.doesNotMatch(source, /lines\[0\]\?\.color/);
 });

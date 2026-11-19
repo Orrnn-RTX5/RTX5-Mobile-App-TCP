@@ -19,10 +19,12 @@ export function captureBugReportContext(pathname: string): BugReportContext {
   const dimensions = Dimensions.get('screen');
   const version = Application.nativeApplicationVersion ?? Constants.expoConfig?.version;
   const build = Application.nativeBuildVersion;
+
   // Intl is part of the existing Hermes runtime and does not require the new
   // ExpoLocalization native module on older installed binaries.
   let locale: Intl.ResolvedDateTimeFormatOptions | undefined;
   try { locale = Intl.DateTimeFormat().resolvedOptions(); } catch { /* Context is optional. */ }
+
   return sanitizeBugReportContext({
     route, page: `RTX Mobile / ${route.split('/').filter(Boolean).join(' / ') || 'Home'}`,
     ...(version ? { app_version: `RTX Mobile ${version}${build ? ` (build ${build})` : ''}` } : {}),
@@ -38,18 +40,23 @@ export function captureBugReportContext(pathname: string): BugReportContext {
 
 export { readBugReportDraft, saveBugReportDraft, clearBugReportDraft } from './bugReportDraftState';
 let pendingContext: BugReportContext | undefined;
+
 export function primeBugReportContext(pathname: string) { pendingContext = captureBugReportContext(pathname); }
+
 export function takeBugReportContext(pathname: string) {
   const value = pendingContext ?? captureBugReportContext(pathname);
   pendingContext = undefined; return value;
 }
+
 export function bugReportDraftScope(): string {
   const capture = captureActiveBrokerSession();
   return capture ? `${capture.session.brokerId}:${capture.session.accountLogin}` : 'signed-out';
 }
 
 let closeGuard: (() => void) | undefined;
+
 export function registerBugReportCloseGuard(guard: () => void) {
   closeGuard = guard; return () => { if (closeGuard === guard) closeGuard = undefined; };
 }
+
 export function requestBugReportClose(fallback: () => void) { if (closeGuard) closeGuard(); else fallback(); }

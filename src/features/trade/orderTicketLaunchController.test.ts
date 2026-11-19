@@ -13,10 +13,12 @@ test('order-ticket launch controller prepares, reveals, and hides synchronously'
   const unregisterVisual = controller.registerVisualApplier((visible) => {
     visualEvents.push(visible);
   });
+
   const unsubscribe = controller.subscribe(() => {
     const snapshot = controller.getSnapshot();
     snapshotEvents.push(`${snapshot.visible}:${snapshot.symbol}:${snapshot.origin}:${snapshot.navigationStarted}`);
   });
+
   visualEvents.length = 0;
 
   controller.prepare('XAUUSDm', 'chart');
@@ -28,6 +30,7 @@ test('order-ticket launch controller prepares, reveals, and hides synchronously'
   assert.deepEqual(visualEvents, [true]);
   assert.equal(controller.getSnapshot().visible, true);
   assert.equal(controller.getSnapshot().origin, 'quotes');
+
   // Idle prepare must not kill a visible shell mid Buy/Sell navigation race.
   controller.prepare('EURUSD', 'trade');
   assert.equal(controller.getSnapshot().visible, true);
@@ -68,6 +71,7 @@ test('scheduled native navigation is cancelled when the optimistic shell closes'
     }, () => {
       cancellations += 1;
     });
+
     orderTicketLaunchController.hide(revision);
 
     const flushFrame = () => {
@@ -75,6 +79,7 @@ test('scheduled native navigation is cancelled when the optimistic shell closes'
       frameQueue = [];
       callbacks.forEach((callback) => callback(0));
     };
+
     flushFrame();
     flushFrame();
     await new Promise((resolve) => setTimeout(resolve, 10));
@@ -111,6 +116,7 @@ test('order-ticket launch navigation starts after the shell paint frames', async
     });
 
     assert.equal(navigations, 0);
+
     // rAF is before paint; route construction must wait until after it.
     const first = frameQueue;
     frameQueue = [];

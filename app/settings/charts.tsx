@@ -17,5 +17,6 @@
 
 // Import the shared ChartPropertiesScreen UI component from the settings features folder.
 import { ChartPropertiesScreen } from '../../src/features/settings/ChartPropertiesScreen';
+
 // Export ChartPropertiesScreen as the default route component so Expo Router displays it at "/settings/charts".
 export default ChartPropertiesScreen;

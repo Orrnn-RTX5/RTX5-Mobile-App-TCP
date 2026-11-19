@@ -52,6 +52,7 @@ test('support email mailto helper keeps app context for the settings support row
     appVersion: '1.0.0',
     platform: 'ios',
   });
+
   const decoded = decodeURIComponent(mailto);
 
   assert.match(mailto, /^mailto:support@orrnn\.com\?/);

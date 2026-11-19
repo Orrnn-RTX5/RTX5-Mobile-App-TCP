@@ -14,6 +14,7 @@
 export type ImmediateChartTradeDispatchOptions<TTrade> = Readonly<{
   trade: TTrade;
   emitPending: (trade: TTrade) => void;
+
   /** False means the request already settled synchronously. */
   dispatch: (trade: TTrade) => void | boolean;
 }>;
@@ -32,6 +33,7 @@ export function dispatchChartTradeImmediately<TTrade>({
   // Send the trade first. If the sender says the request already finished right away (for example
   // it was refused before sending), there is nothing pending to show.
   if (dispatch(trade) === false) return;
+
   // Show the pending receipt. Any error here is ignored on purpose: the order is already on its
   // way.
   try {

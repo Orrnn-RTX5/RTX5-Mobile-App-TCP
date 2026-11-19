@@ -1,4 +1,5 @@
 import { scheduleAfterVisualFrames } from '../../utils/afterVisualFrame';
+
 /**
  * Controls the short handoff from the Accounts "+" button to the Brokers
  * route: reveal a lightweight Brokers shell, then start native navigation
@@ -8,6 +9,7 @@ import { scheduleAfterVisualFrames } from '../../utils/afterVisualFrame';
 export type BrokersLaunchSnapshot = Readonly<{
   visible: boolean;
   navigationStarted: boolean;
+
   /** Changes on every launch so delayed work from an older tap can be ignored. */
   revision: number;
 }>;
@@ -64,6 +66,7 @@ export function createBrokersLaunchController(): BrokersLaunchController {
     }
 
     publish(createSnapshot(false, false, snapshot.revision + 1));
+
     return true;
   };
 
@@ -99,6 +102,7 @@ export function createBrokersLaunchController(): BrokersLaunchController {
       if (revision !== undefined && snapshot.revision !== revision) {
         return false;
       }
+
       return hideCurrent();
     },
 
@@ -120,6 +124,7 @@ export function createBrokersLaunchController(): BrokersLaunchController {
     registerVisualApplier: (applier) => {
       visualApplier = applier;
       applier(snapshot.visible);
+
       return () => {
         if (visualApplier === applier) {
           visualApplier = null;

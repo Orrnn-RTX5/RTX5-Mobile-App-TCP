@@ -23,6 +23,7 @@
 
 // Replacement placeholder substituted whenever a secret value is redacted.
 export const REDACTED_SECRET = '[redacted]';
+
 // Maximum object/array nesting depth traversed before returning `'[redacted-depth-limit]'`.
 const MAX_REDACTION_DEPTH = 8;
 
@@ -139,18 +140,22 @@ function redactDiagnosticValueInternal(
   if (typeof value === 'string') {
     return redactSensitiveString(value);
   }
+
   // Pass primitives (`number`, `boolean`, `undefined`, `null`) through unchanged.
   if (value === null || typeof value !== 'object') {
     return value;
   }
+
   // Stop recursion if nesting exceeds `MAX_REDACTION_DEPTH` (8).
   if (depth >= MAX_REDACTION_DEPTH) {
     return '[redacted-depth-limit]';
   }
+
   // Guard against circular object references.
   if (seen.has(value)) {
     return '[redacted-circular]';
   }
+
   seen.add(value);
 
   // Convert `Error` instances into a plain object with redacted `name`, `message`, and `stack`.
@@ -179,6 +184,7 @@ function redactDiagnosticValueInternal(
       ? REDACTED_SECRET
       : redactDiagnosticValueInternal(nestedValue, depth + 1, seen);
   }
+
   return redacted;
 }
 

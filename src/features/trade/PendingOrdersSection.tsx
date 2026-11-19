@@ -56,6 +56,7 @@ function formatPendingVolume(volume: number | string | null | undefined): string
   if (Number.isFinite(numeric) && numeric > 0) {
     return numeric.toFixed(2);
   }
+
   return String(volume ?? '0.00');
 }
 
@@ -65,6 +66,7 @@ function formatPendingPrice(value: number | string | null | undefined): string {
   if (!Number.isFinite(numeric) || numeric <= 0) {
     return '—';
   }
+
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : String(numeric);
 }
 
@@ -81,15 +83,18 @@ function PendingOrderRow({ order, active, namespace }: { order: PendingOrderRead
 
   // Subscribe to this order symbol's live market quote stream while the screen is active.
   useLiveQuoteSubscription(order.symbol, active);
+
   // Read throttled (200ms) live Bid/Ask snapshot so the card shows how close market price is to the trigger price.
   const quote = useLiveQuoteSnapshot(order.symbol, active, 200);
 
   // Determine whether this pending order is a Buy-side or Sell-side order.
   const isBuy = order.type.startsWith('buy');
+
   // Resolve semantic Buy (blue) or Sell (red) accent colors with safe fallbacks.
   const sideColor = isBuy
     ? (T.trading?.buy?.hover ?? '#3B82F6')
     : (T.trading?.sell?.hover ?? '#EF4444');
+
   const sideBadgeBg = isBuy
     ? (isDark ? 'rgba(59, 130, 246, 0.16)' : 'rgba(37, 99, 235, 0.10)')
     : (isDark ? 'rgba(239, 68, 68, 0.16)' : 'rgba(220, 38, 38, 0.10)');
@@ -127,6 +132,7 @@ function PendingOrderRow({ order, active, namespace }: { order: PendingOrderRead
           params: { ticket: String(order.ticket), accountScope: namespace },
         })
       }
+
       // Static card surface without drop-shadow or press-fill flash when tapped.
       style={[
         styles.orderRow,
@@ -297,6 +303,7 @@ export function PendingOrdersSection({
     if (ownedSheet.current && useUIState.getState().scopedActionSheets.trade === ownedSheet.current) {
       useUIState.getState().hideTradeActionSheet();
     }
+
     ownedSheet.current = null;
   }, []);
 
@@ -322,12 +329,14 @@ export function PendingOrdersSection({
           if (!activeRef.current || readOnlyRef.current || openingRoute.current
             || !isActiveBrokerSessionOwnerStampCurrent(owner)
             || selectPendingOrdersForBulk(data, option.mode, owner.accountLogin).length === 0) return;
+
           openingRoute.current = true;
           dismissOwnedSheet();
           router.push({ pathname: '/trade/pending-bulk', params: { mode: option.mode, accountScope: owner.cacheNamespace } });
         },
       })),
     };
+
     ownedSheet.current = config;
     runImmediateAction('trade.pendingBulk.open', () => showTradeActionSheet(config));
   };
@@ -371,6 +380,7 @@ const styles = StyleSheet.create({
   container: {
     minWidth: 0,
   },
+
   // Standalone section header bar (used when `hideHeader` is false).
   header: {
     marginTop: spacing.lg,
@@ -383,6 +393,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderBottomWidth: 1,
   },
+
   headingText: { flex: 1, minWidth: 0 },
   title: { fontWeight: '600', fontSize: 19 },
   sectionMeta: { marginTop: 2, fontSize: 13, fontWeight: '500', fontVariant: ['tabular-nums'] },
@@ -400,6 +411,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     borderWidth: 1,
   },
+
   // Top two-column layout placing Left Column (ticket/symbol/prices) opposite Right Column (status/expiry).
   headerRow: {
     flexDirection: 'row',
@@ -407,6 +419,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 10,
   },
+
   // Left vertical stack aligned along a single left edge.
   leftCol: {
     flex: 1,
@@ -414,6 +427,7 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     gap: 4,
   },
+
   // Ticket number (#ticket) at the top-left of the card.
   ticket: {
     fontSize: 11,
@@ -421,6 +435,7 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
     letterSpacing: 0,
   },
+
   // Middle line: Symbol + Order Type pill badge + Lot volume.
   symbolLine: {
     flexDirection: 'row',
@@ -430,6 +445,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
     alignSelf: 'stretch',
   },
+
   // Primary uppercase instrument symbol text.
   symbol: {
     fontSize: 16,
@@ -437,6 +453,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0,
     flexShrink: 1,
   },
+
   // Semantic Buy/Sell pill badge for the pending order type (e.g. "buy limit", "sell stop").
   sideBadge: {
     borderRadius: 4,
@@ -444,6 +461,7 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     flexShrink: 0,
   },
+
   // Text inside `sideBadge`.
   sideText: {
     fontSize: 11,
@@ -451,6 +469,7 @@ const styles = StyleSheet.create({
     textTransform: 'lowercase',
     letterSpacing: 0,
   },
+
   // Lot volume readout next to the order-type badge.
   volume: {
     fontSize: 13,
@@ -458,6 +477,7 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
     flexShrink: 0,
   },
+
   // Price progression line: Target Order Price -> Current Live Market Price.
   priceProgressionRow: {
     flexDirection: 'row',
@@ -466,6 +486,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
     marginTop: 1,
   },
+
   // Target order trigger price (bold tabular numerals).
   orderPriceText: {
     fontSize: 13.5,
@@ -473,11 +494,13 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
     flexShrink: 0,
   },
+
   // Forward arrow icon between order price and live market price.
   priceArrow: {
     marginHorizontal: 1,
     flexShrink: 0,
   },
+
   // Current live Ask/Bid price.
   livePriceText: {
     fontSize: 13,
@@ -485,12 +508,14 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
     flexShrink: 0,
   },
+
   // Small "(Ask)" or "(Bid)" label next to the live price.
   marketSideHint: {
     fontSize: 11,
     fontWeight: '500',
     flexShrink: 0,
   },
+
   // Right-hand column holding the amber Pending pill badge on top and Expiry + Chevron below.
   rightCol: {
     alignItems: 'flex-end',
@@ -498,6 +523,7 @@ const styles = StyleSheet.create({
     flexShrink: 0,
     gap: 8,
   },
+
   // Amber pill badge indicating the order is actively waiting to trigger.
   statusBadge: {
     flexDirection: 'row',
@@ -508,18 +534,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 3,
   },
+
   // Small circular dot inside the Pending status pill.
   statusDot: {
     width: 5,
     height: 5,
     borderRadius: 3,
   },
+
   // "Pending" label inside the status pill.
   statusText: {
     fontSize: 10.5,
     fontWeight: '700',
     letterSpacing: 0.2,
   },
+
   // Bottom-right row showing the clock icon, expiry ("GTC"), and forward chevron.
   expiryRightRow: {
     flexDirection: 'row',
@@ -527,6 +556,7 @@ const styles = StyleSheet.create({
     gap: 4,
     marginTop: 4,
   },
+
   // Expiry text ("GTC" or formatted timestamp).
   expiryText: {
     fontSize: 11.5,
@@ -534,6 +564,7 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
     maxWidth: 130,
   },
+
   // Horizontal bottom strip showing SL, TP, and Stop Limit / Order Price across 3 clean columns.
   protectionStrip: {
     flexDirection: 'row',
@@ -544,6 +575,7 @@ const styles = StyleSheet.create({
     paddingTop: 8,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
+
   // Individual metric column in the bottom protection strip.
   protectionCell: {
     flex: 1,
@@ -552,10 +584,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 5,
   },
+
   // Right-aligned last metric cell in the bottom strip.
   protectionCellRight: {
     justifyContent: 'flex-end',
   },
+
   // Uppercase muted label for SL / TP / Stop Limit.
   detailLabel: {
     fontSize: 10.5,
@@ -563,6 +597,7 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
     letterSpacing: 0,
   },
+
   // Numeric value for SL / TP / Stop Limit in tabular numerals.
   detailValue: {
     fontSize: 12,
@@ -570,6 +605,7 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
     flexShrink: 1,
   },
+
   // Error retry banner when pending orders fail to load.
   errorMessage: {
     marginTop: spacing.sm,
@@ -581,7 +617,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
   },
+
   errorText: { flex: 1, fontSize: 13, lineHeight: 19 },
+
   // Empty state container when there are no pending orders.
   emptyState: { paddingHorizontal: spacing.md, paddingVertical: 32, alignItems: 'center', gap: 8 },
   emptyTitle: { fontSize: 15, fontWeight: '600' },

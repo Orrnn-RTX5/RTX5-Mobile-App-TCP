@@ -23,6 +23,7 @@
 
 // Singular account snapshot fetcher (`GET /account/{login}`).
 import { getAccountByIdResult } from '../api/accounts';
+
 // Domain helpers that build scoped account keys, read raw group names, and classify Demo vs Real.
 import {
   buildAccountEnvironmentKey,
@@ -30,6 +31,7 @@ import {
   resolveAccountEnvironment,
   type AccountEnvironment,
 } from '../domain/accountType';
+
 // Active broker session capture and provenance verification helpers.
 import {
   captureActiveBrokerSession,
@@ -37,10 +39,13 @@ import {
   isActiveBrokerSessionProvenanceCurrent,
   type ActiveBrokerSessionProvenance,
 } from '../state/activeBrokerSession';
+
 // Saved-accounts store used by the Accounts screen UI list.
 import { useSavedAccounts } from '../state/savedAccounts';
+
 // User preferences store holding the active account's Demo / Real badge state for the UI.
 import { useUserPreferences } from '../state/userPreferences';
+
 // Last-started-wins refresh order tracker and exact login identity reader.
 import {
   createAccountEnvironmentRefreshOrder,
@@ -107,6 +112,7 @@ export function beginAccountEnvironmentRefresh(
     expectedProvenance.identity.brokerId,
     expectedProvenance.identity.accountLogin,
   );
+
   // Issue and return the latest refresh token from `accountEnvironmentRefreshOrder`.
   return accountEnvironmentRefreshOrder.begin(ownerKey, accountKey);
 }
@@ -118,12 +124,14 @@ const isRefreshTokenCurrent = (
 ): boolean => {
   // When no token was supplied, skip token-order enforcement.
   if (!token) return true;
+
   // Recompute the expected owner and account keys from `expectedProvenance` and verify against the tracker.
   const expectedOwnerKey = buildRefreshOwnerKey(expectedProvenance);
   const expectedAccountKey = buildAccountEnvironmentKey(
     expectedProvenance.identity.brokerId,
     expectedProvenance.identity.accountLogin,
   );
+
   return accountEnvironmentRefreshOrder.isCurrent(
     token,
     expectedOwnerKey,
@@ -163,6 +171,7 @@ export function commitActiveAccountEnvironmentPayload(
   // Classify the raw account record (`'demo'` | `'real'` | `'unknown'`) and capture the evidence source.
   const environmentEvidence = resolveAccountEnvironment(record, true);
   const resolved = environmentEvidence.accountType;
+
   // Preserve existing classification when the payload does not conclusively establish `'demo'` or `'real'`.
   if (resolved === 'unknown') {
     return { status: 'unknown' };
@@ -173,6 +182,7 @@ export function commitActiveAccountEnvironmentPayload(
     expectedProvenance.identity.brokerId,
     expectedProvenance.identity.accountLogin,
   );
+
   // Update the active account's Demo/Real state in `useUserPreferences` so UI badges reflect the authoritative type.
   useUserPreferences.getState().mergeAccountEnvironmentForAccount(
     accountKey,
@@ -182,14 +192,17 @@ export function commitActiveAccountEnvironmentPayload(
 
   // If this account is also stored in `useSavedAccounts`, update its saved card metadata for the Accounts screen UI.
   const savedAccounts = useSavedAccounts.getState();
+
   // Locate the matching saved account entry by `brokerId` and `login`.
   const saved = savedAccounts.accounts.find(
     (account) =>
       buildAccountEnvironmentKey(account.brokerId, account.login) === accountKey,
   );
+
   if (saved) {
     // Extract the raw backend group string when present in `record`.
     const group = readRawAccountGroup(record);
+
     // Upsert the saved account with the resolved `accountType`, `accountEnvironmentSource`, and optional `rawGroup`.
     savedAccounts.upsertAccount({
       ...saved,
@@ -216,6 +229,7 @@ export async function refreshActiveAccountEnvironment(
   // Use the caller's `expectedProvenance` if provided, or derive it from the captured active session.
   const provenance =
     expectedProvenance ?? getActiveBrokerSessionProvenance(capture.session);
+
   // Issue a refresh ordering token; return `'stale'` if `provenance` is already outdated.
   const refreshToken = beginAccountEnvironmentRefresh(provenance);
   if (!refreshToken) {
@@ -225,6 +239,7 @@ export async function refreshActiveAccountEnvironment(
   try {
     // Request the singular `/account/{login}` snapshot and extract its raw response object.
     const { raw } = await getAccountByIdResult(provenance.identity.accountLogin);
+
     // Validate and commit the classification under `provenance` and `refreshToken`.
     return commitActiveAccountEnvironmentPayload(raw, provenance, refreshToken);
   } catch (error) {
@@ -235,6 +250,7 @@ export async function refreshActiveAccountEnvironment(
     ) {
       return { status: 'stale' };
     }
+
     // Otherwise return `'failed'` with the underlying error.
     return { status: 'failed', error };
   }

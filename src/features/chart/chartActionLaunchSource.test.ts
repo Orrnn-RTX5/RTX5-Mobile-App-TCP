@@ -34,22 +34,27 @@ test('root keeps four lightweight Chart More launch shells mounted above the sta
     rootSource,
     /<TradePositionActionHost \/>[\s\S]*<ChartActionLaunchHost \/>[\s\S]*<ChartSettingsHost \/>[\s\S]*<ChartConfigDestinationHost \/>[\s\S]*<SidebarDrawer \/>/,
   );
+
   // The host shows and hides covers by changing the native view directly (without a React redraw),
   // waits for drawn frames, and registers itself with the launch controller.
   assert.match(hostSource, /setNativeProps/);
   assert.match(hostSource, /subscribeAfterVisualFrame/);
   assert.match(hostSource, /registerVisualApplier\([\s\S]*applyVisualDestinationNow/);
+
   // The host knows all four destinations and draws one shell per destination.
   for (const destination of ['objects', 'calculator', 'analytics', 'specification']) {
     assert.match(hostSource, new RegExp(`'${destination}'`));
   }
+
   assert.match(hostSource, /CHART_ACTION_LAUNCH_DESTINATIONS\.map/);
   assert.match(hostSource, /<ChartActionLaunchShell[\s\S]*destination=\{destination\}/);
+
   // The shell has a light body for each destination.
   assert.match(shellSource, /ObjectsLaunchBody/);
   assert.match(shellSource, /CalculatorLaunchBody/);
   assert.match(shellSource, /AnalyticsLaunchBody/);
   assert.match(shellSource, /SpecificationLaunchBody/);
+
   // The shells must not load live market data or run calculations. They are always mounted, so any
   // live data hook here would cost work all the time.
   assert.doesNotMatch(shellSource, /useMarketData|useLiveCandles|useInstrumentMeta|useMarketStatus|useMarginCalculation|useProfitCalculation/);
@@ -59,6 +64,7 @@ test('root keeps four lightweight Chart More launch shells mounted above the sta
 // and the sheet does not wait to close before running them.
 test('Chart More route actions reveal on touch-down before deferred route construction', () => {
   assert.match(chartSource, /runActionAfterClose: false[\s\S]*actions: chartMoreActions/);
+
   // Each of the four menu entries is set to act on touch-down.
   for (const label of ['Objects', 'Trading calculator', 'Analytics', 'Specification']) {
     assert.match(
@@ -66,6 +72,7 @@ test('Chart More route actions reveal on touch-down before deferred route constr
       new RegExp(`label: t\\('${label}'\\)[\\s\\S]*?activateOnPressIn: true[\\s\\S]*?onPress:`),
     );
   }
+
   // Exactly four menu actions let the cover take over before the sheet finishes closing.
   assert.equal(
     (chartSource.match(/deferCloseCommitForVisualHandoff: true/g) ?? []).length,
@@ -77,15 +84,18 @@ test('Chart More route actions reveal on touch-down before deferred route constr
     chartSource.indexOf('const handleOpenObjectsScreen'),
     chartSource.indexOf('const handleOpenSignalDetails'),
   );
+
   // Objects shows its cover and schedules the navigation with the launch revision.
   assert.match(objectsHandler, /showChartActionLaunch\('objects', chartSymbol\)/);
   assert.match(objectsHandler, /scheduleChartActionLaunchNavigation\(launchRevision/);
+
   // The cover is shown before the app asks the chart WebView for the current drawings. That
   // request can take time, and the user should already see the Objects cover meanwhile.
   assert.ok(
     objectsHandler.indexOf("showChartActionLaunch('objects', chartSymbol)")
       < objectsHandler.indexOf('requestChartDrawingSyncForObjects(navigateToObjects)'),
   );
+
   // The handler does not close the sheet itself; the cover hand-off takes care of it.
   assert.doesNotMatch(objectsHandler, /hideActionSheet\(\)/);
 
@@ -98,6 +108,7 @@ test('Chart More route actions reveal on touch-down before deferred route constr
     const start = chartSource.indexOf(`const ${handler}`);
     const end = chartSource.indexOf('/**', start + 10);
     const source = chartSource.slice(start, end);
+
     // Each one shows its own cover, schedules the navigation, opens the right route and passes the
     // launch revision to the new screen as text, and does not close the sheet itself.
     assert.match(source, new RegExp(`showChartActionLaunch\\('${destination}', chartSymbol\\)`));
@@ -126,6 +137,7 @@ test('real Chart More screens remove only their matching retained cover after na
       source,
       new RegExp(`scheduleChartActionLaunchCovered\\('${destination}', resolvedLaunchRevision\\)`),
     );
+
     assert.match(source, /<Screen[\s\S]*collapsable=\{false\}[\s\S]*onLayout=\{handleLaunchBodyLayout\}/);
   }
 });

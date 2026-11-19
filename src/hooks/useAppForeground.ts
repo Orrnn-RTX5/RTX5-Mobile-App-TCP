@@ -15,6 +15,7 @@
 
 // React's built-in hook for connecting a component to a state store that lives outside React.
 import { useSyncExternalStore } from 'react';
+
 // The single app-wide tracker that watches whether the app is in the foreground or background.
 import { interactionLifecycle } from '../utils/interactionLifecycle';
 
@@ -25,8 +26,10 @@ export function useAppForeground() {
   return useSyncExternalStore(
     // 1st argument (subscribe): registers React's listener function and returns an unsubscribe cleanup function.
     interactionLifecycle.register,
+
     // 2nd argument (getSnapshot): reads the current `true`/`false` foreground value on the device.
     interactionLifecycle.isForeground,
+
     // 3rd argument (getServerSnapshot): reads the initial `true`/`false` value during server or static rendering.
     interactionLifecycle.isForeground,
   );

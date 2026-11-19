@@ -20,11 +20,13 @@ export function formatQuoteUpdatedTime(quotes: ReadonlyArray<{ feedTickAt?: unkn
   for (const quote of quotes) {
     // Read this quote's server tick time in milliseconds (null if missing or unreadable).
     const timestamp = normalizeQuoteTickTimestampToMs(quote?.feedTickAt);
+
     // Only use times that make a valid date, and keep the largest (newest) one.
     if (timestamp !== null && Number.isFinite(new Date(timestamp).getTime())) {
       latest = latest === null ? timestamp : Math.max(latest, timestamp);
     }
   }
+
   // The broker time text looks like "YYYY-MM-DD HH:MM:SS"; keep only the "HH:MM:SS" part.
   return latest === null ? '--' : formatBrokerTime(latest).slice(11, 19);
 }

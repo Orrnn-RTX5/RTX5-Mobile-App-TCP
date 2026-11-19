@@ -25,6 +25,7 @@
  */
 export function formatBackendPrice(value: unknown, placeholder = '--'): string {
   let numeric: number;
+
   // Parse decimal or scientific-notation strings (rejecting hex like '0x10' or empty strings).
   if (typeof value === 'string') {
     const text = value.trim();
@@ -36,12 +37,14 @@ export function formatBackendPrice(value: unknown, placeholder = '--'): string {
     // Non-string, non-number values return the UI placeholder ('--').
     return placeholder;
   }
+
   // Reject NaN and +/-Infinity so invalid prices never display as '0.0000'.
   if (!Number.isFinite(numeric)) return placeholder;
 
   // Use 4 decimal places when the integer part has 1 digit (`|numeric| < 10`), otherwise 2 decimal places.
   const decimals = Math.abs(numeric) < 10 ? 4 : 2;
   const text = numeric.toFixed(decimals);
+
   // Check whether `toFixed` returned scientific notation (which JS does for numbers >= 1e21).
   const match = /^(-?)(\d+)(?:\.(\d+))?e([+-]?\d+)$/i.exec(text);
   if (!match) return text;
@@ -55,6 +58,7 @@ export function formatBackendPrice(value: unknown, placeholder = '--'): string {
   if (decimalIndex >= digits.length) {
     return sign + digits + '0'.repeat(decimalIndex - digits.length) + '.00';
   }
+
   return `${sign}${digits.slice(0, decimalIndex)}.${digits.slice(decimalIndex)}`;
 }
 

@@ -28,11 +28,13 @@
 
 // The type of one open position.
 import type { Position } from '../positions';
+
 // The type of the server answer after a market order.
 import type { PlaceOrderResponse } from './types';
 
 // How many times the positions list is read at most.
 export const MARKET_POSITION_RECONCILIATION_ATTEMPTS = 10;
+
 // How long to wait between two reads, in milliseconds.
 export const MARKET_POSITION_RECONCILIATION_DELAY_MS = 400;
 
@@ -41,6 +43,7 @@ export const MARKET_POSITION_RECONCILIATION_DELAY_MS = 400;
 //   - "stale": the user left this account session, nothing was saved.
 //   - "unresolved": no list ever agreed with the evidence, nothing was saved.
 type ReconciliationResult = 'committed' | 'stale' | 'unresolved';
+
 // The evidence can be: one order answer, null (result unknown), or a list of answers (many orders
 // at once).
 type MarketPositionReconciliationEvidence =
@@ -57,14 +60,19 @@ const isReconciliationEvidenceBatch = (
 type MarketPositionReconciliationDependencies = {
   // Reads the positions list from the server.
   readPositions: () => Promise<Position[]>;
+
   // Saves an accepted list into the app.
   commitPositions: (positions: Position[]) => void;
+
   // Returns true while the account session is still the active one.
   isOwnerCurrent: () => boolean;
+
   // Optional: a custom "wait" function (tests use one that does not really wait).
   wait?: (delayMs: number) => Promise<void>;
+
   // Optional: a different number of reads.
   maxAttempts?: number;
+
   // Optional: a different waiting time.
   retryDelayMs?: number;
 };
@@ -78,6 +86,7 @@ const waitFor = (delayMs: number) => new Promise<void>((resolve) => {
 const toTicketKey = (value: unknown): string | null => {
   // Text is valid when it is digits only and not all zeros (spaces around it are removed).
   if (typeof value === 'string' && /^\d+$/.test(value.trim()) && !/^0+$/.test(value.trim())) return value.trim();
+
   // A number is valid when it is a safe whole number above 0.
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? String(value) : null;
 };
@@ -117,22 +126,26 @@ const requiresStableLedgerEvidence = (
 ): boolean => {
   // Always work with a list of answers.
   const responses = isReconciliationEvidenceBatch(evidence) ? evidence : [evidence];
+
   // The tickets already seen in this list.
   const seenTickets = new Set<string>();
 
   // The evidence is "not fully clear" when ANY answer has one of these three problems:
   return responses.some((response) => {
     const ticket = getResponseTicket(response);
+
     // Problem 1: the answer is missing, has no valid ticket, or was rejected.
     if (!response || !ticket || responseWasRejected(response)) return true;
 
     const action = getResponseAction(response);
+
     // Problem 2: the action is not a simple open or close (for example a netting change).
     if (!['opened', 'open', 'closed'].includes(action)) return true;
 
     // Problem 3: the same ticket appears twice.
     if (seenTickets.has(ticket)) return true;
     seenTickets.add(ticket);
+
     // This answer is clear.
     return false;
   });
@@ -150,28 +163,38 @@ const createPositionLedgerStabilityKey = (positions: Position[]): string =>
   // Serialize the sorted list of position tuples into a deterministic JSON string.
   JSON.stringify(
     positions
+
       // For every position keep only the stable facts: ticket, account, symbol, side, volume, open
       // price, Stop Loss, Take Profit and open time.
       .map((position) => [
         // Canonical position ticket key.
         getPositionRecordTicket(position),
+
         // Trading account login number.
         position.account_login,
+
         // Uppercase trimmed symbol name.
         String(position.symbol ?? '').trim().toUpperCase(),
+
         // Trade direction ("buy" or "sell").
         position.side,
+
         // Open volume in lots.
         position.volume,
+
         // Entry open price.
         position.price_open,
+
         // Stop Loss price (or null when unset).
         position.price_sl ?? null,
+
         // Take Profit price (or null when unset).
         position.price_tp ?? null,
+
         // Position creation timestamp.
         position.time_create,
       ] as const)
+
       // Sort the rows, so the order of the list does not matter.
       .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))),
   );
@@ -183,25 +206,32 @@ const compactMarketPositionReconciliationEvidence = (
 ): readonly (PlaceOrderResponse | null)[] => {
   // Map: ticket -> the newest answer for that ticket.
   const latestByTicket = new Map<string, PlaceOrderResponse>();
+
   // Map: ticket -> should the position be in the list (true) or be gone (false)?
   const expectedPresenceByTicket = new Map<string, boolean>();
+
   // The tickets whose answers disagree with each other.
   const conflictingTickets = new Set<string>();
+
   // Becomes true when at least one result is unknown.
   let hasUnknownOutcome = false;
 
   // Look at every answer.
   evidence.forEach((response) => {
     const ticket = getResponseTicket(response);
+
     // A missing answer, no ticket, or a rejected order: the result is unknown.
     if (!response || !ticket || responseWasRejected(response)) {
       hasUnknownOutcome = true;
       return;
     }
+
     // After "closed" the position should be gone. After any other action it should be in the list.
     const expectedPresence = getResponseAction(response) !== 'closed';
+
     // What an earlier answer said about this same ticket.
     const previousExpectedPresence = expectedPresenceByTicket.get(ticket);
+
     // Two answers disagree about the same ticket: one says it exists, the other says it is gone.
     if (
       previousExpectedPresence !== undefined &&
@@ -214,12 +244,16 @@ const compactMarketPositionReconciliationEvidence = (
       conflictingTickets.add(ticket);
       latestByTicket.delete(ticket);
       hasUnknownOutcome = true;
+
       return;
     }
+
     // A ticket with a conflict stays ignored.
     if (conflictingTickets.has(ticket)) return;
+
     // Save what is expected for this ticket...
     expectedPresenceByTicket.set(ticket, expectedPresence);
+
     // ...and keep this answer as the newest one.
     latestByTicket.set(ticket, response);
   });
@@ -248,6 +282,7 @@ export function hasMarketPositionReconciliationConverged(
 ): boolean {
   // The position ticket named in the answer.
   const ticket = getResponseTicket(response);
+
   // No ticket, or a rejected order: there is nothing to compare with. Accept only from the second
   // read on.
   if (!ticket || responseWasRejected(response)) {
@@ -258,16 +293,20 @@ export function hasMarketPositionReconciliationConverged(
 
   // What the order did.
   const action = getResponseAction(response);
+
   // Is that ticket in the list that was read?
   const ticketPresent = candidateContainsTicket(positions, ticket);
+
   // Position closed: the list agrees when the ticket is gone.
   if (action === 'closed') {
     return !ticketPresent;
   }
+
   // Position opened: the list agrees when the ticket is there.
   if (action === 'opened' || action === 'open') {
     return ticketPresent;
   }
+
   // Position made bigger, smaller or turned around (netting): the ticket must be there AND it must
   // be at least the second read, because the ticket was already there before the order.
   if (['increased', 'decreased', 'reversed'].includes(action)) {
@@ -292,8 +331,10 @@ export function hasMarketPositionReconciliationBatchConverged(
 ): boolean {
   // Shrink the answers to the ones that must be checked.
   const compacted = compactMarketPositionReconciliationEvidence(evidence);
+
   // If nothing is left to check, check one "unknown" result. That asks for a second read.
   const requiredEvidence = compacted.length > 0 ? compacted : [null];
+
   // Every one of them must agree.
   return requiredEvidence.every((response) => (
     hasMarketPositionReconciliationConverged(response, positions, attempt)
@@ -311,18 +352,22 @@ export async function reconcileMarketOrderPositions(
 ): Promise<ReconciliationResult> {
   // Use the caller's wait function, or the default one.
   const wait = dependencies.wait ?? waitFor;
+
   // The number of reads: the caller's value or the default, but at least 1.
   const maxAttempts = Math.max(
     1,
     dependencies.maxAttempts ?? MARKET_POSITION_RECONCILIATION_ATTEMPTS,
   );
+
   // The waiting time: the caller's value or the default, but not below 0.
   const retryDelayMs = Math.max(
     0,
     dependencies.retryDelayMs ?? MARKET_POSITION_RECONCILIATION_DELAY_MS,
   );
+
   // Is the evidence unclear, so that two equal reads in a row are needed?
   const requiresStableLedger = requiresStableLedgerEvidence(evidence);
+
   // The fingerprint of the list from the read before this one.
   let previousLedgerStabilityKey: string | null = null;
 
@@ -334,23 +379,29 @@ export async function reconcileMarketOrderPositions(
     try {
       // Read the positions list from the server.
       const positions = await dependencies.readPositions();
+
       // Check again: the user may have left while the read was running.
       if (!dependencies.isOwnerCurrent()) return 'stale';
+
       // Does the list agree with the evidence? Use the "many answers" check for a list of answers,
       // and the single check otherwise.
       const converged = isReconciliationEvidenceBatch(evidence)
         ? hasMarketPositionReconciliationBatchConverged(evidence, positions, attempt)
         : hasMarketPositionReconciliationConverged(evidence, positions, attempt);
+
       // Make the fingerprint of this list (only when two equal reads are needed).
       const ledgerStabilityKey = requiresStableLedger
         ? createPositionLedgerStabilityKey(positions)
         : null;
+
       // The list is "stable" when no extra care is needed, or when it has the same fingerprint as
       // the read before.
       const stable = !requiresStableLedger
         || previousLedgerStabilityKey === ledgerStabilityKey;
+
       // Remember this fingerprint for the next round.
       previousLedgerStabilityKey = ledgerStabilityKey;
+
       // The list agrees and is stable: save it into the app and finish.
       if (converged && stable) {
         dependencies.commitPositions(positions);

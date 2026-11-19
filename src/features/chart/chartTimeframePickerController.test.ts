@@ -51,6 +51,7 @@ test('timeframe picker applies native visibility before publishing React state',
   controller.registerApplier((visible) => {
     events.push(`apply:${visible}:${controller.getSnapshot().visible}`);
   });
+
   controller.subscribe(() => {
     events.push(`publish:${controller.getSnapshot().visible}`);
   });

@@ -29,6 +29,7 @@
 // normalizeHistoryCandle, normalizeHistoryCandles, normalizeLiveCandle and
 // normalizeRawCandleRecord. They turn raw server data into clean candles.
 export * from './candleNormalizer';
+
 // Makes available everything public in chartAdapter.ts:
 // sanitizeCandlesForChart, convertCandlesForChart, convertCandlesToLinePoints,
 // hasOnlyRepeatedFlatCandles and the types ChartCandle, ChartLinePoint and

@@ -21,6 +21,7 @@ test('action sheet settled actions run after one visual frame', () => {
     scheduleDismissSettledAction(() => {
       calls += 1;
     });
+
     assert.equal(calls, 0);
     const frame = frameQueue;
     frameQueue = [];
@@ -51,6 +52,7 @@ test('retained destination close cleanup waits for two visual frames', () => {
     scheduleActionSheetVisualHandoffCloseCommit(() => {
       calls += 1;
     });
+
     assert.equal(calls, 0);
 
     for (const timestamp of [0, 16]) {

@@ -66,6 +66,7 @@ test('elliott wave editor resolves default impulse labels', () => {
 // and no preset is marked as active any more because the labels no longer match any preset.
 test('applyElliottWavePatch updates the selected wave only', () => {
   const waves = getElliottWaveEditorWaves(baseElliott);
+
   // Edit the third pivot: give it the label "(2)" and hide it. The last number is the edit time.
   const updated = applyElliottWavePatch(baseElliott, waves[2]!.id, { label: '(2)', visible: false }, 12345);
 

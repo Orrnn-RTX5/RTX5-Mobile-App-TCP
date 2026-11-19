@@ -6,6 +6,7 @@ export const PENDING_BULK_OPTIONS = [
   { mode: 'buy', label: 'Delete All Buy Pending Orders', icon: 'arrow-up-circle-outline' },
   { mode: 'sell', label: 'Delete All Sell Pending Orders', icon: 'arrow-down-circle-outline' },
 ] as const;
+
 export type PendingBulkMode = typeof PENDING_BULK_OPTIONS[number]['mode'];
 
 export const parsePendingBulkMode = (value: unknown): PendingBulkMode | null =>
@@ -17,10 +18,12 @@ export function selectPendingOrdersForBulk(
   orders: readonly PendingOrderReadModel[], mode: PendingBulkMode, accountLogin: string | number,
 ): PendingOrderReadModel[] {
   const seen = new Set<number>();
+
   return orders.filter(order => {
     if (!Number.isSafeInteger(order.ticket) || order.ticket <= 0 || seen.has(order.ticket)
       || String(order.accountLogin) !== String(accountLogin) || order.status.toLowerCase() !== 'pending'
       || !PENDING_TYPES.has(order.type) || (mode !== 'all' && !order.type.startsWith(mode + '_'))) return false;
+
     seen.add(order.ticket);
     return true;
   });
@@ -31,6 +34,7 @@ export type PendingBulkResult = Readonly<{
   outcome: 'cancelled' | 'failed' | 'skipped' | 'not-attempted';
   reason?: unknown;
 }>;
+
 export type PendingBulkSummary = Readonly<{
   results: readonly PendingBulkResult[];
   cancelled: number;
@@ -41,10 +45,12 @@ export type PendingBulkSummary = Readonly<{
 }>;
 
 const runningNamespaces = new Set<string>();
+
 const stopsBatch = (error: unknown): boolean => {
   if (error instanceof Error && ['StaleBrokerSessionError', 'PendingBulkCancelledError'].includes(error.name)) return true;
   if (['INVESTOR_READ_ONLY', 'ORDER_CONFIRMATION_PENDING', 'COMMAND_COMMIT_UNCERTAIN'].includes(getTradingErrorCode(error) ?? '')) return true;
   const feedback = classifyTradingError(error, { action: 'cancel-pending-order' });
+
   return ['session-expired', 'rate-limit', 'backend-unavailable'].includes(feedback.kind)
     || (feedback.status !== undefined && (feedback.status >= 500 || feedback.status === 401 || feedback.status === 403 || feedback.status === 429));
 };
@@ -64,6 +70,7 @@ export async function runBulkPendingCancellation(
   if (!options.namespace || runningNamespaces.has(options.namespace)) {
     throw new Error('Another pending-order bulk operation is still running. Wait for it to finish.');
   }
+
   const orders = selectPendingOrdersForBulk(reviewedOrders, 'all', options.accountLogin);
   runningNamespaces.add(options.namespace);
   const results: PendingBulkResult[] = [];
@@ -74,6 +81,7 @@ export async function runBulkPendingCancellation(
         results.push({ ticket: order.ticket, outcome: 'not-attempted' });
         continue;
       }
+
       try {
         options.assertCurrent();
       } catch (reason) {
@@ -81,6 +89,7 @@ export async function runBulkPendingCancellation(
         results.push({ ticket: order.ticket, outcome: 'not-attempted', reason });
         continue;
       }
+
       const current = selectPendingOrdersForBulk(options.getPendingOrders(), 'all', options.accountLogin)
         .find(row => row.ticket === order.ticket);
       if (!current) {
@@ -94,8 +103,10 @@ export async function runBulkPendingCancellation(
           if (stopsBatch(reason)) stopError = reason;
         }
       }
+
       options.onProgress?.(results.length, orders.length);
     }
+
     return {
       results,
       cancelled: results.filter(row => row.outcome === 'cancelled').length,

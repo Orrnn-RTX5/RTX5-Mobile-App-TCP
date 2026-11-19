@@ -22,6 +22,7 @@ import * as receiptController from './chartTradeReceiptStackController';
 // One drawn element of the fake React tree, and the receipt stack component compiled to plain
 // JavaScript.
 type Element = { type: any; props: any; children: any[] };
+
 const source = ts.transpileModule(readFileSync(
   'src/features/chart/components/ChartTradeReceiptStack.tsx', 'utf8',
 ), { compilerOptions: {
@@ -37,6 +38,7 @@ function harness() {
   let cursor = 0;
   let effects: Array<() => void> = [];
   let scrolls = 0;
+
   // A tiny React: memo does nothing, elements are plain objects, memo and callback hooks just
   // return their value, state and refs live in slots, layout effects are collected, and the store
   // hook reads the controller's current list.
@@ -53,6 +55,7 @@ function harness() {
     useState: (initial: any) => {
       const index = cursor++;
       if (!(index in hooks)) hooks[index] = initial;
+
       return [hooks[index], (next: any) => {
         hooks[index] = typeof next === 'function' ? next(hooks[index]) : next;
       }];
@@ -60,6 +63,7 @@ function harness() {
     useLayoutEffect: (effect: () => void) => { effects.push(effect); },
     useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
   };
+
   // Fake native parts: simple names for views, an Android platform, a plain style maker and a 400
   // x 800 screen.
   const native = {
@@ -68,6 +72,7 @@ function harness() {
     StyleSheet: { create: (value: any) => value, hairlineWidth: 0.5 },
     useWindowDimensions: () => ({ width: 400, height: 800 }),
   };
+
   // Run the compiled component. Its imports are answered with the fakes above and the real
   // controller. Any other import fails the test.
   const module = { exports: {} as any };
@@ -81,6 +86,7 @@ function harness() {
       throw new Error(`Unexpected import ${name}`);
     },
   });
+
   // Draws the stack, finds its list, gives the list a fake scroll function that counts calls (and
   // must not animate), then runs the layout effects.
   const render = () => {
@@ -89,18 +95,23 @@ function harness() {
     const host = module.exports.ChartTradeReceiptStack({
       controller, isDark: true, buyColor: 'blue', sellColor: 'red', pendingLabel: 'sent',
     }) as Element | null;
+
     const list = host?.children.find(child => child?.type === 'FlatList') as Element | undefined;
     if (list) list.props.ref.current = { scrollToEnd: (options: { animated: boolean }) => {
       assert.equal(options.animated, false);
       scrolls++;
     } };
+
     effects.forEach(effect => effect());
+
     return { host, list };
   };
+
   // Adds one pending 0.01 lot Bitcoin (BTCUSD) trade; odd ids buy, even ids sell.
   const submit = (queueId: number) => controller.applyEvent({
     queueId, status: 'pending', side: queueId % 2 ? 'buy' : 'sell', symbol: 'BTCUSD', volume: 0.01,
   });
+
   return { controller, render, submit, scrolls: () => scrolls };
 }
 
@@ -118,16 +129,19 @@ test('receipt cells have distinct top-to-bottom bounds matching virtualized offs
     for (let queueId = 1; queueId <= 100; queueId++) h.submit(queueId);
     const { host, list } = h.render();
     assert.ok(host && list);
+
     // The stack floats, the list has no gap setting (spacing comes from a separator), and it holds
     // 100 rows.
     assert.equal(flattenStyle(host.props.style).position, 'absolute', 'popup rows cannot push the Buy/Sell buttons');
     assert.equal(flattenStyle(list.props.contentContainerStyle).gap, undefined,
       'spacing belongs to each measured cell, not gaps between virtualized spacer views');
     assert.equal(list.props.data.length, 100);
+
     // The space between rows has a real height.
     const separator = list.props.ItemSeparatorComponent();
     const separatorHeight = flattenStyle(separator.props.style).height;
     assert.ok(separatorHeight > 0);
+
     // Walk every row: draw it, read its height, and check that the list's own size table says the
     // same start and height. All rows except the last include the separator height.
     let nextTop = 0;
@@ -155,6 +169,7 @@ test('a constrained popup area enables scrolling before rows become inaccessible
   try {
     h.submit(1); h.submit(2); h.submit(3);
     const initial = h.render();
+
     // Tell the stack it has only 65 pixels of height for three rows.
     initial.host!.props.onLayout({ nativeEvent: { layout: { height: 65 } } });
     const { list } = h.render();
@@ -162,6 +177,7 @@ test('a constrained popup area enables scrolling before rows become inaccessible
     assert.equal(list.props.style.height, 65);
     assert.equal(list.props.scrollEnabled, true);
     assert.equal(list.props.showsVerticalScrollIndicator, true);
+
     // Close two rows: one row fits, so the list is one row high and does not scroll.
     h.controller.dismiss(2); h.controller.dismiss(3);
     const remaining = h.render().list!;
@@ -178,6 +194,7 @@ test('new popups follow the latest row after layout; status changes never reorde
   try {
     assert.equal(h.render().host, null);
     h.submit(1); h.submit(2);
+
     // Two rows, then confirm the second one: same order, no scroll.
     let list = h.render().list!;
     list.props.onContentSizeChange(230, 66);
@@ -189,6 +206,7 @@ test('new popups follow the latest row after layout; status changes never reorde
     list.props.onContentSizeChange(230, 66);
     assert.deepEqual(list.props.data.map((item: any) => item.queueId), originalOrder);
     assert.equal(h.scrolls(), beforeConfirmation);
+
     // A third row: when the list reports its bigger size, it scrolls to the end.
     h.submit(3);
     list = h.render().list!;
@@ -196,6 +214,7 @@ test('new popups follow the latest row after layout; status changes never reorde
     list.props.onContentSizeChange(230, 100);
     assert.ok(h.scrolls() > beforeLayout, 'new rows must remain visible once native content size is updated');
     assert.deepEqual(list.props.data.map((item: any) => item.queueId), [1, 2, 3]);
+
     // Close row 2: no scroll.
     const beforeDismiss = h.scrolls();
     h.controller.dismiss(2);
@@ -213,14 +232,17 @@ test('equal-height row replacement cannot leave a scroll queued for a later dism
   try {
     h.submit(1); h.submit(2);
     h.render().list!.props.onContentSizeChange(230, 66);
+
     // Native content size does not change when expiry and a new tap are batched.
     h.controller.dismiss(1); h.submit(3);
     h.render();
     const afterReplacement = h.scrolls();
+
     // Close a row and shrink: no scroll from the earlier replacement.
     h.controller.dismiss(2);
     h.render().list!.props.onContentSizeChange(230, 32);
     assert.equal(h.scrolls(), afterReplacement);
+
     // Add a row. An old size event does nothing; the real bigger size scrolls once.
     h.submit(4);
     const list = h.render().list!;

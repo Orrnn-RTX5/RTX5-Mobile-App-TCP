@@ -18,6 +18,7 @@ export function LogoutConfirmation({ visible, T, onCancel, onConfirm }: {
   const insets = useSafeAreaInsets();
   if (!visible) return null;
   const screen = Dimensions.get('screen');
+
   return <PresentedLogoutConfirmation
     key={`${screen.width}:${screen.height}:${fontScale}`}
     layout={getLogoutDialogLayout(width, height, fontScale, insets)}
@@ -33,6 +34,7 @@ function PresentedLogoutConfirmation({ layout, T, onCancel, onConfirm }: {
 }) {
   const { t } = useTranslation();
   const isDark = T.bg !== '#F2F2F7';
+
   // Keep this opening's viewport bounds through native window/inset changes.
   // Rotation or font-scale changes remount with fresh bounds.
   const [frame] = useState(layout);
@@ -43,6 +45,7 @@ function PresentedLogoutConfirmation({ layout, T, onCancel, onConfirm }: {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+
   const handleConfirm = () => {
     if (!mounted.current || confirmPhase.current !== 'open') return;
     if (Platform.OS === 'ios') {
@@ -52,19 +55,23 @@ function PresentedLogoutConfirmation({ layout, T, onCancel, onConfirm }: {
       setNativeVisible(false);
       return;
     }
+
     confirmPhase.current = 'complete';
     onConfirm();
   };
+
   const handleDismiss = () => {
     if (!mounted.current || confirmPhase.current !== 'dismissing') return;
     confirmPhase.current = 'complete';
     onConfirm();
   };
+
   const handleCancel = () => {
     if (!mounted.current || confirmPhase.current === 'complete') return;
     confirmPhase.current = 'complete';
     onCancel();
   };
+
   return (
     <Modal {...OVERLAY_MODAL_PROPS} visible={nativeVisible} transparent animationType="none" onRequestClose={handleCancel} onDismiss={handleDismiss}>
       <View style={[styles.overlay, {
@@ -174,6 +181,7 @@ const styles = StyleSheet.create({
     shadowColor: '#000000', shadowOffset: { width: 0, height: 16 },
     shadowOpacity: 0.36, shadowRadius: 28, elevation: 16,
   },
+
   scroll: { flexGrow: 0, flexShrink: 1 },
   content: { alignItems: 'center' },
   headerRow: {
@@ -182,6 +190,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
   },
+
   title: { minWidth: 0, fontSize: 21, fontWeight: '700', letterSpacing: -0.3 },
   message: { alignSelf: 'stretch', marginTop: 12, paddingHorizontal: 4, fontSize: 14, lineHeight: 21, textAlign: 'center' },
   divider: { alignSelf: 'stretch', height: 1, marginTop: 18, marginBottom: 16 },

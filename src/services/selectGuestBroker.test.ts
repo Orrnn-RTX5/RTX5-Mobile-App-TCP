@@ -29,6 +29,7 @@ import { resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 import ts from 'typescript';
+
 // Import real public broker context and active broker session modules plus test fixtures.
 import * as publicContext from '../state/publicBrokerContext';
 import { activateBrokerSession, beginActiveBrokerSessionTransition, captureActiveBrokerSession, getActiveBrokerSessionEpoch, __resetActiveBrokerSessionForTests } from '../state/activeBrokerSession';
@@ -50,6 +51,7 @@ function loadSelection(loggedIn = true, directory: (id: string) => Promise<any> 
     setHasSetInitialSymbols: (value: boolean) => { writes.push('initial'); preferences.hasSetInitialSymbols = value; },
     setBrokerConnection: (id: string) => { writes.push('broker'); preferences.brokerId = id; },
   };
+
   // Map of allowed CommonJS dependencies inside the sandbox.
   const modules: Record<string, unknown> = {
     '../api/broker': { getBrokerDirectoryForBroker: directory, switchTcpBroker: async () => true },
@@ -57,9 +59,12 @@ function loadSelection(loggedIn = true, directory: (id: string) => Promise<any> 
     '../state/userPreferences': { useUserPreferences: { getState: () => preferences } },
     '../state/activeBrokerSession': { captureActiveBrokerSession },
   };
+
   const exports: { selectGuestBroker?: (record: any) => Promise<boolean>; selectGuestBrokerById?: (id: string, current?: () => boolean) => Promise<boolean> } = {};
+
   // Evaluate the compiled module in a fresh VM context.
   runInNewContext(compiled, { exports, require: (id: string) => { assert.ok(id in modules, `unexpected selection dependency: ${id}`); return modules[id]; } });
+
   return { select: exports.selectGuestBroker!, selectById: exports.selectGuestBrokerById!, preferences, writes };
 }
 
@@ -80,7 +85,9 @@ test('selecting and switching public brokers preserves active credentials, epoch
     assert.equal(service.preferences.brokerId, 'A');
     assert.deepEqual(service.preferences.quoteSymbols, ['EURUSD']);
   }
+
   assert.deepEqual(service.writes, []);
+
   // Even if `preferences.isLoggedIn` is temporarily `false` during cold restore, an active session prevents guest preference writes.
   const restoring = loadSelection(false);
   await restoring.select(publicBrokerFixture('B'));
@@ -148,6 +155,7 @@ test('public selection aborts old anonymous requests before activating the next 
     requestSignal = init?.signal as AbortSignal;
     requestSignal.addEventListener('abort', () => reject(new Error('cancelled')), { once: true });
   })) as typeof fetch;
+
   const oldRequest = publicContext.publicBrokerFetch('/broker/config');
   const rejected = assert.rejects(oldRequest);
   await loadSelection().select(publicBrokerFixture('B'));

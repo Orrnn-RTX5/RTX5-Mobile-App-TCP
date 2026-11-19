@@ -26,6 +26,7 @@ import { createMarketOrderIntentId } from '../../../../api/orders/marketOrderInF
 // The chart trade handler hook, read as a syntax tree.
 const file = ts.createSourceFile('useTradeHandler.ts', readFileSync(
   'src/features/chart/components/ChartTradeButtonsFeature/useTradeHandler.ts', 'utf8'), ts.ScriptTarget.Latest, true);
+
 // Finds a variable by name in a source file and returns the code of its value. Fails if missing.
 function callback(name: string, sourceFile = file) {
   let expression: ts.Expression | undefined;
@@ -33,9 +34,12 @@ function callback(name: string, sourceFile = file) {
     if (ts.isVariableDeclaration(node) && node.name.getText(sourceFile) === name) expression = node.initializer;
     ts.forEachChild(node, visit);
   };
+
   visit(sourceFile); assert.ok(expression, name);
+
   return expression.getText(sourceFile);
 }
+
 // Builds a test setup for one setting and one button style. It loads the real execute and tap
 // handlers with fake parts and returns the tap function plus the recorded orders, messages and
 // screen changes. Overrides replace single fakes for one test.
@@ -45,6 +49,7 @@ function harness(oneClickAccepted: boolean, variant: 'compact' | 'mt5-market', o
   const orders: any[] = [], feedback: any[] = [], navigation: any[] = [];
   const pendingSides = new Set<string>();
   const state = { oneClickAccepted, chartSymbol: 'EURUSD', accountDetails: { credentials: { accessToken: 'test-only' } } };
+
   // Fake values and functions the handlers expect: 0.01 lot of EURUSD, a fresh quote (bid 1.1, ask
   // 1.1002), a trading login, no locks, and recorders for orders and screen changes. Each sent
   // order marks its side as waiting, like a real request in flight.
@@ -70,11 +75,13 @@ function harness(oneClickAccepted: boolean, variant: 'compact' | 'mt5-market', o
     classifyTradingError: () => ({ title: 'Error', message: 'Error' }), reportAcceptedTradeResult() {},
     ...overrides,
   };
+
   // Load the real execute and tap handlers into the sandbox with these fakes.
   const exports: any = {};
   runInNewContext(ts.transpileModule(`const executeTrade = ${callback('executeTrade')}; exports.press = ${callback('handleTrade')};`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText, { exports, ...scope });
+
   return { press: exports.press, orders, feedback, navigation, scope, state, pendingSides };
 }
 
@@ -134,6 +141,7 @@ test('selected chart protection and comment survive both direct execution and ti
     const h = harness(enabled, 'compact', {
       stopLossPrice: 1.09, takeProfitPrice: 1.12, protectionDraftId: 'draft-1', comment: ' chart trade ',
     });
+
     h.press('buy');
     if (enabled) {
       assert.equal(h.orders.length, 1);
@@ -173,11 +181,13 @@ test('disabled previews, invalid lot size, stale quotes and missing login cannot
     if (blocked === 'lot') h.scope.lotSize = 0;
     if (blocked === 'quote') h.scope.resolveCurrentQuoteActionAvailability = () => ({ allowed: false });
     if (blocked === 'login') h.scope.resolveTradingLogin = () => null;
+
     // Rebind the real callbacks with the changed tap-time context.
     const exports: any = {};
     runInNewContext(ts.transpileModule(`const executeTrade = ${callback('executeTrade')}; exports.press = ${callback('handleTrade')};`, {
       compilerOptions: { target: ts.ScriptTarget.ES2022 },
     }).outputText, { exports, ...h.scope });
+
     exports.press('buy');
     assert.equal(h.orders.length, 0, blocked);assert.deepEqual(h.navigation, [], blocked);
   }
@@ -207,14 +217,17 @@ test('web Buy/Sell opens the ticket when OFF and executes directly when ON', () 
       captureActiveBrokerSessionProvenance: () => ({ identity: { accountLogin: '123' } }),
       resolveTradingLogin: () => 123, placeOrder: (order: any) => orders.push(order),
     };
+
     // Load the real web tap handler and tap once.
     const press = runInNewContext(ts.transpileModule(`(${callback('handleTrade', webFile)})`, {
       compilerOptions: { target: ts.ScriptTarget.ES2022 },
     }).outputText, scope);
+
     press(side);
     assert.equal(orders.length, enabled ? 1 : 0);
     assert.equal(quoteReads, enabled ? 1 : 0, 'ticket navigation must not wait for quote processing');
     assert.deepEqual(navigation, enabled ? [] : [{ pathname: '/trade/order-ticket', params: { symbol: 'EURUSD', side, origin: 'chart' } }]);
+
     // With the setting ON, nine more taps must each send a new order.
     if (enabled) {
       assert.equal(orders[0].side, side);
@@ -233,6 +246,7 @@ test('first One-Click trade prompts the concise disclaimer with Accept and Rejec
         pendingConfirm = onConfirm;
       },
     });
+
     (h.state as any).oneClickDisclaimerAccepted = false;
 
     h.press(side);

@@ -92,17 +92,20 @@ export function createHistoryFilterHostController(): HistoryFilterHostController
       if (revision !== undefined && snapshot.revision !== revision) {
         return false;
       }
+
       // Already closed: make sure the screen agrees, but do not announce a change.
       if (!snapshot.visible) {
         visualApplier?.(false);
         return false;
       }
+
       // Hide it on screen first (fast), then save and announce the closed state.
       visualApplier?.(false);
       publish(Object.freeze({
         revision: snapshot.revision + 1,
         visible: false,
       }));
+
       return true;
     },
 
@@ -113,6 +116,7 @@ export function createHistoryFilterHostController(): HistoryFilterHostController
     registerVisualApplier: (applier) => {
       visualApplier = applier;
       applier(snapshot.visible);
+
       return () => {
         if (visualApplier === applier) {
           visualApplier = null;
@@ -129,6 +133,7 @@ export function createHistoryFilterHostController(): HistoryFilterHostController
         revision,
         visible: true,
       }));
+
       return revision;
     },
 

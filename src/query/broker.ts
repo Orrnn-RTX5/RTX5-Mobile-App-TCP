@@ -20,6 +20,7 @@
 
 // Import TanStack Query's `useQuery` hook.
 import { useQuery } from '@tanstack/react-query';
+
 // Import broker API fetchers, response types, and typed error classes.
 import {
   getBrokerConfig,
@@ -30,8 +31,10 @@ import {
   type BrokerDirectoryResult,
   type ValidatedBrokerServer,
 } from '../api/broker';
+
 // Import the singleton QueryClient used for background prefetching before route navigation.
 import { appQueryClient } from '../state/providers/AppProviders';
+
 // Import session-scoping helpers for authenticated broker config queries.
 import {
   getSessionQueryCacheNamespace,
@@ -54,8 +57,10 @@ import {
 
 // Root query key for authenticated per-session broker configuration.
 export const BROKER_CONFIG_KEY = 'brokerConfig';
+
 // Root query key for the public broker server directory.
 export const BROKER_SERVERS_KEY = 'brokerServers';
+
 // Schema/contract version for the broker directory cache key.
 export const BROKER_DIRECTORY_QUERY_VERSION = 5;
 
@@ -94,10 +99,12 @@ function shouldRetryBrokerConfig(failureCount: number, error: Error): boolean {
   // Inspect HTTP status code on typed BrokerConfigError instances.
   if (error instanceof BrokerConfigError) {
     const { statusCode } = error;
+
     // Don't retry client errors — they won't resolve on retry
     if (statusCode === 401 || statusCode === 403 || statusCode === 404 || statusCode === 422) {
       return false;
     }
+
     // Retry transient server/network errors
     return true;
   }
@@ -118,20 +125,25 @@ function shouldRetryBrokerConfig(failureCount: number, error: Error): boolean {
 export function useBrokerConfig(brokerId?: string, enabled?: boolean) {
   // Read the active broker session snapshot.
   const session = useActiveBrokerQuerySession();
+
   // Resolve the session cache namespace.
   const cacheNamespace = getSessionQueryCacheNamespace(session);
+
   // Register and return the TanStack Query observer for broker configuration.
   return useQuery<BrokerConfigResponse, Error>({
     // Scope the cache entry to the active session and requested brokerId.
     queryKey: getBrokerConfigQueryKey(cacheNamespace, brokerId),
+
     // Run the request inside `runSessionBoundQuery` so session switches discard stale responses.
     queryFn: () => runSessionBoundQuery(
       cacheNamespace,
       () => getBrokerConfig(brokerId),
     ),
+
     // Enable only when an active session exists and `enabled` (or `Boolean(brokerId)`) is true.
     enabled: Boolean(session) && (enabled ?? !!brokerId),
     staleTime: 5 * 60 * 1000,  // 5 minutes — broker config changes rarely
+
     // Retry transient network or 5xx errors up to 2 times.
     retry: shouldRetryBrokerConfig,
     retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 10000), // Exponential backoff: 1s, 2s, 4s... capped at 10s
@@ -152,6 +164,7 @@ export function useBrokerDirectory(enabled: boolean = true) {
     queryFn: () => getBrokerDirectory(),
     enabled,
     staleTime: 5 * 60 * 1000,
+
     // Retry transient network blips so a single bad packet doesn't strand the
     // user on the "Failed to load brokers" screen.
     retry: shouldRetryBrokerConfig,

@@ -197,6 +197,7 @@ export function applyPositionPlanPatch(
   }
 
   const plan = normalizePositionPlan(drawing.position);
+
   // For each plan value: the new value when changed (null clears it), else the saved value.
   const nextPlan: PersistedPositionPlan = {
     stopPrice: patch.stopPrice !== undefined
@@ -215,9 +216,11 @@ export function applyPositionPlanPatch(
     if (index === 0 && patch.entryPrice !== undefined) {
       return { ...point, price: roundPrice(patch.entryPrice) };
     }
+
     if (index === 1 && patch.targetPrice !== undefined) {
       return { ...point, price: roundPrice(patch.targetPrice) };
     }
+
     return point;
   });
 

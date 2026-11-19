@@ -36,6 +36,7 @@ test('same-bucket backend snapshots merge the active candle without adding dupli
     { symbol: 'EURUSD', timeframe: 'M1', time: bucket + 5, open: 1.1, high: 1.12, low: 1.09, close: 1.11, volume: 4 },
     'M1',
   );
+
   const updated = applyLiveCandleToCandleMap(
     map,
     { symbol: 'EURUSD', timeframe: 'M1', time: bucket + 20, open: 1.1, high: 1.14, low: 1.08, close: 1.13, volume: 8 },

@@ -41,6 +41,7 @@
 // In this file the name "Pressable" means FastPressable: the app's faster
 // button that can react as soon as the finger touches the screen.
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
+
 /**
  * Settings Feature UI: AccountsScreen
  * 
@@ -51,78 +52,109 @@ import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 
 // React itself (the library used to build the screen).
 import React from 'react';
+
 // Ionicons = the icon set (arrows, plus, bell and so on).
 import { Ionicons } from '@expo/vector-icons';
+
 // useIsFocused = tells if this screen is the one the user is looking at now.
 import { useIsFocused } from '@react-navigation/native';
+
 // usePathname = the current page address. useRouter = moves between pages.
 import { usePathname, useRouter } from 'expo-router';
+
 // Basic React Native building blocks: spinner, alert box, Android back button,
 // scrolling list, image, platform check, styles, text and boxes (View).
 import { ActivityIndicator, Alert, BackHandler, FlatList, Image, Platform, StyleSheet, Text, View } from 'react-native';
+
 // Screen = the app's standard page wrapper.
 import { Screen } from '../../ui/components/Screen';
+
 // FastPressable = the app's fast button (also imported above with the name "Pressable").
 import { FastPressable } from '../../ui/components/FastPressable';
 
 
 // useTheme = theme colours hook. NOTE: it is imported but not used in this file.
 import { useTheme } from '../../ui/theme/useTheme';
+
 // GDark / GLight = the dark and the light colour sets. ThemeColors = their type.
 import { GDark, GLight, ThemeColors } from '../../ui/theme/glass';
+
 // useMemo = remembers a calculated value until its inputs change.
 import { useMemo } from 'react';
+
 // useShallow = lets a store selector return an object without causing extra redraws.
 import { useShallow } from 'zustand/shallow';
+
 // useActiveOrDeferredThemeMode = tells if the theme is dark or light.
 // (useIsDarkTheme is imported but not used in this file.)
 import { useActiveOrDeferredThemeMode, useIsDarkTheme } from '../../state/themeMode';
+
 // useUserPreferences = the store with the login state, the active account and the broker.
 import { useUserPreferences } from '../../state/userPreferences';
+
 // useUIState = the store that controls popups such as this screen's bottom menu.
 import { useUIState } from '../../state/uiState';
+
 // From the saved accounts store (accounts used on this phone before):
 import {
   // read the saved password of an account (from secure storage),
   getSavedAccountPassword,
+
   // delete the saved password of an account,
   removeSavedAccountPassword,
+
   // the saved accounts store itself,
   useSavedAccounts,
+
   // type: the last known numbers of a saved account (balance, equity and so on),
   type SavedAccountSnapshot,
+
   // type: the kind of a saved account.
   type SavedAccountType,
 } from '../../state/savedAccounts';
+
 // Writes a line into the app's Journal (the log page).
 import { recordAccountJournalEvent } from '../../state/terminalJournalState';
+
 // Trade notifications (the bell button on the active card):
 import {
   // builds the key "broker:login" of one account,
   buildTradeNotificationKey,
+
   // the store that remembers for which accounts notifications are on.
   useTradeNotifications,
 } from '../../state/tradeNotifications';
+
 // Logs in with a login id and a password.
 import { signInWithCredentials } from '../../api/authSession';
+
 // Closes the login / registration popup if it is open.
 import { dismissAuthFlow } from '../trade/authFlowState';
+
 // After a login, fills in the account name and server name in the background.
 import { enrichSignedInAccountProfile } from '../../api/authSessionProfile';
+
 // Tells if a login error happened only because the request was cancelled.
 import { isLoginRequestAbortedError } from '../../api/auth';
+
 // Remove passwords and tokens from text before it is written to logs.
 import { redactAuthPayload, redactSensitiveString } from '../../api/authRedaction';
+
 // Read, delete and write values in the phone's secure (encrypted) storage.
 import { getSecureItemAsync, removeSecureItemAsync, setSecureItemAsync } from '../../utils/secureStorage';
+
 // Removes the remembered password from the Login screen's auto-fill.
 import { clearSavedLoginPassword } from '../../state/savedLoginCredentials';
+
 // fmt = number formatting helpers (for example a price with 2 decimals).
 import { fmt } from '../../utils/format';
+
 // The bottom sheet used to change the master or the investor password.
 import { ChangePasswordSheet } from './ChangePasswordSheet';
+
 // The certification popup (ribbon button in the header).
 import { CertificationDialog } from './CertificationDialog';
+
 // The menu that slides up from the bottom (the "action sheet").
 import { ActionSheet } from '../../ui/components/ActionSheet';
 
@@ -131,127 +163,175 @@ import { ActionSheet } from '../../ui/components/ActionSheet';
 // useAccountDetails = the details of one account.
 // ── API Integration: fetches live account + broker data for active card ──
 import { useAccountDetails } from '../../query/accounts';
+
 // useBrokerConfig = the broker's settings (name, server name, logo).
 // useBrokerServers = the list of all broker servers.
 import { useBrokerConfig, useBrokerServers } from '../../query/broker';
+
 // useHealth = checks if the gateway (the app's backend) is healthy.
 import { useHealth } from '../../query/health';
+
 // useSafeAreaInsets = the size of the phone's notch / status bar, so the header is not hidden under
 // it.
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
 // Live account numbers that arrive over the WebSocket (a live connection to the server).
 import { useLiveAccountState } from '../../state/liveAccountState';
+
 // The list of open positions (open trades).
 import { usePositionsState } from '../../state/positionsState';
+
 // The trading store (it also holds account numbers).
 import { useTradingState } from '../../state/tradingState';
+
 // useMarketData = the latest prices of some symbols.
 import { useMarketData } from '../../query/websocket';
+
 // useWatchlistLiveQuotes = keeps the prices of some symbols fresh while it is active.
 import { useWatchlistLiveQuotes } from '../quotes/useLiveQuotes';
+
 // Helpers shared with the Trade screen to build the account summary numbers:
 import {
   // builds the summary (balance, equity, margin and so on),
   buildTradeAccountSummary,
+
   // picks the floating profit/loss,
   resolveRenderableTradeAccountSummary,
+
   // makes the final numbers ready to show.
   resolveTradeFloatingPnl,
 } from '../trade/accountSummary';
+
 // useTranslation gives t(), which translates a text into the user's language.
 import { useTranslation } from '../../i18n/useTranslation';
+
 // Translates standard account names like "Demo" or "Real".
 import { translateAccountCardName } from '../../i18n/translations';
+
 // useDeferredActiveFlag = a true/false flag that turns on after a short wait.
 import { useDeferredActiveFlag } from '../../hooks/useDeferredActiveFlag';
+
 // runImmediateAction = runs a tap action at once and measures how fast it was.
 import { runImmediateAction } from '../../utils/actionLatency';
+
 // bootstrapApp = loads all data of an account after a login (positions, history and so on).
 import { bootstrapApp } from '../../services/bootstrapApp';
+
 // Account kind (demo / real / contest) helpers:
 import {
   // builds the key "broker:login" under which the account kind is stored,
   buildAccountEnvironmentKey,
+
   // merges new account-kind information with the old one in a safe way,
   mergeAccountEnvironment,
+
   // type: the stored account kind of one account,
   type AccountEnvironmentState,
+
   // type: where that account kind came from.
   type AccountEnvironmentSource,
 } from '../../domain/accountType';
+
 // Type: one trading account as the app uses it.
 import type { TradingAccount } from '../../api/accounts';
+
 // checkBrokerServerHealth = asks a broker server if it is alive.
 // BrokerServer = one row of the broker list (a type).
 import { checkBrokerServerHealth, type BrokerServer } from '../../api/broker';
+
 // Helpers that work with broker server addresses:
 import {
   // tells if a server address belongs to an API address,
   isBrokerServerUrlForApiBase,
+
   // cleans a server address into one standard form,
   normalizeBrokerServerUrl,
+
   // reads a broker row and returns its checked addresses (endpoints),
   resolveBrokerEndpointSet,
+
   // turns an API address into the server's main (root) address.
   toBrokerServiceRoot,
 } from '../../api/brokerRouting';
+
 // The health-check memory (see savedAccountSwitchHealthCache.ts).
 import { createSavedAccountSwitchHealthCache } from './savedAccountSwitchHealthCache';
+
 // Tells if the user is really logged in (for the green "Connected" badge).
 import { hasAuthenticatedAccountSession } from './accountConnectionStatus';
+
 // Navigation helpers:
 import {
   // go back safely (with a fallback page when there is nothing to go back to),
   safeRouterBack,
+
   // go back only after the next frame was drawn (this feels faster).
   scheduleBackNavigationAfterVisualFrame,
 } from '../../utils/navigation';
+
 // The side-menu "destination host" is the layer that keeps this screen alive:
 import {
   // hide that layer,
   hideSidebarDestination,
+
   // the controller of that layer.
   sidebarDestinationController,
 } from '../../ui/components/sidebarDestinationHostController';
+
 // Tells when a hidden screen may build its content in the background.
 import { useRetainedRouteContentReady } from '../../ui/components/DeferredRouteMount';
+
 // The Brokers page "launch cover" is a ready-made picture of the Brokers page,
 // shown at once while the real page opens:
 import {
   // hide the cover,
   hideBrokersLaunch,
+
   // open the real Brokers page after the cover was drawn,
   scheduleBrokersLaunchNavigation,
+
   // show the cover.
   showBrokersLaunch,
 } from './brokersLaunchController';
+
 // The session coordinator: the only code allowed to change the logged-in session.
 import {
   // asks for permission before a new login may replace the session,
   authorizeBrokerSessionCommit,
+
   // gives that permission back (cancel),
   cancelBrokerSessionCommitAuthorization,
+
   // saves the new session (tokens and server addresses),
   commitBrokerSession,
+
   // tells if a save failed only because a newer login started,
   isStaleBrokerSessionCommitError,
+
   // logs out,
   logoutBrokerSession,
+
   // type: the permission object.
   type BrokerSessionCommitAuthorization,
 } from '../../services/brokerSessionCoordinator';
+
 // Reads the identity of a session (broker, login and version).
 import { getActiveBrokerSessionProvenance } from '../../state/activeBrokerSession';
+
 // Picks the broker name and the server name to show (see accountBrokerLabels.ts).
 import { resolveAccountBrokerLabels } from './accountBrokerLabels';
+
 // Account badge helpers (see SettingsScreen/accountEnvironmentBadge.ts):
 import {
   // the colours for the current theme,
   resolveAccountEnvironmentBadgeTheme,
+
   // the badge kind of a saved account,
   resolveSavedAccountEnvironmentForDisplay,
+
   // the badge kind of the active account,
   resolveSettingsAccountEnvironment,
+
   // the table of all badges.
   SETTINGS_ACCOUNT_ENVIRONMENT_BADGES,
 } from './SettingsScreen/accountEnvironmentBadge';
@@ -260,6 +340,7 @@ import {
 // The message shown when the broker says that a saved account does not exist any more.
 const ACCOUNT_SWITCH_ACCOUNT_MISSING_MESSAGE =
   'Account does not exist on this broker anymore. It was removed from this device.';
+
 // How long (in ms) to wait for the Brokers page to close before forcing the way back.
 const ACCOUNTS_BROKER_RETURN_FALLBACK_MS = 700;
 
@@ -283,12 +364,14 @@ const isBrokerFlowRoute = (pathname: string) => (
 const AccountsActionSheetHost = React.memo(function AccountsActionSheetHost() {
   // The current menu settings from the UI store (null = the menu is closed).
   const actionSheet = useUIState((state) => state.scopedActionSheets.settingsAccounts);
+
   // The function that closes the menu.
   const hideAccountsActionSheet = useUIState((state) => state.hideAccountsActionSheet);
 
   // Draw the menu. Every setting is passed on from the store.
   return (
     <ActionSheet
+
       // visible when there are menu settings,
       visible={actionSheet !== null}
       title={actionSheet?.title}
@@ -296,8 +379,10 @@ const AccountsActionSheetHost = React.memo(function AccountsActionSheetHost() {
       compactText={actionSheet?.compactText}
       presentation={actionSheet?.presentation}
       showActionIcons={actionSheet?.showActionIcons}
+
       // the buttons inside the menu (an empty list when it is closed),
       actions={actionSheet?.actions ?? []}
+
       // tell the store when the user closes the menu,
       onClose={hideAccountsActionSheet}
       searchable={actionSheet?.searchable}
@@ -316,16 +401,20 @@ const AccountsActionSheetHost = React.memo(function AccountsActionSheetHost() {
 
 // How long (in ms) to wait after the screen is focused before loading its data. 0 = no wait.
 const ACCOUNTS_SCREEN_DATA_DELAY_MS = 0;
+
 // How long (in ms) to wait before building the hidden screen's body. 0 = at once.
 // The sidebar host keeps this screen mounted from boot. Prewarm its visual
 // body and run the account queries once while it is still hidden, so the
 // first "Manage accounts" open shows real content instead of loading UI.
 // Hosted sidebar destination: body mounts immediately; data still prewarms early.
 const ACCOUNTS_BODY_PREWARM_DELAY_MS = 0;
+
 // Data warm-up: start loading account data 800 ms after the app starts, even while hidden,
 const ACCOUNTS_DATA_PREWARM_DELAY_MS = 800;
+
 // and stop that warm-up 15 seconds later.
 const ACCOUNTS_DATA_PREWARM_WINDOW_MS = 15000;
+
 // A good broker health check is trusted for 30 seconds (see the health-check memory).
 const ACCOUNT_SWITCH_BROKER_WARM_TTL_MS = 30_000;
 
@@ -346,12 +435,14 @@ type RetainedAccountsPositions = Pick<
 const schedulePostAccountSwitchWork = (work: () => void) => {
   // The work runs in a timer that is started after the frame.
   const runAfterFrame = () => setTimeout(work, 0);
+
   // If the app can wait for the next frame,
   if (typeof globalThis.requestAnimationFrame === 'function') {
     // wait for the frame, then start the timer.
     globalThis.requestAnimationFrame(runAfterFrame);
     return;
   }
+
   // Otherwise just start the timer.
   setTimeout(work, 0);
 };
@@ -364,24 +455,34 @@ const normalizeSwitchLogin = (login: string) => login.trim();
 const formatBrokerInitials = (name: string) => {
   // Split the name into words:
   const words = name
+
     // change every sign that is not a letter, a digit or a space into a space,
     .replace(/[^a-zA-Z0-9\s]/g, ' ')
+
     // trim both ends,
     .trim()
+
     // split on spaces,
     .split(/\s+/)
+
     // and drop empty pieces.
     .filter(Boolean);
+
   // No words at all: show "BR" (short for broker).
   if (words.length === 0) return 'BR';
+
   // Otherwise:
   return words
+
     // take the first two words,
     .slice(0, 2)
+
     // take the first letter of each word, in capital,
     .map((word) => word[0]?.toUpperCase() ?? '')
+
     // join them,
     .join('')
+
     // and keep at most two letters ("BR" if nothing is left).
     .slice(0, 2) || 'BR';
 };
@@ -390,10 +491,13 @@ const formatBrokerInitials = (name: string) => {
 type BrokerLogoIndex = {
   // by broker id,
   byBrokerId: Map<string, string>;
+
   // by server address,
   byServerUrl: Map<string, string>;
+
   // by broker name,
   byBrokerName: Map<string, string>;
+
   // by server name.
   byServerName: Map<string, string>;
 };
@@ -431,6 +535,7 @@ const addBrokerLogoLookup = (
 ) => {
   // Clean the name; it is the key in the table.
   const key = normalizeBrokerLogoLookupText(candidate);
+
   // Only when the key is not empty and the table does not have it yet (the first logo wins),
   if (key && !map.has(key)) {
     // store the logo under that key.
@@ -447,11 +552,14 @@ const findBrokerLogoLookup = (
   for (const candidate of candidates) {
     // Clean it.
     const key = normalizeBrokerLogoLookupText(candidate);
+
     // Look it up (only when it is not empty).
     const logoUrl = key ? map.get(key) : undefined;
+
     // Found: return it.
     if (logoUrl) return logoUrl;
   }
+
   // Nothing found: return empty text.
   return '';
 };
@@ -469,8 +577,10 @@ const buildBrokerLogoIndex = (brokerServers?: readonly BrokerServer[]): BrokerLo
   for (const broker of brokerServers ?? []) {
     // Skip servers that are switched off.
     if (broker.enabled === false) continue;
+
     // Clean the logo address of this row.
     const logoUrl = normalizeBrokerLogoUrl(broker.logo_url);
+
     // Skip rows without a logo.
     if (!logoUrl) continue;
 
@@ -479,9 +589,11 @@ const buildBrokerLogoIndex = (brokerServers?: readonly BrokerServer[]): BrokerLo
     if (brokerId && !byBrokerId.has(brokerId)) {
       byBrokerId.set(brokerId, logoUrl);
     }
+
     // In the "broker name" table: store it under the broker id and the broker name.
     addBrokerLogoLookup(byBrokerName, broker.broker_id, logoUrl);
     addBrokerLogoLookup(byBrokerName, broker.broker_name, logoUrl);
+
     // In the "server name" table: store it under the server name and the domain names.
     addBrokerLogoLookup(byServerName, broker.server, logoUrl);
     addBrokerLogoLookup(byServerName, broker.server_domain, logoUrl);
@@ -495,6 +607,7 @@ const buildBrokerLogoIndex = (brokerServers?: readonly BrokerServer[]): BrokerLo
         const resolution = resolveBrokerEndpointSet(broker);
         return resolution.ok ? resolution.endpoints.apiBase : '';
       })(),
+
       // then the server address, the market API address and the domain fields.
       broker.server_url,
       broker.market_api_url,
@@ -510,10 +623,12 @@ const buildBrokerLogoIndex = (brokerServers?: readonly BrokerServer[]): BrokerLo
     for (const candidate of serverCandidates) {
       // clean it,
       const normalizedServerUrl = normalizeBrokerServerUrl(candidate);
+
       // and store the logo under the cleaned address (the first one wins).
       if (normalizedServerUrl && !byServerUrl.has(normalizedServerUrl)) {
         byServerUrl.set(normalizedServerUrl, logoUrl);
       }
+
       // Also store it under the server's main (root) address.
       // Index both service root and REST base so saved accounts match either form.
       const serviceRoot = toBrokerServiceRoot(normalizedServerUrl || candidate);
@@ -533,6 +648,7 @@ const resolveAccountBrokerLogoUrl = (
   // logoIndex = the four tables. identity = what we know about the account's broker.
   logoIndex: BrokerLogoIndex,
   identity: BrokerLogoIdentity,
+
   // preferredLogoUrls = logos we already have (for example a saved one). They are tried first.
   ...preferredLogoUrls: Array<string | null | undefined>
 ) => {
@@ -557,6 +673,7 @@ const resolveAccountBrokerLogoUrl = (
     identity.brokerName,
     identity.brokerId,
   );
+
   if (brokerNameLogo) return brokerNameLogo;
 
   // 5. Look it up by server name (or the server address). Empty text when nothing is found.
@@ -574,8 +691,10 @@ const isMissingSavedAccountSwitchError = (error: unknown) => {
   const statusCode = typeof error === 'object' && error !== null && 'statusCode' in error
     ? Number((error as { statusCode?: unknown }).statusCode)
     : 0;
+
   // Read the error message as text.
   const message = error instanceof Error ? error.message : String(error ?? '');
+
   // Make it lower-case, so the compare ignores capital letters.
   const normalizedMessage = message.toLowerCase();
 
@@ -594,28 +713,40 @@ const isMissingSavedAccountSwitchError = (error: unknown) => {
 type OtherAccountRow = {
   // key = "broker:login", a unique name for the row,
   key: string;
+
   // login = the account login id,
   login: string;
+
   // name = the account name,
   name: string;
+
   // brokerId = the id of the broker,
   brokerId: string;
+
   // server = the saved server name,
   server: string;
+
   // serverUrl = the saved server address,
   serverUrl: string;
+
   // logoUrl = the broker logo address,
   logoUrl: string;
+
   // accountType = the saved account kind (demo / real / contest / unknown),
   accountType: SavedAccountType;
+
   // accountEnvironmentSource = where that kind came from,
   accountEnvironmentSource: AccountEnvironmentSource;
+
   // rawGroup = the broker's group name, when it was saved,
   rawGroup?: string;
+
   // hasSavedCredentials = true when a password is saved, so the one-tap switch can work,
   hasSavedCredentials: boolean;
+
   // snapshot = the last known numbers of this account (or null),
   snapshot: SavedAccountSnapshot | null;
+
   // liveAccount = live numbers of this account. It is always null today (only saved data is shown).
   liveAccount: TradingAccount | null;
 };
@@ -629,6 +760,7 @@ type DeleteAccountTarget =
 // Copies the numbers of an account into a "snapshot" that is saved on the phone.
 const buildSavedAccountSnapshot = (
   account: TradingAccount,
+
   // openPositionsCount = the number of open trades, when we know it.
   openPositionsCount?: number,
 ): SavedAccountSnapshot => ({
@@ -637,6 +769,7 @@ const buildSavedAccountSnapshot = (
   freeMargin: account.freeMargin,
   leverage: account.leverage,
   floatingPnl: account.floatingPnl,
+
   // Use the given count of open trades, or the one from the account.
   openPositions: openPositionsCount ?? account.openPositions,
   currency: account.currency,
@@ -651,6 +784,7 @@ const areSavedAccountSnapshotsEqual = (
 ) => {
   // There is no old snapshot: they are not equal.
   if (!left) return false;
+
   // Compare every field.
   return left.balance === right.balance
     && left.equity === right.equity
@@ -691,55 +825,78 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   // ---- C1. STATE AND DATA LOADING ------------------------------------------------
   // The router, used to move between pages.
   const router = useRouter();
+
   // The current page address.
   const pathname = usePathname();
+
   // A ref is a "box" that keeps a value between redraws without causing a redraw.
   // This one holds the newest page address.
   const pathnameRef = React.useRef(pathname);
+
   // True while a Back press waits for the Brokers page to close.
   const pendingBrokerReturnCloseRef = React.useRef(false);
+
   // The timer of that wait (null when there is none).
   const pendingBrokerReturnTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
   // True while this screen is mounted (exists). Used to skip updates after it is gone.
   const accountsMountedRef = React.useRef(true);
+
   // True while an account switch is running, to block a second one.
   const accountSwitchInFlightRef = React.useRef(false);
+
   // The current switch attempt: its permission and its cancel controller.
   const activeAccountSwitchAttemptRef = React.useRef<{
     authorization: BrokerSessionCommitAuthorization;
     controller: AbortController;
   } | null>(null);
+
   // Keep the box up to date with the newest page address on every draw.
   pathnameRef.current = pathname;
+
   // Details of the logged-in account (id, name, server and tokens).
   const accountDetails = useUserPreferences((s) => s.accountDetails);
+
   // The function that opens this screen's bottom menu.
   const showAccountsActionSheet = useUIState((s) => s.showAccountsActionSheet);
+
   // The theme (dark or light). While the screen is hidden, a theme change may be
   // applied a little later (up to 960 ms), so hidden work stays small.
   const accountsThemeMode = useActiveOrDeferredThemeMode(isScreenFocused, 960);
+
   // True in dark theme.
   const isDark = accountsThemeMode === 'dark';
+
   // The kind of the active account (demo / real / contest / unknown).
   const activeAccountType = useUserPreferences((s) => s.accountType);
+
   // Where that kind came from.
   const activeAccountEnvironmentSource = useUserPreferences((s) => s.accountEnvironmentSource);
+
   // The list of saved accounts.
   const savedAccounts = useSavedAccounts((s) => s.accounts);
+
   // The function that adds or updates a saved account.
   const upsertSavedAccount = useSavedAccounts((s) => s.upsertAccount);
+
   // The function that removes a saved account.
   const removeSavedAccount = useSavedAccounts((s) => s.removeAccount);
+
   // T = the colour set of the current theme.
   const T = isDark ? GDark : GLight;
+
   // t() = the translate function.
   const { t } = useTranslation();
+
   // The size of the phone's top area (notch, status bar).
   const insets = useSafeAreaInsets();
+
   // Build the styles again only when the theme or the top size changes.
   const styles = useMemo(() => makeStyles(T, isDark, insets.top), [T, isDark, insets.top]);
+
   // Becomes true after the first frame was drawn. Data loading waits for it.
   const [firstPaintReady, setFirstPaintReady] = React.useState(false);
+
   // hostBodyReady = true when the hidden screen may build its body in the background.
   // Match the mounted Trade tab: prepare the complete native body before the
   // drawer tap, then reveal an already-built layer. Queries, sockets, broker
@@ -747,6 +904,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   const hostBodyReady = useRetainedRouteContentReady(
     isScreenFocused, ACCOUNTS_BODY_PREWARM_DELAY_MS,
   );
+
   // Draw the body when the screen is visible, or when it may be built in the background.
   const showAccountsBody = isScreenFocused || hostBodyReady;
 
@@ -754,8 +912,10 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   React.useEffect(() => {
     // Set to true when the screen is removed, so a late callback does nothing.
     let cancelled = false;
+
     // The id of the waiting frame (null when there is none).
     let frameId: number | null = null;
+
     // markReady: sets firstPaintReady to true, unless it was cancelled.
     const markReady = () => {
       if (!cancelled) {
@@ -770,6 +930,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
     } else {
       // Otherwise use a 16 ms timer (about one frame).
       const timerId = setTimeout(markReady, 16);
+
       // Clean-up for the timer case: cancel and stop the timer.
       return () => {
         cancelled = true;
@@ -784,6 +945,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
         globalThis.cancelAnimationFrame?.(frameId);
       }
     };
+
   // The empty list means: run this only once, when the screen is first built.
   }, []);
 
@@ -791,16 +953,19 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   // ── GET /account/{login} — the session's trading account ──
   // (`GET /accounts` returns 403 for traders under contract v3 and is not called.)
   const isLoggedIn = useUserPreferences((s) => s.isLoggedIn);
+
   // focusDataActive = load data only when logged in, visible, and after the first frame.
   const focusDataActive = useDeferredActiveFlag(
     isLoggedIn && isScreenFocused && firstPaintReady,
     ACCOUNTS_SCREEN_DATA_DELAY_MS,
   );
+
   // True during the short warm-up window after the app starts.
   // Bounded boot prewarm: fill the react-query caches once while hidden so
   // the first open paints real account data. After the window closes, focus
   // is the only thing that can activate these queries again.
   const [dataPrewarmWindowActive, setDataPrewarmWindowActive] = React.useState(false);
+
   // Open and close that window with two timers.
   React.useEffect(() => {
     // Timer 1: open the window after 800 ms.
@@ -808,33 +973,42 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
       () => setDataPrewarmWindowActive(true),
       ACCOUNTS_DATA_PREWARM_DELAY_MS,
     );
+
     // Timer 2: close it 15 seconds later.
     const stopTimer = setTimeout(
       () => setDataPrewarmWindowActive(false),
       ACCOUNTS_DATA_PREWARM_DELAY_MS + ACCOUNTS_DATA_PREWARM_WINDOW_MS,
     );
+
     // Clean-up: stop both timers.
     return () => {
       clearTimeout(startTimer);
       clearTimeout(stopTimer);
     };
   }, []);
+
   // Data is loaded while the screen is in use, or during the warm-up window.
   const screenDataActive = focusDataActive || (isLoggedIn && dataPrewarmWindowActive);
 
   // The id of the active broker.
   // ── GET /broker/config — broker name and server name ──
   const brokerId = useUserPreferences((s) => s.brokerId);
+
   // The address of the active broker server.
   const brokerServerUrl = useUserPreferences((s) => s.brokerServerUrl);
+
   // The saved logo of the active broker.
   const brokerLogoUrl = useUserPreferences((s) => s.brokerLogoUrl);
+
   // Load the broker settings (only while data is active).
   const { data: brokerConfig } = useBrokerConfig(brokerId, screenDataActive);
+
   // Load the list of all broker servers (only while data is active).
   const { data: brokerServers } = useBrokerServers(screenDataActive);
+
   // Build the logo lookup tables again only when the broker list changes.
   const brokerLogoIndex = useMemo(() => buildBrokerLogoIndex(brokerServers), [brokerServers]);
+
   // The best logo for the active account: the saved logo and the config logo are
   // tried first, then the lookup tables.
   const activeBrokerLogoUrl = resolveAccountBrokerLogoUrl(
@@ -852,24 +1026,31 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   // The login id of the active account as a number (undefined when there is none).
   // Find the active account by matching the login from Zustand state
   const currentLogin = accountDetails?.id ? Number(accountDetails.id) : undefined;
+
   // The same value, named activeLogin.
   const activeLogin = currentLogin;
+
   // Load the details of the active account from the server.
   const { data: activeAccountDetails } = useAccountDetails(activeLogin, screenDataActive && !!activeLogin);
+
   // A short name for those details.
   const activeAccount = activeAccountDetails;
+
   // Decide the badge kind of the active account (see accountEnvironmentBadge.ts).
   const activeEnvironment = resolveSettingsAccountEnvironment(activeAccount, {
     accountType: activeAccountType,
     source: activeAccountEnvironmentSource,
   });
+
   // Get the badge colours for the current theme.
   const activeEnvironmentBadge = resolveAccountEnvironmentBadgeTheme(
     SETTINGS_ACCOUNT_ENVIRONMENT_BADGES[activeEnvironment],
     accountsThemeMode,
   );
+
   // The translated badge text.
   const activeRibbonLabel = t(activeEnvironmentBadge.label);
+
   // True only when the user is really logged in (shows the green "Connected" badge).
   const hasConnectedAccount = hasAuthenticatedAccountSession(isLoggedIn, accountDetails);
 
@@ -880,16 +1061,20 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   // `${brokerId}:${login}`. (Contract v3 has no per-user account list:
   // `GET /accounts` is 403 for traders.)
   const activeBrokerId = brokerId;
+
   // The login id of the active account as text: from the server details, or from the session.
   const activeLoginStr = activeAccount
     ? String(activeAccount.login)
     : accountDetails?.id ?? '';
+
   // The key "broker:login" of the active account.
   const activeKey = buildAccountEnvironmentKey(activeBrokerId, activeLoginStr);
+
   // Find the active account inside the saved accounts list (when it is there).
   const savedActiveAccount = savedAccounts.find(
     (account) => buildAccountEnvironmentKey(account.brokerId, account.login) === activeKey,
   );
+
   // Work out the broker name and the server name to show for the active account.
   const activeBrokerLabels = resolveAccountBrokerLabels({
     brokerId: activeBrokerId,
@@ -899,8 +1084,10 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
     sessionServerName: accountDetails?.server,
     savedServerName: savedActiveAccount?.server,
   });
+
   // When no name was found, show "Broker unavailable".
   const displayBrokerName = activeBrokerLabels.brokerName || t('Broker unavailable');
+
   // When no server was found, show "Server unavailable".
   const displayServerName = activeBrokerLabels.serverName || t('Server unavailable');
 
@@ -914,8 +1101,10 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
     for (const sa of savedAccounts) {
       // Its key "broker:login".
       const key = buildAccountEnvironmentKey(sa.brokerId, sa.login);
+
       // Skip the active account: it has its own big card.
       if (key === activeKey) continue;
+
       // Find its logo. When it belongs to the same broker as the active account,
       // the active account's logo can also be used as a fallback.
       const savedLogoUrl = sa.brokerId === activeBrokerId
@@ -930,6 +1119,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
             sa.logoUrl,
             activeBrokerLogoUrl,
           )
+
         // Otherwise only its own saved logo or the lookup tables are used.
         : resolveAccountBrokerLogoUrl(
             brokerLogoIndex,
@@ -941,6 +1131,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
             },
             sa.logoUrl,
           );
+
       // Build the row from the saved data.
       map.set(key, {
         key,
@@ -948,16 +1139,20 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
         name: sa.name,
         brokerId: sa.brokerId,
         server: sa.server,
+
         // A missing server address becomes empty text.
         serverUrl: sa.serverUrl ?? '',
         logoUrl: savedLogoUrl,
         accountType: sa.accountType,
         accountEnvironmentSource: sa.accountEnvironmentSource,
+
         // Add rawGroup only when it exists.
         ...(sa.rawGroup ? { rawGroup: sa.rawGroup } : {}),
         hasSavedCredentials: sa.hasCredentials,
+
         // A missing snapshot becomes null.
         snapshot: sa.snapshot ?? null,
+
         // Other accounts have no live numbers.
         liveAccount: null,
       });
@@ -968,6 +1163,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
       // (Today no row has live numbers, so in practice the rows are sorted by name.)
       // Live entries first (they have actionable balances), then saved-only.
       if (!!a.liveAccount !== !!b.liveAccount) return a.liveAccount ? -1 : 1;
+
       // Then by name, A to Z.
       return a.name.localeCompare(b.name);
     });
@@ -983,16 +1179,20 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   React.useEffect(() => {
     // Only while visible, logged in, and when the account details are loaded.
     if (!isScreenFocused || !isLoggedIn || !activeAccount) return;
+
     // Only when the broker id and the login id are known.
     if (!activeBrokerId || !activeLoginStr) return;
+
     // Find the saved entry of this account, when one exists.
     const existing = savedAccounts.find(
       (sa) => sa.brokerId === activeBrokerId && sa.login === activeLoginStr,
     );
+
     // Read the open positions store right now (without subscribing to it).
     // open_positions is not sent by `GET /account/{login}`: use the hydrated
     // positions list length for this login when available.
     const positionsSnapshot = usePositionsState.getState();
+
     // Build the snapshot. The number of open positions is used only when the list belongs to this
     // login.
     const snapshot = buildSavedAccountSnapshot(
@@ -1001,14 +1201,19 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
         ? positionsSnapshot.positions.length
         : undefined,
     );
+
     // The name: from the server, or "Account <login>".
     const nextName = activeAccount.name || `Account ${activeLoginStr}`;
+
     // The server name: the shown one, or the old saved one, or empty.
     const nextServer = activeBrokerLabels.serverName || existing?.server || '';
+
     // The server address: the current one, or the old saved one, or empty.
     const nextServerUrl = brokerServerUrl || existing?.serverUrl || '';
+
     // The logo: the current one, or the old saved one, or empty.
     const nextLogoUrl = activeBrokerLogoUrl || existing?.logoUrl || '';
+
     // The account kind to save. When it is unknown, build an "unknown" entry.
     // The polled list/detail query is display data, not a canonical session
     // refresh. Reuse the already provenance-guarded active environment so a
@@ -1020,6 +1225,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
           source: 'unknown',
           allowInitialFallback: true,
         })!
+
       // Otherwise copy the already checked kind of the active session.
       : {
           accountKey: activeKey,
@@ -1027,6 +1233,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
           accountEnvironmentSource: activeAccountEnvironmentSource,
           isDemoAccount: activeAccountType === 'demo',
         };
+
     // When the saved entry already has exactly the same values,
     if (
       existing
@@ -1042,24 +1249,29 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
       // nothing changed: do not save (this also avoids an endless save loop).
       return;
     }
+
     // Save (add or update) the entry.
     upsertSavedAccount({
       login: activeLoginStr,
       name: nextName,
       brokerId: activeBrokerId,
       server: nextServer,
+
       // An empty address is saved as "undefined" (no value).
       serverUrl: nextServerUrl || undefined,
       logoUrl: nextLogoUrl,
       accountType: nextEnvironment.accountType,
       accountEnvironmentSource: nextEnvironment.accountEnvironmentSource,
       rawGroup: activeAccount.group,
+
       // Keep the old "last used" time, or use now for a new entry.
       lastUsedAt: existing?.lastUsedAt ?? Date.now(),
+
       // Keep the old "password saved" flag. A new entry has no saved password.
       hasCredentials: existing?.hasCredentials ?? false,
       snapshot,
     });
+
   // The effect runs again when any of these values change.
   }, [
     activeAccount,
@@ -1082,6 +1294,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   // it shows these kept numbers and does not redraw on every price change.
   // ── Live WebSocket account metrics (real-time balance/equity from accountSocket) ──
   const retainedLiveMetricsRef = React.useRef<RetainedAccountsLiveMetrics | null>(null);
+
   // Fill it once, on the first draw, from the live account store.
   if (retainedLiveMetricsRef.current === null) {
     const initialMetrics = useLiveAccountState.getState();
@@ -1096,6 +1309,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
       margin_level: initialMetrics.margin_level,
     };
   }
+
   // Read the live numbers from the store:
   const liveMetrics = useLiveAccountState(
     useShallow((state): RetainedAccountsLiveMetrics => (
@@ -1111,14 +1325,17 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
           margin: state.margin,
           margin_level: state.margin_level,
         }
+
         // while hidden, return the kept values (nothing changes, so nothing redraws).
         : retainedLiveMetricsRef.current as RetainedAccountsLiveMetrics
     )),
   );
+
   // While visible, keep the newest values in the box.
   if (isScreenFocused) {
     retainedLiveMetricsRef.current = liveMetrics;
   }
+
   // Take the single values out, with short names.
   const {
     login: liveLogin,
@@ -1130,6 +1347,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
     margin: liveMargin,
     margin_level: liveMarginLevel,
   } = liveMetrics;
+
   // The same "keep while hidden" trick for the open positions list.
   // The account WS only sends a one-time metrics snapshot, so equity/free-margin/
   // floating from it are frozen. Recompute them live from open positions x live
@@ -1144,6 +1362,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
       hydratedLogin: initialPositions.hydratedLogin,
     };
   }
+
   // Read the positions: the newest while visible, the kept ones while hidden.
   const livePositionState = usePositionsState(
     useShallow((state): RetainedAccountsPositions => (
@@ -1152,18 +1371,23 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
         : retainedPositionsRef.current as RetainedAccountsPositions
     )),
   );
+
   // While visible, keep the newest values.
   if (isScreenFocused) {
     retainedPositionsRef.current = livePositionState;
   }
+
   // Short names: the positions list and the login it belongs to.
   const { positions: livePositions, hydratedLogin: liveHydratedLogin } = livePositionState;
+
   // The same trick for the account numbers in the trading store.
   const retainedTradingAccountRef = React.useRef(useTradingState.getState().account);
+
   // The newest value while visible, the kept one while hidden.
   const liveTradingAccount = useTradingState((state) => (
     isScreenFocused ? state.account : retainedTradingAccountRef.current
   ));
+
   // While visible, keep the newest value.
   if (isScreenFocused) {
     retainedTradingAccountRef.current = liveTradingAccount;
@@ -1173,21 +1397,28 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   // displayLogin = the login id.
   // Extract the essential display values — prefer live WS data, fall back to REST API
   const displayLogin = activeAccount ? String(activeAccount.login) : (accountDetails?.id ?? '---');
+
   // The raw name: from the server, or "Account <login>", or "---".
   const rawDisplayName = activeAccount?.name?.trim() || (displayLogin !== '---' ? `Account ${displayLogin}` : '---');
+
   // The name, translated when it is a standard word like "Demo".
   const displayName = rawDisplayName === '---' ? rawDisplayName : translateAccountCardName(rawDisplayName, t);
+
   // The currency (USD when not known).
   const displayCurrency = activeAccount?.currency ?? 'USD';
+
   // True when the live numbers belong to the active account.
   const liveMatchesActiveAccount = liveLogin !== 0 && (!activeAccount || liveLogin === activeAccount.login);
+
   // The login id of the active account (from the server, or from the session).
   const resolvedAccountLogin = activeAccount?.login ?? (accountDetails?.id ? Number(accountDetails.id) : undefined);
+
   // The symbols that have open positions (each symbol once).
   const livePositionSymbols = useMemo(
     () => Array.from(new Set(livePositions.map((p) => p.symbol))),
     [livePositions],
   );
+
   // Keep prices fresh only while visible, data is active and the live numbers match the account.
   // Keep the open positions' symbols fresh (REST poll + WS) while viewing this
   // account so the floating below reflects current prices and updates as the
@@ -1195,10 +1426,13 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   // useTradingState.quotes (what useMarketData reads) goes stale off the Quotes
   // screen and the calc falls back to the frozen position-snapshot price.
   const liveQuoteDataActive = isScreenFocused && screenDataActive && liveMatchesActiveAccount;
+
   // Keep the prices of those symbols updated.
   useWatchlistLiveQuotes(livePositionSymbols, liveQuoteDataActive);
+
   // Read the latest prices of those symbols.
   const liveQuotes = useMarketData(livePositionSymbols, liveQuoteDataActive);
+
   // Build the live summary of the active account (the same helpers as the Trade screen).
   // Live equity = balance + credit + (live floating); free margin = equity - margin.
   const liveAccountSummary = useMemo(() => {
@@ -1216,6 +1450,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
       },
       liveTradingAccount,
     );
+
     // Then pick the floating profit/loss (the backend value, or the sum of the position profits).
     const floating = resolveTradeFloatingPnl(
       summary.floating,
@@ -1224,21 +1459,29 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
       resolvedAccountLogin,
       liveQuotes,
     );
+
     // Return the final numbers, ready to show.
     return resolveRenderableTradeAccountSummary(summary, floating);
+
   // Calculate again only when one of these values changes.
   }, [liveLogin, liveBalance, liveEquity, liveMargin, liveMarginFree, liveMarginLevel, liveFloating, liveMetricFlags, liveTradingAccount, livePositions, liveHydratedLogin, resolvedAccountLogin, liveQuotes]);
+
   // Balance: the live value when it is known and matches the account, else the server value, else
   // "---".
   const displayBalance = liveMetricFlags.balance && liveMatchesActiveAccount ? fmt.price(liveBalance) : activeAccount ? fmt.price(activeAccount.balance) : '---';
+
   // Equity: the live summary, else the server value, else "---".
   const displayEquity = liveMatchesActiveAccount ? fmt.price(liveAccountSummary.equity) : activeAccount ? fmt.price(activeAccount.equity) : '---';
+
   // Leverage, shown like "1:100".
   const displayLeverage = activeAccount ? `1:${activeAccount.leverage}` : '---';
+
   // Free margin: the live summary, else the server value, else "---".
   const displayFreeMargin = liveMatchesActiveAccount ? fmt.price(liveAccountSummary.freeMargin) : activeAccount ? fmt.price(activeAccount.freeMargin) : '---';
+
   // Floating profit/loss (a number, not text).
   const displayFloatingPnl = liveMatchesActiveAccount ? liveAccountSummary.floating : (activeAccount?.floatingPnl ?? 0);
+
   // True when the open positions list belongs to the active account.
   // `GET /account/{login}` does not send open_positions (contract v3), so the
   // count is the hydrated open-positions list length for the connected account
@@ -1248,10 +1491,12 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
     liveHydratedLogin != null &&
     resolvedAccountLogin != null &&
     liveHydratedLogin === String(resolvedAccountLogin);
+
   // The number of open trades: the list length when it matches, else the server value, else 0.
   const displayOpenPositions = livePositionsMatchActive
     ? livePositions.length
     : (activeAccount?.openPositions ?? 0);
+
   // When the account changes, first load its positions saved on the phone (fast).
   // Hydrate + refresh the connected account's positions while this screen is
   // focused so the "N open" chip shows that account's live open-trade count and
@@ -1260,6 +1505,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
     if (resolvedAccountLogin == null) return;
     void usePositionsState.getState().hydrateCachedPositions(String(resolvedAccountLogin));
   }, [resolvedAccountLogin]);
+
   // While data is active, ask the server for fresh positions of this account.
   React.useEffect(() => {
     if (!screenDataActive || resolvedAccountLogin == null) return;
@@ -1279,8 +1525,10 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   const clearPendingBrokerReturnTimer = React.useCallback(() => {
     // No timer: nothing to do.
     if (!pendingBrokerReturnTimerRef.current) return;
+
     // Stop it.
     clearTimeout(pendingBrokerReturnTimerRef.current);
+
     // Forget it.
     pendingBrokerReturnTimerRef.current = null;
   }, []);
@@ -1290,10 +1538,13 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   const finishPendingBrokerReturnClose = React.useCallback((settledPathname: string) => {
     // Not waiting: do nothing.
     if (!pendingBrokerReturnCloseRef.current) return;
+
     // Stop waiting.
     pendingBrokerReturnCloseRef.current = false;
+
     // Stop the fallback timer.
     clearPendingBrokerReturnTimer();
+
     // Hide this screen's layer; this shows the tab underneath.
     hideSidebarDestination();
 
@@ -1330,6 +1581,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   const closeAccountsScreen = React.useCallback(() => {
     // Ask the side-menu layer what it is showing now.
     const hostedSnapshot = sidebarDestinationController.getSnapshot();
+
     // True when this screen was shown again because the user came back from the Brokers flow.
     const isBrokerReturnHost = hostedSnapshot.activeDestination === 'accounts'
       && hostedSnapshot.source === 'route-sync';
@@ -1341,19 +1593,25 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
       // pop. A rapid Accounts Back must wait for that pop; hiding now exposes
       // the stale Brokers route and breaks the reverse chain.
       if (pendingBrokerReturnCloseRef.current) return;
+
       // Start waiting.
       pendingBrokerReturnCloseRef.current = true;
+
       // Fallback: when Brokers has not closed after 700 ms,
       pendingBrokerReturnTimerRef.current = setTimeout(() => {
         // stop if the wait was already finished,
         if (!pendingBrokerReturnCloseRef.current) return;
+
         // forget the timer,
         pendingBrokerReturnTimerRef.current = null;
+
         // go to the Quotes tab directly,
         router.replace('/(tabs)/quotes');
+
         // and finish the Back press.
         finishPendingBrokerReturnClose('/(tabs)/quotes');
       }, ACCOUNTS_BROKER_RETURN_FALLBACK_MS);
+
       return;
     }
 
@@ -1366,8 +1624,10 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
           safeRouterBack(router, '/(tabs)/quotes');
         });
       }
+
       return;
     }
+
     // Case 3: this is a normal page: go back (to the Settings tab when there is nothing to go back
     // to).
     safeRouterBack(router, '/(tabs)/settings');
@@ -1385,18 +1645,22 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
     // stays safely underneath the opaque cover, and its focus reconciliation
     // no longer competes with the accepted touch frame.
     const launchRevision = showBrokersLaunch();
+
     // After the cover was drawn, open the real Brokers page:
     scheduleBrokersLaunchNavigation(launchRevision, () => {
       // try
       try {
         // to open the Brokers page,
         router.push('/settings/brokers');
+
         // and then hide this screen's layer.
         hideSidebarDestination();
+
       // When opening failed,
       } catch (error) {
         // remove the cover again
         hideBrokersLaunch(launchRevision);
+
         // and report the error.
         throw error;
       }
@@ -1405,10 +1669,12 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
 
   // The key of the saved row that is switching now (it shows a spinner). null = none.
   const [connectingKey, setConnectingKey] = React.useState<string | null>(null);
+
   // A box for the health-check memory (created only once).
   const savedAccountSwitchHealthRef = React.useRef<
     ReturnType<typeof createSavedAccountSwitchHealthCache> | null
   >(null);
+
   // Create it on the first draw: it uses the real health check and a 30 second TTL.
   if (!savedAccountSwitchHealthRef.current) {
     savedAccountSwitchHealthRef.current = createSavedAccountSwitchHealthCache({
@@ -1416,26 +1682,36 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
       ttlMs: ACCOUNT_SWITCH_BROKER_WARM_TTL_MS,
     });
   }
+
   // The key of the opened (expanded) row of the list. null = all rows are closed.
   const [expandedAccountKey, setExpandedAccountKey] = React.useState<string | null>(null);
+
   // True while the change-password sheet is open.
   const [passwordSheetVisible, setPasswordSheetVisible] = React.useState(false);
+
   // True while the certification popup is open.
   const [certificationVisible, setCertificationVisible] = React.useState(false);
+
   // Close the certification popup when the screen gets hidden.
   React.useEffect(() => {
     if (!isScreenFocused) setCertificationVisible(false);
   }, [isScreenFocused]);
+
   // Which password is being changed: master (full access) or investor (read-only).
   const [passwordType, setPasswordType] = React.useState<'master' | 'investor'>('master');
+
   // The text of the success popup. Empty = the popup is closed.
   const [successMessage, setSuccessMessage] = React.useState('');
+
   // Which account the delete popup is about. null = the popup is closed.
   const [deleteTarget, setDeleteTarget] = React.useState<DeleteAccountTarget | null>(null);
+
   // True while the trade notifications popup is open.
   const [tradeNotificationsSheetVisible, setTradeNotificationsSheetVisible] = React.useState(false);
+
   // Logo addresses that failed to load (letters are shown instead).
   const [brokerLogoFailed, setBrokerLogoFailed] = React.useState<Record<string, boolean>>({});
+
   // True while "clear saved password" is running, to block a second run.
   const clearPasswordInFlightRef = React.useRef(false);
 
@@ -1443,15 +1719,19 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   const dismissAccountsPopup = React.useCallback(() => {
     // The password sheet is open: close it.
     if (passwordSheetVisible) { setPasswordSheetVisible(false); return true; }
+
     // The notifications popup is open: close it.
     if (tradeNotificationsSheetVisible) { setTradeNotificationsSheetVisible(false); return true; }
+
     // The delete popup is open: close it.
     if (deleteTarget) { setDeleteTarget(null); return true; }
+
     // The bottom menu is open: close it.
     if (useUIState.getState().scopedActionSheets.settingsAccounts) {
       useUIState.getState().hideAccountsActionSheet();
       return true;
     }
+
     // Nothing was open.
     return false;
   }, [deleteTarget, passwordSheetVisible, tradeNotificationsSheetVisible]);
@@ -1461,8 +1741,10 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
     () => sidebarDestinationController.registerBackHandler('accounts', () => {
       // when the layer is not showing Accounts, do not handle it,
       if (sidebarDestinationController.getSnapshot().activeDestination !== 'accounts') return false;
+
       // close a popup when one is open, otherwise close the screen,
       if (!dismissAccountsPopup()) closeAccountsScreen();
+
       // and tell the layer that Back was handled.
       return true;
     }),
@@ -1472,14 +1754,17 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   // The Android back button, only while the screen is visible:
   React.useEffect(() => {
     if (!isScreenFocused) return;
+
     // listen for the back button.
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       // When the side-menu layer is showing, it handles Back itself.
       // The retained host owns its own Back dispatch. This handles routed Accounts.
       if (sidebarDestinationController.isVisible()) return false;
+
       // Otherwise close the top popup (when there is one).
       return dismissAccountsPopup();
     });
+
     // Stop listening when hidden or removed.
     return () => subscription.remove();
   }, [dismissAccountsPopup, isScreenFocused]);
@@ -1488,20 +1773,27 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   React.useEffect(() => {
     // Mark the screen as mounted.
     accountsMountedRef.current = true;
+
     // When the screen is removed:
     return () => {
       // mark it as not mounted,
       accountsMountedRef.current = false;
+
       // take the running switch attempt (when there is one),
       const activeAttempt = activeAccountSwitchAttemptRef.current;
+
       // cancel its login request,
       activeAttempt?.controller.abort();
+
       // give its permission back,
       cancelBrokerSessionCommitAuthorization(activeAttempt?.authorization);
+
       // forget the attempt,
       activeAccountSwitchAttemptRef.current = null;
+
       // clear the "switch is running" flag,
       accountSwitchInFlightRef.current = false;
+
       // and forget all health-check results.
       savedAccountSwitchHealthRef.current?.clear();
     };
@@ -1511,24 +1803,32 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   React.useEffect(() => {
     // Still visible: nothing to do.
     if (isScreenFocused) return;
+
     // Cancel a running switch (the same steps as above).
     const activeAttempt = activeAccountSwitchAttemptRef.current;
     activeAttempt?.controller.abort();
     cancelBrokerSessionCommitAuthorization(activeAttempt?.authorization);
     activeAccountSwitchAttemptRef.current = null;
     accountSwitchInFlightRef.current = false;
+
     // Remove the spinner.
     setConnectingKey(null);
+
     // Close the opened row.
     setExpandedAccountKey(null);
+
     // Close the password sheet,
     setPasswordSheetVisible(false);
+
     // the notifications popup,
     setTradeNotificationsSheetVisible(false);
+
     // the delete popup,
     setDeleteTarget(null);
+
     // the success popup,
     setSuccessMessage('');
+
     // and the bottom menu.
     useUIState.getState().hideAccountsActionSheet();
   }, [isScreenFocused]);
@@ -1548,10 +1848,12 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   const tradeNotificationKey = brokerId && displayLogin !== '---'
     ? buildTradeNotificationKey(brokerId, displayLogin)
     : '';
+
   // True when trade notifications are on for this account.
   const tradeNotificationsEnabled = useTradeNotifications(
     (s) => (tradeNotificationKey ? !!s.enabledKeys[tradeNotificationKey] : false),
   );
+
   // The function that switches trade notifications on or off.
   const setTradeNotificationsEnabled = useTradeNotifications((s) => s.setEnabled);
 
@@ -1571,28 +1873,36 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
 
     // Clean the saved server address.
     const savedServerUrl = normalizeBrokerServerUrl(row.serverUrl);
+
     // No address: nothing to warm up.
     if (!savedServerUrl) {
       return;
     }
+
     // From the broker list,
     const endpointSet = (brokerServers ?? [])
+
       // keep only the servers of this row's broker,
       .filter((broker) => broker.broker_id.trim().toLowerCase() === row.brokerId.trim().toLowerCase())
+
       // turn each one into checked addresses,
       .map(resolveBrokerEndpointSet)
+
       // and pick the one whose API address matches the saved server address exactly.
       .find((resolution) => (
         resolution.ok
         && isBrokerServerUrlForApiBase(savedServerUrl, resolution.endpoints.apiBase)
       ));
+
     // No exact match: do not warm anything up.
     if (!endpointSet?.ok) {
       return;
     }
+
     // The health check is done on the server's main (root) address.
     // Handoff: health is {server_url}/health on the service root.
     const serverUrl = toBrokerServiceRoot(endpointSet.endpoints.apiBase) || savedServerUrl;
+
     // Start the check. Errors are ignored here; the real switch checks again.
     void ensureSavedAccountBrokerHealth(serverUrl).catch(() => undefined);
   }, [brokerServers, ensureSavedAccountBrokerHealth, isScreenFocused]);
@@ -1615,25 +1925,33 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   const handleConnectSavedAccount = async (row: OtherAccountRow) => {
     // A switch is already running: ignore this tap.
     if (accountSwitchInFlightRef.current) return;
+
     // Close the login popup when it is open.
     dismissAuthFlow();
+
     // Mark that a switch is running.
     accountSwitchInFlightRef.current = true;
+
     // Show the spinner on this row.
     setConnectingKey(row.key);
+
     // Ask the coordinator for permission to replace the session later.
     const commitAuthorization = authorizeBrokerSessionCommit();
+
     // A controller that can cancel the login request.
     const loginAbortController = new AbortController();
+
     // Remember this attempt, so it can be cancelled if the screen closes.
     activeAccountSwitchAttemptRef.current = {
       authorization: commitAuthorization,
       controller: loginAbortController,
     };
+
     // Write "switch requested" into the Journal.
     recordAccountJournalEvent(`account switch requested for broker ${row.brokerId}`, {
       accountLogin: row.login,
     });
+
     try {
       // STEP 2: no password is saved for this account:
       if (!row.hasSavedCredentials) {
@@ -1642,15 +1960,19 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
           level: 'error',
           accountLogin: row.login,
         });
+
         // tell the user,
         Alert.alert(
           t('Password not saved'),
           t('Sign in to this account once so it can be reconnected with one tap next time.'),
         );
+
         // hide this screen,
         hideSidebarDestination();
+
         // open the Login page,
         router.push('/login');
+
         // and stop.
         return;
       }
@@ -1661,41 +1983,54 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
         // Saved entry exists but secure-store lost the credential — clear the
         // stale flag so the directory matches reality and prompt re-login.
         removeSavedAccount(row.login, row.brokerId);
+
         // remove its password (errors are ignored),
         removeSavedAccountPassword(row.brokerId, row.login).catch(() => undefined);
+
         // write it into the Journal,
         recordAccountJournalEvent('account switch failed: saved password missing', {
           level: 'error',
           accountLogin: row.login,
         });
+
         // tell the user,
         Alert.alert(
           t('Password not saved'),
           t('Sign in to this account once so it can be reconnected with one tap next time.'),
         );
+
         // then hide this screen and open the Login page.
         hideSidebarDestination();
         router.push('/login');
       };
+
       // STEP 4a: start reading the saved password now (it is not waited for yet).
       const passwordPromise = getSavedAccountPassword(row.brokerId, row.login);
+
       // STEP 3: find the approved servers of this broker:
       const approvedRoutes = (brokerServers ?? [])
+
         // keep only the rows of this broker (capital letters do not matter),
         .filter((broker) => broker.broker_id.trim().toLowerCase() === row.brokerId.trim().toLowerCase())
+
         // turn each row into checked addresses,
         .map((broker) => ({ broker, resolution: resolveBrokerEndpointSet(broker) }))
+
         // and keep only the rows whose addresses are valid.
         .filter((candidate) => candidate.resolution.ok);
+
       // Clean the saved server address of this account.
       const savedServerUrl = normalizeBrokerServerUrl(row.serverUrl);
+
       // Pick the server whose API address matches the saved address exactly.
       const exactSavedRoute = approvedRoutes.find((candidate) => (
         candidate.resolution.ok
         && isBrokerServerUrlForApiBase(savedServerUrl, candidate.resolution.endpoints.apiBase)
       ));
+
       // Use only that exact server (never "the only server of the broker" as a guess).
       const approvedRoute = exactSavedRoute;
+
       // No exact server was found:
       if (!approvedRoute?.resolution.ok) {
         // when the password is also missing, handle that first,
@@ -1703,13 +2038,17 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
           handleMissingSavedPassword();
           return;
         }
+
         // otherwise stop with "the saved broker server no longer matches".
         throw new Error(t('The saved broker server no longer matches the broker directory. Select the broker again.'));
       }
+
       // The checked addresses of the approved server.
       const endpoints = approvedRoute.resolution.endpoints;
+
       // The logo: from the broker list, or the saved one.
       const approvedLogoUrl = approvedRoute.broker.logo_url?.trim() || row.logoUrl;
+
       // The main (root) address of the server, used for the health check and the login.
       const exactServerUrl = toBrokerServiceRoot(endpoints.apiBase) || savedServerUrl;
 
@@ -1722,15 +2061,19 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
         () => ({ ok: true as const }),
         (error: unknown) => ({ ok: false as const, error }),
       );
+
       // Now wait for the password.
       const password = await passwordPromise;
+
       // No password: handle it and stop.
       if (!password) {
         handleMissingSavedPassword();
         return;
       }
+
       // Then wait for the health result.
       const brokerHealthResult = await brokerHealthResultPromise;
+
       // The server is not healthy: stop with its error.
       if (!brokerHealthResult.ok) {
         throw brokerHealthResult.error;
@@ -1740,16 +2083,22 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
       const result = await signInWithCredentials({
         // the login id,
         username: row.login,
+
         // the password,
         password,
+
         // the broker id of the approved server,
         brokerId: endpoints.brokerId,
+
         // Directory broker_name: the server label until /broker/config answers.
         brokerName: approvedRoute.broker.broker_name?.trim() || undefined,
+
         // the exact server address,
         serverUrl: exactServerUrl,
+
         // the logo,
         logoUrl: approvedLogoUrl,
+
         // and the cancel signal (the login stops when the screen closes).
         signal: loginAbortController.signal,
       });
@@ -1758,11 +2107,13 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
       if (normalizeSwitchLogin(result.accountLogin) !== normalizeSwitchLogin(row.login)) {
         throw new Error(ACCOUNT_SWITCH_ACCOUNT_MISSING_MESSAGE);
       }
+
       // The key "broker:login" of the new account.
       const switchedAccountKey = buildAccountEnvironmentKey(
         endpoints.brokerId,
         result.accountLogin,
       );
+
       // What we knew before about the new account's kind (from the saved row), or null.
       const previousSwitchedEnvironment: AccountEnvironmentState | null =
         row.accountType !== 'unknown'
@@ -1773,6 +2124,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
               isDemoAccount: row.accountType === 'demo',
             }
           : null;
+
       // Merge it with what the login answer says about the account kind.
       const switchedAccountEnvironment = mergeAccountEnvironment(
         previousSwitchedEnvironment,
@@ -1788,6 +2140,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
       const committedSession = await commitBrokerSession({
         // Continue only while this attempt was not cancelled and is still the newest one.
         isCurrent: () => !loginAbortController.signal.aborted && activeAccountSwitchAttemptRef.current?.authorization === commitAuthorization,
+
         // The new session: the broker id, the login and all the server addresses.
         session: {
           brokerId: endpoints.brokerId,
@@ -1800,12 +2153,14 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
           investor: result.investor,
           configVersion: endpoints.configVersion,
         },
+
         // The new login tokens.
         credentials: {
           accessToken: result.accessToken,
           refreshToken: result.refreshToken,
           expiresAt: result.expiresAtIso,
         },
+
         // The account's display data and its kind.
         account: {
           name: result.accountName,
@@ -1815,11 +2170,13 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
           accountEnvironmentSource: switchedAccountEnvironment.accountEnvironmentSource,
         },
       }, commitAuthorization);
+
       // The identity of the new session. Data is loaded only for this exact session.
       const committedProvenance = getActiveBrokerSessionProvenance(committedSession.session);
 
       // STEP 7: show the success popup.
       setSuccessMessage(t('Account switched successfully'));
+
       // Write "switch successful" into the Journal.
       recordAccountJournalEvent(`account switched successfully on ${result.brokerId}`, {
         level: 'success',
@@ -1840,8 +2197,10 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
           logoUrl: approvedLogoUrl,
           accountType: switchedAccountEnvironment.accountType,
           accountEnvironmentSource: switchedAccountEnvironment.accountEnvironmentSource,
+
           // add the group name only when the server sent one,
           ...(result.accountGroup ? { rawGroup: result.accountGroup } : {}),
+
           // "last used" = now.
           lastUsedAt: Date.now(),
           hasCredentials: true,
@@ -1852,10 +2211,12 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
           accountLogin: result.accountLogin,
           expectedProvenance: committedProvenance,
         });
+
         // and log an error (without secrets) when that fails.
         bootstrapPromise.catch((err) => {
           console.error('[Accounts] Failed to bootstrap switched account', redactAuthPayload(err));
         });
+
         // Fill in the account name and server name in the background. Failures are ignored.
         // Name from /account/{login} (reusing bootstrap's fetch) and server
         // from /broker/config. Never blocks or fails the switch.
@@ -1876,24 +2237,30 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
       ) {
         return;
       }
+
       // The broker says that the account does not exist any more:
       if (isMissingSavedAccountSwitchError(error)) {
         // remove it from the list,
         removeSavedAccount(row.login, row.brokerId);
+
         // remove its saved password,
         removeSavedAccountPassword(row.brokerId, row.login).catch(() => undefined);
+
         // write it into the Journal,
         recordAccountJournalEvent('account switch failed: account does not exist', {
           level: 'error',
           accountLogin: row.login,
         });
+
         // tell the user, and stop.
         Alert.alert(
           t('Account does not exist'),
           t(ACCOUNT_SWITCH_ACCOUNT_MISSING_MESSAGE),
         );
+
         return;
       }
+
       // Any other error: make a safe message (secrets removed). When the error has no
       // text, use "Unable to switch account".
       const safeErrorMessage = redactSensitiveString(
@@ -1901,23 +2268,28 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
           ? error.message
           : t('Unable to switch account.'),
       );
+
       // Write the error into the Journal,
       recordAccountJournalEvent(`account switch failed: ${safeErrorMessage}`, {
         level: 'error',
         accountLogin: row.login,
       });
+
       // and show it to the user.
       Alert.alert(t('Switch failed'), safeErrorMessage);
     } finally {
       // FINALLY: this part always runs at the end, after success or failure.
       // Give the commit permission back.
       cancelBrokerSessionCommitAuthorization(commitAuthorization);
+
       // Forget this attempt when it is still the current one.
       if (activeAccountSwitchAttemptRef.current?.authorization === commitAuthorization) {
         activeAccountSwitchAttemptRef.current = null;
       }
+
       // The switch is no longer running.
       accountSwitchInFlightRef.current = false;
+
       // Remove the spinner (only when the screen still exists).
       if (accountsMountedRef.current) {
         setConnectingKey(null);
@@ -1938,21 +2310,28 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   const openOtherAccountOptions = (row: OtherAccountRow) => {
     // The menu title: the translated account name, or "Account <login>".
     const title = translateAccountCardName(row.name || `Account ${row.login}`, t);
+
     // Open the menu at once (and measure how fast it opened).
     runImmediateAction('accounts.saved.optionsSheet.open', () =>
       showAccountsActionSheet({
         // the title,
         title,
+
         // the plain MT5 look,
         presentation: 'mt5Plain',
+
         // as tall as its content,
         detent: 'auto',
+
         // opens without waiting,
         instantOpen: true,
+
         // slides in like MT5,
         entryMotion: 'mt5Slide',
+
         // runs the chosen action at once (it does not wait for the closing animation),
         runActionAfterClose: false,
+
         // one red "Delete account" button.
         actions: [
           { label: t('Delete account'), danger: true, onPress: () => handleRemoveSavedAccount(row) },
@@ -1982,32 +2361,40 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   const handleConfirmDeleteAccount = () => {
     // Remember which account it was,
     const target = deleteTarget;
+
     // and close the popup.
     setDeleteTarget(null);
+
     // A saved row: remove it from the list and remove its password. Done.
     if (target?.type === 'saved') {
       removeSavedAccount(target.row.login, target.row.brokerId);
       removeSavedAccountPassword(target.row.brokerId, target.row.login).catch(() => undefined);
       return;
     }
+
     // Not the current account either: nothing to do.
     if (target?.type !== 'current') return;
+
     // The current account: when its login and broker are known,
     if (displayLogin && displayLogin !== '---' && brokerId) {
       // remove it from the saved list,
       removeSavedAccount(displayLogin, brokerId);
+
       // and remove its saved password.
       removeSavedAccountPassword(brokerId, displayLogin).catch(() => undefined);
     }
+
     // Remove the Login screen's remembered login.
     // Wipe the login screen's auto-fill credentials so the deleted account's
     // broker id / login id / password do NOT pre-populate on next visit.
     removeSecureItemAsync('rtx5_saved_login').catch(() => undefined);
+
     // Write it into the Journal.
     recordAccountJournalEvent('current account deleted and local session logged out', {
       level: 'success',
       accountLogin: displayLogin,
     });
+
     // Log out (the session ends at once; the rest of the clean-up runs in the background),
     // Delete must NOT redirect to /login (that's the logout flow). Go back
     // to the settings tab so the user sees the app in a logged-out state
@@ -2015,8 +2402,10 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
     // logoutBrokerSession invalidates the session synchronously; close the
     // screen immediately while the secure cleanup finishes in the background.
     const cleanup = logoutBrokerSession();
+
     // close this screen,
     closeAccountsScreen();
+
     // and log an error when the background clean-up fails.
     void cleanup.catch((error) => {
       console.error('[Accounts] Secure logout cleanup failed', redactAuthPayload(error));
@@ -2027,15 +2416,18 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   const handleClearSavedPassword = React.useCallback(async () => {
     // Stop when it is already running or when the account is not known.
     if (clearPasswordInFlightRef.current || !brokerId || !displayLogin || displayLogin === '---') return;
+
     // Mark it as running.
     clearPasswordInFlightRef.current = true;
     try {
       // Remove the one-tap switch password of this account,
       await removeSavedAccountPassword(brokerId, displayLogin);
+
       // remove the Login screen's remembered password (the login id is kept),
       await clearSavedLoginPassword(brokerId, displayLogin, {
         getItem: (key) => getSecureItemAsync(key, true), setItem: setSecureItemAsync,
       });
+
       // and show a success message when the screen still exists.
       if (accountsMountedRef.current) setSuccessMessage(t('Saved password cleared'));
     } catch (error) {
@@ -2052,24 +2444,33 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   const accountsOptionsSheetConfig = React.useMemo<Parameters<typeof showAccountsActionSheet>[0]>(() => ({
     // the plain MT5 look,
     presentation: 'mt5Plain',
+
     // as tall as its content,
     detent: 'auto',
+
     // opens without waiting,
     instantOpen: true,
+
     // slides in like MT5,
     entryMotion: 'mt5Slide',
+
     // runs the chosen action at once,
     runActionAfterClose: false,
+
     // a key that tells when the look of the menu changed,
     visualKey: `accounts.options|${t('Change master password')}|${t('Delete account')}`,
+
     // and the four buttons:
     actions: [
       // change the master password,
       { label: t('Change master password'), onPress: () => openPasswordSheet('master') },
+
       // change the investor (read-only) password,
       { label: t('Change investor password'), onPress: () => openPasswordSheet('investor') },
+
       // clear the saved password,
       { label: t('Clear saved password'), onPress: () => { void handleClearSavedPassword(); } },
+
       // delete the current account (red).
       { label: t('Delete account'), danger: true, onPress: () => setDeleteTarget({ type: 'current' }) },
     ],
@@ -2077,11 +2478,13 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
 
   // A function that prepares a menu in the background.
   const preloadAccountsActionSheet = useUIState((s) => s.preloadScopedActionSheet);
+
   // While visible, prepare the three-dot menu so it opens instantly.
   React.useEffect(() => {
     if (!isScreenFocused) {
       return;
     }
+
     preloadAccountsActionSheet('settingsAccounts', accountsOptionsSheetConfig);
   }, [accountsOptionsSheetConfig, isScreenFocused, preloadAccountsActionSheet]);
 
@@ -2097,18 +2500,22 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   const deleteAccountName = deleteTarget?.type === 'saved'
     ? translateAccountCardName(deleteTarget.row.name || `Account ${deleteTarget.row.login}`, t)
     : displayName;
+
   // The login id to show.
   const deleteAccountLogin = deleteTarget?.type === 'saved'
     ? deleteTarget.row.login
     : displayLogin;
+
   // The server to show.
   const deleteAccountServer = deleteTarget?.type === 'saved'
     ? deleteTarget.row.server || deleteTarget.row.brokerId
     : displayServerName;
+
   // The logo to show.
   const deleteAccountLogoUri = deleteTarget?.type === 'saved'
     ? deleteTarget.row.logoUrl
     : activeBrokerLogoUrl;
+
   // True when the popup is about the current account.
   const deleteAccountIsCurrent = deleteTarget?.type === 'current';
 
@@ -2125,24 +2532,32 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
           <FastPressable
             style={styles.iconBtn}
             hitSlop={15}
+
             // closes the screen,
             onPress={closeAccountsScreen}
+
             // reacts when the finger goes down,
             activateOnPressIn
+
             // even at the very first touch,
             activateOnTouchStart
+
             // a name used to measure tap speed,
             latencyLabel="accounts.back"
+
             // the action should start within 50 ms,
             latencyBudgetMs={50}
+
             // no press delay.
             unstable_pressDelay={0}
           >
             {/* The arrow icon. */}
             <Ionicons name="arrow-back" size={28} color={T.text} />
           </FastPressable>
+
           {/* The title "Accounts". */}
           <Text style={styles.headerTitle}>{t('Accounts')}</Text>
+
           {/* The buttons on the right. */}
           <View style={styles.headerRight}>
             {/* Certification button (ribbon icon): opens the certification popup. */}
@@ -2158,6 +2573,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
             >
               <Ionicons name="ribbon-outline" size={24} color={T.text} />
             </FastPressable>
+
             {/* "+" button: add another account (opens the Brokers list). */}
             <FastPressable
               style={styles.iconBtn}
@@ -2171,6 +2587,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
             >
               <Ionicons name="add" size={30} color={T.text} />
             </FastPressable>
+
             {/* Three-dot button: opens the menu (change password, clear saved password, */}
             {/* delete). */}
             <FastPressable
@@ -2191,28 +2608,39 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
         {/* Nothing may be added between this line and the list: a test checks it. */}
         {showAccountsBody ? (
         <FlatList
+
           // keep taps working while the keyboard is open,
           keyboardShouldPersistTaps="always"
+
           // on iOS a scroll may cancel a touch,
           canCancelContentTouches={Platform.OS === 'ios'}
+
           // the list style,
           style={styles.content}
+
           // no scroll bar,
           showsVerticalScrollIndicator={false}
+
           // the rows: all rows while visible, only the first 2 while hidden,
           data={isScreenFocused ? otherRows : otherRows.slice(0, 2)}
+
           // the unique key of each row,
           keyExtractor={(row) => row.key}
+
           // rows drawn at first: 4 while visible, 2 while hidden,
           // Virtualize the other-accounts list: render only what fills the screen
           // plus a small buffer, then render the rest lazily as the user scrolls.
           initialNumToRender={isScreenFocused ? 4 : 2}
+
           // at most 6 more rows per step,
           maxToRenderPerBatch={6}
+
           // how much of the list (counted in screen heights) stays drawn,
           windowSize={isScreenFocused ? 9 : 3}
+
           // keep rows that are off screen attached.
           removeClippedSubviews={false}
+
           // ListHeaderComponent = what is drawn ABOVE the rows: the active card and the
           // "Other Accounts" title.
           ListHeaderComponent={(
@@ -2231,8 +2659,10 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
                 {
                   // the badge background colour,
                   backgroundColor: activeEnvironmentBadge.backgroundColor,
+
                   // a 1 pixel border only when the badge has a border colour (light theme),
                   borderBottomWidth: activeEnvironmentBadge.borderColor ? 1 : 0,
+
                   // the border colour (none in dark theme).
                   borderBottomColor: activeEnvironmentBadge.borderColor ?? 'transparent',
                 },
@@ -2241,31 +2671,40 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
               {/* The ribbon text, in the badge colour. */}
               <Text style={[styles.ribbonRightText, { color: activeEnvironmentBadge.color }]}>{activeRibbonLabel}</Text>
             </View>
+
             {/* Top: Avatar + Name + Connected badge */}
             <View style={styles.activeTopRow}>
               {/* The broker logo (or letters when there is no logo). */}
               <View style={styles.avatarWrap}>
                 <BrokerLogoAvatar
+
                   // the logo address,
                   logoUri={activeBrokerLogoUrl}
+
                   // the name used for the letters and for screen readers,
                   label={displayBrokerName}
+
                   // true when this logo failed to load before,
                   failed={activeBrokerLogoUrl ? !!brokerLogoFailed[activeBrokerLogoUrl] : false}
+
                   // called when the logo fails to load,
                   onError={handleBrokerLogoError}
+
                   // the big size,
                   variant="active"
+
                   // the styles.
                   styles={styles}
                 />
               </View>
+
               {/* The name column. */}
               <View style={styles.activeInfoCol}>
                 {/* The name and the badges, in one row. */}
                 <View style={styles.nameAndBadges}>
                   {/* The account name (one line, cut with "..." when it is too long). */}
                   <Text style={styles.activeName} numberOfLines={1}>{displayName}</Text>
+
                   {/* The badges row. */}
                   <View style={styles.badgesRow}>
                     {/* The green connected status dot, only when the user is really logged in. */}
@@ -2278,6 +2717,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
                     ) : null}
                   </View>
                 </View>
+
                 {/* The broker (company) name under the name, at most 2 lines. */}
                 <Text style={styles.activeCompany} numberOfLines={2}>{displayBrokerName}</Text>
               </View>
@@ -2288,6 +2728,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
             <View style={styles.balanceSection}>
               {/* The label. */}
               <Text style={styles.balanceLabel}>{t('Balance')}</Text>
+
               {/* The balance number, then the currency in a smaller style. */}
               <Text style={styles.balanceValue}>{displayBalance} <Text style={styles.balanceCurrency}>{displayCurrency}</Text></Text>
             </View>
@@ -2300,16 +2741,19 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
                 <Text style={styles.metricLabel}>{t('Equity')}</Text>
                 <Text style={styles.metricValue}>{displayEquity}</Text>
               </View>
+
               {/* box 2: Free Margin (money still free for new trades), */}
               <View style={styles.metricItem}>
                 <Text style={styles.metricLabel}>{t('Free Margin')}</Text>
                 <Text style={styles.metricValue}>{displayFreeMargin}</Text>
               </View>
+
               {/* box 3: Leverage, */}
               <View style={styles.metricItem}>
                 <Text style={styles.metricLabel}>{t('Leverage')}</Text>
                 <Text style={styles.metricValue}>{displayLeverage}</Text>
               </View>
+
               {/* box 4: Floating Profit/Loss: green when 0 or more, red when below 0, with "+" */}
               {/* for a profit. */}
               <View style={styles.metricItem}>
@@ -2326,11 +2770,13 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
                 <Ionicons name="key-outline" size={13} color={T.textMuted} />
                 <Text style={styles.detailChipText}>{displayLogin}</Text>
               </View>
+
               {/* the server name (server icon), */}
               <View style={styles.detailChip}>
                 <Ionicons name="server-outline" size={13} color={T.textMuted} />
                 <Text style={styles.detailChipText} numberOfLines={2}>{displayServerName}</Text>
               </View>
+
               {/* and the number of open trades (briefcase icon). */}
               <View style={styles.detailChip}>
                 <Ionicons name="briefcase-outline" size={13} color={T.textMuted} />
@@ -2350,9 +2796,11 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
                 {/* A small dot: green when the gateway is healthy, grey when not. */}
                 {/* The /api/mt5/status indicator was removed: that API does not exist (contract v3). */}
                 <View style={[styles.statusDot, { backgroundColor: health?.status === 'healthy' ? T.trading.profit : '#94A3B8' }]} />
+
                 {/* The word "Gateway". */}
                 <Text style={styles.statusText}>{t('Gateway')}</Text>
               </View>
+
               {/* The bell button: opens the trade notifications popup. */}
               <View style={styles.activeActions}>
                 <Pressable
@@ -2376,6 +2824,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
           {/* ── Other Accounts ── */}
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionLabel}>{t('Other Accounts')}</Text>
+
             {/* The number is shown only when the list is not empty. */}
             {otherRows.length > 0 && (
               <Text style={styles.sectionCount}>{otherRows.length}</Text>
@@ -2383,18 +2832,22 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
           </View>
             </>
           )}
+
           // ListEmptyComponent = what is drawn when there are no other accounts.
           ListEmptyComponent={(
             // An empty-list card with:
             <View style={styles.emptyOtherCard}>
               {/* an icon of people, */}
               <Ionicons name="people-outline" size={20} color={T.textDimmed} />
+
               {/* a title, */}
               <Text style={styles.emptyOtherTitle}>{t('No other accounts yet')}</Text>
+
               {/* a short help text, */}
               <Text style={styles.emptyOtherText}>
                 {t('Sign in to another real, demo or contest account to switch between them with one tap.')}
               </Text>
+
               {/* and an "Add account" button that opens the Brokers list (the same as "+"). */}
               <FastPressable
                 style={styles.emptyOtherButton}
@@ -2406,27 +2859,36 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
               </FastPressable>
             </View>
           )}
+
           // renderItem = draws ONE row of the other accounts list. "row" is one OtherAccountRow.
           renderItem={({ item: row }) => {
             // The account kind of this saved row.
             const environment = resolveSavedAccountEnvironmentForDisplay(row);
+
             // The badge colours for the current theme.
             const environmentBadge = resolveAccountEnvironmentBadgeTheme(
               SETTINGS_ACCOUNT_ENVIRONMENT_BADGES[environment],
               accountsThemeMode,
             );
+
             // The translated badge text.
             const ribbonLabel = t(environmentBadge.label);
+
             // The account name (translated when it is a standard word).
             const accountDisplayName = translateAccountCardName(row.name || `Account ${row.login}`, t);
+
             // True when THIS row is switching now.
             const isSwitching = connectingKey === row.key;
+
             // Live numbers (always null today).
             const live = row.liveAccount;
+
             // The numbers to show: the live ones, or the saved snapshot.
             const metrics = live ? buildSavedAccountSnapshot(live) : row.snapshot;
+
             // True when this row is opened.
             const isExpanded = expandedAccountKey === row.key;
+
             // The ribbon style with the badge colours (the same as the active card).
             const ribbonStyle = [
               styles.ribbonRight,
@@ -2436,6 +2898,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
                 borderBottomColor: environmentBadge.borderColor ?? 'transparent',
               },
             ];
+
             // The server name of this row, or "Server unavailable".
             const serverLabel = resolveAccountBrokerLabels({
               brokerId: row.brokerId,
@@ -2443,37 +2906,50 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
               directory: brokerServers,
               savedServerName: row.server,
             }).serverName || t('Server unavailable');
+
             // The texts for the opened row: balance, equity, free margin, leverage,
             // floating profit/loss and open trades. "---" when no numbers were saved.
             const balanceText = metrics ? fmt.price(metrics.balance) : '---';
             const equityText = metrics ? fmt.price(metrics.equity) : '---';
             const freeMarginText = metrics ? fmt.price(metrics.freeMargin) : '---';
             const leverageText = metrics ? `1:${metrics.leverage}` : '---';
+
             // The floating profit/loss as a number (0 when unknown).
             const floatingPnl = metrics?.floatingPnl ?? 0;
             const floatingPnlText = metrics ? `${floatingPnl >= 0 ? '+' : ''}${fmt.price(floatingPnl)}` : '---';
             const openPositionsText = metrics ? String(metrics.openPositions) : '---';
+
             // The "Switch" button of this row (it is drawn later, in the footer of the opened row).
             const switchButton = (
               <Pressable
+
                 // for screen readers it is a button,
                 accessibilityRole="button"
+
                 // its spoken name,
                 accessibilityLabel={t('Switch to this account')}
+
                 // disabled while any switch runs, and busy while this row switches,
                 accessibilityState={{ disabled: isSwitching || !!connectingKey, busy: isSwitching }}
+
                 // the button look (faded while switching),
                 style={[styles.connectButton, isSwitching && styles.connectButtonBusy]}
+
                 // when the finger goes down: start the broker health check early,
                 onPressIn={() => warmSavedAccountBroker(row)}
+
                 // when the tap is done: switch to this account,
                 onPress={() => handleConnectSavedAccount(row)}
+
                 // no tapping while any switch runs,
                 disabled={isSwitching || !!connectingKey}
+
                 // a name used to measure tap speed,
                 latencyLabel="accounts.saved.switch"
+
                 // no press delay,
                 unstable_pressDelay={0}
+
                 // a slightly bigger touch area.
                 hitSlop={6}
               >
@@ -2493,25 +2969,31 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
             // The row card. Tap it to open or close it; hold it to get the menu.
             return (
               <Pressable
+
                 // the row key,
                 key={row.key}
+
                 // the card look: the "closed" look or the "opened" look,
                 style={[
                   styles.secondaryCard,
                   !isExpanded && styles.secondaryCardCollapsed,
                   isExpanded && styles.secondaryCardExpanded,
                 ]}
+
                 // on tap:
                 onPress={() => {
                   // when opening, start the broker health check early,
                   if (!isExpanded) {
                     warmSavedAccountBroker(row);
                   }
+
                   // then open this row (or close it when it was open),
                   setExpandedAccountKey(isExpanded ? null : row.key);
                 }}
+
                 // on hold (long-press): open the menu with "Delete account",
                 onLongPress={() => openOtherAccountOptions(row)}
+
                 // hold for 400 ms to count as a long-press.
                 delayLongPress={400}
               >
@@ -2538,6 +3020,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
                         styles={styles}
                       />
                     </View>
+
                     {/* The name, and below it "login · server". */}
                     <View style={styles.secondaryInfo}>
                       <View style={styles.nameAndBadges}>
@@ -2548,6 +3031,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
                       </Text>
                     </View>
                   </View>
+
                   {/* The arrow on the right: up when the row is open, down when it is closed. */}
                   <View style={styles.secondaryActions}>
                     <Ionicons
@@ -2623,6 +3107,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
                         <View style={[styles.statusDot, { backgroundColor: health?.status === 'healthy' ? T.trading.profit : '#94A3B8' }]} />
                         <Text style={styles.statusText}>{t('Gateway')}</Text>
                       </View>
+
                       {/* The Switch button made above. */}
                       {switchButton}
                     </View>
@@ -2648,12 +3133,16 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
           <View style={styles.modalContent}>
             {/* the change-password form. */}
             <ChangePasswordSheet
+
               // the login id,
               loginId={displayLogin}
+
               // master or investor,
               type={passwordType}
+
               // close when the user cancels,
               onClose={() => setPasswordSheetVisible(false)}
+
               // on success: close the sheet and show "... password change successfully".
               onSuccess={() => {
                 setPasswordSheetVisible(false);
@@ -2683,10 +3172,12 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
           <View style={styles.tradeNotifModal}>
             {/* The title. */}
             <Text style={styles.tradeNotifTitle}>{t('Trade notifications')}</Text>
+
             {/* The explanation. */}
             <Text style={styles.tradeNotifMessage}>
               {t('Receive notifications about trading operations performed on this account. These may include information about orders, deals, deposits and withdrawals, depending on your broker\'s settings.')}
             </Text>
+
             {/* The buttons: */}
             <View style={styles.tradeNotifActions}>
               {/* "Cancel" closes the popup. */}
@@ -2697,6 +3188,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
               >
                 <Text style={styles.tradeNotifTextBtnLabel}>{t('Cancel')}</Text>
               </Pressable>
+
               {/* "Enable" / "Disable" switches notifications on or off for this account, then */}
               {/* closes the popup. */}
               <Pressable
@@ -2705,6 +3197,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
                   if (tradeNotificationKey) {
                     setTradeNotificationsEnabled(tradeNotificationKey, !tradeNotificationsEnabled);
                   }
+
                   setTradeNotificationsSheetVisible(false);
                 }}
                 hitSlop={8}
@@ -2748,16 +3241,19 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
                   <Ionicons name="close" size={20} color={T.textMuted} />
                 </Pressable>
               </View>
+
               {/* The question. */}
               <Text style={styles.deleteTitle}>
                 {deleteAccountIsCurrent ? t('Delete current account?') : t('Delete saved account?')}
               </Text>
+
               {/* What will happen. */}
               <Text style={styles.deleteMessage}>
                 {deleteAccountIsCurrent
                   ? t('This signs out the active session and clears saved credentials from this device.')
                   : t('This removes the saved account and password from this device.')}
               </Text>
+
               {/* A small card with the logo, name, login id and server of that account. */}
               <View style={styles.deleteAccountCard}>
                 <View style={styles.deleteAccountAvatar}>
@@ -2777,6 +3273,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
                   </Text>
                 </View>
               </View>
+
               {/* The two buttons: "Cancel" and the red "Delete account". */}
               <View style={styles.deleteActions}>
                 <Pressable
@@ -2832,14 +3329,19 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
 function BrokerLogoAvatar({
   // logoUri = the logo address,
   logoUri,
+
   // label = the broker or server name (for the letters and for screen readers),
   label,
+
   // failed = true when this logo failed before,
   failed,
+
   // onError = called when the logo fails to load,
   onError,
+
   // variant = "active" (big, for the active card) or "secondary" (small, for rows),
   variant,
+
   // styles = the screen styles.
   styles,
 }: {
@@ -2852,6 +3354,7 @@ function BrokerLogoAvatar({
 }) {
   // Pick the image style for the variant.
   const imageStyle = variant === 'active' ? styles.avatarImage : styles.secondaryAvatarImage;
+
   // Pick the letters style for the variant.
   const initialsStyle = variant === 'active' ? styles.avatarText : styles.secondaryAvatarText;
 
@@ -2865,16 +3368,22 @@ function BrokerLogoAvatar({
   // Otherwise show the logo image:
   return (
     <Image
+
       // keep the real colours even when the phone inverts colours,
       accessibilityIgnoresInvertColors
+
       // the name read by screen readers,
       accessibilityLabel={`${label} broker logo`}
+
       // the logo address,
       source={{ uri: logoUri }}
+
       // the size,
       style={imageStyle}
+
       // fit the whole logo inside the box,
       resizeMode="contain"
+
       // when loading fails, report it (the letters are shown from then on).
       onError={() => onError(logoUri)}
     />
@@ -2894,16 +3403,20 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
   if ((isDark && T === GDark) || (!isDark && T === GLight)) {
     // The cache key, for example "dark:24".
     const key = `${isDark ? 'dark' : 'light'}:${safeTop}`;
+
     // Already built: reuse it.
     const cached = ACCOUNTS_STYLES_CACHE.get(key);
     if (cached) {
       return cached;
     }
+
     // Not built yet: build it and keep it in the cache.
     const created = buildAccountsStyles(T, isDark, safeTop);
     ACCOUNTS_STYLES_CACHE.set(key, created);
+
     return created;
   }
+
   // Another colour set: build new styles without caching them.
   return buildAccountsStyles(T, isDark, safeTop);
 };
@@ -2912,10 +3425,13 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
 const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
   // Card background: a glass colour in dark theme, white in light theme.
   const cardBg = isDark ? T.glass2 : '#FFFFFF';
+
   // A slightly raised background for small boxes.
   const raisedBg = isDark ? T.glass1 : 'rgba(0,0,0,0.03)';
+
   // The card border colour.
   const cardBorder = isDark ? T.border : 'rgba(0,0,0,0.06)';
+
   // The divider line colour.
   const divider = isDark ? T.borderSubtle : 'rgba(0,0,0,0.05)';
 
@@ -2926,6 +3442,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     flex: 1,
     backgroundColor: T.bgRoot,
   },
+
   // The dark layer behind the popups, covering the whole screen.
   modalOverlay: {
     ...StyleSheet.absoluteFillObject,
@@ -2934,10 +3451,12 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     zIndex: 999,
     elevation: 999,
   },
+
   // The box that holds the password sheet (full width).
   modalContent: {
     width: '100%',
   },
+
   // SUCCESS POPUP: the box,
   successModal: {
     width: '85%',
@@ -2950,6 +3469,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     borderColor: T.borderMedium,
     shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.2, shadowRadius: 24, elevation: 12,
   },
+
   // the green round tick,
   successIconBox: {
     width: 64,
@@ -2960,6 +3480,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     alignItems: 'center',
     marginBottom: 16,
   },
+
   // the title,
   successTitle: {
     color: T.text,
@@ -2967,6 +3488,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     fontWeight: '700',
     marginBottom: 8,
   },
+
   // the message,
   successDesc: {
     color: T.textSub,
@@ -2975,6 +3497,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     marginBottom: 24,
     lineHeight: 20,
   },
+
   // the "OK" button,
   successBtn: {
     backgroundColor: T.accent,
@@ -2983,12 +3506,14 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     borderRadius: 12,
     alignItems: 'center',
   },
+
   // and its text.
   successBtnText: {
     color: '#fff',
     fontSize: 16,
     fontWeight: '600',
   },
+
   // DELETE POPUP: the box,
   deleteModal: {
     width: '88%',
@@ -3004,10 +3529,12 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     elevation: 16,
     overflow: 'hidden',
   },
+
   // the inner padding,
   deleteModalBody: {
     padding: 18,
   },
+
   // the header row,
   deleteHeaderRow: {
     flexDirection: 'row',
@@ -3015,6 +3542,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     justifyContent: 'space-between',
     marginBottom: 12,
   },
+
   // the left part of the header,
   deleteHeaderLeft: {
     flex: 1,
@@ -3022,6 +3550,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     flexDirection: 'row',
     alignItems: 'center',
   },
+
   // the round red bin icon,
   deleteIconWrap: {
     width: 38,
@@ -3032,6 +3561,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     alignItems: 'center',
     marginRight: 10,
   },
+
   // the small "Current account / Saved account" text,
   deleteEyebrow: {
     flexShrink: 1,
@@ -3041,6 +3571,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     letterSpacing: 0,
     textTransform: 'uppercase',
   },
+
   // the question,
   deleteTitle: {
     color: T.text,
@@ -3049,6 +3580,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     lineHeight: 24,
     marginBottom: 8,
   },
+
   // the round close (X) button,
   deleteCloseButton: {
     width: 34,
@@ -3059,6 +3591,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     backgroundColor: isDark ? raisedBg : '#F1F5F9',
     marginLeft: 10,
   },
+
   // the message,
   deleteMessage: {
     color: T.textSub,
@@ -3066,6 +3599,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     lineHeight: 19,
     marginBottom: 14,
   },
+
   // the small account card,
   deleteAccountCard: {
     flexDirection: 'row',
@@ -3077,6 +3611,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     borderColor: isDark ? cardBorder : 'rgba(15,23,42,0.08)',
     marginBottom: 10,
   },
+
   // its logo box,
   deleteAccountAvatar: {
     width: 40,
@@ -3088,11 +3623,13 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     overflow: 'hidden',
     marginRight: 12,
   },
+
   // its text column,
   deleteAccountInfo: {
     flex: 1,
     minWidth: 0,
   },
+
   // the account name,
   deleteAccountName: {
     color: T.text,
@@ -3100,17 +3637,20 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     fontWeight: '600',
     marginBottom: 3,
   },
+
   // the "login · server" line,
   deleteAccountMeta: {
     color: T.textMuted,
     fontSize: 12,
     fontWeight: '600',
   },
+
   // the buttons row,
   deleteActions: {
     flexDirection: 'row',
     gap: 10,
   },
+
   // the shared button shape,
   deleteBtn: {
     flex: 1,
@@ -3120,28 +3660,33 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   // the "Cancel" button,
   deleteBtnSecondary: {
     borderWidth: 1,
     borderColor: isDark ? cardBorder : 'rgba(15,23,42,0.16)',
     backgroundColor: isDark ? raisedBg : '#FFFFFF',
   },
+
   // its text,
   deleteBtnSecondaryText: {
     color: T.text,
     fontSize: 14,
     fontWeight: '600',
   },
+
   // the red "Delete account" button,
   deleteBtnPrimary: {
     backgroundColor: '#EF4444',
   },
+
   // and its text.
   deleteBtnPrimaryText: {
     color: '#fff',
     fontSize: 14,
     fontWeight: '600',
   },
+
   // TRADE NOTIFICATIONS POPUP: the box,
   tradeNotifModal: {
     width: '85%',
@@ -3159,6 +3704,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     shadowRadius: 24,
     elevation: 12,
   },
+
   // the title,
   tradeNotifTitle: {
     color: T.text,
@@ -3166,6 +3712,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     fontWeight: '700',
     marginBottom: 12,
   },
+
   // the message,
   tradeNotifMessage: {
     color: T.textSub,
@@ -3173,6 +3720,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     lineHeight: 20,
     marginBottom: 8,
   },
+
   // the buttons row,
   tradeNotifActions: {
     flexDirection: 'row',
@@ -3181,12 +3729,14 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     gap: 8,
     marginTop: 8,
   },
+
   // one text button,
   tradeNotifTextBtn: {
     paddingVertical: 10,
     paddingHorizontal: 14,
     borderRadius: 8,
   },
+
   // and its text.
   tradeNotifTextBtnLabel: {
     color: T.accent,
@@ -3195,6 +3745,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     letterSpacing: 0.5,
     textTransform: 'uppercase',
   },
+
   // HEADER: the top bar (it starts below the notch),
   header: {
     flexDirection: 'row',
@@ -3206,6 +3757,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     paddingBottom: 16,
     backgroundColor: T.bgRoot,
   },
+
   // the "Accounts" title,
   headerTitle: {
     color: T.text,
@@ -3214,12 +3766,14 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     flex: 1,
     marginLeft: 8,
   },
+
   // the group of buttons on the right,
   headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 16,
   },
+
   // one icon button,
   iconBtn: {
     width: 40,
@@ -3227,6 +3781,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     justifyContent: 'center',
     alignItems: 'center',
   },
+
   // the scrolling list area.
   content: {
     flex: 1,
@@ -3250,6 +3805,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     elevation: isDark ? 4 : 1,
     overflow: 'hidden',
   },
+
   // The diagonal ribbon in the top-right corner (a rotated bar),
   ribbonRight: {
     position: 'absolute',
@@ -3263,12 +3819,14 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     transform: [{ rotate: '45deg' }],
     zIndex: 10,
   },
+
   // and its text.
   ribbonRightText: {
     fontSize: 10,
     fontWeight: '600',
     letterSpacing: 0.5,
   },
+
   // NOT USED right now (left from an older design): a left ribbon and its text.
   ribbonLeft: {
     position: 'absolute',
@@ -3280,18 +3838,21 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     transform: [{ rotate: '-45deg' }],
     zIndex: 10,
   },
+
   ribbonLeftText: {
     color: '#fff',
     fontSize: 10,
     fontWeight: '600',
     letterSpacing: 0.5,
   },
+
   // The top row (logo and name),
   activeTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
     marginBottom: 10,
   },
+
   // the logo box,
   avatarWrap: {
     width: 46,
@@ -3303,22 +3864,26 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     marginRight: 12,
     overflow: 'hidden',
   },
+
   // the letters when there is no logo,
   avatarText: {
     color: T.accent,
     fontSize: 17,
     fontWeight: '700',
   },
+
   // the logo image,
   avatarImage: {
     width: 46,
     height: 46,
     borderRadius: 14,
   },
+
   // the name column,
   activeInfoCol: {
     flex: 1,
   },
+
   // the account name,
   activeName: {
     color: T.text,
@@ -3326,12 +3891,14 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     fontWeight: '600',
     letterSpacing: 0,
   },
+
   // the broker (company) name,
   activeCompany: {
     color: T.textMuted,
     fontSize: 12,
     marginTop: 2,
   },
+
   // the green connected status badge,
   connectedBadge: {
     flexDirection: 'row',
@@ -3342,6 +3909,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     paddingVertical: 5,
     borderRadius: 999,
   },
+
   // its dot,
   connectedDot: {
     width: 7,
@@ -3349,6 +3917,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     borderRadius: 4,
     backgroundColor: T.trading.profit,
   },
+
   // the row with the name and the badges,
   nameAndBadges: {
     flexDirection: 'row',
@@ -3356,12 +3925,14 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     gap: 8,
     flexWrap: 'wrap',
   },
+
   // the badges row.
   badgesRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
   },
+
   // NOT USED right now: an old "demo" badge and its text.
   demoBadgeActive: {
     backgroundColor: T.upGlow,
@@ -3369,17 +3940,20 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     paddingVertical: 4,
     borderRadius: 8,
   },
+
   demoBadgeActiveText: {
     color: T.trading.profit,
     fontSize: 12,
     fontWeight: '600',
     letterSpacing: 0,
   },
+
   // The balance block,
   // Balance hero
   balanceSection: {
     marginBottom: 8,
   },
+
   // the small label,
   balanceLabel: {
     color: T.textDimmed,
@@ -3389,6 +3963,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     letterSpacing: 0.8,
     marginBottom: 4,
   },
+
   // the big balance number (all digits have the same width),
   balanceValue: {
     color: T.text,
@@ -3413,6 +3988,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     gap: 6,
     marginBottom: 8,
   },
+
   // one box (about half of the width),
   metricItem: {
     width: '47%' as any,
@@ -3422,6 +3998,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     paddingVertical: 8,
     minHeight: 48,
   },
+
   // its label,
   metricLabel: {
     color: T.textDimmed,
@@ -3431,6 +4008,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     letterSpacing: 0.5,
     marginBottom: 3,
   },
+
   // its value.
   metricValue: {
     color: T.text,
@@ -3447,6 +4025,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     gap: 6,
     marginBottom: 8,
   },
+
   // one chip,
   detailChip: {
     maxWidth: '100%',
@@ -3458,6 +4037,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     borderRadius: 10,
     gap: 6,
   },
+
   // its text.
   detailChipText: {
     flexShrink: 1,
@@ -3480,24 +4060,28 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     alignItems: 'center',
     justifyContent: 'space-between',
   },
+
   // the status group (dot and word),
   statusRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
   },
+
   // the status dot,
   statusDot: {
     width: 6,
     height: 6,
     borderRadius: 3,
   },
+
   // the status text.
   statusText: {
     color: T.textDimmed,
     fontSize: 10,
     fontWeight: '600',
   },
+
   // NOT USED right now: a small separator line.
   statusSep: {
     width: 1,
@@ -3505,11 +4089,13 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     backgroundColor: isDark ? divider : 'rgba(0,0,0,0.08)',
     marginHorizontal: 4,
   },
+
   // The group of action buttons,
   activeActions: {
     flexDirection: 'row',
     gap: 6,
   },
+
   // one small square button (the bell).
   actionIcon: {
     width: 32,
@@ -3529,6 +4115,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     marginTop: 20,
     marginBottom: 12,
   },
+
   // the title text,
   sectionLabel: {
     color: T.textMuted,
@@ -3537,6 +4124,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     textTransform: 'uppercase',
     letterSpacing: 0.4,
   },
+
   // the count bubble.
   sectionCount: {
     color: T.textDimmed,
@@ -3565,6 +4153,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     shadowRadius: 20,
     elevation: isDark ? 0 : 4,
   },
+
   // the look of a closed row,
   secondaryCardCollapsed: {
     borderRadius: 16,
@@ -3575,6 +4164,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     shadowRadius: isDark ? 16 : 8,
     elevation: isDark ? 4 : 1,
   },
+
   // the left part (logo and text),
   secondaryLeft: {
     flexDirection: 'row',
@@ -3582,6 +4172,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     flex: 1,
     marginRight: 12,
   },
+
   // the small logo box,
   secondaryAvatar: {
     width: 38,
@@ -3593,34 +4184,40 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     marginRight: 12,
     overflow: 'hidden',
   },
+
   // the letters when there is no logo,
   secondaryAvatarText: {
     color: T.textMuted,
     fontSize: 17,
     fontWeight: '700',
   },
+
   // the small logo image,
   secondaryAvatarImage: {
     width: 38,
     height: 38,
     borderRadius: 12,
   },
+
   // the text column,
   secondaryInfo: {
     flex: 1,
   },
+
   // the arrow on the right.
   secondaryActions: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
+
   // NOT USED right now: an old name row.
   secondaryNameRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
   },
+
   // The account name of a row.
   secondaryName: {
     color: T.text,
@@ -3628,6 +4225,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     fontWeight: '600',
     flexShrink: 1,
   },
+
   // NOT USED right now: old small tags (demo, contest, read-only) and their texts.
   tagDemo: {
     backgroundColor: T.upGlow,
@@ -3635,35 +4233,41 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     paddingVertical: 1,
     borderRadius: 6,
   },
+
   tagDemoText: {
     color: T.trading.profit,
     fontSize: 10,
     fontWeight: '600',
     letterSpacing: 0,
   },
+
   tagContest: {
     backgroundColor: T.accentGlow,
     paddingHorizontal: 6,
     paddingVertical: 1,
     borderRadius: 6,
   },
+
   tagContestText: {
     color: T.accent,
     fontSize: 10,
     fontWeight: '600',
     letterSpacing: 0,
   },
+
   tagReadonly: {
     backgroundColor: isDark ? raisedBg : 'rgba(0,0,0,0.05)',
     paddingHorizontal: 6,
     paddingVertical: 1,
     borderRadius: 6,
   },
+
   tagReadonlyText: {
     color: T.textDimmed,
     fontSize: 10,
     fontWeight: '600',
   },
+
   // The "login · server" line of a row.
   secondaryMeta: {
     color: T.textDimmed,
@@ -3671,6 +4275,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     fontWeight: '500',
     marginTop: 2,
   },
+
   // NOT USED right now: old balance styles of a closed row.
   secondaryBalanceRow: {
     flexDirection: 'row',
@@ -3679,21 +4284,25 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     marginTop: 10,
     paddingLeft: 50,
   },
+
   secondaryRight: {
     alignItems: 'flex-end',
   },
+
   secondaryBalance: {
     color: T.text,
     fontSize: 15,
     fontWeight: '600',
     fontVariant: ['tabular-nums'] as any,
   },
+
   secondaryCurrency: {
     color: T.textDimmed,
     fontSize: 11,
     fontWeight: '500',
     marginTop: 1,
   },
+
   // The look of an opened row (the same corners, border and shadow as the active card).
   secondaryCardExpanded: {
     borderRadius: 16,
@@ -3704,27 +4313,32 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     shadowRadius: isDark ? 16 : 8,
     elevation: isDark ? 4 : 1,
   },
+
   // The top row of a row card.
   secondaryTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
     marginBottom: 10,
   },
+
   // NOT USED right now: old styles of the opened part (grids, labels, values, chips).
   expandedSection: {
     marginTop: 0,
   },
+
   expandedDivider: {
     height: 1,
     backgroundColor: isDark ? divider : 'rgba(0,0,0,0.04)',
     marginVertical: 6,
   },
+
   expandedGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 6,
     marginBottom: 6,
   },
+
   expandedItem: {
     width: '47%' as any,
     backgroundColor: isDark ? raisedBg : 'rgba(0,0,0,0.02)',
@@ -3732,6 +4346,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     paddingHorizontal: 10,
     paddingVertical: 6,
   },
+
   expandedLabel: {
     color: T.textDimmed,
     fontSize: 10,
@@ -3740,16 +4355,19 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     letterSpacing: 0.4,
     marginBottom: 2,
   },
+
   expandedValue: {
     color: T.text,
     fontSize: 14,
     fontWeight: '600',
     fontVariant: ['tabular-nums'] as any,
   },
+
   expandedChips: {
     flexDirection: 'row',
     gap: 8,
   },
+
   // NOT USED right now: an old corner badge and a small left ribbon.
   cornerBadge: {
     position: 'absolute',
@@ -3762,12 +4380,14 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     borderTopRightRadius: 15,
     zIndex: 10,
   },
+
   cornerBadgeText: {
     color: '#fff',
     fontSize: 10,
     fontWeight: '600',
     letterSpacing: 0,
   },
+
   ribbonLeftSmall: {
     position: 'absolute',
     top: 10,
@@ -3778,13 +4398,16 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     transform: [{ rotate: '-45deg' }],
     zIndex: 10,
   },
+
   // NOT USED right now: more old styles of the opened part.
   secondaryRightCol: {
     alignItems: 'flex-end',
   },
+
   expandedBalanceSection: {
     marginBottom: 6,
   },
+
   expandedBalanceLabel: {
     color: T.textDimmed,
     fontSize: 10,
@@ -3793,6 +4416,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     letterSpacing: 0.6,
     marginBottom: 2,
   },
+
   expandedBalanceValue: {
     color: T.text,
     fontSize: 20,
@@ -3800,21 +4424,25 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     letterSpacing: 0,
     fontVariant: ['tabular-nums'] as any,
   },
+
   expandedBalanceCurrency: {
     color: T.textDimmed,
     fontSize: 14,
     fontWeight: '600',
   },
+
   expandedFooter: {
     flexDirection: 'row',
     gap: 8,
     marginTop: 10,
   },
+
   secondaryConnectRow: {
     marginTop: 12,
     flexDirection: 'row',
     justifyContent: 'flex-end',
   },
+
   // The "Switch" button,
   connectButton: {
     minHeight: 32,
@@ -3831,10 +4459,12 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     shadowOffset: { width: 0, height: 4 },
     elevation: 3,
   },
+
   // its faded look while switching,
   connectButtonBusy: {
     opacity: 0.7,
   },
+
   // its text.
   connectButtonText: {
     color: '#FFFFFF',
@@ -3842,6 +4472,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     fontWeight: '700',
     letterSpacing: 0.3,
   },
+
   // EMPTY LIST CARD: the box,
   emptyOtherCard: {
     marginTop: 4,
@@ -3853,6 +4484,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     alignItems: 'center',
     gap: 8,
   },
+
   // the title,
   emptyOtherTitle: {
     color: T.text,
@@ -3860,6 +4492,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     fontWeight: '600',
     marginTop: 4,
   },
+
   // the help text,
   emptyOtherText: {
     color: T.textDimmed,
@@ -3868,6 +4501,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     textAlign: 'center',
     lineHeight: 17,
   },
+
   // the "Add account" button,
   emptyOtherButton: {
     marginTop: 6,
@@ -3879,6 +4513,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     gap: 6,
     backgroundColor: T.accent,
   },
+
   // its text.
   emptyOtherButtonText: {
     color: '#FFFFFF',
@@ -3886,6 +4521,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     fontWeight: '700',
     letterSpacing: 0.3,
   },
+
   // NOT USED right now: two old styles.
   savedPlaceholderText: {
     color: T.textDimmed,
@@ -3894,6 +4530,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     lineHeight: 18,
     marginTop: 2,
   },
+
   savedFooter: {
     flexDirection: 'row',
     justifyContent: 'flex-end',

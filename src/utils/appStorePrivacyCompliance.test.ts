@@ -31,11 +31,13 @@ test('demo registration requires explicit legal acceptance and opens legal docum
   // Terms checkbox must start unchecked (`false`) and never pre-checked (`true`).
   assert.match(source, /const \[termsAccepted, setTermsAccepted\] = useState\(false\)/);
   assert.doesNotMatch(source, /const \[termsAccepted, setTermsAccepted\] = useState\(true\)/);
+
   // Demo status, demo groups, and broker server queries must defer until after first paint.
   assert.match(source, /const registerDataActive = useDeferredActiveFlag\(\s*isScreenFocused && firstPaintReady,\s*REGISTER_ROUTE_DATA_DELAY_MS,\s*\)/);
   assert.match(source, /useOrrnnDemoStatus\(registerDataActive\)/);
   assert.match(source, /useOrrnnDemoGroups\(registerDataActive && isDemoServiceReady\)/);
   assert.match(source, /useBrokerServers\(registerDataActive\)/);
+
   // Submission and external legal links must be wired to Terms & Conditions and Privacy Policy URLs.
   assert.match(source, /if \(!termsAccepted\)/);
   assert.match(source, /getConfiguredTermsUrl\(\)/);
@@ -48,6 +50,7 @@ test('demo registration requires explicit legal acceptance and opens legal docum
   assert.match(source, /onPress=\{handleOpenPrivacyPolicy\}/);
   assert.doesNotMatch(source, /document: 'terms'/);
   assert.doesNotMatch(source, /document: 'privacy'/);
+
   // Register button disabled state must depend on `isLoading || !termsAccepted`.
   assert.match(source, /const demoStatusUnavailableMessage =[\s\S]*demoStatusError\?\.message/);
   assert.match(source, /const demoGroupsUnavailableMessage =[\s\S]*demoGroupsError\?\.message/);

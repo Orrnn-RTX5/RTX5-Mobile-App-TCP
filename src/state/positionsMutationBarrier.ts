@@ -26,6 +26,7 @@ export type PositionsMutationBarrierSnapshot = Readonly<{
 
 // Monotonically increasing counter bumped on structural socket events and mutation start/end.
 let generation = 0;
+
 // Count of currently active protected position mutations.
 let activeProtectedMutations = 0;
 
@@ -41,6 +42,7 @@ export const beginProtectedPositionsMutation = (): (() => void) => {
   generation += 1;
   activeProtectedMutations += 1;
   let released = false;
+
   // Return an idempotent release function that closes this mutation scope and bumps generation again.
   return () => {
     if (released) return;

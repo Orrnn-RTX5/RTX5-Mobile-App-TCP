@@ -47,10 +47,12 @@ test('quick preset math rejects missing live price, pip size, and distance', () 
     () => resolveStopTargetPresetPrice('sl', 'buy', 0, 0.1, 10),
     /positive live market price/,
   );
+
   assert.throws(
     () => resolveStopTargetPresetPrice('sl', 'buy', 100, 0, 10),
     /positive pip size/,
   );
+
   assert.throws(
     () => resolveStopTargetPresetPrice('sl', 'buy', 100, 0.1, 0),
     /positive number/,

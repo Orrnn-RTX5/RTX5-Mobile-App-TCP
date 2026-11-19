@@ -32,32 +32,43 @@
 // apiClient sends a request to the trading server. It adds the server address and the login token
 // for us.
 import { apiClient } from '../apiClient';
+
 // The function that places a market order (buy or sell right now).
 import { placeMarketOrder } from './placeMarketOrder';
+
 // The function that places a pending order (buy or sell later, at a chosen price).
 import { placePendingOrder } from './placePendingOrder';
+
 // The functions that cancel, list and change pending orders.
 import {
   // Cancels (deletes) an active pending order on the trading server.
   cancelPendingOrder,
+
   // Fetches the current list of pending orders for the active session.
   listPendingOrders,
+
   // Modifies the trigger price, limit price, SL/TP, or expiry of a pending order.
   modifyPendingOrder,
 } from './pendingOrders';
+
 // Descriptions (types) of the two shapes an order-history row can have.
 import type { AccountOrder, LoginOrder } from './types';
+
 // Order-history helpers: the page size, read one page, read all pages, clean one row, and read the
 // pending-order history.
 import {
   // Default number of rows per page (1000) for `/account/orders`.
   ACCOUNT_ORDERS_PAGE_SIZE,
+
   // Fetches a single page of `/account/orders` using `limit` and `offset`.
   fetchAccountOrdersPage,
+
   // Walks all pages of `/account/orders` and normalizes every row.
   fetchAllAccountOrders,
+
   // Normalizes any raw order-history row into the `LoginOrder` shape.
   normalizeOrderHistoryRow,
+
   // Fetches order history for a specific account login and date range.
   fetchPendingOrderHistory,
 } from './orderHistory';
@@ -66,13 +77,17 @@ import {
 export {
   // Maximum number of `/account/orders` pages to walk (50 pages).
   ACCOUNT_ORDERS_MAX_PAGES,
+
   // Default page size (1000 rows) for `/account/orders`.
   ACCOUNT_ORDERS_PAGE_SIZE,
+
   // Helper that fetches and normalizes all `/account/orders` pages.
   fetchAllAccountOrders,
+
   // Helper that normalizes a raw history row into `LoginOrder`.
   normalizeOrderHistoryRow,
 } from './orderHistory';
+
 // Pass on the type of a "read one page" function.
 export type { AccountOrdersPageFetcher } from './orderHistory';
 
@@ -80,36 +95,49 @@ export type { AccountOrdersPageFetcher } from './orderHistory';
 export type {
   // Historical order row returned by `GET /account/orders`.
   AccountOrder,
+
   // Historical order row returned by `GET /orders/{login}` and used by screens.
   LoginOrder,
+
   // Standard error response envelope from order endpoints.
   OrderErrorResponse,
+
   // Union of the six supported pending order types.
   PendingOrderType,
+
   // Input payload for placing a new pending order.
   PlacePendingOrderPayload,
+
   // Server response returned when a pending order is placed.
   PlacePendingOrderResponse,
+
   // Input payload for placing a new market order.
   PlaceOrderPayload,
+
   // Server response returned when a market order is filled.
   PlaceOrderResponse,
 } from './types';
+
 // Pass on the types used for pending orders.
 export type {
   // Input fields allowed when modifying an existing pending order.
   ModifyPendingOrderInput,
+
   // Optional idempotency, abort signal, and retry settings for pending mutations.
   PendingOrderMutationOptions,
+
   // Normalized pending order row stored in the frontend state.
   PendingOrderReadModel,
+
   // Outcome returned after modifying or cancelling a pending order.
   PendingOrderReconciliationResult,
 } from './pendingOrders';
+
 // Pass on two pending-order helper functions.
 export {
   // Validates and builds the JSON request body for `PUT /orders/pending/{ticket}`.
   buildModifyPendingOrderRequestBody,
+
   // Validates and normalizes a raw pending order DTO into `PendingOrderReadModel`.
   normalizePendingOrderDto,
 } from './pendingOrders';
@@ -134,20 +162,26 @@ export const ordersApi = {
   getOrdersByLogin: async (login: number, limit = 500): Promise<LoginOrder[]> => {
     // Ask the server for up to "limit" orders of this account.
     const response = await apiClient(`/orders/${login}?limit=${limit}`);
+
     // If the server answered with an error status...
     if (!response.ok) {
       // ...read the error details from the body. If the body is not valid JSON, use an empty
       // object...
       const errorData = await response.json().catch(() => ({}));
+
       // ...and stop by throwing an object that holds the error details and the status code.
       throw { response: { data: errorData, status: response.status } };
     }
+
     // Read the answer body as JSON.
     const json = await response.json();
+
     // The server may send the list directly...
     if (Array.isArray(json)) return json;
+
     // ...or wrapped inside a "data" field. Both forms are accepted.
     if (Array.isArray(json?.data)) return json.data;
+
     // Any other shape: return an empty list.
     return [];
   },
@@ -164,8 +198,10 @@ export const ordersApi = {
   getAccountOrders: async (
     // Maximum number of rows to fetch in this page (defaults to 1000).
     limit = ACCOUNT_ORDERS_PAGE_SIZE,
+
     // Number of rows to skip before starting this page (defaults to 0).
     offset = 0,
+
     // Delegate to `fetchAccountOrdersPage` and cast the result to `AccountOrder[]`.
   ): Promise<AccountOrder[]> => fetchAccountOrdersPage(limit, offset) as Promise<AccountOrder[]>,
 
@@ -181,12 +217,16 @@ export const ordersApi = {
   // ACTIONS 4 to 8 come straight from the other files of this folder.
   // Place a market order (buy or sell right now).
   placeMarketOrder,
+
   // Place a pending order.
   placePendingOrder,
+
   // Read the list of pending orders.
   listPendingOrders,
+
   // Change a pending order (price, Stop Loss, Take Profit, expiry).
   modifyPendingOrder,
+
   // Cancel a pending order.
   cancelPendingOrder,
 };

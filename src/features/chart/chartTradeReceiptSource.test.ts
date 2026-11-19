@@ -36,10 +36,12 @@ test('confirmed chart fills use the thin receipt inside the chart viewport', () 
     chartSource,
     /const chartTradeReceipt = resolveConfirmedTradeReceipt\(tradeFeedback\)/,
   );
+
   assert.match(
     chartSource,
     /useConfirmedTradeReceiptAutoDismiss\(tradeFeedback, handleTradeFeedbackClose\)/,
   );
+
   // The receipt stays 5 seconds. The timer only closes the receipt it was started for, and the
   // timer is cleared when the receipt changes, so a new receipt is not closed too early.
   assert.match(autoDismissSource, /CONFIRMED_TRADE_RECEIPT_VISIBLE_MS = 5_000/);
@@ -55,13 +57,16 @@ test('confirmed chart fills use the thin receipt inside the chart viewport', () 
   const receiptRendererStart = chartSource.indexOf(
     'const renderChartTradeReceiptBar = (receipt: NonNullable<typeof chartTradeReceipt>)',
   );
+
   assert.notEqual(receiptRendererStart, -1);
   const receiptMarkup = chartSource.slice(receiptRendererStart, receiptRendererStart + 3000);
+
   // The bar shows symbol, side, volume and a done mark in this order, and tapping it closes it.
   assert.match(
     receiptMarkup,
     /chartTradeReceiptSymbol[\s\S]*receipt\.symbol[\s\S]*chartTradeReceiptSide[\s\S]*sideAccessibilityLabel[\s\S]*chartTradeReceiptVolume[\s\S]*volumeLabel[\s\S]*chartTradeReceiptDone[\s\S]*done/,
   );
+
   assert.match(receiptMarkup, /onPress=\{handleTradeFeedbackClose\}/);
 
   // The normal receipt (panel closed) must be drawn inside the chart area, before the timeframe
@@ -71,6 +76,7 @@ test('confirmed chart fills use the thin receipt inside the chart viewport', () 
     '{chartTradeReceipt && !showChartTradeSheet',
     viewportStart,
   );
+
   const timeframeOverlayStart = chartSource.indexOf('<ChartTimeframePickerOverlay', receiptStart);
   assert.notEqual(viewportStart, -1);
   assert.ok(receiptStart > viewportStart);
@@ -100,10 +106,12 @@ test('confirmed chart fills use the thin receipt inside the chart viewport', () 
     receiptStyles,
     /left: 0[\s\S]*right: 0[\s\S]*bottom: 16[\s\S]*alignItems: 'center'[\s\S]*chartTradeReceiptBar:[\s\S]*width: '90%'[\s\S]*minWidth: 0[\s\S]*maxWidth: 230[\s\S]*minHeight: 40[\s\S]*flexDirection: 'row'[\s\S]*backgroundColor: isDark \? T\.glass2 : '#FFFFFF'[\s\S]*borderLeftWidth: 3[\s\S]*borderRadius: 2[\s\S]*paddingHorizontal: 10[\s\S]*elevation: 6[\s\S]*gap: 8/,
   );
+
   assert.match(
     receiptStyles,
     /chartTradeReceiptVolume:[\s\S]*minWidth: 44[\s\S]*flexGrow: 0[\s\S]*flexShrink: 0/,
   );
+
   // The old tall card look (big height, round icon, big corners) must not come back.
   assert.doesNotMatch(
     receiptStyles,
@@ -119,9 +127,11 @@ test('rapid chart trades use one uncapped MT5-style receipt row per accepted tap
   const handlerSource = readSource(
     'src/features/chart/components/ChartTradeButtonsFeature/useTradeHandler.ts',
   );
+
   const stackSource = readSource(
     'src/features/chart/components/ChartTradeReceiptStack.tsx',
   );
+
   const controllerSource = readSource(
     'src/features/chart/components/chartTradeReceiptStackController.ts',
   );
@@ -131,35 +141,42 @@ test('rapid chart trades use one uncapped MT5-style receipt row per accepted tap
     handlerSource,
     /CHART_TRADE_QUEUE_LIMIT|pendingTradeCount|TRADE-QUEUE-FULL|Trade Queue Full|tradeQueueRef|processNextQueuedTrade/,
   );
+
   // Each trade is sent at once, a "pending" event is sent first, and the result is reported as
   // confirmed or unconfirmed depending on the server proof.
   assert.match(
     handlerSource,
     /dispatchChartTradeImmediately\(\{[\s\S]*emitTradeQueueEvent\(trade, 'pending'\);[\s\S]*dispatch: dispatchAcceptedChartTrade/,
   );
+
   assert.match(
     handlerSource,
     /reportAcceptedTradeResult\([\s\S]*executionEvidence\.confirmed \? 'confirmed' : 'unconfirmed'/,
   );
+
   // The handler tracks whether it is still on screen. After it is gone it does not send more
   // events, but it still frees the saved SL/TP draft of the trade.
   assert.match(
     handlerSource,
     /const mountedRef = React\.useRef\(true\)[\s\S]*mountedRef\.current = false/,
   );
+
   assert.match(
     handlerSource,
     /onSuccess: \(data: any\) => \{[\s\S]*if \(!mountedRef\.current\) \{[\s\S]*releaseChartProtectionDraftSubmission\(acceptedTrade\.protectionDraftId\)/,
   );
+
   assert.match(
     handlerSource,
     /const emitTradeQueueEvent = React\.useCallback\([\s\S]*if \(!mountedRef\.current\) return;/,
   );
+
   // The chart creates the receipt stack controller and passes each trade event to it.
   assert.match(
     chartSource,
     /createChartTradeReceiptStackController\(\)[\s\S]*handleChartTradeQueueEvent[\s\S]*chartTradeReceiptStackController\.applyEvent\(event\)/,
   );
+
   // There are exactly three receipt stacks: one for each of the two split chart panes and one in
   // the raised layer above the SL/TP panel.
   assert.equal(
@@ -167,6 +184,7 @@ test('rapid chart trades use one uncapped MT5-style receipt row per accepted tap
     3,
     'filtered stacks must cover both divided panes plus the elevated trade-sheet portal',
   );
+
   // Find where the chart's outer vertical scroll area starts and ends.
   const chartScrollRefIndex = chartSource.indexOf('ref={chartScrollRef}');
   const outerScrollStart = chartSource.lastIndexOf('<ScrollView', chartScrollRefIndex);
@@ -174,12 +192,15 @@ test('rapid chart trades use one uncapped MT5-style receipt row per accepted tap
     '{chartTradeOverlayLayer}',
     chartScrollRefIndex,
   );
+
   const outerScrollEnd = chartSource.lastIndexOf(
     '</ScrollView>',
     chartTradeOverlayLayerIndex,
   );
+
   assert.ok(chartScrollRefIndex > outerScrollStart);
   assert.ok(chartTradeOverlayLayerIndex > outerScrollEnd);
+
   // No receipt list may be inside that scroll area. A vertical list inside a vertical scroll area
   // causes scrolling problems in React Native.
   assert.doesNotMatch(
@@ -187,12 +208,14 @@ test('rapid chart trades use one uncapped MT5-style receipt row per accepted tap
     /<ChartTradeReceiptStack/,
     'a vertical FlatList receipt stack must not mount inside the chart vertical ScrollView',
   );
+
   // The normal receipt stack sits next to the scroll area and is placed over the chart area.
   assert.match(
     chartSource.slice(outerScrollEnd, chartTradeOverlayLayerIndex),
     /chartTradeReceiptViewportStyle[\s\S]*<ChartTradeReceiptStack/,
     'the normal receipt stack must remain aligned to the chart viewport as a ScrollView sibling',
   );
+
   // The stack listens to the controller for changes, and its width follows the screen and pane
   // width.
   assert.match(stackSource, /useSyncExternalStore\([\s\S]*controller\.subscribe/);
@@ -200,44 +223,53 @@ test('rapid chart trades use one uncapped MT5-style receipt row per accepted tap
     stackSource,
     /const preferredListWidth = Math\.min\(238, Math\.max\(208, windowWidth \* 0\.54\)\);[\s\S]*Number\(paneWidth\) - 12/,
   );
+
   // Each trade remembers which chart pane sent it, and each stack only shows receipts of its pane.
   assert.match(
     handlerSource,
     /const acceptedTrade: AcceptedChartTrade = \{[\s\S]*chartWindowPaneId \? \{ chartWindowPaneId \}/,
   );
+
   assert.match(
     handlerSource,
     /chartWindowPaneId: acceptedTrade\.chartWindowPaneId/,
   );
+
   assert.match(
     stackSource,
     /selectChartTradeReceiptSnapshotForPane\(snapshot, chartWindowPaneId\)/,
   );
+
   // The main pane and the second pane each pass their own pane id and width to their stack.
   assert.match(
     chartSource,
     /chartWindowPaneId=\{chartWindows\.activePane\.id\}[\s\S]*paneWidth=\{chartTapMenuViewport\.width\}/,
   );
+
   assert.match(
     chartSource,
     /chartWindowPaneId=\{auxiliaryChartPaneViewport\.paneId\}[\s\S]*paneWidth=\{auxiliaryChartPaneViewport\.width\}/,
   );
+
   // The side label has a fixed width so rows line up.
   assert.match(
     stackSource,
     /side:\s*\{[\s\S]*?width: 36,[\s\S]*?marginLeft: 8,[\s\S]*?textAlign: 'center'/,
   );
+
   // The stack is a list keyed by the trade's queue id. A pending row shows a spinner and each row
   // can be closed by a tap.
   assert.match(stackSource, /<FlatList[\s\S]*data=\{receipts\}[\s\S]*keyExtractor=\{\(item\) => String\(item\.queueId\)\}/);
   assert.match(stackSource, /event\.status === 'pending'[\s\S]*<ActivityIndicator/);
   assert.match(stackSource, /onPress=\{\(\) => onDismiss\(event\.queueId\)\}/);
+
   // The controller adds a new row for a new trade, has a timer per row for auto-close, removes
   // rows one by one, and never cuts the list to a fixed size.
   assert.match(
     controllerSource,
     /if \(existingIndex < 0\) \{\s*return \[\.\.\.snapshot, event\];/,
   );
+
   assert.match(controllerSource, /const dismissTimers = new Map<number,/);
   assert.match(controllerSource, /removeChartTradeReceipt\(snapshot, queueId\)/);
   assert.doesNotMatch(controllerSource, /\.slice\(0\s*,/);

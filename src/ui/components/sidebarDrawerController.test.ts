@@ -47,6 +47,7 @@ test('bookkeeping waits for a paint opportunity and can be cancelled by immediat
     cancels.forEach(cancel => cancel());
     if (originalRaf) globalThis.requestAnimationFrame = originalRaf;
     else Reflect.deleteProperty(globalThis, 'requestAnimationFrame');
+
     if (originalCancelRaf) globalThis.cancelAnimationFrame = originalCancelRaf;
     else Reflect.deleteProperty(globalThis, 'cancelAnimationFrame');
   }
@@ -78,6 +79,7 @@ test('selection and reopening invalidate old header cleanup as well as drawer bo
     openSidebarDrawerImmediately();
     cancels.push(scheduleAfterSidebarOpenVisual(() => effects.push('old header cleanup')));
     frames[0](0);
+
     // A destination popup now owns the UI before the old cleanup gets a turn.
     invalidateSidebarOpenVisualWork();
     await new Promise(resolve => setTimeout(resolve, 0));

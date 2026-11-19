@@ -48,6 +48,7 @@ test('resolveQuoteTickTimestamp prefers the first valid timestamp field', () => 
 test('resolveQuoteTickTimestamp checks lastTickAt and serverTime when primary fields are absent', () => {
   // Both exist: the last-tick time wins.
   assert.equal(resolveQuoteTickTimestamp({ lastTickAt: 1713705001, serverTime: 1713705002 }), 1713705001);
+
   // Only a written server date: it is read as milliseconds.
   assert.equal(resolveQuoteTickTimestamp({ serverTime: '2024-04-21T10:30:03.000Z' }), 1713695403000);
 });
@@ -69,6 +70,7 @@ test('resolveQuoteTickTimestamp prefers explicit millisecond feed fields', () =>
       timestampMs: 1713705004567,
       timeMs: 1713705004000,
     }),
+
     // The timestamp-in-ms field is the most trusted one, so it is returned.
     1713705004567,
   );

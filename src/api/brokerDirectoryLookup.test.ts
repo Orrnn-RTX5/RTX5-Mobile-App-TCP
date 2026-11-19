@@ -18,6 +18,7 @@
 
 // Import strict assertion library from Node
 import assert from 'node:assert/strict';
+
 // Import Node's built-in test runner
 import test from 'node:test';
 
@@ -29,8 +30,10 @@ process.env.EXPO_PUBLIC_ADDITIONAL_BROKER_IDS = 'Nexa';
 // Expected full URLs for primary and secondary directory endpoints
 const primaryUrl = 'https://superadmin-prod.orrnn.com/api/v2/broker/servers';
 const additionalUrl = 'https://nexa-terminal.orrnn.com/discovery-api/api/v2/broker/servers';
+
 // Saved reference to original globalThis.fetch
 const originalFetch = globalThis.fetch;
+
 // Helper: builds a minimal valid Raw v2 broker server row for `brokerId` and `host`
 const row = (brokerId: string, host: string) => ({
   id: brokerId === 'Orrnn' ? 1 : brokerId === 'Nexa' ? 2 : 3, broker_id: brokerId, broker_name: brokerId, created_at: 1,
@@ -39,6 +42,7 @@ const row = (brokerId: string, host: string) => ({
   services_domain: host, feed_wss_url: `wss://${host}/ws/feed`,
   feed_status_https_url: `https://${host}/ws/feed/status`,
 });
+
 // Helper: wraps an array of directory rows in a 200 JSON Response
 const response = (rows: unknown[]) => new Response(JSON.stringify(rows), {
   status: 200, headers: { 'Content-Type': 'application/json' },
@@ -49,6 +53,7 @@ test.beforeEach(async () => {
   const { __clearBrokerDirectoryReadCacheForTests } = await import('./broker');
   __clearBrokerDirectoryReadCacheForTests();
 });
+
 // Restore globalThis.fetch after each test
 test.afterEach(() => { globalThis.fetch = originalFetch; });
 
@@ -61,8 +66,10 @@ test('a primary broker resolves without requesting an unavailable optional sourc
     assert.equal(new Headers(init?.headers).get('Authorization'), null);
     assert.equal(new Headers(init?.headers).get('X-Broker-ID'), null);
     if (url === additionalUrl) throw new Error('optional source timed out');
+
     return response([row('Orrnn', 'service.orrnn.com')]);
   }) as typeof globalThis.fetch;
+
   const result = await getBrokerDirectoryForBroker('Orrnn');
   assert.deepEqual(result.selectableServers.map((server) => server.broker_id), ['Orrnn']);
   assert.deepEqual(urls, [primaryUrl]);
@@ -79,8 +86,10 @@ test('an optional source already pending in the full directory does not block a 
   globalThis.fetch = (async (input) => {
     const url = String(input); urls.push(url);
     if (url === additionalUrl) { markAdditionalStarted(); return additional; }
+
     return response([row('Orrnn', 'service.orrnn.com')]);
   }) as typeof globalThis.fetch;
+
   const full = getBrokerDirectory();
   await started;
   try {
@@ -98,10 +107,12 @@ test('only an allowlisted broker absent from primary uses the additional directo
   const urls: string[] = [];
   globalThis.fetch = (async (input) => {
     const url = String(input); urls.push(url);
+
     return response(url === primaryUrl
       ? [row('Orrnn', 'service.orrnn.com')]
       : [row('Nexa', 'nexa.orrnn.com'), row('Other', 'other.orrnn.com')]);
   }) as typeof globalThis.fetch;
+
   const unsupported = await getBrokerDirectoryForBroker('Other');
   assert.deepEqual(unsupported.selectableServers.map((server) => server.broker_id), ['Orrnn']);
   assert.deepEqual(urls, [primaryUrl]);
@@ -117,6 +128,7 @@ test('primary source precedence is case-insensitive but returned broker identity
   globalThis.fetch = (async (input) => {
     urls.push(String(input)); return response([row('Nexa', 'primary-nexa.orrnn.com')]);
   }) as typeof globalThis.fetch;
+
   const result = await getBrokerDirectoryForBroker('nexa');
   assert.equal(result.selectableServers[0]?.broker_id, 'Nexa');
   assert.equal(result.selectableServers[0]?.server_url, 'https://primary-nexa.orrnn.com');
@@ -130,8 +142,10 @@ test('primary directory failure stays fail-closed and a subsequent attempt retri
   globalThis.fetch = (async (input) => {
     const url = String(input); urls.push(url);
     if (++primaryAttempts === 1) throw new Error('primary unavailable');
+
     return response([row('Orrnn', 'service.orrnn.com')]);
   }) as typeof globalThis.fetch;
+
   await assert.rejects(getBrokerDirectoryForBroker('Nexa'), /Network error/);
   const result = await getBrokerDirectoryForBroker('Orrnn');
   assert.equal(result.selectableServers[0]?.broker_id, 'Orrnn');
@@ -146,8 +160,10 @@ test('failed additional reads remain unsupported and are retried when needed', a
     if (String(input) === primaryUrl) return response([]);
     additionalAttempts += 1;
     if (additionalAttempts === 1) throw new Error('optional source timed out');
+
     return response([row('Nexa', 'nexa.orrnn.com')]);
   }) as typeof globalThis.fetch;
+
   assert.deepEqual((await getBrokerDirectoryForBroker('Nexa')).selectableServers, []);
   assert.equal((await getBrokerDirectoryForBroker('Nexa')).selectableServers[0]?.broker_id, 'Nexa');
   assert.equal(additionalAttempts, 2);
@@ -162,6 +178,7 @@ test('full directory refreshes still fetch fresh source data', async () => {
     primaryAttempts += 1;
     return response(primaryAttempts === 1 ? [row('Orrnn', 'service.orrnn.com')] : []);
   }) as typeof globalThis.fetch;
+
   assert.equal((await getBrokerDirectoryForBroker('Orrnn')).selectableServers.length, 1);
   assert.equal((await getBrokerDirectoryForBroker('Orrnn')).selectableServers.length, 1);
   assert.deepEqual((await getBrokerDirectory()).selectableServers, []);
@@ -180,6 +197,7 @@ test('full directory search starts both approved origins before either response 
     const url = String(input); urls.push(url);
     return url === primaryUrl ? primary : additional;
   }) as typeof fetch;
+
   const result = getBrokerDirectory();
   try {
     await new Promise(resolve => setImmediate(resolve));
@@ -188,6 +206,7 @@ test('full directory search starts both approved origins before either response 
     resolvePrimary(response([row('Orrnn', 'service.orrnn.com')]));
     resolveAdditional(response([row('Nexa', 'nexa.orrnn.com'), row('Unapproved', 'unapproved.orrnn.com')]));
   }
+
   assert.deepEqual((await result).selectableServers.map(server => server.broker_id), ['Orrnn', 'Nexa']);
 });
 
@@ -200,10 +219,12 @@ test('full directory fails closed as soon as primary fails without waiting for o
     if (String(input) === primaryUrl) throw new Error('primary unavailable');
     return additional;
   }) as typeof fetch;
+
   try {
     await assert.rejects(getBrokerDirectory(), /Network error/);
   } finally {
     resolveAdditional(response([row('Nexa', 'nexa.orrnn.com')]));
+
     // Let the optional cache settle so this test cannot leak into the next one.
     await new Promise(resolve => setImmediate(resolve));
   }
@@ -218,6 +239,7 @@ test('an optional failure arriving first does not prevent valid primary search r
     if (String(input) === primaryUrl) return primary;
     throw new Error('optional unavailable');
   }) as typeof fetch;
+
   const result = getBrokerDirectory();
   await new Promise(resolve => setImmediate(resolve));
   resolvePrimary(response([row('Orrnn', 'service.orrnn.com')]));

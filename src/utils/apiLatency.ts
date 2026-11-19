@@ -63,18 +63,23 @@ type TimedFetchMeta = {
 
 // Maximum number of latency samples retained in memory.
 const API_LATENCY_SAMPLE_LIMIT = 120;
+
 // Threshold (1000ms) above which a request is classified as 'warn' in dev logs.
 const API_LATENCY_WARN_MS = 1000;
+
 // Threshold (3000ms) above which a request is classified as 'slow' in dev logs.
 const API_LATENCY_SLOW_MS = 3000;
+
 // Default frontend HTTP timeout (7000ms unless overridden by `EXPO_PUBLIC_API_FETCH_TIMEOUT_MS`, minimum 1000ms).
 export const API_FETCH_TIMEOUT_MS = Math.max(
   1000,
   Number(process.env.EXPO_PUBLIC_API_FETCH_TIMEOUT_MS) || 7000,
 );
+
 // Opt-in flag to also log fast ('ok') API responses in Metro when `EXPO_PUBLIC_DEBUG_API_LATENCY === 'true'`.
 const API_LATENCY_LOG_OK_RESPONSES =
   typeof process !== 'undefined' && process.env.EXPO_PUBLIC_DEBUG_API_LATENCY === 'true';
+
 // In-memory ring buffer holding the newest latency samples first.
 let samples: ApiLatencySample[] = [];
 
@@ -154,6 +159,7 @@ export function recordApiLatency(input: ApiLatencyInput): ApiLatencySample {
     const message =
       `[API ${severity}] ${sample.method} ${sample.endpoint} ${sample.status ?? 'ERR'} ` +
       `${sample.durationMs}ms (${sample.label})`;
+
     // Cold TLS connections on mobile data routinely take 3s+ and are not
     // actionable, so a LogBox toast is reserved for requests that reached the
     // fetch timeout (a stuck request). Everything else stays in Metro logs.
@@ -188,6 +194,7 @@ const createTimeoutError = (timeoutMs: number) => {
 function createTimedFetchInit(init: RequestInit | undefined, timeoutMs: number) {
   let timeout: ReturnType<typeof setTimeout> | null = null;
   const state = { didTimeout: false };
+
   // Promise that rejects after `timeoutMs` and triggers the abort callback.
   const createTimeoutPromise = (abort: () => void) =>
     new Promise<never>((_resolve, reject) => {
@@ -245,6 +252,7 @@ export async function timedFetch(
   const method = (meta.method ?? init?.method ?? 'GET').toUpperCase();
   const endpoint = meta.endpoint ?? String(input);
   const timeoutMs = meta.timeoutMs ?? API_FETCH_TIMEOUT_MS;
+
   // timeoutMs <= 0 (or non-finite) disables the client-side abort entirely.
   // Chart candle history uses this: a slow backend must be awaited, not failed
   // with "Request timed out". The caller's own AbortSignal still cancels.
@@ -253,11 +261,13 @@ export async function timedFetch(
 
   try {
     const fetchPromise = fetch(input, timedRequest ? timedRequest.init : init);
+
     // Attach a no-op `.catch` so late rejections after `Promise.race` timeout never trigger unhandled rejection warnings.
     fetchPromise.catch(() => undefined);
     const response = timedRequest
       ? await Promise.race([fetchPromise, timedRequest.timeoutPromise])
       : await fetchPromise;
+
     // Record latency for completed HTTP responses.
     recordApiLatency({
       label: meta.label,
@@ -268,6 +278,7 @@ export async function timedFetch(
       ok: response.ok,
       durationMs: getApiLatencyNow() - startedAtMs,
     });
+
     return response;
   } catch (error) {
     // Normalize timeout aborts to our standard `Request timed out after ${timeoutMs}ms` error before recording and rethrowing.
@@ -282,10 +293,12 @@ export async function timedFetch(
       durationMs: getApiLatencyNow() - startedAtMs,
       error: resolvedError,
     });
+
     throw resolvedError;
   } finally {
     // Always clear the timeout timer and detach caller signal listeners.
     timedRequest?.cleanup();
   }
 }
+
 import { redactSensitiveString } from './securityRedaction';

@@ -30,6 +30,7 @@ export function createShakeDetector() {
         reset();
         return false;
       }
+
       if (previous && timeMs <= previousTime) return false;
       if (previous && timeMs - previousTime > MAX_SAMPLE_GAP_MS) reset();
       const prior = previous;
@@ -46,11 +47,13 @@ export function createShakeDetector() {
         impulseCount = 0;
         lastImpulse = null;
       }
+
       // Count only clear reversals, not sustained movement in one direction.
       const alignment = lastImpulse
         ? (impulse.x * lastImpulse.x + impulse.y * lastImpulse.y + impulse.z * lastImpulse.z)
           / (strength * Math.hypot(lastImpulse.x, lastImpulse.y, lastImpulse.z))
         : -1;
+
       if (alignment > -0.5) return false;
       if (!impulseCount) firstImpulseTime = timeMs;
       lastImpulse = impulse;
@@ -58,6 +61,7 @@ export function createShakeDetector() {
       impulseCount += 1;
       if (impulseCount < 3) return false;
       reset();
+
       return true;
     },
   };

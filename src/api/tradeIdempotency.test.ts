@@ -10,6 +10,7 @@
 
 // Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Import the built-in Node test runner.
 import test from 'node:test';
 
@@ -103,6 +104,7 @@ test('the no-Web-Crypto fallback also produces valid, unique v4 ids', () => {
       assert.match(createClosePositionClientOrderId('9223372036854775807'), CLIENT_ORDER_ID_PATTERN);
       assert.match(createTradeIdempotencyKey('pending-modify-42'), CLIENT_ORDER_ID_PATTERN);
     }
+
     assert.equal(ids.size, 500);
   });
 });

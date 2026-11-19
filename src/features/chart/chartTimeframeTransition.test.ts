@@ -20,16 +20,19 @@ import { createChartTimeframeTransition } from './chartTimeframeTransition';
 // them; history loading and paint confirmation wait until the test calls resolve and paint.
 function harness(timeoutMs = 10_000) {
   const frames: Array<() => void> = [];
+
   // The fake frame scheduler: queue the work and return a function that removes it again.
   const controller = createChartTimeframeTransition<string>(work => {
     frames.push(work);
     return () => { const i = frames.indexOf(work); if (i >= 0) frames.splice(i, 1); };
   }, timeoutMs);
+
   const commits: boolean[] = [];
   let resolveHistory!: (data: string) => void;
   let settlePaint!: (painted: boolean) => void;
   let prepared = 0;
   let current = true;
+
   // The fake request: no warm candles by default, loading history counts calls and waits, handing
   // history to the WebView stores the paint callback, and commits are recorded.
   const request = {
@@ -41,12 +44,14 @@ function harness(timeoutMs = 10_000) {
     },
     commit: (activated: boolean) => { commits.push(activated); },
   };
+
   // Easy handles for the tests: how many loads started, finish the load, confirm the paint, and
   // make the request out of date (as if the user left or changed account).
   return { controller, request, commits, frames, get prepared() { return prepared; },
     resolve: (data: string) => resolveHistory(data), paint: (hit: boolean) => settlePaint(hit),
     invalidate: () => { current = false; } };
 }
+
 // Helper: let pending promise steps run.
 const flush = async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); };
 
@@ -151,6 +156,7 @@ test('preparation and bridge exceptions reach normal recovery without an unhandl
       prepare: () => failure === 'fetch' ? Promise.reject(new Error('offline')) : Promise.resolve('M5 history'),
       activatePrepared: () => { throw new Error('renderer gone'); },
     });
+
     h.frames.shift()!();
     await flush();
     await flush();

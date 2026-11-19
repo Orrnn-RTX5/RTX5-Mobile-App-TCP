@@ -30,111 +30,156 @@
 
 // Import vector icon sets used to draw the bottom tab icons (Ionicons for most tabs, MaterialIcons for the candlestick chart icon).
 import { Ionicons, MaterialIcons } from '@expo/vector-icons';
+
 // Import the TypeScript prop type for a custom bottom-tab-bar button from React Navigation.
 import type { BottomTabBarButtonProps } from '@react-navigation/bottom-tabs';
+
 // Import navigation helper and parameter list types for typing our sidebar-to-tab bridge.
 import type { NavigationHelpers, ParamListBase } from '@react-navigation/native';
+
 // Import React Navigation's low-level pressable button wrapper used inside tab bars.
 import { PlatformPressable } from '@react-navigation/elements';
+
 // Import `usePathname` from Expo Router to read the current active route URL path (e.g., `/quotes`, `/chart`).
 import { usePathname } from 'expo-router';
+
 // Import core React hooks and types for memoization, callbacks, context, effects, refs, and external store subscriptions.
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react';
+
 // Import core React Native primitives for platform detection, layout boxes, styles, text, screen dimensions, and touch events.
 import { Platform, View, StyleSheet, Text, useWindowDimensions, type GestureResponderEvent } from 'react-native';
+
 // Import the safe-area hook to read device notch/home-indicator insets (top, bottom, left, right).
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
 // Import the global UI state store (manages action sheets, fullscreen chart mode, search mode, keyboard lift, etc.).
 import { useUIState } from '../../src/state/uiState';
+
 // Import the reusable bottom ActionSheet modal component.
 import { ActionSheet } from '../../src/ui/components/ActionSheet';
+
 // Import the theme priority context and current theme mode hook ('dark' | 'light').
 import { ThemeModeRenderPriorityContext, useThemeMode } from '../../src/state/themeMode';
+
 // Import the dark (`GDark`) and light (`GLight`) design token palettes.
 import { GDark, GLight } from '../../src/ui/theme/glass';
+
 // Import the translation hook `t(...)` to display localized tab titles (Quotes, Chart, Trade, History, Settings).
 import { useTranslation } from '../../src/i18n/useTranslation';
+
 // Import the helper that pre-warms frequently opened action routes in the background after mount.
 import { warmActionRoutes } from '../../src/utils/actionRouteWarmup';
+
 // Import layout constants and responsive height/padding calculators for the bottom tab bar in portrait and landscape.
 import { BOTTOM_TAB_LABEL_MAX_FONT_MULTIPLIER, resolveBottomTabBarLayout } from '../../src/ui/layout/bottomTabBar';
+
 // Import the registrar that lets the slide-out left Sidebar Drawer switch bottom tabs directly.
 import {
   // Registers a callback function that the Sidebar Drawer calls when a user taps one of the 5 main tab items.
   registerSidebarTabNavigationHandler,
+
   // TypeScript type representing a valid tab path mounted in the sidebar (e.g., '/quotes', '/chart').
   type SidebarMountedTabPath,
 } from '../../src/ui/components/sidebarDrawerController';
+
 // Import controllers to read or hide retained sidebar destinations (like Accounts, Journal, About) when routes change.
 import {
   // Function to hide any currently visible retained sidebar destination overlay.
   hideSidebarDestination,
+
   // External store controller holding the current state of the retained sidebar destination host.
   sidebarDestinationController,
 } from '../../src/ui/components/sidebarDestinationHostController';
+
 // Import helper to hide the retained Chart Settings overlay when leaving the Chart tab.
 import { hideChartSettingsHost } from '../../src/features/chart/chartSettingsHostController';
+
 // Import helper to hide nested Chart configuration overlays (Colors, Price Source, Calculator) on navigation.
 import { hideChartConfigDestination } from '../../src/features/chart/chartConfigDestinationController';
+
 // Import helper to hide retained legal/About detail screens (Privacy Policy, Contact) on navigation.
 import { hideAboutDetailDestination } from '../../src/features/settings/aboutDetailDestinationController';
+
 // Import helper to hide the retained History date-filter sheet on navigation.
 import { hideHistoryFilterHost } from '../../src/features/history/historyFilterHostController';
+
 // Import controller and hide helper for the retained Trade position action sheet (Close / Modify Position).
 import {
   // Function to close the retained Trade position action sheet when navigating away.
   hideTradePositionActionHost,
+
   // External store controller used to check if the Trade position action sheet is currently visible.
   tradePositionActionHostController,
 } from '../../src/features/trade/tradePositionActionHostController';
+
 // Import the retained host that renders the New Order / Order Ticket screen instantly when launched.
 import { OrderTicketLaunchHost } from '../../src/features/trade/OrderTicketLaunchHost';
+
 // Import the live floating P/L label component and its context provider for the "Trade" tab button.
 import { TradeTabFloatingPnl, TradeTabFloatingPnlProvider } from '../../src/features/trade/TradeTabFloatingPnl';
+
 // Import the dedicated action sheet host shown when tapping a symbol row on the Quotes screen.
 import { QuotesSymbolActionSheetHost } from '../../src/features/quotes/QuotesSymbolActionSheet';
+
 // Import the dedicated retained host for the Chart tab's symbol picker bottom sheet.
 import { ChartSymbolPickerSheetHost } from '../../src/features/chart/components/ChartSymbolPickerSheet';
+
 // Import helper to close the Chart symbol picker sheet whenever the route changes.
 import { hideChartSymbolPickerSheet } from '../../src/features/chart/chartSymbolPickerSheetController';
+
 // Import the persisted user preferences store (selected chart symbol, timeframe, login state, hydration flag).
 import { useUserPreferences } from '../../src/state/userPreferences';
+
 // Import the helper that prefetches historical candle bars for a given symbol and timeframe into React Query cache.
 import { prefetchChartSelectionHistory } from '../../src/utils/navigationPrefetch';
+
 // Import the idle-work scheduler so non-urgent prefetch tasks run only after animations and frame paints finish.
 import { scheduleIdleWork } from '../../src/utils/startupScheduler';
+
 // Import the app interaction lifecycle utility (tracks foreground state and gesture epochs).
 import { interactionLifecycle } from '../../src/utils/interactionLifecycle';
+
 // Import startup gate helpers so background network prefetching waits until initial startup rendering is complete.
 import { isStartupBackgroundWorkAllowed, subscribeStartupBackgroundWork } from '../../src/utils/startupWorkGate';
+
 // Import the portal provider and hosts for the Chart screen's inline trade sheet and trade execution feedback dialogs.
 import {
   // Renders trade execution receipts and result dialogs above the chart trade sheet.
   ChartTradeFeedbackPortalHost,
+
   // Renders the interactive Chart trade bottom sheet above the tab bar.
   ChartTradeSheetPortalHost,
+
   // Context provider that connects ChartScreen trade controls to the root portal hosts.
   ChartTradeSheetPortalProvider,
 } from '../../src/ui/navigation/ChartTradeSheetPortal';
 
 // Import our custom high-speed bottom tab navigator (`FastTabs`, aliased as `Tabs`).
 import { FastTabs as Tabs } from '../../src/ui/navigation/FastTabNavigator';
+
 // Import the gesture gate factory that prevents a single tap from firing twice (once on touch-start and once on release).
 import { createBottomTabPressGate } from '../../src/ui/navigation/bottomTabPressGate';
+
 // Import the helper and context that commit a tab switch to React Navigation using live navigator state.
 import { commitFastTabPress, FastTabPressNavigationContext } from '../../src/ui/navigation/commitFastTabPress';
+
 // Import fast-tab visual controller utilities that flip tab visibility immediately on finger down before React Navigation finishes.
 import {
   // Registers a callback that updates a tab button's active/inactive visual state via native props.
   registerFastTabSidebarChromeApplier,
+
   // Global controller tracking which tab is visually shown and its revision counter.
   fastTabVisualController,
+
   // Schedules the real React Navigation route commit right after the visual screen switch paints.
   scheduleFastTabNavigation,
+
   // Immediately shows the target tab screen on the native layer and returns a revision number.
   showFastTabVisual,
+
   // Delay in milliseconds before committing the React Navigation route after a visual tab flip.
   TAB_BAR_NAVIGATION_SETTLE_DELAY_MS,
+
   // TypeScript union type of valid tab route names ('quotes' | 'chart' | 'trade' | 'history' | 'settings').
   type FastTabRouteName,
 } from '../../src/ui/navigation/fastTabVisualController';
@@ -143,10 +188,13 @@ import {
 const icons = {
   // Double vertical arrows icon for the Quotes watchlist tab.
   quotes: 'swap-vertical-outline',
+
   // Upward trending arrow icon for the Trade positions/orders tab.
   trade: 'trending-up-outline',
+
   // Clock outline icon for the History closed-deals tab.
   history: 'time-outline',
+
   // Gear outline icon for the Settings tab.
   settings: 'settings-outline',
 } as const;
@@ -155,38 +203,52 @@ const icons = {
 const tabLabelKeys: Record<FastTabRouteName, string> = {
   // Translation key for the Quotes tab label.
   quotes: 'Quotes',
+
   // Translation key for the Chart tab label.
   chart: 'Chart',
+
   // Translation key for the Trade tab label.
   trade: 'Trade',
+
   // Translation key for the History tab label.
   history: 'History',
+
   // Translation key for the Settings tab label.
   settings: 'Settings',
 };
 
 // Wait 500ms of idle time before prefetching public chart history for logged-out users at startup.
 const PUBLIC_CHART_HISTORY_STARTUP_PREFETCH_DELAY_MS = 500;
+
 // Maximum time (1500ms) the idle scheduler can wait before running the startup chart history prefetch.
 const PUBLIC_CHART_HISTORY_STARTUP_PREFETCH_TIMEOUT_MS = 1500;
+
 // Extract the event parameter type expected by React Navigation's `onPress` tab button callback.
 type TabPressEvent = Parameters<NonNullable<BottomTabBarButtonProps['onPress']>>[0];
+
 // Extract the event parameter type expected by React Navigation's `onPressIn` tab button callback.
 type TabPressInEvent = Parameters<NonNullable<BottomTabBarButtonProps['onPressIn']>>[0];
+
 // Alias React Native's raw touch event type for `onTouchStart`.
 type TabTouchEvent = GestureResponderEvent;
+
 // Define the props accepted by our custom `FastTabBarButton` component.
 type FastTabBarButtonProps = BottomTabBarButtonProps & {
   // Unique React Navigation key identifying this specific route instance.
   routeKey: string;
+
   // Logical tab route name ('quotes', 'chart', 'trade', 'history', or 'settings').
   routeName: FastTabRouteName;
+
   // Localized text label to display on the tab button.
   label: string;
+
   // Color used for the icon and label when this tab is currently selected.
   activeColor: string;
+
   // Color used for the icon and label when this tab is not selected.
   inactiveColor: string;
+
   // Whether the icon and label should sit side-by-side (true in wide landscape) instead of stacked vertically.
   inlineLabels: boolean;
 };
@@ -195,20 +257,26 @@ type FastTabBarButtonProps = BottomTabBarButtonProps & {
 type FastTabVisualItemProps = {
   // Logical tab route name ('quotes', 'chart', 'trade', 'history', or 'settings').
   routeName: FastTabRouteName;
+
   // Localized text label for this tab.
   label: string;
+
   // Tint color when the tab is active.
   activeColor: string;
+
   // Tint color when the tab is inactive.
   inactiveColor: string;
+
   // True when rendering in wide landscape mode with icon and label on the same row.
   inlineLabels: boolean;
+
   // Whether React Navigation considers this tab selected on the current React render.
   initiallyActive: boolean;
 };
 
 // Helper function that renders the appropriate vector icon for a given tab route and tint color.
 const renderTabIcon = (routeName: FastTabRouteName, color: string) => routeName === 'chart'
+
   // Use MaterialIcons' candlestick chart icon specifically for the 'chart' tab.
   ? <MaterialIcons name="candlestick-chart" size={27} color={color} />
   : (
@@ -228,32 +296,43 @@ const renderTabIcon = (routeName: FastTabRouteName, color: string) => routeName 
 const FastTabVisualItem = memo(function FastTabVisualItem({
   // Name of the tab route this visual item belongs to.
   routeName,
+
   // Translated label string for this tab.
   label,
+
   // Color used for the active layer.
   activeColor,
+
   // Color used for the inactive layer.
   inactiveColor,
+
   // Whether to lay out the icon and text horizontally (landscape) or vertically (portrait).
   inlineLabels,
+
   // Initial active state coming from React Navigation's `aria-selected` prop.
   initiallyActive,
 }: FastTabVisualItemProps) {
   // Ref pointing to the native View holding the pre-rendered ACTIVE (highlighted) icon + label.
   const activeLayerRef = useRef<View>(null);
+
   // Ref pointing to the native View holding the pre-rendered INACTIVE (dimmed) icon + label.
   const inactiveLayerRef = useRef<View>(null);
+
   // Tracks whether this tab was most recently painted as active (true) or inactive (false) so we skip redundant native updates.
   const appliedActiveRef = useRef<boolean | null>(null);
+
   // Callback invoked by `fastTabVisualController` whenever the user taps any tab or the route changes.
   const applyVisualRoute = useCallback((visualRouteName: FastTabRouteName, force = false) => {
     // Check if the newly active visual route matches this button's route name.
     const active = visualRouteName === routeName;
+
     // A tab switch changes only the outgoing and incoming buttons. Avoid
     // sending native style updates to every unchanged icon/label pair.
     if (appliedActiveRef.current === active && !force) return;
+
     // Record the new active state so subsequent identical calls become no-ops.
     appliedActiveRef.current = active;
+
     // Instantly toggle the active layer's opacity (1 when active, 0 when inactive) directly on the native view without waiting for a React render.
     activeLayerRef.current?.setNativeProps({
       style: [
@@ -262,6 +341,7 @@ const FastTabVisualItem = memo(function FastTabVisualItem({
         { opacity: active ? 1 : 0 },
       ],
     });
+
     // Instantly toggle the inactive layer's opacity (0 when active, 1 when inactive) directly on the native view.
     inactiveLayerRef.current?.setNativeProps({
       style: [
@@ -277,6 +357,7 @@ const FastTabVisualItem = memo(function FastTabVisualItem({
     // These are the opacity values React just committed. Only restore native
     // selection if a newer optimistic tap differs from that real focus.
     appliedActiveRef.current = initiallyActive;
+
     // Register `applyVisualRoute` and return its cleanup function for unmount/re-registration.
     return registerFastTabSidebarChromeApplier(applyVisualRoute);
   }, [applyVisualRoute, initiallyActive]);
@@ -288,6 +369,7 @@ const FastTabVisualItem = memo(function FastTabVisualItem({
       <View style={styles.tabIconSlot}>
         {renderTabIcon(routeName, color)}
       </View>
+
       {/* For the 'trade' tab, render the live floating P/L component; for all other tabs, render a normal Text label. */}
       {routeName === 'trade' ? (
         // MT5 parity: with open positions the label reads the live floating
@@ -321,8 +403,10 @@ const FastTabVisualItem = memo(function FastTabVisualItem({
   // Stack both the inactive layer and the active layer on top of each other inside one container.
   const presentation = (
     <View
+
       // Prevent React Native from flattening/removing this container view in the native view hierarchy.
       collapsable={false}
+
       // Let all touch events pass straight through to the parent PlatformPressable button.
       pointerEvents="none"
       style={styles.tabVisualItemRoot}
@@ -340,6 +424,7 @@ const FastTabVisualItem = memo(function FastTabVisualItem({
       >
         {renderPresentation(inactiveColor)}
       </View>
+
       {/* Layer 2: Active (highlighted) icon and label, visible when `initiallyActive` is true. */}
       <View
         ref={activeLayerRef}
@@ -369,41 +454,58 @@ const FastTabVisualItem = memo(function FastTabVisualItem({
 const FastTabBarButton = memo(function FastTabBarButton({
   // Name of the tab route ('quotes', 'chart', 'trade', 'history', 'settings').
   routeName,
+
   // Unique React Navigation route key for dispatching navigation actions.
   routeKey,
+
   // Localized label string for accessibility and visual display.
   label,
+
   // Active tint color for the selected tab state.
   activeColor,
+
   // Inactive tint color for the unselected tab state.
   inactiveColor,
+
   // Whether to use horizontal inline labels (wide landscape) or stacked vertical labels.
   inlineLabels,
+
   // Ignore React Navigation's default children because we render `FastTabVisualItem` instead.
   children: _children,
+
   // Standard `onPress` callback passed by React Navigation.
   onPress,
+
   // Standard `onPressIn` callback passed by React Navigation.
   onPressIn,
+
   // Standard `onPressOut` callback passed by React Navigation.
   onPressOut,
+
   // Remaining accessibility and layout props passed by React Navigation's BottomTabBar.
   ...props
 }: FastTabBarButtonProps) {
   // Read the live tab navigation dispatcher from our custom context.
   const navigation = useContext(FastTabPressNavigationContext);
+
   // Keep a mutable ref to the latest navigation helper so delayed callbacks always read current state.
   const navigationRef = useRef(navigation);
+
   // Update the navigation ref on every render.
   navigationRef.current = navigation;
+
   // Create a per-button gesture gate that ensures one finger tap triggers tab activation only once.
   const pressGateRef = useRef(createBottomTabPressGate(interactionLifecycle.getEpoch));
+
   // Keep a mutable ref to the button's `disabled` prop for synchronous checks inside touch handlers.
   const disabledRef = useRef(props.disabled);
+
   // Sync the latest `disabled` flag on every render.
   disabledRef.current = props.disabled;
+
   // Store the latest `onPress`, `onPressIn`, and `onPressOut` callbacks in a ref so `runTabPress` stays referentially stable.
   const pressCallbacksRef = useRef({ onPress, onPressIn, onPressOut });
+
   // Update the callback ref on every render.
   pressCallbacksRef.current = { onPress, onPressIn, onPressOut };
 
@@ -411,17 +513,22 @@ const FastTabBarButton = memo(function FastTabBarButton({
   const runTabPress = useCallback((event: TabPressEvent) => {
     // Ignore touches if the button is disabled or the app is not actively in the foreground.
     if (disabledRef.current || !interactionLifecycle.isForeground()) return;
+
     // Step 1: show the already-mounted screen immediately via native styles and get a revision token.
     const visualRevision = showFastTabVisual(routeName);
+
     // Close any open global ActionSheet right away when switching tabs.
     useUIState.getState().hideActionSheet();
+
     // Persist the synthetic touch event if needed so it remains valid inside the scheduled callback.
     (event as TabPressEvent & { persist?: () => void }).persist?.();
+
     // Define Step 2: commit the real route change to React Navigation after the visual frame has painted.
     const commitNavigation = () => {
       // A render between touch-down and this commit may change navigation
       // ownership. Read the latest callbacks and live focus at execution time.
       const callbacks = pressCallbacksRef.current;
+
       // Prefer committing through `commitFastTabPress` using live navigator state when available.
       if (navigationRef.current) {
         if (!commitFastTabPress(navigationRef.current, { name: routeName, key: routeKey }, visualRevision)) return;
@@ -429,6 +536,7 @@ const FastTabBarButton = memo(function FastTabBarButton({
         // Fallback to React Navigation's default `onPress` handler if context is unavailable.
         callbacks.onPress?.(event);
       }
+
       // If the user switched to the Chart tab, schedule an idle prefetch of the selected symbol's candle history.
       if (routeName === 'chart') {
         // Route/focus adoption gets the next frame before optional cache or
@@ -436,8 +544,10 @@ const FastTabBarButton = memo(function FastTabBarButton({
         scheduleIdleWork(() => {
           // Abort if the user tapped another tab in the meantime (revision changed).
           if (visualRevision !== null && fastTabVisualController.getSnapshot().revision !== visualRevision) return;
+
           // Read the currently selected chart symbol and timeframe from user preferences.
           const preferences = useUserPreferences.getState();
+
           // Trigger a background prefetch of the chart's historical candles.
           void prefetchChartSelectionHistory(
             preferences.chartSymbol,
@@ -446,6 +556,7 @@ const FastTabBarButton = memo(function FastTabBarButton({
         }, { timeoutMs: 500 });
       }
     };
+
     // If Step 1 produced a visual revision, wait for the visual frame to settle before committing the React Navigation route; otherwise commit immediately.
     if (visualRevision !== null) {
       // A bottom-menu tap has no drawer animation to wait for.
@@ -460,6 +571,7 @@ const FastTabBarButton = memo(function FastTabBarButton({
   const handleTouchStart = useCallback((event: TabTouchEvent) => {
     // Reset the press gate at the start of a new finger gesture.
     pressGateRef.current.beginGesture();
+
     // Native tab-bar buttons cannot scroll. Reveal on the raw touch event,
     // before Pressability/responder negotiation or finger release.
     if (Platform.OS !== 'web' && pressCallbacksRef.current.onPress && pressGateRef.current.claimPressIn()) {
@@ -471,6 +583,7 @@ const FastTabBarButton = memo(function FastTabBarButton({
   const handlePressIn = useCallback((event: TabPressInEvent) => {
     // Forward the press-in event to any upstream listener provided by React Navigation.
     pressCallbacksRef.current.onPressIn?.(event);
+
     // Native responder grant can deliver press-in before touch-start. Let the
     // raw touch handler own activation so that order cannot dispatch twice.
     // Web clicks stay with PlatformPressable's link/modifier-key handling.
@@ -492,6 +605,7 @@ const FastTabBarButton = memo(function FastTabBarButton({
   return (
     <PlatformPressable
       {...props}
+
       // FIX: Remove the circular glass/ripple press effect when tapping across
       // the bottom menubar (Quotes, Chart, Trade, History, Settings).
       // React Navigation's BottomTabItem passes `android_ripple: { borderless: true }`
@@ -527,31 +641,42 @@ const FastTabBarButton = memo(function FastTabBarButton({
 const GlobalActionSheetHost = memo(function GlobalActionSheetHost() {
   // Read the currently open global action sheet configuration (or null if closed).
   const actionSheet = useUIState((s) => s.actionSheet);
+
   // Read the numeric revision counter that increments every time an action sheet opens.
   const openRevision = useUIState((s) => s.actionSheetOpenRevision);
+
   // Read any preloaded global action sheet configuration kept warm in memory before opening.
   const preloadConfig = useUIState((s) => s.preloadedActionSheet);
+
   // Read the map of route-scoped action sheets (keyed by scope name).
   const scopedActionSheets = useUIState((s) => s.scopedActionSheets);
+
   // Read the map of preloaded route-scoped action sheets kept warm for instant opening.
   const preloadedScopedActionSheets = useUIState((s) => s.preloadedScopedActionSheets);
+
   // Read the currently active action sheet scope name (if a scoped sheet is active).
   const actionSheetScope = useUIState((s) => s.actionSheetScope);
+
   // Read the store action that closes the global action sheet.
   const hideActionSheet = useUIState((s) => s.hideActionSheet);
+
   // Read the store action that closes a specific scoped action sheet.
   const hideScopedActionSheet = useUIState((s) => s.hideScopedActionSheet);
 
   // Resolve the active scoped action sheet for the current scope, or null when no scope is set.
   const scopedActionSheet = actionSheetScope ? scopedActionSheets[actionSheetScope] : null;
+
   // Resolve the preloaded config for the current scope, or fall back to the first available preloaded scoped config.
   const scopedPreloadConfig = actionSheetScope
     ? preloadedScopedActionSheets[actionSheetScope]
     : Object.values(preloadedScopedActionSheets).find(Boolean) ?? null;
+
   // Pick whichever configuration should currently drive the ActionSheet UI (live global -> live scoped -> preloaded scoped -> preloaded global).
   const activeConfig = actionSheet || scopedActionSheet || scopedPreloadConfig || preloadConfig;
+
   // The modal is visible on screen if either a global or a scoped action sheet is actively open.
   const visible = actionSheet !== null || scopedActionSheet !== null;
+
   // Stable callback to dismiss whichever action sheet is currently open.
   const handleClose = useCallback(() => {
     // If a global action sheet is open, close it and stop.
@@ -559,11 +684,13 @@ const GlobalActionSheetHost = memo(function GlobalActionSheetHost() {
       hideActionSheet();
       return;
     }
+
     // If a scoped action sheet is open, close that specific scope and stop.
     if (actionSheetScope) {
       hideScopedActionSheet(actionSheetScope);
       return;
     }
+
     // Fallback: ensure global action sheet state is cleared.
     hideActionSheet();
   }, [actionSheet, actionSheetScope, hideActionSheet, hideScopedActionSheet]);
@@ -608,14 +735,19 @@ const GlobalActionSheetHost = memo(function GlobalActionSheetHost() {
 const AnonymousChartHistoryStartupPrefetch = memo(function AnonymousChartHistoryStartupPrefetch() {
   // Subscribe to the startup work gate so we only prefetch once critical startup rendering is finished.
   const backgroundWorkAllowed = useSyncExternalStore(subscribeStartupBackgroundWork, isStartupBackgroundWorkAllowed, isStartupBackgroundWorkAllowed);
+
   // Check whether persisted user preferences have finished loading from storage.
   const hasHydrated = useUserPreferences((state) => state.hasHydrated);
+
   // Check whether the user is currently logged into a trading account.
   const isLoggedIn = useUserPreferences((state) => state.isLoggedIn);
+
   // Read the user's currently selected chart symbol (e.g., 'EURUSD').
   const chartSymbol = useUserPreferences((state) => state.chartSymbol);
+
   // Read the user's currently selected chart timeframe (e.g., 'M15', 'H1').
   const chartTimeframe = useUserPreferences((state) => state.chartTimeframe);
+
   // Remember which `SYMBOL:TIMEFRAME` pair was already prefetched so we do not dispatch duplicate requests.
   const dispatchedKeyRef = useRef('');
 
@@ -623,9 +755,11 @@ const AnonymousChartHistoryStartupPrefetch = memo(function AnonymousChartHistory
   useEffect(() => {
     // Wait until the startup gate allows background work.
     if (!backgroundWorkAllowed) return;
+
     // Normalize the symbol and timeframe to clean uppercase strings.
     const normalizedSymbol = chartSymbol.trim().toUpperCase();
     const normalizedTimeframe = chartTimeframe.trim().toUpperCase();
+
     // Skip this anonymous prefetch if the user is logged in, preferences haven't hydrated yet, or symbol/timeframe is blank.
     if (isLoggedIn || !hasHydrated || !normalizedSymbol || !normalizedTimeframe) {
       return undefined;
@@ -633,6 +767,7 @@ const AnonymousChartHistoryStartupPrefetch = memo(function AnonymousChartHistory
 
     // Build a unique key combining the normalized symbol and timeframe.
     const prefetchKey = `${normalizedSymbol}:${normalizedTimeframe}`;
+
     // If we already dispatched a prefetch for this exact symbol + timeframe, do nothing.
     if (dispatchedKeyRef.current === prefetchKey) {
       return undefined;
@@ -644,12 +779,14 @@ const AnonymousChartHistoryStartupPrefetch = memo(function AnonymousChartHistory
         // Mark the key only when work really starts. If an intervening state
         // change cancels the idle callback, the next effect can reschedule it.
         dispatchedKeyRef.current = prefetchKey;
+
         // Prefetch historical candle bars for the selected symbol and timeframe into React Query cache.
         void prefetchChartSelectionHistory(normalizedSymbol, normalizedTimeframe);
       },
       {
         // Wait 500ms before starting idle work so initial UI interactions stay completely smooth.
         delayMs: PUBLIC_CHART_HISTORY_STARTUP_PREFETCH_DELAY_MS,
+
         // Ensure the callback runs within 1500ms even if the main thread stays busy.
         timeoutMs: PUBLIC_CHART_HISTORY_STARTUP_PREFETCH_TIMEOUT_MS,
       },
@@ -664,6 +801,7 @@ const AnonymousChartHistoryStartupPrefetch = memo(function AnonymousChartHistory
 function SidebarTabNavigationRegistrar({
   // Child elements (the tab screens and bottom tab bar) rendered inside the navigator layout.
   children,
+
   // React Navigation helper object for the bottom-tabs navigator.
   navigation,
 }: {
@@ -689,8 +827,10 @@ function SidebarTabNavigationRegistrar({
 export default function TabsLayout() {
   // Read the current URL pathname from Expo Router (e.g., `/quotes`, `/chart`, `/trade`).
   const pathname = usePathname();
+
   // Store the previous pathname in a ref so we can detect when the route actually changes.
   const previousPathRef = useRef(pathname);
+
   // Check whether the user is currently on the Chart tab (`/chart`).
   const isChartTab = pathname === '/chart' || pathname.startsWith('/chart');
 
@@ -700,6 +840,7 @@ export default function TabsLayout() {
     if (previousPathRef.current !== pathname) {
       // Read the current state of the retained sidebar destination host.
       const hostedDestination = sidebarDestinationController.getSnapshot();
+
       // Check if we are in the middle of restoring the retained Accounts screen when backing out of the Broker flow.
       const isRestoringAccountsFromBrokerFlow =
         hostedDestination.activeDestination === 'accounts'
@@ -716,21 +857,28 @@ export default function TabsLayout() {
       if (!isRestoringAccountsFromBrokerFlow) {
         hideSidebarDestination();
       }
+
       // Chart Preferences is a retained overlay (no route push). Clear it when
       // the user leaves the chart tab / navigates elsewhere so it never sticks.
       hideChartConfigDestination();
       hideChartSettingsHost();
+
       // The symbol picker is also retained outside ChartScreen; close its host
       // on navigation so hidden native pixels cannot reappear on another tab.
       hideChartSymbolPickerSheet();
+
       // Close any retained About sub-screen (Privacy Policy, Contact, Account Deletion).
       hideAboutDetailDestination();
+
       // Close the retained History date-range filter overlay if open.
       hideHistoryFilterHost();
+
       // Close the retained Trade position action overlay (Close / Modify Position) if open.
       hideTradePositionActionHost();
+
       // Read a synchronous snapshot of the global UI state to check if any ActionSheet is open.
       const uiState = useUIState.getState();
+
       // Check whether a route-scoped ActionSheet is currently visible.
       const visibleScopedActionSheet = uiState.actionSheetScope
         ? uiState.scopedActionSheets[uiState.actionSheetScope] !== null
@@ -741,6 +889,7 @@ export default function TabsLayout() {
         useUIState.getState().hideActionSheet();
       }
     }
+
     // Update `previousPathRef` to the new pathname for the next comparison.
     previousPathRef.current = pathname;
   }, [pathname]);
@@ -763,30 +912,41 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
 }) {
   // Read whether the Chart screen is currently in fullscreen mode (which hides the bottom tab bar).
   const isChartFullscreen = useUIState((s) => s.isChartFullscreen);
+
   // Read whether a search bar is currently active (which also hides the bottom tab bar).
   const isSearchActive = useUIState((s) => s.isSearchActive);
+
   // Read whether an inline numeric/text input inside the Chart is active.
   const isChartInlineInputActive = useUIState((s) => s.isChartInlineInputActive);
+
   // Read how many pixels the Chart tab bar should lift upward when an inline keyboard is open.
   const chartTabBarKeyboardLift = useUIState((s) => s.chartTabBarKeyboardLift);
+
   // Subscribe to the Trade position action host state so we can conceal the tab bar while closing/modifying a trade.
   const tradePositionActionSnapshot = useSyncExternalStore(
     tradePositionActionHostController.subscribe,
     tradePositionActionHostController.getSnapshot,
     tradePositionActionHostController.getSnapshot,
   );
+
   // Read the current theme mode ('dark' or 'light').
   const themeMode = useThemeMode();
+
   // Boolean shorthand for dark mode.
   const isDark = themeMode === 'dark';
+
   // Select the light (`GLight`) or dark (`GDark`) theme token palette.
   const T = themeMode === 'light' ? GLight : GDark;
+
   // Get the translation function `t` for localizing tab labels.
   const { t } = useTranslation();
+
   // Read device safe-area insets (notch, status bar, home indicator, landscape side insets).
   const insets = useSafeAreaInsets();
+
   // Read current window width, height, and accessibility font scale.
   const { width, height, fontScale } = useWindowDimensions();
+
   // Memoized layout wrapper callback that registers the Sidebar Drawer tab navigation bridge.
   const renderTabsLayout = useCallback(({
     children,
@@ -802,13 +962,16 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
 
   // Determine whether the device is currently held in landscape orientation.
   const isLandscape = width > height;
+
   // Hide the bottom tab bar completely when Chart is fullscreen, Chart inline input is focused, or search is active.
   const shouldHideMenu =
     (isChartFullscreen && isChartTab) ||
     (isChartTab && isChartInlineInputActive) ||
     isSearchActive;
+
   // Temporarily slide/hide the tab bar when the Trade Position Action overlay is visible.
   const shouldConcealMenuForTradeAction = tradePositionActionSnapshot.visible;
+
   // Lift the bottom tab bar above the keyboard on the Chart tab when `chartTabBarKeyboardLift` is positive.
   const shouldLiftChartTabBar =
     isChartTab &&
@@ -823,8 +986,10 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
     viewportHeight: height,
     fontScale,
   });
+
   // Extract the computed total height of the bottom tab bar.
   const tabBarHeight = tabBarLayout.height;
+
   // Extract top padding, bottom padding, and inline-label mode from the layout result.
   const { paddingTop, paddingBottom, useInlineLabels } = tabBarLayout;
 
@@ -833,9 +998,11 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
     () => ({
       // Dark background in dark mode, pure white background in light mode.
       backgroundColor: isDark ? T.bg : '#ffffff',
+
       // Subtle 1px top border separating the tab bar from screen content.
       borderTopColor: isDark ? T.borderSubtle : 'rgba(0,0,0,0.05)',
       borderTopWidth: 1,
+
       // Apply the calculated height and vertical/horizontal safe-area paddings.
       height: tabBarHeight,
       paddingTop,
@@ -845,8 +1012,10 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
     }),
     [T.bg, T.borderSubtle, insets.left, insets.right, isDark, paddingBottom, paddingTop, tabBarHeight],
   );
+
   // Choose the muted color for unselected tab icons and labels.
   const inactiveTabColor = isDark ? T.textMuted : T.textDimmed;
+
   // Use the primary trading blue color (`T.trading.buy.primary`) for the active tab icon and label.
   const bottomTabActiveColor = T.trading.buy.primary;
 
@@ -856,18 +1025,24 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
   // Render the custom `FastTabs` (`Tabs`) navigator and its 5 tab screens.
   return (
     <Tabs
+
       // Wrap the navigator body in `SidebarTabNavigationRegistrar` so the left drawer can switch tabs.
       layout={renderTabsLayout}
+
       // Pressing hardware Back on a non-initial tab returns to the first route (`quotes`).
       backBehavior='firstRoute'
+
       // Keep all 5 tab screens attached in memory so switching between them is instant.
       detachInactiveScreens={false}
+
       // Pass explicit safe-area insets down to the navigator.
       safeAreaInsets={{ left: insets.left, right: insets.right, top: insets.top, bottom: insets.bottom }}
+
       // Configure per-screen options for the bottom tab bar.
       screenOptions={({ route }) => ({
         // Each tab screen renders its own custom top header, so hide React Navigation's default header.
         headerShown: false,
+
         // Compute the dynamic style array for the bottom tab bar based on fullscreen, trade action, and keyboard lift states.
         tabBarStyle: shouldHideMenu
           ? { display: 'none' }
@@ -884,17 +1059,22 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
               bottom: chartTabBarKeyboardLift + Math.max(insets.bottom, 0),
             },
           ],
+
         // Pass active and inactive tint colors.
         tabBarActiveTintColor: bottomTabActiveColor,
         tabBarInactiveTintColor: inactiveTabColor,
+
         // Disable React Navigation's built-in icon and label rendering because `FastTabBarButton` renders `FastTabVisualItem` directly.
         tabBarIcon: () => null,
         tabBarLabel: () => null,
+
         // Keep tab item backgrounds transparent.
         tabBarActiveBackgroundColor: 'transparent',
         tabBarItemStyle: { backgroundColor: 'transparent' },
+
         // Automatically hide the tab bar when the keyboard opens on non-Chart tabs (Chart manages its own keyboard lift).
         tabBarHideOnKeyboard: !isChartTab,
+
         // Render our custom zero-latency `FastTabBarButton` for every tab item.
         tabBarButton: (props) => (
           <FastTabBarButton
@@ -907,12 +1087,14 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
             inlineLabels={useInlineLabels}
           />
         ),
+
         // Mount all tab screens eagerly (`lazy: false`) so the first tap to any tab never lags.
         lazy: false,
       })}
     >
       {/* Tab 1: Quotes watchlist screen (`/quotes`). */}
       <Tabs.Screen name='quotes' options={{ title: t('Quotes') }} />
+
       {/* Tab 2: Interactive Candlestick Chart screen (`/chart`), explicitly non-lazy. */}
       <Tabs.Screen
         name='chart'
@@ -921,10 +1103,13 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
           lazy: false,
         }}
       />
+
       {/* Tab 3: Live Trade positions and orders screen (`/trade`). */}
       <Tabs.Screen name='trade' options={{ title: t('Trade') }} />
+
       {/* Tab 4: Closed deals and orders History screen (`/history`). */}
       <Tabs.Screen name='history' options={{ title: t('History') }} />
+
       {/* Tab 5: Account management and app Settings screen (`/settings`). */}
       <Tabs.Screen name='settings' options={{ title: t('Settings') }} />
     </Tabs>
@@ -947,22 +1132,29 @@ const TabsLayoutInner = memo(function TabsLayoutInner({
       <ChartTradeSheetPortalProvider>
         {/* Headless helper that prefetches initial chart candles for logged-out users during idle time. */}
         <AnonymousChartHistoryStartupPrefetch />
+
         {/* Give `ThemedTabsChrome` immediate theme render priority so the visible tab bar updates right away on theme toggle. */}
         <ThemeModeRenderPriorityContext.Provider value="immediate">
           <ThemedTabsChrome isChartTab={isChartTab} />
         </ThemeModeRenderPriorityContext.Provider>
+
         {/* Give background retained overlay hosts deferred ('retained') theme priority so they don't block theme switches. */}
         <ThemeModeRenderPriorityContext.Provider value="retained">
           {/* Portal host that renders the Chart quick-trade bottom sheet above the tab bar. */}
           <ChartTradeSheetPortalHost />
+
           {/* Trade receipts / result dialogs stack above the sheet entry. */}
           <ChartTradeFeedbackPortalHost />
+
           {/* Pre-mounted host for instant opening of the New Order / Order Ticket screen. */}
           <OrderTicketLaunchHost />
+
           {/* Pre-mounted host for global and scoped bottom ActionSheets. */}
           <GlobalActionSheetHost />
+
           {/* Pre-mounted host for the Quotes screen symbol action sheet (New Order, Chart, Properties, etc.). */}
           <QuotesSymbolActionSheetHost />
+
           {/* Keep the chart picker pre-mounted beside global hosts. Its dedicated
               layer can reveal on the first native frame without competing with
               a shared ActionSheet already used by another destination. */}
@@ -977,6 +1169,7 @@ const TabsLayoutInner = memo(function TabsLayoutInner({
 const styles = StyleSheet.create({
   // Full-screen flex container that allows children to shrink below their intrinsic minimum size if needed.
   root: { flex: 1, minHeight: 0, minWidth: 0 },
+
   // Outer wrapper for each tab button's visual content, ensuring at least a 44pt accessible touch target height.
   tabVisualItemRoot: {
     alignSelf: 'stretch',
@@ -984,6 +1177,7 @@ const styles = StyleSheet.create({
     minHeight: 44,
     minWidth: 0,
   },
+
   // Absolute-fill layer used by both the active and inactive icon+label pairs in portrait mode (stacked vertically).
   tabVisualItemLayer: {
     ...StyleSheet.absoluteFillObject,
@@ -991,6 +1185,7 @@ const styles = StyleSheet.create({
     flexDirection: 'column',
     justifyContent: 'flex-start',
   },
+
   // Additional style applied in wide landscape mode to place the icon and label side-by-side horizontally.
   tabVisualItemLayerLandscape: {
     flexDirection: 'row',
@@ -998,6 +1193,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
     gap: 4,
   },
+
   // Fixed-size box that centers each tab's vector icon.
   tabIconSlot: {
     alignItems: 'center',
@@ -1005,6 +1201,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     width: 31,
   },
+
   // Base typography and alignment for the tab label text in portrait mode.
   tabLabel: {
     alignSelf: 'stretch',
@@ -1016,6 +1213,7 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     textAlign: 'center',
   },
+
   // Modifier style for the tab label text when rendered inline in wide landscape mode.
   tabLabelLandscape: {
     alignSelf: 'center',
@@ -1027,6 +1225,7 @@ const styles = StyleSheet.create({
 
 // Pre-allocated style array for `TradeTabFloatingPnl` in portrait orientation (avoids creating a new array on every render).
 const TAB_LABEL_STYLE_PORTRAIT = [styles.tabLabel];
+
 // Pre-allocated style array for `TradeTabFloatingPnl` in wide landscape orientation.
 const TAB_LABEL_STYLE_LANDSCAPE = [
   styles.tabLabel,

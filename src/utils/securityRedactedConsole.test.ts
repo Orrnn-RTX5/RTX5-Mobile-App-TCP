@@ -21,6 +21,7 @@
 
 // Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Import the built-in Node test runner function.
 import test from 'node:test';
 
@@ -33,6 +34,7 @@ test('global console defense redacts every method, avoids Expo overlays, and ins
   const calls: Record<string, unknown[][]> = {
     debug: [], error: [], info: [], log: [], warn: [],
   };
+
   const target = {
     debug: (...args: unknown[]) => calls.debug.push(args),
     error: (...args: unknown[]) => calls.error.push(args),
@@ -44,6 +46,7 @@ test('global console defense redacts every method, avoids Expo overlays, and ins
   // Call `installSecurityRedactedConsole` twice to verify the WeakSet guard prevents double-wrapping.
   installSecurityRedactedConsole(target);
   installSecurityRedactedConsole(target);
+
   // Emit a simulated error and warning containing Bearer and refresh tokens.
   target.error('Authorization: Bearer secret-access', { token: 'secret-feed' });
   target.warn('refresh token=secret-refresh');
@@ -54,6 +57,7 @@ test('global console defense redacts every method, avoids Expo overlays, and ins
   assert.equal(calls.log.length, 2);
   assert.equal(calls.log[0]?.[0], '[console.error]');
   assert.equal(calls.log[1]?.[0], '[console.warn]');
+
   // Verify no secret strings survived in the logged output.
   const serialized = JSON.stringify(calls.log);
   assert.doesNotMatch(serialized, /secret-access|secret-feed/);

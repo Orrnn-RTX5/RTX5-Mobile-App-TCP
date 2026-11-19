@@ -15,5 +15,6 @@
 
 // Import the ChartOpenOrderModeScreen UI component from the chart features folder.
 import { ChartOpenOrderModeScreen } from '../../src/features/chart/ChartOpenOrderModeScreen';
+
 // Export ChartOpenOrderModeScreen as the default route component so Expo Router displays it at "/chart/open-order-mode".
 export default ChartOpenOrderModeScreen;

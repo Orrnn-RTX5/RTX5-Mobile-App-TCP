@@ -16,6 +16,7 @@ import {
 } from '../../config/brokerSltpCapabilities';
 
 export type { BrokerSltpCapabilities } from '../../config/brokerSltpCapabilities';
+
 export {
   BROKER_SLTP_CAPABILITIES,
   CANONICAL_SLTP_BROKER_IDS,
@@ -28,6 +29,7 @@ export {
 
 export type TradeBackendCapabilities = Readonly<{
   pendingOrderPreview: boolean;
+
   /** Backend pending-order placement, separate from editing a local draft. */
   pendingOrders: boolean;
   sltp: BrokerSltpCapabilities;
@@ -36,6 +38,7 @@ export type TradeBackendCapabilities = Readonly<{
 export type TradeBackendCapabilityEnvironment = Readonly<{
   /** Legacy build flag; ignored while pending orders support previews only. */
   EXPO_PUBLIC_PENDING_ORDERS_API_READY?: string;
+
   /**
    * Retained only so an older build environment remains type-compatible.
    * Runtime SL/TP activation from a public environment variable is
@@ -127,6 +130,7 @@ export const getActiveSltpUnavailableMessage = (): string =>
 
 /** @deprecated Prefer SLTP_UNAVAILABLE_TITLE. */
 export const SLTP_COMING_SOON_TITLE = SLTP_UNAVAILABLE_TITLE;
+
 /** @deprecated Prefer getActiveSltpUnavailableMessage(). */
 export const SLTP_COMING_SOON_MESSAGE =
   getSltpUnavailableMessage(null);

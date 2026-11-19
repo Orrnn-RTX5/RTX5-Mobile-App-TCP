@@ -37,24 +37,32 @@
 // getPublicBrokerContext() gives the currently picked broker (or null if none).
 // subscribePublicBrokerContext(fn) calls fn every time the picked broker changes.
 import { getPublicBrokerContext, subscribePublicBrokerContext } from '../state/publicBrokerContext';
+
 // Id of the picked broker, for example 'Nexa'. Empty text when none is picked.
 export let ORRNN_DEMO_PUBLIC_BROKER_ID = '';
+
 // The same broker id under an older, second name.
 export let ORRNN_PUBLIC_DEMO_LOGIN_BROKER_ID = '';
+
 // The server's root address: the market API address without "/api/v2" at the end.
 export let ORRNN_DEMO_PUBLIC_GATEWAY_BASE_URL = '';
+
 // A name used to keep saved (cached) market data of different brokers apart.
 // It looks like 'public-market:Nexa:2' and changes every time the picked
 // broker changes, so data from one broker is never shown for another.
 // Before any broker is picked it is 'public-market:unselected'.
 export let ORRNN_DEMO_PUBLIC_CACHE_NAMESPACE = 'public-market:unselected';
+
 // Address of the market data REST API (it ends with /api/v2).
 export let ORRNN_DEMO_PUBLIC_MARKET_API_BASE_URL = '';
+
 // WebSocket address of the live price feed. (A WebSocket is a connection that
 // stays open, so the server can push every new price at once.)
 export let ORRNN_DEMO_PUBLIC_FEED_WS_URL = '';
+
 // Address used to check whether the live price feed is working.
 export let ORRNN_DEMO_PUBLIC_FEED_STATUS_URL = '';
+
 // Copies the current public broker's values into the variables above.
 // If no broker is picked (context is null), every value goes back to its
 // starting value.
@@ -63,27 +71,35 @@ export let ORRNN_DEMO_PUBLIC_FEED_STATUS_URL = '';
 function update() {
   // The currently picked broker (null if none).
   const context = getPublicBrokerContext();
+
   // Set BOTH id names in one line (a = b = value sets b first, then a).
   ORRNN_DEMO_PUBLIC_BROKER_ID = ORRNN_PUBLIC_DEMO_LOGIN_BROKER_ID = context?.brokerId ?? '';
+
   // Market data REST API address.
   ORRNN_DEMO_PUBLIC_MARKET_API_BASE_URL = context?.apiBase ?? '';
+
   // Root address: cut "/api/v2" from the END of the API address.
   // Example: 'https://services.example.com/api/v2' -> 'https://services.example.com'
   // (In the pattern, \/ is a "/" character and $ means "at the very end".)
   ORRNN_DEMO_PUBLIC_GATEWAY_BASE_URL = context?.apiBase.replace(/\/api\/v2$/, '') ?? '';
+
   // Cache name for this broker selection.
   ORRNN_DEMO_PUBLIC_CACHE_NAMESPACE = context?.cacheNamespace ?? 'public-market:unselected';
+
   // Live price feed WebSocket address.
   ORRNN_DEMO_PUBLIC_FEED_WS_URL = context?.feedWsBase ?? '';
+
   // Live price feed status address.
   ORRNN_DEMO_PUBLIC_FEED_STATUS_URL = context?.feedStatusUrl ?? '';
 }
+
 // Runs once, when this file is first loaded:
 // 1. subscribePublicBrokerContext(update): run update() again every time the
 //    picked broker changes. (This listener is never removed; it lives as long
 //    as the app.)
 // 2. update(): fill in the values right now, so they are correct from the start.
 subscribePublicBrokerContext(update); update();
+
 /**
  * Cleans up an old, automatically saved guest broker.
  *

@@ -51,16 +51,19 @@ export function useCandleHistory(symbol: string, timeframe: string) {
       if (!normalizedTimeframe) {
         return [];
       }
+
       const res = await getCandleHistory(
         normalizedSymbol,
         normalizedTimeframe,
         DEFAULT_CANDLE_HISTORY_LIMIT,
         { cacheNamespace },
       );
+
       return commitCandleHistoryResponse(res, (current) => {
         mergeHistoryIntoCandleCache(normalizedSymbol, normalizedTimeframe, current.candles, {
           provenance: current.provenance,
         });
+
         return current.candles;
       });
     },
@@ -91,6 +94,7 @@ export function useLatestDailyCandle(symbol: string, enabled = true) {
         LATEST_DAILY_CANDLE_HISTORY_LIMIT,
         { cacheNamespace },
       );
+
       return commitCandleHistoryResponse(
         res,
         (current) => current.currentCandle ?? current.candles[current.candles.length - 1] ?? null,

@@ -51,6 +51,7 @@ test('native WebView ERROR messages are dev-only logs so watchdog can continue r
     /msg\.type === 'ERROR'[\s\S]*?if \(typeof __DEV__ !== 'undefined' && __DEV__\) \{\s*console\.log\('\[CHART WEBVIEW ERROR\]'/,
     'native handler must log recoverable WebView errors in dev only, without alerting or throwing',
   );
+
   assert.doesNotMatch(
     source,
     /console\.(?:warn|error)\('\[CHART WEBVIEW ERROR\]'/,

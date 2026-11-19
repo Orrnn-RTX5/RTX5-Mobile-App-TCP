@@ -24,8 +24,10 @@
 
 // Domain model representing a normalized open trading position.
 import type { PositionItem } from '../domain/tradingModels';
+
 // Canonical symbol normalizer (uppercases and trims instrument symbols).
 import { normalizeSymbol } from '../domain/symbols';
+
 // Safe numeric parser for backend numbers and numeric strings.
 import { readBackendNumber } from '../utils/accountCurrency';
 
@@ -42,16 +44,20 @@ export function normalizeStateVersion(value: unknown): string | undefined {
   if (typeof value === 'bigint') {
     return value >= 0n ? value.toString(10) : undefined;
   }
+
   if (typeof value === 'number') {
     if (!Number.isFinite(value) || !Number.isInteger(value) || value < 0) return undefined;
     return String(value);
   }
+
   if (typeof value === 'string') {
     const trimmed = value.trim();
     if (!/^\d+$/.test(trimmed)) return undefined;
+
     // Strip leading zeros while keeping a single `'0'` if the value is zero.
     return trimmed.replace(/^0+(?=\d)/, '');
   }
+
   return undefined;
 }
 
@@ -61,10 +67,12 @@ export function compareStateVersions(a: unknown, b: unknown): number {
   const normB = normalizeStateVersion(b);
   if (normA === undefined || normB === undefined) return 0;
   if (normA === normB) return 0;
+
   // Longer decimal digit strings represent larger positive integers.
   if (normA.length !== normB.length) {
     return normA.length < normB.length ? -1 : 1;
   }
+
   return normA < normB ? -1 : 1;
 }
 
@@ -80,6 +88,7 @@ function toCleanString(value: unknown): string | undefined {
   }
 
   const normalized = trimmed.toLowerCase();
+
   // Reject common placeholder/sentinel strings emitted by partial or malformed payloads.
   if (
     normalized === 'undefined' ||
@@ -111,6 +120,7 @@ function resolveProtectionLevel(
     }
 
     const value = source[key];
+
     // Canonical REST snapshots may use null for an unset SL/TP. Treat an
     // explicit null/blank as a cleared level, while omitted fields in sparse
     // websocket updates continue to preserve the current value.
@@ -203,6 +213,7 @@ export function mapPositionToItem(
   const incomingStateVersion = normalizeStateVersion(
     source.state_version_text ?? source.state_version ?? source.stateVersion,
   );
+
   // Ignore out-of-order updates whose `stateVersion` is older than `existing.stateVersion`.
   if (
     existing?.stateVersion !== undefined &&
@@ -232,6 +243,7 @@ export function mapPositionToItem(
       toFiniteNumber(
         source.price_current ?? source.currentPrice ?? source.current_price ?? source.price,
       ) ?? existing.currentPrice;
+
     // Resolve updated raw profit and add `existing.swap` + `existing.commission` to form net `pnl`.
     const explicitPatchProfit = toFiniteNumber(
       source.profit ??
@@ -241,10 +253,12 @@ export function mapPositionToItem(
         source.pl ??
         source.floating,
     );
+
     const nextPnl =
       explicitPatchProfit !== undefined
         ? explicitPatchProfit + (existing.swap ?? 0) + (existing.commission ?? 0)
         : existing.pnl;
+
     const nextMargin = toFiniteNumber(
       source.used_margin ?? source.margin_used ?? source.margin,
     );
@@ -273,14 +287,18 @@ export function mapPositionToItem(
   // Resolve `swap` and `commission` costs, falling back to `existing` or `0`.
   const swap = toFiniteNumber(source.swap ?? source.storage) ?? existing?.swap ?? 0;
   const commission = toFiniteNumber(source.commission) ?? existing?.commission ?? 0;
+
   // Recover `existing`'s raw base profit (excluding swap and commission) so costs are never double-added.
   const existingBaseProfit = existing
     ? existing.pnl - (existing.swap ?? 0) - (existing.commission ?? 0)
     : 0;
+
   const explicitProfit = toFiniteNumber(
     source.profit ?? source.unrealizedPnL ?? source.unrealized_pl,
   );
+
   const netProfitAlias = toFiniteNumber(source.pnl ?? source.pl ?? source.floating);
+
   // Detect whether `source` is already a mapped `PositionItem` (whose `.pnl` already includes swap + commission).
   const isAlreadyMappedItem =
     source.openPrice !== undefined &&
@@ -288,6 +306,7 @@ export function mapPositionToItem(
     source.profit === undefined &&
     source.unrealizedPnL === undefined &&
     source.unrealized_pl === undefined;
+
   const baseProfit =
     explicitProfit ??
     (netProfitAlias !== undefined
@@ -313,6 +332,7 @@ export function mapPositionToItem(
     source.id ??
     buildStableFallbackId(source, existing),
   );
+
   // Normalize position direction (`'buy'` or `'sell'`).
   const rawSide = String(source.side ?? source.type ?? existing?.side ?? '').toLowerCase();
   const side = rawSide === 'sell' ? 'sell' : rawSide === 'buy' ? 'buy' : (existing?.side ?? 'buy');

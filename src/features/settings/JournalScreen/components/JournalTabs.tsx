@@ -16,6 +16,7 @@ export function JournalTabs({ activeTab, setActiveTab, isDark }: JournalTabsProp
     <View style={[styles.container, { backgroundColor: isDark ? '#1E1E1E' : '#E2E8F0' }]}>
       {tabs.map((tab) => {
         const isActive = activeTab === tab;
+
         return (
           <Pressable 
             key={tab} 
@@ -50,6 +51,7 @@ const styles = StyleSheet.create({
     padding: 3,
     marginBottom: 20,
   },
+
   tabBtn: {
     flex: 1,
     paddingVertical: 10,
@@ -57,10 +59,12 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     overflow: 'hidden',
   },
+
   tabText: {
     fontSize: 13,
     fontWeight: '700',
   },
+
   tabTextActive: {
     color: '#FFFFFF',
     fontWeight: '600',

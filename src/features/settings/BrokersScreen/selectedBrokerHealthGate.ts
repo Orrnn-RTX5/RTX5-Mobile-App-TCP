@@ -76,6 +76,7 @@ export async function probeSelectedBrokerHealth(
     if (isLoopbackHealthUrl(healthUrl)) {
       return true;
     }
+
     const cachedUntil = selectedBrokerHealthCache.get(healthUrl);
     if (cachedUntil && cachedUntil > Date.now()) {
       return true;
@@ -88,16 +89,19 @@ export async function probeSelectedBrokerHealth(
     if (available && requester === requestSelectedBrokerHealth) {
       selectedBrokerHealthCache.set(healthUrl, Date.now() + SELECTED_BROKER_HEALTH_CACHE_TTL_MS);
     }
+
     return available;
   } catch (firstError) {
     if (!isHealthProbeTimeout(firstError)) return false;
   }
+
   try {
     const response = await requester(healthUrl);
     const available = await confirmBrokerSignInAvailability(serverUrl, response, requester);
     if (available && requester === requestSelectedBrokerHealth) {
       selectedBrokerHealthCache.set(healthUrl, Date.now() + SELECTED_BROKER_HEALTH_CACHE_TTL_MS);
     }
+
     return available;
   } catch {
     return false;
@@ -134,6 +138,7 @@ export function createSelectedBrokerHealthGate(
         }
 
         request.onAvailable();
+
         return 'opened';
       } finally {
         pending = false;

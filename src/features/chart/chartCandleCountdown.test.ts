@@ -117,24 +117,29 @@ test('every supported timeframe starts at its full duration and resets on the ne
       durationSeconds,
       `${timeframe} must begin with its complete duration`,
     );
+
     assert.equal(
       formatChartCandleCountdown(durationSeconds, timeframe),
       startLabel,
       `${timeframe} must use the correct full-duration label`,
     );
+
     // One second later it shows one second less.
     assert.equal(
       getChartCandleCountdownSeconds({ candleOpenTime, timeframe, nowMs: startMs + 1000 }),
       durationSeconds - 1,
       `${timeframe} must count down after one second`,
     );
+
     // At the close moment it shows zero, and the close time is computed correctly.
     assert.equal(
       getChartCandleCountdownSeconds({ candleOpenTime, timeframe, nowMs: closeMs }),
       0,
       `${timeframe} must close at its exact boundary`,
     );
+
     assert.equal(resolveChartCandleCloseTimeMs(candleOpenTime, timeframe), closeMs);
+
     // When the next candle arrives, the countdown starts again at the next candle's full length.
     // For W1 and MN the next length can differ (a different month length, for example).
     assert.equal(
@@ -178,6 +183,7 @@ test('switching into any timeframe mid-candle preserves the elapsed market time'
     timeframe: 'M5',
     nowMs: utcMs(2026, 6, 27, 10, 2, 30),
   });
+
   const afterTwoPointEightMinutes = getChartCandleCountdownSeconds({
     candleOpenTime: m5OpenSeconds,
     timeframe: 'M5',
@@ -232,6 +238,7 @@ test('M15 and M30 realign a retained lower-timeframe timestamp to market boundar
     timeframe: 'M15',
     nowMs,
   });
+
   const m30Remaining = getChartCandleCountdownSeconds({
     candleOpenTime: retainedM1OpenSeconds,
     timeframe: 'M30',
@@ -257,10 +264,12 @@ test('countdown uses the selected M1 and M5 boundaries without an M1 fallback', 
     getChartCandleCountdownSeconds({ candleOpenTime, timeframe: 'M1', nowMs }),
     37,
   );
+
   assert.equal(
     getChartCandleCountdownSeconds({ candleOpenTime, timeframe: 'M5', nowMs }),
     277,
   );
+
   assert.equal(formatChartCandleCountdown(37), '00:37');
   assert.equal(formatChartCandleCountdown(277), '04:37');
 });
@@ -278,6 +287,7 @@ test('invalid timeframe is rejected instead of silently becoming M1', () => {
     }),
     null,
   );
+
   assert.equal(resolveChartCandleCloseTimeMs(candleOpenTime, 'M2'), null);
 });
 
@@ -294,6 +304,7 @@ test('countdown reaches zero and waits for the next candle timestamp', () => {
     }),
     0,
   );
+
   assert.equal(
     getChartCandleCountdownSeconds({
       candleOpenTime,
@@ -302,6 +313,7 @@ test('countdown reaches zero and waits for the next candle timestamp', () => {
     }),
     0,
   );
+
   assert.equal(formatChartCandleCountdown(0), '00:00');
 });
 
@@ -314,6 +326,7 @@ test('monthly countdown follows the real UTC calendar boundary', () => {
     resolveChartCandleCloseTimeMs(februaryOpenSeconds, 'MN'),
     utcMs(2028, 2, 1),
   );
+
   assert.equal(
     getChartCandleCountdownSeconds({
       candleOpenTime: februaryOpenSeconds,

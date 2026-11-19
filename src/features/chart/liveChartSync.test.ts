@@ -128,10 +128,12 @@ test('closed-market tail removal requests one recent-viewport reset', () => {
     makeCandle(160),
     makeCandle(220),
   ]);
+
   const clamped = buildChartSeriesSnapshot([
     makeCandle(100),
     makeCandle(160),
   ]);
+
   const appended = buildChartSeriesSnapshot([
     makeCandle(100),
     makeCandle(160),
@@ -161,10 +163,12 @@ test('history-backed data resets any historyless bootstrap viewport for the same
     makeCandle(160),
     makeCandle(220),
   ]);
+
   const appendedCanonicalCandle = buildChartSeriesSnapshot([
     makeCandle(220),
     makeCandle(280),
   ]);
+
   const history = buildChartSeriesSnapshot([
     makeCandle(100),
     makeCandle(160),
@@ -182,6 +186,7 @@ test('history-backed data resets any historyless bootstrap viewport for the same
     ),
     true,
   );
+
   assert.equal(
     shouldResetViewportForHistorylessBootstrap(
       'account:XAUUSD:M1',
@@ -192,6 +197,7 @@ test('history-backed data resets any historyless bootstrap viewport for the same
     ),
     true,
   );
+
   // An added candle that comes with history is a fast update, but still triggers the reset.
   assert.equal(getChartSeriesUpdateMode(quoteOnly, appendedCanonicalCandle), 'incremental');
   assert.equal(
@@ -204,6 +210,7 @@ test('history-backed data resets any historyless bootstrap viewport for the same
     ),
     true,
   );
+
   // Started from two live candles: the reset still waits for history and fires when it comes.
   assert.equal(
     shouldResetViewportForHistorylessBootstrap(
@@ -216,6 +223,7 @@ test('history-backed data resets any historyless bootstrap viewport for the same
     true,
     'two manager-created live candles must remain armed until committed history arrives',
   );
+
   // A second live candle without history: no reset yet.
   assert.equal(
     shouldResetViewportForHistorylessBootstrap(
@@ -246,6 +254,7 @@ test('historyless bootstrap reset is scoped to the armed context and committed h
     shouldResetViewportForHistorylessBootstrap('', 'account:XAUUSD:M1', quoteOnly, expandedHistory, true),
     false,
   );
+
   assert.equal(
     shouldResetViewportForHistorylessBootstrap(
       'account:XAUUSD:M1',
@@ -256,6 +265,7 @@ test('historyless bootstrap reset is scoped to the armed context and committed h
     ),
     false,
   );
+
   // New data without history: no reset, whether the start had history or not.
   assert.equal(
     shouldResetViewportForHistorylessBootstrap(
@@ -267,6 +277,7 @@ test('historyless bootstrap reset is scoped to the armed context and committed h
     ),
     false,
   );
+
   assert.equal(
     shouldResetViewportForHistorylessBootstrap(
       'account:XAUUSD:M1',
@@ -277,6 +288,7 @@ test('historyless bootstrap reset is scoped to the armed context and committed h
     ),
     false,
   );
+
   // No candles at the start: no reset.
   assert.equal(
     shouldResetViewportForHistorylessBootstrap(
@@ -357,6 +369,7 @@ test('resolveLatestCandleGap labels in-between gaps in whole bars per timeframe'
     'M5',
     { nowSeconds: 900 },
   );
+
   assert.equal(m5Gap?.missingBars, 1);
   assert.equal(m5Gap?.label, '1 bar');
 
@@ -367,6 +380,7 @@ test('resolveLatestCandleGap labels in-between gaps in whole bars per timeframe'
     'M15',
     { nowSeconds: 3_600 },
   );
+
   assert.equal(m15Gap?.missingBars, 2);
   assert.equal(m15Gap?.label, '2 bars');
 });
@@ -382,6 +396,7 @@ test('resolveLatestCandleGap reports stale-tail leftover seconds when wall clock
     'M15',
     { nowSeconds: 4_400 },
   );
+
   assert.equal(gap?.missingBars, 1);
   assert.equal(gap?.label, '1 bar (28m 20s)');
 });
@@ -398,6 +413,7 @@ test('resolveLatestCandleGap suppresses gap when candles are not aligned to the 
     'M5',
     { nowSeconds: 90 },
   );
+
   assert.equal(gap, null);
 });
 

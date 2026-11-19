@@ -66,27 +66,37 @@
 
 // Import React and core hooks (`useEffect` for lifecycle side-effects, `useRef` for persistent animated value, `useState` for Reduce Motion state).
 import React, { useEffect, useRef, useState } from 'react';
+
 // Import React Native UI components, animation primitives, hooks, and device APIs:
 import {
   // Queries and subscribes to OS accessibility settings ("Reduce Motion").
   AccessibilityInfo,
+
   // Runs hardware-accelerated opacity and scale animations on the native UI thread.
   Animated,
+
   // Provides easing curves (`Easing.ease`, `Easing.out`, `Easing.inOut`) for smooth acceleration/deceleration.
   Easing,
+
   // Controls the top system status bar icon contrast and Android status bar background color.
   StatusBar,
+
   // Compiles static style rules for the full-screen container and logo wrapper.
   StyleSheet,
+
   // Hook that reads the device's current OS color scheme (`'dark'`, `'light'`, or `null`).
   useColorScheme,
+
   // Hook that reads live screen `width` and `height` and updates automatically on rotation/resize.
   useWindowDimensions,
+
   // Fundamental native container view used for the full-screen backdrop.
   View,
+
   // TypeScript type for `<View>` props, used to type the optional `onLayout` callback prop.
   type ViewProps,
 } from 'react-native';
+
 // Import `Svg` (vector canvas) and `Path` (vector shape element) to draw the X5 logo crisply at any screen resolution.
 import Svg, { Path } from 'react-native-svg';
 
@@ -101,11 +111,13 @@ export interface X5StartupSplashProps {
    * When omitted, the splash automatically follows the device's system color scheme (defaulting to `'dark'`).
    */
   theme?: 'dark' | 'light';
+
   /**
    * When `true`, plays a single `380ms` reveal (`opacity: 0.42 -> 1`, `scale: 0.92 -> 1`) and holds the logo steady at full brightness.
    * When `false` (default), plays one `1400ms` (`700ms` up + `700ms` down) pulse cycle.
    */
   singleSplash?: boolean;
+
   /**
    * Optional callback fired as soon as the outer full-screen `<View>` finishes its native layout measurement;
    * used by callers to call `SplashScreen.hideAsync()` at the exact moment this view is ready on screen.
@@ -136,29 +148,38 @@ export const X5_STARTUP_SPLASH_THEMES = {
   dark: {
     // Full-screen backdrop color: deep carbon black.
     backgroundColor: '#0a0c10',
+
     // Fill color for the "X" wings: crisp light slate grey.
     wingFill: '#e2e8f0',
+
     // Fill color for the centered "5" mark: vibrant lime green.
     fiveFill: '#7cc623',
+
     // Ambient shadow glow color behind the logo: matches `fiveFill`.
     glowColor: '#7cc623',
   },
+
   // Light mode UI palette for daytime/light appearance settings.
   light: {
     // Full-screen backdrop color: soft cool off-white/grey.
     backgroundColor: '#f0f2f5',
+
     // Fill color for the "X" wings: high-contrast dark slate blue-grey.
     wingFill: '#334155',
+
     // Fill color for the centered "5" mark: deeper forest/lime green for contrast on light backgrounds.
     fiveFill: '#4d9e14',
+
     // Ambient shadow glow color behind the logo: matches `fiveFill`.
     glowColor: '#4d9e14',
   },
+
   // Freeze the theme object as deeply read-only literal types.
 } as const;
 
 // Duration in milliseconds (`700ms`) for one half of a pulse cycle (`0 -> 1` or `1 -> 0`).
 export const X5_STARTUP_SPLASH_PULSE_HALF_DURATION_MS = 700;
+
 // Total duration in milliseconds (`1400ms` = `700ms` up + `700ms` down) for one complete pulse cycle.
 export const X5_STARTUP_SPLASH_PULSE_CYCLE_DURATION_MS = 1400;
 
@@ -174,25 +195,33 @@ export const X5_STARTUP_SPLASH_PULSE_CYCLE_DURATION_MS = 1400;
 export function resolveX5StartupSplashDimensions(
   // Current screen width in density-independent points.
   screenWidth: number,
+
   // Optional current screen height in density-independent points.
   screenHeight?: number,
 ): { iconWidth: number; iconHeight: number } {
   // Sanitize `screenWidth`: keep it if it is a finite positive number, otherwise fall back to `0`.
   const safeWidth = Number.isFinite(screenWidth) && screenWidth > 0 ? screenWidth : 0;
+
   // Sanitize `screenHeight`: keep it if it is a finite positive number, otherwise fall back to `safeWidth`.
   const safeHeight =
     // Check that `screenHeight` was passed as a finite number greater than `0`.
     typeof screenHeight === 'number' && Number.isFinite(screenHeight) && screenHeight > 0
+
       // Use the valid positive `screenHeight`.
       ? screenHeight
+
       // Otherwise treat the viewport as square (`safeWidth`) so sizing still succeeds.
       : safeWidth;
+
   // Pick the shorter screen side (`Math.min`) so portrait and landscape orientations produce the same logo size.
   const minDimension = safeHeight > 0 ? Math.min(safeWidth, safeHeight) : safeWidth;
+
   // Take 48% of `minDimension` and clamp it between a minimum of `160px` and a maximum of `240px`.
   const iconWidth = Math.min(Math.max(minDimension * 0.48, 160), 240);
+
   // Derive `iconHeight` from `iconWidth` using the exact `545 / 760` aspect ratio of `X5_STARTUP_SPLASH_VIEW_BOX`.
   const iconHeight = iconWidth * (545 / 760);
+
   // Return the calculated pixel dimensions used to style the `<Animated.View>` logo wrapper.
   return { iconWidth, iconHeight };
 }
@@ -207,31 +236,38 @@ export function resolveX5StartupSplashDimensions(
 export const X5StartupSplash: React.FC<X5StartupSplashProps> = ({
   // Optional caller-provided theme override ('dark' | 'light').
   theme,
+
   // Whether to reveal the logo once and hold steady (`true`) or play a pulse cycle (`false`, default).
   singleSplash = false,
+
   // Optional layout callback triggered as soon as the root container mounts and measures on screen.
   onLayout,
 }) => {
   // ---- Step 5.1: Resolve theme, screen dimensions, and animation state ------
   // Read the OS-level color scheme ('dark', 'light', or null/unspecified).
   const systemScheme = useColorScheme();
+
   // Use the explicit `theme` prop if given; otherwise use `'light'` only when the OS reports `'light'`, defaulting to `'dark'`.
   const resolvedTheme = theme ?? (systemScheme === 'light' ? 'light' : 'dark');
+
   // Boolean shorthand (`true` when rendering the light palette, `false` when rendering the dark palette).
   const isLight = resolvedTheme === 'light';
 
   // Read live window `width` and `height` so the logo resizes automatically if the screen rotates.
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+
   // Compute the clamped `{ iconWidth, iconHeight }` for the current screen dimensions.
   const { iconWidth, iconHeight } = resolveX5StartupSplashDimensions(
     // Pass current viewport width in points.
     screenWidth,
+
     // Pass current viewport height in points.
     screenHeight,
   );
 
   // Create and persist a single `Animated.Value` starting at `0` (`0` = initial/dim state, `1` = full brightness/scale).
   const pulse = useRef(new Animated.Value(0)).current;
+
   // Track whether the user has enabled "Reduce Motion" in OS accessibility settings (defaults to `false` until resolved).
   const [reduceMotion, setReduceMotion] = useState(false);
 
@@ -240,13 +276,16 @@ export const X5StartupSplash: React.FC<X5StartupSplashProps> = ({
   useEffect(() => {
     // Guard flag to prevent calling `setReduceMotion` if the splash unmounts before the async query resolves.
     let mounted = true;
+
     // Query the current OS Reduce Motion setting asynchronously.
     AccessibilityInfo.isReduceMotionEnabled()
+
       // Handle the resolved boolean flag from the native accessibility bridge.
       .then((enabled) => {
         // Update `reduceMotion` state only if this component is still mounted.
         if (mounted) setReduceMotion(Boolean(enabled));
       })
+
       // Ignore unexpected platform errors and keep the default `false` state.
       .catch(() => undefined);
 
@@ -254,6 +293,7 @@ export const X5StartupSplash: React.FC<X5StartupSplashProps> = ({
     const subscription = AccessibilityInfo.addEventListener(
       // Native accessibility event name for Reduce Motion state changes.
       'reduceMotionChanged',
+
       // Immediately update React state with the new boolean setting.
       (enabled) => setReduceMotion(Boolean(enabled)),
     );
@@ -262,9 +302,11 @@ export const X5StartupSplash: React.FC<X5StartupSplashProps> = ({
     return () => {
       // Prevent any in-flight `isReduceMotionEnabled()` promise from updating state after unmount.
       mounted = false;
+
       // Remove the native event listener if present.
       subscription?.remove?.();
     };
+
   // Empty dependency array: run once when the splash mounts and clean up when it unmounts.
   }, []);
 
@@ -275,8 +317,10 @@ export const X5StartupSplash: React.FC<X5StartupSplashProps> = ({
     if (reduceMotion) {
       // Stop any currently running native animation on `pulse`.
       pulse.stopAnimation();
+
       // Jump `pulse` straight to `1` so the logo renders static and fully visible.
       pulse.setValue(1);
+
       // Exit early; no animation timer is started in Reduce Motion mode.
       return;
     }
@@ -285,6 +329,7 @@ export const X5StartupSplash: React.FC<X5StartupSplashProps> = ({
     if (singleSplash) {
       // Reset `pulse` to `0` (`opacity: 0.42`, `scale: 0.92`) before starting the entrance reveal.
       pulse.setValue(0);
+
       // Build a single native-driver timing animation from `0` to `1` over `380ms`.
       const reveal = Animated.timing(pulse, {
         toValue: 1, // Animate `pulse` to `1` (full opacity `1` and normal scale `1`).
@@ -292,14 +337,17 @@ export const X5StartupSplash: React.FC<X5StartupSplashProps> = ({
         easing: Easing.out ? Easing.out(Easing.ease) : Easing.inOut(Easing.ease), // Decelerate smoothly at the end (falling back to `inOut` in test mocks).
         useNativeDriver: true, // Run on the native UI thread so JS startup work never blocks the animation.
       });
+
       // Start the single-splash reveal animation immediately.
       reveal.start();
+
       // Stop the reveal animation if the splash unmounts or changes mode before `380ms`.
       return () => reveal.stop();
     }
 
     // Mode C (default pulse mode): play one `1400ms` pulse cycle (`0 -> 1` in `700ms`, then `1 -> 0` in `700ms`).
     pulse.setValue(0);
+
     // Wrap the two-step up-and-down sequence in a single-iteration `Animated.loop`.
     const loop = Animated.loop(
       // Run the upward timing step followed immediately by the downward timing step.
@@ -308,33 +356,43 @@ export const X5StartupSplash: React.FC<X5StartupSplashProps> = ({
         Animated.timing(pulse, {
           // Target peak pulse value (`1`).
           toValue: 1,
+
           // Duration of the upward half-cycle (`700ms`).
           duration: X5_STARTUP_SPLASH_PULSE_HALF_DURATION_MS,
+
           // Smooth ease-in-out acceleration and deceleration curve.
           easing: Easing.inOut(Easing.ease),
+
           // Offload animation execution to the native UI thread.
           useNativeDriver: true,
         }),
+
         // Second half (`700ms`): dim (`1 -> 0.32`) and contract (`1.04 -> 0.94`).
         Animated.timing(pulse, {
           // Return `pulse` back to `0`.
           toValue: 0,
+
           // Duration of the downward half-cycle (`700ms`).
           duration: X5_STARTUP_SPLASH_PULSE_HALF_DURATION_MS,
+
           // Smooth ease-in-out acceleration and deceleration curve.
           easing: Easing.inOut(Easing.ease),
+
           // Offload animation execution to the native UI thread.
           useNativeDriver: true,
         }),
       ]),
+
       // Run exactly `1` pulse cycle (`iterations: 1`).
       { iterations: 1 },
     );
 
     // Start the pulse animation loop now.
     loop.start();
+
     // Stop the pulse animation loop on unmount or mode change.
     return () => loop.stop();
+
   // Re-evaluate animation mode only if `pulse`, `reduceMotion`, or `singleSplash` changes.
   }, [pulse, reduceMotion, singleSplash]);
 
@@ -343,6 +401,7 @@ export const X5StartupSplash: React.FC<X5StartupSplashProps> = ({
   const animatedOpacity = pulse.interpolate({
     // Input `pulse` domain `[0, 1]`.
     inputRange: [0, 1],
+
     // Output opacity range (`[0.42, 1]` for singleSplash or `[0.32, 1]` for default pulse).
     outputRange: singleSplash ? [0.42, 1] : [0.32, 1],
   });
@@ -351,18 +410,21 @@ export const X5StartupSplash: React.FC<X5StartupSplashProps> = ({
   const animatedScale = pulse.interpolate({
     // Input `pulse` domain `[0, 1]`.
     inputRange: [0, 1],
+
     // Output scale factor range (`[0.92, 1]` for singleSplash or `[0.94, 1.04]` for default pulse).
     outputRange: singleSplash ? [0.92, 1] : [0.94, 1.04],
   });
 
   // When Reduce Motion is active, bypass `animatedOpacity` and lock UI opacity to static `1`.
   const opacity = reduceMotion ? 1 : animatedOpacity;
+
   // When Reduce Motion is active, bypass `animatedScale` and lock UI scale to static `1`.
   const scale = reduceMotion ? 1 : animatedScale;
 
   // ---- Step 5.5: Select active theme colors for the UI ----------------------
   // Pick the active color palette (`light` or `dark`) from `X5_STARTUP_SPLASH_THEMES`.
   const palette = isLight ? X5_STARTUP_SPLASH_THEMES.light : X5_STARTUP_SPLASH_THEMES.dark;
+
   // Extract the background color, "X" wing fill color, and "5" emblem / glow color.
   const { backgroundColor, wingFill, fiveFill } = palette;
 
@@ -370,39 +432,52 @@ export const X5StartupSplash: React.FC<X5StartupSplashProps> = ({
   return (
     // Full-screen root container: paints the themed backdrop (`#0a0c10` or `#f0f2f5`) and centers the X5 logo on screen.
     <View
+
       // Combine static centering layout (`styles.container`) with the active theme's `backgroundColor`.
       style={[styles.container, { backgroundColor }]}
+
       // Fire `onLayout` as soon as the container finishes measuring on screen so the native boot splash can hide cleanly.
       onLayout={onLayout}
+
       // Group the splash container as a single accessible element for VoiceOver and TalkBack.
       accessible
+
       // Announce to screen readers that this screen represents an active loading progress indicator.
       accessibilityRole="progressbar"
+
       // Spoken label read aloud by screen readers while the app is starting up.
       accessibilityLabel="Loading application"
     >
       {/* System StatusBar: syncs top clock/wifi/battery icon colors and Android bar background with the splash theme. */}
       <StatusBar
+
         // Show dark icons on the light `#f0f2f5` splash background, and light (white) icons on the dark `#0a0c10` background.
         barStyle={isLight ? 'dark-content' : 'light-content'}
+
         // Set the Android status bar background color to match the splash backdrop (`as Record` satisfies cross-platform TS types).
         {...({ backgroundColor } as Record<string, unknown>)}
       />
+
       {/* Animated logo wrapper: applies responsive width/height, animated opacity & scale, and the iOS green glow shadow. */}
       <Animated.View
         style={[
           // Static iOS ambient glow shadow properties (`shadowOffset`, `shadowOpacity`, `shadowRadius`).
           styles.iconWrapper,
+
           // Dynamic responsive dimensions, animated opacity/scale transform, and green glow color.
           {
             // Responsive logo width in points (`160..240`).
             width: iconWidth,
+
             // Responsive logo height preserving the `760:545` aspect ratio.
             height: iconHeight,
+
             // Current logo opacity (`1` in Reduce Motion, or interpolated `animatedOpacity`).
             opacity,
+
             // Current logo zoom scale (`1` in Reduce Motion, or interpolated `animatedScale`).
             transform: [{ scale }],
+
             // Tint the iOS ambient shadow glow with the same green hex color as the "5" mark.
             shadowColor: fiveFill,
           },
@@ -410,17 +485,22 @@ export const X5StartupSplash: React.FC<X5StartupSplashProps> = ({
       >
         {/* Vector SVG canvas: stretches to fill `<Animated.View>` and maps coordinates to `15 145 760 545`. */}
         <Svg
+
           // Fill 100% of `iconWidth` on the wrapper `<Animated.View>`.
           width="100%"
+
           // Fill 100% of `iconHeight` on the wrapper `<Animated.View>`.
           height="100%"
+
           // Coordinate window framing the X5 vector paths.
           viewBox={X5_STARTUP_SPLASH_VIEW_BOX}
+
           // Disable default SVG container fill so each `<Path>` uses its own explicit `fill` color.
           fill="none"
         >
           {/* Vector Path 1: renders the four "X" wing segments in `#e2e8f0` (dark mode) or `#334155` (light mode). */}
           <Path d={WING_PATH} fill={wingFill} />
+
           {/* Vector Path 2: renders the centered "5" emblem in `#7cc623` (dark mode) or `#4d9e14` (light mode). */}
           <Path d={FIVE_PATH} fill={fiveFill} />
         </Svg>
@@ -439,23 +519,31 @@ const styles = StyleSheet.create({
   container: {
     // Expand to fill all available flex space in the root viewport.
     flex: 1,
+
     // Span 100% of the viewport width.
     width: '100%',
+
     // Span 100% of the viewport height.
     height: '100%',
+
     // Center the X5 logo horizontally on screen.
     alignItems: 'center',
+
     // Center the X5 logo vertically on screen.
     justifyContent: 'center',
+
     // Keep 24pt of breathing room between the logo and screen edges.
     padding: 24,
   },
+
   // Ambient green glow shadow behind the `<Animated.View>` logo wrapper (rendered on iOS).
   iconWrapper: {
     // Keep the glow centered directly behind the X5 logo (`0` horizontal and `0` vertical offset).
     shadowOffset: { width: 0, height: 0 },
+
     // Set glow intensity to 36% opacity.
     shadowOpacity: 0.36,
+
     // Spread the glow softly with an 18pt blur radius.
     shadowRadius: 18,
   },

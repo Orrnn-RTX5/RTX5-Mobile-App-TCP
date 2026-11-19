@@ -15,6 +15,7 @@
 
 // The app's fast-reacting button.
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
+
 // Icons, navigation (router and the screen's address values), React hooks, basic native pieces,
 // the phone's safe-area sizes (notch, home bar), theme, translation, the temporary indicator edit
 // store, the registry lookup, the screen body and the styles.
@@ -46,6 +47,7 @@ import { makeIndicatorConfigStyles } from './styles';
 export function IndicatorConfigScreen() {
   // The indicator id passed by the Indicators list.
   const { id } = useLocalSearchParams<{ id: string }>();
+
   // Translation, theme colors, dark mode and the phone's safe-area sizes.
   const { t } = useTranslation();
   const T = useTheme();
@@ -55,6 +57,7 @@ export function IndicatorConfigScreen() {
   // useMemo = remembers a calculated value and only recalculates when the listed inputs change.
   // Here: the indicator's description from the registry (null for an unknown id).
   const meta = useMemo(() => getIndicatorMeta(id as string), [id]);
+
   // From the temporary edit store: the function that loads an indicator, the function that empties
   // the store, and the indicator that is loaded now.
   const initialize = useIndicatorEditState((s) => s.initialize);
@@ -88,10 +91,12 @@ export function IndicatorConfigScreen() {
           >
             <Ionicons name="arrow-back" size={24} color={T.text} />
           </Pressable>
+
           {/* Centered title. It ignores touches so it never blocks the back button. */}
           <View style={styles.headerTitleWrap} pointerEvents="none">
             <Text style={styles.headerTitle}>{t('Unknown')}</Text>
           </View>
+
           {/* Empty box the size of the back button, so the title stays centered. */}
           <View style={styles.headerBackBtn} />
         </View>
@@ -107,6 +112,7 @@ export function IndicatorConfigScreen() {
       isDark={isDark}
       insets={insets}
       T={T}
+
       // Done / back: empty the edit store and go back to the chart.
       onDone={() => {
         clear();

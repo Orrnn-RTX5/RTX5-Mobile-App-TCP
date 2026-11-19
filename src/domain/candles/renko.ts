@@ -24,14 +24,17 @@ export type RenkoSourceCandle = Readonly<{
 export type RenkoBrick = {
   /** A Lightweight Charts-compatible, strictly increasing Unix-seconds key. */
   time: number;
+
   /** Timestamp of the source candle whose close produced this brick. */
   sourceTime: number;
   open: number;
   high: number;
   low: number;
   close: number;
+
   /** Kept for the shared OHLC data shape; Renko does not render a volume pane. */
   volume: number;
+
   /** True only for the final forming brick that follows the newest live close. */
   isProjection: boolean;
 };
@@ -52,8 +55,11 @@ export type BuildRenkoBricksOptions = ResolveRenkoBrickSizeOptions & Readonly<{
 }>;
 
 type NormalizedRenkoSourceCandle = Required<RenkoSourceCandle>;
+
 type DraftRenkoBrick = Omit<RenkoBrick, 'time'>;
+
 type RenkoDirection = -1 | 0 | 1;
+
 type CompletedRenkoRun = Readonly<{
   source: NormalizedRenkoSourceCandle;
   firstOpen: number;
@@ -73,6 +79,7 @@ const normalizeAtrPeriod = (value: number | undefined): number => {
   if (!isPositiveFiniteNumber(value)) {
     return DEFAULT_RENKO_ATR_PERIOD;
   }
+
   return Math.max(1, Math.min(MAX_RENKO_BRICKS, Math.floor(value)));
 };
 
@@ -92,11 +99,13 @@ export const resolveRenkoMinimumPriceIncrement = (
     ) {
       continue;
     }
+
     const numeric = Number(candidate);
     if (isPositiveFiniteNumber(numeric)) {
       return normalizePrice(numeric);
     }
   }
+
   return isPositiveFiniteNumber(fallback) ? normalizePrice(fallback) : 0;
 };
 
@@ -109,11 +118,13 @@ const roundBrickSizeToIncrement = (
   if (!isPositiveFiniteNumber(value)) {
     return minimumPriceIncrement ?? 0;
   }
+
   if (minimumPriceIncrement === null) {
     return normalizePrice(value);
   }
 
   const incrementCount = Math.max(1, Math.round(value / minimumPriceIncrement));
+
   return normalizePrice(incrementCount * minimumPriceIncrement);
 };
 
@@ -131,6 +142,7 @@ const normalizeSourceCandles = (
     if (!validateCandle(candle)) {
       continue;
     }
+
     byTime.set(candle.time, {
       time: candle.time,
       open: candle.open,
@@ -162,9 +174,11 @@ const calculateTrueRanges = (candles: readonly NormalizedRenkoSourceCandle[]): n
           Math.abs(candle.high - previousClose),
           Math.abs(candle.low - previousClose),
         );
+
     if (Number.isFinite(trueRange) && trueRange >= 0) {
       ranges.push(trueRange);
     }
+
     previousClose = candle.close;
   }
 
@@ -177,13 +191,16 @@ const calculateWilderAtr = (trueRanges: readonly number[], period: number): numb
   if (trueRanges.length === 0) {
     return 0;
   }
+
   const initialCount = Math.min(period, trueRanges.length);
   let atr = trueRanges
     .slice(0, initialCount)
     .reduce((sum, range) => sum + range, 0) / initialCount;
+
   for (let index = initialCount; index < trueRanges.length; index += 1) {
     atr = (atr * (period - 1) + trueRanges[index]) / period;
   }
+
   return atr;
 };
 
@@ -217,7 +234,9 @@ const resolveRenkoBrickSizeFromNormalized = (
   if (minimumPriceIncrement !== null) {
     return { brickSize: minimumPriceIncrement, source: 'minimum_increment' };
   }
+
   const latestPrice = Math.abs(candles[candles.length - 1].close);
+
   return isPositiveFiniteNumber(latestPrice)
     ? {
         brickSize: normalizePrice(latestPrice * DEFAULT_RENKO_PRICE_FRACTION),
@@ -252,6 +271,7 @@ const makeDraftBrick = (
 ): DraftRenkoBrick => {
   const normalizedOpen = normalizePrice(open);
   const normalizedClose = normalizePrice(close);
+
   return {
     sourceTime: source.time,
     open: normalizedOpen,
@@ -276,10 +296,12 @@ const resolveProjectionOpen = (
     const reversalOpen = normalizePrice(lastClose - brickSize);
     return latestPrice < reversalOpen ? reversalOpen : latestPrice;
   }
+
   if (direction === -1 && latestPrice > lastClose) {
     const reversalOpen = normalizePrice(lastClose + brickSize);
     return latestPrice > reversalOpen ? reversalOpen : latestPrice;
   }
+
   return lastClose;
 };
 
@@ -303,6 +325,7 @@ const assignSyntheticTimes = (drafts: readonly DraftRenkoBrick[]): RenkoBrick[] 
     }
 
     const count = groupEnd - groupStart;
+
     // Lightweight Charts requires every brick to have a unique increasing
     // time. Keep the first brick on the real candle timestamp so time-axis
     // labels remain meaningful, then give same-candle bricks tiny fixed
@@ -315,6 +338,7 @@ const assignSyntheticTimes = (drafts: readonly DraftRenkoBrick[]): RenkoBrick[] 
       const time = Number.isFinite(previousTime)
         ? Math.max(proposedTime, previousTime + strictStep)
         : proposedTime;
+
       result.push({ ...drafts[groupStart + index], time });
       previousTime = time;
     }
@@ -344,6 +368,7 @@ export const buildRenkoBricks = (
   const requestedBrickSize = isPositiveFiniteNumber(options.brickSize)
     ? options.brickSize
     : resolveRenkoBrickSizeFromNormalized(sourceCandles, options).brickSize;
+
   const brickSize = roundBrickSizeToIncrement(requestedBrickSize, minimumPriceIncrement);
   if (!isPositiveFiniteNumber(brickSize)) {
     return [];
@@ -354,6 +379,7 @@ export const buildRenkoBricks = (
   const completedRuns: CompletedRenkoRun[] = [];
   let lastClose = normalizePrice(sourceCandles[0].close);
   let direction: RenkoDirection = 0;
+
   // Floating-point prices can land microscopically below an exact box edge.
   // This tolerance accepts the intended threshold without inventing a box.
   const priceTolerance = Math.max(
@@ -361,14 +387,17 @@ export const buildRenkoBricks = (
     Math.abs(lastClose) * Number.EPSILON * 8,
     Number.EPSILON,
   );
+
   const resolveCompletedBoxCount = (distance: number): number => {
     if (!(distance + priceTolerance >= brickSize)) {
       return 0;
     }
+
     const rawCount = Math.floor((distance + priceTolerance) / brickSize);
     if (!Number.isFinite(rawCount)) {
       return Number.MAX_SAFE_INTEGER;
     }
+
     return Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, rawCount));
   };
 
@@ -390,6 +419,7 @@ export const buildRenkoBricks = (
     const finalClose = normalizePrice(
       Number.isFinite(rawFinalClose) ? rawFinalClose : terminalPrice,
     );
+
     completedRuns.push({
       source,
       firstOpen: normalizePrice(firstOpen),
@@ -415,10 +445,12 @@ export const buildRenkoBricks = (
         appendCompletedRun(source, lastClose, lastClose + brickSize, 1, upwardCount, price);
         continue;
       }
+
       const downwardCount = resolveCompletedBoxCount(lastClose - price);
       if (downwardCount > 0) {
         appendCompletedRun(source, lastClose, lastClose - brickSize, -1, downwardCount, price);
       }
+
       continue;
     }
 
@@ -428,6 +460,7 @@ export const buildRenkoBricks = (
         appendCompletedRun(source, lastClose, lastClose + brickSize, 1, continuationCount, price);
         continue;
       }
+
       const reversalCount = resolveCompletedBoxCount(lastClose - price) - 1;
       if (reversalCount > 0) {
         // A traditional reversal skips the previous brick's body. The first
@@ -442,6 +475,7 @@ export const buildRenkoBricks = (
           price,
         );
       }
+
       continue;
     }
 
@@ -450,6 +484,7 @@ export const buildRenkoBricks = (
       appendCompletedRun(source, lastClose, lastClose - brickSize, -1, continuationCount, price);
       continue;
     }
+
     const reversalCount = resolveCompletedBoxCount(price - lastClose) - 1;
     if (reversalCount > 0) {
       appendCompletedRun(
@@ -474,6 +509,7 @@ export const buildRenkoBricks = (
     retainedRuns.push({ run, startIndex: run.count - retainedCount });
     remainingCompletedCapacity -= retainedCount;
   }
+
   retainedRuns.reverse();
 
   for (const { run, startIndex } of retainedRuns) {
@@ -482,9 +518,11 @@ export const buildRenkoBricks = (
       const close = normalizePrice(
         run.finalClose - run.direction * brickSize * stepsFromEnd,
       );
+
       const open = index === 0
         ? run.firstOpen
         : normalizePrice(close - run.direction * brickSize);
+
       drafts.push(makeDraftBrick(run.source, open, close, false));
     }
   }

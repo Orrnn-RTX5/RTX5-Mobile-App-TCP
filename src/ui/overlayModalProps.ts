@@ -20,10 +20,13 @@ export const OVERLAY_MODAL_PROPS: Pick<
 > = {
   // Renders the Android modal window on the GPU hardware layer for smooth backdrop fade/slide animations
   hardwareAccelerated: true,
+
   // Extends the modal backdrop edge-to-edge behind the Android bottom system navigation bar
   navigationBarTranslucent: true,
+
   // Presents the modal directly over the full screen on iOS while keeping the underlying screen visible underneath
   presentationStyle: 'overFullScreen',
+
   // Extends the modal backdrop behind the top Android status bar to prevent layout jumps or opaque status bar strips
   statusBarTranslucent: true,
 };

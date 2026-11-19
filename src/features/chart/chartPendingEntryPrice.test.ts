@@ -31,6 +31,7 @@ test('pending entry follows the current viewport when the chart is moved or resc
     resolveVisiblePendingEntryPrice({ from: 1.12212, to: 1.12366 }, roundForexPrice),
     1.12289,
   );
+
   assert.equal(
     resolveVisiblePendingEntryPrice({ from: 1.125, to: 1.127 }, roundForexPrice),
     1.126,
@@ -62,6 +63,7 @@ test('missing or unusable viewport geometry leaves quote-based defaults availabl
   ]) {
     assert.equal(resolveVisiblePendingEntryPrice(range, roundForexPrice), null);
   }
+
   // A rounding function that gives a bad price or zero also leads to no result.
   assert.equal(resolveVisiblePendingEntryPrice({ from: 1, to: 2 }, () => NaN), null);
   assert.equal(resolveVisiblePendingEntryPrice({ from: 1, to: 2 }, () => 0), null);

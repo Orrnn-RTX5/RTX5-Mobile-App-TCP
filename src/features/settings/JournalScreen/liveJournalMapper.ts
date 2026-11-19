@@ -46,6 +46,7 @@ function pickTrimmedString(source: Record<string, unknown>, keys: string[]): str
     if (typeof value === 'string' && value.trim() !== '') {
       return value.trim();
     }
+
     if (typeof value === 'number' && Number.isFinite(value)) {
       return String(value);
     }
@@ -82,6 +83,7 @@ function normalizeTimestampToMs(value: unknown): number | null {
   if (numeric > 4.2e16) return Math.floor(numeric / 1_000_000);
   if (numeric > 4.2e13) return Math.floor(numeric / 1_000);
   if (numeric > 4.2e10) return Math.floor(numeric);
+
   return Math.floor(numeric * 1000);
 }
 
@@ -127,6 +129,7 @@ function inferMarketType(symbol: string): MarketType {
   if (/^(BTC|ETH|LTC|XRP|SOL|DOGE|ADA|BNB)/.test(normalized)) return 'Crypto';
   if (/(US30|NAS100|NASDAQ|SPX|SP500|GER40|DAX|UK100|JP225|HK50)/.test(normalized)) return 'Indices';
   if (/^[A-Z]{1,5}\d*$/.test(normalized)) return 'Stocks';
+
   return 'Forex';
 }
 
@@ -140,6 +143,7 @@ function inferTradingSession(timestampMs: number): TradingSession {
   if (hour >= 7 && hour < 12) return 'London';
   if (hour >= 12 && hour < 16) return 'Overlap';
   if (hour >= 16 && hour < 21) return 'New York';
+
   return 'Out of Session';
 }
 
@@ -214,6 +218,7 @@ function buildLiveJournalId(position: ClosedPositionRecord, timestampMs: number)
     pickFiniteNumber(position, ['price_close', 'priceClose', 'close_price', 'closePrice', 'close']) ??
     pickFiniteNumber(position, ['price_current', 'priceCurrent', 'current_price', 'currentPrice', 'price']) ??
     0;
+
   const timestampSeconds = timestampMs > 0 ? Math.floor(timestampMs / 1000) : 'unknown-time';
 
   return `live-${ticket}-${symbol}-${timestampSeconds}-${volume}-${closePrice}`;
@@ -226,9 +231,11 @@ export function mapClosedPositionToJournalEntry(position: ClosedPosition): Trade
     pickTimestampMs(source, ['time_update', 'timeUpdate', 'updated_at']) ??
     pickTimestampMs(source, ['time_create', 'timeCreate', 'open_time', 'openTime', 'time_open', 'timeOpen', 'created_at']) ??
     0;
+
   const openTimeMs =
     pickTimestampMs(source, ['time_create', 'timeCreate', 'open_time', 'openTime', 'time_open', 'timeOpen', 'created_at']) ??
     closeTimeMs;
+
   const dateIso = new Date(closeTimeMs).toISOString();
   const symbol = pickTrimmedString(source, ['symbol', 'Symbol', 'instrument', 'name']) ?? '';
   const direction = resolveTradeDirection(source);
@@ -236,6 +243,7 @@ export function mapClosedPositionToJournalEntry(position: ClosedPosition): Trade
   const exitPrice =
     pickFiniteNumber(source, ['price_close', 'priceClose', 'close_price', 'closePrice', 'close']) ??
     pickFiniteNumber(source, ['price_current', 'priceCurrent', 'current_price', 'currentPrice', 'price']);
+
   const stopLoss = pickFiniteNumber(source, ['price_sl', 'priceSl', 'stop_loss', 'stopLoss', 'sl']);
   const takeProfit = pickFiniteNumber(source, ['price_tp', 'priceTp', 'take_profit', 'takeProfit', 'tp']);
   const lotSize = pickFiniteNumber(source, ['volume', 'lots', 'lot', 'volume_closed', 'volumeClosed']);

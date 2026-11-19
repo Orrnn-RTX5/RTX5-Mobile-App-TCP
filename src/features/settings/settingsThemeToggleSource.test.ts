@@ -7,14 +7,17 @@ const settings = readFileSync(
   resolve(process.cwd(), 'src/features/settings/SettingsScreen/SettingsScreen.tsx'),
   'utf8',
 );
+
 const toggle = readFileSync(
   resolve(process.cwd(), 'src/ui/components/AnimatedSlideToggle.tsx'),
   'utf8',
 );
+
 const settingRow = readFileSync(
   resolve(process.cwd(), 'src/features/settings/SettingsScreen/SettingRow.tsx'),
   'utf8',
 );
+
 const settingsStyles = readFileSync(
   resolve(process.cwd(), 'src/features/settings/SettingsScreen/styles.ts'),
   'utf8',
@@ -25,15 +28,18 @@ test('theme rows use the animated slide toggle instead of the platform Switch', 
     settings,
     /import \{ AnimatedSlideToggle \} from '\.\.\/\.\.\/\.\.\/ui\/components\/AnimatedSlideToggle';/,
   );
+
   assert.equal(
     settings.match(/<AnimatedSlideToggle/g)?.length,
     2,
     'both Theme rows (search result and Preferences) must use the animated toggle',
   );
+
   // The platform Switch survives only for the One-Click preference, whose
   // wiring the one-click confirmation contract pins.
   assert.equal(settings.match(/<Switch/g)?.length, 1);
   assert.match(settings, /onValueChange=\{handleOneClickPreferenceChange\}/);
+
   // The dark off-track used to equal the card background, which made the
   // control read as a bare floating knob.
   assert.match(
@@ -56,10 +62,12 @@ test('the slide toggle animates the thumb on the native driver with instant colo
     toggle,
     /Animated\.timing\(slide, \{[\s\S]*duration: TOGGLE_DURATION_MS,[\s\S]*easing: Easing\.out\(Easing\.cubic\),[\s\S]*useNativeDriver: true,/,
   );
+
   assert.match(
     toggle,
     /const thumbTranslate = slide\.interpolate\(\{[\s\S]*outputRange: \[0, THUMB_TRAVEL\],/,
   );
+
   assert.match(toggle, /backgroundColor: value \? onTrackColor : offTrackColor,/);
   assert.match(toggle, /backgroundColor: value \? onThumbColor : offThumbColor,/);
   assert.match(toggle, /accessibilityRole="switch"/);
@@ -71,10 +79,12 @@ test('settings theme toggle updates header chrome on the immediate clock and def
     settings,
     /setImmediateThemeMode\(nextMode\);[\s\S]*scheduleAfterImmediateThemePaint\(\(\) => \{[\s\S]*setThemeMode\(nextMode\)/,
   );
+
   assert.match(
     settings,
     /<ThemeModeRenderPriorityContext\.Provider\s+value=\{isScreenFocused(?:\s*\|\|\s*pendingThemeMode !== null)? \? 'immediate' : 'retained'\}\s*>/,
   );
+
   assert.match(settings, /SETTINGS_STYLES_BY_MODE\[themeMode\]/);
   assert.match(settingsStyles, /export const SETTINGS_STYLES_BY_MODE: Record<'light' \| 'dark', SettingsStyles>/);
   assert.match(settingRow, /!rightElement && pressed && styles\.rowPressed/);

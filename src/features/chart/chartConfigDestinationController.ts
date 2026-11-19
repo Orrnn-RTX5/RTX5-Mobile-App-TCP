@@ -115,11 +115,13 @@ export function createChartConfigDestinationController(): ChartConfigDestination
       if (revision !== undefined && snapshot.revision !== revision) {
         return false;
       }
+
       // Nothing is open: still make sure all layers are hidden, but report no change.
       if (!snapshot.visible) {
         visualApplier?.(null);
         return false;
       }
+
       // Hide the layer at once, then publish the closed state with a new revision. The page name
       // is kept.
       visualApplier?.(null);
@@ -129,6 +131,7 @@ export function createChartConfigDestinationController(): ChartConfigDestination
         revision: snapshot.revision + 1,
         visible: false,
       }));
+
       return true;
     },
 
@@ -141,6 +144,7 @@ export function createChartConfigDestinationController(): ChartConfigDestination
     registerVisualApplier: (applier) => {
       visualApplier = applier;
       applier(snapshot.visible && snapshot.ready ? snapshot.destination : null);
+
       return () => {
         // Only remove it if no newer host has replaced it meanwhile.
         if (visualApplier === applier) {
@@ -152,6 +156,7 @@ export function createChartConfigDestinationController(): ChartConfigDestination
     // Called by the host when the built page has its first layout: make it visible.
     revealMounted: (revision) => {
       const current = snapshot;
+
       // Ignore the call when nothing is open, the page is already shown, the revision is old, or
       // there is no page.
       if (
@@ -172,18 +177,21 @@ export function createChartConfigDestinationController(): ChartConfigDestination
         ...current,
         ready: true,
       }));
+
       return true;
     },
 
     // Opens a page: build it hidden and wait for its layout. Returns the new revision.
     show: (destination) => {
       const revision = snapshot.revision + 1;
+
       // Another page is on screen: hide it first.
       // Conceal a previously revealed destination before preparing another.
       // The new layer stays hidden until revealMounted() acknowledges layout.
       if (snapshot.ready) {
         visualApplier?.(null);
       }
+
       // Publish the new open (not ready yet), which makes the host build the page.
       publish(Object.freeze({
         destination,
@@ -191,6 +199,7 @@ export function createChartConfigDestinationController(): ChartConfigDestination
         revision,
         visible: true,
       }));
+
       return revision;
     },
 

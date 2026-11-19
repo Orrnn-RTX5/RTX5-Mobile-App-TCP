@@ -19,10 +19,13 @@
 
 // Strict assertion helpers from Node's built-in `assert` module.
 import assert from 'node:assert/strict';
+
 // Synchronous file reader for inspecting `positionsState.ts`.
 import { readFileSync } from 'node:fs';
+
 // Path resolver from Node's `path` module.
 import { resolve } from 'node:path';
+
 // Built-in Node.js test runner.
 import test from 'node:test';
 
@@ -54,6 +57,7 @@ test('a terminal tombstone prevents an older REST positions response from resurr
   const reconcileStart = source.indexOf(
     '  applyPositionReconciliation: (positionId, dto, accountLogin) =>',
   );
+
   const reconcileEnd = source.indexOf('  upsertPosition:', reconcileStart);
   const refreshStart = source.indexOf('  refreshPositions: async (accountLogin: string) => {');
   const refreshEnd = source.indexOf('\n}));', refreshStart);
@@ -75,14 +79,17 @@ test('a terminal tombstone prevents an older REST positions response from resurr
     removeSource,
     /state\.positions\.filter\(\(position\) => String\(position\.id\) !== String\(positionId\)\)/,
   );
+
   assert.match(
     finishSource,
     /markPositionOptimisticallyClosing\(positionId\)[\s\S]*get\(\)\.removePosition\(positionId\)/,
   );
+
   assert.match(
     reconcileSource,
     /if \(isPositionOptimisticallyClosing\(targetId\)\) \{\s*return \{\};\s*\}/,
   );
+
   assert.match(
     refreshSource,
     /const nextPositions = withoutOptimisticallyClosingPositions\(\s*buildMergedPositions\(latestState\.positions, positionsArray\),\s*\)/,

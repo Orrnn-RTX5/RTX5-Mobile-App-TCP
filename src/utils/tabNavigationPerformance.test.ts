@@ -22,12 +22,16 @@
 
 // Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Import readFileSync to inspect component and navigator source files on disk.
 import { readFileSync } from 'node:fs';
+
 // Import resolve to construct absolute paths from the project root.
 import { resolve } from 'node:path';
+
 // Import the built-in Node test runner function.
 import test from 'node:test';
+
 // Import the fast tab visual controller functions under test.
 import {
   createFastTabVisualController,
@@ -35,6 +39,7 @@ import {
   fastTabVisualController,
   scheduleFastTabNavigation,
 } from '../ui/navigation/fastTabVisualController';
+
 // Import sidebar destination host controller helpers to test tab vs. sidebar interaction.
 import { hideSidebarDestination, showSidebarDestination, sidebarDestinationController } from '../ui/components/sidebarDestinationHostController';
 
@@ -62,6 +67,7 @@ test('bottom tab touch-start paints optimistically before real navigation work',
     /const visualRevision = showFastTabVisual\(routeName\)[\s\S]*const commitNavigation = \(\) => \{[\s\S]*commitFastTabPress\(navigationRef\.current, \{ name: routeName, key: routeKey \}, visualRevision\)[\s\S]*callbacks\.onPress\?\.\(event\);[\s\S]*if \(routeName === 'chart'\) \{[\s\S]*prefetchChartSelectionHistory\([\s\S]*preferences\.chartSymbol,[\s\S]*preferences\.chartTimeframe/,
     'Chart data work must follow the retained scene reveal and real navigation',
   );
+
   assert.match(source, /useUIState\.getState\(\)\.hideActionSheet\(\)/);
   assert.match(source, /const visualRevision = showFastTabVisual\(routeName\)/);
   assert.match(source, /if \(visualRevision !== null\) \{[\s\S]*?scheduleFastTabNavigation\(visualRevision, commitNavigation, TAB_BAR_NAVIGATION_SETTLE_DELAY_MS\);\s*\} else \{\s*commitNavigation\(\)/);
@@ -79,6 +85,7 @@ test('bottom tab touch-start paints optimistically before real navigation work',
   assert.match(visualControllerSource, /const requestedSnapshot = fastTabVisualController\.getSnapshot\(\)/);
   assert.match(visualControllerSource, /requestedSnapshot\.revision === revision \? requestedSnapshot\.routeName : null/);
   assert.match(visualControllerSource, /requestedRouteName !== null &&[\s\S]*currentSnapshot\.revision === revision &&[\s\S]*currentSnapshot\.routeName === requestedRouteName/);
+
   // Both entry points yield focus work past paint without an animation wait.
   assert.match(visualControllerSource, /scheduleAfterVisualFrame\(\(\) => \{/);
   assert.match(visualControllerSource, /const FAST_TAB_NAVIGATION_SETTLE_DELAY_MS = 0/);
@@ -96,15 +103,18 @@ test('logged-out chart history warms from the lightweight tabs shell', () => {
     tabsSource,
     /if \(isLoggedIn \|\| !hasHydrated \|\| !normalizedSymbol \|\| !normalizedTimeframe\)/,
   );
+
   assert.match(
     tabsSource,
     /return scheduleIdleWork\([\s\S]*dispatchedKeyRef\.current = prefetchKey;[\s\S]*prefetchChartSelectionHistory\(normalizedSymbol, normalizedTimeframe\)/,
     'the key must be marked only after the startup callback actually dispatches',
   );
+
   assert.match(
     tabsSource,
     /<ChartTradeSheetPortalProvider>[\s\S]*<AnonymousChartHistoryStartupPrefetch \/>[\s\S]*<ThemedTabsChrome/,
   );
+
   assert.match(
     chartSource,
     /return scheduleIdleWork\([\s\S]*startupChartPrefetchKeyRef\.current = startupPrefetchKey;[\s\S]*prefetchChartSelectionHistory\(chartSymbol, normalizedTimeframe\)/,
@@ -137,6 +147,7 @@ test('delayed tab navigation is cancelled after its optimistic route is cleared'
     scheduleFastTabNavigation(currentRevision, () => {
       navigationCount += 1;
     }, 0);
+
     pendingFrames.shift()?.(16);
     await new Promise<void>((resolveTimer) => setTimeout(resolveTimer, 0));
     assert.equal(navigationCount, 1, 'the still-current optimistic route must navigate');
@@ -171,6 +182,7 @@ test('a newer hamburger destination cancels an older tab commit instead of blink
     clearFastTabVisual();
     if (originalFrame) globalThis.requestAnimationFrame = originalFrame;
     else Reflect.deleteProperty(globalThis, 'requestAnimationFrame');
+
     hideSidebarDestination();
   }
 });
@@ -279,14 +291,17 @@ test('tab bar and retained scenes share one deterministic visible route', () => 
     1,
     'visual scene selection must have one snapshot; navigation handlers keep real focus',
   );
+
   const tabBarHostSource = navigatorSource.slice(
     navigatorSource.indexOf('const FastTabBarHost'),
     navigatorSource.indexOf('export function FastTabView'),
   );
+
   const sceneLayerSource = navigatorSource.slice(
     navigatorSource.indexOf('const SceneLayer'),
     navigatorSource.indexOf('function resolveInsets'),
   );
+
   assert.doesNotMatch(tabBarHostSource, /useFastTabVisualSnapshot/);
   assert.match(navigatorSource, /const visibleRouteName = visibleState\.routes\[visibleState\.index\]\?\.name\s*\?\? focusedRoute\.name/);
   assert.match(navigatorSource, /<FastTabBarHost\s*state=\{state\}/);
@@ -296,6 +311,7 @@ test('tab bar and retained scenes share one deterministic visible route', () => 
     navigatorSource.indexOf('const applyNativeVisualRouteNow'),
     navigatorSource.indexOf('const previousFocusedRouteKeyRef'),
   );
+
   assert.match(nativeSceneHandoffSource, /const nextLayer = layerRefs\.current\[routeName\];[\s\S]*if \(!nextLayer\) \{\s*return;\s*\}/);
   assert.match(nativeSceneHandoffSource, /nextLayer\.setNativeProps\(\{[\s\S]*styles\.sceneLayerVisible,[\s\S]*styles\.sceneLayerOptimistic/);
   assert.ok(
@@ -303,16 +319,19 @@ test('tab bar and retained scenes share one deterministic visible route', () => 
       < nativeSceneHandoffSource.indexOf('layerRefs.current[previousRouteName]?.setNativeProps'),
     'the retained destination must cover the current scene before it is hidden',
   );
+
   assert.ok(
     nativeSceneHandoffSource.indexOf('nativeVisualRouteRef.current = routeName')
       > nativeSceneHandoffSource.indexOf('layerRefs.current[previousRouteName]?.setNativeProps'),
     'the native route ref must advance only after the no-gap handoff completes',
   );
+
   assert.match(sceneLayerSource, /ref=\{layerRef\}[\s\S]*collapsable=\{false\}/);
   const visualItemSource = tabsLayoutSource.slice(
     tabsLayoutSource.indexOf('const FastTabVisualItem'),
     tabsLayoutSource.indexOf('const getNow'),
   );
+
   assert.match(visualItemSource, /const FastTabVisualItem = memo[\s\S]*const active = visualRouteName === routeName/);
   assert.match(visualItemSource, /activeLayerRef\.current\?\.setNativeProps[\s\S]*inactiveLayerRef\.current\?\.setNativeProps/);
   assert.equal(
@@ -320,6 +339,7 @@ test('tab bar and retained scenes share one deterministic visible route', () => 
     1,
     'each tab must register one combined icon-and-label chrome applier',
   );
+
   assert.match(visualItemSource, /const renderPresentation = \(color: string\) => \([\s\S]*renderTabIcon\(routeName, color\)[\s\S]*<Text[\s\S]*\{label\}/);
   assert.match(visualItemSource, /styles\.tabVisualItemLayer[\s\S]*renderPresentation\(inactiveColor\)[\s\S]*styles\.tabVisualItemLayer[\s\S]*renderPresentation\(activeColor\)/);
   assert.doesNotMatch(tabsLayoutSource, /FastTabVisualIcon|FastTabVisualLabel|labelRef\.current\?\.setNativeProps/);
@@ -344,6 +364,7 @@ test('native-revealable tab scenes keep the settled theme when hidden and update
     navigatorSource,
     /<ThemeModeRenderPriorityContext\.Provider\s+value=\{visualFocused \? 'immediate' : 'retained'\}\s*>[\s\S]*<SceneContent/,
   );
+
   assert.doesNotMatch(navigatorSource, /value=\{visualFocused \? 'retained' : 'frozen'\}/);
   assert.doesNotMatch(themeModeSource, /frozenThemeModeRef|renderPriority === 'frozen'/);
 });
@@ -385,6 +406,7 @@ test('a stale route commit cannot overwrite a newer rapid tab selection', () => 
     routeName: 'trade',
     revision: tradeRevision,
   });
+
   assert.equal(sceneRoutes.at(-1), 'trade');
   assert.equal(chromeRoutes.at(-1), 'trade');
 
@@ -393,6 +415,7 @@ test('a stale route commit cannot overwrite a newer rapid tab selection', () => 
     routeName: null,
     revision: tradeRevision,
   });
+
   assert.equal(sceneRoutes.at(-1), 'trade');
   assert.deepEqual(chromeRoutes, sceneRoutes);
 });

@@ -55,15 +55,19 @@
 import {
   // Cleans a symbol name: removes spaces and slashes, makes it upper case.
   normalizeSymbol,
+
   // Turns timeframe text into the app's own timeframe name. It gives back
   // nothing when the text is not a timeframe the app knows.
   normalizeTimeframeStrict,
+
   // Translates the app's timeframe name into the spelling the feed wants.
   // It gives back nothing when the feed cannot stream that timeframe.
   toBridgeCandleTf,
+
   // The type that lists the timeframe spellings the feed accepts.
   type BridgeCandleTimeframe,
 } from '../../../domain/candles/core/candles';
+
 // The type that lists the app's own timeframe names.
 import type { Timeframe } from '../../../domain/candles/core/candleTypes';
 
@@ -76,10 +80,13 @@ import type { Timeframe } from '../../../domain/candles/core/candleTypes';
 export type CandleFeedSubscription = {
   // Unique text for this wish (symbol plus timeframe). Used to find it again.
   key: string;
+
   // The cleaned symbol name.
   symbol: string;
+
   // The timeframe in the app's own spelling.
   tf: Timeframe;
+
   // The same timeframe in the spelling the feed expects.
   bridgeTf: BridgeCandleTimeframe;
 };
@@ -96,8 +103,10 @@ export type CandleChannelSubscriptionMessageType = 'subscribe' | 'unsubscribe';
 export type FeedCandleSubscriptionMessage = {
   // The command word: start the candle stream or stop it.
   type: 'subscribe_candles' | 'unsubscribe_candles';
+
   // The symbol the command is about.
   symbol: string;
+
   // The timeframe, written the way the feed expects it.
   tf: BridgeCandleTimeframe;
 };
@@ -124,10 +133,13 @@ export const createCandleFeedSubscription = (
 ): CandleFeedSubscription | null => {
   // Clean the symbol name so the same symbol is always written the same way.
   const normalizedSymbol = normalizeSymbol(symbol);
+
   // Turn the timeframe text into the app's own timeframe name.
   const normalizedTimeframe = normalizeTimeframeStrict(tf);
+
   // Translate that name into the spelling the feed expects.
   const bridgeTf = toBridgeCandleTf(normalizedTimeframe);
+
   // If the symbol is empty, the timeframe is unknown, or the feed cannot
   // stream this timeframe (week and month), we cannot subscribe.
   if (!normalizedSymbol || !normalizedTimeframe || !bridgeTf) {
@@ -139,10 +151,13 @@ export const createCandleFeedSubscription = (
   return {
     // The unique key made from the clean symbol and the clean timeframe.
     key: createCandleFeedSubscriptionKey(normalizedSymbol, normalizedTimeframe),
+
     // The clean symbol name.
     symbol: normalizedSymbol,
+
     // The timeframe in the app's spelling.
     tf: normalizedTimeframe,
+
     // The timeframe in the feed's spelling.
     bridgeTf,
   };
@@ -160,27 +175,35 @@ export const buildFeedCandleSubscriptionMessages = (
 ): FeedCandleSubscriptionMessage[] => {
   // Remembers which symbol and timeframe pairs already got a message.
   const seen = new Set<string>();
+
   // The list of messages we will give back.
   const messages: FeedCandleSubscriptionMessage[] = [];
+
   // Look at every record, one after the other.
   for (const subscription of subscriptions) {
     // Build a text that is the same for two records that would ask the
     // server for the same thing (same symbol, same feed timeframe).
     const dedupeKey = `${subscription.symbol}::${subscription.bridgeTf}`;
+
     // Already made a message for this pair? Then skip this record.
     if (seen.has(dedupeKey)) continue;
+
     // First time we see this pair: remember it.
     seen.add(dedupeKey);
+
     // Add the message for this pair to the list.
     messages.push({
       // Pick the command word that matches the wanted action.
       type: action === 'subscribe' ? 'subscribe_candles' : 'unsubscribe_candles',
+
       // The symbol to start or stop.
       symbol: subscription.symbol,
+
       // The timeframe in the feed's spelling.
       tf: subscription.bridgeTf,
     });
   }
+
   // Give the finished list to the caller, which sends it over the socket.
   return messages;
 };

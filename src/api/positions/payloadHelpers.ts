@@ -55,6 +55,7 @@ export function isJsonRecord(value: unknown): value is JsonRecord {
   //  3. it is not an array (in JavaScript an array also has the type "object").
   // `Boolean(...)` turns the result into a clean true / false.
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+
 // End of `isJsonRecord`.
 }
 
@@ -78,6 +79,7 @@ export function pickArrayPayload(payload: unknown): unknown[] | null {
   if (Array.isArray(payload)) {
     // Return the array directly.
     return payload;
+
   // End of Case 1.
   }
 
@@ -86,6 +88,7 @@ export function pickArrayPayload(payload: unknown): unknown[] | null {
   if (!isJsonRecord(payload)) {
     // Return `null` because primitives and `null` cannot hold a nested array.
     return null;
+
   // End of Case 2.
   }
 
@@ -94,28 +97,40 @@ export function pickArrayPayload(payload: unknown): unknown[] | null {
   const preferredKeys = [
     // Common `data` wrapper key.
     'data',
+
     // Common `positions` wrapper key.
     'positions',
+
     // Snake-case `closed_positions` wrapper key.
     'closed_positions',
+
     // Camel-case `closedPositions` wrapper key.
     'closedPositions',
+
     // Snake-case `closed_trades` wrapper key.
     'closed_trades',
+
     // Camel-case `closedTrades` wrapper key.
     'closedTrades',
+
     // Generic `items` wrapper key.
     'items',
+
     // Generic `result` wrapper key.
     'result',
+
     // History-specific `history` wrapper key.
     'history',
+
     // Generic `records` wrapper key.
     'records',
+
     // Generic `rows` wrapper key.
     'rows',
+
     // Generic `trades` wrapper key.
     'trades',
+
   // End of `preferredKeys` list.
   ];
 
@@ -123,25 +138,32 @@ export function pickArrayPayload(payload: unknown): unknown[] | null {
   for (const key of preferredKeys) {
     // Read what is stored under this name (undefined when the name is absent).
     const value = payload[key];
+
     // It is a list -> this is what we are looking for.
     if (Array.isArray(value)) {
       // Return the matched array immediately.
       return value;
+
     // End of array check.
     }
+
     // It is another object -> search inside it in the same way. A function
     // that calls itself like this is called "recursion".
     if (isJsonRecord(value)) {
       // Recursively search inside the nested object.
       const nested = pickArrayPayload(value);
+
       // Stop only when the inner search really found a list.
       if (nested) {
         // Return the array found inside the nested wrapper.
         return nested;
+
       // End of nested match check.
       }
+
     // End of nested object check.
     }
+
   // End of `preferredKeys` loop.
   }
 
@@ -152,13 +174,16 @@ export function pickArrayPayload(payload: unknown): unknown[] | null {
     if (Array.isArray(value)) {
       // ... return it as a fallback.
       return value;
+
     // End of fallback array check.
     }
+
   // End of `Object.values` loop.
   }
 
   // Nothing found.
   return null;
+
 // End of `pickArrayPayload`.
 }
 
@@ -183,6 +208,7 @@ export function toFiniteNumber(value: unknown): number | undefined {
   if (typeof value === 'number' && Number.isFinite(value)) {
     // Return the finite number directly.
     return value;
+
   // End of number check.
   }
 
@@ -190,17 +216,21 @@ export function toFiniteNumber(value: unknown): number | undefined {
   if (typeof value === 'string' && value.trim() !== '') {
     // ... try to read it as a number.
     const parsed = Number(value);
+
     // Keep the result only when the text really was a number.
     if (Number.isFinite(parsed)) {
       // Return the parsed finite number.
       return parsed;
+
     // End of finite parsed check.
     }
+
   // End of non-empty string check.
   }
 
   // Everything else cannot be used as a number.
   return undefined;
+
 // End of `toFiniteNumber`.
 }
 
@@ -221,17 +251,21 @@ export function pickNumber(source: JsonRecord, keys: string[]): number | undefin
   for (const key of keys) {
     // Read the value under this name and try to make a number out of it.
     const value = toFiniteNumber(source[key]);
+
     // A usable number was found -> stop searching and return it.
     if (value !== undefined) {
       // Return the first matching finite number.
       return value;
+
     // End of defined check.
     }
+
   // End of `keys` loop.
   }
 
   // No name held a usable number.
   return undefined;
+
 // End of `pickNumber`.
 }
 
@@ -252,23 +286,29 @@ export function pickString(source: JsonRecord, keys: string[]): string | undefin
   for (const key of keys) {
     // Read what is stored under this name.
     const value = source[key];
+
     // A text that is not empty -> return it, with outer spaces removed.
     if (typeof value === 'string' && value.trim() !== '') {
       // Return the trimmed non-empty string.
       return value.trim();
+
     // End of string check.
     }
+
     // A normal number -> return it as text.
     if (typeof value === 'number' && Number.isFinite(value)) {
       // Convert the finite number to a string and return it.
       return String(value);
+
     // End of number check.
     }
+
   // End of `keys` loop.
   }
 
   // No name held a usable text.
   return undefined;
+
 // End of `pickString`.
 }
 
@@ -293,25 +333,32 @@ export function pickTimestamp(source: JsonRecord, keys: string[]): number | stri
   for (const key of keys) {
     // Read what is stored under this name.
     const value = source[key];
+
     // First choice: can the value be read as a number?
     const numeric = toFiniteNumber(value);
+
     // If it coerced cleanly to a finite number ...
     if (numeric !== undefined) {
       // ... return the numeric timestamp.
       return numeric;
+
     // End of numeric check.
     }
+
     // Second choice: a non-empty text that is not a number (a date text).
     if (typeof value === 'string' && value.trim() !== '') {
       // Return the trimmed date string.
       return value.trim();
+
     // End of date-string check.
     }
+
   // End of `keys` loop.
   }
 
   // No name held a usable time value.
   return undefined;
+
 // End of `pickTimestamp`.
 }
 
@@ -334,12 +381,15 @@ export function pickTimestamp(source: JsonRecord, keys: string[]): number | stri
 export function assignNumberAlias(target: JsonRecord, source: JsonRecord, key: string, aliases: string[]) {
   // Find the first usable number under any of the possible names.
   const value = pickNumber(source, aliases);
+
   // Save it under the standard name, but only when something was found.
   if (value !== undefined) {
     // Write the resolved number onto `target[key]`.
     target[key] = value;
+
   // End of defined check.
   }
+
 // End of `assignNumberAlias`.
 }
 
@@ -351,11 +401,14 @@ export function assignNumberAlias(target: JsonRecord, source: JsonRecord, key: s
 export function assignTimestampAlias(target: JsonRecord, source: JsonRecord, key: string, aliases: string[]) {
   // Find the first usable time value under any of the possible names.
   const value = pickTimestamp(source, aliases);
+
   // Save it under the standard name, but only when something was found.
   if (value !== undefined) {
     // Write the resolved timestamp onto `target[key]`.
     target[key] = value;
+
   // End of defined check.
   }
+
 // End of `assignTimestampAlias`.
 }

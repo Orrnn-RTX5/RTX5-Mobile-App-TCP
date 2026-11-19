@@ -43,6 +43,7 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
   const layoutWidth = measuredWidth > 0
     ? measuredWidth
     : Math.max(0, Math.round(windowWidth - 32));
+
   // Keep the embedded execution graph visually attached to the parent order
   // sheet. Without these theme-aware drawing colors, dark mode still showed a
   // light graph card at the bottom of the SL/TP flow.
@@ -58,6 +59,7 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
         { ...nextTicks[0], time: nextTicks[0].time + 1 },
       ];
     }
+
     return nextTicks;
   }, [ticks]);
 
@@ -65,6 +67,7 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
     () => resolveFallbackTickSize(visibleTicks, priceDecimals),
     [priceDecimals, visibleTicks],
   );
+
   const gridLineSpacing = Math.max(
     0,
     (height - GRAPH_TOP_PADDING - GRAPH_BOTTOM_PADDING) / Math.max(GRAPH_LABEL_COUNT, 1),
@@ -84,6 +87,7 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
       if (tick.bid > maxPrice) maxPrice = tick.bid;
       if (tick.ask > maxPrice) maxPrice = tick.ask;
     }
+
     const pricePadding = (maxPrice - minPrice) * 0.15 || fallbackTickSize;
 
     return {
@@ -101,6 +105,7 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
     layoutWidth - GRAPH_AXIS_LABEL_RIGHT_PADDING,
     plotRight + GRAPH_AXIS_LABEL_OFFSET,
   );
+
   const chartSpan = Math.max(chartMax - chartMin, fallbackTickSize);
   const latestTick = visibleTicks[visibleTicks.length - 1];
 
@@ -108,6 +113,7 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
     if (total <= 1) {
       return plotLeft;
     }
+
     return plotLeft + (index / (total - 1)) * plotWidth;
   };
 
@@ -122,6 +128,7 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
     for (let index = 1; index < total; index += 1) {
       path += ` L ${xForTick(index, total)} ${yForPrice(visibleTicks[index][side])}`;
     }
+
     return path;
   };
 
@@ -129,6 +136,7 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
     () => (layoutWidth > 0 ? buildTracePath('ask') : ''),
     [layoutWidth, visibleTicks, chartMin, chartSpan, plotWidth, plotHeight],
   );
+
   const bidPath = useMemo(
     () => (layoutWidth > 0 ? buildTracePath('bid') : ''),
     [layoutWidth, visibleTicks, chartMin, chartSpan, plotWidth, plotHeight],
@@ -141,6 +149,7 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
       ),
     [chartMax, chartSpan],
   );
+
   const bottomGuidePriceLevel =
     chartMin - chartSpan / Math.max(GRAPH_LABEL_COUNT - 1, 1);
 
@@ -175,6 +184,7 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
         <Svg width={layoutWidth} height={height}>
           {priceLevels.map((priceLevel, index) => {
             const y = yForPrice(priceLevel);
+
             return (
               <Line
                 key={`grid-${index}`}

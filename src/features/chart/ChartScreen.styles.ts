@@ -50,10 +50,12 @@ export function makeStyles(T: ThemeColors, isDark: boolean) {
     if (isDark && T === GDark) {
         return (cachedDarkChartStyles ??= createChartStyles(T, true));
     }
+
     // Normal light theme: build once, then reuse.
     if (!isDark && T === GLight) {
         return (cachedLightChartStyles ??= createChartStyles(T, false));
     }
+
     // Any other colour set: build a fresh sheet.
     return createChartStyles(T, isDark);
 }
@@ -78,6 +80,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     const TEXT_MUTED = T.textMuted;
     const HEADER_CONTROL_COLOR = T.text;
     const TOOLBAR_TEXT_STYLE = { fontSize: 12, fontWeight: '500' as const, letterSpacing: 0 };
+
     // Colours of the trade panel (reason above): background, cards, soft and active fills, borders
     // and four text shades.
     // The SL/TP order sheet has many nested controls; keeping its colors in
@@ -100,18 +103,21 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     flex1: {
       flex: 1,
     },
+
     // Content of the chart's scroll view: grows to fill the space but may also shrink.
     chartScrollContent: {
       flexGrow: 1,
       flexShrink: 1,
       minHeight: 0,
     },
+
     // Same content when locked to the screen height (no scrolling, extra is cut off).
     chartScrollContentCompactLocked: {
       height: '100%',
       maxHeight: '100%',
       overflow: 'hidden',
     },
+
     // Dark see-through layer over everything, centring the date picker pop-up.
     calendarOverlay: {
       ...StyleSheet.absoluteFillObject,
@@ -120,6 +126,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       zIndex: 9999,
     },
+
     // The date picker card: rounded glass card with a soft shadow.
     calendarContainer: {
       width: '90%',
@@ -135,13 +142,16 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       elevation: 8,
       padding: 4,
     },
+
     // The whole chart screen background.
     screen: { backgroundColor: APP_BG, paddingHorizontal: 0 },
+
     // Background behind the header, kept above the chart.
     headerWrapper: {
       backgroundColor: isDark ? T.bg : T.glass2,
       zIndex: 10,
     },
+
     // An older top bar row and its side boxes.
     topBar: {
       flexDirection: 'row',
@@ -151,6 +161,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       paddingRight: 16,
       height: 40,
     },
+
     topBarSide: {
       width: 32,
     },
@@ -170,6 +181,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       borderBottomWidth: 0,
       borderBottomColor: 'transparent',
     },
+
     // The menu (sidebar) button on the left, lined up with the app header's menu button.
     chartHeaderMenuButton: {
       width: MENU_BTN_GUTTER,
@@ -179,6 +191,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'center',
       paddingLeft: MENU_BUTTON_VISUAL_LEFT,
     },
+
     // Square button for the crosshair (price/time cross).
     chartCrosshairButton: {
       width: 44,
@@ -188,6 +201,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'center',
       borderRadius: 8,
     },
+
     // The symbol area in the header. It may shrink but never grows wider than 300 pixels.
     symbolSection: {
       flexBasis: 'auto',
@@ -196,6 +210,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       flexShrink: 1,
       minHeight: 48,
     },
+
     // The large tap area that opens the symbol picker, started at the inset worked out above.
     symbolSectionTapTarget: {
       alignSelf: 'stretch',
@@ -206,6 +221,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       paddingLeft: COMPACT_SYMBOL_DROPDOWN_LEFT_INSET,
       paddingRight: 0,
     },
+
     // The symbol name and details inside that tap area.
     symbolSectionContent: {
       minWidth: 0,
@@ -217,6 +233,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       paddingRight: 6,
       paddingBottom: 2,
     },
+
     // Round flag of a currency (EURUSD shows two flags, the second overlapping the first).
     flagCircle: {
       width: 30,
@@ -226,9 +243,11 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       borderColor: isDark ? 'rgba(255,255,255,0.08)' : '#E2E8F0',
       backgroundColor: isDark ? '#1E1E1E' : '#F1F5F9',
     },
+
     flagOverlap: {
       marginLeft: -10,
     },
+
     // Row with the symbol name and its small badge.
     symbolNameRow: {
       flexDirection: 'row',
@@ -236,6 +255,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       gap: 2,
       minWidth: 0,
     },
+
     // The symbol name text.
     symbolText: {
       color: isDark ? '#FFFFFF' : '#0F172A',
@@ -244,6 +264,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       letterSpacing: 0,
       flexShrink: 1,
     },
+
     // Small outlined badge next to the name (for example "FX") and its text.
     fxBadge: {
       backgroundColor: 'transparent',
@@ -254,12 +275,14 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       borderRadius: 10,
       flexShrink: 0,
     },
+
     fxBadgeText: {
       color: isDark ? '#94A3B8' : '#64748B',
       fontSize: 8,
       fontWeight: '600',
       letterSpacing: 0,
     },
+
     // Row under the name with smaller details, and its grey text.
     symbolMetaRow: {
       flexDirection: 'row',
@@ -268,6 +291,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       minWidth: 0,
       marginTop: SYMBOL_OVERLAY_ROW_GAP,
     },
+
     symbolSubText: {
       color: isDark ? '#94A3B8' : '#64748B',
       fontSize: 11,
@@ -275,6 +299,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       flexShrink: 1,
       minWidth: 0,
     },
+
     // Row with the open, high, low and close prices; it may wrap onto a second line.
     symbolOhlcRow: {
       flexDirection: 'row',
@@ -285,6 +310,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       marginTop: SYMBOL_OVERLAY_ROW_GAP,
       minWidth: 0,
     },
+
     // One label/value pair (like "H 1.0850"), the small grey label and the value. Digits have
     // equal width so they do not jump.
     symbolOhlcPair: {
@@ -292,6 +318,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       flexShrink: 0,
     },
+
     // The small grey letter (O, H, L, C).
     symbolOhlcLabel: {
       color: isDark ? '#64748B' : '#64748B',
@@ -299,6 +326,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '600',
       fontVariant: ['tabular-nums'],
     },
+
     // The price next to it (its colour is set by the screen code).
     symbolOhlcValue: {
       fontSize: 10,
@@ -306,6 +334,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontVariant: ['tabular-nums'],
       marginLeft: 1,
     },
+
     // Right part of the header that holds the toolbar buttons (it can scroll sideways).
     compactHeaderActionsViewport: {
       flex: 1,
@@ -313,6 +342,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       alignSelf: 'stretch',
       maxHeight: 48,
     },
+
     // The buttons inside it, pushed to the right edge with gaps between them.
     compactHeaderActionsContent: {
       flexGrow: 1,
@@ -324,6 +354,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       paddingLeft: 8,
       paddingRight: 4,
     },
+
     // One button slot in the header, a slot that fits text (the timeframe), and the timeframe
     // text.
     compactHeaderToolbarSlot: {
@@ -333,6 +364,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'center',
       borderLeftWidth: 0,
     },
+
     // A slot as wide as its text.
     compactHeaderToolbarTextSlot: {
       width: 'auto',
@@ -340,6 +372,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       paddingLeft: 0,
       paddingRight: 4,
     },
+
     // The timeframe text (for example "H1").
     compactHeaderTimeframeText: {
       color: HEADER_CONTROL_COLOR,
@@ -353,11 +386,13 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'center',
       flex: 1,
     },
+
     // Quote area: values lined up on the right, with the price texts and a grey placeholder.
     quoteSection: {
       alignItems: 'flex-end',
       justifyContent: 'center',
     },
+
     // Row of quote values on the right.
     quoteRow: {
       flexDirection: 'row',
@@ -365,6 +400,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'flex-end',
       gap: 10,
     },
+
     // One quote value, with equal-width digits.
     quoteValueText: {
       color: isDark ? '#FFFFFF' : '#0F172A',
@@ -373,10 +409,12 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontVariant: ['tabular-nums'],
       letterSpacing: 0,
     },
+
     // Grey colour while no price is known yet.
     quoteValuePlaceholder: {
       color: isDark ? '#94A3B8' : '#64748B',
     },
+
     // Big live price text, and the small price change text under it.
     livePriceText: {
       color: isDark ? '#FFFFFF' : '#0F172A',
@@ -385,6 +423,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontVariant: ['tabular-nums'],
       letterSpacing: 0,
     },
+
     priceChangeText: {
       fontSize: 11,
       fontWeight: '600',
@@ -400,10 +439,12 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       flex: 1,
       transform: [{ translateY: 10 }],
     },
+
     // Balance block: small upper-case label, the amount and the currency.
     balanceContainer: {
       alignItems: 'flex-end',
     },
+
     // Small upper-case "Balance" label.
     balanceLabel: {
       color: isDark ? '#64748B' : '#94A3B8',
@@ -413,6 +454,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       letterSpacing: 0.4,
       marginBottom: 1,
     },
+
     // The balance amount.
     balanceText: {
       color: isDark ? '#FFFFFF' : '#0F172A',
@@ -421,12 +463,14 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontVariant: ['tabular-nums'],
       letterSpacing: 0,
     },
+
     // The account currency next to it.
     currencyText: {
       fontSize: 10,
       color: isDark ? '#94A3B8' : '#64748B',
       fontWeight: '500',
     },
+
     // Row of small header icons, and a centred title with its text.
     headerActions: {
       flexDirection: 'row',
@@ -434,37 +478,45 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       gap: 4,
       marginTop: 3,
     },
+
     headerTitleContainer: {
       flex: 1,
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     headerTitleText: {
       color: isDark ? '#FFFFFF' : '#0F172A',
       fontSize: 18,
       fontWeight: '500',
     },
+
     // Small round dot for the account type: profit colour for demo, yellow/orange for live.
     accountDot: {
       width: 6,
       height: 6,
       borderRadius: 3,
     },
+
     dotDemo: {
       backgroundColor: T.trading.profit,
     },
+
     dotLive: {
       backgroundColor: isDark ? '#FACC15' : '#D97706',
     },
+
     // The account type word ("DEMO"/"LIVE") in the same colours.
     accountTypeText: {
       fontSize: 9,
       fontWeight: '600',
       letterSpacing: 0.5,
     },
+
     textDemo: {
       color: T.trading.profit,
     },
+
     textLive: {
       color: isDark ? '#FACC15' : '#D97706',
     },
@@ -475,6 +527,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       flex: 1,
       backgroundColor: 'transparent',
     },
+
     // The chart area: fills the space, cuts off anything outside, chart canvas colour.
     chartContainer: {
       flex: 1,
@@ -483,26 +536,31 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       backgroundColor: CHART_CANVAS_BG,
       position: 'relative',
     },
+
     // Row that holds the chart panes side by side (split windows). "Frozen" keeps panes at the top
     // while the size is changing.
     chartContainerRow: {
       ...StyleSheet.absoluteFillObject,
       flexDirection: 'row',
     },
+
     chartContainerRowFrozen: {
       alignItems: 'flex-start',
     },
+
     // One chart pane.
     chartViewport: {
       flex: 1,
       position: 'relative',
       overflow: 'hidden',
     },
+
     // Area over the chart that holds the trade receipts.
     chartTradeReceiptViewportOverlay: {
       position: 'absolute',
       overflow: 'hidden',
     },
+
     // Confirmed chart fills match the compact MT-style receipt shown over the
     // plot: one thin row, clear of the right-hand price scale.
     chartTradeReceiptHost: {
@@ -514,6 +572,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       zIndex: 24,
       elevation: 24,
     },
+
     // One receipt bar: a thin card with a coloured left edge (set in the screen code) and a
     // shadow.
     chartTradeReceiptBar: {
@@ -536,6 +595,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       elevation: 6,
       gap: 8,
     },
+
     // Receipt texts: symbol, side (buy/sell), volume, and the blue "Done" button on the right.
     chartTradeReceiptSymbol: {
       flex: 1.2,
@@ -545,6 +605,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '800',
       letterSpacing: 0,
     },
+
     // "Buy" or "Sell" (its colour is set by the screen code).
     chartTradeReceiptSide: {
       minWidth: 28,
@@ -554,6 +615,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '700',
       letterSpacing: 0,
     },
+
     // The traded volume, centred, with equal-width digits.
     chartTradeReceiptVolume: {
       minWidth: 44,
@@ -566,6 +628,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       textAlign: 'center',
       fontVariant: ['tabular-nums'] as any,
     },
+
     // Tap area of the "Done" button at the right end of the bar.
     chartTradeReceiptDoneButton: {
       minWidth: 34,
@@ -575,6 +638,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'flex-end',
       justifyContent: 'center',
     },
+
     // The blue "Done" text.
     chartTradeReceiptDone: {
       color: BLUE,
@@ -583,6 +647,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       letterSpacing: 0,
       textAlign: 'right',
     },
+
     // A tiny, almost invisible text field in the corner, kept above other views. The lot size
     // editor uses it to receive keyboard input.
     footerLotKeyboardProxyInput: {
@@ -599,12 +664,14 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       zIndex: 180,
       elevation: 180,
     },
+
     // Full-screen layer for the chart type menu (candles, bars, line...).
     chartTypeMenuLayer: {
       ...StyleSheet.absoluteFillObject,
       zIndex: 48,
       elevation: 140,
     },
+
     // The menu card: rounded, centred, with a shadow.
     chartTypeMenuCard: {
       position: 'absolute',
@@ -621,6 +688,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       elevation: 18,
       overflow: 'hidden',
     },
+
     // One option row, the line between rows, and the light blue fill of the chosen option.
     chartTypeMenuOption: {
       flexDirection: 'row',
@@ -630,13 +698,16 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       paddingHorizontal: 14,
       backgroundColor: 'transparent',
     },
+
     chartTypeMenuOptionDivider: {
       borderBottomWidth: 1,
       borderBottomColor: isDark ? 'rgba(255,255,255,0.06)' : '#E3E8F0',
     },
+
     chartTypeMenuOptionActive: {
       backgroundColor: isDark ? 'rgba(37,99,235,0.16)' : 'rgba(37,99,235,0.08)',
     },
+
     // Icon and name of an option; the chosen one is blue.
     chartTypeMenuOptionLeft: {
       flexDirection: 'row',
@@ -644,14 +715,17 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       gap: 10,
       flexShrink: 1,
     },
+
     chartTypeMenuOptionText: {
       color: isDark ? '#E5E7EB' : '#0F172A',
       fontSize: 14,
       fontWeight: '600',
     },
+
     chartTypeMenuOptionTextActive: {
       color: BLUE,
     },
+
     // Toolbar row above the chart with a thin top line.
     chartTopToolbar: {
       flexDirection: 'row',
@@ -666,6 +740,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       borderTopWidth: 1,
       borderTopColor: isDark ? 'rgba(255,255,255,0.05)' : '#E3E8F0',
     },
+
     // The movable symbol/OHLC box over the top-left of the chart.
     chartMetaOverlay: {
       position: 'absolute' as any,
@@ -674,6 +749,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       zIndex: 30,
       elevation: 24,
     },
+
     // The symbol tap area drawn over the chart.
     chartOverlaySymbolSection: {
       position: 'absolute' as any,
@@ -682,6 +758,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       zIndex: 20,
       elevation: 10,
     },
+
     // The OHLC values over the chart on a see-through background, one label/value pair each.
     chartMetaOhlc: {
       flexDirection: 'row',
@@ -693,12 +770,14 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       backgroundColor: isDark ? 'rgba(8,11,17,0.78)' : 'rgba(248,250,252,0.82)',
       borderRadius: 6,
     },
+
     // One label/value pair.
     chartMetaPair: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 4,
     },
+
     // Small grey label.
     chartMetaLabel: {
       color: isDark ? '#94A3B8' : '#64748B',
@@ -706,18 +785,21 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '600',
       letterSpacing: 0.3,
     },
+
     // The value, with equal-width digits.
     chartMetaValue: {
       fontSize: 11,
       fontWeight: '600',
       fontVariant: ['tabular-nums'],
     },
+
     // A row of inline buttons.
     inlineActionGroup: {
       flexDirection: 'row',
       alignItems: 'center',
       flex: 1,
     },
+
     // Toolbar row: equal slots, each slot after the first with a thin line on its left.
     toolbarButtonRow: {
       flex: 1,
@@ -725,12 +807,14 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'stretch',
       width: '100%',
     },
+
     // The first slot (no line on its left).
     toolbarSlotFirst: {
       flex: 1,
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     // Every other slot, with a thin line on its left.
     toolbarSlot: {
       flex: 1,
@@ -739,6 +823,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       borderLeftWidth: 1,
       borderLeftColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)',
     },
+
     // Toolbar buttons: symbol, timeframe, combined button and icon button (44 pixels, easy to
     // tap).
     toolbarSymbolButton: {
@@ -748,6 +833,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       minHeight: 28,
       paddingHorizontal: 6,
     },
+
     // Timeframe button.
     toolbarTimeframeButton: {
       flexDirection: 'row',
@@ -757,6 +843,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       paddingHorizontal: 2,
       justifyContent: 'center',
     },
+
     // Button with an icon and a short text.
     toolbarComboButton: {
       flexDirection: 'row',
@@ -766,6 +853,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       paddingHorizontal: 2,
       justifyContent: 'center',
     },
+
     // Icon-only button.
     toolbarIconButton: {
       width: 44,
@@ -773,6 +861,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     // The trade button in the toolbar; dimmed when trading is locked.
     toolbarTradeButton: {
       width: '100%',
@@ -784,23 +873,28 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       gap: 2,
       paddingHorizontal: 0,
     },
+
     toolbarTradeButtonLocked: {
       opacity: 0.58,
     },
+
     // Buttons at the end of the toolbar, a short vertical separator, and a flexible spacer.
     toolbarTrailingGroup: {
       flexDirection: 'row',
       alignItems: 'center',
     },
+
     toolbarSeparator: {
       width: 1,
       height: 16,
       backgroundColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)',
       marginHorizontal: 4,
     },
+
     toolbarFlexSpacer: {
       flex: 1,
     },
+
     // Small red square behind an icon.
     redBoxIcon: {
       backgroundColor: RED,
@@ -810,22 +904,26 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     // Full-screen layer for the trade panel. The panel sits at the bottom.
     chartTradeSheetLayer: {
       ...StyleSheet.absoluteFillObject,
       justifyContent: 'flex-end',
       zIndex: 120,
       elevation: 120,
+
       // Collapsed and hidden modes keep the full-height sheet mounted and
       // translate it below this host. The normal Chart host is portaled above
       // app tabs and ends at the system-safe boundary; clip animation there.
       overflow: 'hidden',
     },
+
     // Light dark layer behind the open trade panel.
     chartTradeSheetBackdrop: {
       ...StyleSheet.absoluteFillObject,
       backgroundColor: 'rgba(0,0,0,0.18)',
     },
+
     // The trade panel (order sheet) itself: rounded top corners, a thin top border and a shadow
     // above it. Styles ending in "Pending" below are for the MT5-style pending order layout of the
     // panel.
@@ -842,6 +940,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       shadowRadius: 16,
       elevation: 24,
     },
+
     // Pending order layout: flat panel with square corners and no shadow.
     chartTradeSheetPending: {
       backgroundColor: isDark ? T.bg : '#F5F6F8',
@@ -852,6 +951,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       shadowRadius: 0,
       elevation: 0,
     },
+
     // Frame that holds the panel at the bottom of the chart, a little wider than the screen; the
     // overlay version is exactly as wide as the screen.
     chartTradeSheetFrame: {
@@ -862,10 +962,12 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       zIndex: 40,
       elevation: 40,
     },
+
     chartTradeSheetOverlayFrame: {
       left: 0,
       right: 0,
     },
+
     // Panel drawn inside the page (not floating): rounded top, space above and below. The floating
     // version fills the space with no extra margins.
     chartTradeSheetInline: {
@@ -877,40 +979,49 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       marginBottom: 14,
       overflow: 'hidden',
     },
+
     chartTradeSheetInlineFloating: {
       flex: 1,
       marginTop: 0,
       marginBottom: 0,
     },
+
     // The top strip of the panel that the user drags to open or close it, in normal, pending and
     // compact sizes, plus a small spacer under it.
     chartTradeSheetDragRegion: {
       backgroundColor: TRADE_SHEET_BG,
       paddingTop: 2,
     },
+
     chartTradeSheetDragRegionPending: {
       backgroundColor: isDark ? T.bg : '#F5F6F8',
     },
+
     chartTradeSheetDragRegionCompact: {
       minHeight: 9,
     },
+
     chartTradeSheetDragSpacer: {
       height: 4,
       backgroundColor: isDark ? T.bg : '#F5F6F8',
     },
+
     // Scrolling content of the panel, and the drag surface used while the panel is collapsed.
     chartTradeSheetContent: {
       flexGrow: 1,
       paddingBottom: 14,
     },
+
     chartTradeSheetContentScroll: {
       flex: 1,
       minHeight: 0,
     },
+
     chartTradeSheetCollapsedDragSurface: {
       flex: 1,
       minHeight: 0,
     },
+
     // Area around the small grab handle; smaller in compact mode.
     chartTradeSheetHandleWrap: {
       alignItems: 'center',
@@ -919,11 +1030,13 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       paddingTop: 8,
       paddingBottom: 6,
     },
+
     chartTradeSheetHandleWrapCompact: {
       minHeight: 8,
       paddingTop: 1,
       paddingBottom: 1,
     },
+
     // The grab handle: a short rounded grey bar (smaller in compact mode).
     chartTradeSheetHandle: {
       width: 52,
@@ -931,10 +1044,12 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       borderRadius: 999,
       backgroundColor: isDark ? 'rgba(148,163,184,0.5)' : '#CBD5E1',
     },
+
     chartTradeSheetHandleCompact: {
       width: 44,
       height: 4,
     },
+
     // Quick bar at the top of the panel; it can show only its buttons, pushed to the right.
     chartTradeQuickBar: {
       flexDirection: 'row',
@@ -944,15 +1059,18 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       paddingBottom: 6,
       gap: 10,
     },
+
     chartTradeQuickBarActionsOnly: {
       justifyContent: 'flex-end',
     },
+
     // Group of quick buttons.
     chartTradeQuickActions: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
     },
+
     // Small SL / TP quick buttons. SL has a red outline and turns solid red when on; TP has a
     // profit-colour outline and turns solid profit colour when on. Text turns white when on.
     chartTradeQuickChip: {
@@ -964,24 +1082,29 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       borderWidth: 1,
       backgroundColor: TRADE_SHEET_PANEL_SOFT,
     },
+
     // SL chip: red outline.
     chartTradeQuickChipSl: {
       borderColor: isDark ? 'rgba(248,113,113,0.38)' : '#F5C7C7',
     },
+
     // SL chip when on: solid red.
     chartTradeQuickChipSlActive: {
       borderColor: '#EF4444',
       backgroundColor: '#EF4444',
     },
+
     // TP chip: outline in the profit colour.
     chartTradeQuickChipTp: {
       borderColor: isDark ? `${T.trading.profit}60` : T.upGlow,
     },
+
     // TP chip when on: solid profit colour.
     chartTradeQuickChipTpActive: {
       borderColor: T.trading.profit,
       backgroundColor: T.trading.profit,
     },
+
     // Chip text, white when the chip is on.
     chartTradeQuickChipText: {
       fontSize: 12,
@@ -989,9 +1112,11 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       color: TRADE_SHEET_TEXT_SUB,
       letterSpacing: 0,
     },
+
     chartTradeQuickChipTextActive: {
       color: '#FFFFFF',
     },
+
     // Small button that opens the full panel.
     chartTradeQuickExpandButton: {
       width: 34,
@@ -1003,6 +1128,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       borderColor: TRADE_SHEET_BORDER_SOFT,
       backgroundColor: TRADE_SHEET_PANEL_SOFT,
     },
+
     // Panel header row with the symbol on the left (no line under it), with smaller pending and
     // compact versions.
     chartTradeSheetHeader: {
@@ -1014,37 +1140,44 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       paddingBottom: 8,
       gap: 12,
     },
+
     // Header in the pending layout: a bit less space.
     chartTradeSheetHeaderPending: {
       paddingTop: 8,
       paddingBottom: 6,
     },
+
     // Header in compact mode: almost no space.
     chartTradeSheetHeaderCompact: {
       paddingTop: 1,
       paddingBottom: 1,
     },
+
     // Symbol block in the header, its tap button and its row.
     chartTradeSheetSymbolBlock: {
       flex: 1,
       minWidth: 0,
       paddingRight: 10,
     },
+
     // Less right space in compact mode.
     chartTradeSheetSymbolBlockCompact: {
       paddingRight: 4,
     },
+
     // Tap area of the symbol (opens the symbol picker).
     chartTradeSheetSymbolButton: {
       alignSelf: 'flex-start',
       maxWidth: '100%',
     },
+
     // Symbol name with its arrow icon.
     chartTradeSheetSymbolRow: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 4,
     },
+
     // Symbol name in blue, and the small grey details under it.
     chartTradeSheetSymbolText: {
       color: BLUE,
@@ -1053,18 +1186,21 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       letterSpacing: 0,
       flexShrink: 1,
     },
+
     chartTradeSheetSymbolMeta: {
       color: TRADE_SHEET_TEXT_MUTED,
       fontSize: 11,
       fontWeight: '500',
       marginTop: 2,
     },
+
     // Short text of the chosen order type, and the grey instrument details line.
     chartTradeOrderTypeSummary: {
       color: TRADE_SHEET_TEXT_SUB,
       fontSize: 16,
       fontWeight: '700',
     },
+
     chartTradeInstrumentMeta: {
       color: TRADE_SHEET_TEXT_DIM,
       fontSize: 13,
@@ -1072,6 +1208,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       paddingHorizontal: 16,
       paddingBottom: 6,
     },
+
     // Sideways scroll area for the order type tabs (Market Execution, Buy Limit, ...).
     chartTradeTypeTabsScroll: {
       flexGrow: 0,
@@ -1079,20 +1216,24 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       minHeight: 44,
       maxHeight: 48,
     },
+
     chartTradeTypeTabsScrollPending: {
       minHeight: 44,
       maxHeight: 48,
       marginTop: 0,
     },
+
     // Body of the panel with its fields; the pending layout has wider side space.
     chartTradeSheetBody: {
       paddingHorizontal: 16,
       gap: 10,
     },
+
     chartTradeSheetBodyPending: {
       paddingHorizontal: 28,
       gap: 10,
     },
+
     // Volume card: a bordered box with the volume on one side and the unit on the other.
     chartTradeVolumeCard: {
       flexDirection: 'row',
@@ -1104,11 +1245,13 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       minHeight: 48,
       marginTop: 6,
     },
+
     chartTradeVolumeCardPending: {
       minHeight: 58,
       borderRadius: 8,
       borderColor: TRADE_SHEET_BORDER_SOFT,
     },
+
     // The volume half of the card, and the unit half (at least 112 pixels wide).
     chartTradeVolumeSide: {
       flex: 1,
@@ -1117,10 +1260,12 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'space-between',
       paddingHorizontal: 10,
     },
+
     // More side space in the pending layout.
     chartTradeVolumeSidePending: {
       paddingHorizontal: 16,
     },
+
     // The unit half of the volume card.
     chartTradeVolumeUnitSide: {
       flexDirection: 'row',
@@ -1130,28 +1275,33 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       minWidth: 112,
       gap: 6,
     },
+
     // Wider unit half in the pending layout.
     chartTradeVolumeUnitSidePending: {
       paddingHorizontal: 14,
       minWidth: 128,
       gap: 6,
     },
+
     // Thin line between the two halves, the group of value and buttons, and the stacked up/down
     // buttons.
     chartTradeVolumeDivider: {
       width: 1,
       backgroundColor: TRADE_SHEET_BORDER,
     },
+
     chartTradeVolumeValueGroup: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 8,
     },
+
     chartTradeStepperStack: {
       alignItems: 'center',
       justifyContent: 'center',
       gap: 0,
     },
+
     // Small grey card label and the bold value with equal-width digits.
     chartTradeCardLabel: {
       color: TRADE_SHEET_TEXT_MUTED,
@@ -1159,6 +1309,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '700',
       letterSpacing: 0,
     },
+
     // Bigger label in the pending layout.
     chartTradeCardLabelPending: {
       color: TRADE_SHEET_TEXT_MUTED,
@@ -1166,6 +1317,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '700',
       letterSpacing: 0,
     },
+
     // Bold value with equal-width digits.
     chartTradeCardValue: {
       color: TRADE_SHEET_TEXT,
@@ -1173,11 +1325,13 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '700',
       fontVariant: ['tabular-nums'],
     },
+
     // Bigger value in the pending layout.
     chartTradeCardValuePending: {
       fontSize: 17,
       fontWeight: '700',
     },
+
     // Price card (for example the order price). In the pending layout it has a red left edge and
     // is taller.
     chartTradePriceCard: {
@@ -1191,6 +1345,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       paddingHorizontal: 14,
       minHeight: 48,
     },
+
     // Pending layout: red left edge.
     chartTradePriceCardPending: {
       borderColor: TRADE_SHEET_BORDER_SOFT,
@@ -1198,12 +1353,14 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       borderLeftColor: isDark ? 'rgba(248,113,113,0.54)' : '#EF4444',
       backgroundColor: TRADE_SHEET_PANEL,
     },
+
     // Pending layout: taller card.
     chartTradePriceCardPendingMt: {
       minHeight: 58,
       borderRadius: 8,
       borderColor: TRADE_SHEET_BORDER_SOFT,
     },
+
     // Underlined blue link text inside the panel.
     chartTradeMetaLink: {
       color: '#2563EB',
@@ -1211,10 +1368,12 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '500',
       textDecorationLine: 'underline',
     },
+
     chartTradeMetaLinkPending: {
       fontSize: 14,
       textDecorationLine: 'underline',
     },
+
     // The row of order type tabs.
     chartTradeTypeTabs: {
       paddingHorizontal: 14,
@@ -1224,6 +1383,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       minHeight: 44,
     },
+
     chartTradeTypeTabsPending: {
       paddingHorizontal: 16,
       paddingTop: 5,
@@ -1231,6 +1391,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       gap: 6,
       minHeight: 44,
     },
+
     // One order type tab: a small bordered box. The pending layout uses wider fixed-width tabs
     // (the Market Execution tab is a bit narrower).
     chartTradeTypeTab: {
@@ -1245,6 +1406,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     // Pending layout tab: fixed width, 148 pixels.
     chartTradeTypeTabPending: {
       height: 38,
@@ -1259,27 +1421,32 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     // The Market Execution tab in the pending layout: a bit narrower.
     chartTradeTypeTabPendingMarketExecution: {
       minWidth: 132,
       width: 132,
       paddingHorizontal: 10,
     },
+
     // The chosen tab gets a blue border and a light blue fill.
     chartTradeTypeTabActive: {
       borderColor: isDark ? 'rgba(96,165,250,0.45)' : '#BFD3F7',
       backgroundColor: TRADE_SHEET_PANEL_ACTIVE,
     },
+
     chartTradeTypeTabPendingActive: {
       borderColor: isDark ? 'rgba(96,165,250,0.45)' : '#BFD3F7',
       backgroundColor: TRADE_SHEET_PANEL_ACTIVE,
     },
+
     // A tab that cannot be used right now: dimmed, with room for a lock icon.
     chartTradeTypeTabLocked: {
       flexDirection: 'row',
       gap: 6,
       opacity: 0.58,
     },
+
     // Tab texts: grey by default, blue when chosen, and sized to fit when locked.
     chartTradeTypeTabText: {
       color: TRADE_SHEET_TEXT_MUTED,
@@ -1287,6 +1454,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '700',
       letterSpacing: 0,
     },
+
     // Tab text in the pending layout, centred.
     chartTradeTypeTabTextPending: {
       color: TRADE_SHEET_TEXT_MUTED,
@@ -1295,23 +1463,28 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       textAlign: 'center',
       width: '100%',
     },
+
     // Smaller text for the Market Execution tab.
     chartTradeTypeTabTextPendingMarketExecution: {
       fontSize: 13,
     },
+
     // Blue text on the chosen tab.
     chartTradeTypeTabTextActive: {
       color: '#2563EB',
     },
+
     // Blue text on the chosen tab in the pending layout.
     chartTradeTypeTabTextPendingActive: {
       color: '#1D6DE8',
     },
+
     // Text of a locked tab, sized to fit next to the lock icon.
     chartTradeTypeTabTextLocked: {
       width: 'auto',
       flexShrink: 1,
     },
+
     // A rounded card around a group of fields.
     chartTradeCard: {
       marginHorizontal: 12,
@@ -1322,6 +1495,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       padding: 14,
       gap: 12,
     },
+
     // One field row inside a card: label on the left, controls on the right.
     chartTradeFieldRow: {
       flexDirection: 'row',
@@ -1329,17 +1503,20 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'space-between',
       gap: 12,
     },
+
     // Field label text, and the group of controls on the right.
     chartTradeFieldLabel: {
       color: TRADE_SHEET_TEXT_MUTED,
       fontSize: 14,
       fontWeight: '500',
     },
+
     chartTradeFieldRight: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 8,
     },
+
     // Small square plus/minus button.
     chartTradeStepperBtn: {
       width: 28,
@@ -1349,6 +1526,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     // Small button that opens the number stepper pop-up (taller and without a border in the
     // pending layout), and its stacked up/down icons.
     chartTradeStepperLaunchButton: {
@@ -1361,6 +1539,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     // Pending layout: taller, no border, no fill.
     chartTradeStepperLaunchButtonPending: {
       width: 22,
@@ -1369,12 +1548,14 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       borderColor: 'transparent',
       backgroundColor: 'transparent',
     },
+
     // Up and down icons stacked closely.
     chartTradeStepperLaunchIconStack: {
       alignItems: 'center',
       justifyContent: 'center',
       gap: -2,
     },
+
     // The volume text field: centred bold digits in a bordered box (bigger in the pending layout).
     chartTradeVolumeInput: {
       minWidth: 68,
@@ -1393,6 +1574,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '700',
       fontVariant: ['tabular-nums'],
     },
+
     // Bigger volume field in the pending layout.
     chartTradeVolumeInputPending: {
       minWidth: 78,
@@ -1400,6 +1582,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontSize: 17,
       lineHeight: 22,
     },
+
     // The price text field: bold digits aligned to the right. In the pending layout the price is
     // red.
     chartTradePriceInput: {
@@ -1412,22 +1595,26 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '700',
       fontVariant: ['tabular-nums'],
     },
+
     // Red price text in the pending layout.
     chartTradePriceInputPending: {
       color: isDark ? '#FCA5A5' : '#DC2626',
     },
+
     // Wider and bigger red price in the pending layout.
     chartTradePriceInputPendingMt: {
       minWidth: 112,
       fontSize: 17,
       color: isDark ? '#FCA5A5' : '#DC2626',
     },
+
     // Small grey text after a field (for example a unit).
     chartTradeFieldSuffix: {
       color: TRADE_SHEET_TEXT_MUTED,
       fontSize: 14,
       fontWeight: '600',
     },
+
     // The volume slider: touch area, thin light blue track and the blue filled part.
     chartTradeSliderTouch: {
       position: 'relative',
@@ -1435,6 +1622,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'center',
       marginHorizontal: 10,
     },
+
     // The thin light blue track.
     chartTradeSliderTrack: {
       height: 3,
@@ -1442,12 +1630,14 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       backgroundColor: isDark ? 'rgba(59,130,246,0.22)' : '#DBEAFE',
       overflow: 'visible',
     },
+
     // The blue part of the track up to the handle.
     chartTradeSliderFill: {
       height: 3,
       borderRadius: 2,
       backgroundColor: '#3B82F6',
     },
+
     // The round slider handle: blue with a ring in the panel colour and a small shadow.
     chartTradeSliderThumb: {
       position: 'absolute',
@@ -1464,6 +1654,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       shadowOffset: { width: 0, height: 1 },
       elevation: 2,
     },
+
     // Row of small info cards (for example margin and spread), and its grey text.
     chartTradeMetaRow: {
       flexDirection: 'row',
@@ -1471,11 +1662,13 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       gap: 6,
       marginTop: 0,
     },
+
     chartTradeMetaText: {
       color: TRADE_SHEET_TEXT_MUTED,
       fontSize: 12,
       fontWeight: '500',
     },
+
     // One small info card with a label and a bold value.
     chartTradeMetricCard: {
       flex: 1,
@@ -1490,11 +1683,13 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'center',
       gap: 3,
     },
+
     // Small label of an info card.
     chartTradeMetricLabel: {
       fontSize: 11,
       fontWeight: '600',
     },
+
     // Bold value of an info card, with equal-width digits.
     chartTradeMetricValue: {
       color: TRADE_SHEET_TEXT,
@@ -1503,32 +1698,39 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '700',
       fontVariant: ['tabular-nums'],
     },
+
     // Summary text in the info row, its bold value, and the pending layout versions.
     chartTradeMetaSummary: {
       flex: 1,
       textDecorationLine: 'none',
     },
+
     chartTradeMetaSummaryValue: {
       color: TRADE_SHEET_TEXT,
       fontWeight: '700',
     },
+
     chartTradeMetaRowPending: {
       marginTop: 0,
     },
+
     chartTradeMetaTextPending: {
       color: TRADE_SHEET_TEXT_MUTED,
       fontSize: 12,
     },
+
     // Position picker: choose which open trade an action is for. The items wrap onto new lines.
     chartTradePositionSelector: {
       gap: 7,
       marginTop: 2,
     },
+
     chartTradePositionSelectorList: {
       flexDirection: 'row',
       flexWrap: 'wrap',
       gap: 7,
     },
+
     // One position item; the chosen one has a blue border and light blue fill.
     chartTradePositionSelectorItem: {
       minWidth: 132,
@@ -1543,32 +1745,38 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'center',
       gap: 2,
     },
+
     chartTradePositionSelectorItemSelected: {
       borderColor: BLUE,
       backgroundColor: isDark ? 'rgba(37,99,235,0.18)' : '#E8F0FF',
     },
+
     // Ticket number of the position (blue when chosen), its grey details and a red error text.
     chartTradePositionSelectorTicket: {
       color: TRADE_SHEET_TEXT,
       fontSize: 12,
       fontWeight: '700',
     },
+
     // Blue ticket number on the chosen item.
     chartTradePositionSelectorTicketSelected: {
       color: isDark ? '#93C5FD' : '#1D4ED8',
     },
+
     // Grey details of the position.
     chartTradePositionSelectorMeta: {
       color: TRADE_SHEET_TEXT_MUTED,
       fontSize: 11,
       fontWeight: '500',
     },
+
     // Red error text under the picker.
     chartTradePositionSelectorError: {
       color: isDark ? '#FCA5A5' : '#B91C1C',
       fontSize: 11,
       lineHeight: 15,
     },
+
     // Header of the SL/TP (protection) block: small grey line above a bold title.
     chartTradeProtectionHeader: {
       flexDirection: 'row',
@@ -1579,12 +1787,14 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       paddingHorizontal: 2,
       marginTop: 2,
     },
+
     // The two title lines.
     chartTradeProtectionTitleGroup: {
       flex: 1,
       minWidth: 0,
       gap: 2,
     },
+
     // Small grey line above the title.
     chartTradeProtectionEyebrow: {
       color: TRADE_SHEET_TEXT_DIM,
@@ -1592,6 +1802,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '600',
       letterSpacing: 0,
     },
+
     // Bold title.
     chartTradeProtectionTitle: {
       color: TRADE_SHEET_TEXT,
@@ -1599,6 +1810,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '700',
       letterSpacing: 0,
     },
+
     // Status pill of the SL/TP block: grey when off, tinted with the profit colour when on.
     chartTradeProtectionStatus: {
       minWidth: 52,
@@ -1611,11 +1823,13 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'center',
       paddingHorizontal: 9,
     },
+
     // Pill tinted with the profit colour when SL/TP is on.
     chartTradeProtectionStatusActive: {
       borderColor: isDark ? `${T.trading.profit}60` : T.upGlow,
       backgroundColor: isDark ? T.upGlow : T.upGlow,
     },
+
     // Pill text: grey, or green when on.
     chartTradeProtectionStatusText: {
       color: TRADE_SHEET_TEXT_MUTED,
@@ -1623,9 +1837,11 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '600',
       letterSpacing: 0,
     },
+
     chartTradeProtectionStatusTextActive: {
       color: isDark ? '#86EFAC' : '#15803D',
     },
+
     // Button that adds SL/TP: bordered box (taller in the pending layout).
     chartTradeStopButton: {
       minHeight: 48,
@@ -1636,11 +1852,13 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       paddingHorizontal: 12,
       justifyContent: 'center',
     },
+
     chartTradeStopButtonPending: {
       minHeight: 54,
       borderRadius: 8,
       backgroundColor: TRADE_SHEET_PANEL,
     },
+
     // Its content row, the small light blue icon box, and the blue text.
     chartTradeStopButtonContent: {
       flexDirection: 'row',
@@ -1649,6 +1867,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       gap: 10,
       minWidth: 0,
     },
+
     // Small light blue icon box.
     chartTradeStopButtonIcon: {
       width: 30,
@@ -1658,6 +1877,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'center',
       backgroundColor: TRADE_SHEET_BLUE_SOFT,
     },
+
     // Blue button text.
     chartTradeStopButtonText: {
       flex: 1,
@@ -1666,14 +1886,17 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '700',
       letterSpacing: 0,
     },
+
     // Bigger text in the pending layout.
     chartTradeStopButtonTextPending: {
       fontSize: 16,
     },
+
     // The SL/TP block with its fields.
     chartTradeStopsBlock: {
       gap: 10,
     },
+
     // Switch that picks how SL/TP is entered (for example price or points). The chosen tab is
     // white with a blue border and blue text.
     chartTradeStopUnitRow: {
@@ -1685,6 +1908,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       borderColor: TRADE_SHEET_BORDER_SOFT,
       backgroundColor: TRADE_SHEET_PANEL_SOFT,
     },
+
     // One tab of the switch.
     chartTradeStopUnitTab: {
       flex: 1,
@@ -1697,12 +1921,14 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     // The chosen tab: white with a blue border.
     chartTradeStopUnitTabActive: {
       backgroundColor: TRADE_SHEET_PANEL,
       borderWidth: 1,
       borderColor: isDark ? 'rgba(96,165,250,0.34)' : '#BFD3F7',
     },
+
     // Tab text: grey, or bold blue when chosen.
     chartTradeStopUnitTabText: {
       color: TRADE_SHEET_TEXT_MUTED,
@@ -1710,16 +1936,19 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '600',
       letterSpacing: 0,
     },
+
     chartTradeStopUnitTabTextActive: {
       color: '#2563EB',
       fontWeight: '700',
     },
+
     // Row with the SL card and the TP card side by side.
     chartTradeStopPairRow: {
       flexDirection: 'row',
       alignItems: 'stretch',
       gap: 8,
     },
+
     // One SL or TP card; faded when that level is off.
     chartTradeStopPairCard: {
       flex: 1,
@@ -1734,9 +1963,11 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'space-between',
       gap: 6,
     },
+
     chartTradeStopPairCardInactive: {
       opacity: 0.72,
     },
+
     // Card header row. SL cards have a red border, TP cards one in the profit colour.
     chartTradeStopPairHeader: {
       flexDirection: 'row',
@@ -1745,12 +1976,15 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       minHeight: 30,
       gap: 8,
     },
+
     chartTradeStopPairCardSl: {
       borderColor: isDark ? 'rgba(248,113,113,0.24)' : '#F5C7C7',
     },
+
     chartTradeStopPairCardTp: {
       borderColor: isDark ? `${T.trading.profit}60` : T.upGlow,
     },
+
     // Small square badge: light red for SL, a light profit-colour tint for TP.
     chartTradeStopPairBadge: {
       width: 30,
@@ -1759,12 +1993,15 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     chartTradeStopPairBadgeSl: {
       backgroundColor: isDark ? 'rgba(239,68,68,0.14)' : '#FEE2E2',
     },
+
     chartTradeStopPairBadgeTp: {
       backgroundColor: isDark ? T.upGlow : T.upGlow,
     },
+
     // Card label, the big price value, and a dimmed value when not set.
     chartTradeStopPairLabel: {
       color: TRADE_SHEET_TEXT_MUTED,
@@ -1772,6 +2009,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '700',
       letterSpacing: 0,
     },
+
     chartTradeStopPairValue: {
       color: TRADE_SHEET_TEXT,
       fontSize: 18,
@@ -1779,9 +2017,11 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '700',
       fontVariant: ['tabular-nums'],
     },
+
     chartTradeStopPairValueMuted: {
       color: TRADE_SHEET_TEXT_DIM,
     },
+
     // Small lock button on the card; light blue when locked.
     chartTradeStopPairLock: {
       width: 30,
@@ -1791,9 +2031,11 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'center',
       backgroundColor: TRADE_SHEET_PANEL_SOFT,
     },
+
     chartTradeStopPairLockActive: {
       backgroundColor: TRADE_SHEET_BLUE_SOFT,
     },
+
     // A centred SL/TP price value.
     chartTradeStopValue: {
       minWidth: 96,
@@ -1803,6 +2045,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '700',
       fontVariant: ['tabular-nums'],
     },
+
     // Info row (for example expiration): bordered box with a label on the left and a blue value on
     // the right. Pending layout versions are a bit larger.
     chartTradeInfoRow: {
@@ -1818,6 +2061,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       paddingHorizontal: 10,
       paddingVertical: 8,
     },
+
     // Bigger info row in the pending layout.
     chartTradeInfoRowPending: {
       minHeight: 46,
@@ -1825,6 +2069,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       paddingHorizontal: 12,
       paddingVertical: 9,
     },
+
     // Info row label on the left.
     chartTradeInfoLabel: {
       color: TRADE_SHEET_TEXT_MUTED,
@@ -1833,12 +2078,14 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       minWidth: 82,
       letterSpacing: 0,
     },
+
     // Bigger, darker label in the pending layout.
     chartTradeInfoLabelPending: {
       color: TRADE_SHEET_TEXT,
       fontSize: 14,
       minWidth: 104,
     },
+
     // Blue value on the right.
     chartTradeInfoValue: {
       flex: 1,
@@ -1847,11 +2094,13 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '700',
       textAlign: 'right',
     },
+
     // Bigger value in the pending layout.
     chartTradeInfoValuePending: {
       fontSize: 15,
       color: '#1D6DE8',
     },
+
     // The comment text field, in blue.
     chartTradeCommentInput: {
       flex: 1,
@@ -1861,28 +2110,33 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '500',
       paddingVertical: 0,
     },
+
     // The order comment block (a short note saved with the order), and its pending layout version.
     chartTradeCommentBlock: {
       gap: 6,
       paddingVertical: 0,
       marginTop: 0,
     },
+
     chartTradeCommentBlockPending: {
       gap: 0,
       paddingVertical: 0,
       marginTop: 0,
     },
+
     // The comment row while it is being edited: blue border and light blue fill.
     chartTradeCommentInfoRowActive: {
       borderRadius: 8,
       borderColor: isDark ? 'rgba(96,165,250,0.38)' : '#BFD3F7',
       backgroundColor: TRADE_SHEET_PANEL_ACTIVE,
     },
+
     // Comment label, the comment text on the right, the blue "add comment" hint, and the blue text
     // while editing.
     chartTradeCommentInlineLabel: {
       minWidth: 82,
     },
+
     // The saved comment text on the right.
     chartTradeCommentInlineValue: {
       flex: 1,
@@ -1891,16 +2145,19 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '500',
       textAlign: 'right',
     },
+
     // Blue hint when there is no comment yet.
     chartTradeCommentInlinePlaceholder: {
       color: '#2563EB',
       fontWeight: '600',
     },
+
     // Blue text while the comment is being edited.
     chartTradeCommentInlineValueActive: {
       color: '#2563EB',
       fontWeight: '600',
     },
+
     // Comment editor inside the panel: the row, the bordered text box, the text field, and the
     // square confirm button.
     chartTradeCommentEditorInlineRow: {
@@ -1910,6 +2167,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       gap: 6,
       marginTop: 2,
     },
+
     // Bordered box around the text field.
     chartTradeCommentEditorInlineInputWrap: {
       flex: 1,
@@ -1921,6 +2179,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'center',
       paddingHorizontal: 10,
     },
+
     // The text field.
     chartTradeCommentEditorInlineInput: {
       flex: 1,
@@ -1929,6 +2188,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '500',
       paddingVertical: 0,
     },
+
     // Square light blue confirm button.
     chartTradeCommentEditorInlineSubmit: {
       width: 40,
@@ -1940,11 +2200,13 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     // Comment editor docked above the keyboard: the row, the text box, the text field, and the
     // confirm button (grey when there is nothing to save).
     chartTradeCommentDock: {
       paddingHorizontal: 4,
     },
+
     // Row with the text box and the confirm button.
     chartTradeCommentEditorRow: {
       minHeight: 46,
@@ -1952,6 +2214,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       gap: 6,
     },
+
     // Bordered box around the text field.
     chartTradeCommentEditorInputWrap: {
       flex: 1,
@@ -1963,6 +2226,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'center',
       paddingHorizontal: 8,
     },
+
     // The text field.
     chartTradeCommentEditorInput: {
       flex: 1,
@@ -1971,6 +2235,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '500',
       paddingVertical: 0,
     },
+
     // Square light blue confirm button.
     chartTradeCommentEditorSubmit: {
       width: 46,
@@ -1982,11 +2247,13 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     // Grey confirm button when it cannot be used.
     chartTradeCommentEditorSubmitDisabled: {
       backgroundColor: TRADE_SHEET_PANEL_SOFT,
       borderColor: TRADE_SHEET_BORDER,
     },
+
     // Number stepper pop-up: a dark see-through layer that centres the card.
     stepperModalLayer: {
       ...StyleSheet.absoluteFillObject,
@@ -1995,6 +2262,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'center',
       padding: 24,
     },
+
     // The stepper card: rounded, at most 360 pixels wide, with a shadow.
     stepperModalCard: {
       width: '88%',
@@ -2012,6 +2280,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       shadowOffset: { width: 0, height: 6 },
       elevation: 18,
     },
+
     // Grey title at the top of the card.
     stepperModalTitle: {
       textAlign: 'center',
@@ -2020,6 +2289,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '500',
       marginBottom: 8,
     },
+
     // Middle row: minus button, the value stack, plus button.
     stepperModalBody: {
       flexDirection: 'row',
@@ -2027,18 +2297,21 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'space-between',
       paddingVertical: 6,
     },
+
     // The value stack: the current value with a line, and faded neighbour values above and below.
     stepperModalStack: {
       flex: 1,
       alignItems: 'center',
       paddingHorizontal: 14,
     },
+
     stepperModalDivider: {
       width: '72%',
       height: 1,
       backgroundColor: TRADE_SHEET_TEXT,
       marginVertical: 6,
     },
+
     // The big current value, and the text field version of it.
     stepperModalMain: {
       color: TRADE_SHEET_TEXT,
@@ -2046,6 +2319,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '700',
       fontVariant: ['tabular-nums'],
     },
+
     stepperModalMainInput: {
       width: '82%',
       minHeight: 34,
@@ -2055,6 +2329,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       textAlignVertical: 'center',
       lineHeight: 28,
     },
+
     // Faded neighbour values, the small "drag" hint text, and the frame around the chosen wheel
     // row.
     stepperModalGhost: {
@@ -2063,15 +2338,18 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '600',
       fontVariant: ['tabular-nums'],
     },
+
     stepperModalDragHint: {
       color: TRADE_SHEET_TEXT_MUTED,
       fontSize: 12,
       textAlign: 'center',
       marginTop: 6,
     },
+
     stepperModalWheelSelection: {
       borderColor: TRADE_SHEET_BORDER,
     },
+
     // Red minus button and its text.
     stepperModalMinus: {
       width: 52,
@@ -2081,12 +2359,14 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     stepperModalMinusText: {
       color: '#EF4444',
       fontSize: 26,
       fontWeight: '700',
       lineHeight: 28,
     },
+
     // Blue plus button and its text.
     stepperModalPlus: {
       width: 52,
@@ -2096,12 +2376,14 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     stepperModalPlusText: {
       color: '#2563EB',
       fontSize: 24,
       fontWeight: '700',
       lineHeight: 26,
     },
+
     // Bottom row with the blue Cancel and OK texts on the right.
     stepperModalActions: {
       flexDirection: 'row',
@@ -2110,6 +2392,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       paddingTop: 8,
       paddingBottom: 6,
     },
+
     // Blue "Cancel" text.
     stepperModalCancel: {
       color: '#2563EB',
@@ -2117,6 +2400,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '600',
       letterSpacing: 0.4,
     },
+
     // Bold blue "OK" text.
     stepperModalOk: {
       color: '#2563EB',
@@ -2124,6 +2408,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '700',
       letterSpacing: 0.4,
     },
+
     // The place-order button across the full width. Its colour is set by the screen code.
     chartTradePlaceButton: {
       minHeight: 50,
@@ -2135,6 +2420,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'center',
       marginTop: 4,
     },
+
     // The same button when it cannot be used: light grey with grey text.
     chartTradePlaceButtonDisabled: {
       minHeight: 50,
@@ -2142,6 +2428,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       backgroundColor: '#DEDEDF',
       marginTop: 4,
     },
+
     // White centred button text.
     chartTradePlaceButtonText: {
       color: '#FFFFFF',
@@ -2151,10 +2438,12 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       width: '100%',
       textAlign: 'center',
     },
+
     chartTradePlaceButtonTextDisabled: {
       color: '#A5A7AB',
       fontSize: 17,
     },
+
     // The small pending order preview chart inside the panel, stretched to the panel edges.
     chartTradeMiniPreview: {
       marginTop: 16,
@@ -2165,6 +2454,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       backgroundColor: TRADE_SHEET_BG,
       overflow: 'hidden',
     },
+
     // Layer over the chart for loading, error and "no market data" messages: a mostly solid
     // background with the content centred.
     chartOverlay: {
@@ -2176,6 +2466,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       paddingHorizontal: 24,
       paddingVertical: 16,
     },
+
     // Message title, and the smaller grey explanation under it.
     overlayText: {
       color: T.text,
@@ -2184,6 +2475,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '600',
       textAlign: 'center',
     },
+
     overlaySubText: {
       color: T.textMuted,
       marginTop: 8,
@@ -2192,6 +2484,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       textAlign: 'center',
       maxWidth: 320,
     },
+
     // Row of buttons under the message (for example "Retry"), each a bordered box with blue text.
     overlayActions: {
       marginTop: 20,
@@ -2201,6 +2494,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       gap: 10,
       maxWidth: '100%',
     },
+
     // One bordered action button.
     overlayAction: {
       minHeight: 44,
@@ -2213,6 +2507,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'center',
       maxWidth: '100%',
     },
+
     // Blue button text.
     overlayActionText: {
       color: BLUE,
@@ -2220,6 +2515,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '600',
       textAlign: 'center',
     },
+
     // Small round floating button near the bottom right of the chart, and its text.
     floatingAutoBtn: {
       position: 'absolute',
@@ -2235,6 +2531,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       borderColor: isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0, 0, 0, 0.1)',
       zIndex: 100,
     },
+
     // Text inside the small round button.
     floatingAutoText: {
       fontSize: 12,
@@ -2252,6 +2549,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       borderTopWidth: 0,
       borderTopColor: T.border,
     },
+
     // Row of time range buttons under the chart (left group and right group), with small grey
     // text.
     tvBottomToolbar: {
@@ -2261,6 +2559,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       paddingBottom: 8,
       gap: 10,
     },
+
     tvRangesLeft: { flexDirection: 'row', alignItems: 'center' },
     tvRangesRight: { flexDirection: 'row', alignItems: 'center', gap: 12, marginLeft: 'auto' },
     tvRangeButton: {
@@ -2269,26 +2568,31 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       minWidth: 0,
       paddingRight: 2,
     },
+
     tvRangeText: { fontSize: 11, fontWeight: '500', color: '#787B86' },
     tvRangeAutoText: { fontSize: 11, fontWeight: '500', color: '#787B86' },
+
     // Buyer/seller sentiment: labels in sell red and buy blue.
     sentimentLabelsRow: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       marginBottom: 0,
     },
+
     sentimentLabelSell: {
       color: RED,
       fontSize: 10,
       fontWeight: '600',
       letterSpacing: 0,
     },
+
     sentimentLabelBuy: {
       color: BLUE,
       fontSize: 10,
       fontWeight: '600',
       letterSpacing: 0,
     },
+
     // Thin two-colour bar: the red part is the share of sellers, the blue part the share of
     // buyers.
     sentimentBarRow: {
@@ -2299,25 +2603,30 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       overflow: 'hidden',
       gap: 2,
     },
+
     // One part of the bar.
     sentimentHalf: {
       height: '100%',
       borderRadius: 3,
     },
+
     // Sellers' part in red.
     sentimentSell: {
       backgroundColor: RED,
     },
+
     // Buyers' part in blue.
     sentimentBuy: {
       backgroundColor: BLUE,
     },
+
     // Full-screen layer for the Sell / Lot / Buy dock.
     footerTradeDockLayer: {
       ...StyleSheet.absoluteFillObject,
       zIndex: 140,
       elevation: 140,
     },
+
     // The dock at the bottom with the Sell button, lot size and Buy button, with a top line and a
     // soft shadow.
     footerTradeDock: {
@@ -2325,6 +2634,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       left: 0,
       right: 0,
       paddingTop: 10,
+
       // Stable keyboard clearance. The dock sits on the resized Android
       // viewport with only a tiny bottom safety gap, so the reliable space
       // belongs inside the dock. This keeps the Sell/Lot/Buy row away from
@@ -2339,12 +2649,14 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       shadowRadius: 10,
       elevation: 10,
     },
+
     // Full-screen layer for the lot size picker.
     footerLotPickerLayer: {
       ...StyleSheet.absoluteFillObject,
       zIndex: 72,
       elevation: 72,
     },
+
     // The lot picker card with a shadow; the vertical version has rounded corners.
     footerLotPickerCard: {
       position: 'absolute',
@@ -2360,11 +2672,13 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       paddingVertical: 10,
       paddingHorizontal: 10,
     },
+
     // Vertical picker: rounded corners.
     footerLotPickerCardVertical: {
       borderRadius: 14,
       overflow: 'hidden',
     },
+
     // Body of the vertical picker: quick buttons on top, the list of values below.
     footerLotPickerVerticalBody: {
       flexDirection: 'column',
@@ -2373,6 +2687,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       flexShrink: 1,
       minHeight: 0,
     },
+
     // Rows of quick lot buttons. Each button is light blue when chosen.
     footerLotPickerQuickRail: {
       flexDirection: 'row',
@@ -2380,6 +2695,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'space-between',
       gap: 6,
     },
+
     // A wider row of quick buttons with space below it.
     footerLotPickerQuickRow: {
       flexDirection: 'row',
@@ -2388,6 +2704,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       gap: 12,
       marginBottom: 14,
     },
+
     // One quick lot button.
     footerLotPickerQuickButton: {
       flex: 1,
@@ -2396,10 +2713,12 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'center',
       borderRadius: 8,
     },
+
     // Chosen quick button: light blue.
     footerLotPickerQuickButtonActive: {
       backgroundColor: isDark ? 'rgba(59, 130, 246, 0.14)' : '#E8F1FF',
     },
+
     // Quick button text: blue, bold when chosen.
     footerLotPickerQuickText: {
       color: '#3B82F6',
@@ -2407,15 +2726,18 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '500',
       fontVariant: ['tabular-nums'],
     },
+
     footerLotPickerQuickTextActive: {
       color: '#2563EB',
       fontWeight: '700',
     },
+
     // Scrolling list of lot values (sideways, or up and down in the vertical picker).
     footerLotPickerValuesScroll: {
       flex: 1,
       marginHorizontal: 0,
     },
+
     // The list in the vertical picker; it may shrink to fit.
     footerLotPickerValuesScrollVertical: {
       flexGrow: 0,
@@ -2423,18 +2745,21 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       minHeight: 0,
       marginHorizontal: 0,
     },
+
     // Items of the sideways list.
     footerLotPickerValuesContent: {
       alignItems: 'center',
       gap: 4,
       paddingHorizontal: 0,
     },
+
     // Items of the vertical list, full width.
     footerLotPickerValuesContentVertical: {
       alignItems: 'stretch',
       gap: 4,
       paddingVertical: 0,
     },
+
     // One lot value button. In the vertical list each item has a fixed height so the list can
     // scroll to an exact item.
     footerLotPickerValueButton: {
@@ -2444,17 +2769,21 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       borderRadius: 10,
       paddingHorizontal: 6,
     },
+
     footerLotPickerValueButtonVertical: {
       height: FOOTER_LOT_PICKER_VALUE_ITEM_HEIGHT,
       width: '100%',
     },
+
     // Chosen value: light blue fill. Values inside the selected range: a lighter fill.
     footerLotPickerValueButtonActive: {
       backgroundColor: isDark ? 'rgba(59, 130, 246, 0.18)' : '#E8F1FF',
     },
+
     footerLotPickerValueButtonRange: {
       backgroundColor: isDark ? 'rgba(59, 130, 246, 0.1)' : '#F3F7FF',
     },
+
     // Value text; blue and bold when chosen or inside the range.
     footerLotPickerValueText: {
       color: isDark ? '#F8FAFC' : '#111827',
@@ -2462,14 +2791,17 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '500',
       fontVariant: ['tabular-nums'],
     },
+
     footerLotPickerValueTextActive: {
       color: '#2563EB',
       fontWeight: '700',
     },
+
     footerLotPickerValueTextRange: {
       color: '#2563EB',
       fontWeight: '700',
     },
+
     // Older lot selector: a rounded bar with minus/plus buttons, a small label and the lot field.
     lotSelectorBar: {
       flexDirection: 'row',
@@ -2481,6 +2813,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       borderWidth: 1,
       borderColor: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.06)',
     },
+
     // Minus/plus button of the older lot selector.
     lotStepperBtn: {
       width: 40,
@@ -2490,12 +2823,14 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       borderRadius: 6,
       backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.04)',
     },
+
     // Small "Lot" label.
     lotLabelText: {
       fontSize: 12,
       fontWeight: '600',
       color: isDark ? '#64748B' : TEXT_MUTED,
     },
+
     // The lot number field, centred.
     lotInput: {
       flex: 1,
@@ -2506,6 +2841,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       textAlign: 'center',
       paddingVertical: 0,
     },
+
     // Round floating drawing button near the bottom left of the chart, with a shadow.
     floatingDrawBtn: {
       position: 'absolute',

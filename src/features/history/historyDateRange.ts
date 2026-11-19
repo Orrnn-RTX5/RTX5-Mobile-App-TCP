@@ -68,12 +68,16 @@ function endOfDay(date: Date) {
 function subtractMonths(date: Date, months: number) {
   // Remember the original day of the month (for example 31).
   const day = date.getDate();
+
   // Jump to the 1st so changing the month can never overflow into the next month.
   date.setDate(1);
+
   // Go back the requested number of months (JavaScript handles going back past January).
   date.setMonth(date.getMonth() - months);
+
   // Find how many days the new month has. Day 0 of the next month means "last day of this month".
   const lastDay = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+
   // Put back the original day, but never past the end of the new month.
   date.setDate(Math.min(day, lastDay));
 }
@@ -84,6 +88,7 @@ function subtractMonths(date: Date, months: number) {
 function resolvePresetHistoryDateRange(historyRange: string, now = new Date()): ResolvedHistoryDateRange | null {
   // Every preset ends at the end of today.
   const end = endOfDay(now);
+
   // Start from the beginning of today; the switch below moves it further back.
   const start = startOfDay(now);
 
@@ -91,9 +96,11 @@ function resolvePresetHistoryDateRange(historyRange: string, now = new Date()): 
     // No limits at all: show every record.
     case 'All time':
       return { fromMs: null, toMs: null };
+
     // Today only: start of today to end of today, so nothing to move.
     case 'Today':
       break;
+
     // Go back 7 days from the start of today.
     case 'Last week':
       start.setDate(start.getDate() - 7);
@@ -110,6 +117,7 @@ function resolvePresetHistoryDateRange(historyRange: string, now = new Date()): 
     case 'Last year':
       subtractMonths(start, 12);
       break;
+
     // Unknown name (for example "Custom"): tell the caller this is not a preset.
     default:
       return null;
@@ -158,20 +166,25 @@ export function coerceTimestampToMs(raw: unknown): number | null {
   // Already a normal number: use it as it is (the unit is worked out further down).
   if (typeof raw === 'number' && Number.isFinite(raw)) {
     numeric = raw;
+
   // Text value: it may be a number written as text ("1715170000") or a date ("2024.05.08 14:02").
   } else if (typeof raw === 'string') {
     const trimmed = raw.trim();
+
     // Empty text means no time.
     if (!trimmed) return null;
+
     // Try reading the text as a plain number first.
     const asNumber = Number(trimmed);
     if (Number.isFinite(asNumber)) {
       numeric = asNumber;
+
     // Not a number, so treat it as a date and time written as text.
     } else {
       // Replace dots with hyphens only if they appear in the date part (e.g. 2024.05.08)
       // This avoids replacing the decimal dot in milliseconds (e.g. 14:02:00.123)
       const normalizedIso = trimmed.replace(/^(\d{4})\.(\d{2})\.(\d{2})/, '$1-$2-$3').replace(' ', 'T');
+
       // Let JavaScript read the cleaned-up date text. Date.parse already returns milliseconds, so
       // the result can be returned straight away (NaN means it could not be read).
       const parsedDate = Date.parse(normalizedIso);
@@ -189,10 +202,13 @@ export function coerceTimestampToMs(raw: unknown): number | null {
   //   > 4.2e10 → milliseconds
   //   else      → seconds
   if (numeric > 4.2e16) return Math.floor(numeric / 1_000_000);
+
   // Large number: microseconds, so divide by one thousand.
   if (numeric > 4.2e13) return Math.floor(numeric / 1_000);
+
   // Medium number: already milliseconds.
   if (numeric > 4.2e10) return Math.floor(numeric);
+
   // Small number: seconds, so multiply by one thousand.
   return Math.floor(numeric * 1000);
 }
@@ -236,12 +252,15 @@ export function filterOrderRecordsByDateRange<T extends ClosedHistoryTimeRecord 
 ): T[] {
   // No range at all: return the list untouched (fast path).
   if (fromMs == null && toMs == null) return records;
+
   return records.filter((record) => {
     // Is this order finished?
     const completed = record.status === 'closed' || record.status === 'canceled';
+
     // Pick the done time or the setup time; if that is missing, fall back to any other time field.
     const timeMs = (completed ? coerceTimestampToMs(record.time_done) : coerceTimestampToMs(record.time_setup))
       ?? resolveClosedRecordTimeMs(record);
+
     // Keep the order only if it has a time and that time is not before the start or after the end.
     return timeMs != null && (fromMs == null || timeMs >= fromMs) && (toMs == null || timeMs <= toMs);
   });
@@ -265,10 +284,12 @@ export function filterClosedRecordsByDateRange<T extends ClosedHistoryTimeRecord
     if (recordTimeMs == null) {
       return false;
     }
+
     // Before the start of the range: hide it.
     if (fromMs != null && recordTimeMs < fromMs) {
       return false;
     }
+
     // After the end of the range: hide it.
     if (toMs != null && recordTimeMs > toMs) {
       return false;

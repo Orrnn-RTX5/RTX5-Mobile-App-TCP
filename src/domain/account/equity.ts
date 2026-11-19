@@ -36,6 +36,7 @@ export type EquityTick = {
 // InstrumentContractSpec = one symbol together with its contract size.
 export type InstrumentContractSpec = {
   symbol: string;
+
   // The contract size can be missing or null.
   contractSize?: number | null;
 };
@@ -78,23 +79,31 @@ const netPositionCharges = (position: PositionItem): number =>
 const derivePriceToPnlFactor = (
   // position = the open trade.
   position: PositionItem,
+
   // direction = +1 for a buy trade, -1 for a sell trade.
   direction: number,
+
   // volume = the size of the trade in lots.
   volume: number,
+
   // contractSize = units per lot for this symbol.
   contractSize: number,
 ): number => {
   // The swap fee of the position (0 if missing).
   const swap = Number(position.swap) || 0;
+
   // The commission fee of the position (0 if missing).
   const commission = Number(position.commission) || 0;
+
   // Profit that came only from the price move: total pnl minus the two fees.
   const basePnl = (Number(position.pnl) || 0) - swap - commission;
+
   // The current price that the server sent in its snapshot.
   const snapshotPrice = Number(position.currentPrice);
+
   // The price at which the trade was opened.
   const openPrice = Number(position.openPrice);
+
   // How far the price moved in the trade's favour (a negative value means against it).
   const snapshotDelta = (snapshotPrice - openPrice) * direction;
 
@@ -103,6 +112,7 @@ const derivePriceToPnlFactor = (
   if (Number.isFinite(snapshotDelta) && Math.abs(snapshotDelta) > Number.EPSILON) {
     // factor = profit divided by the price move = money per 1 unit of price.
     const factor = basePnl / snapshotDelta;
+
     // Use it only if it is a real number and not zero.
     if (Number.isFinite(factor) && factor !== 0) {
       return factor;
@@ -123,15 +133,19 @@ export function buildContractSizeMap(
   return instruments.reduce<Record<string, number>>((acc, instrument) => {
     // The standard symbol name is the key of the table.
     const key = normalizeSymbolKey(instrument.symbol);
+
     // The contract size as a number.
     const size = Number(instrument.contractSize);
+
     // Keep it only when the symbol is not empty and the size is a real number above 0.
     if (key && Number.isFinite(size) && size > 0) {
       // Store it in the table.
       acc[key] = size;
     }
+
     // Give the table to the next round of the loop.
     return acc;
+
   // The loop starts with an empty table {}.
   }, {});
 }
@@ -145,8 +159,10 @@ export function buildContractSizeMap(
 export function calculateFloatingPnlFromTick({
   // positions = the list of open trades.
   positions,
+
   // tick is renamed to _tick. The "_" shows that it is not used.
   tick: _tick,
+
   // contractSizes is renamed to _contractSizes. It is also not used.
   contractSizes: _contractSizes,
 }: {
@@ -157,6 +173,7 @@ export function calculateFloatingPnlFromTick({
   // "void x" does nothing. It only tells the code checker that we know x is unused.
   void _tick;
   void _contractSizes;
+
   // Add up the pnl of every position. Start from 0. A missing pnl counts as 0.
   return positions.reduce((sum, position) => sum + (Number(position.pnl) || 0), 0);
 }
@@ -170,10 +187,13 @@ export function calculateFloatingPnlFromTick({
 export function calculateEquityFromTick({
   // balance = the account balance.
   balance,
+
   // positions = the list of open trades.
   positions,
+
   // tick = the new price (passed on, but it does not change the result).
   tick,
+
   // contractSizes = lookup table of contract sizes (also does not change the result).
   contractSizes,
 }: {
@@ -184,11 +204,14 @@ export function calculateEquityFromTick({
 }): { equity: number; floating: number } {
   // If the balance is not a real number (NaN or Infinity), use 0.
   const numericBalance = Number.isFinite(balance) ? balance : 0;
+
   // floating = the sum of the backend pnl of all positions (function above).
   const floating = calculateFloatingPnlFromTick({ positions, tick, contractSizes });
+
   return {
     // floating profit/loss.
     floating,
+
     // equity is returned as the balance itself. The floating amount is NOT added here.
     equity: numericBalance,
   };

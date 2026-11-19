@@ -18,6 +18,7 @@
 
 // A faster button than React Native's Pressable, used here under the same name.
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
+
 /**
  * Chart Feature UI: IndicatorLevelScreen
  *
@@ -93,6 +94,7 @@ export function IndicatorLevelScreen() {
           >
             <Ionicons name="arrow-back" size={24} color={T.text} />
           </Pressable>
+
           {/* Title in the middle, and an empty box on the right so the title stays centered. */}
           <View style={styles.headerTitleWrap} pointerEvents="none">
             <Text style={styles.headerTitle}>{t('Level')}</Text>
@@ -107,14 +109,17 @@ export function IndicatorLevelScreen() {
   const commitEdit = () => {
     // The box is not open: nothing to save.
     if (!edit) return;
+
     // For the value, only save when the text is a real number; otherwise keep the old value.
     if (edit.field === 'value') {
       const parsed = Number(edit.value);
       if (Number.isFinite(parsed)) updateLevel(levelId, { value: parsed });
+
     // For the description, save the text as typed.
     } else {
       updateLevel(levelId, { description: edit.value });
     }
+
     setEdit(null);
   };
 
@@ -137,10 +142,12 @@ export function IndicatorLevelScreen() {
           >
             <Ionicons name="arrow-back" size={24} color={T.text} />
           </Pressable>
+
           {/* The title in the middle. */}
           <View style={styles.headerTitleWrap} pointerEvents="none">
             <Text style={styles.headerTitle}>{t('Level')}</Text>
           </View>
+
           {/* Red trash button: deletes this level and goes back. */}
           <Pressable
             onPress={() => {
@@ -170,9 +177,11 @@ export function IndicatorLevelScreen() {
               isDark={isDark}
             />
             <Separator isDark={isDark} />
+
             {/* Description row: tapping opens the box with the current description. */}
             <Row
               label={t('Description')}
+
               // Show a dash when there is no description.
               rightText={level.description || '—'}
               onPress={() => setEdit({ field: 'description', value: level.description })}
@@ -202,6 +211,7 @@ export function IndicatorLevelScreen() {
               {MT5_COLOR_PALETTE.map((c) => {
                 // Is this the level's current color? (Compared without upper/lower case.)
                 const selected = c.toLowerCase() === level.color.toLowerCase();
+
                 return (
                   <Pressable
                     key={c}
@@ -245,6 +255,7 @@ export function IndicatorLevelScreen() {
                       )}
                     </>
                   }
+
                   // Tapping the row sets this style. No arrow on the right, because the row does
                   // not open a screen.
                   onPress={() => updateLevel(levelId, { style: opt.value as LineStyle })}
@@ -252,6 +263,7 @@ export function IndicatorLevelScreen() {
                   isDark={isDark}
                   showChevron={false}
                 />
+
                 {/* A thin line between rows, but not after the last row. */}
                 {idx < LINE_STYLE_OPTIONS.length - 1 && <Separator isDark={isDark} />}
               </View>
@@ -276,12 +288,14 @@ export function IndicatorLevelScreen() {
                       )}
                     </>
                   }
+
                   // Tapping the row sets this width.
                   onPress={() => updateLevel(levelId, { width: w })}
                   T={T}
                   isDark={isDark}
                   showChevron={false}
                 />
+
                 {/* A thin line between rows, but not after the last row. */}
                 {idx < WIDTHS.length - 1 && <Separator isDark={isDark} />}
               </View>
@@ -307,11 +321,13 @@ export function IndicatorLevelScreen() {
             <Text style={styles.modalTitle}>
               {edit?.field === 'value' ? t('Value') : t('Description')}
             </Text>
+
             {/* The text field. It opens the keyboard at once and selects the old text. For the
                 value it shows a number keyboard. Pressing "done" on the keyboard saves. */}
             <TextInput
               style={styles.modalInput}
               value={edit?.value ?? ''}
+
               // Keep the typed text in the remembered edit value while the user types.
               onChangeText={(text) =>
                 setEdit((prev) => (prev ? { ...prev, value: text } : prev))
@@ -323,11 +339,13 @@ export function IndicatorLevelScreen() {
               returnKeyType="done"
               placeholderTextColor={isDark ? '#475569' : '#94A3B8'}
             />
+
             {/* Cancel closes without saving. */}
             <View style={styles.modalActions}>
               <Pressable style={styles.modalBtn} onPress={() => setEdit(null)}>
                 <Text style={styles.modalBtnText}>{t('Cancel')}</Text>
               </Pressable>
+
               {/* OK saves and closes. */}
               <Pressable style={[styles.modalBtn, styles.modalBtnPrimary]} onPress={commitEdit}>
                 <Text style={[styles.modalBtnText, styles.modalBtnTextPrimary]}>{t('OK')}</Text>
@@ -344,11 +362,13 @@ export function IndicatorLevelScreen() {
 // blue least). Used to pick a readable check mark color.
 function isLight(hex: string): boolean {
   const h = hex.replace('#', '');
+
   // Not a 6-digit color: treat it as dark.
   if (h.length !== 6) return false;
   const r = parseInt(h.slice(0, 2), 16);
   const g = parseInt(h.slice(2, 4), 16);
   const b = parseInt(h.slice(4, 6), 16);
+
   return (r * 0.299 + g * 0.587 + b * 0.114) > 186;
 }
 
@@ -360,6 +380,7 @@ function makeStyles(bgColor: string, isDark: boolean, textColor: string) {
       flex: 1,
       backgroundColor: bgColor,
     },
+
     // The top bar: a row with a thin line under it.
     header: {
       flexDirection: 'row',
@@ -370,6 +391,7 @@ function makeStyles(bgColor: string, isDark: boolean, textColor: string) {
       borderBottomColor: isDark ? 'rgba(255,255,255,0.08)' : '#E3E8F0',
       backgroundColor: bgColor,
     },
+
     // The fixed-size box for the back and trash buttons.
     headerBackBtn: {
       width: 40,
@@ -377,22 +399,26 @@ function makeStyles(bgColor: string, isDark: boolean, textColor: string) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     // The centered title area and the title text.
     headerTitleWrap: {
       flex: 1,
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     headerTitle: {
       color: textColor,
       fontSize: 17,
       fontWeight: '500',
     },
+
     // The line sample in the "Preview" card.
     previewRow: {
       alignItems: 'center',
       paddingVertical: 18,
     },
+
     // The color grid: squares wrap onto new rows.
     colorGrid: {
       flexDirection: 'row',
@@ -400,6 +426,7 @@ function makeStyles(bgColor: string, isDark: boolean, textColor: string) {
       gap: 8,
       padding: 12,
     },
+
     // One color square with a light border.
     colorCell: {
       width: 40,
@@ -410,11 +437,13 @@ function makeStyles(bgColor: string, isDark: boolean, textColor: string) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     // The chosen square gets a thicker blue border.
     colorCellSelected: {
       borderWidth: 2,
       borderColor: '#3B82F6',
     },
+
     // The dark, see-through area behind the pop-up box.
     modalBackdrop: {
       flex: 1,
@@ -423,6 +452,7 @@ function makeStyles(bgColor: string, isDark: boolean, textColor: string) {
       justifyContent: 'center',
       padding: 20,
     },
+
     // The pop-up box itself.
     modalCard: {
       width: '100%',
@@ -433,6 +463,7 @@ function makeStyles(bgColor: string, isDark: boolean, textColor: string) {
       borderWidth: 1,
       borderColor: isDark ? 'rgba(255,255,255,0.10)' : '#EEF2F7',
     },
+
     // The box title.
     modalTitle: {
       color: textColor,
@@ -440,6 +471,7 @@ function makeStyles(bgColor: string, isDark: boolean, textColor: string) {
       fontWeight: '700',
       marginBottom: 14,
     },
+
     // The text field inside the box.
     modalInput: {
       borderWidth: 1,
@@ -451,6 +483,7 @@ function makeStyles(bgColor: string, isDark: boolean, textColor: string) {
       color: textColor,
       backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : '#F9FAFB',
     },
+
     // The row that holds Cancel and OK on the right.
     modalActions: {
       flexDirection: 'row',
@@ -458,21 +491,25 @@ function makeStyles(bgColor: string, isDark: boolean, textColor: string) {
       gap: 8,
       marginTop: 16,
     },
+
     // One button, and the blue look for the OK button.
     modalBtn: {
       paddingHorizontal: 16,
       paddingVertical: 10,
       borderRadius: 8,
     },
+
     modalBtnPrimary: {
       backgroundColor: '#3B82F6',
     },
+
     // Button text, and white text for the OK button.
     modalBtnText: {
       color: textColor,
       fontSize: 14,
       fontWeight: '600',
     },
+
     modalBtnTextPrimary: {
       color: '#FFFFFF',
     },

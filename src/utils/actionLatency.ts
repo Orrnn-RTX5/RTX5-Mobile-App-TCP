@@ -19,12 +19,16 @@
 // Network completion, native screen mounting, and backend responses are measured
 // separately because they cannot be guaranteed inside one 20ms frame budget.
 export const APP_ACTION_MAX_LATENCY_MS = 20;
+
 // Stricter 10ms first-frame budget reserved for Buy/Sell trade execution buttons.
 export const CRITICAL_TRADE_ACTION_MAX_LATENCY_MS = 10;
+
 // Cooldown window (ms) used by fast-press guards to prevent accidental double-taps.
 export const FAST_PRESS_GUARD_RESET_MS = 120;
+
 // Samples older than 5 seconds are discarded as background/suspended-app noise.
 const STALE_ACTION_LATENCY_SAMPLE_MS = 5000;
+
 // Dev builds run unoptimised JS, so small overruns of the 20ms budget are
 // normal there and not actionable. Only a delay a user can perceive (100ms)
 // raises a LogBox warning; smaller overruns are still logged to Metro.
@@ -47,6 +51,7 @@ export function scheduleActionLatencyCheck(
   if (typeof __DEV__ === 'undefined' || !__DEV__) {
     return;
   }
+
   // Timing each tap adds frame callbacks, timers and LogBox work to the very
   // interaction being measured. Enable it only for an explicit profiling run.
   if (process.env.EXPO_PUBLIC_ENABLE_ACTION_LATENCY_LOGS !== 'true') {
@@ -56,25 +61,31 @@ export function scheduleActionLatencyCheck(
   // Track whether either `requestAnimationFrame` or the fallback `setTimeout` has already settled this sample.
   let settled = false;
   let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
+
   // Callback invoked on the first animation frame (or timer tick) after the tap handler returns.
   const settle = () => {
     if (settled) {
       return;
     }
+
     settled = true;
     if (timeoutHandle !== null) {
       clearTimeout(timeoutHandle);
       timeoutHandle = null;
     }
+
     const elapsedMs = getInteractionNow() - startedAtMs;
+
     // Ignore stale samples caused by debugger pauses or app backgrounding.
     if (elapsedMs > STALE_ACTION_LATENCY_SAMPLE_MS) {
       return;
     }
+
     // Always log sidebar menu first-frame timings when action latency profiling is enabled.
     if (label.startsWith('sidebar.menu.')) {
       console.info(`[ActionTiming] ${label} first frame ${Math.round(elapsedMs)}ms`);
     }
+
     // If the tap turn exceeded its target budget, log to Metro (or warn in LogBox if >100ms).
     if (elapsedMs > budgetMs) {
       const message =
@@ -91,6 +102,7 @@ export function scheduleActionLatencyCheck(
   if (typeof globalThis.requestAnimationFrame === 'function') {
     globalThis.requestAnimationFrame(settle);
   }
+
   timeoutHandle = setTimeout(settle, Math.min(16, Math.max(0, budgetMs)));
 }
 

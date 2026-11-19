@@ -40,22 +40,27 @@ test('sanitizeApiLatencyEndpoint strips host and redacts sensitive query values'
     sanitizeApiLatencyEndpoint('https://backend.orrnn.com/api/v2/auth/login?token=%5Bredacted-fixture%5D&symbol=BTCUSD'),
     '/api/v2/auth/login?token=[redacted]&symbol=[redacted]',
   );
+
   assert.equal(
     sanitizeApiLatencyEndpoint('/orders?password=1234&ticket=42'),
     '/orders?password=[redacted]&ticket=[redacted]',
   );
+
   assert.equal(
     sanitizeApiLatencyEndpoint('/feed?sig=backend-declared-secret&instrument=EURUSD'),
     '/feed?sig=[redacted]&instrument=[redacted]',
   );
+
   assert.equal(
     sanitizeApiLatencyEndpoint('/account/000200082'),
     '/account/:login',
   );
+
   assert.equal(
     sanitizeApiLatencyEndpoint('https://broker.example/api/v2/accounts/200082?token=secret'),
     '/api/v2/accounts/:login?token=[redacted]',
   );
+
   assert.equal(sanitizeApiLatencyEndpoint('/positions/000200082'), '/positions/:login');
   assert.equal(sanitizeApiLatencyEndpoint('/orders/200082'), '/orders/:login');
 });

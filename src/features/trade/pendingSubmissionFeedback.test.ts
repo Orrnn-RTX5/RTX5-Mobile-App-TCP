@@ -19,11 +19,15 @@ function callback(path: string, name: string) {
     if (ts.isVariableDeclaration(node) && node.name.getText(file) === name && node.initializer) {
       found = ts.isCallExpression(node.initializer) ? node.initializer.arguments[0] : node.initializer;
     }
+
     ts.forEachChild(node, visit);
   };
+
   visit(file); assert.ok(found, name);
+
   return ts.transpileModule(`(${found.getText(file)})`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 }
+
 const chart = callback('src/features/chart/ChartScreen.native.tsx', 'submitPendingOrder');
 const ticket = callback('src/features/trade/OrderTicketScreen.tsx', 'handlePlacePendingOrder');
 const showModal = callback('src/features/trade/OrderTicketScreen.tsx', 'showModal');
@@ -60,6 +64,7 @@ function harness(surface: 'chart' | 'ticket', side: 'buy' | 'sell') {
     chartTradeReceiptStackController: controller, orderTicketReceiptController: controller,
     getChartOrderSide, isPendingChartOrderType, isPendingChartTradeValid, isStopLimitChartOrderType, validateChartTradeProtectionLevels,
     normalizePendingOrderType, pendingExpiry, pendingPriceRulesReady, validatePendingOrder,
+
     // Ticket has a local numeric variable with this name; Chart calls the domain helper.
     ...(surface === 'chart' ? { pendingEntryPrice } : {}),
     roundTradePrice: (value: number) => value, roundPendingPrice: (value: number) => value,
@@ -91,8 +96,10 @@ function harness(surface: 'chart' | 'ticket', side: 'buy' | 'sell') {
     createFrontendTradingError: (title: string, message: string) => ({ title, message }),
     redactSensitiveString: (value: string) => value, t: (value: string) => value,
   };
+
   scope.showModal = runInNewContext(showModal, scope);
   const submit: () => Promise<void> = runInNewContext(surface === 'chart' ? chart : ticket, scope);
+
   return { submit, controller, events, requests, feedback, scope,
     complete: (data: object) => complete(data), fail: (error: unknown) => fail(error),
     changeSession: () => { current = false; },
@@ -134,10 +141,12 @@ for (const surface of ['chart', 'ticket'] as const) for (const side of ['buy', '
         if (result === 'network') h.fail(new Error('Network timed out'));
         else h.complete(result === 'rejected' ? { status: 'rejected', comment: 'Invalid price' }
           : result === 'missing-ticket' ? { status: 'accepted' } : { status: 'placed', ticket: 12 });
+
         await request;
         const rows = h.controller.getSnapshot();
         if (result === 'stale' || result === 'unmounted') assert.equal(rows.length, 0);
         else assert.equal(rows[0].status, result === 'rejected' ? 'failed' : 'unconfirmed');
+
         assert.equal(h.scope.chartPendingSubmitLockRef.current, false);
         assert.equal(h.scope.tradeTapLockRef.current, false);
         assert.equal(h.events.at(-1), 'busy:false');
@@ -173,8 +182,10 @@ test('the pending Place row measures the popup above its button after scrolling'
       && node.initializer?.getText(file) === '"order-ticket-pending-submit"') {
       row = node.parent.parent.parent.parent as ts.JsxElement;
     }
+
     ts.forEachChild(node, visit);
   };
+
   visit(file); assert.ok(row && ts.isJsxElement(row));
   assert.ok(ts.isJsxFragment(row.parent), 'pending and market rows must share scroll-content coordinates');
   const layout = row.openingElement.attributes.properties.find(attribute =>
@@ -185,6 +196,7 @@ test('the pending Place row measures the popup above its button after scrolling'
   const measure = runInNewContext(ts.transpileModule(`(${layout.initializer.expression.getText(file)})`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText, { orderTicketReceiptAnchor: anchor });
+
   measure({ nativeEvent: { layout: { y: 900 } } });
   assert.deepEqual(anchor.getSnapshot(), { top: 68, bottom: 148 });
   assert.equal(800 - anchor.getSnapshot()!.bottom, 60 + 900 - 300 - 8);

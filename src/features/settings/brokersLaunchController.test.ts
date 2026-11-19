@@ -15,10 +15,12 @@ test('brokers launch controller reveals, starts navigation, and hides synchronou
   const unregisterVisual = controller.registerVisualApplier((visible) => {
     visualEvents.push(visible);
   });
+
   const unsubscribe = controller.subscribe(() => {
     const snapshot = controller.getSnapshot();
     snapshotEvents.push(`${snapshot.visible}:${snapshot.navigationStarted}:${snapshot.revision}`);
   });
+
   visualEvents.length = 0;
 
   assert.deepEqual(controller.getSnapshot(), {
@@ -26,6 +28,7 @@ test('brokers launch controller reveals, starts navigation, and hides synchronou
     navigationStarted: false,
     revision: 0,
   });
+
   assert.equal(Object.isFrozen(controller.getSnapshot()), true);
 
   const revision = controller.show();
@@ -176,6 +179,7 @@ test('scheduled Brokers navigation is cancelled when the shell closes', async ()
     scheduleBrokersLaunchNavigation(revision, () => {
       navigations += 1;
     });
+
     brokersLaunchController.hide(revision);
 
     const flushFrame = () => {
@@ -183,6 +187,7 @@ test('scheduled Brokers navigation is cancelled when the shell closes', async ()
       frameQueue = [];
       callbacks.forEach((callback) => callback(0));
     };
+
     flushFrame();
     flushFrame();
     await new Promise((resolve) => setTimeout(resolve, 10));

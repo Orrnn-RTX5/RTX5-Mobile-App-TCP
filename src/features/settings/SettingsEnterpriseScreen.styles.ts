@@ -13,15 +13,19 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
   list: {
     flex: 1,
   },
+
   listContent: {
     paddingBottom: spacing.xl,
   },
+
   scroll: {
     flex: 1,
   },
+
   scrollContent: {
     paddingBottom: spacing.xl,
   },
+
   commandHeader: {
     marginHorizontal: spacing.md,
     marginTop: spacing.md,
@@ -35,11 +39,13 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     shadowRadius: 18,
     elevation: 3,
   },
+
   commandHeaderGradient: {
     paddingHorizontal: spacing.md,
     paddingTop: spacing.md,
     paddingBottom: spacing.md,
   },
+
   headerAccentBar: {
     position: 'absolute',
     left: 0,
@@ -48,21 +54,25 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     width: 3,
     backgroundColor: T.accent,
   },
+
   centeredHeaderRow: {
     minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
   },
+
   headerSide: {
     width: 96,
     alignItems: 'flex-start',
     justifyContent: 'center',
   },
+
   headerSideRight: {
     width: 96,
     alignItems: 'flex-end',
     justifyContent: 'center',
   },
+
   headerCenter: {
     flex: 1,
     minWidth: 0,
@@ -70,6 +80,7 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     justifyContent: 'center',
     paddingHorizontal: spacing.xs,
   },
+
   headerIcon: {
     width: 40,
     height: 40,
@@ -80,18 +91,21 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   eyebrowRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
   },
+
   eyebrowBullet: {
     width: 4,
     height: 4,
     borderRadius: 2,
     backgroundColor: T.accent,
   },
+
   eyebrow: {
     color: T.textMuted,
     fontSize: 10,
@@ -100,6 +114,7 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     textTransform: 'uppercase',
     textAlign: 'center',
   },
+
   title: {
     color: T.text,
     fontSize: 21,
@@ -108,6 +123,7 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     letterSpacing: 0,
     textAlign: 'center',
   },
+
   headerSubtitle: {
     color: T.textMuted,
     fontSize: 11,
@@ -116,6 +132,7 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     letterSpacing: 0,
     textAlign: 'center',
   },
+
   statusBadge: {
     maxWidth: 96,
     flexDirection: 'row',
@@ -129,11 +146,13 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     borderWidth: 1,
     borderColor: T.borderSubtle,
   },
+
   statusDot: {
     width: 7,
     height: 7,
     borderRadius: 4,
   },
+
   statusText: {
     flexShrink: 1,
     color: T.text,
@@ -142,6 +161,7 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     letterSpacing: 0,
     textTransform: 'uppercase',
   },
+
   searchBox: {
     marginTop: spacing.md,
     minHeight: 42,
@@ -155,6 +175,7 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     alignItems: 'center',
     gap: spacing.sm,
   },
+
   searchInput: {
     flex: 1,
     minWidth: 0,
@@ -163,12 +184,14 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     fontWeight: '500',
     paddingVertical: 0,
   },
+
   telemetryRow: {
     marginTop: spacing.sm,
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: spacing.sm,
   },
+
   metric: {
     flexGrow: 1,
     flexBasis: 96,
@@ -180,6 +203,7 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     borderWidth: 1,
     borderColor: T.borderSubtle,
   },
+
   metricValue: {
     color: T.text,
     fontSize: 15,
@@ -187,6 +211,7 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     letterSpacing: 0,
     fontVariant: ['tabular-nums'],
   },
+
   metricLabel: {
     color: T.textMuted,
     fontSize: 10,
@@ -195,12 +220,14 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     letterSpacing: 0,
     textTransform: 'uppercase',
   },
+
   filterRail: {
     paddingHorizontal: spacing.md,
     paddingTop: spacing.md,
     paddingBottom: spacing.sm,
     gap: spacing.sm,
   },
+
   filterPill: {
     minHeight: 34,
     paddingVertical: 8,
@@ -211,19 +238,23 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     borderWidth: 1,
     borderColor: T.border,
   },
+
   filterPillActive: {
     backgroundColor: T.accent,
     borderColor: T.accent,
   },
+
   filterPillText: {
     color: T.textSub,
     fontSize: 12,
     fontWeight: '700',
     letterSpacing: 0,
   },
+
   filterPillTextActive: {
     color: '#FFFFFF',
   },
+
   coverageStrip: {
     marginHorizontal: spacing.md,
     marginTop: spacing.xs,
@@ -236,20 +267,24 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     alignItems: 'stretch',
     gap: spacing.md,
   },
+
   coverageBlock: {
     width: 78,
     justifyContent: 'center',
   },
+
   coverageBlockWide: {
     flex: 1,
     minWidth: 0,
     justifyContent: 'center',
   },
+
   coverageDivider: {
     width: 1,
     alignSelf: 'stretch',
     backgroundColor: T.borderSubtle,
   },
+
   coverageValue: {
     color: T.text,
     fontSize: 23,
@@ -257,6 +292,7 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     letterSpacing: 0,
     fontVariant: ['tabular-nums'],
   },
+
   coverageLabel: {
     color: T.textMuted,
     fontSize: 10,
@@ -266,12 +302,14 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     letterSpacing: 0,
     textTransform: 'uppercase',
   },
+
   coverageTitle: {
     color: T.text,
     fontSize: 13,
     fontWeight: '600',
     letterSpacing: 0,
   },
+
   coverageText: {
     color: T.textSub,
     fontSize: 12,
@@ -279,6 +317,7 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     marginTop: 4,
     fontWeight: '500',
   },
+
   leadCard: {
     marginHorizontal: spacing.md,
     marginTop: spacing.sm,
@@ -293,12 +332,14 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     shadowOffset: { width: 0, height: 5 },
     elevation: 2,
   },
+
   leadTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.md,
   },
+
   pill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -307,17 +348,20 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     paddingVertical: 5,
     borderRadius: radius.lg,
   },
+
   pillDot: {
     width: 6,
     height: 6,
     borderRadius: 3,
   },
+
   pillText: {
     fontSize: 11,
     fontWeight: '600',
     letterSpacing: 0,
     textTransform: 'uppercase',
   },
+
   leadHeadline: {
     color: T.text,
     fontSize: 17,
@@ -326,6 +370,7 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     marginTop: spacing.md,
     letterSpacing: 0,
   },
+
   leadSummary: {
     color: T.textSub,
     fontSize: 12.5,
@@ -333,6 +378,7 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     marginTop: spacing.sm,
     fontWeight: '500',
   },
+
   leadMetaRow: {
     marginTop: spacing.md,
     paddingTop: spacing.md,
@@ -343,6 +389,7 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     gap: spacing.sm,
     flexWrap: 'wrap',
   },
+
   sectionHeader: {
     marginHorizontal: spacing.md,
     marginTop: spacing.lg,
@@ -352,22 +399,26 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     alignItems: 'center',
     gap: spacing.md,
   },
+
   sectionHeaderCopy: {
     flex: 1,
     minWidth: 0,
   },
+
   sectionTitle: {
     color: T.text,
     fontSize: 13,
     fontWeight: '600',
     letterSpacing: 0,
   },
+
   sectionSubtitle: {
     color: T.textMuted,
     fontSize: 11,
     fontWeight: '500',
     marginTop: 2,
   },
+
   sectionCount: {
     minWidth: 26,
     paddingHorizontal: 8,
@@ -381,6 +432,7 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     lineHeight: 22,
     overflow: 'hidden',
   },
+
   row: {
     marginHorizontal: spacing.md,
     flexDirection: 'row',
@@ -390,11 +442,13 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     borderBottomColor: T.borderSubtle,
     borderBottomWidth: 1,
   },
+
   severityRail: {
     width: 3,
     alignSelf: 'stretch',
     borderRadius: 2,
   },
+
   rowIcon: {
     width: 36,
     height: 36,
@@ -405,10 +459,12 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   rowBody: {
     flex: 1,
     minWidth: 0,
   },
+
   metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -416,18 +472,21 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     marginBottom: 4,
     flexWrap: 'wrap',
   },
+
   metaText: {
     color: T.textMuted,
     fontSize: 11,
     fontWeight: '600',
     letterSpacing: 0,
   },
+
   metaSeparator: {
     width: 3,
     height: 3,
     borderRadius: 2,
     backgroundColor: T.borderMedium,
   },
+
   categoryLabel: {
     color: T.accent,
     fontSize: 11,
@@ -435,6 +494,7 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     letterSpacing: 0,
     textTransform: 'uppercase',
   },
+
   rowTitle: {
     color: T.text,
     fontSize: 14,
@@ -442,6 +502,7 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     fontWeight: '700',
     letterSpacing: 0,
   },
+
   rowSummary: {
     color: T.textMuted,
     fontSize: 12,
@@ -449,6 +510,7 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     marginTop: 4,
     fontWeight: '500',
   },
+
   rowFooter: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -456,23 +518,27 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     marginTop: spacing.sm,
     flexWrap: 'wrap',
   },
+
   compactPill: {
     paddingHorizontal: spacing.sm,
     paddingVertical: 3,
     borderRadius: radius.lg,
   },
+
   compactPillText: {
     fontSize: 10,
     fontWeight: '600',
     letterSpacing: 0,
     textTransform: 'uppercase',
   },
+
   tagRail: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xs,
     flexWrap: 'wrap',
   },
+
   tagChip: {
     maxWidth: 150,
     paddingHorizontal: spacing.sm,
@@ -482,12 +548,14 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     borderWidth: 1,
     borderColor: T.borderSubtle,
   },
+
   tagText: {
     color: T.textSub,
     fontSize: 10,
     fontWeight: '600',
     letterSpacing: 0,
   },
+
   guardrailList: {
     marginHorizontal: spacing.md,
     marginTop: spacing.xs,
@@ -497,6 +565,7 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     borderColor: T.border,
     overflow: 'hidden',
   },
+
   guardrailRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -506,6 +575,7 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     borderBottomWidth: 1,
     borderBottomColor: T.borderSubtle,
   },
+
   guardrailIcon: {
     width: 36,
     height: 36,
@@ -516,16 +586,19 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   guardrailBody: {
     flex: 1,
     minWidth: 0,
   },
+
   guardrailTitle: {
     color: T.text,
     fontSize: 13,
     fontWeight: '600',
     letterSpacing: 0,
   },
+
   guardrailText: {
     color: T.textMuted,
     fontSize: 12,
@@ -533,15 +606,18 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     marginTop: 3,
     fontWeight: '500',
   },
+
   stepList: {
     marginTop: spacing.md,
     gap: spacing.sm,
   },
+
   stepRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: spacing.sm,
   },
+
   stepBullet: {
     width: 20,
     height: 20,
@@ -553,12 +629,14 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     justifyContent: 'center',
     marginTop: 1,
   },
+
   stepBulletText: {
     color: T.accent,
     fontSize: 10,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
+
   stepText: {
     flex: 1,
     minWidth: 0,
@@ -567,24 +645,28 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     lineHeight: 18,
     fontWeight: '500',
   },
+
   trailingBlock: {
     alignItems: 'flex-end',
     justifyContent: 'space-between',
     minHeight: 42,
     maxWidth: 76,
   },
+
   unreadRail: {
     width: 3,
     alignSelf: 'stretch',
     borderRadius: 2,
     backgroundColor: T.accent,
   },
+
   unreadDot: {
     width: 8,
     height: 8,
     borderRadius: 4,
     backgroundColor: T.accent,
   },
+
   trustFooter: {
     marginHorizontal: spacing.md,
     marginTop: spacing.lg,
@@ -597,6 +679,7 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     alignItems: 'center',
     gap: spacing.sm,
   },
+
   trustIcon: {
     width: 28,
     height: 28,
@@ -605,10 +688,12 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   trustBody: {
     flex: 1,
     minWidth: 0,
   },
+
   trustTitle: {
     color: T.textSub,
     fontSize: 11,
@@ -616,6 +701,7 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     letterSpacing: 0,
     textTransform: 'uppercase',
   },
+
   trustText: {
     color: T.textMuted,
     fontSize: 11,
@@ -623,6 +709,7 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     fontWeight: '500',
     marginTop: 1,
   },
+
   emptyCard: {
     marginHorizontal: spacing.md,
     marginTop: spacing.sm,
@@ -633,6 +720,7 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     borderColor: T.border,
     alignItems: 'center',
   },
+
   emptyIconWrap: {
     width: 44,
     height: 44,
@@ -642,6 +730,7 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     justifyContent: 'center',
     marginBottom: spacing.sm,
   },
+
   emptyTitle: {
     color: T.text,
     fontSize: 14,
@@ -649,6 +738,7 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     letterSpacing: 0,
     textAlign: 'center',
   },
+
   emptySubtitle: {
     color: T.textMuted,
     marginTop: 4,

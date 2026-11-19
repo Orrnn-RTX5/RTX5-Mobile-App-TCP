@@ -185,6 +185,7 @@ test('pending order validation is strict at the live boundary without an invente
     false,
     'equality is rejected',
   );
+
   // No live price (not a number) keeps the button off. Without a price the app cannot judge.
   assert.equal(
     resolveStablePendingChartTradeEnabled({

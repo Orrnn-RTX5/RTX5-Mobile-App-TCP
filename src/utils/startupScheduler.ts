@@ -63,8 +63,10 @@ export function scheduleAfterFirstFrame(work: ScheduledWork): () => void {
 // Optional warmups share one queue so several mounted screens cannot start
 // their module loads/cache work in the same frame. Yield between each job.
 const readyIdleWork = new Map<symbol, { work: ScheduledWork; deadline: number }>();
+
 // Cancel function for the currently armed idle callback or visual frame turn.
 let cancelIdleTurn: (() => void) | null = null;
+
 // Earliest deadline (epoch ms) among all jobs currently armed in `readyIdleWork`.
 let scheduledIdleDeadline = Infinity;
 
@@ -72,15 +74,18 @@ let scheduledIdleDeadline = Infinity;
 function scheduleIdleTurn(): void {
   if (readyIdleWork.size === 0) return;
   const idleGlobal = globalThis as IdleCapableGlobal;
+
   // If `requestIdleCallback` is not supported in this runtime, fall back to one visual frame per job.
   if (typeof idleGlobal.requestIdleCallback !== 'function') {
     if (cancelIdleTurn) return;
     cancelIdleTurn = scheduleAfterFirstFrame(runIdleTurn);
     return;
   }
+
   // Find the earliest deadline across all queued idle jobs.
   let deadline = Infinity;
   readyIdleWork.forEach(job => { deadline = Math.min(deadline, job.deadline); });
+
   // Keep the existing idle turn if it is already scheduled to fire at or before `deadline`.
   if (cancelIdleTurn && deadline >= scheduledIdleDeadline) return;
   cancelIdleTurn?.();
@@ -88,6 +93,7 @@ function scheduleIdleTurn(): void {
   const timeoutMs = Math.max(1, deadline - Date.now());
   let finished = false;
   let idleHandle: IdleCallbackHandle | undefined;
+
   // Pair `requestIdleCallback` with a hard `setTimeout` fallback in case native idle callbacks stall.
   const timer = setTimeout(run, timeoutMs);
   function cancel() {
@@ -95,11 +101,13 @@ function scheduleIdleTurn(): void {
     clearTimeout(timer);
     if (idleHandle !== undefined) idleGlobal.cancelIdleCallback?.(idleHandle);
   }
+
   function run() {
     if (finished) return;
     cancel();
     runIdleTurn();
   }
+
   cancelIdleTurn = cancel;
   idleHandle = idleGlobal.requestIdleCallback(run, { timeout: timeoutMs });
 }
@@ -149,6 +157,7 @@ export function scheduleIdleWork(
       clearTimeout(delayHandle);
       delayHandle = null;
     }
+
     readyIdleWork.delete(key);
     if (readyIdleWork.size === 0) {
       cancelIdleTurn?.();

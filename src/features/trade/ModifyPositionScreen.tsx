@@ -1,4 +1,5 @@
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
+
 /**
  * Trade Feature UI: ModifyPositionScreen
  * 
@@ -80,10 +81,12 @@ import {
 } from './tradeBackendCapabilities';
 import { requestOrrnnDemoTradeAuth } from './tradeAuthPrompt';
 import { blockInvestorTradeAction, useInvestorReadOnlySession } from '../../hooks/useInvestorReadOnlySession';
+
 const SETTINGS_DARK_BACKGROUND = '#121212';
 const SETTINGS_DARK_CARD_BACKGROUND = '#1E1E1E';
 const MODIFY_POSITION_QUOTE_COMMIT_INTERVAL_MS = 50;
 const MODIFY_POSITION_CHART_COMMIT_INTERVAL_MS = 100;
+
 const runAfterModifyClosePaint = (action: () => void) => {
   if (typeof globalThis.requestAnimationFrame === 'function') {
     globalThis.requestAnimationFrame(() => {
@@ -91,8 +94,10 @@ const runAfterModifyClosePaint = (action: () => void) => {
       // store updates and preference persistence out of the close frame.
       setTimeout(action, 0);
     });
+
     return;
   }
+
   setTimeout(action, 0);
 };
 
@@ -113,11 +118,13 @@ function formatModifyPrice(val: number, decimals: number) {
   if (!Number.isFinite(val) || val <= 0) {
     return { main: '—', huge: '' };
   }
+
   const parts = splitFormattedChartTradePrice(formatBrokerPrice(val, decimals));
   return { main: parts.leading, huge: parts.trailing };
 }
 
 type ModifyPositionChartTick = Readonly<{ bid: number; ask: number }>;
+
 type ModifyPositionChartLiveInput = Readonly<{
   symbol: string;
   bid: number;
@@ -166,6 +173,7 @@ const ModifyPositionTickChart = memo(function ModifyPositionTickChart({
   const [committedLiveInput, setCommittedLiveInput] = useState<ModifyPositionChartLiveInput>(
     () => liveInputRef.current,
   );
+
   useEffect(() => {
     const commitLatestInput = () => {
       const latest = liveInputRef.current;
@@ -184,28 +192,34 @@ const ModifyPositionTickChart = memo(function ModifyPositionTickChart({
     if (!active || !tickChartReady) {
       return undefined;
     }
+
     const interval = setInterval(
       commitLatestInput,
       MODIFY_POSITION_CHART_COMMIT_INTERVAL_MS,
     );
+
     return () => clearInterval(interval);
   }, [active, liveInputRef, tickChartReady]);
+
   // A symbol switch must never paint one frame on the previous price scale.
   const liveInput = committedLiveInput.symbol === symbol
     ? committedLiveInput
     : liveInputRef.current;
+
   const {
     bid: BID,
     ask: ASK,
     stopLoss,
     takeProfit,
   } = liveInput;
+
   const { candles } = useLiveCandles(
     symbol,
     '1',
     active && tickChartReady,
     MODIFY_POSITION_CHART_COMMIT_INTERVAL_MS,
   );
+
   const [chartLayout, setChartLayout] = useState({ width: 0, height: 0 });
   const ticks = useMemo<ModifyPositionChartTick[]>(() => {
     if (!tickChartReady || !(BID > 0) || !(ASK > 0)) return [];
@@ -216,12 +230,16 @@ const ModifyPositionTickChart = memo(function ModifyPositionTickChart({
         bid: candle.close,
         ask: candle.close + spread,
       }));
+
       while (history.length < 40) {
         history.unshift({ bid: history[0].bid, ask: history[0].ask });
       }
+
       history[history.length - 1] = { bid: BID, ask: ASK };
+
       return history;
     }
+
     // History normally hydrates before the delayed chart mounts. A flat live
     // seed avoids a second state/effect render during the brief cold-start gap.
     return Array.from({ length: 40 }, () => ({ bid: BID, ask: ASK }));
@@ -232,6 +250,7 @@ const ModifyPositionTickChart = memo(function ModifyPositionTickChart({
       width: event.nativeEvent.layout.width,
       height: event.nativeEvent.layout.height,
     };
+
     setChartLayout((previous) => (
       previous.width === next.width && previous.height === next.height
         ? previous
@@ -249,10 +268,12 @@ const ModifyPositionTickChart = memo(function ModifyPositionTickChart({
     minPrice = Math.min(minPrice, tick.bid, tick.ask);
     maxPrice = Math.max(maxPrice, tick.bid, tick.ask);
   });
+
   if (stopLoss !== null && Number.isFinite(stopLoss)) {
     minPrice = Math.min(minPrice, stopLoss);
     maxPrice = Math.max(maxPrice, stopLoss);
   }
+
   if (takeProfit !== null && Number.isFinite(takeProfit)) {
     minPrice = Math.min(minPrice, takeProfit);
     maxPrice = Math.max(maxPrice, takeProfit);
@@ -265,6 +286,7 @@ const ModifyPositionTickChart = memo(function ModifyPositionTickChart({
   const yPos = (value: number) => (
     h === 0 ? 0 : h - ((value - chartMin) / priceRange) * h
   );
+
   const xPos = (index: number, total: number) => (
     w === 0 || total <= 1 ? 0 : (index / (total - 1)) * (w - 70)
   );
@@ -275,9 +297,11 @@ const ModifyPositionTickChart = memo(function ModifyPositionTickChart({
     bidPath = ticks
       .map((tick, index) => `${index === 0 ? 'M' : 'L'} ${xPos(index, ticks.length)} ${yPos(tick.bid)}`)
       .join(' ');
+
     askPath = ticks
       .map((tick, index) => `${index === 0 ? 'M' : 'L'} ${xPos(index, ticks.length)} ${yPos(tick.ask)}`)
       .join(' ');
+
     bidPath += ` L ${w - 60} ${yPos(BID)}`;
     askPath += ` L ${w - 60} ${yPos(ASK)}`;
   }
@@ -294,6 +318,7 @@ const ModifyPositionTickChart = memo(function ModifyPositionTickChart({
       sameValueEpsilon: Math.max(point / 2, Number.EPSILON),
     },
   );
+
   const lineY = (
     key: 'ask' | 'bid' | 'sl' | 'tp',
     fallbackValue: number,
@@ -367,6 +392,7 @@ type ModifyPositionPickerSheetHostProps = {
 };
 
 const MODIFY_POSITION_PICKER_VISUAL_KEY = 'modifyPosition.positionPicker';
+
 // One shared empty list: a fresh `[]` per render would defeat every memo
 // keyed on the symbol catalog while it is still loading.
 const EMPTY_MARKET_SYMBOLS: string[] = [];
@@ -401,17 +427,20 @@ const ModifyPositionPickerSheetHost = memo(forwardRef<
       compactText
       searchPlaceholder={t('Search symbols...')}
       presentation="mt5Plain"
+
       // Mount only the opening viewport; the list supplies the rest on scroll.
       deferOffscreenActions
       maximumVisibleActionRows={9}
       detent="large"
       instantOpen
+
       // Same UI-thread slide-up as the Chart Drawing Tools sheet, so the
       // motion stays smooth while this screen keeps committing live quotes.
       entryMotion="mt5Slide"
       immediateHostHideOnClose
       visualKey={MODIFY_POSITION_PICKER_VISUAL_KEY}
       runActionAfterClose={false}
+
       // Keep the sheet fixed when the search keyboard opens (no rise/jump);
       // the keyboard just overlays the lower part of the list. Mirrors the
       // chart symbol picker fix (ChartScreen.native handleOpenSymbolPicker).
@@ -435,17 +464,21 @@ export function ModifyPositionScreen({
   const routePositionId = Array.isArray(params.positionId)
     ? params.positionId[0]
     : params.positionId;
+
   const [hostedSelectedPositionId, setHostedSelectedPositionId] = useState<string | null>(
     hostedPositionId,
   );
+
   useEffect(() => {
     if (hosted) {
       setHostedSelectedPositionId(hostedPositionId);
     }
   }, [hosted, hostedPositionId]);
+
   const positionId = hosted
     ? (hostedSelectedPositionId ?? undefined)
     : routePositionId;
+
   const insets = useSafeAreaInsets();
   const { t } = useTranslation();
   const investorReadOnly = useInvestorReadOnlySession();
@@ -467,6 +500,7 @@ export function ModifyPositionScreen({
       positionSnapshots: initialPositionState.positionSnapshots,
     };
   }
+
   const positionState = usePositionsState(
     useShallow((state): RetainedModifyPositionState => (
       isScreenFocused
@@ -474,17 +508,21 @@ export function ModifyPositionScreen({
         : retainedPositionStateRef.current as RetainedModifyPositionState
     )),
   );
+
   if (isScreenFocused) {
     retainedPositionStateRef.current = positionState;
   }
+
   const positions = positionState.positions;
   const primedPosition = positionId
     ? positionState.positionSnapshots[Array.isArray(positionId) ? positionId[0] : positionId]
     : undefined;
+
   const position = useMemo(
     () => findPositionById(positions, positionId) ?? primedPosition,
     [positions, positionId, primedPosition]
   );
+
   const modifyTicketState = useModifyPositionTicketState(position?.id);
   const [modifyRateLimitClock, setModifyRateLimitClock] = useState(() => Date.now());
   useEffect(() => {
@@ -495,16 +533,20 @@ export function ModifyPositionScreen({
       () => setModifyRateLimitClock(Date.now()),
       remainingMs + 25,
     );
+
     return () => clearTimeout(timer);
   }, [modifyTicketState.retryAfterUntil]);
+
   const coordinatorRateLimited =
     (modifyTicketState.retryAfterUntil ?? 0) > modifyRateLimitClock;
   const coordinatorSaving =
     modifyTicketState.mutationInFlight ||
     modifyTicketState.phase === 'pending';
+
   const coordinatorReconciling =
     modifyTicketState.activeAttemptId !== undefined &&
     modifyTicketState.phase === 'reconciling';
+
   const coordinatorBusy = coordinatorSaving || coordinatorReconciling;
 
   const [stopLoss, setStopLoss] = useState<number | null>(null);
@@ -512,6 +554,7 @@ export function ModifyPositionScreen({
   const slInputRef = useRef<TextInput | null>(null);
   const tpInputRef = useRef<TextInput | null>(null);
   const focusedProtectionRef = useRef<string | null>(null);
+
   // While the hidden numeric input is being typed, the raw text is the source
   // of truth for what the field shows. Deriving the input value from the
   // parsed number erased a trailing decimal point on every keystroke, which
@@ -523,6 +566,7 @@ export function ModifyPositionScreen({
   const modifySubmittingRef = useRef(false);
   const [submitMessage, setSubmitMessage] = useState<string | null>(null);
   const positionPickerSheetRef = useRef<ModifyPositionPickerSheetHostHandle>(null);
+
   // Symbol being VIEWED on this sheet (live bid/ask + tick chart). Defaults to
   // the modified position's symbol; the top-right picker can point it at any
   // market symbol without touching the chart tab's symbol. SL/TP editing only
@@ -534,6 +578,7 @@ export function ModifyPositionScreen({
   useEffect(() => {
     if (!hosted || !isScreenFocused || !symbolsMatch || !hostedProtectionLevel || !position
       || position.id !== hostedPositionId) return;
+
     const focusKey = `${position.id}:${hostedProtectionLevel}`;
     if (focusedProtectionRef.current === focusKey) return;
     const frame = requestAnimationFrame(() => {
@@ -543,12 +588,15 @@ export function ModifyPositionScreen({
         input.focus();
       }
     });
+
     return () => cancelAnimationFrame(frame);
   }, [hosted, isScreenFocused, symbolsMatch, hostedProtectionLevel, hostedPositionId, position?.id]);
+
   useEffect(() => {
     // Switching the modified position re-anchors the view to its symbol.
     setViewSymbolOverride(null);
   }, [positionSymbol]);
+
   const resolvedLogin = resolveTradingLoginString();
   const existingPositionModifyLocked = isExistingPositionModifyBackendLocked();
 
@@ -573,12 +621,14 @@ export function ModifyPositionScreen({
   );
 
   const isJpy = viewSymbol.includes('JPY');
+
   // The interactive form mounts with the route so the first visible frame is
   // already usable. The expensive decorative chart defers its own subscription
   // and paint inside ModifyPositionTickChart.
   const BID = typeof executableQuote?.bid === 'number' && executableQuote.bid > 0
     ? executableQuote.bid
     : 0;
+
   const ASK = typeof executableQuote?.ask === 'number' && executableQuote.ask > 0
     ? executableQuote.ask
     : 0;
@@ -592,12 +642,15 @@ export function ModifyPositionScreen({
     if (metaDigits !== undefined && metaDigits > 0) return metaDigits;
     const stepDigits = resolveDecimalsFromPriceStep(instrumentMeta?.tickSize);
     if (stepDigits !== undefined && stepDigits > 0) return stepDigits;
+
     return isJpy ? 3 : 5;
   }, [instrumentMeta?.digits, instrumentMeta?.tickSize, isJpy]);
+
   const tickSize = useMemo(() => {
     const rawTickSize = (
       instrumentMeta as (Record<string, unknown> & { tick_size?: unknown }) | undefined
     )?.tick_size;
+
     const candidates = [rawTickSize, executableQuote?.tickSize];
     for (const candidate of candidates) {
       if (
@@ -608,9 +661,12 @@ export function ModifyPositionScreen({
         if (Number.isFinite(value) && value > 0) return value;
       }
     }
+
     return null;
   }, [executableQuote?.tickSize, instrumentMeta]);
+
   const pipSize = tickSize ? tickSize * 10 : 0;
+
   // Parent renders keep immediate values for text/validation. The decorative
   // chart reads this stable ref on its own bounded 100ms cadence, so raw quote
   // traffic cannot pull SVG work into a control-state commit.
@@ -621,6 +677,7 @@ export function ModifyPositionScreen({
     stopLoss,
     takeProfit,
   });
+
   chartLiveInputRef.current = {
     symbol: viewSymbol,
     bid: BID,
@@ -649,8 +706,10 @@ export function ModifyPositionScreen({
       } else {
         hideTradePositionActionHost();
       }
+
       return;
     }
+
     safeRouterBack(router, '/(tabs)/trade');
   }, [hosted, onHostedBack]);
 
@@ -682,10 +741,12 @@ export function ModifyPositionScreen({
     if (!nextPositionId || nextPositionId === String(position?.id ?? '')) {
       return;
     }
+
     if (hosted) {
       setHostedSelectedPositionId(nextPositionId);
       return;
     }
+
     router.setParams({ positionId: nextPositionId });
   }, [hosted, position?.id]);
 
@@ -706,12 +767,14 @@ export function ModifyPositionScreen({
       .sort((a, b) => a.localeCompare(b)),
     [marketSymbols],
   );
+
   // Picker rows show only these identity fields. Socket pushes replace
   // `positions` on every P/L tick, so the rows are keyed on what they display
   // to keep the large action list referentially stable between ticks.
   const positionPickerRowsKey = positions
     .map((p) => `${p.id}|${p.symbol}|${p.side}|${p.volume}|${p.openPrice}`)
     .join(';');
+
   const positionPickerRows = useMemo(() => positions, [positionPickerRowsKey]);
 
   const positionPickerActions = useMemo(() => {
@@ -735,6 +798,7 @@ export function ModifyPositionScreen({
       if (!next || seen.has(next)) {
         return;
       }
+
       seen.add(next);
       symbolOptions.push(next);
     };
@@ -755,6 +819,7 @@ export function ModifyPositionScreen({
       const symbolPositions = positionsBySymbol.get(candidate) ?? [];
       if (!symbolPositions.length) {
         const isViewing = !symbolsMatch && candidate === viewSymbol;
+
         return [{
           label: candidate,
           subtitle: isViewing
@@ -769,9 +834,11 @@ export function ModifyPositionScreen({
         const targetDecimals = normalizeSymbol(target.symbol) === viewSymbol
           ? decimals
           : (Math.abs(target.openPrice) < 10 ? 4 : 2);
+
         const targetLabel =
           `${target.side.toUpperCase()} ${(target.volume || 0).toFixed(2)} ` +
           `#${targetId} @ ${formatBrokerPrice(target.openPrice, targetDecimals)}`;
+
         return {
           label: candidate,
           subtitle: targetId === currentPositionId
@@ -787,6 +854,7 @@ export function ModifyPositionScreen({
   // SL/TP against that closing price. The client validates only the correct
   // side and snaps to broker-provided tick size; the broker owns distance rules.
   const closingMarketPrice = position ? (position.side === 'buy' ? BID : ASK) : 0;
+
   // A retained painted price is display-only once the executable-quote gate
   // expires. Market-anchored edits and submission fail closed below.
   const hasUsableMarketPrice = quoteAvailability.allowed && closingMarketPrice > 0;
@@ -796,7 +864,9 @@ export function ModifyPositionScreen({
     const rawPrice = position
       ? (position.side === 'buy' ? current.quote?.bid : current.quote?.ask)
       : undefined;
+
     const price = typeof rawPrice === 'number' ? rawPrice : Number(rawPrice);
+
     return {
       availability: current.availability,
       price: Number.isFinite(price) && price > 0 ? price : null,
@@ -833,8 +903,10 @@ export function ModifyPositionScreen({
         marketPrice, tickSize: tickSize ?? 0, point: instrumentMeta?.point,
         stopsLevel: instrumentMeta?.stopsLevel, freezeLevel: instrumentMeta?.freezeLevel,
       });
+
       if (brokerError) return brokerError;
     }
+
     const priceLabel = formatBrokerPrice(marketPrice, decimals);
     if (
       snappedSl > 0 &&
@@ -844,6 +916,7 @@ export function ModifyPositionScreen({
         ? t('Stop Loss must be below the current Bid ({price}) for a buy position.').replace('{price}', priceLabel)
         : t('Stop Loss must be above the current Ask ({price}) for a sell position.').replace('{price}', priceLabel);
     }
+
     if (
       snappedTp > 0 &&
       !isStopTargetOnCorrectSide('tp', position.side, snappedTp, marketPrice)
@@ -852,16 +925,19 @@ export function ModifyPositionScreen({
         ? t('Take Profit must be above the current Bid ({price}) for a buy position.').replace('{price}', priceLabel)
         : t('Take Profit must be below the current Ask ({price}) for a sell position.').replace('{price}', priceLabel);
     }
+
     return null;
   }, [closingMarketPrice, decimals, position, snapStopTarget, stopLoss, t, takeProfit, tickSize, instrumentMeta]);
 
   const stopValidationError = useMemo(() => validateStopTargets(), [validateStopTargets]);
+
   // Prefer the live side-direction banner over a stale submit-time message.
   useEffect(() => {
     if (stopValidationError) {
       setSubmitMessage(null);
     }
   }, [stopValidationError]);
+
   // A retained price remains visible for context, but a stale/non-executable
   // quote must disable the mutation affordance. The handler still rechecks the
   // latest snapshot to close the small gap between render and press.
@@ -886,10 +962,12 @@ export function ModifyPositionScreen({
       reportUnavailableMarketPrice(currentMarket.availability);
       return;
     }
+
     if (!tickSize) {
       setSubmitMessage(t('Instrument tick size is unavailable. Wait for broker instrument metadata before setting SL/TP.'));
       return;
     }
+
     setSubmitMessage(null);
     setSlInputText(null);
     setStopLoss((prev) => {
@@ -899,7 +977,9 @@ export function ModifyPositionScreen({
         // Auto offset properly based on side
         base = position.side === 'buy' ? livePrice - (pipSize * 100) : livePrice + (pipSize * 100);
       }
+
       const val = snapStopTarget((base as number) + delta);
+
       return parseFloat(val.toFixed(decimals));
     });
   }, [
@@ -924,10 +1004,12 @@ export function ModifyPositionScreen({
       reportUnavailableMarketPrice(currentMarket.availability);
       return;
     }
+
     if (!tickSize) {
       setSubmitMessage(t('Instrument tick size is unavailable. Wait for broker instrument metadata before setting SL/TP.'));
       return;
     }
+
     setSubmitMessage(null);
     setTpInputText(null);
     setTakeProfit((prev) => {
@@ -936,7 +1018,9 @@ export function ModifyPositionScreen({
         // Auto offset properly based on side
         base = position.side === 'buy' ? livePrice + (pipSize * 100) : livePrice - (pipSize * 100);
       }
+
       const val = snapStopTarget((base as number) + delta);
+
       return parseFloat(val.toFixed(decimals));
     });
   }, [
@@ -957,10 +1041,12 @@ export function ModifyPositionScreen({
       reportUnavailableMarketPrice(currentMarket.availability);
       return;
     }
+
     if (!tickSize) {
       setSubmitMessage(t('Instrument tick size is unavailable. Wait for broker instrument metadata before setting SL/TP.'));
       return;
     }
+
     setSubmitMessage(null);
     const target = snapStopTarget(resolveStopTargetPresetPrice(
       kind,
@@ -969,6 +1055,7 @@ export function ModifyPositionScreen({
       pipSize,
       pips,
     ));
+
     const normalizedTarget = parseFloat(target.toFixed(decimals));
     if (kind === 'sl') {
       setSlInputText(null);
@@ -992,6 +1079,7 @@ export function ModifyPositionScreen({
     (pips: number) => handleStopTargetPreset('sl', pips),
     [handleStopTargetPreset],
   );
+
   const handleTpPreset = useCallback(
     (pips: number) => handleStopTargetPreset('tp', pips),
     [handleStopTargetPreset],
@@ -1006,6 +1094,7 @@ export function ModifyPositionScreen({
       setStopLoss(null);
       return;
     }
+
     const val = parseFloat(text);
     if (!isNaN(val)) setStopLoss(val === 0 && !text.includes('.') ? null : val);
   };
@@ -1019,6 +1108,7 @@ export function ModifyPositionScreen({
       setTakeProfit(null);
       return;
     }
+
     const val = parseFloat(text);
     if (!isNaN(val)) setTakeProfit(val === 0 && !text.includes('.') ? null : val);
   };
@@ -1046,15 +1136,18 @@ export function ModifyPositionScreen({
     })) {
       return;
     }
+
     // Investor (read-only) login: the server would answer 403 INVESTOR_READ_ONLY.
     if (blockInvestorTradeAction(t)) return;
     if (modifySubmittingRef.current || coordinatorBusy) {
       return;
     }
+
     if (coordinatorRateLimited) {
       setSubmitMessage(t('Wait for the broker retry period before submitting again.'));
       return;
     }
+
     if (existingPositionModifyLocked) {
       setSubmitMessage(
         formatTradingErrorFeedback(
@@ -1064,8 +1157,10 @@ export function ModifyPositionScreen({
           ),
         ),
       );
+
       return;
     }
+
     if (!position || !symbolsMatch) {
       return;
     }
@@ -1082,6 +1177,7 @@ export function ModifyPositionScreen({
           ),
         ),
       );
+
       return;
     }
 
@@ -1093,6 +1189,7 @@ export function ModifyPositionScreen({
           createFrontendTradingError(t('Invalid Stop Levels'), distanceError),
         ),
       );
+
       return;
     }
 
@@ -1105,8 +1202,10 @@ export function ModifyPositionScreen({
           ),
         ),
       );
+
       return;
     }
+
     if (((stopLoss ?? 0) > 0 || (takeProfit ?? 0) > 0) && !tickSize) {
       setSubmitMessage(
         formatTradingErrorFeedback(
@@ -1116,6 +1215,7 @@ export function ModifyPositionScreen({
           ),
         ),
       );
+
       return;
     }
 
@@ -1143,8 +1243,10 @@ export function ModifyPositionScreen({
           ),
         ),
       );
+
       return;
     }
+
     let submission: ReturnType<typeof submitModifyPosition>;
     try {
       // The session-scoped coordinator starts the PUT synchronously, owns it
@@ -1163,6 +1265,7 @@ export function ModifyPositionScreen({
       modifySubmittingRef.current = false;
       const feedback = classifyTradingError(error, { action: 'modify-position' });
       setSubmitMessage(formatTradingErrorFeedback(feedback));
+
       return;
     }
 
@@ -1174,16 +1277,19 @@ export function ModifyPositionScreen({
       const feedback = classifyTradingError(error, { action: 'modify-position' });
       Alert.alert(feedback.title, feedback.message);
     }
+
     runAfterModifyClosePaint(() => {
       if (!isModifyPositionSessionKeyCurrent(actionSessionKey)) {
         return;
       }
+
       if (requestedSl > 0 || requestedTp > 0) {
         try {
           const preferences = useUserPreferences.getState();
           if (!preferences.chartShowOnChart.slTpLevels) {
             preferences.setChartShowOnChartItem('slTpLevels', true);
           }
+
           const sideVisibilityKey = position.side === 'buy' ? 'buyTrade' : 'sellTrade';
           if (!preferences.chartShowOnChart[sideVisibilityKey]) {
             preferences.setChartShowOnChartItem(sideVisibilityKey, true);
@@ -1200,32 +1306,40 @@ export function ModifyPositionScreen({
         if (!isModifyPositionSessionKeyCurrent(actionSessionKey)) {
           return;
         }
+
         if (result.status === 'saved' || result.status === 'superseded' || result.status === 'session_changed') {
           return;
         }
+
         if (result.status === 'rejected' && result.error) {
           const feedback = classifyTradingError(result.error, { action: 'modify-position' });
           Alert.alert(feedback.title, feedback.message);
           return;
         }
+
         if (result.status === 'position_unavailable') {
           Alert.alert(
             t('Position Unavailable'),
             t('The selected position is no longer available in the latest broker position list.'),
           );
+
           return;
         }
+
         if (result.status === 'changed_elsewhere') {
           Alert.alert(
             t('Position Changed'),
             t('The latest broker position has different SL/TP values. The app kept those newer observed values.'),
           );
+
           return;
         }
+
         if (result.status === 'rate_limited') {
           Alert.alert(t('Rate Limited'), t('Wait for the broker retry period before submitting again.'));
           return;
         }
+
         Alert.alert(
           t('Outcome Unknown'),
           t('The app could not confirm the final SL/TP outcome. It refreshed the exact position and did not retry the change automatically.'),
@@ -1314,6 +1428,7 @@ export function ModifyPositionScreen({
           <Pressable
             style={styles.positionPickerBtn}
             onPress={handleOpenPositionPicker}
+
             // Open on touch-down like the order ticket's dollar button; a
             // release-time open adds the finger's whole press to the delay.
             activateOnPressIn
@@ -1392,6 +1507,7 @@ export function ModifyPositionScreen({
             typeof instrumentMeta?.contractSize === 'number' && instrumentMeta.contractSize > 0
               ? instrumentMeta.contractSize
               : 100000;
+
           const metaTickSize = instrumentMeta?.tickSize;
           const metaTickValue = instrumentMeta?.tickValue;
           const lots = position.volume || 0;
@@ -1401,6 +1517,7 @@ export function ModifyPositionScreen({
             const marketPoints = tickSize ? Math.abs(target - closingMarketPrice) / tickSize : 0;
             const distance = Math.abs(target - closingMarketPrice);
             const pips = pipSize > 0 ? Math.round(distance / pipSize) : 0;
+
             // Prefer the broker's tick economics (exact, in account currency).
             // Fallback: contract-size math gives the quote-currency amount; for
             // JPY-quoted symbols convert by the live rate instead of assuming 100.
@@ -1416,6 +1533,7 @@ export function ModifyPositionScreen({
                 ? quoteCurrencyAmount / closingMarketPrice
                 : quoteCurrencyAmount;
             }
+
             const sign = kind === 'sl' ? '−' : '+';
             const distanceValid = isStopTargetOnCorrectSide(
               kind,
@@ -1423,8 +1541,10 @@ export function ModifyPositionScreen({
               target,
               closingMarketPrice,
             );
+
             return { pips, marketPoints, usd, sign, distanceValid };
           };
+
           const slImpact = computeImpact(stopLoss, 'sl');
           const tpImpact = computeImpact(takeProfit, 'tp');
 
@@ -1432,6 +1552,7 @@ export function ModifyPositionScreen({
             if (val === null) return { main: '—', huge: '' };
             return formatModifyPrice(val, decimals);
           };
+
           const slParts = splitPrice(stopLoss);
           const tpParts = splitPrice(takeProfit);
 
@@ -1458,6 +1579,7 @@ export function ModifyPositionScreen({
             const distanceInvalid = Boolean(impact && !impact.distanceValid);
             const distanceColor = distanceInvalid ? T.trading.sell.primary : T.text;
             const cardBorderColor = distanceInvalid ? T.trading.sell.primary : hostedProtectionLevel === kind ? color : T.border;
+
             return (
             <View style={[styles.stepperCard, { borderColor: cardBorderColor }]}>
               <View style={[styles.stepperAccent, { backgroundColor: color }]} />
@@ -1646,6 +1768,7 @@ export function ModifyPositionScreen({
           ) : submitMessage ? (
             <Text style={styles.validationText} accessibilityRole="alert">{submitMessage}</Text>
           ) : null}
+
           {/* Keep side-of-market validation visible above Modify even when a
               previous submit message is clear. */}
           {stopValidationError ? (
@@ -1661,6 +1784,7 @@ export function ModifyPositionScreen({
               )}
             </Text>
           )}
+
           {/* The submit button is disabled while the coordinator owns this
               ticket; without a caption that read as a dead, silent button. */}
           {!existingPositionModifyLocked && !submitMessage && !stopValidationError && hasUsableMarketPrice && (coordinatorBusy || coordinatorRateLimited) && (
@@ -1730,6 +1854,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     flex: 1,
     backgroundColor: screenBg,
   },
+
   loaderWrap: {
     flex: 1,
     alignItems: 'center',
@@ -1738,14 +1863,17 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     paddingHorizontal: 24,
     paddingBottom: 28,
   },
+
   loaderText: {
     fontSize: 14,
     fontWeight: '600',
   },
+
   scrollView: {
     flex: 1,
     backgroundColor: screenBg,
   },
+
   positionPickerBtn: {
     width: 44,
     height: 44,
@@ -1756,6 +1884,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     borderWidth: 1,
     borderColor: T.border,
   },
+
   viewSymbolBanner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1768,20 +1897,24 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     borderWidth: 1,
     backgroundColor: insetCardBg,
   },
+
   viewSymbolBannerText: {
     flex: 1,
     fontSize: 12,
     fontWeight: '600',
   },
+
   scrollContent: {
     flexGrow: 1,
   },
+
   header: {
     paddingHorizontal: 16,
     paddingBottom: 14,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: T.border,
   },
+
   headerTopRow: {
     width: '100%',
     flexDirection: 'row',
@@ -1789,12 +1922,14 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     justifyContent: 'space-between',
     marginBottom: 6,
   },
+
   backBtn: {
     width: 32,
     height: 32,
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   headerTitleWrap: {
     flex: 1,
     minWidth: 0,
@@ -1804,6 +1939,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     justifyContent: 'center',
     gap: 8,
   },
+
   headerActionLabel: {
     color: T.text,
     fontSize: 16,
@@ -1811,6 +1947,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     letterSpacing: 0.6,
     flexShrink: 1,
   },
+
   headerTicketLabel: {
     color: T.textMuted,
     fontSize: 14,
@@ -1818,6 +1955,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     fontVariant: ['tabular-nums'],
     letterSpacing: 0.4,
   },
+
   headerSubRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1826,32 +1964,38 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     marginTop: 2,
     flexWrap: 'wrap',
   },
+
   headerSide: {
     fontSize: 15,
     fontWeight: '600',
     letterSpacing: 0.8,
   },
+
   headerVol: {
     color: T.text,
     fontSize: 16,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
+
   headerSymbol: {
     color: T.text,
     fontSize: 16,
     fontWeight: '600',
   },
+
   headerAt: {
     color: T.textMuted,
     fontSize: 14,
   },
+
   headerPrice: {
     color: T.text,
     fontSize: 16,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
+
   priceHero: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1865,16 +2009,19 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     borderWidth: 1,
     borderColor: T.border,
   },
+
   priceCard: {
     flex: 1,
     minWidth: 0,
     alignItems: 'center',
   },
+
   priceCardDivider: {
     width: 1,
     height: 40,
     backgroundColor: isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0,0,0,0.06)',
   },
+
   priceLabel: {
     color: T.textMuted,
     fontSize: 11,
@@ -1883,6 +2030,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     marginBottom: -8,
     includeFontPadding: false,
   },
+
   priceNormal: {
     width: '100%',
     textAlign: 'center',
@@ -1891,10 +2039,12 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     fontVariant: ['tabular-nums'],
     includeFontPadding: false,
   },
+
   priceHuge: {
     fontSize: 34,
     fontWeight: '600',
   },
+
   stepperRow: {
     flexDirection: 'row',
     alignItems: 'stretch',
@@ -1903,6 +2053,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     gap: 10,
     marginBottom: 12,
   },
+
   stepperCard: {
     flex: 1,
     paddingTop: 10,
@@ -1915,6 +2066,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     overflow: 'hidden',
     position: 'relative',
   },
+
   stepperAccent: {
     position: 'absolute',
     left: 0,
@@ -1922,6 +2074,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     bottom: 0,
     width: 3,
   },
+
   stepperHead: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1929,23 +2082,27 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     minHeight: 44,
     marginBottom: 4,
   },
+
   stepperHeadLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     flex: 1,
   },
+
   stepperBadge: {
     paddingHorizontal: 7,
     paddingVertical: 3,
     borderRadius: 5,
   },
+
   stepperBadgeText: {
     fontSize: 10,
     fontWeight: '600',
     letterSpacing: 0.8,
     color: '#FFFFFF',
   },
+
   stepperLabel: {
     fontSize: 11,
     fontWeight: '600',
@@ -1953,12 +2110,14 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     textTransform: 'uppercase',
     letterSpacing: 0.5,
   },
+
   stepperClear: {
     width: 44,
     height: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   stepperPriceRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1967,6 +2126,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     marginBottom: 8,
     minHeight: 44,
   },
+
   stepperPriceWrap: {
     flex: 1,
     alignItems: 'center',
@@ -1974,6 +2134,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     position: 'relative',
     minHeight: 26,
   },
+
   stepperPriceMain: {
     color: T.text,
     fontSize: 19,
@@ -1982,17 +2143,20 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     letterSpacing: 0,
     textAlign: 'center',
   },
+
   stepperPriceHuge: {
     fontSize: 22,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
+
   stepperPriceEmpty: {
     color: T.textMuted,
     fontSize: 14,
     fontWeight: '600',
     letterSpacing: 0.3,
   },
+
   stepperHiddenInput: {
     position: 'absolute',
     top: 0,
@@ -2003,6 +2167,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     color: 'transparent',
     fontSize: 1,
   },
+
   stepperSquareBtn: {
     width: 44,
     height: 44,
@@ -2012,6 +2177,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     justifyContent: 'center',
     backgroundColor: insetCardBg,
   },
+
   stepperChipRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -2019,6 +2185,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     gap: 4,
     marginBottom: 8,
   },
+
   stepperChip: {
     flexBasis: '47%',
     flexGrow: 1,
@@ -2030,22 +2197,26 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     justifyContent: 'center',
     backgroundColor: insetCardBg,
   },
+
   stepperControlPressed: {
     opacity: 0.72,
     transform: [{ scale: 0.96 }],
   },
+
   stepperChipText: {
     fontSize: 10,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
     letterSpacing: 0.2,
   },
+
   stepperFootRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingVertical: 1,
   },
+
   stepperFootLabel: {
     fontSize: 10,
     fontWeight: '600',
@@ -2053,26 +2224,31 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     textTransform: 'uppercase',
     letterSpacing: 0.4,
   },
+
   stepperFootValue: {
     fontSize: 12,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
     color: T.textMuted,
   },
+
   chartContainer: {
     marginVertical: 10,
     overflow: 'hidden',
   },
+
   footer: {
     paddingHorizontal: 16,
     paddingTop: 16,
     paddingBottom: 12,
   },
+
   submitDock: {
     paddingHorizontal: 16,
     paddingTop: 8,
     backgroundColor: screenBg,
   },
+
   disclaimerBox: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2084,9 +2260,11 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     borderWidth: 1,
     borderColor: isDark ? 'rgba(148, 163, 184, 0.1)' : 'rgba(0,0,0,0.05)',
   },
+
   disclaimerIcon: {
     marginRight: 8,
   },
+
   disclaimer: {
     flexShrink: 1,
     color: T.textMuted,
@@ -2095,6 +2273,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     lineHeight: 18,
     fontWeight: '500',
   },
+
   validationText: {
     color: T.trading.sell.primary,
     fontSize: 14,
@@ -2102,6 +2281,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     textAlign: 'center',
     marginBottom: 20,
   },
+
   modifyBtn: {
     paddingVertical: 18,
     flexDirection: 'row',
@@ -2116,12 +2296,14 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     shadowRadius: 10,
     elevation: 6,
   },
+
   modifyBtnDisabled: {
     opacity: 0.45,
     backgroundColor: isDark ? '#334155' : '#94A3B8',
     shadowOpacity: 0,
     elevation: 0,
   },
+
   stepperDistanceError: {
     color: T.trading.sell.primary,
     fontSize: 11,
@@ -2130,6 +2312,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     marginTop: 2,
     marginBottom: 6,
   },
+
   modifyText: {
     color: '#FFF',
     fontSize: 15,

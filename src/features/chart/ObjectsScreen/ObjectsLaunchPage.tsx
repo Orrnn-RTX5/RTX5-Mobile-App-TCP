@@ -85,6 +85,7 @@ export const ObjectsLaunchPage = memo(function ObjectsLaunchPage({
       chartDrawingRecordsBySymbol: state.chartDrawingRecordsBySymbol,
     })),
   );
+
   // Which chart pane Objects is for. The chart keeps this value current; this hook redraws the
   // page when it changes.
   const scope = useSyncExternalStore(
@@ -92,20 +93,25 @@ export const ObjectsLaunchPage = memo(function ObjectsLaunchPage({
     getChartObjectsLaunchScope,
     getChartObjectsLaunchScope,
   );
+
   // Translation function and the phone's safe-area insets (space for status bar and bottom bar).
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
+
   // useMemo = remembers a calculated value and only recalculates when the listed inputs change.
   // Here: the style sheet for dark or light mode.
   const styles = useMemo(
     () => makeObjectsScreenStyles(isDark ? GDark : GLight, isDark),
     [isDark],
   );
+
   // When the chart is split into panes, only that pane's drawings are listed.
   const chartWindowPaneId = scope?.chartWindowPaneId ?? undefined;
   const chartWindowScoped = Boolean(chartWindowPaneId);
+
   // All saved drawings for this chart's symbol.
   const allChartDrawings = chartDrawingRecordsBySymbol[getChartDrawingBucketKey(chartSymbol)];
+
   // The list rows, built exactly as the real screen builds them.
   const displayDrawings = useMemo(
     () => buildObjectsDisplayDrawings(
@@ -131,6 +137,7 @@ export const ObjectsLaunchPage = memo(function ObjectsLaunchPage({
         onBack={onBack}
         onAction={ignore}
       />
+
       {/* The sections, frozen: no touches and no scrolling. Same bottom space as the real page. */}
       <ScrollView
         pointerEvents="none"

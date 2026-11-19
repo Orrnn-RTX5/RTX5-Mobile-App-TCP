@@ -61,6 +61,7 @@ export function calculateMarketSentiment(
     midPrice === null || !Number.isFinite(dayLow) || range <= 0
       ? 50
       : clampPercent(((midPrice - dayLow) / range) * 100);
+
   const buyPct = Math.round(rangePositionPct);
 
   return {

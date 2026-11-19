@@ -32,6 +32,7 @@ test('demo broker identity remains exact while logged-out trade auth is global',
     shouldRequestOrrnnDemoTradeAuth({ selectedBrokerId: 'other-broker' }),
     true,
   );
+
   assert.equal(
     shouldRequestOrrnnDemoTradeAuth({ selectedBrokerId: 'orrnn-demo' }),
     true,
@@ -44,27 +45,33 @@ test('trade auth gate requires a matching authenticated active broker session', 
     shouldRequestOrrnnDemoTradeAuth({ ...authenticatedDemoSession, isLoggedIn: false }),
     true,
   );
+
   assert.equal(
     shouldRequestOrrnnDemoTradeAuth({ ...authenticatedDemoSession, accessToken: '' }),
     true,
   );
+
   assert.equal(
     shouldRequestOrrnnDemoTradeAuth({ ...authenticatedDemoSession, activeBrokerId: 'other-broker' }),
     true,
   );
+
   assert.equal(
     shouldRequestOrrnnDemoTradeAuth({ ...authenticatedDemoSession, activeAccountLogin: '900002' }),
     true,
   );
+
   assert.equal(
     shouldRequestOrrnnDemoTradeAuth({ ...authenticatedDemoSession, activeAccessToken: '' }),
     true,
   );
+
   const authenticatedOtherBrokerSession = {
     ...authenticatedDemoSession,
     selectedBrokerId: 'other-broker',
     activeBrokerId: 'other-broker',
   } as const;
+
   assert.equal(shouldRequestOrrnnDemoTradeAuth(authenticatedOtherBrokerSession), false);
   assert.equal(
     shouldRequestOrrnnDemoTradeAuth({
@@ -74,6 +81,7 @@ test('trade auth gate requires a matching authenticated active broker session', 
     }),
     true,
   );
+
   assert.equal(
     shouldRequestOrrnnDemoTradeAuth({
       ...authenticatedOtherBrokerSession,
@@ -101,11 +109,13 @@ test('pending trade intent keeps only allowlisted non-sensitive context', () => 
     side: 'buy',
     origin: 'chart',
   });
+
   assert.deepEqual(consumePendingTradeAuthIntent(), {
     kind: 'market-order',
     symbol: 'eurusd',
     side: 'buy',
     origin: 'chart',
   });
+
   assert.equal(getPendingTradeAuthIntent(), null);
 });

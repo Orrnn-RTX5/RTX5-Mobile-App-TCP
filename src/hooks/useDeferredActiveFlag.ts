@@ -31,14 +31,17 @@ export function useDeferredActiveFlag(active: boolean, delayMs = 180) {
     if (!active) {
       // Mark `ready` as false so the next activation will wait for the full delay again.
       setReady(false);
+
       // No cleanup function is needed when inactive.
       return undefined;
     }
 
     // Track whether this effect was cancelled before the timer or animation frame finished.
     let cancelled = false;
+
     // Hold the animation-frame ID (if one gets scheduled) so cleanup can cancel it if needed.
     let frameId: number | null = null;
+
     // Start a countdown timer for `delayMs` milliseconds before enabling `ready`.
     const timerId = setTimeout(() => {
       // Check if the runtime supports `requestAnimationFrame` (normal on phones and browsers).
@@ -51,6 +54,7 @@ export function useDeferredActiveFlag(active: boolean, delayMs = 180) {
             setReady(true);
           }
         });
+
         // Stop here because the animation-frame callback above will call `setReady(true)`.
         return;
       }
@@ -63,14 +67,17 @@ export function useDeferredActiveFlag(active: boolean, delayMs = 180) {
     return () => {
       // Mark this run as cancelled so no late callback updates state.
       cancelled = true;
+
       // Stop the `setTimeout` countdown if it has not fired yet.
       clearTimeout(timerId);
+
       // If an animation frame was scheduled, cancel it too.
       if (frameId !== null) {
         // Safely call `cancelAnimationFrame` if the environment provides it.
         globalThis.cancelAnimationFrame?.(frameId);
       }
     };
+
   // Re-run the effect only when `active` or `delayMs` changes.
   }, [active, delayMs]);
 

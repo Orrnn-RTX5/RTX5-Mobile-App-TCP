@@ -31,6 +31,7 @@ export function createOneClickDisablePromptState(
 ): OneClickDisablePromptState {
   const cancelBtn = buttons.find((btn) => btn.style === 'cancel') ?? buttons[0];
   const confirmBtn = buttons.find((btn) => btn !== cancelBtn) ?? buttons[1];
+
   return {
     title,
     message,
@@ -168,6 +169,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 28,
   },
+
   dialog: {
     width: '100%',
     maxWidth: 332,
@@ -180,41 +182,49 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.25,
     shadowRadius: 16,
   },
+
   content: {
     paddingHorizontal: 18,
     paddingTop: 20,
     paddingBottom: 16,
     alignItems: 'center',
   },
+
   title: {
     fontSize: 17,
     fontWeight: '600',
     textAlign: 'center',
   },
+
   message: {
     marginTop: 6,
     fontSize: 13,
     lineHeight: 18,
     textAlign: 'center',
   },
+
   actionsRow: {
     flexDirection: 'row',
     borderTopWidth: StyleSheet.hairlineWidth,
     height: 44,
   },
+
   button: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   verticalDivider: {
     width: StyleSheet.hairlineWidth,
     height: '100%',
   },
+
   cancelText: {
     fontSize: 16,
     fontWeight: '400',
   },
+
   confirmText: {
     fontSize: 16,
     fontWeight: '600',

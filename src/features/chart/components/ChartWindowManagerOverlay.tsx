@@ -45,8 +45,10 @@ export type ChartWindowManagerOverlayProps = Readonly<{
   visible: boolean;
   panes: readonly ChartWindowManagerPane[];
   selectedRemovalIds: ReadonlySet<string> | readonly string[];
+
   /** Optional parent capability gate; pane count is always enforced too. */
   canOpen?: boolean;
+
   /** Supports parents that already expose the inverse capability. */
   maxReached?: boolean;
   onClose: () => void;
@@ -104,25 +106,30 @@ export const ChartWindowManagerOverlay = memo(function ChartWindowManagerOverlay
 }: ChartWindowManagerOverlayProps) {
   // Theme colors. While closed, the theme is read in a cheaper, delayed way.
   const T = useTheme({ active: visible });
+
   // useMemo = remembers a calculated value and only recalculates when the listed inputs change.
   // Pick the styles for the current theme.
   const themedStyles = useMemo(() => makeStyles(T), [T]);
+
   // Ticked chart ids as a set, for quick "is it ticked?" checks.
   const selectedIdSet = useMemo(
     () => new Set<string>(selectedRemovalIds),
     [selectedRemovalIds],
   );
+
   // The ticked charts that really exist, without repeats, in list order.
   const removalIds = useMemo(
     () => resolveChartWindowRemovalIds(panes, selectedIdSet),
     [panes, selectedIdSet],
   );
+
   // "New Window" works only while fewer than two charts are open and the parent allows it.
   const newWindowEnabled = canOpenChartWindowFromManager({
     paneCount: panes.length,
     canOpen,
     maxReached,
   });
+
   // "Remove" works only when at least one chart is ticked.
   const removeEnabled = removalIds.length > 0;
 
@@ -201,6 +208,7 @@ export const ChartWindowManagerOverlay = memo(function ChartWindowManagerOverlay
           accessibilityState={{ disabled: !newWindowEnabled }}
           disabled={!newWindowEnabled}
           onPress={onNewWindow}
+
           // All buttons in this pop-up act at the first touch, not when the finger lifts, so they
           // feel instant. The latency label names the tap when the app measures response time.
           activateOnPressIn
@@ -218,6 +226,7 @@ export const ChartWindowManagerOverlay = memo(function ChartWindowManagerOverlay
             size={24}
             color={newWindowEnabled ? T.accent : T.textFaint}
           />
+
           {/* "New Window" text, faded when disabled. */}
           <Text
             style={[
@@ -277,6 +286,7 @@ export const ChartWindowManagerOverlay = memo(function ChartWindowManagerOverlay
                   >
                     {selected ? <Ionicons name="checkmark" size={15} color="#FFFFFF" /> : null}
                   </View>
+
                   {/* The chart's symbol. */}
                   <Text numberOfLines={1} style={themedStyles.paneSymbol}>{pane.symbol}</Text>
                 </Pressable>
@@ -294,6 +304,7 @@ export const ChartWindowManagerOverlay = memo(function ChartWindowManagerOverlay
                   activateOnPressIn
                   latencyLabel={`chart.windowManager.move.${pane.id}`}
                   unstable_pressDelay={0}
+
                   // Make the touch area a little bigger than the icon.
                   hitSlop={8}
                   style={({ pressed }) => [
@@ -361,6 +372,7 @@ export const ChartWindowManagerOverlay = memo(function ChartWindowManagerOverlay
           activateOnPressIn
           latencyLabel="chart.windowManager.remove"
           unstable_pressDelay={0}
+
           // Red when it works, grey when disabled, darker red while pressed.
           style={({ pressed }) => [
             themedStyles.removeButton,
@@ -397,15 +409,18 @@ const stylesBase = StyleSheet.create({
     borderWidth: 1.5,
     overflow: 'hidden',
   },
+
   tileDivider: {
     position: 'absolute',
   },
+
   tileDividerHorizontal: {
     left: 0,
     right: 0,
     top: 8,
     height: 1.5,
   },
+
   tileDividerVertical: {
     top: 0,
     bottom: 0,
@@ -426,6 +441,7 @@ function createChartWindowManagerStyles(T: ThemeColors) {
       paddingHorizontal: 20,
       backgroundColor: 'rgba(0,0,0,0.52)',
     },
+
     // The panel: rounded card, at most 360 points wide, with a shadow.
     panel: {
       width: '100%',
@@ -441,6 +457,7 @@ function createChartWindowManagerStyles(T: ThemeColors) {
       shadowRadius: 18,
       elevation: 12,
     },
+
     // The "Charts" title.
     title: {
       paddingTop: 20,
@@ -451,11 +468,13 @@ function createChartWindowManagerStyles(T: ThemeColors) {
       lineHeight: 26,
       fontWeight: '500',
     },
+
     // Thin divider lines.
     divider: {
       height: StyleSheet.hairlineWidth,
       backgroundColor: T.border,
     },
+
     // Rows for "New Window" and the tile buttons: icon and text side by side.
     actionRow: {
       minHeight: 50,
@@ -464,9 +483,11 @@ function createChartWindowManagerStyles(T: ThemeColors) {
       alignItems: 'center',
       gap: 17,
     },
+
     newWindowRow: {
       minHeight: 52,
     },
+
     // Text in those rows, and its faded version when disabled.
     actionText: {
       flex: 1,
@@ -475,17 +496,21 @@ function createChartWindowManagerStyles(T: ThemeColors) {
       lineHeight: 21,
       fontWeight: '400',
     },
+
     disabledText: {
       color: T.textFaint,
     },
+
     // Light background while a row is pressed.
     rowPressed: {
       backgroundColor: T.glass3,
     },
+
     // The chart list and each chart row.
     paneList: {
       paddingVertical: 2,
     },
+
     paneRow: {
       minHeight: 54,
       marginLeft: 20,
@@ -493,10 +518,12 @@ function createChartWindowManagerStyles(T: ThemeColors) {
       flexDirection: 'row',
       alignItems: 'center',
     },
+
     paneRowBorder: {
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: T.borderSubtle,
     },
+
     // Tap area with the check box and symbol.
     paneSelection: {
       minHeight: 52,
@@ -505,6 +532,7 @@ function createChartWindowManagerStyles(T: ThemeColors) {
       alignItems: 'center',
       borderRadius: 5,
     },
+
     // Empty check box, and the filled blue version when ticked.
     checkbox: {
       width: 21,
@@ -517,10 +545,12 @@ function createChartWindowManagerStyles(T: ThemeColors) {
       justifyContent: 'center',
       backgroundColor: 'transparent',
     },
+
     checkboxSelected: {
       borderColor: T.accent,
       backgroundColor: T.accent,
     },
+
     // Symbol text, and a timeframe text style.
     paneSymbol: {
       maxWidth: '57%',
@@ -529,6 +559,7 @@ function createChartWindowManagerStyles(T: ThemeColors) {
       lineHeight: 21,
       fontWeight: '500',
     },
+
     paneTimeframe: {
       flexShrink: 1,
       color: T.textSub,
@@ -536,6 +567,7 @@ function createChartWindowManagerStyles(T: ThemeColors) {
       lineHeight: 21,
       fontWeight: '400',
     },
+
     // Square tap area for the move handle.
     reorderButton: {
       width: 42,
@@ -545,6 +577,7 @@ function createChartWindowManagerStyles(T: ThemeColors) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     // Round red "Remove" button, its grey disabled look, and its darker pressed look.
     removeButton: {
       minHeight: 48,
@@ -556,12 +589,15 @@ function createChartWindowManagerStyles(T: ThemeColors) {
       justifyContent: 'center',
       backgroundColor: T.trading.sell.primary,
     },
+
     removeButtonDisabled: {
       backgroundColor: T.glass1,
     },
+
     removeButtonPressed: {
       backgroundColor: T.trading.sell.active,
     },
+
     // "REMOVE" text in capitals, and its faded version when disabled.
     removeText: {
       color: '#FFFFFF',
@@ -570,6 +606,7 @@ function createChartWindowManagerStyles(T: ThemeColors) {
       fontWeight: '600',
       textTransform: 'uppercase',
     },
+
     removeTextDisabled: {
       color: T.textFaint,
     },

@@ -35,6 +35,7 @@ const getLiveMetadata = (
   existing?: MutableCandle,
 ): Partial<MutableCandle> => {
   const runtime = candle as Candle & Partial<MutableCandle>;
+
   return {
     firstUpdateTime: runtime.firstUpdateTime ?? existing?.firstUpdateTime,
     lastUpdateTime: runtime.lastUpdateTime ?? existing?.lastUpdateTime,
@@ -53,6 +54,7 @@ const putLiveCandle = (
   if (!bucketed) {
     return;
   }
+
   if (
     typeof closedHistoryLastTime === 'number' &&
     Number.isFinite(closedHistoryLastTime) &&
@@ -109,6 +111,7 @@ export const materializeLiveCandleMap = (
   const liveCandles = materializeCandleMap(liveCandleMap, undefined, {
     preserveMetadata: options.preserveProvenance === true,
   });
+
   if (closedHistoryLastTime === null) {
     return liveCandles;
   }
@@ -161,26 +164,33 @@ export const foldCoveredLiveExtremesIntoHistory = (
     if (time > closedHistoryLastTime) {
       continue; // still live — not yet finalized into history
     }
+
     const index = indexByBucket.get(time);
     if (index === undefined) {
       continue; // history has no candle for this bucket (genuine gap) — leave it
     }
+
     const target = (result ?? historyCandles)[index];
+
     // Fold each extreme independently and only when it is price-coherent with the
     // authoritative candle, so a single incoherent live snapshot on one side cannot
     // inject a giant fake wick — yet a genuine extreme on the other side is kept.
     const mergedHigh = isPriceCoherentWithCandle(target, live.high)
       ? Math.max(target.high, live.high)
       : target.high;
+
     const mergedLow = isPriceCoherentWithCandle(target, live.low)
       ? Math.min(target.low, live.low)
       : target.low;
+
     if (mergedHigh === target.high && mergedLow === target.low) {
       continue; // authoritative candle already covers the observed range
     }
+
     if (!result) {
       result = historyCandles.slice();
     }
+
     result[index] = { ...target, high: mergedHigh, low: mergedLow };
   }
 
@@ -201,5 +211,6 @@ export const pruneLiveCandleMapCoveredByHistory = (
       next.set(time, { ...candle });
     }
   }
+
   return next;
 };

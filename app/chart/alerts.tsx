@@ -16,5 +16,6 @@
 
 // Import the PriceAlertsScreen UI component from the chart features folder.
 import { PriceAlertsScreen } from '../../src/features/chart/PriceAlertsScreen';
+
 // Export PriceAlertsScreen as the default route component so Expo Router displays it at "/chart/alerts".
 export default PriceAlertsScreen;

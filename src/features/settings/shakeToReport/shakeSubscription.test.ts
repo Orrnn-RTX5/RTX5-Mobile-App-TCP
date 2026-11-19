@@ -23,6 +23,7 @@ function fixture(initialState = 'active') {
       return { remove: () => { removals++; listeners.delete(callback); } };
     },
   };
+
   const lifecycle = {
     get currentState() { return currentState; },
     addEventListener: (_event: 'change', callback: (state: string) => void) => {
@@ -30,6 +31,7 @@ function fixture(initialState = 'active') {
       return { remove: () => { lifecycleRemovals++; stateListener = null; } };
     },
   };
+
   return {
     sensor,
     start: (loadSensor = async () => sensor) => subscribeToShake({
@@ -124,6 +126,7 @@ test('late availability results cannot subscribe after backgrounding or disposal
     await flush();
     if (end === 'dispose') dispose();
     else f.changeState('background');
+
     resolve(true);
     await flush();
     assert.equal(f.listeners, 0);
@@ -157,6 +160,7 @@ test('missing, unavailable and failing native sensors leave normal app use intac
       if (failure === 'missing') throw new Error('Native module not installed');
       return f.sensor;
     });
+
     await flush();
     f.shake();
     assert.equal(f.opens, 0);

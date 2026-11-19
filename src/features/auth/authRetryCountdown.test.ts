@@ -15,6 +15,7 @@ function withClock(run: (clock: { advance: (ms: number) => void; pending: () => 
     pending.set(id, { due: now + delay, callback });
     return id;
   }) as unknown as typeof setTimeout;
+
   globalThis.clearTimeout = ((id: number) => pending.delete(id)) as unknown as typeof clearTimeout;
   try {
     run({
@@ -28,6 +29,7 @@ function withClock(run: (clock: { advance: (ms: number) => void; pending: () => 
           pending.delete(next[0]);
           next[1].callback();
         }
+
         now = end;
       },
     });

@@ -51,16 +51,20 @@ const ACTION_DEFERRED_MODULE_WARMUP_DELAY_MS = 180;
 const ACTION_DEFERRED_MODULE_WARMUPS = [
   { cacheKey: ORDER_TICKET_ROUTE_MODULE_CACHE_KEY, load: loadOrderTicketScreenRoute },
   { cacheKey: JOURNAL_ROUTE_CACHE_KEY, load: loadJournalScreenRoute },
+
   // /settings/accounts hides its heavy screen behind DeferredRouteModule. Warm
   // only that module so the first "Manage accounts" tap does not wait for
   // evaluation; prefetching the route itself mounts a hidden navigation tree.
   { cacheKey: ACCOUNTS_ROUTE_MODULE_CACHE_KEY, load: loadAccountsScreenRoute },
+
   // Accounts' + action shows a mounted Brokers shell first; keep the real
   // screen module warm so the shell-to-route handoff completes within frames.
   { cacheKey: BROKERS_ROUTE_MODULE_CACHE_KEY, load: loadBrokersScreenRoute },
+
   // A broker row shows a live-data shell immediately; warm the full account
   // form so the shell is replaced by interactive controls within a few frames.
   { cacheKey: BROKER_DETAIL_ROUTE_MODULE_CACHE_KEY, load: loadBrokerDetailScreenRoute },
+
   // Quotes symbol action-sheet destinations hide their heavy screens behind
   // DeferredRouteModule so the sheet tap commits only a light launch preview;
   // warm their modules so the preview lasts about one frame instead of a
@@ -71,10 +75,13 @@ const ACTION_DEFERRED_MODULE_WARMUPS = [
 
 // Tracks whether the one-time broker directory network prefetch has been triggered.
 let directoryWarmupStarted = false;
+
 // Reference count of active callers holding `warmActionRoutes()` open.
 let warmupOwners = 0;
+
 // Unsubscribe handle for the shared startup background work gate.
 let unsubscribeWorkGate: (() => void) | null = null;
+
 // Sequential idle work queue that evaluates at most one deferred route module per idle turn.
 const moduleWarmupQueue = createStartupWorkQueue({
   tasks: ACTION_DEFERRED_MODULE_WARMUPS.map(module => () =>
@@ -90,17 +97,21 @@ const moduleWarmupQueue = createStartupWorkQueue({
 export function warmActionRoutes() {
   if (!directoryWarmupStarted) {
     directoryWarmupStarted = true;
+
     // Directory reads are coalesced independently from optional module work;
     // the initial broker picker needs this data while auth prewarming pauses.
     void prefetchBrokerServers().catch(() => undefined);
   }
+
   // Increment active owner count and activate the idle module queue on the first owner.
   warmupOwners += 1;
   if (warmupOwners === 1) {
     unsubscribeWorkGate = subscribeStartupBackgroundWork(moduleWarmupQueue.refresh);
     moduleWarmupQueue.setActive(true);
   }
+
   let disposed = false;
+
   // Cleanup callback that pauses the warmup queue if all owners unmount.
   return () => {
     if (disposed) return;

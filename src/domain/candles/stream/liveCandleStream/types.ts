@@ -29,6 +29,7 @@ export type StreamListener = () => void;
  */
 export type BufferedLiveEvent =
   | { type: 'live_candle'; candle: LiveCandle; order: number }
+
   // Quote-tick extension. Carries a single price + timestamp from the quote
   // feed and mutates an already-open active bucket's close (and widens
   // high/low), or opens the current tick bucket when the candle backend is
@@ -71,12 +72,16 @@ export type StreamEntry = {
   timeframe: Timeframe;
   requestId: number;
   streamKey: ReturnType<typeof createCandleStreamKey>;
+
   /** Authoritative closed candles from REST. */
   historyCandles: Candle[];
+
   /** Mutable map of real-time forming candles, keyed by bucket start time. */
   liveCandleMap: Map<number, MutableCandle>;
+
   /** Timestamp of the last fully closed historical candle. */
   historyLastTime: number | null;
+
   /**
    * The `historyLastTime` value for which we last fired a live-edge-gap history
    * refresh. Guards against re-fetching in a loop: we refresh at most once per
@@ -85,50 +90,63 @@ export type StreamEntry = {
    * retried until a newer bar actually closes.
    */
   lastLiveEdgeGapRefreshBoundary: number | null;
+
   /**
    * Optional pagination boundary for the next older-history request.
    * It advances even when a requested page is empty so M1 weekend/session gaps
    * cannot make the frontend request the same empty window forever.
    */
   historyPaginationCursorTime: number | null;
+
   /**
    * Number of candles the UI stream is allowed to materialize.
    * Starts from the first-paint viewport window and grows only when
    * left-scroll pagination proves the user needs older history.
    */
   renderHistoryLimit: number;
+
   /** The finalized, merged, and sorted array of candles exposed to the UI. */
   candles: CandleParams[];
+
   /** Subscribed UI components. */
   listeners: Set<StreamListener>;
+
   /** Number of active UI components demanding this stream. */
   consumers: number;
+
   /** True only while the chart has no usable history and its cold load is pending. */
   loading: boolean;
+
   /** True only for a blocking cold REST history fetch. Warm refreshes use abortController instead. */
   historyLoading: boolean;
+
   /** True when a left-scroll older-history page fetch is in progress. */
   historyPageLoading: boolean;
   error: string | null;
   isLiveConnected: boolean;
   lastUpdateTime: number | null;
   abortController: AbortController | null;
+
   /** Bounded watchdog for the request currently owned by abortController. */
   historyRequestTimeoutTimer: ReturnType<typeof setTimeout> | null;
+
   /** Events waiting to be flushed into the liveCandleMap on the next tick. */
   bufferedEvents: BufferedLiveEvent[];
   pendingEvents: BufferedLiveEvent[];
   flushFrame: number | null;
   flushTimer: ReturnType<typeof setTimeout> | null;
   eventOrder: number;
+
   /**
    * Pending bounded auto-retry timer for a failed INITIAL (non-paginated)
    * history load. Cleared on a fresh load, on success, and on entry disposal so
    * a stale retry can never fire against a superseded or recreated entry.
    */
   historyRetryTimer: ReturnType<typeof setTimeout> | null;
+
   /** Auto-retries already attempted for the current failed initial history load. */
   historyRetryAttempt: number;
+
   /**
    * True when this entry's history was restored from a local cache (memory or
    * persisted) instead of a fresh REST load. Warm revisits use it to skip the
@@ -147,6 +165,7 @@ export type HistorySeedSnapshot = {
 
 /** Default max number of candles to keep in memory per stream to prevent leaks. */
 export const DEFAULT_HISTORY_LIMIT = MAX_CANDLE_SERIES_LENGTH;
+
 /**
  * First-paint history window. The initial REST fetch pulls only enough recent
  * bars to fill the visible mobile viewport plus a small live-edge buffer
@@ -156,20 +175,26 @@ export const DEFAULT_HISTORY_LIMIT = MAX_CANDLE_SERIES_LENGTH;
  */
 export const INITIAL_VIEWPORT_HISTORY_LIMIT = 120;
 export const INITIAL_HISTORY_LIMIT = Math.min(INITIAL_VIEWPORT_HISTORY_LIMIT, MAX_CANDLE_SERIES_LENGTH);
+
 /** Smaller left-scroll page size so older history can be prepended without a heavy full-window fetch. */
 export const PAGINATED_HISTORY_LIMIT = Math.min(500, MAX_CANDLE_SERIES_LENGTH);
+
 /**
  * Deeper one-shot warm-up used only after backend status explicitly reports
  * `quote_open: false`. It finds the genuine pre-close bars even when a broker
  * incorrectly leaves many frozen rows at the newest edge.
  */
 export const CLOSED_MARKET_HISTORY_WARM_LIMIT = PAGINATED_HISTORY_LIMIT;
+
 /** Hard cap for lazily rendered history; high enough for deep M1 scroll, bounded for mobile WebView cost. */
 export const MAX_RENDERED_HISTORY_CANDLES = Math.max(MAX_CANDLE_SERIES_LENGTH, 10_000);
+
 /** Retained normalized REST history cap; larger than render cap so repeated pagination can dedupe safely. */
 export const MAX_RETAINED_HISTORY_CANDLES = Math.max(MAX_RENDERED_HISTORY_CANDLES, MAX_CANDLE_SERIES_LENGTH * 8);
+
 /** Max buffer size before we forcefully drop ticks to save memory. */
 export const MAX_BUFFERED_LIVE_EVENTS = 4096;
+
 // Keep the forming candle as fast as the Quotes bid/ask UI. The stream still
 // batches bursty ticks, but one frame (~16ms) is the longest we should wait
 // before painting the latest active-candle price.

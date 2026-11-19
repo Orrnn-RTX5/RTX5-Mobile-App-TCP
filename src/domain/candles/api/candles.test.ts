@@ -108,10 +108,12 @@ test('candle history uses one explicit release contract and fails closed otherwi
     EXPO_PUBLIC_CANDLE_HISTORY_PATH: '',
     EXPO_PUBLIC_CANDLE_HISTORY_QUERY_STYLE: '',
   }), null);
+
   assert.equal(resolveCandleHistoryRouteContract({
     EXPO_PUBLIC_CANDLE_HISTORY_PATH: '../candles',
     EXPO_PUBLIC_CANDLE_HISTORY_QUERY_STYLE: 'timeframeLimit',
   }), null);
+
   assert.deepEqual(resolveCandleHistoryRouteContract({
     EXPO_PUBLIC_CANDLE_HISTORY_PATH: '/market-data/candles/',
     EXPO_PUBLIC_CANDLE_HISTORY_QUERY_STYLE: 'tfCount',
@@ -123,6 +125,7 @@ test('candle history uses one explicit release contract and fails closed otherwi
 
 test('candle history contract reads EXPO_PUBLIC_* via static process.env access for OTA inlining', () => {
   const source = readFileSync(resolve(process.cwd(), 'src/domain/candles/api/candleHistoryQuery.ts'), 'utf8');
+
   // Metro only inlines direct process.env.EXPO_PUBLIC_* reads in release/OTA bundles.
   // Using `env = process.env` then `env.EXPO_PUBLIC_*` leaves history unconfigured on device.
   assert.match(source, /process\.env\.EXPO_PUBLIC_CANDLE_HISTORY_PATH/);
@@ -185,6 +188,7 @@ test('candle history abort handling is safe in React Native without DOMException
 
 test('contract v3 REST candles: M1-style timeframe, ascending by time, de-duplicated, gaps kept', async () => {
   const { normalizeCandleSeries } = await import('../core/candles');
+
   // REST never sends `1m` (400 INVALID_TIMEFRAME); the app timeframe maps to M1.
   assert.equal(buildCandleHistorySearchParams('1m', 2500).get('timeframe'), 'M1');
   assert.deepEqual(getCandleHistoryRequestTimeframes('1m'), ['M1']);
@@ -198,8 +202,10 @@ test('contract v3 REST candles: M1-style timeframe, ascending by time, de-duplic
       { time: 1790241360, open: 1.1376, high: 1.137625, low: 1.137205, close: 1.137205, volume: 129, tickCount: 129, isClosed: true },
     ],
   });
+
   const candles = normalizeCandleSeries(payload.candles, 'M1');
   assert.deepEqual(candles.map((candle) => candle.time), [1790241360, 1790241480]);
+
   // 1790241420 is missing and stays a gap: no synthetic bar is inserted.
   assert.equal(candles.length, 2);
 });

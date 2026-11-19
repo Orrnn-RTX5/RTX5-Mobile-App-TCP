@@ -37,6 +37,7 @@ function getOrderedPendingTabs(activeType?: string) {
   const idx = PENDING_ORDER_TABS.findIndex(tab => tab.key === activeType);
   if (idx <= 3) return PENDING_ORDER_TABS;
   const active = PENDING_ORDER_TABS[idx];
+
   return [
     PENDING_ORDER_TABS[0],
     active,
@@ -54,6 +55,7 @@ function resolveSymbolSubtitle(symbol: string): string {
   if (clean.startsWith('BTCUSD')) return 'Bitcoin / US Dollar';
   if (clean.startsWith('ETHUSD')) return 'Ethereum / US Dollar';
   if (clean.length === 6) return `${clean.slice(0, 3)} / ${clean.slice(3, 6)}`;
+
   return clean;
 }
 
@@ -61,10 +63,12 @@ function resolveContractSize(symbol: string, metaContractSize?: number): number 
   if (typeof metaContractSize === 'number' && Number.isFinite(metaContractSize) && metaContractSize > 0) {
     return metaContractSize;
   }
+
   const clean = symbol.trim().toUpperCase();
   if (clean.startsWith('XAU')) return 100;
   if (clean.startsWith('XAG')) return 5000;
   if (clean.startsWith('BTC') || clean.startsWith('ETH')) return 1;
+
   return 100000;
 }
 
@@ -90,21 +94,26 @@ export function PendingOrderScreen() {
   useFocusEffect(useCallback(() => {
     backNavigationStarted.current = false;
     focusVisit.current += 1;
+
     // Leaving and returning must not revive an earlier request's navigation.
     return () => { focusVisit.current += 1; };
   }, []));
+
   useEffect(() => navigation.addListener('beforeRemove', () => {
     // Native Back can remove this route before focus changes. Invalidate any
     // pending Save/Delete completion at the start of that removal as well.
     backNavigationStarted.current = true;
     focusVisit.current += 1;
   }), [navigation]);
+
   const handleBack = useCallback(() => {
     if (!navigation.isFocused() || backNavigationStarted.current) return;
     backNavigationStarted.current = true;
+
     // Invalidate callbacks now: the native stack can report focus until the
     // pop finishes, and a completed request must not pop the destination too.
     focusVisit.current += 1;
+
     // The screen navigator binds Back to this route. Expo's global router.back
     // queues an unscoped action that may run after the active route changes.
     safeRouterBack({
@@ -113,6 +122,7 @@ export function PendingOrderScreen() {
       replace: href => router.replace(href),
     }, '/(tabs)/trade');
   }, [navigation]);
+
   const session = useActiveBrokerQuerySession();
   const initialScope = useRef(params.accountScope ?? session?.cacheNamespace);
   const scopeCurrent = Boolean(session && initialScope.current === session.cacheNamespace);
@@ -121,6 +131,7 @@ export function PendingOrderScreen() {
     session?.accountLogin ? String(session.accountLogin) : undefined,
     { enabled: focused && scopeCurrent },
   );
+
   const order = scopeCurrent ? orders.find(row => String(row.ticket) === params.ticket) : undefined;
   const { data: meta } = useInstrumentMeta(order?.symbol ?? '', focused && scopeCurrent);
   const liveQuote = useLiveSymbolQuote(order?.symbol ?? '', focused && scopeCurrent, 100);
@@ -159,10 +170,12 @@ export function PendingOrderScreen() {
     setTradeVolume(Number(order.volume) > 0 ? Number(order.volume) : 0.01);
     setPrice(Number(order.price)); setPriceLimit(Number(order.priceLimit));
     setTimeInForce(order.timeInForce ?? 'GTC'); setExpiry(order.expiry);
+
     // Editing an existing order must preserve its saved protection levels.
     // An absent level stays blank; market quotes never seed protection.
     setSl(Number(order.sl ?? 0)); setTp(Number(order.tp ?? 0));
   }, [order]);
+
   const rules = { digits: meta?.digits, tickSize: meta?.tickSize, stopsLevel: meta?.stopsLevel };
   const submit = async (cancel: boolean) => {
     if (!navigation.isFocused() || backNavigationStarted.current || !order || busy || submitLock.current || !scopeCurrent || blockInvestorTradeAction()) return;
@@ -182,8 +195,10 @@ export function PendingOrderScreen() {
       const validation = validatePendingOrder({ ...rules, type: order.type, price: roundedPrice, priceLimit: roundedLimit,
         sl: roundedSl, tp: roundedTp, bid: quoteState.allowed ? quoteState.bid : undefined,
         ask: quoteState.allowed ? quoteState.ask : undefined, validateTrigger: changesTrigger });
+
       if (validation) { setError(validation); return; }
     }
+
     submitLock.current = true;
     setError(''); setBusy(true);
     try {
@@ -192,6 +207,7 @@ export function PendingOrderScreen() {
         price: roundedPrice, ...(order.type.endsWith('_stop_limit') ? { price_limit: roundedLimit } : {}),
         sl: roundedSl, tp: roundedTp, time_in_force: timeInForce, expiry: pendingExpiry(timeInForce, expiry),
       });
+
       if (!isActiveBrokerSessionOwnerStampCurrent(owner)) return;
       void invalidateSessionQueryRoots(queryClient, owner.cacheNamespace, ['pendingOrders', 'ordersByLogin', 'accountOrders']);
       if (ownsScreen()) handleBack();
@@ -214,6 +230,7 @@ export function PendingOrderScreen() {
     ?? (accountSummary as { free_margin?: number } | undefined)?.free_margin
     ?? 0,
   );
+
   const leverage = Number((accountSummary as { leverage?: number } | undefined)?.leverage || 100);
   const contractSize = order ? resolveContractSize(order.symbol, (meta as { contractSize?: number } | undefined)?.contractSize) : 100;
   const refPrice = price > 0 ? price : Number(displayAsk || displayBid || order?.price || 0);
@@ -223,6 +240,7 @@ export function PendingOrderScreen() {
   const maxLotsEstimate = marginPerLot > 0 && accountFreeMargin > 0
     ? Math.max(0.01, Math.floor((accountFreeMargin / marginPerLot) * 100) / 100)
     : 100;
+
   const isMarginMode = volumeDisplayMode === 'margin';
   const primaryVolumeDisplay = isMarginMode ? marginEstimate.toFixed(2) : effectiveVolume.toFixed(2);
   const sliderMinVolume = 0.01;
@@ -231,6 +249,7 @@ export function PendingOrderScreen() {
     1,
     Math.max(0, (effectiveVolume - sliderMinVolume) / Math.max(0.01, sliderMaxVolume - sliderMinVolume)),
   );
+
   const volumeSliderRatio = sliderDragRatio !== null ? sliderDragRatio : computedSliderRatio;
 
   const stopVolumeHold = useCallback(() => {
@@ -238,6 +257,7 @@ export function PendingOrderScreen() {
       clearTimeout(holdTimerRef.current);
       holdTimerRef.current = null;
     }
+
     if (holdIntervalRef.current) {
       clearInterval(holdIntervalRef.current);
       holdIntervalRef.current = null;
@@ -257,6 +277,7 @@ export function PendingOrderScreen() {
       const base = prev > 0 ? prev : 0.01;
       const next = Math.max(0.01, Math.min(100, Math.round((base + direction * stepAmount) * 100) / 100));
       lastSteppedVolRef.current = next;
+
       return next;
     });
   }, []);
@@ -288,9 +309,11 @@ export function PendingOrderScreen() {
         cancelAnimationFrame(sliderRafRef.current);
         sliderRafRef.current = null;
       }
+
       setSliderDragRatio(ratio);
       lastSteppedVolRef.current = stepped;
       setTradeVolume(stepped);
+
       return;
     }
 
@@ -298,6 +321,7 @@ export function PendingOrderScreen() {
       lastSteppedVolRef.current = stepped;
       setTradeVolume(stepped);
     }
+
     if (sliderRafRef.current === null) {
       sliderRafRef.current = requestAnimationFrame(() => {
         sliderRafRef.current = null;
@@ -310,6 +334,7 @@ export function PendingOrderScreen() {
 
   return <Screen>
     <Stack.Screen options={{ headerShown: false }} />
+
     {/* Top Navigation Header */}
     <View style={[styles.header, { paddingTop: Math.max(0, insets.top) + 4, borderBottomColor: borderColor, backgroundColor: bgColor }]}>
       <FastPressable onPress={handleBack}
@@ -403,6 +428,7 @@ export function PendingOrderScreen() {
             const activeBorder = tab.isBuy ? 'rgba(59, 130, 246, 0.55)' : 'rgba(239, 68, 68, 0.55)';
             const activeBg = tab.isBuy ? 'rgba(59, 130, 246, 0.14)' : 'rgba(239, 68, 68, 0.14)';
             const activeText = tab.isBuy ? '#60A5FA' : '#F87171';
+
             return (
               <FastPressable
                 key={tab.key}
@@ -511,6 +537,7 @@ export function PendingOrderScreen() {
                 cancelAnimationFrame(sliderRafRef.current);
                 sliderRafRef.current = null;
               }
+
               pendingRatioRef.current = null;
               setSliderDragging(false);
               setSliderDragRatio(null);
@@ -520,6 +547,7 @@ export function PendingOrderScreen() {
                 cancelAnimationFrame(sliderRafRef.current);
                 sliderRafRef.current = null;
               }
+
               pendingRatioRef.current = null;
               setSliderDragging(false);
               setSliderDragRatio(null);
@@ -713,6 +741,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     gap: 10,
   },
+
   backBtn: {
     width: 34,
     height: 34,
@@ -721,12 +750,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   headerTitle: {
     flex: 1,
     fontSize: 15,
     fontWeight: '800',
     letterSpacing: -0.2,
   },
+
   statusBadge: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -736,19 +767,23 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     borderWidth: 1,
   },
+
   scroll: {
     flex: 1,
   },
+
   stateCard: {
     borderRadius: 10,
     borderWidth: 1,
     padding: 16,
   },
+
   stateTitle: {
     fontSize: 14,
     fontWeight: '600',
     lineHeight: 20,
   },
+
   refreshBtn: {
     alignSelf: 'flex-start',
     paddingHorizontal: 14,
@@ -756,6 +791,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     borderWidth: 1,
   },
+
   symbolHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -763,26 +799,31 @@ const styles = StyleSheet.create({
     gap: 8,
     minHeight: 38,
   },
+
   symbolTitleBlock: {
     flex: 1,
     minWidth: 0,
     justifyContent: 'center',
   },
+
   symbolTitleText: {
     fontSize: 18,
     fontWeight: '800',
     letterSpacing: 0.2,
   },
+
   symbolMetaText: {
     fontSize: 11,
     fontWeight: '500',
     marginTop: 1,
   },
+
   quickChipRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
   },
+
   quickChip: {
     minWidth: 38,
     height: 28,
@@ -792,11 +833,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   quickChipText: {
     fontSize: 11,
     fontWeight: '800',
     letterSpacing: 0.3,
   },
+
   orderTypeTab: {
     minWidth: 88,
     minHeight: 31,
@@ -807,16 +850,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   volumeContainer: {
     borderRadius: 10,
     borderWidth: 1,
     overflow: 'hidden',
   },
+
   volumeTopRow: {
     minHeight: 42,
     flexDirection: 'row',
     alignItems: 'center',
   },
+
   volumeLeftSide: {
     flex: 1,
     paddingHorizontal: 12,
@@ -826,10 +872,12 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 8,
   },
+
   volumeLabel: {
     fontSize: 12,
     fontWeight: '600',
   },
+
   volumeStepperCapsule: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -838,12 +886,14 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     overflow: 'hidden',
   },
+
   volumeStepBtn: {
     width: 28,
     height: 30,
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   volumeValueCenter: {
     minWidth: 58,
     height: 30,
@@ -851,6 +901,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   volumeValueBox: {
     minWidth: 62,
     minHeight: 28,
@@ -860,11 +911,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   volumeValueText: {
     fontSize: 14,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
+
   chevronBox: {
     width: 24,
     height: 26,
@@ -873,10 +926,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   volumeDivider: {
     width: 1,
     alignSelf: 'stretch',
   },
+
   volumeRightSide: {
     width: 96,
     paddingHorizontal: 10,
@@ -885,26 +940,31 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
+
   volumeUnitText: {
     fontSize: 13,
     fontWeight: '700',
   },
+
   sliderSection: {
     height: 24,
     borderTopWidth: StyleSheet.hairlineWidth,
     justifyContent: 'center',
     paddingHorizontal: 12,
   },
+
   sliderTrack: {
     height: 4,
     borderRadius: 999,
     backgroundColor: 'rgba(148, 163, 184, 0.22)',
     overflow: 'hidden',
   },
+
   sliderFill: {
     height: '100%',
     borderRadius: 999,
   },
+
   sliderThumb: {
     position: 'absolute',
     width: 12,
@@ -912,12 +972,14 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     marginLeft: 10,
   },
+
   telemetryStrip: {
     flexDirection: 'row',
     alignItems: 'center',
     borderTopWidth: 1,
     minHeight: 38,
   },
+
   telemetryCell: {
     flex: 1,
     paddingHorizontal: 10,
@@ -925,19 +987,23 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 1,
   },
+
   telemetryDivider: {
     width: 1,
     height: 22,
   },
+
   metricLabel: {
     fontSize: 10,
     fontWeight: '600',
   },
+
   metricValue: {
     fontSize: 12,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
+
   errorBanner: {
     borderRadius: 8,
     borderWidth: 1,
@@ -946,16 +1012,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
   },
+
   errorText: {
     fontSize: 12,
     fontWeight: '600',
     lineHeight: 16,
   },
+
   actionRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
+
   placeLikeBtn: {
     flex: 1.35,
     minHeight: 40,
@@ -964,12 +1033,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   placeLikeBtnText: {
     color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '700',
     letterSpacing: 0.15,
   },
+
   cancelOrderBtn: {
     flex: 1,
     minHeight: 40,
@@ -980,15 +1051,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   cancelOrderBtnText: {
     fontSize: 13,
     fontWeight: '700',
   },
+
   graphCard: {
     borderRadius: 10,
     borderWidth: 1,
     overflow: 'hidden',
   },
+
   graphHeader: {
     flexDirection: 'row',
     alignItems: 'center',

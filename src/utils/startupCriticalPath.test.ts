@@ -25,8 +25,10 @@
 
 // Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Import readFileSync to inspect source code files on disk.
 import { readFileSync } from 'node:fs';
+
 // Import the built-in Node test runner function.
 import test from 'node:test';
 
@@ -68,6 +70,7 @@ test('the prewarm gate cannot re-render retained screens when authentication ope
   const provider = read('src/ui/components/RetainedRoutePrewarm.tsx');
   const route = read('src/ui/components/DeferredRouteMount.tsx');
   const context = read('src/ui/components/retainedRoutePrewarmContext.ts');
+
   // The provider hands out one stable store. A boolean context value changed
   // on every auth-dialog open/close and re-rendered every retained screen in
   // that same tap (New Account, Login).
@@ -76,6 +79,7 @@ test('the prewarm gate cannot re-render retained screens when authentication ope
   assert.match(provider, /<RetainedRoutePrewarmGateContext\.Provider value=\{prewarmGateStore\.gate\}>/);
   assert.doesNotMatch(provider, /Provider value=\{allowed && firstPaintComplete\}/);
   assert.doesNotMatch(context, /createContext\(true\)/);
+
   // A body that is already built ignores later flips; one that is not built
   // yet still follows the gate.
   assert.match(route, /const prewarmGate = useContext\(RetainedRoutePrewarmGateContext\)/);
@@ -84,5 +88,6 @@ test('the prewarm gate cannot re-render retained screens when authentication ope
     route,
     /const prewarmAllowed = useSyncExternalStore\(\s*prewarmGate\.subscribe,\s*readPrewarmAllowed,\s*readPrewarmAllowed,\s*\)/,
   );
+
   assert.match(route, /if \(ready\) \{\s*bodyBuiltRef\.current = true;\s*\}/);
 });

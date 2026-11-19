@@ -16,5 +16,6 @@
 
 // Import the ChartColorsScreen UI component from the chart features folder.
 import { ChartColorsScreen } from '../../src/features/chart/ChartColorsScreen';
+
 // Export ChartColorsScreen as the default route component so Expo Router displays it at "/chart/colors".
 export default ChartColorsScreen;

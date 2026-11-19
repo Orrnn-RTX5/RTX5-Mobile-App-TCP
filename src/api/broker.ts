@@ -52,14 +52,19 @@
 
 // Import helper that substitutes pinned hostnames for contract-v3 brokers when raw IPs appear
 import { withPinnedBrokerEndpoints } from '../config/pinnedBrokerEndpoints';
+
 // Import latency-instrumented fetch wrapper for timeout and telemetry tracking
 import { timedFetch } from '../utils/apiLatency';
+
 // Import telemetry logger for recording broker directory schema validation events
 import { recordMarketDataEvent } from '../market/marketDataTelemetry';
+
 // Import short-lived process-local read cache for deduplicating directory fetches
 import { createBrokerDirectoryReadCache } from './brokerDirectoryReadCache';
+
 // Import helper that verifies whether a 503 degraded broker still accepts sign-in
 import { confirmBrokerSignInAvailability } from './brokerSignInAvailability';
+
 // Import broker URL normalization, validation, and endpoint resolution utilities
 import {
   ADDITIONAL_BROKER_DIRECTORY_BASE_URL,
@@ -112,8 +117,10 @@ export class BrokerConfigError extends Error {
   constructor(statusCode: number, message: string) {
     // Initialize base Error with the human-readable message
     super(message);
+
     // Set explicit error name for instanceof and stack trace diagnostics
     this.name = 'BrokerConfigError';
+
     // Store the HTTP status code on the error instance
     this.statusCode = statusCode;
   }
@@ -128,38 +135,55 @@ export class BrokerConfigError extends Error {
 export interface BrokerConfigResponse {
   // Unique broker tenant identifier (e.g., 'trivanta-markets', 'Orrnn')
   broker_id: string;
+
   // Display name of the broker shown in the app header and settings
   broker_name: string;
+
   // Canonical trading server name (e.g., 'RTX5-Live')
   server_name: string;
+
   // List of account deposit currencies supported by this broker (e.g., ['USD', 'EUR'])
   supported_currencies: string[];
+
   // Default account leverage pre-selected when opening a new account
   default_leverage: number;
+
   // Maximum leverage allowed by this broker in the leverage picker UI
   max_leverage: number;
+
   // Maximum number of trading accounts a user can open under this broker
   max_accounts: number;
+
   // Maximum number of tradable instruments exposed by this broker
   max_instruments: number;
+
   // Maximum number of manager seats licensed for this broker
   max_managers: number;
+
   // Whether new live user/account registration is enabled in the UI
   registration_enabled: boolean;
+
   // Whether copy-trading features are enabled for this broker tenant
   copy_trading_enabled: boolean;
+
   // Whether prop-firm evaluation challenges are enabled for this broker tenant
   prop_firm_enabled: boolean;
+
   // Operational status of the broker tenant (e.g., 'active')
   status: string;
+
   // URL of the broker's brand logo displayed in broker cards and headers
   logo_url: string;
+
   // Primary hex color code used to theme UI accents for this broker
   theme_color: string;
+
   // Support email address shown in the Help & Support screen
   support_email: string;
+
   // URL to the broker's Terms of Service document
   terms_url: string;
+
   // URL to the broker's Privacy Policy document
   privacy_url: string;
 }
@@ -173,91 +197,133 @@ export interface BrokerConfigResponse {
 export interface BrokerServer {
   // Optional extended API URL if the broker hosts auxiliary services separately
   extended_api_url?: string;
+
   // Optional origin string for the extended API
   extended_api_origin?: string;
+
   // Optional broker identifier used specifically by the quote feed
   feed_broker_id?: string;
+
   // Optional protocol mode hint (e.g., 'binary_tcp' or 'rest_ws')
   protocol_mode?: string;
+
   // Indicates whether this server row came from the rich schema or raw v2 listing
   directory_source?: 'rich' | 'v2_raw';
+
   // Numeric primary key of the server entry in the directory database
   id: number;
+
   // Unique broker identifier (preserves exact directory casing)
   broker_id: string;
+
   // Human-readable broker brand name displayed in the broker selection list
   broker_name: string;
+
   // Whether the broker server is currently marked active
   active?: boolean;
+
   // Whether the broker's platform license is currently active
   license_active?: boolean;
+
   // Alternate boolean flag indicating license validity
   licensed?: boolean;
+
   // Version stamp for the broker's routing/configuration record
   config_version?: string | number;
+
   // Schema version of the directory payload that produced this record
   schema_version?: string | number;
+
   // HTTPS service root URL for the broker (authority for REST `/api/v2`)
   server_url?: string;
+
   // Resolved REST API base URL (`{server_url}/api/v2`)
   market_api_url?: string;
+
   // Primary domain name associated with the broker
   domain_name?: string;
+
   // Server domain hostname
   server_domain?: string;
+
   // Approved services domain hostname that all broker endpoints must match
   services_domain?: string;
+
   // HTTPS URL used to poll the quote feed health status (`/ws/feed/status`)
   feed_status_https_url?: string;
+
   // Alias for the feed status URL
   feed_status_url?: string;
+
   // Legacy/alias field for the quote feed WebSocket URL
   feed_url?: string;
+
   // Alias for the quote feed WebSocket URL
   feed_ws_url?: string;
+
   // Canonical WSS URL for the live market quote stream (`wss://{host}/ws/feed`)
   feed_wss_url?: string;
+
   // Alias for the authenticated trade WebSocket URL
   trade_ws_url?: string;
+
   // Canonical WSS URL for the authenticated trade/account stream (`wss://{host}/ws/v2`)
   trade_wss_url?: string;
+
   // Generic WebSocket URL alias
   ws_url?: string;
+
   // Generic secure WebSocket URL alias
   wss_url?: string;
+
   // Optional map of role-specific domain names for the broker
   domains?: {
     // Admin portal domain
     admin?: string;
+
     // General domain name
     domain_name?: string;
+
     // Manager terminal domain
     manager?: string;
+
     // Trading server domain
     server?: string;
+
     // Services gateway domain
     services?: string;
+
     // Web terminal domain
     webterminal?: string;
   };
+
   // Optional URL for the broker's logo image
   logo_url?: string;
+
   // Connection protocol identifier ('http' | 'https' | 'mt5' | ...)
   protocol: string;     // 'http' | 'https' | 'mt5' | ...
+
   // Geographic region label (e.g., 'Global', 'eu-west')
   region: string;
+
   // Host:port or human-readable server label shown in the UI
   server: string;       // host:port — used as the human-readable Server name
+
   // IPv4 address or hostname of the underlying trading server
   server_ip: string;
+
   // TCP port number of the underlying trading server (e.g., 443 or 4443)
   server_port: number;
+
   // Whether this server entry is enabled for client selection
   enabled?: boolean;
+
   // Unix timestamp (in seconds) when this server entry was created
   created_at: number;   // epoch seconds
+
   // Optional direct Binary TCP address (`IP:port`) for the local clientcore bridge
   tcp_addr?: string;
+
   // Optional cleaned display name for the server without raw IP/port suffixes
   display_server?: string;
 }
@@ -266,22 +332,31 @@ export interface BrokerServer {
 export type RichValidatedBrokerServer = BrokerServer & {
   // Tagged as originating from the 'rich' schema
   directory_source: 'rich';
+
   // Guaranteed to be explicitly enabled
   enabled: true;
+
   // Guaranteed to be explicitly active
   active: true;
+
   // Non-empty normalized configuration version string
   config_version: string;
+
   // Non-empty schema version string ('broker-directory.rich.v1')
   schema_version: string;
+
   // Validated HTTPS service root URL
   server_url: string;
+
   // Validated services domain authority
   services_domain: string;
+
   // Validated HTTPS REST API base URL
   market_api_url: string;
+
   // Validated WSS quote feed URL
   feed_wss_url: string;
+
   // Validated HTTPS feed status URL
   feed_status_https_url: string;
 };
@@ -290,20 +365,28 @@ export type RichValidatedBrokerServer = BrokerServer & {
 export type RawV2BrokerServer = BrokerServer & {
   // Tagged as originating from the 'v2_raw' directory listing
   directory_source: 'v2_raw';
+
   // Guaranteed to be enabled
   enabled: true;
+
   // Validated HTTPS service root URL
   server_url: string;
+
   // Derived REST API base URL (`{server_url}/api/v2`)
   market_api_url: string;
+
   // Synthesized local configuration version (`v2:{id}:{created_at}`)
   config_version: string;
+
   // Fixed schema identifier for raw v2 records
   schema_version: 'broker-directory.v2.raw';
+
   // Validated services domain authority derived from `server_url`
   services_domain: string;
+
   // Validated WSS quote feed URL
   feed_wss_url: string;
+
   // Validated HTTPS feed status URL
   feed_status_https_url: string;
 };
@@ -320,10 +403,13 @@ export type ValidatedBrokerServer =
 export type BrokerDirectoryIdentity = Readonly<{
   // Discriminator indicating this entry is display-only and cannot route traffic
   kind: 'identity_only';
+
   // Stringified record identifier
   id: string;
+
   // Broker tenant identifier
   brokerId: string;
+
   // Human-readable broker name for read-only UI listing
   brokerName: string;
 }>;
@@ -332,6 +418,7 @@ export type BrokerDirectoryIdentity = Readonly<{
 export type ApprovedBrokerDirectoryEntry = Readonly<{
   // Discriminator for rich-approved server entries
   kind: 'approved';
+
   // The validated rich broker server object
   server: RichValidatedBrokerServer;
 }>;
@@ -340,6 +427,7 @@ export type ApprovedBrokerDirectoryEntry = Readonly<{
 export type RawV2BrokerDirectoryEntry = Readonly<{
   // Discriminator for raw-v2 server entries
   kind: 'v2_server';
+
   // The validated raw-v2 broker server object
   server: RawV2BrokerServer;
 }>;
@@ -354,16 +442,22 @@ export type BrokerDirectoryEntry =
 export type BrokerDirectoryResult = Readonly<{
   // Overall directory operating mode ('approved' for rich v1, 'v2' for raw v2, 'identity_only' for legacy)
   mode: 'approved' | 'v2' | 'identity_only';
+
   // All parsed entries (either selectable servers or display-only identities)
   entries: readonly BrokerDirectoryEntry[];
+
   // Subset of servers validated under the strict rich v1 schema
   approvedServers: readonly RichValidatedBrokerServer[];
+
   // All servers (rich v1 or raw v2) that are approved for user selection and sign-in
   selectableServers: readonly ValidatedBrokerServer[];
+
   /** Display-only identities returned by the primary directory, never secondary discovery. */
   reportedBrokers?: readonly BrokerDirectoryIdentity[];
+
   // Selectable servers that came specifically from the primary directory (excluding secondary discovery)
   primarySelectableServers?: readonly ValidatedBrokerServer[];
+
   // Optional warning code when falling back to legacy identity-only mode
   warningCode?: string;
 }>;
@@ -372,8 +466,10 @@ export type BrokerDirectoryResult = Readonly<{
 type BrokerDirectoryEnvelope = {
   // Optional schema version identifier
   schema_version?: unknown;
+
   // Optional array of broker records under the `brokers` key
   brokers?: unknown;
+
   // Optional array of legacy broker records under the `value` key
   value?: unknown;
 };
@@ -386,6 +482,7 @@ export const SUPPORTED_RICH_BROKER_DIRECTORY_SCHEMA_VERSION =
 export class BrokerDirectorySchemaError extends Error {
   // Machine-readable error code (e.g., 'missing_schema_version', 'invalid_server_url')
   public readonly code: string;
+
   // Optional zero-based index of the offending record within the directory array
   public readonly recordIndex?: number;
 
@@ -393,10 +490,13 @@ export class BrokerDirectorySchemaError extends Error {
   constructor(code: string, message: string, recordIndex?: number) {
     // Initialize base Error with message
     super(message);
+
     // Set explicit error class name
     this.name = 'BrokerDirectorySchemaError';
+
     // Store machine-readable error code
     this.code = code;
+
     // Store offending record index if applicable
     this.recordIndex = recordIndex;
   }
@@ -411,8 +511,10 @@ export class BrokerDirectoryContractError extends Error {
   constructor(code: string, message: string) {
     // Initialize base Error with message
     super(message);
+
     // Set explicit error class name
     this.name = 'BrokerDirectoryContractError';
+
     // Store machine-readable error code
     this.code = code;
   }
@@ -432,6 +534,7 @@ const requiredDirectoryString = (
 ): string => {
   // Read raw property value from the record
   const value = record[key];
+
   // Reject if not a string or if empty/whitespace-only
   if (typeof value !== 'string' || !value.trim()) {
     throw new BrokerDirectorySchemaError(
@@ -440,6 +543,7 @@ const requiredDirectoryString = (
       recordIndex,
     );
   }
+
   // Return trimmed string value
   return value.trim();
 };
@@ -452,6 +556,7 @@ const requiredDirectoryNumber = (
 ): number => {
   // Read raw property value from the record
   const value = record[key];
+
   // Reject if not a finite number
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     throw new BrokerDirectorySchemaError(
@@ -460,6 +565,7 @@ const requiredDirectoryNumber = (
       recordIndex,
     );
   }
+
   // Return validated number
   return value;
 };
@@ -471,6 +577,7 @@ const optionalDirectoryString = (
 ): string | undefined => {
   // Read raw property value
   const value = record[key];
+
   // Return trimmed string if non-empty, otherwise undefined
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 };
@@ -479,10 +586,13 @@ const optionalDirectoryString = (
 const readPublicRoutingFields = (record: Record<string, unknown>) => ({
   // Copy extended_api_url if present
   ...(optionalDirectoryString(record, 'extended_api_url') ? { extended_api_url: optionalDirectoryString(record, 'extended_api_url') } : {}),
+
   // Copy extended_api_origin if present
   ...(optionalDirectoryString(record, 'extended_api_origin') ? { extended_api_origin: optionalDirectoryString(record, 'extended_api_origin') } : {}),
+
   // Copy feed_broker_id if present
   ...(optionalDirectoryString(record, 'feed_broker_id') ? { feed_broker_id: optionalDirectoryString(record, 'feed_broker_id') } : {}),
+
   // Copy protocol_mode if present
   ...(optionalDirectoryString(record, 'protocol_mode') ? { protocol_mode: optionalDirectoryString(record, 'protocol_mode') } : {}),
 });
@@ -502,6 +612,7 @@ const parseDirectoryRecord = (
       recordIndex,
     );
   }
+
   // Reject records containing documentation/placeholder TEST-NET IP addresses (203.0.113.0/24)
   if (containsBlockedTestNetBrokerIp(record)) {
     throw new BrokerDirectorySchemaError(
@@ -523,12 +634,14 @@ const parseDirectoryRecord = (
 
   // Extract the validated endpoint set
   const { endpoints } = resolution;
+
   // Handoff: persist exact directory server_url (service root). REST is
   // derived as {server_url}/api/v2 and must match the resolved apiBase.
   const exactServerUrl = toBrokerServiceRoot(
     normalizeBrokerServerUrl(optionalDirectoryString(record, 'server_url'))
     || endpoints.apiBase,
   );
+
   // Verify that server_url maps cleanly to the resolved REST apiBase
   if (!exactServerUrl || !isBrokerServerUrlForApiBase(exactServerUrl, endpoints.apiBase)) {
     throw new BrokerDirectorySchemaError(
@@ -537,6 +650,7 @@ const parseDirectoryRecord = (
       recordIndex,
     );
   }
+
   // Extract optional nested `domains` map if present
   const domainsRecord = asDirectoryRecord(record.domains);
   const domains = domainsRecord
@@ -565,6 +679,7 @@ const parseDirectoryRecord = (
     config_version: endpoints.configVersion,
     schema_version: schemaVersion,
     services_domain: endpoints.servicesDomain,
+
     // REST base is derived at request time from server_url; keep market_api_url
     // aligned with the resolved apiBase for rich revalidation only.
     market_api_url: endpoints.apiBase,
@@ -607,27 +722,32 @@ export function parseBrokerDirectoryPayload(payload: unknown): RichValidatedBrok
       reason: 'missing_schema_version',
       topLevel: Array.isArray(payload) ? 'array' : typeof payload,
     });
+
     throw new BrokerDirectorySchemaError(
       'missing_schema_version',
       'Broker directory response must be a versioned object envelope.',
     );
   }
+
   // Extract and normalize schema_version from the envelope
   const schemaVersion =
     (typeof envelope.schema_version === 'string' || typeof envelope.schema_version === 'number')
       ? String(envelope.schema_version).trim()
       : '';
+
   // Reject if schema_version is missing or blank
   if (!schemaVersion) {
     recordMarketDataEvent('directory_schema_result', {
       accepted: false,
       reason: 'missing_schema_version',
     });
+
     throw new BrokerDirectorySchemaError(
       'missing_schema_version',
       'Broker directory response is missing schema_version.',
     );
   }
+
   // Reject if schema_version does not match 'broker-directory.rich.v1'
   if (schemaVersion !== SUPPORTED_RICH_BROKER_DIRECTORY_SCHEMA_VERSION) {
     recordMarketDataEvent('directory_schema_result', {
@@ -635,6 +755,7 @@ export function parseBrokerDirectoryPayload(payload: unknown): RichValidatedBrok
       reason: 'unsupported_schema_version',
       schemaVersion,
     });
+
     throw new BrokerDirectorySchemaError(
       'unsupported_schema_version',
       `Broker directory schema "${schemaVersion}" is not approved by this mobile build.`,
@@ -644,6 +765,7 @@ export function parseBrokerDirectoryPayload(payload: unknown): RichValidatedBrok
   // Check for record arrays under `brokers` and `value`
   const hasBrokers = Array.isArray(envelope.brokers);
   const hasValue = Array.isArray(envelope.value);
+
   // Reject ambiguous payloads that include both `brokers` and `value` arrays
   if (hasBrokers && hasValue) {
     throw new BrokerDirectorySchemaError(
@@ -651,6 +773,7 @@ export function parseBrokerDirectoryPayload(payload: unknown): RichValidatedBrok
       'Broker directory response contains multiple record collections.',
     );
   }
+
   // Require `brokers` array to be present
   const rows = hasBrokers ? envelope.brokers : null;
   if (!Array.isArray(rows)) {
@@ -673,6 +796,7 @@ export function parseBrokerDirectoryPayload(payload: unknown): RichValidatedBrok
         rejected.push(error);
         return;
       }
+
       throw error;
     }
   });
@@ -684,8 +808,10 @@ export function parseBrokerDirectoryPayload(payload: unknown): RichValidatedBrok
       reason: rejected[0].code,
       rejectedCount: rejected.length,
     });
+
     throw rejected[0];
   }
+
   // Log successful rich directory validation telemetry
   recordMarketDataEvent('directory_schema_result', {
     accepted: true,
@@ -693,6 +819,7 @@ export function parseBrokerDirectoryPayload(payload: unknown): RichValidatedBrok
     acceptedCount: accepted.length,
     rejectedCount: rejected.length,
   });
+
   // Return the list of validated rich broker servers
   return accepted;
 }
@@ -714,6 +841,7 @@ const requiredLegacyIdentityString = (
       recordIndex,
     );
   }
+
   return value.trim();
 };
 
@@ -726,9 +854,11 @@ const requiredLegacyIdentityId = (
   if (typeof value === 'string' && value.trim()) {
     return value.trim();
   }
+
   if (typeof value === 'number' && Number.isFinite(value)) {
     return String(value);
   }
+
   throw new BrokerDirectorySchemaError(
     'missing_id',
     `Legacy broker directory record ${recordIndex} is missing id.`,
@@ -752,30 +882,38 @@ const acceptRawV2BrokerRecord = (
       : typeof rawId === 'string' && rawId.trim()
         ? recordIndex + 1
         : requiredDirectoryNumber(record, 'id', recordIndex);
+
   // Normalize creation timestamp (defaulting to 1700000000 if absent)
   const createdAt =
     typeof record.created_at === 'number' && Number.isFinite(record.created_at)
       ? record.created_at
       : 1700000000;
+
   // Require human-readable server label
   const server = requiredDirectoryString(record, 'server', recordIndex);
+
   // Read optional server IP (defaulting to loopback placeholder if omitted)
   const serverIp = optionalDirectoryString(record, 'server_ip') ?? '127.0.0.1';
+
   // Normalize protocol string to lowercase (defaulting to 'https')
   const protocol = (optionalDirectoryString(record, 'protocol') ?? 'https').toLowerCase();
+
   // Require explicit `server_url` service root
   const serverUrl = requiredDirectoryString(record, 'server_url', recordIndex);
+
   // Resolve feed WebSocket URL from `feed_wss_url` or its legacy aliases
   const feedWssUrl =
     optionalDirectoryString(record, 'feed_wss_url') ??
     optionalDirectoryString(record, 'feed_ws_url') ??
     optionalDirectoryString(record, 'feed_url') ??
     requiredDirectoryString(record, 'feed_wss_url', recordIndex);
+
   // Resolve feed status HTTPS URL from `feed_status_https_url` or `feed_status_url`
   const feedStatusHttpsUrl =
     optionalDirectoryString(record, 'feed_status_https_url') ??
     optionalDirectoryString(record, 'feed_status_url') ??
     requiredDirectoryString(record, 'feed_status_https_url', recordIndex);
+
   // Reject non-HTTP/HTTPS protocol declarations
   if (protocol !== 'https' && protocol !== 'http') {
     throw new BrokerDirectorySchemaError(
@@ -784,8 +922,10 @@ const acceptRawV2BrokerRecord = (
       recordIndex,
     );
   }
+
   // Synthesize a deterministic config version from the row ID and creation timestamp
   const localConfigVersion = `v2:${id}:${createdAt}`;
+
   // Build candidate object for endpoint set resolution
   const candidate = {
     ...record,
@@ -795,6 +935,7 @@ const acceptRawV2BrokerRecord = (
     directory_source: 'v2_raw' as const,
     config_version: localConfigVersion,
   };
+
   // Validate endpoints and host matching via brokerRouting
   const resolution = resolveBrokerEndpointSet(candidate);
   if (!resolution.ok) {
@@ -806,6 +947,7 @@ const acceptRawV2BrokerRecord = (
   }
 
   const { endpoints } = resolution;
+
   // Handoff contract: store directory server_url exactly as the service root.
   // REST/login uses {server_url}/api/v2 via ensureBrokerRestApiBase.
   const exactServerUrl = toBrokerServiceRoot(endpoints.apiBase);
@@ -816,8 +958,10 @@ const acceptRawV2BrokerRecord = (
       recordIndex,
     );
   }
+
   // Read optional direct Binary TCP address (`IP:port`)
   const tcpAddr = optionalDirectoryString(record, 'tcp_addr');
+
   // Clean up optional display_server label by stripping parenthesized IP/port suffixes
   const rawDisplayServer = optionalDirectoryString(record, 'display_server');
   const displayServer = rawDisplayServer
@@ -826,11 +970,13 @@ const acceptRawV2BrokerRecord = (
       .replace(/\s*\([^)]*:\d+\)\s*/g, '')
       .trim() || undefined
     : undefined;
+
   // Read server port (defaulting to 4443 if omitted)
   const serverPort =
     typeof record.server_port === 'number' && Number.isFinite(record.server_port)
       ? record.server_port
       : 4443;
+
   // Return frozen validated RawV2BrokerServer object
   return Object.freeze({
     directory_source: 'v2_raw' as const,
@@ -845,6 +991,7 @@ const acceptRawV2BrokerRecord = (
     config_version: endpoints.configVersion,
     schema_version: RAW_V2_SCHEMA_VERSION,
     server_url: exactServerUrl,
+
     // Not used for routing (server_url is authority). Kept as derived REST
     // base for any rich-style revalidation of the same host.
     market_api_url: ensureBrokerRestApiBase(exactServerUrl),
@@ -882,12 +1029,16 @@ const parseRawV2BrokerDirectory = (
         `Broker directory record ${recordIndex} is not an object.`,
         recordIndex,
       ));
+
       return;
     }
+
     // Silently skip rows explicitly marked `enabled: false`
     if (record.enabled === false) return;
+
     // Silently skip rows that include an `active` property set to anything other than `true`
     if (Object.prototype.hasOwnProperty.call(record, 'active') && record.active !== true) return;
+
     // Silently hide rows with documentation TEST-NET IPs (203.0.113.0/24)
     if (containsBlockedTestNetBrokerIp(record)) {
       blockedTestNetCount += 1;
@@ -901,6 +1052,7 @@ const parseRawV2BrokerDirectory = (
       if (!(error instanceof BrokerDirectorySchemaError)) {
         throw error;
       }
+
       // Contract v3 brokers whose directory row is unusable (raw IP / ws://)
       // fall back to their published hostnames. See pinnedBrokerEndpoints.ts.
       const pinnedRecord = withPinnedBrokerEndpoints(record);
@@ -915,6 +1067,7 @@ const parseRawV2BrokerDirectory = (
           }
         }
       }
+
       rejected.push(error);
     }
   });
@@ -929,6 +1082,7 @@ const parseRawV2BrokerDirectory = (
   const entries = Object.freeze(selectableServers.map((server): RawV2BrokerDirectoryEntry => (
     Object.freeze({ kind: 'v2_server', server })
   )));
+
   const approvedServers = Object.freeze([]) as readonly RichValidatedBrokerServer[];
 
   // Emit telemetry event for the raw-v2 directory parse result
@@ -964,8 +1118,10 @@ const parseLegacyBrokerDirectoryIdentities = (
         `Legacy broker directory record ${recordIndex} is not an object.`,
         recordIndex,
       ));
+
       return;
     }
+
     // An explicit backend disable is safe to honor for display. Missing
     // approval is still never upgraded into routing authority.
     if (record.enabled === false) return;
@@ -984,6 +1140,7 @@ const parseLegacyBrokerDirectoryIdentities = (
         rejected.push(error);
         return;
       }
+
       throw error;
     }
   });
@@ -1030,6 +1187,7 @@ export function parseBrokerDirectoryListingPayload(payload: unknown): BrokerDire
   const hasSchemaVersion = envelope
     ? Object.prototype.hasOwnProperty.call(envelope, 'schema_version')
     : false;
+
   // Handle object-wrapped Raw V2 payloads (`{ brokers: [...] }` or `{ servers: [...] }`)
   if (
     envelope &&
@@ -1042,8 +1200,10 @@ export function parseBrokerDirectoryListingPayload(payload: unknown): BrokerDire
     const rawRows = Array.isArray(envelope.brokers)
       ? envelope.brokers
       : (envelope as Record<string, unknown>).servers as unknown[];
+
     return parseRawV2BrokerDirectory(rawRows);
   }
+
   // Handle legacy unversioned `{ value: [...] }` payloads as quarantined identity-only records
   if (envelope && !hasSchemaVersion && Array.isArray(envelope.value)) {
     return parseLegacyBrokerDirectoryIdentities(envelope.value);
@@ -1054,6 +1214,7 @@ export function parseBrokerDirectoryListingPayload(payload: unknown): BrokerDire
   const approvedServers = Object.freeze([
     ...parseBrokerDirectoryPayload(payload),
   ]) as readonly RichValidatedBrokerServer[];
+
   const entries = Object.freeze(approvedServers.map((server): ApprovedBrokerDirectoryEntry => (
     Object.freeze({ kind: 'approved', server })
   )));
@@ -1074,26 +1235,37 @@ export function parseBrokerDirectoryListingPayload(payload: unknown): BrokerDire
 export interface BrokerConfigFallbackResponse {
   // Default platform broker name
   broker_name: string;
+
   // Default platform logo URL
   logo_url: string;
+
   // Default platform hex theme color
   theme_color: string;
+
   // Default platform support email
   support_email: string;
+
   // Default platform support phone number
   support_phone: string;
+
   // Default platform terms URL
   terms_url: string;
+
   // Default platform privacy URL
   privacy_url: string;
+
   // Maximum leverage represented as a string in fallback responses
   max_leverage: string;        // Note: string in fallback, number in full response
+
   // Minimum deposit amount as a string
   min_deposit: string;
+
   // Minimum withdrawal amount as a string
   min_withdrawal: string;
+
   // String boolean ("true" | "false") indicating platform maintenance mode
   maintenance_mode: string;    // "true" | "false" as strings
+
   // JSON-encoded string array of allowed country codes
   allowed_countries: string;   // JSON string array
 }
@@ -1129,6 +1301,7 @@ const BROKER_SERVERS_TIMEOUT_MS = 10000;
 /** Shown when the directory answers with something other than JSON. */
 export const BROKER_LIST_UNAVAILABLE_MESSAGE =
   'Broker list unavailable: the broker directory returned a non-JSON response.';
+
 // Matches the Settings/Accounts gate (SELECTED_BROKER_HEALTH_TIMEOUT_MS). The
 // first probe after logout pays a cold DNS + TCP + TLS handshake before the
 // backend responds, so a tighter budget false-fired "broker unavailable" on
@@ -1213,10 +1386,12 @@ export function readReportedBrokerIdentities(payload: unknown): readonly BrokerD
   // Extract record array from top-level array or envelope (`brokers` / `value`)
   const envelope = asDirectoryRecord(payload);
   const rows = Array.isArray(payload) ? payload : Array.isArray(envelope?.brokers) ? envelope.brokers : Array.isArray(envelope?.value) ? envelope.value : [];
+
   // Deduplicate display identities by brokerId
   const identities = new Map<string, BrokerDirectoryIdentity>();
   for (const value of rows) {
     const record = asDirectoryRecord(value);
+
     // Skip malformed, disabled, or inactive records
     if (!record || record.enabled === false || record.active === false) continue;
     const brokerId = typeof record.broker_id === 'string' ? record.broker_id.trim() : '';
@@ -1224,6 +1399,7 @@ export function readReportedBrokerIdentities(payload: unknown): readonly BrokerD
     if (!brokerId || !brokerName || identities.has(brokerId)) continue;
     identities.set(brokerId, Object.freeze({ kind: 'identity_only', id: String(record.id ?? brokerId), brokerId, brokerName }));
   }
+
   return Object.freeze([...identities.values()]);
 }
 
@@ -1251,6 +1427,7 @@ const fetchBrokerDirectoryFromBase = async (
         'Broker list request timed out. Please check your connection and try again.',
       );
     }
+
     // Convert other fetch errors into a network error message
     throw new BrokerConfigError(
       0,
@@ -1267,6 +1444,7 @@ const fetchBrokerDirectoryFromBase = async (
     } catch {
       // ignore non-JSON error bodies
     }
+
     const statusMessage = HTTP_ERROR_MESSAGES[response.status]
       || `Unexpected error (HTTP ${response.status})`;
     const fullMessage = serverMessage ? `${statusMessage}: ${serverMessage}` : statusMessage;
@@ -1288,6 +1466,7 @@ const fetchBrokerDirectoryFromBase = async (
   try {
     // Parse and validate the directory listing payload
     const directory = parseBrokerDirectoryListingPayload(data);
+
     return Object.freeze({
       ...directory,
       reportedBrokers: readReportedBrokerIdentities(data),
@@ -1297,6 +1476,7 @@ const fetchBrokerDirectoryFromBase = async (
     if (error instanceof BrokerDirectoryContractError) {
       throw error;
     }
+
     // Wrap schema errors into deterministic BrokerDirectoryContractError so callers don't retry bad schemas
     if (error instanceof BrokerDirectorySchemaError) {
       throw new BrokerDirectoryContractError(
@@ -1304,6 +1484,7 @@ const fetchBrokerDirectoryFromBase = async (
         `Broker directory contract rejected (${error.code}): ${error.message}`,
       );
     }
+
     throw error;
   }
 };
@@ -1323,12 +1504,15 @@ const mergeAdditionalBrokerDirectory = (
   const primaryEntryIds = new Set(
     primary.entries.map((entry) => directoryEntryBrokerId(entry).trim().toLowerCase()),
   );
+
   const primarySelectableIds = new Set(
     primary.selectableServers.map((server) => server.broker_id.trim().toLowerCase()),
   );
+
   const primaryApprovedIds = new Set(
     primary.approvedServers.map((server) => server.broker_id.trim().toLowerCase()),
   );
+
   const isAllowed = (brokerId: string) => allowed.has(brokerId.trim().toLowerCase());
 
   // Keep only allowlisted entries from `additional` that are not already in `primary`
@@ -1336,10 +1520,12 @@ const mergeAdditionalBrokerDirectory = (
     const brokerId = directoryEntryBrokerId(entry).trim().toLowerCase();
     return allowed.has(brokerId) && !primaryEntryIds.has(brokerId);
   });
+
   const extraSelectableServers = additional.selectableServers.filter((server) => {
     const brokerId = server.broker_id.trim().toLowerCase();
     return isAllowed(brokerId) && !primarySelectableIds.has(brokerId);
   });
+
   const extraApprovedServers = additional.approvedServers.filter((server) => {
     const brokerId = server.broker_id.trim().toLowerCase();
     return isAllowed(brokerId) && !primaryApprovedIds.has(brokerId);
@@ -1388,6 +1574,7 @@ export async function getBrokerDirectory(): Promise<BrokerDirectoryResult> {
     () => fetchBrokerDirectoryFromBase(PUBLIC_BROKER_DIRECTORY_BASE_URL),
     true,
   );
+
   // The independent, approved public origins can load together. Waiting for
   // primary first added its entire network round trip to the search popup.
   // Handle optional rejection immediately even if primary is still pending.
@@ -1400,8 +1587,10 @@ export async function getBrokerDirectory(): Promise<BrokerDirectoryResult> {
       true,
     ).catch(() => null)
     : null;
+
   const primary = await primaryRequest;
   const additional = await additionalRequest;
+
   // Primary remains mandatory and authoritative; optional discovery only
   // contributes explicitly allowed rows after the normal endpoint validation.
   return additional
@@ -1414,17 +1603,21 @@ export async function getBrokerDirectoryForBroker(brokerId: string): Promise<Bro
   if (!PUBLIC_BROKER_DIRECTORY_BASE_URL) {
     throw new BrokerConfigError(0, 'Broker directory is not configured for this release.');
   }
+
   // Read primary directory (using 30s cache if available)
   const primary = await brokerDirectoryReadCache.read(
     PUBLIC_BROKER_DIRECTORY_BASE_URL,
     () => fetchBrokerDirectoryFromBase(PUBLIC_BROKER_DIRECTORY_BASE_URL),
   );
+
   const requestedId = brokerId.trim().toLowerCase();
+
   // Match merge precedence here; the session coordinator still requires the
   // exact directory ID and approved endpoints before accepting credentials.
   if (primary.selectableServers.some((server) => server.broker_id.toLowerCase() === requestedId)) {
     return primary;
   }
+
   // Only query the secondary directory if `brokerId` is explicitly allowlisted for secondary discovery
   if (
     !ADDITIONAL_BROKER_DIRECTORY_BASE_URL
@@ -1437,6 +1630,7 @@ export async function getBrokerDirectoryForBroker(brokerId: string): Promise<Bro
       ADDITIONAL_BROKER_DIRECTORY_BASE_URL,
       () => fetchBrokerDirectoryFromBase(ADDITIONAL_BROKER_DIRECTORY_BASE_URL),
     );
+
     return mergeAdditionalBrokerDirectory(primary, additional, ADDITIONAL_BROKER_DIRECTORY_IDS);
   } catch {
     // A missing optional broker remains unsupported; it never replaces the
@@ -1455,6 +1649,7 @@ export async function getBrokerServers(): Promise<ValidatedBrokerServer[]> {
 const requestBrokerHealthUrl = (healthUrl: string): Promise<Response> => {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), BROKER_HEALTH_TIMEOUT_MS);
+
   return timedFetch(healthUrl, {
     signal: controller.signal,
     headers: { accept: 'application/json' },
@@ -1492,13 +1687,16 @@ async function isTcpBridgeOnBroker(brokerId: string, tcpAddr: string, signal?: A
       source: 'broker',
       timeoutMs: TCP_BRIDGE_STATUS_TIMEOUT_MS,
     });
+
     if (!response.ok) return false;
     const status: unknown = await response.json();
     if (!status || typeof status !== 'object') return false;
     const { broker_id: currentBrokerId, target_tcp: currentTcpAddr } = status as Record<string, unknown>;
     if (typeof currentTcpAddr !== 'string' || !currentTcpAddr.trim()) return false;
+
     // Verify both broker_id and target_tcp match the desired broker
     if (brokerId && (typeof currentBrokerId !== 'string' || currentBrokerId.trim() !== brokerId)) return false;
+
     return !tcpAddr || currentTcpAddr.trim() === tcpAddr;
   } catch {
     return false;
@@ -1538,8 +1736,10 @@ export async function switchTcpBroker(
     (broker.server && /^\d+\.\d+\.\d+\.\d+:\d+$/.test(broker.server) ? broker.server : '') ??
     (broker.server_ip ? `${broker.server_ip}:${broker.server_port || 4443}` : ''),
   ).trim();
+
   // Nothing to switch if neither brokerId nor tcpAddr is provided
   if (!brokerId && !tcpAddr) return;
+
   // Skip switching if aborted or if the local bridge is already connected to this exact broker/address
   if (signal?.aborted || await isTcpBridgeOnBroker(brokerId, tcpAddr, signal) || signal?.aborted) return;
   try {
@@ -1584,6 +1784,7 @@ export async function checkBrokerServerHealth(serverUrl: string): Promise<void> 
     if (!isHealthProbeTimeout(firstError)) {
       throw new BrokerConfigError(0, 'Selected broker is unavailable');
     }
+
     try {
       response = await requestBrokerHealthUrl(healthUrl);
     } catch {
@@ -1612,10 +1813,13 @@ export async function checkBrokerServerHealth(serverUrl: string): Promise<void> 
 export type PublicBrokerSignUpConfig = Readonly<{
   // Whether live account registration is enabled on this broker
   registration_enabled?: boolean;
+
   // Whether demo account registration is enabled on this broker
   demo_registration_enabled?: boolean;
+
   // Optional canonical server name
   server_name?: string;
+
   // Optional broker brand name
   broker_name?: string;
 }>;
@@ -1636,6 +1840,7 @@ export async function getPublicBrokerConfig(serverUrl: string): Promise<PublicBr
   if (!apiBase) {
     throw new BrokerConfigError(0, 'Selected broker is unavailable');
   }
+
   // Fetch `/broker/config` without authentication headers
   const response = await timedFetch(`${apiBase}/broker/config`, {
     headers: { accept: 'application/json' },
@@ -1646,13 +1851,16 @@ export async function getPublicBrokerConfig(serverUrl: string): Promise<PublicBr
     source: 'broker',
     timeoutMs: PUBLIC_BROKER_CONFIG_TIMEOUT_MS,
   });
+
   if (!response.ok) {
     throw new BrokerConfigError(response.status, `Broker config unavailable (HTTP ${response.status})`);
   }
+
   const data: unknown = await response.json();
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
     throw new BrokerConfigError(0, 'Broker config returned an invalid response');
   }
+
   return data as PublicBrokerSignUpConfig;
 }
 
@@ -1669,9 +1877,11 @@ export function resolveBrokerSignUpAvailability(
   if (!config) return 'unknown';
   const real = config.registration_enabled;
   const demo = config.demo_registration_enabled;
+
   // Select the relevant registration flag(s) based on `kind`
   const flags = kind === 'real' ? [real] : kind === 'demo' ? [demo] : [real, demo];
   if (flags.some((flag) => flag === true)) return 'enabled';
   if (flags.some((flag) => flag === false)) return 'disabled';
+
   return 'unknown';
 }

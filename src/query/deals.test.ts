@@ -91,9 +91,11 @@ test('range fallback is limited to explicit unsupported-parameter responses', ()
     status: 422,
     data: { detail: 'Unexpected parameter: from' },
   }), true);
+
   assert.equal(shouldRetryDealsWithoutRange({
     response: { status: 400, data: { message: 'Date range is not supported' } },
   }), true);
+
   assert.equal(shouldRetryDealsWithoutRange({ status: 400, message: 'Invalid account login' }), false);
   assert.equal(shouldRetryDealsWithoutRange({ status: 401, message: 'from parameter unauthorized' }), false);
   assert.equal(shouldRetryDealsWithoutRange({ status: 500, message: 'unsupported from parameter' }), false);

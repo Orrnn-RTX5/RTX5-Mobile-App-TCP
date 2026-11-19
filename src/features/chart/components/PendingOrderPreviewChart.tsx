@@ -21,6 +21,7 @@ import { useTheme } from '../../../ui/theme/useTheme';
 import React, { useCallback, useMemo, useState } from 'react';
 import { View } from 'react-native';
 import Svg, { Circle, G, Line, Polyline, Rect, Text as SvgText } from 'react-native-svg';
+
 // Type imports that are not used in this file.
 import {
   type TradeVolumeBounds,
@@ -59,9 +60,11 @@ export const PendingOrderPreviewChart = React.memo(({
 }: any) => {
   // Theme colors (used for the take profit line).
   const T = useTheme();
+
   // useState = a value the component remembers; changing it redraws. Here: the measured width.
   // Nothing is drawn until the width is known.
   const [layoutWidth, setLayoutWidth] = useState(0);
+
   // useMemo = remembers a calculated value and only recalculates when the listed inputs change.
   // The smallest price step for the symbol's decimals (for example 0.00001 for five decimals).
   const pointSize = useMemo(() => Math.pow(10, -Math.max(displayDecimals, 0)), [displayDecimals]);
@@ -91,6 +94,7 @@ export const PendingOrderPreviewChart = React.memo(({
     previewCandles.forEach((candle: any) => {
       values.push(candle.high, candle.low);
     });
+
     if (Number.isFinite(bid) && bid > 0) values.push(bid);
     if (Number.isFinite(ask) && ask > 0) values.push(ask);
     if (Number.isFinite(entryPrice) && entryPrice > 0) values.push(entryPrice);
@@ -132,6 +136,7 @@ export const PendingOrderPreviewChart = React.memo(({
   const plotWidth = Math.max(100, layoutWidth - CHART_TRADE_MINI_PREVIEW_AXIS_WIDTH - CHART_TRADE_MINI_PREVIEW_LEFT_PAD - 6);
   const plotHeight = CHART_TRADE_MINI_PREVIEW_HEIGHT - CHART_TRADE_MINI_PREVIEW_TOP_PAD - CHART_TRADE_MINI_PREVIEW_BOTTOM_PAD;
   const valueSpan = Math.max(range.max - range.min, pointSize * 12);
+
   // Left edge of the price tags, near the right side of the picture.
   const tagX = Math.max(
     CHART_TRADE_MINI_PREVIEW_LEFT_PAD + 8,
@@ -145,6 +150,7 @@ export const PendingOrderPreviewChart = React.memo(({
       if (!Number.isFinite(price)) {
         return CHART_TRADE_MINI_PREVIEW_TOP_PAD + plotHeight / 2;
       }
+
       return CHART_TRADE_MINI_PREVIEW_TOP_PAD + ((range.max - price) / valueSpan) * plotHeight;
     },
     [plotHeight, range.max, valueSpan],
@@ -162,6 +168,7 @@ export const PendingOrderPreviewChart = React.memo(({
     if (Number.isFinite(ask) && Number.isFinite(bid) && ask > bid) {
       return ask - bid;
     }
+
     return Math.max(pointSize * 10, pointSize * 2);
   }, [ask, bid, pointSize]);
 
@@ -288,6 +295,7 @@ export const PendingOrderPreviewChart = React.memo(({
     const topLimit = CHART_TRADE_MINI_PREVIEW_TOP_PAD;
     const bottomLimit = CHART_TRADE_MINI_PREVIEW_TOP_PAD + plotHeight - CHART_TRADE_MINI_PREVIEW_TAG_HEIGHT;
     const minGap = CHART_TRADE_MINI_PREVIEW_TAG_HEIGHT + 3;
+
     // Start each tag centered on its line, then sort the tags from top to bottom.
     const positions = priceLines
       .map((line) => ({
@@ -325,6 +333,7 @@ export const PendingOrderPreviewChart = React.memo(({
   // Points for the two short price traces on the left, built from the last ten candles.
   const previewTracePoints = useMemo(() => {
     const history = previewCandles.slice(-10);
+
     // No width or no candles: no traces.
     if (layoutWidth <= 0 || history.length === 0) {
       return { ask: '', bid: '' };
@@ -342,6 +351,7 @@ export const PendingOrderPreviewChart = React.memo(({
           index === history.length - 1 && Number.isFinite(ask) && ask > 0
             ? ask
             : candle.close + effectiveSpread / 2;
+
         return `${x},${yForPrice(derivedAsk)}`;
       })
       .join(' ');
@@ -354,6 +364,7 @@ export const PendingOrderPreviewChart = React.memo(({
           index === history.length - 1 && Number.isFinite(bid) && bid > 0
             ? bid
             : candle.close - effectiveSpread / 2;
+
         return `${x},${yForPrice(derivedBid)}`;
       })
       .join(' ');
@@ -381,6 +392,7 @@ export const PendingOrderPreviewChart = React.memo(({
           {/* Grey dashed guide lines with their price on the right. */}
           {guideLines.map((price, index) => {
             const y = yForPrice(price);
+
             return (
               <G key={`guide-${index}`}>
                 <Line
@@ -430,6 +442,7 @@ export const PendingOrderPreviewChart = React.memo(({
           {/* One level line with its label, optional marker and price tag. */}
           {priceLines.map((line) => {
             const y = yForPrice(line.price);
+
             // Use the place found above, or simply center the tag on the line.
             const tagTop = tagTops.get(line.key) ?? clampValue(
               y - CHART_TRADE_MINI_PREVIEW_TAG_HEIGHT / 2,
@@ -450,6 +463,7 @@ export const PendingOrderPreviewChart = React.memo(({
                   strokeWidth={line.lineWidth ?? 1}
                   strokeDasharray={line.dashed ? '4 4' : undefined}
                 />
+
                 {/* Small label just above the line, for example "SL" or "TP". */}
                 {line.helperLabel ? (
                   <SvgText
@@ -462,6 +476,7 @@ export const PendingOrderPreviewChart = React.memo(({
                     {line.helperLabel}
                   </SvgText>
                 ) : null}
+
                 {/* Round marker on the entry line. */}
                 {line.showMarker ? (
                   <Circle
@@ -473,6 +488,7 @@ export const PendingOrderPreviewChart = React.memo(({
                     strokeWidth={2}
                   />
                 ) : null}
+
                 {/* Colored price tag with the price written in the middle. */}
                 <Rect
                   x={tagX}

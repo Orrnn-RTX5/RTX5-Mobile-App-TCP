@@ -25,12 +25,15 @@ export function PriceScrollWheel(props: Props) {
     rangeRef.current = next; setRange(next); setSelected(next?.index ?? 0);
     scroll.current?.scrollTo({ y: (next?.index ?? 0) * PRICE_WHEEL_ROW_HEIGHT, animated: false });
   };
+
   useEffect(() => {
     const current = rangeRef.current;
     if (props.value === emitted.current && current?.step === props.step && current?.digits === props.decimals
       && current?.min === props.min && current?.max === props.max) return;
+
     clearSettle(); scrolling.current = false; emitted.current = props.value; reset(props.value);
   }, [props.value, props.step, props.decimals, props.min, props.max]);
+
   useEffect(() => () => { clearSettle(); scrolling.current = false; }, []);
   const update = (offset: number) => {
     if (!scrolling.current || !rangeRef.current) return;
@@ -40,19 +43,24 @@ export function PriceScrollWheel(props: Props) {
     emitted.current = next.value;
     latest.current.onChange(next.value);
   };
+
   const settle = (offset: number) => {
     if (!scrolling.current) return;
     clearSettle(); update(offset); scrolling.current = false;
+
     // Recenter after each gesture so repeated scrolls have no artificial range limit.
     reset(emitted.current);
   };
+
   const endDrag = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const offset = event.nativeEvent.contentOffset.y;
     update(offset); clearSettle();
     settleTimer.current = setTimeout(() => settle(offset), 150);
   };
+
   return <View style={styles.viewport} accessibilityRole="adjustable" accessibilityLabel={props.label}
     accessibilityHint="Scroll up or down to select a price"
+
     // Preserve the decimal price without sending it to Fabric's integer fields.
     accessibilityValue={{ text: String(props.value) }}
     accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}

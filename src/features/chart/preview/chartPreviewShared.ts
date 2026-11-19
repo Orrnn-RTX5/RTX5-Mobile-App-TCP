@@ -85,6 +85,7 @@ export const withAlpha = (color: string | undefined, alpha: number): string => {
     const r = parseInt(hex.slice(0, 2), 16);
     const g = parseInt(hex.slice(2, 4), 16);
     const b = parseInt(hex.slice(4, 6), 16);
+
     return `rgba(${r}, ${g}, ${b}, ${alpha})`;
   }
 
@@ -106,6 +107,7 @@ export const buildVolumeDatum = (
   // Volume of the candle; missing or negative counts as 0.
   const rawValue = Math.max(Number(candle.volume ?? 0), 0);
   const value = typeof minValue === 'number' ? Math.max(minValue, rawValue) : rawValue;
+
   // A candle that closed at or above its open counts as rising.
   const baseColor =
     candle.close >= candle.open ? colors.candlesUptrend : colors.candlesDowntrend;
@@ -125,6 +127,7 @@ export const sanitizePreviewCandles = (candles: PreviewSourceCandle[]) => {
   const sanitized = candles.filter((candle) => isStructurallyValidCandle(candle));
   const uniqueData = Array.from(new Map(sanitized.map((item) => [item.time, item])).values());
   uniqueData.sort((a, b) => a.time - b.time);
+
   return uniqueData;
 };
 
@@ -169,6 +172,7 @@ export const mapPreviewCandles = (
     // charts must bake the hollow body fill here too — otherwise the baked
     // bull/bear colors defeat the hollow style in the native preview.
     const useHollowFill = chartType === 'hollow' && typeof colors.hollowBody === 'string';
+
     return mapCandlesToRTX5CustomCandlestickData({
       candles: renderedCandles,
       bullishColor: useHollowFill ? (colors.hollowBody as string) : colors.candlesUptrend,
@@ -187,6 +191,7 @@ export const mapPreviewCandles = (
 export const getLastPreviewCandleSignature = (candles: PreviewSourceCandle[]) => {
   const last = candles[candles.length - 1];
   if (!last) return 'empty';
+
   return [
     last.time,
     last.open,

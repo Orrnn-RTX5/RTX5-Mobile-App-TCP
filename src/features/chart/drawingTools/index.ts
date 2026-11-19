@@ -89,11 +89,14 @@ export type {
   EnhancedDrawingToolRuntime,
   SelectableDrawingToolDefinition,
 } from './types';
+
 export { resolveDrawingToolCommandLabel } from './types';
+
 // The builder for the menu of one selected drawing.
 export {
   createSelectedDrawingActionSheetActions,
 } from './selectedDrawingActionSheet';
+
 export type { SelectedDrawingActionSheetConfig } from './selectedDrawingActionSheet';
 
 // Re-export every single tool and command entry.
@@ -138,6 +141,7 @@ export { unlockAllDrawingsToolAction } from './unlockAllDrawingsTool';
 export { verticalLineDrawingTool } from './verticalLineTool';
 export { xabcdDrawingTool } from './xabcdTool';
 export { zoomToFitDrawingToolAction } from './zoomToFitTool';
+
 // Re-export the chart-side code of every tool (runs inside the chart WebView), and the joined
 // script that holds all of it.
 export {
@@ -235,6 +239,7 @@ export const DRAWING_TOOL_COMMANDS: DrawingToolCommandDefinition[] = [
 
 // Commands shown at the top of the Drawing Tools sheet: undo and redo.
 const HISTORY_COMMAND_KEYS = new Set<DrawingToolCommandKey>(['undoDrawing', 'redoDrawing']);
+
 // Commands shown at the bottom of the Drawing Tools sheet.
 // The classic Drawing Tools sheet keeps its original roster and order; the
 // selection-management commands are reachable through the double-tap quick
@@ -257,6 +262,7 @@ export const DRAWING_TOOL_SIDEBAR_GROUPS: DrawingToolSidebarGroup[] = [
     key: 'main-tools',
     entries: DRAWING_TOOL_OPTIONS.map((definition) => ({ kind: 'selectable', definition })),
   },
+
   // Group 2: undo and redo.
   {
     key: 'history',
@@ -265,6 +271,7 @@ export const DRAWING_TOOL_SIDEBAR_GROUPS: DrawingToolSidebarGroup[] = [
       { kind: 'command', definition: redoDrawingToolAction },
     ],
   },
+
   // Group 3: the measure tool, zoom to fit and magnet mode.
   {
     key: 'measure-and-zoom',
@@ -274,6 +281,7 @@ export const DRAWING_TOOL_SIDEBAR_GROUPS: DrawingToolSidebarGroup[] = [
       { kind: 'command', definition: magnetModeDrawingToolAction },
     ],
   },
+
   // Group 4: switches that change how drawings behave (stay in drawing mode, lock all, hide all).
   {
     key: 'drawing-state',
@@ -283,6 +291,7 @@ export const DRAWING_TOOL_SIDEBAR_GROUPS: DrawingToolSidebarGroup[] = [
       { kind: 'command', definition: hideAllDrawingsDrawingToolAction },
     ],
   },
+
   // Group 5: delete all drawings, kept apart at the end because it is destructive.
   {
     key: 'destructive',
@@ -321,6 +330,7 @@ function createDrawingToolCommandHandlers(
 ): DrawingToolCommandHandlers {
   return {
     clearDrawings: config.onClearDrawings,
+
     // Commands for a selected drawing do nothing when the caller did not give a handler.
     deleteSelectedDrawing: config.onDeleteSelectedDrawing ?? noopDrawingToolCommand,
     hideAllDrawings: config.onToggleHide,
@@ -329,6 +339,7 @@ function createDrawingToolCommandHandlers(
     lockSelectedDrawing: config.onToggleSelectedDrawingLock ?? noopDrawingToolCommand,
     redoDrawing: config.onRedoDrawing,
     selectDrawing: config.onSelectDrawingMode ?? noopDrawingToolCommand,
+
     // "Show all" and "Unlock all" fall back to the hide-all and lock-all switches when the caller
     // has no special handler for them.
     showAllDrawings: config.onShowAllDrawings ?? config.onToggleHide,
@@ -359,6 +370,7 @@ export function createDrawingToolsActionSheetActions(
   // Grey icons and red icons for dangerous rows, unless the caller gives other colors.
   const iconColor = config.iconColor ?? '#64748B';
   const dangerIconColor = config.dangerIconColor ?? '#DC2626';
+
   // Copy only the drawing state out of the settings. Commands use it to pick their label and to
   // decide if they are greyed out.
   const commandState: DrawingToolsCommandState = {
@@ -374,8 +386,10 @@ export function createDrawingToolsActionSheetActions(
     selectedDrawingLocked: config.selectedDrawingLocked,
     stickyDrawingMode: config.stickyDrawingMode,
   };
+
   // Which function each command runs.
   const commandHandlers = createDrawingToolCommandHandlers(config);
+
   // Turns one command into a menu row: red when dangerous, greyed out when the command says so,
   // with its icon, its current label and its handler.
   const buildCommandAction = (definition: DrawingToolCommandDefinition): DrawingToolsActionSheetAction => ({
@@ -385,10 +399,12 @@ export function createDrawingToolsActionSheetActions(
     label: resolveDrawingToolCommandLabel(definition, commandState),
     onPress: commandHandlers[definition.key],
   });
+
   // Pick the undo/redo commands and the utility commands, keeping their list order.
   const historyCommands = DRAWING_TOOL_COMMANDS.filter(
     (definition) => HISTORY_COMMAND_KEYS.has(definition.key),
   );
+
   const utilityCommands = DRAWING_TOOL_COMMANDS.filter(
     (definition) => CLASSIC_UTILITY_COMMAND_KEYS.has(definition.key),
   );
@@ -396,6 +412,7 @@ export function createDrawingToolsActionSheetActions(
   // The final row order: undo/redo, all drawing tools, then utility commands.
   return [
     ...historyCommands.map(buildCommandAction),
+
     // Each drawing tool row tells the chart screen which tool id was picked.
     ...DRAWING_SHEET_OPTIONS.map((definition) => ({
       icon: definition.renderIcon(iconColor),
@@ -434,6 +451,7 @@ export function createDrawingQuickActionsSheetActions(
   // Grey icons and red icons for dangerous rows, unless the caller gives other colors.
   const iconColor = config.iconColor ?? '#64748B';
   const dangerIconColor = config.dangerIconColor ?? '#DC2626';
+
   // The current drawing state, used for labels, hiding and greying out rows.
   const commandState: DrawingToolsCommandState = {
     canRedoDrawing: config.canRedoDrawing,
@@ -448,14 +466,18 @@ export function createDrawingQuickActionsSheetActions(
     selectedDrawingLocked: config.selectedDrawingLocked,
     stickyDrawingMode: config.stickyDrawingMode,
   };
+
   // Which function each command runs.
   const commandHandlers = createDrawingToolCommandHandlers(config);
+
   // Keep only the quick-action commands...
   return DRAWING_TOOL_COMMANDS
     .filter((definition) => QUICK_ACTION_COMMAND_KEYS.has(definition.key))
+
     // ...drop the ones that should be hidden now (for example "Show All" when nothing is
     // hidden)...
     .filter((definition) => !definition.isVisible || definition.isVisible(commandState))
+
     // ...and turn each one into a menu row.
     .map((definition) => ({
       danger: definition.danger,

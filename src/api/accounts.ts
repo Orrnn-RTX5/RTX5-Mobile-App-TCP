@@ -30,8 +30,10 @@
 
 // Import session-guarded JSON commit helper
 import { commitApiJson } from './apiClient';
+
 // Import single-flight account snapshot fetcher shared with `account.ts` and bootstrap
 import { fetchAccountSnapshotResponse } from './accountSnapshotRequests';
+
 // Import stale-session error and typed JSON response wrapper
 import { StaleBrokerSessionError, type BrokerApiJsonResponse } from './brokerApi';
 
@@ -49,6 +51,7 @@ export type AccountDetailResult = Readonly<{
    * aliases such as `account_type` and `is_demo` are not lost by UI mapping.
    */
   raw: TradingAccountRaw;
+
   // Normalized camelCase account object for UI components
   account: TradingAccount;
 }>;
@@ -95,8 +98,10 @@ export class AccountsApiError extends Error {
   constructor(statusCode: number, message: string) {
     // Initialize the base Error with the human-readable message
     super(message);
+
     // Set distinct error name for instanceof / debugging checks
     this.name = 'AccountsApiError';
+
     // Store the numeric HTTP status code
     this.statusCode = statusCode;
   }
@@ -151,6 +156,7 @@ export async function getAccountByIdResult(
   } catch (networkError) {
     // Re-throw session change errors so callers know the active account switched
     if (networkError instanceof StaleBrokerSessionError) throw networkError;
+
     // Network-level failures (DNS, timeout, connection refused)
     throw new AccountsApiError(
       0,
@@ -163,6 +169,7 @@ export async function getAccountByIdResult(
     let serverMessage = '';
     try {
       const errorData = response.data as Record<string, any>;
+
       // 404 error response uses nested { error: { code, message } } shape
       serverMessage = errorData.error?.message || errorData.detail || errorData.message || errorData.error || '';
     } catch (_e) {
@@ -188,8 +195,10 @@ export async function getAccountByIdResult(
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       throw new AccountsApiError(0, 'Invalid account response — expected an object');
     }
+
     // Cast validated object to TradingAccountRaw
     const typedRaw = raw as TradingAccountRaw;
+
     // Return frozen bundle containing both raw payload and normalized UI model
     return Object.freeze({
       raw: typedRaw,
@@ -205,6 +214,7 @@ export async function getAccountById(
 ): Promise<TradingAccount> {
   // Fetch the full result bundle
   const result = await getAccountByIdResult(login, previous);
+
   // Return the camelCase UI account object
   return result.account;
 }

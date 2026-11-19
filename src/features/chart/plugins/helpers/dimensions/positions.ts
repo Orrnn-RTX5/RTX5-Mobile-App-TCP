@@ -38,13 +38,16 @@ export function positionsLine(
 ): BitmapPositionLength {
 	// The position in whole device pixels.
 	const scaledPosition = Math.round(pixelRatio * positionMedia);
+
 	// The width in whole device pixels.
 	const lineBitmapWidth = widthIsBitmap
 		? desiredWidthMedia
 		: Math.round(desiredWidthMedia * pixelRatio);
+
 	// Move the start left by half the width so the line is centered.
 	const offset = centreOffset(lineBitmapWidth);
 	const position = scaledPosition - offset;
+
 	return { position, length: lineBitmapWidth };
 }
 
@@ -59,6 +62,7 @@ export function positionsBox(
 ): BitmapPositionLength {
 	const scaledPosition1 = Math.round(pixelRatio * position1Media);
 	const scaledPosition2 = Math.round(pixelRatio * position2Media);
+
 	return {
 		position: Math.min(scaledPosition1, scaledPosition2),
 		length: Math.abs(scaledPosition2 - scaledPosition1) + 1,

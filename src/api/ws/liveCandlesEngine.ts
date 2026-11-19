@@ -46,17 +46,22 @@ export {
   // A shared, frozen empty list of candles. Screens use it as "no candles
   // yet", so they do not create a new empty list on every render.
   EMPTY_CANDLES,
+
   // How many old candles to load when the market is closed, so the chart can
   // still show the last real candles before the close.
   CLOSED_MARKET_HISTORY_WARM_LIMIT,
+
   // How many old candles to load the first time a chart opens. It is small on
   // purpose, so the first paint is fast. Older candles load on scroll.
   INITIAL_HISTORY_LIMIT,
+
   // The one shared candle stream object of the whole app. It is offered here
   // under its old name, "live candles engine".
   liveCandleStream as liveCandlesEngine,
+
   // The class that builds the candle stream object (useful for tests).
   LiveCandleStreamManager,
+
   // The shape of one candle as the chart uses it.
   type CandleParams,
 } from '../../domain/candles/stream/liveCandleStream';

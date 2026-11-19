@@ -14,6 +14,7 @@ import { FastPressable as Pressable } from '../../../ui/components/FastPressable
 import { OVERLAY_MODAL_PROPS } from '../../../ui/overlayModalProps';
 
 export type OneClickDisclaimerConfirmCallback = () => void;
+
 type OneClickDisclaimerListener = (visible: boolean) => void;
 
 let disclaimerVisible = false;
@@ -41,6 +42,7 @@ export function consumeOneClickRiskDisclaimerConfirm(): OneClickDisclaimerConfir
   const callback = pendingConfirmCallback;
   pendingConfirmCallback = null;
   emitDisclaimerVisibility(false);
+
   return callback;
 }
 
@@ -52,6 +54,7 @@ export function subscribeOneClickRiskDisclaimer(
   listener: OneClickDisclaimerListener,
 ): () => void {
   disclaimerListeners.add(listener);
+
   return () => {
     disclaimerListeners.delete(listener);
   };
@@ -78,6 +81,7 @@ export const OneClickRiskDisclaimerOverlay = memo(function OneClickRiskDisclaime
       onCancel();
       return true;
     });
+
     return () => subscription.remove();
   }, [onCancel, visible]);
 
@@ -189,9 +193,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 28,
   },
+
   backdrop: {
     ...StyleSheet.absoluteFillObject,
   },
+
   dialog: {
     width: '100%',
     maxWidth: 332,
@@ -204,41 +210,49 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.25,
     shadowRadius: 16,
   },
+
   content: {
     paddingHorizontal: 18,
     paddingTop: 20,
     paddingBottom: 16,
     alignItems: 'center',
   },
+
   title: {
     fontSize: 17,
     fontWeight: '600',
     textAlign: 'center',
   },
+
   message: {
     marginTop: 6,
     fontSize: 13,
     lineHeight: 18,
     textAlign: 'center',
   },
+
   actionsRow: {
     flexDirection: 'row',
     borderTopWidth: StyleSheet.hairlineWidth,
     height: 44,
   },
+
   button: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   verticalDivider: {
     width: StyleSheet.hairlineWidth,
     height: '100%',
   },
+
   cancelText: {
     fontSize: 16,
     fontWeight: '400',
   },
+
   confirmText: {
     fontSize: 16,
     fontWeight: '600',

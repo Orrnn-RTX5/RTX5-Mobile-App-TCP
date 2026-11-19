@@ -19,6 +19,7 @@ import test from 'node:test';
 
 // Import the account mapper and raw DTO type under test
 import { mapRawAccount, type TradingAccountRaw } from './accountsMapper.ts';
+
 // Import the route builder under test
 import { buildAccountDetailPath } from './accountsRoutes.ts';
 
@@ -132,6 +133,7 @@ test('mapRawAccount maps the contract v3 GET /account/{login} example', () => {
   assert.equal(account.freeMargin, 9988.78);
   assert.equal(account.marginLevel, 87952.5);
   assert.equal(account.floatingPnl, 0.15);
+
   // open_positions is not sent; the UI derives it from the positions list.
   assert.equal(account.openPositions, 0);
   assert.deepEqual(account.staleMetrics, []);
@@ -218,6 +220,7 @@ test('mapRawAccount preserves raw group values without inventing a lot type', ()
     credit: 0,
     equity: 10000,
   } satisfies TradingAccountRaw);
+
   const missing = mapRawAccount({
     login: 200083,
     leverage: 500,
@@ -245,6 +248,7 @@ test('mapRawAccount preserves explicit environment aliases before UI normalizati
     credit: 0,
     equity: 10000,
   } satisfies TradingAccountRaw);
+
   const nestedContest = mapRawAccount({
     login: 200085,
     user: {

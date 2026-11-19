@@ -22,8 +22,10 @@ export function calculateWinRatePercentFromCounts({
 }): number {
   // Sanitize `wins` into a non-negative integer (defaulting non-finite values to `0`).
   const safeWins = Number.isFinite(wins) ? Math.max(0, Math.trunc(wins)) : 0;
+
   // Sanitize `losses` into a non-negative integer (defaulting non-finite values to `0`).
   const safeLosses = Number.isFinite(losses) ? Math.max(0, Math.trunc(losses)) : 0;
+
   // Breakeven trades are still trades, but they are not wins or losses.
   // Win rate uses only decisive closed trades: wins / (wins + losses).
   const decisiveTrades = safeWins + safeLosses;
@@ -41,6 +43,7 @@ export function calculateWinRatePercentFromCounts({
 export function calculateWinRatePercentFromPnl(values: readonly number[]): number {
   // Running count of profitable closed trades (`value > 0`).
   let wins = 0;
+
   // Running count of losing closed trades (`value < 0`).
   let losses = 0;
 

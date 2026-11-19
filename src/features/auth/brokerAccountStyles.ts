@@ -14,6 +14,7 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
   const dividerColor = isDark ? T.borderSubtle : 'rgba(15,23,42,0.08)';
   const cardBorder = isDark ? T.border : 'rgba(15,23,42,0.08)';
   const cardShadowColor = isDark ? '#000000' : '#0F172A';
+
   return StyleSheet.create({
     page: { flex: 1, backgroundColor: pageBg },
     container: { flex: 1, backgroundColor: pageBg },
@@ -28,29 +29,34 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       gap: 8,
       backgroundColor: pageBg,
     },
+
     iconBtn: {
       width: 40,
       height: 40,
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     headerTitle: {
       flex: 1,
       color: T.text,
       fontSize: 20,
       fontWeight: '500',
     },
+
     scrollContent: {
       flexGrow: 1,
       paddingHorizontal: 20,
       paddingBottom: 48,
       backgroundColor: pageBg,
     },
+
     divider: {
       height: 1,
       backgroundColor: dividerColor,
       marginHorizontal: 20,
     },
+
     brokerSummaryCard: {
       marginTop: 4,
       marginBottom: 10,
@@ -65,11 +71,13 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       shadowOffset: { width: 0, height: 8 },
       elevation: isDark ? 2 : 1,
     },
+
     brokerSummaryTop: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 12,
     },
+
     brokerLogoMark: {
       width: 48,
       height: 48,
@@ -78,21 +86,25 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       justifyContent: 'center',
       backgroundColor: '#2563EB',
     },
+
     brokerLogoText: {
       color: '#FFFFFF',
       fontSize: 17,
       fontWeight: '700',
       letterSpacing: 0,
     },
+
     brokerLogoImage: {
       width: 36,
       height: 36,
       borderRadius: 8,
     },
+
     brokerSummaryBody: {
       flex: 1,
       minWidth: 0,
     },
+
     brokerKickerRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -100,6 +112,7 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       gap: 8,
       marginBottom: 4,
     },
+
     brokerEyebrow: {
       color: T.textMuted,
       fontSize: 11,
@@ -108,12 +121,14 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       letterSpacing: 0,
       marginBottom: 3,
     },
+
     brokerName: {
       color: T.text,
       fontSize: 17,
       fontWeight: '600',
       letterSpacing: 0,
     },
+
     brokerServerPill: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -128,12 +143,14 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       borderWidth: 1,
       borderColor: dividerColor,
     },
+
     brokerServerLine: {
       color: T.textSub,
       flexShrink: 1,
       fontSize: 12,
       fontWeight: '700',
     },
+
     readyPill: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -143,17 +160,20 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       borderRadius: 13,
       backgroundColor: isDark ? T.upGlow : T.upGlow,
     },
+
     readyDot: {
       width: 7,
       height: 7,
       borderRadius: 4,
       backgroundColor: T.trading.profit,
     },
+
     readyText: {
       color: T.trading.profit,
       fontSize: 12,
       fontWeight: '600',
     },
+
     optionPanel: {
       marginBottom: 12,
       borderRadius: 18,
@@ -167,6 +187,7 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       elevation: isDark ? 2 : 1,
       overflow: 'hidden',
     },
+
     optionCommand: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -175,14 +196,17 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       paddingHorizontal: 14,
       paddingVertical: 12,
     },
+
     optionCommandPressed: {
       backgroundColor: softSurface,
     },
+
     optionDivider: {
       height: 1,
       marginLeft: 64,
       backgroundColor: dividerColor,
     },
+
     optionRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -190,9 +214,11 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       paddingVertical: 14,
       gap: 14,
     },
+
     optionRowDisabled: {
       opacity: 0.55,
     },
+
     optionIcon: {
       width: 36,
       height: 36,
@@ -200,36 +226,44 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     optionIconDemo: {
       backgroundColor: '#2563EB',
     },
+
     // Disabled real account still shows a pale-blue circle in MT5; only the
     // surrounding row opacity is dropped, not the brand color.
     optionIconReal: {
       backgroundColor: '#2563EB',
     },
+
     optionTextWrap: {
       flex: 1,
       minWidth: 0,
     },
+
     optionTitle: {
       color: T.text,
       fontSize: 14,
       fontWeight: '600',
       lineHeight: 18,
     },
+
     optionTitleDisabled: {
       color: T.textMuted,
     },
+
     optionSub: {
       color: T.textSub,
       fontSize: 12,
       lineHeight: 16,
       marginTop: 3,
     },
+
     optionSubDisabled: {
       color: T.textDimmed,
     },
+
     optionModePill: {
       overflow: 'hidden',
       color: '#2563EB',
@@ -240,10 +274,12 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       borderRadius: 12,
       backgroundColor: isDark ? 'rgba(37,99,235,0.16)' : 'rgba(37,99,235,0.10)',
     },
+
     optionModePillDisabled: {
       color: T.textDimmed,
       backgroundColor: isDark ? 'rgba(148,163,184,0.10)' : 'rgba(148,163,184,0.16)',
     },
+
     loginPanel: {
       padding: 16,
       borderRadius: 18,
@@ -256,16 +292,19 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       shadowOffset: { width: 0, height: 10 },
       elevation: isDark ? 3 : 1,
     },
+
     panelHeader: {
       gap: 8,
       marginBottom: 16,
     },
+
     panelTitleTopRow: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: 10,
     },
+
     panelTitleRow: {
       flex: 1,
       minWidth: 0,
@@ -273,6 +312,7 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       alignItems: 'center',
       gap: 10,
     },
+
     panelIconMark: {
       width: 38,
       height: 38,
@@ -281,6 +321,7 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       justifyContent: 'center',
       backgroundColor: isDark ? 'rgba(37,99,235,0.16)' : 'rgba(37,99,235,0.10)',
     },
+
     panelEyebrow: {
       color: T.textMuted,
       fontSize: 11,
@@ -288,6 +329,7 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       textTransform: 'uppercase',
       letterSpacing: 0,
     },
+
     securePill: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -297,15 +339,18 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       borderRadius: 14,
       backgroundColor: isDark ? T.upGlow : T.upGlow,
     },
+
     secureText: {
       color: T.trading.profit,
       fontSize: 12,
       fontWeight: '600',
     },
+
     sectionHeader: {
       alignItems: 'center',
       paddingVertical: 16,
     },
+
     sectionTitle: {
       color: T.text,
       fontSize: 17,
@@ -313,12 +358,15 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       letterSpacing: 0,
       lineHeight: 22,
     },
+
     fieldGroup: {
       gap: 12,
     },
+
     fieldBlock: {
       gap: 7,
     },
+
     inputRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -326,6 +374,7 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       minHeight: 52,
       gap: 12,
     },
+
     inputLabel: {
       color: T.textSub,
       fontSize: 12,
@@ -333,6 +382,7 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       textTransform: 'uppercase',
       letterSpacing: 0,
     },
+
     inputShell: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -344,6 +394,7 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       borderWidth: 1,
       borderColor: dividerColor,
     },
+
     input: {
       flex: 1,
       color: T.text,
@@ -352,6 +403,7 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       paddingVertical: 12,
       backgroundColor: 'transparent',
     },
+
     fieldIconButton: {
       width: 34,
       height: 34,
@@ -359,17 +411,20 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       justifyContent: 'center',
       borderRadius: 17,
     },
+
     serverValue: {
       flex: 1,
       color: T.text,
       fontSize: 15,
       fontWeight: '700',
     },
+
     serverLogoIcon: {
       width: 22,
       height: 22,
       borderRadius: 6,
     },
+
     formMetaRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -378,6 +433,7 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       marginTop: 14,
       marginBottom: 14,
     },
+
     checkboxRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -385,20 +441,24 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       minHeight: 36,
       flexShrink: 1,
     },
+
     checkboxText: {
       color: T.text,
       fontSize: 13,
       fontWeight: '700',
     },
+
     forgotBtn: {
       paddingVertical: 8,
       flexShrink: 0,
     },
+
     forgotText: {
       color: primaryBlue,
       fontSize: 13,
       fontWeight: '600',
     },
+
     loginBtn: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -413,6 +473,7 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       shadowOffset: { width: 0, height: 4 },
       elevation: 6,
     },
+
     loginBtnPressed: { opacity: 0.85 },
     loginBtnText: {
       color: '#FFFFFF',
@@ -420,6 +481,7 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       fontWeight: '700',
       letterSpacing: 0,
     },
+
     modalOverlay: {
       ...StyleSheet.absoluteFillObject,
       backgroundColor: 'rgba(0,0,0,0.6)',
@@ -429,6 +491,7 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       zIndex: 999,
       elevation: 999,
     },
+
     modalCard: {
       width: '85%',
       maxWidth: 340,
@@ -439,6 +502,7 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       borderWidth: 1,
       borderColor: isDark ? T.borderMedium : 'rgba(0,0,0,0.08)',
     },
+
     modalIcon: {
       width: 56,
       height: 56,
@@ -448,18 +512,21 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       justifyContent: 'center',
       marginBottom: 14,
     },
+
     modalTitle: {
       color: T.text,
       fontSize: 18,
       fontWeight: '700',
       marginBottom: 8,
     },
+
     modalMessage: {
       color: T.textSub,
       fontSize: 13,
       textAlign: 'center',
       lineHeight: 18,
     },
+
     // MT5-style "Forgot password?" card — square corners, no icon, left-aligned
     // body copy, single bottom-right Skip link.
     forgotCard: {
@@ -478,23 +545,27 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       shadowOffset: { width: 0, height: 6 },
       elevation: 10,
     },
+
     forgotTitle: {
       color: T.text,
       fontSize: 20,
       fontWeight: '600',
       marginBottom: 14,
     },
+
     forgotBody: {
       color: T.textSub,
       fontSize: 15,
       lineHeight: 22,
       marginBottom: 22,
     },
+
     forgotActions: {
       flexDirection: 'row',
       justifyContent: 'flex-end',
       paddingVertical: 6,
     },
+
     forgotSkip: {
       color: MT5_BLUE,
       fontSize: 15,

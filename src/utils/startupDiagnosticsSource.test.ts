@@ -31,10 +31,13 @@
 
 // "assert" has the check functions. A failed check makes the test fail.
 import assert from 'node:assert/strict';
+
 // readFileSync reads a whole file from disk and gives back its content.
 import { readFileSync } from 'node:fs';
+
 // resolve joins folder and file names into one full path.
 import { resolve } from 'node:path';
+
 // "test" registers one test: a name plus the function that does the checks.
 import test from 'node:test';
 
@@ -53,38 +56,52 @@ test('startup diagnostics expose OTA/build/environment identifiers', () => {
   // ---- Part 1: the startup log must contain every one of these facts -------
   // Which environment the build is for (for example development or production).
   assert.match(source, /environment:/);
+
   // The app version number that the user can see.
   assert.match(source, /appDisplayVersion:/);
+
   // The "runtime version": tells which over-the-air (OTA) updates fit this build.
   assert.match(source, /runtimeVersion:/);
+
   // The update channel this build listens to for OTA updates.
   assert.match(source, /channel:/);
+
   // The web address the app downloads OTA updates from.
   assert.match(source, /updatesUrl:/);
+
   // The id of the OTA update that is running right now.
   assert.match(source, /updateId:/);
+
   // True when the app runs the code shipped inside the install, not a downloaded update.
   assert.match(source, /isEmbeddedLaunch:/);
+
   // The address of the main backend server the app talks to.
   assert.match(source, /apiBaseUrl:/);
+
   // The address of the server that lists the available brokers.
   assert.match(source, /brokerDirectoryBaseUrl:/);
+
   // The id of the exact code version (git commit) this build was made from.
   assert.match(source, /gitCommitSha:/);
+
   // Whether the code had unsaved (uncommitted) changes when the build was made.
   assert.match(source, /gitDirty:/);
 
   // ---- Part 2: app.config.js must really provide those facts ---------------
   // The commit id must come from the resolveGitCommitSha() helper.
   assert.match(appConfig, /gitCommitSha: resolveGitCommitSha\(\)/);
+
   // The commit id is cut to its first 12 characters, so it stays short.
   assert.match(appConfig, /\.slice\(0, 12\)/);
+
   // On the cloud build service (EAS) the build is made from a clean copy of
   // the code, so "dirty" must be reported as 'false' there.
   // [\s\S]* means "any text in between, also across many lines".
   assert.match(appConfig, /if \(process\.env\.EAS_BUILD_GIT_COMMIT_HASH\) \{[\s\S]*return 'false'/);
+
   // The environment name must be read from this setting.
   assert.match(appConfig, /process\.env\.EXPO_PUBLIC_APP_ENV/);
+
   // The backend address must be passed into the app settings.
   assert.match(appConfig, /apiBaseUrl:/);
 

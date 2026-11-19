@@ -40,10 +40,12 @@ export abstract class PluginBase implements ISeriesPrimitive<Time> {
 
 	// Optional: a shape may add this to hear about data changes in the series.
 	protected dataUpdated?(scope: DataChangedScope): void;
+
 	// Asks the chart to redraw. Does nothing while the shape is not attached.
 	protected requestUpdate(): void {
 		if (this._requestUpdate) this._requestUpdate();
 	}
+
 	// The redraw function the chart gives when the shape is attached.
 	private _requestUpdate?: () => void;
 

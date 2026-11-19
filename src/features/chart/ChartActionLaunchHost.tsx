@@ -76,21 +76,27 @@ export function ChartActionLaunchHost() {
   // The router (to go back) and the current route path.
   const router = useRouter();
   const pathname = usePathname();
+
   // useRef = a box that keeps a value between redraws without causing a redraw. This one always
   // holds the latest route path, for use inside callbacks.
   const pathnameRef = useRef(pathname);
+
   // True while a back action is running, so extra back presses are ignored.
   const backInFlightRef = useRef(false);
+
   // A back press that must wait: the user pressed back before the real page's route was open. It
   // is finished as soon as the route path matches.
   const pendingBackRef = useRef<{
     destination: ChartActionLaunchDestination;
     revision: number;
   } | null>(null);
+
   // Timer that clears the "back in progress" flag after a short time.
   const backGuardTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   // The native views of the four layers, so they can be shown or hidden directly.
   const layerRefs = useRef<Partial<Record<ChartActionLaunchDestination, View | null>>>({});
+
   // Which layer is visible on screen right now (null = none). It starts from the controller's
   // state.
   const nativeVisualDestinationRef = useRef<ChartActionLaunchDestination | null>(
@@ -107,13 +113,16 @@ export function ChartActionLaunchHost() {
       destination,
       (layer: View | null) => {
         layerRefs.current[destination] = layer;
+
         // The view was removed; nothing to set.
         if (!layer) {
           return;
         }
+
         // Is this layer the one the controller wants on screen?
         const current = chartActionLaunchController.getSnapshot();
         const visible = current.visible && current.destination === destination;
+
         // Change the native view directly: visible layers take touches and are read by screen
         // readers; hidden layers are see-through, ignore touches and are hidden from screen
         // readers.
@@ -142,6 +151,7 @@ export function ChartActionLaunchHost() {
         style: [styles.layer, visible ? styles.layerVisible : styles.layerHidden],
       });
     }
+
     nativeVisualDestinationRef.current = visualDestination;
   }, []);
 
@@ -151,6 +161,7 @@ export function ChartActionLaunchHost() {
     visualDestination: ChartActionLaunchDestination | null,
   ) => {
     const previousDestination = nativeVisualDestinationRef.current;
+
     // Another layer was visible: hide it.
     if (previousDestination && previousDestination !== visualDestination) {
       layerRefs.current[previousDestination]?.setNativeProps({
@@ -160,6 +171,7 @@ export function ChartActionLaunchHost() {
         style: [styles.layer, styles.layerHidden],
       });
     }
+
     // A layer should be shown: make it visible and touchable.
     if (visualDestination) {
       layerRefs.current[visualDestination]?.setNativeProps({
@@ -169,6 +181,7 @@ export function ChartActionLaunchHost() {
         style: [styles.layer, styles.layerVisible],
       });
     }
+
     nativeVisualDestinationRef.current = visualDestination;
   }, []);
 
@@ -180,13 +193,16 @@ export function ChartActionLaunchHost() {
     let cancelled = false;
     let scheduled = false;
     let cancelDelivery: (() => void) | undefined;
+
     // Called by the controller on every change.
     const notify = () => {
       // Already unsubscribed, or a delivery is already waiting for the next frame.
       if (cancelled || scheduled) {
         return;
       }
+
       scheduled = true;
+
       // After the frame, tell React to read the new state (unless unsubscribed meanwhile).
       const deliver = () => {
         scheduled = false;
@@ -194,10 +210,13 @@ export function ChartActionLaunchHost() {
           listener();
         }
       };
+
       cancelDelivery = scheduleAfterVisualFrame(deliver);
     };
+
     // Start listening. The returned function stops listening and cancels a waiting delivery.
     const unsubscribe = chartActionLaunchController.subscribe(notify);
+
     return () => {
       cancelled = true;
       cancelDelivery?.();
@@ -212,6 +231,7 @@ export function ChartActionLaunchHost() {
     chartActionLaunchController.getSnapshot,
     chartActionLaunchController.getSnapshot,
   );
+
   // Keep the latest route path in the ref on every redraw.
   pathnameRef.current = pathname;
 
@@ -220,6 +240,7 @@ export function ChartActionLaunchHost() {
     if (backGuardTimerRef.current) {
       clearTimeout(backGuardTimerRef.current);
     }
+
     backGuardTimerRef.current = setTimeout(() => {
       backInFlightRef.current = false;
       backGuardTimerRef.current = null;
@@ -233,6 +254,7 @@ export function ChartActionLaunchHost() {
     revision: number,
   ) => {
     const current = chartActionLaunchController.getSnapshot();
+
     // The launch changed or was already hidden meanwhile: forget the back press and allow new
     // ones.
     if (
@@ -266,16 +288,19 @@ export function ChartActionLaunchHost() {
     ) {
       return;
     }
+
     finishCommittedBack(pendingBack.destination, pendingBack.revision);
   }, [finishCommittedBack, pathname]);
 
   // Back action while a cover is shown (back arrow or Android back button).
   const closeLaunch = useCallback(() => {
     const currentSnapshot = chartActionLaunchController.getSnapshot();
+
     // No cover on screen, or a back action is already running: ignore.
     if (!currentSnapshot.visible || backInFlightRef.current) {
       return;
     }
+
     backInFlightRef.current = true;
     const navigationStarted = currentSnapshot.navigationStarted;
 
@@ -296,6 +321,7 @@ export function ChartActionLaunchHost() {
         destination: currentSnapshot.destination,
         revision: currentSnapshot.revision,
       };
+
       return;
     }
 
@@ -307,6 +333,7 @@ export function ChartActionLaunchHost() {
   // "show a layer now" function with the controller.
   useLayoutEffect(() => {
     let firstApplication = true;
+
     return chartActionLaunchController.registerVisualApplier((destination) => {
       // The first call sets all four layers, because their state is not known yet.
       if (firstApplication) {
@@ -314,11 +341,13 @@ export function ChartActionLaunchHost() {
         sweepVisualDestinationNow(destination);
         return;
       }
+
       // A new cover is being shown: forget any old back press and allow back again.
       if (destination) {
         pendingBackRef.current = null;
         backInFlightRef.current = false;
       }
+
       applyVisualDestinationNow(destination);
     });
   }, [applyVisualDestinationNow, sweepVisualDestinationNow]);
@@ -338,12 +367,16 @@ export function ChartActionLaunchHost() {
       if (backInFlightRef.current) {
         return true;
       }
+
       if (!chartActionLaunchController.isVisible()) {
         return false;
       }
+
       closeLaunch();
+
       return true;
     });
+
     return () => subscription.remove();
   }, [closeLaunch]);
 
@@ -358,6 +391,7 @@ export function ChartActionLaunchHost() {
           layer is visible and touchable. */}
       {CHART_ACTION_LAUNCH_DESTINATIONS.map((destination) => {
         const visualActive = nativeVisualDestinationRef.current === destination;
+
         return (
           <View
             key={destination}
@@ -391,16 +425,19 @@ const styles = StyleSheet.create({
     elevation: 49,
     zIndex: 49,
   },
+
   // Each layer fills the whole host.
   layer: {
     ...StyleSheet.absoluteFillObject,
   },
+
   // A hidden layer: fully see-through and at the bottom.
   layerHidden: {
     elevation: 0,
     opacity: 0,
     zIndex: 0,
   },
+
   // A visible layer: fully shown and on top of the other layers.
   layerVisible: {
     elevation: 1,

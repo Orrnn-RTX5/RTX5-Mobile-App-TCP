@@ -69,6 +69,7 @@ const createRuntime = () => {
     postError: (_label: string, error: Error) => { throw error; },
     scheduleTradeLineDragDomRefresh: () => context.refreshOverlayDomLabels(context._overlayPayload),
   };
+
   const functions = [
     'isTradeStopDragKey', 'withDraggedOverlayLinePrice', 'configureTradeStopDragHandle',
     'isPendingOrderDraftLine', 'shouldRenderRightAxisTradePriceBox',
@@ -82,6 +83,7 @@ const createRuntime = () => {
     'refreshOverlayDomLabels', 'repositionTradeOverlayDomNodes',
     'syncOverlayPayloadDragLinePrice', 'updateDraggedOverlayLinePreview',
   ];
+
   vm.createContext(context);
   for (const name of functions) {
     const body = extractFunctionBody(source, name);
@@ -89,6 +91,7 @@ const createRuntime = () => {
     const open = source.indexOf('{', start);
     vm.runInContext(source.slice(start, open + 1) + body + '}', context);
   }
+
   return {
     context,
     nodes: context._overlayDomNodesByKey as Record<string, Element>,
@@ -133,6 +136,7 @@ test('pending Buy Limit and Sell Limit use Buy/Sell colors, with exact guide pri
     side: index ? 'sell' as const : 'buy' as const, volume: 0.003,
     price_open: 100 + index, price_sl: 0, price_tp: 0, status: 'PENDING', comment: '', time_setup: 0, time_done: 0,
   })), colors, '#F23645', scope);
+
   runtime.render(lines);
   for (const [index, line] of lines.entries()) {
     const pendingColor = index ? '#F23645' : '#2962FF';
@@ -154,6 +158,7 @@ test('pending Buy Limit and Sell Limit use Buy/Sell colors, with exact guide pri
     assert.equal(badge.textContent, line.price.toFixed(5));
     label.onclick?.({ preventDefault() {}, stopPropagation() {} });
   }
+
   assert.deepEqual(messages, lines.map(line => ({ ...line.pendingOrderControl, type: 'CHART_PENDING_ORDER_ACTION' })));
   runtime.pan(30);
   for (const line of lines) {
@@ -163,6 +168,7 @@ test('pending Buy Limit and Sell Limit use Buy/Sell colors, with exact guide pri
     assert.equal(runtime.nodes[`line:${line.id}`].style.top, `${y}px`);
     assert.equal(runtime.nodes[`box:${line.id}`].style.top, `${y - 9}px`);
   }
+
   runtime.pan(300);
   assert.equal(runtime.nodes['label:anchored:order-entry-42'].style.visibility, 'hidden');
   runtime.pan(0);
@@ -256,6 +262,7 @@ test('draft axis eligibility excludes unrelated chart overlay IDs', () => {
   for (const id of ['chart-trade-entry-preview', 'chart-trade-stop-limit-preview', 'chart-trade-sl-preview', 'chart-trade-tp-preview', 'order-entry-42']) {
     assert.equal(runtime.context.shouldRenderRightAxisTradePriceBox({ id }), true, id);
   }
+
   for (const line of [null, {}, { id: 'chart-trade-unknown' }, { id: 'indicator-42' }]) {
     assert.equal(runtime.context.shouldRenderRightAxisTradePriceBox(line), false);
   }
@@ -300,6 +307,7 @@ test('pending drag magnifier follows the active entry or stop-limit while keepin
     hideTradeLineMagnifier: () => { magnifier.style.display = 'none'; },
     lastChartBackgroundColor: '#FFFFFF',
   });
+
   for (const line of [entry, stopLimit]) {
     runtime.context.activeTradeLineDrag = { dragKey: line.dragKey, lastPrice: line.price };
     runtime.render([entry, stopLimit]);
@@ -311,6 +319,7 @@ test('pending drag magnifier follows the active entry or stop-limit while keepin
     assert.equal(runtime.nodes[`label:anchored:${line.id}`].style.visibility, 'visible');
     assert.equal(runtime.nodes[`box:${line.id}`].style.visibility, 'visible');
   }
+
   runtime.context.activeTradeLineDrag = { dragKey: positionStop.dragKey, lastPrice: positionStop.price };
   runtime.context._overlayPayload = { priceLines: [entry, stopLimit, positionStop] };
   assert.equal(runtime.context.resolveActiveTradeLineMagnifierLine(), positionStop);

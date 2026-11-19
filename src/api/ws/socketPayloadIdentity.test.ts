@@ -32,10 +32,13 @@ const identity = { brokerId: 'broker-a', accountLogin: '1001', sessionEpoch: 7 }
 test('socket payload identity rejects explicit cross-session values', () => {
   // Another broker on the outer message -> reject.
   assert.equal(payloadMatchesSocketIdentity({ broker_id: 'broker-b' }, identity), false);
+
   // Another account inside the data part -> reject.
   assert.equal(payloadMatchesSocketIdentity({ data: { login: '1002' } }, identity), false);
+
   // An older session inside the payload part -> reject.
   assert.equal(payloadMatchesSocketIdentity({ payload: { session_epoch: 6 } }, identity), false);
+
   // A positions channel of another account -> reject.
   assert.equal(payloadMatchesSocketIdentity({ channel: 'positions.1002' }, identity), false);
 });
@@ -51,8 +54,10 @@ test('socket payload identity accepts matching or protocol-implicit identity', (
     session_epoch: 7,
     channel: 'metrics.1001',
   }, identity), true);
+
   // A candle channel ends with a symbol, not an account -> accept.
   assert.equal(payloadMatchesSocketIdentity({ channel: 'candles.XAUUSD.1m' }, identity), true);
+
   // A price tick channel with no identity fields -> accept.
   assert.equal(payloadMatchesSocketIdentity({ channel: 'ticks.XAUUSD', data: { bid: 1 } }, identity), true);
 });
@@ -63,6 +68,7 @@ test('contract v3 nested trade frames are identity-checked at the row level', ()
   // Two sessions with the same account number but different brokers.
   const trivanta = { brokerId: 'trivanta-markets', accountLogin: '200074', sessionEpoch: 3 } as const;
   const orrnn = { brokerId: 'Orrnn', accountLogin: '200074', sessionEpoch: 3 } as const;
+
   // A "position opened" message whose inner row names the broker trivanta-markets.
   const opened = {
     channel: 'positions.200074',
@@ -75,13 +81,16 @@ test('contract v3 nested trade frames are identity-checked at the row level', ()
 
   // The right broker -> accept.
   assert.equal(payloadMatchesSocketIdentity(opened, trivanta), true);
+
   // The same message for the other broker -> reject.
   assert.equal(payloadMatchesSocketIdentity(opened, orrnn), false);
+
   // The inner row names another account (200075) -> reject.
   assert.equal(payloadMatchesSocketIdentity({
     channel: 'positions.200074',
     data: { type: 'position_opened', data: { ticket: 2002, account_login: 200075 } },
   }, trivanta), false);
+
   // broker_id is compared ignoring case.
   assert.equal(payloadMatchesSocketIdentity({
     channel: 'positions.200074',
@@ -94,6 +103,7 @@ test('contract v3 nested trade frames are identity-checked at the row level', ()
 test('contract v3 metrics and control frames match the captured session', () => {
   // Our side for this test: broker Orrnn, account 200074, session 1.
   const identity = { brokerId: 'Orrnn', accountLogin: '200074', sessionEpoch: 1 } as const;
+
   // Account numbers for our own account -> accept.
   assert.equal(payloadMatchesSocketIdentity({
     channel: 'metrics.200074',
@@ -103,19 +113,24 @@ test('contract v3 metrics and control frames match the captured session', () => 
       data: { login: 200074, balance: 10000, used_margin: 11.37 },
     },
   }, identity), true);
+
   // Account numbers whose inner row names another account (999) -> reject.
   assert.equal(payloadMatchesSocketIdentity({
     channel: 'metrics.200074',
     data: { type: 'metrics_update', data: { login: 999 } },
   }, identity), false);
+
   // A subscribe answer for our account's channel -> accept.
   assert.equal(payloadMatchesSocketIdentity({ type: 'subscribed', channel: 'positions.200074' }, identity), true);
+
   // A subscribe answer for another account's channel -> reject.
   assert.equal(payloadMatchesSocketIdentity({ type: 'subscribed', channel: 'positions.1' }, identity), false);
+
   // A pong (the answer to a ping) has no identity fields -> accept.
   assert.equal(payloadMatchesSocketIdentity({
     request_id: null, action: 'pong', success: true, data: { time: 1790241500123 },
   }, identity), true);
+
   // position_update arrays are not records and do not break the check.
   assert.equal(payloadMatchesSocketIdentity({
     channel: 'positions.200074',

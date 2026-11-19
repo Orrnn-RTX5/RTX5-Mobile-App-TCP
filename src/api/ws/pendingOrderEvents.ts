@@ -69,36 +69,47 @@ export function pendingOrderEventKind(value: string, statusValue?: unknown): Pen
   // Clean the event name: make it lower case and turn every run of
   // underscores or dashes into one dot. Now all spellings look the same.
   const event = value.toLowerCase().replace(/[_-]+/g, '.');
+
   // Test the clean name against the direct form: the word "order", a dot,
   // and then the word that says what happened. The word "pending" and a dot
   // may stand in front. When the name fits, the result keeps that last word.
   const match = /^(?:pending\.)?order\.(placed|modified|cancelled|canceled|triggered|expired|filled)$/.exec(event);
+
   // The name told us directly what happened.
   if (match) {
     // The American spelling with one L becomes our spelling with two L.
     if (match[1] === 'canceled') return 'cancelled';
+
     // Some servers say triggered. For the app this means the same as filled.
     if (match[1] === 'triggered') return 'filled';
+
     // Every other word is already one of our five answers. Return it as it is.
     return match[1] as PendingOrderEventKind;
   }
+
   // The name did not say it directly. Go on only when the name is a general
   // "updated" event, or when the caller gave a status text that we can read.
   if (/^(?:pending\.updated|order\.updated|orders\.updated)$/.test(event) || typeof statusValue === 'string') {
     // Clean the status the same way as the event name. A missing status
     // becomes an empty text, which matches none of the checks below.
     const status = String(statusValue ?? '').trim().toLowerCase().replace(/[_-]+/g, '.');
+
     // Cancelled (both spellings) or deleted: the order was taken away.
     if (status === 'cancelled' || status === 'canceled' || status === 'deleted') return 'cancelled';
+
     // Triggered or filled: the order was executed.
     if (status === 'triggered' || status === 'filled') return 'filled';
+
     // Expired: the time of the order ran out.
     if (status === 'expired') return 'expired';
+
     // Modified: the price, stop loss, take profit or expiry was changed.
     if (status === 'modified') return 'modified';
+
     // Placed or still pending: the order exists and is waiting.
     if (status === 'placed' || status === 'pending') return 'placed';
   }
+
   // Nothing matched. This message is not about a pending order.
   return null;
 }
@@ -116,15 +127,19 @@ export function pendingEventNotification(
 ): string | null {
   // An expired order gets a short fixed text with its ticket number.
   if (kind === 'expired') return `Pending order #${ticket} expired`;
+
   // Everything else that is not a fill gets no notification.
   if (kind !== 'filled') return null;
+
   // From here on the order was filled. Work out the direction to show:
   // read the side (or the order type when there is no side) in upper case.
   // When that text starts with SELL it is a sell. Otherwise it is shown as a buy.
   const side = String(order.side ?? order.type ?? '').toUpperCase().startsWith('SELL') ? 'SELL' : 'BUY';
+
   // Choose the price to show: the real fill price when the server sent one
   // (two possible field names), otherwise the price of the order itself.
   const price = order.fill_price ?? order.price_fill ?? order.price;
+
   // Build the final text: ticket, direction, volume and symbol. A missing
   // volume or symbol is left empty. The price part at the end is added only
   // when a price is known.

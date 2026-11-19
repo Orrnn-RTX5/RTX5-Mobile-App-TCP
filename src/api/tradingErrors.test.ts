@@ -10,6 +10,7 @@
 
 // Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Import the built-in Node test runner.
 import test from 'node:test';
 
@@ -100,6 +101,7 @@ test('classifyTradingError maps required market-order policy codes', () => {
       createTradingApiError(status, { error, message: 'backend detail' }),
       { action: 'place-order' },
     );
+
     assert.equal(feedback.kind, 'backend-rejection');
     assert.match(feedback.message, expected);
   }
@@ -161,6 +163,7 @@ test('retry-after accepts only strict positive integer delta-seconds', () => {
     createTradingApiError(429, { message: 'Too many requests' }, { 'retry-after': '60junk' }),
     { action: 'modify-position' },
   );
+
   assert.equal(feedback.retryAfterSeconds, null);
   assert.doesNotMatch(feedback.message, /60 seconds/);
 });
@@ -209,12 +212,14 @@ test('every contract v3 section 6.1 error code has a mapped user message', () =>
     [503, 'COMMAND_ROUTING_UNAVAILABLE'], [503, 'COMMAND_COMMIT_UNCERTAIN'], [503, 'ENGINE_CLOSE_UNAVAILABLE'],
     [503, 'TRIGGER_CAPTURE_UNAVAILABLE'], [503, 'EXACT_CALCULATION_UNAVAILABLE'], [503, 'MARKET_SCHEDULE_UNAVAILABLE'],
   ];
+
   const rawMessage = 'raw-server-text-should-not-be-the-copy';
   for (const [status, code] of codes) {
     const feedback = classifyTradingError(
       createTradingApiError(status, { error: code, message: rawMessage }),
       { action: 'place-order', brokerId: 'trivanta-markets' },
     );
+
     assert.notEqual(feedback.message, rawMessage, `${code} must have mapped copy`);
     assert.ok(feedback.message.length > 10, code);
   }
@@ -226,6 +231,7 @@ test('contract v3 special cases: read-only, engine close outage, market closed, 
     createTradingApiError(403, { error: 'INVESTOR_READ_ONLY', message: 'read only' }),
     { action: 'close-position', brokerId: 'Orrnn' },
   );
+
   assert.equal(readOnly.title, 'Read-Only Account');
   assert.match(readOnly.message, /read-only/i);
 
@@ -233,6 +239,7 @@ test('contract v3 special cases: read-only, engine close outage, market closed, 
     createTradingApiError(503, { error: 'ENGINE_CLOSE_UNAVAILABLE', message: 'x' }),
     { action: 'close-position', brokerId: 'Orrnn' },
   );
+
   assert.equal(engine.message, 'Closing is temporarily unavailable, please contact support.');
   assert.equal(engine.kind, 'backend-rejection');
 
@@ -240,6 +247,7 @@ test('contract v3 special cases: read-only, engine close outage, market closed, 
     createTradingApiError(409, { error: 'MARKET_CLOSED', message: 'x' }),
     { action: 'place-order', brokerId: 'Orrnn' },
   );
+
   assert.equal(closed.title, 'Market Closed');
 
   for (const code of ['ORDER_RATE_LIMITED', 'TOO_MANY_ORDERS']) {
@@ -247,6 +255,7 @@ test('contract v3 special cases: read-only, engine close outage, market closed, 
       createTradingApiError(429, { error: code, message: 'slow down' }),
       { action: 'place-order', brokerId: 'Orrnn' },
     );
+
     assert.equal(limited.kind, 'rate-limit');
     assert.equal(limited.retryAfterSeconds, 2, `${code} has no Retry-After; wait 2 s`);
     assert.match(limited.message, /2 seconds/);
@@ -256,6 +265,7 @@ test('contract v3 special cases: read-only, engine close outage, market closed, 
     createTradingApiError(429, { error: 'RATE_LIMITED', message: 'slow' }, { 'retry-after': '60' }),
     { action: 'place-order', brokerId: 'Orrnn' },
   );
+
   assert.equal(generic.retryAfterSeconds, 60);
 });
 
@@ -265,6 +275,7 @@ test('404 Account not found on POST /orders means the account does not match', (
     createTradingApiError(404, { error: 'NOT_FOUND', message: 'Account not found' }),
     { action: 'place-order', brokerId: 'trivanta-markets' },
   );
+
   assert.equal(feedback.title, 'Account Mismatch');
   assert.match(feedback.message, /does not match/);
 });
@@ -275,11 +286,13 @@ test('unknown gateway codes show the server message', () => {
     createTradingApiError(409, { error: 'SOME_FUTURE_CODE', message: 'Future rule blocked this order.' }),
     { action: 'place-order', brokerId: 'Orrnn' },
   );
+
   assert.equal(rejection.message, 'Future rule blocked this order.');
 
   const outage = classifyTradingError(
     createTradingApiError(503, { error: 'SOME_FUTURE_OUTAGE', message: 'Upstream maintenance until 10:00.' }),
     { action: 'close-position', brokerId: 'Orrnn' },
   );
+
   assert.equal(outage.message, 'Upstream maintenance until 10:00.');
 });

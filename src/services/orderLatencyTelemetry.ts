@@ -24,11 +24,13 @@
 
 // Active broker session reader used when no explicit session scope input is passed.
 import { captureActiveBrokerSession } from '../state/activeBrokerSession';
+
 // Helpers that build the canonical Journal session scope key and normalize API base URLs.
 import {
   buildJournalSessionScopeKey,
   journalServerUrlFromApiBase,
 } from '../state/journalSessionScope';
+
 // Core order-latency sample store functions, constants, and types.
 import {
   ORDER_LATENCY_BUFFER_LIMIT,
@@ -42,6 +44,7 @@ import {
   type OrderLatencySampleInput,
   type OrderTerminalStatus,
 } from '../state/orderLatencyTelemetry';
+
 // Journal screen model builders, mergers, latency selectors, and display formatter.
 import {
   formatLatency,
@@ -88,19 +91,23 @@ export const normalizeOrderLatencySessionScope = (
 ): string => {
   // Normalize `brokerId` to a trimmed lowercase string.
   const broker = String(input.brokerId ?? '').trim().toLowerCase();
+
   // Normalize `serverUrl` to its canonical origin/base and lowercase it.
   const server = journalServerUrlFromApiBase(String(input.serverUrl ?? ''))
     .trim()
     .toLowerCase();
+
   // Convert `accountId` to a trimmed string (or `''` when null/undefined).
   const account =
     input.accountId === null || input.accountId === undefined
       ? ''
       : String(input.accountId).trim();
+
   // Return the anonymous scope sentinel when all three identifiers are empty.
   if (!account && !broker && !server) {
     return 'anonymous|||';
   }
+
   // Return the composite authenticated scope key.
   return `authenticated|${account}|${broker}|${server}`;
 };
@@ -113,6 +120,7 @@ export const getOrderLatencySessionScope = (
   if (input && (input.brokerId || input.serverUrl || input.accountId !== undefined)) {
     return normalizeOrderLatencySessionScope(input);
   }
+
   // Otherwise derive the scope key from the active broker session (`'anonymous|||'` when logged out).
   const active = captureActiveBrokerSession();
   return buildJournalSessionScopeKey(active?.session ?? null);

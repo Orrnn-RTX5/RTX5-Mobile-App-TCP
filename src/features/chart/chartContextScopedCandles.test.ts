@@ -67,6 +67,7 @@ test('current canonical candles always supersede a retained snapshot', () => {
     close: 0.57321,
     volume: 2,
   };
+
   const candles = resolveContextScopedChartCandles(
     'broker-a:account-1:AUDCHF:M1',
     [audTail],

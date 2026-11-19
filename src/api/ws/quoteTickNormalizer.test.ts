@@ -166,6 +166,7 @@ test('normalizeQuoteTickPayload accepts explicit millisecond timestamp fields', 
   // The millisecond field was chosen.
   assert.equal(result.update.symbol, 'EURUSD');
   assert.equal(result.update.timestamp, 1780000000123);
+
   // Decimal sequence strings are parsed to numbers for the ordering gate.
   assert.equal(result.update.sequence, 100);
   assert.equal(result.update.tickId, 'example');
@@ -186,6 +187,7 @@ test('normalizeQuoteTickPayload can update bid ask UI store while flagging missi
 
   assert.equal(result.update.bid, 85000);
   assert.equal(result.update.ask, 85025);
+
   // No time, and the source says it is missing.
   assert.equal(result.update.timestamp, null);
   assert.equal(result.update.timestampSource, 'missing');
@@ -209,6 +211,7 @@ test('normalizeQuoteTickPayload uses receive-time fallback when socket feed omit
 
   assert.equal(result.update.bid, 85000);
   assert.equal(result.update.ask, 85025);
+
   // The receive time is used, and the source says so.
   assert.equal(result.update.timestamp, 1713705123456);
   assert.equal(result.update.timestampSource, 'received_at');
@@ -247,6 +250,7 @@ test('normalizeQuoteTickPayload maps verified live feed session fields', () => {
   assert.equal(result.update.rawSymbol, 'EURUSD');
   assert.equal(result.update.bid, 1.17121);
   assert.equal(result.update.ask, 1.17141);
+
   // Daily facts, source details, yes/no flags and age.
   assert.equal(result.update.dailyOpen, 1.17223);
   assert.equal(result.update.previousClose, 1.17204);
@@ -256,9 +260,11 @@ test('normalizeQuoteTickPayload maps verified live feed session fields', () => {
   assert.equal(result.update.degraded, false);
   assert.equal(result.update.tradable, true);
   assert.equal(result.update.ageMs, 12);
+
   // High and low come from the session object (the bid values).
   assert.equal(result.update.high, 1.17269);
   assert.equal(result.update.low, 1.16773);
+
   // The time stays in seconds here; another helper converts it later.
   assert.equal(result.update.timestamp, 1777409940);
 });
@@ -309,6 +315,7 @@ test('normalizeQuoteTickPayload accepts only non-negative backend volume', () =>
     ask: 1.17141,
     tick_volume: '0',
   });
+
   // A negative volume.
   const rejected = normalizeQuoteTickPayload({
     symbol: 'EURUSD',

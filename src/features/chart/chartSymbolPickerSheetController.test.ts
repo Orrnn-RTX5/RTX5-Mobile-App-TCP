@@ -43,6 +43,7 @@ test.afterEach(() => {
 test('a first tap before preload opens synchronously through React visibility', () => {
   const config = createConfig('chart.symbolPicker:first-tap');
   const revisions: number[] = [];
+
   // Record the revision number at each published change.
   const unsubscribe = subscribeChartSymbolPickerSheet(() => {
     revisions.push(getChartSymbolPickerSheetSnapshot().revision);
@@ -56,6 +57,7 @@ test('a first tap before preload opens synchronously through React visibility', 
     revision: 1,
     visible: true,
   });
+
   assert.equal(isChartSymbolPickerSheetActive(), true);
   assert.deepEqual(revisions, [1]);
 
@@ -67,6 +69,7 @@ test('a first tap before preload opens synchronously through React visibility', 
     revision: 2,
     visible: false,
   });
+
   assert.deepEqual(revisions, [1, 2]);
   unsubscribe();
 });
@@ -94,6 +97,7 @@ test('twenty reopen cycles replace the hidden native host after every close', ()
       revision: revisionBeforeOpen + 1,
       visible: true,
     });
+
     assert.equal(isChartSymbolPickerSheetActive(), true);
 
     assert.equal(hideChartSymbolPickerSheet(), true);
@@ -103,6 +107,7 @@ test('twenty reopen cycles replace the hidden native host after every close', ()
       revision: revisionBeforeOpen + 2,
       visible: false,
     });
+
     assert.equal(isChartSymbolPickerSheetActive(), false);
   }
 });
@@ -194,6 +199,7 @@ test('dispose and test reset clear visible and deferred controller state', () =>
   preloadChartSymbolPickerSheet(firstConfig);
   assert.equal(showChartSymbolPickerSheet(firstConfig), true);
   preloadChartSymbolPickerSheet(deferredConfig);
+
   // After dispose: no config, hidden, first host, and the revision kept counting.
   disposeChartSymbolPickerSheet();
 
@@ -203,6 +209,7 @@ test('dispose and test reset clear visible and deferred controller state', () =>
     revision: 3,
     visible: false,
   });
+
   assert.equal(isChartSymbolPickerSheetActive(), false);
 
   // After the test reset: everything back to zero, and a hide does nothing. Six changes were
@@ -217,6 +224,7 @@ test('dispose and test reset clear visible and deferred controller state', () =>
     revision: 0,
     visible: false,
   });
+
   assert.equal(isChartSymbolPickerSheetActive(), false);
   assert.equal(hideChartSymbolPickerSheet(), false);
   assert.equal(notifications, 6);

@@ -20,20 +20,28 @@
 type RecoveryOptions<Identity> = {
   // Captures the currently signed-in session identity (`undefined` when logged out).
   captureIdentity: () => Identity | undefined;
+
   // Returns `true` if `identity` still matches the active broker session.
   isCurrent: (identity: Identity) => boolean;
+
   // Returns `true` while the app is in the active foreground state.
   isForeground: () => boolean;
+
   // Validates or refreshes the session's access token; returns the valid token string or `null`/`undefined`.
   validate: () => Promise<string | null | undefined>;
+
   // Resumes suspended WebSocket connections once token validation succeeds.
   resume: () => void;
+
   // Reloads session-scoped bootstrap/query data for `identity`.
   refresh: (identity: Identity) => Promise<unknown>;
+
   // Error reporter invoked when validation or refresh fails while still current.
   onError: (error: unknown) => void;
+
   // Optional timer scheduler (defaults to `setTimeout`).
   schedule?: (callback: () => void, delay: number) => ReturnType<typeof setTimeout>;
+
   // Optional timer canceller (defaults to `clearTimeout`).
   cancel?: (timer: ReturnType<typeof setTimeout>) => void;
 };
@@ -44,16 +52,22 @@ export function createForegroundSessionRecovery<Identity>(options: RecoveryOptio
   const schedule = options.schedule ?? ((callback: () => void, delay: number) =>
     setTimeout(callback, delay) as ReturnType<typeof setTimeout>);
   const cancel = options.cancel ?? clearTimeout;
+
   // Handle to any currently scheduled backoff retry timer.
   let timer: ReturnType<typeof setTimeout> | undefined;
+
   // Monotonic generation counter incremented on every `suspend()` call to fence in-flight work.
   let generation = 0;
+
   // Generation number of the currently running validation attempt (`undefined` when idle).
   let inFlight: number | undefined;
+
   // Whether foreground recovery is still needed (`true` initially and after every `suspend()`).
   let pending = true;
+
   // Whether `dispose()` has been called to permanently shut down this recovery instance.
   let disposed = false;
+
   // Consecutive failure count used to compute exponential backoff delays.
   let failures = 0;
 
@@ -62,6 +76,7 @@ export function createForegroundSessionRecovery<Identity>(options: RecoveryOptio
     if (timer !== undefined) cancel(timer);
     timer = undefined;
   };
+
   // Marks the app as suspended: advances `generation`, resets `pending = true` and `failures = 0`, and cancels retries.
   const suspend = () => {
     generation += 1;
@@ -70,38 +85,49 @@ export function createForegroundSessionRecovery<Identity>(options: RecoveryOptio
     failures = 0;
     clearRetry();
   };
+
   // Starts a foreground recovery attempt if needed, not already in flight, and currently in the foreground.
   const request = () => {
     // Do nothing if disposed, already recovered (`!pending`), already running (`inFlight !== undefined`), or backgrounded.
     if (disposed || !pending || inFlight !== undefined || !options.isForeground()) return;
+
     // Capture the active session identity; do nothing when logged out.
     const identity = options.captureIdentity();
     if (!identity) return;
+
     // Clear any pending backoff timer since we are starting an immediate attempt now.
     clearRetry();
+
     // Lock `inFlight` to the current `generation`.
     const attempt = generation;
     inFlight = attempt;
+
     // Helper: returns `true` only if this attempt is still active, foregrounded, and owned by `identity`.
     const current = () => !disposed && generation === attempt
       && options.isForeground() && options.isCurrent(identity);
+
     // Step 1: Validate the session access token.
     void Promise.resolve().then(() => current() ? options.validate() : undefined).then((token) => {
       // Ignore the result if the app suspended, switched accounts, or disposed while `validate()` ran.
       if (!current()) return;
+
       // Treat a missing token as a validation failure so `catch` schedules a backoff retry.
       if (!token) throw new Error('Session validation did not return an access token');
+
       // Step 2: Token is valid — resume live WebSockets, mark recovery complete (`pending = false`), and reset `failures`.
       options.resume();
       pending = false;
       failures = 0;
+
       // Step 3: Refresh session-scoped data for `identity`.
       return options.refresh(identity);
     }).catch((error) => {
       // Ignore errors from superseded or backgrounded attempts.
       if (!current()) return;
+
       // Report the error to the caller's handler.
       options.onError(error);
+
       // If recovery is still pending (`validate()` failed before `resume()`), schedule an exponential backoff retry (max 30 s).
       if (pending) {
         const delay = Math.min(1_000 * 2 ** Math.min(failures++, 5), 30_000);

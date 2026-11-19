@@ -55,6 +55,7 @@ test('loginAPI sends numeric demo login to the exact demobackend V2 route', asyn
   globalThis.fetch = (async (input, init) => {
     capturedUrl = String(input);
     capturedBody = JSON.parse(String(init?.body ?? '{}'));
+
     return new Response(JSON.stringify({
       access_token: 'access',
       refresh_token: 'refresh',
@@ -80,6 +81,7 @@ test('loginAPI sends numeric demo login to the exact demobackend V2 route', asyn
     password: 'secret',
     broker_id: 'orrnn-demo',
   });
+
   assert.equal(Object.prototype.hasOwnProperty.call(capturedBody, 'username'), false);
 });
 
@@ -100,10 +102,12 @@ test('loginAPI surfaces caller cancellation separately from its timeout', async 
         error.name = 'AbortError';
         reject(error);
       };
+
       if (init?.signal?.aborted) {
         rejectAbort();
         return;
       }
+
       init?.signal?.addEventListener('abort', rejectAbort, { once: true });
     })) as typeof fetch;
 
@@ -113,6 +117,7 @@ test('loginAPI surfaces caller cancellation separately from its timeout', async 
       { username: '1001', password: 'secret', broker_id: 'broker-a' },
       { serverUrl: 'https://services.broker-a.example/api/v2', signal: controller.signal },
     );
+
     controller.abort();
 
     await assert.rejects(request, isLoginRequestAbortedError);
@@ -140,6 +145,7 @@ test('gateway errors show the message and keep the {"error":"<CODE>"} code', asy
         assert.equal(authError.message, "Broker 'TRIVANTA-MARKETS' not found");
         assert.equal(authError.code, 'INVALID_BROKER');
         assert.equal(authError.statusCode, 401);
+
         return true;
       },
     );
@@ -154,6 +160,7 @@ test('backend error parsing prefers message, falls back to the code, keeps the c
     extractBackendErrorMessage({ error: 'RATE_LIMITED', message: 'Too many requests' }, 'x'),
     'Too many requests',
   );
+
   assert.equal(extractBackendErrorMessage({ error: 'UNAUTHORIZED' }, 'x'), 'UNAUTHORIZED');
   assert.equal(extractBackendErrorMessage({}, 'Login failed'), 'Login failed');
   assert.equal(extractBackendErrorCode({ error: 'ACCOUNT_DISABLED', message: 'm' }), 'ACCOUNT_DISABLED');
@@ -192,5 +199,6 @@ test('login screens send the exact directory broker_id and never resolve a feed 
     assert.match(source, /enrichSignedInAccountProfile\(\{/);
     assert.doesNotMatch(source, /feedToken|feed_token|feedAuthContext|resolveSessionFeedAuth/);
   }
+
   assert.doesNotMatch(readSource('src/api/auth.ts'), /X-Broker-ID/i);
 });

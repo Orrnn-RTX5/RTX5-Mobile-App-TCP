@@ -13,10 +13,13 @@
 
 // Import strict assertion library from Node
 import assert from 'node:assert/strict';
+
 // Import filesystem helpers to inspect project source files
 import { existsSync, readFileSync } from 'node:fs';
+
 // Import path resolver from Node
 import { resolve } from 'node:path';
+
 // Import Node's built-in test runner
 import test from 'node:test';
 
@@ -67,6 +70,7 @@ test('the quote feed URL is the plain feedWsBase: no token, no env lookup', () =
     brokerApi.indexOf('async getQuoteWebSocketUrl()'),
     brokerApi.indexOf('private async executeRequest('),
   );
+
   assert.match(quoteUrlBody, /return capture\.session\.feedWsBase;/);
   assert.doesNotMatch(quoteUrlBody, /token|feedAuth|process\.env/i);
 });
@@ -85,6 +89,7 @@ test('login, account switch, broker detail and registration never touch a feed t
   ]) {
     assert.doesNotMatch(source(path), FEED_TOKEN_PATTERN, path);
   }
+
   // authSession and the session store no longer carry any feed-auth member.
   for (const path of ['src/api/authSession.ts', 'src/state/activeBrokerSession.ts']) {
     assert.doesNotMatch(source(path), /feedToken|feedAuthContext|FeedAuthContext|FEED_AUTH_NONE/, path);

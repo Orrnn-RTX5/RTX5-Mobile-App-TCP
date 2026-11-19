@@ -67,8 +67,10 @@ export function ChartFixedHorizontalGridOverlay({
     // themselves).
     return Array.from({ length: safeCount }, (_, index) => {
       const progress = (index + 1) / (safeCount + 1);
+
       // Round to half a point so thin lines look sharp on the screen.
       const y = Math.round((plotArea.top + plotArea.height * progress) * 2) / 2;
+
       return {
         key: `fixed-grid-horizontal-${index}`,
         y,

@@ -55,6 +55,7 @@ export function shouldRequestTradingAuth(
 
   const accountId = cleanString(state.accountId);
   const brokerId = cleanString(state.selectedBrokerId);
+
   return !(
     brokerId.length > 0
     && accountId.length > 0
@@ -75,9 +76,11 @@ function sanitizeTradeAuthIntent(intent: TradeAuthIntent): TradeAuthIntent {
   const origin = intent.origin === 'quotes' || intent.origin === 'chart' || intent.origin === 'trade'
     ? intent.origin
     : undefined;
+
   const action = intent.action === 'close' || intent.action === 'modify'
     ? intent.action
     : undefined;
+
   const bulkMode = intent.bulkMode === 'all'
     || intent.bulkMode === 'profitable'
     || intent.bulkMode === 'losing'
@@ -98,15 +101,18 @@ function sanitizeTradeAuthIntent(intent: TradeAuthIntent): TradeAuthIntent {
 }
 
 const runtimeGlobal = globalThis as TradeAuthGateGlobal;
+
 const tradeAuthGateRuntime = runtimeGlobal.__rtx5TradeAuthGateRuntime ?? {
   pendingIntent: null,
 };
+
 runtimeGlobal.__rtx5TradeAuthGateRuntime = tradeAuthGateRuntime;
 
 export function savePendingTradeAuthIntent(intent: TradeAuthIntent): TradeAuthIntent {
   if (tradeAuthGateRuntime.pendingIntent) return tradeAuthGateRuntime.pendingIntent;
   const sanitizedIntent = sanitizeTradeAuthIntent(intent);
   tradeAuthGateRuntime.pendingIntent = sanitizedIntent;
+
   return sanitizedIntent;
 }
 

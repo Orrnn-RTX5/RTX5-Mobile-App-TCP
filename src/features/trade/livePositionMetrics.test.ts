@@ -187,6 +187,7 @@ test('crypto positions ignore an implausible backend contractSize on the quote',
     ask: 64353.37,
     contractSize: 100,
   });
+
   // (64338.37 - 64010.02) * 0.01 lots * 1 coin = +3.2835
   assert.equal(Number(inflated.toFixed(4)), 3.2835);
 
@@ -195,5 +196,6 @@ test('crypto positions ignore an implausible backend contractSize on the quote',
     { ...position, id: '2167773' },
     { bid: 64338.37, ask: 64353.37, contractSize: 0.1 },
   );
+
   assert.equal(Number(subUnit.toFixed(5)), 0.32835);
 });

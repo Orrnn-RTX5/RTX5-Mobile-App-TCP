@@ -54,8 +54,10 @@ type QuoteInfoLaunchHostGlobal = typeof globalThis & {
 // Create the shared value once (starting at 0 = nothing shown) and keep it on the global object,
 // so a development hot reload reuses the same value instead of making a new one.
 const hostGlobal = globalThis as QuoteInfoLaunchHostGlobal;
+
 const quoteInfoLaunchDestination =
   hostGlobal.__rtx5QuoteInfoLaunchDestination ?? makeMutable(0);
+
 hostGlobal.__rtx5QuoteInfoLaunchDestination = quoteInfoLaunchDestination;
 
 // Turns a destination into the number stored in the shared value: Properties = 1, Market
@@ -82,12 +84,14 @@ function writeQuoteInfoLaunchDestinationNow(
       'worklet';
       quoteInfoLaunchDestination.value = value;
     })(nextValue);
+
   // If writing on the UI thread directly is not possible, log it in development and set the value
   // the normal way (it then arrives a little later).
   } catch (error) {
     if (typeof __DEV__ !== 'undefined' && __DEV__) {
       console.log('[QuoteInfoLaunch] sync UI write unavailable, using async fallback:', error);
     }
+
     quoteInfoLaunchDestination.value = nextValue;
   }
 }
@@ -105,11 +109,14 @@ function writeQuoteInfoLaunchDestinationNow(
 export function QuoteInfoLaunchHost() {
   // The navigation object, used to go back.
   const router = useRouter();
+
   // True while a Back is being handled, so a second fast tap is ignored. useRef = a box that keeps
   // a value between redraws without causing a redraw.
   const backInFlightRef = useRef(false);
+
   // Timer that clears the "Back in progress" flag after a short time.
   const backGuardTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   // The launch controller's current state (phase, destination, symbol, visible).
   // useSyncExternalStore = reads a value kept outside React and redraws when it changes.
   const snapshot = useSyncExternalStore(
@@ -125,30 +132,36 @@ export function QuoteInfoLaunchHost() {
   // (tabs-level hosts sat under /quotes/* and could not cover on Back).
   const hostAnimatedStyle = useAnimatedStyle(() => {
     const visible = quoteInfoLaunchDestination.value !== 0;
+
     return {
       elevation: visible ? 48 : 0,
       opacity: visible ? 1 : 0,
       zIndex: visible ? 48 : 0,
     };
   });
+
   // The outer layer only catches touches while a shell is shown, so the hidden host never blocks
   // taps on the screens below.
   const hostAnimatedProps = useAnimatedProps<ViewProps>(() => ({
     pointerEvents: quoteInfoLaunchDestination.value !== 0 ? 'auto' : 'none',
   }));
+
   // The Properties layer is visible, on top and touchable only when the value is 1.
   const propertiesAnimatedStyle = useAnimatedStyle(() => ({
     opacity: quoteInfoLaunchDestination.value === 1 ? 1 : 0,
     zIndex: quoteInfoLaunchDestination.value === 1 ? 1 : 0,
   }));
+
   const propertiesAnimatedProps = useAnimatedProps<ViewProps>(() => ({
     pointerEvents: quoteInfoLaunchDestination.value === 1 ? 'auto' : 'none',
   }));
+
   // The Market Statistics layer is visible, on top and touchable only when the value is 2.
   const statisticsAnimatedStyle = useAnimatedStyle(() => ({
     opacity: quoteInfoLaunchDestination.value === 2 ? 1 : 0,
     zIndex: quoteInfoLaunchDestination.value === 2 ? 1 : 0,
   }));
+
   const statisticsAnimatedProps = useAnimatedProps<ViewProps>(() => ({
     pointerEvents: quoteInfoLaunchDestination.value === 2 ? 'auto' : 'none',
   }));
@@ -165,6 +178,7 @@ export function QuoteInfoLaunchHost() {
           safeRouterBack(router, '/(tabs)/quotes');
           return;
         }
+
       // Navigation is not available (for example during teardown): give up quietly.
       } catch {
         return;
@@ -175,6 +189,7 @@ export function QuoteInfoLaunchHost() {
       if (attempt > 4) {
         return;
       }
+
       // Try again on the next frame (or after 16 ms when frames are not available).
       if (typeof globalThis.requestAnimationFrame === 'function') {
         globalThis.requestAnimationFrame(tryPop);
@@ -190,6 +205,7 @@ export function QuoteInfoLaunchHost() {
   // opened behind it, remove it from the stack after one painted frame.
   const closeLaunch = useCallback(() => {
     const currentSnapshot = quoteInfoLaunchController.getSnapshot();
+
     // No shell on screen, or a Back is already running: do nothing.
     if (!currentSnapshot.visible || backInFlightRef.current) {
       return;
@@ -207,6 +223,7 @@ export function QuoteInfoLaunchHost() {
     if (backGuardTimerRef.current) {
       clearTimeout(backGuardTimerRef.current);
     }
+
     backGuardTimerRef.current = setTimeout(() => {
       backInFlightRef.current = false;
       backGuardTimerRef.current = null;
@@ -248,14 +265,18 @@ export function QuoteInfoLaunchHost() {
       if (backInFlightRef.current) {
         return true;
       }
+
       // No shell on screen: let the app handle Back normally.
       if (!quoteInfoLaunchController.isVisible()) {
         return false;
       }
+
       // Shell on screen: close it and tell Android the press was handled.
       closeLaunch();
+
       return true;
     });
+
     return () => subscription.remove();
   }, [closeLaunch]);
 
@@ -270,11 +291,13 @@ export function QuoteInfoLaunchHost() {
   return (
     <Animated.View
       animatedProps={hostAnimatedProps}
+
       // React-side copies of the visibility: touches and screen readers are only allowed while a
       // shell is shown.
       pointerEvents={snapshot.visible ? 'auto' : 'none'}
       accessibilityElementsHidden={!snapshot.visible}
       importantForAccessibility={snapshot.visible ? 'auto' : 'no-hide-descendants'}
+
       // Full-screen position, the UI-thread show/hide style, and a higher level while visible.
       style={[
         styles.hostRoot,
@@ -330,16 +353,19 @@ const styles = StyleSheet.create({
   // but below the action sheet and the register launch host.
   hostRoot: {
     ...StyleSheet.absoluteFillObject,
+
     // Root sibling of Stack — above route screens, below ActionSheet (9999)
     // and RegisterLaunchHost (50).
     elevation: 47,
     zIndex: 47,
   },
+
   // A slightly higher stacking level while a shell is visible.
   hostVisible: {
     elevation: 49,
     zIndex: 49,
   },
+
   // Each shell layer fills the whole host.
   layer: {
     ...StyleSheet.absoluteFillObject,

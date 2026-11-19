@@ -44,6 +44,7 @@ export type ChartTradeQuoteAvailabilityInput = Readonly<{
 const toReportedAgeMs = (quote: ExecutableQuoteInput): number => {
   const ageMs = Number(quote.ageMs);
   const ageSec = Number(quote.ageSec);
+
   return Math.max(
     Number.isFinite(ageMs) && ageMs > 0 ? ageMs : 0,
     Number.isFinite(ageSec) && ageSec > 0 ? ageSec * 1_000 : 0,
@@ -71,6 +72,7 @@ export function resolveChartTradeQuoteAvailability({
   const availability = isPublicDemoTradePrompt
     ? resolveQuoteActionAvailability(quote, now)
     : resolveSessionQuoteActionAvailability(quote, now);
+
   // The basic check already failed, or there is no price: return its answer as it is.
   if (!availability.allowed || !quote) {
     return availability;
@@ -80,6 +82,7 @@ export function resolveChartTradeQuoteAvailability({
   if (quote.stale === true || toReportedAgeMs(quote) > MARKET_QUOTE_STALE_AFTER_MS) {
     return { allowed: false, reason: 'stale_quote' };
   }
+
   // The server says the price feed is unreliable: block trading.
   if (quote.degraded === true) {
     return { allowed: false, reason: 'degraded_quote' };
@@ -97,6 +100,7 @@ export function resolveChartTradeQuoteAvailability({
  */
 export function resolveChartTradeActionDisabled({
   isCurrentChartSymbol,
+
   // Not used any more; kept so existing callers can pass the same input.
   // Retained for callers using the existing availability input shape.
   oneClickAccepted: _oneClickAccepted,

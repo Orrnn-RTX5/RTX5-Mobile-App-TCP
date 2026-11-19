@@ -27,6 +27,7 @@ export type BulkCloseResult =
 export type BulkCloseSummary = Readonly<{
   results: readonly BulkCloseResult[];
   failed: number;
+
   /** The error that stopped the batch, if any. */
   stopError: unknown | null;
 }>;
@@ -35,6 +36,7 @@ const shouldStopBulkClose = (error: unknown): boolean => {
   if (BULK_CLOSE_STOP_CODES.has(getTradingErrorCode(error) ?? '')) return true;
   if (error instanceof Error && error.name === 'StaleBrokerSessionError') return true;
   const feedback = classifyTradingError(error, { action: 'close-position' });
+
   return feedback.kind === 'session-expired'
     || feedback.kind === 'rate-limit'
     || feedback.kind === 'backend-unavailable'
@@ -77,6 +79,7 @@ export const runBulkClose = async <T>(
       for (let skippedIndex = index + 1; skippedIndex < items.length; skippedIndex += 1) {
         results.push({ status: 'rejected', reason: stopError, skipped: true });
       }
+
       break;
     }
   }

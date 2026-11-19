@@ -19,18 +19,25 @@
 export type TradeFeedbackPresentationInput = {
   // Whether the trade feedback UI is currently visible.
   visible: boolean;
+
   // High-level outcome category (`'success'` or `'error'`).
   type: 'success' | 'error';
+
   // Explicit flag indicating whether the broker returned complete execution evidence (ticket + fill price).
   executionConfirmed?: boolean;
+
   // Order direction (`'buy'` or `'sell'`).
   side?: 'buy' | 'sell';
+
   // Instrument symbol (e.g. `'XAUUSD'` or `'EUR/USD'`).
   symbol?: string;
+
   // Broker-assigned position/order ticket ID string.
   ticket?: string;
+
   // Broker-confirmed execution fill price.
   price?: number;
+
   // Executed lot volume (e.g. `0.01`).
   volume?: number;
 };
@@ -39,14 +46,19 @@ export type TradeFeedbackPresentationInput = {
 export type ConfirmedTradeReceipt = {
   // Sanitized uppercase symbol without slashes (e.g. `'EURUSD'`).
   symbol: string;
+
   // Validated trade side (`'buy'` or `'sell'`).
   side: 'buy' | 'sell';
+
   // Uppercase badge label (`'BUY'` or `'SELL'`).
   sideLabel: 'BUY' | 'SELL';
+
   // Mixed-case screen-reader label (`'Buy'` or `'Sell'`).
   sideAccessibilityLabel: 'Buy' | 'Sell';
+
   // Lot volume formatted to 2 decimal places (e.g. `'0.01'`).
   volumeLabel: string;
+
   // Action button label (`'Done'`).
   doneLabel: 'Done';
 };
@@ -69,6 +81,7 @@ export function resolveConfirmedTradeReceipt(
   const ticket = String(state.ticket ?? '').trim();
   const price = Number(state.price);
   const volume = Number(state.volume);
+
   // Require a non-empty symbol, a non-empty non-zero ticket, finite positive fill price and volume, and a valid side.
   if (
     !symbol
@@ -85,6 +98,7 @@ export function resolveConfirmedTradeReceipt(
 
   // Build and return the display-ready receipt view-model.
   const isBuy = state.side === 'buy';
+
   return {
     symbol,
     side: state.side,

@@ -19,6 +19,7 @@
 
 // Import single-frame visual RAF scheduler to defer focus/query publication until after the destination header paints.
 import { scheduleAfterVisualFrame } from '../../utils/afterVisualFrame';
+
 // Import `clearFastTabVisual` so showing a sidebar destination cancels any stale in-flight tab transition.
 import { clearFastTabVisual } from '../navigation/fastTabVisualController';
 
@@ -58,10 +59,13 @@ export type SidebarDestinationActivationSource =
 export type SidebarDestinationSnapshot = Readonly<{
   // Currently active destination ID, or `null` when the host overlay is hidden.
   activeDestination: SidebarHostDestination | null;
+
   // Public route path of the active destination, or `null` when hidden.
   activePath: SidebarHostDestinationPath | null;
+
   // Source that triggered the current activation, or `null` when hidden.
   source: SidebarDestinationActivationSource | null;
+
   // Monotonically increasing counter incremented on every `show()` or `hide()` transition.
   revision: number;
 }>;
@@ -78,14 +82,17 @@ export type SidebarDestinationBackHandler = () => boolean;
 export type SidebarDestinationController = Readonly<{
   /** Immediate visual/imperative state for the currently revealed layer. */
   getSnapshot: () => SidebarDestinationSnapshot;
+
   /**
    * Retained focus/query state. This advances only when the deferred focus
    * notification is published, so a visual-store render cannot pull heavy
    * destination work into the tap frame.
    */
   getFocusSnapshot: () => SidebarDestinationSnapshot;
+
   // Subscribe to deferred focus-state updates (fired after the first visual frame paints).
   subscribe: (listener: () => void) => () => void;
+
   /**
    * Like subscribe, but notified synchronously in the same JavaScript turn as
    * show/hide. Layer VISIBILITY must ride this immediate path (plain React
@@ -93,22 +100,28 @@ export type SidebarDestinationController = Readonly<{
    * after-paint `subscribe` path.
    */
   subscribeVisual: (listener: () => void) => () => void;
+
   // Reveal a hosted destination by ID or path; returns `true` if `destinationOrPath` matched a hosted destination.
   show: (
     destinationOrPath: SidebarHostDestination | SidebarHostDestinationPath | string,
     source?: SidebarDestinationActivationSource,
   ) => boolean;
+
   // Hide the currently active hosted destination; returns `true` if a destination was open.
   hide: () => boolean;
+
   // Return `true` if any hosted destination is currently visible in the immediate snapshot.
   isVisible: () => boolean;
+
   // Invoke the active destination's registered internal back handler, returning `true` if it consumed the back press.
   requestBack: () => boolean;
+
   // Register an internal back handler for a specific destination (e.g. closing an inner sub-modal or detail view).
   registerBackHandler: (
     destination: SidebarHostDestination,
     handler: SidebarDestinationBackHandler,
   ) => () => void;
+
   // Register the host's imperative `setNativeProps` visual layer switcher.
   registerVisualApplier: (applier: SidebarDestinationVisualApplier) => () => void;
 }>;
@@ -120,10 +133,12 @@ const DESTINATION_PATHS: Readonly<Record<SidebarHostDestination, SidebarHostDest
   'user-guide': '/user-guide',
   help: '/help',
   about: '/about',
+
   // "Manage accounts" — same public path as the routed Settings-tab entry, so
   // the sidebar resolves it to the retained host instead of a navigation
   // commit (measured blocking the tap turn 1.2s on-device).
   accounts: '/settings/accounts',
+
   // "Language Preference" — Settings-row-only destination (not in the drawer);
   // shares the routed path so deep links and the pushed fallback keep working.
   interface: '/settings/interface',
@@ -147,6 +162,7 @@ const CLOSED_SNAPSHOT: SidebarDestinationSnapshot = Object.freeze({
 // snapshot within a bounded window so a retained destination cannot stay as a
 // header-only/blank screen.
 const FOCUS_NOTIFY_FAILSAFE_DELAY_MS = 250;
+
 // Schema version number used to validate or recreate the global singleton controller across Fast Refresh.
 const SIDEBAR_DESTINATION_CONTROLLER_VERSION = 6;
 
@@ -157,12 +173,16 @@ const SIDEBAR_DESTINATION_CONTROLLER_VERSION = 6;
 export function normalizeSidebarDestinationPath(path: string): string {
   // Strip any `?query` or `#hash` suffix.
   const withoutSuffix = path.trim().split(/[?#]/, 1)[0] ?? '';
+
   // Remove Expo Router route group segments such as `/(tabs)` or `/(sidebar)`.
   const withoutGroups = withoutSuffix.replace(/\/(?:\([^/()]+\))(?=\/|$)/g, '');
+
   // Ensure a leading slash and collapse any duplicate consecutive slashes.
   const normalizedSlashes = `/${withoutGroups}`.replace(/\/{2,}/g, '/');
+
   // Strip trailing `/index` route suffixes.
   const withoutIndex = normalizedSlashes.replace(/\/index\/?$/, '');
+
   // Strip trailing slashes on non-root paths.
   const withoutTrailingSlash = withoutIndex.length > 1
     ? withoutIndex.replace(/\/+$/, '')
@@ -204,18 +224,24 @@ export function createSidebarDestinationController(
 ): SidebarDestinationController {
   // Deferred focus subscribers (notified after the first visual frame paints).
   const listeners = new Set<() => void>();
+
   // Synchronous visual subscribers (notified immediately in the same JS turn as `show`/`hide`).
   const visualListeners = new Set<() => void>();
+
   // Per-destination internal back handlers registered by mounted screens.
   const backHandlers = new Map<SidebarHostDestination, SidebarDestinationBackHandler>();
+
   // Imperative `setNativeProps` callback registered by `SidebarDestinationHost`.
   let visualApplier: SidebarDestinationVisualApplier | null = null;
+
   // Latest published revision number used to discard superseded frame callbacks.
   let notificationRevision = 0;
+
   // Resolve optional initial destination for tests or deep-linked boot.
   const initialDestination = initialDestinationOrPath
     ? resolveSidebarHostDestination(initialDestinationOrPath)
     : null;
+
   // Immediate visual snapshot updated synchronously on `show()` / `hide()`.
   let snapshot: SidebarDestinationSnapshot = initialDestination
     ? Object.freeze({
@@ -225,8 +251,10 @@ export function createSidebarDestinationController(
       revision: 1,
     })
     : CLOSED_SNAPSHOT;
+
   // Deferred focus snapshot updated after the first visual frame paints.
   let focusSnapshot = snapshot;
+
   // Cleanup handle for any pending `scheduleAfterVisualFrame` focus publication.
   let cancelFocusNotification: (() => void) | null = null;
 
@@ -264,6 +292,7 @@ export function createSidebarDestinationController(
   const publish = (nextSnapshot: SidebarDestinationSnapshot) => {
     snapshot = Object.freeze(nextSnapshot);
     notificationRevision = nextSnapshot.revision;
+
     // Visual subscribers flip layer visibility through plain React styles in
     // this same JavaScript turn — the Reanimated applier alone was observed
     // lagging >1s behind a congested JS loop on-device.
@@ -311,6 +340,7 @@ export function createSidebarDestinationController(
         if (focusSnapshot.revision !== snapshot.revision) {
           notifyAfterFirstVisualFrame(snapshot);
         }
+
         return true;
       }
 
@@ -321,6 +351,7 @@ export function createSidebarDestinationController(
         source,
         revision: snapshot.revision + 1,
       });
+
       return true;
     },
 
@@ -337,6 +368,7 @@ export function createSidebarDestinationController(
         source: null,
         revision: snapshot.revision + 1,
       });
+
       return true;
     },
 
@@ -353,6 +385,7 @@ export function createSidebarDestinationController(
     // Register a per-destination hardware Back handler and return an unregister callback.
     registerBackHandler: (destination, handler) => {
       backHandlers.set(destination, handler);
+
       return () => {
         if (backHandlers.get(destination) === handler) {
           backHandlers.delete(destination);
@@ -367,6 +400,7 @@ export function createSidebarDestinationController(
       if (focusSnapshot.revision !== snapshot.revision) {
         notifyAfterFirstVisualFrame(snapshot);
       }
+
       return () => {
         if (visualApplier === applier) {
           visualApplier = null;
@@ -386,6 +420,7 @@ const controllerGlobal = globalThis as SidebarDestinationControllerGlobal;
 
 // Preserve the controller across Expo Fast Refresh module re-evaluations.
 const existingController = controllerGlobal.__rtx5SidebarDestinationController;
+
 export const sidebarDestinationController =
   existingController
     && controllerGlobal.__rtx5SidebarDestinationControllerVersion === SIDEBAR_DESTINATION_CONTROLLER_VERSION
@@ -407,6 +442,7 @@ export function showSidebarDestination(
   source: SidebarDestinationActivationSource = 'programmatic',
 ) {
   const shown = sidebarDestinationController.show(destinationOrPath, source);
+
   // A newer hosted destination owns navigation. Cancel an older deferred tab
   // commit before it can change the URL and hide this newly revealed layer.
   if (shown) clearFastTabVisual();

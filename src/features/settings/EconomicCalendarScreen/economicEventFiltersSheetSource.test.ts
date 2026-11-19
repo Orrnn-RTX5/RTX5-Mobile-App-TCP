@@ -17,14 +17,17 @@ test('Economic Calendar opens its retained filter sheet without rebuilding the c
     screen,
     /const openEventFilters = useCallback[\s\S]*runImmediateAction\('economicCalendar\.filters\.open'[\s\S]*eventFiltersSheetRef\.current\?\.open\(\)/,
   );
+
   assert.match(
     screen,
     /onPress=\{openEventFilters\}[\s\S]*activateOnPressIn[\s\S]*activateOnTouchStart[\s\S]*unstable_pressDelay=\{0\}/,
   );
+
   assert.match(
     screen,
     /<EconomicEventFiltersSheet[\s\S]*ref=\{eventFiltersSheetRef\}[\s\S]*selectedImpacts=\{selectedImpacts\}[\s\S]*onApply=\{applyEventFilters\}/,
   );
+
   assert.match(
     screen,
     /const applyEventFilters = useCallback[\s\S]*React\.startTransition[\s\S]*setSelectedImpacts\(nextImpacts\)/,
@@ -35,6 +38,7 @@ test('Economic Calendar filter sheet animates only its retained card and backdro
   const sheet = readSource(
     'src/features/settings/EconomicCalendarScreen/EconomicEventFiltersSheet.tsx',
   );
+
   const styles = readSource(
     'src/features/settings/EconomicCalendarScreen/styles.ts',
   );
@@ -43,6 +47,7 @@ test('Economic Calendar filter sheet animates only its retained card and backdro
   assert.match(sheet, /const \[visible, setVisible\] = useState\(false\)/);
   assert.match(sheet, /const \[draftImpacts, setDraftImpacts\] = useState/);
   assert.match(sheet, /useImperativeHandle\(ref, \(\) => \(\{ open, close: hideNow \}\)/);
+
   // The native Modal window was the source of the cold-first-open compositor
   // hitch and system-bar geometry jump. Keep this host retained in-tree.
   assert.doesNotMatch(sheet, /<Modal|OVERLAY_MODAL_PROPS|navigationBarTranslucent/);
@@ -51,6 +56,7 @@ test('Economic Calendar filter sheet animates only its retained card and backdro
     /pointerEvents=\{visible \? 'box-none' : 'none'\}[\s\S]*styles\.filterSheetHost[\s\S]*visible \? null : styles\.filterSheetHostHidden/,
     'Economic Calendar filter host must remain mounted behind a React visibility barrier',
   );
+
   assert.match(sheet, /backdropColor = isDark \? 'rgba\(0,0,0,0\.72\)' : 'rgba\(0,0,0,0\.3\)'/);
   assert.doesNotMatch(sheet, /rgba\(0,0,0,0\.6\)/);
   assert.doesNotMatch(sheet, /setTimeout|requestAnimationFrame/);
@@ -71,6 +77,7 @@ test('Economic Calendar filter sheet animates only its retained card and backdro
     sheet,
     /const handleApply = useCallback[\s\S]*const nextImpacts = new Set\(draftImpacts\);[\s\S]*if \(dismiss\(\)\) onApply\(nextImpacts\)/,
   );
+
   assert.match(styles, /filterSheetHost: \{[\s\S]*\.\.\.StyleSheet\.absoluteFillObject[\s\S]*zIndex: 10000/);
   assert.match(styles, /filterSheetHostHidden: \{[\s\S]*opacity: 0/);
   assert.match(styles, /modalOverlay: \{[\s\S]*flex: 1[\s\S]*alignItems: 'stretch'[\s\S]*overflow: 'hidden'/);

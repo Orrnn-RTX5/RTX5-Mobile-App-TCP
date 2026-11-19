@@ -16,8 +16,10 @@
 // "assert" holds the check functions. The "strict" kind compares with ===,
 // so the text '1' and the number 1 are NOT treated as equal.
 import assert from 'node:assert/strict';
+
 // "test" is Node's built-in test runner. Each test(...) call is one test case.
 import test from 'node:test';
+
 // The two things we want to check, taken from the file under test.
 import { APP_DISPLAY_VERSION, resolveAppDisplayVersion } from './appDisplayVersion';
 
@@ -27,9 +29,11 @@ import { APP_DISPLAY_VERSION, resolveAppDisplayVersion } from './appDisplayVersi
 test('app display version is the OTA-visible app version', () => {
   // The version constant must be exactly '1.1.64'.
   assert.equal(APP_DISPLAY_VERSION, '1.1.64');
+
   // Even if the installed app reports an older version ('1.1.19'),
   // we still show our own version.
   assert.equal(resolveAppDisplayVersion('1.1.19'), '1.1.64');
+
   // An empty fallback also gives our own version.
   assert.equal(resolveAppDisplayVersion(''), '1.1.64');
 });

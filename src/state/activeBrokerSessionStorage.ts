@@ -22,15 +22,18 @@
 
 // Input type accepted when activating or persisting a broker session.
 import type { ActivateBrokerSessionInput } from './activeBrokerSession';
+
 // Endpoint revalidator that checks protocol schemes and pins hosts to `servicesDomain`.
 import { revalidateBrokerSessionEndpointSet } from '../api/brokerRouting';
 
 // SecureStore key for the current v2 active broker session manifest.
 export const ACTIVE_BROKER_SESSION_MANIFEST_KEY =
   'rtx5_active_broker_session_manifest_v2';
+
 // Obsolete v1 SecureStore key (lacked `servicesDomain` provenance; always deleted on read/clear).
 const LEGACY_ACTIVE_BROKER_SESSION_MANIFEST_KEY =
   'rtx5_active_broker_session_manifest_v1';
+
 // Schema version literal for the current active broker session manifest.
 export const ACTIVE_BROKER_SESSION_MANIFEST_VERSION = 2 as const;
 
@@ -38,28 +41,38 @@ export const ACTIVE_BROKER_SESSION_MANIFEST_VERSION = 2 as const;
 export type ActiveBrokerSessionManifest = Readonly<{
   // Schema version (`2`).
   version: typeof ACTIVE_BROKER_SESSION_MANIFEST_VERSION;
+
   // Broker identifier string.
   brokerId: string;
+
   // Numeric MT5 account login ID as a string.
   accountLogin: string;
+
   // Validated REST API v2 base URL.
   apiBase: string;
+
   // Validated WebSocket quote feed base URL.
   feedWsBase: string;
+
   // Optional validated WebSocket trade stream URL (`/ws/v2`).
   tradeWsBase?: string;
+
   // Validated HTTPS quote feed health status URL.
   feedStatusUrl: string;
+
   // Approved services domain host.
   servicesDomain: string;
+
   // Directory configuration version tag.
   configVersion: string;
+
   /** Investor (read-only) session. Absent in older manifests: restores as false. */
   investor?: boolean;
 }>;
 
 // Distinguish an unchanged current record from legacy fields the parser drops.
 const canonicalStoredManifests = new WeakSet<ActiveBrokerSessionManifest>();
+
 // Returns `true` if `manifest` was parsed from storage without dropping any legacy extra fields.
 export const isCanonicalStoredBrokerSessionManifest = (manifest: ActiveBrokerSessionManifest): boolean =>
   canonicalStoredManifests.has(manifest);
@@ -107,10 +120,12 @@ export const createActiveBrokerSessionManifest = (
     servicesDomain,
     configVersion,
   });
+
   // Fail closed if endpoint validation fails.
   if (!resolution.ok) {
     throw new Error(`Active broker session manifest endpoint validation failed: ${resolution.message}`);
   }
+
   const endpoints = resolution.endpoints;
 
   // Return the frozen v2 manifest containing only canonical routing and identity properties.
@@ -141,6 +156,7 @@ export const parseActiveBrokerSessionManifest = (
     if (!parsed || parsed.version !== ACTIVE_BROKER_SESSION_MANIFEST_VERSION) {
       return null;
     }
+
     // Rebuild and revalidate the manifest through `createActiveBrokerSessionManifest`.
     const manifest = createActiveBrokerSessionManifest({
       brokerId: cleanString(parsed.brokerId),
@@ -150,17 +166,21 @@ export const parseActiveBrokerSessionManifest = (
       tradeWsBase: cleanString(parsed.tradeWsBase),
       feedStatusUrl: cleanString(parsed.feedStatusUrl),
       servicesDomain: cleanString(parsed.servicesDomain),
+
       // Manifests written before contract v3 carry a feed-auth field.
       // It is ignored on purpose so those sessions restore without a re-login.
       configVersion: cleanString(parsed.configVersion),
+
       // Tolerant: only an explicit boolean true marks an investor session.
       investor: parsed.investor === true,
     });
+
     // Record in `canonicalStoredManifests` if the stored JSON had the exact same keys and values as `manifest`.
     if (Object.keys(parsed).length === Object.keys(manifest).length &&
       Object.entries(manifest).every(([key, value]) => parsed[key] === value)) {
       canonicalStoredManifests.add(manifest);
     }
+
     return manifest;
   } catch {
     // Any JSON syntax error or endpoint validation error fails closed to `null`.
@@ -178,6 +198,7 @@ export const writeActiveBrokerSessionManifest = async (
     ACTIVE_BROKER_SESSION_MANIFEST_KEY,
     JSON.stringify(manifest),
   );
+
   return manifest;
 };
 
@@ -196,10 +217,12 @@ export const readActiveBrokerSessionManifest = async (): Promise<ActiveBrokerSes
   // V1 lacked services-domain provenance, so it cannot be migrated safely.
   // Remove it instead of trusting persisted endpoints that cannot be rebound.
   await removeSecureItemAsync(LEGACY_ACTIVE_BROKER_SESSION_MANIFEST_KEY);
+
   // If a v2 blob was present on disk but failed validation, delete the corrupt/tampered key.
   if (rawValue && !manifest) {
     await removeSecureItemAsync(ACTIVE_BROKER_SESSION_MANIFEST_KEY);
   }
+
   return manifest;
 };
 

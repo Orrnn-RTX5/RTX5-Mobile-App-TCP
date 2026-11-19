@@ -111,6 +111,7 @@ export const ENHANCED_DRAWING_TOOL_RUNTIMES: EnhancedDrawingToolRuntime[] = [
  */
 export const ENHANCED_DRAWING_TOOLS_RUNTIME_JS = ENHANCED_DRAWING_TOOL_RUNTIMES
   .map((runtime) => runtime.script)
+
   // Skip empty scripts (the crosshair has none).
   .filter((script) => script.trim().length > 0)
   .join('\n');

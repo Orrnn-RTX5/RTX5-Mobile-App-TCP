@@ -28,6 +28,7 @@ export function splitFormattedChartTradePrice(
   const fractionalDigitCount = decimalIndex >= 0
     ? formattedPrice.length - decimalIndex - 1
     : 0;
+
   // Make at most the last two decimals big (fewer when the price has only one decimal).
   const trailingDigitCount = Math.min(2, Math.max(0, fractionalDigitCount));
 

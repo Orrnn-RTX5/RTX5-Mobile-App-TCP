@@ -33,15 +33,19 @@
 
 // Strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Path resolver for computing the project root and parent directory paths.
 import path from 'node:path';
+
 // Node's built-in test runner.
 import test from 'node:test';
 
 // Load the plain `expo start` argument router and environment configurator under test.
 const { getPlainExpoStartArgs, configureExpoGoStartEnvironment } = require('../../scripts/android/plainExpoStart');
+
 // Load the postinstall `expo/bin/cli` source patcher under test.
 const { patchExpoCli } = require('../../scripts/patch-expo-start');
+
 // Resolve the root directory of the mobile app workspace.
 const projectRoot = path.resolve(__dirname, '../..');
 
@@ -53,6 +57,7 @@ test('explicit Expo Go startup uses the SDK runtime without native fingerprint c
     configureExpoGoStartEnvironment(['start', flag, '--tunnel'], projectRoot, projectRoot, env, '54.0.0');
     assert.equal(env.RTX5_FORCE_RUNTIME_VERSION, 'exposdk:54.0.0');
   }
+
   // Verify a caller-supplied `RTX5_FORCE_RUNTIME_VERSION` is not overwritten.
   const overridden = { RTX5_FORCE_RUNTIME_VERSION: 'explicit-runtime' };
   configureExpoGoStartEnvironment(['start', '--go'], projectRoot, projectRoot, overridden, '54.0.0');
@@ -67,6 +72,7 @@ test('Expo Go startup override never affects builds, updates, native clients or 
     configureExpoGoStartEnvironment(args, projectRoot, projectRoot, env, '54.0.0');
     assert.deepEqual(env, {});
   }
+
   // Running `expo start --go` from a different working directory (`path.dirname(projectRoot)`) must not mutate `env`.
   const env = {};
   configureExpoGoStartEnvironment(['start', '--go'], path.dirname(projectRoot), projectRoot, env, '54.0.0');
@@ -77,13 +83,17 @@ test('Expo Go startup override never affects builds, updates, native clients or 
 test('plain npx expo start shows an Expo Go LAN QR and preserves explicit hosts', () => {
   // Bare `expo start` adds `--go` and `--lan`.
   assert.deepEqual(getPlainExpoStartArgs(['start'], projectRoot, projectRoot), ['--go', '--lan']);
+
   // Extra options like `--clear --port 8082` are forwarded after `--go --lan`.
   assert.deepEqual(getPlainExpoStartArgs(['start', '--clear', '--port', '8082'], projectRoot, projectRoot),
     ['--go', '--lan', '--clear', '--port', '8082']);
+
   // Explicit `--tunnel` is preserved without injecting `--lan`.
   assert.deepEqual(getPlainExpoStartArgs(['start', '--tunnel'], projectRoot, projectRoot), ['--go', '--tunnel']);
+
   // Explicit `--lan` is preserved without duplicating `--lan`.
   assert.deepEqual(getPlainExpoStartArgs(['start', '--lan'], projectRoot, projectRoot), ['--go', '--lan']);
+
   // Short aliases (`-p`, `-m`, `-a`) are expanded to `--port`, `--host`, and `--android`.
   assert.deepEqual(getPlainExpoStartArgs(['start', '-p', '8082', '-m', 'localhost', '-a'], projectRoot, projectRoot),
     ['--go', '--port', '8082', '--host', 'localhost', '--android']);
@@ -102,8 +112,10 @@ test('builds, exports, updates, other projects and positional paths never route 
   for (const command of ['export', 'prebuild', 'run:android', 'config']) {
     assert.equal(getPlainExpoStartArgs([command], projectRoot, projectRoot), null);
   }
+
   // Running from outside `projectRoot` returns `null`.
   assert.equal(getPlainExpoStartArgs(['start'], path.dirname(projectRoot), projectRoot), null);
+
   // Passing a positional directory argument (`../another-project`) returns `null`.
   assert.equal(getPlainExpoStartArgs(['start', '../another-project'], projectRoot, projectRoot), null);
 });
@@ -113,14 +125,19 @@ test('CLI entry patch applies once and preserves its shebang and fallback', () =
   // Minimal unpatched `expo/bin/cli` file content.
   const source = "#!/usr/bin/env node\nrequire('@expo/cli');\n";
   const patched = patchExpoCli(source);
+
   // Shebang must remain on line 1.
   assert.ok(patched.startsWith('#!/usr/bin/env node\n'));
+
   // Must call `routePlainExpoStart(rtx5ProjectRoot)`.
   assert.match(patched, /routePlainExpoStart\(rtx5ProjectRoot\)/);
+
   // Must keep `require('@expo/cli');` as the fallback when `routePlainExpoStart` returns `false`.
   assert.ok(patched.includes("require('@expo/cli');"));
+
   // Applying `patchExpoCli` a second time must be a no-op (idempotent).
   assert.equal(patchExpoCli(patched), patched);
+
   // Unexpected CLI source without `require('@expo/cli');` must throw a descriptive error.
   assert.throws(() => patchExpoCli('unknown CLI shape'), /entry changed/);
 });

@@ -55,6 +55,7 @@ test('a cover is never stranded above the app when the dialog does not appear', 
 
   controller.show();
   await wait(15);
+
   // A second open restarts the failsafe window instead of stacking timers.
   controller.show();
   await wait(20);
@@ -79,12 +80,14 @@ test('New Account reveals the pre-built form before the dialog is built', () => 
   assert.notEqual(registerBranchStart, -1);
   assert.notEqual(registerBranchEnd, -1);
   const registerBranch = settings.slice(registerBranchStart, registerBranchEnd);
+
   // Measured on a device: with the dialog alone nothing reached the screen
   // for ~220ms after the tap; the copy is on screen after ~50ms.
   assert.match(
     registerBranch,
     /showDemoAccountLaunchCover\(\);\s*openAuthFlow\(undefined, 'demo'\);\s*if \(getAuthFlowState\(\)\.screen !== 'demo'\) \{[\s\S]*?hideDemoAccountLaunchCover\(\);\s*\}/,
   );
+
   assert.ok(
     registerBranch.indexOf('showDemoAccountLaunchCover()') < registerBranch.indexOf("openAuthFlow(undefined, 'demo')"),
     'the copy must be revealed before the work that blocks the thread starts',
@@ -114,8 +117,10 @@ test('the cover is a display-only copy that is cheap to reveal and never left be
   assert.match(cover, /scheduleIdleWork\(build, \{/);
   assert.match(cover, /\{built \? \(\s*<DemoAccountPreview\s+preview/);
   assert.match(cover, /const DemoAccountPreview = memo\(DemoAccountScreen\);/);
+
   // The applier exists only while a finished copy does.
   assert.match(cover, /if \(!built\) \{\s*return undefined;\s*\}[\s\S]*registerVisualApplier/);
+
   // Any outcome other than "the demo dialog is opening" removes it.
   assert.match(cover, /if \(getAuthFlowState\(\)\.screen !== 'demo'\) \{\s*demoAccountLaunchCoverController\.hide\(\);/);
   assert.match(cover, /accessibilityElementsHidden\s+importantForAccessibility="no-hide-descendants"/);

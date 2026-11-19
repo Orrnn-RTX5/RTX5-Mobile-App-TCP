@@ -65,6 +65,7 @@ export class TrendLineDrawingTool {
 		this._chart = chart;
 		this._series = series;
 		this._options = options;
+
 		// Listen to every click on the chart from the start; the handler ignores clicks while not
 		// drawing.
 		this._chart.subscribeClick(this._clickHandler);
@@ -74,10 +75,12 @@ export class TrendLineDrawingTool {
 	private _clickHandler = (param: MouseEventParams) => {
 		// Ignore the click when the tool is not active, or when it was not on a candle time.
 		if (!this._drawing || !param.point || !param.time) return;
+
 		// Turn the click height into a price; give up when it is outside the price scale.
 		const price = this._series.coordinateToPrice(param.point.y);
 		if (price === null) return;
 		this._points.push({ time: param.time, price });
+
 		// Second click: build the line from the two points (blue, 2 wide, with labels unless the options
 		// say otherwise), put it on the chart and stop drawing.
 		if (this._points.length >= 2) {
@@ -97,6 +100,7 @@ export class TrendLineDrawingTool {
 					...this._options,
 				}
 			);
+
 			// Put the line on the chart and remember it, then reset. The tool turns off after one line.
 			this._series.attachPrimitive(tl);
 			this._trendLines.push(tl);
@@ -128,6 +132,7 @@ export class TrendLineDrawingTool {
 		this._trendLines.forEach(tl => {
 			try { this._series.detachPrimitive(tl); } catch (e) { }
 		});
+
 		this._trendLines = [];
 	}
 
@@ -160,6 +165,7 @@ export class VertLineDrawingTool {
 		this._chart = chart;
 		this._series = series;
 		this._options = options;
+
 		// Listen to every click on the chart; the handler ignores clicks while not drawing.
 		this._chart.subscribeClick(this._clickHandler);
 	}
@@ -173,12 +179,14 @@ export class VertLineDrawingTool {
 			color: '#F59E0B',
 			width: 2,
 			showLabel: true,
+
 			// Chart times are in seconds; the label shows that moment as local clock time.
 			labelText: new Date((param.time as number) * 1000).toLocaleTimeString(),
 			labelBackgroundColor: '#F59E0B',
 			labelTextColor: '#FFFFFF',
 			...this._options,
 		});
+
 		this._series.attachPrimitive(vl);
 		this._lines.push(vl);
 		this._drawing = false;
@@ -202,6 +210,7 @@ export class VertLineDrawingTool {
 		this._lines.forEach(vl => {
 			try { this._series.detachPrimitive(vl); } catch (e) { }
 		});
+
 		this._lines = [];
 	}
 
@@ -236,6 +245,7 @@ export class DrawingToolsManager {
 		this._trendLineTool = new TrendLineDrawingTool(chart, series, {
 			showLabels: showObjectDescriptions,
 		});
+
 		// Rectangles are see-through blue, with a fainter preview while the second corner is chosen.
 		this._rectTool = new RectangleDrawingTool(chart, series, {
 			fillColor: 'rgba(59, 130, 246, 0.25)',
@@ -244,6 +254,7 @@ export class DrawingToolsManager {
 			labelTextColor: '#FFFFFF',
 			showLabels: showObjectDescriptions,
 		});
+
 		this._vertLineTool = new VertLineDrawingTool(chart, series, {
 			showLabel: showObjectDescriptions,
 		});
@@ -268,6 +279,7 @@ export class DrawingToolsManager {
 			case 'brush':
 				this._rectTool.startDrawing();
 				break;
+
 			// Measure id: on the web it places a vertical line.
 			case 'measure':
 				this._vertLineTool.startDrawing();

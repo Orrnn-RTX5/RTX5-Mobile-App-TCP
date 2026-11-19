@@ -58,15 +58,18 @@ test('order ticket applies independent market and pending SL/TP gates', () => {
     source,
     /const newMarketOrderProtectionBackendLocked =[\s\S]*isNewMarketOrderProtectionBackendLocked\(\);[\s\S]*const pendingOrderProtectionBackendLocked =[\s\S]*isPendingOrderProtectionBackendLocked\(\);[\s\S]*const protectionBackendLocked = isPendingOrderType[\s\S]*\? pendingOrderProtectionBackendLocked[\s\S]*: newMarketOrderProtectionBackendLocked/,
   );
+
   assert.match(
     source,
     /useEffect\(\(\) => \{[\s\S]*if \(!protectionBackendLocked\) \{[\s\S]*return;[\s\S]*\}[\s\S]*setSlEnabled\(false\);[\s\S]*setSlPrice\(0\);[\s\S]*setTpEnabled\(false\);[\s\S]*setTpPrice\(0\);[\s\S]*\}, \[protectionBackendLocked\]\)/,
   );
+
   assert.match(gateSource, /if \(protectionBackendLocked\)/);
   assert.match(
     gateSource,
     /Alert\.alert\(t\(SLTP_COMING_SOON_TITLE\), t\(getActiveSltpUnavailableMessage\(\)\)\)/,
   );
+
   assert.match(gateSource, /adjustStopLoss\(direction\)/);
   assert.match(gateSource, /adjustTakeProfit\(direction\)/);
   assert.equal(
@@ -74,42 +77,51 @@ test('order ticket applies independent market and pending SL/TP gates', () => {
     4,
     'all four SL/TP stepper actions must use the availability gate',
   );
+
   assert.match(source, /const adjustStopLoss = useCallback/);
   assert.match(source, /const adjustTakeProfit = useCallback/);
   assert.match(
     marketSubmitSource,
     /const marketProtectionLockedAtSubmit =[\s\S]*isNewMarketOrderProtectionBackendLocked\(\);[\s\S]*if \(marketProtectionLockedAtSubmit && hasProtectionIntent\) \{[\s\S]*showModal\([\s\S]*SLTP_COMING_SOON_TITLE[\s\S]*getActiveSltpUnavailableMessage\(\)[\s\S]*return;/,
   );
+
   assert.match(
     marketSubmitSource,
     /\.\.\.\(!marketProtectionLockedAtSubmit && slEnabled && slPrice > 0 \? \{ price_sl: slPrice \} : \{\}\)/,
   );
+
   assert.match(
     marketSubmitSource,
     /\.\.\.\(!marketProtectionLockedAtSubmit && tpEnabled && tpPrice > 0 \? \{ price_tp: tpPrice \} : \{\}\)/,
   );
+
   assert.match(
     pendingSubmitSource,
     /const pendingProtectionLockedAtSubmit =[\s\S]*isPendingOrderProtectionBackendLocked\(\);[\s\S]*if \(pendingProtectionLockedAtSubmit && hasProtectionIntent\) \{[\s\S]*showModal\([\s\S]*SLTP_COMING_SOON_TITLE[\s\S]*getActiveSltpUnavailableMessage\(\)[\s\S]*return;/,
   );
+
   assert.match(
     pendingSubmitSource,
     /\.\.\.\(!pendingProtectionLockedAtSubmit && slEnabled && slPrice > 0 \? \{ price_sl: slPrice \} : \{\}\)/,
   );
+
   assert.match(
     pendingSubmitSource,
     /\.\.\.\(!pendingProtectionLockedAtSubmit && tpEnabled && tpPrice > 0 \? \{ price_tp: tpPrice \} : \{\}\)/,
   );
+
   assert.equal(
     source.match(/disabled=\{protectionBackendLocked\}/g)?.length,
     4,
     'all four SL/TP stepper controls must be disabled while protection is locked',
   );
+
   assert.equal(
     source.match(/accessibilityState=\{\{ disabled: protectionBackendLocked \}\}/g)?.length,
     4,
     'all four SL/TP stepper controls must expose their locked state',
   );
+
   assert.match(
     source,
     /style=\{\[styles\.sltpRow, protectionBackendLocked && styles\.sltpRowDisabled\]\}/,
@@ -214,14 +226,17 @@ test('order ticket accepts route-seeded SL and TP only when market protection is
     source,
     /const initialMarketProtectionBackendLocked = isNewMarketOrderProtectionBackendLocked\(\)/,
   );
+
   assert.match(
     source,
     /const initialSlPrice = !initialMarketProtectionBackendLocked[\s\S]*Number\.isFinite\(initialRouteSlPrice\)[\s\S]*initialRouteSlPrice > 0[\s\S]*\? initialRouteSlPrice[\s\S]*: 0/,
   );
+
   assert.match(
     source,
     /const initialTpPrice = !initialMarketProtectionBackendLocked[\s\S]*Number\.isFinite\(initialRouteTpPrice\)[\s\S]*initialRouteTpPrice > 0[\s\S]*\? initialRouteTpPrice[\s\S]*: 0/,
   );
+
   assert.match(source, /const \[slEnabled, setSlEnabled\] = useState\(initialSlPrice > 0\)/);
   assert.match(source, /const \[tpEnabled, setTpEnabled\] = useState\(initialTpPrice > 0\)/);
 });
@@ -274,12 +289,14 @@ test('order ticket SL/TP steppers explain a missing price seed instead of dying 
   assert.notEqual(slStart, -1, 'adjustStopLoss must exist');
   assert.notEqual(tpEnd, -1, 'adjustStopLoss boundary must exist');
   const adjustSource = source.slice(slStart, tpEnd);
+
   // Without a live seed the stepper used to `return` with no feedback, which
   // read as a dead button.
   assert.match(
     adjustSource,
     /if \(seed <= 0\) \{\s*\/\/ A silent return here read as a dead stepper button\.[\s\S]*showModal\(\{[\s\S]*Market Data Unavailable[\s\S]*return;\s*\}/,
   );
+
   assert.equal(
     adjustSource.match(/if \(seed <= 0\) \{/g)?.length,
     2,

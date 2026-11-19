@@ -38,6 +38,7 @@ export function prepareChartObjectsLaunch(chartWindowPaneId: string | null): voi
   if (scope && scope.chartWindowPaneId === chartWindowPaneId) {
     return;
   }
+
   // Store the new scope (read-only) and tell every listener.
   scope = Object.freeze({ chartWindowPaneId });
   listeners.forEach((listener) => listener());
@@ -51,6 +52,7 @@ export const getChartObjectsLaunchScope = (): ChartObjectsLaunchScope | null => 
  */
 export function subscribeChartObjectsLaunchScope(listener: () => void): () => void {
   listeners.add(listener);
+
   return () => {
     listeners.delete(listener);
   };

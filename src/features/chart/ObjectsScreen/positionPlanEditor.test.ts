@@ -89,6 +89,7 @@ test('custom stop and account sizing drive the risk-reward math', () => {
     accountSize: 10000,
     riskPercent: 2,
   }, 12345);
+
   assert.equal(withPlan.updatedAt, 12345);
 
   // Read the worked-out numbers back from the edited drawing.

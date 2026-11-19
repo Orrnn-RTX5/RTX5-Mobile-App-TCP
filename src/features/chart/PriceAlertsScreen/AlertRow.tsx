@@ -54,8 +54,10 @@ export function AlertRow({
 }: AlertRowProps) {
   // Which way the alert watches the price.
   const isAbove = alert.condition === 'above';
+
   // `cross` fires when price crosses the level in either direction.
   const isCross = alert.condition === 'cross';
+
   // Condition text and color: buy color for Above, sell color for Below, normal text for Cross.
   const conditionLabel = isAbove ? '▲ Above' : isCross ? '↕ Cross' : '▼ Below';
   const conditionColor = isAbove
@@ -103,18 +105,21 @@ export function AlertRow({
               </View>
             )}
           </View>
+
           {/* Condition and target price, for example "▲ Above 1.08500". */}
           <Text style={[styles.alertCondition, {
             color: alert.triggered ? T.textMuted : conditionColor,
           }]}>
             {conditionLabel} {formatBackendPrice(alert.price)}
           </Text>
+
           {/* The user's note on one line, when there is one. */}
           {!!alert.message && (
             <Text style={[styles.alertMessage, { color: T.textMuted }]} numberOfLines={1}>
               {alert.message}
             </Text>
           )}
+
           {/* Creation time in small faint text. */}
           <Text style={[styles.alertTime, { color: isDark ? T.textDimmed : '#CBD5E1' }]}>
             {safeTime(alert.created_at)}
@@ -132,6 +137,7 @@ export function AlertRow({
           <Ionicons name="trash-outline" size={18} color={isDark ? T.textMuted : '#94A3B8'} />
         </Pressable>
       </View>
+
       {/* A thin line under every row except the last. */}
       {!isLast && <View style={styles.separator} />}
     </>

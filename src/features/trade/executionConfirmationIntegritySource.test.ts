@@ -9,6 +9,7 @@ const sliceBetween = (source: string, startMarker: string, endMarker: string): s
   const start = source.indexOf(startMarker);
   assert.notEqual(start, -1, `missing source marker: ${startMarker}`);
   const end = source.indexOf(endMarker, start + startMarker.length);
+
   return source.slice(start, end === -1 ? undefined : end);
 };
 
@@ -27,12 +28,14 @@ test('chart trade confirmations never invent tickets or execution prices', () =>
   const handler = readSource(
     'src/features/chart/components/ChartTradeButtonsFeature/useTradeHandler.ts',
   );
+
   const native = readSource('src/features/chart/ChartScreen.native.tsx');
   const nativePendingSubmit = sliceBetween(
     native,
     'const handleSubmitPendingTradeFromSheet',
     'const handleChartTradeSheet',
   );
+
   const evidence = readSource('src/api/orders/executionEvidence.ts');
 
   assert.doesNotMatch(webButtons, /Math\.random|openPrice:\s*data|currentPrice:\s*data/);
@@ -71,6 +74,7 @@ test('shared order mutation inserts only a complete confirmed fill in the captur
     orderSource,
     /assertOrderSessionCurrent\(\);\s*const confirmedPosition = confirmedPositionFill\(finalData\);\s*if \(confirmedPosition\) usePositionsState\.getState\(\)\.upsertPosition\(confirmedPosition\);/,
   );
+
   assert.equal([...orderSource.matchAll(/\.upsertPosition\(/g)].length, 1);
   assert.doesNotMatch(source, /openPrice:\s*data\.price\s*\|\|\s*0/);
   assert.doesNotMatch(source, /currentPrice:\s*data\.price\s*\|\|\s*0/);
@@ -97,9 +101,11 @@ test('market-order surfaces report accepted responses without fill evidence as u
   const chartHandler = readSource(
     'src/features/chart/components/ChartTradeButtonsFeature/useTradeHandler.ts',
   );
+
   const symbolDetails = readSource(
     'src/features/quotes/SymbolDetailsScreen/SymbolDetailsScreen.tsx',
   );
+
   const modal = readSource('src/ui/components/TradeFeedbackModal.tsx');
   const presentation = readSource('src/ui/components/tradeFeedbackPresentation.ts');
 
@@ -108,6 +114,7 @@ test('market-order surfaces report accepted responses without fill evidence as u
     assert.match(source, /executionEvidence\.confirmed/);
     assert.match(source, /Confirmation Pending/);
   }
+
   assert.match(symbolDetails, /useMarketTradeReceipts\(\)/);
   assert.match(symbolDetails, /createTradeReceipt\(\{ symbol, side, volume: resolvedVolume \}/);
   const receiptCallbacks = readSource('src/features/trade/marketTradeReceiptCallbacks.ts');
@@ -120,11 +127,13 @@ test('market-order surfaces report accepted responses without fill evidence as u
     modal,
     /const receipt = resolveConfirmedTradeReceipt\(state\)[\s\S]*const isUnconfirmedSubmission = isSuccess && receipt === null[\s\S]*if \(receipt\)/,
   );
+
   assert.match(presentation, /state\.executionConfirmed !== true/);
   assert.match(presentation, /!ticket[\s\S]*price <= 0[\s\S]*volume <= 0[\s\S]*return null/);
   assert.match(
     modal,
     /name=\{isUnconfirmedSubmission \? 'information-circle' : 'alert-circle'\}[\s\S]*detailedMessage/,
   );
+
   assert.doesNotMatch(modal, /progressAnim|headerProgress/);
 });

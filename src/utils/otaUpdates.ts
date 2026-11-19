@@ -23,29 +23,40 @@
 
 // Import standard React hooks for state, memoized callbacks, refs, and effects.
 import { useCallback, useEffect, useRef, useState } from 'react';
+
 // Import AppState and Platform from React Native to check foreground state and non-web platform.
 import { AppState, Platform } from 'react-native';
+
 // Import Expo Updates SDK for checking, downloading, and reloading OTA updates.
 import * as Updates from 'expo-updates';
+
 // Import the reload coordinator that prevents concurrent `Updates.reloadAsync()` calls.
 import { createOtaReloadCoordinator } from './otaReload';
+
 // Import the human-readable app display version string shown in diagnostics and UI.
 import { APP_DISPLAY_VERSION } from '../config/appDisplayVersion';
+
 // Import startup diagnostic logger and error serializer.
 import { logStartupDiagnostic, serializeStartupError } from './startupDiagnostics';
 
 // Wait 1.5s after launch before running the initial OTA update check so startup stays fast.
 const OTA_CHECK_DELAY_MS = 1500;
+
 // Retry interval (1s) when waiting for `AppState.currentState === 'active'` at launch.
 const OTA_ACTIVE_RETRY_MS = 1000;
+
 // Maximum number of 1s retries waiting for the app to become active on launch.
 const OTA_ACTIVE_RETRY_LIMIT = 10;
+
 // Number of network attempts when checking or downloading an update before surfacing an error.
 const OTA_NETWORK_RETRY_LIMIT = 3;
+
 // Base backoff delay (2s * attempt) between transient network retries.
 const OTA_NETWORK_RETRY_DELAY_MS = 2000;
+
 // Allowlisted EAS update channels where OTA updates are enabled.
 const EAS_UPDATE_CHANNELS = new Set(['preview', 'staging', 'production', 'yoforex-rtx5']);
+
 // Environment flag to explicitly disable OTA update checks.
 const DISABLE_OTA_UPDATES = process.env.EXPO_PUBLIC_DISABLE_OTA_UPDATES === 'true';
 
@@ -92,6 +103,7 @@ const getErrorMessage = (error: unknown) => {
   if (error instanceof Error && error.message.trim()) {
     return error.message;
   }
+
   return 'Please check your internet connection and try again.';
 };
 
@@ -99,23 +111,32 @@ const getErrorMessage = (error: unknown) => {
 export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
   // Subscribe to native `expo-updates` state (`isUpdateAvailable`, `isUpdatePending`, `downloadProgress`).
   const updateState = Updates.useUpdates();
+
   // Determine whether OTA updates are supported in this build/environment.
   const canCheckForUpdates = canUseOtaUpdates();
+
   // Ref guard preventing overlapping `checkForUpdateAsync()` calls.
   const isCheckingRef = useRef(false);
+
   // Ref guard preventing overlapping `fetchUpdateAsync()` / reload calls.
   const isInstallingRef = useRef(false);
+
   // Tracks whether the component is still mounted so async callbacks don't update unmounted state.
   const isMountedRef = useRef(true);
+
   // Tracks whether the user dismissed the prompt during the current foreground session.
   const deferredRef = useRef(false);
+
   // Lazily create the reload coordinator wrapping `Updates.reloadAsync()`.
   const reloadRef = useRef<ReturnType<typeof createOtaReloadCoordinator> | null>(null);
   if (!reloadRef.current) reloadRef.current = createOtaReloadCoordinator(() => Updates.reloadAsync());
+
   // Current status of the OTA update flow ('idle' | 'available' | 'downloading' | 'restarting' | 'error').
   const [status, setStatus] = useState<OtaUpdateStatus>('idle');
+
   // Whether `<OtaUpdateModal />` is currently visible on screen.
   const [visible, setVisible] = useState(false);
+
   // User-facing error string when a download fails, or null when healthy.
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -139,6 +160,7 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
     logStartupDiagnostic('updates.check.started', { reason });
     try {
       let lastError: unknown = null;
+
       // Attempt `Updates.checkForUpdateAsync()` up to `OTA_NETWORK_RETRY_LIMIT` times.
       for (let attempt = 1; attempt <= OTA_NETWORK_RETRY_LIMIT; attempt += 1) {
         try {
@@ -153,21 +175,25 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
           });
 
           if (!isMountedRef.current) return;
+
           // If a new bundle or rollback is available, open the update modal in 'available' state.
           if (checkResult.isAvailable || checkResult.isRollBackToEmbedded) {
             setErrorMessage(null);
             setStatus('available');
             setVisible(true);
           }
+
           return;
         } catch (error) {
           lastError = error;
+
           // Wait with linear backoff before retrying if attempts remain.
           if (attempt < OTA_NETWORK_RETRY_LIMIT && isMountedRef.current) {
             await delayMs(OTA_NETWORK_RETRY_DELAY_MS * attempt);
           }
         }
       }
+
       if (lastError) {
         throw lastError;
       }
@@ -199,8 +225,10 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
         logStartupDiagnostic('updates.reload.pending', {
           targetVersion: APP_DISPLAY_VERSION,
         });
+
         setStatus('restarting');
         await reloadRef.current!();
+
         return;
       }
 
@@ -219,6 +247,7 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
           }
         }
       }
+
       if (lastFetchError || !fetchResult) {
         throw lastFetchError ?? new Error('Failed to download update');
       }
@@ -230,6 +259,7 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
       });
 
       if (!isMountedRef.current) return;
+
       // If a new bundle or rollback was downloaded, transition to 'restarting' and reload the app.
       if (fetchResult.isNew || fetchResult.isRollBackToEmbedded || updateState.isUpdatePending) {
         setStatus('restarting');
@@ -279,6 +309,7 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
           retryCount += 1;
           timeout = setTimeout(runLaunchCheck, OTA_ACTIVE_RETRY_MS);
         }
+
         return;
       }
 

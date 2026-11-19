@@ -21,6 +21,7 @@
 
 // Colour helper, types and other helpers from this folder.
 import { resolveLiveChartPnlColor } from './livePnlColors';
+
 /**
  * Marker collection helpers and per-feature builders (patterns, signals, HMR,
  * closed positions). Each builder is a pure function so they can be composed
@@ -82,6 +83,7 @@ export const addUniqueMarker = (target: Map<string, ChartOverlayMarker>, marker:
   if (!Number.isFinite(parsedTime)) return;
 
   let parsedPrice = marker.price;
+
   // The price is optional; only check it when there is one.
   if (parsedPrice !== undefined) {
     parsedPrice = Number(parsedPrice);
@@ -108,6 +110,7 @@ const findNearestCandleTime = (candles: ChartOverlayCandle[], rawTime: number): 
   while (low <= high) {
     const mid = Math.floor((low + high) / 2);
     const candidate = candles[mid].time;
+
     // Exact match found.
     if (candidate === rawTime) return candidate;
     if (candidate < rawTime) {
@@ -122,6 +125,7 @@ const findNearestCandleTime = (candles: ChartOverlayCandle[], rawTime: number): 
   const next = candles[Math.min(candles.length - 1, low)];
   if (!previous) return next?.time ?? null;
   if (!next) return previous.time;
+
   return Math.abs(previous.time - rawTime) <= Math.abs(next.time - rawTime)
     ? previous.time
     : next.time;
@@ -160,6 +164,7 @@ export const buildPatternMarkers = (
         text: 'Pattern',
         size: 1,
       });
+
     // Red candle, upper tail more than 1.5 times the body, short lower tail.
     } else if (isRed && upperShadow > body * 1.5 && lowerShadow < body * 0.5) {
       // Down arrow above the candle.
@@ -199,6 +204,7 @@ export const buildTradingSignalMarkers = (
     const start = Math.max(0, end - window);
     const values = closes.slice(start, end);
     if (values.length === 0) return 0;
+
     return values.reduce((sum, value) => sum + value, 0) / values.length;
   };
 
@@ -209,6 +215,7 @@ export const buildTradingSignalMarkers = (
   const slowPrev = average(20, 1);
 
   const isBullish = fastNow >= slowNow;
+
   // If the gap between the averages changed sign (or is zero), they just crossed: "Signal".
   const label = (fastNow - slowNow) * (fastPrev - slowPrev) <= 0 ? 'Signal' : 'Trend';
 
@@ -217,6 +224,7 @@ export const buildTradingSignalMarkers = (
       id: `signal-${latest.time}`,
       time: latest.time,
       position: isBullish ? 'belowBar' : 'aboveBar',
+
       // Up arrow uses the user's TP/SL colour (or the profit colour); down arrow uses the stop-out
       // colour (or red).
       color: isBullish ? colors.tradeTpSl || resolveLiveChartPnlColor(1, colors.background, '#4597FF') : colors.tradeStopOut || '#EF4444',
@@ -246,6 +254,7 @@ export const buildHmrMarkers = (candles: ChartOverlayCandle[]): ChartOverlayMark
   // A candle must be at least as big as 85% of all candles to be marked.
   const percentileIndex = Math.max(0, Math.floor((ranges.length - 1) * 0.85));
   const threshold = ranges[percentileIndex];
+
   // Minimum distance between two marks: 4 candles or 8% of the list, whichever is larger.
   const minGap = Math.max(4, Math.floor(candles.length * 0.08));
 
@@ -254,9 +263,11 @@ export const buildHmrMarkers = (candles: ChartOverlayCandle[]): ChartOverlayMark
 
   candles.forEach((candle, index) => {
     const candleRange = candle.high - candle.low;
+
     // Skip normal-size candles and candles too close to the last mark.
     if (candleRange < threshold) return;
     if (index - lastAcceptedIndex < minGap) return;
+
     // Remember where the last mark was, then add a yellow "HMR" square above the candle.
     lastAcceptedIndex = index;
     selected.push({
@@ -280,9 +291,11 @@ export const buildHmrMarkers = (candles: ChartOverlayCandle[]): ChartOverlayMark
 const toChartCandleTimeSeconds = (raw: unknown): number | null => {
   const value = Number(raw);
   if (!Number.isFinite(value) || value <= 0) return null;
+
   // ms timestamps are ~1e12+; candle series times are unix seconds.
   if (value > 1e12) return Math.floor(value / 1000);
   if (value > 1e10) return Math.floor(value / 1000);
+
   return Math.floor(value);
 };
 
@@ -313,6 +326,7 @@ export const buildClosedPositionMarkers = (
       closeTime: toChartCandleTimeSeconds(position.time_close),
       closePrice: Number(position.price_close ?? position.price_current),
     }))
+
     // Drop trades without a usable close time or price, or that closed outside the loaded candles.
     .filter(
       (entry): entry is { position: ClosedPosition; closeTime: number; closePrice: number } =>
@@ -322,12 +336,15 @@ export const buildClosedPositionMarkers = (
         && entry.closeTime >= fromTime
         && entry.closeTime <= toTime,
     )
+
     // Oldest first, then keep only the newest few.
     .sort((left, right) => left.closeTime - right.closeTime)
     .slice(-MAX_CLOSED_POSITION_MARKERS)
+
     // Turn each trade into a marker on the nearest candle.
     .reduce<ChartOverlayMarker[]>((accumulator, entry) => {
       const alignedTime = findNearestCandleTime(candles, entry.closeTime);
+
       // No candle found near this time: skip the trade.
       if (!alignedTime) return accumulator;
 
@@ -340,11 +357,13 @@ export const buildClosedPositionMarkers = (
         price: entry.closePrice,
         color: '#64748B',
         shape: isBuy ? 'circle' : 'square',
+
         // The marker itself records the historical exit without covering live
         // candles with a persistent "Closed" word.
         text: undefined,
         size: 1,
       });
+
       return accumulator;
     }, []);
 };

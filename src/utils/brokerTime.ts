@@ -28,19 +28,25 @@ export function formatBrokerTime(dateParam: string | number | Date): string {
     // produced for ms timestamps).
     if (!Number.isFinite(dateParam) || dateParam <= 0) return '--';
     let ms: number;
+
     // Nanoseconds (> 4.2e16) -> divide by 1,000,000 to get milliseconds.
     if (dateParam > 4.2e16) ms = Math.floor(dateParam / 1_000_000);
+
     // Microseconds (> 4.2e13) -> divide by 1,000 to get milliseconds.
     else if (dateParam > 4.2e13) ms = Math.floor(dateParam / 1_000);
+
     // Milliseconds (> 4.2e10) -> use directly.
     else if (dateParam > 4.2e10) ms = Math.floor(dateParam);
+
     // Seconds (<= 4.2e10) -> multiply by 1,000 to get milliseconds.
     else ms = Math.floor(dateParam * 1000);
+
     d = new Date(ms);
   } else {
     // Parse ISO strings or clone existing `Date` instances.
     d = new Date(dateParam);
   }
+
   // Return UI placeholder '--' if the input could not be parsed as a valid date.
   if (isNaN(d.getTime())) return '--';
 
@@ -60,5 +66,6 @@ export function getBrokerTimeDate(): Date {
   const now = new Date();
   const utcMs = now.getTime() + (now.getTimezoneOffset() * 60000);
   const offsetMs = BROKER_TIMEZONE_OFFSET_HOURS * 60 * 60 * 1000;
+
   return new Date(utcMs + offsetMs);
 }

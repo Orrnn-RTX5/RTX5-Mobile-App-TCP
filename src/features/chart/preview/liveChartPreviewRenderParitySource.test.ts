@@ -32,6 +32,7 @@ test('divided native charts use the same custom candle renderer as the full char
     previewSource,
     /<script>\$\{RTX5_CUSTOM_CANDLESTICK_SERIES_WEBVIEW_JS\}<\/script>/,
   );
+
   assert.match(previewSource, /window\.addRTX5CustomCandlestickSeries\(chart, \{/);
   assert.doesNotMatch(
     previewSource,
@@ -50,6 +51,7 @@ test('divided candles use the full-chart opacity and resolved color wiring', () 
     (previewSource.match(/candleOpacity: \$\{CHART_CANDLE_RENDER_OPACITY\}/g) ?? []).length,
     2,
   );
+
   assert.equal(
     (
       previewSource.match(
@@ -58,6 +60,7 @@ test('divided candles use the full-chart opacity and resolved color wiring', () 
     ).length,
     2,
   );
+
   // Color wiring: hollow candles use the hollow body color, other parts use the up/down colors.
   assert.match(
     previewSource,
@@ -79,20 +82,24 @@ test('Renko uses transformed bricks and the wickless custom renderer in every pr
     sharedSource,
     /chartType === 'renko'[\s\S]*buildRenkoBricks\(candles, \{ brickSize: renkoBrickSize \}\)/,
   );
+
   assert.match(
     sharedSource,
     /chartType === 'candles' \|\| chartType === 'hollow' \|\| chartType === 'renko'/,
   );
+
   // Phone and web previews: Renko uses the candle drawer, with wicks hidden.
   assert.match(
     nativeSource,
     /chartType === 'candles' \|\| chartType === 'hollow' \|\| chartType === 'renko'/,
   );
+
   assert.match(nativeSource, /wickVisible: chartType !== 'renko'/);
   assert.match(
     webSource,
     /chartType === 'candles' \|\| chartType === 'hollow' \|\| chartType === 'renko'/,
   );
+
   assert.match(webSource, /wickVisible: chartType !== 'renko'/);
 });
 
@@ -106,25 +113,30 @@ test('Area uses close-value data and a themed gradient in every preview', () => 
 
   // Shared code: Area uses the same close-price data as the Line chart.
   assert.match(sharedSource, /chartType === 'line' \|\| chartType === 'area'/);
+
   // Phone preview: the area color follows the price direction; the first draw and later updates
   // both use the themed fill.
   assert.match(
     nativeSource,
     /resolveAreaChartDirection\(previewCandles\)[\s\S]*lineBody: chartType === 'area' \? areaChartColor : colors\.lineBody/,
   );
+
   assert.match(
     nativeSource,
     /chartType === 'area'[\s\S]*chart\.addSeries\(LightweightCharts\.AreaSeries, \{[\s\S]*lineColor: lineColor,[\s\S]*topColor: hexToRgba\(lineColor, 0\.32\),[\s\S]*bottomColor: hexToRgba\(lineColor, 0\.04\),[\s\S]*lineWidth: \$\{CHART_AREA_LINE_WIDTH\},[\s\S]*lineType: LightweightCharts\.LineType\.Simple/,
   );
+
   assert.match(
     nativeSource,
     /chartType === 'area'[\s\S]*series\.applyOptions\(\{[\s\S]*lineColor: lineColor,[\s\S]*topColor: hexToRgba\(lineColor, 0\.32\),[\s\S]*bottomColor: hexToRgba\(lineColor, 0\.04\)/,
   );
+
   // Web preview: the same area color, fill and line settings.
   assert.match(
     webSource,
     /resolveAreaChartDirection\(previewCandles\)[\s\S]*chartType === 'area'[\s\S]*const areaLineColor = areaChartColorRef\.current;[\s\S]*chart\.addSeries\(AreaSeries, \{[\s\S]*lineColor: areaLineColor,[\s\S]*topColor: withAlpha\(areaLineColor, 0\.32\),[\s\S]*bottomColor: withAlpha\(areaLineColor, 0\.04\),[\s\S]*lineWidth: CHART_AREA_LINE_WIDTH,[\s\S]*lineType: LineType\.Simple/,
   );
+
   assert.match(
     webSource,
     /chartType !== 'area' \|\| !seriesRef\.current[\s\S]*seriesRef\.current\.applyOptions\(\{[\s\S]*lineColor: areaChartColor,[\s\S]*topColor: withAlpha\(areaChartColor, 0\.32\),[\s\S]*bottomColor: withAlpha\(areaChartColor, 0\.04\)/,
@@ -144,25 +156,30 @@ test('divided panes use normal chart scale margins, controls, and recent viewpor
   // Bar width and right gap: main chart values in divided mode, compact values otherwise.
   assert.match(previewSource, /fullChartParity \? CHART_DEFAULT_TIME_SCALE_BAR_SPACING : 13/);
   assert.match(previewSource, /fullChartParity[\s\S]*CHART_DEFAULT_TIME_SCALE_RIGHT_OFFSET/);
+
   // Scroll and zoom settings in divided mode: no vertical touch drag and no price-axis drag.
   assert.match(
     previewSource,
     /handleScroll: fullChartParity \? \{[\s\S]*horzTouchDrag: true,[\s\S]*vertTouchDrag: false/,
   );
+
   assert.match(
     previewSource,
     /handleScale: fullChartParity \? \{[\s\S]*pinch: true,[\s\S]*axisPressedMouseMove: \{ time: true, price: false \}/,
   );
+
   // Margins: no extra top margin in divided mode, and room at the bottom for the volume pane.
   assert.match(
     previewSource,
     /top: fullChartParity \? 0 : 0\.08,[\s\S]*previewShowsVolumePane \? 0\.34 : 0/,
   );
+
   // Divided mode opens on the most recent candles; a stand-alone preview fits all candles.
   assert.match(
     previewSource,
     /if \(window\._fullChartParity\) \{[\s\S]*applyPreviewRecentViewport\(window\._lastChartData\.length\);[\s\S]*\} else \{[\s\S]*fitContent/,
   );
+
   // The preview loads the price-scale gesture script, and that script has the axis zoom, body pan,
   // glide (keeps moving after the finger lifts) and reset functions.
   assert.match(previewSource, /LIVE_CHART_PREVIEW_PRICE_SCALE_SCRIPT/);
@@ -181,6 +198,7 @@ test('divided price-axis labels use the full chart typography contract', () => {
   const axisSource = readSource(
     'src/features/chart/preview/liveChartPreviewRightPriceAxisScript.ts',
   );
+
   const fullChartSource = readSource('src/features/chart/rendering/ChartWebViewHtml.ts');
   const typographySource = readSource('src/features/chart/chartPriceScaleTypography.ts');
 
@@ -189,6 +207,7 @@ test('divided price-axis labels use the full chart typography contract', () => {
     typographySource,
     /CHART_PRICE_SCALE_LABEL_HEIGHT = 17[\s\S]*CHART_PRICE_SCALE_LABEL_FONT_SIZE = 12[\s\S]*CHART_PRICE_SCALE_LABEL_FONT_WEIGHT = '500'/,
   );
+
   // The preview loads the axis script and installs it only in divided mode; the script uses the
   // shared values for its labels.
   assert.match(previewSource, /LIVE_CHART_PREVIEW_RIGHT_PRICE_AXIS_SCRIPT/);
@@ -200,6 +219,7 @@ test('divided price-axis labels use the full chart typography contract', () => {
   assert.match(axisSource, /label\.style\.fontWeight = PREVIEW_RIGHT_PRICE_AXIS_LABEL_FONT_WEIGHT/);
   assert.match(axisSource, /label\.style\.lineHeight = PREVIEW_RIGHT_PRICE_AXIS_LABEL_HEIGHT \+ 'px'/);
   assert.match(axisSource, /label\.style\.textShadow = 'none'/);
+
   // The main chart page uses the same shared font size and weight.
   assert.match(fullChartSource, /RIGHT_PRICE_SCALE_FALLBACK_LABEL_FONT_SIZE = \$\{CHART_PRICE_SCALE_LABEL_FONT_SIZE\}/);
   assert.match(fullChartSource, /RIGHT_PRICE_SCALE_FALLBACK_LABEL_FONT_WEIGHT = '\$\{CHART_PRICE_SCALE_LABEL_FONT_WEIGHT\}'/);
@@ -213,6 +233,7 @@ test('divided panes recreate the retained chart top, right, and bottom axis fram
   const dividerSource = readSource(
     'src/features/chart/preview/liveChartPreviewAxisDividerScript.ts',
   );
+
   const constantsSource = readSource('src/features/chart/ChartScreen.constants.ts');
 
   // The preview embeds the frame script and picks the frame color from the theme.
@@ -222,16 +243,20 @@ test('divided panes recreate the retained chart top, right, and bottom axis fram
     previewSource,
     /axisDivider: isDark[\s\S]*CHART_AXIS_DIVIDER_DARK_COLOR[\s\S]*CHART_AXIS_DIVIDER_LIGHT_COLOR/,
   );
+
   assert.match(previewSource, /window\._fullChartParity && typeof installPreviewAxisDividers/);
   assert.match(previewSource, /typeof clearPreviewAxisDividers === 'function'/);
   assert.match(previewSource, /typeof schedulePreviewAxisDividersRefresh === 'function'/);
+
   // The library's own axis borders are hidden in divided mode (in both places they are set).
   assert.equal((previewSource.match(/borderVisible: !fullChartParity/g) ?? []).length, 2);
+
   // Top, right and bottom lines exist; there is no left line.
   assert.match(dividerSource, /rtx5-preview-axis-divider-top/);
   assert.match(dividerSource, /rtx5-preview-axis-divider-right/);
   assert.match(dividerSource, /rtx5-preview-axis-divider-bottom/);
   assert.doesNotMatch(dividerSource, /rtx5-preview-axis-divider-left/);
+
   // Shared frame line width and colors.
   assert.match(
     constantsSource,
@@ -250,13 +275,16 @@ test('divided live price color and lower pane follow the normal chart candle con
     previewSource,
     /setPreviewCandleCountdown\([\s\S]*\$\{JSON\.stringify\(liveColor\)\}/,
   );
+
   assert.doesNotMatch(previewSource, /lines\[0\]\?\.color/);
+
   // Divided mode: volume bar size comes from the candle body, and the volume area uses the bottom
   // part of the pane.
   assert.match(
     previewSource,
     /window\._fullChartParity[\s\S]*Math\.abs\(Number\(item && item\.close\) - Number\(item && item\.open\)\)/,
   );
+
   assert.match(previewSource, /\? \{ top: 0\.82, bottom: 0\.02 \}/);
 });
 
@@ -274,11 +302,13 @@ test('divided time axis installs UTC date and time formatters before chart creat
     previewSource,
     /tickMarkFormatter: formatPreviewChartTickMark[\s\S]*timeFormatter: formatPreviewChartTime[\s\S]*LightweightCharts\.createChart/,
   );
+
   // Intraday ticks show day, month and time.
   assert.match(
     formatterSource,
     /tickMarkType === 3 \|\| tickMarkType === 4[\s\S]*day \+ ' ' \+ month \+ ' ' \+ hours \+ ':' \+ minutes/,
   );
+
   // Only UTC date parts are used, never the phone's local time parts.
   assert.match(formatterSource, /getUTCDate\(\)/);
   assert.match(formatterSource, /getUTCMonth\(\)/);

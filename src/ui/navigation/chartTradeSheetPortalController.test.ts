@@ -15,8 +15,10 @@
 
 // Strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Node's built-in test runner.
 import test from 'node:test';
+
 // Portal controller factory under test.
 import { createChartTradeSheetPortalController } from './chartTradeSheetPortalController';
 
@@ -24,10 +26,13 @@ import { createChartTradeSheetPortalController } from './chartTradeSheetPortalCo
 test('chart trade sheet portal publishes presentation and visible content invalidation', () => {
   // Create a fresh portal controller instance.
   const controller = createChartTradeSheetPortalController();
+
   // Create a unique symbol representing the Chart owner.
   const owner = Symbol('chart');
+
   // Counter tracking how many times subscribed listeners are notified.
   let publications = 0;
+
   // Subscribe a listener that increments `publications` on every published snapshot.
   const unsubscribe = controller.subscribe(() => {
     publications += 1;
@@ -35,6 +40,7 @@ test('chart trade sheet portal publishes presentation and visible content invali
 
   // Register `owner` with a render function returning `'sheet'`.
   const unregister = controller.register(owner, () => 'sheet');
+
   // Verify registration published once and initialized `keepMounted` as `false`.
   assert.equal(publications, 1);
   assert.equal(controller.getSnapshot().keepMounted, false);
@@ -46,6 +52,7 @@ test('chart trade sheet portal publishes presentation and visible content invali
     top: 72,
     bottom: 24,
   }), true);
+
   // Verify the snapshot reflects `visible: true` and returns `'sheet'` from `renderCurrent()`.
   assert.equal(controller.getSnapshot().visible, true);
   assert.equal(controller.getSnapshot().renderCurrent?.(), 'sheet');
@@ -53,6 +60,7 @@ test('chart trade sheet portal publishes presentation and visible content invali
   // Record the current revision while visible, then call `invalidate(owner)`.
   const visibleRevision = controller.getSnapshot().revision;
   assert.equal(controller.invalidate(owner), true);
+
   // Verify `invalidate` incremented `revision` by 1 while visible.
   assert.equal(controller.getSnapshot().revision, visibleRevision + 1);
 
@@ -63,6 +71,7 @@ test('chart trade sheet portal publishes presentation and visible content invali
     top: 72,
     bottom: 24,
   }), true);
+
   // Record the revision while hidden and verify `invalidate(owner)` returns `false` without bumping `revision`.
   const hiddenRevision = controller.getSnapshot().revision;
   assert.equal(controller.invalidate(owner), false);
@@ -78,9 +87,11 @@ test('chart trade sheet portal publishes presentation and visible content invali
 test('stale portal cleanup cannot remove a newer chart owner', () => {
   // Create a fresh portal controller instance.
   const controller = createChartTradeSheetPortalController();
+
   // Create two distinct owner symbols.
   const firstOwner = Symbol('first');
   const secondOwner = Symbol('second');
+
   // Register `firstOwner`, then immediately supersede it with `secondOwner`.
   const unregisterFirst = controller.register(firstOwner, () => 'first');
   const unregisterSecond = controller.register(secondOwner, () => 'second');

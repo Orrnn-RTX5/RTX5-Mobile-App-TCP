@@ -61,20 +61,25 @@ export const ChartSymbolHeaderOverlay = memo(function ChartSymbolHeaderOverlay({
 }: ChartSymbolHeaderOverlayProps) {
   // Function that translates texts into the user's language.
   const { t } = useTranslation();
+
   // Show the symbol without slashes (EUR/USD becomes EURUSD).
   const displaySymbol = symbol.replace(/\//g, '');
+
   // Full name and category of the symbol, worked out only when the symbol changes. useMemo =
   // remembers a calculated value and only recalculates when the listed inputs change.
   const fullName = useMemo(() => resolveChartSymbolFullName(symbol), [symbol]);
   const category = useMemo(() => resolveChartSymbolCategory(symbol), [symbol]);
+
   // Text colors for dark and light mode: main text, muted text, badge border.
   const neutralColor = isDark ? '#FFFFFF' : '#0F172A';
   const mutedColor = isDark ? '#94A3B8' : '#64748B';
   const borderColor = isDark ? '#334155' : '#CBD5E1';
+
   // Turns a price into display text in the same format the server uses.
   const formatValue = (value: number | null | undefined) => (
     formatBackendPrice(value)
   );
+
   // The four values to show, each with its letter and color: Open and Close in the normal text
   // color, High in green, Low in red.
   const ohlcItems = [
@@ -92,10 +97,12 @@ export const ChartSymbolHeaderOverlay = memo(function ChartSymbolHeaderOverlay({
       disabled={!onSymbolPress}
       accessibilityRole={onSymbolPress ? 'button' : undefined}
       accessible
+
       // Text read aloud by screen readers: the symbol and the four prices, or "No market data".
       accessibilityLabel={`${displaySymbol}. ${showOHLC && candle ? `${t('Open')} ${formatValue(candle.open)}, ${t('High')} ${formatValue(candle.high)}, ${t('Low')} ${formatValue(candle.low)}, ${t('Close')} ${formatValue(candle.close)}.` : t('No market data')}`}
       accessibilityHint={onSymbolPress ? t('Select symbol') : undefined}
       testID={testID}
+
       // React on the first touch, with a slightly larger touch area.
       activateOnPressIn
       hitSlop={8}
@@ -114,6 +121,7 @@ export const ChartSymbolHeaderOverlay = memo(function ChartSymbolHeaderOverlay({
               {displaySymbol}
             </Text>
             {onSymbolPress ? <Ionicons name="chevron-down" size={10} color={neutralColor} /> : null}
+
             {/* Category badge (for example "Forex"), hidden in compact mode or when the category is
                 unknown. */}
             {!compact && category ? (
@@ -124,6 +132,7 @@ export const ChartSymbolHeaderOverlay = memo(function ChartSymbolHeaderOverlay({
               </View>
             ) : null}
           </View>
+
           {/* Second line: the full name of the symbol, hidden in compact mode. */}
           {!compact ? (
             <Text style={[styles.fullNameText, { color: mutedColor }]} numberOfLines={1} adjustsFontSizeToFit>
@@ -158,20 +167,24 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     justifyContent: 'center',
   },
+
   rootCompact: {
     paddingVertical: 3,
   },
+
   // Symbol block and its first line (name, arrow, badge in one row).
   symbolTapTarget: {
     minWidth: 0,
     alignSelf: 'flex-start',
   },
+
   symbolRow: {
     minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 2,
   },
+
   // Symbol name text; smaller and bolder in compact mode.
   symbolText: {
     flexShrink: 1,
@@ -179,11 +192,13 @@ const styles = StyleSheet.create({
     lineHeight: 16,
     fontWeight: '500',
   },
+
   symbolTextCompact: {
     fontSize: 10,
     lineHeight: 13,
     fontWeight: '700',
   },
+
   // Small rounded badge with a thin border for the category.
   categoryBadge: {
     flexShrink: 0,
@@ -193,10 +208,12 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: 10,
   },
+
   categoryText: {
     fontSize: 8,
     fontWeight: '600',
   },
+
   // Full name text under the symbol.
   fullNameText: {
     minWidth: 0,
@@ -205,6 +222,7 @@ const styles = StyleSheet.create({
     lineHeight: 14,
     fontWeight: '500',
   },
+
   // The OHLC row: items in a line with small gaps, wrapping when there is no room.
   ohlcRow: {
     minWidth: 0,
@@ -215,12 +233,14 @@ const styles = StyleSheet.create({
     columnGap: 4,
     rowGap: 1,
   },
+
   // One "letter: value" pair that never shrinks.
   ohlcPair: {
     flexShrink: 0,
     flexDirection: 'row',
     alignItems: 'center',
   },
+
   // Gray letter (O, H, L, C) and the colored value next to it. Numbers use equal widths so they do
   // not jump when the price changes.
   ohlcLabel: {
@@ -229,6 +249,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
+
   ohlcValue: {
     marginLeft: 1,
     fontSize: 10,

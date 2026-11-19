@@ -62,10 +62,12 @@ export function deriveClosedPositionsFromDeals(deals: Deal[] | undefined | null)
 
   // Keep only the deals that closed (all or part of) a trade.
   const entryOutDeals = deals.filter((deal) => deal.entry === 'entry_out');
+
   // The user has not closed anything yet: no closed rows.
   if (entryOutDeals.length === 0) {
     return [];
   }
+
   // Oldest close first, so pairing with opening deals is done in a fixed, repeatable order.
   entryOutDeals.sort(dealTimeAsc);
 
@@ -90,6 +92,7 @@ export function deriveClosedPositionsFromDeals(deals: Deal[] | undefined | null)
     // Opening deals without a position number are handled by the queue below instead.
     if (!hasUsablePositionTicket(deal)) continue;
     const existing = openByPosition.get(deal.position_ticket);
+
     // Keep the earliest opening deal for each position, so the first open price and time are used.
     if (!existing || (typeof deal.time === 'number' && deal.time < existing.time)) {
       openByPosition.set(deal.position_ticket, deal);
@@ -107,6 +110,7 @@ export function deriveClosedPositionsFromDeals(deals: Deal[] | undefined | null)
   // when no position id links the open and close executions.
   const openQueueBySymbol = new Map<string, Deal[]>();
   const openQueueCursorBySymbol = new Map<string, number>();
+
   // Put every opening deal that has no position number into its symbol's queue, oldest first.
   for (const deal of entryInDeals.filter((d) => !hasUsablePositionTicket(d)).sort(dealTimeAsc)) {
     const queue = openQueueBySymbol.get(deal.symbol);
@@ -122,25 +126,31 @@ export function deriveClosedPositionsFromDeals(deals: Deal[] | undefined | null)
     // The close has a position number: try the direct lookup first.
     if (hasUsablePositionTicket(out)) {
       const byTicket = openByPosition.get(out.position_ticket);
+
       // Use it only if the symbol is the same (a safety check against bad server data).
       if (byTicket && byTicket.symbol === out.symbol) return byTicket;
     }
+
     // Otherwise take the next unused opening deal from this symbol's queue.
     const queue = openQueueBySymbol.get(out.symbol);
+
     // No opening deals for this symbol (for example the history is cut off): no match.
     if (!queue) return undefined;
     const cursor = openQueueCursorBySymbol.get(out.symbol) ?? 0;
+
     // There is still an unused opening deal: move the pointer forward and return it.
     if (cursor < queue.length) {
       openQueueCursorBySymbol.set(out.symbol, cursor + 1);
       return queue[cursor];
     }
+
     // All opening deals of this symbol were already used: no match.
     return undefined;
   };
 
   // The rebuilt closed-trade rows.
   const synthesized: ClosedPosition[] = [];
+
   // Sort closes chronologically so the FIFO fallback pairs the earliest open
   // with the earliest close deterministically.
   for (const deal of entryOutDeals) {
@@ -186,6 +196,7 @@ export function deriveClosedPositionsFromDeals(deals: Deal[] | undefined | null)
       swap: deal.swap,
       commission: deal.commission,
       fee: deal.fee,
+
       // An empty or space-only comment is stored as "no comment".
       comment: deal.comment?.trim() || undefined,
       time_create: open?.time ?? deal.time,
@@ -208,11 +219,13 @@ export function deriveClosedPositionsFromDeals(deals: Deal[] | undefined | null)
 function normalizeTimestampToSeconds(value: unknown): number | null {
   // Accept numbers and numbers written as text.
   const num = typeof value === 'number' ? value : Number(value);
+
   // Not a real, positive time: treat it as "no time".
   if (!Number.isFinite(num) || num <= 0) return null;
   if (num > 4.2e16) return Math.floor(num / 1_000_000_000); // nanoseconds
   if (num > 4.2e13) return Math.floor(num / 1_000_000);     // microseconds
   if (num > 4.2e10) return Math.floor(num / 1_000);          // milliseconds
+
   return Math.floor(num);                                    // seconds
 }
 
@@ -228,9 +241,11 @@ function normalizeTimestampToSeconds(value: unknown): number | null {
 function closedPositionDedupKey(record: ClosedPosition): string {
   const ticket = record.ticket ?? '';
   const rawCloseTime = record.time_close ?? record.time_update ?? '';
+
   // Use seconds when the time can be read; otherwise keep the raw value so the key is still
   // unique.
   const closeTime = normalizeTimestampToSeconds(rawCloseTime) ?? rawCloseTime;
+
   return `${ticket}|${closeTime}`;
 }
 
@@ -259,6 +274,7 @@ export function mergeClosedPositionSources(
   const historyPool = historyRecords.map((record) => {
     const [execKey] = closedPositionExecutionKeys(record);
     const [openKey] = closedPositionOpeningKeys(record);
+
     return {
       dedupKey: closedPositionDedupKey(record),
       execKey,
@@ -266,6 +282,7 @@ export function mergeClosedPositionSources(
       consumed: false,
     };
   });
+
   // Fast set of all ticket keys from the server list.
   const historyTicketKeys = new Set(historyPool.map((item) => item.dedupKey));
 
@@ -276,6 +293,7 @@ export function mergeClosedPositionSources(
     const dedupKey = closedPositionDedupKey(record);
     const execKeys = new Set(closedPositionExecutionKeys(record));
     const openKeys = new Set(closedPositionOpeningKeys(record));
+
     // Look for a server row, not yet used, that matches by ticket, by close execution or by
     // opening execution.
     const matchedEntry = historyPool.find(
@@ -285,21 +303,26 @@ export function mergeClosedPositionSources(
           (item.execKey !== undefined && execKeys.has(item.execKey)) ||
           (item.openKey !== undefined && openKeys.has(item.openKey))),
     );
+
     // Mark that server row as used, so it cannot swallow a second rebuilt row (two equal closes in
     // the same second must stay two rows).
     if (matchedEntry) {
       matchedEntry.consumed = true;
     }
+
     // The server already has this close: skip the rebuilt copy.
     // Same ticket (history wins below) or same execution: drop it.
     if (historyTicketKeys.has(dedupKey) || matchedEntry) continue;
+
     // New close that the server list does not have yet: keep it.
     byKey.set(dedupKey, record);
   }
+
   // Finally add every server row. A server row with the same key replaces a rebuilt one.
   for (const record of historyRecords) {
     byKey.set(closedPositionDedupKey(record), record);
   }
+
   return Array.from(byKey.values());
 }
 
@@ -318,12 +341,15 @@ function closedPositionExecutionKeys(record: ClosedPosition): string[] {
   const closeSeconds = normalizeTimestampToSeconds(
     source.time_close ?? source.time_update,
   );
+
   // Missing symbol, size or close time: no reliable key, so return none.
   if (!symbol || !Number.isFinite(volume) || volume <= 0 || closeSeconds === null) {
     return [];
   }
+
   // Write the volume with a fixed number of decimals so 0.1 and 0.10000000 give the same key.
   const volumeKey = volume.toFixed(8);
+
   return [closeSeconds, closeSeconds - 1, closeSeconds + 1].map(
     (seconds) => `${symbol}|${volumeKey}|${seconds}`,
   );
@@ -344,6 +370,7 @@ function closedPositionOpeningKeys(record: ClosedPosition): string[] {
   const volume = Number(record.volume);
   const openPrice = Number(source.price_open);
   const openSeconds = normalizeTimestampToSeconds(source.time_create);
+
   // Any missing or invalid part means the key would not be reliable: return no keys.
   if (
     !symbol ||
@@ -356,9 +383,11 @@ function closedPositionOpeningKeys(record: ClosedPosition): string[] {
   ) {
     return [];
   }
+
   // Fixed decimals for volume and price, so equal numbers always give the same text.
   const volumeKey = volume.toFixed(8);
   const openPriceKey = openPrice.toFixed(8);
+
   return [openSeconds, openSeconds - 1, openSeconds + 1].map(
     (seconds) => `open:${symbol}|${side}|${volumeKey}|${openPriceKey}|${seconds}`,
   );
@@ -385,9 +414,11 @@ const isEntryInDeal = (deal: any): boolean => {
   const entry = String(deal?.entry ?? '')
     .trim()
     .toLowerCase();
+
   if (entry === 'entry_in' || entry === 'in' || entry === '0' || deal?.entry === 0) {
     return true;
   }
+
   return false;
 };
 
@@ -397,6 +428,7 @@ const isEntryOutDeal = (deal: any): boolean => {
   const entry = String(deal?.entry ?? '')
     .trim()
     .toLowerCase();
+
   return (
     entry === 'entry_out' ||
     entry === 'entry_inout' ||
@@ -422,13 +454,17 @@ const resolveDealPositionGroupId = (deal: any): string | null => {
     deal?.position ??
     deal?.position_ticket ??
     deal?.order;
+
   // No id field at all.
   if (raw === null || raw === undefined) return null;
   const num = Number(raw);
+
   // An id of 0 or below means "no position" on these servers.
   if (Number.isFinite(num) && num <= 0) return null;
+
   // Use the id as text so number and text ids work the same way.
   const text = String(raw).trim();
+
   return text ? text : null;
 };
 
@@ -437,6 +473,7 @@ const isSellAction = (action: unknown): boolean => {
   const raw = String(action ?? '')
     .trim()
     .toLowerCase();
+
   return raw === 'deal_sell' || raw === 'sell' || raw === '1' || action === 1;
 };
 
@@ -461,9 +498,11 @@ export function collapseDealHistory(deals: readonly any[] | null | undefined): C
       if (vol === undefined || vol <= 0) return false;
       const sym = String(d.symbol ?? '').trim();
       if (!sym) return false;
+
       return isEntryInDeal(d) || isEntryOutDeal(d);
     })
     .slice()
+
     // Oldest deal first. Some servers name the time field differently, so both names are tried.
     .sort(
       (a, b) =>
@@ -482,6 +521,7 @@ export function collapseDealHistory(deals: readonly any[] | null | undefined): C
 
   // Groups for deals that have a position id, found by "symbol|id".
   const groupsByKey = new Map<string, PositionGroup>();
+
   // For deals without a position id: a queue of opening deals per symbol, and the groups made by
   // pairing each close with the oldest unused open ("first in, first out").
   const fifoOpenQueueBySymbol = new Map<string, any[]>();
@@ -491,10 +531,12 @@ export function collapseDealHistory(deals: readonly any[] | null | undefined): C
   for (const deal of tradingDeals) {
     const symbol = String(deal.symbol ?? '').trim();
     const posId = resolveDealPositionGroupId(deal);
+
     // The deal has a position id: add it to that position's group (create the group if new).
     if (posId !== null) {
       const groupKey = `${symbol}|${posId}`;
       let group = groupsByKey.get(groupKey);
+
       // First deal seen for this position: create its empty group. A deal with no number for the
       // account counts as account 0.
       if (!group) {
@@ -505,14 +547,17 @@ export function collapseDealHistory(deals: readonly any[] | null | undefined): C
           entries: [],
           exits: [],
         };
+
         groupsByKey.set(groupKey, group);
       }
+
       // Opening deals go to the entries list, closing deals to the exits list.
       if (isEntryInDeal(deal)) {
         group.entries.push(deal);
       } else if (isEntryOutDeal(deal)) {
         group.exits.push(deal);
       }
+
     // No position id: pair by symbol and time order instead.
     } else {
       // An opening deal waits in its symbol's queue until a close arrives.
@@ -520,16 +565,19 @@ export function collapseDealHistory(deals: readonly any[] | null | undefined): C
         const q = fifoOpenQueueBySymbol.get(symbol);
         if (q) q.push(deal);
         else fifoOpenQueueBySymbol.set(symbol, [deal]);
+
       // A closing deal takes the oldest waiting open of the same symbol (if any) and becomes its
       // own group.
       } else if (isEntryOutDeal(deal)) {
         const q = fifoOpenQueueBySymbol.get(symbol);
         const matchedOpen = q && q.length > 0 ? q.shift() : undefined;
+
         // Pick an id for this group: the close's ticket or id, else the open's ticket, else a
         // running number so every group still has an id.
         const fallbackId = String(
           deal.ticket ?? deal.deal ?? deal.id ?? matchedOpen?.ticket ?? fifoGroups.length + 1,
         );
+
         fifoGroups.push({
           positionId: fallbackId,
           symbol,
@@ -566,11 +614,13 @@ export function collapseDealHistory(deals: readonly any[] | null | undefined): C
     for (const entry of group.entries) {
       const vol = readBackendNumber(entry.volume ?? entry.volume_lots ?? entry.quantity) ?? 0;
       const price = readBackendNumber(entry.price ?? entry.open_price ?? entry.openPrice) ?? 0;
+
       // Only deals with a real size and price count toward the average open price.
       if (vol > 0 && price > 0) {
         entryVolSum += vol;
         entryWeightedPriceSum += price * vol;
       }
+
       // Money amounts are always added; a missing amount counts as 0.
       profitSum += readBackendNumber(entry.profit) ?? 0;
       commissionSum += readBackendNumber(entry.commission) ?? 0;
@@ -586,6 +636,7 @@ export function collapseDealHistory(deals: readonly any[] | null | undefined): C
         exitVolSum += vol;
         exitWeightedPriceSum += price * vol;
       }
+
       profitSum += readBackendNumber(exit.profit) ?? 0;
       commissionSum += readBackendNumber(exit.commission) ?? 0;
       swapSum += readBackendNumber(exit.swap ?? exit.storage) ?? 0;
@@ -595,12 +646,14 @@ export function collapseDealHistory(deals: readonly any[] | null | undefined): C
     // Average prices, weighted by size. 0 means "unknown".
     const openPrice = entryVolSum > 0 ? entryWeightedPriceSum / entryVolSum : 0;
     const closePrice = exitVolSum > 0 ? exitWeightedPriceSum / exitVolSum : 0;
+
     // The row's size is the closed size; if that is unknown, the opened size.
     const volume = exitVolSum > 0 ? exitVolSum : entryVolSum;
 
     const firstEntry = group.entries[0];
     const firstExit = group.exits[0];
     const lastExit = group.exits[group.exits.length - 1];
+
     // The trade's side comes from the first opening deal. Without one, it is the opposite of the
     // first closing deal (a buy trade is closed by a sell).
     const side: 'buy' | 'sell' = firstEntry
@@ -616,9 +669,11 @@ export function collapseDealHistory(deals: readonly any[] | null | undefined): C
       readBackendNumber(firstEntry?.time ?? firstEntry?.timestamp) ??
       readBackendNumber(firstExit?.time ?? firstExit?.timestamp) ??
       0;
+
     // Close time: the last closing deal's time (the moment the position was fully closed).
     const closeTime =
       readBackendNumber(lastExit?.time ?? lastExit?.timestamp) ?? openTime;
+
     // The ticket is the position id as a number; 0 when the id is not a positive number.
     const numericTicket = Number(group.positionId);
     const ticket = Number.isFinite(numericTicket) && numericTicket > 0 ? numericTicket : 0;
@@ -640,6 +695,7 @@ export function collapseDealHistory(deals: readonly any[] | null | undefined): C
       swap: swapSum,
       commission: commissionSum,
       fee: feeSum,
+
       // Net P/L (profit/loss) = profit + commission + swap + fee. Costs are sent as negative
       // numbers, so adding them lowers the result.
       netProfit: profitSum + commissionSum + swapSum + feeSum,
@@ -648,6 +704,7 @@ export function collapseDealHistory(deals: readonly any[] | null | undefined): C
       time_close: closeTime,
       openTime,
       closeTime,
+
       // Use the last close's comment, else the first open's comment; empty means none.
       comment: String(lastExit?.comment ?? firstEntry?.comment ?? '').trim() || undefined,
     });
@@ -668,5 +725,6 @@ export function resolveClosedPositionsHistory(
   if (Array.isArray(dealHistory) && dealHistory.length > 0) {
     return collapseDealHistory(dealHistory);
   }
+
   return Array.isArray(fallbackPositionsHistory) ? [...fallbackPositionsHistory] : [];
 }

@@ -28,6 +28,7 @@
 
 // Type representing the hardware-backed credential bundle stored in SecureStore.
 import type { SecureAuthCredentialBundle } from '../secureCredentialBundle';
+
 // Predicate that identifies sensitive auth/token property names requiring redaction.
 import { isSensitiveAuthKey } from '../../utils/securityRedaction';
 
@@ -38,8 +39,10 @@ type UnknownRecord = Record<string, unknown>;
 export type PersistedAccountIdentity = {
   // Broker account login ID (e.g. `'1001'`).
   id: string;
+
   // Display name of the trader/account holder.
   name: string;
+
   // Broker server display name (e.g. `'Broker A'`).
   server: string;
 };
@@ -48,8 +51,10 @@ export type PersistedAccountIdentity = {
 export type LegacyPreferenceCredentials = {
   // Bearer JWT access token used for authenticated REST/WS requests.
   accessToken: string;
+
   // Long-lived refresh token used to obtain a new access token when expired.
   refreshToken: string;
+
   // ISO-8601 timestamp or numeric string indicating when `accessToken` expires.
   expiresAt: string;
 };
@@ -58,14 +63,19 @@ export type LegacyPreferenceCredentials = {
 export type SanitizedPreferenceAuthSnapshot = {
   // Deep-redacted storage envelope safe to write back to AsyncStorage.
   sanitizedStorageValue: UnknownRecord;
+
   // Non-sensitive `{ id, name, server }` identity, or `null` if no valid account ID was present.
   accountIdentity: PersistedAccountIdentity | null;
+
   // Trimmed broker identifier associated with the persisted state.
   brokerId: string;
+
   // Whether `state.isLoggedIn` was `true` in the persisted snapshot.
   shouldRestoreAuthenticatedSession: boolean;
+
   // Extracted legacy tokens (if present in the raw blob) for migration to SecureStore, else `null`.
   legacyCredentials: LegacyPreferenceCredentials | null;
+
   // `true` when the raw input contained sensitive keys that were stripped during sanitization.
   containedAuthSecrets: boolean;
 };
@@ -89,10 +99,12 @@ const firstString = (records: UnknownRecord[], keys: string[]): string => {
     // Check each candidate property name on the current object.
     for (const key of keys) {
       const value = cleanString(record[key]);
+
       // Return immediately on the first non-empty string value.
       if (value) return value;
     }
   }
+
   // No matching non-empty string was found across any record/key pair.
   return '';
 };
@@ -103,6 +115,7 @@ const stripSensitiveFields = (value: unknown): unknown => {
   if (Array.isArray(value)) {
     return value.map(stripSensitiveFields);
   }
+
   // Primitives and `null`/`undefined` pass through unchanged.
   if (!value || typeof value !== 'object') {
     return value;
@@ -115,6 +128,7 @@ const stripSensitiveFields = (value: unknown): unknown => {
       next[key] = stripSensitiveFields(nestedValue);
     }
   }
+
   return next;
 };
 
@@ -124,13 +138,17 @@ export function sanitizePreferenceAuthStorageValue(
 ): SanitizedPreferenceAuthSnapshot {
   // Unwrap the top-level Zustand persist envelope (`{ state, version }`).
   const envelope = asRecord(storageValue);
+
   // Unwrap the inner `state` object holding persisted user preferences.
   const state = asRecord(envelope.state);
+
   // Unwrap `state.accountDetails` and any nested `credentials` object.
   const accountDetails = asRecord(state.accountDetails);
   const credentials = asRecord(accountDetails.credentials);
+
   // Read the account login ID string.
   const accountId = cleanString(accountDetails.id);
+
   // Build the non-sensitive identity object when an `accountId` exists; fallback name to `Account <id>`.
   const accountIdentity = accountId
     ? {
@@ -139,10 +157,13 @@ export function sanitizePreferenceAuthStorageValue(
         server: cleanString(accountDetails.server),
       }
     : null;
+
   // Check nested `credentials`, `accountDetails`, and top-level `state` for legacy token fields.
   const credentialSources = [credentials, accountDetails, state];
+
   // Extract an access token (supporting both camelCase `accessToken` and snake_case `access_token`).
   const accessToken = firstString(credentialSources, ['accessToken', 'access_token']);
+
   // If an access token was found, package the legacy credential bundle for migration to SecureStore.
   const legacyCredentials = accessToken
     ? {
@@ -155,6 +176,7 @@ export function sanitizePreferenceAuthStorageValue(
   // Deeply strip all sensitive keys (`credentials`, `accessToken`, `refreshToken`, `feed_broker_token`, etc.).
   const sanitizedEnvelope = asRecord(stripSensitiveFields(envelope));
   const sanitizedState = asRecord(sanitizedEnvelope.state);
+
   // Restore the clean, credential-free `accountIdentity` (or `null`) on the sanitized state.
   sanitizedState.accountDetails = accountIdentity;
   sanitizedEnvelope.state = sanitizedState;
@@ -166,6 +188,7 @@ export function sanitizePreferenceAuthStorageValue(
     brokerId: cleanString(state.brokerId),
     shouldRestoreAuthenticatedSession: state.isLoggedIn === true,
     legacyCredentials,
+
     // Detect whether any secret fields were removed by comparing serialized representations.
     containedAuthSecrets: JSON.stringify(storageValue) !== JSON.stringify(sanitizedEnvelope),
   };
@@ -180,8 +203,10 @@ export function injectRuntimeCredentials(
   // Clone and re-verify that no stray sensitive fields exist on the base envelope.
   const envelope = asRecord(stripSensitiveFields(sanitizedStorageValue));
   const state = asRecord(envelope.state);
+
   // Mark the in-memory state as authenticated (`isLoggedIn = true`).
   state.isLoggedIn = true;
+
   // Attach the account identity together with the runtime credentials loaded from SecureStore.
   state.accountDetails = {
     ...accountIdentity,
@@ -191,7 +216,9 @@ export function injectRuntimeCredentials(
       expiresAt: bundle.expiresAt,
     },
   };
+
   envelope.state = state;
+
   return envelope;
 }
 
@@ -202,14 +229,17 @@ export function failClosedPersistedAuthState(
   // Clone and strip any sensitive fields from the persisted envelope.
   const envelope = asRecord(stripSensitiveFields(sanitizedStorageValue));
   const state = asRecord(envelope.state);
+
   // Clear authentication status and account identity so the app boots signed out.
   state.isLoggedIn = false;
   state.accountDetails = null;
+
   // Reset canonical and derived account environment fields together so no stale Demo/Real badge remains.
   state.accountType = 'unknown';
   state.accountEnvironmentSource = 'unknown';
   state.accountEnvironmentKey = '';
   state.isDemoAccount = false;
   envelope.state = state;
+
   return envelope;
 }

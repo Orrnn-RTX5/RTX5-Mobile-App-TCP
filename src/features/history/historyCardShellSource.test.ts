@@ -21,6 +21,7 @@ const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 
 // All three cards must share one card look, so History matches the rest of the app.
 test('history summary and control cards use the accounts live card shell', () => {
   const source = readSource('src/features/history/HistoryScreen.tsx');
+
   // Find where each style block starts and ends in the text and cut it out.
   const summaryStart = source.indexOf('summaryBlock: {');
   const summaryEnd = source.indexOf('summaryTop:', summaryStart);
@@ -52,6 +53,7 @@ test('history summary and control cards use the accounts live card shell', () =>
     assert.match(styleSource, /shadowRadius: isDark \? 16 : 8/);
     assert.doesNotMatch(styleSource, /T\.borderSubtle|#0F172A|height: isDark \? 4 : 8|shadowRadius: isDark \? 16 : 24/);
   }
+
   // The balance card sits a little higher (bigger Android shadow and a stacking order) so it stays
   // above the scrolling details.
   assert.match(summaryStyle, /elevation: isDark \? 5 : 2/);

@@ -1,6 +1,7 @@
 import type { PendingOrderType } from '../api/orders/types';
 
 export type PendingTimeInForce = 'GTC' | 'DAY' | 'GTD';
+
 export type PendingPriceRules = {
   digits?: number;
   tickSize?: number;
@@ -29,10 +30,12 @@ export const defaultPendingPrice = (
   type: PendingOrderType, bid: number, ask: number, rules: PendingPriceRules,
 ): number => {
   const tick = rules.tickSize && rules.tickSize > 0 ? rules.tickSize : pendingPoint(rules);
+
   // One extra tick keeps the rounded default strictly on the permitted side.
   const offset = Math.max(pendingMinimumDistance(rules), tick * 10) + tick;
   const reference = pendingOrderSide(type) === 'buy' ? ask : bid;
   const above = type === 'sell_limit' || type === 'buy_stop' || type === 'buy_stop_limit';
+
   return roundPendingPrice(reference + (above ? offset : -offset), rules);
 };
 
@@ -47,6 +50,7 @@ export function validatePendingOrder(input: PendingPriceRules & {
   tp?: number | null;
   bid?: number;
   ask?: number;
+
   /** A protection/expiry-only modification need not revalidate an unchanged trigger. */
   validateTrigger?: boolean;
 }): string | null {
@@ -58,6 +62,7 @@ export function validatePendingOrder(input: PendingPriceRules & {
   if (isStopLimitPendingType(type) && (!Number.isFinite(priceLimit) || Number(priceLimit) <= 0)) {
     return 'Stop Limit price must be greater than 0.';
   }
+
   if (input.validateTrigger !== false) {
     const reference = buy ? input.ask : input.bid;
     if (!Number.isFinite(reference) || Number(reference) <= 0) return `Wait for a live ${buy ? 'Ask' : 'Bid'} price.`;
@@ -67,6 +72,7 @@ export function validatePendingOrder(input: PendingPriceRules & {
       return `Trigger price must be ${above ? 'above' : 'below'} ${buy ? 'Ask' : 'Bid'}${distance > 0 ? ` by at least ${distance.toFixed(input.digits ?? 8)}` : ''}.`;
     }
   }
+
   const entry = pendingEntryPrice(type, price, priceLimit);
   for (const [label, value, below] of [['Stop Loss', sl, buy], ['Take Profit', tp, !buy]] as const) {
     if (value === null || value === undefined || value === 0) continue;
@@ -76,6 +82,7 @@ export function validatePendingOrder(input: PendingPriceRules & {
       return `${label} must be ${below ? 'below' : 'above'} the pending entry price${distance > 0 ? ` by at least ${distance.toFixed(input.digits ?? 8)}` : ''}.`;
     }
   }
+
   return null;
 }
 
@@ -93,5 +100,6 @@ export function pendingExpiry(
   if (!Number.isSafeInteger(expiry) || Number(expiry) <= Math.floor(nowMs / 1000) || Number(expiry) >= 1e11) {
     throw new Error('Expiration must be a future date and time in Unix seconds.');
   }
+
   return Number(expiry);
 }

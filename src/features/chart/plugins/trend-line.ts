@@ -62,12 +62,15 @@ class TrendLinePaneRenderer implements IPrimitivePaneRenderer {
 				this._p2.y === null
 			)
 				return;
+
 			const ctx = scope.context;
+
 			// Turn both points from layout points into device pixels.
 			const x1Scaled = Math.round(this._p1.x * scope.horizontalPixelRatio);
 			const y1Scaled = Math.round(this._p1.y * scope.verticalPixelRatio);
 			const x2Scaled = Math.round(this._p2.x * scope.horizontalPixelRatio);
 			const y2Scaled = Math.round(this._p2.y * scope.verticalPixelRatio);
+
 			// Draw the line with the chosen width and color.
 			ctx.lineWidth = this._options.width;
 			ctx.strokeStyle = this._options.lineColor;
@@ -75,6 +78,7 @@ class TrendLinePaneRenderer implements IPrimitivePaneRenderer {
 			ctx.moveTo(x1Scaled, y1Scaled);
 			ctx.lineTo(x2Scaled, y2Scaled);
 			ctx.stroke();
+
 			// Labels on: the first price to the left of the first point, the second to the right of the
 			// second point.
 			if (this._options.showLabels) {
@@ -88,15 +92,18 @@ class TrendLinePaneRenderer implements IPrimitivePaneRenderer {
 	_drawTextLabel(scope: BitmapCoordinatesRenderingScope, text: string, x: number, y: number, left: boolean) {
 		scope.context.font = '24px Arial';
 		scope.context.beginPath();
+
 		// A small gap, and how far to move the box left when it must sit left of the point.
 		const offset = 5 * scope.horizontalPixelRatio;
 		const textWidth = scope.context.measureText(text);
 		const leftAdjustment = left ? textWidth.width + offset * 4 : 0;
+
 		// Box behind the text.
 		scope.context.fillStyle = this._options.labelBackgroundColor;
 		scope.context.roundRect(x + offset - leftAdjustment, y - 24, textWidth.width + offset * 2, 24 + offset, 5);
 		scope.context.fill();
 		scope.context.beginPath();
+
 		// The text itself.
 		scope.context.fillStyle = this._options.labelTextColor;
 		scope.context.fillText(text, x + offset * 2 - leftAdjustment, y);
@@ -202,6 +209,7 @@ export class TrendLine implements ISeriesPrimitive<Time> {
 			...defaultOptions,
 			...options,
 		};
+
 		this._paneViews = [new TrendLinePaneView(this)];
 	}
 
@@ -210,10 +218,13 @@ export class TrendLine implements ISeriesPrimitive<Time> {
 	autoscaleInfo(startTimePoint: Logical, endTimePoint: Logical): AutoscaleInfo | null {
 		const p1Index = this._pointIndex(this._p1);
 		const p2Index = this._pointIndex(this._p2);
+
 		// An end cannot be placed in time: do not affect the price scale.
 		if (p1Index === null || p2Index === null) return null;
+
 		// The line is fully outside the visible range: do not affect the price scale.
 		if (endTimePoint < p1Index || startTimePoint > p2Index) return null;
+
 		return {
 			priceRange: {
 				minValue: this._minPrice,
@@ -237,8 +248,10 @@ export class TrendLine implements ISeriesPrimitive<Time> {
 		const coordinate = this._chart
 			.timeScale()
 			.timeToCoordinate(p.time);
+
 		if (coordinate === null) return null;
 		const index = this._chart.timeScale().coordinateToLogical(coordinate);
+
 		return index;
 	}
 }

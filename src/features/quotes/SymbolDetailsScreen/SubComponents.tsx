@@ -17,6 +17,7 @@
 // Imports: a fast button, React, React Native parts, icons, gradients, theme hooks, the sentiment
 // type, the flag/icon tables and the styles.
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
+
 /**
  * Shared sub-components for SymbolDetailsScreen — flag pair, section card,
  * key/value row, metric pill, range bar, and momentum (sentiment) bar.
@@ -47,6 +48,7 @@ export function SymbolFlags({ symbol }: { symbol: string }) {
   const core = symbol.replace(/m$/i, '');
   const base3 = core.slice(0, 3);
   const quote3 = core.length >= 6 ? core.slice(3, 6) : '';
+
   // Country codes for both currencies (for the flag images), and an asset icon for the first 3
   // letters if there is one.
   const baseCC = CC[base3];
@@ -62,6 +64,7 @@ export function SymbolFlags({ symbol }: { symbol: string }) {
       </View>
     );
   }
+
   // A known asset such as BTC or XAU: show its icon in blue.
   if (assetIcon) {
     return (
@@ -70,6 +73,7 @@ export function SymbolFlags({ symbol }: { symbol: string }) {
       </View>
     );
   }
+
   // Anything else: a grey globe icon.
   return (
     <View style={fl.iconWrap}>
@@ -86,6 +90,7 @@ export function Section({ title, icon, children }: { title: string; icon: keyof 
   const T = useTheme();
   const isDark = useIsDarkTheme();
   const sec = useMemo(() => makeSymbolDetailsStyles(T, isDark).sec, [T, isDark]);
+
   // Open or closed. useState = a value the component remembers; changing it redraws the component.
   const [expanded, setExpanded] = useState(true);
 
@@ -104,6 +109,7 @@ export function Section({ title, icon, children }: { title: string; icon: keyof 
           <Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={14} color={T.textMuted} />
         </LinearGradient>
       </Pressable>
+
       {/* The content, only while open. */}
       {expanded && children}
     </View>
@@ -165,6 +171,7 @@ export function RangeBar({ pos, color }: { pos: number; color: string }) {
         start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
         style={[rangeB.fill, { width: `${pos}%` as any }]}
       />
+
       {/* The round knob at the price position, with a soft glow in the same color. */}
       <View style={[rangeB.knob, { left: `${pos}%` as any, borderColor: color, shadowColor: color, shadowOpacity: 0.15, shadowRadius: 2, shadowOffset: { width: 0, height: 0 } }]} />
     </View>
@@ -187,6 +194,7 @@ export function MomentumBar({ sentiment }: { sentiment: MarketSentimentSnapshot 
       <View style={mom.header}>
         <Text style={mom.title}>MARKET SENTIMENT</Text>
       </View>
+
       {/* Buyers percent, the bar (green part and red part sized by the percents), and sellers
           percent. */}
       <View style={mom.barRow}>
@@ -197,6 +205,7 @@ export function MomentumBar({ sentiment }: { sentiment: MarketSentimentSnapshot 
         </View>
         <Text style={[mom.pctText, { color: T.down }]}>{sellPct.toFixed(0)}%</Text>
       </View>
+
       {/* BUYERS and SELLERS labels under the bar. */}
       <View style={mom.labelRow}>
         <Text style={[mom.label, { color: T.up }]}>BUYERS</Text>

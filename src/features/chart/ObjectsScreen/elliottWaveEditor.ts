@@ -125,6 +125,7 @@ function normalizeElliottWave(
   index: number,
 ): PersistedElliottWave {
   const fallback = makeDefaultWave(index);
+
   return {
     // Pivot order is the identity, so ids are always positional.
     id: fallback.id,
@@ -141,6 +142,7 @@ function getNormalizedWaves(drawing: PersistedChartDrawing): PersistedElliottWav
   }
 
   const source = drawing.waves ?? [];
+
   return Array.from({ length: ELLIOTT_WAVE_POINT_COUNT }, (_, index) =>
     normalizeElliottWave(source[index], index));
 }
@@ -169,6 +171,7 @@ export function getActiveElliottWavePresetId(
   const preset = ELLIOTT_WAVE_PRESETS.find((candidate) =>
     candidate.labels.length === waves.length &&
     waves.every((wave, index) => wave.visible && wave.label === candidate.labels[index]));
+
   return preset?.id ?? null;
 }
 

@@ -76,6 +76,7 @@ export function OrderTypePreviewCard({
   const fallbackTriggerPrice = orderSide === 'buy'
     ? (Number.isFinite(ask) && ask > 0 ? ask : bid)
     : (Number.isFinite(bid) && bid > 0 ? bid : ask);
+
   const resolvedTriggerPrice = Number.isFinite(pendingEntryPrice) && pendingEntryPrice > 0
     ? pendingEntryPrice
     : roundOrderTicketPrice(fallbackTriggerPrice, tickSize, decimals);
@@ -122,6 +123,7 @@ export function OrderTypePreviewCard({
     if (total <= 1) {
       return HORIZONTAL_PADDING;
     }
+
     return HORIZONTAL_PADDING + (index / (total - 1)) * drawableWidth;
   };
 
@@ -132,6 +134,7 @@ export function OrderTypePreviewCard({
     if (!linePath) {
       return '';
     }
+
     return `${linePath} L ${xPos(total - 1, total)} ${chartBottomY} L ${xPos(0, total)} ${chartBottomY} Z`;
   };
 
@@ -145,10 +148,12 @@ export function OrderTypePreviewCard({
     chartBottomY - TRIGGER_PILL_HEIGHT - 4,
     Math.max(chartTopY + 4, triggerY - TRIGGER_PILL_HEIGHT - 6),
   );
+
   const spreadText =
     Number.isFinite(ask) && Number.isFinite(bid) && ask > bid
       ? `Spread ${(ask - bid).toFixed(decimals)}`
       : 'Spread --';
+
   const footerText = isPendingOrder
     ? 'Drag the dotted trigger line up or down to set the pending price on the live graph.'
     : 'Live bid and ask data update this same graph on every order-type tab.';
@@ -231,6 +236,7 @@ export function OrderTypePreviewCard({
 
             {[0.2, 0.5, 0.8].map((ratio) => {
               const y = chartTopY + (chartBottomY - chartTopY) * ratio;
+
               return (
                 <Line
                   key={ratio}
@@ -373,27 +379,32 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       shadowRadius: 18,
       elevation: 4,
     },
+
     headerRow: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: 12,
     },
+
     headerCopy: {
       flex: 1,
     },
+
     eyebrow: {
       color: T.textSub,
       fontSize: 10,
       fontWeight: '600',
       letterSpacing: 1,
     },
+
     title: {
       color: T.text,
       fontSize: 14,
       fontWeight: '700',
       marginTop: 4,
     },
+
     typePill: {
       borderRadius: 999,
       backgroundColor: isDark ? 'rgba(59,130,246,0.16)' : T.glass3,
@@ -401,11 +412,13 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       paddingVertical: 6,
       maxWidth: '52%',
     },
+
     typePillText: {
       color: T.accent,
       fontSize: 11,
       fontWeight: '600',
     },
+
     legendRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -414,21 +427,25 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       marginBottom: 8,
       flexWrap: 'wrap',
     },
+
     legendItem: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
     },
+
     legendSwatch: {
       width: 10,
       height: 10,
       borderRadius: 5,
     },
+
     legendText: {
       color: T.textSub,
       fontSize: 12,
       fontWeight: '600',
     },
+
     canvasWrap: {
       position: 'relative',
       height: CHART_HEIGHT,
@@ -436,9 +453,11 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderRadius: 12,
       backgroundColor: isDark ? 'rgba(15,23,42,0.3)' : 'rgba(255,255,255,0.55)',
     },
+
     dragLayer: {
       ...StyleSheet.absoluteFillObject,
     },
+
     footerText: {
       marginTop: 10,
       color: T.textMuted,

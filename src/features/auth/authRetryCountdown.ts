@@ -13,6 +13,7 @@ export function scheduleAuthRetryCountdown(
     const remaining = retryAt - now;
     if (remaining > 0) timer = setTimeout(tick, Math.min(remaining, 1000));
   };
+
   tick();
 
   return () => {

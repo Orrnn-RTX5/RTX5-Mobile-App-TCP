@@ -38,6 +38,7 @@ const DEV_ENABLED = typeof __DEV__ !== 'undefined' && __DEV__;
 type RefreshRegistry = {
   // A counter for each scope. It goes up by 1 every time the content changes.
   epochs: Record<string, number>;
+
   // The last content signature (hash) we saw, for each scope.
   signatures: Record<string, string>;
 };
@@ -56,6 +57,7 @@ type GlobalWithRefreshRegistry = typeof globalThis & {
 function getRefreshRegistry(): RefreshRegistry {
   // Look at globalThis as our extended type, so we can read our property.
   const scope = globalThis as GlobalWithRefreshRegistry;
+
   // First call ever: nothing stored yet, so create an empty registry.
   if (!scope.__RTX5_DEV_REFRESH_REGISTRY__) {
     scope.__RTX5_DEV_REFRESH_REGISTRY__ = {
@@ -83,6 +85,7 @@ export function hashDevRefreshSource(source: string): string {
   for (let index = 0; index < source.length; index += 1) {
     // Mix the character's number code into the hash with XOR (the ^ operator).
     hash ^= source.charCodeAt(index);
+
     // Multiply by the FNV prime number 16777619. Math.imul multiplies the way
     // a 32-bit computer does (it drops what does not fit), which FNV-1a needs.
     hash = Math.imul(hash, 16777619);
@@ -110,10 +113,12 @@ export function getDevRefreshKey(scope: string, signature: string): string {
 
   // Development: get the shared memory that survives hot reloads.
   const registry = getRefreshRegistry();
+
   // Is this a new signature for this scope? (First time, or content changed.)
   if (registry.signatures[scope] !== signature) {
     // Remember the new signature.
     registry.signatures[scope] = signature;
+
     // Raise the counter by 1. "?? 0" starts from 0 when there is no counter yet.
     registry.epochs[scope] = (registry.epochs[scope] ?? 0) + 1;
   }

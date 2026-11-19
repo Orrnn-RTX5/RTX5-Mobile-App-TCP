@@ -32,6 +32,7 @@ function deferred<T>() {
     resolve = resolvePromise;
     reject = rejectPromise;
   });
+
   return { promise, resolve, reject };
 }
 
@@ -41,11 +42,13 @@ test('trading readiness resolves while ancillary bootstrap requests remain pendi
   const ready = deferred<string>();
   const complete = deferred<string>();
   let starts = 0;
+
   // Starter function that increments `starts` and returns the controlled `{ ready, complete }` promises.
   const start = () => {
     starts += 1;
     return { ready: ready.promise, complete: complete.promise };
   };
+
   // First caller requests `'trading'` readiness; second caller with the same key requests `'complete'`.
   const trading = coordinate('account:1:credentials:1', 'trading', start);
   let allFinished = false;
@@ -73,6 +76,7 @@ test('complete callers arriving after trading readiness join the original run', 
     starts += 1;
     return { ready: ready.promise, complete: complete.promise };
   };
+
   // Start with a `'trading'` caller and resolve `ready`.
   const trading = coordinate('account:1:credentials:1', 'trading', start);
   ready.resolve('ready');
@@ -93,6 +97,7 @@ test('account namespaces and credential generations cannot join another run', as
   const keys = ['broker-a:account-1:generation-1', 'broker-a:account-1:generation-2', 'broker-b:account-1:generation-1'];
   const pending = keys.map(() => ({ ready: deferred<string>(), complete: deferred<string>() }));
   let starts = 0;
+
   // Coordinate three distinct keys concurrently.
   const calls = keys.map((key, index) => coordinate(key, 'trading', () => {
     starts += 1;
@@ -104,6 +109,7 @@ test('account namespaces and credential generations cannot join another run', as
     run.ready.resolve(keys[index]);
     run.complete.resolve(keys[index]);
   });
+
   assert.deepEqual(await Promise.all(calls), keys);
   assert.equal(starts, 3);
 });
@@ -130,18 +136,22 @@ test('a rejected background completion is handled and does not prevent retry', a
   const trading = coordinate('account:1:credentials:1', 'trading', () => ({
     ready: Promise.resolve('ready'), complete: complete.promise,
   }));
+
   assert.equal(await trading, 'ready');
 
   // Reject the background `complete` promise when no caller is awaiting it.
   complete.reject(new Error('ancillary request failed'));
+
   // Flush the microtask queue so the coordinator's `.then(release, release)` handler runs.
   await Promise.resolve();
+
   // Verify a subsequent call starts a new run cleanly.
   let starts = 0;
   const retried = coordinate('account:1:credentials:1', 'complete', () => {
     starts += 1;
     return { ready: Promise.resolve('ready again'), complete: Promise.resolve('retried') };
   });
+
   assert.equal(await retried, 'retried');
   assert.equal(starts, 1);
 });
@@ -180,6 +190,7 @@ test('synchronous startup errors do not leave an in-flight entry', async () => {
   await assert.rejects(coordinate('account:1:credentials:1', 'trading', () => {
     throw new Error('startup failed');
   }), /startup failed/);
+
   assert.equal(await coordinate('account:1:credentials:1', 'complete', () => ({
     ready: Promise.resolve('ready'), complete: Promise.resolve('retry completed'),
   })), 'retry completed');

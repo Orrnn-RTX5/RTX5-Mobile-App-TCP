@@ -1,4 +1,5 @@
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
+
 /**
  * Trade Feature UI: CloseByScreen
  *
@@ -31,6 +32,7 @@ import { useExecutableQuote } from '../quotes/useExecutableQuote';
 const CANVAS_DARK = '#121212';
 const CARD_DARK = '#1E1E1E';
 const DIVIDER_DARK = 'rgba(255,255,255,0.06)';
+
 const CLOSE_BY_UNAVAILABLE_MESSAGE =
   'Close By is unavailable for this API contract. Close each position individually.';
 
@@ -56,6 +58,7 @@ export function CloseByScreen({
   const positionId = hosted
     ? (hostedPositionId ?? undefined)
     : (Array.isArray(params.positionId) ? params.positionId[0] : params.positionId);
+
   const isDark = useIsDarkTheme();
   const routeFocused = useIsFocused();
   const isScreenFocused = hosted ? hostedActive : routeFocused;
@@ -74,6 +77,7 @@ export function CloseByScreen({
       positionSnapshots: initialPositionState.positionSnapshots,
     };
   }
+
   const positionState = usePositionsState(
     useShallow((state): RetainedCloseByPositionState => (
       isScreenFocused
@@ -81,23 +85,28 @@ export function CloseByScreen({
         : retainedPositionStateRef.current as RetainedCloseByPositionState
     )),
   );
+
   if (isScreenFocused) {
     retainedPositionStateRef.current = positionState;
   }
+
   const positions = positionState.positions;
   const primedPosition = positionId
     ? positionState.positionSnapshots[Array.isArray(positionId) ? positionId[0] : positionId]
     : undefined;
+
   const resolvedLogin = resolveTradingLoginString();
 
   const sourcePosition = useMemo(
     () => findPositionById(positions, positionId) ?? primedPosition,
     [positions, positionId, primedPosition]
   );
+
   const candidates = useMemo(
     () => positionPairCandidates(positions, sourcePosition),
     [positions, sourcePosition]
   );
+
   const { quote: executableQuote } = useExecutableQuote(
     sourcePosition?.symbol ?? '',
     themeActive && Boolean(sourcePosition?.symbol),
@@ -107,6 +116,7 @@ export function CloseByScreen({
     if (!position) return 0;
     return resolveLivePositionPrice(position, executableQuote);
   };
+
   const getLivePnl = (position: typeof sourcePosition) => {
     if (!position) return 0;
     return resolveLivePositionPnl(position, executableQuote);
@@ -129,8 +139,10 @@ export function CloseByScreen({
       } else {
         hideTradePositionActionHost();
       }
+
       return;
     }
+
     safeRouterBack(router, '/(tabs)/trade');
   }, [hosted, onHostedBack]);
 
@@ -216,6 +228,7 @@ export function CloseByScreen({
             const selected = activePairId === candidate.id;
             const candIsBuy = candidate.side === 'buy';
             const candPnl = getLivePnl(candidate);
+
             return (
               <Pressable
                 key={candidate.id}
@@ -290,6 +303,7 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: isDark ? DIVIDER_DARK : T.borderSubtle,
   },
+
   headerBtn: { width: 44, height: 48, alignItems: 'center', justifyContent: 'center' },
   headerTitleText: {
     flex: 1,
@@ -298,6 +312,7 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
     textAlign: 'center',
     letterSpacing: 0.15,
   },
+
   scrollView: { flex: 1 },
   scrollContent: { flexGrow: 1, paddingTop: 12 },
   subTitle: {
@@ -308,6 +323,7 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
     marginBottom: 16,
     paddingHorizontal: spacing.md,
   },
+
   sectionLabel: {
     marginHorizontal: spacing.md,
     marginBottom: 8,
@@ -317,6 +333,7 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
     letterSpacing: 0.8,
     textTransform: 'uppercase',
   },
+
   sourceCard: {
     marginHorizontal: spacing.md,
     marginBottom: 18,
@@ -326,10 +343,12 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
     borderWidth: 1,
     borderColor: isDark ? DIVIDER_DARK : T.borderMedium,
   },
+
   candidateList: {
     paddingHorizontal: spacing.md,
     gap: 10,
   },
+
   pairCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -341,10 +360,12 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
     borderWidth: 1,
     borderColor: isDark ? DIVIDER_DARK : T.borderMedium,
   },
+
   pairCardSelected: {
     borderColor: T.accent,
     backgroundColor: isDark ? 'rgba(52,125,255,0.10)' : T.accentGlow,
   },
+
   pairLeft: { flex: 1, minWidth: 0 },
   rowTop: {
     flexDirection: 'row',
@@ -352,29 +373,34 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: 6,
   },
+
   rowMain: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     flexWrap: 'wrap',
   },
+
   ticket: {
     color: T.textMuted,
     fontSize: 12,
     fontWeight: '500',
     fontVariant: ['tabular-nums'],
   },
+
   symbol: {
     color: T.text,
     fontSize: 16,
     fontWeight: '700',
     letterSpacing: 0.2,
   },
+
   sideChip: {
     borderRadius: 6,
     paddingHorizontal: 8,
     paddingVertical: 3,
   },
+
   sideChipBuy: { backgroundColor: 'rgba(37,99,235,0.12)' },
   sideChipSell: { backgroundColor: 'rgba(220,38,38,0.12)' },
   sideChipText: { fontSize: 11, fontWeight: '700', letterSpacing: 0.3 },
@@ -387,12 +413,14 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
     fontWeight: '500',
     fontVariant: ['tabular-nums'],
   },
+
   pnl: {
     fontSize: 15,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
     color: T.text,
   },
+
   positive: { color: T.trading.profit },
   negative: { color: T.trading.loss },
   radioIdle: {
@@ -402,6 +430,7 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
     borderWidth: 1.5,
     borderColor: isDark ? 'rgba(255,255,255,0.2)' : T.borderMedium,
   },
+
   emptyBox: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -413,6 +442,7 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
     backgroundColor: isDark ? CARD_DARK : T.glass1,
     gap: 10,
   },
+
   emptyText: {
     color: T.textMuted,
     fontSize: 14,
@@ -420,6 +450,7 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
     textAlign: 'center',
     lineHeight: 20,
   },
+
   statusBox: {
     marginHorizontal: spacing.md,
     marginTop: spacing.md,
@@ -427,14 +458,17 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
     borderWidth: 1,
     padding: 14,
   },
+
   statusBoxSuccess: {
     borderColor: `${T.trading.profit}55`,
     backgroundColor: T.upGlow,
   },
+
   statusBoxError: {
     borderColor: isDark ? 'rgba(239,68,68,0.34)' : 'rgba(220,38,38,0.24)',
     backgroundColor: T.downGlow,
   },
+
   statusText: { fontSize: 13, fontWeight: '600', lineHeight: 18 },
   statusTextSuccess: { color: T.trading.profit },
   statusTextError: { color: T.trading.loss },
@@ -447,6 +481,7 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
     justifyContent: 'center',
     paddingVertical: 15,
   },
+
   submitDisabled: { opacity: 0.45 },
   submitText: {
     color: '#FFFFFF',

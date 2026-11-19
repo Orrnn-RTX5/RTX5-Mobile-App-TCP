@@ -30,6 +30,7 @@ import {
 // Parse the Chart screen and the trade panel component into syntax trees.
 const native = ts.createSourceFile('chart.tsx', readFileSync('src/features/chart/ChartScreen.native.tsx', 'utf8'),
   ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+
 const feature = ts.createSourceFile('feature.tsx', readFileSync('src/features/chart/components/ChartTradeFeature.tsx', 'utf8'),
   ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 
@@ -42,11 +43,14 @@ function expression(file: ts.SourceFile, name: string): string {
       && node.initializer && ts.isCallExpression(node.initializer)) {
       result = node.initializer.arguments[0].getText(file);
     }
+
     if (ts.isFunctionDeclaration(node) && node.name?.text === name) result = node.getText(file);
     ts.forEachChild(node, visit);
   };
+
   visit(file);
   assert.ok(result, name);
+
   return result;
 }
 
@@ -57,6 +61,7 @@ function evaluate(code: string, scope: Record<string, any>): any {
   runInNewContext(ts.transpileModule(`exports.value = (${code});`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
   }).outputText, { exports, ...scope });
+
   return exports.value;
 }
 
@@ -65,6 +70,7 @@ function evaluate(code: string, scope: Record<string, any>): any {
 function buttons(node: any): any[] {
   if (!node || typeof node !== 'object') return [];
   if (Array.isArray(node)) return node.flatMap(buttons);
+
   return [
     ...(CHART_ORDER_TYPES.includes(node.props?.accessibilityLabel) ? [node] : []),
     ...buttons(node.props?.children),
@@ -98,6 +104,7 @@ for (const quoteAvailable of [true, false]) {
       CHART_LINE_STYLE: { Solid: 0 }, tradeVolume: 0.01, tradeVolumeBounds: {},
       formatTradeVolume: () => '0.01',
     };
+
     // Fake setters: changing the order type also updates the derived flags (pending, stop limit,
     // side), and the other setters store their values in the fake state.
     state.setChartTradeOrderType = (type: typeof CHART_ORDER_TYPES[number]) => {
@@ -106,6 +113,7 @@ for (const quoteAvailable of [true, false]) {
       state.isStopLimitChartOrder = isStopLimitChartOrderType(type);
       state.chartTradeSheetSide = getChartOrderSide(type);
     };
+
     state.setChartTradePrice = (value: number) => { state.chartTradePrice = value; state.chartTradeEntryPrice = value; };
     state.setChartTradeStopLimitPrice = (value: number) => { state.chartTradeStopLimitPrice = value; };
     state.setChartTradeSlPrice = (value: number) => { state.chartTradeSlPrice = value; };
@@ -123,6 +131,7 @@ for (const quoteAvailable of [true, false]) {
       CHART_ORDER_TYPES, getChartOrderSide, isPendingOrderTypeBackendLocked: () => false,
     })({
       styles: {}, colors: { blue: '#00f', sellPrimary: '#f00' }, symbolHeader: {}, sheet: state,
+
       // Tapping a tab runs the real Chart screen code: it builds the default price functions from
       // the current state, then calls the real order type tap handler.
       handlers: { onSelectOrderType: (type: string) => {
@@ -142,14 +151,17 @@ for (const quoteAvailable of [true, false]) {
         chartTradeSlPrice: 1.12, chartTradeTpPrice: 1.13,
         chartPendingTimeInForce: 'GTD', chartPendingExpiry: 1_900_000_000,
       });
+
       // Press the tab, draw again, and check that exactly this tab is selected.
       buttons(renderTabs()).find((node) => node.props.accessibilityLabel === type)!.props.onPress();
       const selected = buttons(renderTabs()).filter((node) => node.props.accessibilityState.selected);
       assert.equal(selected.length, 1);
       assert.equal(selected[0].props.accessibilityLabel, type);
+
       // The selected tab's extra touch area must not reach over the tabs next to it.
       assert.equal(selected[0].props.hitSlop.left, 0, 'the selected tab must not cover its left neighbor');
       assert.equal(selected[0].props.hitSlop.right, 0, 'the selected tab must not cover its right neighbor');
+
       // The expected default entry price for each type, from the live quote and broker rules. With
       // no usable quote the entry price must be 0 (no default).
       const expectedLivePrice: Record<string, number> = {
@@ -157,8 +169,10 @@ for (const quoteAvailable of [true, false]) {
         'Buy Stop': 1.12385, 'Sell Stop': 1.12362,
         'Buy Stop Limit': 1.12385, 'Sell Stop Limit': 1.12362,
       };
+
       assert.equal(state.chartTradeEntryPrice, quoteAvailable ? expectedLivePrice[type] : 0,
         `${type} defaults must use the live quote and broker price rules`);
+
       // SL and TP are turned off and cleared; the order lasts until cancelled (GTC) with no
       // expiry.
       assert.equal(state.chartTradeSlEnabled, false);
@@ -167,14 +181,17 @@ for (const quoteAvailable of [true, false]) {
       assert.equal(state.chartTradeTpPrice, 0);
       assert.equal(state.chartPendingTimeInForce, 'GTC');
       assert.equal(state.chartPendingExpiry, null);
+
       // Build the entry label and the guide lines with the real chart code.
       state.chartTradePreviewEntryLabel = evaluate(expression(native, 'chartTradePreviewEntryLabel'), state)();
       const lines = evaluate(expression(native, 'chartTradePreviewLines'), state)();
+
       // With no usable quote, no guide line may be drawn.
       if (!quoteAvailable) {
         assert.equal(lines.length, 0, 'unavailable quotes must not create a default entry guide');
         continue;
       }
+
       // One guide line (two for stop limit) at the entry price, titled with the type and volume,
       // red for sell types and blue for buy types.
       assert.equal(lines.length, isStopLimitChartOrderType(type) ? 2 : 1);

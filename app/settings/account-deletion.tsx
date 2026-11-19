@@ -20,6 +20,7 @@
 
 // Import Stack from Expo Router so we can configure the navigation header for this screen.
 import { Stack } from 'expo-router';
+
 // Import the shared contact/request form component from AboutScreen.
 import { DeveloperContactRequestScreen } from '../../src/features/settings/AboutScreen';
 
@@ -31,6 +32,7 @@ export default function AccountDeletionRoute() {
     <>
       {/* Hide Expo Router's default top header bar because DeveloperContactRequestScreen draws its own custom header. */}
       <Stack.Screen options={{ headerShown: false }} />
+
       {/* Render the contact request screen locked into "account-deletion" mode with pre-filled deletion details. */}
       <DeveloperContactRequestScreen mode="account-deletion" />
     </>

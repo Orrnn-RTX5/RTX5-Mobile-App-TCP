@@ -39,6 +39,7 @@ test('Remove receives only live selected panes in their visible order', () => {
     resolveChartWindowRemovalIds(panes, ['pane-b', 'stale-pane', 'pane-a', 'pane-b']),
     ['pane-a', 'pane-b'],
   );
+
   assert.deepEqual(resolveChartWindowRemovalIds(panes, new Set()), []);
 });
 

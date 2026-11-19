@@ -47,10 +47,13 @@
 export type FullJitterBackoffOptions = Readonly<{
   // Which retry this is, counted from zero (zero = the first retry).
   attempt: number;
+
   // The waiting window used for the very first retry, in milliseconds.
   baseMs: number;
+
   // The waiting window can never grow bigger than this, in milliseconds.
   capMs: number;
+
   // Optional: a function that returns a random number from 0 up to 1.
   // Tests pass a fixed function here so the result is always the same.
   random?: () => number;
@@ -60,10 +63,13 @@ export type FullJitterBackoffOptions = Readonly<{
 export type StableConnectionSuccessOptions = Readonly<{
   // The clock time (in ms) when the socket opened.
   connectedAt: number;
+
   // The clock time (in ms) right now.
   now: number;
+
   // How many good, valid messages arrived since the socket opened.
   acceptedPayloadCount: number;
+
   // How long (in ms) the socket must stay open before we call it stable.
   stableAfterMs: number;
 }>;
@@ -72,12 +78,16 @@ export type StableConnectionSuccessOptions = Readonly<{
 export type NextReconnectAttemptOptions = Readonly<{
   // How many retries were already made.
   currentAttempt: number;
+
   // The largest number of retries we allow.
   maxAttempts: number;
+
   // The waiting window used for the very first retry, in milliseconds.
   baseMs: number;
+
   // The biggest waiting window allowed, in milliseconds.
   capMs: number;
+
   // Optional random number function (same meaning as above).
   random?: () => number;
 }>;
@@ -86,6 +96,7 @@ export type NextReconnectAttemptOptions = Readonly<{
 export type NextReconnectAttempt =
   // Shape 1: all allowed retries are used up, so stop trying.
   | Readonly<{ exhausted: true }>
+
   // Shape 2: try again. It gives the retry number and how long to wait first.
   | Readonly<{ exhausted: false; attempt: number; delayMs: number }>;
 
@@ -140,22 +151,28 @@ export function resolveFullJitterBackoffMs({
   attempt,
   baseMs,
   capMs,
+
   // If the caller gives no random function, use the normal built-in one.
   random = Math.random,
 }: FullJitterBackoffOptions): number {
   // Clean the retry number: make it a whole number, never below 0 and never
   // above 30 (a bigger number would make the doubling below overflow).
   const safeAttempt = Math.max(0, Math.min(30, Math.floor(attempt)));
+
   // Clean the base window: a whole number that is at least 1 ms.
   const safeBase = Math.max(1, Math.floor(baseMs));
+
   // Clean the cap: a whole number that is never smaller than the base.
   const safeCap = Math.max(safeBase, Math.floor(capMs));
+
   // The biggest wait allowed for this retry: the base doubled once for every
   // earlier retry, but never bigger than the cap.
   const upperBound = Math.min(safeCap, safeBase * 2 ** safeAttempt);
+
   // Take a random number and force it to stay from 0 up to just under 1.
   // A broken random function (NaN, negative, too big) is made safe here.
   const sample = Math.max(0, Math.min(0.999999999, Number(random()) || 0));
+
   // Pick a point inside the window and round down to whole milliseconds.
   return Math.floor(sample * upperBound);
 }
@@ -176,8 +193,10 @@ export function resolveNextReconnectAttempt({
 }: NextReconnectAttemptOptions): NextReconnectAttempt {
   // Clean the "retries already made" number: whole, and 0 if it is invalid.
   const safeCurrentAttempt = Math.max(0, Math.floor(Number(currentAttempt) || 0));
+
   // Clean the limit: whole, and at least 1 so one retry is always possible.
   const safeMaxAttempts = Math.max(1, Math.floor(Number(maxAttempts) || 1));
+
   // Did we already use every allowed retry?
   if (safeCurrentAttempt >= safeMaxAttempts) {
     // Yes: tell the caller to stop. "freeze" makes the answer unchangeable.
@@ -186,16 +205,20 @@ export function resolveNextReconnectAttempt({
 
   // No: this will be the next retry number (first retry is number 1).
   const attempt = safeCurrentAttempt + 1;
+
   // Build the answer and freeze it so nobody can change it later.
   return Object.freeze({
     // There are still retries left.
     exhausted: false,
+
     // The number of this retry. The caller stores it as its new counter.
     attempt,
+
     // How long to wait before this retry.
     delayMs: resolveFullJitterBackoffMs({
       // The delay helper counts from zero, so retry number 1 is passed as 0.
       attempt: attempt - 1,
+
       // Pass the remaining settings through unchanged.
       baseMs,
       capMs,

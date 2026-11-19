@@ -28,6 +28,7 @@ test('native chart builds execution history from deals with closed-position fall
     source,
     /buildChartTradeHistoryOverlay\(\{[\s\S]*chartSymbol,[\s\S]*chartTimeframe,[\s\S]*candles: overlayMarkerCandles,[\s\S]*openPositions: retainedChartTradeOpenings,[\s\S]*deals: chartDeals,[\s\S]*closedPositions,/,
   );
+
   // Open positions are remembered per data cache, so a just-closed trade keeps its entry arrow.
   // After a trade, closed positions and deals are both reloaded.
   assert.match(source, /retainChartTradeOpenings\([\s\S]*chartMarketDataCacheNamespace,[\s\S]*positions/);
@@ -41,6 +42,7 @@ test('trade history follows only its own persisted toggle and stays off Renko', 
     source,
     /chartType === 'renko'[\s\S]*chartDisplay\.showTradeHistory !== true[\s\S]*tradeHistorySegments: EMPTY_CHART_TRADE_HISTORY_SEGMENTS/,
   );
+
   assert.match(
     source,
     /key: 'showTradeHistory', label: 'Show trade history'/,
@@ -55,10 +57,12 @@ test('native overlay signature and bridge payload include exact connector geomet
     source,
     /const overlayPayload = useMemo\(\(\) => \(\{[\s\S]*tradeHistorySegments: tradeHistoryOverlay\.tradeHistorySegments/,
   );
+
   assert.match(
     source,
     /overlayTradeHistoryGeometrySignature[\s\S]*fromTime: segment\.fromTime[\s\S]*fromPrice: segment\.fromPrice[\s\S]*toTime: segment\.toTime[\s\S]*toPrice: segment\.toPrice/,
   );
+
   assert.match(
     source,
     /setChartOverlays\([\s\S]*JSON\.stringify\(latestPayload\)[\s\S]*JSON\.stringify\(chartDataContextSig\)/,

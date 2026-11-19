@@ -32,6 +32,7 @@ test('objects screen opens price alerts prefilled from price-level drawings', ()
   // draft.
   assert.match(actionsSource, /PRICE_ALERT_DRAWING_KINDS[\s\S]*'horizontalLine'[\s\S]*'horizontalRay'[\s\S]*'textLevel'/);
   assert.match(actionsSource, /export function getDrawingObjectPriceAlertDraft/);
+
   // The Objects screen builds the draft from the selected drawing, shows the button, and opens the
   // alerts route with the draft price and symbol.
   assert.match(objectsSource, /getDrawingObjectPriceAlertDraft\(selectedDrawingRecord, chartSymbol\)/);
@@ -39,6 +40,7 @@ test('objects screen opens price alerts prefilled from price-level drawings', ()
   assert.match(objectsSource, /pathname:\s*'\/chart\/alerts'/);
   assert.match(objectsSource, /price:\s*selectedDrawingPriceAlertDraft\.price/);
   assert.match(objectsSource, /symbol:\s*selectedDrawingPriceAlertDraft\.symbol/);
+
   // The Price Alerts screen reads the route values and uses them as the first value of its price
   // and message fields.
   assert.match(priceAlertsSource, /useLocalSearchParams<PriceAlertRouteParams>/);

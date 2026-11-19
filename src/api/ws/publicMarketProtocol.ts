@@ -72,6 +72,7 @@ export function acknowledgedChannels(payload: any): string[] {
   //   - the message carries an error.
   // Only a clear and positive answer may mark a channel as confirmed.
   if (!['subscribed', 'subscribe_ack', 'ack'].includes(payload?.type ?? payload?.action) || payload?.success === false || payload?.error) return [];
+
   // The server may name many channels in a list, or one channel in a single
   // field. If there is a list, keep only the entries that are text. Else, if
   // there is one text channel, return it inside a list. Else return nothing.
@@ -90,9 +91,11 @@ export function quoteAcknowledgment(payload: any): { accepted: string[]; rejecte
   // Only these three message kinds are subscribe answers. For any other kind
   // return null, which means "not an answer, look at it as data".
   if (!['subscribed', 'subscribe_ack', 'subscription_ack'].includes(payload?.type)) return null;
+
   // A small helper: if the value is a list, keep only its text entries.
   // If the value is not a list, give back an empty list.
   const strings = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+
   // Build the answer. The accepted list is read from the first field that
   // exists among three possible names (accepted, subscribed, symbols). The
   // rejected list is read from rejected, or else from invalid symbols.

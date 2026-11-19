@@ -21,6 +21,7 @@
 
 // Strict assertion helpers from Node's built-in `assert` module.
 import assert from 'node:assert/strict';
+
 // Built-in Node.js test runner.
 import test from 'node:test';
 
@@ -67,6 +68,7 @@ test('non-terminal contract v3 position events stay live', () => {
   ]) {
     assert.equal(isTerminalPositionUpdate({ ticket: 2002, type }), false, type);
   }
+
   assert.equal(isTerminalPositionUpdate({ ticket: 2002, close_reason: 'manual' }), false);
   assert.equal(isTerminalPositionUpdate({ ticket: 2002, close_reason: null }), false);
 });

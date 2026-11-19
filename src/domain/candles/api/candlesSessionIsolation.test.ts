@@ -47,11 +47,13 @@ test.afterEach(() => {
   } else {
     process.env.EXPO_PUBLIC_CANDLE_HISTORY_PATH = originalHistoryPath;
   }
+
   if (originalHistoryQueryStyle === undefined) {
     delete process.env.EXPO_PUBLIC_CANDLE_HISTORY_QUERY_STYLE;
   } else {
     process.env.EXPO_PUBLIC_CANDLE_HISTORY_QUERY_STYLE = originalHistoryQueryStyle;
   }
+
   __resetActiveBrokerSessionForTests();
 });
 
@@ -72,6 +74,7 @@ test('candle history response carries the request epoch and rejects a later cach
   const history = await getCandleHistory('EURUSD', 'M1', 2, {
     cacheNamespace: capture.session.cacheNamespace,
   });
+
   assert.equal(history.provenance.cacheNamespace, capture.session.cacheNamespace);
 
   beginActiveBrokerSessionTransition();
@@ -93,5 +96,6 @@ test('candle history refuses a query namespace from another epoch before fetchin
     getCandleHistory('EURUSD', 'M1', 2, { cacheNamespace: 'broker-a:10001:999' }),
     StaleBrokerSessionError,
   );
+
   assert.equal(fetchCalled, false);
 });

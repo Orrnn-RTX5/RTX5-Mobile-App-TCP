@@ -17,6 +17,7 @@ test('the host submits the latest investor password independently of Master Pass
   const compiled = ts.transpileModule(`exports.submit = async () => {${body}};`, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText;
+
   const exports: { submit?: () => Promise<void> } = {};
   const context = { brokerId: 'B' };
   const operation = { state: { attempt: 1, context, form: 'demo' }, signal: new AbortController().signal };
@@ -33,6 +34,7 @@ test('the host submits the latest investor password independently of Master Pass
     authenticateGuest: async (_context: unknown, action: string, request: unknown) => { assert.equal(action, 'register'); requests.push(request); return {}; },
     isAuthAttemptCurrent: () => false,
   });
+
   await exports.submit!();
   assert.deepEqual(requests, [{ name: 'Trader', email: 'trader@example.com', username: 'trader@example.com', investor_pass: ' Investor456! ', password: ' Master123! ', broker_id: 'B' }]);
   assert.equal(submitting.current, null);
@@ -49,6 +51,7 @@ test('directory refresh preserves a pending different broker and never logs out 
     logoutBrokerSession: () => assert.fail('directory refresh must not sign out a private session'),
     setLocalError: () => {},
   });
+
   run([publicBrokerFixture('A'), publicBrokerFixture('B')]);
   assert.equal(publicContext.getPublicBrokerContext(), selected);
   run([publicBrokerFixture('A'), publicBrokerFixture('B', { config_version: 'test-2' })]);
@@ -66,6 +69,7 @@ test('cancelling a broker form preserves prior/newer accounts but rolls back its
     const cleared: string[] = [];
     runInNewContext(`(() => {${closeBody}})()`, {
       committedNamespace,
+
       // Real dismiss subscriptions clear this ref synchronously. Ownership
       // must therefore be captured before dismissal.
       dismissAuthFlow: () => { committedNamespace.current = null; },
@@ -76,6 +80,7 @@ test('cancelling a broker form preserves prior/newer accounts but rolls back its
       captureActiveBrokerSession: () => ({ session: { cacheNamespace: active } }),
       logoutBrokerSession: () => { logouts++; },
     });
+
     assert.equal(logouts, expected);
     assert.equal(cancelled, true);
     assert.deepEqual(cleared, ['master', 'confirmation', 'investor']);

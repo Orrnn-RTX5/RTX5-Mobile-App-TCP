@@ -33,6 +33,7 @@ export const ChartSettingsHost = memo(function ChartSettingsHost() {
   // useRef = a box that keeps a value between redraws without causing a redraw. Here it holds the
   // native layer view so we can show or hide it directly.
   const layerRef = useRef<View | null>(null);
+
   // useSyncExternalStore = reads a value that lives outside React and redraws when it changes.
   // Here it is the open / closed state of the panel.
   const snapshot = useSyncExternalStore(
@@ -76,10 +77,12 @@ export const ChartSettingsHost = memo(function ChartSettingsHost() {
       if (!chartSettingsHostController.isVisible()) {
         return false;
       }
+
       // Panel is open: close it and return true to say "back press handled".
       closeHost();
       return true;
     });
+
     return () => subscription.remove();
   }, [closeHost]);
 
@@ -124,23 +127,28 @@ const styles = StyleSheet.create({
   // Full-screen wrapper stacked above the chart and tab bar.
   hostRoot: {
     ...StyleSheet.absoluteFillObject,
+
     // Above chart chrome / tabs; below ChartConfigDestinationHost (40) and ActionSheet (9999).
     elevation: 35,
     zIndex: 35,
   },
+
   // Full-screen panel layer with a see-through background.
   layer: {
     ...StyleSheet.absoluteFillObject,
+
     // ChartSettingsScreen paints its own opaque T.bg; keep this neutral so light
     // mode does not flash a dark plate when the retained layer appears.
     backgroundColor: 'transparent',
   },
+
   // Closed look: invisible and pushed to the back.
   layerHidden: {
     elevation: 0,
     opacity: 0,
     zIndex: 0,
   },
+
   // Open look: fully visible and in front of the chart.
   layerVisible: {
     elevation: 36,

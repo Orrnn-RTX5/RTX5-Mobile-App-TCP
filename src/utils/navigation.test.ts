@@ -20,12 +20,16 @@
 
 // Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Import filesystem helpers to recursively scan `.ts` and `.tsx` source files.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
+
 // Import resolve to construct absolute paths from the project root.
 import { resolve } from 'node:path';
+
 // Import the built-in Node test runner function.
 import test from 'node:test';
+
 // Import the navigation helpers under test.
 import {
   safeRouterBack,
@@ -35,12 +39,14 @@ import {
 // Recursively collects all `.ts` and `.tsx` relative file paths inside `dir`.
 const collectSourceFiles = (dir: string): string[] => {
   const absoluteDir = resolve(process.cwd(), dir);
+
   return readdirSync(absoluteDir).flatMap((entry) => {
     const absoluteEntry = resolve(absoluteDir, entry);
     const relativeEntry = `${dir}/${entry}`.replace(/\\/g, '/');
     if (statSync(absoluteEntry).isDirectory()) {
       return collectSourceFiles(relativeEntry);
     }
+
     return /\.(ts|tsx)$/.test(entry) ? [relativeEntry] : [];
   });
 };
@@ -90,6 +96,7 @@ test('visible arrow-back controls start navigation on press-in', () => {
     .flatMap(collectSourceFiles)
     .flatMap((file) => {
       const source = readFileSync(resolve(process.cwd(), file), 'utf8');
+
       return [...source.matchAll(/<Ionicons\s+name=["']arrow-back["']/g)]
         .filter((match) => {
           const iconStart = match.index ?? -1;
@@ -98,6 +105,7 @@ test('visible arrow-back controls start navigation on press-in', () => {
           const controlStart = Math.max(fastPressableStart, pressableStart);
           if (controlStart < 0) return true;
           const controlSource = source.slice(controlStart, iconStart);
+
           return !/\bactivateOnPressIn\b|\bactivateOnTouchStart\b/.test(controlSource);
         })
         .map((match) => {
@@ -113,6 +121,7 @@ test('visible arrow-back controls start navigation on press-in', () => {
 test('back navigation work starts only after the touch frame can paint', async () => {
   const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'requestAnimationFrame');
   let frameCallback: (() => void) | null = null;
+
   // Stub global requestAnimationFrame to capture the frame callback manually.
   Object.defineProperty(globalThis, 'requestAnimationFrame', {
     configurable: true,
@@ -127,13 +136,16 @@ test('back navigation work starts only after the touch frame can paint', async (
     scheduleBackNavigationAfterVisualFrame(() => {
       calls += 1;
     });
+
     // Action must not run synchronously before the frame fires.
     assert.equal(calls, 0);
     const runFrame = frameCallback as (() => void) | null;
     assert.ok(runFrame);
+
     // Firing the animation frame schedules a 0ms timeout; action still hasn't run synchronously.
     runFrame();
     assert.equal(calls, 0);
+
     // After the macrotask timer fires, the back navigation callback runs exactly once.
     await new Promise((resolvePromise) => setTimeout(resolvePromise, 5));
     assert.equal(calls, 1);
@@ -154,9 +166,11 @@ test('Back recovers from an interrupted frame without running again on a late fr
   try {
     let calls = 0;
     scheduleBackNavigationAfterVisualFrame(() => calls++);
+
     // Wait 130ms for the fallback timer in `scheduleAfterVisualFrame` to fire.
     await new Promise(resolve => setTimeout(resolve, 130));
     assert.equal(calls, 1, 'Back must not wait indefinitely for a native frame');
+
     // Deliver the late animation frame and confirm the action is not called a second time.
     frame?.(0);
     await new Promise(resolve => setTimeout(resolve, 0));
@@ -174,6 +188,7 @@ test('repeated Back taps before a paint commit only the latest pending pop', asy
   globalThis.requestAnimationFrame = callback => { frames.push(callback); return frames.length; };
   try {
     const calls: string[] = [];
+
     // Schedule two back navigations in the same frame; the second must cancel the first.
     scheduleBackNavigationAfterVisualFrame(() => calls.push('stale'));
     scheduleBackNavigationAfterVisualFrame(() => calls.push('current'));

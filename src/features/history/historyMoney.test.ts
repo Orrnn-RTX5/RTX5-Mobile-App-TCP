@@ -94,6 +94,7 @@ test('calculateHistoryMoneySummary reads exact deposit from balance-operation de
   const closedPositions = [
     makeClosedPosition({ profit: -10, swap: -1, commission: -2 }),
   ];
+
   const deals = [
     makeDeal({ action: 'deal_balance', entry: 'balance', symbol: '', profit: 10_000 }),
     makeDeal({ action: 'deal_sell', entry: 'entry_out', profit: -10, swap: -1, commission: -2 }),

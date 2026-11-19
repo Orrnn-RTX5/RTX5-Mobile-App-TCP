@@ -34,11 +34,13 @@ import {
   captureActiveBrokerSession,
   subscribeActiveBrokerSession,
 } from '../state/activeBrokerSession';
+
 // Import latency-instrumented fetch for the HTTP fast-lane fallback
 import { timedFetch } from '../utils/apiLatency';
 
 // Fixed byte length of the 0x38 request header before the JWT token trailer
 export const BINARY_ORDER_REQ_HEADER_SIZE = 128;
+
 // Fixed byte length of the 0x39 response header before error/message trailers
 export const BINARY_ORDER_RESP_HEADER_SIZE = 136;
 
@@ -138,14 +140,17 @@ const readAsciiFixed = (
 ): string => {
   let end = offset;
   const limit = offset + maxLen;
+
   // Scan until the first null byte or end of slot
   while (end < limit && buf[end] !== 0) {
     end += 1;
   }
+
   let out = '';
   for (let i = offset; i < end; i += 1) {
     out += String.fromCharCode(buf[i]);
   }
+
   return out.trim();
 };
 
@@ -156,8 +161,10 @@ const toBigInt64 = (value: number | string | undefined | null): bigint => {
     if (!Number.isFinite(value) || value <= 0) return 0n;
     return BigInt(Math.trunc(value));
   }
+
   const trimmed = String(value).trim();
   if (!/^\d+$/.test(trimmed)) return 0n;
+
   return BigInt(trimmed);
 };
 
@@ -180,10 +187,12 @@ const encodeUtf8 = (text: string): Uint8Array => {
     if (!cachedTextEncoder) cachedTextEncoder = new TextEncoder();
     return cachedTextEncoder.encode(text);
   }
+
   const out = new Uint8Array(text.length);
   for (let i = 0; i < text.length; i += 1) {
     out[i] = text.charCodeAt(i) & 0xff;
   }
+
   return out;
 };
 
@@ -193,9 +202,11 @@ const getCachedTokenUtf8 = (rawToken: string): { cleanToken: string; tokenBytes:
   if (cleanToken === cachedCleanToken && cachedTokenUtf8) {
     return { cleanToken, tokenBytes: cachedTokenUtf8 };
   }
+
   const tokenBytes = encodeUtf8(cleanToken);
   cachedCleanToken = cleanToken;
   cachedTokenUtf8 = tokenBytes;
+
   return { cleanToken, tokenBytes };
 };
 
@@ -205,10 +216,12 @@ const decodeUtf8 = (bytes: Uint8Array): string => {
     if (!cachedTextDecoder) cachedTextDecoder = new TextDecoder();
     return cachedTextDecoder.decode(bytes);
   }
+
   let out = '';
   for (let i = 0; i < bytes.length; i += 1) {
     out += String.fromCharCode(bytes[i]);
   }
+
   return out;
 };
 
@@ -272,6 +285,7 @@ export function encodeBinaryOrderFastReq(
   // Append uint16 token length and raw UTF-8 JWT bytes at [128..]
   dv.setUint16(128, tokenBytes.byteLength, true);
   buf.set(tokenBytes, 130);
+
   return buf;
 }
 
@@ -283,12 +297,15 @@ export function decodeBinaryOrderFastResp(
   raw: ArrayBuffer | Uint8Array,
 ): BinaryOrderFastResponseDecoded | null {
   const u8 = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+
   // Reject frames shorter than the 136-byte fixed response header
   if (u8.byteLength < BINARY_ORDER_RESP_HEADER_SIZE) {
     return null;
   }
+
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
   const version = dv.getUint8(0);
+
   // Only protocol version 1 is supported
   if (version !== 1) return null;
 
@@ -320,6 +337,7 @@ export function decodeBinaryOrderFastResp(
     } else if (errCodeLen > 0) {
       offset = u8.byteLength;
     }
+
     if (offset + 2 <= u8.byteLength) {
       const msgLen = dv.getUint16(offset, true);
       offset += 2;
@@ -435,6 +453,7 @@ const getOrOpenPersistentBinaryOrderSocket = (
   if (typeof WebSocket === 'undefined') {
     return null;
   }
+
   if (
     persistentOrderSocket &&
     persistentOrderSocket.wsUrl === wsUrl &&
@@ -452,6 +471,7 @@ const getOrOpenPersistentBinaryOrderSocket = (
     } catch {
       // ignore
     }
+
     failAllPendingBinaryOrderFrames(prev);
   }
 
@@ -464,6 +484,7 @@ const getOrOpenPersistentBinaryOrderSocket = (
         syncedAuthToken: null,
         pendingByReqId: new Map(),
       };
+
   state.syncedAuthToken = null;
   persistentOrderSocket = state;
 
@@ -489,14 +510,17 @@ const getOrOpenPersistentBinaryOrderSocket = (
           event.data.byteLength,
         );
       }
+
       if (!rawBytes || rawBytes.byteLength < 4 + BINARY_ORDER_RESP_HEADER_SIZE) {
         return;
       }
+
       const respReqId = new DataView(
         rawBytes.buffer,
         rawBytes.byteOffset,
         4,
       ).getUint32(0, true);
+
       const decoded = decodeBinaryOrderFastResp(rawBytes.subarray(4));
       let matched = state.pendingByReqId.get(respReqId);
       if (!matched && decoded?.clientOrderId) {
@@ -508,9 +532,11 @@ const getOrOpenPersistentBinaryOrderSocket = (
           }
         }
       }
+
       if (!matched && state.pendingByReqId.size === 1) {
         matched = state.pendingByReqId.values().next().value;
       }
+
       if (matched) {
         state.pendingByReqId.delete(matched.reqId);
         if (decoded) {
@@ -524,6 +550,7 @@ const getOrOpenPersistentBinaryOrderSocket = (
             state.syncedAuthToken = matched.sentAuthToken;
           }
         }
+
         matched.finish(decoded);
       }
     };
@@ -533,15 +560,19 @@ const getOrOpenPersistentBinaryOrderSocket = (
         state.ws = null;
         state.syncedAuthToken = null;
       }
+
       failAllPendingBinaryOrderFrames(state);
     };
+
     ws.onerror = handleDisconnect;
     ws.onclose = handleDisconnect;
+
     return state;
   } catch {
     state.ws = null;
     state.syncedAuthToken = null;
     failAllPendingBinaryOrderFrames(state);
+
     return null;
   }
 };
@@ -563,6 +594,7 @@ export function prewarmBinaryOrderFastLane(): void {
     ) {
       return;
     }
+
     const wsOrigin = `${parsed.protocol === 'https:' ? 'wss:' : 'ws:'}//${parsed.host}`;
     getOrOpenPersistentBinaryOrderSocket(`${wsOrigin}/__rtx5_binary_order_ws`);
   } catch {
@@ -583,6 +615,7 @@ export function resetBinaryOrderFastLaneSocket(): void {
   } catch {
     // ignore
   }
+
   failAllPendingBinaryOrderFrames(current);
 }
 
@@ -590,6 +623,7 @@ subscribeActiveBrokerSession((event) => {
   if (event.type === 'transition') {
     resetBinaryOrderFastLaneSocket();
   }
+
   prewarmBinaryOrderFastLane();
 });
 
@@ -602,6 +636,7 @@ const encodeWsBinaryOrderFrame = (
   const totalLen = tokenBytes
     ? FAST_WS_MODE_A_FRAME_SIZE + 2 + tokenBytes.byteLength
     : FAST_WS_MODE_A_FRAME_SIZE;
+
   const wsFrame = new Uint8Array(totalLen);
   const dv = new DataView(wsFrame.buffer, wsFrame.byteOffset, wsFrame.byteLength);
   dv.setUint32(0, reqId, true);
@@ -610,6 +645,7 @@ const encodeWsBinaryOrderFrame = (
     dv.setUint16(FAST_WS_MODE_A_FRAME_SIZE, tokenBytes.byteLength, true);
     wsFrame.set(tokenBytes, FAST_WS_MODE_A_FRAME_SIZE + 2);
   }
+
   return wsFrame;
 };
 
@@ -628,6 +664,7 @@ const sendViaWebSocketOnce = (
       resolve({ resp: null, usedModeA: false });
       return;
     }
+
     const state = getOrOpenPersistentBinaryOrderSocket(wsUrl);
     if (!state) {
       resolve({ resp: null, usedModeA: false });
@@ -648,6 +685,7 @@ const sendViaWebSocketOnce = (
       state.pendingByReqId.delete(reqId);
       resolve({ resp: value, usedModeA: useModeA });
     };
+
     const onAbort = () => finish(null);
     const timer = setTimeout(() => finish(null), timeoutMs);
     signal?.addEventListener('abort', onAbort, { once: true });
@@ -664,6 +702,7 @@ const sendViaWebSocketOnce = (
       sent: false,
       finish,
     };
+
     state.pendingByReqId.set(reqId, entry);
 
     if (isWsOpen && state.ws) {
@@ -712,6 +751,7 @@ export async function executeBinaryOrderFast(
     ) {
       return null;
     }
+
     httpOrigin = `${parsed.protocol}//${parsed.host}`;
     dedicatedFastHttpOrigin =
       parsed.port === '18404' ? `${parsed.protocol}//${parsed.hostname}:18414` : null;
@@ -734,6 +774,7 @@ export async function executeBinaryOrderFast(
     timeoutMs,
     options?.signal,
   );
+
   if (
     wsAttempt.usedModeA &&
     wsAttempt.resp &&
@@ -750,6 +791,7 @@ export async function executeBinaryOrderFast(
       options?.signal,
     );
   }
+
   const wsResp = wsAttempt.resp;
   if (wsResp && wsResp.status !== 0 && wsResp.status !== 502 && wsResp.status !== 504) {
     return wsResp;
@@ -787,14 +829,17 @@ export async function executeBinaryOrderFast(
           timeoutMs,
         },
       );
+
       if (res.status === 404 || res.status === 502 || res.status === 504) {
         continue;
       }
+
       const buf = await res.arrayBuffer();
       const decoded = decodeBinaryOrderFastResp(buf);
       if (!decoded || decoded.status === 0 || decoded.status === 502 || decoded.status === 504) {
         continue;
       }
+
       return decoded;
     } catch {
       // try next fallback origin
@@ -803,6 +848,7 @@ export async function executeBinaryOrderFast(
       options?.signal?.removeEventListener('abort', onAbort);
     }
   }
+
   return null;
 }
 
@@ -830,6 +876,7 @@ export function buildBinaryOrderResponseBody(
       message: resp.message || resp.errorCode || 'Order rejected by trading server.',
     };
   }
+
   if (resp.status === 202) {
     // Asynchronous 202 accepted envelope
     return {
@@ -839,11 +886,13 @@ export function buildBinaryOrderResponseBody(
       ticket: resp.positionTicket || resp.orderTicket || Number(input.ticket) || 0,
     };
   }
+
   // Synchronous 200/201 fill or mutation confirmation per action type
   switch (input.action) {
     case BIN_ACTION_PLACE_MARKET: {
       const posTicket = resp.positionTicket || resp.orderTicket;
       const side = input.side === BIN_SIDE_SELL ? 'sell' : 'buy';
+
       return {
         status: 'filled',
         action: 'opened',
@@ -864,6 +913,7 @@ export function buildBinaryOrderResponseBody(
     }
     case BIN_ACTION_CLOSE_POSITION: {
       const isPartial = ((input.flags ?? 0) & BIN_FLAG_PARTIAL_CLOSE) !== 0;
+
       return {
         status: isPartial ? 'partial_closed' : 'closed',
         ticket: resp.positionTicket || Number(input.ticket) || 0,
@@ -887,6 +937,7 @@ export function buildBinaryOrderResponseBody(
           : resp.sl > 0
             ? resp.sl
             : null;
+
       const tpEcho =
         echo && Object.prototype.hasOwnProperty.call(echo, 'price_tp')
           ? echo.price_tp === 0 || echo.price_tp === null
@@ -895,6 +946,7 @@ export function buildBinaryOrderResponseBody(
           : resp.tp > 0
             ? resp.tp
             : null;
+
       return {
         ticket: Number(input.ticket) || resp.positionTicket || 0,
         symbol: resp.symbol || input.symbol || '',
@@ -909,6 +961,7 @@ export function buildBinaryOrderResponseBody(
     case BIN_ACTION_PLACE_PENDING: {
       const ordTicket = resp.orderTicket || resp.positionTicket;
       const entryPrice = resp.fillPrice || Number(input.price) || 0;
+
       return {
         status: 'pending',
         side: input.side === BIN_SIDE_SELL ? 'sell' : 'buy',
@@ -964,6 +1017,7 @@ export async function executeBinaryOrderAsHttpResponse(
 
   const bodyObj = buildBinaryOrderResponseBody(resp, input, options);
   const httpStatus = resolveBinaryOrderHttpStatus(resp.status);
+
   return new Response(JSON.stringify(bodyObj), {
     status: httpStatus,
     headers: {

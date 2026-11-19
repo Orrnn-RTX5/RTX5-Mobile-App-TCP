@@ -27,8 +27,10 @@
 export type JournalScopeSession = {
   // Numeric or string MT5 account login ID.
   accountLogin?: string | number | null;
+
   // Broker identifier string.
   brokerId?: string | null;
+
   /** The broker REST base, e.g. `https://host/api/v2`. */
   apiBase?: string | null;
 };
@@ -45,6 +47,7 @@ export function journalServerUrlFromApiBase(apiBase: string | null | undefined):
 // Builds a deterministic `<auth>|<accountLogin>|<brokerId>|<serverOrigin>` scope key for `session`.
 export function buildJournalSessionScopeKey(session: JournalScopeSession | null | undefined): string {
   const authenticated = Boolean(session);
+
   return [
     authenticated ? 'authenticated' : 'anonymous',
     session?.accountLogin === undefined || session?.accountLogin === null ? '' : String(session.accountLogin).trim(),

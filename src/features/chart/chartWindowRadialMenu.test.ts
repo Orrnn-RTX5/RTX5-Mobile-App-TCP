@@ -34,6 +34,7 @@ const gesturePayload = {
   dataContextKey: 'session:XAUUSD:M5',
   dataGeneration: 7,
 };
+
 // The login the gesture belongs to.
 const ownerCredentialScopeKey = 'session:7:credential-a';
 
@@ -46,11 +47,13 @@ test('preview gestures require the exact painted data context and generation', (
     resolveChartWindowPaneGesture(gesturePayload, 'session:BTCUSD:M5', 7, ownerCredentialScopeKey),
     null,
   );
+
   // Same symbol but data version 8 instead of 7: refused.
   assert.equal(
     resolveChartWindowPaneGesture(gesturePayload, 'session:XAUUSD:M5', 8, ownerCredentialScopeKey),
     null,
   );
+
   // Everything matches: the gesture comes back with the login key added.
   assert.deepEqual(
     resolveChartWindowPaneGesture(gesturePayload, 'session:XAUUSD:M5', 7, ownerCredentialScopeKey),
@@ -67,6 +70,7 @@ test('auxiliary tap coordinates map proportionally into the selected full chart'
     7,
     ownerCredentialScopeKey,
   );
+
   assert.ok(gesture);
   assert.deepEqual(
     mapChartWindowGestureToMenuAnchor(gesture, { width: 600, height: 400 }),
@@ -85,6 +89,7 @@ test('radial request must still match the transactionally confirmed pane context
     7,
     ownerCredentialScopeKey,
   );
+
   assert.ok(gesture);
   const request = createChartWindowRadialMenuRequest(pane, gesture);
 
@@ -96,6 +101,7 @@ test('radial request must still match the transactionally confirmed pane context
     }),
     true,
   );
+
   // A different login: not valid.
   assert.equal(
     isChartWindowRadialMenuRequestConfirmed(
@@ -106,6 +112,7 @@ test('radial request must still match the transactionally confirmed pane context
     ),
     false,
   );
+
   // The pane now shows BTCUSD: not valid.
   assert.equal(
     isChartWindowRadialMenuRequestConfirmed(request, pane, {

@@ -113,11 +113,13 @@ const styles = StyleSheet.create({
     zIndex: 200,
     justifyContent: 'flex-end',
   },
+
   drawer: {
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     height: '90%',
   },
+
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -126,6 +128,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(255,255,255,0.05)',
   },
+
   title: { fontSize: 18, fontWeight: '600' },
   closeBtn: { padding: 4 },
   scrollContent: { padding: 16, paddingBottom: 40 },
@@ -135,6 +138,7 @@ const styles = StyleSheet.create({
     padding: 16,
     marginBottom: 16,
   },
+
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   symbolText: { fontSize: 18, fontWeight: '600' },
   pnlText: { fontSize: 18, fontWeight: '600', fontVariant: ['tabular-nums'] },

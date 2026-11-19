@@ -8,6 +8,7 @@ export function getLogoutDialogLayout(width: number, height: number, fontScale: 
   const paddingRight = insets.right + 20;
   const dialogWidth = Math.max(0, Math.min(380, width - paddingLeft - paddingRight));
   const stackActions = dialogWidth < 300 || fontScale >= 1.4;
+
   return Object.freeze({
     viewportWidth: width,
     viewportHeight: height,

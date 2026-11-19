@@ -31,6 +31,7 @@ test('resolves the default ATR(14) size from completed candles and rounds to the
   const source = Array.from({ length: DEFAULT_RENKO_ATR_PERIOD }, (_, index) =>
     candle(index, 100, { high: 100.13, low: 99.87 }),
   );
+
   source.push(candle(DEFAULT_RENKO_ATR_PERIOD, 100, { high: 110, low: 90 }));
 
   assert.equal(
@@ -46,6 +47,7 @@ test('uses Wilder smoothing after the initial ATR window', () => {
       ? candle(index, 100, { high: 100.5, low: 99.5 })
       : candle(index, 100, { high: 107.5, low: 92.5 })
   ));
+
   source.push(candle(16, 100, { high: 150, low: 50 }));
 
   assert.equal(resolveRenkoBrickSize(source, { minimumPriceIncrement: 0.1 }), 2.9);
@@ -67,6 +69,7 @@ test('builds every completed continuation brick for a multi-box close move', () 
     [candle(0, 100), candle(1, 135)],
     { brickSize: 10 },
   );
+
   const completed = bricks.filter((brick) => !brick.isProjection);
 
   assert.deepEqual(
@@ -84,12 +87,14 @@ test('requires a two-box move and creates a one-box traditional reversal brick',
     [candle(0, 100), candle(1, 120), candle(2, 105)],
     { brickSize: 10 },
   );
+
   assert.equal(beforeReversal.filter((brick) => !brick.isProjection).length, 2);
 
   const reversed = buildRenkoBricks(
     [candle(0, 100), candle(1, 120), candle(2, 100)],
     { brickSize: 10 },
   );
+
   const completed = reversed.filter((brick) => !brick.isProjection);
 
   assert.deepEqual(
@@ -100,6 +105,7 @@ test('requires a two-box move and creates a one-box traditional reversal brick',
       { open: 110, close: 100 },
     ],
   );
+
   assert.ok(completed.every((brick) => Math.abs(brick.close - brick.open) === 10));
 });
 
@@ -108,6 +114,7 @@ test('keeps an unfinished reversal projection inside the traditional reversal bo
     [candle(0, 100), candle(1, 120), candle(2, 105)],
     { brickSize: 10 },
   );
+
   const partialProjection = partial[partial.length - 1];
   assert.deepEqual(
     { open: partialProjection.open, close: partialProjection.close },
@@ -118,6 +125,7 @@ test('keeps an unfinished reversal projection inside the traditional reversal bo
     [candle(0, 100), candle(1, 120), candle(2, 115)],
     { brickSize: 10 },
   );
+
   const neutralProjection = beforeReversalBox[beforeReversalBox.length - 1];
   assert.deepEqual(
     { open: neutralProjection.open, close: neutralProjection.close },
@@ -130,6 +138,7 @@ test('keeps one final projection brick whose close matches the latest source pri
     [candle(0, 100), candle(1, 127.25)],
     { brickSize: 10 },
   );
+
   const projection = bricks[bricks.length - 1];
 
   assert.equal(projection.isProjection, true);
@@ -149,6 +158,7 @@ test('assigns unique strictly increasing times to bricks emitted by one source c
   for (let index = 1; index < bricks.length; index += 1) {
     assert.ok(bricks[index].time > bricks[index - 1].time);
   }
+
   assert.ok(bricks.every((brick) => Number.isFinite(brick.time)));
   assert.equal(bricks[0].time, bricks[0].sourceTime);
 });
@@ -158,6 +168,7 @@ test('keeps existing synthetic brick times stable when the same source candle em
     [candle(0, 100), candle(1, 125)],
     { brickSize: 10 },
   );
+
   const after = buildRenkoBricks(
     [candle(0, 100), candle(1, 135)],
     { brickSize: 10 },
@@ -183,6 +194,7 @@ test('closes decimal-sized bricks exactly at floating-point threshold prices', (
     [candle(0, 0.1), candle(1, 0.3)],
     { brickSize: 0.1 },
   );
+
   const completed = bricks.filter((brick) => !brick.isProjection);
 
   assert.deepEqual(

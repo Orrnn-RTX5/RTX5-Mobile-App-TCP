@@ -13,15 +13,19 @@ export function PulseDot({ color, size = 6, active = true }: { color: string; si
         Animated.timing(pulse, { toValue: 1, duration: 1200, useNativeDriver: true, isInteraction: false }),
       ])
     );
+
     const syncVisibility = (state: string) => {
       loop.stop();
       pulse.setValue(1);
       if (state === 'active') { loop.reset(); loop.start(); }
     };
+
     syncVisibility(AppState.currentState);
     const subscription = AppState.addEventListener('change', syncVisibility);
+
     return () => { subscription.remove(); loop.stop(); };
   }, [active, pulse]);
+
   return (
     <View style={{ width: size * 2.6, height: size * 2.6, alignItems: 'center', justifyContent: 'center' }}>
       <Animated.View style={{ position: 'absolute', width: size * 2.2, height: size * 2.2, borderRadius: 99, backgroundColor: color, opacity: 0.2, transform: [{ scale: pulse }] }} />
@@ -41,6 +45,7 @@ export function ImpactBadge({ impact, compact }: { impact: ImpactLevel; compact?
       </View>
     );
   }
+
   return (
     <View style={{
       flexDirection: 'row', alignItems: 'center', gap: 6,
@@ -57,6 +62,7 @@ export function ImpactBadge({ impact, compact }: { impact: ImpactLevel; compact?
 
 export function CountryBadge({ country }: { country: string }) {
   const cfg = COUNTRY_COLORS[country] || DEFAULT_COUNTRY_COLOR;
+
   return (
     <View style={{
       width: 22, height: 16, borderRadius: 3, alignItems: 'center', justifyContent: 'center',

@@ -21,14 +21,17 @@ import type { DrawingToolCommandDefinition } from './types';
 export const magnetModeDrawingToolAction: DrawingToolCommandDefinition = {
   /** The label displayed for this action in the UI, such as in menus or action sheets. */
   actionLabel: ({ drawingMagnetMode }) => (drawingMagnetMode ? 'Disable Magnet' : 'Enable Magnet'),
+
   /**
    * Function to determine if this tool command is currently active based on state.
    * @param state The current state of drawing tools commands.
    * @returns true if the command is active, false otherwise.
    */
   isActive: ({ drawingMagnetMode }) => drawingMagnetMode,
+
   /** The unique key identifying this command action. */
   key: 'toggleMagnetMode',
+
   /**
    * Function to render the icon for this tool.
    * @param color The theme color to apply to the icon.

@@ -73,6 +73,7 @@ test('display quote may use chart bid/ask fallbacks so tiles stay bright while l
     }),
     { bid: 79595.51, ask: 79620.51 },
   );
+
   assert.deepEqual(
     resolveChartTradeButtonDisplayQuote({
       liveBid: 1.1,

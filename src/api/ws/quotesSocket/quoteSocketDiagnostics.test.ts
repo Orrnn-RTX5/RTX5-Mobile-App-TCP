@@ -32,6 +32,7 @@ test('quote socket diagnostics retain only scheme, host, and path', () => {
 
   // Everything after the path is cut off.
   assert.equal(sanitized, 'wss://service.example/ws/feed');
+
   // Double check: none of the secret words is left anywhere.
   assert.doesNotMatch(sanitized, /token|broker_id|synthetic-secret|fragment/);
 });

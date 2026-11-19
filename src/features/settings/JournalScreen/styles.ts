@@ -23,6 +23,7 @@ function createJournalStyles(T: ThemeColors) {
       flex: 1,
       backgroundColor: bg,
     },
+
     header: {
       minHeight: 68,
       paddingHorizontal: 12,
@@ -33,6 +34,7 @@ function createJournalStyles(T: ThemeColors) {
       borderBottomWidth: 1,
       borderBottomColor: borderSoft,
     },
+
     backButton: {
       width: 36,
       height: 36,
@@ -40,27 +42,32 @@ function createJournalStyles(T: ThemeColors) {
       justifyContent: 'center',
       paddingLeft: 4,
     },
+
     headerTitleWrap: {
       flex: 1,
       marginLeft: 10,
     },
+
     headerTitle: {
       color: text,
       fontSize: 22,
       fontWeight: '500',
       letterSpacing: 0,
     },
+
     headerSub: {
       color: textSub,
       fontSize: 12,
       fontWeight: '600',
       marginTop: 2,
     },
+
     headerActions: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 8,
     },
+
     headerActionButton: {
       width: 38,
       height: 38,
@@ -71,9 +78,11 @@ function createJournalStyles(T: ThemeColors) {
       borderWidth: 1,
       borderColor: borderSoft,
     },
+
     headerActionButtonDisabled: {
       opacity: 0.55,
     },
+
     statusPill: {
       minHeight: 28,
       paddingHorizontal: 10,
@@ -86,33 +95,41 @@ function createJournalStyles(T: ThemeColors) {
       borderWidth: 1,
       borderColor: 'rgba(37, 99, 235, 0.28)',
     },
+
     statusDot: {
       width: 7,
       height: 7,
       borderRadius: 4,
     },
+
     statusDotLive: {
       backgroundColor: buy,
     },
+
     statusDotMuted: {
       backgroundColor: textMuted,
     },
+
     statusPillText: {
       color: action,
       fontSize: 11,
       fontWeight: '600',
     },
+
     container: {
       flex: 1,
     },
+
     content: {
       paddingHorizontal: 10,
       paddingTop: 10,
     },
+
     summaryWrap: {
       paddingHorizontal: 10,
       paddingVertical: 10,
     },
+
     summaryCard: {
       borderRadius: 12,
       borderWidth: 1,
@@ -126,6 +143,7 @@ function createJournalStyles(T: ThemeColors) {
       shadowRadius: 12,
       elevation: 3,
     },
+
     summaryHeader: {
       minHeight: 30,
       flexDirection: 'row',
@@ -134,12 +152,14 @@ function createJournalStyles(T: ThemeColors) {
       gap: 10,
       marginBottom: 10,
     },
+
     summaryTitle: {
       color: text,
       fontSize: 14,
       fontWeight: '700',
       letterSpacing: 0,
     },
+
     summarySub: {
       color: textMuted,
       fontSize: 11,
@@ -147,6 +167,7 @@ function createJournalStyles(T: ThemeColors) {
       marginTop: 2,
       fontVariant: ['tabular-nums'],
     },
+
     summaryStatus: {
       minHeight: 28,
       paddingHorizontal: 9,
@@ -158,11 +179,13 @@ function createJournalStyles(T: ThemeColors) {
       borderWidth: 1,
       borderColor: isDark ? 'rgba(37, 99, 235, 0.24)' : 'rgba(37, 99, 235, 0.14)',
     },
+
     summaryStatusText: {
       color: action,
       fontSize: 11,
       fontWeight: '600',
     },
+
     summaryMetrics: {
       minHeight: 52,
       flexDirection: 'row',
@@ -173,6 +196,7 @@ function createJournalStyles(T: ThemeColors) {
       borderColor: borderSoft,
       paddingVertical: 6,
     },
+
     summaryItem: {
       flex: 1,
       minWidth: 0,
@@ -180,6 +204,7 @@ function createJournalStyles(T: ThemeColors) {
       justifyContent: 'center',
       paddingHorizontal: 4,
     },
+
     summaryLabel: {
       color: textMuted,
       fontSize: 10,
@@ -188,6 +213,7 @@ function createJournalStyles(T: ThemeColors) {
       letterSpacing: 0.4,
       textAlign: 'center',
     },
+
     summaryValue: {
       color: text,
       fontSize: 16,
@@ -197,11 +223,13 @@ function createJournalStyles(T: ThemeColors) {
       letterSpacing: 0,
       textAlign: 'center',
     },
+
     summaryDivider: {
       width: 1,
       height: 34,
       backgroundColor: border,
     },
+
     activityToolbar: {
       minHeight: 42,
       flexDirection: 'row',
@@ -211,18 +239,21 @@ function createJournalStyles(T: ThemeColors) {
       marginTop: 12,
       marginBottom: 2,
     },
+
     activityToolbarTitle: {
       color: text,
       fontSize: 14,
       fontWeight: '700',
       letterSpacing: 0,
     },
+
     activityToolbarSub: {
       color: textMuted,
       fontSize: 11,
       fontWeight: '600',
       marginTop: 2,
     },
+
     toolbarNoteButton: {
       minHeight: 32,
       paddingHorizontal: 10,
@@ -235,16 +266,19 @@ function createJournalStyles(T: ThemeColors) {
       borderWidth: 1,
       borderColor: isDark ? 'rgba(37, 99, 235, 0.25)' : 'rgba(37, 99, 235, 0.16)',
     },
+
     toolbarNoteText: {
       color: action,
       fontSize: 12,
       fontWeight: '700',
     },
+
     filterRow: {
       gap: 6,
       paddingVertical: 10,
       paddingRight: 6,
     },
+
     filterChip: {
       minHeight: 30,
       paddingHorizontal: 11,
@@ -257,28 +291,34 @@ function createJournalStyles(T: ThemeColors) {
       borderWidth: 1,
       borderColor: borderSoft,
     },
+
     filterChipActive: {
       backgroundColor: 'rgba(37, 99, 235, 0.16)',
       borderColor: 'rgba(37, 99, 235, 0.4)',
     },
+
     filterText: {
       color: textSub,
       fontSize: 12,
       fontWeight: '600',
     },
+
     filterTextActive: {
       color: action,
     },
+
     filterCount: {
       color: textMuted,
       fontSize: 11,
       fontWeight: '600',
       fontVariant: ['tabular-nums'],
     },
+
     dateGroup: {
       marginTop: 0,
       marginBottom: 10,
     },
+
     dateHeading: {
       color: textSub,
       fontSize: 13,
@@ -286,6 +326,7 @@ function createJournalStyles(T: ThemeColors) {
       marginBottom: 7,
       paddingLeft: 2,
     },
+
     terminalLogRow: {
       minHeight: 34,
       justifyContent: 'center',
@@ -297,10 +338,12 @@ function createJournalStyles(T: ThemeColors) {
       paddingHorizontal: 8,
       paddingVertical: 7,
     },
+
     terminalLogRowError: {
       borderColor: isDark ? 'rgba(239, 68, 68, 0.32)' : 'rgba(220, 38, 38, 0.22)',
       backgroundColor: isDark ? 'rgba(127, 29, 29, 0.16)' : 'rgba(254, 242, 242, 0.95)',
     },
+
     terminalLogText: {
       color: textSub,
       fontSize: 12,
@@ -309,45 +352,56 @@ function createJournalStyles(T: ThemeColors) {
       fontVariant: ['tabular-nums'],
       letterSpacing: 0,
     },
+
     terminalLogTime: {
       color: textMuted,
       fontSize: 12,
       fontWeight: '600',
       fontVariant: ['tabular-nums'],
     },
+
     terminalLogSource: {
       color: text,
       fontSize: 12,
       fontWeight: '700',
     },
+
     terminalLogSourceTrades: {
       color: action,
     },
+
     terminalLogSourceAccounts: {
       color: T.trading.profit,
     },
+
     terminalLogSourceActions: {
       color: '#F59E0B',
     },
+
     terminalLogSourceNotes: {
       color: note,
     },
+
     terminalLogSourceError: {
       color: sell,
     },
+
     terminalLogMessage: {
       color: textSub,
       fontSize: 12,
       fontWeight: '500',
       lineHeight: 17,
     },
+
     timeline: {
       gap: 0,
     },
+
     timelineRow: {
       flexDirection: 'row',
       alignItems: 'stretch',
     },
+
     activityCard: {
       flex: 1,
       marginBottom: 8,
@@ -358,6 +412,7 @@ function createJournalStyles(T: ThemeColors) {
       backgroundColor: surface,
       padding: 10,
     },
+
     activityTop: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -365,10 +420,12 @@ function createJournalStyles(T: ThemeColors) {
       gap: 8,
       marginBottom: 8,
     },
+
     activityTitleBlock: {
       flex: 1,
       minWidth: 0,
     },
+
     activityMetaRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -376,12 +433,14 @@ function createJournalStyles(T: ThemeColors) {
       gap: 6,
       marginTop: 6,
     },
+
     activityTime: {
       color: textMuted,
       fontSize: 11,
       fontWeight: '600',
       fontVariant: ['tabular-nums'],
     },
+
     actionPill: {
       minHeight: 24,
       paddingHorizontal: 8,
@@ -389,12 +448,14 @@ function createJournalStyles(T: ThemeColors) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     actionPillText: {
       fontSize: 10,
       fontWeight: '600',
       textTransform: 'uppercase',
       letterSpacing: 0.2,
     },
+
     activityTitle: {
       flex: 1,
       color: text,
@@ -402,6 +463,7 @@ function createJournalStyles(T: ThemeColors) {
       fontWeight: '600',
       letterSpacing: 0,
     },
+
     symbolBadge: {
       color: text,
       fontSize: 11,
@@ -412,17 +474,20 @@ function createJournalStyles(T: ThemeColors) {
       backgroundColor: surfaceHi,
       overflow: 'hidden',
     },
+
     detailGrid: {
       flexDirection: 'row',
       flexWrap: 'wrap',
       marginHorizontal: -4,
       rowGap: 6,
     },
+
     detailItem: {
       width: '50%',
       paddingHorizontal: 4,
       minHeight: 32,
     },
+
     detailLabel: {
       color: textMuted,
       fontSize: 10,
@@ -430,6 +495,7 @@ function createJournalStyles(T: ThemeColors) {
       textTransform: 'uppercase',
       marginBottom: 3,
     },
+
     detailValue: {
       color: textSub,
       fontSize: 13,
@@ -437,6 +503,7 @@ function createJournalStyles(T: ThemeColors) {
       fontVariant: ['tabular-nums'],
       letterSpacing: 0,
     },
+
     addNoteButton: {
       minHeight: 42,
       borderRadius: 12,
@@ -448,16 +515,19 @@ function createJournalStyles(T: ThemeColors) {
       gap: 8,
       backgroundColor: action,
     },
+
     addNoteButtonSecondary: {
       backgroundColor: isDark ? 'rgba(37, 99, 235, 0.1)' : 'rgba(37, 99, 235, 0.07)',
       borderWidth: 1,
       borderColor: isDark ? 'rgba(37, 99, 235, 0.22)' : 'rgba(37, 99, 235, 0.15)',
     },
+
     addNoteText: {
       color: action,
       fontSize: 14,
       fontWeight: '700',
     },
+
     emptyCard: {
       borderRadius: 12,
       padding: 18,
@@ -467,6 +537,7 @@ function createJournalStyles(T: ThemeColors) {
       backgroundColor: surface,
       marginTop: 6,
     },
+
     emptyIcon: {
       width: 46,
       height: 46,
@@ -476,12 +547,14 @@ function createJournalStyles(T: ThemeColors) {
       backgroundColor: subtleFill,
       marginBottom: 10,
     },
+
     emptyTitle: {
       color: text,
       fontSize: 14,
       fontWeight: '600',
       textAlign: 'center',
     },
+
     emptySub: {
       color: textMuted,
       fontSize: 12,
@@ -490,12 +563,14 @@ function createJournalStyles(T: ThemeColors) {
       textAlign: 'center',
       marginTop: 5,
     },
+
     noteOverlay: {
       ...StyleSheet.absoluteFillObject,
       backgroundColor: 'rgba(0,0,0,0.58)',
       justifyContent: 'flex-end',
       zIndex: 20,
     },
+
     noteSheet: {
       borderTopLeftRadius: 18,
       borderTopRightRadius: 18,
@@ -505,17 +580,20 @@ function createJournalStyles(T: ThemeColors) {
       paddingHorizontal: 12,
       paddingTop: 12,
     },
+
     noteHeader: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
       marginBottom: 10,
     },
+
     noteTitle: {
       color: text,
       fontSize: 16,
       fontWeight: '700',
     },
+
     noteClose: {
       width: 32,
       height: 32,
@@ -524,6 +602,7 @@ function createJournalStyles(T: ThemeColors) {
       justifyContent: 'center',
       backgroundColor: subtleFill,
     },
+
     noteInput: {
       minHeight: 96,
       borderRadius: 12,
@@ -537,6 +616,7 @@ function createJournalStyles(T: ThemeColors) {
       lineHeight: 20,
       fontWeight: '600',
     },
+
     saveNoteButton: {
       minHeight: 44,
       borderRadius: 12,
@@ -545,14 +625,17 @@ function createJournalStyles(T: ThemeColors) {
       backgroundColor: action,
       marginTop: 10,
     },
+
     saveNoteButtonDisabled: {
       opacity: 0.45,
     },
+
     saveNoteText: {
       color: '#FFFFFF',
       fontSize: 14,
       fontWeight: '700',
     },
+
     calendarOverlay: {
       ...StyleSheet.absoluteFillObject,
       backgroundColor: 'rgba(0,0,0,0.58)',
@@ -561,6 +644,7 @@ function createJournalStyles(T: ThemeColors) {
       paddingHorizontal: 16,
       zIndex: 30,
     },
+
     calendarContainer: {
       width: '100%',
       maxWidth: 390,
@@ -576,6 +660,7 @@ function createJournalStyles(T: ThemeColors) {
       shadowRadius: 22,
       elevation: 8,
     },
+
     calendarHeader: {
       minHeight: 38,
       flexDirection: 'row',
@@ -584,11 +669,13 @@ function createJournalStyles(T: ThemeColors) {
       paddingLeft: 6,
       marginBottom: 4,
     },
+
     calendarTitle: {
       color: text,
       fontSize: 15,
       fontWeight: '700',
     },
+
     calendarClose: {
       width: 34,
       height: 34,
@@ -597,6 +684,7 @@ function createJournalStyles(T: ThemeColors) {
       justifyContent: 'center',
       backgroundColor: subtleFill,
     },
+
     calendarTodayButton: {
       minHeight: 38,
       borderRadius: 10,
@@ -607,11 +695,13 @@ function createJournalStyles(T: ThemeColors) {
       borderColor: isDark ? 'rgba(37, 99, 235, 0.28)' : 'rgba(37, 99, 235, 0.18)',
       marginTop: 6,
     },
+
     calendarTodayText: {
       color: action,
       fontSize: 13,
       fontWeight: '700',
     },
+
     primaryText: { color: text },
     mutedText: { color: textMuted },
     profitText: { color: buy },

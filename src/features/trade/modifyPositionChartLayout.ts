@@ -32,6 +32,7 @@ export function resolveModifyPositionMarkerYPositions(
   const finiteMarkers = markers.filter(
     (marker) => Number.isFinite(marker.value) && Number.isFinite(marker.y),
   );
+
   const chartHeight = options.chartHeight;
   if (!Number.isFinite(chartHeight) || chartHeight <= 0 || finiteMarkers.length === 0) {
     return finiteMarkers.reduce<ModifyPositionChartMarkerYMap>((acc, marker) => {
@@ -55,6 +56,7 @@ export function resolveModifyPositionMarkerYPositions(
       previousGroup.targetY =
         previousGroup.markers.reduce((sum, groupMarker) => sum + groupMarker.y, 0) /
         previousGroup.markers.length;
+
       continue;
     }
 
@@ -100,6 +102,7 @@ export function resolveModifyPositionMarkerYPositions(
     for (const marker of group.markers) {
       acc[marker.key] = group.resolvedY;
     }
+
     return acc;
   }, {});
 }

@@ -26,6 +26,7 @@ import { createContext } from 'react';
 export type RetainedRoutePrewarmGate = Readonly<{
   // Subscribe a callback invoked whenever the gate's `allowed` boolean flips; returns an unsubscribe function.
   subscribe: (listener: () => void) => () => void;
+
   // Synchronously read whether hidden retained route bodies are currently permitted to begin prewarming.
   isAllowed: () => boolean;
 }>;
@@ -37,6 +38,7 @@ const unsubscribeNothing = () => {};
 export const ALWAYS_ALLOWED_PREWARM_GATE: RetainedRoutePrewarmGate = Object.freeze({
   // No-op subscription because `ALWAYS_ALLOWED_PREWARM_GATE` never changes state.
   subscribe: () => unsubscribeNothing,
+
   // Always permit prewarming when no `RetainedRoutePrewarmProvider` wraps the tree.
   isAllowed: () => true,
 });
@@ -49,6 +51,7 @@ export const RetainedRoutePrewarmGateContext =
 export type RetainedRoutePrewarmGateStore = Readonly<{
   // Read-only gate object passed down through `RetainedRoutePrewarmGateContext.Provider`.
   gate: RetainedRoutePrewarmGate;
+
   // Imperative setter called by `RetainedRoutePrewarmProvider` to update `allowed` and notify listeners.
   setAllowed: (allowed: boolean) => void;
 }>;
@@ -60,6 +63,7 @@ export function createRetainedRoutePrewarmGateStore(
 ): RetainedRoutePrewarmGateStore {
   // Set of active subscriber callbacks waiting for gate state changes.
   const listeners = new Set<() => void>();
+
   // Current boolean state indicating whether hidden route prewarming is allowed.
   let allowed = initiallyAllowed;
 
@@ -69,13 +73,16 @@ export function createRetainedRoutePrewarmGateStore(
       // Register a listener and return a cleanup function that removes it from `listeners`.
       subscribe: (listener: () => void) => {
         listeners.add(listener);
+
         return () => {
           listeners.delete(listener);
         };
       },
+
       // Return the current boolean gate status.
       isAllowed: () => allowed,
     }),
+
     // Update `allowed` and notify all subscribed listeners only when the boolean value actually changes.
     setAllowed: (next: boolean) => {
       if (allowed === next) return;

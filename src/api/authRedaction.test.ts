@@ -25,6 +25,7 @@ test('demo investor password is redacted in structured and string diagnostics', 
   assert.deepEqual(redactAuthPayload({ investor_pass: 'Investor123!', investorPassword: 'Investor456!' }), {
     investor_pass: '[redacted]', investorPassword: '[redacted]',
   });
+
   const redacted = redactSensitiveString('{"investor_pass":"Investor123!","password":"Master123!"}');
   assert.doesNotMatch(redacted, /Investor123!|Master123!/);
 });
@@ -113,6 +114,7 @@ test('redaction removes query, bearer, header, cookie, and JSON-string secrets',
     'Cookie: session=abc; refresh_token=cookie-refresh',
     '{"refreshToken":"refresh-secret","status":"failed"}',
   ].join('\n');
+
   const redacted = redactSensitiveString(input);
 
   assert.doesNotMatch(redacted, /feed-secret|access-secret|cookie-refresh|refresh-secret|session=abc/);

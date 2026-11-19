@@ -37,6 +37,7 @@ export const HistoryFilterHost = memo(function HistoryFilterHost() {
   // A handle to the native layer view, so its visibility can be changed directly without waiting
   // for React to redraw. useRef keeps a value between redraws without causing a redraw.
   const layerRef = useRef<View | null>(null);
+
   // Follow the controller's open/closed state. useSyncExternalStore redraws this component
   // whenever the controller announces a change.
   const snapshot = useSyncExternalStore(
@@ -76,10 +77,12 @@ export const HistoryFilterHost = memo(function HistoryFilterHost() {
       if (!historyFilterHostController.isVisible()) {
         return false;
       }
+
       // The filter is open: close it and tell Android the back press was handled.
       closeHost();
       return true;
     });
+
     return () => subscription.remove();
   }, [closeHost]);
 
@@ -124,21 +127,25 @@ const styles = StyleSheet.create({
   // The outer frame covers the whole screen and sits above the History tab.
   hostRoot: {
     ...StyleSheet.absoluteFillObject,
+
     // Above History tab chrome; below ActionSheet (9999) and RegisterLaunch (50).
     elevation: 42,
     zIndex: 42,
   },
+
   // The layer covers the whole screen with a see-through background.
   layer: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: 'transparent',
   },
+
   // Closed: invisible and at the bottom of the stack.
   layerHidden: {
     elevation: 0,
     opacity: 0,
     zIndex: 0,
   },
+
   // Open: fully visible and on top.
   layerVisible: {
     elevation: 43,

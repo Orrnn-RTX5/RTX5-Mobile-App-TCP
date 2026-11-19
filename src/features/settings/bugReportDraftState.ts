@@ -9,6 +9,7 @@ export const clearBugReportDraft = (scope: string) => drafts.delete(scope);
 /** Acquires synchronously, before network preflight. A failed/cancelled operation releases it. */
 export function createBugReportSubmissionGate() {
   let busy = false;
+
   return {
     isBusy: () => busy,
     async run(task: () => Promise<void>): Promise<boolean> {

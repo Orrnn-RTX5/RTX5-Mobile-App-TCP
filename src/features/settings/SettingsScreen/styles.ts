@@ -34,6 +34,7 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
     borderBottomColor: themeMode === 'dark' ? SETTINGS_DARK_DIVIDER : 'rgba(0,0,0,0.06)',
     zIndex: 10,
   },
+
   searchBarWrap: { paddingHorizontal: 16, paddingBottom: 12 },
   searchBar: {
     flexDirection: 'row', alignItems: 'center',
@@ -53,12 +54,14 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     paddingHorizontal: 16, paddingTop: 16, paddingBottom: 12,
   },
+
   menuBtn: {
     width: 40, height: 40, borderRadius: 10,
     backgroundColor: themeMode === 'dark' ? SETTINGS_DARK_ICON_BOX_BACKGROUND : T.glass1,
     alignItems: 'center', justifyContent: 'center',
     borderWidth: 1, borderColor: themeMode === 'dark' ? SETTINGS_DARK_BORDER : T.borderMedium,
   },
+
   headerCenter: { flex: 1, alignItems: 'center' },
   headerTitle: { color: themeMode === 'dark' ? SETTINGS_DARK_PRIMARY_TEXT : T.text, fontSize: 18, fontWeight: '500' },
   headerSub: { color: themeMode === 'dark' ? SETTINGS_DARK_SECONDARY_TEXT : T.textSub, fontSize: 13, fontWeight: '500', marginTop: 2 },
@@ -78,10 +81,12 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
     shadowOffset: { width: 0, height: 12 }, shadowOpacity: themeMode === 'light' ? 0.15 : 0.24,
     shadowRadius: themeMode === 'light' ? 32 : 18, elevation: themeMode === 'light' ? 8 : 5,
   },
+
   cardBubbleLeft: {
     position: 'absolute', top: -70, left: -20, width: 220, height: 220,
     borderRadius: 110, opacity: themeMode === 'light' ? 0.15 : 0,
   },
+
   cardBubbleRight: {
     position: 'absolute', top: -80, right: -60, width: 200, height: 200,
     borderRadius: 100, opacity: themeMode === 'light' ? 0.15 : 0,
@@ -97,12 +102,14 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
     shadowRadius: 4,
     elevation: themeMode === 'light' ? 0 : 4,
   },
+
   ribbonText: { fontSize: 12, fontWeight: '600', letterSpacing: 0.4 },
 
   accTopRow: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     marginBottom: 20, gap: 12, paddingRight: 56,
   },
+
   accEmail: {
     flexShrink: 1,
     color: themeMode === 'light' ? 'rgba(255,255,255,0.9)' : SETTINGS_DARK_SECONDARY_TEXT,
@@ -132,27 +139,32 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
     borderWidth: 1, borderColor: themeMode === 'dark' ? SETTINGS_DARK_BORDER : T.border, overflow: 'hidden',
     position: 'relative', gap: -5,
   },
+
   metricTopRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   metricBlockActive: {
     borderColor: T.trading.buy.primary, backgroundColor: settingsCardBackground,
     shadowColor: T.trading.buy.primary, shadowOffset: { width: 0, height: 0 },
     shadowOpacity: 0.15, shadowRadius: 16, elevation: themeMode === 'light' ? 0 : 6,
   },
+
   metricIconCircle: {
     width: 32, height: 32, borderRadius: 16,
     backgroundColor: themeMode === 'dark' ? SETTINGS_DARK_ICON_BOX_BACKGROUND : T.glass1,
     borderWidth: 1, borderColor: themeMode === 'dark' ? SETTINGS_DARK_BORDER : T.border,
     alignItems: 'center', justifyContent: 'center',
   },
+
   metricIconCircleActive: {
     backgroundColor: themeMode === 'dark' ? SETTINGS_DARK_ICON_BOX_BACKGROUND : 'rgba(59, 130, 246, 0.15)',
     borderColor: themeMode === 'dark' ? SETTINGS_DARK_ACCENT : 'rgba(59, 130, 246, 0.3)',
   },
+
   metricLabel: { color: themeMode === 'dark' ? SETTINGS_DARK_SECONDARY_TEXT : T.textMuted, fontSize: 12, fontWeight: '500', letterSpacing: 0 },
   metricValue: {
     color: themeMode === 'dark' ? SETTINGS_DARK_PRIMARY_TEXT : T.text, fontSize: 22, fontWeight: '700', textAlign: 'center',
     fontVariant: ['tabular-nums'], letterSpacing: 0,
   },
+
   toggleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, height: 34 },
   toggleText: { color: themeMode === 'dark' ? SETTINGS_DARK_PRIMARY_TEXT : T.text, fontSize: 15, fontWeight: '600' },
 
@@ -182,6 +194,7 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
     position: 'absolute', top: -50, right: -50, width: 150, height: 150,
     backgroundColor: T.trading.buy.primary, borderRadius: 75, opacity: 0.05,
   },
+
   logoutContainer: { marginTop: 24, marginBottom: 24, paddingHorizontal: 16 },
   });
 };

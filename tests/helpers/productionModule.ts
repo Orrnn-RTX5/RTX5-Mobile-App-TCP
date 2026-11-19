@@ -28,8 +28,10 @@
 
 // Synchronous file reader from Node's built-in filesystem module.
 import { readFileSync } from 'node:fs';
+
 // Isolated V8 virtual machine context runner from Node's built-in `vm` module.
 import { runInNewContext } from 'node:vm';
+
 // TypeScript compiler API used to parse AST statements and transpile TypeScript to CommonJS.
 import ts from 'typescript';
 
@@ -38,17 +40,22 @@ import ts from 'typescript';
 export function loadProductionModule<T>(file: string, scope: Record<string, unknown>): T {
   // Read the TypeScript source file from disk as UTF-8 text and parse it into a syntax tree (AST) with parent pointers (`true`).
   const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+
   // Filter out all top-level `import` statements, join the remaining source statements, and transpile them to CommonJS ES2022 code.
   const code = ts.transpileModule(source.statements.filter(statement => !ts.isImportDeclaration(statement))
+
     // Extract the exact original source text of each non-import top-level AST statement and join with newlines.
     .map(statement => statement.getText(source)).join('\n'), {
     // Configure the TypeScript transpiler to emit ES2022 JavaScript using CommonJS `exports` assignments.
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText;
+
   // Create the empty CommonJS `exports` object that the transpiled module will populate.
   const exports = {};
+
   // Execute the transpiled CommonJS code in a fresh VM sandbox with `exports`, standard runtime globals, and the caller's `scope` overrides.
   runInNewContext(code, { exports, console, Headers, Response, URL, AbortController, Error, TypeError, Date, ...scope });
+
   // Return the populated `exports` object cast to the expected module type `T`.
   return exports as T;
 }

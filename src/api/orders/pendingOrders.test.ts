@@ -17,10 +17,13 @@
 // "assert" is the checking tool. An assert line fails the test when the real value is not the
 // expected value.
 import assert from 'node:assert/strict';
+
 // readFileSync reads a file from the disk as text.
 import { readFileSync } from 'node:fs';
+
 // resolve builds a full file path.
 import { resolve } from 'node:path';
+
 // "test" registers one test case: a name and a function to run.
 import test from 'node:test';
 
@@ -28,33 +31,45 @@ import test from 'node:test';
 import {
   // Timeout constant (>= 30s) for pending order mutations.
   PENDING_ORDER_MUTATION_TIMEOUT_MS,
+
   // Retry delay schedule `[1000, 2000, 4000]` for HTTP 503 responses.
   PENDING_ORDER_RETRY_DELAYS_MS,
+
   // Validates and builds the request body for `PUT /orders/pending/{ticket}`.
   buildModifyPendingOrderRequestBody,
+
   // Cancels a pending order and reconciles the pending list.
   cancelPendingOrder,
+
   // Modifies a pending order and reconciles the pending list.
   modifyPendingOrder,
+
   // Normalizes a raw pending order row into `PendingOrderReadModel`.
   normalizePendingOrderDto,
+
   // Validates the response body of `DELETE /orders/pending/{ticket}`.
   parseCancelPendingOrderResponse,
+
   // Validates the response body of `PUT /orders/pending/{ticket}`.
   parseModifyPendingOrderResponse,
 } from './pendingOrders.ts';
+
 // Turns a realtime pending-order event into a simple kind ("placed", "modified", "cancelled",
 // "filled", "expired").
 import { pendingOrderEventKind } from '../ws/pendingOrderEvents.ts';
+
 // Session helpers for the full-run test at the end: reset, log in, start a session change.
 import {
   // Resets the active broker session store for testing.
   __resetActiveBrokerSessionForTests,
+
   // Activates a broker session with endpoints and credentials.
   activateBrokerSession,
+
   // Begins a broker session transition and returns a transition token.
   beginActiveBrokerSessionTransition,
 } from '../../state/activeBrokerSession.ts';
+
 // Loads the account's trading settings, so the full-run test is allowed to trade.
 import { acceptTradingHydration } from '../../services/tradingAccess.ts';
 
@@ -62,18 +77,25 @@ import { acceptTradingHydration } from '../../services/tradingAccess.ts';
 const baseDto = {
   // Pending order ticket ID.
   ticket: 700123,
+
   // Trading account login number.
   account_login: 200074,
+
   // Lowercase symbol (normalized to uppercase).
   symbol: 'eurusd',
+
   // Pending order type.
   type: 'buy_limit',
+
   // Lifecycle status.
   status: 'pending',
+
   // Setup timestamp in Unix seconds.
   time_setup: 1_784_800_000,
+
   // Exact volume string with trailing zeros.
   volume_exact: '0.10000000',
+
   // Exact trigger price string with trailing zeros.
   price_exact: '1.08000000',
 };
@@ -143,6 +165,7 @@ test('v3 pending list rows expose state_version, price_limit, trigger_phase and 
     price_sl: 1.125,
     price_tp: 1.14,
   });
+
   // The version number, the trigger state, no limit price, Stop Loss, Take Profit and expiry are
   // read correctly.
   assert.equal(row.stateVersion, '1');
@@ -165,6 +188,7 @@ test('v3 pending list rows expose state_version, price_limit, trigger_phase and 
     time_setup: 1790241800,
     state_version: 7,
   });
+
   // The type, the limit price and the version number (now as text) are read correctly.
   assert.equal(stopLimit.type, 'sell_stop_limit');
   assert.equal(stopLimit.priceLimit, '1.121');
@@ -178,8 +202,10 @@ test('v3 pending modify/cancel acknowledgements are partial and allow state_vers
     { ticket: 3003, status: 'modified', state_version: '2', price_limit: null, price: '1.131' },
     3003,
   ));
+
   // An answer for ANOTHER ticket is refused.
   assert.throws(() => parseModifyPendingOrderResponse({ ticket: 3004, status: 'modified' }, 3003));
+
   // The status "PENDING" in a modify answer is fine.
   assert.doesNotThrow(() => parseModifyPendingOrderResponse({ ticket: 3003, status: 'PENDING' }, 3003));
 
@@ -200,6 +226,7 @@ test('v3 pending modify/cancel acknowledgements are partial and allow state_vers
     },
     41273,
   ));
+
   // A cancel answer whose status is "modified" is refused.
   assert.throws(() => parseCancelPendingOrderResponse(
     { ticket: 3003, status: 'modified', time: 1790241900 },
@@ -216,12 +243,14 @@ test('omitted pending stop and expiry families normalize to null', () => {
     price_exact: _omittedPriceExact,
     ...withoutExactValues
   } = baseDto;
+
   // Use plain numbers for the volume and the price instead.
   const normalized = normalizePendingOrderDto({
     ...withoutExactValues,
     volume: 0.1,
     price: 1.08,
   });
+
   // Stop Loss, Take Profit and expiry are null; the volume is "0.1" and the price is "1.08".
   assert.equal(normalized.sl, null);
   assert.equal(normalized.tp, null);
@@ -247,6 +276,7 @@ test('pending modify serializes price, price_limit, sl, tp as decimal strings, n
   // Removing the Stop Loss is sent as null; a Take Profit is sent as text.
   assert.deepEqual(buildModifyPendingOrderRequestBody({ sl: null }), { sl: null });
   assert.deepEqual(buildModifyPendingOrderRequestBody({ tp: '1.09' }), { tp: '1.09' });
+
   // Prices become exact text ("1.08000" -> "1.08").
   assert.deepEqual(buildModifyPendingOrderRequestBody({
     price: 1.084,
@@ -257,38 +287,48 @@ test('pending modify serializes price, price_limit, sl, tp as decimal strings, n
     sl: '1.08',
     tp: null,
   });
+
   // An empty change, or a price of undefined, is refused.
   assert.throws(() => buildModifyPendingOrderRequestBody({}));
   assert.throws(() => buildModifyPendingOrderRequestBody({ price: undefined }));
+
   // 0 also removes Stop Loss / Take Profit (sent as null).
   assert.deepEqual(buildModifyPendingOrderRequestBody({ sl: 0 }), { sl: null });
   assert.deepEqual(buildModifyPendingOrderRequestBody({ tp: 0 }), { tp: null });
+
   // The limit price is sent as exact text.
   assert.deepEqual(
     buildModifyPendingOrderRequestBody({ price_limit: '1.1210' }),
     { price_limit: '1.121' },
   );
+
   // The version check is sent as text.
   assert.deepEqual(
     buildModifyPendingOrderRequestBody({ price: '1.084', expected_version: 7 }),
     { price: '1.084', expected_version: '7' },
   );
+
   // A fixed "now" for the expiry tests.
   const nowSec = 1_700_000_000;
+
   // DAY: the mode "DAY" is sent together with an expiry time.
   const dayBody = buildModifyPendingOrderRequestBody({ time_in_force: 'DAY' }, nowSec);
   assert.equal(dayBody.time_in_force, 'DAY');
   assert.equal(typeof dayBody.expiry, 'number');
+
   // GTC: no mode field, and the expiry is null.
   const gtcBody = buildModifyPendingOrderRequestBody({ time_in_force: 'GTC' }, nowSec);
   assert.equal('time_in_force' in gtcBody, false);
   assert.equal(gtcBody.expiry, null);
+
   // GTD: no mode field, and the given expiry time.
   const gtdBody = buildModifyPendingOrderRequestBody({ time_in_force: 'GTD', expiry: nowSec + 3600 }, nowSec);
   assert.equal('time_in_force' in gtdBody, false);
   assert.equal(gtdBody.expiry, nowSec + 3600);
+
   // A negative Stop Loss is refused.
   assert.throws(() => buildModifyPendingOrderRequestBody({ sl: -1 }));
+
   // Fields that cannot be changed are refused.
   for (const refused of ['volume', 'symbol', 'side', 'comment', 'trailing_stop', 'trailing_step', 'magic']) {
     assert.throws(() => buildModifyPendingOrderRequestBody({ price: '1.08', [refused]: 1 } as any));
@@ -299,6 +339,7 @@ test('pending modify serializes price, price_limit, sl, tp as decimal strings, n
 test('pending cancel and modify send one shared clientOrderId in body and header, with >= 30s timeout and reconciliation', () => {
   // The time limit is at least 30 seconds...
   assert.ok(PENDING_ORDER_MUTATION_TIMEOUT_MS >= 30_000);
+
   // ...and "503 busy" is retried after 1 s, 2 s and 4 s.
   assert.deepEqual(PENDING_ORDER_RETRY_DELAYS_MS, [1_000, 2_000, 4_000]);
 
@@ -307,6 +348,7 @@ test('pending cancel and modify send one shared clientOrderId in body and header
     resolve(process.cwd(), 'src/api/orders/pendingOrders.ts'),
     'utf8',
   );
+
   // The old, separate ID generator is not used.
   assert.doesNotMatch(source, /createTradeIdempotencyKey/, 'never generate a second identity separate from client_order_id');
 
@@ -315,6 +357,7 @@ test('pending cancel and modify send one shared clientOrderId in body and header
     source.indexOf('export const modifyPendingOrder'),
     source.indexOf('const responseTicketMatches'),
   );
+
   // ...it picks one request ID, puts it into the body and the header, sends the account number in
   // the address, checks the Stop Loss / Take Profit permission, checks the answer, and reads the
   // list afterwards...
@@ -325,6 +368,7 @@ test('pending cancel and modify send one shared clientOrderId in body and header
   assert.match(modifySource, /assertActivePendingProtectionAllowed\(body\)/);
   assert.match(modifySource, /parseModifyPendingOrderResponse\(await response\.json\(\), ticket\.numeric\)/);
   assert.match(modifySource, /reconciliation = await reconcilePendingMutation\(owner, ticket\.numeric\)/);
+
   // ...and it does NOT switch off the automatic resend after a token refresh (the resend carries
   // the same ID, so the server will not do the change twice).
   assert.doesNotMatch(modifySource, /replayAfterAuthRefresh:\s*false/);
@@ -349,17 +393,21 @@ test('captured pending reads cannot recapture a newly selected owner', () => {
     resolve(process.cwd(), 'src/api/orders/pendingOrders.ts'),
     'utf8',
   );
+
   const capturedReadSource = source.slice(
     source.indexOf('export const listPendingOrdersForCapturedOwner'),
     source.indexOf('const reconcilePendingMutation'),
   );
+
   // It takes the saved session as input...
   assert.match(
     capturedReadSource,
     /owner: ActiveBrokerSessionOwnerStamp/,
   );
+
   // ...passes it on...
   assert.match(capturedReadSource, /listPendingOrdersForOwner\(owner\)/);
+
   // ...and never takes a new snapshot of the active session.
   assert.doesNotMatch(capturedReadSource, /capturePendingOrderOwner\(\)/);
 });
@@ -401,6 +449,7 @@ test('runtime cancelPendingOrder and modifyPendingOrder send identical header/bo
         expiresAt: '2099-01-01T00:00:00.000Z',
       },
     );
+
     // Load the trading settings, so trading is allowed for EURUSD.
     acceptTradingHydration(
       capture.session.cacheNamespace,
@@ -411,8 +460,10 @@ test('runtime cancelPendingOrder and modifyPendingOrder send identical header/bo
 
     // PART 1: records every DELETE request (address, header ID, body).
     const deleteCalls: Array<{ url: string; headerKey: string | null; body: Record<string, unknown> }> = [];
+
     // Counts DELETE requests.
     let deleteAttempt = 0;
+
     // The fake server: the first DELETE answers "503 busy", the second answers "cancelled". Every
     // list read returns an empty list.
     globalThis.fetch = (async (input, init) => {
@@ -426,12 +477,14 @@ test('runtime cancelPendingOrder and modifyPendingOrder send identical header/bo
           headerKey: headers.get('Idempotency-Key'),
           body: JSON.parse(String(init?.body ?? '{}')),
         });
+
         if (deleteAttempt === 1) {
           return new Response(
             JSON.stringify({ error: 'EXACT_PENDING_CANCEL_UNAVAILABLE', message: 'Temporary busy' }),
             { status: 503 },
           );
         }
+
         return new Response(
           JSON.stringify({
             ticket: 41273,
@@ -449,25 +502,32 @@ test('runtime cancelPendingOrder and modifyPendingOrder send identical header/bo
           { status: 200 },
         );
       }
+
       return new Response('[]', { status: 200 });
     }) as typeof globalThis.fetch;
 
     // Cancel order 41273 (with no real waiting between retries).
     const cancelled = await cancelPendingOrder(41273, { retryDelaysMs: [0, 0, 0] });
+
     // The order is gone...
     assert.equal(cancelled.outcome, 'absent');
+
     // ...after exactly 2 DELETE requests (the 503 was retried once)...
     assert.equal(deleteCalls.length, 2, '503 retries with the same client_order_id');
+
     // ...the address is right...
     assert.equal(
       deleteCalls[0].url,
       'https://services.broker-a.com/api/v2/orders/pending/41273?account_login=200063',
     );
+
     // ...the header ID equals the body ID...
     assert.equal(deleteCalls[0].headerKey, deleteCalls[0].body.client_order_id);
+
     // ...the retry used the SAME ID...
     assert.equal(deleteCalls[1].headerKey, deleteCalls[0].headerKey, 'retry must reuse the exact same client_order_id');
     assert.equal(deleteCalls[1].body.client_order_id, deleteCalls[0].body.client_order_id);
+
     // ...and the body holds only the account number and the ID.
     assert.deepEqual(Object.keys(deleteCalls[0].body).sort(), ['account_login', 'client_order_id']);
 
@@ -479,8 +539,10 @@ test('runtime cancelPendingOrder and modifyPendingOrder send identical header/bo
       if (method === 'DELETE') {
         return new Response(JSON.stringify({ status: 'accepted' }), { status: 202 });
       }
+
       return new Response('[]', { status: 200 });
     }) as typeof globalThis.fetch;
+
     const accepted202 = await cancelPendingOrder(41273, { acceptedRetryDelayMs: 0 });
     assert.equal(accepted202.outcome, 'absent');
 
@@ -495,8 +557,10 @@ test('runtime cancelPendingOrder and modifyPendingOrder send identical header/bo
           { status: 409 },
         );
       }
+
       return new Response('[]', { status: 200 });
     }) as typeof globalThis.fetch;
+
     const lpGone = await cancelPendingOrder(41273);
     assert.equal(lpGone.outcome, 'absent');
 
@@ -513,11 +577,13 @@ test('runtime cancelPendingOrder and modifyPendingOrder send identical header/bo
           headerKey: headers.get('Idempotency-Key'),
           body: JSON.parse(String(init?.body ?? '{}')),
         });
+
         return new Response(
           JSON.stringify({ ticket: 41273, status: 'modified', state_version: '8' }),
           { status: 200 },
         );
       }
+
       return new Response(
         JSON.stringify([
           {
@@ -539,14 +605,17 @@ test('runtime cancelPendingOrder and modifyPendingOrder send identical header/bo
 
     // Change the price, set a Stop Loss and remove the Take Profit.
     const modified = await modifyPendingOrder(41273, { price: '1.08400', sl: '1.08000', tp: null });
+
     // The order is still "present"...
     assert.equal(modified.outcome, 'present');
+
     // ...one PUT was sent to the right address...
     assert.equal(putCalls.length, 1);
     assert.equal(
       putCalls[0].url,
       'https://services.broker-a.com/api/v2/orders/pending/41273?account_login=200063',
     );
+
     // ...with the same ID in the header and the body, and exact decimal text: "1.084", "1.08", and
     // null for the removed Take Profit.
     assert.equal(putCalls[0].headerKey, putCalls[0].body.client_order_id);

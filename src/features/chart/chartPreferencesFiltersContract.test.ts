@@ -68,6 +68,7 @@ test('every Chart Preferences display filter is listed and wired into the native
   assert.match(nativeSource, /chartDisplay\.periodSeparators/);
   assert.match(nativeSource, /chartDisplay\.showObjectDescriptions/);
   assert.match(nativeSource, /setShowObjectDescriptions\(/);
+
   // The "object descriptions" setting is applied before saved drawings are replayed, in both
   // places where that happens, so labels on drawings appear or hide correctly from the start.
   assert.ok(
@@ -76,6 +77,7 @@ test('every Chart Preferences display filter is listed and wired into the native
     ) ?? []).length >= 2,
     'object-description visibility must be applied before both saved-drawing replay paths',
   );
+
   // The trade history switch and the "show on chart" settings are passed to the overlay builder.
   assert.match(nativeSource, /chartShowOnChart/);
   assert.match(nativeSource, /chartDisplay\.showTradeHistory/);
@@ -112,6 +114,7 @@ test('every Chart Preferences display filter is listed and wired into the native
     nativeSource,
     /Platform\.OS === 'ios'[\s\S]{0,80}showObjectDescriptions/,
   );
+
   assert.doesNotMatch(
     settingsSource,
     /Platform\.OS === 'ios'[\s\S]{0,80}handleToggleChartDisplaySetting/,
@@ -122,6 +125,7 @@ test('every Chart Preferences display filter is listed and wired into the native
 // scroll on a row would toggle it.
 test('Chart Preferences filter rows wait for release so vertical scrolling cannot toggle them', () => {
   const settingsSource = readSource('src/features/chart/ChartSettingsScreen.tsx');
+
   // Find the start of each row component and cut out its code.
   const toggleRowStart = settingsSource.indexOf('function ToggleRow(');
   const preferenceToggleRowStart = settingsSource.indexOf('function PreferenceToggleRow(');
@@ -133,6 +137,7 @@ test('Chart Preferences filter rows wait for release so vertical scrolling canno
     preferenceToggleRowStart,
     actionPreferenceRowStart,
   );
+
   const actionPreferenceRowSource = settingsSource.slice(actionPreferenceRowStart, navRowStart);
   const navRowSource = settingsSource.slice(navRowStart, stylesStart);
 
@@ -142,6 +147,7 @@ test('Chart Preferences filter rows wait for release so vertical scrolling canno
   assert.notEqual(actionPreferenceRowStart, -1);
   assert.notEqual(navRowStart, -1);
   assert.notEqual(stylesStart, -1);
+
   // Both switch rows flip the value on press with no press delay; their switch ignores touches
   // itself, and they do not act on touch-down.
   assert.match(toggleRowSource, /onPress=\{\(\) => onValueChange\(!enabled\)\}/);
@@ -152,12 +158,14 @@ test('Chart Preferences filter rows wait for release so vertical scrolling canno
   assert.match(preferenceToggleRowSource, /unstable_pressDelay=\{0\}/);
   assert.match(preferenceToggleRowSource, /pointerEvents="none"/);
   assert.doesNotMatch(preferenceToggleRowSource, /activateOnPressIn|activateOnTouchStart/);
+
   // Action rows and navigation rows also act on press, not on touch-down.
   assert.match(actionPreferenceRowSource, /onPress=\{onPress\}/);
   assert.doesNotMatch(actionPreferenceRowSource, /activateOnPressIn|activateOnTouchStart/);
   assert.match(navRowSource, /onPress=\{onPress\}/);
   assert.match(navRowSource, /unstable_pressDelay=\{0\}/);
   assert.doesNotMatch(navRowSource, /activateOnPressIn|activateOnTouchStart/);
+
   // Switches set an iOS background color (the color of the off state on iOS).
   assert.match(settingsSource, /ios_backgroundColor=/);
 });

@@ -20,8 +20,10 @@ import type { DrawingToolCommandDefinition } from './types';
 export const zoomToFitDrawingToolAction: DrawingToolCommandDefinition = {
   /** The label displayed for this action in the UI, such as in menus or action sheets. */
   actionLabel: 'Zoom To Fit',
+
   /** The unique key identifying this command action. */
   key: 'zoomToFit',
+
   /**
    * Function to render the icon for this tool.
    * @param color The theme color to apply to the icon.

@@ -25,6 +25,7 @@ export const resolveOrderTicketPriceDecimals = (
 
   const normalized = candidateStep.toFixed(8).replace(/0+$/, '').replace(/\.$/, '');
   const dotIndex = normalized.indexOf('.');
+
   return dotIndex === -1 ? 0 : normalized.length - dotIndex - 1;
 };
 

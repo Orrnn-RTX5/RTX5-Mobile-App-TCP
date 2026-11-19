@@ -56,6 +56,7 @@ export const resolveChartCandleCloseTimeMs = (
 ): number | null => {
   const normalizedTimeframe = normalizeTimeframeStrict(timeframe);
   const candleOpenSeconds = normalizeTimestampToSeconds(candleOpenTime);
+
   // Unknown timeframe or unreadable open time.
   if (!normalizedTimeframe || candleOpenSeconds === null) {
     return null;
@@ -64,6 +65,7 @@ export const resolveChartCandleCloseTimeMs = (
   // Move the open time to the exact start of its time slot (for example 10:00:00 for an H1
   // candle).
   const candleBucketOpenSeconds = getBucketStart(candleOpenSeconds, normalizedTimeframe);
+
   // The slot start could not be found.
   if (candleBucketOpenSeconds === null) {
     return null;
@@ -88,6 +90,7 @@ export const getChartCandleCountdownSeconds = ({
 }: ChartCandleCountdownInput): number | null => {
   const normalizedTimeframe = normalizeTimeframeStrict(timeframe);
   const candleOpenSeconds = normalizeTimestampToSeconds(candleOpenTime);
+
   // Unknown timeframe, unreadable open time, or a broken clock value: no countdown.
   if (
     !normalizedTimeframe ||
@@ -110,6 +113,7 @@ export const getChartCandleCountdownSeconds = ({
     0,
     Math.round(closeTimeMs / 1000 - candleBucketOpenSeconds),
   );
+
   const remainingSeconds = Math.max(0, Math.ceil((closeTimeMs - nowMs) / 1000));
 
   // A device clock that is behind the candle open must not display more than
@@ -148,24 +152,30 @@ export const formatChartCandleCountdown = (
   if (normalizedTimeframe === 'H1') {
     return `${padCountdownUnit(totalMinutes)}:${padCountdownUnit(seconds)}`;
   }
+
   // H4, D1, W1 and MN: total hours, minutes and seconds, like "03:59:30" or "120:00:00".
   if (normalizedTimeframe === 'H4') {
     return `${padCountdownUnit(totalHours)}:${padCountdownUnit(minutes)}:${padCountdownUnit(seconds)}`;
   }
+
   if (normalizedTimeframe === 'D1') {
     return `${padCountdownUnit(totalHours)}:${padCountdownUnit(minutes)}:${padCountdownUnit(seconds)}`;
   }
+
   if (normalizedTimeframe === 'W1' || normalizedTimeframe === 'MN') {
     return `${padCountdownUnit(totalHours)}:${padCountdownUnit(minutes)}:${padCountdownUnit(seconds)}`;
   }
+
   // Other timeframes, a day or more left: days first, like "1d 02:00:00".
   if (days > 0) {
     return `${days}d ${padCountdownUnit(hours)}:${padCountdownUnit(minutes)}:${padCountdownUnit(seconds)}`;
   }
+
   // An hour or more left: hours, minutes and seconds.
   if (totalHours > 0) {
     return `${padCountdownUnit(totalHours)}:${padCountdownUnit(minutes)}:${padCountdownUnit(seconds)}`;
   }
+
   // Less than an hour: minutes and seconds.
   return `${padCountdownUnit(totalMinutes)}:${padCountdownUnit(seconds)}`;
 };

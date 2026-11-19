@@ -38,7 +38,9 @@ import { ENHANCED_DRAWING_TOOLS_JS } from './enhancedDrawingToolsString';
 // A point on the chart in pixels, and the data the chart library passes to click and move
 // listeners (the point and the candle time there).
 type ChartPoint = { x: number; y: number };
+
 type ChartClickParam = { point: ChartPoint; time: number };
+
 // The shape of a message the script posts to the app. Each test reads only the fields it needs.
 type WebViewMessage = {
   active?: boolean;
@@ -81,13 +83,16 @@ function createFakeChartEnvironment({
   const attachedPrimitives: unknown[] = [];
   const detachedPrimitives: unknown[] = [];
   const hostListeners: Record<string, Array<Listener<any>>> = {};
+
   // Queued animation frame callbacks (only used when frames are held).
   const animationFrames = new Map<number, () => void>();
   let nextAnimationFrameId = 0;
+
   // Price to pixel mapping: price 100 is at the top (y = 0) and each price unit is 10 pixels.
   // Tests can change this to fake a price axis zoom.
   let priceCoordinateOrigin = 100;
   let pixelsPerPriceUnit = 10;
+
   // Makes a very small fake HTML element: children, parent, style, text, focus and select.
   // Attributes are stored as plain fields so tests can read them.
   const createElement = () => {
@@ -116,8 +121,10 @@ function createFakeChartEnvironment({
         element[name] = value;
       },
     };
+
     return element;
   };
+
   // The chart host element. It stores touch listeners so the test can fire touch events, and it
   // reports a size of 360 by 320 pixels.
   const host = createElement();
@@ -142,6 +149,7 @@ function createFakeChartEnvironment({
       time: index + 1,
     }),
   );
+
   // Fake time axis: each candle is 10 pixels wide, so x / 10 is the candle number. Times after the
   // last candle have no pixel position, like in the real library.
   const timeScale = {
@@ -153,6 +161,7 @@ function createFakeChartEnvironment({
     timeToCoordinate: (time: number) => (time > seriesData[seriesData.length - 1].time ? null : time * 10),
     timeToIndex: (time: number) => time,
   };
+
   // Fake chart: records applied options and price axis options, and keeps click and crosshair move
   // listeners so the test can fire them.
   const chart = {
@@ -176,6 +185,7 @@ function createFakeChartEnvironment({
       if (index >= 0) moveListeners.splice(index, 1);
     },
   };
+
   // Fake candle series: attaches and removes drawing objects (calling their attach and detach
   // hooks), converts between price and pixels, and returns the candle data and price format.
   const series = {
@@ -185,6 +195,7 @@ function createFakeChartEnvironment({
         primitive.attached({ chart, requestUpdate: () => undefined, series });
       }
     },
+
     // Price and pixel conversions use the mapping set above.
     coordinateToPrice: (y: number) => priceCoordinateOrigin - y / pixelsPerPriceUnit,
     data: () => seriesData,
@@ -195,6 +206,7 @@ function createFakeChartEnvironment({
       open: 2,
       time: index,
     }),
+
     // Removing a drawing object records it and calls its detach hook.
     detachPrimitive: (primitive: any) => {
       detachedPrimitives.push(primitive);
@@ -221,10 +233,12 @@ function createFakeChartEnvironment({
       postMessage: (raw: string) => messages.push(JSON.parse(raw)),
     },
   };
+
   // In touch mode, the window says it supports touch events.
   if (touch) {
     fakeWindow.ontouchstart = null;
   }
+
   // When asked, animation frames wait in a list until the test flushes them, so tests can check
   // what happens before and after a frame.
   if (deferredAnimationFrames) {
@@ -233,6 +247,7 @@ function createFakeChartEnvironment({
       animationFrames.set(id, callback);
       return id;
     };
+
     fakeWindow.cancelAnimationFrame = (id: number) => animationFrames.delete(id);
   }
 
@@ -244,6 +259,7 @@ function createFakeChartEnvironment({
     configurable: true,
     value: touch ? { maxTouchPoints: 1 } : { maxTouchPoints: 0 },
   });
+
   Object.defineProperty(globalThis, 'document', {
     configurable: true,
     value: touch
@@ -268,6 +284,7 @@ function createFakeChartEnvironment({
     const drawingMessageList = drawingMessages();
     return drawingMessageList[drawingMessageList.length - 1]?.drawings ?? [];
   };
+
   const listenerCounts = () => ({
     click: clickListeners.length,
     crosshairMove: moveListeners.length,
@@ -276,16 +293,20 @@ function createFakeChartEnvironment({
     touchMove: hostListeners.touchmove?.length ?? 0,
     touchStart: hostListeners.touchstart?.length ?? 0,
   });
+
   const toolsChanged = () => messages.filter((message) => message.type === 'TOOL_ACTIVE_CHANGED');
   const crosshairMessages = () => messages.filter((message) => message.type === 'CHART_CROSSHAIR_CANDLE');
+
   // Fake a chart click or a crosshair move at a point. The candle time defaults to the candle
   // under x.
   const click = (x: number, y: number, time = Math.max(1, Math.round(x / 10))) => {
     clickListeners.slice().forEach((listener) => listener({ point: { x, y }, time }));
   };
+
   const move = (x: number, y: number, time = Math.max(1, Math.round(x / 10))) => {
     moveListeners.slice().forEach((listener) => listener({ point: { x, y }, time }));
   };
+
   // Makes a fake touch event that counts how often the script stops or prevents it. It can also
   // have an empty "changed touches" list, which some phones send on touch end.
   const touchEvent = (x: number, y: number, identifier = 1, emptyChangedTouches = false) => {
@@ -297,26 +318,32 @@ function createFakeChartEnvironment({
       changedTouches: emptyChangedTouches ? [] : [touchPoint],
       touches: [touchPoint],
     };
+
     event.preventDefault = () => { event.preventDefaultCalls += 1; };
     event.stopImmediatePropagation = () => { event.stopImmediatePropagationCalls += 1; };
     event.stopPropagation = () => { event.stopPropagationCalls += 1; };
+
     return event;
   };
+
   // Fire touch start, move or end on the host. Touch end has no fingers left on the screen.
   const touchStart = (x: number, y: number) => {
     const event = touchEvent(x, y);
     (hostListeners.touchstart ?? []).slice().forEach((listener) => listener(event));
     return event;
   };
+
   const touchMove = (x: number, y: number) => {
     const event = touchEvent(x, y);
     (hostListeners.touchmove ?? []).slice().forEach((listener) => listener(event));
     return event;
   };
+
   const touchEnd = (x: number, y: number, options: { emptyChangedTouches?: boolean } = {}) => {
     const event = touchEvent(x, y, 1, options.emptyChangedTouches === true);
     event.touches = [];
     (hostListeners.touchend ?? []).slice().forEach((listener) => listener(event));
+
     return event;
   };
 
@@ -329,6 +356,7 @@ function createFakeChartEnvironment({
     crosshairMessages,
     detachedPrimitives,
     drawingMessages,
+
     // Runs every held animation frame once, then empties the list.
     flushAnimationFrames: () => {
       const callbacks = [...animationFrames.values()];
@@ -365,6 +393,7 @@ function createFakeBitmapTarget() {
   const roundRects: Array<{ height: number; width: number; x: number; y: number }> = [];
   const texts: Array<{ text: string; x: number; y: number }> = [];
   const lines: Array<{ x: number; y: number }> = [];
+
   // Fake 2D canvas: drawing calls are either recorded in the lists above or ignored.
   const context = {
     arc: () => undefined,
@@ -401,6 +430,7 @@ function createFakeBitmapTarget() {
     moves,
     roundRects,
     texts,
+
     // The object the chart library normally passes to a renderer: it gives a 360 by 320 canvas at
     // pixel ratio 1.
     target: {
@@ -432,14 +462,17 @@ test('Crosshair fixes the viewport until inspection is turned off', () => {
   for (const touch of [false, true]) {
     const harness = createFakeChartEnvironment({ touch });
     harness.manager.setActiveTool('crosshair');
+
     // The last chart options applied: every scroll and zoom input is off.
     const locked = harness.appliedOptions.at(-1) as any;
     assert.deepEqual(locked.handleScroll, {
       mouseWheel: false, pressedMouseMove: false, horzTouchDrag: false, vertTouchDrag: false,
     });
+
     assert.deepEqual(locked.handleScale, {
       mouseWheel: false, pinch: false, axisPressedMouseMove: false,
     });
+
     // A drag with the crosshair: on a phone the crosshair reports a candle, and no drawing is
     // made.
     harness.touchStart(120, 140);
@@ -449,7 +482,9 @@ test('Crosshair fixes the viewport until inspection is turned off', () => {
     if (touch) {
       assert.ok(harness.crosshairMessages().some((message) => message.active === true));
     }
+
     assert.deepEqual(harness.latestDrawings(), []);
+
     // Turn the tool off: scroll and zoom work again and the crosshair is not locked.
     harness.manager.setActiveTool('none');
     const restored = harness.appliedOptions.at(-1) as any;
@@ -486,14 +521,17 @@ test('Crosshair activation immediately shows a centered cursor with axis labels 
   assert.equal(center.textContent, '');
   assert.equal(center.children.length, 4);
   assert.ok(center.children.every((arm: any) => arm.style.display === 'block' && arm.style.background === '#2962FF'));
+
   // No arm covers the exact middle point of the center mark.
   assert.ok(center.children.every((arm: any) => {
     const left = Number.parseFloat(arm.style.left);
     const top = Number.parseFloat(arm.style.top);
     const right = left + Number.parseFloat(arm.style.width);
     const bottom = top + Number.parseFloat(arm.style.height);
+
     return !(left <= 11 && right >= 11 && top <= 11 && bottom >= 11);
   }), 'four separate arms leave the center clear');
+
   assert.equal(center.style.color, '#2962FF');
   assert.equal(priceLabel.style.background, '#D3D3D3');
   assert.equal(priceLabel.style.color, '#000000');
@@ -521,6 +559,7 @@ test('Crosshair native guide geometry respects device pixels, occludes the ruler
   const harness = createFakeChartEnvironment({
     seriesData: [{ time: 1, value: 85 }, { time: 2, value: 87 }], touch: true,
   });
+
   const fakeWindow = (globalThis as any).window;
   fakeWindow.devicePixelRatio = 3;
   harness.manager._chart.options = () => ({ layout: { background: { type: 'solid', color: '#121212' } } });
@@ -528,6 +567,7 @@ test('Crosshair native guide geometry respects device pixels, occludes the ruler
   harness.touchStart(180, 180);
   harness.touchEnd(180, 180);
   const overlay = harness.host.children.find((child: any) => child['data-rtx5-crosshair-overlay'] === 'true');
+
   // The vertical guide lines (the cursor's and the ruler's) are 2 device pixels wide and drawn
   // with a repeating dash pattern.
   for (const index of [0, 12]) {
@@ -536,6 +576,7 @@ test('Crosshair native guide geometry respects device pixels, occludes the ruler
     assert.equal(guide.style.borderLeft, '0');
     assert.equal(guide.style.background, 'repeating-linear-gradient(to bottom, #D3D3D3 0px, #D3D3D3 4px, transparent 4px, transparent 7px)');
   }
+
   // The horizontal guide lines are 2 device pixels high with the same dash pattern.
   for (const index of [1, 13]) {
     const guide = overlay.children[index];
@@ -543,8 +584,10 @@ test('Crosshair native guide geometry respects device pixels, occludes the ruler
     assert.equal(guide.style.borderTop, '0');
     assert.equal(guide.style.background, 'repeating-linear-gradient(to right, #D3D3D3 0px, #D3D3D3 4px, transparent 4px, transparent 7px)');
   }
+
   // The ruler anchor dot uses the chart background color.
   assert.equal(overlay.children[8].style.background, '#121212');
+
   // See-through chart background: the page color (white) is used instead, then black when the page
   // is see-through too.
   harness.manager._chart.options = () => ({ layout: { background: { type: 'solid', color: 'transparent' } } });
@@ -584,11 +627,13 @@ test('Crosshair drags update continuously and retain their final location after 
   harness.touchMove(22, 251);
   assert.equal(vertical.style.left, '150px');
   assert.equal(horizontal.style.top, '149px');
+
   // A chart library move event with the finger position must not move the cursor.
   // The library reports the absolute finger position during and after the
   // gesture; it must never overwrite the bridge's relative cursor movement.
   harness.move(22, 251);
   assert.equal(vertical.style.left, '150px');
+
   // Finish the drag, send library events, and turn the tool on again.
   harness.touchMove(30, 245);
   const endEvent = harness.touchEnd(30, 245);
@@ -647,6 +692,7 @@ test('Crosshair regular time labels show the UTC weekday, date, year, and select
   const seriesData = Array.from({ length: 30 }, (_, index) => ({
     time: baseTime + (index + 1) * 60, open: 90, high: 95, low: 85, close: 92,
   }));
+
   const harness = createFakeChartEnvironment({ seriesData, touch: true });
   harness.timeScale.coordinateToTime = (x) => baseTime + Math.max(1, Math.round(x / 10)) * 60;
   harness.timeScale.timeToIndex = (time) => (time - baseTime) / 60;
@@ -670,6 +716,7 @@ test('Crosshair pending render uses updated timeframe labels without resurrectin
   harness.flushAnimationFrames();
   const overlay = harness.host.children.find((child: any) => child['data-rtx5-crosshair-overlay'] === 'true');
   assert.equal(overlay.children[3].textContent, "Mon 5 Oct '26");
+
   // Turn the tool off, change the timeframe, and run the frames: the cursor stays hidden.
   harness.manager.setActiveTool('none');
   harness.manager.setCrosshairConfig({ timeframe: 'M1' });
@@ -685,11 +732,13 @@ test('Crosshair clipped drag reverses immediately from the visible edge and rule
   const harness = createFakeChartEnvironment({ touch: true });
   harness.manager.setActiveTool('crosshair');
   const overlay = harness.host.children.find((child: any) => child['data-rtx5-crosshair-overlay'] === 'true');
+
   // A tap starts a ruler; the ruler info box gets a fake size.
   harness.touchStart(180, 100);
   harness.touchEnd(180, 100);
   overlay.children[11].offsetWidth = 100;
   overlay.children[11].offsetHeight = 32;
+
   // Drag far up and right, out of the chart: the cursor stops at the right and top edges.
   harness.touchStart(100, 100);
   harness.touchMove(500, -200);
@@ -697,6 +746,7 @@ test('Crosshair clipped drag reverses immediately from the visible edge and rule
   assert.equal(overlay.children[1].style.top, '2px');
   assert.equal(overlay.children[11].style.top, '6px');
   const anchor = harness.manager._crosshairRulerAnchor;
+
   // Move back 40 pixels left and 50 down: the cursor moves by the same amount from the edge.
   harness.touchMove(460, -150);
   assert.equal(overlay.children[0].style.left, '250px');
@@ -717,15 +767,18 @@ test('Crosshair stationary tap starts a transient ruler with broker points and t
   const seriesData = Array.from({ length: 30 }, (_, index) => ({
     time: (index + 1) * 60, open: 190, high: 191, low: 189, close: 190,
   }));
+
   const harness = createFakeChartEnvironment({
     priceFormat: { minMove: 0.01, precision: 3 }, seriesData, touch: true,
   });
+
   harness.setPriceCoordinateMapping(204.8);
   harness.timeScale.coordinateToTime = (x) => Math.max(1, Math.round(x / 10)) * 60;
   harness.timeScale.timeToIndex = (time) => time / 60;
   harness.manager.setCrosshairConfig({ pointSize: 0.001 });
   harness.manager.setActiveTool('crosshair');
   const overlay = harness.host.children.find((child: any) => child['data-rtx5-crosshair-overlay'] === 'true');
+
   // Name the overlay children: cursor lines and labels, popup, lock badge, then the ruler parts
   // (area, start dot, start price label, start time label, info box).
   const [vertical, horizontal, priceLabel, timeLabel, , tooltip, lockBadge, rectangle, anchor, anchorPriceLabel, anchorTimeLabel, stats] = overlay.children;
@@ -751,11 +804,13 @@ test('Crosshair stationary tap starts a transient ruler with broker points and t
   assert.equal(anchorPriceLabel.style.display, 'block');
   assert.equal(anchorTimeLabel.style.display, 'block');
   assert.notEqual(anchorTimeLabel.textContent, timeLabel.textContent);
+
   // Info box text and its axis-label style (gray box, black text).
   assert.equal(stats.textContent, '55 points (-0.03%, -0.0550)\n6 bars, 6m');
   assert.equal(stats.style.background, '#D3D3D3');
   assert.equal(stats.style.color, '#000000');
   assert.equal(stats.style.font, '400 13px Arial, sans-serif');
+
   // The ruler's own guide lines go through the start point.
   assert.equal(overlay.children[12].style.display, 'block');
   assert.equal(overlay.children[12].style.left, '150px');
@@ -853,9 +908,11 @@ test('Crosshair ruler taps inspect the exact pointer price even when drawing mag
     })),
     touch: true,
   });
+
   harness.manager.setCrosshairConfig({
     snap: { enabled: true, type: 'ohlc-nearest', thresholdPx: 18 },
   });
+
   harness.manager.setActiveTool('crosshair');
   harness.touchStart(180, 164);
   harness.touchEnd(180, 164);
@@ -907,6 +964,7 @@ test('Crosshair ruler measures logical bars in future space without clamping the
     seriesData: [{ time: 1, open: 90, high: 91, low: 80, close: 85 }, { time: 2, open: 90, high: 91, low: 80, close: 85 }],
     touch: true,
   });
+
   harness.manager.setActiveTool('crosshair');
   harness.touchStart(248, 180);
   harness.touchEnd(248, 180);
@@ -920,11 +978,13 @@ test('Crosshair ruler measures logical bars in future space without clamping the
 // it shows "1d 6m", not just 6 bars times one minute.
 test('Crosshair ruler elapsed time follows actual timestamps across gaps instead of multiplying bars by timeframe', () => {
   const harness = createFakeChartEnvironment({ touch: true });
+
   // Fake time axis with a one-day jump from candle 20 on.
   harness.timeScale.coordinateToTime = (x) => {
     const bar = Math.max(1, Math.round(x / 10));
     return bar * 60 + (bar >= 20 ? 86400 : 0);
   };
+
   harness.manager.setActiveTool('crosshair');
   harness.touchStart(208, 180);
   harness.touchEnd(208, 180);
@@ -943,6 +1003,7 @@ test('Crosshair ruler preserves remaining minutes after whole hours', () => {
   harness.touchEnd(210, 180);
   const overlay = harness.host.children.find((child: any) => child['data-rtx5-crosshair-overlay'] === 'true');
   assert.match(overlay.children[11].textContent, /\n6 bars, 1h 30m$/);
+
   // Drag the end two more candles to the right.
   harness.touchStart(10, 250);
   harness.touchMove(30, 250);
@@ -983,9 +1044,11 @@ test('Crosshair point metadata clears by context and survives partial magnet con
   const harness = createFakeChartEnvironment({ priceFormat: {}, touch: true });
   harness.manager.setCrosshairConfig({ symbol: 'GBPUSD', pointSize: 0.00001 });
   assert.equal(harness.manager._resolveCrosshairPointSize(), 0.00001);
+
   // Changing only the magnet setting keeps the point size.
   harness.manager.setCrosshairConfig({ snap: { enabled: true } });
   assert.equal(harness.manager._resolveCrosshairPointSize(), 0.00001);
+
   // A new symbol with no point size: none. Setting a size and then a new symbol: none again. A
   // negative size: none.
   harness.manager.setCrosshairConfig({ symbol: 'BTCUSD', pointSize: null });
@@ -1010,6 +1073,7 @@ test('Crosshair survives empty move events, touch cancellation, and suppressed m
   harness.manager.setActiveTool('crosshair');
   const overlay = harness.host.children.find((child: any) => child['data-rtx5-crosshair-overlay'] === 'true');
   const [vertical, horizontal] = overlay.children;
+
   // Two fingers and a helper that builds a touch event from a list of fingers.
   const first = { clientX: 148, clientY: 148, identifier: 1 };
   const second = { clientX: 210, clientY: 180, identifier: 2 };
@@ -1063,6 +1127,7 @@ test('Crosshair toggle-off and drawing replay discard any queued cursor render',
     harness.flushAnimationFrames();
     const overlay = harness.host.children.find((child: any) => child['data-rtx5-crosshair-overlay'] === 'true');
     assert.equal(overlay.style.display, 'block');
+
     // Start a drag so a cursor draw is waiting, then reset in one of the two ways.
     harness.touchStart(148, 148);
     harness.touchMove(160, 170);
@@ -1071,6 +1136,7 @@ test('Crosshair toggle-off and drawing replay discard any queued cursor render',
     } else {
       harness.manager.setSerializedDrawings([]);
     }
+
     harness.flushAnimationFrames();
     harness.manager.refreshCrosshairData();
     harness.flushAnimationFrames();
@@ -1153,6 +1219,7 @@ test('Area inspector seeds the latest point and snaps movement to the nearest Ar
   assert.match(tooltip.innerHTML, /97\.00/);
   assert.match(tooltip.innerHTML, /01 Jan 1970/);
   assert.doesNotMatch(tooltip.innerHTML, />O</);
+
   // The app gets the point as a candle where open, high, low and close are all the value.
   assert.deepEqual(harness.crosshairMessages().at(-1)?.candle, {
     close: 97,
@@ -1197,6 +1264,7 @@ test('Area inspector retries its initial latest-point seed when data arrives aft
     { time: 1, value: 92 },
     { time: 2, value: 94 },
   );
+
   harness.manager.refreshCrosshairData();
 
   const overlay = harness.host.children.find((child: any) => child['data-rtx5-crosshair-overlay'] === 'true');
@@ -1222,6 +1290,7 @@ test('Area inspector preserves touch drag, tap lock, unlock, and pinch suppressi
     ],
     touch: true,
   });
+
   // Builds a touch event from a list of fingers.
   const makeGestureEvent = (touches: any[], changedTouches = touches) => ({
     changedTouches,
@@ -1302,6 +1371,7 @@ test('Magnet mode snaps drawing anchors to nearby OHLC prices', () => {
   harness.manager.setCrosshairConfig({
     snap: { enabled: true, type: 'ohlc-nearest', thresholdPx: 18 },
   });
+
   harness.manager.setActiveTool('trendline');
   harness.click(10, 954);
   harness.click(20, 954);
@@ -1341,6 +1411,7 @@ test('Serialized drawings stay visible regardless of the selected drawing tool',
   // The drawing objects attached to the series, one per saved drawing.
   const textLevelPrimitive: any = harness.attachedPrimitives[0];
   const fibPrimitive: any = harness.attachedPrimitives[1];
+
   // TradingView parity: restored drawings render immediately, before any
   // drawing tool is armed.
   assert.equal(textLevelPrimitive._options.visible, true);
@@ -1405,6 +1476,7 @@ test('Trend Line can be selected and deleted from crosshair mode', () => {
   harness.click(10, 100);
   harness.click(20, 90);
   harness.manager.setActiveTool('crosshair');
+
   // Clear the short pause after switching tools, so the next click counts at once.
   (harness.manager as any)._ignoreCrosshairClickUntil = 0;
   harness.click(15, 95);
@@ -1422,6 +1494,7 @@ test('Trend Line direct mobile editing moves endpoints and whole lines without R
   const harness = createFakeChartEnvironment({ touch: true });
 
   harness.manager.setActiveTool('trendline');
+
   // Draw a line by dragging.
   harness.touchStart(10, 100);
   harness.touchMove(100, 60);
@@ -1677,6 +1750,7 @@ test('Highlight Box creates a two-point box drawing with persistence metadata', 
   assert.equal(drawings[0].zoneType, 'neutral');
   assert.equal(drawings[0].style.fillColor, 'rgba(41, 98, 255, 0.15)');
   assert.equal(drawings[0].style.borderColor, '#2962FF');
+
   // The alert events this zone supports, then the zone's top and bottom prices.
   assert.deepEqual(drawings[0].alertMetadata.supportedEvents, [
     'enter-zone',
@@ -1686,6 +1760,7 @@ test('Highlight Box creates a two-point box drawing with persistence metadata', 
     'close-inside',
     'close-beyond',
   ]);
+
   assert.equal(drawings[0].alertMetadata.priceTop, 92);
   assert.equal(drawings[0].alertMetadata.priceBottom, 90);
   assert.equal(typeof drawings[0].createdAt, 'number');
@@ -1959,6 +2034,7 @@ test('Highlight Box restore preserves serialized zone metadata and alert setting
     supportedEvents: ['enter-zone'],
     triggerOnce: true,
   });
+
   assert.equal(drawings[0].style.borderStyle, 'dashed');
   assert.equal(drawings[0].style.showMidline, true);
 });
@@ -2037,6 +2113,7 @@ test('Highlight Box edge and corner resize math updates only the intended bounda
   }]);
 
   const primitive: any = harness.attachedPrimitives[harness.attachedPrimitives.length - 1];
+
   // The box points are in reverse order on purpose (first point is bottom-right), to prove the
   // math uses the real sides, not the point order.
   const originalPoints = [{ time: 5, price: 90 }, { time: 1, price: 100 }];
@@ -2045,10 +2122,12 @@ test('Highlight Box edge and corner resize math updates only the intended bounda
     primitive.buildEditPoints('top-left', originalPoints, originalPoints[1], { time: 2, price: 110 }),
     [{ time: 5, price: 90 }, { time: 2, price: 110 }],
   );
+
   assert.deepEqual(
     primitive.buildEditPoints('right', originalPoints, originalPoints[0], { time: 7, price: 95 }),
     [{ time: 7, price: 90 }, { time: 1, price: 100 }],
   );
+
   assert.deepEqual(
     primitive.buildEditPoints('bottom', originalPoints, originalPoints[0], { time: 3, price: 80 }),
     [{ time: 5, price: 80 }, { time: 1, price: 100 }],
@@ -2062,6 +2141,7 @@ test('Highlight Box direct mobile drag creation and resize avoid React move spam
   const harness = createFakeChartEnvironment({ touch: true });
 
   harness.manager.setActiveTool('brush');
+
   // Draw the box by dragging.
   const startEvent = harness.touchStart(10, 100);
   const messagesBeforeCreateMove = harness.drawingMessages().length;
@@ -2146,11 +2226,13 @@ test('Show object descriptions does not hide Text Label or Sticker object conten
     harness.manager.setActiveTool(tool);
     harness.click(10, 100);
     const primitive: any = harness.attachedPrimitives[harness.attachedPrimitives.length - 1];
+
     // Draws the drawing on a fake canvas and returns the texts it painted.
     const renderTexts = () => {
       primitive.updateAllViews();
       const drawTarget = createFakeBitmapTarget();
       primitive.paneViews()[0].renderer().draw(drawTarget.target);
+
       return drawTarget.texts;
     };
 
@@ -2223,13 +2305,16 @@ test('Show object descriptions hides Text Level labels without changing its save
   }]);
 
   const primitive: any = harness.attachedPrimitives[harness.attachedPrimitives.length - 1];
+
   // Draws on a fake canvas and returns the painted texts. Also find the middle of the label box.
   const renderTexts = () => {
     primitive.updateAllViews();
     const drawTarget = createFakeBitmapTarget();
     primitive.paneViews()[0].renderer().draw(drawTarget.target);
+
     return drawTarget.texts;
   };
+
   const priceAxisView = primitive.priceAxisViews()[0];
   const labelBox = primitive.getGeometry().labelBox;
   const labelCenter = {
@@ -2274,6 +2359,7 @@ test('Text Level touch drag moves the level price without changing its time anch
       showPriceAxisLabel: true,
     },
   ]);
+
   // Draw once so the line can be hit, then drag it up by 20 pixels.
   harness.manager.setActiveTool('crosshair');
   const primitive: any = harness.attachedPrimitives[harness.attachedPrimitives.length - 1];
@@ -2309,6 +2395,7 @@ test('Text Level touch drag on the label stores label offset without moving the 
       showPriceAxisLabel: true,
     },
   ]);
+
   harness.manager.setActiveTool('crosshair');
   const primitive: any = harness.attachedPrimitives[harness.attachedPrimitives.length - 1];
   primitive.updateAllViews();
@@ -2350,6 +2437,7 @@ test('Text Level mobile tap on the label opens native editing and sanitizes pers
       showPriceAxisLabel: true,
     },
   ]);
+
   harness.manager.setActiveTool('crosshair');
   const primitive: any = harness.attachedPrimitives[harness.attachedPrimitives.length - 1];
   primitive.updateAllViews();
@@ -2482,6 +2570,7 @@ test('Show object descriptions hides and restores an existing horizontal-line pr
     primitive.updateAllViews();
     const drawTarget = createFakeBitmapTarget();
     primitive.paneViews()[0].renderer().draw(drawTarget.target);
+
     return drawTarget.texts;
   };
 
@@ -2554,6 +2643,7 @@ test('Show object descriptions hides generated labels across complex drawing ren
       primitive.updateAllViews();
       const drawTarget = createFakeBitmapTarget();
       primitive.paneViews()[0].renderer().draw(drawTarget.target);
+
       return drawTarget.texts;
     };
 
@@ -2578,6 +2668,7 @@ test('Show object descriptions updates an already attached drawing preview', () 
     preview.updateAllViews();
     const drawTarget = createFakeBitmapTarget();
     preview.paneViews()[0].renderer().draw(drawTarget.target);
+
     return drawTarget.texts;
   };
 
@@ -2794,6 +2885,7 @@ test('Position drawings restore risk-reward plans with zones, labels and editabl
   primitive.paneViews()[0].renderer().draw(drawTarget.target);
   const texts = drawTarget.texts.map((entry) => entry.text);
   assert.ok(texts.includes('Long RR 2.00'));
+
   // Prices format at the series precision (5 in this fake environment).
   assert.ok(texts.includes('Target 94.00 (+4.0000)'));
   assert.ok(texts.includes('Stop 88.00 (-2.0000)'));
@@ -2859,6 +2951,7 @@ test('Pitchfork creates a three-point pitchfork drawing', () => {
     end: drawTarget.lines[index],
     start,
   }));
+
   assert.equal(segments.length, 3);
   assert.deepEqual(segments.map((segment) => Math.round(segment.start.x)), [50, 160, 300]);
   assert.deepEqual(segments.map((segment) => Math.round(segment.start.y)), [220, 120, 180]);
@@ -3571,6 +3664,7 @@ test('Selected-drawing commands lock, hide, and delete only the selected drawing
 
   // Tap the second line's body in crosshair (selection) mode.
   harness.manager.setActiveTool('crosshair');
+
   // Forget the last tap so this tap is not taken as the second tap of a double tap.
   manager._lastDrawingTap = null;
   harness.touchStart(35, 170);
@@ -3593,6 +3687,7 @@ test('Selected-drawing commands lock, hide, and delete only the selected drawing
   const badgeOverlay = (harness.host.children as any[]).find(
     (child) => child['data-rtx5-drawing-badges'] === 'true',
   );
+
   assert.ok(badgeOverlay, 'expected a drawing badge overlay for the locked drawing');
   assert.ok(
     (badgeOverlay.children as any[]).some(
@@ -3711,6 +3806,7 @@ test('Empty-chart double tap stays silent while no drawings exist', () => {
   const quickRequests = harness.messages.filter(
     (message) => message.type === 'DRAWING_QUICK_ACTIONS_REQUEST',
   );
+
   assert.equal(quickRequests.length, 0);
 });
 

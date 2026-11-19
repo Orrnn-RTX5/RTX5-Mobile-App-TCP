@@ -15,6 +15,7 @@ test('completed Quotes warm-up is reused before another candle REST prefetch', (
   const memoryRead = prefetchSource.indexOf(
     'candleMemoryCache.get(normalizedSymbol, normalizedTimeframe)',
   );
+
   const networkRead = prefetchSource.indexOf(
     'const prefetch = manager.fetchHistory(',
   );

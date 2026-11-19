@@ -49,6 +49,7 @@ const AREA_HISTORY_TARGET_BY_TIMEFRAME = Object.freeze({
  */
 export const resolveAreaChartHistoryTarget = (timeframe: string): number => {
   const normalizedTimeframe = normalizeTimeframeStrict(timeframe);
+
   // Unknown timeframe name: fall back to the normal first-load amount.
   if (!normalizedTimeframe) {
     return INITIAL_HISTORY_LIMIT;
@@ -65,6 +66,7 @@ export const resolveAreaChartVisibleBarTarget = (
   renderLimit?: number | null,
 ): number => {
   const historyTarget = resolveAreaChartHistoryTarget(timeframe);
+
   // No usable render limit was given: use the full Area amount.
   if (typeof renderLimit !== 'number' || !Number.isFinite(renderLimit)) {
     return historyTarget;

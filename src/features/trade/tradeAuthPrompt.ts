@@ -13,6 +13,7 @@ export function hasTradingSession(): boolean {
     activeBrokerId: active?.session.brokerId, activeAccountLogin: active?.session.accountLogin,
     activeAccessToken: active?.credentials.accessToken,
   }) || Boolean(expired && !active?.credentials.refreshToken);
+
   return !invalid;
 }
 
@@ -21,8 +22,10 @@ export function requireTradingSession(intent: TradeAuthIntent): boolean {
   if (hasTradingSession()) return false;
   const preferences = useUserPreferences.getState();
   openAuthFlow({ ...intent, volume: intent.volume ?? preferences.tradeVolume });
+
   return true;
 }
+
 /** Compatibility name: this shared popup and session check apply to all brokers. */
 export const requestOrrnnDemoTradeAuth = requireTradingSession;
 

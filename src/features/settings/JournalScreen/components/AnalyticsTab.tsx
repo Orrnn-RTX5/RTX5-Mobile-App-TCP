@@ -40,6 +40,7 @@ export function AnalyticsTab({ isDark, trades }: AnalyticsTabProps) {
     let runningBalance = firstBalance;
     const equityPoints = closedTrades.map((trade) => {
       runningBalance = trade.accountBalanceAfter ?? runningBalance + (trade.pnlMoney ?? 0);
+
       return {
         label: new Date(trade.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
         value: runningBalance,
@@ -55,6 +56,7 @@ export function AnalyticsTab({ isDark, trades }: AnalyticsTabProps) {
         current.wins += trade.result === 'Win' ? 1 : 0;
         current.losses += trade.result === 'Loss' ? 1 : 0;
         map.set(trade.strategy, current);
+
         return map;
       }, new Map<string, { name: string; pnl: number; trades: number; wins: number; losses: number }>()),
     )
@@ -71,6 +73,7 @@ export function AnalyticsTab({ isDark, trades }: AnalyticsTabProps) {
         current.pnl += trade.pnlMoney ?? 0;
         current.trades += 1;
         map.set(trade.session, current);
+
         return map;
       }, new Map<string, { name: string; pnl: number; trades: number }>()),
     )
@@ -178,6 +181,7 @@ export function AnalyticsTab({ isDark, trades }: AnalyticsTabProps) {
             analytics.equityPoints.map((point, index) => {
               const height = 24 + ((point.value - minEquity) / equityRange) * 92;
               const isPositive = point.pnl >= 0;
+
               return (
                 <View key={`${point.label}-${index}`} style={styles.equityPoint}>
                   <View style={styles.barTrack}>
@@ -232,6 +236,7 @@ export function AnalyticsTab({ isDark, trades }: AnalyticsTabProps) {
           {analytics.strategyRows.length > 0 ? analytics.strategyRows.map((row) => {
             const width = `${Math.max(10, (Math.abs(row.pnl) / maxStrategyPnl) * 100)}%` as `${number}%`;
             const isPositive = row.pnl >= 0;
+
             return (
               <View key={row.name} style={styles.performanceRow}>
                 <View style={styles.performanceTop}>
@@ -266,6 +271,7 @@ export function AnalyticsTab({ isDark, trades }: AnalyticsTabProps) {
           </View>
           {analytics.sessionRows.length > 0 ? analytics.sessionRows.map((row) => {
             const isPositive = row.pnl >= 0;
+
             return (
               <View key={row.name} style={styles.sessionRow}>
                 <View>
@@ -322,24 +328,28 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
     container: {
       paddingBottom: 36,
     },
+
     headerBlock: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
       marginBottom: 12,
     },
+
     eyebrow: {
       color: colors.accent,
       fontSize: 11,
       fontWeight: '600',
       textTransform: 'uppercase',
     },
+
     title: {
       color: colors.text,
       fontSize: 20,
       fontWeight: '500',
       marginTop: 2,
     },
+
     livePill: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -351,23 +361,27 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       borderWidth: 1,
       borderColor: colors.border,
     },
+
     liveDot: {
       width: 7,
       height: 7,
       borderRadius: 4,
       backgroundColor: colors.positive,
     },
+
     livePillText: {
       color: colors.subText,
       fontSize: 11,
       fontWeight: '600',
     },
+
     metricGrid: {
       flexDirection: 'row',
       flexWrap: 'wrap',
       gap: 7,
       marginBottom: 10,
     },
+
     metricCard: {
       width: '48%',
       minHeight: 108,
@@ -377,6 +391,7 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       borderWidth: 1,
       borderColor: colors.border,
     },
+
     metricIcon: {
       width: 30,
       height: 30,
@@ -385,6 +400,7 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       justifyContent: 'center',
       marginBottom: 8,
     },
+
     positiveIcon: { backgroundColor: `${colors.positive}1F` },
     negativeIcon: { backgroundColor: 'rgba(239,68,68,0.12)' },
     warningIcon: { backgroundColor: 'rgba(245,158,11,0.14)' },
@@ -395,18 +411,21 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       fontWeight: '600',
       textTransform: 'uppercase',
     },
+
     metricValue: {
       fontSize: 19,
       fontWeight: '600',
       marginTop: 4,
       fontVariant: ['tabular-nums'],
     },
+
     metricCaption: {
       color: colors.muted,
       fontSize: 11,
       fontWeight: '600',
       marginTop: 3,
     },
+
     card: {
       borderRadius: 14,
       padding: 12,
@@ -415,6 +434,7 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       borderColor: colors.border,
       marginBottom: 10,
     },
+
     cardHeader: {
       flexDirection: 'row',
       alignItems: 'flex-start',
@@ -422,23 +442,27 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       marginBottom: 12,
       gap: 10,
     },
+
     cardHeaderCompact: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
       marginBottom: 10,
     },
+
     cardTitle: {
       color: colors.text,
       fontSize: 14,
       fontWeight: '600',
     },
+
     cardSubtitle: {
       color: colors.subText,
       fontSize: 11,
       fontWeight: '600',
       marginTop: 3,
     },
+
     cardIcon: {
       width: 32,
       height: 32,
@@ -447,6 +471,7 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       justifyContent: 'center',
       backgroundColor: colors.panel,
     },
+
     equityChart: {
       minHeight: 158,
       flexDirection: 'row',
@@ -459,23 +484,27 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       borderWidth: 1,
       borderColor: colors.border,
     },
+
     equityPoint: {
       flex: 1,
       alignItems: 'center',
       minWidth: 0,
     },
+
     barTrack: {
       height: 122,
       width: '100%',
       alignItems: 'center',
       justifyContent: 'flex-end',
     },
+
     equityBar: {
       width: '62%',
       minHeight: 8,
       borderTopLeftRadius: 5,
       borderTopRightRadius: 5,
     },
+
     chartLabel: {
       color: colors.muted,
       fontSize: 9,
@@ -483,6 +512,7 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       marginTop: 7,
       marginBottom: 7,
     },
+
     emptyState: {
       flex: 1,
       alignItems: 'center',
@@ -490,11 +520,13 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       gap: 8,
       minHeight: 150,
     },
+
     emptyText: {
       color: colors.subText,
       fontSize: 12,
       fontWeight: '700',
     },
+
     equityFooter: {
       flexDirection: 'row',
       justifyContent: 'space-between',
@@ -504,12 +536,14 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       borderTopWidth: 1,
       borderTopColor: colors.border,
     },
+
     footerLabel: {
       color: colors.muted,
       fontSize: 10,
       fontWeight: '600',
       textTransform: 'uppercase',
     },
+
     footerValue: {
       color: colors.text,
       fontSize: 13,
@@ -517,35 +551,42 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       marginTop: 3,
       fontVariant: ['tabular-nums'],
     },
+
     footerDivider: {
       width: 1,
       height: 28,
       backgroundColor: colors.border,
     },
+
     twoColumn: {
       flexDirection: 'row',
       gap: 8,
     },
+
     halfCard: {
       flex: 1,
       minWidth: 0,
       padding: 11,
     },
+
     performanceRow: {
       marginBottom: 10,
     },
+
     performanceTop: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: 8,
     },
+
     performanceName: {
       flex: 1,
       color: colors.text,
       fontSize: 12,
       fontWeight: '600',
     },
+
     performanceTrack: {
       height: 7,
       borderRadius: 4,
@@ -553,16 +594,19 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       backgroundColor: colors.panel,
       marginTop: 6,
     },
+
     performanceFill: {
       height: '100%',
       borderRadius: 4,
     },
+
     performanceMeta: {
       color: colors.muted,
       fontSize: 10,
       fontWeight: '600',
       marginTop: 4,
     },
+
     sessionRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -572,23 +616,27 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       borderBottomWidth: 1,
       borderBottomColor: colors.border,
     },
+
     sessionName: {
       color: colors.text,
       fontSize: 12,
       fontWeight: '600',
     },
+
     textPositive: {
       color: colors.positive,
       fontSize: 12,
       fontWeight: '600',
       fontVariant: ['tabular-nums'],
     },
+
     textNegative: {
       color: colors.negative,
       fontSize: 12,
       fontWeight: '600',
       fontVariant: ['tabular-nums'],
     },
+
     insightStrip: {
       flexDirection: 'row',
       alignItems: 'flex-start',
@@ -599,6 +647,7 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       borderColor: colors.border,
       backgroundColor: colors.panel,
     },
+
     insightIcon: {
       width: 30,
       height: 30,
@@ -607,11 +656,13 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       justifyContent: 'center',
       backgroundColor: 'rgba(245,158,11,0.12)',
     },
+
     insightTitle: {
       color: colors.text,
       fontSize: 13,
       fontWeight: '600',
     },
+
     insightText: {
       color: colors.subText,
       fontSize: 12,

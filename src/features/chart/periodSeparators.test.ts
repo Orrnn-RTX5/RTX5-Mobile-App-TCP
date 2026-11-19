@@ -150,6 +150,7 @@ test('does not mutate candle data', () => {
     candle(utcSeconds(2026, 0, 5, 23, 55)),
     candle(utcSeconds(2026, 0, 6, 0, 0)),
   ];
+
   const before = JSON.stringify(candles);
 
   getPeriodSeparators(candles, 'M5');

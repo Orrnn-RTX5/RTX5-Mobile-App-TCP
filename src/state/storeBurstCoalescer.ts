@@ -60,6 +60,7 @@ export function installBurstCoalescedSubscribe<S>(
       deferStartedAtMs = 0;
       return;
     }
+
     if (
       deferStartedAtMs > 0 &&
       isMarketOrderBurstActive() &&
@@ -68,8 +69,10 @@ export function installBurstCoalescedSubscribe<S>(
       const nextDelayMs = Math.max(80, Math.min(250, getMarketOrderBurstRemainingMs() + 50));
       notifyTimer = setTimeout(flush, nextDelayMs);
       (notifyTimer as { unref?: () => void }).unref?.();
+
       return;
     }
+
     clearWakeup();
     deferStartedAtMs = 0;
     deferredPrevState = null;
@@ -87,6 +90,7 @@ export function installBurstCoalescedSubscribe<S>(
     if (deferStartedAtMs === 0) {
       deferStartedAtMs = Date.now();
     }
+
     const busy = isMarketOrderBurstActive();
     if (busy && !burstUnsubscribe) {
       burstUnsubscribe = subscribeMarketOrderBurst(() => {
@@ -99,9 +103,11 @@ export function installBurstCoalescedSubscribe<S>(
     } else if (!busy) {
       clearWakeup();
     }
+
     if (notifyTimer && busy) {
       return;
     }
+
     clearTimer();
     const delayMs = busy ? Math.max(fallbackMs, getMarketOrderBurstRemainingMs() + 50) : 0;
     notifyTimer = setTimeout(flush, delayMs);
@@ -114,9 +120,11 @@ export function installBurstCoalescedSubscribe<S>(
       if (!deferredPrevState) {
         deferredPrevState = prevState;
       }
+
       schedule();
       return;
     }
+
     clearTimer();
     clearWakeup();
     deferStartedAtMs = 0;
@@ -129,6 +137,7 @@ export function installBurstCoalescedSubscribe<S>(
 
   api.subscribe = (listener) => {
     listeners.add(listener);
+
     return () => {
       listeners.delete(listener);
     };

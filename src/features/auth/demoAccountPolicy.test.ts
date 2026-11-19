@@ -6,9 +6,11 @@ test('the demo form prefers the superadmin directory name and uses backend lever
   assert.deepEqual(resolveDemoAccountPolicy({ broker_name: 'Backend Broker', default_leverage: 75, group: 'not-public-policy' }, 'Directory Broker'), {
     brokerName: 'Directory Broker', leverage: 75, group: '',
   });
+
   assert.deepEqual(resolveDemoAccountPolicy(null, 'Directory Broker'), {
     brokerName: 'Directory Broker', leverage: undefined, group: '',
   });
+
   assert.equal(resolveDemoAccountPolicy({ broker_name: 'Backend Broker' }, '').brokerName, 'Backend Broker');
 });
 
@@ -19,6 +21,7 @@ test('the created account uses the actual registration policy instead of public 
       brokerName: 'Directory Broker', leverage, group,
     });
   }
+
   // A missing account field must not be presented as the default policy.
   assert.equal(resolveDemoAccountPolicy(config, 'Directory Broker', { group: 'demo/group-C' }).leverage, undefined);
   assert.equal(resolveDemoAccountPolicy(config, '', { broker_name: 'Runtime Broker' }).brokerName, 'Runtime Broker');
@@ -28,6 +31,7 @@ test('missing or invalid policy values stay unavailable and never produce fabric
   for (const value of [null, undefined, '', ' ', true, false, 0, -10, NaN, Infinity, {}, 'invalid']) {
     assert.equal(resolveDemoAccountPolicy({ default_leverage: value }, '').leverage, undefined);
   }
+
   assert.equal(resolveDemoAccountPolicy({ default_leverage: '250' }, '').leverage, 250);
   assert.deepEqual(resolveDemoAccountPolicy({ broker_name: 123 }, '', { broker_name: {}, group: false, leverage: null }), {
     brokerName: '', group: '', leverage: undefined,

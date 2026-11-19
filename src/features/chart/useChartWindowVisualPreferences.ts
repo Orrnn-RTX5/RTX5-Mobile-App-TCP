@@ -88,17 +88,20 @@ export function useChartWindowVisualPreferences(
       priceSource: preferences.priceSource,
     })),
   );
+
   // useMemo remembers a calculated value and only recalculates when the listed inputs change.
   // Here: one text that sums up all current settings, for cheap comparison.
   const currentSignature = useMemo(
     () => buildChartWindowVisualPreferencesSignature(currentPreferences),
     [currentPreferences],
   );
+
   // The ids of all chart windows, in screen order.
   const paneIds = useMemo(
     () => state.panes.map((pane) => pane.id),
     [state.panes],
   );
+
   // useState is a value the hook remembers; changing it redraws the screen. At start every window
   // gets a frozen copy of the current settings.
   const [preferencesByPane, setPreferencesByPane] = useState<
@@ -109,12 +112,14 @@ export function useChartWindowVisualPreferences(
       cloneChartWindowVisualPreferences(currentPreferences),
     ]),
   )));
+
   // useRef is a box that keeps a value between redraws without causing a redraw. These boxes hold:
   // the latest per-window map, the last active window id, and the last settings text seen in the
   // store.
   const preferencesByPaneRef = useRef(preferencesByPane);
   const activePaneIdRef = useRef(state.activePaneId);
   const lastGlobalSignatureRef = useRef(currentSignature);
+
   // Keep the box in step with the remembered map on every redraw.
   preferencesByPaneRef.current = preferencesByPane;
 
@@ -127,23 +132,28 @@ export function useChartWindowVisualPreferences(
       paneIds,
       currentPreferences,
     );
+
     // Did the user just switch to the other window?
     const activePaneChanged = activePaneIdRef.current !== state.activePaneId;
 
     // The user switched windows: load the new active window's settings into the store.
     if (activePaneChanged) {
       activePaneIdRef.current = state.activePaneId;
+
       // The new window's saved copy (or the current settings if it has none yet).
       const activePreferences = next[state.activePaneId]
         ?? cloneChartWindowVisualPreferences(currentPreferences);
       const activeSignature = buildChartWindowVisualPreferencesSignature(activePreferences);
+
       // Remember this as the latest store value, so the store write below is not seen as a user
       // change.
       lastGlobalSignatureRef.current = activeSignature;
+
       // Only write to the store when the window's settings differ from what the store has now.
       if (activeSignature !== currentSignature) {
         applyChartWindowVisualPreferences(activePreferences);
       }
+
     // Same window, but the store settings changed (the user changed a chart setting): copy the
     // change into the toolbar's target window(s).
     } else if (lastGlobalSignatureRef.current !== currentSignature) {
@@ -153,6 +163,7 @@ export function useChartWindowVisualPreferences(
         state.toolbarTargetPaneId,
         currentPreferences,
       );
+
       lastGlobalSignatureRef.current = currentSignature;
     }
 
@@ -161,6 +172,7 @@ export function useChartWindowVisualPreferences(
       preferencesByPaneRef.current = next;
       setPreferencesByPane(next);
     }
+
   // Run again when the settings, the window list, the active window or the toolbar target change.
   }, [
     currentPreferences,

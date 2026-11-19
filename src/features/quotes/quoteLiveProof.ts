@@ -26,8 +26,10 @@ import { normalizeQuoteSymbolKey } from '../../domain/symbols';
 
 // Sustained proof needs at least 3 good ticks...
 export const QUOTE_LIVE_PROOF_MIN_TICKS = 3;
+
 // ...spread over at least 3 seconds.
 export const QUOTE_LIVE_PROOF_MIN_SPAN_MS = 3_000;
+
 // A server time may be up to 5 seconds "in the future" compared with the phone clock (clocks are
 // never exactly equal). More than that is treated as a wrong time.
 const QUOTE_LIVE_PROOF_MAX_FUTURE_SKEW_MS = 5_000;
@@ -77,6 +79,7 @@ const isRequestedSymbol = (
   const candidates = [tick.rawSymbol, tick.symbol]
     .map((symbol) => normalizeQuoteSymbolKey(String(symbol ?? '')))
     .filter(Boolean);
+
   return candidates.some((symbol) => requestedSymbols.has(symbol));
 };
 
@@ -89,6 +92,7 @@ const hasFreshServerTimestamp = (
 ): boolean => {
   // How old the tick was when the phone received it.
   const ageMs = receivedAt - feedTickAt;
+
   return (
     Number.isFinite(staleAfterMs) &&
     staleAfterMs > 0 &&
@@ -146,18 +150,22 @@ export const advanceQuoteLiveProof = (
       tick.receivedAt < previous.lastQualifyingTickAt ||
       tick.receivedAt - previous.lastQualifyingTickAt > staleAfterMs
     );
+
   // The proof to build on: an empty one after a gap, otherwise the previous one.
   const base = resetForGap ? createQuoteLiveProofState() : previous;
+
   // The time of the first good tick in this run (this tick, if it is the first).
   const firstQualifyingTickAt =
     base.firstQualifyingTickAt > 0
       ? base.firstQualifyingTickAt
       : tick.receivedAt;
+
   // Count this tick, but never above 3 (more is not needed).
   const qualifyingTickCount = Math.min(
     QUOTE_LIVE_PROOF_MIN_TICKS,
     base.qualifyingTickCount + 1,
   );
+
   // Sustained stays true once reached (until a gap resets it). Otherwise it becomes true when
   // there are 3 good ticks and at least 3 seconds between the first and this one.
   const sustained =

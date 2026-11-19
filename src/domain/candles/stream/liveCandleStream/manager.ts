@@ -55,9 +55,11 @@ const getHistoryPageLookbackMultiplier = (timeframe: Timeframe): number => {
   if (timeframe === 'W1' || timeframe === 'MN') {
     return 1;
   }
+
   if (timeframe === 'D1') {
     return 3;
   }
+
   return 6;
 };
 
@@ -80,8 +82,10 @@ export type LiveCandleStreamManagerOptions = Readonly<{
 export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
   /** @internal Exposed only for sibling modules in this folder. */
   public readonly entries = new Map<string, StreamEntry>();
+
   /** @internal Exposed only for sibling modules in this folder. */
   public readonly historyPrefetches = new Map<string, HistoryPrefetchRecord>();
+
   /** @internal Injectable so request lifecycle tests never depend on network timing. */
   public readonly fetchHistory: CandleHistoryFetcher;
   public readonly historyRequestTimeoutMs: number;
@@ -186,10 +190,12 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
     if (!entry || entry.loading || entry.historyPageLoading || entry.historyCandles.length === 0) {
       return;
     }
+
     const activeRenderLimit = Math.min(
       MAX_RENDERED_HISTORY_CANDLES,
       Math.max(INITIAL_HISTORY_LIMIT, entry.renderHistoryLimit || INITIAL_HISTORY_LIMIT),
     );
+
     if (entry.historyCandles.length > activeRenderLimit) {
       // Cache hydration retains older exact backend bars internally. Reveal
       // those first; pagination should hit the network only after local truth
@@ -199,16 +205,20 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
         entry.historyCandles.length,
         activeRenderLimit + PAGINATED_HISTORY_LIMIT,
       );
+
       this.commit(entry);
       return;
     }
+
     if (activeRenderLimit >= MAX_RENDERED_HISTORY_CANDLES && entry.candles.length >= MAX_RENDERED_HISTORY_CANDLES) {
       return;
     }
+
     const pageToTime = entry.historyPaginationCursorTime ?? entry.historyCandles[0].time;
     if (!(pageToTime > 1)) {
       return;
     }
+
     const requestToTime = Math.max(1, pageToTime - 1);
     const timeframeSeconds = getTimeframeSeconds(entry.timeframe);
     const lookbackSeconds =
@@ -217,6 +227,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
     if (fromTime >= requestToTime) {
       return;
     }
+
     runLoadHistory(this, entry, PAGINATED_HISTORY_LIMIT, { to: requestToTime, from: fromTime });
   }
 
@@ -235,10 +246,12 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
     const finiteRequestedLimit = Number.isFinite(limit)
       ? Math.floor(limit)
       : INITIAL_HISTORY_LIMIT;
+
     const requestedLimit = Math.min(
       MAX_RENDERED_HISTORY_CANDLES,
       Math.max(INITIAL_HISTORY_LIMIT, finiteRequestedLimit),
     );
+
     const key = this.getKey(normalizedSymbol, normalizedTimeframe);
     const entry = this.entries.get(key);
     const shouldLoadIntoActiveEntry = Boolean(
@@ -251,6 +264,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
         )
       ),
     );
+
     if (entry && shouldLoadIntoActiveEntry) {
       entry.renderHistoryLimit = requestedLimit;
       if (entry.historyCandles.length >= requestedLimit) {
@@ -271,6 +285,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
       // Upgrade an in-flight shallow initial load when backend status confirms
       // closure. runLoadHistory safely aborts/supersedes the old request.
       runLoadHistory(this, entry, requestedLimit);
+
       return entry.candles.length;
     }
 
@@ -294,6 +309,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
     renderLimit = INITIAL_HISTORY_LIMIT,
   ): void {
     const entry = this.entries.get(this.getKey(symbol, timeframe));
+
     // Show saved candles only until fresh history arrives.
     // Fresh history always replaces this cached starting point.
     if (!entry || candles.length === 0 || entry.historyCandles.length > 0) {
@@ -303,10 +319,12 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
     const finiteRenderLimit = Number.isFinite(renderLimit)
       ? Math.floor(renderLimit)
       : INITIAL_HISTORY_LIMIT;
+
     const safeRenderLimit = Math.min(
       MAX_RENDERED_HISTORY_CANDLES,
       Math.max(INITIAL_HISTORY_LIMIT, finiteRenderLimit),
     );
+
     // Retain validated older bars even though the first viewport materializes a
     // much smaller tail. A closed-market recovery can expose these exact bars
     // synchronously instead of throwing them away and calling REST again.
@@ -317,6 +335,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
     }
 
     entry.historyCandles = safeCandles;
+
     // Preserve any live ticks that arrived while saved candles were loading.
     entry.renderHistoryLimit = safeRenderLimit;
     entry.historyPaginationCursorTime = null;
@@ -327,6 +346,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
       entry.timeframe,
       getConfiguredCandlePriceBasis(),
     );
+
     entry.historyLastTime = closedHistory[closedHistory.length - 1]?.time ?? null;
     this.commit(entry);
   }
@@ -345,9 +365,11 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
     let normalizedTimeframe =
       normalizeTimeframeStrict(candle.timeframe) ??
       normalizeTimeframeStrict(timeframe);
+
     if (!normalizedSymbol) {
       return;
     }
+
     if (!normalizedTimeframe) {
       const candidates = Array.from(this.entries.values()).filter((entry) => entry.symbol === normalizedSymbol);
       if (candidates.length !== 1) {
@@ -356,8 +378,10 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
           reason: 'missing_timeframe_context',
           activeTimeframes: candidates.map((entry) => entry.timeframe),
         });
+
         return;
       }
+
       normalizedTimeframe = candidates[0].timeframe;
     }
 
@@ -400,16 +424,20 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
     if (!normalizedSymbol) {
       return;
     }
+
     if (!Number.isFinite(options.price) || options.price <= 0) {
       return;
     }
+
     const timeSeconds = normalizeTimestampToSeconds(options.time);
     if (timeSeconds === null) {
       return;
     }
+
     const high = Number.isFinite(options.high) && (options.high as number) > 0
       ? Math.max(options.price, options.high as number)
       : options.price;
+
     const low = Number.isFinite(options.low) && (options.low as number) > 0
       ? Math.min(options.price, options.low as number)
       : options.price;
@@ -418,6 +446,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
       if (entry.symbol !== normalizedSymbol) {
         continue;
       }
+
       this.enqueueLiveEvent(
         entry,
         this.makeLiveEvent(entry, {
@@ -458,15 +487,18 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
         if (event.candle.symbol && normalizeSymbol(event.candle.symbol) !== entry.symbol) {
           continue;
         }
+
         if (event.candle.timeframe !== undefined) {
           const candleTimeframe = normalizeTimeframeStrict(event.candle.timeframe);
           if (!candleTimeframe || candleTimeframe !== entry.timeframe) {
             continue;
           }
         }
+
         const result = applyLiveCandleToCandleMap(entry.liveCandleMap, event.candle, entry.timeframe, {
           historyCutoffTime: entry.historyLastTime,
         });
+
         if (result.ignored) {
           logDebug('live_candle_ignored', {
             symbol: entry.symbol,
@@ -476,6 +508,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
             historyLastTime: entry.historyLastTime,
           });
         }
+
         changed = changed || result.changed;
       } else if (event.type === 'quote_tick_extension') {
         if (this.applyQuoteTickExtension(entry, event)) {
@@ -492,6 +525,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
     const liveCandles = materializeLiveCandleMap(entry.liveCandleMap, entry.historyLastTime, {
       preserveProvenance: true,
     });
+
     // History is fetched ONLY on a fresh load (app open / symbol / timeframe
     // change) and on user-driven pagination. We deliberately do NOT auto-refresh
     // here: live ticks update the forming candle in place, and a closed candle is
@@ -501,6 +535,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
       MAX_RENDERED_HISTORY_CANDLES,
       Math.max(INITIAL_HISTORY_LIMIT, entry.renderHistoryLimit || INITIAL_HISTORY_LIMIT),
     );
+
     const nextCandles = buildFreshHistoryLiveCandleSeries(
       entry.historyCandles,
       liveCandles,
@@ -508,6 +543,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
       renderHistoryLimit,
       { closedHistoryLastTime: entry.historyLastTime, preserveProvenance: true },
     );
+
     const safeNextCandles = sanitizeCandlesForChart(nextCandles, { timeframe: entry.timeframe });
     logCandleSeriesDiagnosticsInDevelopment(
       'live_stream_commit',
@@ -522,6 +558,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
         timeframeMs: getTimeframeSeconds(entry.timeframe) * 1000,
       },
     );
+
     const nextParams = toCandleParams(safeNextCandles);
     const previousLoading = entry.loading;
     const previousLiveConnected = entry.isLiveConnected;
@@ -549,12 +586,14 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
       ) {
         this.notify(entry);
       }
+
       return;
     }
 
     entry.candles = Object.freeze(
       nextParams.map((candle) => Object.freeze({ ...candle })),
     ) as unknown as CandleParams[];
+
     this.notify(entry);
   }
 
@@ -617,11 +656,13 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
         if (!live || live.historyCandles.length > 0 || persisted.length === 0) {
           return;
         }
+
         this.hydrateFromCache(symbol, timeframe, persisted as CandleParams[]);
       });
     }
 
     this.loadFreshHistory(entry);
+
     return entry;
   }
 
@@ -643,6 +684,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
       PAGINATED_HISTORY_LIMIT,
       Math.max(INITIAL_HISTORY_LIMIT, entry.renderHistoryLimit || INITIAL_HISTORY_LIMIT),
     );
+
     entry.renderHistoryLimit = initialLoadLimit;
     entry.historyPaginationCursorTime = null;
 
@@ -655,6 +697,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
       entry.loading = entry.historyCandles.length === 0;
       this.notify(entry);
       this.joinPendingHistoryPrefetch(entry, pendingPrefetchRecord, initialLoadLimit);
+
       return;
     }
 
@@ -676,10 +719,12 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
       ) {
         this.historyPrefetches.delete(entry.key);
       }
+
       const live = this.entries.get(entry.key);
       if (!live) {
         return;
       }
+
       if (
         live.historyCandles.length > 0 ||
         live.historyLoading ||
@@ -711,8 +756,10 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
         PAGINATED_HISTORY_LIMIT,
         Math.max(INITIAL_HISTORY_LIMIT, live.renderHistoryLimit || initialLoadLimit),
       );
+
       runLoadHistory(this, live, fallbackLoadLimit);
     };
+
     // Rejections and transport-level hangs both settle this join. The latter
     // falls back after a bounded wait instead of gating this context forever.
     void waitForHistoryPrefetchSettlement(pendingPrefetchRecord.promise)
@@ -765,20 +812,25 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
       clearTimeout(entry.historyRequestTimeoutTimer);
       entry.historyRequestTimeoutTimer = null;
     }
+
     if (entry.flushFrame !== null) {
       if (typeof globalThis.cancelAnimationFrame === 'function') {
         globalThis.cancelAnimationFrame(entry.flushFrame);
       }
+
       entry.flushFrame = null;
     }
+
     if (entry.flushTimer) {
       clearTimeout(entry.flushTimer);
       entry.flushTimer = null;
     }
+
     if (entry.historyRetryTimer) {
       clearTimeout(entry.historyRetryTimer);
       entry.historyRetryTimer = null;
     }
+
     entry.bufferedEvents = [];
     entry.pendingEvents = [];
     entry.listeners.clear();
@@ -795,6 +847,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
       if (entry.bufferedEvents.length > MAX_BUFFERED_LIVE_EVENTS) {
         entry.bufferedEvents = entry.bufferedEvents.slice(-MAX_BUFFERED_LIVE_EVENTS);
       }
+
       return;
     }
 
@@ -824,9 +877,11 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
           // The frame may already be executing.
         }
       }
+
       if (entry.flushTimer) {
         clearTimeout(entry.flushTimer);
       }
+
       entry.flushFrame = null;
       entry.flushTimer = null;
       const live = this.entries.get(entry.key);
@@ -837,6 +892,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
       const events = live.pendingEvents
         .splice(0)
         .sort((left, right) => getEventTime(left) - getEventTime(right) || left.order - right.order);
+
       const changed = this.applyLiveEvents(live, events);
       if (changed) {
         this.commit(live);
@@ -884,6 +940,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
         allowFlatNewBucket: event.allowFlatNewBucket,
       },
     );
+
     return result.changed;
   }
 

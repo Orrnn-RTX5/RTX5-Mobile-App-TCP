@@ -20,6 +20,7 @@
 
 // Phase emitted when the app's touch interaction state is suspended or resumed.
 export type InteractionLifecyclePhase = 'suspend' | 'resume';
+
 // Callback signature for components/utilities that subscribe to interaction phase changes.
 type LifecycleHandler = (phase: InteractionLifecyclePhase) => void;
 
@@ -27,24 +28,32 @@ type LifecycleHandler = (phase: InteractionLifecyclePhase) => void;
 export function createInteractionLifecycle() {
   // Set of registered listener callbacks to notify on 'suspend' or 'resume'.
   const handlers = new Set<LifecycleHandler>();
+
   // Whether touch/gesture interactions are currently active (not blurred or backgrounded).
   let active = true;
+
   // Whether the app is still in the foreground (true even during a native Android dialog blur).
   let foreground = true;
+
   // Monotonically increasing counter incremented on every state transition.
   let epoch = 0;
+
   return {
     // Returns true if normal screen touch interactions are active.
     isActive: () => active,
+
     // Returns true if the app is in the foreground (not in background/inactive AppState).
     isForeground: () => foreground,
+
     // Returns the current transition epoch counter.
     getEpoch: () => epoch,
+
     // Registers a listener for 'suspend'/'resume' transitions and returns an unsubscribe function.
     register: (handler: LifecycleHandler) => {
       handlers.add(handler);
       return () => { handlers.delete(handler); };
     },
+
     // Updates the active/foreground flags and notifies all registered handlers if changed.
     setActive: (nextActive: boolean, nextForeground = nextActive) => {
       // Ignore duplicate transitions where neither active nor foreground changed.
@@ -53,6 +62,7 @@ export function createInteractionLifecycle() {
       active = nextActive;
       epoch++;
       const phase = active ? 'resume' : 'suspend';
+
       // Notify each subscriber inside a try/catch so one broken handler cannot block others.
       handlers.forEach(handler => {
         try { handler(phase); }
@@ -64,6 +74,7 @@ export function createInteractionLifecycle() {
 
 // Shared singleton interaction lifecycle controller used across the app.
 export const interactionLifecycle = createInteractionLifecycle();
+
 // Convenience export for subscribing a callback to the singleton lifecycle controller.
 export const registerInteractionLifecycleHandler = interactionLifecycle.register;
 
@@ -81,13 +92,16 @@ export function bindNativeInteractionLifecycle(
 ): () => void {
   // Web does not use native AppState blur/background gesture recovery.
   if (platform === 'web') return () => {};
+
   // Track whether this binding has been disposed so late native events are ignored.
   let disposed = false;
+
   // Synchronize the lifecycle controller with the given AppState string.
   const sync = (state?: string | null) => {
     if (disposed || !state || state === 'unknown') return;
     lifecycle.setActive(state === 'active');
   };
+
   // Subscribe to standard AppState 'change' events ('active', 'background', 'inactive').
   const subscriptions = [source.addEventListener('change', sync)];
   if (platform === 'android') {
@@ -98,13 +112,16 @@ export function bindNativeInteractionLifecycle(
       // in the foreground. Reset interrupted gestures without disabling them.
       if (!disposed) lifecycle.setActive(false, source.currentState !== 'background' && source.currentState !== 'inactive');
     }));
+
     // When the Android Activity regains window focus while AppState is 'active', resume interactions.
     subscriptions.push(source.addEventListener('focus', () => {
       if (!disposed && source.currentState === 'active') lifecycle.setActive(true);
     }));
   }
+
   // Apply the initial AppState immediately upon binding.
   sync(source.currentState);
+
   // Return a cleanup function that marks the binding disposed and removes all native listeners.
   return () => {
     disposed = true;

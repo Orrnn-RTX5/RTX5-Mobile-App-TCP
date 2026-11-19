@@ -21,6 +21,7 @@ test('closing the radial hides its native layer before the chart screen redraws'
     chartSource,
     /const closeChartTapMenu = useCallback\(\(\) => \{\s*chartTapRadialMenuRef\.current\?\.hideNow\(\);\s*setChartTapMenuAnchor\(null\);\s*\}, \[\]\);/,
   );
+
   assert.match(chartSource, /<ChartTapRadialMenu[\s\S]*?ref=\{chartTapRadialMenuRef\}/);
 
   // The ring hides itself on an option tap, before the option's own work.
@@ -28,11 +29,13 @@ test('closing the radial hides its native layer before the chart screen redraws'
     radialSource,
     /const handleActionItemPress = React\.useCallback\(\(event: any, onPress: \(\) => void\) => \{\s*event\.stopPropagation\?\.\(\);[\s\S]*?hideLayerNow\(\);\s*onPress\(\);/,
   );
+
   // hideNow hides natively, then React agrees through local state (a redraw of the ring only).
   const hide = radialSource.slice(
     radialSource.indexOf('const hideLayerNow = React.useCallback'),
     radialSource.indexOf('const showLayerNow = React.useCallback'),
   );
+
   assert.match(hide, /layerRef\.current\?\.setNativeProps\(\{\s*style: \[styles\.layer, styles\.layerHidden\],\s*pointerEvents: 'none'/);
   assert.match(hide, /setNativeHiddenAnchor\(openAnchor\);/);
   assert.match(radialSource, /const visible = visibleProp && anchor !== nativeHiddenAnchor;/);
@@ -43,22 +46,27 @@ test('a chart tap shows the ring natively before the chart screen redraws for th
     chartSource.indexOf("} else if (msg.type === 'CHART_TAP')"),
     chartSource.indexOf("} else if (msg.type === 'CHART_DOUBLE_TAP')"),
   );
+
   assert.match(
     chartTapBranch,
     /if \(chartTapMenuAnchor === null\) \{[\s\S]*settleChartViewportTouchForRadialOpen\(\);[\s\S]*chartTapRadialMenuRef\.current\?\.showNow\(nextAnchor\);\s*\}\s*setChartTapMenuAnchor/,
   );
+
   const show = radialSource.slice(
     radialSource.indexOf('const showLayerNow = React.useCallback'),
     radialSource.indexOf('React.useImperativeHandle('),
   );
+
   assert.match(show, /if \(parentOpenAnchorRef\.current !== null\) \{\s*return false;\s*\}/);
   assert.match(show, /applyMenuPosition\(position\.left, position\.top, 'nativeOnly'\);/);
   assert.match(show, /nativeOpenedAnchorRef\.current = nextAnchor;[\s\S]*startEntranceAnimation\(\);/);
+
   // The opening effect keeps that animation instead of restarting it for the same open.
   assert.match(
     radialSource,
     /if \(nativeOpenedAnchorRef\.current === anchor\) \{\s*nativeOpenedAnchorRef\.current = null;\s*return;\s*\}\s*entranceProgress\.setValue\(0\);/,
   );
+
   assert.match(radialSource, /\(\) => \(\{ hideNow: hideLayerNow, showNow: showLayerNow \}\)/);
 });
 
@@ -72,6 +80,7 @@ test('Indicators opens through a pre-built display-only copy of its page', () =>
     chartSource.indexOf('const handleRadialOpenIndicators = useCallback'),
     chartSource.indexOf('const handleRadialOpenSymbolPicker = useCallback'),
   );
+
   assert.match(handler, /closeChartTapMenu\(\);[\s\S]*const launchRevision = showChartActionLaunch\('indicators', ''\);\s*scheduleChartActionLaunchNavigation\(launchRevision, \(\) => \{[\s\S]*router\.push\('\/chart\/indicators'\);[\s\S]*hideChartActionLaunch\(launchRevision\);/);
 
   assert.match(hostSource, /'indicators',\n\];/);
@@ -84,6 +93,7 @@ test('Indicators opens through a pre-built display-only copy of its page', () =>
   assert.match(indicatorsSource, /<IndicatorsPage displayOnly onBack=\{onBack\} onSelect=\{ignoreIndicatorSelection\} \/>/);
   assert.match(indicatorsSource, /pointerEvents=\{displayOnly \? 'none' : 'auto'\}\s*scrollEnabled=\{!displayOnly\}/);
   assert.equal(indicatorsSource.match(/INDICATOR_SECTIONS\.map/g)?.length, 1);
+
   // The real screen removes the copy once focused and laid out, for the launch that opened it.
   assert.match(indicatorsSource, /useState\(\(\) => getVisibleChartActionLaunchRevision\('indicators'\)\)/);
   assert.match(indicatorsSource, /scheduleChartActionLaunchCovered\('indicators', launchRevision\);/);
@@ -96,6 +106,7 @@ test('a page reads the revision of its own visible launch cover only', () => {
     const snapshot = controller.getSnapshot();
     return snapshot.visible && snapshot.destination === destination ? snapshot.revision : undefined;
   };
+
   assert.equal(revisionFor('indicators'), undefined);
   const revision = controller.show('indicators', 'XAUUSD');
   assert.equal(revisionFor('indicators'), revision);

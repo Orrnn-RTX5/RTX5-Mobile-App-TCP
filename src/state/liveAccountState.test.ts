@@ -24,6 +24,7 @@
 
 // Strict assertion helpers from Node's built-in `assert` module.
 import assert from 'node:assert/strict';
+
 // Built-in Node.js test runner.
 import test from 'node:test';
 
@@ -34,11 +35,13 @@ import { noteMarketOrderBurstActivity } from '../api/orders/marketOrderInFlight.
 // Test 1: Repeated identical snapshots are a complete no-op and notify zero subscribers.
 test('1,000 identical account heartbeats preserve flag identities and publish no updates', () => {
   const data = { login: 200082, balance: 10000, equity: 10010, margin: 100, margin_free: 9910, margin_level: 10010, floating: 10 };
+
   // Reset store and apply the initial snapshot.
   useLiveAccountState.getState().resetMetrics();
   useLiveAccountState.getState().applyMetricsSnapshot(data);
   const before = useLiveAccountState.getState();
   let notifications = 0;
+
   // Subscribe to count store updates during 1,000 identical heartbeats.
   const unsubscribe = useLiveAccountState.subscribe(() => notifications++);
   try {
@@ -53,6 +56,7 @@ test('account snapshots publish changed values and missing-metric flags atomical
   useLiveAccountState.getState().resetMetrics();
   useLiveAccountState.getState().applyMetricsSnapshot({ login: 200082, balance: 10000, equity: 10010 });
   const snapshots: Array<{ balance: number; equityStale: boolean }> = [];
+
   // Record every state update emitted to subscribers.
   const unsubscribe = useLiveAccountState.subscribe(state => snapshots.push({ balance: state.balance, equityStale: state.staleMetricFlags.equity }));
   try {
@@ -120,6 +124,7 @@ test('metric readiness is tracked per financial field', () => {
 // Test 7: Contract v3 partial snapshot keeps last known server-calculated values and flags omitted fields stale.
 test('contract v3: a snapshot missing server-calculated metrics keeps last values and flags them stale', () => {
   useLiveAccountState.getState().resetMetrics();
+
   // Seed a complete snapshot with all 6 financial metrics.
   useLiveAccountState.getState().applyMetricsSnapshot({
     login: 200074,
@@ -130,12 +135,14 @@ test('contract v3: a snapshot missing server-calculated metrics keeps last value
     margin_level: 87952.5,
     floating: 0.15,
   });
+
   let state = useLiveAccountState.getState();
   assert.equal(state.staleMetricFlags.equity, false);
 
   // Server calculation failed: equity/used_margin/free_margin/margin_level/floating_pnl omitted.
   useLiveAccountState.getState().applyMetricsSnapshot({ login: 200074, balance: 10005 });
   state = useLiveAccountState.getState();
+
   // `balance` updates to `10005`; omitted server-calculated metrics retain their previous values and are marked stale.
   assert.equal(state.balance, 10005);
   assert.equal(state.equity, 10000.15);

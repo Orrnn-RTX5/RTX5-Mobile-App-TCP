@@ -19,6 +19,7 @@
 
 // Strict assertion utilities from Node's built-in `assert` module.
 import assert from 'node:assert/strict';
+
 // Built-in Node.js test runner.
 import test from 'node:test';
 
@@ -35,11 +36,14 @@ test('default and saved legacy take-profit accents follow the theme while custom
   // Check the legacy teal (`#089981`), dark-theme profit blue (`#4597FF`), and light-theme profit blue (`#1D4ED8`).
   for (const savedColor of ['#089981', '#4597FF', '#1D4ED8']) {
     const saved = { ...DEFAULT_CHART_COLORS, tradeTpSl: savedColor };
+
     // In Dark Mode (`isDark = true`), default/legacy TP/SL resolves to `#4597FF`.
     assert.equal(resolveChartColorsForTheme(saved, 'custom', true).tradeTpSl, '#4597FF');
+
     // In Light Mode (`isDark = false`), default/legacy TP/SL resolves to `#1D4ED8`.
     assert.equal(resolveChartColorsForTheme(saved, 'custom', false).tradeTpSl, '#1D4ED8');
   }
+
   // A user-picked custom TP/SL color (`#FACC15`) is preserved in both Dark and Light themes.
   const custom = { ...DEFAULT_CHART_COLORS, tradeTpSl: '#FACC15' };
   assert.equal(resolveChartColorsForTheme(custom, 'custom', true).tradeTpSl, '#FACC15');
@@ -51,6 +55,7 @@ test('chart color resolver uses app-theme structure with default green/red candl
   // Resolve default chart colors for Light Mode (`isDark = false`) and Dark Mode (`isDark = true`).
   const lightColors = resolveChartColorsForTheme(DEFAULT_CHART_COLORS, DEFAULT_CHART_COLOR_SCHEME, false);
   const darkColors = resolveChartColorsForTheme(DEFAULT_CHART_COLORS, DEFAULT_CHART_COLOR_SCHEME, true);
+
   // Reference presets for comparison.
   const greenPreset = CHART_COLOR_SCHEME_PRESETS.green_on_black.colors;
   const lightPreset = CHART_COLOR_SCHEME_PRESETS.black_on_white.colors;
@@ -85,6 +90,7 @@ test('chart color resolver keeps built-in chart schemes aligned to the app theme
     'black_on_white',
     true,
   );
+
   // Resolve `'green_on_black'` when the app is in Light Mode (`isDark = false`).
   const lightAppWithGreenScheme = resolveChartColorsForTheme(
     CHART_COLOR_SCHEME_PRESETS.green_on_black.colors,
@@ -98,6 +104,7 @@ test('chart color resolver keeps built-in chart schemes aligned to the app theme
   assert.equal(darkAppWithWhiteScheme.grid, CHART_COLOR_SCHEME_PRESETS.green_on_black.colors.grid);
   assert.equal(darkAppWithWhiteScheme.hollowBody, CHART_COLOR_SCHEME_PRESETS.green_on_black.colors.hollowBody);
   assert.equal(darkAppWithWhiteScheme.candlesUptrend, CHART_COLOR_SCHEME_PRESETS.black_on_white.colors.candlesUptrend);
+
   // `'green_on_black'` in Light Mode gets a white canvas structure but retains its green uptrend candles.
   assert.equal(lightAppWithGreenScheme.background, CHART_COLOR_SCHEME_PRESETS.black_on_white.colors.background);
   assert.equal(lightAppWithGreenScheme.hollowBody, CHART_COLOR_SCHEME_PRESETS.black_on_white.colors.hollowBody);
@@ -199,6 +206,7 @@ test('chart color resolver rejects explicit custom dark canvas colors in light t
   assert.equal(lightColors.background, CHART_COLOR_SCHEME_PRESETS.black_on_white.colors.background);
   assert.equal(lightColors.foreground, CHART_COLOR_SCHEME_PRESETS.black_on_white.colors.foreground);
   assert.equal(lightColors.grid, CHART_COLOR_SCHEME_PRESETS.black_on_white.colors.grid);
+
   // Hollow body is a candle fill, not canvas structure — the user's explicit
   // pick survives even when the canvas colors get theme-corrected.
   assert.equal(lightColors.hollowBody, '#101827');
@@ -214,6 +222,7 @@ test('chart color resolver preserves an explicitly picked hollow body in both th
     'custom',
     true,
   );
+
   assert.equal(darkColors.hollowBody, picked);
 
   // Dark default canvas on a light app theme trips the canvas-brightness
@@ -223,6 +232,7 @@ test('chart color resolver preserves an explicitly picked hollow body in both th
     'custom',
     false,
   );
+
   assert.equal(lightColors.background, CHART_COLOR_SCHEME_PRESETS.black_on_white.colors.background);
   assert.equal(lightColors.hollowBody, picked);
 
@@ -232,6 +242,7 @@ test('chart color resolver preserves an explicitly picked hollow body in both th
     'custom',
     true,
   );
+
   assert.equal(transparentPick.hollowBody, 'transparent');
 });
 
@@ -245,5 +256,6 @@ test('chart color resolver keeps preset hollow body values following the app the
     'custom',
     false,
   );
+
   assert.equal(lightColors.hollowBody, CHART_COLOR_SCHEME_PRESETS.black_on_white.colors.hollowBody);
 });

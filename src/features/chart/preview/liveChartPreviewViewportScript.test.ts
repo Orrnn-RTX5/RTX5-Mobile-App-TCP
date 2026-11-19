@@ -66,6 +66,7 @@ test('Area viewport obeys its timeframe target and never exceeds the 500-bar cap
     dataLength: 500,
     viewportWidth: 390,
   });
+
   const bounded = resolveLiveChartPreviewRecentViewport({
     areaVisibleBarTarget: 900,
     chartType: 'area',
@@ -118,33 +119,39 @@ test('preview viewport bridge owns recent range and live-edge clamping', () => {
     LIVE_CHART_PREVIEW_VIEWPORT_SCRIPT,
     /function applyPreviewRecentViewport\(lengthOverride\)/,
   );
+
   // For Area, the visible point limit comes from the Area target and the wanted width per point is
   // smaller.
   assert.match(
     LIVE_CHART_PREVIEW_VIEWPORT_SCRIPT,
     /window\._chartType === 'area'[\s\S]*var visibleBarMax = isAreaSeries[\s\S]*Math\.round\(window\._areaVisibleBarTarget[\s\S]*var visibleBarTargetPx = isAreaSeries[\s\S]*\? 0\.65/,
   );
+
   // Minimum spacing: half a pixel for Area, 3 pixels for other chart types.
   assert.match(
     LIVE_CHART_PREVIEW_VIEWPORT_SCRIPT,
     /minBarSpacing: window\._chartType === 'area'[\s\S]*\? 0\.5[\s\S]*: 3/,
   );
+
   // The view ends at the right edge (newest candle plus the gap) and never starts before the first
   // candle.
   assert.match(
     LIVE_CHART_PREVIEW_VIEWPORT_SCRIPT,
     /setVisibleLogicalRange\(\{[\s\S]*from: Math\.max\(-0\.5, rightEdge - visibleBars\),[\s\S]*to: rightEdge/,
   );
+
   // The script listens to scrolling and pulls the view back if it moves past the live edge.
   assert.match(
     LIVE_CHART_PREVIEW_VIEWPORT_SCRIPT,
     /subscribeVisibleLogicalRangeChange[\s\S]*clampPreviewVisibleLogicalRangeToLiveEdge/,
   );
+
   // When older candles are added, an Area chart at its default view grows to show them.
   assert.match(
     LIVE_CHART_PREVIEW_VIEWPORT_SCRIPT,
     /shouldExpandPreviewAreaAfterPrepend[\s\S]*previousRange\.to < previousRightEdge - 1\.25[\s\S]*Math\.abs\(previousSpan - previousDefaultVisibleBars\)/,
   );
+
   // Otherwise the view is shifted by the number of added candles, so the user keeps looking at the
   // same candles.
   assert.match(

@@ -18,10 +18,13 @@
 
 // Import React `ComponentType` for typing screen view constructors.
 import type { ComponentType } from 'react';
+
 // Import React memoization, lifecycle, ref, and external-store subscription hooks.
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type RefCallback } from 'react';
+
 // Import React Native `BackHandler` (Android hardware back), `StyleSheet`, and `View`.
 import { BackHandler, StyleSheet, View } from 'react-native';
+
 // Import the 7 active-aware inner screen components hosted by this retained overlay.
 import { AboutScreenInner } from '../../features/settings/AboutScreen';
 import { AccountsScreenInner } from '../../features/settings/AccountsScreen';
@@ -30,6 +33,7 @@ import { HelpScreenInner } from '../../features/settings/HelpScreen';
 import { InterfaceScreenInner } from '../../features/settings/InterfaceScreen';
 import { JournalScreenInner } from '../../features/settings/JournalScreen/JournalScreen';
 import { UserGuideScreenInner } from '../../features/settings/UserGuideScreen';
+
 // Import destination identifiers, controller contract, and singleton controller instance.
 import {
   SIDEBAR_HOST_DESTINATIONS,
@@ -37,8 +41,10 @@ import {
   type SidebarDestinationController,
   type SidebarHostDestination,
 } from './sidebarDestinationHostController';
+
 // Import theme render-priority context so visible layers re-theme immediately while hidden retained layers defer theme work.
 import { ThemeModeRenderPriorityContext } from '../../state/themeMode';
+
 // Import foreground resume lifecycle hook to re-sync native layer visibility when returning from background.
 import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
 
@@ -56,6 +62,7 @@ export type SidebarDestinationViewProps = Readonly<{
 export type SidebarDestinationAdapter = Readonly<{
   // React component accepting `{ active: boolean }`.
   View: ComponentType<SidebarDestinationViewProps>;
+
   /** True only when View is safe to mount with active=false. */
   supportsInactiveMount: boolean;
 }>;
@@ -110,8 +117,10 @@ export const SIDEBAR_DESTINATION_COMPATIBILITY_REGISTRY: SidebarDestinationRegis
 export type SidebarDestinationHostProps = Readonly<{
   // Optional custom controller instance (defaults to singleton `sidebarDestinationController`; overridable in tests).
   controller?: SidebarDestinationController;
+
   // Optional custom destination registry (defaults to `SIDEBAR_DESTINATION_COMPATIBILITY_REGISTRY`).
   registry?: SidebarDestinationRegistry;
+
   // Optional callback notified whenever the active destination changes visibility.
   onVisibilityChange?: (visible: boolean, destination: SidebarHostDestination | null) => void;
 }>;
@@ -120,10 +129,13 @@ export type SidebarDestinationHostProps = Readonly<{
 type SidebarDestinationLayerProps = Readonly<{
   // Identifier of this destination (e.g. `'journal'`, `'economic-calendar'`).
   destination: SidebarHostDestination;
+
   // Adapter containing the destination's `View` component.
   adapter: SidebarDestinationAdapter;
+
   // Delayed focus/query boolean (`true` after the first painted frame when this destination is active).
   active: boolean;
+
   /**
    * React-committed visibility from the controller's synchronous visual
    * subscription. The Reanimated flip and this plain style drive the same
@@ -132,6 +144,7 @@ type SidebarDestinationLayerProps = Readonly<{
    * fresh-boot JS loop).
    */
   visualActive: boolean;
+
   // Ref callback used by the host to store the native `View` handle for imperative `setNativeProps` swaps.
   layerRef: RefCallback<View>;
 }>;
@@ -150,22 +163,29 @@ const SidebarDestinationLayer = memo(function SidebarDestinationLayer({
   // Render an absolute-fill native View whose opacity and pointerEvents flip between visible and hidden.
   return (
     <View
+
       // Attach ref callback so `SidebarDestinationHost` can imperatively flip `setNativeProps` in the tap turn.
       ref={layerRef}
+
       // Prevent Android view-flattening from removing this native container node.
       collapsable={false}
       style={[
         // Full-screen absolute positioning.
         styles.destination,
+
         // Apply visible (`opacity: 1, zIndex: 1`) or hidden (`opacity: 0, zIndex: 0`) style.
         visualActive ? styles.destinationVisible : styles.destinationHidden,
       ]}
+
       // Only intercept touches when this destination layer is visually active.
       pointerEvents={visualActive ? 'auto' : 'none'}
+
       // Hide inactive layers from iOS VoiceOver.
       accessibilityElementsHidden={!active}
+
       // Hide inactive layers and their descendants from Android TalkBack.
       importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}
+
       // Stable testID for e2e and unit testing.
       testID={`sidebar-destination-${destination}`}
     >
@@ -194,10 +214,12 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
 }: SidebarDestinationHostProps) {
   // Mutable map of mounted native `View` instances keyed by destination ID.
   const layerRefs = useRef<Partial<Record<SidebarHostDestination, View | null>>>({});
+
   // Track which destination is currently revealed at the native layer level so swaps only touch the old and new layers.
   const nativeVisualDestinationRef = useRef<SidebarHostDestination | null>(
     controller.getSnapshot().activeDestination,
   );
+
   // Build stable per-destination ref setter callbacks that immediately synchronize native visibility on mount.
   const layerRefSetters = useMemo(() => Object.fromEntries(
     SIDEBAR_HOST_DESTINATIONS.map((destination) => [
@@ -216,6 +238,7 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
       },
     ]),
   ) as Record<SidebarHostDestination, RefCallback<View>>, [controller]);
+
   // Full sweep helper that synchronizes all 7 layer refs with `visualDestination` (used on initial registration and app resume).
   const sweepVisualDestinationNow = useCallback((visualDestination: SidebarHostDestination | null) => {
     for (const destination of SIDEBAR_HOST_DESTINATIONS) {
@@ -227,11 +250,14 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
         style: visible ? styles.destinationVisible : styles.destinationHidden,
       });
     }
+
     nativeVisualDestinationRef.current = visualDestination;
   }, []);
+
   // Fast differential swap helper: reveals the incoming destination layer first, then hides the outgoing layer.
   const applyVisualDestinationNow = useCallback((visualDestination: SidebarHostDestination | null) => {
     const previousDestination = nativeVisualDestinationRef.current;
+
     // Reveal the replacement before hiding the previous layer, so its cached
     // header never flashes the underlying tab's hamburger during the swap.
     if (visualDestination) {
@@ -240,18 +266,22 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
         style: [styles.destination, styles.destinationVisible],
       });
     }
+
     if (previousDestination && previousDestination !== visualDestination) {
       layerRefs.current[previousDestination]?.setNativeProps({
         pointerEvents: 'none',
         style: [styles.destination, styles.destinationHidden],
       });
     }
+
     nativeVisualDestinationRef.current = visualDestination;
   }, []);
+
   // Re-sweep native layer visibility whenever the app resumes to the foreground.
   useLayoutEffect(() => registerInteractionLifecycleHandler(phase => {
     if (phase === 'resume') sweepVisualDestinationNow(controller.getSnapshot().activeDestination);
   }), [controller, sweepVisualDestinationNow]);
+
   // Focus/query state rides the deliberately after-paint subscription
   // so heavy destination work never runs in the tap turn...
   const snapshot = useSyncExternalStore(
@@ -259,8 +289,10 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
     controller.getFocusSnapshot,
     controller.getFocusSnapshot,
   );
+
   // Extract the focus-committed active destination (`null` when closed).
   const activeDestination = snapshot.activeDestination;
+
   // Visibility is applied imperatively in the touch turn. React adopts the
   // same value with the intentionally delayed focus snapshot; subscribing a
   // second time here reconciled all seven retained screens during the tap.
@@ -274,12 +306,14 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
   // Register the imperative native layer applier with the controller so `show()`/`hide()` flip `setNativeProps` synchronously in the tap turn.
   useLayoutEffect(() => {
     let firstApplication = true;
+
     return controller.registerVisualApplier((destination) => {
       if (firstApplication) {
         firstApplication = false;
         sweepVisualDestinationNow(destination);
         return;
       }
+
       applyVisualDestinationNow(destination);
     });
   }, [applyVisualDestinationNow, controller, sweepVisualDestinationNow]);
@@ -294,12 +328,16 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
       if (!controller.isVisible()) {
         return false;
       }
+
       if (controller.requestBack()) {
         return true;
       }
+
       controller.hide();
+
       return true;
     });
+
     return () => subscription.remove();
   }, [controller]);
 
@@ -308,6 +346,7 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
     const hasEagerAdapter = SIDEBAR_HOST_DESTINATIONS.some(
       (destination) => registry[destination].supportsInactiveMount,
     );
+
     if (!hasEagerAdapter) {
       return null;
     }
@@ -353,15 +392,18 @@ const styles = StyleSheet.create({
     zIndex: 20,
     elevation: 20,
   },
+
   // Full-screen absolute positioning for each retained destination layer.
   destination: {
     ...StyleSheet.absoluteFillObject,
   },
+
   // Visible layer state: full opacity and positive z-index.
   destinationVisible: {
     opacity: 1,
     zIndex: 1,
   },
+
   // Hidden layer state: zero opacity and zero z-index (kept mounted for instant reveal).
   destinationHidden: {
     opacity: 0,

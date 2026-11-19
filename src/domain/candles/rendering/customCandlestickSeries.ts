@@ -68,6 +68,7 @@ type BuildRTX5CustomCandlestickSeriesOptionsArgs = {
   priceFormat: NonNullable<CustomSeriesOptions['priceFormat']>;
   lastValueVisible?: boolean;
   priceLineVisible?: boolean;
+
   // These switches let the wickless Renko presentation reuse the proven
   // candle renderer instead of maintaining a second drawing implementation.
   borderVisible?: boolean;
@@ -206,6 +207,7 @@ class RTX5CustomCandlestickRenderer implements ICustomSeriesPaneRenderer {
     if (visibleRange === null) {
       return;
     }
+
     target.useBitmapCoordinateSpace(({ context, horizontalPixelRatio, verticalPixelRatio }) => {
       if (!Number.isFinite(horizontalPixelRatio) || !Number.isFinite(verticalPixelRatio)) {
         return;
@@ -215,12 +217,14 @@ class RTX5CustomCandlestickRenderer implements ICustomSeriesPaneRenderer {
         data.barSpacing,
         data.conflationFactor,
       );
+
       const rawBodyWidth = getOptimalCandlestickBodyWidth(bitmapBarSpacing, horizontalPixelRatio);
       const wickWidth = getOptimalCandlestickWickWidth(
         bitmapBarSpacing,
         horizontalPixelRatio,
         rawBodyWidth,
       );
+
       const bodyWidth = normalizeCandlestickBodyWidth(rawBodyWidth, wickWidth);
       const borderWidth = getCandlestickBorderWidth(bodyWidth, horizontalPixelRatio);
 
@@ -248,10 +252,12 @@ class RTX5CustomCandlestickRenderer implements ICustomSeriesPaneRenderer {
           lowY,
           wickMinLeft: previousWickRight === null ? null : previousWickRight + 1,
         });
+
         const isBullish = bar.originalData.close >= bar.originalData.open;
         context.globalAlpha = resolveRTX5CustomCandleOpacity(
           isBullish ? this.options.candleOpacity : this.options.bearishCandleOpacity,
         );
+
         const bodyColor = isBullish ? this.options.bodyUpColor : this.options.bodyDownColor;
         const borderColor = isBullish ? this.options.borderUpColor : this.options.borderDownColor;
         const wickColor = isBullish ? this.options.wickUpColor : this.options.wickDownColor;
@@ -293,6 +299,7 @@ class RTX5CustomCandlestickRenderer implements ICustomSeriesPaneRenderer {
               wicks.upperHeight,
             );
           }
+
           if (wicks.lowerHeight > 0) {
             context.fillRect(
               geometry.wickLeft,

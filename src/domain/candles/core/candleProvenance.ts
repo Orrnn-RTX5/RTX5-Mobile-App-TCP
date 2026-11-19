@@ -14,8 +14,10 @@ import {
   normalizeTimeframe,
   sortAndDedupeCandles,
 } from './candles';
+
 // Import boolean closed-flag coercion and public OHLCV projection helpers.
 import { coerceClosedFlag, toPublicCandle } from './candleUtils';
+
 // Import the canonical `Candle` type.
 import type { Candle } from '../../../state/tradingState';
 
@@ -30,12 +32,16 @@ export type CandlePriceBasis = 'bid' | 'ask' | 'mid' | 'last';
 export type TrustedHistoryCandle = Candle & {
   // Marks this bar as originating from the authoritative REST history endpoint.
   source: 'rest';
+
   // Marks this bar as permanently closed and immutable by live quote/candle ticks.
   closed: true;
+
   // Records which price basis ('bid' | 'ask' | 'mid' | 'last') built this bar.
   priceBasis: CandlePriceBasis;
+
   // Records the normalized timeframe string (e.g., 'M1', 'H1', 'D1') validated for this bar.
   serverTimeframe: string;
+
   // Optional client epoch-millisecond timestamp recording when the REST snapshot was received.
   receivedAtMs?: number;
 };
@@ -52,6 +58,7 @@ export const normalizeCandlePriceBasis = (value: unknown): CandlePriceBasis | nu
 
   // Trim whitespace and lowercase before checking membership in `CANDLE_PRICE_BASIS_VALUES`.
   const normalized = value.trim().toLowerCase();
+
   return CANDLE_PRICE_BASIS_VALUES.includes(normalized as CandlePriceBasis)
     ? (normalized as CandlePriceBasis)
     : null;
@@ -73,6 +80,7 @@ export const getExplicitClosedFlag = (input: unknown): boolean | null => {
 
   // Check common backend property aliases for bar completion in priority order.
   const record = input as Record<string, unknown>;
+
   return (
     coerceClosedFlag(record.closed) ??
     coerceClosedFlag(record.isClosed) ??
@@ -102,6 +110,7 @@ export const markTrustedHistoryCandle = (
 ): TrustedHistoryCandle | null => {
   // Normalize the target timeframe code (e.g., `'1m'` -> `'M1'`).
   const normalizedTimeframe = normalizeTimeframe(timeframe);
+
   // Reject the candle if its OHLC geometry is invalid or its timestamp is not aligned to a bucket boundary.
   if (!isStructurallyValidCandle(candle) || !isBucketAlignedCandle(candle, normalizedTimeframe)) {
     return null;
@@ -133,8 +142,10 @@ export const markTrustedHistorySeries = (
       return record.source !== 'live' && record.source !== 'live_candle' && record.closed !== false;
     }),
   )
+
     // Stamp each remaining valid, bucket-aligned bar as a `TrustedHistoryCandle`.
     .map((candle) => markTrustedHistoryCandle(candle, timeframe, priceBasis))
+
     // Drop any bar that failed structural or bucket-alignment validation (`null`).
     .filter((candle): candle is TrustedHistoryCandle => candle !== null);
 
@@ -145,8 +156,10 @@ export const stripCandleProvenance = (candle: Candle): Candle => toPublicCandle(
 export type RestHistorySeedCandles = {
   /** The full combined array of history candles. */
   candles: Candle[];
+
   /** The timestamp of the most recent FULLY CLOSED candle in history. */
   closedHistoryLastTime: number | null;
+
   /** The timestamp of the currently active, still-forming candle (if provided by REST). */
   currentCandleTime: number | null;
 };
@@ -165,10 +178,12 @@ export const buildRestHistorySeedCandles = (
       .filter(isStructurallyValidCandle)
       .map(stripCandleProvenance),
   );
+
   // Validate and strip provenance from the optional forming `currentCandle`.
   const safeCurrentCandle = currentCandle && isStructurallyValidCandle(currentCandle)
     ? stripCandleProvenance(currentCandle)
     : null;
+
   // Combine closed history with `safeCurrentCandle` (if present) and sort/deduplicate into a single contiguous array.
   const candles = sortAndDedupeCandles([
     ...safeClosedHistory,
@@ -197,8 +212,10 @@ export const splitRestHistoryCandles = (
   const normalizedCandles = candles
     .filter(isStructurallyValidCandle)
     .sort((left, right) => left.time - right.time);
+
   // Accumulator for validated closed history bars.
   const closedHistory: TrustedHistoryCandle[] = [];
+
   // Holder for the latest forming/unclosed candle (if any).
   let currentCandle: Candle | null = null;
 
@@ -206,12 +223,16 @@ export const splitRestHistoryCandles = (
   for (let index = 0; index < normalizedCandles.length; index += 1) {
     const candle = normalizedCandles[index];
     const record = candle as Record<string, unknown>;
+
     // Extract any explicit boolean `closed` flag from the candle object.
     const explicitClosed = getExplicitClosedFlag(candle);
+
     // Check whether this bar is the final (most recent) element in the sorted array.
     const isLast = index === normalizedCandles.length - 1;
+
     // Check whether this bar originated from a live stream rather than REST history.
     const isLiveSource = record.source === 'live' || record.source === 'live_candle';
+
     // Treat the bar as closed if it is not from a live source AND either:
     //   - it explicitly declares `closed === true`, OR
     //   - it has no explicit closed flag (`null`) and is NOT the final bar in the array.

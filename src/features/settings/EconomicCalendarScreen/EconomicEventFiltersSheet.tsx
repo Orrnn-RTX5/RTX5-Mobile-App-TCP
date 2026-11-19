@@ -64,14 +64,17 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
     () => makeEconomicCalendarStyles(T, isDark),
     [T, isDark],
   );
+
   const darkApplyGradientColors = React.useMemo(
     () => [T.accent, T.trading.buy.active] as const,
     [T.accent, T.trading.buy.active],
   );
+
   const { t } = useTranslation();
   const [draftImpacts, setDraftImpacts] = useState<Set<ImpactLevel>>(
     () => new Set(selectedImpacts),
   );
+
   const visibleRef = useRef(false);
   const closingRef = useRef(false);
   const hostRef = useRef<View>(null);
@@ -96,6 +99,7 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
       pointerEvents: 'none', accessibilityElementsHidden: true,
       importantForAccessibility: 'no-hide-descendants', style: { opacity: 0 },
     });
+
     translateY.setValue(sheetHeightRef.current);
     backdropOpacity.setValue(0);
     setVisible(false);
@@ -113,10 +117,12 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
       translateY.setValue(sheetHeightRef.current);
       backdropOpacity.setValue(0);
     }
+
     visibleRef.current = true;
     openedAtRef.current = Date.now();
     setDraftImpacts(new Set(selectedImpactsRef.current));
     setVisible(true);
+
     // Install the parked pose before revealing the measured native host.
     // Motion starts in this tap's JS turn, without waiting for a React effect.
     if (reduceMotionRef.current) {
@@ -131,8 +137,10 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
           toValue: 1, duration: 150, easing: Easing.out(Easing.cubic), useNativeDriver: true,
         }),
       ]);
+
       motionRef.current.start();
     }
+
     hostRef.current?.setNativeProps({
       pointerEvents: 'box-none', accessibilityElementsHidden: false,
       importantForAccessibility: 'auto', style: { opacity: 1 },
@@ -145,12 +153,14 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
     closingRef.current = true;
     const generation = ++motionGenerationRef.current;
     motionRef.current?.stop();
+
     // Consume touches during exit; none of the outgoing controls can submit twice.
     hostRef.current?.setNativeProps({ pointerEvents: 'box-only', accessibilityElementsHidden: true });
     if (reduceMotionRef.current) {
       hideNow();
       return true;
     }
+
     motionRef.current = Animated.parallel([
       Animated.timing(translateY, {
         toValue: sheetHeightRef.current, duration: 140, easing: Easing.in(Easing.cubic), useNativeDriver: true,
@@ -159,9 +169,11 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
         toValue: 0, duration: 120, easing: Easing.out(Easing.cubic), useNativeDriver: true,
       }),
     ]);
+
     motionRef.current.start(({ finished }) => {
       if (finished && generation === motionGenerationRef.current) hideNow();
     });
+
     return true;
   }, [backdropOpacity, hideNow, translateY]);
 
@@ -195,13 +207,16 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
       translateY.setValue(0);
       backdropOpacity.setValue(1);
     };
+
     void AccessibilityInfo.isReduceMotionEnabled().then((enabled) => {
       if (!preferenceChanged) updateReducedMotion(enabled);
     }).catch(() => undefined);
+
     const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', (enabled) => {
       preferenceChanged = true;
       updateReducedMotion(enabled);
     });
+
     return () => { active = false; subscription.remove(); };
   }, [backdropOpacity, hideNow, translateY]);
 
@@ -218,8 +233,10 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
       if (closingRef.current) return true;
       if (!visibleRef.current) return false;
       dismiss();
+
       return true;
     });
+
     return () => subscription.remove();
   }, [dismiss]);
 
@@ -229,6 +246,7 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
       const next = new Set(current);
       if (next.has(impact)) next.delete(impact);
       else next.add(impact);
+
       return next;
     });
   }, []);
@@ -296,6 +314,7 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
               {IMPACT_FILTERS.map((impact) => {
                 const config = IMPACT_CONFIG[impact];
                 const isActive = draftImpacts.has(impact);
+
                 return (
                   <FastPressable
                     key={impact}

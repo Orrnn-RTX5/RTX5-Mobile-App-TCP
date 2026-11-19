@@ -91,6 +91,7 @@ test('rejects missing init identity or a stale visual shell', () => {
     ),
     false,
   );
+
   // Case 2: an old style signature with no selection number.
   assert.equal(
     shouldAcceptChartReady(
@@ -104,6 +105,7 @@ test('rejects missing init identity or a stale visual shell', () => {
     ),
     false,
   );
+
   // Case 3: the answer is for a different chart look.
   assert.equal(
     shouldAcceptChartReady(
@@ -131,6 +133,7 @@ test('rejects an acknowledgement that no longer owns the latest dispatched conte
         dataContextSig: 'XAUUSD-M1',
       },
       CURRENT_XAUUSD_M1,
+
       // The last request sent was for BTCUSD.
       {
         configSig: 'candles-grid-dark',
@@ -159,6 +162,7 @@ test('rejects a delayed A1 acknowledgement after a rapid A to B to A2 switch', (
     ),
     false,
   );
+
   // Case 2: the answer matches the screen, but the last request sent has selection 3.
   assert.equal(
     shouldAcceptChartReady(
@@ -185,11 +189,13 @@ test('accepts only the latest data-paint token for the selected XAUUSD context',
     paintToken: 'XAUUSD-M1:8',
     dataContextSig: 'XAUUSD-M1',
   };
+
   // The newest token is accepted.
   assert.equal(
     shouldAcceptChartDataPaint(pending, pending, 'XAUUSD-M1'),
     true,
   );
+
   // An older token for the same symbol is rejected.
   assert.equal(
     shouldAcceptChartDataPaint(
@@ -202,6 +208,7 @@ test('accepts only the latest data-paint token for the selected XAUUSD context',
     ),
     false,
   );
+
   // A token for another symbol is rejected.
   assert.equal(
     shouldAcceptChartDataPaint(

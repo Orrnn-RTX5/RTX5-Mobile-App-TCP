@@ -27,6 +27,7 @@ function mountWheel() {
   const compiled = ts.transpileModule(readFileSync('src/features/trade/PriceScrollWheel.tsx', 'utf8'), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React },
   }).outputText;
+
   const slots: any[] = [];
   let cursor = 0;
   let dirty = false;
@@ -39,6 +40,7 @@ function mountWheel() {
   const props = { value: 100, step: 0.25, decimals: 2, label: 'Price',
     onChange: (value: number) => { changes.push(value); props.value = value; },
     onScrollStart: () => { starts++; } };
+
   const react = {
     createElement: (type: string, props: any, ...children: unknown[]) => {
       if (type === 'ScrollView' && props.ref) props.ref.current = { scrollTo: (options: { y: number }) => resets.push(options.y) };
@@ -56,6 +58,7 @@ function mountWheel() {
       slots[index] = dependencies;
     },
   };
+
   const exports = {} as { PriceScrollWheel: (props: any) => any };
   runInNewContext(compiled, { exports,
     setTimeout: (callback: () => void) => { timers.set(++timerId, callback); return timerId; },
@@ -67,6 +70,7 @@ function mountWheel() {
       assert.fail(`Unexpected dependency ${name}`);
     },
   });
+
   return { props, changes, resets, starts: () => starts, timerCount: () => timers.size,
     settle: () => { const pending = [...timers.values()]; timers.clear(); pending.forEach(callback => callback()); },
     render: () => {
@@ -77,6 +81,7 @@ function mountWheel() {
         cursor = 0; dirty = false; tree = exports.PriceScrollWheel(props);
         effects.splice(0).forEach(effect => effect());
       } while (dirty);
+
       return { root: tree.props, scroll: tree.children.find((child: any) => child?.type === 'ScrollView').props };
     } };
 }

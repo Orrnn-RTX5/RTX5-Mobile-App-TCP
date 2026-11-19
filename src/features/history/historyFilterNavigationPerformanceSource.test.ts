@@ -28,7 +28,9 @@ test('History clock opens its retained filter host on touch-down (chart-options 
   const controllerSource = readSource(
     'src/features/history/historyFilterHostController.ts',
   );
+
   const rootSource = readSource('app/_layout.tsx');
+
   // Find the clock button in the History source and take the text around it.
   const clockStart = source.indexOf('latencyLabel="history.range.open"');
   const clockSource = source.slice(
@@ -37,12 +39,14 @@ test('History clock opens its retained filter host on touch-down (chart-options 
   );
 
   assert.notEqual(clockStart, -1);
+
   // Opening the filter goes through the timed fast action and shows the host layer, and does not
   // push a new page.
   assert.match(
     source,
     /const openHistoryFilter = useCallback\(\(\) => \{[\s\S]*runImmediateAction\('history\.filter\.open'[\s\S]*showHistoryFilterHost\(\);/,
   );
+
   assert.doesNotMatch(
     source.slice(
       source.indexOf('const openHistoryFilter'),
@@ -50,17 +54,20 @@ test('History clock opens its retained filter host on touch-down (chart-options 
     ),
     /router\.push\(['"]\/history\/filter['"]\)/,
   );
+
   // The clock button opens the filter and reacts on the very first touch with no delay.
   assert.match(clockSource, /onPress=\{openHistoryFilter\}/);
   assert.match(clockSource, /activateOnPressIn/);
   assert.match(clockSource, /activateOnTouchStart/);
   assert.match(clockSource, /unstable_pressDelay=\{0\}/);
+
   // The host builds the filter screen in hosted mode, changes the native view directly, the
   // controller shows it at once, and the root layout includes the host.
   assert.match(
     hostSource,
     /HistoryFilterScreen[\s\S]*hosted[\s\S]*onHostedBack=\{closeHost\}/,
   );
+
   assert.match(hostSource, /setNativeProps/);
   assert.match(controllerSource, /export function showHistoryFilterHost/);
   assert.match(controllerSource, /visualApplier\?\.\(true\)/);
@@ -80,14 +87,17 @@ test('History filter backs on touch-down via hosted hide (no stack pop lag)', ()
     rootSource,
     /const historyFilterScreenOptions = \{[\s\S]*headerShown: false,[\s\S]*animation: 'none',[\s\S]*presentation: 'containedTransparentModal',[\s\S]*gestureEnabled: false,[\s\S]*contentStyle: \{ backgroundColor: T\.bg \},[\s\S]*\} as const;/,
   );
+
   assert.match(
     rootSource,
     /name='history\/filter' options=\{historyFilterScreenOptions\}/,
   );
+
   assert.match(
     filterSource,
     /onPress=\{handleBack\}[\s\S]*activateOnPressIn[\s\S]*activateOnTouchStart[\s\S]*unstable_pressDelay=\{0\}[\s\S]*latencyLabel="history\.filter\.back"/,
   );
+
   assert.match(
     filterSource,
     /const handleBack = useCallback\(\(\) => \{[\s\S]*if \(hosted && onHostedBack\) \{[\s\S]*onHostedBack\(\);/,
@@ -106,12 +116,14 @@ test('History filter keeps accessible selections and prevents future dates', () 
     filterSource,
     /accessibilityRole="radio"[\s\S]*accessibilityState=\{\{ checked: selected \}\}/,
   );
+
   assert.match(filterSource, /const isFuture = key > today/);
   assert.match(filterSource, /disabled=\{isFuture\}/);
   assert.match(
     filterSource,
     /accessibilityState=\{\{\s*disabled: isFuture,\s*selected,\s*\}\}/,
   );
+
   assert.match(filterSource, /disabled=\{!canNavigateNextMonth\}/);
   assert.match(filterSource, /disabled=\{!customSelectionReady\}/);
   assert.match(filterSource, /onPress=\{applyCustomRange\}/);

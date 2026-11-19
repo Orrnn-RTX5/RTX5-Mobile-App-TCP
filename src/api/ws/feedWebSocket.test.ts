@@ -26,6 +26,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
+
 // The helper under test and the headers it sends on a phone.
 import { createFeedWebSocket, FEED_SOCKET_HEADERS } from './feedWebSocket.ts';
 
@@ -48,12 +49,14 @@ test('native feed sockets override the automatic Origin with an empty one', () =
   // React Native adds `Origin: https://<host>` unless an origin header is
   // supplied; Orrnn's /ws/feed answers that with 403 origin_not_allowlisted.
   const captured: Captured[] = [];
+
   // Open one fake socket on android and one on ios.
   createFeedWebSocket('wss://service.orrnn.com/ws/feed', 'android', fakeWebSocket(captured));
   createFeedWebSocket('wss://trivanta.orrnn.com/ws/feed', 'ios', fakeWebSocket(captured));
 
   // The shared headers hold one empty origin.
   assert.deepEqual(FEED_SOCKET_HEADERS, { origin: '' });
+
   // Both calls got no sub-protocol (null) and the empty origin header.
   for (const call of captured) {
     assert.equal(call.protocols, null);
@@ -65,6 +68,7 @@ test('native feed sockets override the automatic Origin with an empty one', () =
 test('web feed sockets keep the browser-controlled Origin', () => {
   const captured: Captured[] = [];
   createFeedWebSocket('wss://service.orrnn.com/ws/feed', 'web', fakeWebSocket(captured));
+
   // Exactly one call, with the address and nothing else.
   assert.deepEqual(captured, [{
     url: 'wss://service.orrnn.com/ws/feed',
@@ -83,8 +87,10 @@ test('both quote feed transports open their sockets through the Origin-safe fact
   ]) {
     // Read the file as plain text.
     const source = readFileSync(resolve(process.cwd(), path), 'utf8');
+
     // It must call the safe helper with the address and the platform name...
     assert.match(source, /createFeedWebSocket\((?:socketUrl|url), Platform\.OS\)/, path);
+
     // ...and must never build a plain socket itself.
     assert.doesNotMatch(source, /new WebSocket\(/, path);
   }

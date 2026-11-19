@@ -58,27 +58,37 @@
 
 // Import React and core hooks for state, lifecycle, memoized callbacks, and external store sync
 import React, { useEffect, useCallback, useSyncExternalStore } from 'react';
+
 // Import Zustand's shallow equality selector helper so multi-symbol selectors only re-render when their slice changes
 import { useShallow } from 'zustand/shallow';
 
 // Import the authenticated HTTP client used by bounded REST quote snapshot repair
 import { apiClient } from '../api/apiClient';
+
 // Import the global account/event WebSocket service
 import { wsService } from '../api/ws/socket';
+
 // Import the dedicated market quotes WebSocket service
 import { quotesWsService } from '../api/ws/quotesSocket';
+
 // Import the public demo market WebSocket service used before login when browsing ORRNN Demo
 import { orrnnDemoPublicMarketSocket } from '../api/ws/orrnnDemoPublicMarketSocket';
+
 // Import the normalized quote tick event type emitted by WebSocket and REST normalizers
 import type { QuoteTickEvent } from '../api/ws/quoteTickNormalizer';
+
 // Import the timestamp normalizer that converts seconds/milliseconds/ISO strings into epoch ms
 import { normalizeQuoteTickTimestampToMs } from '../api/ws/quoteTimestamp';
+
 // Import the global Zustand trading state store (holds shared quotes and account state)
 import { useTradingState } from '../state/tradingState';
+
 // Import user preferences store (tracks login state and selected broker ID)
 import { useUserPreferences } from '../state/userPreferences';
+
 // Import public broker context accessors for unauthenticated public demo market mode
 import { getPublicBrokerContext, subscribePublicBrokerContext } from '../state/publicBrokerContext';
+
 // Import active broker session capture and provenance validators to prevent cross-account quote leaks
 import {
   captureActiveBrokerSession,
@@ -88,63 +98,85 @@ import {
   isActiveBrokerSessionProvenanceCurrent,
   type ActiveBrokerSessionProvenance,
 } from '../state/activeBrokerSession';
+
 // Import diagnostic redaction helper so sensitive tokens/URLs are scrubbed from dev logs
 import { redactDiagnosticValue } from '../utils/securityRedaction';
+
 // Import the domain QuoteItem shape consumed by UI components
 import type { QuoteItem } from '../domain/tradingModels';
+
 // Import symbol normalizer (trims and uppercases symbol names)
 import { normalizeSymbol } from '../domain/symbols';
+
 // Import helper that detects whether Bid or Ask changed between two snapshots
 import { hasQuotePriceChange } from '../utils/quotePriceChange';
+
 // Import spread calculator and display digits resolver
 import { calculateQuoteSpreadPoints, resolveQuoteDisplayDigits } from '../utils/quoteSpread';
+
 // Import helper that preserves valid backend volume when a tick omits volume
 import { resolveBackendQuoteVolume } from '../utils/quoteVolume';
+
 // Import helper that converts a raw REST `/quotes` item into a normalized QuoteTickEvent
 import { buildRestQuoteTickEvent } from './restQuoteTick';
+
 // Import hooks that read the active authenticated broker session and its credential scope key
 import {
   useActiveBrokerCredentialScopeKey,
   useActiveBrokerQuerySession,
 } from './authenticatedQueryScope';
+
 // Import provenance guard that executes a quote state commit only if the broker session is still current
 import { commitQuoteSnapshotIfSessionCurrent } from './quoteCommitProvenance';
+
 // Import the maximum age (ms) before a quote is considered stale
 import { MARKET_QUOTE_STALE_AFTER_MS } from '../market/quotePolicy';
+
 // Import predicate that checks whether the app is currently browsing the unauthenticated ORRNN public demo market
 import { isOrrnnDemoPublicMarketSelection } from '../api/orrnnDemoPublicMarket';
+
 // Import context-bound symbol guard that blocks mismatched symbol snapshots from leaking across renders
 import { resolveContextBoundLiveSymbolQuote } from './liveSymbolQuoteContext';
+
 // Import the per-frame multi-symbol batch accumulator used by `useLiveSymbolQuotes`
 import { SymbolQuoteBatch } from './symbolQuoteBatch';
+
 // Import visual-frame scheduler (`requestAnimationFrame` + post-paint scheduling) for smooth 60fps UI updates
 import { scheduleAfterVisualFrame } from '../utils/afterVisualFrame';
 import { getMarketOrderBurstRemainingMs, isMarketOrderBurstActive } from '../api/orders/marketOrderInFlight';
 
 // Maximum age in milliseconds for a quote snapshot to be considered fresh
 const LIVE_QUOTE_STALE_MS = MARKET_QUOTE_STALE_AFTER_MS;
+
 // Default minimum interval (~1 frame at 60fps) between React state commits for a live symbol quote
 const LIVE_SYMBOL_QUOTE_COMMIT_INTERVAL_MS = 16;
+
 // Suppresses REST fallback snapshot commits if a real WebSocket tick arrived within the last 2,000ms
 const LIVE_SYMBOL_REST_DIRECT_TICK_SUPPRESS_MS = 2_000;
+
 // Closed markets can be silent on websocket by design. Retry only a few times
 // so a transient 409/503 from the exact quote snapshot cannot permanently hide
 // the retained Bid line, while still avoiding a background polling loop.
 const LIVE_SYMBOL_REST_RETRY_DELAYS_MS = [0, 750, 2_000, 4_000] as const;
+
 // Shared frozen empty map returned when a multi-symbol quote hook is inactive or has no symbols
 const EMPTY_LIVE_QUOTES: Record<string, any> = Object.freeze({});
 
 // Callback signature for per-symbol tick listeners (used by both WS and REST fallback)
 type LiveSymbolQuoteListener = (tick: QuoteTickEvent) => void;
+
 // Callback returning the timestamp (ms) of the latest direct WebSocket tick observed by a listener
 type LiveSymbolDirectTickAnchor = () => number;
 
 // Tracks how many nested callers have currently paused live symbol quote notifications (e.g. sidebar animation)
 let liveSymbolNotificationPauseDepth = 0;
+
 // Buffers only the most recent QuoteTickEvent per listener while notifications are paused
 const pendingLiveSymbolTicks = new Map<LiveSymbolQuoteListener, QuoteTickEvent>();
+
 // Tracks active auto-release timeout handles for `pauseLiveSymbolQuoteNotifications`
 const liveSymbolPauseTimers = new Set<ReturnType<typeof setTimeout>>();
+
 // Monotonic generation counter incremented on session reset to invalidate in-flight REST fallback requests
 let liveQuoteRuntimeGeneration = 0;
 
@@ -155,6 +187,7 @@ const deliverLiveSymbolTick = (listener: LiveSymbolQuoteListener, tick: QuoteTic
     pendingLiveSymbolTicks.set(listener, tick);
     return;
   }
+
   try {
     // Invoke the listener synchronously when notifications are not paused
     listener(tick);
@@ -170,9 +203,11 @@ const flushPausedLiveSymbolTicks = (): void => {
   if (liveSymbolNotificationPauseDepth > 0 || pendingLiveSymbolTicks.size === 0) {
     return;
   }
+
   // Snapshot and clear the map before delivering so re-entrant pauses behave predictably
   const pending = Array.from(pendingLiveSymbolTicks.entries());
   pendingLiveSymbolTicks.clear();
+
   // Deliver the latest buffered tick to each waiting listener
   pending.forEach(([listener, tick]) => deliverLiveSymbolTick(listener, tick));
 };
@@ -185,28 +220,35 @@ const flushPausedLiveSymbolTicks = (): void => {
 export const pauseLiveSymbolQuoteNotifications = (durationMs = 2_500): (() => void) => {
   // Increment the active pause depth counter
   liveSymbolNotificationPauseDepth += 1;
+
   // Ensure the returned release callback is idempotent
   let released = false;
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
+
   // Release callback that decrements pause depth and flushes buffered ticks when depth reaches 0
   const release = () => {
     if (released) {
       return;
     }
+
     released = true;
+
     // Clear the safety auto-release timer if it is still pending
     if (timeoutId) {
       clearTimeout(timeoutId);
       liveSymbolPauseTimers.delete(timeoutId);
       timeoutId = null;
     }
+
     // Decrement depth (clamped at 0) and flush buffered ticks if all pauses have ended
     liveSymbolNotificationPauseDepth = Math.max(0, liveSymbolNotificationPauseDepth - 1);
     flushPausedLiveSymbolTicks();
   };
+
   // Schedule an automatic safety release after `durationMs` so a missed gesture callback never freezes quotes
   timeoutId = setTimeout(release, Math.max(0, durationMs));
   liveSymbolPauseTimers.add(timeoutId);
+
   return release;
 };
 
@@ -214,16 +256,22 @@ export const pauseLiveSymbolQuoteNotifications = (durationMs = 2_500): (() => vo
 type RestQuoteFallbackEntry = {
   // Normalized symbol name (e.g., "EURUSD")
   symbol: string;
+
   // Active component listeners waiting for a fallback snapshot for this symbol
   listeners: Set<LiveSymbolQuoteListener>;
+
   // Functions returning the last direct WebSocket tick timestamp for each listener
   directTickAnchors: Map<LiveSymbolQuoteListener, LiveSymbolDirectTickAnchor>;
+
   // Number of REST snapshot attempts made in the current bounded cycle
   attemptCount: number;
+
   // True once the bounded retry cycle has either resolved or exhausted all retry delays
   completed: boolean;
+
   // True while an HTTP request for this symbol's quote snapshot is currently in flight
   inFlight: boolean;
+
   // Active timeout handle for the next scheduled retry attempt, or null
   retryTimer: ReturnType<typeof setTimeout> | null;
 };
@@ -300,12 +348,15 @@ const asQuoteSnapshotArray = (payload: unknown): unknown[] => {
     if (Array.isArray(record.data)) {
       return record.data;
     }
+
     if (Array.isArray(record.items)) {
       return record.items;
     }
+
     if (Array.isArray(record.quotes)) {
       return record.quotes;
     }
+
     return [record];
   }
 
@@ -367,6 +418,7 @@ const fetchRestQuoteSnapshotForEntry = async (
   // Mark the entry as in-flight and increment the bounded attempt counter
   entry.inFlight = true;
   entry.attemptCount += 1;
+
   // Capture the current runtime generation to detect account/session resets while awaiting network I/O
   const requestGeneration = liveQuoteRuntimeGeneration;
   try {
@@ -375,6 +427,7 @@ const fetchRestQuoteSnapshotForEntry = async (
     if (!sessionCapture) {
       return 'stop';
     }
+
     // Capture the session owner stamp so we can verify the same account is still active when the response arrives
     const owner = captureActiveBrokerSessionOwnerStamp();
     if (!owner) {
@@ -398,6 +451,7 @@ const fetchRestQuoteSnapshotForEntry = async (
       if (!tick) {
         continue;
       }
+
       if (!requestedSymbol || normalizeSymbol(tick.symbol) === requestedSymbol) {
         selectedTick = tick;
         break;
@@ -417,6 +471,7 @@ const fetchRestQuoteSnapshotForEntry = async (
     ) {
       return 'stop';
     }
+
     // Do not overwrite a real WebSocket tick that arrived while the REST request was in flight
     if (hasRecentDirectSymbolTick(entry) || hasObservedDirectSymbolTick(entry)) {
       return 'resolved';
@@ -425,6 +480,7 @@ const fetchRestQuoteSnapshotForEntry = async (
     // Publish the repaired REST quote snapshot to the shared store and notify all symbol listeners
     publishQuoteTickToSharedStores(selectedTick);
     entry.listeners.forEach((listener) => listener(selectedTick));
+
     return 'resolved';
   } catch (error) {
     // Expected when offline; the caller retries.
@@ -434,6 +490,7 @@ const fetchRestQuoteSnapshotForEntry = async (
         redactDiagnosticValue(error),
       );
     }
+
     return 'retry';
   } finally {
     // Always clear the in-flight flag when the attempt finishes
@@ -466,6 +523,7 @@ const scheduleRestQuoteSnapshotFallback = (entry: RestQuoteFallbackEntry): void 
   const requestGeneration = liveQuoteRuntimeGeneration;
   entry.retryTimer = setTimeout(() => {
     entry.retryTimer = null;
+
     // Verify the entry is still valid and still needs a fallback when the timer fires
     if (
       requestGeneration !== liveQuoteRuntimeGeneration ||
@@ -483,6 +541,7 @@ const scheduleRestQuoteSnapshotFallback = (entry: RestQuoteFallbackEntry): void 
         entry.completed = true;
         return;
       }
+
       scheduleRestQuoteSnapshotFallback(entry);
     });
   }, delayMs);
@@ -511,6 +570,7 @@ const subscribeLiveSymbolRestQuoteFallback = (
       inFlight: false,
       retryTimer: null,
     };
+
     restQuoteFallbackEntries.set(normalizedSymbol, entry);
   }
 
@@ -525,6 +585,7 @@ const subscribeLiveSymbolRestQuoteFallback = (
     entry.attemptCount = 0;
     entry.completed = false;
   }
+
   // Kick off the bounded fallback schedule if not already running
   scheduleRestQuoteSnapshotFallback(entry);
 
@@ -534,15 +595,18 @@ const subscribeLiveSymbolRestQuoteFallback = (
     if (!activeEntry) {
       return;
     }
+
     activeEntry.listeners.delete(listener);
     activeEntry.directTickAnchors.delete(listener);
     if (activeEntry.listeners.size > 0) {
       return;
     }
+
     if (activeEntry.retryTimer !== null) {
       clearTimeout(activeEntry.retryTimer);
       activeEntry.retryTimer = null;
     }
+
     restQuoteFallbackEntries.delete(normalizedSymbol);
   };
 };
@@ -551,21 +615,26 @@ const subscribeLiveSymbolRestQuoteFallback = (
 export const resetLiveSymbolQuoteRuntimeState = (): void => {
   // Bump generation counter so any in-flight REST fallback responses are ignored
   liveQuoteRuntimeGeneration += 1;
+
   // Clear all active notification pause timers and reset pause depth
   liveSymbolPauseTimers.forEach((timer) => clearTimeout(timer));
   liveSymbolPauseTimers.clear();
   liveSymbolNotificationPauseDepth = 0;
+
   // Discard any buffered ticks from the previous session
   pendingLiveSymbolTicks.clear();
+
   // Cancel all pending REST retry timers and clear listener sets
   restQuoteFallbackEntries.forEach((entry) => {
     if (entry.retryTimer !== null) {
       clearTimeout(entry.retryTimer);
       entry.retryTimer = null;
     }
+
     entry.listeners.clear();
     entry.directTickAnchors.clear();
   });
+
   restQuoteFallbackEntries.clear();
 };
 
@@ -606,25 +675,30 @@ export function useMarketData(symbols: string[] = [], active = true) {
   // Read authentication status and selected broker ID from user preferences
   const isLoggedIn = useUserPreferences((state) => state.isLoggedIn);
   const selectedBrokerId = useUserPreferences((state) => state.brokerId);
+
   // Subscribe to public broker context changes so unauthenticated demo selection updates reactively
   useSyncExternalStore(
     subscribePublicBrokerContext,
     getPublicBrokerContext,
     getPublicBrokerContext,
   );
+
   // Check whether the user is browsing the unauthenticated ORRNN public demo market
   const isPublicDemoMarket = isOrrnnDemoPublicMarketSelection({
     brokerId: selectedBrokerId,
     isLoggedIn,
   });
+
   // Subscriptions are active when the caller enables `active` AND we are either logged in or in public demo mode
   const isActive = active && (isLoggedIn || isPublicDemoMarket);
   const symbolsKey = JSON.stringify(symbols);
+
   // Deduplicate trimmed raw symbol names for transport subscription requests
   const transportSymbols = React.useMemo(
     () => Array.from(new Set(symbols.map((symbol) => symbol.trim()).filter(Boolean))),
     [symbolsKey],
   );
+
   // Deduplicate normalized symbol keys for reading from `useTradingState.getState().quotes`
   const normalizedSymbols = React.useMemo(
     () => Array.from(new Set(symbols.map((symbol) => normalizeSymbol(symbol)).filter(Boolean))),
@@ -644,26 +718,32 @@ export function useMarketData(symbols: string[] = [], active = true) {
       for (const sym of normalizedSymbols) {
         if (state.quotes[sym]) result[sym] = state.quotes[sym];
       }
+
       return result;
     },
+
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [isActive, stableKey],
   );
+
   // Subscribe to the slice of `useTradingState` using shallow equality comparison
   const liveQuotes = useTradingState(useShallow(selector));
 
   // Manage WebSocket transport subscriptions for the requested symbols
   useEffect(() => {
     if (!isActive || transportSymbols.length === 0) return;
+
     // In unauthenticated public demo mode, subscribe via the public demo market socket
     if (isPublicDemoMarket) {
       const unsubscribers = transportSymbols.map((symbol) =>
         orrnnDemoPublicMarketSocket.subscribeToSymbol(symbol, () => {}),
       );
+
       return () => {
         unsubscribers.forEach((unsubscribe) => unsubscribe());
       };
     }
+
     // In authenticated mode, connect the quotes WebSocket and subscribe to the symbol list
     quotesWsService.connect();
     quotesWsService.subscribe(transportSymbols);
@@ -675,15 +755,18 @@ export function useMarketData(symbols: string[] = [], active = true) {
 
   // Filter out stale quotes and key the returned dictionary by the caller's requested symbol names
   if (!isActive || symbols.length === 0) return liveQuotes;
+
   return symbols.reduce((acc, sym) => {
     const normalizedSymbol = normalizeSymbol(sym);
     const live = liveQuotes[sym] || liveQuotes[normalizedSymbol];
     if (live && !isFreshLiveQuote(live)) {
       return acc;
     }
+
     if (live) {
       acc[sym] = { ...live, symbol: normalizedSymbol };
     }
+
     return acc;
   }, {} as Record<string, any>);
 }
@@ -769,14 +852,17 @@ const mergeQuoteTickIntoSnapshot = (
   if (Date.now() - lastReceivedAt > LIVE_QUOTE_STALE_MS) {
     return undefined;
   }
+
   // Normalize feed timestamp and fall back to reception timestamp
   const feedTickAt = normalizeQuoteTickTimestampToMs(tick.feedTickAt ?? tick.timestamp);
   const lastTickAt = feedTickAt ?? lastReceivedAt;
+
   // Track when Bid or Ask actually moved so UI flash animations only fire on real price changes
   const priceChanged = hasQuotePriceChange(currentSnapshot, tick);
   const lastPriceChangedAt = priceChanged
     ? lastReceivedAt
     : currentSnapshot?.lastPriceChangedAt;
+
   // Preserve previous backend volume if the incoming tick omitted volume
   const volume = resolveBackendQuoteVolume({ incoming: tick.volume, previous: currentSnapshot });
 
@@ -785,6 +871,7 @@ const mergeQuoteTickIntoSnapshot = (
     typeof tick.digits === 'number' && Number.isFinite(tick.digits)
       ? tick.digits
       : undefined;
+
   const digits = resolveQuoteDisplayDigits(
     normalizedSymbol,
     tick.bid,
@@ -832,8 +919,10 @@ function useOrrnnDemoPublicLiveSymbolQuote(
     getPublicBrokerContext,
     getPublicBrokerContext,
   );
+
   const normalizedSymbol = React.useMemo(() => normalizeSymbol(symbol), [symbol]);
   const safeCommitIntervalMs = Math.max(0, Math.floor(commitIntervalMs));
+
   // Build a context key binding active state and normalized symbol to prevent stale symbol leaks on prop change
   const quoteContextKey = `${active ? 'active' : 'inactive'}:${normalizedSymbol}`;
   const [quote, setQuote] = React.useState<Partial<QuoteItem> | undefined>();
@@ -854,6 +943,7 @@ function useOrrnnDemoPublicLiveSymbolQuote(
       symbol,
       useTradingState.getState().quotes[normalizedSymbol],
     );
+
     quoteRef.current = seed;
     setQuote(seed);
 
@@ -865,16 +955,19 @@ function useOrrnnDemoPublicLiveSymbolQuote(
         areQuoteSnapshotsEqual(current, next) ? current : next,
       );
     };
+
     // Coalesces rapid ticks according to `safeCommitIntervalMs`
     const scheduleCommit = () => {
       if (safeCommitIntervalMs === 0) {
         commit();
         return;
       }
+
       if (!commitTimerRef.current) {
         commitTimerRef.current = setTimeout(commit, safeCommitIntervalMs);
       }
     };
+
     // Subscribe to the public demo market socket for this symbol
     const unsubscribe = orrnnDemoPublicMarketSocket.subscribeToSymbol(
       normalizedSymbol,
@@ -882,11 +975,13 @@ function useOrrnnDemoPublicLiveSymbolQuote(
         if (normalizeSymbol(tick.symbol) !== normalizedSymbol) {
           return;
         }
+
         quoteRef.current = mergeQuoteTickIntoSnapshot(
           symbol,
           quoteRef.current,
           { ...tick, transport: 'websocket' },
         );
+
         scheduleCommit();
       },
     );
@@ -897,6 +992,7 @@ function useOrrnnDemoPublicLiveSymbolQuote(
         clearTimeout(commitTimerRef.current);
         commitTimerRef.current = null;
       }
+
       quoteRef.current = undefined;
     };
   }, [active, normalizedSymbol, quoteContextKey, safeCommitIntervalMs, symbol]);
@@ -918,20 +1014,24 @@ export function useLiveSymbolQuote(
     brokerId: selectedBrokerId,
     isLoggedIn,
   });
+
   // Delegate to the public demo hook when browsing the unauthenticated demo market
   const publicDemoQuote = useOrrnnDemoPublicLiveSymbolQuote(
     symbol,
     isPublicDemoActive,
     commitIntervalMs,
   );
+
   // Read the active authenticated broker session and its credential scope key
   const activeSession = useActiveBrokerQuerySession();
   const credentialScopeKey = useActiveBrokerCredentialScopeKey();
   const isActive = active && isLoggedIn && Boolean(activeSession);
   const safeCommitIntervalMs = Math.max(0, Math.floor(commitIntervalMs));
   const normalizedSymbol = React.useMemo(() => normalizeSymbol(symbol), [symbol]);
+
   // Synchronous context key binding active status, credential scope, and symbol to prevent cross-account/cross-symbol bleed
   const liveQuoteContextKey = `${isActive ? 'active' : 'inactive'}:${credentialScopeKey}:${normalizedSymbol}`;
+
   // Seed initial state from `useTradingState` when a fresh quote is already cached for this symbol
   const seedQuote = React.useMemo(
     () =>
@@ -943,9 +1043,11 @@ export function useLiveSymbolQuote(
         : undefined,
     [credentialScopeKey, isActive, normalizedSymbol, symbol],
   );
+
   const [liveQuote, setLiveQuote] = React.useState<Partial<QuoteItem> | undefined>(seedQuote);
   const [liveQuoteOwnerContextKey, setLiveQuoteOwnerContextKey] = React.useState(liveQuoteContextKey);
   const liveQuoteRef = React.useRef<Partial<QuoteItem> | undefined>(seedQuote);
+
   // Tracks the last timestamp a direct WebSocket tick arrived so REST fallback knows when to yield
   const directQuoteTickAtRef = React.useRef(0);
   const quoteCommitCancelRef = React.useRef<(() => void) | null>(null);
@@ -960,6 +1062,7 @@ export function useLiveSymbolQuote(
       clearTimeout(quoteCommitTimerRef.current);
       quoteCommitTimerRef.current = null;
     }
+
     scheduledCommitProvenanceRef.current = null;
   }, []);
 
@@ -968,6 +1071,7 @@ export function useLiveSymbolQuote(
     if (quoteCommitCancelRef.current !== null || quoteCommitTimerRef.current) {
       return;
     }
+
     scheduledCommitProvenanceRef.current = provenance;
 
     const commit = () => {
@@ -976,11 +1080,13 @@ export function useLiveSymbolQuote(
         clearTimeout(quoteCommitTimerRef.current);
         quoteCommitTimerRef.current = null;
       }
+
       if (typeof isMarketOrderBurstActive === 'function' && isMarketOrderBurstActive()) {
         quoteCommitTimerRef.current = setTimeout(commit, Math.max(40, getMarketOrderBurstRemainingMs() + 16));
         (quoteCommitTimerRef.current as { unref?: () => void }).unref?.();
         return;
       }
+
       const scheduledProvenance = scheduledCommitProvenanceRef.current;
       scheduledCommitProvenanceRef.current = null;
 
@@ -993,6 +1099,7 @@ export function useLiveSymbolQuote(
             commitQuoteSnapshotIfSessionCurrent(scheduledProvenance, () => {
               guardedSnapshot = areQuoteSnapshotsEqual(current, nextSnapshot) ? current : nextSnapshot;
             });
+
             return guardedSnapshot;
           });
         });
@@ -1027,16 +1134,19 @@ export function useLiveSymbolQuote(
       setLiveQuote(undefined);
       return;
     }
+
     const seedProvenance = getActiveBrokerSessionProvenance(activeSession);
     if (!isActiveBrokerSessionProvenanceCurrent(seedProvenance)) {
       return;
     }
+
     liveQuoteRef.current = seedQuote;
     setLiveQuote((current) => {
       let guardedSnapshot = current;
       commitQuoteSnapshotIfSessionCurrent(seedProvenance, () => {
         guardedSnapshot = areQuoteSnapshotsEqual(current, seedQuote) ? current : seedQuote;
       });
+
       return guardedSnapshot;
     });
   }, [activeSession, credentialScopeKey, liveQuoteContextKey, seedQuote]);
@@ -1048,8 +1158,10 @@ export function useLiveSymbolQuote(
       liveQuoteRef.current = undefined;
       directQuoteTickAtRef.current = 0;
       setLiveQuote(undefined);
+
       return;
     }
+
     const effectProvenance = getActiveBrokerSessionProvenance(activeSession);
     if (!isActiveBrokerSessionProvenanceCurrent(effectProvenance)) {
       return;
@@ -1072,7 +1184,9 @@ export function useLiveSymbolQuote(
       directQuoteTickAtRef.current = Date.now();
       applyQuoteTick({ ...tick, transport: 'websocket' });
     };
+
     const restListener: LiveSymbolQuoteListener = applyQuoteTick;
+
     // Wrap both listeners in `deliverLiveSymbolTick` so sidebar/sheet gesture pauses buffer ticks cleanly
     const guardedWsListener: LiveSymbolQuoteListener = (tick) => deliverLiveSymbolTick(wsListener, tick);
     const guardedRestListener: LiveSymbolQuoteListener = (tick) => deliverLiveSymbolTick(restListener, tick);
@@ -1106,6 +1220,7 @@ export function useLiveSymbolQuote(
   if (isPublicDemoActive) {
     return resolveContextBoundLiveSymbolQuote(symbol, publicDemoQuote);
   }
+
   return liveQuoteOwnerContextKey === liveQuoteContextKey
     ? resolveContextBoundLiveSymbolQuote(symbol, liveQuote)
     : undefined;
@@ -1132,13 +1247,16 @@ export function useLiveSymbolQuotes(
   const isActive = active && isLoggedIn && Boolean(activeSession);
   const safeCommitIntervalMs = Math.max(0, Math.floor(commitIntervalMs));
   const symbolsKey = JSON.stringify(symbols);
+
   // Key the result map by the ORIGINAL position symbol, because consumers look
   // up quotes via `quotesBySymbol[position.symbol]` (see sumLivePositionPnl).
   const requestedSymbols = React.useMemo(
     () => Array.from(new Set(symbols.map((sym) => sym?.trim?.() || sym).filter(Boolean))),
+
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [symbolsKey],
   );
+
   const stableKey = JSON.stringify(requestedSymbols);
 
   // Builds the initial quote map from `useTradingState` for all requested symbols that have fresh data
@@ -1146,6 +1264,7 @@ export function useLiveSymbolQuotes(
     if (!isActive || requestedSymbols.length === 0) {
       return EMPTY_LIVE_QUOTES;
     }
+
     const storeQuotes = useTradingState.getState().quotes;
     const seed: Record<string, Partial<QuoteItem>> = {};
     for (const sym of requestedSymbols) {
@@ -1155,11 +1274,14 @@ export function useLiveSymbolQuotes(
         seed[sym] = snapshot;
       }
     }
+
     return seed;
+
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [credentialScopeKey, isActive, stableKey]);
 
   const liveQuotesRef = React.useRef<Record<string, Partial<QuoteItem>>>(EMPTY_LIVE_QUOTES);
+
   // Lazily instantiate `SymbolQuoteBatch` to stage dirty symbol updates between frames
   const quoteBatchRef = React.useRef<SymbolQuoteBatch<Partial<QuoteItem>> | null>(null);
   if (quoteBatchRef.current === null) quoteBatchRef.current = new SymbolQuoteBatch();
@@ -1170,6 +1292,7 @@ export function useLiveSymbolQuotes(
     liveQuotesRef.current = seed;
     return seed;
   });
+
   const commitCancelRef = React.useRef<(() => void) | null>(null);
   const commitTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const scheduledCommitProvenanceRef = React.useRef<ActiveBrokerSessionProvenance | null>(null);
@@ -1182,6 +1305,7 @@ export function useLiveSymbolQuotes(
       clearTimeout(commitTimerRef.current);
       commitTimerRef.current = null;
     }
+
     scheduledCommitProvenanceRef.current = null;
     quoteBatch.clear();
   }, [quoteBatch]);
@@ -1191,6 +1315,7 @@ export function useLiveSymbolQuotes(
     if (commitCancelRef.current !== null || commitTimerRef.current) {
       return;
     }
+
     scheduledCommitProvenanceRef.current = provenance;
     const commit = () => {
       commitCancelRef.current = null;
@@ -1200,6 +1325,7 @@ export function useLiveSymbolQuotes(
         (commitTimerRef.current as { unref?: () => void }).unref?.();
         return;
       }
+
       const scheduledProvenance = scheduledCommitProvenanceRef.current;
       scheduledCommitProvenanceRef.current = null;
       commitQuoteSnapshotIfSessionCurrent(scheduledProvenance, () => {
@@ -1210,14 +1336,17 @@ export function useLiveSymbolQuotes(
           commitQuoteSnapshotIfSessionCurrent(scheduledProvenance, () => {
             guardedSnapshots = nextSnapshots;
           });
+
           return guardedSnapshots;
         });
       });
     };
+
     if (safeCommitIntervalMs <= 16) {
       commitCancelRef.current = scheduleAfterVisualFrame(commit);
       return;
     }
+
     commitTimerRef.current = setTimeout(commit, safeCommitIntervalMs);
   }, [quoteBatch, safeCommitIntervalMs]);
 
@@ -1228,8 +1357,10 @@ export function useLiveSymbolQuotes(
       liveQuotesRef.current = EMPTY_LIVE_QUOTES;
       directQuoteTickAtBySymbolRef.current = {};
       setLiveQuotes(EMPTY_LIVE_QUOTES);
+
       return;
     }
+
     const effectProvenance = getActiveBrokerSessionProvenance(activeSession);
     if (!isActiveBrokerSessionProvenanceCurrent(effectProvenance)) {
       return;
@@ -1244,6 +1375,7 @@ export function useLiveSymbolQuotes(
       commitQuoteSnapshotIfSessionCurrent(effectProvenance, () => {
         guardedSnapshots = liveQuotesRef.current;
       });
+
       return guardedSnapshots;
     });
 
@@ -1253,12 +1385,14 @@ export function useLiveSymbolQuotes(
         if (normalizeSymbol(tick.symbol) !== normalizedSymbol) {
           return;
         }
+
         commitQuoteSnapshotIfSessionCurrent(effectProvenance, () => {
           const current = quoteBatch.get(requestedSymbol, liveQuotesRef.current);
           const merged = mergeQuoteTickIntoSnapshot(requestedSymbol, current, tick);
           if (!merged || areQuoteSnapshotsEqual(current, merged)) {
             return;
           }
+
           quoteBatch.set(requestedSymbol, merged);
           scheduleCommit(effectProvenance);
         });
@@ -1268,6 +1402,7 @@ export function useLiveSymbolQuotes(
         directQuoteTickAtBySymbolRef.current[requestedSymbol] = Date.now();
         applyQuoteTick({ ...tick, transport: 'websocket' });
       };
+
       const restListener: LiveSymbolQuoteListener = applyQuoteTick;
       const guardedWsListener: LiveSymbolQuoteListener = (tick) => deliverLiveSymbolTick(wsListener, tick);
       const guardedRestListener: LiveSymbolQuoteListener = (tick) => deliverLiveSymbolTick(restListener, tick);
@@ -1278,6 +1413,7 @@ export function useLiveSymbolQuotes(
         guardedRestListener,
         () => directQuoteTickAtBySymbolRef.current[requestedSymbol] ?? 0,
       );
+
       return () => {
         unsubscribeWs();
         unsubscribeRest();

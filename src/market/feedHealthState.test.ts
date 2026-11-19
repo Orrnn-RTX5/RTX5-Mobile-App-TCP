@@ -27,6 +27,7 @@
 
 // Strict assertion helpers from Node.js.
 import assert from 'node:assert/strict';
+
 // Node's built-in test runner.
 import test from 'node:test';
 
@@ -90,17 +91,20 @@ const tick = (
 // Test 1: Events from another broker or older epoch are ignored; brokerId comparison is case-insensitive.
 test('health is scoped to broker, account, and session epoch; broker id ignores case', () => {
   const active = bind();
+
   // Event for `'trivanta-markets'` is ignored while bound to `'Orrnn'`.
   const wrongBroker = reduceFeedHealth(active, {
     type: 'SERVER_STATUS',
     identity: identity('trivanta-markets'),
     health: serverStatus(1_000, 'down'),
   });
+
   // Event for `sessionEpoch: 0` is ignored while bound to `sessionEpoch: 1`.
   const oldEpoch = tick(active, 1_000, {}, identity('Orrnn', '200074', 0));
 
   assert.equal(wrongBroker, active);
   assert.equal(oldEpoch, active);
+
   // "Orrnn" from the session vs "orrnn" anywhere else is the same broker.
   assert.equal(tick(active, 1_000, {}, identity('orrnn')).lastLocalTickAt, 1_000);
 });
@@ -118,6 +122,7 @@ test('a fresh websocket tick alone makes the feed healthy (no health_policy need
 test('8 s of silence marks prices stale without any socket-level verdict', () => {
   assert.equal(FEED_LOCAL_TICK_STALE_AFTER_MS, 8_000);
   const healthy = tick(bind(), 10_000);
+
   // At 7,999 ms after the tick (`17_999`), the feed is still `'healthy'`.
   const stillFresh = reduceFeedHealth(healthy, { type: 'EVALUATE', identity: identity(), now: 17_999 });
   assert.equal(stillFresh.status, 'healthy');
@@ -127,6 +132,7 @@ test('8 s of silence marks prices stale without any socket-level verdict', () =>
   assert.equal(stale.status, 'stale_or_degraded');
   assert.equal(stale.reasonCategory, 'local_tick_stale');
   assert.equal(feedHealthAllowsPriceActions(stale, 18_000), false);
+
   // Silence never blocks the socket.
   assert.equal(feedHealthBlocksSocketConnection(stale, identity()), false);
 
@@ -158,6 +164,7 @@ test('live ticks win over a "down" or "degraded" status reading', () => {
       identity: identity(),
       health: serverStatus(30_500, verdict),
     });
+
     assert.equal(withStatus.status, 'healthy', verdict);
     assert.equal(feedHealthAllowsPriceActions(withStatus, 30_600), true, verdict);
     assert.equal(feedHealthBlocksSocketConnection(withStatus, identity()), false, verdict);
@@ -172,6 +179,7 @@ test('without ticks the status verdict is shown, but never blocks the socket', (
     identity: identity(),
     health: serverStatus(40_000, 'down'),
   });
+
   assert.equal(down.status, 'provider_down');
   assert.equal(down.reasonCategory, 'provider_connectivity');
   assert.equal(feedHealthBlocksSocketConnection(down, identity()), false);
@@ -182,6 +190,7 @@ test('without ticks the status verdict is shown, but never blocks the socket', (
     identity: identity(),
     health: serverStatus(40_000, 'degraded'),
   });
+
   assert.equal(degraded.status, 'stale_or_degraded');
   assert.equal(degraded.reasonCategory, 'server_degraded');
 
@@ -191,6 +200,7 @@ test('without ticks the status verdict is shown, but never blocks the socket', (
     identity: identity(),
     health: serverStatus(40_000, 'healthy'),
   });
+
   assert.equal(healthyStatus.status, 'connecting');
   assert.equal(healthyStatus.reasonCategory, 'awaiting_live_tick');
   assert.equal(feedHealthAllowsPriceActions(healthyStatus, 40_000), false);
@@ -203,6 +213,7 @@ test('a "down" reading superseded by live ticks does not relabel a later gap as 
     identity: identity(),
     health: serverStatus(40_000, 'down'),
   });
+
   // Live tick arrives at `41_000` (after `40_000`), proving the feed is live.
   const provedLive = tick(down, 41_000);
   assert.equal(provedLive.status, 'healthy');
@@ -224,6 +235,7 @@ test('a "down" reading superseded by live ticks does not relabel a later gap as 
     identity: identity(),
     health: serverStatus(gapAt + 1, 'down'),
   });
+
   assert.equal(downAgain.status, 'provider_down');
 });
 
@@ -261,6 +273,7 @@ test('an unconfigured feed URL is the only socket-blocking state', () => {
     transportConfigured: false,
     credentialApproved: true,
   });
+
   assert.equal(unconfigured.status, 'disabled_unconfigured');
   assert.equal(feedHealthBlocksSocketConnection(unconfigured, identity()), true);
   assert.equal(feedHealthBlocksSocketConnection(bind(), identity()), false);
@@ -274,6 +287,7 @@ test('safe retry keeps the visible outage until the retried socket delivers a ti
     identity: identity(),
     health: serverStatus(70_000, 'down'),
   });
+
   const retryRequested = reduceFeedHealth(providerDown, {
     type: 'RETRY_REQUESTED',
     identity: identity(),

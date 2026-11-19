@@ -37,10 +37,12 @@ test('both public and authenticated live-quote branches stay context-bound', () 
     source,
     /return active && quoteOwnerContextKey === quoteContextKey\s*\? resolveContextBoundLiveSymbolQuote\(symbol, quote\)\s*:\s*undefined;/,
   );
+
   assert.match(
     source,
     /return liveQuoteOwnerContextKey === liveQuoteContextKey\s*\? resolveContextBoundLiveSymbolQuote\(symbol, liveQuote\)\s*:\s*undefined;/,
   );
+
   assert.match(source, /if \(!active\) return undefined;/);
   assert.match(source, /if \(isPublicDemoActive\) \{\s*return resolveContextBoundLiveSymbolQuote\(symbol, publicDemoQuote\);\s*\}/);
   assert.match(source, /const liveQuoteContextKey = `\$\{isActive \? 'active' : 'inactive'\}:\$\{credentialScopeKey\}:\$\{normalizedSymbol\}`;/);

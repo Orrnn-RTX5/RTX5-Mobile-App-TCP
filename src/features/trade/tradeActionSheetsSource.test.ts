@@ -53,6 +53,7 @@ test('trade position long-press action sheet uses the MT5 plain icon action cont
     positionSheetSource,
     /if \(isExistingPositionModifyBackendLocked\(\)\) \{[\s\S]*Alert\.alert\(t\(SLTP_COMING_SOON_TITLE\), t\(getActiveSltpUnavailableMessage\(\)\)\);[\s\S]*return;[\s\S]*\}[\s\S]*primePositionSnapshot\(item\);[\s\S]*showTradePositionAction\('modify', item\.id\)/,
   );
+
   assert.match(positionSheetSource, /name="swap-horizontal-outline"[\s\S]*label: t\('Trade'\)/);
   assert.match(positionSheetSource, /name="analytics-outline"[\s\S]*label: t\('Chart'\)/);
 });
@@ -66,6 +67,7 @@ test('retained position action screens conceal the native tab bar without collap
     tabsLayoutSource.indexOf('const shouldHideMenu ='),
     tabsLayoutSource.indexOf('const shouldConcealMenuForTradeAction ='),
   );
+
   assert.doesNotMatch(hideMenuSource, /tradePositionActionSnapshot\.visible/);
   assert.match(tabsLayoutSource, /tabBarStyle: shouldHideMenu[\s\S]*display: 'none'/);
   assert.match(
@@ -98,11 +100,13 @@ test('trade position swipe actions have separated visual and touch targets', () 
     6,
     'every position action must use the non-overlapping hit target',
   );
+
   assert.doesNotMatch(overlaySource, /hitSlop=\{12\}|activateOnPressIn|activateOnTouchStart/);
   assert.match(
     stylesSource,
     /actionBtnContainer: \{[\s\S]*width: 44,[\s\S]*height: 44,[\s\S]*marginLeft: 0,[\s\S]*alignItems: 'center',[\s\S]*justifyContent: 'center'/,
   );
+
   assert.match(stylesSource, /actionBtnPressable: \{[\s\S]*borderRadius: 24/);
   assert.match(stylesSource, /actionBtn: \{[\s\S]*width: 38,[\s\S]*height: 38/);
   assert.match(overlaySource, /accessibilityLabel=\{t\('Close Sell Positions'\)\}[\s\S]*name="arrow-down-circle-outline"/);
@@ -123,6 +127,7 @@ test('trade rows and summary use direct live websocket quote listeners', () => {
   assert.match(tradeScreenSource, /const flatListExtraData = useMemo\([\s\S]*rowActivationKey/);
   assert.match(rowSource, /const liveQuote = useLiveSymbolQuote\(item\.symbol, active, 0\)/);
   assert.doesNotMatch(rowSource, /liveQuoteOverride|liveQuote\?: Partial<QuoteItem>/);
+
   // Commit interval is parameterized (default 0) so the always-mounted
   // tab-bar P/L badge can throttle its copy of the stream.
   assert.match(summaryHeaderSource, /useLiveSymbolQuotes\(liveQuoteSymbols, active, quoteCommitIntervalMs\)/);
@@ -154,6 +159,7 @@ test('trade expanded position row shows backend point metadata and backend accou
   assert.match(rowSource, /const leverageText = formatTradeLeverage\(accountLeverage\)/);
   assert.match(expandedSource, />Point size<\/Text>[\s\S]*\{pointText\}/);
   assert.match(expandedSource, />Leverage<\/Text>[\s\S]*\{leverageText\}/);
+
   // The Limits value is the single intentional tap target, and it must fire on
   // press RELEASE (never touch-down) so the row's swipe pan can cancel it when
   // a swipe starts on the text. Everything else stays static metadata.

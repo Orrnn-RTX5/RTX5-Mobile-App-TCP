@@ -43,6 +43,7 @@ const loadModule = (path: string, requireModule: (name: string) => unknown): Rec
     }).outputText,
     { exports, require: requireModule },
   );
+
   return exports;
 };
 
@@ -83,12 +84,14 @@ function mount(t: TestContext) {
     useMutation: (options: unknown) => options,
     useQueryClient: () => client,
   };
+
   const queryScope = {
     useActiveBrokerQuerySession: () => ({ cacheNamespace: NAMESPACE }),
     getSessionQueryCacheNamespace: () => NAMESPACE,
     runSessionBoundQuery: (_namespace: string, request: () => Promise<unknown>) => request(),
     invalidateSessionQueryRoots: async () => {},
   };
+
   const positions = loadModule('src/query/positions.ts', (name) => {
     if (name === '@tanstack/react-query') return reactQuery;
     if (name === '../api/positions') {
@@ -102,14 +105,17 @@ function mount(t: TestContext) {
               nextLoadFails = false;
               throw new Error('HTTP Error: 503');
             }
+
             return liveRows;
           },
         },
       };
     }
+
     if (name === './authenticatedQueryScope') return queryScope;
     throw new Error(`Unexpected dependency: ${name}`);
   });
+
   const refresh = loadModule('src/query/positionHistoryRefresh.ts', (name) => {
     if (name === 'react') return { useCallback: (callback: unknown) => callback };
     if (name === '@tanstack/react-query') return reactQuery;
@@ -123,6 +129,7 @@ function mount(t: TestContext) {
     const observer = new QueryObserver(client, positions.usePositionHistoryQuery(LOGIN, { enabled: true, ...options }));
     observers.push(observer);
     const close = observer.subscribe(() => {});
+
     return { observer, close };
   };
 
@@ -138,8 +145,10 @@ function mount(t: TestContext) {
       holdLoads = false;
       heldLoads.splice(0).forEach((release) => release());
     },
+
     /** Replaces the counting stub with a real loader (e.g. the window walker). */
     setLoader: (loader: (login: number, options: PositionHistoryOptions) => Promise<unknown>) => { historyLoader = loader; },
+
     /** What the chart calls after a finished order and on focus. */
     refetchIfStale: refresh.useRefetchStalePositionHistory() as () => Promise<void>,
     advance: async (ms: number) => {
@@ -231,6 +240,7 @@ test('a caller interval still wins, and a disabled history query never polls', (
   assert.equal(optionsFor(LOGIN, { refetchInterval: 1_234 }).refetchInterval, 1_234);
   assert.equal(optionsFor(LOGIN, { enabled: false }).refetchInterval, false);
   assert.equal(optionsFor(undefined).refetchInterval, false);
+
   // The Journal's own bounded query keeps its explicit stale window.
   assert.equal(optionsFor(LOGIN, { staleTime: 1_000 }).staleTime, 1_000);
   assert.equal(optionsFor(LOGIN).staleTime, positions.POSITION_HISTORY_FALLBACK_POLL_MS);
@@ -308,6 +318,7 @@ test('a refetch that replaces a running load stops the old walk and keeps the ne
     time_update: timeClose,
     time_close: timeClose,
   });
+
   // Rows in the first two 90-day windows: a full walk is 4 requests.
   let gatewayRows = [closedAt(1, now - 10 * day), closedAt(2, now - 100 * day)];
   const requestsByWalk: number[] = [];
@@ -316,19 +327,23 @@ test('a refetch that replaces a running load stops the old walk and keeps the ne
   // The real window walker behind the real query options, with a fake gateway.
   history.setLoader((login, options) => {
     const walk = requestsByWalk.push(0) - 1;
+
     return getPositionHistory(login, {
       ...options,
       nowSeconds: now,
       fetchWindow: async (_login, from, to) => {
         requestsByWalk[walk] += 1;
+
         // Hold the first walk inside its second request.
         if (walk === 0 && requestsByWalk[walk] === 2) {
           await new Promise<void>((release) => { releaseHeldRequest = release; });
         }
+
         return gatewayRows.filter((record) => (record.time_close ?? 0) >= from && (record.time_close ?? 0) <= to);
       },
     });
   });
+
   const tickets = () => (history.client.getQueryData(history.positions.getPositionHistoryQueryKey(NAMESPACE, LOGIN)) as ClosedPosition[])
     .map((record) => record.ticket);
 
@@ -363,13 +378,16 @@ test('the chart uses the stale-aware refresh instead of a forced closed-history 
     chartSource,
     /const \{ data: closedPositionsData \} = usePositionHistoryQuery\(accountLogin, \{\s*enabled: chartRuntimeActive,\s*\}\);/,
   );
+
   assert.match(chartSource, /const refetchClosedPositions = useRefetchStalePositionHistory\(\);/);
   assert.doesNotMatch(chartSource, /refetch: refetchClosedPositions/);
+
   // Both automatic chart refreshes still cover closed positions through it.
   assert.match(
     chartSource,
     /chartTradeResultRefreshScheduler\.schedule\([\s\S]*?Promise\.allSettled\(\[\s*refetchClosedPositions\(\),/,
   );
+
   assert.match(
     chartSource,
     /const refreshShowOnChartSources = useCallback\(\(\) => \{[\s\S]*?void refetchClosedPositions\(\);/,
@@ -432,6 +450,7 @@ test('rows restored from disk are a first paint only: the first screen that read
       },
       '../utils/startupScheduler': { scheduleIdleWork: () => {} },
     };
+
     assert.ok(name in modules, `unexpected import: ${name}`);
     return modules[name];
   });
@@ -443,10 +462,12 @@ test('rows restored from disk are a first paint only: the first screen that read
   const rangedKey = history.positions.getPositionHistoryQueryKey(
     NAMESPACE, LOGIN, undefined, undefined, Math.floor(rangeFromMs / 1000), Math.floor(rangeToMs / 1000),
   );
+
   for (const key of [allTimeKey, rangedKey]) {
     assert.deepEqual(plain(history.client.getQueryData(key)), persisted, 'the snapshot is available for the first paint');
     assert.equal(history.client.getQueryState(key)?.dataUpdatedAt, 0, 'and is stamped as never fetched');
   }
+
   assert.equal(history.loads(), 0, 'restoring from disk fetches nothing by itself');
 
   // The chart opens seconds after startup: it paints the snapshot and reloads.

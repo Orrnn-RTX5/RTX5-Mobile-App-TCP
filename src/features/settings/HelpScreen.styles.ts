@@ -30,6 +30,7 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       flex: 1,
       backgroundColor: palette.screen,
     },
+
     header: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -40,12 +41,14 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: palette.border,
     },
+
     headerLeft: {
       flexDirection: 'row',
       alignItems: 'center',
       flex: 1,
       minWidth: 0,
     },
+
     menuButton: {
       width: 36,
       height: 40,
@@ -53,6 +56,7 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       justifyContent: 'center',
       marginRight: 10,
     },
+
     headerTitle: {
       color: palette.text,
       fontSize: 20,
@@ -60,6 +64,7 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       fontWeight: '700',
       letterSpacing: -0.2,
     },
+
     headerBadge: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -71,6 +76,7 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       borderWidth: 1,
       borderColor: palette.borderStrong,
     },
+
     headerBadgeText: {
       color: palette.accent,
       fontSize: 10,
@@ -78,15 +84,18 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       fontWeight: '700',
       letterSpacing: 0.6,
     },
+
     scroll: {
       flex: 1,
       backgroundColor: palette.screen,
     },
+
     content: {
       paddingHorizontal: 16,
       paddingTop: 14,
       paddingBottom: 36,
     },
+
     summaryPanel: {
       borderRadius: 16,
       borderWidth: 1,
@@ -94,11 +103,13 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       backgroundColor: palette.surface,
       padding: 16,
     },
+
     summaryTopRow: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 12,
     },
+
     summaryIcon: {
       width: 44,
       height: 44,
@@ -109,10 +120,12 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       borderWidth: 1,
       borderColor: palette.borderStrong,
     },
+
     summaryTitleWrap: {
       flex: 1,
       minWidth: 0,
     },
+
     summaryLabel: {
       color: palette.accent,
       fontSize: 10.5,
@@ -121,6 +134,7 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       letterSpacing: 0.7,
       textTransform: 'uppercase',
     },
+
     summaryTitle: {
       color: palette.text,
       fontSize: 21,
@@ -129,6 +143,7 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       letterSpacing: -0.3,
       marginTop: 1,
     },
+
     summaryStatPill: {
       paddingHorizontal: 9,
       paddingVertical: 4,
@@ -139,18 +154,21 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     summaryStatValue: {
       color: palette.text,
       fontSize: 13,
       lineHeight: 16,
       fontWeight: '700',
     },
+
     summaryStatLabel: {
       color: palette.textMuted,
       fontSize: 9.5,
       lineHeight: 12,
       fontWeight: '600',
     },
+
     summaryBody: {
       color: palette.textSubtle,
       fontSize: 13.5,
@@ -161,6 +179,7 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: palette.border,
     },
+
     searchBox: {
       minHeight: 44,
       borderRadius: 12,
@@ -172,6 +191,7 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       flexDirection: 'row',
       alignItems: 'center',
     },
+
     searchInput: {
       flex: 1,
       minHeight: 42,
@@ -183,12 +203,14 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       paddingHorizontal: 10,
       paddingVertical: 0,
     },
+
     searchClear: {
       width: 28,
       height: 36,
       alignItems: 'flex-end',
       justifyContent: 'center',
     },
+
     questionOption: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -201,6 +223,7 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       borderColor: palette.border,
       backgroundColor: palette.surface,
     },
+
     questionOptionIconWrap: {
       width: 38,
       height: 38,
@@ -211,18 +234,21 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       borderWidth: 1,
       borderColor: palette.borderSubtle,
     },
+
     questionOptionHeaderRow: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: 8,
     },
+
     questionOptionTitle: {
       color: palette.text,
       fontSize: 14.5,
       lineHeight: 19,
       fontWeight: '700',
     },
+
     questionStatusBadge: {
       paddingHorizontal: 7,
       paddingVertical: 2,
@@ -231,6 +257,7 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       borderWidth: 1,
       borderColor: palette.badgeGoldBorder,
     },
+
     questionStatusBadgeText: {
       color: palette.badgeGoldText,
       fontSize: 9.5,
@@ -239,18 +266,21 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       letterSpacing: 0.4,
       textTransform: 'uppercase',
     },
+
     questionOptionBody: {
       color: palette.textMuted,
       fontSize: 12.5,
       lineHeight: 17.5,
       marginTop: 3,
     },
+
     filterRail: {
       gap: 8,
       paddingTop: 14,
       paddingBottom: 12,
       paddingRight: 8,
     },
+
     filterChip: {
       minHeight: 36,
       borderRadius: 999,
@@ -264,10 +294,12 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       flexDirection: 'row',
       gap: 7,
     },
+
     filterChipActive: {
       borderColor: palette.borderStrong,
       backgroundColor: palette.activeSoft,
     },
+
     filterChipText: {
       color: palette.textSubtle,
       fontSize: 12.5,
@@ -275,10 +307,12 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       fontWeight: '600',
       letterSpacing: 0,
     },
+
     filterChipTextActive: {
       color: palette.text,
       fontWeight: '700',
     },
+
     filterChipCount: {
       minWidth: 22,
       height: 20,
@@ -293,10 +327,12 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       fontWeight: '700',
       paddingHorizontal: 5,
     },
+
     filterChipCountActive: {
       color: palette.accent,
       backgroundColor: isDark ? 'rgba(96,165,250,0.22)' : '#FFFFFF',
     },
+
     listHeader: {
       minHeight: 44,
       flexDirection: 'row',
@@ -305,11 +341,13 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       paddingBottom: 10,
       paddingHorizontal: 2,
     },
+
     listHeaderCopy: {
       flex: 1,
       minWidth: 0,
       paddingRight: 12,
     },
+
     listEyebrow: {
       color: palette.accent,
       fontSize: 10,
@@ -318,6 +356,7 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       letterSpacing: 0.7,
       textTransform: 'uppercase',
     },
+
     listTitle: {
       color: palette.text,
       fontSize: 17,
@@ -326,6 +365,7 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       letterSpacing: -0.2,
       marginTop: 2,
     },
+
     resultPill: {
       minWidth: 34,
       height: 26,
@@ -337,6 +377,7 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       backgroundColor: palette.activeSoft,
       paddingHorizontal: 10,
     },
+
     resultPillText: {
       color: palette.accent,
       fontSize: 12,
@@ -344,9 +385,11 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       fontWeight: '700',
       letterSpacing: 0,
     },
+
     faqList: {
       gap: 10,
     },
+
     faqRow: {
       borderRadius: 15,
       borderWidth: 1,
@@ -354,15 +397,18 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       backgroundColor: palette.surface,
       padding: 14,
     },
+
     faqRowExpanded: {
       borderColor: palette.borderStrong,
       backgroundColor: palette.surface,
     },
+
     faqQuestionRow: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 12,
     },
+
     faqIcon: {
       width: 38,
       height: 38,
@@ -373,14 +419,17 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       borderWidth: 1,
       borderColor: palette.borderSubtle,
     },
+
     faqIconExpanded: {
       backgroundColor: palette.activeSoft,
       borderColor: palette.borderStrong,
     },
+
     faqQuestionContent: {
       flex: 1,
       minWidth: 0,
     },
+
     faqCategory: {
       color: palette.category,
       fontSize: 10,
@@ -390,6 +439,7 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       textTransform: 'uppercase',
       marginBottom: 2,
     },
+
     faqQuestion: {
       color: palette.text,
       fontSize: 15,
@@ -397,6 +447,7 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       fontWeight: '600',
       letterSpacing: -0.1,
     },
+
     faqChevronWrap: {
       width: 28,
       height: 28,
@@ -405,9 +456,11 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       justifyContent: 'center',
       backgroundColor: palette.iconSurface,
     },
+
     faqChevronWrapExpanded: {
       backgroundColor: palette.activeSoft,
     },
+
     answerPanel: {
       marginTop: 12,
       borderLeftWidth: 3,
@@ -418,6 +471,7 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       paddingHorizontal: 12,
       paddingVertical: 10,
     },
+
     answerText: {
       color: palette.textSubtle,
       fontSize: 13.5,
@@ -425,6 +479,7 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       fontWeight: '400',
       letterSpacing: 0,
     },
+
     emptyPanel: {
       borderRadius: 15,
       borderWidth: 1,
@@ -434,6 +489,7 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       paddingHorizontal: 18,
       alignItems: 'center',
     },
+
     emptyIcon: {
       width: 44,
       height: 44,
@@ -443,6 +499,7 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       backgroundColor: palette.activeSoft,
       marginBottom: 12,
     },
+
     emptyTitle: {
       color: palette.text,
       fontSize: 15.5,
@@ -450,6 +507,7 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       fontWeight: '700',
       letterSpacing: 0,
     },
+
     emptyBody: {
       color: palette.textMuted,
       fontSize: 13,

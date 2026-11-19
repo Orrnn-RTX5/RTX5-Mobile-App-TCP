@@ -44,6 +44,7 @@ function useDeferredJournalQueries(active: boolean, cacheKey: number | undefined
             setReady(true);
           }
         });
+
         return;
       }
 
@@ -68,8 +69,10 @@ export function useJournalTrades(active = true) {
   const manualEntries = useJournalState((state) => (
     active ? state.manualEntries : EMPTY_MANUAL_ENTRIES
   ));
+
   const pruneExpiredEntries = useJournalState((state) => state.pruneExpiredEntries);
   const [retentionNowMs, setRetentionNowMs] = useState(() => Date.now());
+
   // Drawer visibility must not re-render the full Journal screen. The live
   // queries are already delayed and focus-scoped by the route lifecycle.
   const enabled = active && accountLogin !== undefined;
@@ -109,6 +112,7 @@ export function useJournalTrades(active = true) {
         scheduleMidnightCleanup();
       }
     });
+
     return () => {
       appStateSubscription.remove();
       if (midnightTimer) {
@@ -128,6 +132,7 @@ export function useJournalTrades(active = true) {
     staleTime: JOURNAL_QUERY_STALE_TIME_MS,
     subscribed: active,
   });
+
   const positionHistoryQuery = usePositionHistoryQuery(accountLogin, {
     enabled: queriesActive,
     pageLimit: 1000,
@@ -137,6 +142,7 @@ export function useJournalTrades(active = true) {
     staleTime: JOURNAL_QUERY_STALE_TIME_MS,
     subscribed: active,
   });
+
   const refetchDeals = dealsQuery.refetch;
   const refetchPositionHistory = positionHistoryQuery.refetch;
 
@@ -144,6 +150,7 @@ export function useJournalTrades(active = true) {
     () => deriveClosedPositionsFromDeals(dealsQuery.data),
     [dealsQuery.data],
   );
+
   const rangedHistoryPositions = useMemo(
     () => filterClosedHistoryByRange(
       positionHistoryQuery.data ?? [],
@@ -152,22 +159,27 @@ export function useJournalTrades(active = true) {
     ),
     [journalFrom, journalTo, positionHistoryQuery.data],
   );
+
   const mergedClosedPositions = useMemo(
     () => mergeClosedPositionSources(rangedHistoryPositions, derivedClosedPositions),
     [derivedClosedPositions, rangedHistoryPositions],
   );
+
   const liveEntries = useMemo(
     () => mergedClosedPositions.map(mapClosedPositionToJournalEntry),
     [mergedClosedPositions],
   );
+
   const retainedAccountEntries = useMemo(
     () => filterJournalEntriesByRetention(liveEntries, retentionNowMs),
     [liveEntries, retentionNowMs],
   );
+
   const retainedManualEntries = useMemo(
     () => filterJournalEntriesByRetention(manualEntries, retentionNowMs),
     [manualEntries, retentionNowMs],
   );
+
   const trades = useMemo(
     () => mergeJournalEntries(retainedAccountEntries, retainedManualEntries),
     [retainedAccountEntries, retainedManualEntries],
@@ -182,6 +194,7 @@ export function useJournalTrades(active = true) {
       refetchPositionHistory({ cancelRefetch: false }),
       refetchDeals({ cancelRefetch: false }),
     ]);
+
     return historyResult.isSuccess || dealsResult.isSuccess;
   }, [enabled, refetchDeals, refetchPositionHistory]);
 

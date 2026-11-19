@@ -22,19 +22,25 @@
 
 // Import AppState and AppStateStatus from React Native to observe foreground/background transitions.
 import { AppState, type AppStateStatus } from 'react-native';
+
 // Import auth flow state getter and subscriber to pause background work during login/registration.
 import { getAuthFlowState, subscribeAuthFlow } from '../features/trade/authFlowState';
+
 // Import public broker context getter and subscriber to check if a verified broker is active.
 import { getPublicBrokerContext, subscribePublicBrokerContext } from '../state/publicBrokerContext';
+
 // Import pure predicate that combines AppState, auth screen, and verified broker status.
 import { allowsStartupBackgroundWork } from './startupWorkQueue';
 
 // Set of registered subscriber callbacks listening for changes in `isStartupBackgroundWorkAllowed()`.
 const listeners = new Set<() => void>();
+
 // Cached AppState updated by the shared native listener while at least one subscriber is active.
 let observedAppState: AppStateStatus | null = AppState.currentState;
+
 // Teardown closure that removes the shared AppState, auth flow, and broker context subscriptions.
 let disconnect: (() => void) | null = null;
+
 // Last computed boolean value of `isStartupBackgroundWorkAllowed()` so subscribers only fire on edge changes.
 let lastAllowed = false;
 
@@ -57,10 +63,12 @@ export function subscribeStartupBackgroundWork(listener: () => void): () => void
       lastAllowed = allowed;
       listeners.forEach(callback => callback());
     };
+
     const appSubscription = AppState.addEventListener('change', state => {
       observedAppState = state;
       notify();
     });
+
     const unsubscribeAuth = subscribeAuthFlow(notify);
     const unsubscribeContext = subscribePublicBrokerContext(notify);
     disconnect = () => {
@@ -69,7 +77,9 @@ export function subscribeStartupBackgroundWork(listener: () => void): () => void
       unsubscribeContext();
     };
   }
+
   listeners.add(listener);
+
   // Return an unsubscribe function that tears down the shared subscriptions when the last listener leaves.
   return () => {
     listeners.delete(listener);

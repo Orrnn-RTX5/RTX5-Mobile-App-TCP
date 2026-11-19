@@ -8,6 +8,7 @@
  */
 
 export type StopTargetKind = 'sl' | 'tp';
+
 export type TradeSide = 'buy' | 'sell';
 
 /**
@@ -25,6 +26,7 @@ export function isStopTargetOnCorrectSide(
   ) {
     return false;
   }
+
   const mustStayBelow = (side === 'buy') === (kind === 'sl');
   return mustStayBelow ? target < marketPrice : target > marketPrice;
 }
@@ -51,12 +53,15 @@ export function resolveStopTargetPresetPrice(
   if (!(Number.isFinite(marketPrice) && marketPrice > 0)) {
     throw new TypeError('A positive live market price is required for an SL/TP preset.');
   }
+
   if (!(Number.isFinite(pipSize) && pipSize > 0)) {
     throw new TypeError('A positive pip size is required for an SL/TP preset.');
   }
+
   if (!(Number.isFinite(presetPips) && presetPips > 0)) {
     throw new TypeError('SL/TP preset pips must be a positive number.');
   }
+
   return marketPrice + (
     resolveStopTargetPresetDirection(kind, side) * pipSize * presetPips
   );
@@ -75,11 +80,14 @@ export function snapStopTargetToTickSize(
   if (!Number.isFinite(value) || value < 0) {
     throw new TypeError('SL/TP value must be a finite non-negative number.');
   }
+
   if (!Number.isFinite(tickSize) || tickSize <= 0) {
     throw new TypeError('A positive broker tick size is required to snap SL/TP.');
   }
+
   const safeDigits = Number.isInteger(digits)
     ? Math.max(0, Math.min(12, digits))
     : 8;
+
   return Number((Math.round(value / tickSize) * tickSize).toFixed(safeDigits));
 }

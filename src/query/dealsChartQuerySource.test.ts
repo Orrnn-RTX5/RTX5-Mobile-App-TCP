@@ -21,6 +21,7 @@ const sliceBetween = (start: string, end: string) => {
   const endIndex = source.indexOf(end, startIndex + start.length);
   assert.notEqual(startIndex, -1, `Missing source marker: ${start}`);
   assert.notEqual(endIndex, -1, `Missing source marker: ${end}`);
+
   return source.slice(startIndex, endIndex);
 };
 

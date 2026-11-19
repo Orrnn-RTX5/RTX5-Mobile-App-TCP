@@ -67,18 +67,22 @@ class RectanglePaneRenderer implements IPrimitivePaneRenderer {
 				this._p2.y === null
 			)
 				return;
+
 			const ctx = scope.context;
+
 			// Left edge and width, then top edge and height, in whole device pixels.
 			const horizontalPositions = positionsBox(
 				this._p1.x,
 				this._p2.x,
 				scope.horizontalPixelRatio
 			);
+
 			const verticalPositions = positionsBox(
 				this._p1.y,
 				this._p2.y,
 				scope.verticalPixelRatio
 			);
+
 			// Fill the box.
 			ctx.fillStyle = this._fillColor;
 			ctx.fillRect(
@@ -154,15 +158,19 @@ class RectangleAxisPaneRenderer implements IPrimitivePaneRenderer {
 			// An end is off screen: draw nothing.
 			if (this._p1 === null || this._p2 === null) return;
 			const ctx = scope.context;
+
 			// Half see-through.
 			ctx.globalAlpha = 0.5;
+
 			// Start and length of the strip in device pixels.
 			const positions = positionsBox(
 				this._p1,
 				this._p2,
 				this._vertical ? scope.verticalPixelRatio : scope.horizontalPixelRatio
 			);
+
 			ctx.fillStyle = this._fillColor;
+
 			// Price axis: a strip 15 pixels wide along the price range. Time axis: a strip 15 pixels tall
 			// along the time range.
 			if (this._vertical) {
@@ -202,6 +210,7 @@ abstract class RectangleAxisPaneView implements IPrimitivePaneView {
 			this._vertical
 		);
 	}
+
 	// Draw the strip under the axis labels.
 	zOrder(): PrimitivePaneViewZOrder {
 		return 'bottom';
@@ -214,6 +223,7 @@ class RectanglePriceAxisPaneView extends RectangleAxisPaneView {
 		const series = this._source.series;
 		const y1 = series.priceToCoordinate(this._source._p1.price);
 		const y2 = series.priceToCoordinate(this._source._p2.price);
+
 		return [y1, y2];
 	}
 }
@@ -224,6 +234,7 @@ class RectangleTimeAxisPaneView extends RectangleAxisPaneView {
 		const timeScale = this._source.chart.timeScale();
 		const x1 = timeScale.timeToCoordinate(this._source._p1.time);
 		const x2 = timeScale.timeToCoordinate(this._source._p2.time);
+
 		return [x1, x2];
 	}
 }
@@ -262,6 +273,7 @@ abstract class RectangleAxisView implements ISeriesPrimitiveAxisView {
 	backColor() {
 		return this._source._options.labelColor;
 	}
+
 	// Move the label to a new corner (used while the preview box follows the pointer).
 	movePoint(p: Point) {
 		this._p = p;
@@ -319,6 +331,7 @@ const defaultOptions: RectangleDrawingToolOptions = {
 	labelTextColor: 'white',
 	showLabels: true,
 	priceLabelFormatter: (price: number) => price.toFixed(2),
+
 	// Date label: text times are shown as they are; day-only times and second-based times are turned
 	// into a local date.
 	timeLabelFormatter: (time: Time) => {
@@ -326,6 +339,7 @@ const defaultOptions: RectangleDrawingToolOptions = {
 		const date = isBusinessDay(time)
 			? new Date(time.year, time.month, time.day)
 			: new Date((time as number) * 1000);
+
 		return date.toLocaleDateString();
 	},
 };
@@ -355,16 +369,19 @@ class Rectangle extends PluginBase {
 			...defaultOptions,
 			...options,
 		};
+
 		// Create the views: the box, one label per corner on each axis, and the axis strips.
 		this._paneViews = [new RectanglePaneView(this)];
 		this._timeAxisViews = [
 			new RectangleTimeAxisView(this, p1),
 			new RectangleTimeAxisView(this, p2),
 		];
+
 		this._priceAxisViews = [
 			new RectanglePriceAxisView(this, p1),
 			new RectanglePriceAxisView(this, p2),
 		];
+
 		this._priceAxisPaneViews = [new RectanglePriceAxisPaneView(this, true)];
 		this._timeAxisPaneViews = [new RectangleTimeAxisPaneView(this, false)];
 	}
@@ -414,6 +431,7 @@ class PreviewRectangle extends Rectangle {
 		options: Partial<RectangleDrawingToolOptions> = {}
 	) {
 		super(p1, p2, options);
+
 		// Use the lighter preview color.
 		this._options.fillColor = this._options.previewFillColor;
 	}
@@ -470,9 +488,11 @@ export class RectangleDrawingTool {
 			this._chart.unsubscribeClick(this._clickHandler);
 			this._chart.unsubscribeCrosshairMove(this._moveHandler);
 		}
+
 		this._rectangles.forEach(rectangle => {
 			this._removeRectangle(rectangle);
 		});
+
 		this._rectangles = [];
 		this._removePreviewRectangle();
 		this._chart = undefined;
@@ -501,10 +521,12 @@ export class RectangleDrawingTool {
 		// Ignore clicks while not drawing, off the candles, or after the tool was removed.
 		if (!this._drawing || !param.point || !param.time || !this._series) return;
 		const price = this._series.coordinateToPrice(param.point.y);
+
 		// The click is outside the price scale: ignore it.
 		if (price === null) {
 			return;
 		}
+
 		this._addPoint({
 			time: param.time,
 			price,
@@ -518,6 +540,7 @@ export class RectangleDrawingTool {
 		if (price === null) {
 			return;
 		}
+
 		// Only after the first corner was clicked is there a preview to move.
 		if (this._previewRectangle) {
 			this._previewRectangle.updateEndPoint({
@@ -530,12 +553,14 @@ export class RectangleDrawingTool {
 	// Adds a clicked corner.
 	private _addPoint(p: Point) {
 		this._points.push(p);
+
 		// Second corner: create the finished box, stop drawing and remove the preview.
 		if (this._points.length >= 2) {
 			this._addNewRectangle(this._points[0], this._points[1]);
 			this.stopDrawing();
 			this._removePreviewRectangle();
 		}
+
 		// First corner: show the preview box starting there.
 		if (this._points.length === 1) {
 			this._addPreviewRectangle(this._points[0]);
@@ -559,6 +584,7 @@ export class RectangleDrawingTool {
 		this._previewRectangle = new PreviewRectangle(p, p, {
 			...this._defaultOptions,
 		});
+
 		ensureDefined(this._series).attachPrimitive(this._previewRectangle);
 	}
 

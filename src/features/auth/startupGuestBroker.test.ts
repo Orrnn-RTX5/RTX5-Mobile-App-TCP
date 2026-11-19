@@ -15,6 +15,7 @@ const server = (id: string) => {
     feed_wss_url: 'wss://broker.example.com/ws/feed',
     feed_status_https_url: 'https://broker.example.com/ws/feed/status',
   }]).selectableServers[0];
+
   assert.ok(result?.directory_source === 'v2_raw');
   return result;
 };

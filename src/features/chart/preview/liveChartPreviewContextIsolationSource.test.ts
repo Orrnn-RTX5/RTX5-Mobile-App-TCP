@@ -47,6 +47,7 @@ test('preview replacement compares the complete candle series and keeps the WebV
     source,
     /const previewDataSignature = useMemo\([\s\S]*JSON\.stringify\(\{[\s\S]*candles: previewCandles,[\s\S]*renkoBrickSize:/,
   );
+
   assert.match(source, /lastRenderedDataSignatureRef\.current !== previewDataSignature/);
   assert.match(source, /key=\{PREVIEW_DEV_SOURCE_KEY\}/);
   assert.doesNotMatch(source, /key=\{previewDataContextKey\}/);

@@ -22,10 +22,12 @@ test('feed history URL matches the web terminal: service root, v1, symbol/tf/lim
     buildFeedCandleHistoryUrl('https://trivanta.orrnn.com/', 'xauusd', 'M1', 120),
     'https://trivanta.orrnn.com/api/v1/candles?symbol=XAUUSD&tf=1m&limit=120',
   );
+
   assert.equal(
     buildFeedCandleHistoryUrl('https://service.orrnn.com', 'EURUSD', 'H4', 5000),
     'https://service.orrnn.com/api/v1/candles?symbol=EURUSD&tf=4h&limit=500',
   );
+
   // W1/MN have no feed timeframe; nothing to request.
   assert.equal(buildFeedCandleHistoryUrl('https://service.orrnn.com', 'EURUSD', 'W1', 50), '');
   assert.equal(buildFeedCandleHistoryUrl('', 'EURUSD', 'M1', 50), '');
@@ -40,6 +42,7 @@ test('feed history returns the exact selection rows without auth headers', async
   const requests: Array<{ url: string; init?: RequestInit }> = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     requests.push({ url: String(input), init });
+
     return jsonResponse({
       symbol: 'XAUUSD',
       tf: '1m',
@@ -50,6 +53,7 @@ test('feed history returns the exact selection rows without auth headers', async
       ],
     });
   }) as typeof fetch;
+
   t.after(() => {
     globalThis.fetch = originalFetch;
   });
@@ -76,16 +80,19 @@ test('feed history rejects another selection, HTTP failures, and malformed bodie
     () => fetchFeedCandleRows('https://service.orrnn.com', 'XAUUSD', 'M1', 10),
     /different market selection/,
   );
+
   next = () => jsonResponse({ symbol: 'XAUUSD', tf: '5m', candles: [] });
   await assert.rejects(
     () => fetchFeedCandleRows('https://service.orrnn.com', 'XAUUSD', 'M1', 10),
     /different market selection/,
   );
+
   next = () => jsonResponse({ error: 'tf must be one of: 1m 5m 15m 30m 1h 4h 1d' }, 400);
   await assert.rejects(
     () => fetchFeedCandleRows('https://service.orrnn.com', 'XAUUSD', 'M1', 10),
     /HTTP 400/,
   );
+
   next = () => jsonResponse([]);
   await assert.rejects(
     () => fetchFeedCandleRows('https://service.orrnn.com', 'XAUUSD', 'M1', 10),
@@ -100,6 +107,7 @@ test('an unsupported feed timeframe reads nothing', async (t) => {
     requestCount += 1;
     return jsonResponse({ candles: [] });
   }) as typeof fetch;
+
   t.after(() => {
     globalThis.fetch = originalFetch;
   });
@@ -119,26 +127,31 @@ test('broker chart history falls back to the live feed for an empty, failed, or 
     source,
     /const isInitialWindow = requestOptions\?\.from === undefined && requestOptions\?\.to === undefined;\s*const historyIsStale =\s*normalizedCandles\.length > 0 &&\s*!isRecentCandleBootstrapSeed\(normalizedCandles, resolvedTimeframe\);[\s\S]*?if \(\(normalizedCandles\.length === 0 \|\| historyIsStale\) && isInitialWindow\) \{/,
   );
+
   // Stale v2 bars are kept as older history and the feed's recent bars are
   // overlaid on top, deduped by bucket time, instead of replacing them.
   assert.match(
     source,
     /sortAndDedupeCandles\(\[\.\.\.normalizedCandles, \.\.\.feedCandles\]\)\.slice\(-count\)/,
   );
+
   assert.match(
     source,
     /fetchFeedCandleRows\(\s*toBrokerServiceRoot\(sessionCapture\.session\.apiBase\),\s*requestedSymbol,\s*requestedTimeframe,\s*count,\s*requestOptions\?\.signal,\s*\)/,
   );
+
   // Cancellation and session changes still abort the whole load.
   assert.match(
     source,
     /if \(isAbortError\(feedError\) \|\| feedError instanceof StaleBrokerSessionError\) \{\s*throw feedError;/,
   );
+
   // The fallback runs before the "no history" error is surfaced.
   assert.ok(
     source.indexOf('fetchFeedCandleRows(') <
       source.indexOf('if (normalizedCandles.length === 0 && !hadSuccessfulResponse && lastHttpError)'),
   );
+
   // Fallbacks and failures reach the in-app Journal, rate limited, through a
   // lazy require guarded by try/catch: no static React Native state import in
   // the candle engine (its node tests would no longer load) and no work at
@@ -149,6 +162,7 @@ test('broker chart history falls back to the live feed for an empty, failed, or 
     source,
     /try \{\s*const journal = require\('\.\.\/\.\.\/\.\.\/state\/terminalJournalState'\)[\s\S]*journal\.recordAppActionJournalEvent\(\{ source: 'Network', level, message \}\);\s*\} catch \{/,
   );
+
   // Nothing chart-history related runs at module scope of the root layout
   // (a failure there closes the app before its first screen, and expo-updates
   // then rolls the update back, which is what happened to 1.1.45).
@@ -163,5 +177,6 @@ test('a chart still without history after the 10 s fallback records its state in
     source,
     /if \(!chartRuntimeActive \|\| !loadingFallback \|\| candlesAvailable \|\| hasUsableRetainedChart\) \{\s*return;\s*\}[\s\S]*recordAppActionJournalEvent\(\{\s*source: 'Network',\s*level: 'error',/,
   );
+
   assert.match(source, /`Chart \$\{chartSymbol\} \$\{chartTimeframe\} has no history after 10 s: `/);
 });

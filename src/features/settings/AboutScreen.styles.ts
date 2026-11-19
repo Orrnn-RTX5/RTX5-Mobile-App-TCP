@@ -36,6 +36,7 @@ function buildAboutStyles(isDark = false) {
       flex: 1,
       backgroundColor: palette.screen,
     },
+
     header: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -43,6 +44,7 @@ function buildAboutStyles(isDark = false) {
       paddingBottom: 12,
       backgroundColor: palette.screen,
     },
+
     menuButton: {
       width: 36,
       height: 44,
@@ -50,6 +52,7 @@ function buildAboutStyles(isDark = false) {
       justifyContent: 'center',
       marginRight: 14,
     },
+
     headerTitle: {
       color: palette.text,
       fontSize: 20,
@@ -57,19 +60,23 @@ function buildAboutStyles(isDark = false) {
       fontWeight: '500',
       letterSpacing: 0,
     },
+
     content: {
       flex: 1,
       backgroundColor: palette.screen,
     },
+
     identity: {
       alignItems: 'center',
       paddingTop: 16,
     },
+
     logo: {
       width: 96,
       height: 96,
       borderRadius: 22,
     },
+
     appName: {
       color: palette.appName,
       fontSize: 28,
@@ -78,10 +85,12 @@ function buildAboutStyles(isDark = false) {
       letterSpacing: 0,
       marginTop: 8,
     },
+
     appNameAccent: {
       color: '#E6A51A',
       fontWeight: '700',
     },
+
     buildLabel: {
       color: palette.text,
       fontSize: 19,
@@ -90,9 +99,11 @@ function buildAboutStyles(isDark = false) {
       letterSpacing: 0,
       marginTop: 4,
     },
+
     actions: {
       marginTop: 24,
     },
+
     actionRow: {
       minHeight: 56,
       paddingHorizontal: 28,
@@ -102,9 +113,11 @@ function buildAboutStyles(isDark = false) {
       gap: 18,
       backgroundColor: palette.screen,
     },
+
     actionRowPressed: {
       backgroundColor: palette.pressed,
     },
+
     actionLabel: {
       flex: 1,
       minWidth: 0,
@@ -114,15 +127,18 @@ function buildAboutStyles(isDark = false) {
       fontWeight: '500',
       letterSpacing: 0,
     },
+
     stars: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 5,
     },
+
     contactScreen: {
       flex: 1,
       backgroundColor: palette.surfaceAlt,
     },
+
     contactPageHeader: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -133,6 +149,7 @@ function buildAboutStyles(isDark = false) {
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: palette.border,
     },
+
     contactHeaderLeft: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -140,6 +157,7 @@ function buildAboutStyles(isDark = false) {
       minWidth: 0,
       paddingRight: 10,
     },
+
     contactBackButton: {
       width: 38,
       height: 38,
@@ -151,6 +169,7 @@ function buildAboutStyles(isDark = false) {
       justifyContent: 'center',
       marginRight: 12,
     },
+
     contactPageTitle: {
       flex: 1,
       minWidth: 0,
@@ -160,6 +179,7 @@ function buildAboutStyles(isDark = false) {
       fontWeight: '700',
       letterSpacing: -0.2,
     },
+
     contactHeaderBadge: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -171,6 +191,7 @@ function buildAboutStyles(isDark = false) {
       borderWidth: 1,
       borderColor: palette.borderStrong,
     },
+
     contactHeaderBadgeText: {
       color: palette.accent,
       fontSize: 10,
@@ -178,23 +199,28 @@ function buildAboutStyles(isDark = false) {
       fontWeight: '700',
       letterSpacing: 0.5,
     },
+
     contactKeyboardAvoider: {
       flex: 1,
     },
+
     contactPageBody: {
       flex: 1,
       position: 'relative',
       backgroundColor: palette.surfaceAlt,
     },
+
     contactFormScroll: {
       flex: 1,
       backgroundColor: palette.surfaceAlt,
     },
+
     contactFormContent: {
       paddingHorizontal: 16,
       paddingTop: 14,
       paddingBottom: 24,
     },
+
     contactHeroCard: {
       padding: 16,
       borderRadius: 16,
@@ -203,11 +229,13 @@ function buildAboutStyles(isDark = false) {
       borderColor: palette.border,
       marginBottom: 16,
     },
+
     contactHeroTopRow: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 13,
     },
+
     contactHeroLogoWrap: {
       width: 54,
       height: 54,
@@ -218,15 +246,18 @@ function buildAboutStyles(isDark = false) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     contactHeroLogo: {
       width: 36,
       height: 36,
       borderRadius: 8,
     },
+
     contactHeroCopy: {
       flex: 1,
       minWidth: 0,
     },
+
     contactHeroEyebrow: {
       color: palette.accent,
       fontSize: 10,
@@ -236,6 +267,7 @@ function buildAboutStyles(isDark = false) {
       textTransform: 'uppercase',
       marginBottom: 2,
     },
+
     contactHeroTitle: {
       color: palette.textStrong,
       fontSize: 18,
@@ -243,6 +275,7 @@ function buildAboutStyles(isDark = false) {
       fontWeight: '700',
       letterSpacing: -0.2,
     },
+
     contactHeroMetaPill: {
       alignSelf: 'flex-start',
       marginTop: 5,
@@ -253,6 +286,7 @@ function buildAboutStyles(isDark = false) {
       borderWidth: 1,
       borderColor: palette.borderSoft,
     },
+
     contactHeroMeta: {
       color: palette.textMuted,
       fontSize: 10.5,
@@ -261,6 +295,7 @@ function buildAboutStyles(isDark = false) {
       letterSpacing: 0.4,
       textTransform: 'uppercase',
     },
+
     contactHeroText: {
       color: palette.textSoft,
       fontSize: 13,
@@ -272,11 +307,13 @@ function buildAboutStyles(isDark = false) {
       borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: palette.border,
     },
+
     contactHeroAssuranceRow: {
       flexDirection: 'row',
       gap: 8,
       marginTop: 12,
     },
+
     contactHeroAssurancePill: {
       flex: 1,
       minWidth: 0,
@@ -291,15 +328,18 @@ function buildAboutStyles(isDark = false) {
       borderWidth: 1,
       borderColor: palette.borderSoft,
     },
+
     contactHeroAssuranceText: {
       color: palette.textSoft,
       fontSize: 10.5,
       lineHeight: 13,
       fontWeight: '600',
     },
+
     formField: {
       marginBottom: 14,
     },
+
     formFieldHeaderRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -307,6 +347,7 @@ function buildAboutStyles(isDark = false) {
       marginBottom: 7,
       paddingHorizontal: 2,
     },
+
     formFieldLabel: {
       color: palette.textSoft,
       fontSize: 11.5,
@@ -316,6 +357,7 @@ function buildAboutStyles(isDark = false) {
       marginBottom: 7,
       textTransform: 'uppercase',
     },
+
     formFieldLabelInline: {
       color: palette.textSoft,
       fontSize: 11.5,
@@ -324,6 +366,7 @@ function buildAboutStyles(isDark = false) {
       letterSpacing: 0.6,
       textTransform: 'uppercase',
     },
+
     formFieldContextBadge: {
       paddingHorizontal: 7,
       paddingVertical: 2,
@@ -332,6 +375,7 @@ function buildAboutStyles(isDark = false) {
       borderWidth: 1,
       borderColor: palette.borderStrong,
     },
+
     formFieldContextBadgeText: {
       color: palette.accent,
       fontSize: 9.5,
@@ -340,6 +384,7 @@ function buildAboutStyles(isDark = false) {
       letterSpacing: 0.4,
       textTransform: 'uppercase',
     },
+
     textFieldCard: {
       minHeight: 52,
       borderRadius: 12,
@@ -351,9 +396,11 @@ function buildAboutStyles(isDark = false) {
       gap: 11,
       paddingHorizontal: 10,
     },
+
     textFieldCardError: {
       borderColor: '#EF4444',
     },
+
     textFieldIconWrap: {
       width: 34,
       height: 34,
@@ -364,9 +411,11 @@ function buildAboutStyles(isDark = false) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     textFieldIcon: {
       transform: [{ translateY: 0 }],
     },
+
     lineInput: {
       flex: 1,
       minWidth: 0,
@@ -379,6 +428,7 @@ function buildAboutStyles(isDark = false) {
       paddingHorizontal: 0,
       paddingVertical: 0,
     },
+
     formFieldError: {
       color: '#DC2626',
       fontSize: 12,
@@ -387,9 +437,11 @@ function buildAboutStyles(isDark = false) {
       letterSpacing: 0,
       marginTop: 6,
     },
+
     contactLinePressed: {
       backgroundColor: palette.pressedSoft,
     },
+
     categorySelectCard: {
       minHeight: 64,
       borderRadius: 12,
@@ -403,10 +455,12 @@ function buildAboutStyles(isDark = false) {
       paddingHorizontal: 10,
       paddingVertical: 10,
     },
+
     categorySelectCopy: {
       flex: 1,
       minWidth: 0,
     },
+
     categorySelectValue: {
       color: palette.textStrong,
       fontSize: 14.5,
@@ -414,6 +468,7 @@ function buildAboutStyles(isDark = false) {
       fontWeight: '700',
       letterSpacing: 0,
     },
+
     categorySelectHint: {
       color: palette.textMuted,
       fontSize: 12,
@@ -422,6 +477,7 @@ function buildAboutStyles(isDark = false) {
       letterSpacing: 0,
       marginTop: 2,
     },
+
     categoryLockedPill: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -433,6 +489,7 @@ function buildAboutStyles(isDark = false) {
       borderWidth: 1,
       borderColor: palette.badgeGoldBorder,
     },
+
     categoryLockedPillText: {
       color: palette.badgeGoldText,
       fontSize: 9.5,
@@ -441,6 +498,7 @@ function buildAboutStyles(isDark = false) {
       letterSpacing: 0.4,
       textTransform: 'uppercase',
     },
+
     problemInput: {
       height: 136,
       borderRadius: 12,
@@ -456,6 +514,7 @@ function buildAboutStyles(isDark = false) {
       paddingTop: 11,
       paddingBottom: 11,
     },
+
     consentBlock: {
       minHeight: 68,
       flexDirection: 'row',
@@ -469,6 +528,7 @@ function buildAboutStyles(isDark = false) {
       borderWidth: 1,
       borderColor: palette.border,
     },
+
     consentText: {
       flex: 1,
       minWidth: 0,
@@ -478,6 +538,7 @@ function buildAboutStyles(isDark = false) {
       fontWeight: '500',
       letterSpacing: 0,
     },
+
     checkbox: {
       width: 26,
       height: 26,
@@ -488,10 +549,12 @@ function buildAboutStyles(isDark = false) {
       justifyContent: 'center',
       backgroundColor: palette.surfaceRecessed,
     },
+
     checkboxChecked: {
       backgroundColor: palette.accent,
       borderColor: palette.accent,
     },
+
     privacyRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -504,6 +567,7 @@ function buildAboutStyles(isDark = false) {
       borderWidth: 1,
       borderColor: palette.border,
     },
+
     privacyRowLeft: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -511,6 +575,7 @@ function buildAboutStyles(isDark = false) {
       flex: 1,
       minWidth: 0,
     },
+
     privacyText: {
       color: palette.textSoft,
       fontSize: 12.5,
@@ -518,6 +583,7 @@ function buildAboutStyles(isDark = false) {
       fontWeight: '500',
       letterSpacing: 0,
     },
+
     privacyLinkWrap: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -527,6 +593,7 @@ function buildAboutStyles(isDark = false) {
       borderRadius: 7,
       backgroundColor: palette.activeSoft,
     },
+
     privacyLink: {
       color: palette.accent,
       fontSize: 12.5,
@@ -534,6 +601,7 @@ function buildAboutStyles(isDark = false) {
       fontWeight: '700',
       letterSpacing: 0,
     },
+
     inlineCategoryDropdown: {
       marginTop: 8,
       borderRadius: 12,
@@ -542,6 +610,7 @@ function buildAboutStyles(isDark = false) {
       borderColor: palette.borderStrong,
       overflow: 'hidden',
     },
+
     inlineCategoryOption: {
       minHeight: 50,
       flexDirection: 'row',
@@ -551,6 +620,7 @@ function buildAboutStyles(isDark = false) {
       borderBottomColor: palette.borderSoft,
       paddingHorizontal: 12,
     },
+
     inlineCategoryText: {
       color: palette.textStrong,
       fontSize: 14,
@@ -558,10 +628,12 @@ function buildAboutStyles(isDark = false) {
       fontWeight: '600',
       letterSpacing: 0,
     },
+
     inlineCategoryTextSelected: {
       color: palette.accent,
       fontWeight: '700',
     },
+
     contactPageFooter: {
       backgroundColor: palette.screen,
       borderTopWidth: StyleSheet.hairlineWidth,
@@ -569,6 +641,7 @@ function buildAboutStyles(isDark = false) {
       paddingHorizontal: 16,
       paddingTop: 10,
     },
+
     contactDisclaimerRow: {
       flexDirection: 'row',
       alignItems: 'flex-start',
@@ -576,6 +649,7 @@ function buildAboutStyles(isDark = false) {
       paddingHorizontal: 2,
       paddingBottom: 10,
     },
+
     contactDisclaimer: {
       flex: 1,
       minWidth: 0,
@@ -585,6 +659,7 @@ function buildAboutStyles(isDark = false) {
       fontWeight: '500',
       letterSpacing: 0,
     },
+
     contactSendButton: {
       height: 50,
       borderRadius: 12,
@@ -596,10 +671,12 @@ function buildAboutStyles(isDark = false) {
       borderWidth: 1,
       borderColor: palette.borderSoft,
     },
+
     contactSendButtonEnabled: {
       backgroundColor: palette.accent,
       borderColor: palette.accent,
     },
+
     contactSendText: {
       color: palette.textDim,
       fontSize: 14,
@@ -607,6 +684,7 @@ function buildAboutStyles(isDark = false) {
       fontWeight: '700',
       letterSpacing: 0.4,
     },
+
     contactSendTextEnabled: {
       color: '#FFFFFF',
     },

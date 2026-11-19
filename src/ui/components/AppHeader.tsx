@@ -17,6 +17,7 @@
 
 // Import the low-latency `FastPressable` wrapper aliased as `Pressable` for instant hamburger button response.
 import { FastPressable as Pressable } from './FastPressable';
+
 /**
  * AppHeader — Shared header component for all tab screens.
  *
@@ -33,22 +34,31 @@ import { FastPressable as Pressable } from './FastPressable';
 
 // Import React and hooks (`ReactNode` for slot typing, `useCallback` for memoized press handlers).
 import React, { ReactNode, useCallback } from 'react';
+
 // Import core React Native primitives for platform detection, stylesheet creation, text, and layout containers.
 import { Platform, StyleSheet, Text, View, ViewStyle } from 'react-native';
+
 // Import the vector 3-bar staggered hamburger menu icon component.
 import { AppMenuIcon } from './AppMenuIcon';
+
 // Import safe-area inset hook so the header clears the status bar and camera notch on every device.
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
 // Import the active theme palette hook for text and icon colors.
 import { useTheme } from '../theme/useTheme';
+
 // Import boolean dark-mode hook to select the subtle bottom border hairline alpha color.
 import { useIsDarkTheme } from '../../state/themeMode';
+
 // Import global UI state store to dismiss any open bottom ActionSheet when opening the sidebar.
 import { useUIState } from '../../state/uiState';
+
 // Import imperative sidebar drawer controller helpers for zero-latency drawer reveal on menu tap.
 import { openSidebarDrawerImmediately, scheduleAfterSidebarOpenVisual } from './sidebarDrawerController';
+
 // Import context hook that reports whether parent `Screen` already applied left/right safe-area insets.
 import { useScreenSideInsetsHandled } from './Screen';
+
 // Import responsive viewport metrics (`availableWidth`, `isShort`) to compact padding on narrow or short phones.
 import { useResponsiveLayout } from '../layout/useResponsiveLayout';
 
@@ -57,18 +67,24 @@ import { useResponsiveLayout } from '../layout/useResponsiveLayout';
 // press target for reliable Android taps.
 // Default width (56px) of the left/right side slots when no `rightActions` are present.
 export const MENU_BTN_GUTTER = 56;
+
 // Target visual distance (28px) from the left screen edge to the hamburger icon's left edge.
 export const MENU_BUTTON_VISUAL_LEFT = 28;
+
 // Standard horizontal outer padding (16px) applied to the header container on normal-width phones.
 const HEADER_HORIZONTAL_PADDING = 16;
+
 // Quotes has the widest action group (two 32px buttons + a 10px gap). Keeping
 // mirrored 88px slots keeps the title centered. Narrow usable windows compact
 // both slots to 76px, which still accommodates this complete action group.
 export const HEADER_ACTION_SLOT_WIDTH = 88;
+
 // Compact side-slot width (56px) used when the screen has no right-hand action buttons.
 export const HEADER_COMPACT_SLOT_WIDTH = MENU_BTN_GUTTER;
+
 // Inner left padding (12px) added inside `leftGutter` so `16px + 12px = 28px` (`MENU_BUTTON_VISUAL_LEFT`).
 const MENU_BUTTON_LEFT_INSET = MENU_BUTTON_VISUAL_LEFT - HEADER_HORIZONTAL_PADDING;
+
 // Generous invisible touch expansion around the hamburger button so edge taps register reliably.
 const MENU_BUTTON_HIT_SLOP = { top: 8, bottom: 8, left: 16, right: 8 } as const;
 
@@ -76,14 +92,19 @@ const MENU_BUTTON_HIT_SLOP = { top: 8, bottom: 8, left: 16, right: 8 } as const;
 interface AppHeaderProps {
   /** Main title string shown centered in the header */
   title: string;
+
   /** Optional right-side action buttons (icons, badges, etc.) */
   rightActions?: ReactNode;
+
   /** Extra bottom padding if content starts immediately below (default 12) */
   paddingBottom?: number;
+
   /** Style overrides for the outer container */
   style?: ViewStyle;
+
   /** Hide the bottom border hairline */
   noBorder?: boolean;
+
   /** Extra top padding on top of safe area (fine-tuning per screen) */
   extraTopPad?: number;
 }
@@ -95,29 +116,40 @@ interface AppHeaderProps {
 export function AppHeader({
   // Screen title displayed in the center of the header bar.
   title,
+
   // Optional right-hand action buttons or badges.
   rightActions,
+
   // Default bottom spacing below the header row (12px unless overridden).
   paddingBottom = 12,
+
   // Optional style overrides for the outer header container.
   style,
+
   // When `true`, omits the bottom hairline divider (e.g. when a sub-toolbar sits directly below).
   noBorder = false,
+
   // Optional additional top spacing added above the safe-area top inset.
   extraTopPad = 0,
 }: AppHeaderProps) {
   // Read the active color palette (used for title text and hamburger icon tint).
   const T = useTheme();
+
   // Check whether dark theme is active to pick the subtle bottom divider color.
   const isDark = useIsDarkTheme();
+
   // Read hardware safe-area insets (top status bar/notch, left/right landscape cutouts).
   const insets = useSafeAreaInsets();
+
   // Check if an ancestor `Screen` wrapper already applied horizontal safe-area insets so we don't double-pad.
   const sideInsetsHandled = useScreenSideInsetsHandled();
+
   // Read current usable viewport width and whether the screen height is short.
   const { availableWidth, isShort } = useResponsiveLayout();
+
   // Select the `hideActionSheet` action from global UI state so opening the drawer closes any open sheet.
   const hideActionSheet = useUIState((s) => s.hideActionSheet);
+
   // Memoized handler invoked when the user taps the left hamburger menu button.
   const handleOpenSidebar = useCallback(() => {
     openSidebarDrawerImmediately();
@@ -126,12 +158,16 @@ export function AppHeader({
 
   // Clamp top safe-area inset to a non-negative pixel value.
   const safeTop = Math.max(insets.top, 0);
+
   // Compute total top padding: safe-area top inset + vertical breathing room (4px on short screens, 6px otherwise) + caller offset.
   const topPad = safeTop + (isShort ? 4 : 6) + extraTopPad;
+
   // Tighter 12px horizontal padding on very narrow viewports (<360px wide); 16px on standard screens.
   const horizontalPadding = availableWidth < 360 ? 12 : HEADER_HORIZONTAL_PADDING;
+
   // Use 76px side slots when `rightActions` exist on narrow screens (<360px), or 88px on standard screens.
   const actionSlotWidth = rightActions && availableWidth < 360 ? 76 : HEADER_ACTION_SLOT_WIDTH;
+
   // Pick the matching base width style for both left and right slots so the center title stays balanced.
   const sideSlotStyle = rightActions
     ? styles.sideSlotWithActions
@@ -146,19 +182,25 @@ export function AppHeader({
         {
           // Dynamic top padding clearing the device status bar / notch.
           paddingTop: topPad,
+
           // Cap bottom padding at 8px on short screens to save vertical space.
           paddingBottom: isShort ? Math.min(paddingBottom, 8) : paddingBottom,
+
           // Apply left horizontal padding plus left safe-area inset if not already handled by `Screen`.
           paddingLeft: horizontalPadding + (sideInsetsHandled ? 0 : Math.max(insets.left, 0)),
+
           // Apply right horizontal padding plus right safe-area inset if not already handled by `Screen`.
           paddingRight: horizontalPadding + (sideInsetsHandled ? 0 : Math.max(insets.right, 0)),
+
           // Subtle translucent white (dark mode) or black (light mode) bottom border color.
           borderBottomColor: isDark
             ? 'rgba(255,255,255,0.06)'
             : 'rgba(0,0,0,0.06)',
+
           // Render a 1-physical-pixel hairline divider unless `noBorder` is true.
           borderBottomWidth: noBorder ? 0 : StyleSheet.hairlineWidth,
         },
+
         // Apply any caller-provided container style overrides last.
         style,
       ]}
@@ -178,14 +220,19 @@ export function AppHeader({
 
       {/* Centered title */}
       <Text
+
         // Apply centered typography and theme text color.
         style={[styles.title, { color: T.text }]}
+
         // Allow wrapping up to 2 lines for longer localized or multi-word screen titles.
         numberOfLines={2}
+
         // Automatically shrink font size if the title still overflows the center column.
         adjustsFontSizeToFit
+
         // Do not shrink below 72% of the base 18px font size (~13px).
         minimumFontScale={0.72}
+
         // Cap OS accessibility font scaling at 1.8x so the header remains usable at large text settings.
         maxFontSizeMultiplier={1.8}
       >
@@ -207,61 +254,84 @@ const styles = StyleSheet.create({
   container: {
     // Lay out left gutter, center title, and right action slot in a horizontal row.
     flexDirection: 'row',
+
     // Vertically center all three slots.
     alignItems: 'center',
+
     // Guarantee at least 40px of content height below the top safe-area padding.
     minHeight: 40,
+
     // Default 16px horizontal padding (overridden dynamically when narrow or with safe-area insets).
     paddingHorizontal: HEADER_HORIZONTAL_PADDING,
+
     // No background — inherits from Screen/parent so theme transitions work
   },
+
   // Left hamburger button touch container.
   leftGutter: {
     // Minimum 44pt touch target height for accessibility and reliable thumb taps.
     minHeight: 44,
+
     // Prevent the left slot from shrinking when the center title is long.
     flexShrink: 0,
+
     // Align the hamburger icon toward the left edge of the slot.
     alignItems: 'flex-start',
+
     // Vertically center the hamburger icon within the 44px touch target.
     justifyContent: 'center',
+
     // Inset the icon 12px from the container padding so it sits at 28px from the screen edge.
     paddingLeft: MENU_BUTTON_LEFT_INSET,
   },
+
   // Centered screen title typography and flex rules.
   title: {
     // Expand to fill all horizontal space between the mirrored left and right slots.
     flex: 1,
+
     // Allow shrinking so long titles wrap or scale down instead of pushing out the right slot.
     flexShrink: 1,
+
     // Required in Flexbox so text truncation/wrapping works inside a flex row item.
     minWidth: 0,
+
     // 18px header title size.
     fontSize: 18,
+
     // Tight 21px line height for clean single- or two-line vertical centering.
     lineHeight: 21,
+
     // Medium (500) font weight matching the terminal header hierarchy.
     fontWeight: '500',
+
     // Horizontally center the title text within the middle column.
     textAlign: 'center',
+
     // Neutral letter spacing.
     letterSpacing: 0,
   },
+
   // Right-side action buttons container.
   rightSlot: {
     // Prevent the right slot from shrinking when the center title is long.
     flexShrink: 0,
+
     // Arrange multiple action icons horizontally.
     flexDirection: 'row',
+
     // Vertically center action icons.
     alignItems: 'center',
+
     // Flush action icons to the right edge of the header.
     justifyContent: 'flex-end',
   },
+
   // 88px slot width applied to both left and right slots when `rightActions` are provided.
   sideSlotWithActions: {
     width: HEADER_ACTION_SLOT_WIDTH,
   },
+
   // 56px slot width applied to both left and right slots when no `rightActions` are provided.
   sideSlotCompact: {
     width: HEADER_COMPACT_SLOT_WIDTH,

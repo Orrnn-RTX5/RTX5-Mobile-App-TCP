@@ -20,10 +20,12 @@ const source = readFileSync(
   resolve(process.cwd(), 'src/features/chart/ChartScreen.web.tsx'),
   'utf8',
 );
+
 const marketTradeReceiptsSource = readFileSync(
   resolve(process.cwd(), 'src/features/trade/useMarketTradeReceipts.ts'),
   'utf8',
 );
+
 const marketTradeReceiptCallbacksSource = readFileSync(
   resolve(process.cwd(), 'src/features/trade/marketTradeReceiptCallbacks.ts'),
   'utf8',
@@ -46,12 +48,14 @@ test('web chart trade callbacks cannot render a prior broker epoch result', () =
     buttons,
     /createTradeReceipt\(\{ symbol, side: action\.side, volume: Number\(lotSize\) \}, actionProvenance\.cacheNamespace\)/,
   );
+
   // The receipt hook checks if the session is still current, and the callback marks a result from
   // an old session as cancelled instead of showing it.
   assert.match(
     marketTradeReceiptsSource,
     /\(\) => isMarketOrderFeedbackCurrent\(namespace\)/,
   );
+
   assert.match(
     marketTradeReceiptCallbacksSource,
     /status: isCurrent\(\) \? status : 'cancelled'/,

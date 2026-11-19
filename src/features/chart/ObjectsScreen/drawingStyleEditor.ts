@@ -33,6 +33,7 @@ import type {
  * How a line is drawn.
  */
 export type DrawingStyleLineStyle = 'solid' | 'dashed' | 'dotted';
+
 /**
  * Whether the line continues past its end points: not at all, to the left, right or both ways.
  */
@@ -178,9 +179,11 @@ const getDefaultExtendMode = (kind: ChartDrawingKind): DrawingStyleExtendMode =>
   if (kind === 'extendedLine') {
     return 'both';
   }
+
   if (kind === 'parallelChannel') {
     return 'right';
   }
+
   return 'none';
 };
 
@@ -259,9 +262,11 @@ const colorWithAlpha = (color: string, alpha: number) => {
   const raw = match[1].length === 3
     ? match[1].split('').map((part) => part + part).join('')
     : match[1];
+
   const red = Number.parseInt(raw.slice(0, 2), 16);
   const green = Number.parseInt(raw.slice(2, 4), 16);
   const blue = Number.parseInt(raw.slice(4, 6), 16);
+
   return `rgba(${red}, ${green}, ${blue}, ${clamp(alpha, 0, 1).toFixed(2)})`;
 };
 
@@ -273,9 +278,11 @@ export function getDrawingStyleEditorValues(
   drawing: PersistedChartDrawing,
 ): DrawingStyleEditorValues {
   const style = drawing.style ?? {};
+
   // Only text levels use the level line part.
   const levelLine = drawing.kind === 'textLevel' ? drawing.levelLine : undefined;
   const supportsExtendMode = drawingSupportsExtendMode(drawing.kind);
+
   // Text levels extend to the right by default; other tools use their own default.
   const extendMode = drawing.kind === 'textLevel'
     ? normalizeExtendMode(levelLine?.extendMode, 'right')
@@ -284,6 +291,7 @@ export function getDrawingStyleEditorValues(
   return {
     color: getStyleColor(drawing, style, levelLine),
     width: getStyleWidth(style, levelLine),
+
     // Line type from the first field that is set.
     lineStyle: normalizeLineStyle(levelLine?.lineStyle ?? style.lineStyle ?? style.borderStyle ?? style.anchorLineStyle),
     opacity: getStyleOpacity(style, levelLine),
@@ -346,6 +354,7 @@ function getNextLevelLine(
   }
 
   const current = drawing.levelLine;
+
   return {
     enabled: current?.enabled ?? true,
     extendMode: patch.extendMode ?? current?.extendMode ?? values.extendMode,
@@ -368,10 +377,12 @@ export function applyDrawingStylePatch(
   // Start from the current look and a copy of the style fields.
   const values = getDrawingStyleEditorValues(drawing);
   const style: PersistedDrawingStyle = { ...(drawing.style ?? {}) };
+
   // Clean each changed value. Values the user did not change stay undefined.
   const nextColor = typeof patch.color === 'string' && patch.color.trim().length > 0
     ? patch.color.trim()
     : undefined;
+
   const nextWidth = patch.width !== undefined ? normalizeWidth(patch.width, values.width) : undefined;
   const nextOpacity = patch.opacity !== undefined ? normalizeOpacity(patch.opacity, values.opacity) : undefined;
   const nextLineStyle = patch.lineStyle ? normalizeLineStyle(patch.lineStyle) : undefined;
@@ -380,12 +391,15 @@ export function applyDrawingStylePatch(
   if (nextColor) {
     applyColorToStyle(drawing, style, nextColor, nextOpacity ?? values.opacity);
   }
+
   if (nextWidth !== undefined) {
     applyWidthToStyle(style, nextWidth);
   }
+
   if (nextLineStyle) {
     applyLineStyleToStyle(style, nextLineStyle);
   }
+
   // New opacity. Filled tools also get a fill strength of at most 45%.
   if (nextOpacity !== undefined) {
     style.opacity = nextOpacity;

@@ -7,24 +7,30 @@ import { resolveConfirmedTradeReceipt } from '../../ui/components/tradeFeedbackP
 
 const source = ts.createSourceFile('OrderTicketScreen.tsx', readFileSync(
   'src/features/trade/OrderTicketScreen.tsx', 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+
 function findNode(predicate: (node: ts.Node) => boolean): ts.Node {
   let found: ts.Node | undefined;
   const visit = (node: ts.Node) => {
     if (!found && predicate(node)) found = node;
     if (!found) ts.forEachChild(node, visit);
   };
+
   visit(source); assert.ok(found); return found;
 }
+
 function view(style: string): string {
   return findNode(node => ts.isJsxElement(node) && node.openingElement.attributes.properties.some(
     prop => ts.isJsxAttribute(prop) && prop.name.getText(source) === 'style'
       && prop.initializer?.getText(source) === `{styles.${style}}`,
   )).getText(source);
 }
+
 const makeStyles = findNode(node => ts.isFunctionDeclaration(node) && node.name?.text === 'makeStyles').getText(source);
 const anchor = view('tradeFeedbackAnchor'), actions = view('execRow');
 const availability = source.text.slice(source.text.indexOf('const tradeActionDisabled ='), source.text.indexOf('const tradeButtonActions:'));
+
 type Element = { type: string; props: any; children: any[] };
+
 function render(markup: string, receipt: unknown, pending: string | null, isDark: boolean) {
   let snapshot = receipt ? [receipt] : [];
   const controller = { getSnapshot: () => snapshot, dismiss: () => { snapshot = []; } };
@@ -51,15 +57,19 @@ function render(markup: string, receipt: unknown, pending: string | null, isDark
     tradePolicyErrors: { buy: null, sell: null }, tradeActionUnavailable: false,
     handlePlaceOrder() {}, volume: 0.01, CRITICAL_TRADE_ACTION_MAX_LATENCY_MS: 50,
   }) as Element;
+
   return { tree, controller };
 }
+
 function style(node: Element, pressed = false): any {
   const value = typeof node.props.style === 'function' ? node.props.style({ pressed }) : node.props.style;
   return JSON.parse(JSON.stringify(Object.assign({}, ...[value].flat(Infinity).filter(Boolean))));
 }
+
 function elements(node: any): Element[] {
   return !node || typeof node !== 'object' ? [] : [node, ...node.children.flatMap(elements)];
 }
+
 // Compare the rendered content that participates in native layout. Absolute
 // feedback and opacity cannot change sibling positions or dimensions.
 function flow(node: any): any {
@@ -67,6 +77,7 @@ function flow(node: any): any {
   const styles = style(node);
   if (styles.position === 'absolute') return null;
   const { opacity, backgroundColor, shadowColor, color, ...layout } = styles;
+
   return { type: node.type, layout: JSON.parse(JSON.stringify(layout)), children: node.children.map(flow).filter((child: any) => child !== null) };
 }
 
@@ -114,6 +125,7 @@ test('Buy/Sell labels remain visible without spinners and preserve layout throug
         assert.equal(button.props.unstable_pressDelay, 0);
         assert.equal(button.props.activateOnTouchStart, true);
       }
+
       assert.deepEqual(flow(render(actions, null, null, isDark).tree), flow(idle));
     }
   }
@@ -134,6 +146,7 @@ test('Buy/Sell appearance stays steady and new clicks remain enabled while other
         assert.equal(pending[index].props.disabled, false, 'pending requests must not swallow a new physical click');
         assert.equal(pending[index].props.accessibilityState.busy, pending[index].props.testID === side);
       }
+
       assert.deepEqual(buttons(null).map(button => style(button)), idle.map(button => style(button)));
     }
   }
@@ -145,6 +158,7 @@ test('the shared receipt list stays outside ScrollViews so all rows remain indep
     prop => ts.isJsxAttribute(prop) && prop.name.getText(source) === 'style'
       && prop.initializer?.getText(source) === '{styles.tradeReceiptHost}',
   ));
+
   for (let ancestor = host.parent; ancestor; ancestor = ancestor.parent) {
     if (ts.isJsxElement(ancestor)) assert.notEqual(ancestor.openingElement.tagName.getText(source), 'ScrollView');
   }
@@ -159,6 +173,7 @@ test('the receipt overlay passes the measured button anchor into the shared vert
     useSyncExternalStore: () => placement,
     h: (type: string, props: any) => ({ type, props }), ChartTradeReceiptStack: 'ChartTradeReceiptStack',
   });
+
   const props = { anchor: {}, controller: {}, isDark: true, buyColor: 'blue', sellColor: 'red' };
   const overlay = renderOverlay(props);
   assert.equal(overlay.props.pendingLabel, 'sent');

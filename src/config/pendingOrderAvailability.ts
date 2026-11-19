@@ -23,6 +23,7 @@
 // The Gateway v2 pending-order contract supports all six order types.
 // true = people may fill in and preview a pending order on screen.
 export const PENDING_ORDER_PREVIEW_AVAILABLE = true;
+
 // true = the app may really send a pending order to the broker.
 // (false would turn pending orders into "preview only".)
 export const PENDING_ORDER_PLACEMENT_AVAILABLE = true;

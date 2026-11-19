@@ -26,6 +26,7 @@ export const resolveChartWindowCommandOwnerPaneId = (
   confirmation: ChartWindowToolbarTargetConfirmation,
 ): string | null => {
   const paneId = confirmation.toolbarTargetPaneId;
+
   return confirmation.mode === 'pane'
     && typeof paneId === 'string'
     && paneId.length > 0

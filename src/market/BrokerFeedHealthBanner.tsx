@@ -33,8 +33,10 @@
 
 // Vector icon set used to draw the offline cloud (`cloud-offline-outline`) or clock (`time-outline`) icon in the banner UI.
 import { Ionicons } from '@expo/vector-icons';
+
 // React hooks for memoizing the retry handler (`useCallback`), banner model (`useMemo`), and store subscription (`useSyncExternalStore`).
 import React, { useCallback, useMemo, useSyncExternalStore } from 'react';
+
 // Core React Native UI primitives and style types used to lay out and style the alert banner.
 import {
   StyleSheet,
@@ -46,26 +48,33 @@ import {
 
 // Low-latency pressable button component used for the "Retry" action button in the banner UI.
 import { FastPressable } from '../ui/components/FastPressable';
+
 // Localization hook `t(...)` used to translate banner titles, reasons, and button labels in the UI.
 import { useTranslation } from '../i18n/useTranslation';
+
 // Theme hook providing the active dark/light text colors (`T.text`, `T.textSub`, `T.textMuted`).
 import { useTheme } from '../ui/theme/useTheme';
+
 // Live quotes WebSocket service invoked when the user taps the "Retry" button.
 import { quotesWsService } from '../api/ws/quotesSocket';
+
 // Active broker session helpers used to read and verify the current broker/account/epoch identity.
 import {
   captureActiveBrokerSession,
   getActiveBrokerSessionIdentity,
   isActiveBrokerSessionCurrent,
 } from '../state/activeBrokerSession';
+
 // Presentation builder that converts raw `FeedHealthState` into UI copy, tone, and retry availability.
 import { buildFeedHealthBannerModel } from './feedHealthPresentation';
+
 // Feed-health runtime store getters and retry gate.
 import {
   getFeedHealthRenderSnapshot,
   requestFeedHealthRetry,
   subscribeFeedHealth,
 } from './feedHealthRuntime';
+
 // Identity guard ensuring the banner never displays health state left over from a different broker session.
 import { feedHealthStateMatchesIdentity } from './feedHealthState';
 
@@ -73,10 +82,13 @@ import { feedHealthStateMatchesIdentity } from './feedHealthState';
 type BrokerFeedHealthBannerProps = Readonly<{
   // Optional human-readable broker name override; falls back to `identity.brokerId` when omitted.
   brokerName?: string;
+
   // When `true`, renders a slightly shorter banner (`minHeight: 68`) with a smaller `17px` icon for tight UI headers.
   compact?: boolean;
+
   // Telemetry label passed to `FastPressable` to measure tap-to-action latency on the Retry button.
   latencyLabel: string;
+
   // Optional outer container style overrides (margins, positioning) from the parent screen.
   style?: StyleProp<ViewStyle>;
 }>;
@@ -85,34 +97,45 @@ type BrokerFeedHealthBannerProps = Readonly<{
 export function BrokerFeedHealthBanner({
   // Optional broker display name passed by the parent screen.
   brokerName,
+
   // Default `compact` layout mode to `false` (standard 76pt min-height banner).
   compact = false,
+
   // Latency telemetry identifier for the Retry button.
   latencyLabel,
+
   // Optional custom style from the parent screen.
   style,
 }: BrokerFeedHealthBannerProps) {
   // Pull the translation function `t` for localizing UI strings.
   const { t } = useTranslation();
+
   // Pull the current theme palette `T` for primary, secondary, and muted text colors.
   const T = useTheme();
+
   // Subscribe to the notify-gated feed-health render snapshot so React only re-renders on status transitions.
   const state = useSyncExternalStore(
     // Register React's store-change listener with `feedHealthRuntime`.
     subscribeFeedHealth,
+
     // Client snapshot reader returning the stable `FeedHealthState` object.
     getFeedHealthRenderSnapshot,
+
     // Server/SSR snapshot reader returning the same stable `FeedHealthState` object.
     getFeedHealthRenderSnapshot,
   );
+
   // Capture the currently active broker session (if a user is signed in).
   const capture = captureActiveBrokerSession();
+
   // Extract the `{ brokerId, accountLogin, sessionEpoch }` identity tuple, or `null` when signed out.
   const identity = capture ? getActiveBrokerSessionIdentity(capture.session) : null;
+
   // Compute the UI presentation model whenever `brokerName`, `identity`, or `state` changes.
   const model = useMemo(() => {
     // Do not build a model if signed out or if the health state belongs to a different broker/account/epoch.
     if (!identity || !feedHealthStateMatchesIdentity(state, identity)) return null;
+
     // Build the banner UI model scoped to the provided `brokerName` or the active session's `brokerId`.
     return buildFeedHealthBannerModel(state, brokerName || identity.brokerId);
   }, [brokerName, identity, state]);
@@ -127,6 +150,7 @@ export function BrokerFeedHealthBanner({
     ) {
       return;
     }
+
     // Trigger an immediate WebSocket connection attempt on the quotes service.
     quotesWsService.connect();
   }, [identity]);
@@ -136,8 +160,10 @@ export function BrokerFeedHealthBanner({
 
   // Determine whether the banner should use the red critical palette (`true`) or amber warning palette (`false`).
   const critical = model.tone === 'critical';
+
   // Pick the border, icon, and button accent color: `#EF4444` (red) for critical, `#F59E0B` (amber) for warning.
   const accent = critical ? '#EF4444' : '#F59E0B';
+
   // Format the last successful live tick timestamp into a readable local date/time string, or show a fallback message.
   const lastSuccess = model.lastSuccessAt
     ? new Date(model.lastSuccessAt).toLocaleString()
@@ -151,14 +177,17 @@ export function BrokerFeedHealthBanner({
       style={[
         // Base horizontal row layout, padding, border width, and rounded corners.
         styles.banner,
+
         // Apply tighter vertical padding and min-height when `compact` is `true`.
         compact && styles.compactBanner,
         {
           // 10% opacity red background for critical outages, or 10% opacity amber background for delayed prices.
           backgroundColor: critical ? 'rgba(239,68,68,0.10)' : 'rgba(245,158,11,0.10)',
+
           // Solid red or amber 1px border around the banner card.
           borderColor: accent,
         },
+
         // Merge any caller-supplied layout style.
         style,
       ]}
@@ -169,19 +198,23 @@ export function BrokerFeedHealthBanner({
         size={compact ? 17 : 19}
         color={accent}
       />
+
       {/* Middle text column flexing to fill available width between the icon and the Retry button. */}
       <View style={styles.copy}>
         {/* Line 1: Bold banner title ("Market Data Unavailable" or "Prices Delayed") followed by the broker label. */}
         <Text style={[styles.title, { color: T.text }]}>
           {t(model.title)} · {model.brokerLabel}
         </Text>
+
         {/* Line 2: Human-readable explanation of why the feed is delayed or unavailable. */}
         <Text style={[styles.reason, { color: T.textSub }]}>{t(model.reasonLabel)}</Text>
+
         {/* Line 3: Muted timestamp showing when the last valid live price update arrived. */}
         <Text style={[styles.lastSuccess, { color: T.textMuted }]}>
           {t('Last success')}: {lastSuccess}
         </Text>
       </View>
+
       {/* Right action control: render the "Retry" button only when `model.canRetry` is `true`. */}
       {model.canRetry ? (
         <FastPressable
@@ -213,16 +246,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 9,
   },
+
   // Compact variant with reduced height (`68`) and vertical padding (`8`).
   compactBanner: { minHeight: 68, paddingVertical: 8 },
+
   // Middle text column (`minWidth: 0` allows text wrapping inside a flex row without overflowing).
   copy: { flex: 1, minWidth: 0 },
+
   // Primary heading line style (12px bold).
   title: { fontSize: 12, fontWeight: '700' },
+
   // Secondary reason line style (11px medium, 2px below title).
   reason: { marginTop: 2, fontSize: 11, fontWeight: '500' },
+
   // Tertiary "Last success" timestamp line style (10px, 2px below reason).
   lastSuccess: { marginTop: 2, fontSize: 10 },
+
   // Outlined pill/rounded-rectangle style for the Retry button.
   retry: {
     borderWidth: 1,
@@ -230,6 +269,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 7,
   },
+
   // Bold 11px label inside the Retry button.
   retryText: { fontSize: 11, fontWeight: '700' },
 });

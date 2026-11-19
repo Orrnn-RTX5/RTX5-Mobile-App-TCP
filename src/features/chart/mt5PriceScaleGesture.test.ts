@@ -125,6 +125,7 @@ test('repeated right-axis gestures keep the zoom-out reference envelope', () => 
     startFrom: 100,
     startTo: 110,
   });
+
   const zoomedOut = resolveRange({
     deltaY: 10_000,
     referenceSpan,
@@ -136,6 +137,7 @@ test('repeated right-axis gestures keep the zoom-out reference envelope', () => 
     zoomedIn?.span,
     BASE_INPUT.minMove * MT5_PRICE_SCALE_MIN_VISIBLE_TICK_INTERVALS,
   );
+
   assert.equal(zoomedOut?.span, maxSpan);
 });
 
@@ -200,6 +202,7 @@ test('projected maximum zoom yields one displayed unit for every symbol precisio
     { decimals: 5, projection: 1.47 },
     { decimals: 8, projection: 0.97 },
   ];
+
   const labelIntervals = 9;
 
   // Work out the smallest range for each case, zoom fully in from 100 times that range, and check

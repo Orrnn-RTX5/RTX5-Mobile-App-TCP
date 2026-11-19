@@ -12,6 +12,7 @@ type ReviewTabProps = {
 };
 
 type ReviewField = 'performance' | 'bestSetup' | 'mistake' | 'nextRules';
+
 type ReviewPeriod = 'Week' | 'Month' | 'Quarter';
 
 const REVIEW_PROMPTS: Array<{
@@ -92,6 +93,7 @@ export function ReviewTab({ isDark, trades }: ReviewTabProps) {
     icon: keyof typeof Ionicons.glyphMap,
   ) => {
     const pnl = trade?.pnlMoney ?? 0;
+
     return (
       <View style={styles.tradeInsight}>
         <View style={[styles.tradeInsightIcon, tone === 'positive' ? styles.positiveIcon : styles.negativeIcon]}>
@@ -121,6 +123,7 @@ export function ReviewTab({ isDark, trades }: ReviewTabProps) {
         <View style={styles.periodTabs}>
           {(['Week', 'Month', 'Quarter'] as const).map((item) => {
             const active = period === item;
+
             return (
               <Pressable
                 key={item}
@@ -253,22 +256,26 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
     container: {
       paddingBottom: 40,
     },
+
     headerBlock: {
       marginBottom: 14,
       gap: 12,
     },
+
     eyebrow: {
       color: colors.accent,
       fontSize: 11,
       fontWeight: '600',
       textTransform: 'uppercase',
     },
+
     title: {
       color: colors.text,
       fontSize: 20,
       fontWeight: '500',
       marginTop: 2,
     },
+
     periodTabs: {
       flexDirection: 'row',
       padding: 3,
@@ -277,6 +284,7 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       borderWidth: 1,
       borderColor: colors.border,
     },
+
     periodTab: {
       flex: 1,
       minHeight: 34,
@@ -284,17 +292,21 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     periodTabActive: {
       backgroundColor: colors.accent,
     },
+
     periodText: {
       color: colors.subText,
       fontSize: 12,
       fontWeight: '600',
     },
+
     periodTextActive: {
       color: '#FFFFFF',
     },
+
     summaryCard: {
       borderRadius: 8,
       padding: 14,
@@ -303,6 +315,7 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       borderColor: colors.border,
       marginBottom: 12,
     },
+
     summaryTop: {
       flexDirection: 'row',
       alignItems: 'flex-start',
@@ -310,18 +323,21 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       gap: 12,
       marginBottom: 14,
     },
+
     summaryLabel: {
       color: colors.subText,
       fontSize: 12,
       fontWeight: '600',
       textTransform: 'uppercase',
     },
+
     summaryValue: {
       fontSize: 28,
       fontWeight: '600',
       marginTop: 4,
       fontVariant: ['tabular-nums'],
     },
+
     summaryBadge: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -331,15 +347,18 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       borderRadius: 8,
       backgroundColor: colors.panel,
     },
+
     summaryBadgeText: {
       color: colors.subText,
       fontSize: 11,
       fontWeight: '600',
     },
+
     scoreGrid: {
       flexDirection: 'row',
       gap: 8,
     },
+
     scoreTile: {
       flex: 1,
       minHeight: 68,
@@ -349,12 +368,14 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       borderWidth: 1,
       borderColor: colors.border,
     },
+
     scoreLabel: {
       color: colors.muted,
       fontSize: 10,
       fontWeight: '600',
       textTransform: 'uppercase',
     },
+
     scoreValue: {
       color: colors.text,
       fontSize: 18,
@@ -362,6 +383,7 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       marginTop: 8,
       fontVariant: ['tabular-nums'],
     },
+
     insightCard: {
       borderRadius: 8,
       padding: 14,
@@ -370,6 +392,7 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       borderColor: colors.border,
       marginBottom: 12,
     },
+
     formCard: {
       borderRadius: 8,
       padding: 14,
@@ -377,6 +400,7 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       borderWidth: 1,
       borderColor: colors.border,
     },
+
     cardHeader: {
       flexDirection: 'row',
       alignItems: 'flex-start',
@@ -384,17 +408,20 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       gap: 12,
       marginBottom: 14,
     },
+
     cardTitle: {
       color: colors.text,
       fontSize: 14,
       fontWeight: '600',
     },
+
     cardSubtitle: {
       color: colors.subText,
       fontSize: 11,
       fontWeight: '600',
       marginTop: 3,
     },
+
     tradeInsight: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -403,6 +430,7 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       borderTopWidth: 1,
       borderTopColor: colors.border,
     },
+
     tradeInsightIcon: {
       width: 34,
       height: 34,
@@ -410,28 +438,34 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     positiveIcon: {
       backgroundColor: `${colors.positive}1F`,
     },
+
     negativeIcon: {
       backgroundColor: 'rgba(239,68,68,0.12)',
     },
+
     tradeInsightBody: {
       flex: 1,
       minWidth: 0,
     },
+
     tradeInsightLabel: {
       color: colors.muted,
       fontSize: 10,
       fontWeight: '600',
       textTransform: 'uppercase',
     },
+
     tradeInsightTitle: {
       color: colors.text,
       fontSize: 13,
       fontWeight: '600',
       marginTop: 2,
     },
+
     tradeInsightText: {
       color: colors.subText,
       fontSize: 11,
@@ -439,20 +473,24 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       fontWeight: '600',
       marginTop: 2,
     },
+
     tradeInsightPnl: {
       fontSize: 12,
       fontWeight: '600',
       fontVariant: ['tabular-nums'],
     },
+
     promptBlock: {
       marginBottom: 14,
     },
+
     promptHeader: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 8,
       marginBottom: 8,
     },
+
     promptIcon: {
       width: 28,
       height: 28,
@@ -461,11 +499,13 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       justifyContent: 'center',
       backgroundColor: colors.panel,
     },
+
     promptTitle: {
       color: colors.text,
       fontSize: 13,
       fontWeight: '600',
     },
+
     input: {
       minHeight: 82,
       borderRadius: 8,
@@ -479,6 +519,7 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       lineHeight: 18,
       fontWeight: '600',
     },
+
     actionPlan: {
       borderRadius: 8,
       padding: 12,
@@ -488,18 +529,21 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       marginTop: 2,
       marginBottom: 14,
     },
+
     actionTitle: {
       color: colors.text,
       fontSize: 13,
       fontWeight: '600',
       marginBottom: 10,
     },
+
     checkRow: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 8,
       marginBottom: 8,
     },
+
     checkText: {
       flex: 1,
       color: colors.subText,
@@ -507,6 +551,7 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       lineHeight: 16,
       fontWeight: '700',
     },
+
     saveBtn: {
       minHeight: 48,
       borderRadius: 8,
@@ -516,14 +561,17 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       gap: 8,
       backgroundColor: colors.accent,
     },
+
     saveBtnPressed: {
       opacity: 0.85,
     },
+
     saveBtnText: {
       color: '#FFFFFF',
       fontSize: 14,
       fontWeight: '600',
     },
+
     savedText: {
       color: colors.subText,
       fontSize: 11,
@@ -531,12 +579,15 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       textAlign: 'center',
       marginTop: 10,
     },
+
     textPositive: {
       color: colors.positive,
     },
+
     textNegative: {
       color: colors.negative,
     },
+
     textWarning: {
       color: colors.warning,
     },

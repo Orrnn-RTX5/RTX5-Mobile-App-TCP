@@ -65,6 +65,7 @@ export const highlightBoxEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime 
   // id is "brush" even though the tool is shown as "Highlight" (the freehand pen uses the id
   // "freehand").
   tool: 'brush',
+
   // The JavaScript text sent to the WebView. Lines inside the text cannot hold comments (that
   // would change what is sent), so the file header above explains its parts.
   script: `

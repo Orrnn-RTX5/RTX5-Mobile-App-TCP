@@ -40,12 +40,14 @@ export type HelpQuestionDraft = { title: string; question: string };
 export function HelpQuestionForm({ visible, onClose, onSubmitQuestion }: {
   visible: boolean;
   onClose: () => void;
+
   /** Resolve only after the backend has confirmed acceptance. */
   onSubmitQuestion?: (draft: HelpQuestionDraft) => Promise<void>;
 }) {
   const T = useTheme({ active: visible });
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
+
   // Preserve the draft when closing the form or when submission fails.
   const [questionTitle, setQuestionTitle] = useState('');
   const [question, setQuestion] = useState('');
@@ -68,6 +70,7 @@ export function HelpQuestionForm({ visible, onClose, onSubmitQuestion }: {
       setFeedback('Question submission is currently unavailable. Your draft has been kept.');
       return;
     }
+
     submittingRef.current = true;
     setSubmitting(true);
     setFeedback(null);
@@ -92,6 +95,7 @@ export function HelpQuestionForm({ visible, onClose, onSubmitQuestion }: {
     setSubmitted(false);
     onClose();
   };
+
   return (
     <Modal {...OVERLAY_MODAL_PROPS} visible animationType="none" onRequestClose={closeForm} onShow={() => { if (!submitted) titleInputRef.current?.focus(); }}>
       <KeyboardAvoidingView style={[styles.screen, { paddingLeft: insets.left, paddingRight: insets.right }]} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>

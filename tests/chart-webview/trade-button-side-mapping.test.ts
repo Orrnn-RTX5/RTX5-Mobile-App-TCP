@@ -21,6 +21,7 @@ const readSource = (relativePath: string): string => {
   if (existsSync(filePath)) {
     return readFileSync(filePath, 'utf8');
   }
+
   const folderPath = filePath.replace(/\.tsx?$/, '');
   if (existsSync(folderPath) && statSync(folderPath).isDirectory()) {
     return readdirSync(folderPath)
@@ -33,6 +34,7 @@ const readSource = (relativePath: string): string => {
       .map((entry) => readFileSync(join(folderPath, entry), 'utf8'))
       .join('\n');
   }
+
   throw new Error(`source not found: ${relativePath}`);
 };
 
@@ -46,6 +48,7 @@ test('chart trade buttons keep buy and sell press handlers mapped to the matchin
     source,
     /onPress=\{tradeBlocked \? undefined : \(\) => handleTrade\('sell'\)\}[\s\S]*activateOnPressIn[\s\S]*activateOnTouchStart[\s\S]*unstable_pressDelay=\{0\}[\s\S]*accessibilityLabel=\{sellAction\.marketAccessibilityLabel\}[\s\S]*testID=\{sellAction\.marketTestID\}/,
   );
+
   assert.equal(CHART_TRADE_ACTIONS.sell.side, 'sell');
   assert.equal(CHART_TRADE_ACTIONS.sell.buttonPressed, 'sell');
   assert.equal(CHART_TRADE_ACTIONS.sell.displayLabel, 'SELL');
@@ -57,6 +60,7 @@ test('chart trade buttons keep buy and sell press handlers mapped to the matchin
     source,
     /onPress=\{tradeBlocked \? undefined : \(\) => handleTrade\('buy'\)\}[\s\S]*activateOnPressIn[\s\S]*activateOnTouchStart[\s\S]*unstable_pressDelay=\{0\}[\s\S]*accessibilityLabel=\{buyAction\.marketAccessibilityLabel\}[\s\S]*testID=\{buyAction\.marketTestID\}/,
   );
+
   assert.equal(CHART_TRADE_ACTIONS.buy.side, 'buy');
   assert.equal(CHART_TRADE_ACTIONS.buy.buttonPressed, 'buy');
   assert.equal(CHART_TRADE_ACTIONS.buy.displayLabel, 'BUY');
@@ -78,24 +82,29 @@ test('chart trade buttons keep buy and sell press handlers mapped to the matchin
     handlerSource,
     /const currentQuoteAvailability = resolveCurrentQuoteActionAvailability\(\);[\s\S]*if \(!currentQuoteAvailability\.allowed\) \{[\s\S]*title: 'Market Data Unavailable'/,
   );
+
   assert.match(
     handlerSource,
     /const isPublicDemoTradePrompt = useUserPreferences\([\s\S]*!state\.isLoggedIn[\s\S]*const chartTradeActionDisabled = executionDisabled \|\| resolveChartTradeActionDisabled\(\{[\s\S]*isCurrentChartSymbol,[\s\S]*oneClickAccepted: true,[\s\S]*quoteActionAllowed,[\s\S]*\}\);/,
   );
+
   assert.match(
     handlerSource,
     /const dispatchAcceptedChartTrade = \(acceptedTrade: AcceptedChartTrade\) => \{[\s\S]*placeOrder\(payload,/,
   );
+
   assert.doesNotMatch(handlerSource, /tradeQueueRef|processNextQueuedTrade|scheduleProcessNextQueuedTrade/);
   assert.doesNotMatch(handlerSource, /releaseOpenPathLock|releaseTradeTapLock/);
   assert.match(
     handlerSource,
     /const action = getChartTradeAction\(side\)[\s\S]*if \(!resolveSymbolExecutionOwnership\(\)\)[\s\S]*return;[\s\S]*requestOrrnnDemoTradeAuth\(\{[\s\S]*symbol,[\s\S]*side,[\s\S]*origin: 'chart'/,
   );
+
   assert.match(
     source,
     /const tradeBlocked = chartTradeActionDisabled \|\| lotInvalid/,
   );
+
   assert.match(source, /disabled=\{tradeBlocked\}/);
 });
 
@@ -177,6 +186,7 @@ test('compact footer lot chevrons open range picker without opening manual lot e
   const buttonSource = readSource(
     'src/features/chart/components/ChartTradeButtonsFeature/ChartTradeButtonsFeature.tsx',
   );
+
   const stylesSource = readSource('src/features/chart/components/ChartTradeButtonsFeature/styles.ts');
   const increaseButtonIndex = buttonSource.indexOf('testID="chart-trade-lot-increase-button"');
   const valueButtonIndex = buttonSource.indexOf('testID="chart-trade-lot-value-button"');
@@ -186,47 +196,57 @@ test('compact footer lot chevrons open range picker without opening manual lot e
     buttonSource,
     /const LOT_ADJUST_HIT_SLOP = \{ top: 8, bottom: 8, left: 6, right: 6 \} as const;/,
   );
+
   assert.match(
     buttonSource,
     /const LOT_VALUE_HIT_SLOP = \{ top: 8, bottom: 8, left: 0, right: 0 \} as const;/,
   );
+
   assert.match(
     buttonSource,
     /onPress=\{handleDecreaseLotPress\}[\s\S]*testID="chart-trade-lot-decrease-button"[\s\S]*hitSlop=\{LOT_ADJUST_HIT_SLOP\}[\s\S]*activateOnPressIn/,
   );
+
   assert.match(buttonSource, /return \(\) => lotPickerAction\('decrease'\);/);
   assert.match(
     buttonSource,
     /onPress=\{handleIncreaseLotPress\}[\s\S]*testID="chart-trade-lot-increase-button"[\s\S]*hitSlop=\{LOT_ADJUST_HIT_SLOP\}[\s\S]*activateOnPressIn/,
   );
+
   assert.match(buttonSource, /return \(\) => lotPickerAction\('increase'\);/);
   assert.match(
     buttonSource,
     /const handleLotCenterPress = lotEditorAction \?\? \(lotPickerAction \? \(\) => lotPickerAction\('absolute'\) : undefined\)/,
   );
+
   assert.match(
     buttonSource,
     /onPress=\{handleLotCenterPress\}[\s\S]*testID="chart-trade-lot-value-button"[\s\S]*hitSlop=\{LOT_VALUE_HIT_SLOP\}/,
   );
+
   assert.doesNotMatch(
     buttonSource,
     /style=\{baseStyles\.actionLotPill\}[\s\S]{0,260}hitSlop=\{8\}/,
   );
+
   assert.match(
     stylesSource,
     /actionLotAdjustButton:\s*\{[\s\S]*zIndex:\s*2[\s\S]*elevation:\s*2/,
   );
+
   assert.match(buttonSource, /const LOT_CHEVRON_INWARD_MARGIN = 20;/);
   assert.equal(
     buttonSource.match(/\{ marginLeft: compactPane \? 0 : LOT_CHEVRON_INWARD_MARGIN \}/g)?.length,
     2,
     'down chevron must use the compact-aware inward offset in both display and edit modes',
   );
+
   assert.equal(
     buttonSource.match(/\{ marginRight: compactPane \? 0 : LOT_CHEVRON_INWARD_MARGIN \}/g)?.length,
     2,
     'up chevron must use the compact-aware inward offset in both display and edit modes',
   );
+
   assert.ok(increaseButtonIndex >= 0, 'increase lot button should render in compact footer');
   assert.ok(valueButtonIndex >= 0, 'lot value/edit button should render in compact footer');
   assert.ok(decreaseButtonIndex >= 0, 'decrease lot button should render in compact footer');
@@ -244,26 +264,32 @@ test('compact footer lot slot paints the full center area in dark theme', () => 
     buttonSource,
     /<View\s+style=\{\[baseStyles\.tradeControlsRow, themeStyles\.tradeControlsRow, \{ minHeight: footerRowHeight \}\]\}/,
   );
+
   assert.match(
     buttonSource,
     /<View style=\{\[baseStyles\.actionLotSlot, compactPane && baseStyles\.actionLotSlotCompact, themeStyles\.actionLotSlot, \{ height: footerRowHeight \}\]\}>/,
   );
+
   assert.match(
     stylesSource,
     /actionLotSlot:\s*\{[\s\S]*alignSelf:\s*'stretch'[\s\S]*height:\s*COMPACT_TRADE_FOOTER_ROW_HEIGHT[\s\S]*overflow:\s*'hidden'/,
   );
+
   assert.match(
     stylesSource,
     /export const darkStyles[\s\S]*actionLotSlot:\s*\{ backgroundColor: '#1F2937' \}/,
   );
+
   assert.match(
     stylesSource,
     /export const lightStyles[\s\S]*actionLotControl:\s*\{ backgroundColor: '#FFFFFF', borderColor: '#CBD5E1' \}[\s\S]*actionLotControlPicker:\s*\{ borderColor: '#CBD5E1' \}/,
   );
+
   assert.match(
     stylesSource,
     /export const darkStyles[\s\S]*tradeControlsRow:\s*\{ borderColor: '#334155' \}[\s\S]*actionLotControl:\s*\{ backgroundColor: '#1F2937', borderColor: '#334155' \}[\s\S]*actionLotControlPicker:\s*\{ borderColor: '#334155' \}/,
   );
+
   assert.doesNotMatch(
     stylesSource,
     /actionLotControlPicker:\s*\{ borderColor: 'transparent' \}/,
@@ -289,14 +315,17 @@ test('compact footer buy and sell prices stay centered independently from labels
     stylesSource,
     /actionBtn:\s*\{[\s\S]*justifyContent:\s*'center'[\s\S]*alignItems:\s*'center'[\s\S]*position:\s*'relative'/,
   );
+
   assert.match(
     stylesSource,
     /actionBtnHeader:\s*\{[\s\S]*position:\s*'absolute'[\s\S]*top:\s*2[\s\S]*left:\s*6/,
   );
+
   assert.match(
     stylesSource,
     /actionBtnPriceText:\s*\{[\s\S]*width:\s*'100%'[\s\S]*textAlign:\s*'center'[\s\S]*paddingHorizontal:\s*4[\s\S]*includeFontPadding:\s*false/,
   );
+
   assert.match(
     buttonSource,
     /<Text[\s\S]*color: TRADE_BUTTON_PRICE_TEXT_COLOR[\s\S]*opacity: 1[\s\S]*numberOfLines=\{1\}[\s\S]*adjustsFontSizeToFit[\s\S]*testID=\{testID\}/,
@@ -312,34 +341,42 @@ test('compact footer buy and sell backgrounds cover the full button slots', () =
     stylesSource,
     /export const COMPACT_TRADE_FOOTER_ROW_HEIGHT = 40;/,
   );
+
   assert.match(
     chartStylesSource,
     /bottomArea:\s*\{[\s\S]*paddingBottom:\s*0/,
   );
+
   assert.match(
     stylesSource,
     /tradeControlsRow:\s*\{[\s\S]*borderTopWidth:\s*1,\s*borderBottomWidth:\s*1/,
   );
+
   assert.match(
     stylesSource,
     /actionButtonSlot:\s*\{[\s\S]*alignItems:\s*'stretch'[\s\S]*alignSelf:\s*'stretch'[\s\S]*height:\s*COMPACT_TRADE_FOOTER_ROW_HEIGHT[\s\S]*overflow:\s*'hidden'/,
   );
+
   assert.match(
     stylesSource,
     /actionBtn:\s*\{[\s\S]*width:\s*'100%'[\s\S]*height:\s*'100%'[\s\S]*alignSelf:\s*'stretch'[\s\S]*minHeight:\s*COMPACT_TRADE_FOOTER_ROW_HEIGHT/,
   );
+
   assert.match(
     buttonSource,
     /<View style=\{\[baseStyles\.actionButtonSlot, \{ backgroundColor: sellTileColor, height: footerRowHeight \}\]\}>/,
   );
+
   assert.match(
     buttonSource,
     /<View style=\{\[baseStyles\.actionButtonSlot, \{ backgroundColor: buyTileColor, height: footerRowHeight \}\]\}>/,
   );
+
   assert.match(
     buttonSource,
     /backgroundColor: sellTileColor,[\s\S]*?testID=\{sellAction\.testID\}/,
   );
+
   assert.match(
     buttonSource,
     /backgroundColor: buyTileColor,[\s\S]*?testID=\{buyAction\.testID\}/,
@@ -354,10 +391,12 @@ test('compact footer keeps Sell red and Buy blue while quotes update', () => {
     buttonSource,
     /const sellTileColor = sellColor;/,
   );
+
   assert.match(
     buttonSource,
     /const buyTileColor = buyColor;/,
   );
+
   assert.match(buttonSource, /Sell is always[\s\S]*red and Buy is always blue/);
   assert.doesNotMatch(buttonSource, /previousBidRef|previousAskRef|sellTileVisual|buyTileVisual/);
   assert.doesNotMatch(quoteSource, /resolveChartTradeButtonPriceColor|direction = 'up'|direction = 'down'/);
@@ -369,10 +408,12 @@ test('compact footer keeps Sell red and Buy blue while quotes update', () => {
     buttonSource,
     /<ChartTradeButtonPriceText text=\{formattedBid\} testID="chart-trade-sell-price-text" compact=\{compactPane\} \/>/,
   );
+
   assert.match(
     buttonSource,
     /<ChartTradeButtonPriceText text=\{formattedAsk\} testID="chart-trade-buy-price-text" compact=\{compactPane\} \/>/,
   );
+
   assert.doesNotMatch(
     buttonSource,
     /chart-trade-sell-price-text"[\s\S]{0,120}formattedAsk|chart-trade-buy-price-text"[\s\S]{0,120}formattedBid/,
@@ -405,10 +446,12 @@ test('trade buttons keep the busy visual state on only the pressed side', () => 
     handlerSource,
     /const isChartTradeActionBusy = \(side: TradeSide\) => Boolean\(pendingMarketSides & \(side === 'buy' \? 1 : 2\)\);/,
   );
+
   assert.match(
     handlerSource,
     /const isChartTradeActionVisuallyLocked = \(side: TradeSide\) => isChartTradeActionBusy\(side\);/,
   );
+
   assert.doesNotMatch(handlerSource, /clearActiveTradeSide|setActiveSide/);
   assert.match(chartSource, /busy: isChartTradeActionBusy\('sell'\)/);
   assert.match(chartSource, /busy: isChartTradeActionBusy\('buy'\)/);
@@ -419,6 +462,7 @@ test('trade buttons keep the busy visual state on only the pressed side', () => 
     ticketSource,
     /const getPricePanelActionOpacity = \(side: TradeSide\) =>[\s\S]*pricePanelActionUnavailable \|\| isSideActionDisabled\(side\) \? 0\.5 : 1;/,
   );
+
   assert.match(ticketSource, /opacity: getPricePanelActionOpacity\(sellTradeAction\.side\)/);
   assert.match(ticketSource, /opacity: getPricePanelActionOpacity\(buyTradeAction\.side\)/);
   assert.match(ticketSource, /busy: isTradeActionPending\(sellTradeAction\.side\)/);
@@ -437,11 +481,13 @@ test('trade feedback uses the branded RTX5 receipt for confirmed buy and sell ex
     source,
     /if \(receipt\)[\s\S]*tfmStyles\.receiptSideTile[\s\S]*tfmStyles\.receiptCopy[\s\S]*tfmStyles\.receiptSymbol[\s\S]*tfmStyles\.receiptVolume[\s\S]*tfmStyles\.receiptDoneButton/,
   );
+
   assert.match(source, /const palette = isDark \? GDark : GLight/);
   assert.match(
     presentation,
     /state\.executionConfirmed !== true[\s\S]*const ticket =[\s\S]*const price =[\s\S]*!ticket[\s\S]*price <= 0[\s\S]*return null/,
   );
+
   assert.doesNotMatch(source, /progressAnim|LinearGradient|headerProgress|headerStrip|compactAccent/);
   assert.doesNotMatch(source, /tfmStyles\.executionPrice|View Position/);
 });

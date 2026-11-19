@@ -83,17 +83,20 @@ export function createChartSettingsHostController(): ChartSettingsHostController
       if (revision !== undefined && snapshot.revision !== revision) {
         return false;
       }
+
       // Already closed. Still tell the native view to hide, in case it is out of step, and stop.
       if (!snapshot.visible) {
         visualApplier?.(false);
         return false;
       }
+
       // UI-thread / native visibility first — same ordering as sidebar hosts.
       visualApplier?.(false);
       publish(Object.freeze({
         revision: snapshot.revision + 1,
         visible: false,
       }));
+
       return true;
     },
 
@@ -106,6 +109,7 @@ export function createChartSettingsHostController(): ChartSettingsHostController
     registerVisualApplier: (applier) => {
       visualApplier = applier;
       applier(snapshot.visible);
+
       return () => {
         if (visualApplier === applier) {
           visualApplier = null;
@@ -123,6 +127,7 @@ export function createChartSettingsHostController(): ChartSettingsHostController
         revision,
         visible: true,
       }));
+
       return revision;
     },
 

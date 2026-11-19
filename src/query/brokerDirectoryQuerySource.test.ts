@@ -20,16 +20,19 @@ const source = readFileSync(
 test('broker directory hooks share the post-handoff versioned cache key', () => {
   // Ensure the query version constant is pinned at 5.
   assert.match(source, /BROKER_DIRECTORY_QUERY_VERSION = 5/);
+
   // Ensure `getBrokerDirectoryQueryKey` combines `BROKER_SERVERS_KEY` and `BROKER_DIRECTORY_QUERY_VERSION`.
   assert.match(
     source,
     /const getBrokerDirectoryQueryKey = \(\) => \[[\s\S]*BROKER_SERVERS_KEY,[\s\S]*BROKER_DIRECTORY_QUERY_VERSION/,
   );
+
   // Ensure `useBrokerDirectory` uses `getBrokerDirectoryQueryKey()`.
   assert.match(
     source,
     /export function useBrokerDirectory[\s\S]*?queryKey: getBrokerDirectoryQueryKey\(\)/,
   );
+
   // Ensure `useBrokerServers` also uses `getBrokerDirectoryQueryKey()`.
   assert.match(
     source,

@@ -38,6 +38,7 @@ test('bulk close subscribes every affected symbol and blocks if any live quote i
     source,
     /useLiveSymbolQuotes\(\s*affectedSymbols,\s*isScreenFocused && affectedSymbols\.length > 0,\s*0,\s*\)/,
   );
+
   assert.match(source, /for \(const position of affectedPositions\)/);
   assert.match(source, /resolveSessionQuoteActionAvailability\(quotes\[position\.symbol\], now\)/);
   assert.match(source, /const currentQuoteBlock = resolveBulkQuoteBlock\(\)/);

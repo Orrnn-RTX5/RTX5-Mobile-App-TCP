@@ -21,8 +21,10 @@
 
 // Type representing the active `{ brokerId, accountLogin, sessionEpoch }` session identity.
 import type { ActiveBrokerSessionIdentity } from '../state/activeBrokerSession';
+
 // Type representing a normalized quote tick produced by `quoteTickNormalizer`.
 import type { NormalizedQuoteFeedUpdate } from '../api/ws/quoteTickNormalizer';
+
 // Helper that normalizes Unix seconds, milliseconds, or microseconds into epoch milliseconds.
 import { normalizeQuoteTickTimestampToMs } from '../api/ws/quoteTimestamp';
 
@@ -59,14 +61,17 @@ const asRecord = (value: unknown): Record<string, unknown> | null =>
 const collectRecords = (value: unknown): Record<string, unknown>[] => {
   const root = asRecord(value);
   if (!root) return [];
+
   // Extract first-level nested candidate containers.
   const first = [root.data, root.payload, root.quote, root.tick, root.session]
     .map(asRecord)
     .filter((record): record is Record<string, unknown> => Boolean(record));
+
   // Extract second-level `session` objects inside any first-level container.
   const nestedSessions = first
     .map((record) => asRecord(record.session))
     .filter((record): record is Record<string, unknown> => Boolean(record));
+
   return [root, ...first, ...nestedSessions];
 };
 
@@ -85,6 +90,7 @@ const collectIdentityValues = (
       }
     }
   }
+
   return [...values];
 };
 
@@ -98,27 +104,34 @@ const parseSequence = (value: string | number | undefined): number | undefined =
 export const evaluateQuoteStreamTick = (
   // Raw incoming payload object (inspected for optional broker/account/epoch fields).
   raw: unknown,
+
   // Normalized quote update fields (`bid`, `ask`, `timestamp`, `sequence`, `tickId`).
   update: NormalizedQuoteFeedUpdate,
+
   // Expected active broker session identity.
   identity: ActiveBrokerSessionIdentity,
+
   // Optional cursor from the previous accepted tick for this symbol.
   previous?: QuoteOrderCursor,
+
   // Fallback client receipt timestamp (`Date.now()`) when `update.timestamp` is absent.
   receivedAt: number = Date.now(),
 ): QuoteStreamAcceptance => {
   // Gather all nested envelope objects from `raw`.
   const records = collectRecords(raw);
+
   // Reject if any explicit `broker_id` / `brokerId` disagrees with `identity.brokerId` (case-insensitive).
   const brokers = collectIdentityValues(records, ['broker_id', 'brokerId']);
   if (brokers.some((value) => value.toLowerCase() !== identity.brokerId.toLowerCase())) {
     return { accepted: false, reason: 'wrong_broker' };
   }
+
   // Reject if any explicit `account_login` / `accountLogin` disagrees with `identity.accountLogin`.
   const accounts = collectIdentityValues(records, ['account_login', 'accountLogin']);
   if (accounts.some((value) => value !== identity.accountLogin)) {
     return { accepted: false, reason: 'wrong_account' };
   }
+
   // Reject if any explicit `session_epoch` / `sessionEpoch` disagrees with `identity.sessionEpoch`.
   const epochs = collectIdentityValues(records, ['session_epoch', 'sessionEpoch']);
   if (epochs.some((value) => Number(value) !== identity.sessionEpoch)) {
@@ -129,12 +142,14 @@ export const evaluateQuoteStreamTick = (
   const timestampMs = normalizeQuoteTickTimestampToMs(update.timestamp) ?? receivedAt;
   const sequence = parseSequence(update.sequence);
   const tickId = update.tickId?.trim() || undefined;
+
   // If a `previous` cursor exists for this symbol, enforce monotonic time, sequence, and deduplication.
   if (previous) {
     // Reject ticks whose timestamp is older than the previous accepted tick.
     if (timestampMs < previous.timestampMs) {
       return { accepted: false, reason: 'backward_time' };
     }
+
     // Reject ticks whose sequence number is smaller than the previous accepted sequence number.
     if (
       sequence !== undefined &&
@@ -143,6 +158,7 @@ export const evaluateQuoteStreamTick = (
     ) {
       return { accepted: false, reason: 'lower_sequence' };
     }
+
     // Reject duplicate ticks (same `tickId`, or identical `timestampMs`, `sequence`, `bid`, and `ask`).
     if (
       (tickId && tickId === previous.tickId) ||

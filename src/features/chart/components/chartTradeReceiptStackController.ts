@@ -48,6 +48,7 @@ export type ChartTradeQueueFeedback = {
   executedAt?: string;
   executionConfirmed?: boolean;
   protectionDraftId?: string;
+
   /** Immutable chart-window owner captured when the trade was submitted. */
   chartWindowPaneId?: string;
 };
@@ -62,6 +63,7 @@ export type ChartTradeQueueEvent = {
   side: TradeSide;
   symbol: string;
   volume: number;
+
   /** Immutable chart-window owner captured when the trade was submitted. */
   chartWindowPaneId?: string;
   feedback?: ChartTradeQueueFeedback;
@@ -122,12 +124,14 @@ export function reduceChartTradeReceiptStack(
   const updated: ChartTradeQueueEvent = {
     ...current,
     ...event,
+
     // The card stays with the chart window where the user tapped, even if a later answer says
     // otherwise.
     // Queue ownership belongs to the initiating tap. A later broker response
     // must not migrate its receipt after pane promotion or a symbol change.
     chartWindowPaneId:
       current.chartWindowPaneId ?? event.chartWindowPaneId,
+
     // Keep the old result details when the event brings none.
     feedback: event.feedback ?? current.feedback,
   };
@@ -147,6 +151,7 @@ export function reduceChartTradeReceiptStack(
   // Copy the list and put the updated card in the same row.
   const next = snapshot.slice();
   next[existingIndex] = updated;
+
   return next;
 }
 
@@ -194,9 +199,11 @@ export function createChartTradeReceiptStackController(
   const terminalDismissMs = Number.isFinite(options.terminalDismissMs)
     ? Math.max(0, Number(options.terminalDismissMs))
     : TERMINAL_DISMISS_MS;
+
   const pendingDismissMs = Number.isFinite(options.pendingDismissMs)
     ? Math.max(0, Number(options.pendingDismissMs))
     : null;
+
   // Functions to call after each change, the removal timers by card id, the current list, and a
   // flag set after shut down.
   const listeners = new Set<() => void>();
@@ -234,6 +241,7 @@ export function createChartTradeReceiptStackController(
       dismissTimers.delete(queueId);
       dismiss(queueId);
     }, delayMs);
+
     dismissTimers.set(queueId, timer);
   };
 
@@ -244,10 +252,12 @@ export function createChartTradeReceiptStackController(
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+
     // Return the current list.
     getSnapshot() {
       return snapshot;
     },
+
     // Handle one trade event.
     applyEvent(event) {
       if (disposed) return;
@@ -275,6 +285,7 @@ export function createChartTradeReceiptStackController(
       }
     },
     dismiss,
+
     // Remove all cards and stop all timers (for example when the account changes).
     clear() {
       dismissTimers.forEach((timer) => clearTimeout(timer));
@@ -283,6 +294,7 @@ export function createChartTradeReceiptStackController(
       snapshot = [];
       emit();
     },
+
     // Shut the store down for good: stop timers, forget listeners and cards.
     dispose() {
       if (disposed) return;

@@ -23,6 +23,7 @@ export const unwrapInstrumentSpecification = (payload: unknown): Record<string, 
   // Reject null, primitive, or array payloads.
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
   const record = payload as Record<string, unknown>;
+
   // Unwrap nested `data` or `result` object if present.
   for (const key of ['data', 'result'] as const) {
     const nested = record[key];
@@ -30,6 +31,7 @@ export const unwrapInstrumentSpecification = (payload: unknown): Record<string, 
       return nested as Record<string, unknown>;
     }
   }
+
   return record;
 };
 
@@ -42,8 +44,10 @@ export const withSpecificationSymbol = (
   fallbackSymbol: string,
 ): Record<string, unknown> | null => {
   const suppliedSymbol = String(record.symbol ?? '').trim();
+
   // Reject mismatched symbol records so a stale or wrong-symbol response is never shown in the Specification UI.
   if (suppliedSymbol && suppliedSymbol.toUpperCase() !== fallbackSymbol.toUpperCase()) return null;
+
   return {
     ...record,
     symbol: suppliedSymbol || fallbackSymbol,
@@ -63,6 +67,7 @@ const extractInstrumentRows = (payload: unknown): unknown[] => {
     if (Array.isArray(nested.instruments)) return nested.instruments;
     if (Array.isArray(nested.symbols)) return nested.symbols;
   }
+
   return [];
 };
 
@@ -75,12 +80,14 @@ const findExactSymbolRow = (
   const match = rows.find((item): item is Record<string, unknown> => {
     if (!item || typeof item !== 'object') return false;
     const rec = item as Record<string, unknown>;
+
     return (
       String(rec.symbol ?? rec.name ?? rec.id ?? '')
         .trim()
         .toUpperCase() === normalizedSymbol
     );
   });
+
   return match ? withSpecificationSymbol(match, normalizedSymbol) : null;
 };
 
@@ -126,6 +133,7 @@ export const getInstrumentSpecification = async (
       if (directRecord) {
         return withSpecificationSymbol(directRecord, normalizedSymbol);
       }
+
       return null;
     }
 
@@ -168,12 +176,15 @@ export const getInstrumentSpecification = async (
       cache: 'no-store',
       signal,
     });
+
     if (!v1FallbackResponse.ok) {
       throw Object.assign(new Error(`HTTP Error: ${v1FallbackResponse.status}`), {
         status: v1FallbackResponse.status,
       });
     }
+
     const v1Payload: unknown = await v1FallbackResponse.json();
+
     return findExactSymbolRow(v1Payload, normalizedSymbol);
   }
 

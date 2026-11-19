@@ -79,12 +79,16 @@ type UiPerformanceSeverityInput = Pick<
 // The next frame must come within 20 ms (about one frame, plus a little
 // room). More than 20 ms counts as 'slow'.
 const UI_INTERACTION_FIRST_FRAME_BUDGET_MS = 20;
+
 // Our own code running 12 ms or more counts as a 'warning'.
 const UI_INTERACTION_HANDLER_WARNING_MS = 12;
+
 // Our own code running 20 ms or more counts as 'slow'.
 const UI_INTERACTION_HANDLER_SLOW_MS = 20;
+
 // The app still busy 80 ms or more after the start counts as a 'warning'.
 const UI_INTERACTION_SETTLED_WARNING_MS = 80;
+
 // The app still busy 140 ms or more after the start counts as 'slow'.
 const UI_INTERACTION_SETTLED_SLOW_MS = 140;
 
@@ -112,6 +116,7 @@ export function resolveUiPerformanceSeverity(input: UiPerformanceSeverityInput):
     const blockedMs = input.blockedMs ?? input.settledMs;
     if (blockedMs >= 700) return 'slow';
     if (blockedMs >= 180) return 'warning';
+
     return 'ok';
   }
 
@@ -122,6 +127,7 @@ export function resolveUiPerformanceSeverity(input: UiPerformanceSeverityInput):
     const gapMs = input.gapMs ?? input.settledMs;
     if (gapMs >= 3_000) return 'slow';
     if (gapMs >= 1_200) return 'warning';
+
     return 'ok';
   }
 
@@ -256,6 +262,7 @@ export function formatUiPerformanceSampleKind(sample: UiPerformanceSample): stri
   if (sample.kind === 'navigation') return 'NAV'; // screen change
   if (sample.kind === 'stall') return 'STALL'; // blocked thread
   if (sample.kind === 'feed') return 'FEED'; // pause in live data
+
   return 'ACT'; // 'interaction': a user action
 }
 
@@ -289,6 +296,7 @@ export function buildUiPerformanceTraceMetrics(sample: UiPerformanceSample): UiP
       { label: 'Settled', value: formatMetricValue(sample.settledMs) },
       { label: 'Severity', value: sample.severity.toUpperCase() },
       { label: 'Recorded', value: sample.recordedAtIso },
+
       // Add the Context row only if there is a context text.
       // "condition ? [row] : []" gives a list with one row, or an empty list,
       // and the "..." in front pours that list into this list.

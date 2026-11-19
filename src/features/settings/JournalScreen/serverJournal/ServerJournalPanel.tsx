@@ -66,6 +66,7 @@ type ServerJournalPanelProps = {
   sessionScope: string;
   isDark: boolean;
   t: (key: string) => string;
+
   /** Rendered above the toolbar (e.g. the session summary card). */
   header?: React.ReactNode;
   bottomInset?: number;
@@ -120,6 +121,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
 
   useEffect(() => {
     setLatencySamples(getOrderLatencySamples());
+
     return subscribeOrderLatencySamples(() => {
       setLatencySamples(getOrderLatencySamples());
     });
@@ -127,6 +129,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
 
   const journal = useServerJournal({
     active: isScreenFocused,
+
     // This panel only mounts once the retained body is allowed to prewarm, so
     // the hidden layer may fill its rows once before the first visit.
     prewarm: !isScreenFocused,
@@ -162,6 +165,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
     const timer = setTimeout(() => setSearch(searchInput), SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [search, searchInput]);
+
   const isFilterSettling = searchInput !== search;
 
   const reconciledLogs = useMemo(
@@ -187,15 +191,18 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
     const prevRetained = retainedLatencyRef.current.scope === sessionScope
       ? retainedLatencyRef.current.value
       : undefined;
+
     const resolved = resolveJournalTradeLatencyDisplay(
       latencySamples,
       reconciledLogs,
       sessionScope,
       prevRetained,
     );
+
     if (resolved.latencyMs !== undefined) {
       retainedLatencyRef.current = { scope: sessionScope, value: resolved.latencyMs };
     }
+
     return resolved;
   }, [isAuthenticated, latencySamples, reconciledLogs, sessionScope]);
 
@@ -218,6 +225,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     setCopyStatus('idle');
   }, [logMode, logType, search, searchInput, sessionScope, timeRange]);
+
   useEffect(() => () => {
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
   }, []);
@@ -247,6 +255,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
       setDetailRow(null);
       return true;
     });
+
     return () => subscription.remove();
   }, [detailRow, isScreenFocused]);
 
@@ -270,11 +279,13 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
       AccessibilityInfo.announceForAccessibility(status === 'copied'
         ? `${count} ${t('filtered journal')} ${entriesWord(count, t)} ${t('copied')}`
         : t('Unable to copy the filtered journal'));
+
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
       copyTimerRef.current = setTimeout(() => {
         if (sequence === copySequenceRef.current) setCopyStatus('idle');
       }, COPY_FEEDBACK_MS);
     };
+
     // The installed production binaries ship no clipboard native module, so
     // the TSV goes through the core Share sheet, which offers Copy on both
     // platforms. A dismissed sheet is not a failure.
@@ -284,6 +295,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
           if (sequence === copySequenceRef.current) setCopyStatus('idle');
           return;
         }
+
         finish('copied');
       })
       .catch(() => finish('error'));
@@ -303,6 +315,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
     const type = formatJournalType(item).toUpperCase();
     const latencyText = formatLatency(item.latency_ms);
     const hasLatency = item.latency_ms !== undefined;
+
     return (
       <Pressable
         style={({ pressed }) => [styles.tableRow, { height: rowHeight }, pressed && styles.rowPressed]}
@@ -375,6 +388,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
           <View style={styles.rangeGroup}>
             {TIME_RANGES.map((range) => {
               const selected = range.hours === timeRange;
+
               return (
                 <Pressable
                   key={range.label}
@@ -450,6 +464,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
           <View style={styles.optionWrap} accessibilityLabel={t('Journal type')}>
             {JOURNAL_TYPES.map((option) => {
               const selected = option.value === logType;
+
               return (
                 <Pressable
                   key={option.value}
@@ -468,6 +483,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
           <View style={styles.optionWrap} accessibilityLabel={t('Journal mode')}>
             {JOURNAL_MODES.map((option) => {
               const selected = option.value === logMode;
+
               return (
                 <Pressable
                   key={option.value}
@@ -583,6 +599,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
             getItemLayout={getItemLayout}
             initialNumToRender={20}
             maxToRenderPerBatch={24}
+
             // Hidden, the retained list keeps only its first screen of rows:
             // enough for a complete reveal, without holding (and re-theming)
             // seven screens of rows that nobody is looking at.
@@ -646,6 +663,7 @@ function JournalRowDetail({
       datetime_ms: row.repeat_since_ms,
     })}`
     : undefined;
+
   const fields: Array<[string, string | undefined]> = [
     ['Time', `${formatJournalTableDateTime(row)} (${formatJournalDateTime(row.datetime)})`],
     ['Repeated', repeatedSince],
@@ -658,6 +676,7 @@ function JournalRowDetail({
     ['order_ticket', row.order_ticket === undefined ? undefined : String(row.order_ticket)],
     ['position_ticket', row.position_ticket === undefined ? undefined : String(row.position_ticket)],
   ];
+
   return (
     <View style={styles.detailOverlay}>
       <Pressable style={StyleSheet.absoluteFill} onPress={onClose} latencyLabel="journal.detail.backdrop" activateOnPressIn />
@@ -695,6 +714,7 @@ function createServerJournalStyles(p: JournalPalette) {
       borderBottomWidth: 1,
       borderBottomColor: p.toolbarBorder,
     },
+
     toolbarPrimaryRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -702,26 +722,31 @@ function createServerJournalStyles(p: JournalPalette) {
       paddingHorizontal: 10,
       paddingVertical: 6,
     },
+
     primaryControlsContent: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 8,
     },
+
     rangeGroup: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 4,
     },
+
     verticalDivider: {
       width: 1,
       height: 16,
       backgroundColor: p.toolbarBorder,
       marginHorizontal: 2,
     },
+
     toolbarSpacer: {
       flex: 1,
       minWidth: 8,
     },
+
     wideTelemetryInline: {
       flex: 1,
       flexDirection: 'row',
@@ -729,6 +754,7 @@ function createServerJournalStyles(p: JournalPalette) {
       gap: 8,
       marginLeft: 12,
     },
+
     toolbarSecondaryRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -738,6 +764,7 @@ function createServerJournalStyles(p: JournalPalette) {
       borderTopWidth: 1,
       borderTopColor: p.divider,
     },
+
     chip: {
       paddingHorizontal: 9,
       height: 26,
@@ -745,6 +772,7 @@ function createServerJournalStyles(p: JournalPalette) {
       justifyContent: 'center',
       alignItems: 'center',
     },
+
     chipActive: { backgroundColor: p.chipActiveBg },
     chipText: { color: p.chipText, fontSize: 12, fontWeight: '600' },
     chipTextActive: { color: p.chipActiveText },
@@ -753,12 +781,14 @@ function createServerJournalStyles(p: JournalPalette) {
       fontSize: 11.5,
       fontVariant: ['tabular-nums'],
     },
+
     latencySummaryText: {
       color: p.fieldLabel,
       fontSize: 11.5,
       fontVariant: ['tabular-nums'],
       flexShrink: 1,
     },
+
     toolButton: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -770,6 +800,7 @@ function createServerJournalStyles(p: JournalPalette) {
       borderColor: p.toolBorder,
       backgroundColor: p.headBg,
     },
+
     filterToggleBtn: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -777,9 +808,11 @@ function createServerJournalStyles(p: JournalPalette) {
       paddingHorizontal: 8,
       borderRadius: 4,
     },
+
     toolButtonOn: {
       backgroundColor: p.chipActiveBg,
     },
+
     toolText: { color: p.toolText, fontSize: 12, fontWeight: '600' },
     copyCopied: { borderColor: p.copiedBorder },
     copyFailed: { borderColor: p.failedBorder },
@@ -795,11 +828,13 @@ function createServerJournalStyles(p: JournalPalette) {
       borderColor: p.toolBorder,
       backgroundColor: p.refreshBg,
     },
+
     refreshButtonText: {
       color: p.refreshText,
       fontSize: 11.5,
       fontWeight: '600',
     },
+
     refreshDisabled: { opacity: 0.5 },
     filterPanel: {
       paddingHorizontal: 10,
@@ -809,6 +844,7 @@ function createServerJournalStyles(p: JournalPalette) {
       borderTopWidth: 1,
       borderTopColor: p.divider,
     },
+
     fieldLabel: { color: p.fieldLabel, fontSize: 11, fontWeight: '600', marginTop: 2 },
     optionWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
     option: {
@@ -819,12 +855,14 @@ function createServerJournalStyles(p: JournalPalette) {
       borderWidth: 1,
       borderColor: p.inputBorder,
     },
+
     searchRow: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 8,
       marginTop: 4,
     },
+
     searchBox: {
       flex: 1,
       flexDirection: 'row',
@@ -837,6 +875,7 @@ function createServerJournalStyles(p: JournalPalette) {
       borderColor: p.inputBorder,
       backgroundColor: p.inputBg,
     },
+
     searchInput: { flex: 1, color: p.inputText, fontSize: 12.5, paddingVertical: 0 },
     autoOn: { borderColor: p.autoOnBorder, backgroundColor: p.autoOnBg },
     autoOff: { borderColor: p.toolBorder },
@@ -850,17 +889,21 @@ function createServerJournalStyles(p: JournalPalette) {
       borderTopWidth: 1,
       borderTopColor: p.bannerBorder,
     },
+
     bannerText: { color: p.bannerText, fontSize: 12, flexShrink: 1 },
     underline: { textDecorationLine: 'underline', fontWeight: '600' },
     tableHorizontalScroll: {
       flex: 1,
     },
+
     tableViewport: {
       flex: 1,
     },
+
     tableList: {
       flex: 1,
     },
+
     tableHead: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -870,6 +913,7 @@ function createServerJournalStyles(p: JournalPalette) {
       borderBottomWidth: 1,
       borderBottomColor: p.toolbarBorder,
     },
+
     headCell: {
       color: p.headText,
       fontSize: 11.5,
@@ -878,6 +922,7 @@ function createServerJournalStyles(p: JournalPalette) {
       paddingHorizontal: 4,
       letterSpacing: 0.3,
     },
+
     cell: {
       color: p.rowText,
       fontSize: 11.5,
@@ -885,6 +930,7 @@ function createServerJournalStyles(p: JournalPalette) {
       fontFamily: MONO_FONT,
       fontVariant: ['tabular-nums'],
     },
+
     colTime: { width: 166, textAlign: 'center' },
     colCode: { width: 48, textAlign: 'center', paddingHorizontal: 2 },
     colType: { width: 68, textAlign: 'center', paddingHorizontal: 2 },
@@ -903,6 +949,7 @@ function createServerJournalStyles(p: JournalPalette) {
       borderBottomColor: p.divider,
       backgroundColor: p.bg,
     },
+
     rowPressed: { backgroundColor: p.rowPressed },
     sourceText: { color: p.sourceText },
     errorText: { color: p.errorText },
@@ -920,11 +967,13 @@ function createServerJournalStyles(p: JournalPalette) {
       borderTopRightRadius: 14,
       maxHeight: '80%',
     },
+
     detailSheetContent: {
       paddingHorizontal: 16,
       paddingTop: 12,
       gap: 6,
     },
+
     detailHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 },
     detailTitle: { color: p.rowText, fontSize: 15, fontWeight: '700' },
     detailField: { flexDirection: 'row', justifyContent: 'space-between', gap: 12 },

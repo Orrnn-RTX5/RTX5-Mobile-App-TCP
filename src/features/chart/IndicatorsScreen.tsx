@@ -12,6 +12,7 @@
 
 // A faster button than React Native's Pressable, used here under the same name.
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
+
 /**
  * Chart Feature UI: IndicatorsScreen
  *
@@ -62,6 +63,7 @@ const INDICATOR_SECTIONS: IndicatorSection[] = [
       'ZigZag',
     ],
   },
+
   // Oscillators: they move up and down in a range and show when price may turn.
   {
     title: 'Oscillators',
@@ -81,6 +83,7 @@ const INDICATOR_SECTIONS: IndicatorSection[] = [
       "Williams' Percent Range",
     ],
   },
+
   // Volume indicators: they use how much was traded.
   {
     title: 'Volumes',
@@ -92,6 +95,7 @@ const INDICATOR_SECTIONS: IndicatorSection[] = [
       'Volumes',
     ],
   },
+
   // Bill Williams indicators: a set made by the trader Bill Williams.
   {
     title: 'Bill Williams',
@@ -117,6 +121,7 @@ export function IndicatorsScreen() {
   const [launchRevision] = useState(() => getVisibleChartActionLaunchRevision('indicators'));
   const bodyLaidOutRef = useRef(false);
   const scheduledLaunchRevisionRef = useRef<number | null>(null);
+
   // Removes the copy once this real page is focused and laid out (it is identical, so the switch
   // cannot be seen). Runs once per launch.
   const removeLaunchCopyIfReady = useCallback(() => {
@@ -128,13 +133,16 @@ export function IndicatorsScreen() {
     ) {
       return;
     }
+
     scheduledLaunchRevisionRef.current = launchRevision;
     scheduleChartActionLaunchCovered('indicators', launchRevision);
   }, [isScreenFocused, launchRevision]);
+
   const handleBodyLayout = useCallback(() => {
     bodyLaidOutRef.current = true;
     removeLaunchCopyIfReady();
   }, [removeLaunchCopyIfReady]);
+
   useEffect(() => {
     removeLaunchCopyIfReady();
   }, [removeLaunchCopyIfReady]);
@@ -142,10 +150,12 @@ export function IndicatorsScreen() {
   // Opens the settings screen for the tapped indicator, passing its id.
   const handleSelectIndicator = useCallback((name: string) => {
     const id = INDICATOR_ID_BY_NAME[name];
+
     // The name has no matching indicator id (not built yet): do nothing.
     if (!id) return;
     router.push({ pathname: '/chart/indicator-config', params: { id } });
   }, []);
+
   // Back arrow: returns to the chart.
   const handleBack = useCallback(() => safeRouterBack(router, '/(tabs)/chart'), []);
 
@@ -210,6 +220,7 @@ function IndicatorsPage({
         >
           <Ionicons name="arrow-back" size={24} color={T.text} />
         </Pressable>
+
         {/* The title "Indicators". */}
         <Text style={s.headerTitle} numberOfLines={1}>{t('Indicators')}</Text>
       </View>
@@ -231,6 +242,7 @@ function IndicatorsPage({
               <Text style={s.sectionTitle}>{t(section.title).toUpperCase()}</Text>
             </View>
             <View style={s.sectionDivider} />
+
             {/* One tappable row per indicator name. The row gets a light background while pressed. */}
             {section.items.map((item, idx) => (
               <Pressable
@@ -261,6 +273,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       flex: 1,
       backgroundColor: T.bg,
     },
+
     // The top bar: back button and title in one row.
     header: {
       flexDirection: 'row',
@@ -269,6 +282,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       paddingBottom: 16,
       backgroundColor: T.bg,
     },
+
     // The fixed-size box for the back arrow.
     headerBackBtn: {
       width: 32,
@@ -276,6 +290,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     // The title text, a little to the right of the arrow.
     headerTitle: {
       color: T.text,
@@ -283,42 +298,51 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '500',
       marginLeft: 8,
     },
+
     // Space at the bottom of the list, and space above each group.
     scrollContent: {
       paddingBottom: 40,
     },
+
     section: {
       marginTop: 8,
     },
+
     // The group title area and its text.
     sectionHeaderRow: {
       paddingHorizontal: 20,
       paddingTop: 18,
       paddingBottom: 10,
     },
+
     sectionTitle: {
       color: T.text,
       fontSize: 13,
       fontWeight: '600',
       letterSpacing: 0.4,
     },
+
     // The thin line under each group title.
     sectionDivider: {
       height: StyleSheet.hairlineWidth,
       backgroundColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.12)',
       marginHorizontal: 20,
     },
+
     // One indicator row, its pressed look, and its (empty) divider style.
     itemRow: {
       paddingHorizontal: 20,
       paddingVertical: 14,
     },
+
     itemRowPressed: {
       backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.04)',
     },
+
     itemDivider: {
       borderTopWidth: 0,
     },
+
     // The indicator name text.
     itemText: {
       color: T.text,

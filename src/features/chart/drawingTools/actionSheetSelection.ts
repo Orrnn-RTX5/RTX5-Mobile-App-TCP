@@ -27,6 +27,7 @@ export function dismissBeforeDrawingToolsSelection(
     onPress: () => {
       // Close the sheet first...
       dismiss();
+
       // ...then run the row's own action, if it has one.
       action.onPress?.();
     },

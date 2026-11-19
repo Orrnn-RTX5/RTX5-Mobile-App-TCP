@@ -58,6 +58,7 @@ export function useAreaChartHistoryExpansion(
     () => resolveAreaChartVisibleBarTarget(input.timeframe, input.renderLimit),
     [input.renderLimit, input.timeframe],
   );
+
   // useRef is a box that keeps a value between redraws without causing a redraw. It remembers for
   // which chart we asked, how many times, and how many candles there were then.
   const expansionAttemptRef = useRef({
@@ -75,6 +76,7 @@ export function useAreaChartHistoryExpansion(
         attempts: 0,
         candleCount: -1,
       };
+
       return;
     }
 
@@ -102,11 +104,13 @@ export function useAreaChartHistoryExpansion(
       timeframe,
       visibleBarTarget,
     ].join(':');
+
     // Continue the count for the same chart, or start fresh for a new one.
     const previousAttempt = expansionAttemptRef.current;
     const nextAttempt = previousAttempt.contextKey === contextKey
       ? previousAttempt
       : { contextKey, attempts: 0, candleCount: -1 };
+
     // Stop after two tries, or when the last try did not bring more candles (no more history).
     if (
       nextAttempt.attempts >= MAX_AREA_HISTORY_EXPANSION_ATTEMPTS
@@ -124,7 +128,9 @@ export function useAreaChartHistoryExpansion(
       attempts: nextAttempt.attempts + 1,
       candleCount: input.candleCount,
     };
+
     input.paginate();
+
   // Run again when any of these inputs change (for example new candles arrived).
   }, [
     input.active,

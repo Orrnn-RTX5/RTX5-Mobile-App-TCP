@@ -17,6 +17,7 @@
 
 // Import TanStack Query hooks for queries and mutations.
 import { useMutation, useQuery } from '@tanstack/react-query';
+
 // Import public demo API functions, request/response DTOs, and typed error class.
 import {
   CreateOrrnnDemoAccountRequest,
@@ -31,6 +32,7 @@ import {
 
 // Query key for the public demo service status endpoint.
 export const ORRNN_DEMO_STATUS_KEY = 'orrnnDemoStatus';
+
 // Query key for the public demo selectable account groups endpoint.
 export const ORRNN_DEMO_GROUPS_KEY = 'orrnnDemoGroups';
 
@@ -65,6 +67,7 @@ export function useOrrnnDemoStatus(enabled = true) {
  */
 export function useOrrnnDemoGroups(enabled?: boolean) {
   const isEnabled = enabled ?? true;
+
   return useQuery<OrrnnDemoGroupsResponse, Error>({
     queryKey: [ORRNN_DEMO_GROUPS_KEY],
     queryFn: getOrrnnDemoGroups,
@@ -81,6 +84,7 @@ export function useOrrnnDemoGroups(enabled?: boolean) {
 export function useCreateOrrnnDemoAccount() {
   return useMutation<OrrnnDemoAccountResponse, Error, CreateOrrnnDemoAccountRequest>({
     mutationFn: createOrrnnDemoAccount,
+
     // Never auto-retry account creation POST requests so duplicate accounts are not created.
     retry: false,
   });

@@ -20,13 +20,16 @@ import { redactDiagnosticValue } from './securityRedaction';
 
 // Union of console method names wrapped by the security redactor.
 type RedactableConsoleMethod = 'debug' | 'error' | 'info' | 'log' | 'warn';
+
 // Structural type representing a console-like object implementing all five methods.
 type ConsoleTarget = Record<RedactableConsoleMethod, (...args: unknown[]) => void>;
 
 // Tuple of all five console methods to wrap.
 const METHODS: readonly RedactableConsoleMethod[] = ['debug', 'error', 'info', 'log', 'warn'];
+
 // Console methods that React Native / Expo turns into visual LogBox overlays if called directly.
 const EXPO_OVERLAY_METHODS = new Set<RedactableConsoleMethod>(['error', 'warn']);
+
 // WeakSet tracking console targets that have already been wrapped so installation is idempotent.
 const installedTargets = new WeakSet<object>();
 
@@ -62,11 +65,13 @@ export const installSecurityRedactedConsole = (
     target[method] = (...args: unknown[]) => {
       // Recursively redact secrets from every argument passed to the console call.
       const redactedArgs = args.map(redactDiagnosticValue);
+
       // Route `warn` and `error` through `originals.log` with a prefix tag to avoid Expo LogBox overlays.
       if (EXPO_OVERLAY_METHODS.has(method)) {
         originals.log(`[console.${method}]`, ...redactedArgs);
         return;
       }
+
       // Forward `debug`, `info`, and `log` to their original bound methods.
       originals[method](...redactedArgs);
     };

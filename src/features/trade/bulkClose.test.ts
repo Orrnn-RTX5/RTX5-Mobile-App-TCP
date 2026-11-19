@@ -24,6 +24,7 @@ test('503 ENGINE_CLOSE_UNAVAILABLE on the first close stops the batch without re
       message: 'engine close unavailable',
     });
   });
+
   assert.deepEqual(attempted, [1], 'only one close is sent');
   assert.equal(summary.failed, 4);
   assert.ok(summary.stopError);
@@ -41,6 +42,7 @@ test('ordinary failures do not stop the rest of the batch', async () => {
       throw createTradingApiError(409, { error: 'POSITION_STATE_CHANGED', message: 'changed' });
     }
   });
+
   assert.deepEqual(attempted.sort(), [1, 2, 3]);
   assert.equal(summary.failed, 1);
   assert.equal(summary.stopError, null);
@@ -54,6 +56,7 @@ test('an engine outage later in the batch stops all subsequent sends', async () 
       throw createTradingApiError(503, { error: 'ENGINE_CLOSE_UNAVAILABLE', message: 'x' });
     }
   });
+
   assert.deepEqual(attempted, [1, 2]);
   assert.equal(summary.failed, 3);
   assert.equal(summary.results[0].status, 'fulfilled');
@@ -65,6 +68,7 @@ test('BulkOperationScreen presents the original error and guards each send again
     resolve(process.cwd(), 'src/features/trade/BulkOperationScreen.tsx'),
     'utf8',
   );
+
   assert.match(source, /await runBulkClose\(\s*snapshots,\s*\(position\) => positionsApi\.closePosition\(position\.id\),/);
   assert.doesNotMatch(source, /Promise\.allSettled\(/);
   assert.match(source, /const feedback = resolveBulkCloseFeedback\(summary\)/);
@@ -88,11 +92,13 @@ test('only one close is in flight and every ticket is sent exactly once', async 
     await new Promise<void>((resolve) => releases.push(resolve));
     inFlight -= 1;
   });
+
   for (let index = 0; index < 3; index += 1) {
     assert.deepEqual(attempted, [1, 2, 3].slice(0, index + 1));
     releases[index]();
     await new Promise<void>((resolve) => setImmediate(resolve));
   }
+
   const summary = await batch;
   assert.equal(peakInFlight, 1);
   assert.equal(summary.failed, 0);
@@ -114,6 +120,7 @@ for (const { error, title, kind } of [
       attempted.push(ticket);
       throw error;
     });
+
     assert.deepEqual(attempted, [1]);
     assert.equal(summary.stopError, error);
     assert.deepEqual(summary.results.map(result => result.status === 'rejected' && result.skipped), [false, true, true]);
@@ -134,6 +141,7 @@ test('position-specific failures preserve the real rejection while other positio
     attempted.push(ticket);
     if (ticket === 2) throw error;
   });
+
   assert.deepEqual(attempted, [1, 2, 3]);
   assert.equal(summary.failed, 1);
   assert.equal(summary.stopError, null);
@@ -146,6 +154,7 @@ test('a later batch-wide error takes priority over an earlier position rejection
     if (ticket === 1) throw createTradingApiError(409, { error: 'MARKET_CLOSED' });
     throw new TypeError('Network request failed');
   });
+
   assert.equal(resolveBulkCloseFeedback(summary)?.title, 'Trading Connection Failed');
 });
 
@@ -165,6 +174,7 @@ test('a token refresh keeps the batch current, but an account switch prevents fu
       feedStatusUrl: 'https://services.broker-a.com/ws/feed/status',
       servicesDomain: 'services.broker-a.com', configVersion: 'cfg-1',
     }, { accessToken: 'access-a', refreshToken: 'refresh-a', expiresAt: '2099-01-01T00:00:00Z' });
+
     const provenance = captureActiveBrokerSessionProvenance()!;
     const attempted: number[] = [];
     const summary = await runBulkClose([1, 2, 3, 4], async (ticket) => {
@@ -173,9 +183,11 @@ test('a token refresh keeps the batch current, but an account switch prevents fu
         assert.equal(updateActiveBrokerSessionCredentials(provenance.identity, {
           accessToken: 'access-new', refreshToken: 'refresh-new', expiresAt: '2099-01-01T00:00:00Z',
         }), true);
+
         assert.equal(isActiveBrokerSessionProvenanceCurrent(provenance), false);
         assert.equal(isActiveBrokerSessionCurrent(provenance.identity), true);
       }
+
       if (ticket === 2) beginActiveBrokerSessionTransition();
     }, {
       assertCurrent: () => {
@@ -184,6 +196,7 @@ test('a token refresh keeps the batch current, but an account switch prevents fu
         }
       },
     });
+
     assert.deepEqual(attempted, [1, 2]);
     assert.deepEqual(summary.results.map(result => result.status), ['fulfilled', 'fulfilled', 'rejected', 'rejected']);
     assert.ok(summary.stopError);

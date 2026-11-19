@@ -28,17 +28,22 @@ export type LoginAccountLaunchCoverController<Broker extends object> = Readonly<
   arm: () => () => void;
   isArmed: () => boolean;
   subscribe: (listener: () => void) => () => void;
+
   /** Finger-down on a broker: the hidden page should show this broker. */
   prepare: (broker: Broker) => void;
   getPrepared: () => Broker | null;
+
   /** Reported by the page after each commit: the broker its finished copy shows. */
   markReady: (broker: Broker | null) => void;
+
   /** Reveals the copy now. Returns false unless it is finished for this broker. */
   show: (broker: Broker) => boolean;
   hide: () => boolean;
   isVisible: () => boolean;
+
   /** The dialog is on screen: drop the copy after it has painted. */
   releaseAfterPresented: () => void;
+
   /** Follows the authentication dialog so a dismissed dialog never leaves the copy behind. */
   noteDialogState: (open: boolean) => void;
   registerVisualApplier: (applier: LoginAccountLaunchCoverApplier) => () => void;
@@ -68,15 +73,18 @@ export function createLoginAccountLaunchCoverController<Broker extends object>(
       if (armCount === 1) {
         notify();
       }
+
       return () => {
         if (released) {
           return;
         }
+
         released = true;
         armCount -= 1;
         if (armCount > 0) {
           return;
         }
+
         prepared = null;
         notify();
       };
@@ -86,6 +94,7 @@ export function createLoginAccountLaunchCoverController<Broker extends object>(
 
     subscribe: (listener) => {
       listeners.add(listener);
+
       return () => {
         listeners.delete(listener);
       };
@@ -96,6 +105,7 @@ export function createLoginAccountLaunchCoverController<Broker extends object>(
       if (armCount === 0 || visibility.isVisible() || prepared === broker) {
         return;
       }
+
       prepared = broker;
       notify();
     },
@@ -110,6 +120,7 @@ export function createLoginAccountLaunchCoverController<Broker extends object>(
       if (ready !== broker) {
         return false;
       }
+
       dialogOpened = false;
       return visibility.show();
     },
@@ -127,10 +138,12 @@ export function createLoginAccountLaunchCoverController<Broker extends object>(
       if (!visibility.isVisible()) {
         return;
       }
+
       if (open) {
         dialogOpened = true;
         return;
       }
+
       // Selecting a broker first cancels any previous authentication, so a
       // "closed" report before this copy's dialog opened is not a dismissal.
       if (dialogOpened) {
@@ -141,6 +154,7 @@ export function createLoginAccountLaunchCoverController<Broker extends object>(
 
     registerVisualApplier: (applier) => {
       const unregister = visibility.registerVisualApplier(applier);
+
       return () => {
         // The page is going away: nothing is finished any more.
         ready = null;

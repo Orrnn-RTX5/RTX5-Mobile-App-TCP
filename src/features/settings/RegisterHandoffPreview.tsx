@@ -282,9 +282,11 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       backgroundColor: pageBg,
       paddingTop: safeTop,
     },
+
     container: {
       flex: 1,
     },
+
     headerRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -296,6 +298,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       zIndex: 10,
       elevation: 0,
     },
+
     headerBackButton: {
       width: 44,
       height: 44,
@@ -305,6 +308,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       padding: 0,
       flexShrink: 0,
     },
+
     headerTitle: {
       color: T.text,
       flex: 1,
@@ -315,21 +319,26 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       textAlign: 'center',
       paddingHorizontal: 12,
     },
+
     headerRightSpacer: {
       width: 44,
       height: 44,
       flexShrink: 0,
     },
+
     scrollContent: {
       paddingTop: 16,
       paddingBottom: Platform.OS === 'android' ? 220 : 120,
     },
+
     formContainer: {
       paddingHorizontal: 24,
     },
+
     inputRow: {
       marginBottom: 11,
     },
+
     inputLabel: {
       color: heroTitleColor,
       fontSize: 14,
@@ -338,6 +347,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       marginBottom: 6,
       letterSpacing: 0,
     },
+
     inputShell: {
       minHeight: 48,
       flexDirection: 'row',
@@ -349,10 +359,12 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       borderColor: border,
       backgroundColor: surface,
     },
+
     inputRowIcon: {
       width: 22,
       textAlign: 'center',
     },
+
     inputPlaceholder: {
       flex: 1,
       color: T.textMuted,
@@ -361,6 +373,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       letterSpacing: 0,
       includeFontPadding: false,
     },
+
     selectValue: {
       flex: 1,
       color: T.text,
@@ -369,10 +382,12 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       letterSpacing: 0,
       includeFontPadding: false,
     },
+
     readonlyValueStack: {
       flex: 1,
       minWidth: 0,
     },
+
     readonlyPrimaryValue: {
       color: T.text,
       fontSize: 14,
@@ -381,6 +396,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       letterSpacing: 0,
       includeFontPadding: false,
     },
+
     readonlySecondaryValue: {
       color: T.textSub,
       fontSize: 12,
@@ -390,6 +406,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       includeFontPadding: false,
       marginTop: 2,
     },
+
     phoneCodeButton: {
       minWidth: 54,
       height: 36,
@@ -401,17 +418,20 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       borderRadius: 7,
       backgroundColor: raisedSurface,
     },
+
     phoneCodeText: {
       color: T.text,
       fontSize: 14,
       fontWeight: '600',
       includeFontPadding: false,
     },
+
     phoneCodeDivider: {
       width: 1,
       height: 28,
       backgroundColor: border,
     },
+
     passwordStrengthRow: {
       flexDirection: 'row',
       gap: 4,
@@ -419,28 +439,33 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       marginTop: 10,
       marginBottom: 5,
     },
+
     passwordStrengthBar: {
       flex: 1,
       height: 4,
       borderRadius: 2,
       backgroundColor: divider,
     },
+
     passwordStrengthText: {
       color: T.textMuted,
       fontSize: 12,
       lineHeight: 16,
       fontWeight: '500',
     },
+
     twoColumnRow: {
       flexDirection: 'row',
       gap: 8,
       alignItems: 'flex-start',
       marginBottom: 11,
     },
+
     twoColumnCell: {
       flex: 1,
       minWidth: 0,
     },
+
     termsRow: {
       flexDirection: 'row',
       alignItems: 'flex-start',
@@ -448,6 +473,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       marginTop: 2,
       marginBottom: 14,
     },
+
     checkbox: {
       width: 22,
       height: 22,
@@ -456,6 +482,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       borderColor: T.accent,
       backgroundColor: 'transparent',
     },
+
     termsText: {
       flex: 1,
       color: T.textSub,
@@ -463,10 +490,12 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       lineHeight: 20,
       fontWeight: '500',
     },
+
     linkText: {
       color: T.accent,
       fontWeight: '600',
     },
+
     registerBtnDisabled: {
       height: 54,
       alignItems: 'center',
@@ -475,6 +504,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       opacity: 0.55,
       backgroundColor: T.trading.buy.primary,
     },
+
     registerBtnText: {
       color: '#FFFFFF',
       fontSize: 16,

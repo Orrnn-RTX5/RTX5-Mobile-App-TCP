@@ -55,10 +55,12 @@ const resolvePointValue = (point: AreaChartDirectionPoint): number | null => {
   if (typeof point.value === 'number' && Number.isFinite(point.value)) {
     return point.value;
   }
+
   // Candle data: use the close price.
   if (typeof point.close === 'number' && Number.isFinite(point.close)) {
     return point.close;
   }
+
   // Neither field holds a real number, so this point is skipped by the callers.
   return null;
 };
@@ -81,10 +83,12 @@ export const resolveAreaChartDirection = (
     if (!Number.isFinite(point.time)) {
       continue;
     }
+
     const value = resolvePointValue(point);
     if (value === null) {
       continue;
     }
+
     // Keep this point for its time (overwriting an older point with the same time).
     pointsByTime.set(point.time, { time: point.time, value });
   }
@@ -93,6 +97,7 @@ export const resolveAreaChartDirection = (
   const normalizedPoints = Array.from(pointsByTime.values()).sort(
     (left, right) => left.time - right.time,
   );
+
   // With fewer than two prices there is nothing to compare, so the direction is unknown.
   if (normalizedPoints.length < 2) {
     return 'unknown';
@@ -101,6 +106,7 @@ export const resolveAreaChartDirection = (
   // Compare the first price with the last price. Equal prices count as "up".
   const baseline = normalizedPoints[0].value;
   const terminal = normalizedPoints[normalizedPoints.length - 1].value;
+
   return terminal >= baseline ? 'up' : 'down';
 };
 
@@ -144,6 +150,7 @@ export const resolveAreaChartDirectionForRange = ({
     points,
     customDateValue,
   );
+
   // Any fixed range (5 Days, 1 Month, ...): compare first and last price inside that range.
   if (range !== 'auto') {
     return resolveAreaChartDirection(rangePoints);
@@ -155,6 +162,7 @@ export const resolveAreaChartDirectionForRange = ({
   const requestedVisibleCount = Number.isFinite(autoVisiblePointCount)
     ? Math.max(2, Math.floor(autoVisiblePointCount))
     : CHART_DEFAULT_VISIBLE_BAR_MAX;
+
   return resolveAreaChartDirection(rangePoints.slice(-requestedVisibleCount));
 };
 
@@ -173,10 +181,12 @@ export const resolveAreaChartColor = (
   if (direction === 'up') {
     return colors.candlesUptrend;
   }
+
   // The price went down: use the user's down-candle colour.
   if (direction === 'down') {
     return colors.candlesDowntrend;
   }
+
   // Not enough data to know: use the plain line colour.
   return colors.lineBody;
 };

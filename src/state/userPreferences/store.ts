@@ -31,12 +31,16 @@
 
 // React Native key-value disk storage used to persist non-sensitive preferences and chart drawings.
 import AsyncStorage from '@react-native-async-storage/async-storage';
+
 // Core Zustand state-store factory.
 import { create } from 'zustand';
+
 // Zustand persistence middleware that hydrates from and writes to `userPreferencesStorage`.
 import { persist } from 'zustand/middleware';
+
 // TypeScript contracts for custom Zustand `PersistStorage` adapters and `{ state, version }` envelopes.
 import type { PersistStorage, StorageValue } from 'zustand/middleware';
+
 // Defaults and migration helpers for the Chart "Show on chart" overlay settings.
 import {
   DEFAULT_CHART_SHOW_ON_CHART,
@@ -45,6 +49,7 @@ import {
   normalizeChartShowOnChartSettings,
   type ChartShowOnChartSettings,
 } from '../../features/chart/chartShowOnChart';
+
 // Sanitization and bucket-key helpers for persisted per-symbol chart drawings.
 import {
   type PersistedChartDrawingsBySymbol,
@@ -52,6 +57,7 @@ import {
   getChartDrawingLabels,
   sanitizePersistedChartDrawings,
 } from '../../features/chart/drawingPersistence';
+
 // Domain reducer and key builder for account-scoped Demo / Real / Contest environment state.
 import {
   buildAccountEnvironmentKey,
@@ -60,27 +66,34 @@ import {
   type AccountEnvironmentSource,
   type AccountEnvironmentState,
 } from '../../domain/accountType';
+
 // Normalizes raw timeframe strings (e.g. `'1m'`, `'M1'`) into canonical chart timeframe codes.
 import { normalizeCandleHistoryTimeframe } from '../../domain/candles/core/candles';
+
 // Default lot size (`0.01`) and volume clamp/step normalizer.
 import { DEFAULT_TRADE_VOLUME, normalizeTradeVolume } from '../../utils/tradeVolume';
+
 // Normalizes arbitrary locale strings into supported 2-letter `LanguageCode` values.
 import { normalizeLanguageCode } from '../../i18n/translations';
+
 // Public demo broker constants and fallback resolver for clean/logged-out installations.
 import {
   ORRNN_DEMO_PUBLIC_BROKER_ID,
   ORRNN_DEMO_PUBLIC_GATEWAY_BASE_URL,
   resolveBrokerConnectionWithPublicDemoDefault,
 } from '../../config/orrnnDemoPublicMarket';
+
 // One-time migration helper that moves legacy plain-text tokens into hardware-backed `SecureStore`.
 import {
   migrateLegacyAuthSessionCredentials,
 } from '../brokerSessionStorage';
+
 // Helpers to detect SQLite/AsyncStorage disk-full errors and evict old session caches to free space.
 import {
   isAsyncStorageCapacityError,
   pruneObsoleteSessionCaches,
 } from '../sessionCacheStorage';
+
 // Built-in chart color presets, default color scheme, default colors, and default display toggles.
 import {
   CHART_COLOR_SCHEME_PRESETS,
@@ -88,16 +101,20 @@ import {
   DEFAULT_CHART_COLORS,
   DEFAULT_CHART_DISPLAY_SETTINGS,
 } from './chartColors';
+
 // Auth persistence helpers that strip secrets, inject runtime credentials, or fail closed on restore error.
 import {
   failClosedPersistedAuthState,
   injectRuntimeCredentials,
   sanitizePreferenceAuthStorageValue,
 } from './authPersistence';
+
 // Priority-aware theme clock setter that paints navigation/drawer chrome before background persistence.
 import { setImmediateThemeMode } from '../themeMode';
+
 // Atomic merger that publishes restored chart drawings from disk into `useUserPreferences`.
 import { completeChartDrawingHydration } from './chartDrawingHydration';
+
 // Shared TypeScript types for `useUserPreferences`.
 import type {
   ChartColorsConfig,
@@ -111,6 +128,7 @@ import type {
 
 // Default empty watchlist before the initial symbol set is seeded from the broker catalog.
 const defaultSymbols: string[] = [];
+
 // Trims a nullable broker ID into a clean string for case-preserving equality checks.
 const normalizeBrokerConnectionId = (brokerId?: string | null): string =>
   String(brokerId ?? '').trim();
@@ -167,24 +185,32 @@ type PersistedUserPreferencesState = Omit<
 
 // Buffer of latest un-flushed preference snapshots keyed by storage name (`'rtx5-user-preferences-v2'`).
 const pendingPreferenceWrites = new Map<string, StorageValue<PersistedUserPreferencesState>>();
+
 // In-flight queue entries per storage key so rapid updates overwrite `value` in place while an earlier write is still running.
 const queuedPreferenceWrites = new Map<string, {
   value: StorageValue<PersistedUserPreferencesState>;
   operation: Promise<void>;
 }>();
+
 // Flag indicating whether a post-frame / timer flush is already scheduled.
 let preferenceWriteFlushScheduled = false;
+
 // Handle to the 100 ms fallback timer that flushes pending writes even if `requestAnimationFrame` pauses in background.
 let preferenceWriteFlushFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
 // Serialized promise chain ensuring AsyncStorage writes and removals execute strictly in order.
 let preferenceWriteQueue: Promise<void> = Promise.resolve();
+
 // Queue chaining recovers after failures; explicit durability checks must see
 // the unswallowed result even when the scheduled write has already started.
 let preferenceWriteOperation: Promise<void> = Promise.resolve();
+
 // Current schema version for `rtx5-user-preferences-v2` persisted state.
 const PREFERENCES_STORAGE_VERSION = 23;
+
 // Dedicated AsyncStorage key storing per-symbol chart drawing geometry records.
 const CHART_DRAWING_RECORDS_STORAGE_KEY = 'rtx5-chart-drawing-records-v1';
+
 // Former blue-candle default chart palette used in older app versions (detected during migration to upgrade to `green_on_black`).
 const LEGACY_BLUE_DEFAULT_CHART_COLORS: ChartColorsConfig = {
   background: '#121212',
@@ -200,6 +226,7 @@ const LEGACY_BLUE_DEFAULT_CHART_COLORS: ChartColorsConfig = {
   tradeTpSl: '#089981',
   tradeStopOut: '#DC2626',
 };
+
 // Keys compared when checking whether a persisted `chartColors` object is still untouched legacy blue defaults.
 const LEGACY_BLUE_DEFAULT_REQUIRED_COLOR_KEYS: Array<keyof ChartColorsConfig> = [
   'background',
@@ -246,39 +273,49 @@ const asStringArray = (value: unknown): string[] =>
 
 // Type guard checking whether `value` is a valid `ThemeMode` (`'light'` or `'dark'`).
 const isThemeMode = (value: unknown): value is ThemeMode => value === 'light' || value === 'dark';
+
 // Type guard checking whether `value` is a valid Quotes tab `quoteViewMode` (`'list'`, `'table'`, or `'edit'`).
 const isQuoteViewMode = (value: unknown): value is UserPreferencesState['quoteViewMode'] =>
   value === 'list' || value === 'table' || value === 'edit';
+
 // Type guard checking whether `value` is a valid Chart volume display mode (`'lots'` or `'margin'`).
 const isChartTradeVolumeDisplayMode = (value: unknown): value is ChartTradeVolumeDisplayMode =>
   value === 'lots' || value === 'margin';
+
 // Normalizes persisted or incoming chart visual types, migrating retired `'bars'` and unknown values to `'candles'`.
 const normalizeChartVisualType = (value: unknown): ChartVisualType => {
   // OHLC bars are retired from the chart type picker, so migrate any old saved value to candles.
   if (value === 'bars') return 'candles';
+
   // Keep newly supported Area and Renko selections across relaunch, while an
   // unknown or obsolete stored value still falls back to a safe candle chart.
   return value === 'candles' || value === 'line' || value === 'area' || value === 'hollow' || value === 'renko'
     ? value
     : 'candles';
 };
+
 // Type guard checking whether `value` is a valid chart `priceSource` (`'bid'` or `'ask'`).
 const isPriceSource = (value: unknown): value is UserPreferencesState['priceSource'] =>
   value === 'bid' || value === 'ask';
+
 // Type guard checking whether `value` is a valid order entry mode (`'Regular'`, `'Risk calculator'`, or `'One-click'`).
 const isOpenOrderMode = (value: unknown): value is UserPreferencesState['openOrderMode'] =>
   value === 'Regular' || value === 'Risk calculator' || value === 'One-click';
+
 // Type guard checking whether `value` is a valid `ChartColorScheme`.
 const isChartColorScheme = (value: unknown): value is UserPreferencesState['chartColorScheme'] =>
   value === 'green_on_black' || value === 'black_on_white' || value === 'yellow_on_black' || value === 'custom';
+
 // Type guard checking whether `value` is any valid `AccountEnvironment` (including `'unknown'`).
 const isAccountEnvironment = (value: unknown): value is AccountEnvironment =>
   value === 'demo' || value === 'real' || value === 'contest' || value === 'unknown';
+
 // Type guard checking whether `value` is a resolved non-unknown `AccountEnvironment` (`'demo'`, `'real'`, or `'contest'`).
 const isKnownAccountEnvironment = (
   value: unknown,
 ): value is Exclude<AccountEnvironment, 'unknown'> =>
   value === 'demo' || value === 'real' || value === 'contest';
+
 // Type guard checking whether `value` is a recognized `AccountEnvironmentSource` provenance tag.
 const isAccountEnvironmentSource = (value: unknown): value is AccountEnvironmentSource =>
   value === 'backend-explicit'
@@ -330,6 +367,7 @@ const readCurrentAccountEnvironment = (
 const normalizeChartColors = (value: unknown): ChartColorsConfig => {
   const record = asRecord(value);
   const next: ChartColorsConfig = { ...DEFAULT_CHART_COLORS };
+
   // Copy only non-empty string values for known `ChartColorsConfig` keys.
   (Object.keys(next) as Array<keyof ChartColorsConfig>).forEach((key) => {
     const color = asString(record[key]);
@@ -337,12 +375,14 @@ const normalizeChartColors = (value: unknown): ChartColorsConfig => {
       next[key] = color;
     }
   });
+
   return next;
 };
 
 // Returns `true` if `value` matches every core color of the retired `LEGACY_BLUE_DEFAULT_CHART_COLORS` palette.
 const isLegacyBlueDefaultChartColors = (value: unknown): boolean => {
   const record = asRecord(value);
+
   return LEGACY_BLUE_DEFAULT_REQUIRED_COLOR_KEYS.every((key) =>
     normalizeChartColorForComparison(record[key]) === normalizeChartColorForComparison(LEGACY_BLUE_DEFAULT_CHART_COLORS[key]),
   );
@@ -358,25 +398,31 @@ const buildChartColorsForScheme = (scheme: Exclude<UserPreferencesState['chartCo
 const normalizeChartDisplay = (value: unknown): ChartDisplaySettings => {
   const record = asRecord(value);
   const next: ChartDisplaySettings = { ...DEFAULT_CHART_DISPLAY_SETTINGS };
+
   // Check whether `showLivePriceLine` and `showOHLC` were explicitly written in the saved record.
   const hasPersistedLivePriceLine = typeof record.showLivePriceLine === 'boolean';
   const hasPersistedShowOHLC = typeof record.showOHLC === 'boolean';
+
   // Populate each boolean display flag, falling back to `DEFAULT_CHART_DISPLAY_SETTINGS[key]`.
   (Object.keys(next) as Array<keyof ChartDisplaySettings>).forEach((key) => {
     next[key] = asBoolean(record[key], next[key]);
   });
+
   // Migrate legacy `showBidPriceLine` into `showLivePriceLine` when `showLivePriceLine` was not yet stored.
   if (!hasPersistedLivePriceLine && typeof record.showBidPriceLine === 'boolean') {
     next.showLivePriceLine = record.showBidPriceLine;
   }
+
   // Historical default was showOHLC=false, which hid O/H/L/C under the symbol
   // picker. When the preference was never written, keep the new default on.
   if (!hasPersistedShowOHLC) {
     next.showOHLC = true;
   }
+
   // Keep `showBidPriceLine` mirrored to `showLivePriceLine` and normalize `showAskPriceLine`.
   next.showBidPriceLine = next.showLivePriceLine;
   next.showAskPriceLine = asBoolean(record.showAskPriceLine, false);
+
   return next;
 };
 
@@ -384,6 +430,7 @@ const normalizeChartDisplay = (value: unknown): ChartDisplaySettings => {
 const normalizeAccountDetails = (value: unknown): UserPreferencesState['accountDetails'] => {
   const record = asRecord(value);
   const id = asString(record.id);
+
   // Without an account ID, there is no valid signed-in account identity.
   if (!id) return null;
 
@@ -392,6 +439,7 @@ const normalizeAccountDetails = (value: unknown): UserPreferencesState['accountD
   const accessToken = asString(credentials.accessToken);
   const refreshToken = asString(credentials.refreshToken);
   const expiresAt = asString(credentials.expiresAt);
+
   return {
     id,
     name: asString(record.name, `Account ${id}`),
@@ -411,6 +459,7 @@ const normalizeAccountDetails = (value: unknown): UserPreferencesState['accountD
 // Normalizes a raw symbol-to-drawings map by canonicalizing each symbol bucket key and sanitizing its drawing array.
 const normalizeDrawingRecordsBySymbol = (value: unknown): PersistedChartDrawingsBySymbol => {
   const record = asRecord(value);
+
   return Object.fromEntries(
     Object.entries(record).map(([symbol, drawings]) => [
       getChartDrawingBucketKey(symbol),
@@ -437,6 +486,7 @@ async function readChartDrawingRecordsBySymbol(): Promise<PersistedChartDrawings
     void AsyncStorage.removeItem(CHART_DRAWING_RECORDS_STORAGE_KEY).catch((removeError) => {
       console.error('[UserPreferences] Failed to clear invalid persisted chart drawings', removeError);
     });
+
     return {};
   }
 }
@@ -447,6 +497,7 @@ export function normalizePersistedUserPreferencesState(
   version = PREFERENCES_STORAGE_VERSION,
 ): PersistedUserPreferencesState {
   const state = asRecord(persistedState);
+
   // Extract legacy top-level "Show on chart" booleans from early schema versions.
   const legacyShowOnChartState = {
     showOpenPositions: typeof state.showOpenPositions === 'boolean' ? state.showOpenPositions : undefined,
@@ -457,6 +508,7 @@ export function normalizePersistedUserPreferencesState(
     showPriceAlerts: typeof state.showPriceAlerts === 'boolean' ? state.showPriceAlerts : undefined,
     showPotentialStopOut: typeof state.showPotentialStopOut === 'boolean' ? state.showPotentialStopOut : undefined,
   };
+
   // Versions prior to v4 had inverted/legacy defaults that should be reset to `DEFAULT_CHART_SHOW_ON_CHART`.
   const shouldResetLegacyShowOnChartFlags =
     (version ?? 0) < 4 && hasLegacyChartShowOnChartDefaults(legacyShowOnChartState);
@@ -465,19 +517,23 @@ export function normalizePersistedUserPreferencesState(
     : normalizeChartShowOnChartSettings(
         state.chartShowOnChart ?? buildChartShowOnChartSettingsFromLegacy(legacyShowOnChartState),
       );
+
   // Normalize any drawings embedded in the preference state and derive active labels for `chartSymbol`.
   const nextDrawingRecordsBySymbol = normalizeDrawingRecordsBySymbol(state.chartDrawingRecordsBySymbol);
   const chartSymbol = asString(state.chartSymbol, 'GBPUSD');
   const activeDrawingLabels = getChartDrawingLabels(
     nextDrawingRecordsBySymbol[getChartDrawingBucketKey(chartSymbol)] ?? [],
   );
+
   // Normalize `accountDetails` and require a runtime `accessToken` for `isLoggedIn` to remain `true`.
   const accountDetails = normalizeAccountDetails(state.accountDetails);
   const isLoggedIn =
     asBoolean(state.isLoggedIn, false) &&
     Boolean(accountDetails?.credentials?.accessToken);
+
   const persistedBrokerId = asString(state.brokerId);
   const persistedBrokerServerUrl = asString(state.brokerServerUrl);
+
   // A clean install starts on the public demo broker, but an explicit saved
   // broker selection remains available for the user's next login. Anonymous
   // Quotes/Chart activation depends only on logged-out state, not this value.
@@ -489,14 +545,17 @@ export function normalizePersistedUserPreferencesState(
     serverUrl: persistedBrokerServerUrl,
     isLoggedIn,
   });
+
   // Compute the canonical `brokerId:accountId` key for the signed-in account.
   const expectedAccountEnvironmentKey = isLoggedIn && accountDetails?.id && brokerId
     ? buildAccountEnvironmentKey(brokerId, accountDetails.id)
     : '';
+
   const persistedEnvironmentKey = asString(state.accountEnvironmentKey);
   const persistedEnvironmentSource = isAccountEnvironmentSource(state.accountEnvironmentSource)
     ? state.accountEnvironmentSource
     : 'unknown';
+
   let normalizedAccountEnvironment: AccountEnvironmentState | null = null;
 
   // Reconcile the account's Demo/Real environment classification only when signed in with a valid account key.
@@ -533,10 +592,12 @@ export function normalizePersistedUserPreferencesState(
       });
     }
   }
+
   // Convert the resolved domain environment into the store patch (`accountType`, `accountEnvironmentSource`, `accountEnvironmentKey`, `isDemoAccount`).
   const normalizedAccountEnvironmentPatch = toAccountEnvironmentPatch(
     normalizedAccountEnvironment,
   );
+
   // Migrate pre-v11 default `'Last 6 months'` history range (without custom bounds) to `'All time'`.
   const nextHistoryRange =
     (version ?? 0) < 11 &&
@@ -545,20 +606,25 @@ export function normalizePersistedUserPreferencesState(
     state.historyToMs == null
       ? 'All time'
       : asString(state.historyRange, 'All time');
+
   // Migrate legacy blue default chart colors to the `'green_on_black'` default scheme while preserving custom user palettes.
   const hasPersistedChartColors = Object.keys(asRecord(state.chartColors)).length > 0;
   const persistedChartColorScheme = isChartColorScheme(state.chartColorScheme)
     ? state.chartColorScheme
     : undefined;
+
   const shouldUseDefaultChartColorScheme =
     (!persistedChartColorScheme && (!hasPersistedChartColors || isLegacyBlueDefaultChartColors(state.chartColors))) ||
     (persistedChartColorScheme === 'custom' && isLegacyBlueDefaultChartColors(state.chartColors));
+
   const nextChartColorScheme = shouldUseDefaultChartColorScheme
     ? DEFAULT_CHART_COLOR_SCHEME
     : persistedChartColorScheme ?? 'custom';
+
   const nextChartColors = nextChartColorScheme === 'custom'
     ? normalizeChartColors(state.chartColors)
     : buildChartColorsForScheme(nextChartColorScheme);
+
   // Normalize `chartDisplay` flags and migrate legacy `showClosedPositions` into `showTradeHistory`.
   const nextChartDisplay = normalizeChartDisplay(state.chartDisplay);
   const persistedChartDisplay = asRecord(state.chartDisplay);
@@ -602,6 +668,7 @@ export function normalizePersistedUserPreferencesState(
     tradeSummaryDetailsVisible: asBoolean(state.tradeSummaryDetailsVisible, true),
     priceSource: isPriceSource(state.priceSource) ? state.priceSource : 'bid',
     openOrderMode: isOpenOrderMode(state.openOrderMode) ? state.openOrderMode : 'Regular',
+
     // One-click trading is the product default. An explicitly persisted false
     // still wins, so a user who turns it off keeps the Order Ticket flow after
     // every restart.
@@ -632,9 +699,11 @@ function flushPendingPreferenceWrites() {
     clearTimeout(preferenceWriteFlushFallbackTimer);
     preferenceWriteFlushFallbackTimer = null;
   }
+
   // Snapshot and clear all pending `[name, value]` entries accumulated during the frame.
   const writes = Array.from(pendingPreferenceWrites.entries());
   pendingPreferenceWrites.clear();
+
   // If nothing new was queued, return the most recent write operation promise so callers can still await durability.
   if (writes.length === 0) {
     return preferenceWriteOperation;
@@ -650,9 +719,11 @@ function flushPendingPreferenceWrites() {
       lastOperation = queued.operation;
       continue;
     }
+
     // Create a new queue slot holding the latest snapshot `value` for `name`.
     const write = { value, operation: Promise.resolve() };
     queuedPreferenceWrites.set(name, write);
+
     // Chain the actual sanitization + JSON serialization + AsyncStorage write onto `preferenceWriteQueue`.
     const operation = preferenceWriteQueue.then(async () => {
       if (queuedPreferenceWrites.get(name) === write) queuedPreferenceWrites.delete(name);
@@ -664,6 +735,7 @@ function flushPendingPreferenceWrites() {
         const sanitized = sanitizePreferenceAuthStorageValue(value).sanitizedStorageValue;
         await AsyncStorage.setItem(name, JSON.stringify(sanitized));
       };
+
       try {
         await persistWrite();
       } catch (error) {
@@ -676,17 +748,22 @@ function flushPendingPreferenceWrites() {
         await persistWrite();
       }
     });
+
     write.operation = operation;
     preferenceWriteOperation = operation;
+
     // Swallow errors on the internal serial queue link so a failed write does not block subsequent writes.
     preferenceWriteQueue = operation.catch(() => undefined);
+
     // Explicit session commits await the original operation and still receive
     // its error; a rejected write must not poison later preference updates.
     void operation.catch((error) => {
       console.error('[UserPreferences] Failed to persist preferences', error);
     });
+
     lastOperation = operation;
   }
+
   return lastOperation;
 }
 
@@ -730,6 +807,7 @@ const userPreferencesStorage: PersistStorage<PersistedUserPreferencesState, void
       if (!initialChartDrawingRecordsReadPromise) {
         initialChartDrawingRecordsReadPromise = readChartDrawingRecordsBySymbol();
       }
+
       // Read the raw JSON string from AsyncStorage; return `null` on a clean install.
       const value = await AsyncStorage.getItem(name);
       if (!value) return null;
@@ -773,6 +851,7 @@ const userPreferencesStorage: PersistStorage<PersistedUserPreferencesState, void
           persistedStorageValue = failClosedPersistedAuthState(persistedStorageValue);
           runtimeStorageValue = persistedStorageValue;
         }
+
         // A SecureStore manifest + credential bundle is the cold-start session
         // authority. Missing/stale plain preferences must not erase it; the
         // broker session coordinator validates that secure pair after hydration.
@@ -800,9 +879,11 @@ const userPreferencesStorage: PersistStorage<PersistedUserPreferencesState, void
       void AsyncStorage.removeItem(name).catch((removeError) => {
         console.error('[UserPreferences] Failed to clear invalid persisted preferences', removeError);
       });
+
       return null;
     }
   },
+
   // Enqueues a preference snapshot for post-frame coalesced persistence without blocking the UI thread.
   setItem: (name, value) => {
     pendingPreferenceWrites.set(name, value);
@@ -811,12 +892,14 @@ const userPreferencesStorage: PersistStorage<PersistedUserPreferencesState, void
   removeItem: (name) => {
     // Discard any un-flushed in-memory snapshot for `name`.
     pendingPreferenceWrites.delete(name);
+
     // Removal orders after started/queued writes. A later set gets a fresh
     // queue entry so it cannot be merged into a write before this barrier.
     queuedPreferenceWrites.delete(name);
     const operation = preferenceWriteQueue.then(() => AsyncStorage.removeItem(name));
     preferenceWriteOperation = operation;
     preferenceWriteQueue = operation.catch(() => undefined);
+
     return operation;
   },
 };
@@ -831,6 +914,7 @@ function partializeUserPreferences(state: UserPreferencesState): PersistedUserPr
     chartTimeframe: state.chartTimeframe,
     tradeVolume: state.tradeVolume,
     chartTradeVolumeDisplayMode: state.chartTradeVolumeDisplayMode,
+
     // Persist only the chosen visual type. Renko bricks and their ATR cache are
     // regenerated from canonical candles, so synthetic chart data never goes stale.
     chartVisualType: state.chartVisualType,
@@ -862,6 +946,7 @@ function partializeUserPreferences(state: UserPreferencesState): PersistedUserPr
     brokerId: state.brokerId,
     brokerServerUrl: state.brokerServerUrl,
     brokerLogoUrl: state.brokerLogoUrl,
+
     // Persist only non-sensitive account identity (`id`, `name`, `server`) — never secret tokens.
     accountDetails: state.accountDetails
       ? {
@@ -882,90 +967,133 @@ export const useUserPreferences = create<UserPreferencesState>()(
     (set, get) => ({
       // UI: Flip to `true` once AsyncStorage preferences and chart drawings have finished hydrating.
       hasHydrated: false,
+
       // UI: Default to Dark Mode terminal palette on first launch.
       themeMode: 'dark' as ThemeMode,
+
       // UI: Initial Quotes watchlist symbols (empty until seeded from broker instruments).
       quoteSymbols: defaultSymbols,
+
       // UI: Default Quotes tab view mode (`'list'`).
       quoteViewMode: 'list',
+
       // UI: Default Chart instrument symbol (`'GBPUSD'`).
       chartSymbol: 'GBPUSD',
+
       // UI: Default Chart candle timeframe (`'M1'` = 1 minute).
       chartTimeframe: 'M1',
+
       // UI: Default order volume in lots (`0.01`).
       tradeVolume: DEFAULT_TRADE_VOLUME,
+
       // UI: Default Chart quick-trade volume unit (`'lots'`).
       chartTradeVolumeDisplayMode: 'lots',
+
       // UI: Default Chart series style (`'candles'`).
       chartVisualType: 'candles',
+
       // UI: Hide lower Volume sub-pane by default on the Chart screen.
       chartViewportShowVolumePane: false,
+
       // UI: Hide floating Drawing Toolbar by default on the Chart screen.
       chartViewportShowDrawingToolbar: false,
+
       // UI: Dock the One-Click trading panel at the bottom of the Chart screen by default.
       chartOneClickPanelAtBottom: true,
+
       // UI: Allow vertical price-scale dragging on the Chart canvas by default (`false` = unlocked).
       chartVerticalScrollingLocked: false,
+
       // UI: Keep manual vertical zoom unlocked by default (`false` = auto-scale off).
       chartAutoScaleEnabled: false,
+
       // UI: Active chart symbol's drawing labels for the Chart Objects list.
       chartDrawings: [],
+
       // UI: Map of symbol bucket keys to persisted drawing geometry arrays.
       chartDrawingRecordsBySymbol: {},
+
       // UI: Allow dragging chart drawings on the canvas by default (`false` = unlocked).
       chartLockAll: false,
+
       // UI: Show chart drawings on the canvas by default (`false` = not hidden).
       chartHideAll: false,
+
       // UI: Default per-layer "Show on chart" overlay settings.
       chartShowOnChart: { ...DEFAULT_CHART_SHOW_ON_CHART },
+
       // UI: Show expanded summary details on the History tab by default.
       historySummaryDetailsVisible: true,
+
       // UI: Show expanded account metrics on the Trade tab by default.
       tradeSummaryDetailsVisible: true,
+
       // UI: Default chart price source (`'bid'`).
       priceSource: 'bid',
+
       // UI: Default order ticket mode (`'Regular'`).
       openOrderMode: 'Regular',
+
       // UI: Enable One-Click trading by default.
       oneClickAccepted: true,
+
       // UI: Require one-time acceptance of the One-Click disclaimer modal (`false` initially).
       oneClickDisclaimerAccepted: false,
+
       // UI: Default History tab period filter (`'All time'`).
       historyRange: 'All time',
+
       // UI: Custom History start timestamp bound (`null` when using a preset range).
       historyFromMs: null,
+
       // UI: Custom History end timestamp bound (`null` when using a preset range).
       historyToMs: null,
+
       // UI: Canonical account environment (`'unknown'` until login or snapshot classification).
       accountType: 'unknown',
+
       // Provenance source for `accountType`.
       accountEnvironmentSource: 'unknown',
+
       // Scoped `brokerId:accountLogin` key for `accountType`.
       accountEnvironmentKey: '',
+
       // UI: Derived boolean driving Demo account badges (`false` when signed out or Real).
       isDemoAccount: false,
+
       // UI: Whether an authenticated session is currently active.
       isLoggedIn: false,
+
       // Whether the initial watchlist symbols have been populated for the current session.
       hasSetInitialSymbols: false,
+
       // Active or selected candidate broker ID.
       brokerId: '',
+
       // Default REST/WS gateway URL pointing to the public demo market server.
       brokerServerUrl: ORRNN_DEMO_PUBLIC_GATEWAY_BASE_URL,
+
       // Active or selected broker logo URL displayed on login and account cards.
       brokerLogoUrl: '',
+
       // Signed-in account identity and runtime credentials (`null` when signed out).
       accountDetails: null,
+
       // UI: Default chart color preset (`'green_on_black'`).
       chartColorScheme: DEFAULT_CHART_COLOR_SCHEME,
+
       // UI: Default chart color palette derived from `DEFAULT_CHART_COLOR_SCHEME`.
       chartColors: buildChartColorsForScheme(DEFAULT_CHART_COLOR_SCHEME),
+
       // UI: Default chart overlay visibility flags.
       chartDisplay: DEFAULT_CHART_DISPLAY_SETTINGS,
+
       // UI: Default interface language (`'en'`).
       language: 'en' as LanguageCode,
+
       // UI Action: Normalizes and updates the active interface language code.
       setLanguage: (lang) => set({ language: normalizeLanguageCode(lang) }),
+
       // UI Action: Commits a newly authenticated session, broker connection metadata, and initial Demo/Real environment state.
       login: (id, name, server, tokens, brokerId, brokerConnection) =>
         set((state) => {
@@ -980,7 +1108,9 @@ export const useUserPreferences = create<UserPreferencesState>()(
             source: brokerConnection?.accountEnvironmentSource ?? 'unknown',
             allowInitialFallback: true,
           });
+
           const sameAccount = String(state.accountDetails?.id ?? '') === String(id);
+
           return {
             isLoggedIn: true,
             ...(sameAccount
@@ -990,6 +1120,7 @@ export const useUserPreferences = create<UserPreferencesState>()(
                   oneClickDisclaimerAccepted: false,
                 }),
             ...toAccountEnvironmentPatch(accountEnvironment),
+
             // Persist brokerId atomically with login to prevent race conditions.
             // Falls back to existing brokerId if not provided (e.g., for register flow).
             brokerId: nextBrokerId,
@@ -1007,6 +1138,7 @@ export const useUserPreferences = create<UserPreferencesState>()(
             },
           };
         }),
+
       // UI Action: Clears signed-in session state, account environment badges, and watchlist while keeping broker selection for next login.
       logout: () => {
         // Preserve the broker selection for a convenient next login. Public
@@ -1024,10 +1156,12 @@ export const useUserPreferences = create<UserPreferencesState>()(
           hasSetInitialSymbols: false,
         });
       },
+
       // Action: Updates the runtime JWT tokens in `accountDetails.credentials` after a token refresh.
       updateTokens: (accessToken, refreshToken, expiresAt) =>
         set((state) => {
           if (!state.accountDetails) return state;
+
           return {
             accountDetails: {
               ...state.accountDetails,
@@ -1039,8 +1173,10 @@ export const useUserPreferences = create<UserPreferencesState>()(
             },
           };
         }),
+
       // UI Action: Updates the Quotes tab layout mode (`'list'`, `'table'`, or `'edit'`).
       setQuoteViewMode: (mode) => set({ quoteViewMode: mode }),
+
       // UI Action: Switches the app between Light and Dark theme modes.
       setThemeMode: (mode) => {
         // Advance the lightweight visual clock before mirroring the durable
@@ -1057,24 +1193,30 @@ export const useUserPreferences = create<UserPreferencesState>()(
           set({ quoteSymbols: [...current, symbol] });
         }
       },
+
       // UI Action: Removes `symbol` from the Quotes watchlist.
       removeQuoteSymbol: (symbol) => {
         set({ quoteSymbols: get().quoteSymbols.filter((item) => item !== symbol) });
       },
+
       // UI Action: Replaces the Quotes watchlist symbol array.
       setQuoteSymbols: (symbols) => set({ quoteSymbols: symbols }),
+
       // UI Action: Switches the active Chart symbol and updates `chartDrawings` labels to match that symbol's drawing bucket.
       setChartSymbol: (symbol) =>
         set((state) => {
           const nextKey = getChartDrawingBucketKey(symbol);
           const nextDrawings = state.chartDrawingRecordsBySymbol[nextKey] ?? [];
+
           return {
             chartSymbol: symbol,
             chartDrawings: getChartDrawingLabels(nextDrawings),
           };
         }),
+
       // UI Action: Normalizes and updates the active Chart candle timeframe.
       setChartTimeframe: (timeframe) => set({ chartTimeframe: normalizeCandleHistoryTimeframe(timeframe) }),
+
       // UI Action: Updates the default lot volume used by the Chart quick-trade bar and Order Ticket.
       setTradeVolume: (volume) => {
         // The caller (ChartScreen) already normalizes against the active
@@ -1088,33 +1230,45 @@ export const useUserPreferences = create<UserPreferencesState>()(
         const next = typeof volume === 'number' && Number.isFinite(volume) && volume > 0
           ? volume
           : normalizeTradeVolume(volume);
+
         set({ tradeVolume: next });
       },
+
       // UI Action: Switches the Chart quick-trade volume control between `'lots'` and `'margin'`.
       setChartTradeVolumeDisplayMode: (mode) => set({ chartTradeVolumeDisplayMode: mode }),
+
       // UI Action: Updates the Chart series rendering type (normalizing retired `'bars'` to `'candles'`).
       setChartVisualType: (chartType) => set({ chartVisualType: normalizeChartVisualType(chartType) }),
+
       // UI Action: Shows or hides the lower Volume pane on the Chart screen.
       setChartViewportShowVolumePane: (visible) => set({ chartViewportShowVolumePane: visible }),
+
       // UI Action: Shows or hides the floating Drawing Toolbar on the Chart screen.
       setChartViewportShowDrawingToolbar: (visible) => set({ chartViewportShowDrawingToolbar: visible }),
+
       // UI Action: Docks the Chart One-Click panel at the bottom (`true`) or top (`false`).
       setChartOneClickPanelAtBottom: (visible) => set({ chartOneClickPanelAtBottom: visible }),
+
       // UI Action: Locks or unlocks vertical chart scrolling/scaling.
       setChartVerticalScrollingLocked: (locked) => set({ chartVerticalScrollingLocked: locked }),
+
       // UI Action: Enables or disables automatic vertical price-axis scaling on the Chart.
       setChartAutoScaleEnabled: (enabled) => set({ chartAutoScaleEnabled: enabled }),
+
       // UI Action: Appends a drawing label to the active chart's `chartDrawings` array.
       addChartDrawing: (drawing) => {
         const list = get().chartDrawings;
         set({ chartDrawings: [...list, drawing] });
       },
+
       // UI Action: Removes a drawing label from the active chart's `chartDrawings` array.
       removeChartDrawing: (drawing) => {
         set({ chartDrawings: get().chartDrawings.filter((item) => item !== drawing) });
       },
+
       // UI Action: Replaces the active chart's `chartDrawings` label array.
       setChartDrawings: (drawings) => set({ chartDrawings: drawings }),
+
       // UI Action: Sanitizes and saves the drawing array for `symbol`, persists to AsyncStorage, and updates active labels if `symbol` is active.
       setChartDrawingRecordsForSymbol: (symbol, drawings) =>
         set((state) => {
@@ -1124,6 +1278,7 @@ export const useUserPreferences = create<UserPreferencesState>()(
             ...state.chartDrawingRecordsBySymbol,
             [bucketKey]: nextDrawings,
           };
+
           persistChartDrawingRecordsBySymbol(nextRecordsBySymbol);
 
           return {
@@ -1133,6 +1288,7 @@ export const useUserPreferences = create<UserPreferencesState>()(
               : state.chartDrawings,
           };
         }),
+
       // UI Action: Removes a single drawing by `drawingId` from `symbol`'s bucket, persists to AsyncStorage, and updates active labels.
       removeChartDrawingRecordForSymbol: (symbol, drawingId) =>
         set((state) => {
@@ -1143,6 +1299,7 @@ export const useUserPreferences = create<UserPreferencesState>()(
             ...state.chartDrawingRecordsBySymbol,
             [bucketKey]: nextDrawings,
           };
+
           persistChartDrawingRecordsBySymbol(nextRecordsBySymbol);
 
           return {
@@ -1152,10 +1309,13 @@ export const useUserPreferences = create<UserPreferencesState>()(
               : state.chartDrawings,
           };
         }),
+
       // UI Action: Locks or unlocks all chart drawings against drag edits on the canvas.
       setChartLockAll: (lock) => set({ chartLockAll: lock }),
+
       // UI Action: Hides or shows all chart drawings on the canvas.
       setChartHideAll: (hide) => set({ chartHideAll: hide }),
+
       // UI Action: Updates a single toggle inside `chartShowOnChart`.
       setChartShowOnChartItem: (key, value) =>
         set((state) => ({
@@ -1164,36 +1324,46 @@ export const useUserPreferences = create<UserPreferencesState>()(
             [key]: value,
           },
         })),
+
       // UI Action: Shows or hides the collapsible summary details on the History tab.
       setHistorySummaryDetailsVisible: (visible) => set({ historySummaryDetailsVisible: visible }),
+
       // UI Action: Shows or hides the collapsible account metrics on the Trade tab.
       setTradeSummaryDetailsVisible: (visible) => set({ tradeSummaryDetailsVisible: visible }),
+
       // UI Action: Updates the chart price source (`'bid'` or `'ask'`).
       setPriceSource: (source) => set({ priceSource: source }),
+
       // UI Action: Updates the preferred order entry mode (`'Regular'`, `'Risk calculator'`, or `'One-click'`).
       setOpenOrderMode: (mode) => set({ openOrderMode: mode }),
+
       // UI Action: Enables or disables One-Click trading execution.
       setOneClickAccepted: (accepted) =>
         set({
           oneClickAccepted: accepted,
           ...(accepted ? {} : { oneClickDisclaimerAccepted: false }),
         }),
+
       // UI Action: Records acceptance of the One-Click trading disclaimer modal.
       setOneClickDisclaimerAccepted: (accepted) => set({ oneClickDisclaimerAccepted: accepted }),
+
       // UI Action: Selects a preset History date filter and clears custom `historyFromMs`/`historyToMs` bounds.
       setHistoryRange: (range) => set({ historyRange: range, historyFromMs: null, historyToMs: null }),
+
       // UI Action: Saves custom History start/end millisecond bounds (and optional range label) in one update.
       setHistoryDateRange: (fromMs, toMs, range) => set({
         historyFromMs: fromMs,
         historyToMs: toMs,
         ...(range !== undefined ? { historyRange: range } : {}),
       }),
+
       // UI Action: Reconciles a resolved account environment (`'demo'` | `'real'`) if `accountKey` still matches the active signed-in account.
       mergeAccountEnvironmentForAccount: (accountKey, resolved, source) =>
         set((state) => {
           const currentAccountKey = state.isLoggedIn && state.accountDetails?.id && state.brokerId
             ? buildAccountEnvironmentKey(state.brokerId, state.accountDetails.id)
             : '';
+
           if (
             !accountKey
             || accountKey !== currentAccountKey
@@ -1211,29 +1381,36 @@ export const useUserPreferences = create<UserPreferencesState>()(
               allowInitialFallback: false,
             },
           );
+
           return merged
             ? toAccountEnvironmentPatch(merged)
             : state;
         }),
+
       // UI Action: Updates the candidate `brokerId` while logged out; refuses to rebind an already authenticated session.
       setBrokerId: (id) =>
         set((state) => state.isLoggedIn ? state : { brokerId: id }),
+
       // UI Action: Updates the candidate broker ID, server URL, and logo URL while logged out (preserving same-broker URL/logo when omitted).
       setBrokerConnection: (brokerId, serverUrl = '', logoUrl = '') =>
         set((state) => {
           if (state.isLoggedIn) {
             return state;
           }
+
           const sameBroker =
             normalizeBrokerConnectionId(state.brokerId) === normalizeBrokerConnectionId(brokerId);
+
           return {
             brokerId,
             brokerServerUrl: serverUrl || (sameBroker ? state.brokerServerUrl : '') || '',
             brokerLogoUrl: logoUrl || (sameBroker ? state.brokerLogoUrl : '') || '',
           };
         }),
+
       // Action: Marks whether the initial default watchlist symbols have been seeded.
       setHasSetInitialSymbols: (hasSet) => set({ hasSetInitialSymbols: hasSet }),
+
       // UI Action: Selects a built-in chart color preset (populating `chartColors`) or marks the scheme as `'custom'`.
       setChartColorScheme: (scheme) =>
         set(() => {
@@ -1246,23 +1423,28 @@ export const useUserPreferences = create<UserPreferencesState>()(
             chartColors: buildChartColorsForScheme(scheme),
           };
         }),
+
       // UI Action: Updates a single chart color property and switches `chartColorScheme` to `'custom'`.
       setChartColor: (key, color) =>
         set((state) => ({
           chartColorScheme: 'custom',
           chartColors: { ...state.chartColors, [key]: color },
         })),
+
       // UI Action: Updates a single boolean property inside `chartDisplay`.
       setChartDisplaySetting: (key, value) =>
         set((state) => ({
           chartDisplay: { ...state.chartDisplay, [key]: value },
         })),
+
       // Action: Updates the `hasHydrated` readiness flag.
       setHasHydrated: (hydrated) => set({ hasHydrated: hydrated }),
+
       // UI Action: Partially updates `accountDetails` while preserving existing runtime credentials if `updates.credentials` is omitted.
       updateAccountDetails: (updates) =>
         set((state) => {
           if (!state.accountDetails) return state;
+
           return {
             accountDetails: {
               ...state.accountDetails,
@@ -1275,28 +1457,36 @@ export const useUserPreferences = create<UserPreferencesState>()(
     {
       // AsyncStorage key for the persisted user preferences envelope.
       name: 'rtx5-user-preferences-v2',
+
       // Current schema version passed to `migrate` when upgrading older envelopes.
       version: PREFERENCES_STORAGE_VERSION,
+
       // Custom storage adapter with auth redaction and post-frame write coalescing.
       storage: userPreferencesStorage,
+
       // Strip action functions and runtime credentials before persisting.
       partialize: partializeUserPreferences,
+
       // Upgrade persisted state from older schema versions via `normalizePersistedUserPreferencesState`.
       migrate: (persistedState, version) => normalizePersistedUserPreferencesState(persistedState, version),
+
       // Normalize persisted state again during merge so same-version malformed payloads are also sanitized.
       merge: (persistedState, currentState) => ({
         ...currentState,
         ...normalizePersistedUserPreferencesState(persistedState),
       }),
+
       // Lifecycle hook invoked when AsyncStorage hydration finishes: syncs theme mode and completes chart drawing restoration.
       onRehydrateStorage: () => (state, error) => {
         if (error) {
           console.error('[UserPreferences] Failed to rehydrate persisted preferences', error);
         }
+
         // Apply the restored theme mode immediately to all priority visual appliers and retained scenes.
         if (state?.themeMode) {
           setImmediateThemeMode(state.themeMode, { deferRetained: false });
         }
+
         // Capture the pre-read drawing map reference so in-flight user edits during startup are preserved.
         const drawingsBeforeRead = state?.chartDrawingRecordsBySymbol ?? {};
         const pendingInitialDrawings = initialChartDrawingRecordsReadPromise;
@@ -1304,6 +1494,7 @@ export const useUserPreferences = create<UserPreferencesState>()(
         void (pendingInitialDrawings ?? readChartDrawingRecordsBySymbol())
           .then((storedRecordsBySymbol) => {
             if (!state) return;
+
             // The disk reader already sanitized every record. Publish the
             // restored map and readiness atomically; per-symbol edit actions
             // would repeatedly serialize/write the entire map during startup.

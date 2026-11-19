@@ -62,6 +62,7 @@ test('chart windows start with one active pane and MT5 horizontal layout', () =>
     symbol: 'EURUSD',
     timeframe: 'M1',
   });
+
   assert.equal(canOpenNewChartWindow(state), true);
 });
 
@@ -79,14 +80,17 @@ test('New Window duplicates and activates the current pane up to the phone limit
     symbol: 'EURUSD',
     timeframe: 'M1',
   });
+
   assert.notEqual(split.panes[0], split.panes[1]);
   assert.equal(split.activePaneId, 'chart-window-2');
   assert.equal(split.toolbarTargetPaneId, null);
+
   // No pane was tapped yet, so the toolbar acts on both panes.
   assert.deepEqual(getChartWindowToolbarTargetPaneIds(split), [
     'chart-window-1',
     'chart-window-2',
   ]);
+
   // The limit is reached: no new window, and the same state comes back.
   assert.equal(canOpenNewChartWindow(split), false);
   assert.equal(openNewChartWindow(split), split, 'a third phone pane must be rejected without churn');
@@ -119,6 +123,7 @@ test('an explicit pane tap activates and isolates toolbar ownership', () => {
     firstTapped,
     'repeated taps on the confirmed target must not churn immutable state',
   );
+
   assert.equal(selectChartWindowPaneFromTap(firstTapped, 'missing-pane'), firstTapped);
 
   // When the engine (not the user) later moves to the other pane, for example while opening the
@@ -147,7 +152,9 @@ test('pointer-down claims toolbar ownership before tap confirmation without movi
     claimed,
     'repeated touch events must not churn state during a double tap',
   );
+
   assert.equal(claimChartWindowToolbarTarget(claimed, 'missing-pane'), claimed);
+
   // A single chart: claiming returns the same state, the toolbar keeps acting on all panes.
   const undivided = createState();
   assert.equal(
@@ -172,11 +179,13 @@ test('symbol and timeframe updates are isolated to the active pane', () => {
     symbol: 'XAUUSD',
     timeframe: 'H1',
   });
+
   assert.deepEqual(updated.panes[1], {
     id: 'chart-window-2',
     symbol: 'EURUSD',
     timeframe: 'M1',
   });
+
   assert.equal(updated.activePaneId, 'chart-window-1');
   assert.equal(updateActiveChartWindowContext(updated, {}), updated);
 });
@@ -197,16 +206,19 @@ test('toolbar context updates broadcast before a tap and isolate after a tap', (
     symbol: 'XAUUSD',
     timeframe: 'H1',
   });
+
   assert.deepEqual(isolated.panes[0], {
     id: 'chart-window-1',
     symbol: 'XAUUSD',
     timeframe: 'H1',
   });
+
   assert.deepEqual(isolated.panes[1], {
     id: 'chart-window-2',
     symbol: 'EURUSD',
     timeframe: 'M5',
   });
+
   assert.equal(isolated.activePaneId, 'chart-window-1');
   assert.equal(isolated.toolbarTargetPaneId, 'chart-window-1');
   assert.equal(updateToolbarTargetChartWindowContext(isolated, {}), isolated);
@@ -254,6 +266,7 @@ test('removing panes never removes the last and updates active ownership determi
     openNewChartWindow(removedInactive),
     'chart-window-4',
   );
+
   const removedTarget = removeChartWindowPane(splitWithTarget, 'chart-window-4');
   assert.equal(removedTarget.toolbarTargetPaneId, null);
   assert.deepEqual(getChartWindowToolbarTargetPaneIds(removedTarget), ['chart-window-1']);
@@ -269,6 +282,7 @@ test('pane reordering preserves IDs, contexts, and the active pane', () => {
     'chart-window-2',
     'chart-window-1',
   ]);
+
   assert.equal(reordered.activePaneId, 'chart-window-2');
   assert.equal(moveChartWindowPane(reordered, 'chart-window-2', -20), reordered);
   assert.equal(moveChartWindowPane(reordered, 'missing-pane', 1), reordered);
@@ -289,10 +303,12 @@ test('chartWindowReducer exposes every transition for direct useReducer integrat
     type: 'update-toolbar-target',
     patch: { timeframe: 'M15' },
   });
+
   state = chartWindowReducer(state, {
     type: 'update-active-pane',
     patch: { symbol: 'BTCUSD' },
   });
+
   state = chartWindowReducer(state, { type: 'set-layout', layout: 'vertical' });
   state = chartWindowReducer(state, {
     type: 'move-pane',
@@ -309,6 +325,7 @@ test('chartWindowReducer exposes every transition for direct useReducer integrat
     'chart-window-2',
     'chart-window-1',
   ]);
+
   assert.deepEqual(getActiveChartWindowPane(state), {
     id: 'chart-window-1',
     symbol: 'BTCUSD',

@@ -14,6 +14,7 @@
 export function createBrokerDirectoryReadCache<T>(ttlMs: number, now = Date.now) {
   // Map storing the last successful value and timestamp per origin key
   const successful = new Map<string, { value: T; readAt: number }>();
+
   // Map storing any currently executing promise per origin key for single-flight sharing
   const inFlight = new Map<string, Promise<T>>();
 
@@ -22,26 +23,33 @@ export function createBrokerDirectoryReadCache<T>(ttlMs: number, now = Date.now)
     // If a request for `key` is already in flight, share that promise
     const pending = inFlight.get(key);
     if (pending) return pending;
+
     // Check if a fresh, valid cached value exists when `forceRefresh` is false
     const cached = successful.get(key);
     const age = cached ? now() - cached.readAt : Infinity;
     if (!forceRefresh && cached && age >= 0 && age < ttlMs) {
       return Promise.resolve(cached.value);
     }
+
     // Evict any expired or bypassed cached entry before starting a new read
     successful.delete(key);
+
     // Start the loader and store the result on success
     const request = Promise.resolve().then(load).then((value) => {
       successful.set(key, { value, readAt: now() });
       return value;
     });
+
     // Register the in-flight promise so concurrent callers join it
     inFlight.set(key, request);
+
     // Remove the in-flight entry once the promise settles (resolved or rejected)
     const release = () => {
       if (inFlight.get(key) === request) inFlight.delete(key);
     };
+
     void request.then(release, release);
+
     return request;
   };
 

@@ -14,9 +14,11 @@ export type DemoAccountLaunchCoverApplier = (visible: boolean) => void;
 
 export type DemoAccountLaunchCoverController = Readonly<{
   isVisible: () => boolean;
+
   /** Reveals the cover now. Returns false when no pre-built page exists yet. */
   show: () => boolean;
   hide: () => boolean;
+
   /** The dialog is on screen: drop the cover after it has painted. */
   releaseAfterPresented: () => void;
   registerVisualApplier: (applier: DemoAccountLaunchCoverApplier) => () => void;
@@ -40,6 +42,7 @@ export function createDemoAccountLaunchCoverController(
       clearTimeout(failsafeTimer);
       failsafeTimer = null;
     }
+
     cancelRelease?.();
     cancelRelease = null;
   };
@@ -49,8 +52,10 @@ export function createDemoAccountLaunchCoverController(
     if (!visible) {
       return false;
     }
+
     visible = false;
     applier?.(false);
+
     return true;
   };
 
@@ -61,6 +66,7 @@ export function createDemoAccountLaunchCoverController(
       if (!applier) {
         return false;
       }
+
       clearPendingWork();
       visible = true;
       applier(true);
@@ -68,6 +74,7 @@ export function createDemoAccountLaunchCoverController(
         failsafeTimer = null;
         hide();
       }, failsafeMs);
+
       return true;
     },
 
@@ -77,6 +84,7 @@ export function createDemoAccountLaunchCoverController(
       if (!visible || cancelRelease) {
         return;
       }
+
       // The dialog is opaque and already laid out when it reports "shown".
       // Two frames later it has certainly painted, so removing the cover
       // underneath it cannot be seen.
@@ -89,10 +97,12 @@ export function createDemoAccountLaunchCoverController(
     registerVisualApplier: (nextApplier) => {
       applier = nextApplier;
       nextApplier(visible);
+
       return () => {
         if (applier !== nextApplier) {
           return;
         }
+
         // The pre-built page is going away; it must not stay visible.
         hide();
         applier = null;

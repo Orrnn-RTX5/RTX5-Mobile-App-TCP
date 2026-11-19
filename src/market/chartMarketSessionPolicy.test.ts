@@ -22,6 +22,7 @@
 
 // Strict assertion helpers from Node.js.
 import assert from 'node:assert/strict';
+
 // Node's built-in test runner.
 import test from 'node:test';
 
@@ -76,6 +77,7 @@ test('applies the same per-symbol rule across asset classes and broker suffixes'
       'closed',
       symbol,
     );
+
     assert.equal(
       resolveChartMarketSessionPolicy({ symbol, status: 'closed', quote_open: true }).quotePhase,
       'open',
@@ -125,10 +127,13 @@ test('treats instrument unavailable status payload without session_close as unkn
 test('requests one reconciliation only for a confirmed closed-to-open transition', () => {
   // Confirmed closed -> confirmed open triggers one history refresh.
   assert.equal(shouldRefreshChartHistoryOnSessionTransition('closed', 'open'), true);
+
   // Closed -> unknown does not trigger a refresh.
   assert.equal(shouldRefreshChartHistoryOnSessionTransition('closed', 'unknown'), false);
+
   // Unknown -> open does not trigger a refresh.
   assert.equal(shouldRefreshChartHistoryOnSessionTransition('unknown', 'open'), false);
+
   // Open -> open does not trigger a refresh.
   assert.equal(shouldRefreshChartHistoryOnSessionTransition('open', 'open'), false);
 });

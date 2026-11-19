@@ -26,7 +26,9 @@ export function createReanimatedShakeSensorBridge() {
         generation = ++nextGeneration;
         notifyActivity();
       }
+
       let removed = false;
+
       return {
         remove: () => {
           if (removed) return;
@@ -58,6 +60,7 @@ export function createReanimatedShakeSensorBridge() {
         z: z / METRES_PER_SECOND_SQUARED_PER_G,
         timestamp: timeMs / 1000,
       };
+
       listeners.forEach((listener) => listener(sample));
     },
   };

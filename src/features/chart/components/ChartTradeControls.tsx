@@ -87,14 +87,17 @@ export function ChartStepperModal({
 }) {
   // Function that translates texts into the user's language.
   const { t } = useTranslation();
+
   // The chosen number, and the text in the input field. useState = a value the screen remembers;
   // changing it redraws the screen.
   const [value, setValue] = React.useState(initial);
   const [draft, setDraft] = React.useState(() => initial.toFixed(Math.max(decimals, 0)));
+
   // Latest number and text, readable at once (state updates arrive later). useRef = a box that
   // keeps a value between redraws without causing a redraw.
   const valueRef = React.useRef(value);
   const draftRef = React.useRef(draft);
+
   // True once the user changed the value, so outside price updates stop replacing it.
   const draftEditedRef = React.useRef(false);
 
@@ -105,6 +108,7 @@ export function ChartStepperModal({
       let out = v;
       if (typeof min === 'number') out = Math.max(min, out);
       if (typeof max === 'number') out = Math.min(max, out);
+
       return Number(out.toFixed(Math.max(decimals, 0)));
     },
     [decimals, max, min],
@@ -118,6 +122,7 @@ export function ChartStepperModal({
       draftEditedRef.current = false;
       return;
     }
+
     // A live Bid can seed an unset pending price, but must not replace typing.
     if (draftEditedRef.current) return;
 
@@ -136,6 +141,7 @@ export function ChartStepperModal({
     draftRef.current = clampedValue.toFixed(decimals);
     setValue(clampedValue);
     setDraft(draftRef.current);
+
     return clampedValue;
   }, [clamp, decimals]);
 
@@ -150,9 +156,11 @@ export function ChartStepperModal({
 
   // Popup closed: draw nothing.
   if (!visible) return null;
+
   // The values one step below and above, shown in gray around the current value.
   const prev = clamp(value - step);
   const next = clamp(value + step);
+
   // Text for a value: server price format for prices, fixed decimals otherwise.
   const formatReadout = (price: number) => priceReadout ? formatBackendPrice(price) : price.toFixed(decimals);
 
@@ -160,6 +168,7 @@ export function ChartStepperModal({
   const handleDraftChange = (text: string) => {
     // Accept a comma as decimal point for prices; clean lot text with the lot helper.
     const nextDraft = priceReadout ? text.replace(',', '.') : sanitizeTradeVolumeDraft(text);
+
     // For prices, refuse anything that is not digits with at most one decimal point.
     if (priceReadout && !/^\d*\.?\d*$/.test(nextDraft)) return;
     draftEditedRef.current = true;
@@ -182,12 +191,15 @@ export function ChartStepperModal({
   // Turns the typed text into the final value. Returns nothing when the text is not acceptable.
   const commitDraft = () => {
     const parsed = priceReadout ? parsePositiveDecimalInput(draftRef.current) : Number(draftRef.current);
+
     // The price text is not a positive number: do not accept it.
     if (parsed === undefined) return undefined;
+
     // Not a number at all: go back to the last good value.
     if (!Number.isFinite(parsed)) {
       return syncDraftToValue(valueRef.current);
     }
+
     // A price must stay above zero after the limits.
     if (priceReadout && clamp(parsed) <= 0) return undefined;
 
@@ -201,11 +213,13 @@ export function ChartStepperModal({
     onCommit(nextValue);
     onClose();
   };
+
   // The current value in the middle: a text field when typing is allowed, plain text otherwise.
   const selectedReadout = editable ? (
     <TextInput
       style={[styles.stepperModalMain, styles.stepperModalMainInput]}
       value={draft} onChangeText={handleDraftChange} onBlur={commitDraft}
+
       // On "done", accept the text and close the keyboard.
       onSubmitEditing={() => { commitDraft(); Keyboard.dismiss(); }}
       keyboardType="decimal-pad" returnKeyType="done" selectTextOnFocus
@@ -225,6 +239,7 @@ export function ChartStepperModal({
       {/* Dark layer; a tap outside the card closes the popup. */}
       <View style={styles.stepperModalLayer}>
         <Pressable style={StyleSheet.absoluteFillObject} onPress={onClose} />
+
         {/* The card: title, then the minus / value / plus row. */}
         <View style={styles.stepperModalCard}>
           {title ? <Text style={styles.stepperModalTitle}>{title}</Text> : null}
@@ -240,6 +255,7 @@ export function ChartStepperModal({
                 textStyle={styles.stepperModalGhost} selectionStyle={styles.stepperModalWheelSelection}
                 onScrollStart={() => { draftEditedRef.current = true; Keyboard.dismiss(); }}
                 onChange={syncDraftToValue}>{selectedReadout}</PriceScrollWheel> : <>
+
                 {/* For other values: the value below, the current value and the value above, with
                     lines between. */}
                 <Text style={styles.stepperModalGhost}>{formatReadout(prev)}</Text>
@@ -249,13 +265,16 @@ export function ChartStepperModal({
                 <Text style={styles.stepperModalGhost}>{formatReadout(next)}</Text>
               </>}
             </View>
+
             {/* Plus button: one step up. */}
             <Pressable style={styles.stepperModalPlus} onPress={() => bump(1)} hitSlop={10}>
               <Text style={styles.stepperModalPlusText}>+</Text>
             </Pressable>
           </View>
+
           {/* Hint under the wheel for prices. */}
           {priceReadout ? <Text style={styles.stepperModalDragHint}>{t('Scroll up or down to select a price')}</Text> : null}
+
           {/* Cancel and OK. OK is disabled when the typed price is not a valid positive number. */}
           <View style={styles.stepperModalActions}>
             <Pressable onPress={onClose} hitSlop={8}>
@@ -305,32 +324,40 @@ export function ChartFooterLotPicker({
   const safeInsets = useSafeAreaInsets();
   const availableWidth = Math.max(1, windowSize.width - safeInsets.left - safeInsets.right - 24);
   const availableHeight = Math.max(1, windowSize.height - bottomOffset - safeInsets.top - 24);
+
   // Link to the value list, so it can scroll to the chosen range.
   const valueScrollRef = React.useRef<ScrollView>(null);
+
   // The quick button the user picked (by its size in lot steps), or null for the default one.
   const [activeRangeMultiplier, setActiveRangeMultiplier] = React.useState<number | null>(null);
+
   // Lot limits with safe defaults (min, max, step, decimals). useMemo = remembers a calculated
   // value and only recalculates when the listed inputs change.
   const resolved = React.useMemo(() => resolveTradeVolumeBounds(bounds), [bounds]);
+
   // The quick buttons on the left, built from the current lot and mode.
   const quickAdjustments = React.useMemo(
     () => buildFooterLotPickerQuickAdjustments(value, mode, bounds),
     [bounds, mode, value],
   );
+
   // Which quick button is active: none when picking any lot, else the user's pick or the first
   // one.
   const defaultRangeMultiplier = quickAdjustments[0]?.multiplier ?? 1;
   const selectedRangeMultiplier = mode === 'absolute'
     ? undefined
     : activeRangeMultiplier ?? defaultRangeMultiplier;
+
   // The lot values in the list on the right, for the current mode and quick button.
   const valueOptions = React.useMemo(
     () => buildFooterLotPickerValues(value, mode, bounds, selectedRangeMultiplier),
     [bounds, mode, selectedRangeMultiplier, value],
   );
+
   // Current lot rounded to a valid step, and a tiny margin for comparing decimal numbers.
   const normalizedValue = normalizeTradeVolume(value, bounds);
   const selectionEpsilon = resolved.stepVolume / 1000;
+
   // First list row of the chosen range, so the list can scroll there.
   const activeValueStartIndex = mode === 'absolute'
     ? 0
@@ -346,6 +373,7 @@ export function ChartFooterLotPicker({
     if (!visible || mode === 'absolute' || activeValueStartIndex < 0) {
       return;
     }
+
     requestAnimationFrame(() => {
       valueScrollRef.current?.scrollTo({
         y: activeValueStartIndex * FOOTER_LOT_PICKER_VALUE_ITEM_HEIGHT,
@@ -373,6 +401,7 @@ export function ChartFooterLotPicker({
         }}
         onPress={onClose}
       />
+
       {/* The card, placed just above the Buy / Sell bar, at most 228 wide and 384 high. */}
       <View
         style={[
@@ -391,10 +420,12 @@ export function ChartFooterLotPicker({
             {quickAdjustments.map((option) => {
               // In arrow mode, highlight the chosen quick button.
               const active = mode !== 'absolute' && option.multiplier === selectedRangeMultiplier;
+
               return (
                 <Pressable
                   key={option.key}
                   style={[styles.footerLotPickerQuickButton, active && styles.footerLotPickerQuickButtonActive]}
+
                   // Picking any lot: the quick button sets the lot at once. Arrow mode: the quick
                   // button only changes the range shown in the list.
                   onPress={() => {
@@ -402,6 +433,7 @@ export function ChartFooterLotPicker({
                       onSelect(option.nextValue);
                       return;
                     }
+
                     setActiveRangeMultiplier(option.multiplier);
                   }}
                   hitSlop={6}
@@ -413,6 +445,7 @@ export function ChartFooterLotPicker({
               );
             })}
           </View>
+
           {/* Right column: scrolling list of lot values. On iOS a drag that starts on a row still
               scrolls. */}
           <ScrollView
@@ -429,6 +462,7 @@ export function ChartFooterLotPicker({
               const active = mode === 'absolute' && Math.abs(option.value - normalizedValue) <= selectionEpsilon;
               const isRangeSelector = mode !== 'absolute' && typeof option.rangeMultiplier === 'number';
               const isRangeBoundary = isRangeSelector && option.multiplier === selectedRangeMultiplier;
+
               return (
                 <Pressable
                   key={option.key}
@@ -438,12 +472,14 @@ export function ChartFooterLotPicker({
                     active && styles.footerLotPickerValueButtonActive,
                     isRangeBoundary && styles.footerLotPickerValueButtonRange,
                   ]}
+
                   // Tap a value: set the lot. A row that is also a range start also selects that
                   // range.
                   onPress={() => {
                     if (isRangeSelector && typeof option.rangeMultiplier === 'number') {
                       setActiveRangeMultiplier(option.rangeMultiplier);
                     }
+
                     onSelect(option.value);
                   }}
                   hitSlop={6}
@@ -487,9 +523,11 @@ export function ChartTradeVolumeSlider({
   // Lot limits with safe defaults.
   const resolved = React.useMemo(() => resolveTradeVolumeBounds(bounds), [bounds]);
   const { minVolume, maxVolume } = resolved;
+
   // Latest limits and measured track width for the normal JavaScript side.
   const resolvedRef = React.useRef(resolved);
   const trackWidthRef = React.useRef(0);
+
   // Shared values: they live on the UI thread so the drag can move the thumb without waiting for
   // JavaScript. Track width, current lot, thumb position (0 to 1) and the lot limits.
   const trackWidthShared = useSharedValue(0);
@@ -498,18 +536,22 @@ export function ChartTradeVolumeSlider({
     (Math.min(maxVolume, Math.max(minVolume, value)) - minVolume) /
       Math.max(maxVolume - minVolume, resolved.stepVolume),
   );
+
   const minVolumeShared = useSharedValue(resolved.minVolume);
   const maxVolumeShared = useSharedValue(resolved.maxVolume);
   const stepVolumeShared = useSharedValue(resolved.stepVolume);
   const decimalsShared = useSharedValue(resolved.decimals);
+
   // Whether the finger is on the slider right now.
   const sliderDraggingRef = React.useRef(false);
+
   // Latest change callback, the waiting frame, the value waiting to be sent, and the last value
   // sent.
   const onChangeRef = React.useRef(onChange);
   const commitFrameRef = React.useRef<number | null>(null);
   const pendingCommitValueRef = React.useRef<number | null>(null);
   const lastCommittedValueRef = React.useRef(value);
+
   // Keep the latest change callback.
   React.useEffect(() => {
     onChangeRef.current = onChange;
@@ -549,15 +591,19 @@ export function ChartTradeVolumeSlider({
     commitFrameRef.current = null;
     const nextValue = pendingCommitValueRef.current;
     pendingCommitValueRef.current = null;
+
     // Nothing waiting.
     if (nextValue === null) {
       return;
     }
+
     const epsilon = resolvedRef.current.stepVolume / 1000;
+
     // Same value as last time (within a tiny margin): do not send again.
     if (Math.abs(nextValue - lastCommittedValueRef.current) <= epsilon) {
       return;
     }
+
     lastCommittedValueRef.current = nextValue;
     onChangeRef.current(nextValue);
   }, []);
@@ -565,19 +611,23 @@ export function ChartTradeVolumeSlider({
   // Plans sending a lot value: at most once per frame while dragging, at once when the drag ends.
   const scheduleCommit = React.useCallback((nextValue: number, immediate = false) => {
     pendingCommitValueRef.current = nextValue;
+
     // Drag ended: cancel the waiting frame and send now.
     if (immediate) {
       if (commitFrameRef.current !== null) {
         cancelAnimationFrame(commitFrameRef.current);
         commitFrameRef.current = null;
       }
+
       flushPendingCommit();
       return;
     }
+
     // A send is already planned for this frame; it will pick up the newest value.
     if (commitFrameRef.current !== null) {
       return;
     }
+
     commitFrameRef.current = requestAnimationFrame(flushPendingCommit);
   }, [flushPendingCommit]);
 
@@ -600,11 +650,14 @@ export function ChartTradeVolumeSlider({
     const resolveRatioFromX = (x: number) => {
       'worklet';
       const width = trackWidthShared.value;
+
       // Track not measured yet: keep the current position.
       if (width <= 0) {
         return sliderProgressShared.value;
       }
+
       const usable = Math.max(1, width - CHART_TRADE_SLIDER_THUMB_SIZE);
+
       return Math.min(1, Math.max(0, (x - CHART_TRADE_SLIDER_THUMB_SIZE / 2) / usable));
     };
 
@@ -619,6 +672,7 @@ export function ChartTradeVolumeSlider({
       const stepped = min + Math.round((raw - min) / step) * step;
       const clamped = Math.min(max, Math.max(min, stepped));
       const factor = Math.pow(10, Math.max(0, decimalsShared.value));
+
       return Math.round(clamped * factor) / factor;
     };
 
@@ -627,6 +681,7 @@ export function ChartTradeVolumeSlider({
     return Gesture.Pan()
       .minDistance(0)
       .activeOffsetX([-2, 2])
+
       // Finger down: mark dragging, jump the thumb to the finger and plan sending the value.
       .onBegin((event) => {
         runOnJS(setSliderDragging)(true);
@@ -636,6 +691,7 @@ export function ChartTradeVolumeSlider({
         sliderValueShared.value = nextValue;
         runOnJS(scheduleCommit)(nextValue, false);
       })
+
       // Finger moves: move the thumb and plan sending the value (at most once per frame).
       .onUpdate((event) => {
         const ratio = resolveRatioFromX(event.x);
@@ -644,6 +700,7 @@ export function ChartTradeVolumeSlider({
         sliderValueShared.value = nextValue;
         runOnJS(scheduleCommit)(nextValue, false);
       })
+
       // Finger lifted: set the final position and send the value at once.
       .onEnd((event) => {
         const ratio = resolveRatioFromX(event.x);
@@ -652,6 +709,7 @@ export function ChartTradeVolumeSlider({
         sliderValueShared.value = nextValue;
         runOnJS(scheduleCommit)(nextValue, true);
       })
+
       // Gesture finished in any way: no longer dragging.
       .onFinalize(() => {
         runOnJS(setSliderDragging)(false);
@@ -663,6 +721,7 @@ export function ChartTradeVolumeSlider({
     const width = trackWidthShared.value;
     const progress = Math.min(1, Math.max(0, sliderProgressShared.value));
     const usable = Math.max(0, width - CHART_TRADE_SLIDER_THUMB_SIZE);
+
     return { width: thumbRadius + progress * usable };
   });
 
@@ -671,6 +730,7 @@ export function ChartTradeVolumeSlider({
     const width = trackWidthShared.value;
     const progress = Math.min(1, Math.max(0, sliderProgressShared.value));
     const usable = Math.max(0, width - CHART_TRADE_SLIDER_THUMB_SIZE);
+
     return { left: progress * usable };
   });
 
@@ -679,6 +739,7 @@ export function ChartTradeVolumeSlider({
     <GestureDetector gesture={sliderGesture}>
       <View
         style={styles.chartTradeSliderTouch}
+
         // Measure the track width once it is on screen.
         onLayout={(e) => {
           const w = e.nativeEvent.layout.width;
@@ -690,6 +751,7 @@ export function ChartTradeVolumeSlider({
         <View style={styles.chartTradeSliderTrack}>
           <Animated.View style={[styles.chartTradeSliderFill, animatedFillStyle]} />
         </View>
+
         {/* The round thumb. */}
         <Animated.View
           style={[

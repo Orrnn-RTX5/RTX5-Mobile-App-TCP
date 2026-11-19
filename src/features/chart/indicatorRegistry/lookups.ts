@@ -35,9 +35,11 @@ export function getIndicatorMeta(id: string | undefined): IndicatorMeta | null {
  */
 export function buildDefaultValues(meta: IndicatorMeta): Record<string, number | string | boolean> {
   const values: Record<string, number | string | boolean> = {};
+
   // Take each setting's default.
   for (const p of meta.parameters) {
     values[p.key] = p.default;
   }
+
   return values;
 }

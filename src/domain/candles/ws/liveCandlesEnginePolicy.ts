@@ -92,12 +92,14 @@ export const getActiveCandleSourceMode = (): ActiveCandleSourceMode => {
   const requestedMode = String(process.env.EXPO_PUBLIC_CANDLE_SOURCE_MODE ?? '')
     .trim()
     .toLowerCase();
+
   // Quote mode is asked for when the mode setting says quote (or quotes), or
   // when the "turn off server candles" switch is on.
   const quoteModeRequested =
     requestedMode === 'quote' ||
     requestedMode === 'quotes' ||
     isTruthyEnv(process.env.EXPO_PUBLIC_DISABLE_SERVER_CANDLE_STREAMS);
+
   // An explicit quote request always wins. This is the quick way back
   // (rollback) if server candles ever cause trouble.
   if (quoteModeRequested) {
@@ -110,6 +112,7 @@ export const getActiveCandleSourceMode = (): ActiveCandleSourceMode => {
     requestedMode === 'server' ||
     requestedMode === 'broker' ||
     isTruthyEnv(process.env.EXPO_PUBLIC_ENABLE_SERVER_CANDLE_STREAMS);
+
   // A second switch that a release turns on only after somebody checked that
   // the server candles match what the app expects.
   const serverContractProven = isTruthyEnv(
@@ -179,10 +182,13 @@ export const shouldRenderBootstrapPreview = (
 export const shouldAdoptCachedSeries = (
   // The loading state of the stream: not started, starting, or ready.
   status: 'idle' | 'bootstrapping' | 'ready',
+
   // How many history candles have been loaded from the server so far.
   historyCandlesLength: number,
+
   // The candle list the engine has right now.
   currentCandles: MinimalEngineCandle[],
+
   // The candle list saved on the phone.
   cachedCandles: MinimalEngineCandle[],
 ): boolean => {
@@ -194,6 +200,7 @@ export const shouldAdoptCachedSeries = (
 
   // The start time of the newest saved candle (0 when there is none).
   const cachedLastTime = cachedCandles[cachedCandles.length - 1]?.time ?? 0;
+
   // The start time of the newest current candle (0 when there is none).
   const liveLastTime = currentCandles[currentCandles.length - 1]?.time ?? 0;
 
@@ -232,10 +239,13 @@ export type VisibleSeriesMode = 'empty' | 'current' | 'history' | 'merged';
 export const resolveVisibleSeriesMode = (
   // Older candles loaded from the server.
   historyCandles: MinimalEngineCandle[],
+
   // Candles that arrived over a live socket.
   liveCandles: MinimalEngineCandle[],
+
   // The candle list the engine has right now.
   currentCandles: MinimalEngineCandle[],
+
   // The timeframe. Not used today; kept so callers do not have to change.
   _timeframe: string,
 ): VisibleSeriesMode => {
@@ -261,8 +271,10 @@ export const resolveVisibleSeriesMode = (
 export const resolveCurrentVisibleSeries = <TCandle extends MinimalEngineCandle>(
   // Older candles loaded from the server.
   historyCandles: readonly TCandle[],
+
   // Candles that arrived over a live socket.
   liveCandles: readonly TCandle[],
+
   // The candle list the engine has right now.
   currentCandles: readonly TCandle[],
 ): readonly TCandle[] => {
@@ -293,8 +305,10 @@ export const resolveCurrentVisibleSeries = <TCandle extends MinimalEngineCandle>
 export const shouldSyncVisibleSeriesCache = (
   // Which kind of list the chart shows (see the four answers above).
   visibleSeriesMode: VisibleSeriesMode,
+
   // The candles the chart shows.
   visibleCandles: MinimalEngineCandle[],
+
   // The timeframe. Not used today; kept so callers do not have to change.
   _timeframe: string,
 ): boolean => {

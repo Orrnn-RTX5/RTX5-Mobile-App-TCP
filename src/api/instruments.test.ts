@@ -9,10 +9,13 @@
 
 // Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Import readFileSync to verify source-level contracts in `src/api/instruments.ts`.
 import { readFileSync } from 'node:fs';
+
 // Import resolve to construct absolute file paths.
 import { resolve } from 'node:path';
+
 // Import the built-in Node test runner.
 import test from 'node:test';
 
@@ -23,6 +26,7 @@ import {
   normalizeInstrumentMetaPayload,
   primeInstrumentMetaCacheFromCatalogPayload,
 } from './instrumentMeta.ts';
+
 // Import point-from-digits helper for direct unit verification.
 import { derivePointFromDigits } from '../utils/pricePoint';
 

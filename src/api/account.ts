@@ -46,21 +46,28 @@
 
 // Import session-guarded JSON commit helper to prevent cross-account cache writes
 import { commitApiJson } from './apiClient';
+
 // Import single-flight snapshot request helpers for `/account/{login}` and `/account/{login}/metrics`
 import {
   fetchAccountSnapshotResponse,
   fetchAccountWithMetricsSnapshot,
 } from './accountSnapshotRequests';
+
 // Import margin level formatter and stale-metric resolver shared with the accounts mapper
 import { formatMarginLevel, resolveServerMetric } from './accountsMapper';
+
 // Import helper that extracts normalized live account metrics from raw socket/REST payloads
 import { extractLiveAccountMetrics } from './ws/accountSocket.helpers';
+
 // Import the high-frequency Zustand store that holds live account metrics for the Trade header
 import { useLiveAccountState } from '../state/liveAccountState';
+
 // Import the general trading Zustand store that holds account balance/margin state
 import { useTradingState } from '../state/tradingState';
+
 // Import currency number parser and decimal precision resolver
 import { readBackendNumber, resolveAccountCurrencyDigits } from '../utils/accountCurrency';
+
 // Import publication token and metrics availability guards
 import {
   accountMetricsUnavailable,
@@ -83,66 +90,97 @@ type NumericAccountField =
 export interface AccountSummaryApiResponse {
   // Optional string account identifier sent by some gateways
   id?: string;
+
   // Numeric or string MT5 account login number
   login?: NumericAccountField;
+
   // Holder display name shown in the account header
   name?: string | null;
+
   // Broker account group string (e.g., `real\standard` or `demo\RTX5-Demo`)
   group?: string | null;
+
   // Settled cash balance in the account currency
   balance: NumericAccountField;
+
   // Broker credit / bonus amount included in equity
   credit?: NumericAccountField;
+
   // Server-calculated live account equity
   equity?: NumericAccountField;
+
   // Legacy alias for used margin
   margin?: NumericAccountField;
+
   // Legacy snake_case alias for used margin
   margin_used?: NumericAccountField;
+
   // Canonical Contract v3 key for used margin
   used_margin?: NumericAccountField;
+
   // Legacy camelCase alias for used margin
   marginUsed?: NumericAccountField;
+
   // Alternative camelCase alias for used margin
   usedMargin?: NumericAccountField;
+
   // Legacy snake_case alias for available/free margin
   margin_available?: NumericAccountField;
+
   // Legacy camelCase alias for available/free margin
   marginAvailable?: NumericAccountField;
+
   // Legacy MT5-style alias for free margin
   margin_free?: NumericAccountField;
+
   // Canonical Contract v3 key for free margin
   free_margin?: NumericAccountField;
+
   // CamelCase alias for free margin
   freeMargin?: NumericAccountField;
+
   // Canonical Contract v3 key for margin level percentage
   margin_level?: NumericAccountField;
+
   // CamelCase alias for margin level percentage
   marginLevel?: NumericAccountField;
+
   // Legacy alias for unrealized profit/loss
   unrealized_pl?: NumericAccountField;
+
   // Short alias for floating profit/loss
   floating?: NumericAccountField;
+
   // Canonical Contract v3 key for floating profit/loss across open positions
   floating_pnl?: NumericAccountField;
+
   // Cumulative swap across open positions
   total_swap?: NumericAccountField;
+
   // Optional realized profit/loss field
   realized_pl?: NumericAccountField;
+
   // Canonical 3-letter ISO currency code (e.g., 'USD', 'EUR')
   currency?: string | null;
+
   // Snake_case alias for account currency
   account_currency?: string | null;
+
   // CamelCase alias for account currency
   accountCurrency?: string | null;
+
   // Explicit decimal precision for formatting account money values
   currency_digits?: NumericAccountField;
+
   // CamelCase alias for currency decimal precision
   currencyDigits?: NumericAccountField;
+
   // Monotonic server publication token used to order REST vs. WebSocket updates
   publication_token?: string | null;
+
   // CamelCase alias for the publication token
   publicationToken?: string | null;
+
   // Account leverage ratio (e.g., 100 for 1:100)
   leverage?: NumericAccountField;
 }
@@ -159,34 +197,49 @@ export type AccountSummaryServerMetric =
 export interface AccountSummary {
   // Cash balance displayed in the Trade & Account summary rows
   balance: number;
+
   // Credit bonus displayed in the Account summary rows
   credit: number;
+
   /** Floating P/L (`floating_pnl`). */
   profit: number;
+
   // Live equity displayed in the Trade header and Account summary
   equity: number;
+
   /** Used margin (`used_margin`). */
   margin: number;
+
   // Free margin available to open new positions
   freeMargin: number;
+
   // Margin level percentage (shown as e.g. `87952.50%` or `0%` in the UI)
   marginLevel: number;
+
   // Total accumulated swap across open positions
   totalSwap: number;
+
   // Account leverage ratio (e.g., 100 means `1:100` in the UI badge)
   leverage: number;
+
   // 3-letter currency code used to format all money values in the UI
   currency: string;
+
   // Optional explicit number of decimal places for the account currency
   currencyDigits?: number | null;
+
   // Optional publication token for ordering concurrent REST and WebSocket snapshots
   publicationToken?: string;
+
   // Flag indicating whether server-side metric calculation is currently unavailable
   metricsStatus?: 'ok' | 'unavailable';
+
   // Optional account holder name for UI display
   name?: string;
+
   // Optional broker group string
   group?: string;
+
   /**
    * Metrics missing from the latest response. Their values are the last known
    * values (or a 0 placeholder when no earlier value exists) and are stale.
@@ -206,6 +259,7 @@ function pickFiniteNumber(...values: unknown[]): number | undefined {
   for (const value of values) {
     // Attempt to parse the current candidate
     const parsed = parseFiniteNumber(value);
+
     // Return immediately once a valid finite number is found
     if (parsed !== undefined) {
       return parsed;
@@ -237,15 +291,19 @@ export function mapAccountSummaryApiResponse(
 ): AccountSummary {
   // Parse settled balance (defaults to 0 if missing)
   const balance = toFiniteNumber(raw.balance);
+
   // Parse credit amount (defaults to 0 if missing)
   const credit = toFiniteNumber(raw.credit);
+
   // Resolve floating P/L from canonical `floating_pnl` or legacy aliases, keeping previous value if omitted
   const profit = resolveServerMetric(
     pickFiniteNumber(raw.floating_pnl, raw.unrealized_pl, raw.floating),
     previous?.profit,
   );
+
   // Resolve server-calculated equity, keeping previous value if omitted
   const equity = resolveServerMetric(pickFiniteNumber(raw.equity), previous?.equity);
+
   // Resolve used margin (`used_margin` first per Contract v3, then legacy aliases), keeping previous value if omitted
   const margin = resolveServerMetric(pickFiniteNumber(
     raw.used_margin,
@@ -254,6 +312,7 @@ export function mapAccountSummaryApiResponse(
     raw.usedMargin,
     raw.margin,
   ), previous?.margin);
+
   // Resolve free margin (`free_margin` first, then legacy aliases), keeping previous value if omitted
   const freeMargin = resolveServerMetric(pickFiniteNumber(
     raw.free_margin,
@@ -262,11 +321,13 @@ export function mapAccountSummaryApiResponse(
     raw.margin_available,
     raw.marginAvailable,
   ), previous?.freeMargin);
+
   // Resolve margin level percentage (`margin_level` or `marginLevel`), keeping previous value if omitted
   const marginLevel = resolveServerMetric(
     pickFiniteNumber(raw.margin_level, raw.marginLevel),
     previous?.marginLevel,
   );
+
   // Collect the names of any server metrics that were missing from this response and had to fall back
   const staleMetrics = (
     [
@@ -279,27 +340,34 @@ export function mapAccountSummaryApiResponse(
   )
     .filter(([, metric]) => metric.stale)
     .map(([key]) => key);
+
   // Normalize optional account holder name
   const name = cleanText(raw.name);
+
   // Normalize optional broker group string
   const group = cleanText(raw.group);
+
   // Resolve account currency code from primary or alias keys, defaulting to 'USD'
   const currency =
     cleanText(raw.currency) ||
     cleanText(raw.account_currency) ||
     cleanText(raw.accountCurrency) ||
     'USD';
+
   // Determine how many decimal digits to show for this currency in the UI
   const currencyDigits = resolveAccountCurrencyDigits(
     { ...raw, currency },
     raw.currency_digits ?? raw.currencyDigits,
   );
+
   // Read the raw publication token from snake_case or camelCase
   const rawToken = raw.publication_token ?? raw.publicationToken;
+
   // Keep a valid trimmed token, or preserve the previous token if the new response omitted it
   const publicationToken = isValidPublicationToken(rawToken)
     ? rawToken.trim()
     : previous?.publicationToken;
+
   // Check whether the backend flagged the metrics calculation as unavailable
   const unavailable = accountMetricsUnavailable(raw);
 
@@ -335,8 +403,10 @@ const lastAccountSummarySyncAtByLogin = new Map<string, number>();
 export function hasRecentAccountSummarySync(login: string, maxAgeMs = 1_500): boolean {
   // Normalize login key
   const key = login.trim();
+
   // Look up the last sync time for this login
   const lastSyncAt = lastAccountSummarySyncAtByLogin.get(key);
+
   // Return true if synced recently within the threshold
   return typeof lastSyncAt === 'number' && Date.now() - lastSyncAt < maxAgeMs;
 }
@@ -349,17 +419,21 @@ function syncLiveAccountStoresFromSummaryResponse(
 ): void {
   // Record the current timestamp as the latest sync time for this login
   lastAccountSummarySyncAtByLogin.set(accountLogin.trim(), Date.now());
+
   // Narrow raw payload to a record if it is a plain object
   const record = raw && typeof raw === 'object' && !Array.isArray(raw)
     ? (raw as Record<string, unknown>)
     : undefined;
+
   // Extract any live metric metadata (such as numeric login) from the raw payload
   const parsedMetrics = extractLiveAccountMetrics(raw) ?? {};
+
   // Resolve the numeric account login from parsed metrics, record.id, or the requested login string
   const login =
     parsedMetrics.login ??
     parseFiniteNumber(record?.id) ??
     parseFiniteNumber(accountLogin);
+
   // Convert `staleMetrics` into a Set so we only push fresh server metrics into the live stores
   const staleSet = new Set(summary.staleMetrics);
 
@@ -378,6 +452,7 @@ function syncLiveAccountStoresFromSummaryResponse(
     ...(!staleSet.has('marginLevel') ? { margin_level: summary.marginLevel } : {}),
     ...(!staleSet.has('profit') ? { floating: summary.profit } : {}),
   };
+
   // Apply the snapshot to `useLiveAccountState` (respects publication token ordering)
   useLiveAccountState.getState().applyMetricsSnapshot(liveMetrics);
 
@@ -405,6 +480,7 @@ export async function getAccountSummary(
 ): Promise<AccountSummary> {
   // Trim the login string
   const accountLogin = login?.trim() ?? '';
+
   // Require a positive numeric login string (digits only, with at least one non-zero digit)
   if (!/^\d+$/.test(accountLogin) || !/[1-9]/.test(accountLogin)) {
     throw new Error('Login ID is required to fetch account summary');
@@ -422,6 +498,7 @@ export async function getAccountSummary(
     } catch (e) {
       // Ignored
     }
+
     throw new Error(`API Error ${response.status}: ${errorMsg}`);
   }
 
@@ -429,10 +506,13 @@ export async function getAccountSummary(
   return commitApiJson(response, response.cacheNamespace, (raw) => {
     // Unwrap nested metric containers if present
     const unwrapped = extractAccountMetrics(raw) ?? raw;
+
     // Map raw fields to the normalized AccountSummary shape
     const summary = mapAccountSummaryApiResponse(unwrapped as AccountSummaryApiResponse, previous);
+
     // Sync fresh values into the live Zustand stores for immediate UI rendering
     syncLiveAccountStoresFromSummaryResponse(unwrapped, accountLogin, summary);
+
     return summary;
   });
 }
@@ -447,6 +527,7 @@ export async function getAccountSummaryWithMetrics(
 ): Promise<AccountSummary> {
   // Trim the login string
   const accountLogin = login?.trim() ?? '';
+
   // Validate that the login ID is a non-zero numeric string
   if (!/^\d+$/.test(accountLogin) || !/[1-9]/.test(accountLogin)) {
     throw new Error('Login ID is required to fetch account summary');
@@ -464,6 +545,7 @@ export async function getAccountSummaryWithMetrics(
     } catch (e) {
       // Ignored
     }
+
     throw new Error(`API Error ${response.status}: ${errorMsg}`);
   }
 
@@ -471,10 +553,13 @@ export async function getAccountSummaryWithMetrics(
   return commitApiJson(response, response.cacheNamespace, (raw) => {
     // Unwrap nested metrics envelope if present
     const unwrapped = extractAccountMetrics(raw) ?? raw;
+
     // Map raw payload into `AccountSummary`
     const summary = mapAccountSummaryApiResponse(unwrapped as AccountSummaryApiResponse, previous);
+
     // Push fresh values into `useLiveAccountState` and `useTradingState`
     syncLiveAccountStoresFromSummaryResponse(unwrapped, accountLogin, summary);
+
     return summary;
   });
 }

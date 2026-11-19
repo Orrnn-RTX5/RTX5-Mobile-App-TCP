@@ -23,6 +23,7 @@ const chartDirectory = path.resolve(__dirname, '..');
 const screenSource = readFileSync(path.join(chartDirectory, 'ChartScreen.native.tsx'), 'utf8');
 const controllerSource = readFileSync(path.join(chartDirectory, 'useChartWindowsFeature.ts'), 'utf8');
 const layoutSource = readFileSync(path.join(__dirname, 'ChartWindowsLayout.tsx'), 'utf8');
+
 const webViewHtmlSource = readFileSync(
   path.join(chartDirectory, 'rendering', 'ChartWebViewHtml.ts'),
   'utf8',
@@ -74,10 +75,12 @@ test('reversed stacked windows retain the toolbar boundary above the auxiliary p
     layoutSource,
     /const auxiliaryPaneTouchesToolbar =[\s\S]*rendersAuxiliaryPane[\s\S]*state\.layout === 'horizontal'[\s\S]*activeIndex > 0/,
   );
+
   assert.match(
     layoutSource,
     /\{auxiliaryPaneTouchesToolbar \? \([\s\S]*testID="chart-window-toolbar-separator"[\s\S]*GDark\.borderMedium : GLight\.borderMedium/,
   );
+
   assert.match(
     layoutSource,
     /toolbarBoundarySeparator:\s*\{[\s\S]*position: 'absolute',[\s\S]*top: 0,[\s\S]*left: 0,[\s\S]*right: 0,[\s\S]*height: 1/,
@@ -95,6 +98,7 @@ test('fullscreen can maximize only the explicitly targeted production pane', () 
     layoutSource,
     /rendersAuxiliaryPane \? resolveDirection\(state, activeIndex\) : 'column'/,
   );
+
   assert.match(layoutSource, /isScreenFocused=\{isScreenFocused && rendersAuxiliaryPane\}/);
 });
 
@@ -117,6 +121,7 @@ test('each auxiliary window receives its own symbol timeframe and trade row', ()
     layoutSource,
     /showTradeRow=\{[\s\S]*auxiliaryVisualPreferences\?\.chartDisplay\.showQuickTradingButtons[\s\S]*\?\? showTradeRow/,
   );
+
   assert.match(layoutSource, /visualPreferences=\{auxiliaryVisualPreferences\}/);
   assert.match(layoutSource, /renderTradeRow=\{renderAuxiliaryTradeRow\}/);
   assert.match(layoutSource, /onSymbolPress=\{\(\) => onOpenPaneSymbolPicker\?\.\(auxiliaryPane\.id\)\}/);
@@ -125,6 +130,7 @@ test('each auxiliary window receives its own symbol timeframe and trade row', ()
     layoutSource,
     /resolveExecutionOwnership=\{resolveAuxiliaryExecutionOwnership\}/,
   );
+
   assert.doesNotMatch(layoutSource, /onSell=\{\(\) => onSelectPane/);
   assert.doesNotMatch(layoutSource, /onBuy=\{\(\) => onSelectPane/);
 });
@@ -138,10 +144,12 @@ test('the layout forwards a measured frame with the auxiliary pane owner', () =>
     layoutSource,
     /onAuxiliaryPaneFrameChange\?\.\(\{ paneId: measuredPaneId, \.\.\.frame \}\)/,
   );
+
   assert.match(
     layoutSource,
     /onChartSurfaceFrameChange=\{handleAuxiliaryChartSurfaceFrameChange\}/,
   );
+
   assert.match(screenSource, /onAuxiliaryPaneFrameChange=\{setAuxiliaryChartPaneViewport\}/);
 });
 
@@ -154,6 +162,7 @@ test('double-tapping either divided pane opens the radial menu for its confirmed
     layoutSource,
     /onOpenPaneRadialMenu\(createChartWindowRadialMenuRequest\(currentPane, gesture\)\)/,
   );
+
   assert.match(layoutSource, /onDoublePress=\{handleAuxiliaryDoubleTap\}/);
   assert.match(screenSource, /chartWindows\.selectPaneFromTap\(request\.paneId, \(confirmedPane, confirmedContext\) =>/);
   assert.match(screenSource, /isChartWindowRadialMenuRequestConfirmed\([\s\S]*confirmedPane,[\s\S]*confirmedContext/);
@@ -178,6 +187,7 @@ test('the full chart uses double-tap radial only while divided and keeps normal 
     webViewHtmlSource,
     /if \(chartWindowSplitMode\) \{[\s\S]*emitChartDoubleTapAtPoint\(point\.x, point\.y\);[\s\S]*\} else \{[\s\S]*resetAutoScale\(\)/,
   );
+
   // Checks in the chart screen: it sets the split mode, ignores taps from old chart data, and
   // handles single and double taps in split mode.
   assert.match(screenSource, /typeof setChartWindowSplitMode === 'function'/);
@@ -186,15 +196,18 @@ test('the full chart uses double-tap radial only while divided and keeps normal 
     screenSource,
     /msg\.type === 'CHART_TAP'[\s\S]*if \(chartWindows\.isSplit\) \{[\s\S]*scheduleFullPaneSelection\(msg\.dataContextSig\);[\s\S]*return;[\s\S]*msg\.type === 'CHART_DOUBLE_TAP'[\s\S]*cancelPendingFullPaneSelection\(\)/,
   );
+
   assert.match(
     screenSource,
     /CHART_WINDOW_FULL_PANE_SINGLE_TAP_DELAY_MS = 430[\s\S]*chartWindows\.claimToolbarTarget\(expectedPaneId\)[\s\S]*handleSelectChartWindowPane\(expectedPaneId\)/,
   );
+
   assert.match(
     screenSource,
     /msg\.type === 'CHART_DOUBLE_TAP'[\s\S]*cancelPendingFullPaneSelection\(\);[\s\S]*chartWindows\.claimToolbarTarget\([\s\S]*chartWindowsStateRef\.current\.activePaneId/,
     'full-pane radial actions must claim the same ownership as auxiliary radial actions',
   );
+
   assert.match(
     screenSource,
     /handleChartTapMenuDismiss[\s\S]*!chartWindowSplitModeRef\.current[\s\S]*openDrawingQuickActionsSheet\(\)/,
@@ -234,11 +247,13 @@ test('auxiliary quote cadence cannot recreate the production trade-row ownership
     layoutSource,
     /const resolveAuxiliaryExecutionOwnership = useCallback\([\s\S]*\}, \[\]\);/,
   );
+
   assert.match(layoutSource, /tradeExecutionFocusResolverRef\.current = isTradeExecutionFocused/);
   assert.doesNotMatch(layoutSource, /const isExecutionOwner = \(\) =>/);
   assert.match(
     tradeRowSource,
     /const isExecutionOwner = useCallback\([\s\S]*resolveExecutionOwnership\(context\)[\s\S]*\[context, resolveExecutionOwnership\]/,
   );
+
   assert.match(tradeRowSource, /isSymbolExecutionOwner=\{isExecutionOwner\}/);
 });

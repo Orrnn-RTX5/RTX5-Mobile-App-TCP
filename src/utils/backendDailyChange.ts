@@ -16,6 +16,7 @@
 export function formatBackendDailyChange(value: unknown, placeholder = '--'): string {
   // Return the UI placeholder ('--') when the backend did not supply a finite number.
   if (typeof value !== 'number' || !Number.isFinite(value)) return placeholder;
+
   // Format with a leading '+' for non-negative numbers and 2 decimal places followed by '%'.
   return `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`;
 }

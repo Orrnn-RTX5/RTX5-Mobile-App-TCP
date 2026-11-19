@@ -111,11 +111,14 @@
 // The broker API. It gives the exact socket address (with the login token)
 // for the active session.
 import { brokerApi } from '../../../../api/brokerApi';
+
 // Tells us if the app is on screen ("active") or in the background.
 import { AppState } from 'react-native';
+
 // The live candle engine. It keeps the candle list of every stream. In this
 // file it is used under the name liveCandlesEngine.
 import { liveCandleStream as liveCandlesEngine } from '../../stream/liveCandleStream';
+
 // The candle protocol rules (see candlesSocketProtocol.ts):
 // - build the channel name of one stream,
 // - find the symbol and timeframe of a message,
@@ -129,16 +132,22 @@ import {
   hasBackendCandleShape,
   resolveCandlesWsUrl,
 } from '../candlesSocketProtocol';
+
 // The shape of one change event that is sent to stream listeners.
 import type { CandleStreamEvent } from '../../core/candles';
+
 // Helpers that clean a market name and a timeframe into their standard form.
 import { normalizeSymbol, normalizeTimeframeStrict } from '../../core/candles';
+
 // The shape of one candle as the app stores it.
 import type { Candle } from '../../../../state/tradingState';
+
 // Builds the unique key of one stream from its symbol and timeframe.
 import { createSubscriptionKey } from './authToken';
+
 // The listener shapes and the stream record shape (see types.ts).
 import type { ArrayListener, StreamListener, SubscriptionState, TickListener } from './types';
+
 // Tools for the active broker session:
 // - take a snapshot of it,
 // - get its identity (broker, account, epoch),
@@ -151,16 +160,20 @@ import {
   subscribeActiveBrokerSession,
   type ActiveBrokerSessionIdentity,
 } from '../../../../state/activeBrokerSession';
+
 // Says if a close code means "the server rejected our login".
 import { isSocketAuthenticationFailure } from '../../../../api/ws/socketClosePolicy';
+
 // Says if a message belongs to our broker, account and session.
 import { payloadMatchesSocketIdentity } from '../../../../api/ws/socketPayloadIdentity';
+
 // The retry maths: is a connection really healthy, and how long to wait
 // before the next retry (a random, growing time).
 import {
   hasStableConnectionSucceeded,
   resolveFullJitterBackoffMs,
 } from '../../../../api/ws/reconnectBackoff';
+
 // Hide secrets (tokens, passwords) before something is written to the log.
 import {
   redactDiagnosticValue,
@@ -173,9 +186,11 @@ import {
 
 // The waiting window of the first retry: 1 second (1000 milliseconds).
 const RECONNECT_BASE_MS = 1_000;
+
 // The waiting window doubles after each failure but never grows above
 // 30 seconds.
 const RECONNECT_CAP_MS = 30_000;
+
 // A connection counts as healthy only after it stayed open for 10 seconds
 // (and delivered at least one good candle).
 const STABLE_CONNECTION_MS = 10_000;
@@ -228,45 +243,60 @@ export class CandlesWebSocketService {
 
   // The open socket, or null when there is none.
   private ws: WebSocket | null = null;
+
   // The full socket address used last time (with the token). Empty at start.
   private url = '';
+
   // The session that the open socket belongs to, or null.
   private activeIdentity: ActiveBrokerSessionIdentity | null = null;
+
   // True while we wait for the broker API to give us the socket address.
   // It stops two connection attempts from running at the same time.
   private isResolvingSocketUrl = false;
+
   // The function that stops watching for session changes, or null when the
   // watcher is not running.
   private tokenWatcherUnsubscribe: (() => void) | null = null;
+
   // The waiting timer for the next retry, or null when none is waiting.
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
   // The timer that checks, 10 seconds after opening, if the connection is
   // healthy. Null when it is not running.
   private stableConnectionTimer: ReturnType<typeof setTimeout> | null = null;
+
   // How many retries were made since the last healthy connection. It makes
   // the waiting time grow.
   private reconnectAttempts = 0;
+
   // True when the socket was closed on purpose (logout, or the server
   // rejected the login). Then no automatic retry may happen.
   private manualDisconnect = false;
+
   // True while the app is in the background. It starts as true when the app
   // is not on screen at the moment this object is created.
   private isSuspended = AppState.currentState !== 'active';
+
   // True while the socket is open and ready.
   private isConnected = false;
+
   // The clock time (in ms) when the socket opened. Zero means "not open" or
   // "already confirmed healthy".
   private connectedAt = 0;
+
   // How many good candle messages arrived since the socket opened.
   private acceptedPayloadCount = 0;
 
   // Every wanted stream, found by its key (symbol plus timeframe). It is kept
   // while the socket is closed, so the streams can be asked for again later.
   private subscriptions = new Map<string, SubscriptionState>();
+
   // Listeners that want only the newest candle of a stream.
   private tickListeners: Set<TickListener> = new Set();
+
   // Listeners that want the whole candle list on every change.
   private arrayListeners: Set<ArrayListener> = new Set();
+
   // Listeners that want one change event at a time.
   private streamListeners: Set<StreamListener> = new Set();
 
@@ -284,6 +314,7 @@ export class CandlesWebSocketService {
     if (!CandlesWebSocketService.instance) {
       CandlesWebSocketService.instance = new CandlesWebSocketService();
     }
+
     // Always give back the same object.
     return CandlesWebSocketService.instance;
   }
@@ -298,6 +329,7 @@ export class CandlesWebSocketService {
         // The app came back to the screen: continue.
         if (nextState === 'active') {
           this.resume();
+
         // The app went to the background (or is about to): pause.
         } else if (nextState === 'background' || nextState === 'inactive') {
           this.suspend();
@@ -319,10 +351,12 @@ export class CandlesWebSocketService {
   public connect(): void {
     // A connection is wanted again, so lift an earlier "closed on purpose" mark.
     this.manualDisconnect = false;
+
     // The app is in the background: do not open now. Resume will do it later.
     if (this.isSuspended) {
       return;
     }
+
     // Start the real work. "void" means we do not wait for it to finish here.
     void this.connectAsync();
   }
@@ -335,6 +369,7 @@ export class CandlesWebSocketService {
     if (this.isSuspended || this.subscriptions.size === 0) {
       return;
     }
+
     // Another attempt is already asking for the address. Do not start a
     // second one.
     if (this.isResolvingSocketUrl) {
@@ -343,6 +378,7 @@ export class CandlesWebSocketService {
 
     // Take a snapshot of the active broker session.
     const capture = captureActiveBrokerSession();
+
     // No session, or the session has no valid secure trading socket address:
     // there is nowhere to connect. Write a note for developers and leave.
     // No retry is planned here; the session watcher or a new stream request
@@ -351,10 +387,13 @@ export class CandlesWebSocketService {
       logCandlesSocketDiagnostic('[Candles WS] Active broker has no validated trading WebSocket endpoint.');
       return;
     }
+
     // Remember exactly which session (broker, account, epoch) we connect for.
     const identity = getActiveBrokerSessionIdentity(capture.session);
+
     // Mark that we are now asking for the socket address.
     this.isResolvingSocketUrl = true;
+
     // The address will be stored here.
     let nextUrl = '';
     try {
@@ -364,17 +403,22 @@ export class CandlesWebSocketService {
     } catch (error) {
       // Asking failed. We are not asking any more.
       this.isResolvingSocketUrl = false;
+
       // Write a note for developers (secrets are hidden).
       logCandlesSocketDiagnostic('[Candles WS] Failed to resolve broker candle websocket URL.', error);
+
       // Plan a retry, but only if the session is still the same one.
       if (isActiveBrokerSessionCurrent(identity)) {
         this.scheduleReconnect(identity);
       }
+
       // Nothing more can be done in this attempt.
       return;
     }
+
     // Asking is finished.
     this.isResolvingSocketUrl = false;
+
     // Things may have changed while we waited. Stop if any of these is true:
     // the session is not the current one any more, the app went to the
     // background, the socket was closed on purpose, no stream is wanted any
@@ -401,6 +445,7 @@ export class CandlesWebSocketService {
       // Remember the new address, then close the old socket.
       this.url = nextUrl;
       this.tearDownSocketSafe();
+
     // A socket for this same session and address is already open or opening:
     // everything is fine, do not create a second one.
     } else if (
@@ -412,10 +457,13 @@ export class CandlesWebSocketService {
 
     // Remember the address we are about to use.
     this.url = nextUrl;
+
     // A connection is wanted.
     this.manualDisconnect = false;
+
     // Cancel a waiting retry: we are connecting right now.
     this.clearReconnectTimer();
+
     // Defensive call: under hot-module-reload the singleton may pre-date the
     // method being added to the prototype. Skip silently rather than crash —
     // the worst outcome is that token rotation won't trigger an auto-reconnect
@@ -434,11 +482,14 @@ export class CandlesWebSocketService {
     try {
       // Remember which session the new socket belongs to.
       this.activeIdentity = identity;
+
       // Keep a private copy of the address for the handlers of THIS socket,
       // so a later address change cannot mix up their log notes.
       const wsUrl = this.url;
+
       // Open the new socket.
       const socket = new WebSocket(wsUrl);
+
       // Remember it as the current socket.
       this.ws = socket;
 
@@ -454,15 +505,19 @@ export class CandlesWebSocketService {
           socket.close();
           return;
         }
+
         // The connection is ready.
         this.isConnected = true;
+
         // Note the open time and start counting good messages from zero.
         // The retry counter is NOT reset here: an open socket alone is no
         // proof that the connection works.
         this.connectedAt = Date.now();
         this.acceptedPayloadCount = 0;
+
         // Start the timer that checks the health of the connection later.
         this.startStableConnectionTimer(socket, identity);
+
         // Ask the server again for every wanted stream. The server forgets
         // all streams when a socket closes.
         this.sendSubscriptions();
@@ -472,25 +527,31 @@ export class CandlesWebSocketService {
       socket.onmessage = (event) => {
         // Ignore messages of an old socket or of a session that is not current.
         if (this.ws !== socket || !isActiveBrokerSessionCurrent(identity)) return;
+
         // Bad message text must not crash the app, so wrap the handling.
         try {
           // The message is text in JSON form. Turn it into an object and
           // hand it to the message handler. The answer says if at least one
           // good candle was used.
           const accepted = this.handlePayload(JSON.parse(event.data as string), identity);
+
           // A good candle arrived:
           if (accepted) {
             // count it,
             this.acceptedPayloadCount += 1;
+
             // and check if the connection may now be called healthy: open
             // long enough AND at least one good message.
             if (hasStableConnectionSucceeded({
               // When the socket opened.
               connectedAt: this.connectedAt,
+
               // The time right now.
               now: Date.now(),
+
               // How many good messages arrived so far.
               acceptedPayloadCount: this.acceptedPayloadCount,
+
               // How long the socket must stay open (10 seconds).
               stableAfterMs: STABLE_CONNECTION_MS,
             })) {
@@ -508,18 +569,23 @@ export class CandlesWebSocketService {
       socket.onclose = (event) => {
         // A close event of an old socket is not interesting.
         if (this.ws !== socket) return;
+
         // Stop the health check timer of this socket.
         this.clearStableConnectionTimer();
+
         // Forget the socket and mark the service as not connected.
         this.isConnected = false;
         this.ws = null;
         this.activeIdentity = null;
+
         // Reset the open time and the message counter.
         this.connectedAt = 0;
         this.acceptedPayloadCount = 0;
+
         // The session changed meanwhile: do nothing more. The session watcher
         // takes care of the new session.
         if (!isActiveBrokerSessionCurrent(identity)) return;
+
         // Did the server close because it rejected our login?
         if (isSocketAuthenticationFailure(event?.code)) {
           // Yes: trying again with the same login cannot work. Mark the
@@ -528,18 +594,22 @@ export class CandlesWebSocketService {
           this.clearReconnectTimer();
           return;
         }
+
         // An unexpected close while streams are still wanted: write a note
         // for developers.
         if (!this.manualDisconnect && this.subscriptions.size > 0) {
           logCandlesSocketDiagnostic('[Candles WS] closed', {
             // The close code the server or the phone gave.
             code: event?.code,
+
             // The close reason, with any secret hidden.
             reason: redactSensitiveString(String(event?.reason ?? '')),
+
             // The address of this socket, with the token hidden.
             socketUrl: redactCandleSocketUrl(wsUrl),
           });
         }
+
         // Same condition: plan a retry after a random, growing wait.
         if (!this.manualDisconnect && this.subscriptions.size > 0) {
           this.scheduleReconnect(identity);
@@ -554,6 +624,7 @@ export class CandlesWebSocketService {
         logCandlesSocketDiagnostic('[Candles WS] connection error', {
           // The state of the socket (connecting, open, closing, closed).
           readyState: socket.readyState,
+
           // The address of this socket, with the token hidden.
           socketUrl: redactCandleSocketUrl(wsUrl),
         });
@@ -561,6 +632,7 @@ export class CandlesWebSocketService {
     } catch (error) {
       // Creating the socket itself failed. Note it for developers.
       logCandlesSocketDiagnostic('[Candles WS] connection failed', error);
+
       // Plan a retry, but only for the session that is still current.
       if (isActiveBrokerSessionCurrent(identity)) {
         this.scheduleReconnect(identity);
@@ -581,10 +653,13 @@ export class CandlesWebSocketService {
   public disconnect(): void {
     // Mark the close as "on purpose", so no automatic retry starts.
     this.manualDisconnect = true;
+
     // Cancel a waiting retry.
     this.clearReconnectTimer();
+
     // Stop the health check timer.
     this.clearStableConnectionTimer();
+
     // Stop watching for session changes. The method is checked first, because
     // after a hot reload an old object may not have it.
     if (typeof this.stopTokenWatcher === 'function') {
@@ -593,14 +668,18 @@ export class CandlesWebSocketService {
         this.stopTokenWatcher();
       } catch (_error) {}
     }
+
     // For every wanted stream, stop listening to the live candle engine.
     for (const state of this.subscriptions.values()) {
       state.engineUnsubscribe?.();
     }
+
     // Forget every wanted stream.
     this.subscriptions.clear();
+
     // Forget the saved candles, so the next account never sees them.
     this.candleCache = [];
+
     // Forget the session of the socket.
     this.activeIdentity = null;
 
@@ -615,12 +694,16 @@ export class CandlesWebSocketService {
   public suspend(): void {
     // Already paused: nothing to do.
     if (this.isSuspended) return;
+
     // Mark the service as paused. Every callback checks this flag.
     this.isSuspended = true;
+
     // Cancel a waiting retry.
     this.clearReconnectTimer();
+
     // Stop the health check timer.
     this.clearStableConnectionTimer();
+
     // Close the socket.
     this.tearDownSocketSafe();
   }
@@ -630,14 +713,19 @@ export class CandlesWebSocketService {
   public resume(): void {
     // Not paused: nothing to do.
     if (!this.isSuspended) return;
+
     // The service is active again.
     this.isSuspended = false;
+
     // Closed on purpose, or no stream is wanted: no socket is needed.
     if (this.manualDisconnect || this.subscriptions.size === 0) return;
+
     // Take a fresh snapshot of the active session.
     const capture = captureActiveBrokerSession();
+
     // No session, or no valid secure trading address: do not connect.
     if (!capture || !resolveCandlesWsUrl(capture.session.tradeWsBase)) return;
+
     // Open the socket again. Its open handler asks again for every stream.
     this.connect();
   }
@@ -660,22 +748,28 @@ export class CandlesWebSocketService {
         return;
       } catch (_error) {}
     }
+
     // Backup case: do the same cleanup right here.
     // Keep a handle on the old socket so we can close it below.
     const socket = this.ws;
+
     // Stop the health check timer.
     this.clearStableConnectionTimer();
+
     // Forget the socket and mark the service as not connected.
     this.ws = null;
     this.isConnected = false;
     this.activeIdentity = null;
+
     // Reset the open time and the message counter.
     this.connectedAt = 0;
     this.acceptedPayloadCount = 0;
+
     // There was no socket: nothing more to close.
     if (!socket) {
       return;
     }
+
     // Remove all event handlers, so the old socket cannot call us any more.
     // A failure here is ignored.
     try {
@@ -684,6 +778,7 @@ export class CandlesWebSocketService {
       socket.onerror = null;
       socket.onclose = null;
     } catch (_error) {}
+
     // Close the old socket. A failure here (already closed) is ignored.
     try {
       socket.close();
@@ -703,6 +798,7 @@ export class CandlesWebSocketService {
     // Clean the market name and the timeframe into their standard form.
     const normalizedSymbol = normalizeSymbol(symbol);
     const normalizedTimeframe = normalizeTimeframeStrict(tf);
+
     // An empty symbol or an unknown timeframe cannot be streamed: ignore it.
     if (!normalizedSymbol || !normalizedTimeframe) {
       return;
@@ -711,36 +807,46 @@ export class CandlesWebSocketService {
     // Build the unique key of this stream and look for an existing record.
     const key = createSubscriptionKey(normalizedSymbol, normalizedTimeframe);
     let state = this.subscriptions.get(key);
+
     // Nobody wanted this stream before: create a new record for it.
     if (!state) {
       state = {
         // The unique key of the stream.
         key,
+
         // The cleaned market name.
         symbol: normalizedSymbol,
+
         // The cleaned timeframe.
         tf: normalizedTimeframe,
+
         // Nobody counted yet; it goes up by one just below.
         consumerCount: 0,
+
         // No candles seen yet.
         candles: [],
+
         // Not listening to the engine yet; set on the next line.
         engineUnsubscribe: null,
       };
+
       // Listen to the live candle engine for this stream. Every time the
       // engine changes this candle list, tell our own listeners. The engine
       // gives back the function that stops this listening; keep it.
       state.engineUnsubscribe = liveCandlesEngine.subscribe(normalizedSymbol, normalizedTimeframe, () => {
         this.handleEngineUpdate(state as SubscriptionState);
       });
+
       // Store the new record in the list of wanted streams.
       this.subscriptions.set(key, state);
     }
 
     // One more part of the app uses this stream.
     state.consumerCount += 1;
+
     // Make sure the socket is open (it does nothing if it already is).
     this.connect();
+
     // If the socket is already open, ask the server for this stream right
     // away. If it is not open yet, the open handler will ask for all streams.
     if (this.isConnected) {
@@ -757,6 +863,7 @@ export class CandlesWebSocketService {
     // Clean the market name and the timeframe (a missing name becomes empty).
     const normalizedSymbol = normalizeSymbol(symbol ?? '');
     const normalizedTimeframe = normalizeTimeframeStrict(tf);
+
     // An empty symbol or an unknown timeframe: there is nothing to stop.
     if (!normalizedSymbol || !normalizedTimeframe) {
       return;
@@ -765,6 +872,7 @@ export class CandlesWebSocketService {
     // Find the record of this stream.
     const key = createSubscriptionKey(normalizedSymbol, normalizedTimeframe);
     const state = this.subscriptions.get(key);
+
     // Nobody asked for this stream: nothing to do.
     if (!state) {
       return;
@@ -772,6 +880,7 @@ export class CandlesWebSocketService {
 
     // One user less. The count never goes below zero.
     state.consumerCount = Math.max(0, state.consumerCount - 1);
+
     // Other parts of the app still use this stream: keep it running.
     if (state.consumerCount > 0) {
       return;
@@ -779,10 +888,13 @@ export class CandlesWebSocketService {
 
     // Nobody uses it any more. Stop listening to the engine for it,
     state.engineUnsubscribe?.();
+
     // remove it from the list of wanted streams,
     this.subscriptions.delete(key);
+
     // and tell the server to stop sending it.
     this.sendUnsubscription(normalizedSymbol, normalizedTimeframe);
+
     // That was the last stream and a socket exists: close the socket to save
     // battery and data.
     if (this.subscriptions.size === 0 && this.ws) {
@@ -853,8 +965,10 @@ export class CandlesWebSocketService {
     ) {
       return false;
     }
+
     // Unpack the candles from the message into a plain list.
     const items = getCandlePayloadItems(payload);
+
     // No candles inside (for example a reply to our subscribe message).
     if (items.length === 0) {
       return false;
@@ -863,8 +977,10 @@ export class CandlesWebSocketService {
     // The symbol and timeframe written on the message itself (the outer
     // wrapper). Used when a single candle does not name them.
     const outerContext = extractCandlePayloadContext(payload);
+
     // A plain list of all wanted streams, to match candles against.
     const states = Array.from(this.subscriptions.values());
+
     // Becomes true as soon as one candle is used.
     let accepted = false;
 
@@ -877,6 +993,7 @@ export class CandlesWebSocketService {
 
       // The symbol and timeframe written on this candle.
       const itemContext = extractCandlePayloadContext(item);
+
       // Use what the candle says; if it says nothing, use what the message says.
       const symbol = itemContext.symbol ?? outerContext.symbol;
       const tf = itemContext.tf ?? outerContext.tf;
@@ -893,8 +1010,10 @@ export class CandlesWebSocketService {
       const candidates = states.filter((state) => {
         // A known symbol must match the symbol of the stream.
         if (symbol && state.symbol !== symbol) return false;
+
         // A known timeframe must match the timeframe of the stream.
         if (tf && state.tf !== tf) return false;
+
         // Everything that is known fits this stream.
         return true;
       });
@@ -908,6 +1027,7 @@ export class CandlesWebSocketService {
         accepted = true;
       }
     }
+
     // Tell the caller if any candle was used.
     return accepted;
   }
@@ -921,10 +1041,13 @@ export class CandlesWebSocketService {
   private handleEngineUpdate(state: SubscriptionState): void {
     // The new candle list of this stream, as the engine has it now.
     const candles = liveCandlesEngine.getCandles(state.symbol, state.tf);
+
     // The list we saw last time, for the comparison below.
     const previous = state.candles;
+
     // Remember the new list for the next comparison.
     state.candles = candles;
+
     // Also keep it as the most recent list for direct readers.
     this.candleCache = candles;
 
@@ -934,19 +1057,24 @@ export class CandlesWebSocketService {
     // The last candle of the old list and of the new list (may be missing).
     const previousLast = previous[previous.length - 1];
     const nextLast = candles[candles.length - 1];
+
     // The new list is empty: send the full (empty) list so the chart clears.
     if (!nextLast) {
       this.emitStream({
         // A full replacement of the list.
         type: 'full_sync',
+
         // Which stream it is.
         symbol: state.symbol,
         tf: state.tf,
+
         // The whole new list.
         candles,
+
         // Why: the list had to be sent again in full.
         reason: 'resync',
       });
+
       return;
     }
 
@@ -957,14 +1085,18 @@ export class CandlesWebSocketService {
       this.emitStream({
         // A full replacement of the list.
         type: 'full_sync',
+
         // Which stream it is.
         symbol: state.symbol,
         tf: state.tf,
+
         // The whole new list.
         candles,
+
         // Why: the list had to be sent again in full.
         reason: 'resync',
       });
+
       return;
     }
 
@@ -1003,6 +1135,7 @@ export class CandlesWebSocketService {
   private sendSubscriptions(): void {
     // A plain list of all wanted streams.
     const states = Array.from(this.subscriptions.values());
+
     // Channel style:
     if (this.usesChannelProtocol()) {
       // Build the channel name of every stream, drop the ones that could not
@@ -1010,10 +1143,12 @@ export class CandlesWebSocketService {
       const channels = Array.from(
         new Set(states.map((state) => createCandleChannel(state.symbol, state.tf)).filter(Boolean)),
       );
+
       // Send one subscribe message for each channel name.
       channels.forEach((channel) => {
         this.send({ action: 'subscribe', channel });
       });
+
       return;
     }
 
@@ -1022,11 +1157,13 @@ export class CandlesWebSocketService {
       states.forEach((state) => {
         this.send({ action: 'subscribe', symbol: state.symbol, tf: state.tf });
       });
+
       return;
     }
 
     // Old style: collect each market name once (no doubles).
     const symbols = Array.from(new Set(states.map((state) => state.symbol)));
+
     // Send one message with all names, but only when there is at least one.
     if (symbols.length > 0) {
       this.send({ type: 'subscribe', symbols });
@@ -1038,6 +1175,7 @@ export class CandlesWebSocketService {
   private sendSubscription(symbol: string, tf: string): void {
     // The channel name of this stream (null if it cannot be built).
     const channel = createCandleChannel(symbol, tf);
+
     // Channel style, and the name could be built: send it.
     if (this.usesChannelProtocol() && channel) {
       this.send({ action: 'subscribe', channel });
@@ -1058,6 +1196,7 @@ export class CandlesWebSocketService {
   private sendUnsubscription(symbol: string, tf: string): void {
     // The channel name of this stream (null if it cannot be built).
     const channel = createCandleChannel(symbol, tf);
+
     // Channel style, and the name could be built: stop that channel.
     if (this.usesChannelProtocol() && channel) {
       this.send({ action: 'unsubscribe', channel });
@@ -1120,17 +1259,22 @@ export class CandlesWebSocketService {
     const delay = resolveFullJitterBackoffMs({
       // How many retries were already made (zero for the first one).
       attempt: this.reconnectAttempts,
+
       // The window of the first retry: 1 second.
       baseMs: RECONNECT_BASE_MS,
+
       // The window never grows above 30 seconds.
       capMs: RECONNECT_CAP_MS,
     });
+
     // Count this retry, so the next wait window is bigger.
     this.reconnectAttempts += 1;
+
     // Start the waiting timer.
     this.reconnectTimer = setTimeout(() => {
       // The timer has fired, so no retry is waiting any more.
       this.reconnectTimer = null;
+
       // Check again: still wanted, not paused, streams wanted, same session.
       if (
         !this.manualDisconnect &&
@@ -1161,27 +1305,33 @@ export class CandlesWebSocketService {
   private teardownSocket(): void {
     // Stop the health check timer.
     this.clearStableConnectionTimer();
+
     // Reset the open time and the message counter.
     this.connectedAt = 0;
     this.acceptedPayloadCount = 0;
+
     // No socket: only make sure the state says "not connected", then leave.
     if (!this.ws) {
       this.isConnected = false;
       this.activeIdentity = null;
       return;
     }
+
     // Keep a handle on the old socket so we can close it below.
     const socket = this.ws;
+
     // Forget the socket and mark the service as not connected.
     this.ws = null;
     this.isConnected = false;
     this.activeIdentity = null;
+
     // Remove all event handlers, so the old socket cannot call us any more
     // (not even with its own close event).
     socket.onopen = null;
     socket.onmessage = null;
     socket.onerror = null;
     socket.onclose = null;
+
     // Close the old socket. A failure here (already closed) is ignored.
     try {
       socket.close();
@@ -1200,15 +1350,18 @@ export class CandlesWebSocketService {
   private startStableConnectionTimer(
     // The socket that just opened.
     socket: WebSocket,
+
     // The session that socket belongs to.
     identity: ActiveBrokerSessionIdentity,
   ): void {
     // Stop an older health timer first, so only one runs.
     this.clearStableConnectionTimer();
+
     // Check once, 10 seconds from now.
     this.stableConnectionTimer = setTimeout(() => {
       // The timer has fired, so it is not running any more.
       this.stableConnectionTimer = null;
+
       // Healthy only when ALL of these are true: it is still the same socket,
       // it is still open, the app is on screen, the session is the same, and
       // the health rule says yes (open long enough and a good candle came).
@@ -1244,10 +1397,12 @@ export class CandlesWebSocketService {
   private markConnectionHealthy(): void {
     // Forget the earlier failed retries: the next drop starts with a short wait.
     this.reconnectAttempts = 0;
+
     // Set the open time and the counter back to zero. A zero open time makes
     // the health rule say "no" from now on, so this runs only once per socket.
     this.connectedAt = 0;
     this.acceptedPayloadCount = 0;
+
     // The health timer is not needed any more.
     this.clearStableConnectionTimer();
   }
@@ -1268,6 +1423,7 @@ export class CandlesWebSocketService {
     if (this.tokenWatcherUnsubscribe) {
       return;
     }
+
     // Starting the watcher should not fail, but if it does it must not crash.
     try {
       // Get told about every session change. Keep the function that stops it.
@@ -1276,13 +1432,17 @@ export class CandlesWebSocketService {
         if (this.subscriptions.size === 0) {
           return;
         }
+
         // Close the old socket right now (it carries the old token or
         // belongs to the old session).
         this.tearDownSocketSafe();
+
         // Cancel a waiting retry of the old session.
         this.clearReconnectTimer();
+
         // A new session starts with a fresh retry counter.
         this.reconnectAttempts = 0;
+
         // If the app is on screen and the new session has a trading socket
         // address, connect again for the new session.
         if (!this.isSuspended && event.activeSession?.tradeWsBase) {
@@ -1303,6 +1463,7 @@ export class CandlesWebSocketService {
       try {
         this.tokenWatcherUnsubscribe();
       } catch (_error) {}
+
       // and remember that it is not running any more.
       this.tokenWatcherUnsubscribe = null;
     }

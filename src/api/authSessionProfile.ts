@@ -39,8 +39,10 @@ import {
   isActiveBrokerSessionProvenanceCurrent,
   type ActiveBrokerSessionProvenance,
 } from '../state/activeBrokerSession';
+
 // Import composite key builder (`brokerId` + `accountLogin`) for matching saved account rows
 import { buildAccountEnvironmentKey } from '../domain/accountType';
+
 // Import safe display name reader that verifies the payload belongs to `accountLogin`
 import { readAccountDisplayName } from './authSession';
 
@@ -48,10 +50,13 @@ import { readAccountDisplayName } from './authSession';
 export type AccountProfileEnrichmentInput = Readonly<{
   // Session provenance captured when the login/bootstrap started
   provenance: ActiveBrokerSessionProvenance;
+
   /** Broker id as stored on the saved-account row. */
   brokerId: string;
+
   // Active trading account login string
   accountLogin: string;
+
   /**
    * The raw GET /account/{login} payload when the caller already has it (for
    * example from bootstrapApp). When omitted, the account is fetched here.
@@ -96,9 +101,11 @@ export async function enrichSignedInAccountProfile(
 
   // Extract the account holder's `name` (only if the payload matches `input.accountLogin`)
   const name = readAccountDisplayName(accountDetail, input.accountLogin);
+
   // Extract `server_name` from `/broker/config`
   const serverNameRaw = (brokerConfig as { server_name?: unknown } | undefined)?.server_name;
   const serverName = typeof serverNameRaw === 'string' ? serverNameRaw.trim() : '';
+
   // Nothing to update if both fields were absent
   if (!name && !serverName) return {};
 
@@ -111,6 +118,7 @@ export async function enrichSignedInAccountProfile(
   // Dynamically import state stores to avoid circular dependencies
   const { useUserPreferences } = await import('../state/userPreferences');
   const { useSavedAccounts } = await import('../state/savedAccounts');
+
   // Re-verify session provenance after dynamic imports
   if (!isActiveBrokerSessionProvenanceCurrent(input.provenance)) return {};
 
@@ -126,6 +134,7 @@ export async function enrichSignedInAccountProfile(
   const saved = savedAccounts.accounts.find(
     (account) => buildAccountEnvironmentKey(account.brokerId, account.login) === accountKey,
   );
+
   if (saved) {
     savedAccounts.upsertAccount({ ...saved, ...updates });
   }

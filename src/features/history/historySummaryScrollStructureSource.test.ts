@@ -97,6 +97,7 @@ test('history list header orders details grid, then tabs, then trade records', (
     detailsIndex < controlsIndex,
     'summary details must scroll away before the Orders/Positions/Deals controls',
   );
+
   assert.ok(controlsIndex < recordsIndex, 'controls card must precede the Trade Records header');
 });
 
@@ -137,6 +138,7 @@ test('history balance header and scrolling details still render as one card', ()
   assert.match(fusedStyle, /borderBottomRightRadius: 0/);
 
   const detailsStyle = source.slice(detailsStart, detailsEnd);
+
   // Flush against the balance card: no top edge, square top corners, while the
   // outer shell keeps the shared 16px radius on the bottom.
   assert.match(detailsStyle, /borderTopWidth: 0/);

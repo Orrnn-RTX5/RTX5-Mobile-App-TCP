@@ -38,12 +38,15 @@ export function markTradeIntent(): void {
 export function takeTradeIntentStartedAt(fallbackAtMs: number = getApiLatencyNow()): number {
   // Read the stored tap timestamp into a local constant.
   const intentAtMs = pendingIntentAtMs;
+
   // Clear the slot immediately so subsequent orders cannot reuse the same tap mark.
   pendingIntentAtMs = null;
+
   // Fall back to `fallbackAtMs` if no tap was recorded, if clock skew occurred, or if the tap is older than 10s.
   if (intentAtMs === null || intentAtMs > fallbackAtMs || fallbackAtMs - intentAtMs > TRADE_INTENT_MAX_AGE_MS) {
     return fallbackAtMs;
   }
+
   // Return the fresh user tap timestamp so order latency includes pre-request UI/validation overhead.
   return intentAtMs;
 }

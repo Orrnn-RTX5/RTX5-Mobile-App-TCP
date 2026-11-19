@@ -21,6 +21,7 @@ function directoryRows(directory: BrokerDirectoryResult | undefined) {
     rows = buildBrokerDirectoryRows(entries);
     rowsByDirectoryEntries.set(entries, rows);
   }
+
   return rows;
 }
 
@@ -37,6 +38,7 @@ export function resolveLoginBrokerPresentation(
   const selectedRecord = directory?.selectableServers.find(row => row.broker_id === context?.brokerId && row.market_api_url === context?.apiBase)
     ?? directory?.selectableServers.find(row => row.broker_id === context?.brokerId);
   const selectedRow = directoryRows(directory).find(row => row.brokerId === selectedRecord?.broker_id && row.serverUrl === selectedRecord?.server_url);
+
   return {
     brokerId: context?.brokerId ?? '',
     brokerName: context?.name ?? '',

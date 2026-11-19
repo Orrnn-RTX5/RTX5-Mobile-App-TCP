@@ -105,6 +105,7 @@ const normalizeChartColorInput = (value: string) => {
   if (trimmed.toLowerCase() === 'transparent') return 'transparent';
   if (/^#?[0-9a-f]{3}([0-9a-f]{3})?$/i.test(trimmed)) return normalizeHex(trimmed);
   if (/^rgba?\(/i.test(trimmed)) return trimmed;
+
   return null;
 };
 
@@ -197,6 +198,7 @@ export function ChartPropertiesScreen({
   // still use navigation focus. Inactive host layers freeze theme so a theme
   // tap only repaints the visible Settings shell.
   const navigationFocused = useIsFocused();
+
   // Host instances mount outside any navigator screen, where useIsFocused()
   // is always true — hostedActive is the only truthful signal there. OR-ing
   // them kept the hidden host's live chart preview subscribed to every tick.
@@ -208,6 +210,7 @@ export function ChartPropertiesScreen({
   const styles = useMemo(() => makeStyles(T, isDark), [T, isDark]);
   const { width } = useWindowDimensions();
   const isCompact = width < 390;
+
   // Delay the live WebView preview so Schema & Colors chrome paints on the
   // first frame. Candles and WebView work start only after that settle; the
   // lightweight Bid quote is primed separately before the hosted reveal.
@@ -215,6 +218,7 @@ export function ChartPropertiesScreen({
     SCHEMA_COLORS_PREVIEW_DELAY_MS,
     isScreenFocused,
   );
+
   const { t } = useTranslation();
 
 
@@ -234,22 +238,26 @@ export function ChartPropertiesScreen({
     () => resolveChartColorsForTheme(chartColors, chartColorScheme, isDark),
     [chartColors, chartColorScheme, isDark],
   );
+
   // Built-in schemes as the chart really renders them under the current app
   // theme: their own candle colors on the theme canvas — white in light mode,
   // dark in dark mode. Shared by the scheme tiles and active-scheme matching.
   const themedPresetColors = useMemo(() => {
     const resolvePreset = (presetKey: Exclude<ChartColorScheme, 'custom'>) =>
       resolveChartColorsForTheme(CHART_COLOR_SCHEME_PRESETS[presetKey].colors, presetKey, isDark);
+
     return {
       green_on_black: resolvePreset('green_on_black'),
       black_on_white: resolvePreset('black_on_white'),
       yellow_on_black: resolvePreset('yellow_on_black'),
     };
   }, [isDark]);
+
   const effectiveColorScheme = useMemo<ChartColorScheme>(() => {
     if (chartColorScheme !== 'custom') {
       return chartColorScheme;
     }
+
     const compareColor = (value?: string) =>
       typeof value === 'string' ? value.trim().toLowerCase().replace(/\s+/g, '') : '';
     const keysToCompare: Array<keyof ChartColorsConfig> = [
@@ -261,11 +269,13 @@ export function ChartPropertiesScreen({
       'hollowBody',
       'lineBody',
     ];
+
     const presetKeys: Array<Exclude<ChartColorScheme, 'custom'>> = [
       'green_on_black',
       'black_on_white',
       'yellow_on_black',
     ];
+
     for (const presetKey of presetKeys) {
       const presetResolved = themedPresetColors[presetKey];
       if (
@@ -276,6 +286,7 @@ export function ChartPropertiesScreen({
         return presetKey;
       }
     }
+
     return 'custom';
   }, [chartColorScheme, resolvedChartColors, themedPresetColors]);
 
@@ -285,6 +296,7 @@ export function ChartPropertiesScreen({
   const [previewViewportCommand, setPreviewViewportCommand] = useState<
     Readonly<{ revision: number; type: 'resetViewport' }> | undefined
   >(undefined);
+
   const [activeColorKey, setActiveColorKey] = useState<keyof ChartColorsConfig | null>(null);
   const [draftColor, setDraftColor] = useState('');
   const livePickerFrameRef = useRef<number | null>(null);
@@ -296,10 +308,13 @@ export function ChartPropertiesScreen({
   const lockOuterScroll = useCallback(() => {
     scrollViewRef.current?.setNativeProps({ scrollEnabled: false });
   }, []);
+
   const unlockOuterScroll = useCallback(() => {
     scrollViewRef.current?.setNativeProps({ scrollEnabled: true });
   }, []);
+
   const colorEditorOpen = activeColorKey !== null;
+
   // A hosted destination exists only after the user selects it and mounts
   // behind Chart Preferences for its first layout. Prime the direct quote
   // during that hidden layout so cached/live Bid is ready on the first visible
@@ -318,12 +333,15 @@ export function ChartPropertiesScreen({
     if (backNavigationStartedRef.current) {
       return;
     }
+
     // Hosted path: hide the retained layer instantly (sidebar-style).
     if (hosted && onHostedBack) {
       onHostedBack();
       return;
     }
+
     backNavigationStartedRef.current = true;
+
     // Prefer Chart Preferences when that is the previous stack entry; fall
     // back to the chart tab when Schema was opened from elsewhere.
     scheduleBackNavigationAfterVisualFrame(() => {
@@ -368,10 +386,13 @@ export function ChartPropertiesScreen({
   const isValidDraftColor = useMemo(() => {
     if (!draftColor || draftColor.length < 4) return false;
     if (draftColor.toLowerCase() === 'transparent') return false;
+
     // Accept hex colors like #FFF, #FFFFFF, #FFFFFFFF
     if (/^#[0-9a-f]{3}([0-9a-f]{3})?([0-9a-f]{2})?$/i.test(draftColor)) return true;
+
     // Accept rgba/rgb format
     if (/^rgba?\(/i.test(draftColor)) return true;
+
     return false;
   }, [draftColor]);
 
@@ -410,6 +431,7 @@ export function ChartPropertiesScreen({
       const normalizedStoredColor = storedColor ? normalizeChartColorInput(storedColor) : null;
       if (normalizedStoredColor && normalizedStoredColor !== 'transparent') return normalizedStoredColor;
     }
+
     // ColorPicker cannot accept incomplete HEX drafts, so keep rendering a safe color while the user types.
     return '#000000';
   }, [activeColorKey, draftColor, resolvedChartColors]);
@@ -429,6 +451,7 @@ export function ChartPropertiesScreen({
           : '--',
     },
   ];
+
   const previewLastCandle = candles.length > 0 ? candles[candles.length - 1] : null;
   const livePreviewPrice = useMemo(() => {
     const primaryPrice = priceSource === 'ask' ? liveQuote?.ask : liveQuote?.bid;
@@ -436,11 +459,14 @@ export function ChartPropertiesScreen({
     if (typeof primaryPrice === 'number' && Number.isFinite(primaryPrice) && primaryPrice > 0) {
       return primaryPrice;
     }
+
     if (typeof fallbackPrice === 'number' && Number.isFinite(fallbackPrice) && fallbackPrice > 0) {
       return fallbackPrice;
     }
+
     return undefined;
   }, [liveQuote?.ask, liveQuote?.bid, priceSource]);
+
   const previewLiveCandle = useMemo(() => {
     if (!previewLastCandle && livePreviewPrice === undefined) return null;
     if (!previewLastCandle && livePreviewPrice !== undefined) {
@@ -451,6 +477,7 @@ export function ChartPropertiesScreen({
         close: livePreviewPrice,
       };
     }
+
     if (!previewLastCandle || livePreviewPrice === undefined) return previewLastCandle;
 
     // Blend the immediate live quote into the current preview candle between candle-stream updates.
@@ -461,6 +488,7 @@ export function ChartPropertiesScreen({
       close: livePreviewPrice,
     };
   }, [livePreviewPrice, previewLastCandle]);
+
   const previewIsUp = previewLiveCandle ? previewLiveCandle.close >= previewLiveCandle.open : true;
   const previewOhlcItems = previewLiveCandle
     ? [
@@ -470,10 +498,12 @@ export function ChartPropertiesScreen({
         { label: 'C', value: formatQuote(previewLiveCandle.close) },
       ]
     : [];
+
   const resolvedVisibleCandleCount =
     visibleCandleCount !== null && visibleCandleCount > 0
       ? visibleCandleCount
       : candles.length;
+
   const previewFooterItems = [
     {
       key: 'scheme',
@@ -494,6 +524,7 @@ export function ChartPropertiesScreen({
       onPress: handleResetPreviewViewport,
     },
   ];
+
   const previewDisplay = useMemo(
     () => ({
       ...chartDisplay,
@@ -507,16 +538,19 @@ export function ChartPropertiesScreen({
     const match = rgba.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/);
     if (!match) return '#000000';
     const [, r, g, b] = match;
+
     return '#' + [r, g, b].map(c => Number(c).toString(16).padStart(2, '0')).join('').toUpperCase();
   };
 
   const openColorEditor = (key: keyof ChartColorsConfig) => {
     setActiveColorKey(key);
     let color = resolvedChartColors[key] || '#000000';
+
     // Convert rgba() to hex so colorKit can parse it
     if (/^rgba?\(/i.test(color)) {
       color = rgbaToHex(color);
     }
+
     setDraftColor(color);
   };
 
@@ -534,6 +568,7 @@ export function ChartPropertiesScreen({
         }
       });
     }
+
     // Bar colors are hidden here, so keep OHLC bars aligned with the visible candle controls.
     setChartColor(key, color);
     const linkedBarKey = LINKED_CANDLE_COLOR_KEYS[key];
@@ -549,6 +584,7 @@ export function ChartPropertiesScreen({
       setDraftColor(normalized);
       commitChartColor(activeColorKey, normalized);
     }
+
     setActiveColorKey(null);
   };
 
@@ -581,6 +617,7 @@ export function ChartPropertiesScreen({
       cancelAnimationFrame(livePickerFrameRef.current);
       livePickerFrameRef.current = null;
     }
+
     setDraftColor(value);
     if (!activeColorKey) return;
     const normalized = normalizeChartColorInput(value);
@@ -663,6 +700,7 @@ export function ChartPropertiesScreen({
                   />
                 </Pressable>
               )}
+
               {/* Repeat the Renko guard at the value row so ticker-only mode
                   can remain visible without accidentally restoring OHLC. */}
               {chartDisplay.showOHLC && chartVisualType !== 'renko' && previewLastCandle && (
@@ -727,14 +765,17 @@ export function ChartPropertiesScreen({
               <View style={styles.schemeGrid}>
                 {SCHEME_OPTIONS.map((option) => {
                   const isActive = option.key === effectiveColorScheme;
+
                   // Preset tiles preview the scheme on the app-theme canvas the
                   // chart uses: white in light mode, dark in dark mode.
                   const presetColors = option.key === 'custom'
                     ? null
                     : themedPresetColors[option.key];
+
                   const schemePreviewBackground = presetColors
                     ? presetColors.background
                     : (isDark ? SETTINGS_DARK_CARD_BACKGROUND : '#F1F5F9');
+
                   return (
                     <Pressable
                       key={option.key}
@@ -769,6 +810,7 @@ export function ChartPropertiesScreen({
                           </View>
                         )}
                       </View>
+
                       {/* Label below the preview */}
                       <View style={styles.schemeTileFoot}>
                         <Text style={[styles.schemeTileLabel, isActive && styles.schemeTileLabelActive]} numberOfLines={1}>
@@ -901,6 +943,7 @@ export function ChartPropertiesScreen({
           visible
           animationType="none"
           {...OVERLAY_MODAL_PROPS}
+
           // The very FIRST translucent-nav modal of an Android app process lays
           // out extending under the opaque nav bar (later opens get the proper
           // inset), which read as the sheet "dropping" on fresh app starts.
@@ -994,6 +1037,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     screen: {
       backgroundColor: preferencesBackground,
     },
+
     header: {
       paddingHorizontal: 16,
       paddingBottom: 12,
@@ -1001,37 +1045,44 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderBottomColor: isDark ? 'rgba(255,255,255,0.08)' : '#E3E8F0',
       backgroundColor: preferencesBackground,
     },
+
     headerRow: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
     },
+
     headerBackBtn: {
       width: 32,
       height: 32,
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     headerTitleWrap: {
       flex: 1,
       alignItems: 'center',
       justifyContent: 'center',
       paddingHorizontal: 8,
     },
+
     headerTitle: {
       color: isDark ? '#F8FAFC' : '#0F172A',
       fontSize: 17,
       fontWeight: '500',
       letterSpacing: 0.3,
     },
+
     scroll: {
       flex: 1,
     },
+
     content: {
       paddingHorizontal: 14,
       paddingTop: 12,
       paddingBottom: 26,
     },
+
     title: {
       color: isDark ? '#F8FAFC' : '#0F172A',
       fontSize: 20,
@@ -1039,6 +1090,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       lineHeight: 26,
       marginBottom: 12,
     },
+
     previewCard: {
       backgroundColor: preferencesCardBackground,
       borderRadius: 20,
@@ -1047,22 +1099,26 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       padding: 16,
       marginBottom: 14,
     },
+
     previewHeader: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'flex-start',
       gap: 12,
     },
+
     previewTitle: {
       color: isDark ? '#F8FAFC' : '#0F172A',
       fontSize: 16,
       fontWeight: '700',
     },
+
     previewSub: {
       marginTop: 4,
       color: isDark ? '#94A3B8' : '#64748B',
       fontSize: 13,
     },
+
     liveBadge: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1075,17 +1131,20 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderWidth: 1,
       borderColor: isDark ? 'rgba(96,165,250,0.2)' : 'rgba(37,99,235,0.12)',
     },
+
     liveDot: {
       width: 7,
       height: 7,
       borderRadius: 999,
       backgroundColor: T.trading.profit,
     },
+
     liveBadgeText: {
       color: isDark ? '#DBEAFE' : '#1D4ED8',
       fontSize: 12,
       fontWeight: '600',
     },
+
     snapshotRow: {
       flexDirection: 'row',
       gap: 10,
@@ -1093,6 +1152,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       marginBottom: 14,
       flexWrap: 'wrap',
     },
+
     snapshotCard: {
       flex: 1,
       minWidth: 88,
@@ -1103,6 +1163,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderWidth: 1,
       borderColor: isDark ? 'rgba(148,163,184,0.16)' : 'rgba(148,163,184,0.12)',
     },
+
     snapshotLabel: {
       color: isDark ? '#94A3B8' : '#64748B',
       fontSize: 11,
@@ -1111,11 +1172,13 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       textTransform: 'uppercase',
       marginBottom: 6,
     },
+
     snapshotValue: {
       color: isDark ? '#F8FAFC' : '#0F172A',
       fontSize: 16,
       fontWeight: '600',
     },
+
     previewChart: {
       height: 240,
       borderRadius: 18,
@@ -1123,6 +1186,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderWidth: 1,
       borderColor: isDark ? 'rgba(255,255,255,0.06)' : '#DDE3EA',
     },
+
     previewMetaRow: {
       marginBottom: 10,
       flexDirection: 'row',
@@ -1130,12 +1194,14 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       flexWrap: 'nowrap',
       gap: 6,
     },
+
     previewMetaTicker: {
       color: isDark ? '#F8FAFC' : '#0F172A',
       fontSize: 11,
       fontWeight: '600',
       letterSpacing: 0.4,
     },
+
     previewMetaTickerButton: {
       minHeight: 32,
       flexShrink: 0,
@@ -1148,9 +1214,11 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderColor: isDark ? 'rgba(148,163,184,0.14)' : 'rgba(148,163,184,0.16)',
       backgroundColor: isDark ? 'rgba(148,163,184,0.08)' : 'rgba(148,163,184,0.10)',
     },
+
     previewMetaTickerButtonPressed: {
       opacity: 0.72,
     },
+
     previewMetaOhlc: {
       flexShrink: 1,
       minWidth: 0,
@@ -1165,24 +1233,28 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderWidth: 1,
       borderColor: isDark ? 'rgba(148,163,184,0.14)' : 'rgba(148,163,184,0.16)',
     },
+
     previewMetaPair: {
       flexShrink: 1,
       minWidth: 0,
       flexDirection: 'row',
       alignItems: 'center',
     },
+
     previewMetaLabel: {
       color: isDark ? '#94A3B8' : '#64748B',
       fontSize: 10,
       fontWeight: '600',
       marginRight: 2,
     },
+
     previewMetaValue: {
       flexShrink: 1,
       fontSize: 10,
       fontWeight: '600',
       fontVariant: ['tabular-nums'],
     },
+
     previewFooter: {
       marginTop: 12,
       flexDirection: 'row',
@@ -1190,6 +1262,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       gap: 6,
       alignItems: 'center',
     },
+
     previewFooterBadge: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1201,11 +1274,13 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderWidth: 1,
       borderColor: isDark ? 'rgba(148,163,184,0.14)' : 'rgba(148,163,184,0.16)',
     },
+
     previewFooterText: {
       color: isDark ? '#94A3B8' : '#64748B',
       fontSize: 11,
       fontWeight: '600',
     },
+
     panel: {
       backgroundColor: preferencesCardBackground,
       borderRadius: 20,
@@ -1213,9 +1288,11 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderColor: isDark ? 'rgba(255,255,255,0.08)' : '#DDE3EA',
       overflow: 'hidden',
     },
+
     panelBody: {
       paddingVertical: 4,
     },
+
     navRow: {
       minHeight: 56,
       paddingHorizontal: 16,
@@ -1224,11 +1301,13 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'space-between',
       gap: 12,
     },
+
     navLabel: {
       color: isDark ? '#F8FAFC' : '#0F172A',
       fontSize: 15,
       fontWeight: '600',
     },
+
     rowRight: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1236,6 +1315,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       maxWidth: '58%',
       minWidth: 0,
     },
+
     rowValue: {
       color: isDark ? '#94A3B8' : '#64748B',
       fontSize: 13,
@@ -1244,12 +1324,14 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       minWidth: 0,
       textAlign: 'right',
     },
+
     transparentSlash: {
       width: 28,
       height: 2,
       backgroundColor: '#EF4444',
       transform: [{ rotate: '45deg' }],
     },
+
     separator: {
       height: 1,
       backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : '#EEF2F7',
@@ -1264,19 +1346,23 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       paddingTop: 2,
       paddingBottom: 10,
     },
+
     schemeTile: {
       width: '50%',
       paddingHorizontal: 3,
       paddingVertical: 3,
     },
+
     schemeTileActive: {
       // Active state handled inside schemePreview/schemeTileLabel
     },
+
     schemePreview: {
       width: '100%',
       aspectRatio: 2.4,
       borderRadius: 10,
       borderWidth: 1.5,
+
       // Light tiles are white on the white panel, so they need the same
       // visible outline as the live preview chart to still read as tiles.
       borderColor: isDark ? 'rgba(255,255,255,0.06)' : '#DDE3EA',
@@ -1285,6 +1371,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     schemePreviewActive: {
       borderColor: '#3B82F6',
       shadowColor: '#3B82F6',
@@ -1293,6 +1380,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       shadowRadius: 8,
       elevation: 4,
     },
+
     schemeCandleRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1301,22 +1389,27 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       height: '100%',
       paddingHorizontal: 2,
     },
+
     schemeMiniWick: {
       width: 1,
       borderRadius: 0.5,
     },
+
     schemeMiniBody: {
       width: 7,
       borderRadius: 1,
       marginLeft: -4,
     },
+
     schemeMiniGap: {
       width: 8,
     },
+
     schemeCustomIconWrap: {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     schemeCheckBadge: {
       position: 'absolute',
       top: 6,
@@ -1333,16 +1426,19 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       shadowRadius: 2,
       elevation: 2,
     },
+
     schemeTileFoot: {
       paddingTop: 4,
       alignItems: 'center',
     },
+
     schemeTileLabel: {
       fontSize: 11,
       fontWeight: '600',
       color: isDark ? '#94A3B8' : '#64748B',
       letterSpacing: 0.2,
     },
+
     schemeTileLabelActive: {
       color: isDark ? '#F8FAFC' : '#0F172A',
     },
@@ -1350,6 +1446,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     colorGroup: {
       marginBottom: 16,
     },
+
     colorGroupTitle: {
       fontSize: 11,
       fontWeight: '600',
@@ -1359,6 +1456,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       paddingHorizontal: 20,
       marginBottom: 8,
     },
+
     colorGroupCard: {
       marginHorizontal: 14,
       backgroundColor: preferencesCardBackground,
@@ -1367,6 +1465,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderColor: isDark ? 'rgba(255,255,255,0.06)' : '#EEF2F7',
       overflow: 'hidden',
     },
+
     colorRowPro: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1374,9 +1473,11 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       paddingVertical: 12,
       gap: 12,
     },
+
     colorRowProPressed: {
       backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.03)',
     },
+
     colorChipPro: {
       width: 32,
       height: 32,
@@ -1385,20 +1486,24 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     colorRowProText: {
       flex: 1,
     },
+
     colorRowProLabel: {
       color: isDark ? '#F8FAFC' : '#0F172A',
       fontSize: 14,
       fontWeight: '600',
     },
+
     colorRowProHint: {
       color: isDark ? '#64748B' : '#94A3B8',
       fontSize: 11,
       fontWeight: '500',
       marginTop: 1,
     },
+
     colorRowProHex: {
       color: isDark ? '#94A3B8' : '#64748B',
       fontSize: 12,
@@ -1406,22 +1511,26 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       fontVariant: ['tabular-nums'],
       letterSpacing: 0.2,
     },
+
     colorRowSeparator: {
       height: StyleSheet.hairlineWidth,
       backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : '#EEF2F7',
       marginLeft: 58,
     },
+
     modalBackdrop: {
       flex: 1,
       backgroundColor: 'rgba(0,0,0,0.55)',
       justifyContent: 'center',
       paddingHorizontal: 16,
     },
+
     modalBackdropBottom: {
       flex: 1,
       backgroundColor: 'rgba(0,0,0,0.55)',
       justifyContent: 'flex-end',
     },
+
     modalCard: {
       alignSelf: 'center',
       width: '100%',
@@ -1432,6 +1541,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderColor: isDark ? 'rgba(255,255,255,0.08)' : '#DDE3EA',
       overflow: 'hidden',
     },
+
     modalRow: {
       minHeight: 52,
       paddingHorizontal: 16,
@@ -1439,14 +1549,17 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'space-between',
     },
+
     modalRowText: {
       color: isDark ? '#F8FAFC' : '#0F172A',
       fontSize: 15,
       fontWeight: '600',
     },
+
     modalRowTextActive: {
       color: T.trading.buy.primary,
     },
+
     bottomSheet: {
       alignSelf: 'center',
       zIndex: 1,
@@ -1460,6 +1573,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       padding: 18,
       maxHeight: '88%',
     },
+
     sheetTitle: {
       color: isDark ? '#F8FAFC' : '#0F172A',
       fontSize: 18,
@@ -1467,6 +1581,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       marginBottom: 16,
       textAlign: 'center',
     },
+
     colorPickerRow: {
       flexDirection: 'row',
       height: 176,
@@ -1474,6 +1589,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderRadius: 14,
       overflow: 'hidden',
     },
+
     previewPanel: {
       width: '30%',
       height: '100%',
@@ -1481,6 +1597,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderWidth: 0,
       margin: 0,
     },
+
     panel1: {
       width: '70%',
       height: '100%',
@@ -1488,16 +1605,19 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderWidth: 0,
       margin: 0,
     },
+
     slider: {
       borderRadius: 6,
       marginBottom: 16,
     },
+
     infoGrid: {
       flexDirection: 'row',
       flexWrap: 'nowrap',
       gap: 8,
       marginTop: 10,
     },
+
     infoCard: {
       borderRadius: 14,
       borderWidth: 1,
@@ -1507,6 +1627,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       backgroundColor: preferencesSoftCardBackground,
       alignItems: 'center',
     },
+
     infoCardThird: {
       flex: 1,
       borderRadius: 12,
@@ -1517,6 +1638,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       backgroundColor: preferencesSoftCardBackground,
       alignItems: 'center',
     },
+
     infoLabel: {
       color: isDark ? '#94A3B8' : '#64748B',
       fontSize: 11,
@@ -1525,6 +1647,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       textTransform: 'uppercase',
       marginBottom: 8,
     },
+
     infoLabelThird: {
       color: isDark ? '#94A3B8' : '#64748B',
       fontSize: 10,
@@ -1533,6 +1656,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       textTransform: 'uppercase',
       marginBottom: 4,
     },
+
     infoValueThird: {
       color: isDark ? '#F8FAFC' : '#0F172A',
       fontSize: 11,
@@ -1540,6 +1664,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       lineHeight: 16,
       textAlign: 'center',
     },
+
     hexInput: {
       color: isDark ? '#F8FAFC' : '#0F172A',
       fontSize: 16,
@@ -1547,6 +1672,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       paddingVertical: 0,
       textAlign: 'center',
     },
+
     doneButton: {
       marginTop: 18,
       height: 50,
@@ -1555,6 +1681,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'center',
       backgroundColor: T.trading.buy.primary,
     },
+
     doneButtonText: {
       color: '#FFFFFF',
       fontSize: 15,

@@ -85,6 +85,7 @@ export function resolveBrokerDomain(value: string): string | undefined {
     if (hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '10.0.2.2') {
       return parsed.host.toLowerCase();
     }
+
     return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && hostname.includes('.')
       ? hostname
       : undefined;
@@ -107,6 +108,7 @@ export function normalizeBrokerLogoUrl(logoUrl?: string | null) {
     } catch {
       // ignore
     }
+
     return raw.replace(/^http:\/\//i, 'https://');
   }
 
@@ -114,10 +116,12 @@ export function normalizeBrokerLogoUrl(logoUrl?: string | null) {
     const base = raw.startsWith('/')
       ? `${PUBLIC_BROKER_DIRECTORY_ORIGIN}/`
       : `${PUBLIC_BROKER_DIRECTORY_BASE_URL.replace(/\/+$/, '')}/`;
+
     const resolved = new URL(raw, base);
     if (resolved.hostname === '127.0.0.1' || resolved.hostname === 'localhost' || resolved.hostname === '10.0.2.2') {
       return resolved.toString();
     }
+
     return resolved.toString().replace(/^http:\/\//i, 'https://');
   } catch {
     return raw;
@@ -146,6 +150,7 @@ export function resolveBrokerLogoUrl(broker: BrokerServer) {
 
 export function buildBrokerDomainLogoUrl(domain?: string) {
   const cleanDomain = String(domain ?? '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+
   return cleanDomain
     ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(cleanDomain)}&sz=128`
     : '';
@@ -157,6 +162,7 @@ export function formatBrokerInitials(name: string) {
     .trim()
     .split(/\s+/)
     .filter(Boolean);
+
   const initials = words.slice(0, 2).map((word) => word.charAt(0)).join('').toUpperCase();
   return initials || 'BR';
 }
@@ -186,6 +192,7 @@ function formatVisibleServerName(broker: BrokerServer) {
   if (displayServer && !isRawNetworkEndpoint(displayServer)) {
     return displayServer;
   }
+
   const server = stripNetworkEndpointSuffix(broker.server?.trim() || '');
   if (!server || isRawNetworkEndpoint(server)) {
     return baseName;
@@ -206,6 +213,7 @@ export function buildBrokerDirectoryRows(
       const broker = entry.server;
       const resolution = resolveBrokerEndpointSet(broker);
       const exactServerUrl = normalizeBrokerServerUrl(broker.server_url);
+
       // Handoff: selectable rows keep exact directory server_url (service root).
       // REST apiBase is {server_url}/api/v2 and must match that root.
       if (resolution.ok && isBrokerServerUrlForApiBase(exactServerUrl, resolution.endpoints.apiBase)) {
@@ -268,10 +276,12 @@ export function sortBrokerDirectoryRows(
   rows: readonly BrokerDirectoryRow[],
 ): BrokerDirectoryRow[] {
   const pinnedSet = new Set(PINNED_BROKER_NAMES.map((name) => name.toLowerCase()));
+
   return [...rows].sort((a, b) => {
     const aPinned = pinnedSet.has(a.name.toLowerCase()) ? 0 : 1;
     const bPinned = pinnedSet.has(b.name.toLowerCase()) ? 0 : 1;
     if (aPinned !== bPinned) return aPinned - bPinned;
+
     return a.name.localeCompare(b.name);
   });
 }

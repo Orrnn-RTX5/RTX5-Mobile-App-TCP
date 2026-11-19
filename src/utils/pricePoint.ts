@@ -43,11 +43,15 @@ export function formatPointSize(point: number | undefined): string {
   // Return `'--'` placeholder when point is missing, zero, negative, or NaN.
   if (positivePoint(point) === undefined) return '--';
   const value = point as number;
+
   // Format whole-number points (e.g. `1`) directly as an integer string.
   if (Number.isInteger(value)) return String(value);
+
   // Choose enough decimal places (up to 20) to represent very small point sizes without scientific notation.
   const decimals = Math.min(20, Math.max(2, Math.ceil(-Math.log10(value)) + 2));
+
   // Strip trailing zeros and any trailing decimal point.
   const text = value.toFixed(decimals).replace(/0+$/, '').replace(/\.$/, '');
+
   return text === '0' ? String(value) : text;
 }

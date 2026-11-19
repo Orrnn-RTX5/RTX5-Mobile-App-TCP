@@ -11,8 +11,10 @@
 
 // Import TanStack Query's `useMutation` hook.
 import { useMutation } from '@tanstack/react-query';
+
 // Import the email API sender function and request/response DTO types.
 import { sendEmail, SendEmailRequest, SendEmailResponse } from '../api/email';
+
 // Import session-scoping helpers so email mutations are tied to the originating broker session.
 import {
   getSessionQueryCacheNamespace,
@@ -32,8 +34,10 @@ import {
 export function useSendEmail() {
   // Read the active authenticated broker session snapshot.
   const session = useActiveBrokerQuerySession();
+
   // Resolve the immutable cache namespace for this session.
   const cacheNamespace = getSessionQueryCacheNamespace(session);
+
   // Register and return the mutation hook.
   return useMutation<SendEmailResponse, Error, SendEmailRequest>({
     // Run the email send request inside `runSessionBoundQuery` to guard against session switches.

@@ -17,12 +17,14 @@
 
 // Import TanStack Query's `useQuery` hook.
 import { useQuery } from '@tanstack/react-query';
+
 // Import the equity history fetcher, default period constant, and data point type.
 import {
   DEFAULT_EQUITY_HISTORY_PERIOD,
   getEquityHistory,
   type EquityDataPoint,
 } from '../api/equityHistory';
+
 // Import session-scoping helpers so equity history never leaks across accounts.
 import {
   getSessionQueryCacheNamespace,
@@ -47,21 +49,27 @@ export const getEquityHistoryQueryKey = (
 export function useEquityHistory(period: string = DEFAULT_EQUITY_HISTORY_PERIOD) {
   // Read the active authenticated broker session snapshot.
   const session = useActiveBrokerQuerySession();
+
   // Resolve the session's immutable cache namespace.
   const cacheNamespace = getSessionQueryCacheNamespace(session);
+
   // Read the authenticated account login from the session.
   const login = session?.accountLogin;
+
   // Enable the query only when both an active session and an account login exist.
   const enabled = Boolean(session) && Boolean(login);
+
   // Register and return the TanStack Query observer.
   return useQuery<EquityDataPoint[], Error>({
     // Key the cache entry by session namespace and lookback period.
     queryKey: getEquityHistoryQueryKey(cacheNamespace, period),
+
     // Execute the equity history request inside the session-bound provenance guard.
     queryFn: () => runSessionBoundQuery(
       cacheNamespace,
       () => getEquityHistory(login!, period),
     ),
+
     // Gate network execution on session + login presence.
     enabled,
     staleTime: 60000,       // 1 minute before stale

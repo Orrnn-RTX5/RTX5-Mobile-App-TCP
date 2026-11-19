@@ -65,6 +65,7 @@ function loadHomeView(): HomeView {
   const compiled = ts.transpileModule(homeViewSource, {
     compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React },
   }).outputText;
+
   // Fake versions of the modules the view imports. Only the drawing descriptions matter here:
   // two tool descriptions and a builder for the text of old-style ("legacy") drawings.
   const modules: Record<string, unknown> = {
@@ -82,6 +83,7 @@ function loadHomeView(): HomeView {
     },
     './rows': {},
   };
+
   // Run the compiled code. Any import that is not in the fake list fails the test, so a new
   // dependency in the shared view is noticed at once.
   const exports = {} as HomeView;
@@ -92,15 +94,18 @@ function loadHomeView(): HomeView {
       return modules[id];
     },
   });
+
   return exports;
 }
 
 // Fake translate function: it wraps the key in brackets so the test can see which texts were
 // passed through translation.
 const t = (key: string) => `[${key}]`;
+
 // Copies a value into plain objects so it can be compared with objects made outside the sandbox.
 // Values built inside the VM context carry that context's prototypes.
 const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+
 // Two sample drawings: a locked trend line on the left pane and a hidden text note on the right
 // pane.
 const records = [
@@ -127,12 +132,15 @@ test('Objects rows come from one builder for the real screen and its launch copy
       { id: 'b', label: 'Note', description: '[Text label] | hello', hidden: true, locked: false, kind: 'text', text: 'hello', supportsVisibility: true },
     ],
   );
+
   // Legacy labels list only for an unsplit chart that has no drawing records.
   assert.deepEqual(
     plain(view.buildObjectsDisplayDrawings([], ['Old line'], false, t)),
     [{ id: 'Old line', label: 'Old line', description: '[Legacy Old line]', hidden: false, locked: false, kind: null, supportsVisibility: false }],
   );
+
   assert.deepEqual(plain(view.buildObjectsDisplayDrawings([], ['Old line'], true, t)), []);
+
   // The subtitle shows the symbol without the slash (symbol = the traded market, such as XAUUSD).
   assert.equal(view.formatObjectsHomeSubtitle('XAU/USD', t), 'XAUUSD [chart objects]');
 
@@ -146,6 +154,7 @@ test('Objects rows come from one builder for the real screen and its launch copy
     assert.match(source, /<Screen[\s\S]*style=\{styles\.screen\}/);
     assert.match(source, /contentContainerStyle=\{\{ paddingBottom: Math\.max\(insets\.bottom, 20\) \+ 24 \}\}/);
   }
+
   // The section titles live only in the shared view, never copied into either screen.
   // The sections exist once, in the shared view.
   assert.match(homeViewSource, /t\('Actions'\)[\s\S]*t\('Controls'\)[\s\S]*t\('Main chart'\)[\s\S]*t\('No objects on this chart'\)/);
@@ -162,15 +171,18 @@ test('the launch copy shows the stored chart objects and only Back responds', ()
     assert.match(launchPageSource, new RegExp(`state\\.${field}\\b`));
     assert.match(screenSource, new RegExp(`state\\.${field}\\b`));
   }
+
   assert.match(launchPageSource, /chartDrawingRecordsBySymbol\[getChartDrawingBucketKey\(chartSymbol\)\]/);
   assert.match(launchPageSource, /selectObjectsChartDrawings\(allChartDrawings \?\? \[\], chartWindowScoped, chartWindowPaneId\)/);
   assert.match(launchPageSource, /onBack=\{onBack\}/);
   assert.match(launchPageSource, /onAction=\{ignore\}/);
   assert.match(launchPageSource, /<ScrollView\s+pointerEvents="none"\s+scrollEnabled=\{false\}/);
+
   // Each action button on the copy must do nothing.
   for (const handler of ['onOpenAddObject', 'onSelectTool', 'onSetLockAll', 'onSetHideAll', 'onSelectDrawing']) {
     assert.match(launchPageSource, new RegExp(`${handler}=\\{ignore\\}`));
   }
+
   // The copy must not use navigation, sheets, text inputs, local state, effects or live chart
   // data.
   // No route, sheet, editor or chart data hooks: it is a picture of the page.
@@ -184,11 +196,13 @@ test('the launch copy shows the stored chart objects and only Back responds', ()
 // comes first), and never throws it away again. This keeps the next tap instant too.
 test('the Objects copy is built before the tap and outlives the launch', () => {
   assert.match(shellSource, /import \{ ObjectsLaunchPage \} from '.\/ObjectsScreen\/ObjectsLaunchPage'/);
+
   // Cut out only the part of the launch shell source that belongs to the Objects body component.
   const body = shellSource.slice(
     shellSource.indexOf('function ObjectsLaunchBody'),
     shellSource.indexOf('function CalculatorLaunchBody'),
   );
+
   // The body listens to the launch-scope store, stops early once built, builds at once when the
   // launch is active, waits until the chart has prepared a scope, and otherwise builds in idle
   // time.
@@ -197,9 +211,11 @@ test('the Objects copy is built before the tap and outlives the launch', () => {
   assert.match(body, /if \(active\) \{\s*setBuilt\(true\);/);
   assert.match(body, /if \(!prepared\) \{\s*return undefined;\s*\}/);
   assert.match(body, /return scheduleIdleWork\(\(\) => setBuilt\(true\), \{/);
+
   // Once built (or when active), the copy is shown; before that only the header is shown.
   assert.match(body, /return built \|\| active\s*\? <ObjectsLaunchPage isDark=\{isDark\} onBack=\{onBack\} \/>\s*: header;/);
   assert.doesNotMatch(body, /setBuilt\(false\)/);
+
   // The Objects body must appear before the block that only renders while a launch is active.
   // It is mounted outside the block that drops the other placeholder bodies.
   const objectsBody = shellSource.indexOf('<ObjectsLaunchBody active={active} header={header} isDark={isDark} onBack={onBack} />');
@@ -220,6 +236,7 @@ test('Chart reports the pane Objects opens for while it is on screen', async (co
   // Count how many times the store tells its listeners about a change.
   let notifications = 0;
   const unsubscribe = subscribeChartObjectsLaunchScope(() => { notifications += 1; });
+
   // No split chart: the scope has no pane. Calling again with the same value keeps the same object
   // and sends no second notice.
   prepareChartObjectsLaunch(null);
@@ -233,6 +250,7 @@ test('Chart reports the pane Objects opens for while it is on screen', async (co
   prepareChartObjectsLaunch('pane-2');
   assert.deepEqual(getChartObjectsLaunchScope(), { chartWindowPaneId: 'pane-2' });
   assert.equal(notifications, 2);
+
   // After unsubscribing, changes no longer reach this listener.
   unsubscribe();
   prepareChartObjectsLaunch(null);
@@ -245,10 +263,12 @@ test('Chart reports the pane Objects opens for while it is on screen', async (co
     chartSource,
     /const chartObjectsLaunchPaneId = chartWindows\.isSplit\s*\? chartWindows\.toolbarTargetPaneId \?\? chartWindows\.activePane\.id\s*: null;/,
   );
+
   assert.match(
     chartSource,
     /if \(isScreenFocused\) \{[^}]*prepareChartObjectsLaunch\(chartObjectsLaunchPaneId\);\s*\}\s*\}, \[chartObjectsLaunchPaneId, isScreenFocused\]\);/,
   );
+
   assert.match(
     chartSource,
     /const chartWindowPaneId = chartWindows\.toolbarTargetPaneId\s*\?\? chartWindows\.activePane\.id;[\s\S]*chartWindowSplit: String\(chartWindows\.isSplit\)/,

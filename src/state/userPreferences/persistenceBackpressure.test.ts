@@ -10,10 +10,12 @@ import { sanitizePreferenceAuthStorageValue } from './authPersistence';
 // declarations avoids loading React Native or the authenticated app singleton.
 const source = ts.createSourceFile('store.ts', readFileSync(resolve(process.cwd(), 'src/state/userPreferences/store.ts'), 'utf8'), ts.ScriptTarget.Latest, true);
 const names = new Set(['pendingPreferenceWrites', 'queuedPreferenceWrites', 'preferenceWriteFlushScheduled', 'preferenceWriteFlushFallbackTimer', 'preferenceWriteQueue', 'preferenceWriteOperation', 'userPreferencesStorage']);
+
 const declarations = source.statements.filter(statement =>
   ts.isVariableStatement(statement) && statement.declarationList.declarations.some(declaration => names.has(declaration.name.getText(source)))
   || ts.isFunctionDeclaration(statement) && ['flushPendingPreferenceWrites', 'schedulePreferenceWriteFlush'].includes(statement.name?.text ?? ''),
 ).map(statement => statement.getText(source)).join('\n');
+
 const compiled = ts.transpileModule(`${declarations}\nexports.storage = userPreferencesStorage; exports.flush = flushPendingPreferenceWrites;`, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
 }).outputText;
@@ -36,6 +38,7 @@ function harness() {
     setTimeout: (callback: () => void) => { timers.add(callback); return callback; },
     clearTimeout: (callback: () => void) => { timers.delete(callback); },
   });
+
   return { ...exports, writes, disk, stats: () => ({ sanitizations, pruning }),
     replaceWriter: (next: typeof writeImpl) => { const prior = writeImpl; writeImpl = next; return prior; },
     update: (count: number) => exports.storage.setItem('preferences', { state: { tradeVolume: count, accessToken: 'must-never-persist' }, version: 23 }),
@@ -107,6 +110,7 @@ test('an explicit empty flush observes a pending scheduled write failure', async
     assert.rejects(scheduled, /write failed/),
     assert.rejects(explicit, /write failed/),
   ]);
+
   fail(new Error('write failed'));
   await checks;
   h.replaceWriter(original);

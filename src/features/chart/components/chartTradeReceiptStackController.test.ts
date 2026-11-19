@@ -68,6 +68,7 @@ const buildPendingSnapshot = (count = RAPID_TRADE_COUNT): ChartTradeReceiptSnaps
   for (let queueId = 1; queueId <= count; queueId += 1) {
     snapshot = reduceChartTradeReceiptStack(snapshot, pendingEvent(queueId));
   }
+
   return snapshot;
 };
 
@@ -124,6 +125,7 @@ test('arbitrary dismissals remove only their queue IDs and leave the other 97 un
     for (let queueId = 1; queueId <= RAPID_TRADE_COUNT; queueId += 1) {
       controller.applyEvent(pendingEvent(queueId));
     }
+
     const before = controller.getSnapshot();
 
     dismissedIds.forEach((queueId) => controller.dismiss(queueId));
@@ -134,6 +136,7 @@ test('arbitrary dismissals remove only their queue IDs and leave the other 97 un
       queueIds(after),
       queueIds(before).filter((queueId) => !dismissedIds.has(queueId)),
     );
+
     for (const receipt of after) {
       assert.equal(
         receipt,
@@ -170,6 +173,7 @@ test('cancelled removes exactly its pending receipt', () => {
 // only their own row, keep the order, and leave the other rows untouched.
 test('failed and unconfirmed events update only their exact queue IDs', () => {
   const pending = buildPendingSnapshot(5);
+
   // Sample error results: one refused by the broker, one not confirmed.
   const failedFeedback: ChartTradeQueueFeedback = {
     visible: true,
@@ -178,6 +182,7 @@ test('failed and unconfirmed events update only their exact queue IDs', () => {
     message: 'Rejected by broker',
     executionConfirmed: false,
   };
+
   const unconfirmedFeedback: ChartTradeQueueFeedback = {
     visible: true,
     type: 'error',
@@ -192,6 +197,7 @@ test('failed and unconfirmed events update only their exact queue IDs', () => {
     status: 'failed',
     feedback: failedFeedback,
   });
+
   const settled = reduceChartTradeReceiptStack(withFailure, {
     ...pendingEvent(4),
     status: 'unconfirmed',
@@ -224,6 +230,7 @@ test('terminal timers independently dismiss only their own rows and dispose clea
     delay: number | undefined;
     cleared: boolean;
   }>();
+
   let nextTimerId = 1;
 
   // Fake timer start: saves the callback and delay under a new id instead of waiting.
@@ -235,8 +242,10 @@ test('terminal timers independently dismiss only their own rows and dispose clea
       delay,
       cleared: false,
     });
+
     return timerId as unknown as ReturnType<typeof setTimeout>;
   }) as typeof setTimeout;
+
   // Fake timer stop: marks the saved timer as cleared.
   globalThis.clearTimeout = ((timer: ReturnType<typeof setTimeout>) => {
     const scheduledTimer = scheduled.get(Number(timer));
@@ -257,6 +266,7 @@ test('terminal timers independently dismiss only their own rows and dispose clea
       status: 'failed',
       feedback: { visible: true, type: 'error', message: 'failed' },
     });
+
     controller.applyEvent({
       ...pendingEvent(3),
       status: 'unconfirmed',
@@ -287,6 +297,7 @@ test('terminal timers independently dismiss only their own rows and dispose clea
     scheduled.get(3)?.callback();
     scheduled.get(4)?.callback();
     assert.deepEqual(controller.getSnapshot(), [], 'disposed callbacks must be harmless');
+
   // Always put the real timer functions back.
   } finally {
     globalThis.setTimeout = originalSetTimeout;
@@ -307,10 +318,12 @@ test('controller source has no receipt-count cap or truncating slice', () => {
     source,
     /\b(?:MAX|LIMIT|CAP)[A-Z0-9_]*(?:RECEIPT|STACK|ROW|TRADE)[A-Z0-9_]*\s*=/i,
   );
+
   assert.doesNotMatch(
     source,
     /\b(?:RECEIPT|STACK|ROW|TRADE)[A-Z0-9_]*(?:MAX|LIMIT|CAP)[A-Z0-9_]*\s*=/i,
   );
+
   assert.match(source, /const next = snapshot\.slice\(\);/);
 });
 
@@ -326,6 +339,7 @@ test('pendingDismissMs starts each popup 1s timer on click and never leaves popu
     delay: number | undefined;
     cleared: boolean;
   }>();
+
   let nextTimerId = 1;
 
   globalThis.setTimeout = ((callback: (...args: any[]) => void, delay?: number) => {
@@ -335,8 +349,10 @@ test('pendingDismissMs starts each popup 1s timer on click and never leaves popu
       delay,
       cleared: false,
     });
+
     return timerId as unknown as ReturnType<typeof setTimeout>;
   }) as typeof setTimeout;
+
   globalThis.clearTimeout = ((timer: ReturnType<typeof setTimeout>) => {
     const scheduledTimer = scheduled.get(Number(timer));
     if (scheduledTimer) scheduledTimer.cleared = true;
@@ -348,6 +364,7 @@ test('pendingDismissMs starts each popup 1s timer on click and never leaves popu
       pendingDismissMs: 1_000,
       terminalDismissMs: 1_000,
     });
+
     controller.applyEvent(pendingEvent(1));
     controller.applyEvent(pendingEvent(2));
     assert.equal(scheduled.size, 2);

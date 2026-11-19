@@ -36,6 +36,7 @@ const resolveConfirmedTradeReceiptKey = (
 ): string | null => {
   // Validate whether `state` represents a complete, broker-confirmed fill.
   const receipt = resolveConfirmedTradeReceipt(state);
+
   // Do not auto-dismiss rejections, hidden states, or unconfirmed submissions.
   if (!receipt) return null;
 
@@ -58,6 +59,7 @@ export const useConfirmedTradeReceiptAutoDismiss = (
 ): void => {
   // Compute the current confirmed receipt identity key (`null` if none).
   const receiptKey = resolveConfirmedTradeReceiptKey(state);
+
   // Keep the latest `receiptKey` in a ref so the timeout callback can verify it is still the active receipt.
   const activeReceiptKeyRef = useRef(receiptKey);
   activeReceiptKeyRef.current = receiptKey;

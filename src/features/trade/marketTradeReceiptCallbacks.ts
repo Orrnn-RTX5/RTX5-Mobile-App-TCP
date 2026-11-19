@@ -23,6 +23,7 @@ export function createMarketTradeReceiptCallbacks(
     if (!controller.getSnapshot().some(row => row.queueId === event.queueId)) return;
     controller.applyEvent({ ...event, status: isCurrent() ? status : 'cancelled', feedback });
   };
+
   const onError = (error: unknown) => {
     const feedback = classifyTradingError(error, { action: 'place-order' });
     const definitivelyRejected = feedback.status !== 202
@@ -32,12 +33,14 @@ export function createMarketTradeReceiptCallbacks(
       side: event.side, symbol: event.symbol, volume: event.volume,
     });
   };
+
   return {
     onSuccess(data: any) {
       if (['rejected', 'failed', 'error'].includes(String(data?.status ?? '').trim().toLowerCase())) {
         onError({ status: 400, data: { message: data?.comment || `Server returned status: ${data?.status}` } });
         return;
       }
+
       const evidence = resolveBrokerExecutionEvidence(data);
       finish(evidence.confirmed ? 'confirmed' : 'unconfirmed', {
         visible: true, type: 'success', executionConfirmed: evidence.confirmed,

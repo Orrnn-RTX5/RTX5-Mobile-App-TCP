@@ -130,6 +130,7 @@ export const isCandleInternallyCoherent = (
     lowClusterRange * INTERNAL_OUTLIER_RANGE_MULTIPLE,
     reference * INTERNAL_OUTLIER_RELATIVE_PRICE_TOLERANCE,
   );
+
   if (highOutlierDistance > highOutlierTolerance) {
     return false;
   }
@@ -158,6 +159,7 @@ const inferExpectedCandleSeconds = (candles: readonly Pick<Candle, 'time'>[]): n
   }
 
   diffs.sort((left, right) => left - right);
+
   return diffs[Math.floor(diffs.length / 2)];
 };
 
@@ -170,9 +172,11 @@ const isContiguousCandlePair = (
   if (!Number.isFinite(delta) || delta <= 0) {
     return false;
   }
+
   if (expectedSeconds === null || expectedSeconds <= 0) {
     return false;
   }
+
   return delta <= expectedSeconds * CONTIGUOUS_TIME_TOLERANCE_MULTIPLE;
 };
 
@@ -191,6 +195,7 @@ export const filterCandlesByPriceContinuity = <TCandle extends Candle>(
   const expectedSeconds = options.timeframe
     ? getTimeframeSeconds(options.timeframe)
     : inferExpectedCandleSeconds(candles);
+
   const segments: TCandle[][] = [];
   let currentSegment: TCandle[] = [];
 
@@ -212,6 +217,7 @@ export const filterCandlesByPriceContinuity = <TCandle extends Candle>(
   if (currentSegment.length > 0) {
     segments.push(currentSegment);
   }
+
   if (segments.length <= 1) {
     return [...candles];
   }
@@ -240,6 +246,7 @@ export const filterIsolatedPriceOutliers = <TCandle extends Candle>(
   const expectedSeconds = options.timeframe
     ? getTimeframeSeconds(options.timeframe)
     : inferExpectedCandleSeconds(candles);
+
   if (expectedSeconds === null || expectedSeconds <= 0) {
     return [...candles];
   }

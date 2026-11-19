@@ -148,9 +148,11 @@ export function planChartWindowPaneRemoval(
 
   // The window that will be active afterwards.
   const targetPane = getActiveChartWindowPane(nextState);
+
   return Object.freeze({
     nextState,
     orderedRemovalIds: Object.freeze(orderedRemovalIds),
+
     // A switch is needed when something was closed and the new active window differs from what the
     // main chart shows now.
     requiresContextCommit:
@@ -191,8 +193,10 @@ export type UseChartWindowsFeatureOptions = Readonly<{
   symbol: string;
   timeframe: string;
   active: boolean;
+
   /** Uses the chart's existing warm switch path so history and viewport stay stable. */
   onCommitContext: (symbol: string, timeframe: string) => void;
+
   /** Cancels ChartScreen's deferred context scheduler during reselection/blur. */
   onCancelPendingContext: () => void;
 }>;
@@ -211,12 +215,15 @@ export type ChartWindowsFeatureController = Readonly<{
   managerVisible: boolean;
   selectedRemovalIds: ReadonlySet<string>;
   canOpenNewWindow: boolean;
+
   // Open / close the windows manager dialog, and open a new window.
   openManager: () => void;
   closeManager: () => void;
   openNewWindow: () => void;
+
   // Point the toolbar at a window when a finger touches it.
   claimToolbarTarget: (paneId: string) => void;
+
   // Make a window active (from a list, or from a tap); the callback runs when it is shown.
   selectPane: (
     paneId: string,
@@ -232,12 +239,15 @@ export type ChartWindowsFeatureController = Readonly<{
       confirmedContext: ChartWindowContextSnapshot,
     ) => void,
   ) => void;
+
   // Run a toolbar action once its target window is confirmed.
   runOnToolbarTarget: (
     onConfirmed: (confirmation: ChartWindowToolbarTargetConfirmation) => void,
   ) => void;
+
   // Change the symbol/timeframe of the toolbar target window(s).
   updateToolbarTargetContext: (patch: Partial<ChartWindowContext>) => void;
+
   // Tick a window for closing, close windows, change the layout, move a window.
   toggleRemoval: (paneId: string) => void;
   removePanes: (paneIds: readonly string[]) => void;
@@ -266,6 +276,7 @@ export function useChartWindowsFeature({
   const [state, setState] = useState<ChartWindowState>(() => (
     createInitialChartWindowState({ symbol, timeframe })
   ));
+
   // Is the "windows manager" dialog open, and which windows are ticked for closing in it.
   const [managerVisible, setManagerVisible] = useState(false);
   const [selectedRemovalIds, setSelectedRemovalIds] = useState<ReadonlySet<string>>(
@@ -315,6 +326,7 @@ export function useChartWindowsFeature({
   ) => {
     const currentState = stateRef.current;
     const currentContext = currentContextRef.current;
+
     // A new request replaces any older waiting one.
     cancelPendingTransition();
 
@@ -326,6 +338,7 @@ export function useChartWindowsFeature({
       commitState(selectFromTap
         ? selectChartWindowPaneFromTap(currentState, pane.id)
         : selectChartWindowPane(currentState, pane.id));
+
       onSelectionConfirmed?.(pane, currentContext);
       return;
     }
@@ -339,6 +352,7 @@ export function useChartWindowsFeature({
       selectFromTap,
       onSelectionConfirmed,
     };
+
     onCommitContextRef.current(pane.symbol, pane.timeframe);
   }, [cancelPendingTransition, commitState]);
 
@@ -346,18 +360,21 @@ export function useChartWindowsFeature({
   // either finishes a waiting transition or updates the active window.
   useLayoutEffect(() => {
     const pendingTransition = pendingTransitionRef.current;
+
     // A transition is waiting.
     if (pendingTransition) {
       // Did the chart switch to exactly the waiting window's symbol and timeframe?
       const targetConfirmed =
         pendingTransition.targetPane.symbol === symbol
         && pendingTransition.targetPane.timeframe === timeframe;
+
       if (targetConfirmed) {
         // Yes: the wait is over. Only continue if that window still exists.
         pendingTransitionRef.current = null;
         const targetStillExists = stateRef.current.panes.some(
           (pane) => pane.id === pendingTransition.targetPane.id,
         );
+
         if (targetStillExists) {
           // Closing windows: apply the removal plan now.
           if (pendingTransition.kind === 'remove-panes' && pendingTransition.removalPlan) {
@@ -366,9 +383,11 @@ export function useChartWindowsFeature({
               pendingTransition.removalPlan,
               { symbol, timeframe },
             );
+
             if (nextState) {
               commitState(nextState);
             }
+
           // A toolbar change of symbol/timeframe: only apply it if the toolbar target did not
           // change in the meantime.
           } else if (pendingTransition.kind === 'update-toolbar-context') {
@@ -384,17 +403,20 @@ export function useChartWindowsFeature({
                   pendingTransition.toolbarTargetPaneIdToCommit,
                 )
                 : stateRef.current;
+
               // Apply the new symbol/timeframe to the target window(s), save, and report back.
               const nextState = updateToolbarTargetChartWindowContext(
                 toolbarTargetState,
                 pendingTransition.toolbarContextPatch,
               );
+
               commitState(nextState);
               pendingTransition.onSelectionConfirmed?.(
                 getActiveChartWindowPane(nextState),
                 { symbol, timeframe },
               );
             }
+
           // Selecting a window: make it active (and toolbar target when it came from a tap), then
           // report.
           } else {
@@ -404,6 +426,7 @@ export function useChartWindowsFeature({
                 stateRef.current,
                 pendingTransition.targetPane.id,
               ));
+
             // Otherwise: the window only becomes active.
             } else {
               commitState(selectChartWindowPane(
@@ -411,6 +434,7 @@ export function useChartWindowsFeature({
                 pendingTransition.targetPane.id,
               ));
             }
+
             // Tell the caller the window is now shown.
             pendingTransition.onSelectionConfirmed?.(
               pendingTransition.targetPane,
@@ -418,6 +442,7 @@ export function useChartWindowsFeature({
             );
           }
         }
+
       // The chart switched to something else (another toolbar or picker action won): forget the
       // waiting transition and give the new symbol/timeframe to the active window.
       } else if (
@@ -430,6 +455,7 @@ export function useChartWindowsFeature({
         pendingTransitionRef.current = null;
         commitState(updateActiveChartWindowContext(stateRef.current, { symbol, timeframe }));
       }
+
       // While the chart has not switched yet, wait.
       return;
     }
@@ -474,6 +500,7 @@ export function useChartWindowsFeature({
   const claimToolbarTarget = useCallback((paneId: string) => {
     const currentState = stateRef.current;
     const nextState = claimChartWindowToolbarTarget(currentState, paneId);
+
     // Nothing changed (already the target, or only one window).
     if (nextState === currentState) return;
 
@@ -496,17 +523,20 @@ export function useChartWindowsFeature({
     ) => void,
   ) => {
     const pane = stateRef.current.panes.find((candidate) => candidate.id === paneId);
+
     // The window no longer exists: just drop any waiting change.
     if (!pane) {
       cancelPendingTransition();
       return;
     }
+
     // Already the active window: confirm at once.
     if (pane.id === stateRef.current.activePaneId) {
       cancelPendingTransition();
       onSelectionConfirmed?.(pane, currentContextRef.current);
       return;
     }
+
     // Otherwise switch the chart to it and wait.
     requestPaneSelection(pane, onSelectionConfirmed);
   }, [cancelPendingTransition, requestPaneSelection]);
@@ -521,11 +551,13 @@ export function useChartWindowsFeature({
     ) => void,
   ) => {
     const pane = stateRef.current.panes.find((candidate) => candidate.id === paneId);
+
     // The window no longer exists: just drop any waiting change.
     if (!pane) {
       cancelPendingTransition();
       return;
     }
+
     // A toolbar action is already waiting for this same window: keep it, so its callback is not
     // lost when this late tap arrives.
     const pendingTransition = pendingTransitionRef.current;
@@ -541,6 +573,7 @@ export function useChartWindowsFeature({
       // its confirmation callback when the tap timer eventually fires.
       return;
     }
+
     // Switch the chart to the tapped window and wait.
     requestPaneSelection(pane, onSelectionConfirmed, true);
   }, [cancelPendingTransition, requestPaneSelection]);
@@ -557,11 +590,13 @@ export function useChartWindowsFeature({
       confirmedContext: ChartWindowContextSnapshot,
     ) => {
       const confirmedState = stateRef.current;
+
       // The user has since pointed the toolbar at the other window: skip this action.
       if (
         confirmedState.toolbarTargetPaneId !== null
         && confirmedState.toolbarTargetPaneId !== confirmedPane.id
       ) return;
+
       // With "all windows" the active window is reported; otherwise the confirmed window.
       onConfirmed(createToolbarTargetConfirmation(
         confirmedState,
@@ -571,6 +606,7 @@ export function useChartWindowsFeature({
         confirmedContext,
       ));
     };
+
     // Same, but one frame later, so the window's own look and drawings are restored before the
     // action reads them. If anything newer cancelled it, it does nothing.
     const confirmToolbarTargetAfterPaneCommit = (
@@ -578,6 +614,7 @@ export function useChartWindowsFeature({
       confirmedContext: ChartWindowContextSnapshot,
     ) => {
       const revision = toolbarConfirmationRevisionRef.current;
+
       // Same-context pane promotion commits React state synchronously. Defer
       // the menu/tool callback one task so pane-local visual and drawing
       // snapshots restore before the latest handler configuration is read.
@@ -586,6 +623,7 @@ export function useChartWindowsFeature({
         confirmToolbarTarget(confirmedPane, confirmedContext);
       });
     };
+
     // A tap-selection or toolbar change is already waiting: add this action to its callback, so it
     // runs after that change is confirmed.
     const pendingToolbarTarget = pendingTransitionRef.current;
@@ -609,6 +647,7 @@ export function useChartWindowsFeature({
           }
         },
       });
+
       // The action now waits inside the existing transition.
       return;
     }
@@ -624,6 +663,7 @@ export function useChartWindowsFeature({
         activePane,
         currentContextRef.current,
       ));
+
       return;
     }
 
@@ -631,10 +671,12 @@ export function useChartWindowsFeature({
     const targetPane = currentState.panes.find(
       (pane) => pane.id === currentState.toolbarTargetPaneId,
     );
+
     if (!targetPane) {
       cancelPendingTransition();
       return;
     }
+
     // The target window is already active and shown: run the action now.
     if (
       targetPane.id === currentState.activePaneId
@@ -646,6 +688,7 @@ export function useChartWindowsFeature({
       confirmToolbarTarget(targetPane, currentContextRef.current);
       return;
     }
+
     // Otherwise switch the chart to the target window first, then run the action.
     requestPaneSelection(targetPane, (confirmedPane, confirmedContext) => {
       confirmToolbarTargetAfterPaneCommit(confirmedPane, confirmedContext);
@@ -663,33 +706,41 @@ export function useChartWindowsFeature({
       && pendingToolbarTransition.selectFromTap
       ? pendingToolbarTransition
       : null;
+
     const pendingToolbarUpdate = pendingToolbarTransition?.kind === 'update-toolbar-context'
       ? pendingToolbarTransition
       : null;
+
     // Replace it with this new request.
     cancelPendingTransition();
     const currentState = stateRef.current;
     const currentContext = currentContextRef.current;
+
     // Keep the window chosen by that waiting tap or change, and make it the active target first.
     const toolbarTargetPaneIdToCommit =
       pendingTapSelection?.targetPane.id
       ?? pendingToolbarUpdate?.toolbarTargetPaneIdToCommit;
+
     const toolbarTargetState = toolbarTargetPaneIdToCommit
       ? selectChartWindowPaneFromTap(currentState, toolbarTargetPaneIdToCommit)
       : currentState;
+
     // Merge an earlier waiting change with this one (for example a new symbol, then a new
     // timeframe).
     const cumulativePatch = Object.freeze({
       ...(pendingToolbarUpdate?.toolbarContextPatch ?? {}),
       ...patch,
     });
+
     // The state after the change, and the window that will be active.
     const nextState = updateToolbarTargetChartWindowContext(
       toolbarTargetState,
       cumulativePatch,
     );
+
     const targetPane = getActiveChartWindowPane(nextState);
     if (!targetPane) return;
+
     // Keep the callback of the replaced request, so it still runs.
     const pendingSelectionConfirmation =
       pendingTapSelection?.onSelectionConfirmed
@@ -713,6 +764,7 @@ export function useChartWindowsFeature({
       toolbarTargetPaneIdToCommit,
       onSelectionConfirmed: pendingSelectionConfirmation,
     };
+
     onCommitContextRef.current(targetPane.symbol, targetPane.timeframe);
   }, [cancelPendingTransition, commitState]);
 
@@ -732,12 +784,14 @@ export function useChartWindowsFeature({
     cancelPendingTransition();
     const currentState = stateRef.current;
     const currentContext = currentContextRef.current;
+
     // Plan the closing and close the dialog.
     const removalPlan = planChartWindowPaneRemoval(
       currentState,
       paneIds,
       currentContext,
     );
+
     setSelectedRemovalIds(new Set<string>());
     setManagerVisible(false);
 
@@ -755,6 +809,7 @@ export function useChartWindowsFeature({
       targetPane: removalPlan.targetPane,
       removalPlan,
     };
+
     onCommitContextRef.current(
       removalPlan.targetPane.symbol,
       removalPlan.targetPane.timeframe,
@@ -781,6 +836,7 @@ export function useChartWindowsFeature({
   return useMemo(() => ({
     state,
     activePane,
+
     // Helper values worked out from the state: the toolbar target, "acts on all windows", "split",
     // and "room for another window".
     toolbarTargetPaneId: state.toolbarTargetPaneId,
@@ -789,6 +845,7 @@ export function useChartWindowsFeature({
     managerVisible,
     selectedRemovalIds,
     canOpenNewWindow: canOpenNewChartWindow(state),
+
     // The action functions.
     openManager,
     closeManager,
@@ -802,6 +859,7 @@ export function useChartWindowsFeature({
     removePanes,
     setLayout,
     movePane,
+
   // Build a new object only when one of these values changes.
   }), [
     activePane,

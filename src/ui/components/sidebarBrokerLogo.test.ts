@@ -10,6 +10,7 @@ test('login without saved branding uses the matching broker configuration or cac
     brokerConfig: { broker_id: 'broker-a', logo_url: '/images/logo.png' },
     brokerServers: [{ broker_id: 'broker-a', logo_url: 'https://cdn.broker-a.com/logo.png' }],
   }), ['https://services.broker-a.com/images/logo.png', 'https://cdn.broker-a.com/logo.png']);
+
   assert.deepEqual(resolveSidebarBrokerLogoCandidates({
     ...active,
     brokerServers: [{ broker_id: 'broker-a', logo_url: 'https://cdn.broker-a.com/logo.png' }],
@@ -44,10 +45,12 @@ test('logout and account switches cannot display another broker branding', () =>
     brokerConfig: { broker_id: 'broker-b', logo_url: 'https://cdn.broker-b.com/logo.png' },
     brokerServers: [{ broker_id: 'broker-b', logo_url: 'https://cdn.broker-b.com/logo.png' }],
   };
+
   assert.deepEqual(resolveSidebarBrokerLogoCandidates({ ...active, ...branding }), []);
   assert.deepEqual(resolveSidebarBrokerLogoCandidates({
     ...active, isLoggedIn: false, persistedLogoUrl: 'https://cdn.broker-a.com/logo.png',
   }), []);
+
   assert.deepEqual(resolveSidebarBrokerLogoCandidates({
     ...active, brokerId: ' BROKER-A ',
     brokerConfig: { broker_id: 'broker-a', logo_url: 'https://cdn.broker-a.com/logo.png' },
@@ -59,6 +62,7 @@ test('invalid image schemes and unresolved relative URLs do not reach the native
     ...active, persistedLogoUrl: 'javascript:alert(1)',
     brokerConfig: { broker_id: 'broker-a', logo_url: 'file:///private/photo.png' },
   }), []);
+
   assert.deepEqual(resolveSidebarBrokerLogoCandidates({
     isLoggedIn: true, brokerId: 'broker-a', persistedLogoUrl: '/uploads/a.png',
   }), []);

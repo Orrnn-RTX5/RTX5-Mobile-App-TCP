@@ -28,6 +28,7 @@ test('chart symbol dropdown prefers canonical uppercase broker symbols', () => {
 
     assert.match(source, /import \{ buildAvailableChartSymbols, resolveBrokerChartSymbol \} from '\.\/chartBrokerSymbols'/, sourcePath);
   }
+
   assert.deepEqual(buildAvailableChartSymbols('eurusd', ['eurusd', 'EURUSD', 'XAUUSD.pro']),
     ['EURUSD', 'XAUUSD.pro']);
 });

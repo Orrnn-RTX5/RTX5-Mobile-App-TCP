@@ -19,6 +19,7 @@ import test from 'node:test';
 // Objects screen.
 test('add object menu exposes important drawing tools', () => {
   const source = readFileSync(resolve(process.cwd(), 'src/features/chart/ObjectsScreen/drawingMeta.ts'), 'utf8');
+
   // Cut out only the Add object tool list.
   const addObjectTools = source.slice(
     source.indexOf('export const ADD_OBJECT_TOOLS'),

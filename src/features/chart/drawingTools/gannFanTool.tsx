@@ -22,14 +22,17 @@ import type { SelectableDrawingToolDefinition } from './types';
 export const gannFanDrawingTool: SelectableDrawingToolDefinition = {
   /** The label displayed for this action in the UI, such as in menus or action sheets. */
   actionLabel: 'Gann Fan',
+
   /**
    * Function to render the icon for this tool.
    * @param color The theme color to apply to the icon.
    * @returns A React component representing the icon.
    */
   renderIcon: (color) => <TvGannFan color={color} />,
+
   /** Optional label used specifically within the chart runtime environment. */
   runtimeLabel: 'Gann Fan',
+
   /** The internal string identifier for this drawing tool used by the chart engine. */
   tool: 'gannFan',
 };

@@ -1,4 +1,5 @@
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
+
 /**
  * Settings Feature UI: BrokerDetailScreen
  *
@@ -185,6 +186,7 @@ const formatBrokerOptionName = (brokerSymbol: string, brokerName: string) => {
   const name = brokerName.trim();
   if (!symbol) return name;
   if (!name) return symbol;
+
   return name.toLowerCase().includes(symbol.toLowerCase()) ? name : `${symbol} ${name}`;
 };
 
@@ -193,6 +195,7 @@ const sanitizeBrokerServerLabel = (rawServer: string, fallbackName: string) => {
     .replace(/\s*\((?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\)\s*/g, '')
     .replace(/\s*\([^)]*:\d+\)\s*/g, '')
     .trim();
+
   if (
     !cleaned
     || /^(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?$/.test(cleaned)
@@ -200,6 +203,7 @@ const sanitizeBrokerServerLabel = (rawServer: string, fallbackName: string) => {
   ) {
     return fallbackName;
   }
+
   return cleaned;
 };
 
@@ -261,10 +265,12 @@ export function BrokerDetailScreen() {
     if (brokerDetailLaunchController.isVisible()) {
       hideBrokerDetailLaunch();
     }
+
     scheduleBackNavigationAfterVisualFrame(() => {
       safeRouterBack(router, '/settings/brokers');
     });
   }, [router]);
+
   const handleOpenDemo = useCallback(() => {
     runImmediateAction('brokerDetail.openDemo', () => {
       const registerRevision = showRegisterLaunch(selection);
@@ -297,6 +303,7 @@ export function BrokerDetailScreen() {
     // Its delayed blur cleanup must never hide a newer cover created by Demo
     // Account Back while React is still flushing the older focus transition.
     const ownedLaunchRevision = brokerDetailLaunchController.getSnapshot().revision;
+
     return () => {
       hideBrokerDetailLaunch(ownedLaunchRevision);
     };
@@ -308,6 +315,7 @@ export function BrokerDetailScreen() {
       handleBack();
       return true;
     });
+
     return () => subscription.remove();
   }, [handleBack, isScreenFocused]);
 
@@ -322,6 +330,7 @@ export function BrokerDetailScreen() {
     if (brokerDetailLaunchController.isVisible()) {
       return null;
     }
+
     return (
       <BrokerDetailLaunchShell
         selection={selection}
@@ -373,9 +382,11 @@ function BrokerDetailInteractiveContent({
   const initialServer = params.brokerServer
     ? sanitizeBrokerServerLabel(String(params.brokerServer), brokerName)
     : brokerName;
+
   const initialServerUrl = normalizeBrokerServerUrl(
     params.brokerServerUrl ? String(params.brokerServerUrl) : '',
   );
+
   const initialLogoUrl = params.brokerLogoUrl ? String(params.brokerLogoUrl) : '';
 
   // The broker_id must come from the validated directory selection. A display
@@ -431,6 +442,7 @@ function BrokerDetailInteractiveContent({
     const hasInitialOption = out.some((option) => (
       isExactBrokerServerSelection(option, initialServerOption)
     ));
+
     if (!hasInitialOption && (initialServerOption.label || initialServerOption.brokerId)) {
       pushOption(initialServerOption);
     }
@@ -448,6 +460,7 @@ function BrokerDetailInteractiveContent({
       && isExactBrokerServerSelection(option, initialServerOption)
     )) ?? initialServerOption
   ));
+
   const selectedBrokerName = selectedServer.brokerName || brokerName;
   const selectedBrokerSymbol = selectedServer.brokerSymbol || selectedServer.brokerId || apiBrokerId;
   const selectedBrokerDisplayName = formatBrokerOptionName(selectedBrokerSymbol, selectedBrokerName) || t('Broker');
@@ -458,10 +471,13 @@ function BrokerDetailInteractiveContent({
       .trim()
       .split(/\s+/)
       .filter(Boolean);
+
     const initials = words.slice(0, 2).map((word) => word.charAt(0)).join('').toUpperCase();
     return initials || 'BR';
   }, [selectedBrokerDisplayName]);
+
   const brokerServerLabel = selectedServer.label || apiBrokerId || t('Server');
+
   // Contract v3: sign-up follows the broker's public /broker/config flags.
   const signUpGate = useBrokerSignUpGate(selectedServer.serverUrl);
   const showDemoSignUp = signUpGate.demo;
@@ -473,6 +489,7 @@ function BrokerDetailInteractiveContent({
     title: string;
     message: string;
   }>({ visible: false, type: 'success', title: '', message: '' });
+
   const [forgotPasswordVisible, setForgotPasswordVisible] = useState(false);
   const requestInFlightRef = useRef(false);
   const brokerLoginMountedRef = useRef(true);
@@ -480,6 +497,7 @@ function BrokerDetailInteractiveContent({
     authorization: BrokerSessionCommitAuthorization;
     controller: AbortController;
   } | null>(null);
+
   const scrollRef = useRef<ScrollView>(null);
   const passwordInputRef = useRef<TextInput>(null);
   const focusScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -487,6 +505,7 @@ function BrokerDetailInteractiveContent({
 
   useEffect(() => {
     brokerLoginMountedRef.current = true;
+
     return () => {
       brokerLoginMountedRef.current = false;
       const activeAttempt = activeBrokerLoginAttemptRef.current;
@@ -562,6 +581,7 @@ function BrokerDetailInteractiveContent({
         }
       },
     );
+
     const hideSubscription = Keyboard.addListener('keyboardDidHide', () => {
       loginInputFocusedRef.current = false;
     });
@@ -601,6 +621,7 @@ function BrokerDetailInteractiveContent({
         // ignore corrupt cache
       }
     });
+
     return () => {
       cancelled = true;
     };
@@ -613,8 +634,10 @@ function BrokerDetailInteractiveContent({
     if (!selectedServer.endpoints) {
       return selection;
     }
+
     const sameBrokerAsRoute =
       selectedServer.brokerId.trim().toLowerCase() === selection.brokerId.trim().toLowerCase();
+
     return normalizeBrokerDetailLaunchSelection({
       brokerId: selectedServer.brokerId,
       brokerName: selectedServer.brokerName,
@@ -634,8 +657,10 @@ function BrokerDetailInteractiveContent({
         t('Open a real account'),
         t('For live trading, additional identification is required. Please contact your broker to begin onboarding.'),
       );
+
       return;
     }
+
     // Same class as Accounts "+" → Brokers: reveal retained Demo shell in this
     // press turn, then push the route after it has painted.
     runImmediateAction('brokerDetail.openDemo', () => {
@@ -691,8 +716,10 @@ function BrokerDetailInteractiveContent({
         title: t('Error'),
         message: t('Please choose a server'),
       });
+
       return;
     }
+
     if (
       !effectiveServerUrl
       || !selectedEndpoints
@@ -703,27 +730,33 @@ function BrokerDetailInteractiveContent({
         level: 'error',
         accountLogin: trimmedLogin,
       });
+
       setModalState({
         visible: true,
         type: 'error',
         title: t('Error'),
         message: t('Please select a broker from the list.'),
       });
+
       return;
     }
+
     if (!trimmedLogin || !trimmedPassword) {
       recordAccountJournalEvent('broker detail login blocked: login id or password missing', {
         level: 'error',
         accountLogin: trimmedLogin,
       });
+
       setModalState({
         visible: true,
         type: 'error',
         title: t('Error'),
         message: t('Please enter both Login ID and Password'),
       });
+
       return;
     }
+
     const isOrrnnDemoLogin = effectiveBrokerId === ORRNN_DEMO_PUBLIC_BROKER_ID;
     const numericDemoLogin = isOrrnnDemoLogin ? Number(trimmedLogin) : null;
     if (
@@ -736,6 +769,7 @@ function BrokerDetailInteractiveContent({
         title: t('Error'),
         message: t('Please enter a valid numeric demo account login.'),
       });
+
       return;
     }
 
@@ -744,12 +778,14 @@ function BrokerDetailInteractiveContent({
     recordAccountJournalEvent(`broker detail login requested for broker ${effectiveBrokerId}`, {
       accountLogin: trimmedLogin,
     });
+
     const commitAuthorization = authorizeBrokerSessionCommit();
     const loginAbortController = new AbortController();
     activeBrokerLoginAttemptRef.current = {
       authorization: commitAuthorization,
       controller: loginAbortController,
     };
+
     let didStartSuccessNavigation = false;
     try {
       const response: any = await loginAPI(
@@ -762,6 +798,7 @@ function BrokerDetailInteractiveContent({
           : {
               username: trimmedLogin,
               password: trimmedPassword,
+
               // Exact directory broker_id: the server compares it case-sensitively.
               broker_id: selectedEndpoints.brokerId,
             },
@@ -773,8 +810,10 @@ function BrokerDetailInteractiveContent({
       if (!accessToken) {
         throw new Error(t('Login server did not return an access token.'));
       }
+
       // Contract v3: account_login null means no trading account; stop here.
       const accountLogin = readLoginAccountLogin(response, trimmedLogin);
+
       // Placeholder until /account/{login} `name` arrives (contract v3).
       const accountName =
         response.account_name ??
@@ -782,6 +821,7 @@ function BrokerDetailInteractiveContent({
         response.name ??
         response.username ??
         'Trader';
+
       const expiresAtIso = resolveLoginExpiresAtIso(response);
 
       const responseBrokerId =
@@ -789,7 +829,9 @@ function BrokerDetailInteractiveContent({
       if (!isSameBrokerId(responseBrokerId, selectedEndpoints.brokerId)) {
         throw new Error(t('Login response did not match the selected broker.'));
       }
+
       const canonicalBrokerId = selectedEndpoints.brokerId;
+
       // /broker/config server_name replaces this after login; until then the
       // directory broker name (server label) is shown.
       const effectiveServerName = resolveLoginServerName({
@@ -797,6 +839,7 @@ function BrokerDetailInteractiveContent({
         directoryBrokerName: selectedBrokerName || selectedServer.label,
         brokerId: canonicalBrokerId,
       });
+
       const savedLogin = String(accountLogin);
       const accountEnvironmentEvidence = resolveAccountEnvironment(response, true);
       const resolvedAccountType = accountEnvironmentEvidence.accountType;
@@ -804,10 +847,12 @@ function BrokerDetailInteractiveContent({
         selectedEndpoints.brokerId,
         savedLogin,
       );
+
       const matchingSavedAccount = useSavedAccounts.getState().accounts.find(
         (account) =>
           buildAccountEnvironmentKey(account.brokerId, account.login) === accountEnvironmentKey,
       );
+
       const previousAccountEnvironment: AccountEnvironmentState | null =
         matchingSavedAccount && matchingSavedAccount.accountType !== 'unknown'
           ? {
@@ -817,12 +862,14 @@ function BrokerDetailInteractiveContent({
               isDemoAccount: matchingSavedAccount.accountType === 'demo',
             }
           : null;
+
       const initialAccountEnvironment = mergeAccountEnvironment(previousAccountEnvironment, {
         accountKey: accountEnvironmentKey,
         resolved: resolvedAccountType,
         source: accountEnvironmentEvidence.source,
         allowInitialFallback: true,
       })!;
+
       const accountType = initialAccountEnvironment.accountType;
       const accountEnvironmentSource = initialAccountEnvironment.accountEnvironmentSource;
       const responseAccountGroup = readRawAccountGroup(response);
@@ -852,11 +899,13 @@ function BrokerDetailInteractiveContent({
           accountEnvironmentSource,
         },
       }, commitAuthorization);
+
       const committedProvenance = getActiveBrokerSessionProvenance(committedSession.session);
       recordAccountJournalEvent(`broker detail login succeeded on ${canonicalBrokerId}`, {
         level: 'success',
         accountLogin: savedLogin,
       });
+
       router.replace('/(tabs)/quotes');
       didStartSuccessNavigation = true;
       scheduleBrokerDetailPostLoginWork(() => {
@@ -873,15 +922,18 @@ function BrokerDetailInteractiveContent({
           lastUsedAt: Date.now(),
           hasCredentials: true,
         });
+
         // Seed persistence before the refresh starts so even a synchronous
         // test/mock response has a matching row to update.
         void refreshActiveAccountEnvironment(committedProvenance).catch(() => undefined);
+
         // Name from /account/{login}, server from /broker/config (contract v3).
         void enrichSignedInAccountProfile({
           provenance: committedProvenance,
           brokerId: canonicalBrokerId,
           accountLogin: savedLogin,
         }).catch(() => undefined);
+
         setSavedAccountPassword(canonicalBrokerId, savedLogin, trimmedPassword).catch(() => undefined);
 
         void invalidateSessionQueryRoots(
@@ -926,15 +978,18 @@ function BrokerDetailInteractiveContent({
       ) {
         return;
       }
+
       const safeErrorMessage = redactSensitiveString(
         typeof error?.message === 'string' && error.message.trim()
           ? error.message
           : t('Invalid credentials'),
       );
+
       recordAccountJournalEvent(`broker detail login failed: ${safeErrorMessage}`, {
         level: 'error',
         accountLogin: trimmedLogin,
       });
+
       setModalState({
         visible: true,
         type: 'error',
@@ -947,6 +1002,7 @@ function BrokerDetailInteractiveContent({
       if (activeBrokerLoginAttemptRef.current?.authorization === commitAuthorization) {
         activeBrokerLoginAttemptRef.current = null;
       }
+
       if (!didStartSuccessNavigation) {
         if (brokerLoginMountedRef.current) {
           setIsLoading(false);
@@ -1123,6 +1179,11 @@ function BrokerDetailInteractiveContent({
                           onBlur={handleLoginInputBlur}
                           onSubmitEditing={() => passwordInputRef.current?.focus()}
                           autoCapitalize="none"
+                          autoCorrect={false}
+                          spellCheck={false}
+                          importantForAutofill="no"
+                          autoComplete="off"
+                          textContentType="none"
                           keyboardType="numeric"
                           returnKeyType="next"
                           selectionColor={T.accent}
@@ -1147,6 +1208,11 @@ function BrokerDetailInteractiveContent({
                           onBlur={handleLoginInputBlur}
                           onSubmitEditing={submitLogin}
                           autoCapitalize="none"
+                          autoCorrect={false}
+                          spellCheck={false}
+                          importantForAutofill="no"
+                          autoComplete="off"
+                          textContentType="none"
                           returnKeyType="done"
                           secureTextEntry={!showPassword}
                           selectionColor={T.accent}
@@ -1348,6 +1414,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
   const dividerColor = isDark ? T.borderSubtle : 'rgba(15,23,42,0.08)';
   const cardBorder = isDark ? T.border : 'rgba(15,23,42,0.08)';
   const cardShadowColor = isDark ? '#000000' : '#0F172A';
+
   return StyleSheet.create({
     page: { flex: 1, backgroundColor: pageBg },
     container: { flex: 1, backgroundColor: pageBg },
@@ -1362,29 +1429,34 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       gap: 8,
       backgroundColor: pageBg,
     },
+
     iconBtn: {
       width: 40,
       height: 40,
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     headerTitle: {
       flex: 1,
       color: T.text,
       fontSize: 20,
       fontWeight: '500',
     },
+
     scrollContent: {
       flexGrow: 1,
       paddingHorizontal: 20,
       paddingBottom: 48,
       backgroundColor: pageBg,
     },
+
     divider: {
       height: 1,
       backgroundColor: dividerColor,
       marginHorizontal: 20,
     },
+
     brokerSummaryCard: {
       marginTop: 4,
       marginBottom: 10,
@@ -1399,11 +1471,13 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       shadowOffset: { width: 0, height: 8 },
       elevation: isDark ? 2 : 1,
     },
+
     brokerSummaryTop: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 12,
     },
+
     brokerLogoMark: {
       width: 48,
       height: 48,
@@ -1412,21 +1486,25 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       justifyContent: 'center',
       backgroundColor: '#2563EB',
     },
+
     brokerLogoText: {
       color: '#FFFFFF',
       fontSize: 17,
       fontWeight: '700',
       letterSpacing: 0,
     },
+
     brokerLogoImage: {
       width: 36,
       height: 36,
       borderRadius: 8,
     },
+
     brokerSummaryBody: {
       flex: 1,
       minWidth: 0,
     },
+
     brokerKickerRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1434,6 +1512,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       gap: 8,
       marginBottom: 4,
     },
+
     brokerEyebrow: {
       color: T.textMuted,
       fontSize: 11,
@@ -1442,12 +1521,14 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       letterSpacing: 0,
       marginBottom: 3,
     },
+
     brokerName: {
       color: T.text,
       fontSize: 17,
       fontWeight: '600',
       letterSpacing: 0,
     },
+
     brokerServerPill: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1462,12 +1543,14 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       borderWidth: 1,
       borderColor: dividerColor,
     },
+
     brokerServerLine: {
       color: T.textSub,
       flexShrink: 1,
       fontSize: 12,
       fontWeight: '700',
     },
+
     readyPill: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1477,17 +1560,20 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       borderRadius: 13,
       backgroundColor: isDark ? T.upGlow : T.upGlow,
     },
+
     readyDot: {
       width: 7,
       height: 7,
       borderRadius: 4,
       backgroundColor: T.trading.profit,
     },
+
     readyText: {
       color: T.trading.profit,
       fontSize: 12,
       fontWeight: '600',
     },
+
     optionPanel: {
       marginBottom: 12,
       borderRadius: 18,
@@ -1501,6 +1587,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       elevation: isDark ? 2 : 1,
       overflow: 'hidden',
     },
+
     optionCommand: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1509,14 +1596,17 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       paddingHorizontal: 14,
       paddingVertical: 12,
     },
+
     optionCommandPressed: {
       backgroundColor: softSurface,
     },
+
     optionDivider: {
       height: 1,
       marginLeft: 64,
       backgroundColor: dividerColor,
     },
+
     optionRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1524,9 +1614,11 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       paddingVertical: 14,
       gap: 14,
     },
+
     optionRowDisabled: {
       opacity: 0.55,
     },
+
     optionIcon: {
       width: 36,
       height: 36,
@@ -1534,36 +1626,44 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     optionIconDemo: {
       backgroundColor: '#2563EB',
     },
+
     // Disabled real account still shows a pale-blue circle in MT5; only the
     // surrounding row opacity is dropped, not the brand color.
     optionIconReal: {
       backgroundColor: '#2563EB',
     },
+
     optionTextWrap: {
       flex: 1,
       minWidth: 0,
     },
+
     optionTitle: {
       color: T.text,
       fontSize: 14,
       fontWeight: '600',
       lineHeight: 18,
     },
+
     optionTitleDisabled: {
       color: T.textMuted,
     },
+
     optionSub: {
       color: T.textSub,
       fontSize: 12,
       lineHeight: 16,
       marginTop: 3,
     },
+
     optionSubDisabled: {
       color: T.textDimmed,
     },
+
     optionModePill: {
       overflow: 'hidden',
       color: '#2563EB',
@@ -1574,10 +1674,12 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       borderRadius: 12,
       backgroundColor: isDark ? 'rgba(37,99,235,0.16)' : 'rgba(37,99,235,0.10)',
     },
+
     optionModePillDisabled: {
       color: T.textDimmed,
       backgroundColor: isDark ? 'rgba(148,163,184,0.10)' : 'rgba(148,163,184,0.16)',
     },
+
     loginPanel: {
       padding: 16,
       borderRadius: 18,
@@ -1590,16 +1692,19 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       shadowOffset: { width: 0, height: 10 },
       elevation: isDark ? 3 : 1,
     },
+
     panelHeader: {
       gap: 8,
       marginBottom: 16,
     },
+
     panelTitleTopRow: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: 10,
     },
+
     panelTitleRow: {
       flex: 1,
       minWidth: 0,
@@ -1607,6 +1712,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       alignItems: 'center',
       gap: 10,
     },
+
     panelIconMark: {
       width: 38,
       height: 38,
@@ -1615,6 +1721,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       justifyContent: 'center',
       backgroundColor: isDark ? 'rgba(37,99,235,0.16)' : 'rgba(37,99,235,0.10)',
     },
+
     panelEyebrow: {
       color: T.textMuted,
       fontSize: 11,
@@ -1622,6 +1729,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       textTransform: 'uppercase',
       letterSpacing: 0,
     },
+
     securePill: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1631,15 +1739,18 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       borderRadius: 14,
       backgroundColor: isDark ? T.upGlow : T.upGlow,
     },
+
     secureText: {
       color: T.trading.profit,
       fontSize: 12,
       fontWeight: '600',
     },
+
     sectionHeader: {
       alignItems: 'center',
       paddingVertical: 16,
     },
+
     sectionTitle: {
       color: T.text,
       fontSize: 17,
@@ -1647,12 +1758,15 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       letterSpacing: 0,
       lineHeight: 22,
     },
+
     fieldGroup: {
       gap: 12,
     },
+
     fieldBlock: {
       gap: 7,
     },
+
     inputRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1660,6 +1774,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       minHeight: 52,
       gap: 12,
     },
+
     inputLabel: {
       color: T.textSub,
       fontSize: 12,
@@ -1667,6 +1782,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       textTransform: 'uppercase',
       letterSpacing: 0,
     },
+
     inputShell: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1678,6 +1794,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       borderWidth: 1,
       borderColor: dividerColor,
     },
+
     input: {
       flex: 1,
       color: T.text,
@@ -1686,6 +1803,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       paddingVertical: 12,
       backgroundColor: 'transparent',
     },
+
     fieldIconButton: {
       width: 34,
       height: 34,
@@ -1693,17 +1811,20 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       justifyContent: 'center',
       borderRadius: 17,
     },
+
     serverValue: {
       flex: 1,
       color: T.text,
       fontSize: 15,
       fontWeight: '700',
     },
+
     serverLogoIcon: {
       width: 22,
       height: 22,
       borderRadius: 6,
     },
+
     formMetaRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1712,6 +1833,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       marginTop: 14,
       marginBottom: 14,
     },
+
     checkboxRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1719,20 +1841,24 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       minHeight: 36,
       flexShrink: 1,
     },
+
     checkboxText: {
       color: T.text,
       fontSize: 13,
       fontWeight: '700',
     },
+
     forgotBtn: {
       paddingVertical: 8,
       flexShrink: 0,
     },
+
     forgotText: {
       color: primaryBlue,
       fontSize: 13,
       fontWeight: '600',
     },
+
     loginBtn: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1747,6 +1873,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       shadowOffset: { width: 0, height: 4 },
       elevation: 6,
     },
+
     loginBtnPressed: { opacity: 0.85 },
     loginBtnText: {
       color: '#FFFFFF',
@@ -1754,6 +1881,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       fontWeight: '700',
       letterSpacing: 0,
     },
+
     modalOverlay: {
       ...StyleSheet.absoluteFillObject,
       backgroundColor: 'rgba(0,0,0,0.6)',
@@ -1763,6 +1891,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       zIndex: 999,
       elevation: 999,
     },
+
     modalCard: {
       width: '85%',
       maxWidth: 340,
@@ -1773,6 +1902,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       borderWidth: 1,
       borderColor: isDark ? T.borderMedium : 'rgba(0,0,0,0.08)',
     },
+
     modalIcon: {
       width: 56,
       height: 56,
@@ -1782,18 +1912,21 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       justifyContent: 'center',
       marginBottom: 14,
     },
+
     modalTitle: {
       color: T.text,
       fontSize: 18,
       fontWeight: '700',
       marginBottom: 8,
     },
+
     modalMessage: {
       color: T.textSub,
       fontSize: 13,
       textAlign: 'center',
       lineHeight: 18,
     },
+
     // MT5-style "Forgot password?" card — square corners, no icon, left-aligned
     // body copy, single bottom-right Skip link.
     forgotCard: {
@@ -1812,23 +1945,27 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       shadowOffset: { width: 0, height: 6 },
       elevation: 10,
     },
+
     forgotTitle: {
       color: T.text,
       fontSize: 20,
       fontWeight: '600',
       marginBottom: 14,
     },
+
     forgotBody: {
       color: T.textSub,
       fontSize: 15,
       lineHeight: 22,
       marginBottom: 22,
     },
+
     forgotActions: {
       flexDirection: 'row',
       justifyContent: 'flex-end',
       paddingVertical: 6,
     },
+
     forgotSkip: {
       color: MT5_BLUE,
       fontSize: 15,

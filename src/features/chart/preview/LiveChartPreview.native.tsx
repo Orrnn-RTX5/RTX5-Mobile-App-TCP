@@ -966,6 +966,7 @@ const PREVIEW_DEV_SOURCE_KEY = getDevRefreshKey(
   'chart-preview-webview',
   typeof __DEV__ !== 'undefined' && __DEV__ ? hashDevRefreshSource(CH_HTML) : '',
 );
+
 // How long a single tap waits (in ms) for a possible second tap before it counts as a single tap.
 // A bit longer than the page's own 320 ms double-tap check.
 // Keep a bridge margin above the in-document 320 ms recognizer. Ownership is
@@ -1055,11 +1056,13 @@ export default function LiveChartPreviewNative({
   liveQuoteOverride?: Partial<QuoteItem>;
   manageQuoteSubscription?: boolean;
   candleCountdownActive?: boolean;
+
   /** Enables the normal ChartScreen viewport and price-scale behavior. */
   fullChartParity?: boolean;
   autoScaleEnabled?: boolean;
   verticalScrollingLocked?: boolean;
   showVolumePane?: boolean;
+
   /** Window-owned drawings rendered read-only while this pane is inactive. */
   drawings?: readonly PersistedChartDrawing[];
   drawingsHidden?: boolean;
@@ -1079,16 +1082,20 @@ export default function LiveChartPreviewNative({
   // useRef = a box that keeps a value between redraws without causing a redraw. Here: the WebView,
   // so the app can send it commands.
   const webViewRef = useRef<WebView>(null);
+
   // useState = a value the screen remembers; changing it redraws. Here: has the page said READY?
   const [webViewReady, setWebViewReady] = useState(false);
+
   // Which account is logged in (a key) and its query session.
   const brokerCredentialScopeKey = useActiveBrokerCredentialScopeKey();
   const activeBrokerQuerySession = useActiveBrokerQuerySession();
+
   // useMemo = remembers a calculated value and only recalculates when the listed inputs change.
   // Here: the data context key "account:symbol:timeframe". Every command to the page carries it.
   const previewDataContextKey = useMemo(() => (
     `${brokerCredentialScopeKey}:${normalizeSymbol(symbol)}:${normalizeTimeframeStrict(timeframe) ?? timeframe}`
   ), [brokerCredentialScopeKey, symbol, timeframe]);
+
   // Live candles for this symbol and timeframe (handed over at most every commitIntervalMs),
   // whether history arrived, loading state, and a function to load older candles.
   const {
@@ -1097,6 +1104,7 @@ export default function LiveChartPreviewNative({
     loading: historyLoading,
     paginate,
   } = useLiveCandles(symbol, timeframe, active, commitIntervalMs);
+
   // For the area chart: how many bars to show. The hook loads more history once when needed.
   const areaVisibleBarTarget = useAreaChartHistoryExpansion({
     active,
@@ -1110,14 +1118,17 @@ export default function LiveChartPreviewNative({
     paginate,
     renderLimit: maxCandles,
   });
+
   // The live quote: from our own subscription, or from the caller when it manages quotes itself.
   const liveQuotes = useMarketData([symbol], active && manageQuoteSubscription);
   const liveQuote = manageQuoteSubscription ? liveQuotes[symbol] : liveQuoteOverride;
+
   // Symbol details (digits, point, tick size), whether the quote's digits came from the server,
   // and whether a real live quote exists.
   const { data: instrumentMeta } = useInstrumentMeta(symbol, active);
   const liveQuoteDigitsSource = (liveQuote as { digitsSource?: string } | undefined)?.digitsSource;
   const hasLivePreviewQuote = hasLiveQuoteFeedData(liveQuote);
+
   // Whether volume bars are shown. In full-chart mode: only when asked and not for line, area or
   // Renko. Otherwise: when the user turned volumes on, except for Renko.
   // Match the renderer rule above when reserving vertical space: modes without
@@ -1128,14 +1139,17 @@ export default function LiveChartPreviewNative({
       && chartType !== 'area'
       && chartType !== 'renko'
     : chartType !== 'renko' && (display.showTickVolumes || display.showRealVolumes);
+
   // Text "fingerprints" of what the page shows now (look, data), used to send only what changed.
   const chartSignatureRef = useRef('');
   const lastRenderedDataSignatureRef = useRef('');
+
   // The current data context and its generation number.
   const previewBridgeContextRef = useRef({
     key: previewDataContextKey,
     generation: 1,
   });
+
   // The account, symbol or timeframe changed: start a new generation, so the page ignores late
   // messages for the old one, and forget what was shown.
   if (previewBridgeContextRef.current.key !== previewDataContextKey) {
@@ -1143,9 +1157,11 @@ export default function LiveChartPreviewNative({
       key: previewDataContextKey,
       generation: previewBridgeContextRef.current.generation + 1,
     };
+
     chartSignatureRef.current = '';
     lastRenderedDataSignatureRef.current = '';
   }
+
   // The generation number sent with every command.
   const previewDataGeneration = previewBridgeContextRef.current.generation;
 
@@ -1162,6 +1178,7 @@ export default function LiveChartPreviewNative({
       vertLines: { color: display.showGrid ? colors.grid : 'transparent' },
       horzLines: { color: display.showGrid ? colors.grid : 'transparent' },
     },
+
     // Small previews show a normal crosshair. Full-chart windows hide the library's crosshair
     // lines.
     crosshair: {
@@ -1181,6 +1198,7 @@ export default function LiveChartPreviewNative({
         labelBackgroundColor: colors.foreground,
       },
     },
+
     // Time axis: times without seconds, a gap after the newest bar, follow new bars. Full-chart
     // windows use the main chart's bar spacing and edge rules; small previews use 13-pixel bars.
     timeScale: {
@@ -1201,6 +1219,7 @@ export default function LiveChartPreviewNative({
       fixLeftEdge: fullChartParity ? CHART_TIME_SCALE_FIX_LEFT_EDGE : undefined,
       fixRightEdge: fullChartParity ? CHART_TIME_SCALE_FIX_RIGHT_EDGE : undefined,
     },
+
     // Full-chart windows: drag sideways and pinch to zoom like the main chart; the library's own
     // up/down drag is off. Small previews keep the library defaults.
     handleScroll: fullChartParity ? {
@@ -1217,6 +1236,7 @@ export default function LiveChartPreviewNative({
     leftPriceScale: fullChartParity ? {
       visible: false,
     } : undefined,
+
     // Price axis: always visible, auto-scaled (in full-chart mode only when auto scale is on),
     // with a minimum width, and room at the bottom for volume bars when shown.
     rightPriceScale: {
@@ -1235,6 +1255,7 @@ export default function LiveChartPreviewNative({
           : (previewShowsVolumePane ? 0.25 : 0.08),
       },
     },
+
     // For the area chart: how many bars the page should show (removed again by the page before it
     // creates the chart).
     areaViewport: {
@@ -1260,6 +1281,7 @@ export default function LiveChartPreviewNative({
       const safeLimit = typeof maxCandles === 'number' && Number.isFinite(maxCandles)
         ? Math.max(1, Math.floor(maxCandles))
         : null;
+
       // Renko is path-dependent: always transform the same full canonical
       // history as the main chart, then limit the rendered brick tail below.
       return safeLimit === null || chartType === 'renko'
@@ -1268,19 +1290,23 @@ export default function LiveChartPreviewNative({
     },
     [candles, chartType, maxCandles],
   );
+
   // Area chart color: rising or falling over the shown period.
   const areaChartDirection = useMemo(
     () => resolveAreaChartDirection(previewCandles),
     [previewCandles],
   );
+
   const areaChartColor = useMemo(
     () => resolveAreaChartColor(areaChartDirection, colors),
     [areaChartDirection, colors],
   );
+
   // Colors sent to the page: the user's colors, the area color as the line color (so area recolors
   // in place), and the axis divider color for dark or light mode.
   const previewCustomColors = useMemo(() => ({
     ...colors,
+
     // The retained preview already has an in-place colors bridge. Overriding
     // only Area's line token lets live terminal crossings recolor without init.
     lineBody: chartType === 'area' ? areaChartColor : colors.lineBody,
@@ -1288,18 +1314,22 @@ export default function LiveChartPreviewNative({
       ? CHART_AXIS_DIVIDER_DARK_COLOR
       : CHART_AXIS_DIVIDER_LIGHT_COLOR,
   }), [areaChartColor, chartType, colors, isDark]);
+
   // The newest candle; the caller is told whenever it changes.
   const latestPreviewCandle = previewCandles[previewCandles.length - 1] ?? null;
+
   // useEffect = runs after the screen is drawn and again when the listed values change; the
   // function it returns cleans up. Here: report the newest candle to the caller.
   useEffect(() => {
     onLatestCandleChange?.({ symbol, timeframe, candle: latestPreviewCandle });
   }, [latestPreviewCandle, onLatestCandleChange, symbol, timeframe]);
+
   // The newest candle's prices, used to guess decimals when nothing else tells them.
   const latestPreviewPrecisionPrices = useMemo(() => {
     const latest = previewCandles[previewCandles.length - 1];
     return latest ? [latest.open, latest.high, latest.low, latest.close] : [];
   }, [previewCandles]);
+
   // How many decimals prices show, from the symbol details, the live quote or the candles.
   const displayDecimals = useMemo(() => {
     return resolveChartDisplayDecimals({
@@ -1329,6 +1359,7 @@ export default function LiveChartPreviewNative({
     liveQuoteDigitsSource,
     latestPreviewPrecisionPrices,
   ]);
+
   // Smallest price step for Renko bricks (first known value wins; the fallback is one unit of the
   // last decimal).
   // Resolve the broker's real price grid before ATR rounding so preview bricks
@@ -1336,6 +1367,7 @@ export default function LiveChartPreviewNative({
   const renkoExplicitInstrumentTickSize = (
     instrumentMeta as (Record<string, unknown> & { tick_size?: unknown }) | undefined
   )?.tick_size;
+
   const renkoMinimumPriceIncrement = useMemo(
     () => resolveRenkoMinimumPriceIncrement(
       [
@@ -1356,12 +1388,14 @@ export default function LiveChartPreviewNative({
       renkoExplicitInstrumentTickSize,
     ],
   );
+
   // Renko brick size, shared through a cache with the main chart so both draw the same bricks. No
   // size for other chart types.
   const renkoBrickSize = useMemo(() => {
     if (chartType !== 'renko') {
       return undefined;
     }
+
     return resolveStableRenkoBrickSize({
       scopeKey: activeBrokerQuerySession?.cacheNamespace ?? ORRNN_DEMO_PUBLIC_CACHE_NAMESPACE,
       symbol,
@@ -1379,15 +1413,18 @@ export default function LiveChartPreviewNative({
     symbol,
     timeframe,
   ]);
+
   // The data in the form the chart type needs (see the shared preview helpers).
   const mappedPreviewData = useMemo(
     () => {
       const mapped = mapPreviewCandles(previewCandles, chartType, colors, renkoBrickSize);
+
       // With a candle limit and Renko: build bricks from all candles first, then keep only the
       // newest bricks.
       const safeLimit = typeof maxCandles === 'number' && Number.isFinite(maxCandles)
         ? Math.max(1, Math.floor(maxCandles))
         : null;
+
       // Build Renko from full canonical history first, then limit bricks. Slicing
       // source candles first would change the starting price and every box.
       return chartType === 'renko' && safeLimit !== null
@@ -1396,6 +1433,7 @@ export default function LiveChartPreviewNative({
     },
     [previewCandles, chartType, colors, maxCandles, renkoBrickSize],
   );
+
   // Fingerprint of the data: the candles plus (for Renko) the brick size. When it changes, new
   // data is sent to the page.
   // Brick size is part of render identity: a changed ATR grid must repaint even
@@ -1407,11 +1445,13 @@ export default function LiveChartPreviewNative({
     }),
     [chartType, previewCandles, renkoBrickSize],
   );
+
   // Fingerprint of the whole look (options, colors, settings, type, decimals).
   const chartSignature = useMemo(
     () => JSON.stringify({ chartOptions, previewCustomColors, display, chartType, displayDecimals }),
     [chartOptions, previewCustomColors, display, chartType, displayDecimals],
   );
+
   // Fingerprint of what needs a full rebuild: context, generation, chart type, display settings,
   // decimals, full-chart mode and the volume pane. Colors are not part of it on purpose.
   // Colors are excluded here on purpose: a color-only change recolors the
@@ -1437,6 +1477,7 @@ export default function LiveChartPreviewNative({
       previewShowsVolumePane,
     ],
   );
+
   // What was sent last (structure, drawings), the last live price and its direction (for the price
   // line color), the pending single-tap timer, and the last viewport command number handled.
   const structuralSignatureRef = useRef('');
@@ -1525,13 +1566,16 @@ export default function LiveChartPreviewNative({
         previewDataContextKey,
         previewDataGeneration,
       ]);
+
       webViewRef.current.injectJavaScript(
         `initChart(${JSON.stringify(chartOptions)}, ${JSON.stringify(chartType)}, ${JSON.stringify(mappedPreviewData)}, ${displayDecimals}, ${JSON.stringify(previewCustomColors)}, ${JSON.stringify(display)}, ${JSON.stringify(previewDataContextKey)}, ${previewDataGeneration}, ${fullChartParity}, ${autoScaleEnabled}, ${verticalScrollingLocked}, ${previewShowsVolumePane}, ${JSON.stringify(drawings)}, ${drawingsHidden}, ${showObjectDescriptions}); true;`,
       );
+
       structuralSignatureRef.current = structuralSignature;
       chartSignatureRef.current = chartSignature;
       drawingSignatureRef.current = drawingSignature;
       lastRenderedDataSignatureRef.current = previewDataSignature;
+
       return;
     }
 
@@ -1541,6 +1585,7 @@ export default function LiveChartPreviewNative({
       webViewRef.current.injectJavaScript(
         `if (typeof applyPreviewColors === 'function') applyPreviewColors(${JSON.stringify(chartOptions)}, ${JSON.stringify(previewCustomColors)}, ${JSON.stringify(previewDataContextKey)}, ${previewDataGeneration}); true;`,
       );
+
       chartSignatureRef.current = chartSignature;
     }
 
@@ -1550,6 +1595,7 @@ export default function LiveChartPreviewNative({
       webViewRef.current.injectJavaScript(
         `updateChartData(${JSON.stringify(mappedPreviewData)}, ${JSON.stringify(previewDataContextKey)}, ${previewDataGeneration}, false); true;`,
       );
+
       lastRenderedDataSignatureRef.current = previewDataSignature;
     }
   }, [
@@ -1585,11 +1631,13 @@ export default function LiveChartPreviewNative({
       previewDataContextKey,
       previewDataGeneration,
     ]);
+
     // Same as last sent: nothing to do.
     if (drawingSignatureRef.current === signature) return;
     webViewRef.current.injectJavaScript(
       `if (typeof setPreviewSerializedDrawings === 'function') setPreviewSerializedDrawings(${JSON.stringify(drawings)}, ${drawingsHidden}, ${showObjectDescriptions}, ${JSON.stringify(previewDataContextKey)}, ${previewDataGeneration}); true;`,
     );
+
     drawingSignatureRef.current = signature;
   }, [
     drawings,
@@ -1611,6 +1659,7 @@ export default function LiveChartPreviewNative({
     ) {
       return;
     }
+
     // Remember the number so the same command is never sent twice.
     lastViewportCommandRevisionRef.current = viewportCommand.revision;
     webViewRef.current.injectJavaScript(
@@ -1642,8 +1691,10 @@ export default function LiveChartPreviewNative({
   useEffect(() => {
     // The page is not ready yet: wait.
     if (!webViewReady || !webViewRef.current) return;
+
     // Start with the caller's trade lines.
     const lines: PreviewOverlayPriceLine[] = [...overlayPriceLines];
+
     // Show a live price line when any of the live / bid / ask line settings is on. Its price is
     // the bid or the ask, as the user chose.
     const shouldShowSelectedPriceLine =
@@ -1657,8 +1708,10 @@ export default function LiveChartPreviewNative({
       if (previousPrice !== null && selectedPrice !== previousPrice) {
         lastPreviewLineDirectionRef.current = selectedPrice > previousPrice ? 'up' : 'down';
       }
+
       lastPreviewLinePriceRef.current = selectedPrice;
     }
+
     // Line color: from the newest candle in full-chart mode, otherwise from the last price move.
     const liveColor = resolvePreviewLivePriceColor({
       fullChartParity,
@@ -1731,24 +1784,30 @@ export default function LiveChartPreviewNative({
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       {/* The WebView that shows the chart page. */}
       <WebView
+
         // Reload the page when the dev key changes (development only).
         key={PREVIEW_DEV_SOURCE_KEY}
         ref={webViewRef}
+
         // Load the HTML text directly, as a blank local page.
         source={{ html: CH_HTML, baseUrl: 'about:blank' }}
         originWhitelist={['*']}
         style={{ flex: 1, backgroundColor: 'transparent' }}
+
         // Block the page from opening any other web address.
         onShouldStartLoadWithRequest={allowLocalChartNavigation}
+
         // Messages from the page.
         onMessage={(event) => {
           try {
             // Read the message safely; unknown or broken messages are ignored.
             const data = parseChartBridgeMessage(event.nativeEvent.data);
             if (!data) return;
+
             // The page loaded: start sending it commands.
             if (data.type === 'READY') {
               setWebViewReady(true);
+
             // The chart was built for the current context: mark ready (messages for an old context
             // are ignored).
             } else if (
@@ -1757,6 +1816,7 @@ export default function LiveChartPreviewNative({
               data.dataGeneration === previewDataGeneration
             ) {
               setWebViewReady(true);
+
             // The page reports how many candles are visible (current context only): pass it to the
             // caller.
             } else if (
@@ -1767,6 +1827,7 @@ export default function LiveChartPreviewNative({
               Number.isFinite(data.count)
             ) {
               onVisibleCandleCountChange?.(Math.max(0, Math.round(data.count)));
+
             // A single tap on the chart: check it belongs to the current context, report the tap
             // intent at once, and wait to see if a double tap follows.
             } else if (data.type === 'PANE_TAP') {
@@ -1776,10 +1837,12 @@ export default function LiveChartPreviewNative({
                 previewDataGeneration,
                 brokerCredentialScopeKey,
               );
+
               if (gesture) {
                 onTapIntent?.(gesture);
                 schedulePaneSingleTap(gesture);
               }
+
             // A double tap on the chart: report it (for example to open the window's radial menu).
             } else if (data.type === 'PANE_DOUBLE_TAP') {
               const gesture = resolveChartWindowPaneGesture(
@@ -1788,20 +1851,25 @@ export default function LiveChartPreviewNative({
                 previewDataGeneration,
                 brokerCredentialScopeKey,
               );
+
               if (gesture) commitPaneDoubleTap(gesture);
             }
           } catch (_error) {}
         }}
+
         // The page starts loading (again): forget the old page state.
         onLoadStart={resetWebViewBridgeState}
+
         // iPhone / Android: the browser process died; reload the page.
         onContentProcessDidTerminate={recoverWebViewProcess}
         onRenderProcessGone={recoverWebViewProcess}
+
         // The WebView itself never scrolls or bounces; the chart handles touches.
         scrollEnabled={false}
         bounces={false}
         showsHorizontalScrollIndicator={false}
         showsVerticalScrollIndicator={false}
+
         // Cache in release builds only; draw with the graphics chip on Android for smoother
         // charts.
         cacheEnabled={!__DEV__}

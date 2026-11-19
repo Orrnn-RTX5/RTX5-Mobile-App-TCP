@@ -37,11 +37,13 @@ export const TradeTabFloatingPnlProvider = React.memo(({ children }: { children:
       hydratedLogin: state.hydratedLogin,
     })),
   );
+
   const resolvedLogin = useResolvedTradingLogin();
   const renderablePositions = useMemo(
     () => dedupePositionsById(positions.filter((position) => isRenderablePositionSymbol(position.symbol))),
     [positions],
   );
+
   const account = useTradeLiveAccountSummary({
     positions: renderablePositions,
     hydratedLogin,
@@ -53,6 +55,7 @@ export const TradeTabFloatingPnlProvider = React.memo(({ children }: { children:
   const floating = renderablePositions.length === 0
     ? null
     : Number.isFinite(account.floating) ? account.floating : 0;
+
   return (
     <TradeTabFloatingPnlContext.Provider value={floating}>
       {children}
@@ -67,8 +70,10 @@ export const TradeTabFloatingPnl = React.memo(({
 }: {
   /** The normal tab label text ("Trade") shown when no positions are open. */
   fallbackLabel: string;
+
   /** Tab tint used for the fallback label. */
   fallbackColor: string;
+
   /** Base tab-label typography so both states align with the other tabs. */
   labelStyle?: StyleProp<TextStyle>;
 }) => {

@@ -28,60 +28,82 @@
 // apiClient sends a normal HTTPS request to the trading server. It adds the server address and the
 // login token for us.
 import { apiClient } from '../apiClient';
+
 // The fast binary TCP order connection: the action number for "place pending order", a helper that
 // turns the order type into the two numbers the binary format uses, and the function that sends the
 // order and returns an HTTP-like answer (or null when the fast connection is not available).
 import {
   // Binary TCP action code for placing a pending order.
   BIN_ACTION_PLACE_PENDING,
+
   // Encodes a pending order type string into binary `side` and `subType` numbers.
   encodePendingOrderSubType,
+
   // Sends a binary TCP order frame and wraps the reply as an HTTP `Response` (or null).
   executeBinaryOrderAsHttpResponse,
 } from '../binaryTcpOrderClient';
+
 // The error used when the login session changed.
 import { StaleBrokerSessionError } from '../brokerApi';
+
 // Checks that the side is "buy" or "sell".
 import { assertTradeSide } from '../../domain/tradeSide';
+
 // Builds the normal app error from an HTTP status and an error body.
 import { createTradingApiError } from '../tradingErrors';
+
 // Session helpers: take a snapshot ("owner stamp") of the logged-in session, and later check that
 // this exact session is still the active one (same account, same login, same tokens).
 import {
   // Captures an immutable snapshot of the currently active broker session.
   captureActiveBrokerSessionOwnerStamp,
+
   // Verifies that the captured session snapshot is still the active one.
   isActiveBrokerSessionOwnerStampCurrent,
 } from '../../state/activeBrokerSession';
+
 // A clock for timing requests, and the function that records how long a request took.
 import { getApiLatencyNow, recordApiLatency } from '../../utils/apiLatency';
+
 // Find the broker's exact symbol spelling: from the network, or only from memory.
 import { resolveBrokerSymbol, resolveBrokerSymbolFromCache } from './symbolResolver';
+
 // Build the list of symbol spellings to try, and the key used to remember the accepted spelling.
 import { buildMarketOrderSymbolCandidates, getAcceptedSymbolCacheKey } from './placeMarketOrderCandidates';
+
 // The pending-order body builder and its error class.
 import {
   // Validation error class thrown when pending order payload fields are invalid.
   PendingOrderPayloadError,
+
   // Validates a pending order payload and constructs the canonical wire request body.
   buildPendingOrderRequestBody,
 } from './pendingOrderPayload';
+
 // The request and answer types of a pending order.
 import type { PlacePendingOrderPayload, PlacePendingOrderResponse } from './types';
+
 // Hides private values (such as tokens) before something is written to the log.
 import { redactDiagnosticValue } from '../../utils/securityRedaction';
+
 // Stops the order when it sets Stop Loss / Take Profit but this broker does not allow that.
 import { assertActivePendingProtectionAllowed } from '../sltpCapabilityGuard';
+
 // Creates a new random unique ID.
 import { createUuidV4 } from '../tradeIdempotency';
+
 // Creates a registry that merges duplicate requests (see marketOrderInFlight.ts).
 import { createOrderRequestRegistry } from './marketOrderInFlight';
+
 // Reads the pending list for a fixed (saved) session.
 import { listPendingOrdersForCapturedOwner } from './pendingOrders';
+
 // Cleans one pending order row into the app's shape.
 import { normalizePendingOrderDto } from './pendingOrders';
+
 // Adds or updates one row in the app's pending list.
 import { upsertPendingOrder } from '../../state/pendingOrdersState';
+
 // A switch that turns pending order placement on or off, and the message shown when it is off.
 import {
   PENDING_ORDER_PLACEMENT_AVAILABLE,
@@ -91,8 +113,10 @@ import {
 // Remembers which symbol spelling the server accepted last time. Map: session + symbol key ->
 // accepted spelling.
 const acceptedPendingOrderSymbolCache = new Map<string, string>();
+
 // The registry of pending orders that are being sent right now. It merges duplicates.
 const pendingOrderRequests = createOrderRequestRegistry<PlacePendingOrderResponse>();
+
 // Extra log lines are written only when the chart-trade debug setting (it is read just below) is
 // "true".
 const ORDER_DIAGNOSTICS_ENABLED =
@@ -120,12 +144,14 @@ const assertActivePendingCreateProtectionAllowed = (
   const createIntent = {
     ...payload,
   } as unknown as Record<string, unknown>;
+
   // For a new order, null means "not set", so the null fields are removed before the check.
   // For pending POST only, explicit null means "unset". Pending PUT keeps null
   // in its body and uses the shared assertion as an explicitly gated clear.
   for (const key of ['sl', 'tp', 'price_sl', 'price_tp'] as const) {
     if (createIntent[key] === null) delete createIntent[key];
   }
+
   // Throws an error when Stop Loss / Take Profit is set but not allowed.
   assertActivePendingProtectionAllowed(createIntent);
 };
@@ -144,6 +170,7 @@ const utf8ByteLength = (value: string): number => {
           ? 3
           : 4;
   }
+
   return bytes;
 };
 
@@ -159,6 +186,7 @@ const normalizePendingOrderSymbolCandidate = (value: unknown): string => {
         : 'Pending order symbol must not exceed 20 bytes.',
     });
   }
+
   return symbol;
 };
 
@@ -177,13 +205,17 @@ export const placePendingOrder = async (
       message: PENDING_ORDER_PREVIEW_MESSAGE,
     });
   }
+
   // Take a snapshot of who is logged in. Stop when nobody is.
   const owner = captureActiveBrokerSessionOwnerStamp();
   if (!owner) throw new StaleBrokerSessionError();
+
   // Stop when Stop Loss / Take Profit is set but not allowed for this broker.
   assertActivePendingCreateProtectionAllowed(payload);
+
   // The session label (used for the symbol memory).
   const cacheNamespace = owner.cacheNamespace;
+
   // Helper: throw an error when the logged-in session is not exactly the same as at the start
   // (another account, a new login, or new tokens).
   const assertOrderSessionCurrent = () => {
@@ -194,6 +226,7 @@ export const placePendingOrder = async (
 
   // The side must be "buy" or "sell".
   const requestedSide = assertTradeSide(payload.side);
+
   // STEP 2: build and check the request body. A PendingOrderPayloadError (bad input) is turned into
   // a normal "400 bad request" app error.
   let orderBody: Record<string, unknown>;
@@ -203,11 +236,13 @@ export const placePendingOrder = async (
     if (error instanceof PendingOrderPayloadError) {
       throw createTradingApiError(400, { message: error.message });
     }
+
     throw error;
   }
 
   // The symbol as the screen gave it (after cleaning).
   const callerSymbol = String(orderBody.symbol ?? '').trim();
+
   // The order must be for the account of the logged-in session.
   if (String(orderBody.account_login ?? '') !== owner.accountLogin) {
     throw createTradingApiError(403, {
@@ -217,33 +252,42 @@ export const placePendingOrder = async (
 
   // Take the new request ID out of the body. The other fields describe the order itself.
   const { client_order_id: initialClientOrderId, ...orderFields } = orderBody;
+
   // Native callback redelivery must share one in-flight POST. A later explicit
   // submission, or any changed price/protection, receives its own request ID.
   // A key for this exact order in this exact session. If the same order is delivered twice at the
   // same moment (for example a double callback from the phone), both share ONE request. A later
   // tap, or any change of price or protection, makes a new request.
   const requestKey = JSON.stringify([owner.cacheNamespace, owner.sessionEpoch, owner.credentialGeneration, orderFields]);
+
   // Run the order through the duplicate registry. Everything below runs only once per key.
   return pendingOrderRequests.run(requestKey, async () => {
     // The result of one send attempt:
     type Attempt = {
       // the symbol spelling that was sent,
       symbol: string;
+
       // the HTTP status code,
       status: number;
+
       // the answer body,
       body: any;
+
       // the raw answer,
       response: Response;
+
       // true = the order was accepted,
       ok: boolean;
+
       // true = the server answered 200 but the body says "rejected" (a refusal hidden inside a
       // success status).
       graceful: boolean;
     };
+
     // Remembers the request ID used for each exact body. An identical body keeps its ID; a changed
     // body needs a new ID.
     const clientOrderIdsBySerializedBody = new Map<string, string>();
+
     // Becomes true as soon as a request may have reached the server.
     let createRequestStarted = false;
 
@@ -255,6 +299,7 @@ export const placePendingOrder = async (
       if (json.result && !Array.isArray(json.result)) return json.result;
       if (Array.isArray(json) && json.length > 0) return json[0];
       if (Array.isArray(json.data) && json.data.length > 0) return json.data[0];
+
       return json;
     };
 
@@ -265,12 +310,16 @@ export const placePendingOrder = async (
     const sendOrder = async (symbolToSend: string): Promise<Attempt> => {
       // Stop when the session changed.
       assertOrderSessionCurrent();
+
       // Clean the spelling.
       const canonicalSymbol = normalizePendingOrderSymbolCandidate(symbolToSend);
+
       // The order fields with this spelling.
       const fields = { ...orderFields, symbol: canonicalSymbol };
+
       // The fields as text, used as the memory key for the request ID.
       const serializedFields = JSON.stringify(fields);
+
       // Pick the request ID: the same ID for the same body. The first body uses the ID made by the
       // body builder; every other body gets a new random ID.
       // The gateway binds the body ID as well as the optional header key.
@@ -281,26 +330,34 @@ export const placePendingOrder = async (
         clientOrderId = clientOrderIdsBySerializedBody.size === 0 ? String(initialClientOrderId) : createUuidV4();
         clientOrderIdsBySerializedBody.set(serializedFields, clientOrderId);
       }
+
       // The final body: request ID + order fields.
       const body = { client_order_id: clientOrderId, ...fields };
+
       // The body as JSON text.
       const serializedBody = JSON.stringify(body);
+
       // Log the body (only when diagnostics are on).
       logOrderDiagnostic('[RTX5 Pending Order] POST /orders/pending body:', serializedBody);
+
       // Start the timer.
       const startedAtMs = getApiLatencyNow();
+
       // The answer (none yet).
       let response: Response | null = null;
 
       try {
         // From here on the request may reach the server.
         createRequestStarted = true;
+
         // The fields as a plain object.
         const fieldsRecord = fields as Record<string, unknown>;
+
         // Turn the order type into the two numbers the binary format uses.
         const { side: binSide, subType: binSubType } = encodePendingOrderSubType(
           String(fieldsRecord.type ?? ''),
         );
+
         // STEP 3: try the fast binary TCP connection first...
         response =
           (await executeBinaryOrderAsHttpResponse({
@@ -326,18 +383,25 @@ export const placePendingOrder = async (
             body: serializedBody,
             replayAfterAuthRefresh: false,
           }));
+
         // Read the answer body (an empty object when it is not JSON).
         const raw = await response.json().catch(() => ({}));
+
         // Stop when the session changed while waiting.
         assertOrderSessionCurrent();
+
         // The real answer object.
         const inner = unwrap(raw);
+
         // The status text inside the body, in lower-case.
         const bodyStatus = typeof inner?.status === 'string' ? inner.status.toLowerCase() : '';
+
         // A 200 answer whose body says "rejected", "failed" or "error" is a refusal.
         const graceful = response.status === 200 && ['rejected', 'failed', 'error'].includes(bodyStatus);
+
         // Accepted = status 200 and not such a refusal.
         const ok = response.status === 200 && !graceful;
+
         // Record how long the request took (for the latency diagnostics).
         recordApiLatency({
           label: `trade.placePendingOrder.${requestedSide}`,
@@ -348,6 +412,7 @@ export const placePendingOrder = async (
           ok,
           durationMs: getApiLatencyNow() - startedAtMs,
         });
+
         // Return the attempt result.
         return {
           symbol: canonicalSymbol,
@@ -370,6 +435,7 @@ export const placePendingOrder = async (
           durationMs: getApiLatencyNow() - startedAtMs,
           error,
         });
+
         throw error;
       }
     };
@@ -380,11 +446,13 @@ export const placePendingOrder = async (
       // Only a 400 / 404 status, or a refusal inside a 200 answer, can be a symbol miss.
       const isHttpError = attempt.status === 400 || attempt.status === 404;
       if (!isHttpError && !attempt.graceful) return false;
+
       // Read the message text (from "message", "comment" or "error") in lower-case.
       const inner = unwrap(attempt.body);
       const msg = String(
         inner?.message ?? inner?.comment ?? inner?.error ?? attempt.body?.message ?? '',
       ).toLowerCase();
+
       // It is a symbol miss when the text mentions one of these phrases.
       return (
         msg.includes('market data') ||
@@ -399,6 +467,7 @@ export const placePendingOrder = async (
     // STEP 4: the spellings to try. First the key under which the accepted spelling is remembered
     // for this session.
     const brokerCacheKey = getAcceptedSymbolCacheKey(cacheNamespace, callerSymbol);
+
     // The list of spellings: the one accepted last time, the caller's own, and the one from the
     // saved instrument list (only spellings of the SAME instrument).
     const candidates = buildMarketOrderSymbolCandidates({
@@ -409,6 +478,7 @@ export const placePendingOrder = async (
 
     // The accepted attempt (none yet).
     let accepted: Attempt | null = null;
+
     // The last refused attempt (none yet).
     let lastBad: Attempt | null = null;
 
@@ -417,13 +487,16 @@ export const placePendingOrder = async (
       for (const candidate of candidates) {
         // Send with this spelling.
         const attempt = await sendOrder(candidate);
+
         // Accepted: stop trying.
         if (attempt.ok) {
           accepted = attempt;
           break;
         }
+
         // Refused: remember it.
         lastBad = attempt;
+
         // A refusal for any other reason (margin, market closed and so on) is final. Trying another
         // spelling would only hide the real reason.
         if (!isSymbolMiss(attempt)) break;
@@ -433,8 +506,10 @@ export const placePendingOrder = async (
       // and try its exact spelling once.
       if (!accepted && lastBad && isSymbolMiss(lastBad)) {
         const catalogSymbol = await resolveBrokerSymbol(callerSymbol, cacheNamespace);
+
         // Stop when the session changed during the download.
         assertOrderSessionCurrent();
+
         // Try it only when it is a spelling that was not tried yet.
         if (catalogSymbol && !candidates.includes(catalogSymbol)) {
           const attempt = await sendOrder(catalogSymbol);
@@ -450,6 +525,7 @@ export const placePendingOrder = async (
       if (!accepted) {
         // The status of the last refusal (400 when nothing could be sent).
         const status = lastBad?.status ?? 400;
+
         // For a refusal inside a 200 answer, use the server's comment or message. Otherwise use the
         // error body of the last refusal.
         const body = lastBad?.graceful
@@ -459,24 +535,30 @@ export const placePendingOrder = async (
               || 'Pending order rejected by the trading server.',
           }
           : (lastBad?.body ?? { message: 'Pending order rejected before a valid symbol candidate was available.' });
+
         // For "429 too many requests", keep the "retry-after" header, so the screen can tell the
         // user when to try again.
         const headers: Record<string, string> = {};
         if (status === 429 && lastBad?.response) {
           headers['retry-after'] = lastBad.response.headers.get('retry-after') || '';
         }
+
         // Throw the error. A refusal inside a 200 answer is reported as status 400.
         throw createTradingApiError(lastBad?.graceful ? 400 : status, body, headers);
       }
 
       // STEP 5: success. Check the session one more time.
       assertOrderSessionCurrent();
+
       // Remember the accepted spelling for the next order.
       acceptedPendingOrderSymbolCache.set(brokerCacheKey, accepted.symbol);
+
       // The real answer object.
       const finalData = unwrap(accepted.body);
+
       // The ticket of the new order (under any of its names).
       const ticket = finalData?.ticket ?? finalData?.order_ticket ?? finalData?.id;
+
       // If there is a ticket and the order is still waiting (not already filled, cancelled, expired
       // or rejected)...
       if (ticket && !['filled', 'cancelled', 'expired', 'rejected'].includes(String(finalData?.status).toLowerCase())) {
@@ -494,10 +576,12 @@ export const placePendingOrder = async (
           }, owner.accountLogin));
         } catch { /* The captured-account pending list remains authoritative. */ }
       }
+
       // Old screens read "price_open": copy the price into it when it is missing.
       if (finalData && typeof finalData === 'object' && finalData.price_open == null && finalData.price != null) {
         finalData.price_open = finalData.price;
       }
+
       // Return the answer to the caller.
       return finalData;
     } finally {

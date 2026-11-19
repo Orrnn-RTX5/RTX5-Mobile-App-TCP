@@ -76,6 +76,7 @@ const createNeverSettlingHistoryFetcher = (
       observedSignals.push(signal);
     }
   }
+
   return new Promise(() => {});
 };
 
@@ -99,6 +100,7 @@ const createSeededEntry = (
     candles: [],
     listeners: new Set([onNotify]),
     consumers: 1,
+
     // A revisit is mid-refresh: loadFreshHistory has already flipped the entry
     // into its loading state and notified React, so the spinner is on screen.
     loading: true,
@@ -179,6 +181,7 @@ test('a warm revisit that joins a pending prefetch never re-enters blocking load
   const entry = createSeededEntry(manager, () => {
     notifications += 1;
   });
+
   // A revisit arrives with history already seeded from candleMemoryCache and no
   // fetch of its own in flight.
   entry.historyLoading = false;
@@ -210,6 +213,7 @@ test('a warm revisit that joins a pending prefetch never re-enters blocking load
     false,
     'no real load was issued, so nothing else will recompute loading',
   );
+
   assert.equal(
     entry.loading,
     false,
@@ -236,6 +240,7 @@ test('a rejected warm prefetch leaves cached history outside blocking loading', 
   (manager as unknown as {
     loadFreshHistory: (target: StreamEntry) => void;
   }).loadFreshHistory(entry);
+
   assert.equal(entry.loading, false);
 
   rejectPrefetch(new Error('warm-up failed'));
@@ -267,6 +272,7 @@ test('cached A -> B -> A stays renderable and aborts a never-settling freshness 
     fetchHistory: createNeverSettlingHistoryFetcher(observedSignals),
     historyRequestTimeoutMs: 10,
   });
+
   t.after(() => {
     manager.dispose();
     candleMemoryCache.clear();
@@ -297,6 +303,7 @@ test('cached A -> B -> A stays renderable and aborts a never-settling freshness 
     time: 1_775_100_000,
     allowFlatNewBucket: true,
   });
+
   assert.equal(revisitedEntry.bufferedEvents.length, 0, 'warm refresh must not buffer live ticks');
   assert.equal(revisitedEntry.pendingEvents.length, 1, 'live tick must stay on the normal flush path');
 
@@ -320,6 +327,7 @@ test('cold history keeps blocking semantics until its bounded request times out 
     fetchHistory: createNeverSettlingHistoryFetcher(observedSignals),
     historyRequestTimeoutMs: 10,
   });
+
   t.after(() => {
     manager.dispose();
     candleMemoryCache.clear();
@@ -347,6 +355,7 @@ test('cold history keeps blocking semantics until its bounded request times out 
     time: 1_775_100_000,
     allowFlatNewBucket: true,
   });
+
   assert.equal(entry.bufferedEvents.length, 1, 'cold load must continue buffering its live tick');
   assert.equal(entry.pendingEvents.length, 0);
 
@@ -392,6 +401,7 @@ test('a cold join follows a deeper warm-up that superseded the joined one instea
   const manager = new LiveCandleStreamManager({
     fetchHistory: createNeverSettlingHistoryFetcher(observedSignals),
   });
+
   t.after(() => {
     manager.dispose();
     candleMemoryCache.clear();
@@ -411,11 +421,13 @@ test('a cold join follows a deeper warm-up that superseded the joined one instea
       resolveShallow = resolve;
     }),
   };
+
   manager.historyPrefetches.set(entry.key, shallowRecord);
 
   (manager as unknown as {
     loadFreshHistory: (target: StreamEntry) => void;
   }).loadFreshHistory(entry);
+
   assert.equal(entry.loading, true, 'an empty chart waits on the warm-up behind the loader');
 
   // The market-status reply asks for a deeper window: that warm-up replaces
@@ -427,6 +439,7 @@ test('a cold join follows a deeper warm-up that superseded the joined one instea
       resolveDeep = resolve;
     }),
   };
+
   manager.historyPrefetches.set(entry.key, deepRecord);
   resolveShallow(0);
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -453,6 +466,7 @@ test('a background self-heal retry keeps the failure visible instead of flashing
   const manager = new LiveCandleStreamManager({
     fetchHistory: createNeverSettlingHistoryFetcher(observedSignals),
   });
+
   t.after(() => {
     manager.dispose();
     candleMemoryCache.clear();

@@ -30,6 +30,7 @@ test('respects timeframe step (M5)', () => {
   const b = 2_000_000 * M5;
   assert.equal(hasLiveEdgeHistoryGap(b, b + M5, 'M5'), false); // next bucket
   assert.equal(hasLiveEdgeHistoryGap(b, b + 2 * M5, 'M5'), true); // one missing
+
   // A sub-bucket difference smaller than one M5 step is not a whole-bar gap.
   assert.equal(hasLiveEdgeHistoryGap(b, b + 60, 'M5'), false);
 });

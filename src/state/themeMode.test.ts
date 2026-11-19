@@ -13,8 +13,10 @@
 
 // Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Import the test runner from Node's built-in test module.
 import test from 'node:test';
+
 // Import the theme clock functions and Zustand store under test.
 import {
   scheduleAfterImmediateThemePaint,
@@ -33,23 +35,30 @@ test('an interrupted frame cannot strand retained themes or repeat preference wo
   // Save the original `requestAnimationFrame` implementation.
   const originalFrame = globalThis.requestAnimationFrame;
   let frame: FrameRequestCallback | undefined;
+
   // Stub `requestAnimationFrame` to capture the callback without invoking it immediately.
   globalThis.requestAnimationFrame = callback => { frame = callback; return 1; };
   let writes = 0;
   try {
     // Initialize both immediate and retained theme clocks to `'dark'`.
     setImmediateThemeMode('dark', { deferRetained: false });
+
     // Switch immediate theme to `'light'` with deferred retained clock update.
     setImmediateThemeMode('light');
+
     // Queue a post-paint task.
     scheduleAfterImmediateThemePaint(() => { writes++; });
+
     // Before the frame or fallback timer fires, `retainedThemeMode` is still `'dark'`.
     assert.equal(useThemeModeState.getState().retainedThemeMode, 'dark');
+
     // Wait past the fallback timeout window (130ms).
     await new Promise(resolve => setTimeout(resolve, 130));
+
     // Verify `retainedThemeMode` settled to `'light'` and the post-paint task ran once.
     assert.equal(useThemeModeState.getState().retainedThemeMode, 'light');
     assert.equal(writes, 1);
+
     // Fire the late `requestAnimationFrame` callback and verify the task does not run a second time.
     frame?.(0);
     await waitForTimerTurn();
@@ -84,6 +93,7 @@ test('post-paint theme work settles the latest immediate and retained modes toge
       },
       { immediate: 'dark', retained: 'dark' },
     );
+
     assert.equal(frameCallbacks.length, 1);
 
     // Flush the animation frame and macrotask turn.

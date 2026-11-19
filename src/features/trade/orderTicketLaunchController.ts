@@ -1,4 +1,5 @@
 import { scheduleAfterVisualFrame } from '../../utils/afterVisualFrame';
+
 /**
  * Controls the short handoff from New Order to the full ticket:
  * prepare the symbol, show a lightweight ticket, then open the real route.
@@ -10,6 +11,7 @@ export type OrderTicketLaunchSnapshot = Readonly<{
   symbol: string;
   origin: OrderTicketOrigin;
   navigationStarted: boolean;
+
   /** Changes on every launch so delayed work from an older tap can be ignored. */
   revision: number;
 }>;
@@ -18,6 +20,7 @@ export type OrderTicketOrigin = 'quotes' | 'chart' | 'trade';
 
 export function resolveOrderTicketOrigin(value: unknown): OrderTicketOrigin {
   const candidate = Array.isArray(value) ? value[0] : value;
+
   return candidate === 'quotes' || candidate === 'chart' || candidate === 'trade'
     ? candidate
     : 'trade';
@@ -86,6 +89,7 @@ export function createOrderTicketLaunchController(
     clearFallbackTimer();
     visualApplier?.(false);
     publish(createSnapshot(false, snapshot.symbol, snapshot.origin, false, snapshot.revision + 1));
+
     return true;
   };
 
@@ -142,6 +146,7 @@ export function createOrderTicketLaunchController(
       if (revision !== undefined && snapshot.revision !== revision) {
         return false;
       }
+
       return hideCurrent();
     },
 
@@ -163,6 +168,7 @@ export function createOrderTicketLaunchController(
     registerVisualApplier: (applier) => {
       visualApplier = applier;
       applier(snapshot.visible);
+
       return () => {
         if (visualApplier === applier) {
           visualApplier = null;
@@ -212,6 +218,7 @@ export function scheduleOrderTicketLaunchNavigation(
       action();
       return;
     }
+
     // Callers (chart Buy/Sell) must free tap locks when the shell was hidden
     // before navigation could start — otherwise every later tap is a no-op.
     onCancelled?.();

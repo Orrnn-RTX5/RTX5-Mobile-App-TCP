@@ -49,9 +49,11 @@ export function resolveAuxiliaryChartPaneDensity(
   // Clean up the measured width and height first.
   const width = toSafeDimension(bounds?.width);
   const height = toSafeDimension(bounds?.height);
+
   // Narrow when thinner than 320 points. Before the width is known, guess from the layout:
   // side-by-side windows are narrow.
   const compact = width > 0 ? width < 320 : layout === 'vertical';
+
   // Low when the height is known and under 220 points.
   const short = height > 0 && height < 220;
 
@@ -59,15 +61,19 @@ export function resolveAuxiliaryChartPaneDensity(
   return Object.freeze({
     compact,
     short,
+
     // Compact side-by-side panes mirror the main chart's intentionally terse
     // ticker row. Full-width panes reserve all three metadata rows.
     headerHeight: compact ? (short ? 22 : 26) : 58,
     tradeRowHeight: short ? 36 : 40,
+
     // Narrow panes get a small lot box, wide panes the same box as the main chart.
     // Full-width panes reuse the existing Chart trade strip proportions.
     lotSlotWidth: compact ? 82 : 172,
+
     // Small panes keep fewer candles to save memory and drawing time.
     maxCandles: compact || short ? 180 : 320,
+
     // Two visible panes share the JS thread. A 32 ms candle commit still looks
     // live while preventing both WebViews from repainting every burst tick.
     candleCommitIntervalMs: 32,

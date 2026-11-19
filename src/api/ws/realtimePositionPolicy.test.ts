@@ -34,8 +34,10 @@ import test from 'node:test';
 
 // The real helper that merges rows into the list of positions.
 import { buildMergedPositions } from '../../state/positionsState.helpers.ts';
+
 // The real REST mapper that turns one server row into an app position.
 import { mapPositionToItem } from '../../state/positionsMapper.ts';
+
 // The four helpers under test.
 import {
   filterRealtimePositionRows,
@@ -64,6 +66,7 @@ test('realtime generic event ids cannot reproduce the 808-position accumulation'
   const canonicalRows = Array.from({ length: 8 }, (_, index) =>
     makePositionRow({ ticket: 81_000 + index }, index));
   const canonicalLedger = buildMergedPositions([], canonicalRows);
+
   // 800 rows whose only id is a general event id (not a broker ticket).
   const genericEventRows = Array.from({ length: 800 }, (_, index) =>
     makePositionRow({ id: `position-event-${index}` }, index + 8));
@@ -73,6 +76,7 @@ test('realtime generic event ids cannot reproduce the 808-position accumulation'
   const unsafeMerge = buildMergedPositions(canonicalLedger, genericEventRows, {
     preserveMissingExisting: true,
   });
+
   assert.equal(unsafeMerge.length, 808);
   assert.equal(Number(unsafeMerge.reduce((sum, row) => sum + row.volume, 0).toFixed(2)), 8.08);
 
@@ -85,6 +89,7 @@ test('realtime generic event ids cannot reproduce the 808-position accumulation'
   const guardedMerge = buildMergedPositions(canonicalLedger, filtered.acceptedRows, {
     preserveMissingExisting: true,
   });
+
   assert.equal(guardedMerge.length, 8);
   assert.equal(Number(guardedMerge.reduce((sum, row) => sum + row.volume, 0).toFixed(2)), 0.08);
 });
@@ -98,14 +103,19 @@ test('realtime creates only canonical position tickets while generic aliases may
     [
       // kept: a new real ticket,
       makePositionRow({ ticket: 91_002 }, 2),
+
       // kept: a new real position ticket (sent as text),
       makePositionRow({ position_ticket: '91003' }, 3),
+
       // kept: a plain id, but it names the known position,
       makePositionRow({ id: 91_001 }, 4),
+
       // thrown away: a plain id that names no known position,
       makePositionRow({ id: 'unseen-event-id' }, 5),
+
       // thrown away: an order ticket is not the number of a position,
       makePositionRow({ order_ticket: 91_004 }, 6),
+
       // thrown away: zero is not a real ticket.
       makePositionRow({ ticket: 0 }, 7),
     ],
@@ -117,6 +127,7 @@ test('realtime creates only canonical position tickets while generic aliases may
     filtered.acceptedRows.map((row) => row.ticket ?? row.position_ticket ?? row.id),
     [91_002, '91003', 91_001],
   );
+
   // And three rows were thrown away.
   assert.equal(filtered.rejectedRows, 3);
 });
@@ -126,6 +137,7 @@ test('realtime creates only canonical position tickets while generic aliases may
 test('modify reconciliation hints ignore ordinary ticks and unchanged protection rows', () => {
   // The confirmed position: stop loss 1.07 and take profit 1.1.
   const current = [{ id: '91001', sl: 1.07, tp: 1.1 }];
+
   // A price tick, and a row with the same stop loss and take profit: no hint.
   assert.deepEqual(resolveProtectionChangeHintTickets([
     { ticket: 91_001, price_current: 1.081, profit: 1.25 },
@@ -137,10 +149,12 @@ test('modify reconciliation hints ignore ordinary ticks and unchanged protection
     { ticket: 91_001, price_sl: 1.071, price_tp: 1.1 },
     { ticket: 91_001, sl: 1.071, tp: 1.1 },
   ], current), [91_001]);
+
   // The stop loss was removed (empty value): a hint.
   assert.deepEqual(resolveProtectionChangeHintTickets([
     { ticket: 91_001, price_sl: null, price_tp: 1.1 },
   ], current), [91_001]);
+
   // An unreadable stop loss value: a hint, so the app checks with the server.
   assert.deepEqual(resolveProtectionChangeHintTickets([
     { ticket: 91_001, price_sl: 'malformed' },
@@ -155,14 +169,17 @@ test('explicit full snapshots replace while scoped and default arrays remain inc
   assert.equal(isAuthoritativeRealtimePositionsBatch('positions.full'), true);
   assert.equal(isAuthoritativeRealtimePositionsBatch('', { snapshot: true }), true);
   assert.equal(isAuthoritativeRealtimePositionsBatch('account.snapshot'), true);
+
   // Update and delta labels: no.
   assert.equal(isAuthoritativeRealtimePositionsBatch('positions.update'), false);
   assert.equal(isAuthoritativeRealtimePositionsBatch('positions.delta'), false);
+
   // A snapshot that is limited (scoped) to one symbol: no.
   assert.equal(
     isAuthoritativeRealtimePositionsBatch('positions.snapshot', { scope: 'symbol.scoped' }),
     false,
   );
+
   // No label at all: no.
   assert.equal(isAuthoritativeRealtimePositionsBatch(''), false);
 });
@@ -182,8 +199,10 @@ test('a row that takes volume off a known position is a reduction; reprices and 
   assert.equal(rowsReduceKnownPositions([{ ticket: 5201234, volume: 0.01, side: 'buy' }], ledger), true);
   assert.equal(rowsReduceKnownPositions([{ position_ticket: '5201235', volume: '0.5' }], ledger), true);
   assert.equal(rowsReduceKnownPositions([{ ticket: 5201235, volume_lots: 0.99 }], ledger), true);
+
   // Netting reversal: the side flipped, whatever the new volume is.
   assert.equal(rowsReduceKnownPositions([{ ticket: 5201234, volume: 0.05, side: 'SELL' }], ledger), true);
+
   // One reduced row is enough in a batch.
   assert.equal(
     rowsReduceKnownPositions([
@@ -196,14 +215,19 @@ test('a row that takes volume off a known position is a reduction; reprices and 
   // Routine reprice: same volume, or no volume at all.
   assert.equal(rowsReduceKnownPositions([{ ticket: 5201234, volume: 0.02, price_current: 4050.1, profit: 2.4 }], ledger), false);
   assert.equal(rowsReduceKnownPositions([{ ticket: 5201234, price_current: 4050.1, profit: 2.4 }], ledger), false);
+
   // A tiny rounding error in the volume is not a reduction.
   assert.equal(rowsReduceKnownPositions([{ ticket: 5201234, volume: 0.020000000000000004 }], ledger), false);
+
   // Increase: an entry deal only.
   assert.equal(rowsReduceKnownPositions([{ ticket: 5201234, volume: 0.03, side: 'buy' }], ledger), false);
+
   // A position the ledger has never seen cannot have been reduced.
   assert.equal(rowsReduceKnownPositions([{ ticket: 999, volume: 0.01, side: 'buy' }], ledger), false);
+
   // Unreadable fields are not evidence.
   assert.equal(rowsReduceKnownPositions([{ ticket: 5201234, volume: 'n/a', side: 'deal_sell' }], ledger), false);
+
   // No ticket, no rows, or an empty ledger: never a reduction.
   assert.equal(rowsReduceKnownPositions([{ volume: 0.01 }], ledger), false);
   assert.equal(rowsReduceKnownPositions([], ledger), false);
@@ -214,6 +238,7 @@ test('a row that takes volume off a known position is a reduction; reprices and 
 // The strict socket rules must not change how REST answers are read.
 test('REST mapping remains compatible with valid id-only position rows', () => {
   const mapped = mapPositionToItem(makePositionRow({ id: 'rest-position-42' }, 42));
+
   // The plain id becomes the position id, and the other fields are read normally.
   assert.equal(mapped.id, 'rest-position-42');
   assert.equal(mapped.symbol, 'EURUSD');

@@ -13,6 +13,7 @@
 //
 // ComponentType = the TypeScript type that means "a React component".
 import type { ComponentType } from 'react';
+
 // preloadDeferredRouteModule = helper that loads a screen's code early and keeps
 // it in a cache (a memory box) for later.
 import { preloadDeferredRouteModule } from '../../ui/components/DeferredRouteMount';

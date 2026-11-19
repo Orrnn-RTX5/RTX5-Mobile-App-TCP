@@ -41,6 +41,7 @@ export type QuotesAddSymbolHostSnapshot = Readonly<{
  * A function that instantly shows (true) or hides (false) the pre-drawn layer.
  */
 export type QuotesAddSymbolHostVisualApplier = (visible: boolean) => void;
+
 /**
  * A function called after the Add Symbol screen was closed.
  */
@@ -78,8 +79,10 @@ export function createQuotesAddSymbolHostController(): QuotesAddSymbolHostContro
   // Who to tell when the state changes, and who to tell when the screen closes.
   const listeners = new Set<() => void>();
   const closeListeners = new Set<QuotesAddSymbolHostCloseListener>();
+
   // The registered show/hide function (none until the screen registers one).
   let visualApplier: QuotesAddSymbolHostVisualApplier | null = null;
+
   // The current state.
   let snapshot: QuotesAddSymbolHostSnapshot = CLOSED;
 
@@ -100,18 +103,22 @@ export function createQuotesAddSymbolHostController(): QuotesAddSymbolHostContro
       if (revision !== undefined && snapshot.revision !== revision) {
         return false;
       }
+
       // Already hidden: make sure the layer is hidden on screen too, but report "nothing closed".
       if (!snapshot.visible) {
         visualApplier?.(false);
         return false;
       }
+
       // Hide the layer at once, save the new hidden state, then tell the "closed" listeners.
       visualApplier?.(false);
       publish(Object.freeze({
         revision: snapshot.revision + 1,
         visible: false,
       }));
+
       closeListeners.forEach((listener) => listener());
+
       return true;
     },
 
@@ -129,6 +136,7 @@ export function createQuotesAddSymbolHostController(): QuotesAddSymbolHostContro
     registerVisualApplier: (applier) => {
       visualApplier = applier;
       applier(snapshot.visible);
+
       return () => {
         if (visualApplier === applier) {
           visualApplier = null;
@@ -145,6 +153,7 @@ export function createQuotesAddSymbolHostController(): QuotesAddSymbolHostContro
         revision,
         visible: true,
       }));
+
       return revision;
     },
 

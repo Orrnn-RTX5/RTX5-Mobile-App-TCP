@@ -45,6 +45,7 @@ export const ChartTradeOverlayLiveBridge = React.memo(
     // Subscribe to the live price of the symbol. The zero means: give every new price at once,
     // with no waiting to group several prices together.
     const liveQuote = useLiveSymbolQuote(symbol, active, 0);
+
     // Build a short text from the id and P/L of every open position on this symbol. The text
     // changes whenever the server sends a new P/L, and that wakes this component.
     // Track backend-streamed position P/L updates for the active symbol so the
@@ -52,9 +53,11 @@ export const ChartTradeOverlayLiveBridge = React.memo(
     const backendPnlSignature = usePositionsState((state) => {
       // While switched off, return a fixed empty text so no change wakes the component.
       if (!active) return '';
+
       // Compare symbols without spaces and without caring about upper or lower case.
       const target = symbol.trim().toUpperCase();
       let sig = '';
+
       // Add "id:pnl;" for each position on this symbol.
       for (let i = 0; i < state.positions.length; i += 1) {
         const pos = state.positions[i];
@@ -62,6 +65,7 @@ export const ChartTradeOverlayLiveBridge = React.memo(
           sig += `${pos.id}:${pos.pnl};`;
         }
       }
+
       return sig;
     });
 
@@ -72,16 +76,19 @@ export const ChartTradeOverlayLiveBridge = React.memo(
       if (!active) {
         return;
       }
+
       // A price is usable only when it is a real number above zero. Bid is the sell price, ask is
       // the buy price.
       const hasUsableBid =
         typeof liveQuote?.bid === 'number' &&
         Number.isFinite(liveQuote.bid) &&
         liveQuote.bid > 0;
+
       const hasUsableAsk =
         typeof liveQuote?.ask === 'number' &&
         Number.isFinite(liveQuote.ask) &&
         liveQuote.ask > 0;
+
       // Send the quote when it is fresh (not too old) and has at least one usable price.
       if (
         liveQuote &&
@@ -89,6 +96,7 @@ export const ChartTradeOverlayLiveBridge = React.memo(
         (hasUsableBid || hasUsableAsk)
       ) {
         onQuote(liveQuote);
+
       // No fresh price, but there are positions on this symbol: still send an update so the new
       // server P/L shows on the labels.
       } else if (backendPnlSignature) {

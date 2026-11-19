@@ -22,6 +22,7 @@ test('fresh history plus same-bucket backend live candle produces one active can
     makeCandle(secondsUtc(2024, 3, 22, 10, 1, 0), { close: 1.2 }),
     makeCandle(activeTime, { open: 1.2, high: 1.24, low: 1.18, close: 1.22 }),
   ];
+
   const live = [
     makeBackendLiveCandle(activeTime, {
       open: 1.2,
@@ -62,6 +63,7 @@ test('fresh series preserves backend live candle beyond the history tail', () =>
     ...history.map((candle) => candle.time),
     secondsUtc(2024, 3, 22, 10, 5, 0),
   ]);
+
   assertValidCandleSeries(visible);
 });
 
@@ -81,6 +83,7 @@ test('disjoint same-bucket history and live prices do not merge into a massive w
       close: 48_100,
     }),
   ];
+
   const live = [
     makeBackendLiveCandle(activeTime, {
       open: 81_224.54,
@@ -142,6 +145,7 @@ test('protected merge keeps closed REST history over same-time live replay', () 
     makeCandle(secondsUtc(2024, 3, 22, 10, 1, 0), { close: 1.2 }),
     makeCandle(cutoff, { open: 1.2, high: 1.24, low: 1.18, close: 1.22 }),
   ];
+
   const live = [
     makeBackendLiveCandle(cutoff, {
       open: 9,

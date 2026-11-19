@@ -39,12 +39,16 @@ export function createStartupWorkQueue({ tasks, canRun, schedule, onError }: {
 }) {
   // Index of the next unfinished task in `tasks`.
   let nextIndex = 0;
+
   // Whether the queue consumer has activated the queue.
   let active = false;
+
   // Whether a task is currently executing asynchronously.
   let running = false;
+
   // Monotonically increasing counter used to invalidate stale scheduled callbacks.
   let generation = 0;
+
   // Cancel callback for the currently scheduled idle turn, if any.
   let cancelScheduled: (() => void) | null = null;
 
@@ -54,12 +58,14 @@ export function createStartupWorkQueue({ tasks, canRun, schedule, onError }: {
     cancelScheduled?.();
     cancelScheduled = null;
   };
+
   // Re-evaluates queue eligibility and schedules `tasks[nextIndex]` if active, allowed, and idle.
   const refresh = () => {
     if (!active || !canRun()) {
       cancel();
       return;
     }
+
     if (running || cancelScheduled || nextIndex >= tasks.length) return;
     const scheduledGeneration = ++generation;
     cancelScheduled = schedule(() => {
@@ -80,11 +86,14 @@ export function createStartupWorkQueue({ tasks, canRun, schedule, onError }: {
           refresh();
         }
       };
+
       void run();
     }, nextIndex);
   };
+
   return {
     refresh,
+
     // Activates or pauses the queue and triggers `refresh()`.
     setActive(value: boolean) {
       active = value;

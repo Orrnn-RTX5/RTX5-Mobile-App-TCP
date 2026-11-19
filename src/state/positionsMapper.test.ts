@@ -25,11 +25,13 @@
 
 // Strict assertion helpers from Node's built-in `assert` module.
 import assert from 'node:assert/strict';
+
 // Built-in Node.js test runner.
 import test from 'node:test';
 
 // Domain type for an open position item.
 import type { PositionItem } from '../dev/mock/tradingData';
+
 // Functions under test from `positionsMapper.ts`.
 import { isRenderablePositionSymbol, mapPositionToItem } from './positionsMapper.ts';
 
@@ -99,6 +101,7 @@ test('mapPositionToItem clears explicit null SL/TP without letting sparse update
     { ticket: 50124, price_sl: null, price_tp: '' },
     existing,
   );
+
   assert.equal(cleared.sl, 0);
   assert.equal(cleared.tp, 0);
 });
@@ -130,6 +133,7 @@ test('mapPositionToItem clears omitted protection only for authoritative rows', 
     existing,
     { preserveMissingProtection: false },
   );
+
   assert.equal(authoritative.sl, 0);
   assert.equal(authoritative.tp, 0);
 });

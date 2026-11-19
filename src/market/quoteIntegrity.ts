@@ -24,20 +24,25 @@
 
 // Timestamp normalizer that converts Unix seconds, milliseconds, or microseconds to milliseconds.
 import { normalizeQuoteTickTimestampToMs } from '../api/ws/quoteTimestamp';
+
 // Quote staleness threshold (`15_000` ms = 15 seconds).
 import { MARKET_QUOTE_STALE_AFTER_MS } from './quotePolicy';
+
 // Active broker session capture and identity extraction helpers.
 import {
   captureActiveBrokerSession,
   getActiveBrokerSessionIdentity,
 } from '../state/activeBrokerSession';
+
 // Always-current feed-health state reader.
 import { getFeedHealthSnapshot } from './feedHealthRuntime';
+
 // Feed-health identity and price-action guard helpers.
 import {
   feedHealthAllowsFreshQuoteFallback,
   feedHealthStateMatchesIdentity,
 } from './feedHealthState';
+
 // Telemetry recorder used to log `trade_blocked` events.
 import { recordMarketDataEvent } from './marketDataTelemetry';
 
@@ -92,6 +97,7 @@ const toFreshnessMs = (value: unknown): number | undefined => {
 const isFreshTimestampMs = (timestampMs: number | undefined, now: number): boolean => {
   if (timestampMs === undefined) return false;
   const ageMs = now - timestampMs;
+
   // Allow a small future skew from broker clocks; reject ancient or absurd values.
   return ageMs >= -5_000 && ageMs <= MARKET_QUOTE_STALE_AFTER_MS;
 };
@@ -106,10 +112,13 @@ export const resolveQuoteActionAvailability = (
   if (!quote) {
     return { allowed: false, reason: 'missing_quote' };
   }
+
   // Explicit `stale: true` flag -> `'stale_quote'`.
   if (quote.stale === true) return { allowed: false, reason: 'stale_quote' };
+
   // Explicit `degraded: true` flag -> `'degraded_quote'`.
   if (quote.degraded === true) return { allowed: false, reason: 'degraded_quote' };
+
   // Explicit `tradable: false` or non-open `marketState` -> `'not_tradable'`.
   if (quote.tradable === false || quote.marketState && !['open', 'live', 'quoting', 'active'].includes(quote.marketState.toLowerCase())) return { allowed: false, reason: 'not_tradable' };
 
@@ -175,8 +184,10 @@ export const resolveSessionQuoteActionAvailability = (
     ) {
       return availability;
     }
+
     return { allowed: false, reason: 'feed_unavailable' };
   }
+
   return availability;
 };
 

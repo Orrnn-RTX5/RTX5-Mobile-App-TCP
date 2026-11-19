@@ -32,6 +32,7 @@ test('the accepted Quotes tap atomically outranks hidden preloaded content', () 
     entryMotion: 'mt5Slide',
     actions: [{ label: 'Chart' }],
   };
+
   // Define the config for the symbol the user actually tapped (`ETHUSD`).
   const tappedSymbolConfig: ActionSheetConfig = {
     title: 'ETHUSD: Ethereum / US Dollar',
@@ -103,11 +104,13 @@ test('an inactive Quotes preload replaces a retained Chart preload scope', () =>
     visualKey: 'chart.symbolPicker',
     actions: [{ label: 'EURUSD' }],
   });
+
   useUIState.getState().showChartActionSheet({
     title: 'Drawing Tools',
     entryMotion: 'mt5Slide',
     actions: [{ label: 'Trend Line' }],
   });
+
   useUIState.getState().hideChartActionSheet();
 
   // Confirm `actionSheetScope` remains `'chart'` after closing because `'chart'` has a preloaded config.
@@ -135,11 +138,13 @@ test('identical chart menu reopens publish a fresh request without changing reta
     entryMotion: 'instant',
     actions: [{ label: 'Trend Line' }],
   };
+
   const more: ActionSheetConfig = {
     instantOpen: true,
     entryMotion: 'mt5Slide',
     actions: [{ label: 'Fullscreen' }],
   };
+
   for (const config of [drawingTools, more]) {
     // Open, close, and immediately reopen the identical `config` object.
     useUIState.getState().showChartActionSheet(config);
@@ -147,6 +152,7 @@ test('identical chart menu reopens publish a fresh request without changing reta
     useUIState.getState().hideChartActionSheet();
     useUIState.getState().showChartActionSheet(config);
     const afterReopen = useUIState.getState();
+
     // Verify config object identity is preserved while `actionSheetOpenRevision` increased.
     assert.strictEqual(afterReopen.scopedActionSheets.chart, beforeClose.scopedActionSheets.chart);
     assert.ok(afterReopen.actionSheetOpenRevision > beforeClose.actionSheetOpenRevision,
@@ -175,6 +181,7 @@ test('every shared menu opener advances its request while dismissals preserve it
     () => state.showAccountsActionSheet(config),
     () => state.showBrokerDetailActionSheet(config),
   ];
+
   for (const open of openers) {
     const before = useUIState.getState().actionSheetOpenRevision;
     open();

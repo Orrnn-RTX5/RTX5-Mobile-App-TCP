@@ -4,10 +4,12 @@ import { resolve } from 'node:path';
 import test from 'node:test';
 
 const source = readFileSync(resolve(process.cwd(), 'src/features/trade/ModifyPositionScreen.tsx'), 'utf8');
+
 const executableQuoteSource = readFileSync(
   resolve(process.cwd(), 'src/features/quotes/useExecutableQuote.ts'),
   'utf8',
 );
+
 const liveQuotesSource = readFileSync(
   resolve(process.cwd(), 'src/features/quotes/useLiveQuotes.ts'),
   'utf8',
@@ -48,19 +50,23 @@ test('modify position disables stale quotes and revalidates market price and sto
     source,
     /useExecutableQuote\([\s\S]*viewSymbol,[\s\S]*isScreenFocused && Boolean\(viewSymbol\),[\s\S]*MODIFY_POSITION_QUOTE_COMMIT_INTERVAL_MS/,
   );
+
   assert.match(
     source,
     /const hasUsableMarketPrice = quoteAvailability\.allowed && closingMarketPrice > 0/,
   );
+
   assert.match(source, /const stopValidationError = useMemo\(\(\) => validateStopTargets\(\)/);
   assert.match(
     source,
     /const canModifyPosition = Boolean\([\s\S]*position[\s\S]*symbolsMatch/,
   );
+
   const eligibilitySource = source.slice(
     source.indexOf('const canModifyPosition = Boolean('),
     source.indexOf('/**', source.indexOf('const canModifyPosition = Boolean(')),
   );
+
   assert.match(eligibilitySource, /hasUsableMarketPrice/);
   assert.doesNotMatch(eligibilitySource, /stopValidationError|isSlDistanceValid|isTpDistanceValid/);
   assert.match(eligibilitySource, /!coordinatorBusy/);
@@ -69,10 +75,12 @@ test('modify position disables stale quotes and revalidates market price and sto
     source,
     /const coordinatorSaving =[\s\S]*phase === 'pending'[\s\S]*const coordinatorReconciling =[\s\S]*activeAttemptId !== undefined[\s\S]*phase === 'reconciling'/,
   );
+
   assert.match(
     source,
     /coordinatorSaving \? \([\s\S]*t\('Saving…'\)[\s\S]*coordinatorReconciling \? \([\s\S]*t\('Reconciling'\)/,
   );
+
   assert.match(source, /stopValidationError \? \([\s\S]*\{stopValidationError\}/);
   assert.match(source, /stepperDistanceError/);
   assert.match(source, /modifyBtnDisabled/);
@@ -83,6 +91,7 @@ test('modify position disables stale quotes and revalidates market price and sto
     source,
     /onPress=\{\(\) => onPreset\(p\)\}/,
   );
+
   assert.match(source, /resolveStopTargetPresetPrice\([\s\S]*currentMarket\.price,[\s\S]*pipSize,[\s\S]*pips/);
   assert.doesNotMatch(source, /onStep\(pipSize \* p/);
   assert.match(source, /onPress=\{handleModify\}[\s\S]*activateOnTouchStart[\s\S]*activateOnPressIn/);
@@ -90,10 +99,12 @@ test('modify position disables stale quotes and revalidates market price and sto
     source,
     /!submitMessage && !stopValidationError && !hasUsableMarketPrice/,
   );
+
   assert.match(
     source,
     /const currentMarket = getCurrentClosingMarketPrice\(\);[\s\S]*!currentMarket\.availability\.allowed \|\| currentMarket\.price === null/,
   );
+
   assert.match(source, /validateStopTargets\(currentMarket\.price\)/);
   assert.doesNotMatch(source, /if \(!hasUsableMarketPrice\) \{[\s\S]*submitModifyPosition/);
   assert.match(source, /if \(!resolvedLogin\) \{[\s\S]*Authentication Error[\s\S]*setSubmitMessage/);
@@ -121,29 +132,35 @@ test('modify position step controls stay synchronous while decorative chart work
     source,
     /useLiveCandles\([\s\S]*active && tickChartReady,[\s\S]*MODIFY_POSITION_CHART_COMMIT_INTERVAL_MS/,
   );
+
   assert.doesNotMatch(source, /useDeferredValue/);
   assert.match(source, /const chartLiveInputRef = useRef<ModifyPositionChartLiveInput>/);
   assert.match(
     source,
     /chartLiveInputRef\.current = \{[\s\S]*symbol: viewSymbol,[\s\S]*bid: BID,[\s\S]*ask: ASK,[\s\S]*stopLoss,[\s\S]*takeProfit/,
   );
+
   assert.match(
     source,
     /<ModifyPositionTickChart[\s\S]*liveInputRef=\{chartLiveInputRef\}/,
   );
+
   const chartSource = source.slice(
     source.indexOf('const ModifyPositionTickChart = memo'),
     source.indexOf('/**\n * Screen used to adjust', source.indexOf('const ModifyPositionTickChart = memo')),
   );
+
   assert.doesNotMatch(
     chartSource,
     /setTicks|useState<ModifyPositionChartTick/,
     'the coalesced candle snapshot must derive one SVG render without a second tick-state render',
   );
+
   assert.match(
     chartSource,
     /const interval = setInterval\([\s\S]*commitLatestInput,[\s\S]*MODIFY_POSITION_CHART_COMMIT_INTERVAL_MS/,
   );
+
   assert.match(chartSource, /return \(\) => clearInterval\(interval\)/);
   assert.match(
     chartSource,
@@ -154,33 +171,40 @@ test('modify position step controls stay synchronous while decorative chart work
     executableQuoteSource,
     /useLiveQuoteSnapshot\(symbol, active, renderIntervalMs\)/,
   );
+
   assert.match(
     executableQuoteSource,
     /const getCurrentExecutableQuoteState = useCallback[\s\S]*getCurrentLiveQuoteSnapshot\(symbol\)[\s\S]*resolveSessionQuoteActionAvailability/,
     'execution checks must read the newest in-memory quote rather than the coalesced render',
   );
+
   assert.match(
     source,
     /getCurrentExecutableQuoteState\(\)[\s\S]*current\.quote\?\.bid[\s\S]*current\.quote\?\.ask[\s\S]*availability: current\.availability/,
     'SL/TP anchors and their availability must come from the same current quote snapshot',
   );
+
   assert.match(
     liveQuotesSource,
     /export function useLiveQuoteSnapshot\([\s\S]*renderIntervalMs = 0,[\s\S]*safeRenderIntervalMs/,
   );
+
   assert.match(
     liveQuotesSource,
     /setTimeout\(\(\) => \{[\s\S]*listener\(\);[\s\S]*\}, safeRenderIntervalMs\)/,
   );
+
   assert.match(
     liveQuotesSource,
     /const renderSnapshotRef = useRef<[\s\S]*renderSnapshotRef\.current = \{[\s\S]*value: resolveSnapshot\(normalizedSymbol\)/,
   );
+
   assert.match(
     liveQuotesSource,
     /return safeRenderIntervalMs === 0[\s\S]*resolveSnapshot\(normalizedSymbol\)[\s\S]*renderSnapshotRef\.current\.value/,
     'coalesced consumers must see one stable snapshot identity between scheduled notifications',
   );
+
   assert.match(
     liveQuotesSource,
     /return \(\) => \{[\s\S]*clearTimeout\(renderTimer\);[\s\S]*unsubscribe\(\);/,
@@ -202,6 +226,7 @@ test('modify position mounts usable controls immediately with non-overlapping to
     source,
     /const reportUnavailableMarketPrice = useCallback[\s\S]*setSubmitMessage/,
   );
+
   assert.match(
     source,
     /!currentMarket\.availability\.allowed \|\| livePrice === null[\s\S]*reportUnavailableMarketPrice\(currentMarket\.availability\);[\s\S]*return;/,
@@ -228,14 +253,17 @@ test('modify position dollar picker opens without re-rendering the live SL/TP tr
     screenSource,
     /const positionPickerSheetRef = useRef<ModifyPositionPickerSheetHostHandle>\(null\)/,
   );
+
   assert.match(
     screenSource,
     /runImmediateAction\('modifyPosition\.positionPicker\.open', \(\) => \{[\s\S]{0,240}positionPickerSheetRef\.current\?\.open\(\);/,
   );
+
   assert.match(
     screenSource,
     /<ModifyPositionPickerSheetHost\s*ref=\{positionPickerSheetRef\}\s*actions=\{positionPickerActions\}\s*\/>/,
   );
+
   // Same touch-down launcher as the order ticket's dollar button.
   assert.match(
     screenSource,
@@ -272,10 +300,12 @@ test('modify position dollar picker slides in like the Chart Drawing Tools sheet
     resolve(process.cwd(), 'src/features/chart/ChartScreen.native.tsx'),
     'utf8',
   );
+
   const drawingSheetConfig = chartSource.slice(
     chartSource.indexOf('const drawingToolsActionSheetConfig'),
     chartSource.indexOf('const handleOpenDrawingTools'),
   );
+
   assert.match(drawingSheetConfig, /presentation:\s*'mt5Plain'/);
   assert.match(drawingSheetConfig, /deferOffscreenActions:\s*true/);
   assert.match(drawingSheetConfig, /detent:\s*'large'/);
@@ -301,6 +331,7 @@ test('modify position dollar picker keeps its rows stable between socket ticks',
     screenSource,
     /const sortedMarketSymbols = useMemo\(\s*\(\) => marketSymbols[\s\S]{0,200}\.sort\(\(a, b\) => a\.localeCompare\(b\)\),\s*\[marketSymbols\],\s*\)/,
   );
+
   assert.doesNotMatch(actionsSource, /localeCompare|\.sort\(/);
   assert.match(actionsSource, /sortedMarketSymbols\.forEach\(addSymbol\)/);
 
@@ -310,10 +341,12 @@ test('modify position dollar picker keeps its rows stable between socket ticks',
     screenSource,
     /const positionPickerRowsKey = positions\s*\.map\(\(p\) => `\$\{p\.id\}\|\$\{p\.symbol\}\|\$\{p\.side\}\|\$\{p\.volume\}\|\$\{p\.openPrice\}`\)\s*\.join\(';'\)/,
   );
+
   assert.match(
     screenSource,
     /const positionPickerRows = useMemo\(\(\) => positions, \[positionPickerRowsKey\]\)/,
   );
+
   const depsStart = actionsSource.lastIndexOf('}, [');
   const depsSource = actionsSource.slice(depsStart, actionsSource.indexOf(']);', depsStart));
   assert.notEqual(depsStart, -1, 'picker actions dependency list must exist');
@@ -331,6 +364,7 @@ test('open-position SL and TP uses its own broker gate and shared coordinator', 
     source,
     /submitModifyPosition\(\{[\s\S]*ticket: position\.id,[\s\S]*price_sl: requestedSl,[\s\S]*price_tp: requestedTp/,
   );
+
   assert.match(source, /useModifyPositionTicketState\(position\?\.id\)/);
   assert.doesNotMatch(source, /positionsApi\.modifyPosition|applyLocalStopPatch|AbortController/);
 });
@@ -348,24 +382,29 @@ test('modify position typed SL/TP keeps the raw text while editing so decimals c
     source,
     /const handleSlChange = \(text: string\) => \{\s*setSlInputText\(text\);/,
   );
+
   assert.match(
     source,
     /const handleSlBlur = useCallback\(\(\) => \{\s*setSlInputText\(null\);\s*setStopLoss\(\(prev\) => \(prev === null \? null : snapStopTarget\(prev\)\)\);/,
   );
+
   // Steppers, presets, clear and position reloads must drop the raw text so
   // the display follows the numeric state again.
   assert.match(source, /setSubmitMessage\(null\);\s*setSlInputText\(null\);\s*setStopLoss\(\(prev\) =>/);
   assert.match(source, /setSubmitMessage\(null\);\s*setTpInputText\(null\);\s*setTakeProfit\(\(prev\) =>/);
+
   // A no-change submit must explain itself instead of closing the sheet
   // silently, which previously read as "Modify does nothing".
   assert.match(
     source,
     /if \(requestedSl === previousSl && requestedTp === previousTp\) \{\s*\/\/ Closing silently here read as "Modify does nothing"[\s\S]*setSubmitMessage\(t\('No SL\/TP changes to submit\.'\)\);\s*return;/,
   );
+
   assert.doesNotMatch(
     source,
     /if \(requestedSl === previousSl && requestedTp === previousTp\) \{\s*handleBack\(\);/,
   );
+
   // The disabled submit button must never be silent while the coordinator
   // owns the ticket or the broker retry window is open.
   assert.match(

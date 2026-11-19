@@ -30,9 +30,11 @@ test('computeCandleWickRects draws both wicks flush against the body', () => {
     wickTop: 10, // y(120)
     wickBottom: 50, // y(90)
   });
+
   // upper wick occupies rows [10, 19] (flush below to body top at 20)
   assert.equal(rects.upperWickTop, 10);
   assert.equal(rects.upperHeight, 10);
+
   // lower wick starts one px below body bottom and spans to y(low)
   assert.equal(rects.lowerWickTop, 41);
   assert.equal(rects.lowerHeight, 10);
@@ -50,6 +52,7 @@ test('computeCandleWickRects draws NO wick when none exists in price terms', () 
     wickTop: 20,
     wickBottom: 40,
   });
+
   assert.equal(rects.upperHeight, 0);
   assert.equal(rects.lowerHeight, 0);
 });
@@ -67,6 +70,7 @@ test('computeCandleWickRects keeps a real-but-tiny wick visible (1px) when round
     wickTop: 20, // collapsed onto bodyTop
     wickBottom: 40, // collapsed onto bodyBottom
   });
+
   assert.equal(rects.upperHeight, 1);
   assert.equal(rects.upperWickTop, 19); // 1px above the body top
   assert.equal(rects.lowerHeight, 1);
@@ -84,6 +88,7 @@ test('computeCandleWickRects handles one-sided wicks (upper only / lower only)',
     wickTop: 10,
     wickBottom: 40,
   });
+
   assert.equal(upperOnly.upperHeight, 10);
   assert.equal(upperOnly.lowerHeight, 0);
 
@@ -97,6 +102,7 @@ test('computeCandleWickRects handles one-sided wicks (upper only / lower only)',
     wickTop: 20,
     wickBottom: 50,
   });
+
   assert.equal(lowerOnly.upperHeight, 0);
   assert.equal(lowerOnly.lowerHeight, 10);
 });
@@ -112,6 +118,7 @@ test('computeCandleWickRects renders nothing for a fully flat (doji-line) candle
     wickTop: 30,
     wickBottom: 30,
   });
+
   assert.equal(rects.upperHeight, 0);
   assert.equal(rects.lowerHeight, 0);
 });

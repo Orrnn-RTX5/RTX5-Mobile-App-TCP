@@ -25,12 +25,16 @@
 
 // Import AsyncStorage to persist terminal journal entries on device.
 import AsyncStorage from '@react-native-async-storage/async-storage';
+
 // Import `create` from Zustand to construct the reactive journal store.
 import { create } from 'zustand';
+
 // Import `persist` middleware from Zustand to connect the store to deferred JSON storage.
 import { persist } from 'zustand/middleware';
+
 // Import the deferred JSON storage adapter so journal writes never block UI frames.
 import { createDeferredJsonStorage } from './deferredJsonStorage';
+
 // Import burst state + coalescer so 50-100 trade bursts defer AsyncStorage serialization and UI notifications.
 import {
   isMarketOrderBurstActive,
@@ -41,15 +45,19 @@ import { scheduleAfterVisualFrame } from '../utils/afterVisualFrame';
 
 // Import helper to resolve the active trading account login when a caller omits `accountLogin`.
 import { resolveTradingLogin } from './tradingLogin';
+
 // Import sanitizer to strip tokens and URL secrets before persisting journal messages.
 import { sanitizeTerminalJournalMessage } from './terminalJournalSecurity';
+
 // Import high-resolution monotonic clock helper for measuring execution latency.
 import { getApiLatencyNow } from '../utils/apiLatency';
 
 // UI: Category tabs/filters available on the Journal screen.
 export type TerminalJournalSource = 'Trades' | 'Accounts' | 'Actions' | 'Terminal' | 'Network' | 'Notes';
+
 // UI: Severity level controlling row icon and badge color in the Journal UI.
 export type TerminalJournalLevel = 'info' | 'success' | 'error';
+
 /**
  * Which side reported a trade row: `Gateway` rows come from the phone's own
  * request/response with the trading gateway; `Terminal` rows come from the
@@ -62,19 +70,26 @@ export type TerminalJournalOrigin = 'Gateway' | 'Terminal';
 export type TerminalJournalEntry = {
   // Unique identifier for FlatList keying and latency back-patching.
   id: string;
+
   // ISO-8601 creation timestamp displayed in the journal row's timestamp column.
   createdAt: string;
+
   // UI: Source category (`Trades`, `Accounts`, etc.) used by Journal filter tabs.
   source: TerminalJournalSource;
+
   // UI: Severity level (`info`, `success`, `error`) used for visual styling.
   level: TerminalJournalLevel;
+
   // UI: Redacted human-readable log message displayed in the journal row.
   message: string;
+
   // Optional account login string used to scope entries to the active account on the Journal screen.
   accountLogin?: string;
+
   /** Request-to-result time of the trade command this entry reports (0.1 ms). */
   // UI: Round-trip latency in milliseconds displayed in the Journal's LATENCY column.
   latencyMs?: number;
+
   // UI: Optional origin badge (`Gateway` or `Terminal`).
   origin?: TerminalJournalOrigin;
 };
@@ -93,6 +108,7 @@ type MarketOrderJournalPayload = {
   volume?: number;
   price_sl?: number | null;
   price_tp?: number | null;
+
   /** Date.now() when the order request started; drives the entry latency. */
   started_at_ms?: number;
 };
@@ -159,30 +175,39 @@ export type ProtectionTriggeredJournalPayload = {
 type TerminalJournalState = {
   // UI: Newest-first list of journal entries rendered on the Journal screen.
   entries: TerminalJournalEntry[];
+
   // UI: Prepends a new sanitized entry to `entries` and prunes expired/excess rows.
   addEntry: (entry: TerminalJournalEntryInput) => void;
+
   // UI: Clears all local journal entries when the user taps Clear in the Journal screen.
   clearEntries: () => void;
+
   // UI: Back-fills `latencyMs` onto an existing request row once its response arrives.
   setEntryLatency: (id: string, latencyMs: number) => void;
+
   // Prunes entries older than 90 days or beyond the 500-entry cap.
   pruneExpiredEntries: (nowMs?: number) => void;
 };
 
 // Maximum number of journal entries retained in memory and AsyncStorage.
 const TERMINAL_JOURNAL_MAX_ENTRIES = 500;
+
 // Rolling retention window in days for journal entries.
 const TERMINAL_JOURNAL_RETENTION_DAYS = 90;
+
 // Monotonically cycling counter appended to generated entry IDs to prevent same-millisecond collisions.
 let journalEntrySequence = 0;
+
 // Request rows waiting for their result, keyed per command. The result's
 // latency is also written back onto the request row, like the web terminal.
 const pendingRequests = new Map<string, {
   startedAtMs: number;
   entryId: string;
+
   /** Measured gateway round trip (send -> HTTP response), when reported. */
   gatewayLatencyMs?: number;
 }>();
+
 // Maximum number of in-flight requests tracked simultaneously in `pendingRequests`.
 const PENDING_REQUEST_MAX = 50;
 
@@ -196,6 +221,7 @@ function measureLatencyMs(startedAtMs: number | undefined): number | undefined {
   if (typeof startedAtMs !== 'number' || !Number.isFinite(startedAtMs)) {
     return undefined;
   }
+
   return Math.max(0, Math.round(Date.now() - startedAtMs));
 }
 
@@ -215,13 +241,16 @@ function takeRequestLatencyMs(key: string): number | undefined {
   if (!pending) {
     return undefined;
   }
+
   pendingRequests.delete(key);
+
   // Prefer the gateway round trip, which is what the web terminal reports.
   // The whole-flow time also counts symbol retries and async fill polling.
   const latencyMs = pending.gatewayLatencyMs ?? measureLatencyMs(pending.startedAtMs);
   if (latencyMs !== undefined) {
     useTerminalJournalState.getState().setEntryLatency(pending.entryId, latencyMs);
   }
+
   return latencyMs;
 }
 
@@ -278,9 +307,11 @@ function parseEntryTimeMs(entry: Pick<TerminalJournalEntry, 'createdAt'>): numbe
   if (cached !== undefined) {
     return cached;
   }
+
   const time = Date.parse(entry.createdAt);
   const resolved = Number.isFinite(time) ? time : 0;
   parsedEntryTimeCache.set(entry, resolved);
+
   return resolved;
 }
 
@@ -301,6 +332,7 @@ function getRetentionStartMs(nowMs: number): number {
 // Filters `entries` to those within the 90-day retention window and caps the list at 500 entries.
 function retainRecentEntries(entries: TerminalJournalEntry[], nowMs = Date.now()) {
   const retentionStartMs = getRetentionStartMs(nowMs);
+
   return entries
     .filter((entry) => parseEntryTimeMs(entry) >= retentionStartMs)
     .slice(0, TERMINAL_JOURNAL_MAX_ENTRIES);
@@ -314,6 +346,7 @@ function normalizeAccountLogin(value?: string | number): string | undefined {
   }
 
   const resolved = resolveTradingLogin();
+
   return resolved === undefined ? undefined : String(resolved);
 }
 
@@ -357,6 +390,7 @@ function formatPrice(value: unknown, symbol?: string): string | null {
 
   const upper = symbol?.toUpperCase() ?? '';
   const decimals = upper.includes('JPY') ? 3 : upper.includes('XAU') || Math.abs(numeric) >= 100 ? 2 : 5;
+
   return numeric.toFixed(decimals);
 }
 
@@ -368,6 +402,7 @@ function formatStops(payload: MarketOrderJournalPayload): string {
   const tp = formatPrice(payload.price_tp, symbol);
   if (sl) parts.push(`sl: ${sl}`);
   if (tp) parts.push(`tp: ${tp}`);
+
   return parts.length > 0 ? `, ${parts.join(', ')}` : '';
 }
 
@@ -376,6 +411,7 @@ function buildMarketOrderText(payload: MarketOrderJournalPayload): string {
   const side = normalizeSide(payload.side).toUpperCase();
   const symbol = normalizeSymbol(payload.symbol);
   const symbolText = symbol ? ` ${symbol}` : '';
+
   return `market ${side} ${formatRequiredVolume(payload.volume)}${symbolText}${formatStops(payload)}`;
 }
 
@@ -392,12 +428,14 @@ function getErrorMessage(error: unknown): string {
     response?: { data?: { message?: unknown; error?: unknown } };
     data?: { message?: unknown; error?: unknown };
   };
+
   const message =
     source?.response?.data?.message ??
     source?.response?.data?.error ??
     source?.data?.message ??
     source?.data?.error ??
     source?.message;
+
   return typeof message === 'string' && message.trim() ? message.trim() : 'request failed';
 }
 
@@ -406,6 +444,7 @@ const scheduleTerminalJournalFlush = (action: () => void): (() => void) => {
   if (!isMarketOrderBurstActive()) {
     return scheduleAfterVisualFrame(action);
   }
+
   let done = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let unsubscribe: (() => void) | null = null;
@@ -417,29 +456,36 @@ const scheduleTerminalJournalFlush = (action: () => void): (() => void) => {
       clearTimeout(timer);
       timer = null;
     }
+
     if (unsubscribe) {
       unsubscribe();
       unsubscribe = null;
     }
+
     cancelFrame = scheduleAfterVisualFrame(action);
   };
+
   unsubscribe = subscribeMarketOrderBurst(() => {
     if (!isMarketOrderBurstActive()) {
       finish();
     }
   });
+
   timer = setTimeout(finish, 2500);
   (timer as { unref?: () => void }).unref?.();
+
   return () => {
     done = true;
     if (timer) {
       clearTimeout(timer);
       timer = null;
     }
+
     if (unsubscribe) {
       unsubscribe();
       unsubscribe = null;
     }
+
     cancelFrame?.();
     cancelFrame = null;
   };
@@ -451,6 +497,7 @@ const terminalJournalPersistence = createDeferredJsonStorage<Pick<TerminalJourna
   error => console.error('[Journal] Terminal journal storage failed', error),
   scheduleTerminalJournalFlush,
 );
+
 // Export the manual flush helper for tests and shutdown hooks.
 export const flushTerminalJournalStorage = terminalJournalPersistence.flush;
 
@@ -459,6 +506,7 @@ export const useTerminalJournalState = create<TerminalJournalState>()(
   persist(
     (set) => ({
       entries: [],
+
       // UI: Sanitizes and prepends a new journal row to the Journal screen list.
       addEntry: (entry) =>
         set((state) => {
@@ -468,6 +516,7 @@ export const useTerminalJournalState = create<TerminalJournalState>()(
             createdAt,
             source: entry.source,
             level: entry.level,
+
             // The terminal journal is persisted in AsyncStorage. Treat every
             // caller message as untrusted backend text and strip credentials
             // and URL query values before it can reach disk/support exports.
@@ -478,12 +527,15 @@ export const useTerminalJournalState = create<TerminalJournalState>()(
               : {}),
             ...(entry.origin ? { origin: entry.origin } : {}),
           };
+
           return {
             entries: retainRecentEntries([next, ...state.entries]),
           };
         }),
+
       // UI: Clears all local journal entries from the Journal screen.
       clearEntries: () => set({ entries: [] }),
+
       // UI: Updates `latencyMs` on an existing request row so its LATENCY badge appears in the Journal UI.
       setEntryLatency: (id, latencyMs) =>
         set((state) => {
@@ -491,10 +543,13 @@ export const useTerminalJournalState = create<TerminalJournalState>()(
           if (index < 0 || !Number.isFinite(latencyMs)) {
             return state;
           }
+
           const entries = state.entries.slice();
           entries[index] = { ...entries[index], latencyMs: roundLatencyMs(latencyMs) };
+
           return { entries };
         }),
+
       // Filters out entries older than 90 days or beyond the 500-row cap.
       pruneExpiredEntries: (nowMs = Date.now()) =>
         set((state) => ({ entries: retainRecentEntries(state.entries, nowMs) })),
@@ -543,6 +598,7 @@ export function recordAppActionJournalEvent({
   } else if (flowKey) {
     latencyMs = takeRequestLatencyMs(flowKey);
   }
+
   addTerminalJournalEntry({
     id,
     source,
@@ -581,6 +637,7 @@ export function recordMarketOrderJournalRequest(payload: MarketOrderJournalPaylo
   if (payload.started_at_ms !== undefined) {
     markRequestStarted(`order:${payload.started_at_ms}`, id, payload.started_at_ms);
   }
+
   addTerminalJournalEntry({
     id,
     source: 'Trades',
@@ -599,6 +656,7 @@ export function recordMarketOrderJournalSuccess(
   const symbol = normalizeSymbol(response?.symbol ?? payload.symbol);
   const side = normalizeSide(response?.side ?? payload.side);
   const responseVolume = response?.volume ?? payload.volume;
+
   // Web-terminal Gateway pair, both stamped with the gateway round trip:
   //   "Timing buy XAUUSD 0.01"          request timing of this trade
   //   "Order buy XAUUSD 0.01 filled"    the gateway's fill response
@@ -659,8 +717,10 @@ type ExecutionWatch = {
 
 // Map of active `ExecutionWatch` entries keyed by `clientOrderId`.
 const executionWatches = new Map<string, ExecutionWatch>();
+
 // The backend confirms asynchronously within ~30 s; anything later is stale.
 const EXECUTION_WATCH_TTL_MS = 60_000;
+
 // Maximum number of concurrent execution watches retained in memory.
 const EXECUTION_WATCH_MAX = 50;
 
@@ -669,6 +729,7 @@ function pruneExecutionWatches(nowMs: number): void {
   for (const [id, watch] of executionWatches) {
     if (watch.expiresAtMs <= nowMs) executionWatches.delete(id);
   }
+
   while (executionWatches.size > EXECUTION_WATCH_MAX) {
     const oldest = executionWatches.keys().next().value;
     if (oldest === undefined) break;
@@ -716,6 +777,7 @@ export function watchClosePositionExecution(
 
 // Regex matching realtime event names that confirm market order execution.
 const ORDER_EXECUTION_EVENT = /(opened|increased|decreased|reversed)$/;
+
 // Regex matching realtime event names that confirm position close execution.
 const CLOSE_EXECUTION_EVENT = /(closed|partial\.close)$/;
 
@@ -739,20 +801,24 @@ export function recordTerminalExecutionEvent(
   const matches = watch.kind === 'order'
     ? ORDER_EXECUTION_EVENT.test(name)
     : CLOSE_EXECUTION_EVENT.test(name);
+
   if (!matches) return false;
   executionWatches.delete(id);
 
   const row = (eventData && typeof eventData === 'object' && !Array.isArray(eventData)
     ? eventData
     : {}) as Record<string, unknown>;
+
   const symbol = normalizeSymbol(row.symbol) ?? watch.symbol;
   const ticketValue = row.ticket ?? row.position_ticket ?? watch.ticket;
   const ticketText = ticketValue === undefined || ticketValue === null || ticketValue === ''
     ? ''
     : ` #${String(ticketValue)}`;
+
   const login = normalizeAccountLogin(
     (row.account_login as string | number | undefined) ?? watch.accountLogin,
   );
+
   const latencyMs = nowMs - watch.sentAtMs;
 
   let message: string;
@@ -774,6 +840,7 @@ export function recordTerminalExecutionEvent(
     origin: 'Terminal',
     message: `${formatLoginPrefix(login)}${message}`,
   });
+
   return true;
 }
 
@@ -803,6 +870,7 @@ export function recordClosePositionJournalRequest(
     : options?.volume
       ? ` volume ${formatRequiredVolume(options.volume)}`
       : '';
+
   const id = createEntryId('Trades');
   markRequestStarted(`close:${ticketId}`, id);
   addTerminalJournalEntry({
@@ -866,6 +934,7 @@ export function recordProtectionTriggeredJournalEvent(
   const ticket = ticketValue === undefined || ticketValue === null
     ? ''
     : String(ticketValue).trim();
+
   if (!ticket) {
     return;
   }
@@ -876,10 +945,12 @@ export function recordProtectionTriggeredJournalEvent(
     .trim()
     .toLowerCase()
     .replace(/[.\s-]+/g, '_');
+
   const triggerLabel = normalizedEvent.includes('tp') ? 'TP' : 'SL';
   const backendReason = typeof payload.reason === 'string'
     ? payload.reason.trim().slice(0, 160)
     : '';
+
   const closePrice = formatPrice(payload.price_close ?? payload.price, symbol);
   const symbolText = symbol ? ` ${symbol}` : '';
   const reasonText = backendReason ? ` (${backendReason})` : '';
@@ -907,6 +978,7 @@ export function recordModifyPositionJournalRequest(
   if (typeof payload.trailing_stop === 'number' && payload.trailing_stop > 0) {
     parts.push(`trailing stop: ${payload.trailing_stop}`);
   }
+
   const details = parts.length > 0 ? parts.join(', ') : 'remove sl/tp';
   const id = createEntryId('Trades');
   markRequestStarted(`modify:${ticketId}`, id);

@@ -26,6 +26,7 @@ export type ApplyCandleResult = {
 export type ApplyQuoteTickExtensionOptions = {
   historyCutoffTime?: number | null;
   latestHistoryCandle?: Pick<Candle, 'time' | 'open' | 'high' | 'low' | 'close' | 'volume'> | null;
+
   /** False when receipt-time fallback cannot prove that a flat boundary quote is fresh. */
   allowFlatNewBucket?: boolean;
 };
@@ -44,6 +45,7 @@ const getMapTailTime = (candleMap: Map<number, MutableCandle>): number | null =>
       tail = time;
     }
   }
+
   return tail;
 };
 
@@ -64,6 +66,7 @@ const getLastBackendUpdateTime = (candle: MutableCandle | undefined): number | n
   if (!candle) {
     return null;
   }
+
   return finiteOrNull(candle.lastBackendUpdateTime) ?? (
     candle.lastQuoteTime === undefined ? finiteOrNull(candle.lastUpdateTime) : null
   );
@@ -73,14 +76,17 @@ const getLastRealtimeUpdateTime = (candle: MutableCandle | undefined): number | 
   if (!candle) {
     return null;
   }
+
   const backendTime = getLastBackendUpdateTime(candle);
   const quoteTime = finiteOrNull(candle.lastQuoteTime);
   if (backendTime === null) {
     return quoteTime;
   }
+
   if (quoteTime === null) {
     return backendTime;
   }
+
   return Math.max(backendTime, quoteTime);
 };
 
@@ -136,6 +142,7 @@ export const applyLiveCandleToCandleMap = (
     finiteOrNull(liveCandle.updateTime) ??
     normalizeTimestampToSeconds(liveCandle.time) ??
     incoming.time;
+
   const lastQuoteUpdateTime = finiteOrNull(existing?.lastQuoteTime);
   if (
     existing?.source === 'live_candle' &&
@@ -149,6 +156,7 @@ export const applyLiveCandleToCandleMap = (
       reason: 'stale_server_candle_after_quote',
     };
   }
+
   if (existing && areCandleValuesEqual(toPublicCandle(existing), incoming)) {
     const next: MutableCandle = {
       ...existing,
@@ -159,7 +167,9 @@ export const applyLiveCandleToCandleMap = (
       lastBackendUpdateTime: Math.max(existing.lastBackendUpdateTime ?? eventTime, eventTime),
       lastQuoteTime: existing.lastQuoteTime,
     };
+
     candleMap.set(incoming.time, next);
+
     return {
       candle: toPublicCandle(next),
       changed:
@@ -226,9 +236,11 @@ export const applyLiveCandleToCandleMap = (
     changed: !existing || !areCandleValuesEqual(toPublicCandle(existing), toPublicCandle(next)),
     ignored: false,
   };
+
   if (outOfOrderSameBucket) {
     result.reason = 'merged_out_of_order_live_candle';
   }
+
   return result;
 };
 
@@ -256,6 +268,7 @@ export const applyQuoteTickExtensionToCandleMap = (
   const tickHigh = Number.isFinite(tick.high) && (tick.high as number) > 0
     ? Math.max(tick.price, tick.high as number)
     : tick.price;
+
   const tickLow = Number.isFinite(tick.low) && (tick.low as number) > 0
     ? Math.min(tick.price, tick.low as number)
     : tick.price;
@@ -275,9 +288,11 @@ export const applyQuoteTickExtensionToCandleMap = (
   if (existing?.closed === true) {
     return { candle: toPublicCandle(existing), changed: false, ignored: true, reason: 'closed_live_candle' };
   }
+
   const hasPositiveTickVolume =
     typeof tick.volume === 'number' && Number.isFinite(tick.volume) && tick.volume > 0;
   const lastRealtimeUpdateTime = getLastRealtimeUpdateTime(existing);
+
   // Same-second quote bursts must still update OHLC. Only reject strictly older
   // feed clocks so the forming candle does not freeze into a flat line.
   if (
@@ -324,6 +339,7 @@ export const applyQuoteTickExtensionToCandleMap = (
       } else {
         existing = seedFromHistoryBucket(bucketStart, restTail, tick.price);
       }
+
       existing = {
         ...existing,
         high: Math.max(existing.high, tickHigh),
@@ -393,6 +409,7 @@ export const applyQuoteTickExtensionToCandleMap = (
   }
 
   candleMap.set(bucketStart, next);
+
   return {
     candle: toPublicCandle(next),
     changed: !hadExistingBucket ||

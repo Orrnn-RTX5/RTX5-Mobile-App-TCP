@@ -28,6 +28,7 @@ function buildUserGuideStyles(isDark = false) {
       flex: 1,
       backgroundColor: palette.screen,
     },
+
     header: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -38,12 +39,14 @@ function buildUserGuideStyles(isDark = false) {
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: palette.border,
     },
+
     headerLeft: {
       flexDirection: 'row',
       alignItems: 'center',
       flex: 1,
       minWidth: 0,
     },
+
     menuButton: {
       width: 36,
       height: 40,
@@ -51,6 +54,7 @@ function buildUserGuideStyles(isDark = false) {
       justifyContent: 'center',
       marginRight: 10,
     },
+
     headerTitle: {
       color: palette.text,
       fontSize: 20,
@@ -58,6 +62,7 @@ function buildUserGuideStyles(isDark = false) {
       fontWeight: '700',
       letterSpacing: -0.2,
     },
+
     headerBadge: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -69,6 +74,7 @@ function buildUserGuideStyles(isDark = false) {
       borderWidth: 1,
       borderColor: palette.borderAccent,
     },
+
     headerBadgeText: {
       color: palette.accent,
       fontSize: 10,
@@ -76,15 +82,18 @@ function buildUserGuideStyles(isDark = false) {
       fontWeight: '700',
       letterSpacing: 0.6,
     },
+
     scroll: {
       flex: 1,
       backgroundColor: palette.screen,
     },
+
     scrollContent: {
       paddingHorizontal: 16,
       paddingTop: 14,
       paddingBottom: 38,
     },
+
     hero: {
       borderRadius: 16,
       backgroundColor: palette.card,
@@ -92,11 +101,13 @@ function buildUserGuideStyles(isDark = false) {
       borderColor: palette.border,
       padding: 18,
     },
+
     heroTopRow: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 14,
     },
+
     logoWrap: {
       width: 58,
       height: 58,
@@ -107,15 +118,18 @@ function buildUserGuideStyles(isDark = false) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     logo: {
       width: 38,
       height: 38,
       borderRadius: 8,
     },
+
     heroIdentityCol: {
       flex: 1,
       minWidth: 0,
     },
+
     heroPill: {
       alignSelf: 'flex-start',
       flexDirection: 'row',
@@ -129,6 +143,7 @@ function buildUserGuideStyles(isDark = false) {
       borderColor: palette.badgeGoldBorder,
       marginBottom: 5,
     },
+
     heroPillText: {
       color: palette.badgeGoldText,
       fontSize: 10,
@@ -136,6 +151,7 @@ function buildUserGuideStyles(isDark = false) {
       fontWeight: '700',
       letterSpacing: 0.7,
     },
+
     heroTitle: {
       color: palette.title,
       fontSize: 22,
@@ -143,10 +159,12 @@ function buildUserGuideStyles(isDark = false) {
       fontWeight: '800',
       letterSpacing: -0.3,
     },
+
     heroAccent: {
       color: '#E6A51A',
       fontWeight: '800',
     },
+
     heroSubtitle: {
       color: palette.accent,
       fontSize: 13,
@@ -155,6 +173,7 @@ function buildUserGuideStyles(isDark = false) {
       letterSpacing: 0.2,
       marginTop: 2,
     },
+
     introText: {
       color: palette.textSubtle,
       fontSize: 13.5,
@@ -165,11 +184,13 @@ function buildUserGuideStyles(isDark = false) {
       borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: palette.border,
     },
+
     summaryRow: {
       flexDirection: 'row',
       gap: 8,
       marginTop: 14,
     },
+
     summaryCard: {
       flex: 1,
       minWidth: 0,
@@ -183,6 +204,7 @@ function buildUserGuideStyles(isDark = false) {
       paddingHorizontal: 6,
       paddingVertical: 9,
     },
+
     summaryIconWrap: {
       width: 22,
       height: 22,
@@ -192,6 +214,7 @@ function buildUserGuideStyles(isDark = false) {
       justifyContent: 'center',
       marginBottom: 4,
     },
+
     summaryValue: {
       color: palette.text,
       fontSize: 15,
@@ -200,6 +223,7 @@ function buildUserGuideStyles(isDark = false) {
       letterSpacing: -0.2,
       textAlign: 'center',
     },
+
     summaryLabel: {
       color: palette.textMuted,
       fontSize: 10.5,
@@ -209,15 +233,18 @@ function buildUserGuideStyles(isDark = false) {
       marginTop: 2,
       textAlign: 'center',
     },
+
     filterSection: {
       marginTop: 14,
       marginBottom: 4,
     },
+
     filterScrollContent: {
       gap: 8,
       paddingVertical: 2,
       paddingRight: 8,
     },
+
     filterChip: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -229,30 +256,37 @@ function buildUserGuideStyles(isDark = false) {
       borderWidth: 1,
       borderColor: palette.border,
     },
+
     filterChipActive: {
       backgroundColor: palette.activeSoft,
       borderColor: palette.borderAccent,
     },
+
     filterChipText: {
       color: palette.textSubtle,
       fontSize: 12.5,
       lineHeight: 16,
       fontWeight: '600',
     },
+
     filterChipTextActive: {
       color: palette.text,
       fontWeight: '700',
     },
+
     guideList: {
       paddingTop: 12,
     },
+
     sectionRow: {
       paddingBottom: 12,
     },
+
     indexRail: {
       width: 36,
       alignItems: 'center',
     },
+
     sectionContent: {
       flex: 1,
       minWidth: 0,
@@ -262,12 +296,14 @@ function buildUserGuideStyles(isDark = false) {
       borderColor: palette.border,
       padding: 16,
     },
+
     sectionHeader: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 12,
       marginBottom: 11,
     },
+
     sectionIcon: {
       width: 38,
       height: 38,
@@ -278,16 +314,19 @@ function buildUserGuideStyles(isDark = false) {
       borderWidth: 1,
       borderColor: palette.borderSubtle,
     },
+
     sectionTitleCol: {
       flex: 1,
       minWidth: 0,
     },
+
     sectionTagRow: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
       marginBottom: 2,
     },
+
     sectionTag: {
       color: palette.accent,
       fontSize: 10,
@@ -295,6 +334,7 @@ function buildUserGuideStyles(isDark = false) {
       fontWeight: '700',
       letterSpacing: 0.7,
     },
+
     sectionTitle: {
       color: palette.text,
       fontSize: 17.5,
@@ -302,6 +342,7 @@ function buildUserGuideStyles(isDark = false) {
       fontWeight: '700',
       letterSpacing: -0.2,
     },
+
     sectionSummaryWrap: {
       borderLeftWidth: 3,
       borderLeftColor: palette.accent,
@@ -312,20 +353,24 @@ function buildUserGuideStyles(isDark = false) {
       paddingVertical: 8,
       marginBottom: 11,
     },
+
     sectionSummary: {
       color: palette.textSubtle,
       fontSize: 13.5,
       lineHeight: 19,
       fontWeight: '500',
     },
+
     bulletList: {
       gap: 8,
     },
+
     bulletRow: {
       flexDirection: 'row',
       alignItems: 'flex-start',
       gap: 10,
     },
+
     bulletDot: {
       width: 6,
       height: 6,
@@ -333,6 +378,7 @@ function buildUserGuideStyles(isDark = false) {
       backgroundColor: palette.bullet,
       marginTop: 7,
     },
+
     bulletText: {
       flex: 1,
       minWidth: 0,
@@ -341,6 +387,7 @@ function buildUserGuideStyles(isDark = false) {
       lineHeight: 19.5,
       fontWeight: '400',
     },
+
     footerCard: {
       marginTop: 4,
       borderRadius: 14,
@@ -349,12 +396,14 @@ function buildUserGuideStyles(isDark = false) {
       borderColor: palette.border,
       padding: 14,
     },
+
     footerHeaderRow: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 7,
       marginBottom: 6,
     },
+
     footerHeaderTitle: {
       color: palette.text,
       fontSize: 11.5,
@@ -363,6 +412,7 @@ function buildUserGuideStyles(isDark = false) {
       letterSpacing: 0.5,
       textTransform: 'uppercase',
     },
+
     footerNote: {
       color: palette.textFooter,
       fontSize: 12.5,

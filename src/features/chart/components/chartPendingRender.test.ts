@@ -47,13 +47,16 @@ function load(file: string, scope: Record<string, unknown>, extra = ''): any {
     .map(node => node.getText(source)).join('\n') + extra, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React },
   }).outputText;
+
   const exports = {};
   runInNewContext(compiled, { exports, React, ...scope });
+
   return exports;
 }
 
 // A simple stand-in for native parts: it just draws its children inside a div.
 const host = ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children);
+
 // Stand-in for the native View that fails the test if an accessibility value (now, min, max) is
 // not a whole number in the 32-bit range.
 const nativeView = (props: { children?: React.ReactNode; accessibilityValue?: Record<string, unknown> }) => {
@@ -64,26 +67,32 @@ const nativeView = (props: { children?: React.ReactNode; accessibilityValue?: Re
     if (value != null) assert.ok(Number.isInteger(value) && Number(value) >= -2147483648 && Number(value) <= 2147483647,
       `Loss of precision in native accessibilityValue.${key}: ${value}`);
   }
+
   return host(props);
 };
+
 // Simple theme colours, and the shared stand-ins every loaded file gets.
 const theme = { text: '#000', textSub: '#555', textMuted: '#888', border: '#ddd', accent: '#00f',
   trading: { profit: '#080', sell: { primary: '#f00' }, buy: { primary: '#00f' } } };
+
 const common = {
   View: nativeView, Text: host, TextInput: host, Pressable: host, FastPressable: host, ScrollView: host,
   Ionicons: host, Platform: { OS: 'ios' }, useTheme: () => theme,
   useTranslation: () => ({ t: (value: string) => value }), formatBackendPrice,
 };
+
 // Load the pending order fields (with the expiration picker) using React's real state and effects.
 const pending = load('src/features/trade/PendingOrderFields.tsx', {
   ...common, useState: React.useState, useEffect: React.useEffect, endOfLocalDaySeconds,
   Calendar: host, formatPendingExpiryDate, formatPendingExpiryTime, pendingExpiryWithLocalDate, pendingExpiryWithLocalTime,
 });
+
 // Load the price drag control; touch handling is replaced by an empty stand-in.
 const drag = load('src/features/trade/PriceDragControl.tsx', {
   ...common, useMemo: React.useMemo, useRef: React.useRef,
   PanResponder: { create: () => ({ panHandlers: {} }) }, priceAfterVerticalDrag,
 });
+
 // Load the chart trade panel with the parts above, fixed sizes, and nothing locked. Its two inner
 // panel versions are exported for the test.
 const feature = load('src/features/chart/components/ChartTradeFeature.tsx', {
@@ -123,6 +132,7 @@ for (const type of CHART_ORDER_TYPES.filter(isPendingChartOrderType)) for (const
         showChartTradeExpiration: true, showChartTradeComment: true, useMtPendingTradeSheetLayout: true,
       },
     }));
+
     // The drawn panel must contain the key labels.
     const html = render();
     assert.ok(html.includes('Price'));

@@ -49,10 +49,13 @@ export const AboutDetailDestinationHost = memo(function AboutDetailDestinationHo
       if (!aboutDetailDestinationController.isVisible()) {
         return false;
       }
+
       if (aboutDetailDestinationController.getSnapshot().destination === 'contact-developer') requestBugReportClose(closeHost);
       else closeHost();
+
       return true;
     });
+
     return () => subscription.remove();
   }, [closeHost]);
 
@@ -64,6 +67,7 @@ export const AboutDetailDestinationHost = memo(function AboutDetailDestinationHo
     >
       {ABOUT_DETAIL_DESTINATIONS.map((destination) => {
         const active = snapshot.visible && snapshot.destination === destination;
+
         return (
           <View
             key={destination}
@@ -111,19 +115,23 @@ export const AboutDetailDestinationHost = memo(function AboutDetailDestinationHo
 const styles = StyleSheet.create({
   hostRoot: {
     ...StyleSheet.absoluteFillObject,
+
     // Above SidebarDestinationHost (20); below ChartSettingsHost (35) / ActionSheet.
     elevation: 28,
     zIndex: 28,
   },
+
   layer: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: 'transparent',
   },
+
   layerHidden: {
     elevation: 0,
     opacity: 0,
     zIndex: 0,
   },
+
   layerVisible: {
     elevation: 29,
     opacity: 1,

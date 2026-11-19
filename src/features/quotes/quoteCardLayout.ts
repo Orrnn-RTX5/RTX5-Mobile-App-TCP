@@ -21,21 +21,27 @@ export function resolveQuoteCardLayout(availableWidth: number, fontScale = 1) {
   // fonts are treated as normal size).
   const width = Number.isFinite(availableWidth) ? Math.max(1, availableWidth) : 1;
   const textScale = Number.isFinite(fontScale) ? Math.max(1, fontScale) : 1;
+
   // "Compact" mode for small screens or big fonts: less padding and smaller gaps.
   const compact = width / textScale < 360;
   const horizontalPadding = compact ? 12 : 16;
+
   // The space left inside the card: screen width minus the list's side margins (16 + 16), the card
   // border (1 + 1) and the card's own padding on both sides.
   // The list has 16dp gutters and each card has a 1dp border.
   const contentWidth = Math.max(1, width - 32 - 2 - horizontalPadding * 2);
+
   // Gap between the symbol column and the prices, and gap between the two prices.
   const columnGap = 8;
   const priceGap = compact ? 8 : 12;
+
   // The smallest useful widths for the symbol and for each price. They grow with the font size.
   const minimumSymbolWidth = 100 * textScale;
   const minimumPriceWidth = 64 * textScale;
+
   // If everything does not fit on one line, put the prices below the symbol.
   const stacked = contentWidth < minimumSymbolWidth + minimumPriceWidth * 2 + columnGap + priceGap;
+
   // Width of each price column. Stacked: each price takes half of the full width. Side by side:
   // each price gets an equal share of what is left after the symbol column, but never more than 68
   // (scaled by font size).

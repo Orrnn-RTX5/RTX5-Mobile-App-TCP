@@ -57,6 +57,7 @@ class FakeElement {
     const index = before ? this.children.indexOf(before) : -1;
     if (index >= 0) this.children.splice(index, 0, child);
     else this.children.push(child);
+
     return child;
   }
 
@@ -64,6 +65,7 @@ class FakeElement {
     const index = this.children.indexOf(child);
     if (index >= 0) this.children.splice(index, 1);
     child.parentNode = null;
+
     return child;
   }
 
@@ -104,8 +106,10 @@ const DARK_AXIS_DIVIDER = 'rgba(148,163,184,0.38)';
 const evaluateDividerRuntime = () => {
   const chartHost = new FakeElement();
   const callbacks: Array<() => void> = [];
+
   // Fake screen-frame timer. Callbacks wait in a list until the test runs them with flush.
   let nextRaf = 1;
+
   // Starting sizes: a 400 pixel wide chart, the price axis starts at 338 and is 62 wide, the price
   // area is 280 high, and the time axis below it is 20 high.
   let timeAxisHeight = 20;
@@ -116,18 +120,22 @@ const evaluateDividerRuntime = () => {
     plotTop: 0,
     plotHeight: 280,
   };
+
   // Fake chart object: only the time axis height is needed by the script.
   const timeScale = {
     height: () => timeAxisHeight,
   };
+
   const chart = {
     timeScale: () => timeScale,
   };
+
   // Fake window: full chart parity mode is on and the light theme divider color is set.
   const windowObject: Record<string, any> = {
     _fullChartParity: true,
     _customColors: { axisDivider: LIGHT_AXIS_DIVIDER },
   };
+
   // Everything the script may use: basic JavaScript tools, the fake chart, the fake document, the
   // frame timer, and two size helpers that other preview scripts normally provide.
   const sandbox: Record<string, any> = {
@@ -143,11 +151,13 @@ const evaluateDividerRuntime = () => {
       createElementNS: () => new FakeElement(),
     },
     isFinite,
+
     // Instead of waiting for a real screen frame, keep the callback in the list until flush.
     requestAnimationFrame: (callback: () => void) => {
       callbacks.push(callback);
       return nextRaf++;
     },
+
     // Size helpers that report the current fake sizes.
     resolvePreviewPriceScaleHostMetrics: () => ({
       axisLeft: metrics.axisLeft,
@@ -167,10 +177,12 @@ const evaluateDividerRuntime = () => {
 
   return {
     chartHost,
+
     // Run every queued frame callback, like the browser would on the next frames.
     flush: () => {
       while (callbacks.length > 0) callbacks.shift()?.();
     },
+
     // Change the chart sizes, as if the pane was resized.
     setMetrics: (nextMetrics: PlotMetrics, nextTimeAxisHeight = 20) => {
       metrics = nextMetrics;
@@ -228,6 +240,7 @@ test('split divider runtime paints only the top, right, and bottom chart boundar
     { left: top.style.left, top: top.style.top, width: top.style.width, height: top.style.height },
     { left: '0px', top: '1px', width: '338px', height: '1px' },
   );
+
   assert.deepEqual(
     {
       left: right.style.left,
@@ -237,6 +250,7 @@ test('split divider runtime paints only the top, right, and bottom chart boundar
     },
     { left: '338px', top: '1px', width: '1px', height: '278px' },
   );
+
   assert.deepEqual(
     {
       left: bottom.style.left,
@@ -246,6 +260,7 @@ test('split divider runtime paints only the top, right, and bottom chart boundar
     },
     { left: '0px', top: '279px', width: '338px', height: '1px' },
   );
+
   // All three lines use the light theme color.
   assert.equal(readDividerColor(top), LIGHT_AXIS_DIVIDER);
   assert.equal(readDividerColor(right), LIGHT_AXIS_DIVIDER);
@@ -271,6 +286,7 @@ test('split dividers refresh theme color and recompute resized plot geometry', (
     plotTop: 0,
     plotHeight: 240,
   });
+
   harness.window.schedulePreviewAxisDividersRefresh();
   harness.flush();
 
@@ -281,11 +297,13 @@ test('split dividers refresh theme color and recompute resized plot geometry', (
   assert.ok(top);
   assert.ok(right);
   assert.ok(bottom);
+
   // New positions: the price axis now starts at 310 and the price area is 240 high.
   assert.deepEqual(
     { left: top.style.left, top: top.style.top, width: top.style.width, height: top.style.height },
     { left: '0px', top: '1px', width: '310px', height: '1px' },
   );
+
   assert.deepEqual(
     {
       left: right.style.left,
@@ -295,6 +313,7 @@ test('split dividers refresh theme color and recompute resized plot geometry', (
     },
     { left: '310px', top: '1px', width: '1px', height: '238px' },
   );
+
   assert.deepEqual(
     {
       left: bottom.style.left,
@@ -304,6 +323,7 @@ test('split dividers refresh theme color and recompute resized plot geometry', (
     },
     { left: '0px', top: '239px', width: '310px', height: '1px' },
   );
+
   // All three lines now use the dark theme color.
   assert.equal(readDividerColor(top), DARK_AXIS_DIVIDER);
   assert.equal(readDividerColor(right), DARK_AXIS_DIVIDER);

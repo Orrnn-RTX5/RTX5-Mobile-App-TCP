@@ -54,10 +54,12 @@ export function createTradePositionActionHostController(): TradePositionActionHo
       if (revision !== undefined && snapshot.revision !== revision) {
         return false;
       }
+
       if (!snapshot.visible) {
         visualApplier?.(false);
         return false;
       }
+
       visualApplier?.(false);
       publish(Object.freeze({
         revision: snapshot.revision + 1,
@@ -66,6 +68,7 @@ export function createTradePositionActionHostController(): TradePositionActionHo
         positionId: snapshot.positionId,
         protectionLevel: snapshot.protectionLevel,
       }));
+
       return true;
     },
 
@@ -74,6 +77,7 @@ export function createTradePositionActionHostController(): TradePositionActionHo
     registerVisualApplier: (applier) => {
       visualApplier = applier;
       applier(snapshot.visible);
+
       return () => {
         if (visualApplier === applier) {
           visualApplier = null;
@@ -86,7 +90,9 @@ export function createTradePositionActionHostController(): TradePositionActionHo
       if (!nextId) {
         return snapshot.revision;
       }
+
       const revision = snapshot.revision + 1;
+
       // Native visibility first — same ordering as ChartSettingsHost.
       visualApplier?.(true);
       publish(Object.freeze({
@@ -96,6 +102,7 @@ export function createTradePositionActionHostController(): TradePositionActionHo
         positionId: nextId,
         protectionLevel: destination === 'modify' && (protectionLevel === 'tp' || protectionLevel === 'sl') ? protectionLevel : null,
       }));
+
       return revision;
     },
 

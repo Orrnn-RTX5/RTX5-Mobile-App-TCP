@@ -80,6 +80,7 @@ class FakeElement {
     const index = this.children.indexOf(child);
     if (index >= 0) this.children.splice(index, 1);
     child.parentNode = null;
+
     return child;
   }
 
@@ -130,6 +131,7 @@ const evaluateTradeOverlayRuntime = (
   const callbacks: Array<() => void> = [];
   const logicalRangeListeners: Listener[] = [];
   let nextRaf = 1;
+
   // Fake time axis: keeps the listeners the script adds for scroll changes.
   const timeScale = {
     subscribeVisibleLogicalRangeChange: (listener: Listener) => logicalRangeListeners.push(listener),
@@ -138,12 +140,16 @@ const evaluateTradeOverlayRuntime = (
       if (index >= 0) logicalRangeListeners.splice(index, 1);
     },
   };
+
   const chart = { timeScale: () => timeScale };
+
   // Fake candle series: turns a price into a vertical pixel position (2 pixels per price unit).
   const series = {
     priceToCoordinate: (price: number) => 250 - (price - 100) * 2,
   };
+
   const windowObject: Record<string, any> = { _previewDisplayDecimals: 2 };
+
   // Everything the script may use, including helpers that other preview scripts normally provide
   // (axis colors and sizes).
   const sandbox: Record<string, any> = {
@@ -158,6 +164,7 @@ const evaluateTradeOverlayRuntime = (
       createElement: (name: string) => new FakeElement(name.toUpperCase()),
     },
     isFinite,
+
     // Instead of waiting for a real screen frame, keep the callback until flush.
     requestAnimationFrame: (callback: () => void) => {
       callbacks.push(callback);
@@ -171,8 +178,10 @@ const evaluateTradeOverlayRuntime = (
     series,
     window: windowObject,
   };
+
   // Run the script text inside the fake page.
   vm.runInNewContext(LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT, sandbox);
+
   return {
     chartHost,
     flush: () => {
@@ -210,17 +219,21 @@ test('preview runtime renders a keyed split trade label, DOM line, and price box
   harness.window.installPreviewTradeOverlayRenderer();
   harness.window.setPreviewTradeOverlayLines([
     openPositionLine('-0.31 USD'),
+
     // The live price line is not a trade, so it gets no trade label.
     { price: 151, color: '#089981', role: 'live' },
   ]);
+
   harness.flush();
 
   // The overlay layer exists and lets touches pass through to the chart.
   const layer = harness.chartHost.children.find(
     (child) => child.className === 'rtx5-preview-trade-overlay-layer',
   );
+
   assert.ok(layer);
   assert.equal(layer.style.pointerEvents, 'none');
+
   // The trade line is a 1 pixel dotted border, squeezed to half height from the top left corner.
   const tradeLine = layer.children.find((child) => child.className === 'rtx5-preview-trade-line');
   assert.ok(tradeLine);
@@ -228,11 +241,13 @@ test('preview runtime renders a keyed split trade label, DOM line, and price box
   assert.equal(tradeLine.style.borderTopStyle, 'dotted');
   assert.equal(tradeLine.style.transform, 'scaleY(0.5)');
   assert.equal(tradeLine.style.transformOrigin, 'top left');
+
   // The label: first part is the side text, last part is the P/L text. Both use the loss color
   // because the value is negative.
   const label = layer.children.find(
     (child) => child.className === 'rtx5-preview-trade-label',
   );
+
   assert.ok(label);
   assert.equal(label.children[0].textContent, 'BUY 0.03');
   assert.equal(label.children[0].style.color, LIVE_CHART_PNL_COLORS.lightCanvas.loss);
@@ -241,6 +256,7 @@ test('preview runtime renders a keyed split trade label, DOM line, and price box
   assert.equal(label.children[2].style.color, LIVE_CHART_PNL_COLORS.lightCanvas.loss);
   assert.equal(label.children[2].style.backgroundColor, '#FFFFFF');
   assert.equal(label.children[2].style.padding, '0 2px');
+
   // Open position labels sit in their own lane near the left, in a fixed width, laid out as a row
   // (flex) from the left.
   assert.equal(label.style.left, '41px');
@@ -252,10 +268,12 @@ test('preview runtime renders a keyed split trade label, DOM line, and price box
   assert.equal(label.children[2].style.textAlign, 'left');
   assert.equal(label.children[2].style.flex, '0 1 auto');
   assert.equal(label.style.justifyContent, 'flex-start');
+
   // The price box shows the price with 2 decimals and starts at the price axis.
   const box = layer.children.find(
     (child) => child.className === 'rtx5-preview-position-price-box',
   );
+
   assert.ok(box);
   assert.equal(box.textContent, '150.00');
   assert.equal(box.style.left, '338px');
@@ -272,6 +290,7 @@ test('preview open-position label lane stays inside an ultra-narrow divided pane
     plotTop: 0,
     plotHeight: 280,
   });
+
   harness.window.setPreviewTradeOverlayLines([openPositionLine('+0.25 USD')]);
   harness.flush();
 
@@ -280,6 +299,7 @@ test('preview open-position label lane stays inside an ultra-narrow divided pane
   const label = layer.children.find(
     (child) => child.className === 'rtx5-preview-trade-label',
   );
+
   const box = layer.children.find(
     (child) => child.className === 'rtx5-preview-position-price-box',
   );
@@ -297,6 +317,7 @@ test('preview keeps non-position order labels in their existing lane', () => {
     ...openPositionLine('pending'),
     id: 'order-entry-7',
   }]);
+
   harness.flush();
 
   // Old lane position, normal text alignment, see-through backgrounds, the line's own color, and a
@@ -319,11 +340,13 @@ test('preview runtime patches the same keyed label and prunes a closed trade', (
   const harness = evaluateTradeOverlayRuntime();
   harness.window.setPreviewTradeOverlayLines([openPositionLine('-0.31 USD')]);
   harness.flush();
+
   // First draw: both label parts use the loss color.
   const layer = harness.chartHost.children[0];
   const firstLabel = layer.children.find(
     (child) => child.className === 'rtx5-preview-trade-label',
   );
+
   assert.ok(firstLabel);
   assert.equal(firstLabel.children[2].style.color, LIVE_CHART_PNL_COLORS.lightCanvas.loss);
   assert.equal(firstLabel.children[0].style.color, LIVE_CHART_PNL_COLORS.lightCanvas.loss);
@@ -331,10 +354,12 @@ test('preview runtime patches the same keyed label and prunes a closed trade', (
   // Send the same trade again, now in profit.
   harness.window.setPreviewTradeOverlayLines([openPositionLine('+0.25 USD')]);
   harness.flush();
+
   // Same element as before, now with the profit text and profit color on both parts.
   const updatedLabel = layer.children.find(
     (child) => child.className === 'rtx5-preview-trade-label',
   );
+
   assert.equal(updatedLabel, firstLabel);
   assert.equal(updatedLabel?.children[2].textContent, '+0.25 USD');
   assert.equal(updatedLabel?.children[2].style.color, LIVE_CHART_PNL_COLORS.lightCanvas.profit);
@@ -354,9 +379,11 @@ test('preview runtime patches the same keyed label and prunes a closed trade', (
 test('50-60 overlapping trades keep stable, opaque Buy/Sell, lot and P/L rows in both themes', () => {
   for (const [background, tradeCount] of [['#121212', 50], ['#FFFFFF', 60]] as const) {
     const harness = evaluateTradeOverlayRuntime(DEFAULT_PREVIEW_TRADE_OVERLAY_METRICS, background);
+
     // Build many trades: profit and loss take turns, some are sells, and lot sizes grow.
     const lines = Array.from({ length: tradeCount }, (_, index) => {
       const pnl = index % 2 === 0 ? 0.25 : -0.31;
+
       return {
         ...openPositionLine(`${pnl > 0 ? '+' : ''}${pnl.toFixed(2)} USD`),
         id: `open-cluster-${index}`,
@@ -364,14 +391,18 @@ test('50-60 overlapping trades keep stable, opaque Buy/Sell, lot and P/L rows in
         labelValueColor: resolveLiveChartPnlColor(pnl, background, '#2962FF'),
       };
     });
+
     harness.window.setPreviewTradeOverlayLines(lines);
     harness.flush();
+
     // Every trade gets one label, and each part (side, separator, value) has the right text,
     // color, background and layout.
     const labels = harness.chartHost.children[0].children.filter(
       (child) => child.className === 'rtx5-preview-trade-label',
     );
+
     assert.equal(labels.length, tradeCount);
+
     // Check each label part by part: value text and color, side text and color, separator color,
     // solid backgrounds, and the row layout.
     labels.forEach((label, index) => {
@@ -391,6 +422,7 @@ test('50-60 overlapping trades keep stable, opaque Buy/Sell, lot and P/L rows in
       assert.equal(label.style.justifyContent, 'flex-start');
       label.children.forEach((span) => assert.equal(span.style.height, '100%'));
     });
+
     // Change only the P/L text to a long value and check the side part element is the same one.
     const originalPrefix = labels[labels.length - 1].children[0];
     harness.window.setPreviewTradeOverlayLines(lines.map((line) => ({
@@ -398,6 +430,7 @@ test('50-60 overlapping trades keep stable, opaque Buy/Sell, lot and P/L rows in
       labelValueText: '+12345.678 USD',
       labelValueColor: resolveLiveChartPnlColor(12345.678, background, '#2962FF'),
     })));
+
     harness.flush();
     assert.equal(labels[labels.length - 1].children[0], originalPrefix);
     assert.equal(originalPrefix.textContent, lines[lines.length - 1].labelSideText);
@@ -413,6 +446,7 @@ test('native preview keeps trade overlays out of autoscaling price-line creation
     resolve(process.cwd(), 'src/features/chart/preview/LiveChartPreview.native.tsx'),
     'utf8',
   );
+
   const priceScaleSource = readFileSync(
     resolve(process.cwd(), 'src/features/chart/preview/liveChartPreviewPriceScaleScript.ts'),
     'utf8',
@@ -425,6 +459,7 @@ test('native preview keeps trade overlays out of autoscaling price-line creation
     source,
     /isPreviewTradeOverlayLine\(line\)[\s\S]*return;[\s\S]*series\.createPriceLine/,
   );
+
   assert.match(source, /LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT/);
   assert.match(priceScaleSource, /schedulePreviewTradeOverlayRefresh\(\)/);
 });

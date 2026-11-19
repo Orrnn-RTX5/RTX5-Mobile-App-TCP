@@ -38,6 +38,7 @@ const quote = (scopeKey: string, bid: number, receivedAt: number) => {
     receivedAt,
     feedTickAt: receivedAt - 5,
   });
+
   assert.ok(snapshot);
   return snapshot;
 };
@@ -54,12 +55,14 @@ test('same-bucket Bid atomically owns candle close while retaining both wick ext
     canonicalTail: tail,
     quote: quote(contextKey, 104, 1_785_000_010_000),
   });
+
   const second = accumulateChartBidTick(first, {
     contextKey,
     timeframe: 'M1',
     canonicalTail: tail,
     quote: quote(contextKey, 97, 1_785_000_020_000),
   });
+
   // Build the candle list that is sent to the chart WebView and check the forming candle. The
   // candle did not come from quotes alone, because a server candle existed.
   const projected = projectChartLiveTickCandles([tail], second, contextKey);
@@ -81,6 +84,7 @@ test('quote-only public traffic forms a candle without waiting for a candle fram
     canonicalTail: null,
     quote: quote(contextKey, 4397.35, 1_785_000_010_000),
   });
+
   // The list sent to the chart holds just this one candle, marked as built from quotes alone.
   const projected = projectChartLiveTickCandles([], state, contextKey);
 
@@ -107,6 +111,7 @@ test('a delayed canonical candle restores the real open without taking close awa
     canonicalTail: null,
     quote: quote(contextKey, 4397.35, 1_785_000_010_000),
   });
+
   // The late server candle for the same minute, with its own open, low and volume.
   const canonicalTail = {
     time: getBucketStart(1_785_000_010_000, 'M1')!,
@@ -116,6 +121,7 @@ test('a delayed canonical candle restores the real open without taking close awa
     close: 4396.95,
     volume: 12,
   };
+
   const projected = projectChartLiveTickCandles([canonicalTail], state, contextKey);
 
   // Open, low and volume come from the server; close and high stay at the bid (higher than the
@@ -137,6 +143,7 @@ test('minute rollover starts O=H=L=C at the first accepted Bid', () => {
     timeframe: 'M1',
     quote: quote(contextKey, 100, 1_785_000_059_000),
   });
+
   const next = accumulateChartBidTick(first, {
     contextKey,
     timeframe: 'M1',
@@ -166,6 +173,7 @@ test('all supported timeframes use the canonical bucket contract', () => {
       timeframe,
       quote: quote(contextKey, 123.45, receivedAt),
     });
+
     assert.equal(state?.candle.time, getBucketStart(receivedAt, timeframe));
     assert.equal(state?.candle.close, state?.bid);
   }
@@ -179,12 +187,14 @@ test('older ticks and other contexts cannot rewind or leak the current candle', 
     timeframe: 'M1',
     quote: quote(contextA, 200, 1_785_000_020_000),
   });
+
   // A tick that is older than the current one is ignored: the state stays exactly the same.
   const older = accumulateChartBidTick(current, {
     contextKey: contextA,
     timeframe: 'M1',
     quote: quote(contextA, 190, 1_785_000_010_000),
   });
+
   // A tick for another context starts a separate state, and the first context's candle is not used
   // when the chart asks for the second context.
   const contextB = 'future-broker-x:account-9:XAUUSD:M1';
@@ -204,6 +214,7 @@ test('older ticks and other contexts cannot rewind or leak the current candle', 
 // time only goes forward. When both ticks have it, it decides the order.
 test('monotonic receipt order survives a backward device wall-clock adjustment', () => {
   const contextKey = 'broker-a:account-1:XAUUSD:M1';
+
   // Helper: a quote with both the normal clock time and the forward-only time.
   const makeMonotonicQuote = (bid: number, receivedAt: number, receiptMonotonicAt: number) => {
     const snapshot = captureExactChartQuote(contextKey, {
@@ -212,14 +223,17 @@ test('monotonic receipt order survives a backward device wall-clock adjustment',
       receivedAt,
       receiptMonotonicAt,
     });
+
     assert.ok(snapshot);
     return snapshot;
   };
+
   const current = accumulateChartBidTick(null, {
     contextKey,
     timeframe: 'M1',
     quote: makeMonotonicQuote(100, 1_785_000_020_000, 20_000),
   });
+
   // The second tick has an earlier clock time (the clock went back) but a later forward-only time.
   // It is accepted as newer, so the price keeps moving.
   const afterClockRollback = accumulateChartBidTick(current, {
@@ -240,13 +254,16 @@ test('public direct monotonic ticks remain comparable after a wall-clock-only ca
     ask: 100.12,
     receivedAt: 1_785_000_010_000,
   });
+
   const direct = captureExactChartQuote(contextKey, {
     bid: 101,
     ask: 101.12,
     receivedAt: 1_785_000_010_001,
     receiptMonotonicAt: 12_345,
   });
+
   assert.ok(cached && direct);
+
   // Start from the cached quote, then apply the direct tick: the bid moves to 101 and the
   // forward-only time is stored for later ticks.
   const seeded = accumulateChartBidTick(null, {
@@ -254,6 +271,7 @@ test('public direct monotonic ticks remain comparable after a wall-clock-only ca
     timeframe: 'M1',
     quote: cached,
   });
+
   const advanced = accumulateChartBidTick(seeded, {
     contextKey,
     timeframe: 'M1',
@@ -277,13 +295,16 @@ test('canonical next bucket accepts a newer Bid whose feed clock trails rollover
     close: 100,
     volume: 1,
   };
+
   const snapshot = captureExactChartQuote(contextKey, {
     bid: 101,
     ask: 101.12,
     feedTickAt: 1_785_000_059_500,
     receivedAt: 1_785_000_060_500,
   });
+
   assert.ok(snapshot);
+
   // The candle keeps the server's time and open, and the close becomes the new bid.
   const state = accumulateChartBidTick(null, {
     contextKey,
@@ -302,6 +323,7 @@ test('canonical next bucket accepts a newer Bid whose feed clock trails rollover
 // the new minute.
 test('canonical next bucket accepts a newer Bid when server feed clock is 20s ahead of device wall clock at rollover', () => {
   const contextKey = 'broker-a:account-1:XAUUSD:M1';
+
   // State at the end of the previous minute, built from that minute's server candle and a bid.
   const prevState = accumulateChartBidTick(null, {
     contextKey,
@@ -322,6 +344,7 @@ test('canonical next bucket accepts a newer Bid when server feed clock is 20s ah
       receiptMonotonicAt: 1_000,
     })!,
   });
+
   // The server's candle for the new minute, and the next bid (feed time 20 s ahead of the phone).
   const rolledCanonicalTail = {
     time: 1_785_000_060,
@@ -331,6 +354,7 @@ test('canonical next bucket accepts a newer Bid when server feed clock is 20s ah
     close: 4778.27,
     volume: 2,
   };
+
   const nextQuote = captureExactChartQuote(contextKey, {
     bid: 4778.27,
     ask: 4778.66,
@@ -338,7 +362,9 @@ test('canonical next bucket accepts a newer Bid when server feed clock is 20s ah
     receivedAt: 1_785_000_044_000,
     receiptMonotonicAt: 6_000,
   });
+
   assert.ok(nextQuote);
+
   // The forming candle is the new minute with the server's open, and the new bid as high and
   // close.
   const nextState = accumulateChartBidTick(prevState, {

@@ -19,11 +19,14 @@ import type { DrawingToolCommandDefinition } from './types';
 export const redoDrawingToolAction: DrawingToolCommandDefinition = {
   // Name shown in the menus.
   actionLabel: 'Redo Drawing',
+
   // Greyed out only when the chart says there is nothing to redo. When the chart has not told us
   // yet, the row stays pressable.
   isDisabled: ({ canRedoDrawing }) => canRedoDrawing === false,
+
   // Key used to find the handler that runs when the row is pressed.
   key: 'redoDrawing',
+
   // Draws the redo arrow icon in the given color.
   renderIcon: (color) => <TvRedo color={color} />,
 };

@@ -35,6 +35,7 @@ export const buildJournalRequestKey = (
 ) => JSON.stringify([sessionScope, mode, type, filter.trim()]);
 
 export const JOURNAL_AUTO_REFRESH_MS = 15_000;
+
 // The retained Journal waits this long after it is built (or after an account
 // change) before its single hidden load, so it never competes with startup.
 export const JOURNAL_HIDDEN_PREWARM_DELAY_MS = 8_000;
@@ -56,6 +57,7 @@ export function useServerJournal({
 }: {
   /** The screen is visible; hidden screens make no requests. */
   active: boolean;
+
   /**
    * The only exception to the rule above: a hidden retained screen may make
    * ONE bounded load per account scope, so its first reveal already shows rows
@@ -92,12 +94,14 @@ export function useServerJournal({
     if (!active) {
       return undefined;
     }
+
     let disposed = false;
     let requestInFlight = false;
     if (cacheScopeRef.current !== sessionScope) {
       cacheRef.current.clear();
       cacheScopeRef.current = sessionScope;
     }
+
     const cached = isAuthenticated ? cacheRef.current.get(requestKey) : undefined;
     const canReuse = isAuthenticated && loadedScopeRef.current === sessionScope;
     let hasSuccessful = cached !== undefined || canReuse;
@@ -114,6 +118,7 @@ export function useServerJournal({
           isLoading: false,
         };
       }
+
       if (!canReuse) {
         // Never let another account's rows flash under this scope.
         return {
@@ -125,6 +130,7 @@ export function useServerJournal({
           isLoading: isAuthenticated,
         };
       }
+
       // Same scope: keep the current rows mounted during the reload.
       return { ...base, isLoading: false };
     });
@@ -142,6 +148,7 @@ export function useServerJournal({
         fetchError: null,
         errorRequestKey: null,
       }));
+
       try {
         const data = await getJournalLogs({ mode, type, filter }, { signal: controller.signal });
         if (disposed || controller.signal.aborted || sequence !== requestSequenceRef.current) return;
@@ -166,6 +173,7 @@ export function useServerJournal({
           requestInFlight = false;
           activeRequestRef.current = null;
         }
+
         if (!disposed && sequence === requestSequenceRef.current) {
           setState((previous) => ({ ...previous, isLoading: false, isRefreshing: false }));
         }
@@ -175,6 +183,7 @@ export function useServerJournal({
     loadRef.current = () => {
       void load();
     };
+
     let autoRefreshTimer: ReturnType<typeof setInterval> | undefined;
     const syncForeground = () => {
       if (isAuthenticated && interactionLifecycle.isForeground()) {
@@ -186,6 +195,7 @@ export function useServerJournal({
       } else {
         if (autoRefreshTimer !== undefined) clearInterval(autoRefreshTimer);
         autoRefreshTimer = undefined;
+
         // A background response must not parse or update a retained screen.
         requestSequenceRef.current += 1;
         activeRequestRef.current?.abort();
@@ -194,8 +204,10 @@ export function useServerJournal({
         setState((previous) => ({ ...previous, isLoading: false, isRefreshing: false }));
       }
     };
+
     const unsubscribeForeground = interactionLifecycle.register(syncForeground);
     syncForeground();
+
     return () => {
       // Leaving, hiding or re-keying aborts the in-flight request; a late
       // response is ignored by the sequence check.
@@ -215,9 +227,11 @@ export function useServerJournal({
     if (active || !prewarm || !isAuthenticated) {
       return undefined;
     }
+
     if (loadedScopeRef.current === sessionScope) {
       return undefined;
     }
+
     let disposed = false;
     const controller = new AbortController();
     const prewarmTimer = setTimeout(() => {
@@ -230,6 +244,7 @@ export function useServerJournal({
             cacheRef.current.clear();
             cacheScopeRef.current = sessionScope;
           }
+
           cacheRef.current.set(requestKey, data.logs);
           loadedScopeRef.current = sessionScope;
           setState((previous) => ({
@@ -244,10 +259,12 @@ export function useServerJournal({
             errorRequestKey: null,
           }));
         })
+
         // A failed speculative load stays silent: the next real visit loads
         // again and owns the error state the user sees.
         .catch(() => undefined);
     }, JOURNAL_HIDDEN_PREWARM_DELAY_MS);
+
     return () => {
       // A visit, an account change or unmount cancels the speculative load.
       disposed = true;
@@ -261,12 +278,14 @@ export function useServerJournal({
   }, []);
 
   const scopeHasLoaded = state.hasLoaded && state.loadedSessionScope === sessionScope;
+
   return {
     ...state,
     requestKey,
     scopeHasLoaded,
     responseMatchesRequest: state.loadedRequestKey === requestKey,
     scopeFetchError: state.errorRequestKey === requestKey ? state.fetchError : null,
+
     // Rows of another scope are never exposed, even for one render.
     serverLogs: scopeHasLoaded ? state.serverLogs : EMPTY_LOGS,
     manualRefresh,

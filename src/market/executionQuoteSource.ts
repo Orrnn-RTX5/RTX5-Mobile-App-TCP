@@ -18,8 +18,10 @@
 
 // Symbol normalizer used when looking up a quote in the fallback `useTradingState` store.
 import { normalizeSymbol } from '../domain/symbols';
+
 // Global trading Zustand store used as a fallback quote source when no live reader is registered.
 import { useTradingState } from '../state/tradingState';
+
 // Type describing the quote fields inspected by trade-execution integrity checks.
 import type { ExecutableQuoteInput } from './quoteIntegrity';
 
@@ -27,6 +29,7 @@ import type { ExecutableQuoteInput } from './quoteIntegrity';
 type ExecutionQuoteReader = (
   // Active broker/account cache namespace.
   namespace: string,
+
   // Requested instrument symbol.
   symbol: string,
 ) => ExecutableQuoteInput | undefined;
@@ -39,6 +42,7 @@ let liveReader: ExecutionQuoteReader | undefined;
 export function registerExecutionQuoteReader(reader: ExecutionQuoteReader): () => void {
   // Install the caller's synchronous quote reader function.
   liveReader = reader;
+
   // Return an unsubscribe callback that clears `liveReader` only if it is still set to `reader`.
   return () => {
     if (liveReader === reader) liveReader = undefined;
@@ -50,6 +54,7 @@ export function readExecutionQuote(namespace: string, symbol: string): Executabl
   // An installed live reader is authoritative, including unavailable results.
   // Falling back to a fresh-looking batched value would bypass invalidation.
   if (liveReader) return liveReader(namespace, symbol);
+
   // Fallback when no live reader is installed: look up the normalized symbol in `useTradingState`.
   return useTradingState.getState().quotes[normalizeSymbol(symbol)];
 }

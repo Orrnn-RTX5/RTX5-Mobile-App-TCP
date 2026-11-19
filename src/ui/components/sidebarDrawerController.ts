@@ -19,6 +19,7 @@
 
 // Callback signature registered by `SidebarDrawer` to reveal the drawer immediately on touch-down.
 type SidebarOpenHandler = () => void;
+
 // Union of route paths supported by the mounted tab navigator bridge.
 export type SidebarMountedTabPath =
   | '/quotes'
@@ -31,8 +32,10 @@ export type SidebarMountedTabPath =
   | '/user-guide'
   | '/help'
   | '/about';
+
 // Callback signature registered by the tab layout to switch directly to a mounted tab path.
 type SidebarTabNavigationHandler = (path: SidebarMountedTabPath) => void;
+
 // Global storage slot on `globalThis` so the registered tab navigation handler survives Fast Refresh.
 type SidebarControllerGlobal = typeof globalThis & {
   __rtx5SidebarTabNavigationHandler?: SidebarTabNavigationHandler;
@@ -40,8 +43,10 @@ type SidebarControllerGlobal = typeof globalThis & {
 
 // Stack of registered sidebar open handlers (the most recently mounted `SidebarDrawer` sits at the end).
 const sidebarOpenHandlers: SidebarOpenHandler[] = [];
+
 // Monotonically increasing generation counter used to cancel pending post-open callbacks if the drawer closes early.
 let sidebarOpenVisualGeneration = 0;
+
 // Typed reference to `globalThis` for storing the mounted tab navigation handler.
 const sidebarControllerGlobal = globalThis as SidebarControllerGlobal;
 
@@ -71,6 +76,7 @@ export function invalidateSidebarOpenVisualWork() {
 // Register the direct tab-switching handler provided by the mounted tab navigator layout.
 export function registerSidebarTabNavigationHandler(handler: SidebarTabNavigationHandler) {
   sidebarControllerGlobal.__rtx5SidebarTabNavigationHandler = handler;
+
   return () => {
     if (sidebarControllerGlobal.__rtx5SidebarTabNavigationHandler === handler) {
       delete sidebarControllerGlobal.__rtx5SidebarTabNavigationHandler;
@@ -84,7 +90,9 @@ export function navigateMountedSidebarTab(path: string) {
   if (!handler) {
     return false;
   }
+
   handler(path as SidebarMountedTabPath);
+
   return true;
 }
 
@@ -95,6 +103,7 @@ export function scheduleAfterSidebarOpenVisual(action: () => void) {
   let completed = false;
   let frameId: number | undefined;
   let paintTimer: ReturnType<typeof setTimeout> | undefined;
+
   // Execute `action` at most once, and only if the open generation is still current.
   const run = () => {
     if (completed) return;
@@ -104,6 +113,7 @@ export function scheduleAfterSidebarOpenVisual(action: () => void) {
     if (paintTimer !== undefined) clearTimeout(paintTimer);
     if (generation === sidebarOpenVisualGeneration) action();
   };
+
   // Yield the touch turn and the pre-paint rAF callback. No fixed animation
   // delay: the retained drawer is already visible at its final position.
   const fallbackTimer = setTimeout(run, 80);
@@ -114,6 +124,7 @@ export function scheduleAfterSidebarOpenVisual(action: () => void) {
   } else {
     paintTimer = setTimeout(run, 0);
   }
+
   // Return a cancellation function that clears all pending timers/frames.
   return () => {
     completed = true;

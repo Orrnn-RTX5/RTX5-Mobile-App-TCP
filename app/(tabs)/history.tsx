@@ -15,6 +15,7 @@
 
 // Import `memo` from React to prevent unnecessary re-renders coming from the parent tab navigator.
 import { memo } from 'react';
+
 // Import the main HistoryScreen component that displays closed trades, orders, and profit/loss history.
 import { HistoryScreen } from '../../src/features/history/HistoryScreen';
 

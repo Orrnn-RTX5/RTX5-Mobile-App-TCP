@@ -28,6 +28,7 @@ import {
 test('a later refresh for the same owner and account makes the first stale', () => {
   // Create a fresh refresh-order tracker instance.
   const order = createAccountEnvironmentRefreshOrder();
+
   // Issue two consecutive tokens for the same session owner and broker account key.
   const first = order.begin('session:1', 'broker-a:200082');
   const second = order.begin('session:1', 'broker-a:200082');
@@ -35,6 +36,7 @@ test('a later refresh for the same owner and account makes the first stale', () 
   // The first token is now superseded (`false`), while the second token is current (`true`).
   assert.equal(order.isCurrent(first, 'session:1', 'broker-a:200082'), false);
   assert.equal(order.isCurrent(second, 'session:1', 'broker-a:200082'), true);
+
   // The second token's generation counter is strictly greater than the first's.
   assert.ok(second.generation > first.generation);
 });
@@ -43,6 +45,7 @@ test('a later refresh for the same owner and account makes the first stale', () 
 test('an owner switch invalidates prior work', () => {
   // Create a fresh tracker instance.
   const order = createAccountEnvironmentRefreshOrder();
+
   // Issue a token for `session:a` followed by a token for `session:b`.
   const ownerA = order.begin('session:a', 'broker-a:200082');
   const ownerB = order.begin('session:b', 'broker-b:200082');
@@ -56,10 +59,13 @@ test('an owner switch invalidates prior work', () => {
 test('switching back to an owner cannot revive its old token', () => {
   // Create a fresh tracker instance.
   const order = createAccountEnvironmentRefreshOrder();
+
   // Issue first token for owner A.
   const firstA = order.begin('session:a', 'broker-a:200082');
+
   // Interleave a refresh for owner B.
   order.begin('session:b', 'broker-b:200082');
+
   // Issue a new token for owner A.
   const secondA = order.begin('session:a', 'broker-a:200082');
 
@@ -73,6 +79,7 @@ test('switching back to an owner cannot revive its old token', () => {
 test('repeated login numbers at different brokers remain independently scoped', () => {
   // Create a fresh tracker instance.
   const order = createAccountEnvironmentRefreshOrder();
+
   // Start refreshes for login `200082` on `broker-a` and then on `broker-b`.
   const firstBroker = order.begin('broker:a:credential:1', 'broker-a:200082');
   const secondBroker = order.begin('broker:b:credential:1', 'broker-b:200082');
@@ -82,11 +89,13 @@ test('repeated login numbers at different brokers remain independently scoped', 
     order.isCurrent(firstBroker, 'broker:a:credential:1', 'broker-a:200082'),
     false,
   );
+
   // Broker B's token is current for Broker B's owner and account key.
   assert.equal(
     order.isCurrent(secondBroker, 'broker:b:credential:1', 'broker-b:200082'),
     true,
   );
+
   // Broker B's token is rejected if checked against Broker A's account key.
   assert.equal(
     order.isCurrent(secondBroker, 'broker:b:credential:1', 'broker-a:200082'),
@@ -99,6 +108,7 @@ test('a token from another refresh-order instance is never accepted', () => {
   // Create two independent tracker instances.
   const firstOrder = createAccountEnvironmentRefreshOrder();
   const secondOrder = createAccountEnvironmentRefreshOrder();
+
   // Issue a token from `firstOrder` and another with identical keys from `secondOrder`.
   const foreignToken = firstOrder.begin('session:a', 'broker-a:200082');
 
@@ -122,6 +132,7 @@ test('readRawAccountLogin follows root, account, then data alias priority', () =
     }),
     'root-camel',
   );
+
   // When root has no login, `account` wins over `data`.
   assert.equal(
     readRawAccountLogin({
@@ -130,6 +141,7 @@ test('readRawAccountLogin follows root, account, then data alias priority', () =
     }),
     'account-snake',
   );
+
   // When only `data` has a login, `data` is used.
   assert.equal(
     readRawAccountLogin({ data: { accountLogin: 'data-camel' } }),
@@ -163,11 +175,13 @@ test('readRawAccountLogin skips invalid and blank aliases', () => {
     }),
     'exact-account',
   );
+
   // `NaN` at root is skipped in favor of `data.login`.
   assert.equal(
     readRawAccountLogin({ login: Number.NaN, data: { login: 'data-login' } }),
     'data-login',
   );
+
   // Null, top-level arrays, and booleans return `''`.
   assert.equal(readRawAccountLogin(null), '');
   assert.equal(readRawAccountLogin([{ login: 'array-login' }]), '');
@@ -179,9 +193,11 @@ test('readRawAccountLogin skips invalid and blank aliases', () => {
       throw new Error('malformed identity');
     },
   });
+
   // Create a revoked Proxy that throws on any trap inspection.
   const revoked = Proxy.revocable({}, {});
   revoked.revoke();
+
   // Verify neither throwing getters nor revoked proxies cause `readRawAccountLogin` to throw.
   assert.doesNotThrow(() => readRawAccountLogin(throwing));
   assert.doesNotThrow(() => readRawAccountLogin(revoked.proxy));

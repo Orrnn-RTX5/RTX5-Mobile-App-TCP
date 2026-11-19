@@ -98,6 +98,7 @@ test('closed-position fallback produces exact buy-entry and sell-exit arrows plu
       },
     ],
   );
+
   // One connector from the entry point to the exit point, in the buy color (the trade's side).
   assert.deepEqual(overlay.tradeHistorySegments.map((segment) => ({
     fromTime: segment.fromTime,

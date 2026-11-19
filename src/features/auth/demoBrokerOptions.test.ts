@@ -17,6 +17,7 @@ test('dropdown membership and names come only from the primary response, includi
   assert.deepEqual(options.map(option => [option.brokerId, option.name]), [
     ['future-broker', 'New Backend Broker'], ['other-broker', 'Another Backend Broker'],
   ]);
+
   assert.ok(options.every(option => option.server));
   assert.deepEqual(getDemoBrokerOptions(undefined), []);
   assert.deepEqual(getDemoBrokerOptions({ ...directory, reportedBrokers: [], primarySelectableServers: [] }), []);
@@ -37,6 +38,7 @@ test('display identities contain no routing values and omit disabled, malformed 
     { ...row('disabled', 'Disabled'), enabled: false }, { ...row('inactive', 'Inactive'), active: false },
     { broker_id: 'missing-name' }, { broker_name: 'missing-id' }, null,
   ]);
+
   assert.deepEqual(identities, [{ kind: 'identity_only', id: '1', brokerId: 'Exact-ID', brokerName: 'Backend Name' }]);
   assert.ok(Object.isFrozen(identities));
   assert.ok(Object.isFrozen(identities[0]));

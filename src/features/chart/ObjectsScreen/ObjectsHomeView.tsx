@@ -23,6 +23,7 @@
 // =============================================================================
 
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
+
 // Icons, React Native parts, tool icons, drawing types and helpers, row components and styles.
 /**
  * The Objects page as it first appears: its header and the Actions, Controls
@@ -82,8 +83,10 @@ export function buildObjectsDisplayDrawings(
   if (chartDrawings.length > 0) {
     return chartDrawings.map((drawing) => {
       const meta = DRAWING_TOOL_META[drawing.kind];
+
       // Text drawings also show their text after the description.
       const extraText = (drawing.kind === 'text' || drawing.kind === 'textLevel') && drawing.text ? ` | ${drawing.text}` : '';
+
       return {
         id: drawing.id,
         label: drawing.label,
@@ -125,6 +128,7 @@ export function ObjectsScreenHeader({
 }: {
   title: string;
   subtitle: string;
+
   /** 'add' opens the Add object sheet; 'done' closes the open editor. */
   action: 'add' | 'done';
   topInset: number;
@@ -147,10 +151,12 @@ export function ObjectsScreenHeader({
         >
           <Ionicons name="arrow-back" size={24} color={isDark ? '#F8FAFC' : '#0F172A'} />
         </Pressable>
+
         {/* Page title on one line. */}
         <Text style={styles.headerTitle} numberOfLines={1}>
           {title}
         </Text>
+
         {/* Action button (+ or check mark), also reacting on first touch with no delay. */}
         <Pressable
           onPress={onAction}
@@ -163,6 +169,7 @@ export function ObjectsScreenHeader({
           <Ionicons name={action === 'done' ? 'checkmark' : 'add'} size={24} color="#3B82F6" />
         </Pressable>
       </View>
+
       {/* Subtitle under the title, for example "XAUUSD chart objects". */}
       <Text style={styles.headerSubtitle} numberOfLines={1}>
         {subtitle}
@@ -216,6 +223,7 @@ export function ObjectsHomeSections({
           styles={styles}
           isDark={isDark}
         />
+
         {/* "Add text": starts the text tool on the chart. */}
         <ActionRow
           label={t('Add text')}
@@ -227,6 +235,7 @@ export function ObjectsHomeSections({
           styles={styles}
           isDark={isDark}
         />
+
         {/* "Add text level": starts the text price level tool. */}
         <ActionRow
           label={t('Add text level')}
@@ -252,6 +261,7 @@ export function ObjectsHomeSections({
           isDark={isDark}
         />
         <View style={styles.panelDivider} />
+
         {/* "Hidden all": when on, no drawing is shown on the chart. */}
         <ToggleRow
           label={t('Hidden all')}
@@ -286,6 +296,7 @@ export function ObjectsHomeSections({
             const meta = drawing.kind ? DRAWING_TOOL_META[drawing.kind] : null;
             const Icon = meta?.Icon ?? TvTrendLine;
             const accent = meta?.accent ?? '#64748B';
+
             return (
               <React.Fragment key={drawing.id}>
                 {/* Tapping a row opens the actions for that drawing. */}
@@ -303,6 +314,7 @@ export function ObjectsHomeSections({
                       <Text style={styles.rowSubtitle} numberOfLines={1}>{drawing.description}</Text>
                     </View>
                   </View>
+
                   {/* Right side: "Hidden" and "Locked" pills when they apply. */}
                   <View style={styles.objectRowRight}>
                     {drawing.hidden ? (
@@ -315,6 +327,7 @@ export function ObjectsHomeSections({
                         <Text style={styles.lockedPillText}>{t('Locked')}</Text>
                       </View>
                     ) : null}
+
                     {/* State icon: a lock when locked, a crossed eye when hidden, otherwise an open
                         eye. */}
                     <Ionicons
@@ -322,10 +335,12 @@ export function ObjectsHomeSections({
                       size={18}
                       color={isDark ? '#64748B' : '#94A3B8'}
                     />
+
                     {/* Arrow on the right. */}
                     <Ionicons name="chevron-forward" size={18} color={isDark ? '#475569' : '#94A3B8'} />
                   </View>
                 </Pressable>
+
                 {/* A thin divider between rows (not after the last one). */}
                 {index < displayDrawings.length - 1 ? <View style={styles.panelDivider} /> : null}
               </React.Fragment>

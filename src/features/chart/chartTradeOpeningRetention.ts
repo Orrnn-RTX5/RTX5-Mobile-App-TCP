@@ -39,6 +39,7 @@ const buildOpeningKey = (position: ChartTradeHistoryOpenPosition): string => {
   // Best case: the trade has a ticket number (its ID on the server).
   const ticket = String(position.id ?? position.ticket ?? '').trim();
   if (ticket) return `ticket:${ticket}`;
+
   // No ticket: use symbol, side, open time and open price together as the name.
   return [
     'location',
@@ -84,6 +85,7 @@ export const retainChartTradeOpenings = (
     state.openings.clear();
     return [];
   }
+
   // The user switched account or broker: start a fresh memory for the new session.
   if (state.scopeKey !== scopeKey) {
     state.scopeKey = scopeKey;
@@ -93,6 +95,7 @@ export const retainChartTradeOpenings = (
   // Save or refresh each open position.
   currentPositions.forEach((position) => {
     const key = buildOpeningKey(position);
+
     // Refresh insertion order so the bounded map evicts the oldest observed
     // trade rather than a currently-active one.
     state.openings.delete(key);
@@ -104,10 +107,12 @@ export const retainChartTradeOpenings = (
   const limit = Math.max(1, Math.floor(maxEntries));
   while (state.openings.size > limit) {
     const oldestKey = state.openings.keys().next().value;
+
     // Safety stop if the map is somehow empty.
     if (typeof oldestKey !== 'string') break;
     state.openings.delete(oldestKey);
   }
+
   // Return all remembered openings as a list.
   return [...state.openings.values()];
 };

@@ -37,6 +37,7 @@ import {
   processTick,
   type TickProcessorBridge,
 } from '../../src/api/ws/quotesSocket/tickProcessor';
+
 // The candle engine, the shared engine object of the app, and the wait time
 // of the engine before it applies the prices it collected.
 import {
@@ -45,14 +46,17 @@ import {
   liveCandleStream,
   type StreamEntry,
 } from '../../src/domain/candles/stream/liveCandleStream';
+
 // Builds the name under which the engine stores one symbol and timeframe.
 import { createCandleStreamKey } from '../../src/domain/candles/core/timeframeUtils';
+
 // The small helper of the chart screen that draws the forming candle.
 import {
   accumulateChartBidTick,
   projectChartLiveTickCandles,
   type ChartLiveTickAccumulator,
 } from '../../src/features/chart/chartLiveTickAccumulator';
+
 // Test helpers: one history candle, and a UTC time in seconds.
 import { makeTrustedHistoryCandle, secondsUtc } from '../support/candleTestUtils';
 
@@ -62,12 +66,14 @@ import { makeTrustedHistoryCandle, secondsUtc } from '../support/candleTestUtils
 
 // One minute, in seconds.
 const MINUTE = 60;
+
 // The last three finished minutes that the history from the server holds.
 const HISTORY_TIMES = [
   secondsUtc(2026, 10, 13, 8, 17, 0),
   secondsUtc(2026, 10, 13, 8, 18, 0),
   secondsUtc(2026, 10, 13, 8, 19, 0),
 ];
+
 // The three minutes in which live prices arrive. They follow the history.
 const LIVE_MINUTE_1 = HISTORY_TIMES[2] + MINUTE;
 const LIVE_MINUTE_2 = LIVE_MINUTE_1 + MINUTE;
@@ -105,6 +111,7 @@ const createBridge = (): TickProcessorBridge => ({
   pendingUpdates: new Map(),
   emitTick: () => {},
   emitSymbolTick: () => {},
+
   // No screen reads the price store in this test.
   shouldStageQuoteUpdate: () => false,
   logCandleFeed: () => {},
@@ -123,10 +130,12 @@ const createOpenChartEngine = () => {
     timeframe: 'M1',
     streamKey: key,
     requestId: 1,
+
     // Three finished candles from the server.
     historyCandles: HISTORY_TIMES.map((time) =>
       makeTrustedHistoryCandle(time, { open: 4399, high: 4399.6, low: 4398.7, close: 4399.4 })),
     liveCandleMap: new Map(),
+
     // The newest finished history candle.
     historyLastTime: HISTORY_TIMES[2],
     lastLiveEdgeGapRefreshBoundary: null,
@@ -135,6 +144,7 @@ const createOpenChartEngine = () => {
     candles: [],
     listeners: new Set(),
     consumers: 1,
+
     // The history is loaded: nothing is waiting.
     loading: false,
     historyLoading: false,
@@ -153,9 +163,12 @@ const createOpenChartEngine = () => {
     historyRetryAttempt: 0,
     seededFromCache: false,
   } as unknown as StreamEntry;
+
   manager.entries.set(key, entry);
+
   // Publish the history, as the engine does after a history load.
   manager.commit(entry);
+
   return manager;
 };
 
@@ -169,6 +182,7 @@ const withLiveChart = async (
   run: (tools: {
     manager: LiveCandleStreamManager;
     bridge: TickProcessorBridge;
+
     // Sends one live price for gold at the given time (seconds).
     sendPrice: (timeSeconds: number, bid: number) => void;
   }) => Promise<void>,
@@ -185,6 +199,7 @@ const withLiveChart = async (
 
   const manager = createOpenChartEngine();
   const bridge = createBridge();
+
   // The price step talks to the shared engine object. Send those two calls to
   // our own engine, so the test sees what a real open chart would hold.
   (liveCandleStream as any).extendActiveCandlesFromQuoteTick =
@@ -198,6 +213,7 @@ const withLiveChart = async (
       sendPrice: (timeSeconds, bid) => {
         // Move the fake clock to the time of the price.
         Date.now = () => timeSeconds * 1000;
+
         // One price message, with the fields the feed really sends.
         processTick(bridge, {
           symbol: 'XAUUSD',
@@ -253,12 +269,14 @@ for (const mode of ['quote', 'server'] as const) {
       await waitForEngineFlush();
 
       const candles = manager.getCandles('XAUUSD', 'M1');
+
       // The three history candles, then one candle for each live minute.
       assert.deepEqual(
         candles.map((candle) => candle.time),
         [...HISTORY_TIMES, LIVE_MINUTE_1, LIVE_MINUTE_2, LIVE_MINUTE_3],
         'the candles of the two finished minutes must still be in the list',
       );
+
       // The finished candles keep the exact prices they had while forming.
       assert.deepEqual(toOhlc(candles.slice(-3)), [
         { time: LIVE_MINUTE_1, open: 4400.1, high: 4400.9, low: 4399.8, close: 4400.25 },
@@ -293,6 +311,7 @@ test('the chart list keeps the finished candle at the minute change (server cand
         },
       });
     };
+
     // What the chart would draw right now.
     const readChartTimes = () =>
       projectChartLiveTickCandles(manager.getCandles('XAUUSD', 'M1'), accumulator, contextKey)
@@ -348,6 +367,7 @@ test('a server candle and price-built candles share one list (server candle mode
       volume: 9,
       closed: false,
     });
+
     assert.equal(routed, true, 'the server candle is handed to the candle engine');
     await waitForEngineFlush();
 

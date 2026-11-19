@@ -54,6 +54,7 @@ export const APP_DISPLAY_VERSION = APP_DISPLAY_VERSION_OVERRIDE || '1.1.64';
 export function resolveAppDisplayVersion(fallbackVersion?: string | null): string {
   // Take our own version number and remove spaces at both ends.
   const displayVersion = APP_DISPLAY_VERSION.trim();
+
   // A non-empty text counts as "true", so if we have a version, return it.
   if (displayVersion) {
     return displayVersion;

@@ -26,6 +26,7 @@ function deferred<T = void>() {
   let resolve!: (value: T) => void;
   let reject!: (error: unknown) => void;
   const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+
   return { promise, resolve, reject };
 }
 
@@ -39,13 +40,17 @@ test('secure writes start together and activation waits only for both authority 
     writeCredentials: () => { started.push('credentials'); return credentials.promise; },
     writeManifest: () => { started.push('manifest'); return manifest.promise; },
   }).then(value => { complete = true; return value; });
+
   await Promise.resolve();
+
   // Both writers have started in parallel.
   assert.deepEqual(started, ['credentials', 'manifest']);
+
   // Resolving `credentials` alone does not complete `commit` while `manifest` is still pending.
   credentials.resolve('secure-credentials');
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(complete, false, 'both credential bundle and routing manifest must be durable');
+
   // Resolving `manifest` completes `commit` and returns `'secure-credentials'`.
   manifest.resolve();
   assert.equal(await commit, 'secure-credentials');
@@ -60,10 +65,12 @@ test('a failed write cannot trigger rollback while another secure writer is stil
     writeCredentials: () => credentials.promise,
     writeManifest: () => manifest.promise,
   }).catch(reason => { rolledBack = true; assert.equal(reason, error); });
+
   // Reject `credentials` while `manifest` is still pending.
   credentials.reject(error);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(rolledBack, false);
+
   // Once `manifest` resolves, `commit` rejects with `error`.
   manifest.resolve();
   await commit;
@@ -79,6 +86,7 @@ test('synchronous native-call failures still wait for the remaining tasks', asyn
     writeCredentials: () => { throw error; },
     writeManifest: () => manifest.promise,
   }).catch(reason => { settled = true; assert.equal(reason, error); });
+
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(settled, false);
   manifest.resolve(); await commit;

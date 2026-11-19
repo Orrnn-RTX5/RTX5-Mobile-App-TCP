@@ -21,6 +21,7 @@
 
 // The app's fast-reacting button.
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
+
 /**
  * Chart Feature UI: PriceAlertsScreen
  *
@@ -126,11 +127,14 @@ export function PriceAlertsScreen({
   const T = useTheme();
   const isDark = useIsDarkTheme();
   const insets = useSafeAreaInsets();
+
   // useMemo = remembers a calculated value and only recalculates when the listed inputs change.
   // Here: the styles, rebuilt only when the theme changes.
   const styles = useMemo(() => makePriceAlertsStyles(T, isDark), [T, isDark]);
+
   // Is this screen visible? Hosted mode uses the host's flag instead (see the note below).
   const navigationFocused = useIsFocused();
+
   // Host instances mount outside any navigator screen, where useIsFocused()
   // is always true — hostedActive is the only truthful signal for them.
   const isScreenFocused = hosted ? hostedActive : navigationFocused;
@@ -142,6 +146,7 @@ export function PriceAlertsScreen({
   const routePrefillPrice = useMemo(() => normalizeRoutePrice(routeParams.price), [routeParams.price]);
   const routePrefillCondition = useMemo(() => normalizeRouteCondition(routeParams.condition), [routeParams.condition]);
   const routePrefillMessage = useMemo(() => normalizeRouteMessage(routeParams.message), [routeParams.message]);
+
   // One text made of all address values. When it changes, new values were passed and the form is
   // filled again.
   const routePrefillKey = useMemo(
@@ -169,14 +174,17 @@ export function PriceAlertsScreen({
   const { data: alerts = [], isLoading, isError, refetch, isRefetching } = useAlertsQuery({
     enabled: isScreenFocused,
   });
+
   // The function that deletes an alert on the server.
   const { mutate: deleteAlert } = useDeleteAlertMutation();
+
   // useState = a value the screen remembers; changing it redraws the screen. Here: is a
   // pull-to-refresh running?
   // The pull spinner follows the user's own pull only. Tying it to
   // isRefetching dropped it over the list on every open with a cached list
   // (the mount refetch) and again on each 30s poll.
   const [isPullRefreshing, setIsPullRefreshing] = useState(false);
+
   // useCallback = keeps the same function between redraws. User pulled down: show the spinner and
   // reload the list; hide the spinner when done.
   const handlePullRefresh = useCallback(() => {
@@ -191,13 +199,16 @@ export function PriceAlertsScreen({
   const [condition, setCondition] = useState<AlertCondition>(routePrefillCondition ?? 'above');
   const [price, setPrice] = useState(routePrefillPrice);
   const [message, setMessage] = useState(routePrefillMessage);
+
   // Error texts for the form and for deleting, and which address values were already used.
   const [formError, setFormError] = useState('');
   const [deleteError, setDeleteError] = useState('');
   const [appliedRoutePrefillKey, setAppliedRoutePrefillKey] = useState(routePrefillKey);
+
   // useRef = a box that keeps a value between redraws without causing a redraw. Here: "a create
   // request is running", checked at once so a fast double tap cannot create two alerts.
   const createAlertInFlightRef = React.useRef(false);
+
   // Alerts being deleted right now: the ref is checked at once, the state copy greys out their
   // rows.
   const deletingAlertIdsRef = React.useRef<Set<number>>(new Set());
@@ -218,12 +229,15 @@ export function PriceAlertsScreen({
     if (routePrefillSymbol) {
       setSymbol(routePrefillSymbol);
     }
+
     if (routePrefillCondition) {
       setCondition(routePrefillCondition);
     }
+
     if (routePrefillPrice) {
       setPrice(routePrefillPrice);
     }
+
     setMessage(routePrefillMessage);
     setFormError('');
     setAppliedRoutePrefillKey(routePrefillKey);
@@ -249,11 +263,13 @@ export function PriceAlertsScreen({
 
     // No symbol: show an error.
     if (!trimmedSymbol) { setFormError('Symbol is required'); return; }
+
     // Not a valid price above 0: show an error.
     if (parsedPrice === undefined) {
       setFormError('Enter a valid price greater than 0');
       return;
     }
+
     // Form is valid: clear the error and mark the request as running.
     setFormError('');
     createAlertInFlightRef.current = true;
@@ -273,10 +289,12 @@ export function PriceAlertsScreen({
           setPrice('');
           setMessage('');
         },
+
         // Failed: show an error under the form.
         onError: () => {
           setFormError('Failed to create alert. Please try again.');
         },
+
         // Done either way: allow the next create.
         onSettled: () => {
           createAlertInFlightRef.current = false;
@@ -305,6 +323,7 @@ export function PriceAlertsScreen({
       onError: () => {
         setDeleteError('Failed to delete alert. Please try again.');
       },
+
       // Done either way: remove the "deleting" mark.
       onSettled: () => {
         const next = new Set(deletingAlertIdsRef.current);
@@ -336,9 +355,11 @@ export function PriceAlertsScreen({
 
       {/* Top bar: back arrow, centered title, and an empty box on the right to keep the title
           centered. */}
+
       {/* ── Header ── */}
       <View style={[styles.header, { backgroundColor: screenBg }]}>
         <Pressable
+
           // Back: in hosted mode the host closes the screen. Otherwise go back (to chart settings
           // when there is no previous screen).
           onPress={() => {
@@ -346,8 +367,10 @@ export function PriceAlertsScreen({
               onHostedBack();
               return;
             }
+
             safeRouterBack(router, '/chart/settings');
           }}
+
           // React as soon as the finger touches, with no delay.
           activateOnPressIn
           activateOnTouchStart
@@ -394,6 +417,7 @@ export function PriceAlertsScreen({
             <Ionicons name="add-circle-outline" size={14} color={sectionIconColor} />
             <Text style={styles.sectionTitle}>{t('NEW ALERT')}</Text>
           </View>
+
           {/* The form card. */}
           <View style={styles.card}>
             {/* Symbol field: typed letters become capitals. */}
@@ -414,6 +438,7 @@ export function PriceAlertsScreen({
 
             {/* Condition: two buttons, Above and Below. The chosen one is filled (buy color for
                 Above, sell color for Below) with white text. */}
+
             {/* Condition toggle */}
             <View style={styles.fieldRow}>
               <Text style={[styles.fieldLabel, { color: T.textMuted }]}>{t('Condition')}</Text>
@@ -429,6 +454,7 @@ export function PriceAlertsScreen({
                         borderColor: c === 'above' ? T.trading.buy.primary : T.trading.sell.primary,
                       },
                     ]}
+
                     // Tapping a button chooses that condition.
                     onPress={() => setCondition(c)}
                   >
@@ -486,6 +512,7 @@ export function PriceAlertsScreen({
 
             {/* "Set Alert" button. While the alert is being created it is faded, disabled and shows
                 a spinner. */}
+
             {/* Submit */}
             <Pressable
               style={[styles.createBtn, { backgroundColor: T.accent }, isCreating && { opacity: 0.6 }]}
@@ -518,6 +545,7 @@ export function PriceAlertsScreen({
                   <Text style={[styles.emptySubText, { color: T.down }]}>
                     {t('Unable to load alerts. Please try again.')}
                   </Text>
+
                   {/* Retry button: loads the list again (disabled while a reload is running). */}
                   <Pressable onPress={() => { void refetch(); }} disabled={isRefetching}
                     accessibilityRole="button" style={[styles.createBtn, { backgroundColor: T.accent }]}>
@@ -525,6 +553,7 @@ export function PriceAlertsScreen({
                   </Pressable>
                 </>
               )}
+
               {/* The delete error text, when a delete failed. */}
               {!!deleteError && (
                 <Text style={[styles.emptySubText, { color: T.down }]}>{t(deleteError)}</Text>
@@ -535,6 +564,7 @@ export function PriceAlertsScreen({
           {/* First load: a small spinner. */}
           {isLoading ? (
             <ActivityIndicator size="small" color={T.accent} style={{ marginTop: 24 }} />
+
           // No alerts (and no load error): an empty-state message telling the user to create one
           // above.
           ) : sorted.length === 0 ? (
@@ -545,6 +575,7 @@ export function PriceAlertsScreen({
                 {t('Create an alert above to get notified when a price level is reached')}
               </Text>
             </View>
+
           // The list of alerts, one row each, with a thin line between rows.
           ) : (
             <View style={styles.card}>

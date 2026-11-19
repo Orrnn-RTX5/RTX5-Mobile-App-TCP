@@ -28,14 +28,19 @@ export type ChartQuoteSessionPhase = 'open' | 'closed' | 'unknown';
 export type ChartMarketSessionPolicy = Readonly<{
   // Whether live quotes for the chart are open, closed, or unknown.
   quotePhase: ChartQuoteSessionPhase;
+
   // Whether order execution (`trade_open`) is open (`true`), closed (`false`), or unknown (`null`).
   tradeOpen: boolean | null;
+
   // Session opening timestamp (positive finite number) or `null` if not provided.
   sessionOpen: number | null;
+
   // Session closing timestamp (positive finite number) or `null` if not provided.
   sessionClose: number | null;
+
   // Backend server timestamp (positive finite number) or `null` if not provided.
   serverTime: number | null;
+
   // Diagnostic code explaining which field determined `quotePhase`.
   reason:
     | 'quote_open'
@@ -66,10 +71,13 @@ export const resolveChartMarketSessionPolicy = (
 ): ChartMarketSessionPolicy => {
   // Default to `'unknown'` so missing or ambiguous status fails open.
   let quotePhase: ChartQuoteSessionPhase = 'unknown';
+
   // Default reason when no authoritative open/close evidence is present.
   let reason: ChartMarketSessionPolicy['reason'] = 'insufficient_backend_evidence';
+
   // Extract a valid positive `session_close` timestamp if present.
   const sessionClose = finiteTimestampOrNull(status?.session_close);
+
   // Detect the backend's synthetic `"instrument unavailable"` fallback payload (which has no `session_close`).
   const isInstrumentUnavailableFallback =
     typeof status?.message === 'string' &&
@@ -80,14 +88,17 @@ export const resolveChartMarketSessionPolicy = (
   if (status?.quote_open === true) {
     quotePhase = 'open';
     reason = 'quote_open';
+
   // Priority 2: Explicit `quote_open === false` (unless it is an unverified "instrument unavailable" fallback) confirms quotes are closed.
   } else if (status?.quote_open === false && !isInstrumentUnavailableFallback) {
     quotePhase = 'closed';
     reason = 'quote_closed';
+
   // Priority 3: Fallback to `status === 'open'` when `quote_open` is not a boolean.
   } else if (status?.status === 'open') {
     quotePhase = 'open';
     reason = 'status_open';
+
   // Priority 4: Fallback to `status === 'closed'` (when not an "instrument unavailable" fallback).
   } else if (status?.status === 'closed' && !isInstrumentUnavailableFallback) {
     quotePhase = 'closed';
@@ -97,13 +108,17 @@ export const resolveChartMarketSessionPolicy = (
   // Return the normalized session policy object.
   return {
     quotePhase,
+
     // Keep `trade_open` only if it is an explicit boolean; otherwise `null`.
     tradeOpen:
       typeof status?.trade_open === 'boolean' ? status.trade_open : null,
+
     // Normalize `session_open` to a positive finite number or `null`.
     sessionOpen: finiteTimestampOrNull(status?.session_open),
+
     // Normalized `session_close` timestamp or `null`.
     sessionClose,
+
     // Normalize `server_time` to a positive finite number or `null`.
     serverTime: finiteTimestampOrNull(status?.server_time),
     reason,

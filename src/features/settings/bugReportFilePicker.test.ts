@@ -11,8 +11,10 @@ test('file picker launches in the tap call stack and returns selected files unch
     assert.equal(options.multiple, true);
     assert.equal(options.base64, false);
     assert.ok(Array.isArray(options.type) && options.type.includes('text/plain'));
+
     return Promise.resolve(selected);
   } }));
+
   assert.equal(launched, true, 'Launching after an await would lose browser user activation');
   assert.equal(await pending, selected);
 });
@@ -28,6 +30,7 @@ test('missing native picker and legacy fallback explain the required installed-a
     assert.match(bugReportFilePickerErrorMessage(error), /updated installed app/);
     assert.match(bugReportFilePickerErrorMessage(error), /without attachments/);
   }
+
   const nativeError = new Error('This feature needs a newer installed app.');
   await assert.rejects(pickBugReportFiles(() => ({ getDocumentAsync: async () => { throw nativeError; } })), (actual) => actual === nativeError);
 });

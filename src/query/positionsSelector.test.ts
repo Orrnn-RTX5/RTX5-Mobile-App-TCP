@@ -30,11 +30,14 @@ test('position query retains its selected rows on unrelated renders and remaps c
         useActiveBrokerQuerySession: () => ({ cacheNamespace: 'session-a' }),
         getSessionQueryCacheNamespace: () => 'session-a',
       };
+
       throw new Error(`Unexpected dependency: ${name}`);
     },
   });
+
   const queryClient = new QueryClient();
   const firstOptions = exports.usePositionsQuery(10001, { enabled: false });
+
   // Count how many times `row.ticket` is accessed by `mapPositionToItem`.
   let mappedRows = 0;
   const row = {
@@ -42,6 +45,7 @@ test('position query retains its selected rows on unrelated renders and remaps c
     symbol: 'EURUSD.pro', side: 'buy', volume: 1, price_open: 1, price_current: 2,
     profit: 10, swap: -1, commission: -2, time_create: 1_700_000_000, price_sl: 0, price_tp: 0,
   };
+
   queryClient.setQueryData(firstOptions.queryKey, [row]);
   const observer = new QueryObserver(queryClient, firstOptions);
   try {
@@ -49,12 +53,15 @@ test('position query retains its selected rows on unrelated renders and remaps c
     const first = observer.getCurrentResult().data as any[];
     assert.equal(first[0].pnl, 7);
     const initialMappedRows = mappedRows;
+
     // Simulate 100 parent re-renders calling `usePositionsQuery(10001, { enabled: false })`.
     for (let render = 0; render < 100; render += 1) {
       observer.setOptions(exports.usePositionsQuery(10001, { enabled: false }));
       assert.strictEqual(observer.getCurrentResult().data, first);
     }
+
     assert.equal(mappedRows, initialMappedRows, 'stable query data must not be mapped again on parent renders');
+
     // Update the underlying cached profit to 20 and verify the selector remaps to net P/L `17`.
     queryClient.setQueryData(firstOptions.queryKey, [{ ...row, profit: 20 }]);
     observer.setOptions(exports.usePositionsQuery(10001, { enabled: false }));

@@ -55,6 +55,7 @@ const CHART_SURFACE_STARTUP_BOOT_IDLE_TIMEOUT_MS = 3000;
 export function useChartSurfaceStartupBoot(surfaceAlreadyActivated: boolean): boolean {
   // True once the saved settings (like the last chart symbol and timeframe) are loaded from disk.
   const preferencesHydrated = useUserPreferences((state) => state.hasHydrated);
+
   // useState is a value the hook remembers; changing it redraws. True once the early start fired.
   const [startupBooted, setStartupBooted] = useState(false);
 

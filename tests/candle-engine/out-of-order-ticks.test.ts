@@ -14,6 +14,7 @@ test('older backend live candle snapshots merge safely without rewinding close',
     { symbol: 'EURUSD', timeframe: 'M1', time: bucket + 40, open: 1.1, high: 1.15, low: 1.09, close: 1.14, volume: 10 },
     'M1',
   );
+
   const stale = applyLiveCandleToCandleMap(
     map,
     { symbol: 'EURUSD', timeframe: 'M1', time: bucket + 10, open: 1.1, high: 1.16, low: 1.08, close: 1.1, volume: 2 },
@@ -46,6 +47,7 @@ test('non-closing backend snapshot cannot reopen a closed live candle', () => {
     },
     'M1',
   );
+
   const reopen = applyLiveCandleToCandleMap(
     map,
     {
@@ -83,6 +85,7 @@ test('backend live candle backfilling a missing bucket above history cutoff fill
     { symbol: 'EURUSD', timeframe: 'M1', time: currentBucket, open: 1.2, high: 1.22, low: 1.19, close: 1.21, volume: 5 },
     'M1',
   );
+
   const backfill = applyLiveCandleToCandleMap(
     map,
     { symbol: 'EURUSD', timeframe: 'M1', time: currentBucket - 120, open: 1.1, high: 1.12, low: 1.09, close: 1.11, volume: 4 },

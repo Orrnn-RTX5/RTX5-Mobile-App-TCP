@@ -171,6 +171,7 @@ test('closing a broker-detail preview cancels its stale scheduled navigation', a
       frameQueue = [];
       callbacks.forEach((callback) => callback(0));
     };
+
     flushFrame();
     flushFrame();
     await new Promise((resolve) => setTimeout(resolve, 10));

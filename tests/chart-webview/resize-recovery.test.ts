@@ -10,15 +10,19 @@ import {
 } from '../support/chartSourceTestUtils';
 
 const source = readChartScreenSource();
+
 const radialMenuSource = (() => {
   const candidates = [
     resolve(process.cwd(), 'src/features/chart/components/ChartTapRadialMenu.tsx'),
     resolve(process.cwd(), 'rtx5-app/src/features/chart/components/ChartTapRadialMenu.tsx'),
   ];
+
   const radialPath = candidates.find((candidate) => existsSync(candidate));
   assert.ok(radialPath, 'ChartTapRadialMenu.tsx was not found from the test working directory');
+
   return readFileSync(radialPath, 'utf8');
 })();
+
 const chartViewportLayoutSource = source.slice(
   source.indexOf('ref={chartViewportRef}'),
   source.indexOf('{shouldShowChartLoadingOverlay'),
@@ -45,10 +49,12 @@ test('route entry retains the first focused WebView and retries viewport recover
     source.indexOf('const chartSurfaceActivated'),
     source.indexOf('const activeChartSession'),
   );
+
   const coldStartRecoverySource = source.slice(
     source.indexOf('const scheduleChartViewportColdStartRecovery'),
     source.indexOf('const chartDataActive = chartRuntimeActive'),
   );
+
   const routeEntryRecoverySource = source.slice(
     source.indexOf('// The chart WebView is retained only after its first real focused mount.'),
     source.indexOf('const chartDataActive = chartRuntimeActive'),
@@ -59,16 +65,19 @@ test('route entry retains the first focused WebView and retries viewport recover
     /const chartSurfaceActivated = useDeferredActiveFlag\(isChartRouteActive, CHART_SURFACE_MOUNT_DELAY_MS\)[\s\S]*const chartSurfaceReady = useLatchedFlag\(chartSurfaceActivated \|\| chartSurfaceStartupBooted\)/,
     'the chart WebView must mount on first real focus or the idle startup boot and remain available for later route returns',
   );
+
   assertSourceContains(
     coldStartRecoverySource,
     /const scheduleChartViewportColdStartRecovery = useCallback\(\(\) => \{[\s\S]*requestChartViewportRecovery\(6\)[\s\S]*\[180, 650, 1400, 2600\]\.map\(\(delayMs\) =>[\s\S]*setTimeout\(\(\) => \{[\s\S]*requestChartViewportRecovery\(delayMs >= 1400 \? 4 : 5\)[\s\S]*recoveryTimers\.forEach\(\(timer\) => clearTimeout\(timer\)\)/,
     'cold route entry must retry viewport recovery across the slow first WebView boot window',
   );
+
   assertSourceContains(
     coldStartRecoverySource,
     /useEffect\(\(\) => \{[\s\S]*!isScreenFocused \|\| !chartRuntimeActive \|\| !chartSurfaceReady[\s\S]*const cancelColdStartRecovery = scheduleChartViewportColdStartRecovery\(\)[\s\S]*cancelColdStartRecovery\(\)[\s\S]*cancelChartViewportRecovery\(\)[\s\S]*\}, \[[\s\S]*chartRuntimeActive[\s\S]*chartSurfaceReady[\s\S]*cancelChartViewportRecovery[\s\S]*isScreenFocused[\s\S]*scheduleChartViewportColdStartRecovery[\s\S]*\]\);/,
     'focused chart route must schedule cold-start recovery and clean it up on route changes',
   );
+
   assert.doesNotMatch(
     routeEntryRecoverySource,
     /chartTapMenuBounds\.width <= 0 \|\| chartTapMenuBounds\.height <= 0/,
@@ -81,11 +90,13 @@ test('WebView ready events recover cold-start viewport size after the bridge exi
     source.indexOf("if (msg.type === 'READY')"),
     source.indexOf("} else if (msg.type === 'ERROR')"),
   );
+
   assertSourceContains(
     readyMessageSource,
     /msg\.type === 'READY'[\s\S]*setWebViewReady\(true\);[\s\S]*if \(isScreenFocused\) \{[\s\S]*requestChartViewportRecovery\(2\);[\s\S]*\}[\s\S]*msg\.type === 'CHART_READY'/,
     'WebView READY must retry viewport recovery after the resize bridge has loaded',
   );
+
   assertSourceContains(
     readyMessageSource,
     /msg\.type === 'CHART_READY'[\s\S]*setChartReadyEpoch\(\(c\) => c \+ 1\);[\s\S]*requestChartViewportRecovery\(4\);/,
@@ -99,16 +110,19 @@ test('fullscreen enter and exit cancel stale resize frames and remain available 
     /useEffect\(\(\) => \{[\s\S]*cancelChartViewportRecovery\(\)[\s\S]*pendingChartViewportSizeRef\.current = null[\s\S]*\}, \[cancelChartViewportRecovery, isChartExpanded\]\)/,
     'fullscreen changes must cancel stale pending resize state',
   );
+
   assertSourceContains(
     source,
     /useEffect\(\(\) => \{[\s\S]*requestChartViewportRecovery\(4\)[\s\S]*isChartExpanded/,
     'fullscreen changes must request chart viewport recovery',
   );
+
   assertSourceContains(
     source,
     /label: t\(isChartExpanded \? 'Exit fullscreen' : 'Fullscreen'\)[\s\S]*onPress: \(\) => \{\s*hideChartActionSheet\(\);\s*handleToggleChartExpanded\(\);/,
     'fullscreen action in More must close the action sheet and retain viewport-safe fullscreen handling',
   );
+
   assertSourceContains(
     source,
     /useChartWindowToolbarRouter\([\s\S]*more: handleOpenMoreMenu/,
@@ -122,21 +136,25 @@ test('chart viewport keeps scale controls in the radial menu, not price-scale do
     /<ChartTapRadialMenu[\s\S]*onOpenScaleControls=\{handleRadialOpenChartScaleMenu\}/,
     'chart scale controls must be opened from one tap radial menu section',
   );
+
   assertSourceContains(
     source,
     /const handleRadialOpenChartScaleMenu = useCallback\(\(\) => \{\s*latestHandleOpenChartScaleMenuRef\.current\(\);\s*\}, \[\]\)/,
     'the retained radial menu must call the latest scale-controls handler through a stable callback',
   );
+
   assertSourceContains(
     radialMenuSource,
     /accessibilityLabel: `\$\{t\('Chart'\)\} \$\{t\('Options'\)\}`[\s\S]*onPress: onOpenScaleControls[\s\S]*<Ionicons name="options-outline"/,
     'radial menu must render one filter-style chart scale button',
   );
+
   assertSourceContains(
     source,
     /const chartScaleActions = useMemo\([\s\S]*label: t\('Scroll to last bar'\)[\s\S]*label: t\('Reset vertical scale'\)[\s\S]*label: t\('Auto-scale'\)[\s\S]*label: t\('Vertical movement'\)/,
     'chart scale dropdown must contain the four scale commands',
   );
+
   assert.doesNotMatch(radialMenuSource, /const scaleActionItems/);
   assert.doesNotMatch(source, /const chartPriceScaleActions = useMemo\(/);
   assert.doesNotMatch(source, /handleOpenChartPriceScaleMenu/);
@@ -176,11 +194,13 @@ test('zero-sized WebView init retry is single-flight and bounded', () => {
     /var _pendingInitRaf = null;[\s\S]*var _pendingInitRetryCount = 0;[\s\S]*var MAX_PENDING_INIT_RAF_RETRIES = 60;/,
     'pending init must track one animation frame and a finite retry budget',
   );
+
   assertSourceContains(
     initBody,
     /if \(w === 0 \|\| h === 0\) \{[\s\S]*if \(_pendingInitRaf === null && _pendingInitRetryCount < MAX_PENDING_INIT_RAF_RETRIES\) \{[\s\S]*_pendingInitRetryCount \+= 1;[\s\S]*_pendingInitRaf = requestAnimationFrame\(function\(\) \{[\s\S]*_pendingInitRaf = null;[\s\S]*_doInitChart\(/,
     'zero-size init retries must be single-flight and stop at the configured limit',
   );
+
   assertSourceContains(
     initBody,
     /if \(_pendingInitRaf !== null\) \{\s*cancelAnimationFrame\(_pendingInitRaf\);\s*_pendingInitRaf = null;\s*\}\s*_pendingInit = null;\s*_pendingInitRetryCount = 0;/,
@@ -223,11 +243,13 @@ test('same-context full chart rebuild retains the exact manual price window', ()
     /var retainedManualPriceScaleRange = !isNewDataContext && isManualVerticalPanRangeLocked\(\)[\s\S]*var retainedManualPriceScaleReferenceSpan =[\s\S]*!isNewDataContext &&[\s\S]*clearManualPriceScaleState\(\)/,
     'same-context rebuild must snapshot its manual range while rejecting another symbol price window',
   );
+
   assertSourceContains(
     body,
     /chart = LightweightCharts\.createChart[\s\S]*rememberManualVerticalPanRange\(retainedManualPriceScaleRange\)[\s\S]*manualPriceScaleReferenceSpan = retainedManualPriceScaleReferenceSpan[\s\S]*applyManualVerticalPanLockedRange\(\)/,
     'the replacement chart instance must receive the retained numeric range',
   );
+
   assertSourceContains(
     body,
     /scheduleOverlayPriceScaleLock\(!isValidPriceRange\(retainedManualPriceScaleRange\)\)[\s\S]*if \(!isValidPriceRange\(retainedManualPriceScaleRange\)\) \{[\s\S]*scheduleFreshSeriesVerticalCenter/,

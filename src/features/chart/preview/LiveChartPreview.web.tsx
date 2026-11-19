@@ -123,6 +123,7 @@ export default function LiveChartPreviewWeb({
   const lastAreaViewportFirstTimeRef = useRef<number | null>(null);
   const lastAreaViewportContextRef = useRef('');
   const lastRenderedCandleSignatureRef = useRef('');
+
   // The logged-in broker session; its cache name keeps cached data apart per account.
   const activeBrokerQuerySession = useActiveBrokerQuerySession();
 
@@ -134,6 +135,7 @@ export default function LiveChartPreviewWeb({
     loading: historyLoading,
     paginate,
   } = useLiveCandles(symbol, timeframe, active);
+
   // For the area chart: how many bars to show. The hook loads more history once when needed.
   const areaVisibleBarTarget = useAreaChartHistoryExpansion({
     active,
@@ -146,10 +148,12 @@ export default function LiveChartPreviewWeb({
     historyLoading,
     paginate,
   });
+
   // The live quote (bid / ask) and the symbol details (digits, point, tick size).
   const liveQuotes = useMarketData([symbol], active);
   const liveQuote = liveQuotes[symbol];
   const { data: instrumentMeta } = useInstrumentMeta(symbol, active);
+
   // Whether the quote's number of digits came from the server, and whether a real live quote
   // exists.
   const liveQuoteDigitsSource = (liveQuote as { digitsSource?: string } | undefined)?.digitsSource;
@@ -160,6 +164,7 @@ export default function LiveChartPreviewWeb({
   // path), area keeps its target count, other types keep the last 50 candles.
   const previewCandles = useMemo(() => {
     const sanitized = sanitizePreviewCandles(candles);
+
     // Renko needs the full source path. Area keeps its bounded genuine-close
     // overview; compact OHLC/Line previews retain the established 50-bar tail.
     return chartType === 'renko'
@@ -168,18 +173,22 @@ export default function LiveChartPreviewWeb({
         ? sanitized.slice(-areaVisibleBarTarget)
         : sanitized.slice(-50);
   }, [areaVisibleBarTarget, candles, chartType]);
+
   // Area chart color: rising or falling over the shown period. Also kept in a ref so the chart
   // setup code can read the latest color without being rebuilt.
   const areaChartDirection = useMemo(
     () => resolveAreaChartDirection(previewCandles),
     [previewCandles],
   );
+
   const areaChartColor = useMemo(
     () => resolveAreaChartColor(areaChartDirection, colors),
     [areaChartDirection, colors],
   );
+
   const areaChartColorRef = useRef(areaChartColor);
   areaChartColorRef.current = areaChartColor;
+
   // The newest candle's prices, used to guess decimals when nothing else tells them.
   const latestPreviewPrecisionPrices = useMemo(() => {
     const latest = previewCandles[previewCandles.length - 1];
@@ -215,6 +224,7 @@ export default function LiveChartPreviewWeb({
     liveQuoteDigitsSource,
     latestPreviewPrecisionPrices,
   ]);
+
   // Smallest price step for Renko bricks, from the symbol details or the quote, so the preview's
   // bricks match the main chart.
   // Use the same broker/session price grid and shared ATR cache as native so a
@@ -222,6 +232,7 @@ export default function LiveChartPreviewWeb({
   const renkoExplicitInstrumentTickSize = (
     instrumentMeta as (Record<string, unknown> & { tick_size?: unknown }) | undefined
   )?.tick_size;
+
   // The first known step wins; the last fallback is one unit of the last shown decimal.
   const renkoMinimumPriceIncrement = useMemo(
     () => resolveRenkoMinimumPriceIncrement(
@@ -243,6 +254,7 @@ export default function LiveChartPreviewWeb({
       renkoExplicitInstrumentTickSize,
     ],
   );
+
   // useCallback = keeps the same function between redraws so effects do not rerun for nothing.
   // Returns the Renko brick size for these candles (none for other chart types). The size is
   // shared through a cache with the main chart, per broker session, symbol and timeframe.
@@ -251,6 +263,7 @@ export default function LiveChartPreviewWeb({
     if (chartType !== 'renko') {
       return undefined;
     }
+
     return resolveStableRenkoBrickSize({
       scopeKey: activeBrokerQuerySession?.cacheNamespace ?? ORRNN_DEMO_PUBLIC_CACHE_NAMESPACE,
       symbol,
@@ -267,6 +280,7 @@ export default function LiveChartPreviewWeb({
     symbol,
     timeframe,
   ]);
+
   // The brick size for the current candles.
   const renkoBrickSize = useMemo(
     () => resolvePreviewRenkoBrickSize(previewCandles),
@@ -282,11 +296,13 @@ export default function LiveChartPreviewWeb({
       attributionLogo: false,
       fontSize: 11,
     },
+
     // Grid lines, sparse dotted; hidden (transparent) when the user turned the grid off.
     grid: {
       vertLines: { color: display.showGrid ? colors.grid : 'transparent', style: LineStyle.SparseDotted },
       horzLines: { color: display.showGrid ? colors.grid : 'transparent', style: LineStyle.SparseDotted },
     },
+
     // Crosshair: thin dashed lines in the text color, with labels on the axes.
     crosshair: {
       mode: CrosshairMode.Normal,
@@ -303,6 +319,7 @@ export default function LiveChartPreviewWeb({
         labelBackgroundColor: colors.foreground,
       },
     },
+
     // Time axis: show times without seconds, keep a gap after the newest candle, follow new bars,
     // and use 13-pixel bar spacing.
     timeScale: {
@@ -316,6 +333,7 @@ export default function LiveChartPreviewWeb({
         ? CHART_AREA_TIME_SCALE_MIN_BAR_SPACING
         : CHART_DEFAULT_TIME_SCALE_MIN_BAR_SPACING,
     },
+
     // Price axis: scale automatically. Leave room at the bottom for volume bars when they are
     // shown.
     rightPriceScale: {
@@ -323,6 +341,7 @@ export default function LiveChartPreviewWeb({
       autoScale: true,
       scaleMargins: {
         top: 0.08,
+
         // Renko has no source-candle volume pane, so it keeps the price plot's
         // normal bottom margin instead of reserving empty histogram space.
         bottom: chartType !== 'renko' && (display.showTickVolumes || display.showRealVolumes) ? 0.25 : 0.08,
@@ -349,6 +368,7 @@ export default function LiveChartPreviewWeb({
       ...chartOptions,
       ...getSafePreviewDimensions(rect.width, rect.height),
     } as any);
+
     chartRef.current = chart;
 
     // Whether to draw the last-price line, and the price format (decimals and smallest step).
@@ -379,6 +399,7 @@ export default function LiveChartPreviewWeb({
           priceFormat: priceFormatInfo,
         }) as any,
       );
+
     // Bars: classic bar series with the user's bar colors.
     } else if (chartType === 'bars') {
       seriesRef.current = chart.addSeries(BarSeries, {
@@ -388,6 +409,7 @@ export default function LiveChartPreviewWeb({
         priceLineVisible: showLastPriceLine,
         priceFormat: priceFormatInfo,
       });
+
     // Area: a line with a soft fill below, in the rising / falling color.
     } else if (chartType === 'area') {
       // Area is the Line close path plus a light theme-colored gradient fill.
@@ -403,6 +425,7 @@ export default function LiveChartPreviewWeb({
         priceLineVisible: showLastPriceLine,
         priceFormat: priceFormatInfo,
       });
+
     // Anything else: a simple 2-pixel line in the user's line color.
     } else {
       seriesRef.current = chart.addSeries(LineSeries, {
@@ -429,10 +452,12 @@ export default function LiveChartPreviewWeb({
         priceLineVisible: false,
         lastValueVisible: false,
       } as any);
+
       chart.priceScale('volume' as any).applyOptions({
         scaleMargins: { top: 0.84, bottom: 0.02 },
         visible: false,
       } as any);
+
     // No volume bars.
     } else {
       volumeSeriesRef.current = null;
@@ -502,6 +527,7 @@ export default function LiveChartPreviewWeb({
       const volumeData = previewCandles.map((candle, index) =>
         buildVolumeDatum(candle, colors, index === previewCandles.length - 1),
       );
+
       volumeSeriesRef.current.setData(volumeData as any);
       lastVolumePointRef.current =
         volumeData.length > 0
@@ -526,6 +552,7 @@ export default function LiveChartPreviewWeb({
         const previousSpan = previousVisibleRange
           ? previousVisibleRange.to - previousVisibleRange.from
           : 0;
+
         // True when older candles were added at the start while the view still showed the default
         // range at the right edge (so the user did not scroll or zoom).
         const untouchedPrepend = Boolean(
@@ -539,6 +566,7 @@ export default function LiveChartPreviewWeb({
           && Math.abs(previousSpan - previousDefaultBars)
             <= Math.max(2, previousDefaultBars * 0.03),
         );
+
         if (
           lastAreaViewportContextRef.current !== viewportContext
           || previousLength === 0
@@ -550,13 +578,16 @@ export default function LiveChartPreviewWeb({
           chartRef.current.timeScale().applyOptions({
             minBarSpacing: CHART_AREA_TIME_SCALE_MIN_BAR_SPACING,
           });
+
           chartRef.current.timeScale().setVisibleLogicalRange({
             from: Math.max(-0.5, rightEdge - nextDefaultBars),
             to: rightEdge,
           });
         }
+
         lastAreaViewportContextRef.current = viewportContext;
         lastAreaViewportFirstTimeRef.current = nextFirstTime;
+
       // Other chart types: fit all shown candles into the view.
       } else {
         chartRef.current.timeScale().fitContent();
@@ -564,6 +595,7 @@ export default function LiveChartPreviewWeb({
         lastAreaViewportFirstTimeRef.current = null;
       }
     }
+
     // Remember the count and newest candle for next time.
     lastCandleLengthRef.current = previewCandles.length;
     lastRenderedCandleSignatureRef.current = lastSignature;
@@ -585,6 +617,7 @@ export default function LiveChartPreviewWeb({
     priceLinesRef.current.forEach((priceLine) => {
       try { seriesRef.current?.removePriceLine(priceLine); } catch (_error) {}
     });
+
     priceLinesRef.current = [];
 
     // Use the price source the user chose (bid or ask).
@@ -602,6 +635,7 @@ export default function LiveChartPreviewWeb({
           axisLabelVisible: false,
           title: priceSource === 'bid' ? 'Bid' : 'Ask',
         });
+
         priceLinesRef.current.push(selectedLine);
       } catch (_error) {}
     }
@@ -620,6 +654,7 @@ export default function LiveChartPreviewWeb({
         colors,
         resolvePreviewRenkoBrickSize(sourceCandles),
       );
+
       // A live source update can rebuild multiple Renko boxes, so replace the
       // bounded transformed tail instead of updating one raw candle in place.
       seriesRef.current.setData((chartType === 'renko' ? mappedData.slice(-50) : mappedData) as any);
@@ -629,6 +664,7 @@ export default function LiveChartPreviewWeb({
         const volumeData = sourceCandles.map((candle, index) =>
           buildVolumeDatum(candle, colors, index === sourceCandles.length - 1),
         );
+
         volumeSeriesRef.current.setData(volumeData as any);
         lastVolumePointRef.current =
           volumeData.length > 0

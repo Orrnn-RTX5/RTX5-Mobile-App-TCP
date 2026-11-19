@@ -10,6 +10,7 @@
 
 // Import the canonical symbol normalizer from the symbols domain module.
 import { normalizeSymbol as normalizeMarketSymbol } from '../../symbols';
+
 // Import `CandleStreamKey` and `Timeframe` types.
 import type { CandleStreamKey, Timeframe } from './candleTypes';
 
@@ -154,12 +155,14 @@ export const normalizeTimeframeStrict = (timeframe: unknown): Timeframe | null =
 
   // Uppercase the string and look up in `NORMALIZED_ALIASES`.
   const normalized = raw.toUpperCase();
+
   return NORMALIZED_ALIASES[normalized] ?? null;
 };
 
 /** Strictly normalizes a timeframe against the backend candle-history REST contract. */
 export const normalizeCandleHistoryTimeframeStrict = (timeframe: unknown): Timeframe | null => {
   const normalizedTimeframe = normalizeTimeframeStrict(timeframe);
+
   return normalizedTimeframe && CANDLE_HISTORY_TIMEFRAMES.includes(normalizedTimeframe)
     ? normalizedTimeframe
     : null;
@@ -246,6 +249,7 @@ export const normalizeTimestampToSeconds = (value: unknown): number | null => {
   if (numeric > 4.2e16) return Math.floor(numeric / 1_000_000_000);
   if (numeric > 4.2e13) return Math.floor(numeric / 1_000_000);
   if (numeric > 4.2e10) return Math.floor(numeric / 1_000);
+
   return Math.floor(numeric);
 };
 
@@ -265,8 +269,10 @@ const getUtcDayStart = (timestampSeconds: number): number => {
 const getUtcWeekStart = (timestampSeconds: number): number => {
   const dayStart = getUtcDayStart(timestampSeconds);
   const date = new Date(dayStart * 1000);
+
   // `getUTCDay()` returns 0 for Sunday..6 for Saturday; `(day + 6) % 7` maps Monday -> 0, ..., Sunday -> 6.
   const daysSinceMonday = (date.getUTCDay() + 6) % 7;
+
   return dayStart - daysSinceMonday * DAY_SECONDS;
 };
 
@@ -296,15 +302,18 @@ export const getBucketStart = (timestamp: unknown, timeframe: string): number | 
   if (normalizedTimeframe === 'D1') {
     return getUtcDayStart(timestampSeconds);
   }
+
   if (normalizedTimeframe === 'W1') {
     return getUtcWeekStart(timestampSeconds);
   }
+
   if (normalizedTimeframe === 'MN') {
     return getUtcMonthStart(timestampSeconds);
   }
 
   // For fixed-duration intraday timeframes (M1–H4), floor to the nearest multiple of `intervalSeconds`.
   const intervalSeconds = getTimeframeSeconds(normalizedTimeframe);
+
   return Math.floor(timestampSeconds / intervalSeconds) * intervalSeconds;
 };
 
@@ -321,6 +330,7 @@ export const getLastClosedSessionBucketStart = (
   if (closeTimeSeconds === null || closeTimeSeconds <= 0) {
     return null;
   }
+
   // Subtract 1 second from the exclusive session close timestamp before snapping to its bucket start.
   return getBucketStart(closeTimeSeconds - 1, timeframe);
 };
@@ -334,6 +344,7 @@ export const getBucketStartMs = (timestamp: unknown, timeframe: string): number 
 // Advances a UTC month-start timestamp by `monthOffset` calendar months while preserving the 1st-of-month UTC time-of-day.
 const addUtcMonths = (timestampSeconds: number, monthOffset: number): number => {
   const date = new Date(timestampSeconds * 1000);
+
   return Math.floor(
     Date.UTC(
       date.getUTCFullYear(),
@@ -352,6 +363,7 @@ const addUtcMonths = (timestampSeconds: number, monthOffset: number): number => 
  */
 export const getExpectedNextCandleTime = (lastTime: number, timeframe: string): number => {
   const normalizedTimeframe = normalizeTimeframe(timeframe);
+
   // For monthly candles, step forward by 1 UTC calendar month rather than adding a fixed 30 days.
   if (normalizedTimeframe === 'MN') {
     return addUtcMonths(getUtcMonthStart(lastTime), 1);
@@ -372,6 +384,7 @@ export const getBucketGapCount = (fromTime: number, toTime: number, timeframe: s
   }
 
   const normalizedTimeframe = normalizeTimeframe(timeframe);
+
   // For fixed-length timeframes (M1–W1), divide the time span by `getTimeframeSeconds`.
   if (normalizedTimeframe !== 'MN') {
     return Math.floor((toTime - fromTime) / getTimeframeSeconds(normalizedTimeframe));
@@ -384,6 +397,7 @@ export const getBucketGapCount = (fromTime: number, toTime: number, timeframe: s
     cursor = getExpectedNextCandleTime(cursor, normalizedTimeframe);
     count += 1;
   }
+
   return count;
 };
 

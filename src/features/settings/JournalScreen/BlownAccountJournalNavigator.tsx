@@ -23,6 +23,7 @@ const accountLoginsMatch = (left: string | number, right: string | number): bool
   if (leftText === rightText) return true;
   const leftNumber = Number(leftText);
   const rightNumber = Number(rightText);
+
   return leftText !== ''
     && rightText !== ''
     && Number.isFinite(leftNumber)
@@ -54,6 +55,7 @@ export function BlownAccountJournalNavigator() {
       && !metrics.staleMetricFlags.equity
       && Number.isFinite(metrics.equity)
       && accountLoginsMatch(metrics.login, session.accountLogin);
+
     if (!hasFreshEquity) return;
 
     const previousEquity = baselineRef.current?.equity;

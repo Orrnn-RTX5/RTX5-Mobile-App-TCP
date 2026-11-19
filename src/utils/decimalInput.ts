@@ -17,9 +17,11 @@
 export function parsePositiveDecimalInput(value: string): number | undefined {
   // Trim whitespace and replace the first comma with a dot so European decimal keypads work identically.
   const normalized = value.trim().replace(',', '.');
+
   // Require digits with at most one decimal point (e.g. "1.25", ".005", "12."); reject multiple commas/dots or exponents.
   if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(normalized)) return undefined;
   const number = Number(normalized);
+
   // Return the parsed number only if it is finite and strictly greater than 0.
   return Number.isFinite(number) && number > 0 ? number : undefined;
 }

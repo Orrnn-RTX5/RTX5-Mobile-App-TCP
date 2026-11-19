@@ -52,11 +52,13 @@ import {
 // Sample broker lot limits: minimum 0.01, maximum 1 (or 10 for the wide set), step 0.01.
 const lotBounds = { minVolume: 0.01, maxVolume: 1, stepVolume: 0.01 };
 const wideLotBounds = { minVolume: 0.01, maxVolume: 10, stepVolume: 0.01 };
+
 // Helper: the labels of the lot picker values for a selected range (in steps of 0.01), starting
 // from the smallest lot for increase or the largest for decrease, so no limit cuts the list.
 const activeLotRangeLabels = (selectedMultiplier: number, mode: 'increase' | 'decrease' = 'increase') =>
   buildFooterLotPickerValues(mode === 'increase' ? 0.01 : 10, mode, wideLotBounds, selectedMultiplier)
     .map((option: any) => option.label);
+
 // Helper: read a project file as text (paths are relative to the project folder).
 const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
 
@@ -89,6 +91,7 @@ test('new SL/TP preview prices stay inside the visible BTC range for buy and sel
   for (const price of [buySl, buyTp, sellSl, sellTp]) {
     assert.ok(price > visibleRange.from && price < visibleRange.to);
   }
+
   assert.ok(buySl < entryPrice && buyTp > entryPrice);
   assert.ok(sellSl > entryPrice && sellTp < entryPrice);
 });
@@ -107,6 +110,7 @@ test('new SL/TP preview labels reserve the chart header and sheet edge bands', (
     visibleRange,
     (value) => Number(value.toFixed(2)),
   );
+
   const upperSafeBound = visibleRange.to - (visibleRange.to - visibleRange.from) * 0.15;
 
   assert.ok(price > entryPrice);
@@ -182,6 +186,7 @@ test('chart footer lot editor has an iOS Apply accessory and stable focus retry'
     tradeButtonsSource,
     /inputAccessoryViewID=\{Platform\.OS === 'ios' \? IOS_LOT_INPUT_ACCESSORY_ID : undefined\}/,
   );
+
   assert.match(tradeButtonsSource, /<InputAccessoryView nativeID=\{IOS_LOT_INPUT_ACCESSORY_ID\}>/);
   assert.match(tradeButtonsSource, /testID="chart-trade-lot-ios-apply-button"/);
   assert.match(tradeButtonsSource, /onPress=\{handleLotAccessoryApply\}/);
@@ -194,6 +199,7 @@ test('chart quick trade buttons keep semantic side colors and terminal prices st
   const tradeButtonsSource = readSource('src/features/chart/components/ChartTradeButtonsFeature/ChartTradeButtonsFeature.tsx');
   const quoteSource = readSource('src/features/chart/components/ChartTradeButtonsFeature/quoteFallback.ts');
   const chartScreenSource = readSource('src/features/chart/ChartScreen.native.tsx');
+
   // Cut out the price text component.
   const priceTextSource = tradeButtonsSource.slice(
     tradeButtonsSource.indexOf('const ChartTradeButtonPriceText = React.memo'),
@@ -206,22 +212,27 @@ test('chart quick trade buttons keep semantic side colors and terminal prices st
   assert.match(chartScreenSource, /sellColor=\{T\.trading\.sell\.primary\}/);
   assert.match(tradeButtonsSource, /const sellTileColor = sellColor;/);
   assert.match(tradeButtonsSource, /const buyTileColor = buyColor;/);
+
   // No old code that compared with the previous price or changed colors by direction.
   assert.doesNotMatch(tradeButtonsSource, /previousBidRef|previousAskRef|sellTileVisual|buyTileVisual/);
   assert.doesNotMatch(quoteSource, /resolveChartTradeButtonPriceColor|direction = 'up'|direction = 'down'/);
   assert.doesNotMatch(tradeButtonsSource, /ChartTradeButtonPriceFlash|Animated\.View/);
+
   // Price update interval, white text, a memoized price text that splits the price for styling.
   assert.match(tradeButtonsSource, /const TRADE_BUTTON_QUOTE_COMMIT_INTERVAL_MS = 16/);
   assert.match(tradeButtonsSource, /const TRADE_BUTTON_PRICE_TEXT_COLOR = '#FFFFFF'/);
   assert.match(tradeButtonsSource, /const ChartTradeButtonPriceText = React\.memo/);
   assert.match(tradeButtonsSource, /splitFormattedChartTradePrice\(text\)/);
   assert.match(tradeButtonsSource, /baseStyles\.actionBtnPriceTrailingText/);
+
   // The price text has no animation or flash code, and is always fully visible.
   assert.doesNotMatch(
     priceTextSource,
     /Animated|Easing|previousTextRef|flashProgress|flashColor|setFlashColor|TRADE_BUTTON_PRICE_(?:UP|DOWN)_FLASH|TRADE_BUTTON_PRICE_FLASH_MS/,
   );
+
   assert.match(priceTextSource, /<Text[\s\S]*color: TRADE_BUTTON_PRICE_TEXT_COLOR,[\s\S]*opacity: 1/);
+
   // Sell shows the bid and Buy shows the ask, and each button has its side color as background.
   assert.match(tradeButtonsSource, /<ChartTradeButtonPriceText text=\{formattedBid\} testID="chart-trade-sell-price-text" compact=\{compactPane\} \/>/);
   assert.match(tradeButtonsSource, /<ChartTradeButtonPriceText text=\{formattedAsk\} testID="chart-trade-buy-price-text" compact=\{compactPane\} \/>/);
@@ -434,6 +445,7 @@ test('buildFooterLotPickerValues shows the negative ladder even when the current
     options.map((option: any) => option.label),
     ['-0.01', '-0.02', '-0.03', '-0.04', '-0.05', '-0.06', '-0.07', '-0.08', '-0.09', '-0.1'],
   );
+
   assert.deepEqual(
     options.map((option: any) => option.value),
     Array(10).fill(0.01),
@@ -759,6 +771,7 @@ test('resolveFooterTradeDockBottom returns zero for inline or hidden floating fo
     }),
     0,
   );
+
   // Floating row hidden: no lift either.
   assert.equal(
     resolveFooterTradeDockBottom({
@@ -849,6 +862,7 @@ test('SL/TP toolbar alternates compact open and close on every tap', () => {
     const mode = resolveChartSltpToolbarTapMode(visible);
     visible = mode !== 'hidden';
     states.push(mode);
+
     return mode;
   });
 
@@ -870,6 +884,7 @@ test('compact Chart sheet replaces only app tabs and starts at the footer divide
     safeAreaBottom,
     portalEnabled: true,
   });
+
   const collapsedHeight = resolveChartTradeSheetCollapsedHeight({
     bottomTabBarHeight,
     safeAreaBottom,
@@ -881,6 +896,7 @@ test('compact Chart sheet replaces only app tabs and starts at the footer divide
   assert.equal(presentationHostHeight, 686);
   assert.equal(collapsedHeight, 86);
   assert.equal(presentationHostHeight - collapsedHeight, hostHeight);
+
   // Without portal mode the host and folded sizes stay as given.
   assert.equal(
     resolveChartTradeSheetPortalHostHeight({
@@ -891,6 +907,7 @@ test('compact Chart sheet replaces only app tabs and starts at the footer divide
     }),
     hostHeight,
   );
+
   assert.equal(
     resolveChartTradeSheetCollapsedHeight({
       bottomTabBarHeight,
@@ -1079,6 +1096,7 @@ test('compact SL/TP max height places the expanded sheet exactly on the toolbar 
       compactHeaderHeight: dividerY,
       hostTopOffset,
     });
+
     const maxHeight = resolveChartTradeSheetMaxHeight({
       collapsedHeight: 186,
       hostHeight,
@@ -1130,6 +1148,7 @@ test('resolveChartTradeSheetHeaderLift does not lift expanded SL/TP sheet into t
     }),
     0,
   );
+
   assert.equal(
     resolveChartTradeSheetMaxHeight({
       collapsedHeight: 120,
@@ -1166,6 +1185,7 @@ test('resolveChartTradeSheetHostHeight freezes both shrink and growth while shee
     }),
     620,
   );
+
   assert.equal(
     resolveChartTradeSheetHostHeight({
       currentHostHeight: 620,
@@ -1174,6 +1194,7 @@ test('resolveChartTradeSheetHostHeight freezes both shrink and growth while shee
     }),
     620,
   );
+
   // Not frozen: the new, bigger height is taken.
   assert.equal(
     resolveChartTradeSheetHostHeight({
@@ -1196,6 +1217,7 @@ test('resolveChartTradeSheetFrameHeight keeps collapsed SL/TP sheet touch frame 
     }),
     120,
   );
+
   assert.equal(
     resolveChartTradeSheetFrameHeight({
       chartTradeSheetMode: 'expanded',
@@ -1360,6 +1382,7 @@ test('chart trade sheet hides duplicated market execution buttons when the compa
     }),
     false,
   );
+
   // Footer not visible: the sheet shows its own buttons.
   assert.equal(
     shouldShowChartTradeSheetMarketExecutionButtons({
@@ -1368,6 +1391,7 @@ test('chart trade sheet hides duplicated market execution buttons when the compa
     }),
     true,
   );
+
   // A pending order type (Buy Limit) always shows the sheet's buttons.
   assert.equal(
     shouldShowChartTradeSheetMarketExecutionButtons({

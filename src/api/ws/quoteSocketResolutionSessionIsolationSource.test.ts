@@ -38,18 +38,22 @@ const source = readFileSync(
 test('late quote-socket URL resolution cannot mutate a later broker session', () => {
   // The service keeps a counter that starts at zero.
   assert.match(source, /private socketResolutionGeneration = 0/);
+
   // Each new question raises the counter and keeps its own number.
   assert.match(source, /const resolutionGeneration = \+\+this\.socketResolutionGeneration/);
+
   // At least two places after a wait drop out when the number is old.
   assert.ok(
     (source.match(/if \(resolutionGeneration !== this\.socketResolutionGeneration\) return;/g) ?? []).length >= 2,
   );
+
   // On a failed question, the reason for the block is saved only when the
   // session that asked is still the current one.
   assert.match(
     source,
     /catch \(error\) \{[\s\S]*?if \(isActiveBrokerSessionOwnerStampCurrent\(owner\)\) \{[\s\S]*?this\.pendingBrokerMarketBlockReason/,
   );
+
   // A disconnect raises the counter (so open questions become old), stops
   // the "question running" flag and clears the saved block reason.
   assert.match(

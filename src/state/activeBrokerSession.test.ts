@@ -26,6 +26,7 @@
 
 // Strict assertion helpers from Node's built-in `assert` module.
 import assert from 'node:assert/strict';
+
 // Built-in Node.js test runner.
 import test from 'node:test';
 
@@ -49,8 +50,10 @@ import {
 const sessionInput = (brokerId = 'broker-a') => ({
   // Broker identifier under test.
   brokerId,
+
   // Positive numeric string account login ID.
   accountLogin: '10001',
+
   // Broker REST API v2 base URL on the approved services domain.
   apiBase: `https://services.${brokerId}.com/api/v2`,
   // Secure WebSocket quote feed endpoint on the approved services domain.
@@ -61,6 +64,7 @@ const sessionInput = (brokerId = 'broker-a') => ({
   feedStatusUrl: `https://services.${brokerId}.com/ws/feed/status`,
   // Approved services domain host for endpoint pinning.
   servicesDomain: `services.${brokerId}.com`,
+
   // Directory configuration version tag.
   configVersion: 'cfg-1',
 });
@@ -69,8 +73,10 @@ const sessionInput = (brokerId = 'broker-a') => ({
 const credentials = (accessToken = 'access-a') => ({
   // Bearer JWT access token.
   accessToken,
+
   // Long-lived refresh token.
   refreshToken: 'refresh-a',
+
   // ISO-8601 expiration timestamp far in the future.
   expiresAt: '2099-01-01T00:00:00.000Z',
 });
@@ -83,15 +89,19 @@ test('transition invalidates the old session before a new commit', () => {
   // Begin transition #1 and activate a session.
   const first = beginActiveBrokerSessionTransition();
   const capture = activateBrokerSession(first, sessionInput(), credentials());
+
   // Extract the `{ brokerId, accountLogin, sessionEpoch }` identity of session #1.
   const identity = getActiveBrokerSessionIdentity(capture.session);
 
   // Begin transition #2 (simulating logout or account switch).
   const second = beginActiveBrokerSessionTransition();
+
   // Epoch counter must advance by 1.
   assert.equal(second.sessionEpoch, first.sessionEpoch + 1);
+
   // Active session capture must be cleared immediately during the transition.
   assert.equal(captureActiveBrokerSession(), null);
+
   // The previous session's identity must no longer be considered current.
   assert.equal(isActiveBrokerSessionCurrent(identity), false);
 });
@@ -106,18 +116,24 @@ test('activation commits one immutable identity, endpoint set, and cache namespa
   assert.equal(Object.isFrozen(capture), true);
   assert.equal(Object.isFrozen(capture.session), true);
   assert.equal(Object.isFrozen(capture.credentials), true);
+
   // Broker ID preserves its trimmed input string.
   assert.equal(capture.session.brokerId, 'BROKER-A');
+
   // Cache namespace embeds `<brokerId>:<accountLogin>:<nonce>:<epoch>`.
   assert.match(capture.session.cacheNamespace, /^broker-a:10001:[a-z0-9-]+:1$/i);
+
   // First transition in a fresh process has `sessionEpoch === 1`.
   assert.equal(capture.session.sessionEpoch, 1);
+
   // Services domain is normalized to lowercase.
   assert.equal(capture.session.servicesDomain, 'services.broker-a.com');
+
   // Provenance snapshot matches the active session's cache namespace and is marked current.
   const provenance = captureActiveBrokerSessionProvenance();
   assert.equal(provenance?.cacheNamespace, capture.session.cacheNamespace);
   assert.equal(provenance ? isActiveBrokerSessionProvenanceCurrent(provenance) : false, true);
+
   // Starting a new transition invalidates the captured provenance.
   beginActiveBrokerSessionTransition();
   assert.equal(provenance ? isActiveBrokerSessionProvenanceCurrent(provenance) : true, false);
@@ -131,6 +147,7 @@ test('cache namespaces remain unique when a cold-start epoch counter repeats', (
     sessionInput(),
     credentials(),
   );
+
   const firstNamespace = first.session.cacheNamespace;
 
   // A cold process starts its epoch counter from zero. The cache nonce must
@@ -158,8 +175,10 @@ test('stale or already-committed transitions cannot activate', () => {
     () => activateBrokerSession(stale, sessionInput(), credentials()),
     /stale or already committed/,
   );
+
   // First activation with `current` succeeds.
   activateBrokerSession(current, sessionInput(), credentials());
+
   // Attempting to activate a second time with the same `current` token throws.
   assert.throws(
     () => activateBrokerSession(current, sessionInput(), credentials()),
@@ -175,6 +194,7 @@ test('credential refresh can update only the matching active identity', () => {
     sessionInput(),
     credentials(),
   );
+
   const identity = getActiveBrokerSessionIdentity(capture.session);
 
   // Updating credentials with the matching identity returns `true` and replaces `accessToken`.
@@ -195,6 +215,7 @@ test('credential refresh rotates tokens in one generation and never adds feed au
     sessionInput(),
     credentials(),
   );
+
   const identity = getActiveBrokerSessionIdentity(capture.session);
   const previousOwner = captureActiveBrokerSessionOwnerStamp();
   assert.ok(previousOwner);
@@ -204,6 +225,7 @@ test('credential refresh rotates tokens in one generation and never adds feed au
     identity,
     {
       ...credentials('access-new'),
+
       // A legacy (pre-v3) caller passing a feed token is ignored.
       feedToken: 'legacy-feed-token',
     } as ReturnType<typeof credentials>,
@@ -214,11 +236,14 @@ test('credential refresh rotates tokens in one generation and never adds feed au
   const currentOwner = captureActiveBrokerSessionOwnerStamp();
   assert.ok(current);
   assert.ok(currentOwner);
+
   // Access token is updated to `'access-new'`.
   assert.equal(current.credentials.accessToken, 'access-new');
+
   // Legacy feed properties are stripped from both credentials and session.
   assert.equal('feedToken' in current.credentials, false);
   assert.equal('feedAuthContext' in current.session, false);
+
   // Previous owner stamp is no longer current, and `credentialGeneration` incremented by 1.
   assert.equal(isActiveBrokerSessionOwnerStampCurrent(previousOwner), false);
   assert.equal(
@@ -235,11 +260,13 @@ test('strong owner stamps include endpoint and invalidate on credential rotation
     sessionInput(),
     credentials(),
   );
+
   const identity = getActiveBrokerSessionIdentity(capture.session);
   const firstOwner = captureActiveBrokerSessionOwnerStamp();
   const firstProvenance = captureActiveBrokerSessionProvenance();
   assert.ok(firstOwner);
   assert.ok(firstProvenance);
+
   // Verify endpoint, namespace, and generation fields match between session, owner stamp, and provenance.
   assert.equal(firstOwner.apiBase, capture.session.apiBase);
   assert.equal(firstOwner.cacheNamespace, capture.session.cacheNamespace);
@@ -254,6 +281,7 @@ test('strong owner stamps include endpoint and invalidate on credential rotation
   const rotatedProvenance = captureActiveBrokerSessionProvenance();
   assert.ok(rotatedOwner);
   assert.ok(rotatedProvenance);
+
   // Old owner stamp and provenance are invalidated; new ones are current with an incremented generation and new nonce.
   assert.equal(isActiveBrokerSessionOwnerStampCurrent(firstOwner), false);
   assert.equal(isActiveBrokerSessionOwnerStampCurrent(rotatedOwner), true);
@@ -266,6 +294,7 @@ test('strong owner stamps include endpoint and invalidate on credential rotation
 // Test 8: Listeners registered via `subscribeActiveBrokerSession` receive `'transition'` followed by `'activated'`.
 test('subscribers observe invalidation before activation', () => {
   const events: string[] = [];
+
   // Subscribe to session lifecycle events.
   const unsubscribe = subscribeActiveBrokerSession((event) => events.push(event.type));
 

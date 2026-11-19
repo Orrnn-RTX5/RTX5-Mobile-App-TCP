@@ -19,6 +19,7 @@
 
 // Strict assertion helpers from Node's built-in `assert` module.
 import assert from 'node:assert/strict';
+
 // Built-in Node.js test runner.
 import test from 'node:test';
 
@@ -32,18 +33,25 @@ import {
 const validInput = {
   // Broker identifier.
   brokerId: 'Broker-A',
+
   // Numeric account login string.
   accountLogin: '10001',
+
   // Validated HTTPS REST API v2 base URL.
   apiBase: 'https://services.broker-a.example/api/v2',
+
   // Validated WSS quote feed base URL.
   feedWsBase: 'wss://services.broker-a.example/ws/feed',
+
   // Validated WSS trade stream base URL.
   tradeWsBase: 'wss://services.broker-a.example/ws/v2',
+
   // Validated HTTPS quote feed status URL.
   feedStatusUrl: 'https://services.broker-a.example/ws/feed/status',
+
   // Approved services domain.
   servicesDomain: 'services.broker-a.example',
+
   // Directory configuration version tag.
   configVersion: 'cfg-1',
 };
@@ -57,6 +65,7 @@ test('manifest contains routing identity but no credential values', () => {
   assert.equal(manifest.accountLogin, '10001');
   assert.equal(manifest.version, 2);
   assert.equal(manifest.servicesDomain, 'services.broker-a.example');
+
   // Ensure no token or legacy feed-auth keys appear in the serialized manifest.
   assert.doesNotMatch(serialized, /accessToken|refreshToken|feedToken|feedAuthContext/i);
 });
@@ -72,6 +81,7 @@ test('manifest never stores feed auth, even when a caller still passes it', () =
       brokerIdQueryParam: 'broker_id',
     },
   } as typeof validInput);
+
   assert.equal('feedAuthContext' in manifest, false);
 });
 
@@ -94,6 +104,7 @@ test('pre-v3 manifests with persisted feed auth still restore and drop the field
       ...manifest,
       feedAuthContext: legacyFeedAuthContext,
     }));
+
     assert.deepEqual(restored, manifest);
   }
 });
@@ -101,11 +112,13 @@ test('pre-v3 manifests with persisted feed auth still restore and drop the field
 // Test 5: Endpoints outside `servicesDomain` or missing `configVersion` fail revalidation during parse.
 test('manifest parser revalidates every exact endpoint against persisted services domain', () => {
   const manifest = createActiveBrokerSessionManifest(validInput);
+
   // Off-domain `feedWsBase` must be rejected.
   assert.equal(parseActiveBrokerSessionManifest(JSON.stringify({
     ...manifest,
     feedWsBase: 'wss://feed.attacker.example/ws/feed',
   })), null);
+
   // Empty `configVersion` must be rejected.
   assert.equal(parseActiveBrokerSessionManifest(JSON.stringify({
     ...manifest,

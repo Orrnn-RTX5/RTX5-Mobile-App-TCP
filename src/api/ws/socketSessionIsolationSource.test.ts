@@ -63,10 +63,13 @@ test('non-quote sockets resolve only the immutable active trading endpoint', () 
   for (const file of socketFiles) {
     // Read the file as text.
     const contents = source(file);
+
     // It asks the broker API for the socket address.
     assert.match(contents, /brokerApi\.getWebSocketUrl\(\)/, file);
+
     // It checks that the session is still the current one.
     assert.match(contents, /isActiveBrokerSessionCurrent/, file);
+
     // It never uses other address sources (old code that must not return).
     assert.doesNotMatch(contents, /useUserPreferences|brokerServerUrl|buildBrokerWsUrl/, file);
     assert.doesNotMatch(contents, /EXPO_PUBLIC_(?:WS|ACCOUNT_WS|CANDLES_WS)|DEFAULT_[A-Z_]*WS/, file);
@@ -80,8 +83,10 @@ test('socket callbacks reject old broker/account/epoch captures before writes', 
   for (const file of socketFiles) {
     // Read the file as text.
     const contents = source(file);
+
     // The file works with a saved session identity.
     assert.match(contents, /getActiveBrokerSessionIdentity|ActiveBrokerSessionIdentity|AccountWsSession/, file);
+
     // Somewhere the "not my socket" check is followed, within 220
     // characters, by the "current session" check.
     assert.match(
@@ -89,9 +94,11 @@ test('socket callbacks reject old broker/account/epoch captures before writes', 
       /this\.ws !== socket[\s\S]{0,220}isActiveBrokerSessionCurrent/,
       file,
     );
+
     // Each message is checked against the broker, account and session.
     assert.match(contents, /payloadMatchesSocketIdentity/, file);
   }
+
   // The main trading socket also uses an owner stamp (a mark of the exact
   // login it was opened for) and checks that stamp.
   const brokerRealtime = source('src/api/ws/BrokerRealtimeService.ts');
@@ -106,6 +113,7 @@ test('non-quote sockets stop reconnecting on authentication close codes', () => 
   for (const file of socketFiles) {
     // Read the file as text.
     const contents = source(file);
+
     // The close handler passes the close code to the shared login check.
     assert.match(contents, /isSocketAuthenticationFailure\(event\?\.code\)/, file);
   }
@@ -116,8 +124,10 @@ test('non-quote sockets stop reconnecting on authentication close codes', () => 
 test('candle protocol accepts exact WSS only and has no shared fallback', () => {
   // The candle address rules file, read as text.
   const protocol = source('src/domain/candles/ws/candlesSocketProtocol.ts');
+
   // The exact trading socket address goes through the secure address check.
   assert.match(protocol, /normalizeBrokerWssUrl\(exactTradeWsBase\)/);
+
   // No fixed backup server, no built address, no address from settings.
   assert.doesNotMatch(protocol, /backend\.orrnn\.com|buildBrokerWsUrl|normalizeConfiguredWsUrl/);
 });
@@ -127,12 +137,16 @@ test('candle protocol accepts exact WSS only and has no shared fallback', () => 
 test('gateway health uses the exact active feedStatusUrl and rejects stale responses', () => {
   // The health check file, read as text.
   const health = source('src/api/health.ts');
+
   // The status address comes from the active session snapshot,
   assert.match(health, /const statusUrl = capture\.session\.feedStatusUrl/);
+
   // and exactly that address is called (with a time limit).
   assert.match(health, /timedFetch\(statusUrl/);
+
   // The answer is used only while the session is still current.
   assert.match(health, /isActiveBrokerSessionCurrent\(identity\)/);
+
   // No general health path, no built address, no address from settings.
   assert.doesNotMatch(health, /apiClient\('\/health'\)|buildBrokerHealthUrl|brokerServerUrl/);
 });
@@ -144,6 +158,7 @@ test('gateway health uses the exact active feedStatusUrl and rejects stale respo
 test('protection terminal handling tombstones its exact ticket before reconciliation', () => {
   // The main trading socket file, read as text.
   const brokerRealtime = source('src/api/ws/BrokerRealtimeService.ts');
+
   // Cut out the handler: from its start up to the next method.
   const handlerStart = brokerRealtime.indexOf('private handleProtectionTriggered(');
   const handlerEnd = brokerRealtime.indexOf(
@@ -155,31 +170,37 @@ test('protection terminal handling tombstones its exact ticket before reconcilia
   assert.notEqual(handlerStart, -1);
   assert.notEqual(handlerEnd, -1);
   const handler = brokerRealtime.slice(handlerStart, handlerEnd);
+
   // The modify-position helper is told about this one ticket of this account.
   assert.match(
     handler,
     /notifyModifyPositionSocketHint\(\s*\[terminalEvent\.ticket\],\s*identity\.accountLogin,\s*\)/,
   );
+
   // The positions store marks this ticket as finished.
   assert.match(
     handler,
     /usePositionsState\.getState\(\)\.finishOptimisticClose\(terminalEvent\.ticket\)/,
   );
+
   // An event seen before is skipped; a new one is remembered.
   assert.match(
     handler,
     /processedTerminalEvents\.has\(dedupeKey\)[\s\S]*return true;[\s\S]*processedTerminalEvents\.add\(dedupeKey\)/,
   );
+
   // The handler must not write a position update itself.
   assert.doesNotMatch(
     handler,
     /applyRealtimePositionUpdate|stripUnversionedPositionProtection|upsertPosition/,
   );
+
   // Order check 1: mark the ticket finished BEFORE telling the modify-position helper.
   assert.ok(
     handler.indexOf('finishOptimisticClose(terminalEvent.ticket)') <
       handler.indexOf('notifyModifyPositionSocketHint('),
   );
+
   // Order check 2: tell the modify-position helper BEFORE planning the full check.
   assert.ok(
     handler.indexOf('notifyModifyPositionSocketHint(') <
@@ -193,10 +214,12 @@ test('protection terminal handling tombstones its exact ticket before reconcilia
 test('queued position reconciliation is bound to the current socket and owner stamp', () => {
   // The main trading socket file, read as text.
   const brokerRealtime = source('src/api/ws/BrokerRealtimeService.ts');
+
   // Cut out the planning method: from its start up to the next method.
   const reconcileStart = brokerRealtime.indexOf(
     'private schedulePositionsReconciliation(',
   );
+
   const reconcileEnd = brokerRealtime.indexOf(
     'private clearPositionsReconcileTimer(',
     reconcileStart,
@@ -206,32 +229,39 @@ test('queued position reconciliation is bound to the current socket and owner st
   assert.notEqual(reconcileStart, -1);
   assert.notEqual(reconcileEnd, -1);
   const reconcile = brokerRealtime.slice(reconcileStart, reconcileEnd);
+
   // It saves the current socket and owner stamp when it plans.
   assert.match(reconcile, /const socket = this\.ws/);
   assert.match(reconcile, /const ownerStamp = this\.activeOwnerStamp/);
+
   // It compares the saved socket and stamp with the ones of the plan.
   assert.match(
     reconcile,
     /this\.positionsReconcileSocket === socket/,
   );
+
   assert.match(
     reconcile,
     /sameOwnerStamp\(this\.positionsReconcileOwnerStamp, ownerStamp\)/,
   );
+
   assert.match(
     reconcile,
     /sameOwnerStamp\(this\.activeOwnerStamp, ownerStamp\)/,
   );
+
   // It checks that the stamp still belongs to the current login.
   assert.match(
     reconcile,
     /isActiveBrokerSessionOwnerStampCurrent\(ownerStamp\)/,
   );
+
   // When the timer fires it checks that the socket did not change.
   assert.match(
     reconcile,
     /this\.ws !== socket[\s\S]*this\.positionsReconcileSocket !== socket/,
   );
+
   // A timer that was replaced by a newer one does nothing.
   assert.match(
     reconcile,

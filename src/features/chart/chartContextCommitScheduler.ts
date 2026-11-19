@@ -58,6 +58,7 @@ export function createChartContextCommitScheduler(
     // Give this request its own number.
     revision += 1;
     const requestRevision = revision;
+
     // Cancel the older waiting commit, if any.
     const cancelPrevious = pendingCancel;
     pendingCancel = null;
@@ -66,6 +67,7 @@ export function createChartContextCommitScheduler(
     // Starting the request before scheduling is the important boundary: React
     // Native can dispatch it while the symbol-changing Chart render is deferred.
     prepare();
+
     // The prepare step itself started a newer request or a cancel: stop here.
     if (requestRevision !== revision) {
       return;
@@ -77,7 +79,9 @@ export function createChartContextCommitScheduler(
       if (callbackRan) {
         return;
       }
+
       callbackRan = true;
+
       // A newer request or a cancel came meanwhile: skip this commit.
       if (requestRevision !== revision) {
         return;
@@ -94,11 +98,13 @@ export function createChartContextCommitScheduler(
     if (callbackRan) {
       return;
     }
+
     // The request became out of date while it was being planned: cancel the plan.
     if (requestRevision !== revision) {
       cancel();
       return;
     }
+
     // Remember how to cancel this waiting commit.
     pendingCancel = cancel;
   };

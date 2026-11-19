@@ -38,13 +38,16 @@ export function shouldRetainNativeChartSurface(
   return platform === 'android'
     && ready
     && !currentPaintConfirmed
+
     // There is a confirmed old picture.
     && painted !== null
+
     // Same symbol, broker data, WebView and look as the chart the user wants now...
     && painted.symbol === selected.symbol
     && painted.cacheNamespace === selected.cacheNamespace
     && painted.generation === selected.generation
     && painted.visualShellSig === selected.visualShellSig
+
     // ...but a different timeframe.
     && painted.timeframe !== selected.timeframe;
 }

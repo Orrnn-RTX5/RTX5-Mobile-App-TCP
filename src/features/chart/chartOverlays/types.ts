@@ -35,11 +35,14 @@ export const CHART_LINE_STYLE = {
 // Stop-out happens when equity falls to half of the used margin (margin level 50%). The stop-out
 // line on the chart is placed at that price.
 export const STOP_OUT_MARGIN_LEVEL_FRACTION = 0.5;
+
 // At most this many markers for closed trades, so the chart does not get crowded.
 export const MAX_CLOSED_POSITION_MARKERS = 8;
+
 // At most this many "HMR" markers are shown (they flag candles with an unusually big high-to-low
 // range).
 export const MAX_HMR_MARKERS = 3;
+
 // Order states that mean the order is finished (filled, cancelled, rejected...). Orders in these
 // states are not drawn as pending lines any more.
 export const TERMINAL_ORDER_STATUSES = new Set([
@@ -71,6 +74,7 @@ export type ChartOverlayPriceLine = {
   lineStyle: number;
   axisLabelVisible: boolean;
   title: string;
+
   // Optional two-part label: text and colour of the side part and of the value part.
   labelSideText?: string;
   labelValueText?: string;
@@ -78,6 +82,7 @@ export type ChartOverlayPriceLine = {
   labelValueColor?: string;
   labelPlacement?: 'floating' | 'line';
   labelMinTop?: number;
+
   // Only on lines the user may drag or act on (see the type comment above).
   dragKey?: string;
   positionControl?: import('../chartPositionControls').ChartPositionControl;
@@ -167,6 +172,7 @@ export const EMPTY_OVERLAY_PRICE_LINES: ChartOverlayPriceLine[] = [];
 export const EMPTY_OVERLAY_MARKERS: ChartOverlayMarker[] = [];
 export const EMPTY_OVERLAY_TRADE_HISTORY_SEGMENTS: ChartOverlayTradeHistorySegment[] = [];
 export const EMPTY_OVERLAY_CANDLES: ChartOverlayCandle[] = [];
+
 export const EMPTY_CHART_OVERLAY_PAYLOAD: ChartOverlayPayload = {
   priceLines: EMPTY_OVERLAY_PRICE_LINES,
   markers: EMPTY_OVERLAY_MARKERS,

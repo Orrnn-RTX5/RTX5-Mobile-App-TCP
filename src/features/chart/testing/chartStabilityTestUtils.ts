@@ -127,6 +127,7 @@ export const makeBackendLiveCandle = (
   ...makeCandle(time, overrides),
   source: 'live_candle',
   closed: false,
+
   // Add the server timeframe only when the test gives one.
   ...(typeof overrides.serverTimeframe === 'string' ? { serverTimeframe: overrides.serverTimeframe } : {}),
 });
@@ -145,6 +146,7 @@ export const assertNoDuplicateCandleTimes = (
       false,
       `${label} contains duplicate candle time ${candle.time}`,
     );
+
     seen.add(candle.time);
   }
 };
@@ -166,10 +168,12 @@ export const assertValidCandleSeries = (
       true,
       `${label}[${index}] has invalid OHLC`,
     );
+
     assert.ok(
       candle.time > previousTime,
       `${label}[${index}] is not strictly sorted by time`,
     );
+
     previousTime = candle.time;
   });
 };
@@ -214,6 +218,7 @@ export class MockRestHistoryProvider {
       type: 'failure',
       error: typeof error === 'string' ? new Error(error) : error,
     });
+
     return this;
   }
 
@@ -225,9 +230,11 @@ export class MockRestHistoryProvider {
     if (!next) {
       return [];
     }
+
     if (next.type === 'failure') {
       throw next.error;
     }
+
     return cloneCandles(next.candles);
   }
 }
@@ -280,6 +287,7 @@ export class MockWebSocketQuoteStream {
 
     const normalizedTick = { ...tick, symbol: normalizedSymbol };
     listeners.forEach((listener) => listener(normalizedTick));
+
     return listeners.size;
   }
 }
@@ -299,8 +307,10 @@ export const readChartScreenSource = (): string => {
     resolve(process.cwd(), 'src/features/chart/ChartScreen.native.tsx'),
     resolve(process.cwd(), 'rtx5-app/src/features/chart/ChartScreen.native.tsx'),
   ];
+
   const filePath = candidates.find((candidate) => existsSync(candidate));
   assert.ok(filePath, 'ChartScreen.native.tsx was not found from the test working directory');
+
   return readFileSync(filePath, 'utf8');
 };
 

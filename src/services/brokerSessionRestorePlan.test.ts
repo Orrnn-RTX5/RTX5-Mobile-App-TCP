@@ -33,8 +33,10 @@ const input = {
   feedStatusUrl: 'https://services.broker-a.example/ws/feed/status',
   servicesDomain: 'services.broker-a.example', configVersion: 'cfg-1',
 };
+
 // Baseline canonical credential bundle fixture.
 const bundle = { version: 1, brokerId: 'Broker-A', accountLogin: '10001', accessToken: 'access', refreshToken: '', expiresAt: '' };
+
 // Helper: reads a credential bundle through `SecureCredentialBundleStore` with a mock read-only storage driver.
 async function readBundle(extra: Record<string, unknown> = {}) {
   const store = new SecureCredentialBundleStore({
@@ -42,6 +44,7 @@ async function readBundle(extra: Record<string, unknown> = {}) {
     setItem: async () => assert.fail('reading current credentials must not write storage'),
     removeItem: async () => assert.fail('reading current credentials must not delete storage'),
   });
+
   return (await store.get())!;
 }
 

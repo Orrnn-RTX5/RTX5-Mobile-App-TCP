@@ -16,6 +16,7 @@
 export type BootstrapRun<T> = Readonly<{
   // Resolves when core trading snapshots (`/auth/me`, `/account/{login}`, `/instruments`) finish.
   ready: Promise<T>;
+
   // Resolves when all six startup snapshots finish.
   complete: Promise<T>;
 }>;
@@ -33,6 +34,7 @@ export function createBootstrapRequestCoordinator<T>() {
   ): Promise<T> => {
     // Check whether a bootstrap run for `key` is already in flight.
     let run = inFlight.get(key);
+
     // Start a new bootstrap run only when none is currently active for `key`.
     if (!run) {
       // Catch synchronous startup errors and return a rejected promise without mutating `inFlight`.
@@ -41,16 +43,20 @@ export function createBootstrapRequestCoordinator<T>() {
       } catch (error) {
         return Promise.reject(error);
       }
+
       // Register the active run in `inFlight` so concurrent callers with the same `key` join it.
       inFlight.set(key, run);
+
       // Capture `run` reference so `release` only deletes its own entry from `inFlight`.
       const ownedRun = run;
       const release = () => {
         if (inFlight.get(key) === ownedRun) inFlight.delete(key);
       };
+
       // A caller may await only one stage. Handle both branches without hiding
       // their original rejection from callers that do await that stage.
       void run.ready.catch(() => undefined);
+
       // Release the `inFlight` entry once `complete` settles (whether resolved or rejected).
       void run.complete.then(release, release);
     }

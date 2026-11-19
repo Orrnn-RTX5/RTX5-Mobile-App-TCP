@@ -15,5 +15,6 @@
 
 // Import the ChartAnalyticsScreen UI component from the chart features folder.
 import { ChartAnalyticsScreen } from '../../src/features/chart/ChartAnalyticsScreen';
+
 // Export ChartAnalyticsScreen as the default route component so Expo Router displays it at "/chart/analytics".
 export default ChartAnalyticsScreen;

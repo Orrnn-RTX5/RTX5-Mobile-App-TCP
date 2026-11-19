@@ -20,10 +20,13 @@ import type { SelectableDrawingToolDefinition } from './types';
 export const ellipseDrawingTool: SelectableDrawingToolDefinition = {
   // Name shown in the Drawing Tools list.
   actionLabel: 'Circle / Ellipse',
+
   // Draws the tool icon in the color the list asks for.
   renderIcon: (color) => <TvEllipse color={color} />,
+
   // Name the chart script gives drawings of this tool. Kept equal to the name in the runtime file.
   runtimeLabel: 'Circle / Ellipse',
+
   // Tool id sent to the chart script when the user picks this tool. It must match the id that the
   // runtime file registers.
   tool: 'ellipse',

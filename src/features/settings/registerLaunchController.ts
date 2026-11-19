@@ -1,4 +1,5 @@
 import { scheduleAfterVisualFrames } from '../../utils/afterVisualFrame';
+
 /**
  * Controls the root-level handoff from Broker Detail to the Demo Account
  * route. The preview can be revealed synchronously, while native navigation
@@ -14,11 +15,13 @@ export type RegisterLaunchSnapshot = Readonly<{
   routeMounted: boolean;
   backRequested: boolean;
   selection: BrokerDetailLaunchSelection | null;
+
   /** Changes on every launch so delayed work from an older tap is ignored. */
   revision: number;
 }>;
 
 export type RegisterLaunchBackResult = 'cancel' | 'wait' | 'pop' | 'handled' | 'stale';
+
 export type RegisterLaunchMountResult = 'mounted' | 'back-requested' | 'stale';
 
 export type RegisterLaunchVisualApplier = (visible: boolean) => void;
@@ -88,6 +91,7 @@ export function createRegisterLaunchController(): RegisterLaunchController {
       snapshot.selection,
       snapshot.revision + 1,
     ));
+
     return true;
   };
 
@@ -123,6 +127,7 @@ export function createRegisterLaunchController(): RegisterLaunchController {
       if (revision !== undefined && snapshot.revision !== revision) {
         return false;
       }
+
       return hideCurrent();
     },
 
@@ -144,6 +149,7 @@ export function createRegisterLaunchController(): RegisterLaunchController {
           revision,
         ));
       }
+
       return snapshot.backRequested ? 'back-requested' : 'mounted';
     },
 
@@ -151,9 +157,11 @@ export function createRegisterLaunchController(): RegisterLaunchController {
       if (!snapshot.visible || snapshot.revision !== revision) {
         return 'stale';
       }
+
       if (snapshot.backRequested) {
         return 'handled';
       }
+
       if (!snapshot.navigationStarted) {
         return 'cancel';
       }
@@ -166,6 +174,7 @@ export function createRegisterLaunchController(): RegisterLaunchController {
         snapshot.selection,
         revision,
       ));
+
       return snapshot.routeMounted ? 'pop' : 'wait';
     },
 
@@ -186,12 +195,14 @@ export function createRegisterLaunchController(): RegisterLaunchController {
         snapshot.selection,
         revision,
       ));
+
       return true;
     },
 
     registerVisualApplier: (applier) => {
       visualApplier = applier;
       applier(snapshot.visible);
+
       return () => {
         if (visualApplier === applier) {
           visualApplier = null;

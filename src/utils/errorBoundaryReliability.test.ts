@@ -32,11 +32,13 @@ test('root layout is protected by the app error boundary', () => {
   assert.match(source, /import \{ ErrorBoundary \} from '\.\.\/src\/ui\/components\/ErrorBoundary'/);
   assert.match(source, /<Stack\.Screen name='index' options=\{\{ headerShown: false \}\} \/>/);
   assert.match(source, /<ErrorBoundary>[\s\S]*<InnerLayout \/>[\s\S]*<\/ErrorBoundary>/);
+
   // OTA install modal must survive a trading-tree crash (was nested inside ErrorBoundary).
   assert.match(
     source,
     /<\/ErrorBoundary>\s*<OtaUpdateModal \{\.\.\.otaUpdatePrompt\} \/>/,
   );
+
   assert.match(source, /OtaUpdateModal MUST sit outside ErrorBoundary/);
 });
 
@@ -52,6 +54,7 @@ test('error boundary reload remounts the crashed subtree through the fast press 
   assert.match(source, /<React\.Fragment key=\{this\.state\.resetKey\}>/);
   assert.match(source, /latencyLabel="errorBoundary\.restart"/);
   assert.match(source, /accessibilityRole="button"/);
+
   // Recovery path for users stuck on a crashed OTA build (e.g. 1.1.28).
   assert.match(source, /latencyLabel="errorBoundary\.installUpdate"/);
   assert.match(source, /Install latest update/);
@@ -78,11 +81,13 @@ test('secure storage reads fail closed during startup restore', () => {
   assert.match(source, /keychainAccessible: SecureStore\.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY/);
   assert.match(source, /Platform\.OS === 'ios' \? IOS_SECURE_STORE_WRITE_OPTIONS : undefined/);
   assert.match(source, /try \{[\s\S]*SecureStore\.getItemAsync\(key\)/);
+
   // Native read failures are genuine errors; web has no secure store by design.
   assert.match(
     source,
     /if \(Platform\.OS !== 'web'\) \{\s*console\.error\('\[SecureStorage\] Failed to read secure item'/,
   );
+
   assert.doesNotMatch(source, /console\.warn\(/);
   assert.match(source, /return null;/);
   assert.doesNotMatch(source, /import AsyncStorage|from '@react-native-async-storage\/async-storage'/);
@@ -120,6 +125,7 @@ test('startup diagnostics stringify non-error throws without throwing again', ()
       throw new Error('toString exploded');
     },
   };
+
   circular.self = circular;
 
   assert.deepEqual(serializeStartupError(circular), {

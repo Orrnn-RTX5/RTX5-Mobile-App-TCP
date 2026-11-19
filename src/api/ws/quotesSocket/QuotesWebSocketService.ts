@@ -124,13 +124,16 @@
 // NativeEventSubscription is the type of the handle that stops that listener.
 // Platform tells us the system the app runs on (ios, android or web).
 import { AppState, NativeEventSubscription, Platform } from 'react-native';
+
 // Opens the price feed socket with the right handshake headers for the phone.
 import { createFeedWebSocket } from '../feedWebSocket';
+
 // Tells us if the phone has a network connection (wifi or mobile data).
 import NetInfo from '@react-native-community/netinfo';
 
 // The broker API. It gives the exact price feed address of the active broker.
 import { brokerApi } from '../../brokerApi';
+
 // Tools to read the active broker session, to take a stamp of it, to check
 // later if that stamp is still the current one, and to hear about changes.
 import {
@@ -143,8 +146,10 @@ import {
   type ActiveBrokerSessionIdentity,
   type ActiveBrokerSessionOwnerStamp,
 } from '../../../state/activeBrokerSession';
+
 // Developer tool: records a long pause between two price messages.
 import { recordUiFeedGap } from '../../../dev/uiInteractionDiagnostics';
+
 // Helpers for the symbol demand: change a count, build the list of wanted
 // symbols, and turn screen symbols into the exact spelling for the server.
 import {
@@ -153,10 +158,13 @@ import {
   expandQuoteTransportSymbols,
   resolveQuoteTransportSymbols,
 } from '../quoteSubscriptionState';
+
 // Clean up a symbol name so different spellings of one symbol match.
 import { normalizeQuoteSymbolKey, normalizeSymbol } from '../../../domain/symbols';
+
 // Types only: a cleaned price update, and the tick event given to listeners.
 import type { NormalizedQuoteFeedUpdate, QuoteTickEvent } from '../quoteTickNormalizer';
+
 // The flush pipeline: plans, cancels and runs the "write waiting prices into
 // the store" step. The run step is renamed here because this class has a
 // public method with the same name.
@@ -166,12 +174,14 @@ import {
   scheduleFlush,
   type FlushPipelineState,
 } from './flushPipeline';
+
 // The tick processor: reads one message and sends each tick to the right place.
 // The bridge type lists the methods it may call on this class.
 import {
   processIncomingPayload,
   type TickProcessorBridge,
 } from './tickProcessor';
+
 // The silence rules: how long silence must last before a reconnect, what to
 // do after some silence, and whether the market is open for our symbols.
 import {
@@ -179,6 +189,7 @@ import {
   decideQuoteSocketSilenceAction,
   isMarketOpenForSymbols,
 } from './quoteSocketFailurePolicy';
+
 // Candle helpers: build the start and stop messages for candle streams, and
 // create the record of one wanted candle stream.
 import {
@@ -186,16 +197,20 @@ import {
   createCandleFeedSubscription,
   type CandleFeedSubscription,
 } from './candleSubscriptions';
+
 // Asks the server (normal web request) which markets are open or closed.
 import { fetchAllMarketStatuses } from '../../marketStatus';
+
 // Types of the two kinds of listener functions (all ticks / one symbol).
 import type { GlobalTickListener, SymbolTickListener } from './types';
+
 // Checks that a tick belongs to our session and is newer than the last one.
 // The cursor type remembers the last accepted tick of one symbol.
 import {
   evaluateQuoteStreamTick,
   type QuoteOrderCursor,
 } from '../../../market/quoteStreamIntegrity';
+
 // Report feed events to the feed health state (it drives the health banner):
 // connecting, credentials refreshed, a tick arrived, silence, socket closed.
 import {
@@ -205,30 +220,38 @@ import {
   reportFeedSilence,
   reportFeedSocketClosed,
 } from '../../../market/feedHealthRuntime';
+
 // Hides secrets (tokens, passwords) before something is written to the log.
 import {
   redactDiagnosticValue,
 } from '../../../utils/securityRedaction';
+
 // The feed status check (for diagnostics only): stop a running check, or
 // start one for the current session.
 import {
   cancelActiveFeedHealthProbe,
   probeActiveFeedHealth,
 } from '../../../market/feedHealthProbe';
+
 // Says if a message names our broker, account and session (or none at all).
 import { payloadMatchesSocketIdentity } from '../socketPayloadIdentity';
+
 // After a reconnect, asks the Quotes code to reload a fresh price snapshot,
 // so prices missed while the socket was down are filled in.
 import { requestQuoteSnapshotReconcile } from '../../../market/quoteSnapshotReconcileRuntime';
+
 // Telemetry: record a market data event, and set the "live socket" flag.
 import {
   recordMarketDataEvent,
   setLiveQuoteSocketConnected,
 } from '../../../market/marketDataTelemetry';
+
 // Works out the next reconnect try and its random waiting time.
 import { resolveNextReconnectAttempt } from '../reconnectBackoff';
+
 // Keeps the old prices on screen but marks them as not usable for trading.
 import { markQuoteMarketDataUnavailable } from '../../../state/tradingState';
+
 // Hides the private parts of a socket address before it is logged.
 import { redactMarketSocketUrl } from './quoteSocketDiagnostics';
 
@@ -256,12 +279,16 @@ const shouldLogQuotesWsLifecycle = (): boolean =>
 
 // After this many reconnect tries in a row the service takes a longer rest.
 const QUOTE_WS_MAX_RECONNECT_ATTEMPTS = 20;
+
 // The waiting window before the first reconnect try (0.75 seconds).
 const QUOTE_WS_RECONNECT_BASE_DELAY_MS = 750;
+
 // The waiting window never grows bigger than this (5 seconds).
 const QUOTE_WS_RECONNECT_MAX_DELAY_MS = 5_000;
+
 // The rest time after all reconnect tries are used up (10 seconds).
 const QUOTE_WS_RECONNECT_COOLDOWN_MS = 10_000;
+
 // How often the watchdog timer checks the socket for silence (3 seconds).
 // Watchdog (contract v3): 8 s silence => prices stale, socket kept open;
 // 60 s silence while /market/status shows the market open => reconnect.
@@ -269,12 +296,15 @@ const QUOTE_WS_RECONNECT_COOLDOWN_MS = 10_000;
 // sent: /ws/feed answers {"type":"ping"} with an unsupported_request error and
 // the server's own protocol pings are answered by React Native.
 const QUOTE_WS_WATCHDOG_INTERVAL_MS = 3_000;
+
 // How long a reconnect waits by default while the user is busy with a screen
 // animation (2.5 seconds). A new socket costs work on the main thread.
 const QUOTE_WS_INTERACTION_RECONNECT_DEFER_MS = 2_500;
+
 // After an error before the socket opened, how long we wait for the close
 // event before we handle the failure ourselves (1.5 seconds).
 const QUOTE_WS_PREOPEN_ERROR_CLOSE_WAIT_MS = 1_500;
+
 // How long demand must stay at zero before the idle socket is closed.
 // Demand drops to zero for a moment on every chart symbol switch: React runs
 // all effect cleanups (old symbol) before the new effects subscribe. Closing
@@ -297,8 +327,10 @@ type BrokerMarketBlockReason = 'logged_out' | 'feed_url' | 'broker_domain' | nul
 const resolveQuoteListenerKeys = (symbol: string): string[] => {
   // The cleaned spelling that keeps the broker suffix.
   const rawKey = normalizeQuoteSymbolKey(symbol);
+
   // The plain base spelling of the symbol.
   const baseKey = normalizeSymbol(symbol);
+
   // Drop empty names and duplicates, then give back a plain list.
   return Array.from(new Set([rawKey, baseKey].filter(Boolean)));
 };
@@ -322,6 +354,7 @@ const extractSymbolList = (value: unknown): string[] => {
 
   // A single value: make it text and cut spaces.
   const symbol = String(value ?? '').trim();
+
   // A list with that one name, or an empty list when the name is empty.
   return symbol ? [symbol] : [];
 };
@@ -335,6 +368,7 @@ const createTickChannel = (symbol: string): string => `ticks.${symbol}`;
 const extractSymbolFromTickChannel = (channel: string): string => {
   // Cut spaces at both ends.
   const trimmed = channel.trim();
+
   // A tick channel (any letter case): return the text after the prefix.
   // Anything else: return empty text.
   return trimmed.toLowerCase().startsWith('ticks.')
@@ -351,12 +385,15 @@ const extractCandleSubscriptionAck = (
 ): { type: 'subscribed_candles' | 'unsubscribed_candles'; symbols: string[]; tf: string } | null => {
   // Make sure we have a plain object (or null).
   const record = asRecord(payload);
+
   // Read the message kind as clean lower-case text.
   const type = String(record?.type ?? '').trim().toLowerCase();
+
   // Not an object, or not one of the two candle reply kinds: not ours.
   if (!record || (type !== 'subscribed_candles' && type !== 'unsubscribed_candles')) {
     return null;
   }
+
   // Build the answer. The server may send the symbols as a list field or as
   // one single symbol field, so both are read and joined.
   return {
@@ -373,10 +410,12 @@ const extractCandleSubscriptionAck = (
 const extractFeedError = (payload: unknown): { code: string; request: string } | null => {
   // Make sure we have a plain object (or null).
   const record = asRecord(payload);
+
   // Not an object, or its kind is not an error: not an error message.
   if (!record || String(record.type ?? '').trim().toLowerCase() !== 'error') {
     return null;
   }
+
   // Give back the error code and the request it was about, as clean text.
   return {
     code: String(record.code ?? '').trim(),
@@ -391,6 +430,7 @@ const extractSubscriptionAck = (
 ): { type: 'subscribed' | 'unsubscribed'; symbols: string[] } | null => {
   // Make sure we have a plain object.
   const record = asRecord(payload);
+
   // Not an object: not a reply.
   if (!record) {
     return null;
@@ -399,6 +439,7 @@ const extractSubscriptionAck = (
   // Different server versions put the reply kind in different fields, so the
   // first field that exists is used, as clean lower-case text.
   const type = String(record.type ?? record.event ?? record.status ?? '').trim().toLowerCase();
+
   // Only the two subscribe reply kinds are handled here.
   if (type !== 'subscribed' && type !== 'unsubscribed') {
     return null;
@@ -406,12 +447,16 @@ const extractSubscriptionAck = (
 
   // Symbols can come as a list field or as one single symbol field.
   const symbols = extractSymbolList(record.symbols).concat(extractSymbolList(record.symbol));
+
   // The older channel protocol names channels instead of symbols.
   const channels = extractSymbolList(record.channels).concat(extractSymbolList(record.channel));
+
   // Take the symbol out of each tick channel name and drop the empty results.
   const channelSymbols = channels.map(extractSymbolFromTickChannel).filter(Boolean);
+
   // Join both lists into one.
   symbols.push(...channelSymbols);
+
   // A reply without any symbol tells us nothing, so treat it as null.
   return symbols.length > 0 ? { type, symbols } : null;
 };
@@ -432,54 +477,75 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   // ---- Connection state ----------------------------------------------------
   // The one shared object of this class (see the getter in section 5.3).
   private static instance: QuotesWebSocketService;
+
   // The socket, or null when there is none.
   private ws: WebSocket | null = null;
+
   // The address of the current socket. It starts empty and is filled only
   // with the address that the broker API gives for the logged-in session.
   private url = '';
+
   // How many reconnect tries were made since the last healthy connection.
   private reconnectAttempts = 0;
+
   // After this many tries in a row the service rests for the cooldown time.
   private maxReconnectAttempts = QUOTE_WS_MAX_RECONNECT_ATTEMPTS;
+
   // The waiting window of the first reconnect try.
   private reconnectDelay = QUOTE_WS_RECONNECT_BASE_DELAY_MS;
+
   // The rest time after all tries are used up.
   private reconnectCooldownMs = QUOTE_WS_RECONNECT_COOLDOWN_MS;
+
   // True while the socket is open and ready.
   private isConnected = false;
+
   // True while somebody wants the connection. False after logout or when no
   // screen needs prices any more.
   private shouldReconnect = false;
+
   // True while we wait for the broker API to give us the socket address.
   // It stops two address lookups from running at the same time.
   private isResolvingSocketUrl = false;
+
   // A counter that goes up for every address lookup and every reset. When a
   // late answer arrives with an older number, it is ignored.
   private socketResolutionGeneration = 0;
+
   // Why the last address lookup failed. Used only to choose a log message.
   private pendingBrokerMarketBlockReason: BrokerMarketBlockReason = null;
 
   // ---- Symbol and candle demand --------------------------------------------
   // The symbols the app wants right now (the fixed list plus counted ones).
   private activeSymbols: Set<string> = new Set();
+
   // The symbols we have asked the server to send on this socket.
   private sentSymbols: Set<string> = new Set();
+
   // Symbols with a subscribe request sent but no confirmation yet.
   private pendingSubscribeSymbols: Set<string> = new Set();
+
   // Symbols with an unsubscribe request sent but no confirmation yet.
   private pendingUnsubscribeSymbols: Set<string> = new Set();
+
   // Symbols the server has confirmed, by a reply or by sending a tick.
   private confirmedSymbols: Set<string> = new Set();
+
   // The fixed symbol list set by the Quotes screen (and at app start).
   private stickySymbols: Set<string> = new Set();
+
   // For each symbol: how many per-symbol listeners want it.
   private symbolConsumerCounts: Map<string, number> = new Map();
+
   // For each symbol: how many callers want its price in the shared store.
   private storeConsumerCounts: Map<string, number> = new Map();
+
   // For each candle stream: how many callers want it.
   private candleConsumerCounts: Map<string, number> = new Map();
+
   // The candle streams the app wants right now, by stream key.
   private activeCandleSubscriptions: Map<string, CandleFeedSubscription> = new Map();
+
   // The candle streams we have already asked the server to send.
   private sentCandleSubscriptions: Map<string, CandleFeedSubscription> = new Map();
 
@@ -487,12 +553,15 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   // Waiting price updates, at most one (the newest) per symbol.
   /** @internal Used by the flush pipeline. */
   public pendingUpdates: Map<string, any> = new Map();
+
   // True while a flush is planned and has not run yet.
   /** @internal Used by the flush pipeline. */
   public flushScheduled = false;
+
   // The id of the planned "next screen frame" callback, or null.
   /** @internal Used by the flush pipeline. */
   public flushAnimationFrame: number | null = null;
+
   // The backup timer of the flush, or null.
   /** @internal Used by the flush pipeline. */
   public flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -500,54 +569,74 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   // ---- Listeners and timers ------------------------------------------------
   // The handle of the app state listener (on screen / background).
   private appStateSubscription: NativeEventSubscription | null = null;
+
   // The function that stops listening to broker session events.
   private sessionSubscription: (() => void) | null = null;
+
   // The waiting timer of the next reconnect, or null when none is waiting.
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
   // The clock time until which reconnects should wait because the user is
   // busy with an animation. Zero means "no wait".
   private reconnectDeferredUntil = 0;
+
   // The function that stops listening to network changes, or null.
   private netInfoUnsubscribe: (() => void) | null = null;
+
   // The clock time when the last message arrived. Used to measure silence.
   private lastMessageAt: number = Date.now();
+
   // The clock time when a long gap between messages was last recorded.
   private lastRecordedFeedGapAt: number = 0;
+
   // The repeating watchdog timer, or null when it is not running.
   private watchdogInterval: NodeJS.Timeout | null = null;
+
   // Listeners that receive every tick of every symbol.
   private tickListeners: Set<GlobalTickListener> = new Set();
+
   // Listeners of single symbols, stored by symbol name.
   // Per-symbol listeners — fire synchronously for each parsed tick, bypassing
   // the global Zustand state pipeline. This is the canonical path for live
   // bid/ask UI on the Quotes screen because it survives JS-thread throttling
   // that can stall the rAF/setTimeout-driven `flushUpdates` queue under load.
   private symbolListeners: Map<string, Set<SymbolTickListener>> = new Map();
+
   // How many times each debug event was logged (to limit log spam).
   private diagnosticLogCounts: Map<string, number> = new Map();
 
   // ---- Session ownership and health ----------------------------------------
   // The session (broker, account, epoch) that the socket belongs to.
   private socketIdentity: ActiveBrokerSessionIdentity | null = null;
+
   // The owner stamp of the socket. Callbacks compare it with the current
   // session to find out if they are too old.
   private socketOwnerStamp: ActiveBrokerSessionOwnerStamp | null = null;
+
   // True once the current silence was reported, so it is reported only once.
   private silenceStaleReported = false;
+
   // True while the market status check after a long silence is running.
   private silenceCheckInFlight = false;
+
   // The clock time of the last market status check after a long silence.
   private lastSilenceCheckAt = 0;
+
   // The backup timer after an error before the socket opened, or null.
   private preOpenErrorTimer: ReturnType<typeof setTimeout> | null = null;
+
   // The grace timer before an idle socket is closed, or null.
   private idleTeardownTimer: ReturnType<typeof setTimeout> | null = null;
+
   // The last accepted tick of each symbol. A new tick must be newer.
   private readonly lastAcceptedTickBySymbol = new Map<string, QuoteOrderCursor>();
+
   // True while the app is on screen. It starts with the state at creation.
   private isAppActive = AppState.currentState === 'active';
+
   // The clock time when the socket opened. Zero means "not open".
   private connectedAt = 0;
+
   // How many valid ticks arrived since the socket opened.
   private acceptedTicksSinceOpen = 0;
 
@@ -563,20 +652,26 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     this.appStateSubscription = AppState.addEventListener('change', (nextAppState) => {
       // Remember if the app is on screen now.
       this.isAppActive = nextAppState === 'active';
+
       // The app went to the background (or became inactive).
       if (!this.isAppActive) {
         // Stop a running feed status check, it is not needed now.
         cancelActiveFeedHealthProbe();
+
         // Cancel a waiting reconnect.
         this.clearReconnectTimer();
+
         // Stop waiting for the network to come back.
         this.clearNetInfoListener();
+
         // Close the socket to save battery and data. The demand is kept
         // (false = do not forget the wanted symbols), so we can rebuild later.
         this.teardownSocket(false);
+
         // Nothing more to do while in the background.
         return;
       }
+
       // The app is back on screen. Reconnect only if a connection is wanted
       // and some screen still needs prices or candles.
       if (this.shouldReconnect && this.hasActiveDemand()) {
@@ -584,10 +679,12 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
         if (shouldLogQuotesWsLifecycle()) {
           console.log('[Quotes WS] App wake up detected. Reconnecting feed...');
         }
+
         // Build a fresh socket at once, without any visible break.
         this.triggerInvisibleReconnect();
       }
     });
+
     // Listener 2: something changed in the active broker session.
     this.sessionSubscription = subscribeActiveBrokerSession((event) => {
       // Only a refresh of the login credentials matters here, and only when
@@ -595,8 +692,10 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       if (event.type !== 'credentials_updated' || !event.activeSession) {
         return;
       }
+
       // Build the identity (broker, account, epoch) of the session.
       const identity = getActiveBrokerSessionIdentity(event.activeSession);
+
       // The event is about a session that is no longer current: ignore it.
       if (!isActiveBrokerSessionCurrent(identity)) {
         return;
@@ -604,6 +703,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
 
       // Tell the feed health state that the credentials were refreshed.
       reportFeedCredentialsRefreshed(identity);
+
       // Keep the old prices on screen, but mark them as not usable for trading
       // until the new socket sends fresh ones.
       // A credential refresh advances the feed generation while keeping the
@@ -611,27 +711,37 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       // immediately ineligible until the replacement socket proves itself.
       // Keep their last prices and timestamps painted during that handoff.
       markQuoteMarketDataUnavailable();
+
       // Make any address lookup that is still running "too old", so its late
       // answer is ignored, and mark that no lookup is running now.
       this.socketResolutionGeneration += 1;
       this.isResolvingSocketUrl = false;
+
       // Forget the old failure reason.
       this.pendingBrokerMarketBlockReason = null;
+
       // Start the reconnect counter from zero for the new credentials.
       this.reconnectAttempts = 0;
+
       // Cancel a waiting reconnect.
       this.clearReconnectTimer();
+
       // Stop waiting for the network to come back.
       this.clearNetInfoListener();
+
       // Close the old socket but keep the demand (false = keep symbols).
       this.teardownSocket(false);
+
       // Forget the last tick of each symbol. The new socket starts a new
       // order, so its first ticks must not be compared with old ones.
       this.lastAcceptedTickBySymbol.clear();
+
       // The socket now belongs to this session identity.
       this.socketIdentity = identity;
+
       // A connection is wanted only if some screen still needs data.
       this.shouldReconnect = this.hasActiveDemand();
+
       // On screen and wanted: open a fresh socket now.
       if (this.isAppActive && this.shouldReconnect) {
         this.connect();
@@ -658,10 +768,13 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
 
     // Cancel a waiting reconnect.
     this.clearReconnectTimer();
+
     // Stop waiting for the network to come back.
     this.clearNetInfoListener();
+
     // Close the old socket (demand is kept).
     this.teardownSocket();
+
     // Plan a reconnect with no wait at all.
     // Resume market ticks ASAP after foreground — 500ms felt like a dead quotes list.
     this.scheduleReconnect(0);
@@ -677,6 +790,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     if (!QuotesWebSocketService.instance) {
       QuotesWebSocketService.instance = new QuotesWebSocketService();
     }
+
     // Always give back the same object.
     return QuotesWebSocketService.instance;
   }
@@ -698,6 +812,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   public deferReconnectForInteraction(durationMs = QUOTE_WS_INTERACTION_RECONNECT_DEFER_MS): void {
     // The clock time when the wait ends (a negative length counts as zero).
     const until = Date.now() + Math.max(0, durationMs);
+
     // A longer wait is already planned: keep it and do nothing.
     if (until <= this.reconnectDeferredUntil) {
       return;
@@ -705,6 +820,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
 
     // Remember the new end of the wait.
     this.reconnectDeferredUntil = until;
+
     // A reconnect timer is already waiting: restart it. The planning step
     // always waits at least until the end of the busy time, so the
     // reconnect now happens right after the user is done.
@@ -757,15 +873,19 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   }> {
     // Take a snapshot of the active broker session (may be missing).
     const capture = captureActiveBrokerSession();
+
     // Take the owner stamp of that session (may be missing).
     const owner = captureActiveBrokerSessionOwnerStamp();
+
     // Nobody is logged in: remember the reason and fail this lookup.
     if (!capture || !owner) {
       this.pendingBrokerMarketBlockReason = 'logged_out';
       throw new Error('No active broker session is available.');
     }
+
     // Build the identity (broker, account, epoch) of the session.
     const identity = getActiveBrokerSessionIdentity(capture.session);
+
     // Remember the identity and the stamp for the socket we are about to open.
     this.socketIdentity = identity;
     this.socketOwnerStamp = owner;
@@ -774,18 +894,22 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       // Ask the broker API for the address. This waits for an answer.
       // Contract v3: the plain feed_wss_url (at most ?broker_id=), no token.
       const socketUrl = await brokerApi.getQuoteWebSocketUrl();
+
       // The session changed while we waited: this address is for an old
       // session, so fail the lookup instead of using it.
       if (!isActiveBrokerSessionOwnerStampCurrent(owner)) {
         throw new Error('Broker session changed while resolving the quote socket.');
       }
+
       // Success: there is no failure reason any more.
       this.pendingBrokerMarketBlockReason = null;
+
       // Give back the address with its session identity and stamp.
       return { url: socketUrl, identity, owner };
     } catch (error) {
       // Get the error text, whatever kind of error it is.
       const message = error instanceof Error ? error.message : String(error ?? '');
+
       // Store a failure reason only if the session is still the same one.
       // A reason from an old session must not change the state of a new one.
       if (isActiveBrokerSessionOwnerStampCurrent(owner)) {
@@ -795,6 +919,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
           ? 'broker_domain'
           : 'feed_url';
       }
+
       // Pass the error on to the caller, which plans a retry.
       throw error;
     }
@@ -825,14 +950,18 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
           { socketUrl: redactMarketSocketUrl(socketUrl) },
         );
       }
+
       // Cancel a waiting reconnect, so the new plan starts clean.
       this.clearReconnectTimer();
+
       // Close the failed socket but keep the demand, then plan the next try.
       this.teardownSocket(false);
       this.attemptReconnect();
+
       // Tell the caller that the failure is handled.
       return true;
     }
+
     // Not handled here: the caller does its normal close handling.
     return false;
   }
@@ -845,6 +974,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   public addTickListener(listener: GlobalTickListener): void {
     // Remember the listener.
     this.tickListeners.add(listener);
+
     // Debug note with the new number of listeners (at most 10 such notes).
     this.logCandleFeed('tick_listener_added', { listeners: this.tickListeners.size }, 10);
   }
@@ -853,6 +983,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   public removeTickListener(listener: GlobalTickListener): void {
     // Forget the listener.
     this.tickListeners.delete(listener);
+
     // Debug note with the new number of listeners (at most 10 such notes).
     this.logCandleFeed('tick_listener_removed', { listeners: this.tickListeners.size }, 10);
   }
@@ -873,8 +1004,10 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   public subscribeToSymbol(symbol: string, listener: SymbolTickListener): () => void {
     // The names under which the listener is stored (both spellings).
     const listenerKeys = resolveQuoteListenerKeys(symbol);
+
     // The exact spellings that must be subscribed on the server.
     const transportSymbols = resolveQuoteTransportSymbols(symbol);
+
     // An empty or invalid symbol: nothing to listen to. Give back a stop
     // function that does nothing, so the caller can still call it safely.
     if (listenerKeys.length === 0 || transportSymbols.length === 0) {
@@ -885,44 +1018,54 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     for (const key of listenerKeys) {
       // The group of listeners already stored under this name, if any.
       let bucket = this.symbolListeners.get(key);
+
       // No group yet: create an empty one and store it.
       if (!bucket) {
         bucket = new Set();
         this.symbolListeners.set(key, bucket);
       }
+
       // Add the listener to the group.
       bucket.add(listener);
     }
 
     // Count one more user for each server spelling of the symbol.
     this.symbolConsumerCounts = applyQuoteSubscriptionDelta(this.symbolConsumerCounts, transportSymbols, 1);
+
     // Rebuild the wanted symbol list; this subscribes or connects if needed.
     this.syncActiveSymbols();
 
     // Remembers if the stop function already ran, so a second call is harmless.
     let unsubscribed = false;
+
     // The stop function given to the caller.
     return () => {
       // Already stopped: do nothing.
       if (unsubscribed) return;
+
       // Mark as stopped.
       unsubscribed = true;
+
       // Remove the listener from every name it was stored under.
       for (const key of listenerKeys) {
         // The group of listeners of this name.
         const set = this.symbolListeners.get(key);
+
         // The group exists:
         if (set) {
           // remove our listener from it,
           set.delete(listener);
+
           // and drop the whole group when it is now empty.
           if (set.size === 0) {
             this.symbolListeners.delete(key);
           }
         }
       }
+
       // Count one user less for each server spelling of the symbol.
       this.symbolConsumerCounts = applyQuoteSubscriptionDelta(this.symbolConsumerCounts, transportSymbols, -1);
+
       // Rebuild the wanted symbol list; this may unsubscribe the symbol.
       this.syncActiveSymbols();
     };
@@ -935,16 +1078,20 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     // A tick for a symbol proves that the server sends it, so mark the
     // symbol as confirmed under each of its names.
     this.markSymbolsConfirmed([symbol, tick.symbol, tick.rawSymbol ?? '']);
+
     // Collect every name the listeners of this tick could be stored under,
     // without duplicates.
     const listenerKeys = new Set([
       // The names of the symbol given by the caller.
       ...resolveQuoteListenerKeys(symbol),
+
       // The names of the cleaned symbol inside the tick.
       ...resolveQuoteListenerKeys(tick.symbol),
+
       // The names of the raw server symbol, when the tick has one.
       ...(tick.rawSymbol ? resolveQuoteListenerKeys(tick.rawSymbol) : []),
     ]);
+
     // The listeners to call. A set, so one listener stored under two names
     // is still called only once.
     const listeners = new Set<SymbolTickListener>();
@@ -953,10 +1100,12 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     listenerKeys.forEach((key) => {
       // The group of listeners of this name.
       const bucket = this.symbolListeners.get(key);
+
       // No group or an empty group: skip this name.
       if (!bucket || bucket.size === 0) {
         return;
       }
+
       // Add every listener of the group.
       bucket.forEach((listener) => listeners.add(listener));
     });
@@ -965,6 +1114,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     if (listeners.size === 0) {
       return;
     }
+
     // Call each listener with the tick.
     listeners.forEach((listener) => {
       try {
@@ -995,12 +1145,15 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     // The session identity and owner stamp of the socket.
     const identity = this.socketIdentity;
     const owner = this.socketOwnerStamp;
+
     // No session, or the session changed since the socket opened: drop it.
     if (!identity || !owner || !isActiveBrokerSessionOwnerStampCurrent(owner)) {
       return false;
     }
+
     // The plain base name of the symbol, used as the key of the last tick.
     const symbol = normalizeSymbol(update.symbol);
+
     // Check the tick: does it name our session, and is it newer than the last
     // accepted tick of the same symbol?
     const result = evaluateQuoteStreamTick(
@@ -1010,6 +1163,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       this.lastAcceptedTickBySymbol.get(symbol),
       receivedAt,
     );
+
     // The check failed: record why, and drop the tick.
     if (!result.accepted) {
       // Telemetry event with the reason and the session details.
@@ -1020,16 +1174,20 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
         brokerId: identity.brokerId,
         sessionEpoch: identity.sessionEpoch,
       });
+
       // Debug note (at most 20 such notes).
       this.logCandleFeed('tick_dropped_stream_integrity', {
         symbol,
         reason: result.reason,
       }, 20);
+
       // Tell the tick processor not to use this tick.
       return false;
     }
+
     // Remember this tick as the newest one of the symbol.
     this.lastAcceptedTickBySymbol.set(symbol, result.cursor);
+
     // Tell the feed health state that a valid tick arrived, with its prices
     // and its own stale and degraded flags from the server.
     reportFeedLocalTick(identity, {
@@ -1040,8 +1198,10 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       stale: update.stale,
       degraded: update.degraded,
     });
+
     // Count one more valid tick on this socket.
     this.acceptedTicksSinceOpen += 1;
+
     // The socket is proven healthy when it delivered at least 3 valid ticks
     // AND has been open for at least 3 seconds. Only then the reconnect
     // counter goes back to zero. An open socket alone proves nothing.
@@ -1053,6 +1213,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       // Backoff resets only after sustained valid traffic, never on TCP open.
       this.reconnectAttempts = 0;
     }
+
     // Tell the tick processor to use this tick.
     return true;
   }
@@ -1064,6 +1225,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     // The session identity and owner stamp of the socket.
     const identity = this.socketIdentity;
     const owner = this.socketOwnerStamp;
+
     // All four checks must be true.
     return Boolean(
       identity &&
@@ -1109,6 +1271,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
 
     // From now on a connection is wanted.
     this.shouldReconnect = true;
+
     // The user is busy with an animation: plan the connect for later.
     const deferredMs = this.getInteractionReconnectDelay();
     if (deferredMs > 0) {
@@ -1126,18 +1289,23 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
 
     // Mark that a lookup is running.
     this.isResolvingSocketUrl = true;
+
     // Give this lookup a new number. Only the answer with the newest number
     // is used; answers of older lookups are ignored.
     const resolutionGeneration = ++this.socketResolutionGeneration;
+
     // Start the lookup. "void" means we do not wait here; the answer comes
     // later in one of the two callbacks below.
     void this.resolveSocketUrlAsync()
+
       // The lookup succeeded.
       .then((resolved) => {
         // A newer lookup or a reset happened meanwhile: ignore this answer.
         if (resolutionGeneration !== this.socketResolutionGeneration) return;
+
         // The lookup is finished.
         this.isResolvingSocketUrl = false;
+
         // The session changed while we waited: the address is for an old
         // session, so do not use it.
         if (!isActiveBrokerSessionOwnerStampCurrent(resolved.owner)) {
@@ -1149,12 +1317,15 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
         // an on-demand diagnostic, so nothing gates or stops the socket here.
         this.openResolvedSocket(resolved);
       })
+
       // The lookup failed (no login, no address, network problem, ...).
       .catch((error) => {
         // A newer lookup or a reset happened meanwhile: ignore this failure.
         if (resolutionGeneration !== this.socketResolutionGeneration) return;
+
         // The lookup is finished.
         this.isResolvingSocketUrl = false;
+
         // Write a developer note with secrets hidden.
         if (shouldLogQuotesWsLifecycle()) {
           console.log(
@@ -1162,6 +1333,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
             redactDiagnosticValue(error),
           );
         }
+
         // Plan the next try with the normal waiting rules.
         this.attemptReconnect();
       });
@@ -1178,6 +1350,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     // lookup answer. The address is called "next" because it may differ from
     // the address of the current socket.
     const { url: nextUrl, identity, owner } = resolved;
+
     // Check again, because time passed during the lookup: the app must be on
     // screen, a connection must be wanted, some screen must need data, and
     // the session must not have changed.
@@ -1204,8 +1377,10 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
         this.url = nextUrl;
         this.teardownSocket();
       }
+
       // The reason stored by the lookup, used to pick the log message.
       const reason = this.pendingBrokerMarketBlockReason;
+
       // Write a developer note that matches the reason: not logged in, no
       // feed address, or no broker domain yet.
       if (shouldLogQuotesWsLifecycle()) {
@@ -1217,8 +1392,10 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
               : '[Quotes WS] No broker market WebSocket URL available for logged-in session. Waiting for broker domain.',
         );
       }
+
       // Plan the next try. There is no public fallback feed on purpose.
       this.attemptReconnect();
+
       return;
     }
 
@@ -1238,18 +1415,23 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     try {
       // Keep a local copy of the address for the handlers below.
       const socketUrl = this.url;
+
       // Becomes true when this socket really opens. Some failure handling
       // differs before and after the open.
       let didOpen = false;
+
       // The new socket belongs to this session identity and owner stamp.
       this.socketIdentity = identity;
       this.socketOwnerStamp = owner;
+
       // Tell the feed health state that we are connecting.
       reportFeedConnecting(identity);
+
       // Create the socket. The helper adds the right handshake headers for
       // the system (on phones it sends an empty origin header, which the feed
       // server needs to accept a phone app).
       const socket = createFeedWebSocket(socketUrl, Platform.OS);
+
       // Remember it as the current socket.
       this.ws = socket;
 
@@ -1264,33 +1446,43 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
           this.disposeStaleSocket(socket);
           return;
         }
+
         // Telemetry: the socket opened, for this broker and session epoch.
         recordMarketDataEvent('socket_open', {
           transport: 'quotes_ws',
           brokerId: identity.brokerId,
           sessionEpoch: identity.sessionEpoch,
         });
+
         // Mark that this socket really opened.
         didOpen = true;
+
         // An earlier error backup timer is not needed any more.
         this.clearPreOpenErrorTimer();
+
         // Write a developer note with the private parts of the address hidden.
         if (shouldLogQuotesWsLifecycle()) {
           console.log('[Quotes WS] Connected to', redactMarketSocketUrl(socketUrl));
         }
+
         // The connection is ready.
         this.isConnected = true;
+
         // Remember when it opened, and start counting valid ticks from zero.
         // Both are needed to decide later that the socket is really healthy.
         this.connectedAt = Date.now();
         this.acceptedTicksSinceOpen = 0;
+
         // Start the silence clock now, as if a message just arrived.
         this.lastMessageAt = Date.now();
+
         // A new socket has no reported silence and no silence check yet.
         this.silenceStaleReported = false;
         this.lastSilenceCheckAt = 0;
+
         // We are online, so stop waiting for the network to come back.
         this.clearNetInfoListener();
+
         // The server knows nothing about this new socket yet, so forget what
         // was sent or confirmed on the old one.
         this.resetTransportSubscriptionState();
@@ -1302,10 +1494,12 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
         if (this.activeSymbols.size > 0) {
           this.sendSubscription();
         }
+
         // Some candle streams are wanted: request them all on the new socket.
         if (this.activeCandleSubscriptions.size > 0) {
           this.sendCandleSubscriptionDiff();
         }
+
         // Ask the Quotes code to reload a price snapshot, to fill in prices
         // that changed while there was no socket.
         requestQuoteSnapshotReconcile(identity);
@@ -1322,21 +1516,29 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
           this.disposeStaleSocket(socket);
           return;
         }
+
         try {
           // The clock time now.
           const now = Date.now();
+
           // How long it was since the message before this one.
           const feedGapMs = now - this.lastMessageAt;
+
           // Restart the silence clock: a message just arrived.
           this.lastMessageAt = now;
+
           // The silence is over, so a new silence may be reported again later.
           this.silenceStaleReported = false;
+
           // Record the pause for developers when it was long.
           this.recordFeedGapIfNeeded(feedGapMs);
+
           // The message is text in JSON form. Turn it into an object.
           const payload = JSON.parse(event.data as string);
+
           // First note server replies (subscribe answers and feed errors).
           this.handleSubscriptionAckPayload(payload);
+
           // Then let the tick processor handle the prices and candles in it.
           // If it accepted something and price updates are waiting for the
           // store, plan one flush for the next screen frame.
@@ -1356,6 +1558,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       socket.onclose = (event) => {
         // The close event came, so the error backup timer is not needed.
         this.clearPreOpenErrorTimer();
+
         // A close of an old socket or of an old session: just clean it up.
         if (
           this.ws !== socket ||
@@ -1364,6 +1567,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
           this.disposeStaleSocket(socket);
           return;
         }
+
         // Telemetry: the socket closed. Every close is a network kind of
         // failure here, with the close code and the session details.
         // Contract v3: /ws/feed has no auth and no special close codes. Any
@@ -1376,17 +1580,21 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
           brokerId: identity.brokerId,
           sessionEpoch: identity.sessionEpoch,
         });
+
         // Tell the feed health state that the socket closed.
         reportFeedSocketClosed(identity);
+
         // The socket closed before it ever opened: let the broker feed
         // handler close it and plan a retry. If it handled it, we are done.
         if (!didOpen && this.markBrokerSocketUnavailable(socketUrl, 'closed before open')) {
           return;
         }
+
         // Write a developer note.
         if (shouldLogQuotesWsLifecycle()) {
           console.log('[Quotes WS] Closed');
         }
+
         // Clean up the closed socket but keep the demand, then plan the next
         // try with the normal growing wait. No close reason stops the retries.
         this.teardownSocket(false);
@@ -1403,6 +1611,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
           this.schedulePreOpenErrorFallback(socket, owner, identity);
           return;
         }
+
         // An error on an open socket: only write a developer note. A close
         // event always follows, and the close handler plans the retry.
         if (shouldLogQuotesWsLifecycle()) {
@@ -1418,6 +1627,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
           redactDiagnosticValue(e),
         );
       }
+
       // Clean up whatever was created, then plan the next try.
       this.teardownSocket();
       this.attemptReconnect();
@@ -1438,10 +1648,12 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   ): void {
     // Only one backup timer at a time: cancel an older one.
     this.clearPreOpenErrorTimer();
+
     // Start the backup timer.
     this.preOpenErrorTimer = setTimeout(() => {
       // The timer has fired, so it is not waiting any more.
       this.preOpenErrorTimer = null;
+
       // The socket was replaced or the session changed meanwhile: just close
       // the old socket quietly and stop.
       if (
@@ -1451,10 +1663,12 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
         this.disposeStaleSocket(socket);
         return;
       }
+
       // Write a developer note.
       if (shouldLogQuotesWsLifecycle()) {
         console.log('[Quotes WS] Broker market socket closed without handshake details. Retrying with transport backoff.');
       }
+
       // Do what the close handler would have done: report the close, clean up
       // the socket but keep the demand, and plan the next try.
       reportFeedSocketClosed(identity);
@@ -1498,40 +1712,55 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   public disconnect(): void {
     // Stop a running feed status check.
     cancelActiveFeedHealthProbe();
+
     // Make any running address lookup "too old" so its answer is ignored,
     // and mark that no lookup is running.
     this.socketResolutionGeneration += 1;
     this.isResolvingSocketUrl = false;
+
     // Forget the last failure reason.
     this.pendingBrokerMarketBlockReason = null;
+
     // Nobody wants a connection any more.
     this.shouldReconnect = false;
+
     // Start the reconnect counter from zero for the next login.
     this.reconnectAttempts = 0;
+
     // A silence check that is still running must not act any more.
     this.silenceCheckInFlight = false;
+
     // Cancel a waiting reconnect.
     this.clearReconnectTimer();
+
     // Stop waiting for the network to come back.
     this.clearNetInfoListener();
+
     // Forget the wanted symbols.
     this.activeSymbols.clear();
+
     // Forget what was sent to or confirmed by the server.
     this.resetTransportSubscriptionState();
+
     // Forget the fixed list and every demand count (symbols, store, candles).
     this.stickySymbols.clear();
     this.symbolConsumerCounts.clear();
     this.storeConsumerCounts.clear();
     this.candleConsumerCounts.clear();
+
     // Forget the wanted candle streams.
     this.activeCandleSubscriptions.clear();
+
     // Forget the last tick of each symbol.
     this.lastAcceptedTickBySymbol.clear();
+
     // The socket belongs to no session now.
     this.socketIdentity = null;
+
     // Reset the "healthy connection" measurements.
     this.connectedAt = 0;
     this.acceptedTicksSinceOpen = 0;
+
     // Close the socket.
     this.teardownSocket();
   }
@@ -1551,12 +1780,15 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   private startWatchdog(): void {
     // Only one watchdog at a time: stop an older one first.
     this.stopWatchdog();
+
     // Run the check below again and again.
     this.watchdogInterval = setInterval(() => {
       // The socket is not open: there is nothing to watch.
       if (!this.isConnected || this.ws?.readyState !== WebSocket.OPEN) return;
+
       // No screen needs data: silence does not matter.
       if (!this.hasActiveDemand()) return;
+
       // The socket has no owner stamp, or its session is not current any
       // more: close it (keep the demand) and stop this check.
       if (
@@ -1569,11 +1801,14 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
 
       // The clock time now.
       const now = Date.now();
+
       // How long the socket has been silent.
       const silentFor = now - this.lastMessageAt;
+
       // Ask the silence rules what to do: nothing, mark stale, or check the
       // market and then maybe reconnect.
       const action = decideQuoteSocketSilenceAction(silentFor);
+
       // Short silence: all is fine.
       if (action === 'none') {
         return;
@@ -1612,31 +1847,41 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     ) {
       return;
     }
+
     // Remember the socket and its owner stamp, to see later if they changed.
     const socket = this.ws;
     const owner = this.socketOwnerStamp;
+
     // No socket or no owner: nothing to check.
     if (!socket || !owner) {
       return;
     }
+
     // Mark that a check is running, and when it started.
     this.silenceCheckInFlight = true;
     this.lastSilenceCheckAt = now;
+
     // Also start a feed status check, only for diagnostics. We do not wait
     // for it, and its answer never closes or opens the socket.
     void probeActiveFeedHealth(owner);
+
     // A copy of the wanted symbols, for the market open check.
     const symbols = Array.from(this.activeSymbols);
+
     // Ask the server which markets are open. We do not wait here.
     void fetchAllMarketStatuses()
+
       // Is any of our symbols open (or unknown, which counts as open)?
       .then((statuses) => isMarketOpenForSymbols(statuses, symbols))
+
       // The request failed: we cannot know, so treat the market as open.
       .catch(() => true)
+
       // Now act on the answer.
       .then((marketOpen) => {
         // The check is finished.
         this.silenceCheckInFlight = false;
+
         // Stop when things changed meanwhile: the socket was replaced, the
         // session changed, or a message arrived (the silence is over).
         if (
@@ -1646,18 +1891,21 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
         ) {
           return;
         }
+
         // The market is closed, so the silence is normal. Keep the socket.
         if (!marketOpen) {
           // Market closed: silence is expected. Keep the socket and the stale
           // marking; the next check runs after another silence window.
           return;
         }
+
         // Write a developer note.
         if (shouldLogQuotesWsLifecycle()) {
           console.log(
             `[Quotes WS] No frames for ${Math.round(QUOTE_WS_SILENT_RECONNECT_MS / 1000)}s while the market is open. Reconnecting.`,
           );
         }
+
         // The market is open but nothing arrives: the socket is probably
         // stuck. Rebuild it quietly.
         this.triggerInvisibleReconnect();
@@ -1714,8 +1962,10 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   public subscribe(symbols: string[]): void {
     // Turn the names into server spellings and count one more user for each.
     this.storeConsumerCounts = applyQuoteSubscriptionDelta(this.storeConsumerCounts, expandQuoteTransportSymbols(symbols), 1);
+
     // Debug note (at most 20 such notes).
     this.logCandleFeed('subscribe_requested', { symbols }, 20);
+
     // Rebuild the wanted symbol list and act on the change.
     this.syncActiveSymbols();
   }
@@ -1724,8 +1974,10 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   public unsubscribe(symbols: string[]): void {
     // Turn the names into server spellings and count one user less for each.
     this.storeConsumerCounts = applyQuoteSubscriptionDelta(this.storeConsumerCounts, expandQuoteTransportSymbols(symbols), -1);
+
     // Debug note (at most 20 such notes).
     this.logCandleFeed('unsubscribe_requested', { symbols }, 20);
+
     // Rebuild the wanted symbol list and act on the change.
     this.syncActiveSymbols();
   }
@@ -1736,6 +1988,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   public setSubscriptions(symbols: string[]): void {
     // Store the new list in server spellings, without duplicates.
     this.stickySymbols = new Set(expandQuoteTransportSymbols(symbols));
+
     // Rebuild the wanted symbol list and act on the change.
     this.syncActiveSymbols();
   }
@@ -1746,6 +1999,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     // Build the record of this candle stream (cleaned symbol, time frame and
     // the time frame name the server uses). Null when the input is invalid.
     const subscription = createCandleFeedSubscription(symbol, tf);
+
     // Invalid input: nothing to ask for. Give back a stop function that does
     // nothing, so the caller can still call it safely.
     if (!subscription) {
@@ -1757,28 +2011,34 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       subscription.key,
       (this.candleConsumerCounts.get(subscription.key) ?? 0) + 1,
     );
+
     // Remember the stream as wanted.
     this.activeCandleSubscriptions.set(subscription.key, subscription);
+
     // Debug note (at most 20 such notes).
     this.logCandleFeed('subscribe_candle_channels_requested', {
       symbol: subscription.symbol,
       tf: subscription.tf,
       bridgeTf: subscription.bridgeTf,
     }, 20);
+
     // Act on the new candle demand (send the request or connect).
     this.syncActiveCandleSubscriptions();
 
     // Remembers if the stop function already ran, so a second call is harmless.
     let unsubscribed = false;
+
     // The stop function given to the caller.
     return () => {
       // Already stopped: do nothing.
       if (unsubscribed) return;
+
       // Mark as stopped.
       unsubscribed = true;
 
       // The number of users after this one leaves.
       const nextCount = (this.candleConsumerCounts.get(subscription.key) ?? 0) - 1;
+
       // Nobody uses the stream any more: forget its count and the stream.
       if (nextCount <= 0) {
         this.candleConsumerCounts.delete(subscription.key);
@@ -1804,6 +2064,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   private syncActiveSymbols(): void {
     // The new wanted list: the fixed symbols plus every symbol with a count.
     const nextActiveSymbols = new Set(buildActiveQuoteSymbols(this.stickySymbols, this.getMergedConsumerCounts()));
+
     // Did the list change? It did when the size differs, or when the new
     // list holds a symbol that the old list does not have.
     const changed =
@@ -1816,17 +2077,20 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       if (this.activeSymbols.size > 0 && !this.isConnected) {
         this.connect();
       }
+
       return;
     }
 
     // Store the new wanted list.
     this.activeSymbols = nextActiveSymbols;
+
     // No symbol is wanted any more.
     if (this.activeSymbols.size === 0) {
       // The socket is open and still carries symbols: unsubscribe them all.
       if (this.isConnected && this.sentSymbols.size > 0) {
         this.sendSubscriptionDiff(new Set());
       }
+
       // Candle streams are still wanted, so the socket is still needed.
       if (this.hasActiveDemand()) {
         // Do not close it, and connect if it is not connected.
@@ -1834,16 +2098,20 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
         if (!this.isConnected) {
           this.connect();
         }
+
         return;
       }
+
       // Nothing at all is wanted: close the socket after a grace time, in
       // case a new screen asks for data a moment later.
       this.scheduleIdleTeardown();
+
       return;
     }
 
     // Some symbols are wanted: the socket must stay, so cancel an idle close.
     this.cancelIdleTeardown();
+
     // Connected: send only the difference to the server.
     if (this.isConnected) {
       this.sendSubscription();
@@ -1863,15 +2131,18 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       if (this.isConnected && this.sentCandleSubscriptions.size > 0) {
         this.sendCandleSubscriptionDiff();
       }
+
       // When no symbol is wanted either, close the socket after a grace time.
       if (!this.hasActiveDemand()) {
         this.scheduleIdleTeardown();
       }
+
       return;
     }
 
     // Some candle streams are wanted: the socket must stay.
     this.cancelIdleTeardown();
+
     // Connected: send only the difference to the server.
     if (this.isConnected) {
       this.sendCandleSubscriptionDiff();
@@ -1900,22 +2171,29 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     if (this.idleTeardownTimer !== null) {
       return;
     }
+
     // Start the grace timer.
     this.idleTeardownTimer = setTimeout(() => {
       // The timer has fired, so it is not waiting any more.
       this.idleTeardownTimer = null;
+
       // Demand came back during the grace time: keep the socket.
       if (this.hasActiveDemand()) {
         return;
       }
+
       // Still nothing wanted: stop wanting a connection,
       this.shouldReconnect = false;
+
       // start the reconnect counter from zero,
       this.reconnectAttempts = 0;
+
       // cancel a waiting reconnect,
       this.clearReconnectTimer();
+
       // stop waiting for the network,
       this.clearNetInfoListener();
+
       // and close the socket.
       this.teardownSocket();
     }, QUOTE_WS_IDLE_TEARDOWN_GRACE_MS);
@@ -1957,6 +2235,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   private sendSubscriptionDiff(nextDesiredSymbols: Set<string>): void {
     // Wanted but not sent yet: these must be subscribed.
     const subscribeSymbols = Array.from(nextDesiredSymbols).filter((symbol) => !this.sentSymbols.has(symbol));
+
     // Sent but not wanted any more: these must be unsubscribed.
     const unsubscribeSymbols = Array.from(this.sentSymbols).filter((symbol) => !nextDesiredSymbols.has(symbol));
 
@@ -1967,16 +2246,20 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       this.send(this.usesFeedProtocol()
         ? { type: 'unsubscribe', symbols: unsubscribeSymbols }
         : { action: 'unsubscribe', channels: unsubscribeSymbols.map(createTickChannel) });
+
       // Update the bookkeeping for each stopped symbol.
       unsubscribeSymbols.forEach((symbol) => {
         // It is no longer sent and no longer confirmed,
         this.sentSymbols.delete(symbol);
         this.confirmedSymbols.delete(symbol);
+
         // no subscribe is waiting for it,
         this.pendingSubscribeSymbols.delete(symbol);
+
         // and its unsubscribe now waits for the server reply.
         this.pendingUnsubscribeSymbols.add(symbol);
       });
+
       // Debug note (at most 20 such notes).
       this.logCandleFeed('unsubscribe_diff_sent', { symbols: unsubscribeSymbols }, 20);
     }
@@ -1987,15 +2270,19 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       this.send(this.usesFeedProtocol()
         ? { type: 'subscribe', symbols: subscribeSymbols }
         : { action: 'subscribe', channels: subscribeSymbols.map(createTickChannel) });
+
       // Update the bookkeeping for each started symbol.
       subscribeSymbols.forEach((symbol) => {
         // It is now sent,
         this.sentSymbols.add(symbol);
+
         // no unsubscribe is waiting for it,
         this.pendingUnsubscribeSymbols.delete(symbol);
+
         // and its subscribe now waits for the server reply.
         this.pendingSubscribeSymbols.add(symbol);
       });
+
       // Debug note (at most 20 such notes).
       this.logCandleFeed('subscribe_diff_sent', { symbols: subscribeSymbols }, 20);
     }
@@ -2008,6 +2295,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     const unsubscribeSubscriptions = Array.from(this.sentCandleSubscriptions.entries())
       .filter(([key]) => !this.activeCandleSubscriptions.has(key))
       .map(([, subscription]) => subscription);
+
     // Wanted but not sent yet: these must be started.
     const subscribeSubscriptions = Array.from(this.activeCandleSubscriptions.entries())
       .filter(([key]) => !this.sentCandleSubscriptions.has(key))
@@ -2017,12 +2305,14 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     for (const message of buildFeedCandleSubscriptionMessages('unsubscribe', unsubscribeSubscriptions)) {
       // Send the message.
       this.send(message);
+
       // Debug note (at most 20 such notes).
       this.logCandleFeed('unsubscribe_candles_sent', {
         symbol: message.symbol,
         tf: message.tf,
       }, 20);
     }
+
     // The stopped streams are no longer "sent".
     unsubscribeSubscriptions.forEach((subscription) => {
       this.sentCandleSubscriptions.delete(subscription.key);
@@ -2032,12 +2322,14 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     for (const message of buildFeedCandleSubscriptionMessages('subscribe', subscribeSubscriptions)) {
       // Send the message.
       this.send(message);
+
       // Debug note (at most 20 such notes).
       this.logCandleFeed('subscribe_candles_sent', {
         symbol: message.symbol,
         tf: message.tf,
       }, 20);
     }
+
     // Remember the started streams as "sent".
     subscribeSubscriptions.forEach((subscription) => {
       this.sentCandleSubscriptions.set(subscription.key, subscription);
@@ -2085,6 +2377,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     // The session identity and owner stamp of the socket.
     const identity = this.socketIdentity;
     const owner = this.socketOwnerStamp;
+
     // A reply for an old session must not change our bookkeeping.
     if (!identity || !owner || !isActiveBrokerSessionOwnerStampCurrent(owner)) {
       return;
@@ -2092,6 +2385,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
 
     // The symbols of the reply in server spelling.
     const symbols = expandQuoteTransportSymbols(ack.symbols);
+
     // Update the bookkeeping of each symbol.
     symbols.forEach((symbol) => {
       // The server confirms a subscribe.
@@ -2099,12 +2393,15 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
         // Nothing is waiting for this symbol any more,
         this.pendingSubscribeSymbols.delete(symbol);
         this.pendingUnsubscribeSymbols.delete(symbol);
+
         // it counts as sent,
         this.sentSymbols.add(symbol);
+
         // and it is confirmed, but only while we still want it.
         if (this.activeSymbols.has(symbol)) {
           this.confirmedSymbols.add(symbol);
         }
+
         return;
       }
 
@@ -2114,6 +2411,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       this.confirmedSymbols.delete(symbol);
       this.sentSymbols.delete(symbol);
     });
+
     // Telemetry: the kind of reply, how many symbols, and the session details.
     recordMarketDataEvent('subscribe_ack', {
       transport: 'quotes_ws',
@@ -2122,6 +2420,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       brokerId: identity.brokerId,
       sessionEpoch: identity.sessionEpoch,
     });
+
     // Debug note (at most 20 such notes).
     this.logCandleFeed('subscription_ack', { type: ack.type, symbols }, 20);
   }
@@ -2131,12 +2430,14 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   private markSymbolsConfirmed(symbols: string[]): void {
     // The given names in server spelling.
     const transportSymbols = expandQuoteTransportSymbols(symbols);
+
     // Update each symbol.
     transportSymbols.forEach((symbol) => {
       // A symbol we do not want any more is not marked.
       if (!this.activeSymbols.has(symbol)) {
         return;
       }
+
       // It counts as sent, nothing is waiting for it, and it is confirmed.
       this.sentSymbols.add(symbol);
       this.pendingSubscribeSymbols.delete(symbol);
@@ -2158,6 +2459,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     if (!this.isAppActive || !this.shouldReconnect || !this.hasActiveDemand() || this.reconnectTimer) {
       return;
     }
+
     // Take the owner stamp of the active session. Without a current session
     // (for example after logout) there is nothing to reconnect to.
     const owner = captureActiveBrokerSessionOwnerStamp();
@@ -2174,6 +2476,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
 
     // Ask the phone if it has a network at all. The answer comes later.
     NetInfo.fetch()
+
       // We got the network state.
       .then((state) => {
         // Things changed while we waited: the session changed, the
@@ -2192,6 +2495,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
           if (shouldLogQuotesWsLifecycle()) {
             console.log('[Quotes WS] Network offline. Pausing reconnect attempts.');
           }
+
           // Start listening for network changes, but only once.
           if (!this.netInfoUnsubscribe) {
             // The listener gives back a function that stops the listening.
@@ -2208,12 +2512,14 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
                 if (shouldLogQuotesWsLifecycle()) {
                   console.log('[Quotes WS] Network restored. Resuming connection...');
                 }
+
                 // Stop listening and connect at once.
                 this.clearNetInfoListener();
                 this.connect();
               }
             });
           }
+
           // Do not start a timer while offline.
           return;
         }
@@ -2221,6 +2527,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
         // The phone is online: plan the next try with the growing wait.
         this.scheduleNextBackoffReconnect('network_ready');
       })
+
       // Asking for the network state failed. We cannot know if we are
       // online, so we try anyway with the same growing wait.
       .catch(() => {
@@ -2251,6 +2558,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       baseMs: this.reconnectDelay,
       capMs: QUOTE_WS_RECONNECT_MAX_DELAY_MS,
     });
+
     // All tries are used up.
     if (decision.exhausted) {
       // Write a developer note with the rest time in seconds.
@@ -2259,6 +2567,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
           `[Quotes WS] Reconnect budget exhausted. Cooling down for ${Math.round(this.reconnectCooldownMs / 1000)}s before retrying.`,
         );
       }
+
       // Telemetry: a cooldown try was planned.
       recordMarketDataEvent('reconnect_scheduled', {
         transport: 'quotes_ws',
@@ -2267,15 +2576,18 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
         attempt: this.reconnectAttempts,
         delayMs: this.reconnectCooldownMs,
       });
+
       // Start counting from zero, and try again after the rest time. The
       // service never gives up while prices are wanted.
       this.reconnectAttempts = 0;
       this.scheduleReconnect(this.reconnectCooldownMs);
+
       return;
     }
 
     // Store the new try number.
     this.reconnectAttempts = decision.attempt;
+
     // Telemetry: a normal try was planned, with its number and wait.
     recordMarketDataEvent('reconnect_scheduled', {
       transport: 'quotes_ws',
@@ -2283,16 +2595,19 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       attempt: decision.attempt,
       delayMs: decision.delayMs,
     });
+
     // The start of the developer note depends on why we got here.
     const prefix = trigger === 'network_status_failed'
       ? '[Quotes WS] Network status check failed. Retrying'
       : '[Quotes WS] Reconnecting';
+
     // Write the developer note with the wait and the try number.
     if (shouldLogQuotesWsLifecycle()) {
       console.log(
         `${prefix} in ${Math.round(decision.delayMs)}ms (${decision.attempt}/${this.maxReconnectAttempts})`,
       );
     }
+
     // Start the waiting timer for this try.
     this.scheduleReconnect(decision.delayMs);
   }
@@ -2311,10 +2626,12 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   private getMergedConsumerCounts(): Map<string, number> {
     // Start with a copy of the per-symbol listener counts.
     const merged = new Map(this.symbolConsumerCounts);
+
     // Add each store user count to the count of the same symbol.
     this.storeConsumerCounts.forEach((count, symbol) => {
       merged.set(symbol, (merged.get(symbol) ?? 0) + count);
     });
+
     // Give back the joined counts.
     return merged;
   }
@@ -2332,6 +2649,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     // Count this note: one more than before for this kind of event.
     const nextCount = (this.diagnosticLogCounts.get(event) ?? 0) + 1;
     this.diagnosticLogCounts.set(event, nextCount);
+
     // Print while under the limit, and after that every 1000th time. The
     // count is added to the details so the reader sees how often it happened.
     if (nextCount <= limit || nextCount % 1000 === 0) {
@@ -2358,16 +2676,20 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     if (!owner || !isActiveBrokerSessionOwnerStampCurrent(owner)) {
       return;
     }
+
     // The real wait: the asked wait, or the rest of the busy time if longer.
     const resolvedDelayMs = Math.max(delayMs, this.getInteractionReconnectDelay());
+
     // Start the timer.
     this.reconnectTimer = setTimeout(() => {
       // The timer has fired, so it is not waiting any more.
       this.reconnectTimer = null;
+
       // The session changed while we waited: this try is not for it.
       if (!isActiveBrokerSessionOwnerStampCurrent(owner)) {
         return;
       }
+
       // Connect (the connect method checks everything again).
       this.connect();
     }, resolvedDelayMs);
@@ -2401,18 +2723,24 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
 
     // Cancel a planned idle close; we are closing now anyway.
     this.cancelIdleTeardown();
+
     // Stop the silence check.
     this.stopWatchdog();
+
     // Stop the error backup timer.
     this.clearPreOpenErrorTimer();
+
     // Cancel a planned store write and drop the waiting price updates.
     cancelFlush(this);
+
     // Mark the service and the telemetry as not connected.
     this.isConnected = false;
     setLiveQuoteSocketConnected(false);
+
     // Forget the socket and its owner stamp.
     this.ws = null;
     this.socketOwnerStamp = null;
+
     // Forget what was sent to or confirmed by the server on this socket.
     this.resetTransportSubscriptionState();
 
@@ -2444,6 +2772,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       this.symbolConsumerCounts.clear();
       this.storeConsumerCounts.clear();
       this.candleConsumerCounts.clear();
+
       // Forget the wanted candle streams.
       this.activeCandleSubscriptions.clear();
     }
@@ -2457,6 +2786,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     this.pendingSubscribeSymbols.clear();
     this.pendingUnsubscribeSymbols.clear();
     this.confirmedSymbols.clear();
+
     // Candle streams that were requested.
     this.sentCandleSubscriptions.clear();
   }

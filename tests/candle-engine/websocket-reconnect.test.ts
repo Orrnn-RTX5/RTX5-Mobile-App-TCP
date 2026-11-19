@@ -32,6 +32,7 @@ test('backend reconnect resumes with authoritative live candle snapshots', () =>
     'M1',
     { historyCutoffTime },
   );
+
   const reconnectResult = applyLiveCandleToCandleMap(
     map,
     {
@@ -58,6 +59,7 @@ test('backend reconnect resumes with authoritative live candle snapshots', () =>
     close: 1.14,
     volume: 9,
   });
+
   assertNoDuplicateCandleTimes(visible);
 });
 
@@ -107,6 +109,7 @@ test('backend live snapshots stay isolated by explicit symbol and timeframe befo
     { symbol: 'EURUSD', timeframe: 'M1', time: 60, open: 1.1, high: 1.2, low: 1.0, close: 1.15, volume: 1 },
     'M1',
   );
+
   applyLiveCandleToCandleMap(
     xauUsdMap,
     { symbol: 'XAUUSD', timeframe: 'M5', time: 300, open: 2300, high: 2305, low: 2299, close: 2301, volume: 1 },

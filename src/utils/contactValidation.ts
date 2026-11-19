@@ -22,6 +22,7 @@
 // One non-space local part, one "@", a domain with at least one dot and a
 // 2+ char top-level label. Rejects spaces, double "@", and missing TLDs.
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
 // Maximum RFC 5321 email length (254 characters).
 const EMAIL_MAX_LENGTH = 254;
 
@@ -45,6 +46,7 @@ export function isValidPhoneNumber(value: string): boolean {
   }
 
   const digits = normalized.startsWith('+') ? normalized.slice(1) : normalized;
+
   return (
     /^\d+$/.test(digits) &&
     digits.length >= PHONE_MIN_DIGITS &&

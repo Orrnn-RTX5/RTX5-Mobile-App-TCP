@@ -9,6 +9,7 @@ test('legacy OTA can load without any optional native capabilities', async () =>
   for (const operation of [features.getDocumentAsync(), features.launchImageLibraryAsync(), features.setStringAsync('report-id')]) {
     await assert.rejects(operation, /newer installed app/);
   }
+
   assert.throws(() => new features.File('file://attachment'), /newer installed app/);
   assert.throws(() => features.ImageManipulator.manipulate('file://attachment'), /newer installed app/);
 });

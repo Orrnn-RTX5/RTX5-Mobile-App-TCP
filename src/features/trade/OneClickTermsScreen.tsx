@@ -139,6 +139,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
   container: {
     padding: spacing.md,
   },
+
   card: {
     borderRadius: 20,
     borderWidth: 1,
@@ -146,6 +147,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     backgroundColor: isDark ? '#151922' : '#FFFFFF',
     padding: 18,
   },
+
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -156,6 +158,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: isDark ? 'rgba(255, 255, 255, 0.07)' : '#F1F5F9',
   },
+
   headerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -163,6 +166,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     flex: 1,
     minWidth: 0,
   },
+
   iconBadge: {
     width: 38,
     height: 38,
@@ -173,22 +177,26 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   titleWrap: {
     flex: 1,
     minWidth: 0,
   },
+
   title: {
     color: isDark ? '#F8FAFC' : '#0F172A',
     fontSize: 18,
     fontWeight: '700',
     letterSpacing: -0.2,
   },
+
   subtitle: {
     color: isDark ? '#94A3B8' : '#64748B',
     fontSize: 12,
     fontWeight: '500',
     marginTop: 2,
   },
+
   riskPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -200,11 +208,13 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     borderColor: isDark ? 'rgba(245, 158, 11, 0.32)' : '#FCD34D',
     backgroundColor: isDark ? 'rgba(245, 158, 11, 0.14)' : '#FEF3C7',
   },
+
   riskPillText: {
     fontSize: 10,
     fontWeight: '800',
     letterSpacing: 0.5,
   },
+
   clausesBox: {
     borderRadius: 12,
     borderWidth: 1,
@@ -213,6 +223,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     padding: 14,
     marginBottom: 14,
   },
+
   text: {
     color: isDark ? '#CBD5E1' : '#334155',
     fontSize: 13.5,
@@ -220,9 +231,11 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     fontWeight: '500',
     marginBottom: 10,
   },
+
   lastText: {
     marginBottom: 0,
   },
+
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -235,6 +248,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : '#F8FAFC',
     marginBottom: 16,
   },
+
   accept: {
     color: isDark ? '#F1F5F9' : '#0F172A',
     fontSize: 13.5,
@@ -242,6 +256,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     lineHeight: 19,
     flex: 1,
   },
+
   button: {
     height: 46,
     backgroundColor: '#2563EB',
@@ -251,9 +266,11 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     justifyContent: 'center',
     gap: 6,
   },
+
   buttonDisabled: {
     opacity: 0.42,
   },
+
   buttonText: {
     color: '#FFFFFF',
     fontWeight: '700',

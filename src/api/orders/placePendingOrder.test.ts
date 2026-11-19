@@ -19,25 +19,33 @@
 // "assert" is the checking tool. An assert line fails the test when the real value is not the
 // expected value.
 import assert from 'node:assert/strict';
+
 // readFileSync reads a file from the disk as text.
 import { readFileSync } from 'node:fs';
+
 // resolve builds a full file path.
 import { resolve } from 'node:path';
+
 // "test" registers one test case: a name and a function to run.
 import test from 'node:test';
+
 // runInNewContext runs a piece of JavaScript in a closed sandbox that can only see the variables we
 // give it.
 import { runInNewContext } from 'node:vm';
+
 // The TypeScript compiler. Here it is used to find the real function in the source code and to
 // convert it to JavaScript.
 import ts from 'typescript';
+
 // The real switch and the real "preview only" message.
 import {
   // Feature flag controlling whether pending orders can be sent to the server.
   PENDING_ORDER_PLACEMENT_AVAILABLE,
+
   // User-facing message returned when pending order placement is disabled.
   PENDING_ORDER_PREVIEW_MESSAGE,
 } from '../../config/pendingOrderAvailability';
+
 // All order types the chart offers, and a check for "is this a pending type?".
 import { CHART_ORDER_TYPES, isPendingChartOrderType } from '../../features/chart/chartTradeOrderUtils';
 
@@ -45,6 +53,7 @@ import { CHART_ORDER_TYPES, isPendingChartOrderType } from '../../features/chart
 const source = readFileSync(
   // Build the absolute path to `src/api/orders/placePendingOrder.ts`.
   resolve(process.cwd(), 'src/api/orders/placePendingOrder.ts'),
+
   // Read the file as UTF-8 text.
   'utf8',
 );
@@ -54,19 +63,24 @@ const source = readFileSync(
 test('disabled pending placement rejects all six types before any session or network effect', async () => {
   // Turn the source into a syntax tree.
   const tree = ts.createSourceFile('placePendingOrder.ts', source, ts.ScriptTarget.ESNext, true);
+
   // Will hold the code of the placePendingOrder function.
   let initializer = '';
+
   // Walk through the tree and keep the code of the variable named "placePendingOrder".
   const visit = (node: ts.Node) => {
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)
       && node.name.text === 'placePendingOrder' && node.initializer) {
       initializer = node.initializer.getText(tree);
     }
+
     ts.forEachChild(node, visit);
   };
+
   // Start the walk and make sure the function was found.
   visit(tree);
   assert.ok(initializer, 'execute the actual shared pending-create function');
+
   // Convert that code to plain JavaScript.
   const compiled = ts.transpileModule(`exports.placePendingOrder = ${initializer};`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
@@ -76,14 +90,17 @@ test('disabled pending placement rejects all six types before any session or net
   for (const orderType of CHART_ORDER_TYPES.filter(isPendingChartOrderType)) {
     // Records every "side effect" that happened. It must stay empty.
     const effects: string[] = [];
+
     // Helper: a fake function that records its name and throws an error. Any call to it is a test
     // failure.
     const unexpectedEffect = (name: string) => () => {
       effects.push(name);
       throw new Error(`Unexpected ${name} for a preview-only order`);
     };
+
     // The sandbox puts the function here.
     const exports: { placePendingOrder?: (payload: unknown) => Promise<unknown> } = {};
+
     // Run the code with the switch OFF. Every other helper is a fake that must never be called.
     runInNewContext(compiled, {
       exports,
@@ -97,6 +114,7 @@ test('disabled pending placement rejects all six types before any session or net
       resolveBrokerSymbol: unexpectedEffect('symbol lookup'),
       listPendingOrdersForCapturedOwner: unexpectedEffect('order reconciliation'),
     });
+
     // Placing an order must fail...
     await assert.rejects(exports.placePendingOrder!({
       account_login: 'preview-account',
@@ -109,12 +127,16 @@ test('disabled pending placement rejects all six types before any session or net
     }), (error: any) => {
       // ...with status 503...
       assert.equal(error.response?.status, 503, orderType);
+
       // ...the code PENDING_ORDER_PLACEMENT_UNAVAILABLE...
       assert.equal(error.response?.data?.error, 'PENDING_ORDER_PLACEMENT_UNAVAILABLE', orderType);
+
       // ...and the "preview only" message.
       assert.equal(error.message, PENDING_ORDER_PREVIEW_MESSAGE, orderType);
+
       return true;
     });
+
     // No side effect happened: the order stayed a local draft.
     assert.deepEqual(effects, [], `${orderType} must remain a local draft`);
   }
@@ -128,16 +150,19 @@ test('pending create treats null protection as unset before capability gating', 
     source.indexOf('const assertActivePendingCreateProtectionAllowed'),
     source.indexOf('const utf8ByteLength'),
   );
+
   // It looks at these four fields...
   assert.match(
     createGuardSource,
     /\['sl', 'tp', 'price_sl', 'price_tp'\]/,
   );
+
   // ...it removes the fields that are null...
   assert.match(
     createGuardSource,
     /if \(createIntent\[key\] === null\) delete createIntent\[key\]/,
   );
+
   // ...and then it runs the permission check.
   assert.match(
     createGuardSource,
@@ -153,20 +178,28 @@ test('pending create keys are bound to exact serialized candidate payloads', () 
     source.indexOf('const sendOrder = async'),
     source.indexOf('const isSymbolMiss'),
   );
+
   // The fields include the symbol that is sent...
   assert.match(sendSource, /const fields = \{ \.\.\.orderFields, symbol: canonicalSymbol \}/);
+
   // ...the ID is looked up by the exact fields text...
   assert.match(sendSource, /clientOrderIdsBySerializedBody\.get\(serializedFields\)/);
+
   // ...and stored under it...
   assert.match(sendSource, /clientOrderIdsBySerializedBody\.set\(serializedFields, clientOrderId\)/);
+
   // ...the ID is put into the body...
   assert.match(sendSource, /const body = \{ client_order_id: clientOrderId, \.\.\.fields \}/);
+
   // ...the body is turned into JSON text...
   assert.match(sendSource, /const serializedBody = JSON\.stringify\(body\)/);
+
   // ...the header carries the same ID...
   assert.match(sendSource, /headers: \{ 'Idempotency-Key': clientOrderId \}/);
+
   // ...and that exact text is sent.
   assert.match(sendSource, /body: serializedBody/);
+
   // The old, separate ID generator must not be used.
   assert.doesNotMatch(source, /createTradeIdempotencyKey/);
 });
@@ -176,13 +209,16 @@ test('pending create keys are bound to exact serialized candidate payloads', () 
 test('pending candidates stay canonical before payload binding', () => {
   // The symbol is trimmed and made upper-case...
   assert.match(source, /String\(value \?\? ''\)\.trim\(\)\.toUpperCase\(\)/);
+
   // ...and checked to be at most 20 bytes.
   assert.match(source, /utf8ByteLength\(symbol\) > 20/);
+
   // Cut out the text of the sendOrder helper.
   const sendSource = source.slice(
     source.indexOf('const sendOrder = async'),
     source.indexOf('const isSymbolMiss'),
   );
+
   // The cleaning happens before the body text is made.
   assert.ok(
     sendSource.indexOf('normalizePendingOrderSymbolCandidate(symbolToSend)')
@@ -198,18 +234,22 @@ test('every dispatched pending-create outcome starts captured-owner list reconci
     source.indexOf('let createRequestStarted = false'),
     source.indexOf('export function resetAcceptedPendingOrderSymbolCache'),
   );
+
   // The flag is set before the HTTPS request is sent...
   assert.match(
     outcomeSource,
     /createRequestStarted = true;[\s\S]*await apiClient\('\/orders\/pending'/,
   );
+
   // ...the work is wrapped in try / finally, so the last part runs in every case...
   assert.match(outcomeSource, /try \{[\s\S]*\} finally \{/);
+
   // ...the list is read only when a request was sent and the session is still the same...
   assert.match(
     outcomeSource,
     /createRequestStarted && isActiveBrokerSessionOwnerStampCurrent\(owner\)/,
   );
+
   // ...and an error of that read is caught.
   assert.match(
     outcomeSource,

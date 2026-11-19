@@ -10,6 +10,7 @@
 
 // Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Import the test runner from Node's built-in test module.
 import test from 'node:test';
 
@@ -31,6 +32,7 @@ function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason: unknown) => void;
   const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+
   return { promise, resolve, reject };
 }
 
@@ -85,6 +87,7 @@ test('background pruning preserves the session activated while storage enumerati
     cacheKey(CANDLE_SESSION_CACHE_STORAGE_PREFIX, newNamespace),
     cacheKey(OPEN_POSITIONS_SESSION_CACHE_STORAGE_PREFIX, newNamespace),
   ];
+
   const pruning = pruneObsoleteSessionCaches(() => currentNamespace, {
     getAllKeys: () => enumeration.promise,
     multiRemove: async keys => { removed = keys; },
@@ -136,6 +139,7 @@ test('an account activated after deletion is queued keeps its new cache namespac
       keys.forEach(key => stored.delete(key));
     },
   });
+
   await Promise.resolve();
   deletion.resolve();
 
@@ -184,6 +188,7 @@ test('failed enumeration does not attempt any cache removal', async () => {
     getAllKeys: async () => { throw failure; },
     multiRemove: async () => { removalAttempted = true; },
   }), error => error === failure);
+
   assert.equal(removalAttempted, false);
 });
 
@@ -193,6 +198,7 @@ test('AsyncStorage capacity errors are recognized without treating generic failu
     isAsyncStorageCapacityError(new Error('database or disk is full (code 13 SQLITE_FULL)')),
     true,
   );
+
   assert.equal(isAsyncStorageCapacityError({ code: 13, message: 'database is full' }), true);
   assert.equal(isAsyncStorageCapacityError(new Error('database is locked')), false);
   assert.equal(isAsyncStorageCapacityError(null), false);

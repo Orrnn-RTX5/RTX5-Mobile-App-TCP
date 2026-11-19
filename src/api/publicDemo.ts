@@ -20,6 +20,7 @@
 
 // Import latency-instrumented fetch wrapper for telemetry tracking on demo provisioning calls.
 import { timedFetch } from '../utils/apiLatency';
+
 // Import broker endpoint discovery and validation helpers used to preflight post-registration login routing.
 import {
   type BrokerServiceDiscovery,
@@ -39,26 +40,33 @@ function configuredPositiveNumber(value: string | undefined): number {
 
 // Canonical broker_id for the Orrnn public demo broker from build-time Expo environment variables.
 export const ORRNN_DEMO_BROKER_ID = process.env.EXPO_PUBLIC_ORRNN_DEMO_BROKER_ID || '';
+
 // Default initial virtual deposit balance for newly created demo accounts (e.g., 10000).
 export const ORRNN_DEMO_INITIAL_BALANCE = configuredPositiveNumber(
   process.env.EXPO_PUBLIC_ORRNN_DEMO_INITIAL_BALANCE,
 );
+
 // Origin broker identifier sent in the demo account creation payload (e.g., 'orrnn-demo-mobile').
 export const ORRNN_DEMO_ORIGIN_BROKER =
   process.env.EXPO_PUBLIC_ORRNN_DEMO_ORIGIN_BROKER || '';
+
 // Human-readable display name for the demo account source shown on the Registration Screen.
 export const ORRNN_DEMO_ORIGIN_BROKER_DISPLAY_NAME =
   process.env.EXPO_PUBLIC_ORRNN_DEMO_ORIGIN_BROKER_DISPLAY_NAME ||
   'Orrnn demo mobile';
+
 // Field label for the demo account origin broker on the Registration Screen.
 export const ORRNN_DEMO_ORIGIN_BROKER_LABEL =
   process.env.EXPO_PUBLIC_ORRNN_DEMO_ORIGIN_BROKER_LABEL ||
   'Demo account source';
+
 // Expected canonical group returned by the server when an Orrnn demo account is created.
 export const ORRNN_DEMO_CANONICAL_GROUP = 'orrnn-demo/demo-std';
+
 // Public API v1 base URL from environment configuration.
 export const PUBLIC_API_V1_BASE_URL =
   process.env.EXPO_PUBLIC_API_V1_BASE_URL || '';
+
 // Dedicated Public Demo Manager API base URL (`https://demomanager.orrnn.com/api/v1`).
 export const PUBLIC_DEMO_API_BASE_URL =
   process.env.EXPO_PUBLIC_DEMO_API_BASE_URL || '';
@@ -69,16 +77,22 @@ export const PUBLIC_DEMO_API_BASE_URL =
 export interface OrrnnDemoStatusResponse {
   // Service identifier (must be `'orrnn-demo'`).
   service: string;
+
   // Health status string (must be `'ok'`).
   status: string;
+
   // Broker availability state (must be `'active'`).
   broker: string;
+
   // Canonical broker identifier (must match `ORRNN_DEMO_BROKER_ID`).
   broker_id: string;
+
   // Number of demo account groups available for signup.
   demo_groups_available: number;
+
   // Total number of demo accounts provisioned by the service.
   total_demo_accounts: number;
+
   // Database connectivity state (must be `'connected'`).
   database: string;
 }
@@ -133,6 +147,7 @@ export async function getOrrnnDemoStatus(): Promise<OrrnnDemoStatusResponse> {
   if (!PUBLIC_DEMO_API_BASE_URL) {
     throw new OrrnnDemoApiError(0, DEMO_SETUP_TEMPORARILY_UNAVAILABLE_MESSAGE);
   }
+
   let response: Response;
 
   try {
@@ -173,10 +188,13 @@ export async function getOrrnnDemoStatus(): Promise<OrrnnDemoStatusResponse> {
 export interface OrrnnDemoGroup {
   // Group identifier passed as `group` when creating a demo account (e.g., `"demo\\RTX5-Demo"`).
   name: string;
+
   // Human-readable group description shown in the Registration UI.
   description: string;
+
   // Account deposit currency code (e.g., `"USD"`).
   currency: string;
+
   // Default account leverage ratio (e.g., `100` for 1:100).
   leverage: number;
 }
@@ -187,6 +205,7 @@ export interface OrrnnDemoGroup {
 export interface OrrnnDemoGroupsResponse {
   // List of available demo groups.
   groups: OrrnnDemoGroup[];
+
   // Total number of groups returned.
   count: number;
 }
@@ -197,18 +216,25 @@ export interface OrrnnDemoGroupsResponse {
 export interface CreateOrrnnDemoAccountRequest {
   // Selected demo group name from `getOrrnnDemoGroups()`.
   group: string;
+
   // User's email address.
   email: string;
+
   // Master trading password chosen by the user.
   master_pass: string;
+
   // User's first name.
   first_name: string;
+
   // Optional user last name (omitted from wire body if blank).
   last_name?: string;
+
   // Optional user phone number (omitted from wire body if blank).
   phone?: string;
+
   // Initial virtual deposit balance.
   initial_balance: number;
+
   // Origin broker identifier (`ORRNN_DEMO_ORIGIN_BROKER`).
   origin_broker: string;
 }
@@ -219,8 +245,10 @@ export interface CreateOrrnnDemoAccountRequest {
 export interface OrrnnDemoAccountResponse {
   // Newly allocated numeric MT5/RTX5 account login number.
   login: number;
+
   // Canonical broker ID (`orrnn-demo`).
   broker_id: string;
+
   // Canonical demo group assigned by the server (`orrnn-demo/demo-std`).
   group: string;
 }
@@ -238,12 +266,16 @@ type OrrnnDemoBrokerDiscovery = BrokerServiceDiscovery & {
 export type OrrnnDemoBrokerAuthRoute = {
   // Trimmed target broker ID.
   brokerId: string;
+
   // Validated v2 API base URL used for post-registration `loginAPI`, or `''` if missing.
   serverUrl: string;
+
   // Trimmed broker logo URL if present in the directory row.
   logoUrl: string;
+
   // Full validated endpoint set (`apiBase`, `feedWsBase`, `tradeWsBase`, etc.), or `null` if invalid/missing.
   endpoints: ValidatedBrokerEndpointSet | null;
+
   // Indicates whether a valid route was resolved from the broker directory or is missing.
   source: 'broker-directory' | 'missing';
 };
@@ -257,6 +289,7 @@ export function resolveOrrnnDemoBrokerAuthRoute(
   brokers: readonly OrrnnDemoBrokerDiscovery[],
 ): OrrnnDemoBrokerAuthRoute {
   const routeBrokerId = brokerId.trim();
+
   // Require an exact case-sensitive match on `broker_id`.
   const broker = brokers.find(
     (candidate) => candidate.broker_id?.trim() === routeBrokerId,
@@ -297,6 +330,7 @@ export async function getOrrnnDemoGroups(): Promise<OrrnnDemoGroupsResponse> {
   if (!PUBLIC_DEMO_API_BASE_URL) {
     throw new OrrnnDemoApiError(0, DEMO_SETUP_TEMPORARILY_UNAVAILABLE_MESSAGE);
   }
+
   let response: Response;
 
   try {
@@ -357,6 +391,7 @@ async function getDemoAccountErrorMessage(response: Response): Promise<string> {
     errorData.error?.code ||
     errorData.detail?.code ||
     '';
+
   const message =
     errorData.message ||
     errorData.detail?.message ||
@@ -368,6 +403,7 @@ async function getDemoAccountErrorMessage(response: Response): Promise<string> {
   if (code && message) return `${code}: ${message}`;
   if (message) return String(message);
   if (code) return String(code);
+
   return `HTTP ${response.status}`;
 }
 
@@ -385,6 +421,7 @@ export async function createOrrnnDemoAccount(
   if (!PUBLIC_DEMO_API_BASE_URL || !ORRNN_DEMO_BROKER_ID) {
     throw new OrrnnDemoApiError(0, DEMO_SETUP_TEMPORARILY_UNAVAILABLE_MESSAGE);
   }
+
   let response: Response;
 
   try {
@@ -422,6 +459,7 @@ export async function createOrrnnDemoAccount(
 
   // Parse the 200 OK JSON body and verify the returned account identity fields.
   const account = await response.json();
+
   // Require a positive integer login number.
   if (
     typeof account?.login !== 'number' ||
@@ -433,6 +471,7 @@ export async function createOrrnnDemoAccount(
       'Demo account creation failed: response did not include a login number.',
     );
   }
+
   // Require `broker_id` to match `ORRNN_DEMO_BROKER_ID`.
   if (account.broker_id !== ORRNN_DEMO_BROKER_ID) {
     throw new OrrnnDemoApiError(
@@ -440,6 +479,7 @@ export async function createOrrnnDemoAccount(
       'Demo account creation failed: response broker did not match the configured demo broker.',
     );
   }
+
   // Require `group` to match `ORRNN_DEMO_CANONICAL_GROUP` ('orrnn-demo/demo-std').
   if (account.group !== ORRNN_DEMO_CANONICAL_GROUP) {
     throw new OrrnnDemoApiError(

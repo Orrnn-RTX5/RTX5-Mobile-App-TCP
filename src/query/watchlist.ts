@@ -31,8 +31,10 @@
 
 // Import TanStack Query hooks for queries, mutations, and cache invalidation.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
 // Import the underlying watchlist REST API client.
 import { watchlistApi } from '../api/watchlist';
+
 // Import session-scoping helpers so watchlist caches and mutations stay isolated per broker session.
 import {
   getSessionQueryCacheNamespace,
@@ -60,10 +62,13 @@ export const getWatchlistQueryKey = (cacheNamespace: string) =>
 export function useWatchlistQuery(enabled = true) {
   // Read the active authenticated broker session snapshot.
   const session = useActiveBrokerQuerySession();
+
   // Resolve the session's immutable cache namespace.
   const cacheNamespace = getSessionQueryCacheNamespace(session);
+
   // Enable the query only when a session is active and the caller allows execution.
   const isEnabled = Boolean(session) && enabled;
+
   // Register and return the TanStack Query observer.
   return useQuery({
     queryKey: getWatchlistQueryKey(cacheNamespace),
@@ -89,10 +94,13 @@ export function useWatchlistQuery(enabled = true) {
 export function useAddToWatchlistMutation() {
   // Access the shared QueryClient to invalidate the session's watchlist cache after adding a symbol.
   const queryClient = useQueryClient();
+
   // Read the active authenticated broker session snapshot.
   const session = useActiveBrokerQuerySession();
+
   // Resolve the session's immutable cache namespace.
   const cacheNamespace = getSessionQueryCacheNamespace(session);
+
   // Return the mutation hook for adding a symbol.
   return useMutation({
     mutationFn: (symbol: string) => runSessionBoundQuery(
@@ -116,10 +124,13 @@ export function useAddToWatchlistMutation() {
 export function useRemoveWatchlistMutation() {
   // Access the shared QueryClient to invalidate the session's watchlist cache after removing a symbol.
   const queryClient = useQueryClient();
+
   // Read the active authenticated broker session snapshot.
   const session = useActiveBrokerQuerySession();
+
   // Resolve the session's immutable cache namespace.
   const cacheNamespace = getSessionQueryCacheNamespace(session);
+
   // Return the mutation hook for removing a symbol.
   return useMutation({
     mutationFn: (symbol: string) => runSessionBoundQuery(
@@ -144,10 +155,13 @@ export function useRemoveWatchlistMutation() {
 export function useReplaceWatchlistMutation() {
   // Access the shared QueryClient to invalidate the session's watchlist cache after replacing the list.
   const queryClient = useQueryClient();
+
   // Read the active authenticated broker session snapshot.
   const session = useActiveBrokerQuerySession();
+
   // Resolve the session's immutable cache namespace.
   const cacheNamespace = getSessionQueryCacheNamespace(session);
+
   // Return the mutation hook for replacing the full watchlist order.
   return useMutation({
     mutationFn: (symbols: string[]) => runSessionBoundQuery(

@@ -56,6 +56,7 @@ test('simultaneous different-symbol receipts remain in their originating panes',
     snapshot,
     'chart-window-1',
   );
+
   const secondPane = selectChartTradeReceiptSnapshotForPane(
     snapshot,
     'chart-window-2',
@@ -79,6 +80,7 @@ test('pane ownership, rather than symbol identity, separates same-symbol receipt
     ),
     [11],
   );
+
   assert.deepEqual(
     selectChartTradeReceiptSnapshotForPane(snapshot, 'chart-window-2').map(
       (event) => event.queueId,
@@ -93,6 +95,7 @@ test('pane ownership, rather than symbol identity, separates same-symbol receipt
 test('a terminal event cannot migrate a receipt away from its pending-event owner', () => {
   const pending = pendingEvent(21, 'chart-window-1', 'XAUUSD');
   const pendingSnapshot = reduceChartTradeReceiptStack([], pending);
+
   // The confirmed result names pane 2 by mistake and carries the success details and ticket.
   const confirmedSnapshot = reduceChartTradeReceiptStack(pendingSnapshot, {
     ...pending,
@@ -120,6 +123,7 @@ test('a terminal event cannot migrate a receipt away from its pending-event owne
     ).map((event) => event.queueId),
     [21],
   );
+
   assert.deepEqual(
     selectChartTradeReceiptSnapshotForPane(
       confirmedSnapshot,

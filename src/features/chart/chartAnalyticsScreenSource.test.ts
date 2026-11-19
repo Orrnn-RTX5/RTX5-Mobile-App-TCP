@@ -20,6 +20,7 @@ const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 
 // The card style uses the shared Accounts card look.
 test('chart analytics cards use the accounts card shell', () => {
   const source = readSource('src/features/chart/ChartAnalyticsScreen.tsx');
+
   // Cut out only the card style: from its start up to the next style (the card header row).
   const cardStart = source.indexOf('card: {');
   const cardEnd = source.indexOf('cardHeaderRow:', cardStart);
@@ -28,6 +29,7 @@ test('chart analytics cards use the accounts card shell', () => {
   // Both ends must be found, or the cut-out text would be wrong.
   assert.notEqual(cardStart, -1);
   assert.notEqual(cardEnd, -1);
+
   // Rounded corners, a thin border in the theme border color, and a shadow that is a bit stronger
   // in dark mode. Elevation is the Android version of the shadow.
   assert.match(cardStyle, /borderRadius: 16/);
@@ -38,6 +40,7 @@ test('chart analytics cards use the accounts card shell', () => {
   assert.match(cardStyle, /shadowOpacity: isDark \? 0\.08 : 0\.06/);
   assert.match(cardStyle, /shadowRadius: isDark \? 16 : 8/);
   assert.match(cardStyle, /elevation: isDark \? 4 : 1/);
+
   // The old, lighter card values must not come back.
   assert.doesNotMatch(cardStyle, /T\.borderSubtle|shadowOpacity: isDark \? 0 : 0\.03|shadowRadius: isDark \? 0 : 10/);
 });

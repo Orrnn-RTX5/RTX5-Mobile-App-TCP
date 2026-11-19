@@ -47,11 +47,14 @@ export type DrawingToolsCommandState = {
   // Is there something to redo / undo?
   canRedoDrawing?: boolean;
   canUndoDrawing?: boolean;
+
   // Are all drawings hidden / locked right now?
   chartHideAll: boolean;
   chartLockAll: boolean;
+
   // Is magnet mode on (points snap to candle prices)?
   drawingMagnetMode: boolean;
+
   // Does the chart have any drawings, any drawing hidden on its own, any drawing locked on its
   // own, and is one drawing selected (and locked)?
   hasDrawings?: boolean;
@@ -59,6 +62,7 @@ export type DrawingToolsCommandState = {
   hasLockedDrawings?: boolean;
   hasSelectedDrawing?: boolean;
   selectedDrawingLocked?: boolean;
+
   // Is "Stay in Drawing Mode" on (the tool stays active after each drawing)?
   stickyDrawingMode: boolean;
 };
@@ -90,10 +94,13 @@ export type DrawingToolCommandDefinition = {
   actionLabel: string | ((state: DrawingToolsCommandState) => string);
   danger?: boolean;
   isActive?: (state: DrawingToolsCommandState) => boolean;
+
   /** Row stays listed but is greyed out and non-pressable when true. */
   isDisabled?: (state: DrawingToolsCommandState) => boolean;
+
   /** Row is omitted from the action sheet entirely when false. */
   isVisible?: (state: DrawingToolsCommandState) => boolean;
+
   // Which handler runs when it is pressed, and the icon to show.
   key: DrawingToolCommandKey;
   renderIcon: DrawingToolIconRenderer;
@@ -139,6 +146,7 @@ export type DrawingToolsActionSheetConfig = DrawingToolsCommandState & {
   onHideSelectedDrawing?: () => void;
   onRedoDrawing: () => void;
   onSelectDrawingMode?: () => void;
+
   // Called with a tool id when the user picks a drawing tool.
   onSelectTool: (tool: string) => void;
   onShowAllDrawings?: () => void;

@@ -29,11 +29,13 @@ import {
 test('quote-info launch controller prepares both exact shells and tracks route coverage', () => {
   const controller = createQuoteInfoLaunchController();
   const visualEvents: Array<string | null> = [];
+
   // Record every fast show/hide request; registering reports the current state once, so the list
   // is cleared right after.
   const unregisterVisual = controller.registerVisualApplier((destination) => {
     visualEvents.push(destination);
   });
+
   visualEvents.length = 0;
 
   controller.prepare('XAUUSDm');
@@ -68,6 +70,7 @@ test('quote-info launch singleton is versioned so a cleared bundle cannot reuse 
     resolve(process.cwd(), 'src/features/quotes/quoteInfoLaunchController.ts'),
     'utf8',
   );
+
   assert.match(source, /QUOTE_INFO_LAUNCH_CONTROLLER_VERSION = 2/);
   assert.match(source, /__rtx5QuoteInfoLaunchControllerVersion === QUOTE_INFO_LAUNCH_CONTROLLER_VERSION/);
   assert.match(source, /__rtx5QuoteInfoLaunchControllerVersion = QUOTE_INFO_LAUNCH_CONTROLLER_VERSION/);
@@ -77,6 +80,7 @@ test('quote-info launch singleton is versioned so a cleared bundle cannot reuse 
 test('closing the quote-info shell cancels scheduled native navigation', async () => {
   const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'requestAnimationFrame');
   let frameQueue: Array<(timestamp: number) => void> = [];
+
   // Replace the "next frame" function with a queue the test controls; the original is put back at
   // the end.
   Object.defineProperty(globalThis, 'requestAnimationFrame', {
@@ -94,6 +98,7 @@ test('closing the quote-info shell cancels scheduled native navigation', async (
     scheduleQuoteInfoLaunchNavigation(revision, () => {
       navigations += 1;
     });
+
     quoteInfoLaunchController.hide(revision);
 
     const flushFrame = () => {
@@ -101,6 +106,7 @@ test('closing the quote-info shell cancels scheduled native navigation', async (
       frameQueue = [];
       callbacks.forEach((callback) => callback(0));
     };
+
     // Wait a moment so any scheduled work has had a chance to run.
     await new Promise((resolve) => setTimeout(resolve, 10));
 
@@ -125,6 +131,7 @@ test('quote-info back cover re-reveals the shell and marks navigation started', 
   const unregisterVisual = controller.registerVisualApplier((destination) => {
     visualEvents.push(destination);
   });
+
   visualEvents.length = 0;
 
   const openRevision = controller.show('properties', 'EURUSD');
@@ -166,6 +173,7 @@ test('quote-info launch navigation starts after one paint frame', async () => {
     });
 
     assert.equal(navigations, 0);
+
     // Run the queued frame callbacks, as if one frame had been drawn.
     const callbacks = frameQueue;
     frameQueue = [];

@@ -18,6 +18,7 @@ type Props = {
   explanation?: string; error?: string; retryMessage?: string; recoveryUrl?: unknown;
   busy: boolean; hydrating: boolean; disabled: boolean; demoAllowed: boolean;
   onSubmit: () => void; onDemo: () => void; onBack: () => void; onChangeBroker: () => void;
+
   /**
    * Display-only copy for the pre-built launch cover: the fields take no
    * input or autofill and the page does not follow the keyboard.
@@ -43,8 +44,10 @@ export function LoginAccountScreen(props: Props) {
       const offset = props.variant === 'broker' ? (positions.current.panel ?? 0) + (positions.current.group ?? 0) : positions.current.form ?? 0;
       scroll.current?.scrollTo({ y: Math.max(0, offset + (positions.current[key] ?? 0) - 176), animated: true });
     };
+
     reveal(); timer.current = setTimeout(reveal, Platform.OS === 'android' ? 260 : 80);
   };
+
   const initials = props.brokerName.split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase();
   const hasLogo = Boolean(props.logoUrl && !logoFailed);
   const visibleServerName = useMemo(() => {
@@ -52,28 +55,34 @@ export function LoginAccountScreen(props: Props) {
       .replace(/\s*\((?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\)\s*/g, '')
       .replace(/\s*\([^)]*:\d+\)\s*/g, '')
       .trim();
+
     if (!cleaned || /^(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?$/.test(cleaned) || /^[a-z0-9.-]+\.[a-z]{2,}:\d+$/i.test(cleaned)) {
       return props.brokerName || props.brokerId;
     }
+
     return cleaned;
   }, [props.brokerId, props.brokerName, props.serverName]);
+
   const recovery = () => {
     if (typeof props.recoveryUrl === 'string' && /^https:\/\//.test(props.recoveryUrl)) void Linking.openURL(props.recoveryUrl);
     else Alert.alert(t('Forgot password?'), t('Contact your broker for account recovery.'));
   };
+
   const feedback = <>
     {props.explanation ? <Text style={{ color: T.textSub, fontSize: 14, lineHeight: 20, marginBottom: 16 }}>{props.explanation}</Text> : null}
     {props.error ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ color: T.trading.sell.primary, marginBottom: 12 }}>{props.error}</Text> : null}
     {props.retryMessage ? <Text accessibilityLiveRegion="polite" style={{ color: T.textSub, marginBottom: 12 }}>{props.retryMessage}</Text> : null}
   </>;
+
   const submitContent = props.busy ? <ActivityIndicator accessibilityLabel={t(props.hydrating ? 'Loading account and trading policy' : 'Submitting authentication')} color="#fff" /> : null;
   const eye = (style: any) => <Pressable accessibilityRole="button" accessibilityLabel={t(showPassword ? 'Hide password' : 'Show password')} style={style} onPress={() => setShowPassword(value => !value)} hitSlop={15}><Ionicons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={21} color={T.textSub} /></Pressable>;
   const remember = (styles: typeof loginStyles | typeof brokerStyles, label: string) => <Pressable style={styles.checkboxRow} accessibilityRole="checkbox" accessibilityLabel={t(label)} accessibilityState={{ checked: props.remember, disabled: props.busy }} disabled={props.busy} onPress={() => props.onRememberChange(!props.remember)} hitSlop={10}>
     <Ionicons name={props.remember ? 'checkbox' : 'square-outline'} size={24} color={props.remember ? T.trading.buy.primary : T.textSub} /><Text style={styles.checkboxText}>{t(label)}</Text>
   </Pressable>;
+
   const input = (key: 'identity' | 'password', style: any) => <TextInput ref={key === 'password' ? passwordInput : undefined} style={style} value={key === 'identity' ? props.identity : props.password} onChangeText={key === 'identity' ? props.onIdentityChange : props.onPasswordChange}
-    accessibilityLabel={t(key === 'identity' ? 'Account login or username' : 'Password')} editable={!props.busy && !props.preview} importantForAutofill={props.preview ? 'no' : undefined} autoCapitalize="none" autoCorrect={false} spellCheck={false} disableFullscreenUI
-    secureTextEntry={key === 'password' && !showPassword} textContentType={key === 'password' ? 'password' : 'username'} autoComplete={key === 'password' ? 'current-password' : 'username'}
+    accessibilityLabel={t(key === 'identity' ? 'Account login or username' : 'Password')} editable={!props.busy && !props.preview} importantForAutofill="no" autoCapitalize="none" autoCorrect={false} spellCheck={false} disableFullscreenUI
+    secureTextEntry={key === 'password' && !showPassword} textContentType="none" autoComplete="off"
     onFocus={() => focus(key)} returnKeyType={key === 'identity' ? 'next' : 'done'} onSubmitEditing={key === 'identity' ? () => passwordInput.current?.focus() : props.onSubmit} selectionColor={T.accent} cursorColor={T.accent} underlineColorAndroid="transparent" />;
 
   if (props.choicePopup) {
@@ -83,6 +92,7 @@ export function LoginAccountScreen(props: Props) {
     const sheetSurface = isDark ? T.glass2 : '#FFFFFF';
     const rowTileBg = isDark ? 'rgba(255,255,255,0.04)' : '#F8FAFC';
     const rowPressedBg = isDark ? 'rgba(255,255,255,0.08)' : '#EEF2F6';
+
     return <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: isDark ? 'rgba(0,0,0,0.34)' : 'rgba(0,0,0,0.16)' }}>
       <Pressable style={StyleSheet.absoluteFillObject} onPress={props.onBack} accessibilityRole="button" accessibilityLabel={t('Keep without login')} />
       <View style={{ width: '100%', backgroundColor: sheetSurface, borderTopLeftRadius: 18, borderTopRightRadius: 18, borderTopWidth: 1, borderColor: T.border, paddingTop: 10, paddingBottom: Math.max(insets.bottom + 10, 18), shadowColor: '#000', shadowOffset: { width: 0, height: -8 }, shadowOpacity: isDark ? 0.36 : 0.12, shadowRadius: 20, elevation: 18 }}>
@@ -114,8 +124,10 @@ export function LoginAccountScreen(props: Props) {
       </View>
     </View>;
   }
+
   if (props.variant === 'broker') {
     const styles = brokerStyles;
+
     return <Screen><View style={styles.page}>
       <View style={styles.header}><Pressable activateOnPressIn activateOnTouchStart accessibilityRole="button" accessibilityLabel={t('Back')} style={styles.iconBtn} onPress={props.onBack} hitSlop={15}><Ionicons name="arrow-back" size={26} color={T.text} /></Pressable><Text accessibilityRole="header" style={styles.headerTitle} numberOfLines={1}>{props.brokerName}</Text></View>
       <KeyboardAvoidingView style={styles.container} enabled={Platform.OS !== 'ios' && !props.preview} behavior={Platform.OS === 'ios' ? undefined : 'height'}>
@@ -143,7 +155,9 @@ export function LoginAccountScreen(props: Props) {
       </KeyboardAvoidingView>
     </View></Screen>;
   }
+
   const styles = loginStyles;
+
   return <KeyboardAvoidingView style={styles.bg} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
     <View style={styles.headerRow}><Pressable activateOnPressIn activateOnTouchStart accessibilityRole="button" accessibilityLabel={t('Back')} style={styles.backBtn} onPress={props.onBack}><Ionicons name="arrow-back" size={24} color={T.text} /></Pressable><Text accessibilityRole="header" style={styles.headerTitle}>{t('Login Account')}</Text></View>
     <ScrollView ref={scroll} style={styles.container} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="always" canCancelContentTouches={Platform.OS === 'ios'}>

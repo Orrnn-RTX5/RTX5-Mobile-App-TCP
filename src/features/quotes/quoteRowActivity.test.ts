@@ -20,6 +20,7 @@ test('the first screenful receives ticks before the first viewability callback',
   for (let index = 0; index < QUOTE_INITIAL_LIVE_ROW_COUNT; index += 1) {
     assert.equal(isQuoteRowLive(true, `symbol.${index}`, index, visible), true);
   }
+
   assert.equal(isQuoteRowLive(true, 'offscreen', QUOTE_INITIAL_LIVE_ROW_COUNT, visible), false);
 });
 

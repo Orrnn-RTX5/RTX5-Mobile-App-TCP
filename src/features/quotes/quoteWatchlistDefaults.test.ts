@@ -33,10 +33,12 @@ test('isMarketSymbolCatalogScopedToWatchlist detects broker catalogs that only e
     isMarketSymbolCatalogScopedToWatchlist(['GBPUSD', 'XAUUSD', 'BTCUSD'], ['GBPUSD', 'XAUUSD', 'BTCUSD']),
     true,
   );
+
   assert.equal(
     isMarketSymbolCatalogScopedToWatchlist(['GBPUSD', 'XAUUSD', 'BTCUSD'], ['GBPUSD', 'XAUUSD', 'BTCUSD', 'WTIUSD']),
     true,
   );
+
   assert.equal(
     isMarketSymbolCatalogScopedToWatchlist(['GBPUSD', 'XAUUSD', 'BTCUSD', 'WTIUSD'], ['GBPUSD', 'XAUUSD', 'BTCUSD']),
     false,
@@ -91,6 +93,7 @@ test('resolveQuoteFeedSymbols prefers the canonical-cased symbol when a duplicat
     resolveQuoteFeedSymbols(['BTCUSD'], ['btcusd', 'BTCUSD']),
     ['BTCUSD'],
   );
+
   assert.deepEqual(
     resolveQuoteFeedSymbols(['BTCUSD'], ['BTCUSD', 'btcusd']),
     ['BTCUSD'],

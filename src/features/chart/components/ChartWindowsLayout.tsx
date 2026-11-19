@@ -50,6 +50,7 @@ import {
 export type ChartWindowPaneFrame = AuxiliaryChartSurfaceFrame & Readonly<{
   paneId: string;
 }>;
+
 // Older name for the same type.
 export type AuxiliaryChartPaneFrame = ChartWindowPaneFrame;
 
@@ -63,6 +64,7 @@ export type ChartWindowsLayoutProps = Readonly<{
   state: ChartWindowState;
   visualPreferencesByPane?: ChartWindowVisualPreferencesByPane;
   drawingsByPane?: Readonly<Record<string, readonly PersistedChartDrawing[]>>;
+
   // One-time view commands per pane, such as "scroll to the newest candle". A new revision number
   // means "run it again".
   viewportCommandsByPane?: Readonly<Record<string, Readonly<{
@@ -72,6 +74,7 @@ export type ChartWindowsLayoutProps = Readonly<{
   overlayPriceLinesByPane?: Readonly<
     Record<string, readonly PreviewOverlayPriceLine[]>
   >;
+
   // Open positions (open trades), so the light pane can draw their lines.
   positions: readonly PositionItem[];
   children: ReactNode;
@@ -82,18 +85,23 @@ export type ChartWindowsLayoutProps = Readonly<{
   executionDisabled?: boolean;
   lotInvalid?: boolean;
   invalidLotDisplay?: string;
+
   /** Immediate navigation-focus check used only by the trade tap safety gate. */
   isTradeExecutionFocused?: () => boolean;
   radialMenuOpen?: boolean;
+
   /** Fullscreen keeps both panes unless an explicit toolbar target was chosen. */
   showOnlyActivePane?: boolean;
+
   // Called the moment a finger touches a pane, so the toolbar knows which pane it now controls.
   /** Claims toolbar ownership on pointer down without waiting for tap disambiguation. */
   onClaimPane: (paneId: string) => void;
+
   // Called on a confirmed tap: makes that pane the active one.
   onSelectPane: (paneId: string) => void;
   onOpenPaneRadialMenu?: (request: ChartWindowRadialMenuRequest) => void;
   onOpenPaneSymbolPicker?: (paneId: string) => void;
+
   // Reports where the light pane's chart sits, or null when there is no light pane any more.
   onAuxiliaryPaneFrameChange?: (frame: ChartWindowPaneFrame | null) => void;
   onTradeResult?: ChartWindowTradeRowProps['onTradeResult'];
@@ -159,6 +167,7 @@ export const ChartWindowsLayout = memo(function ChartWindowsLayout({
   // ask to show only the active pane (for example in full screen with a chosen pane).
   const isSplit = state.panes.length > 1;
   const rendersAuxiliaryPane = isSplit && !showOnlyActivePane;
+
   // useRef = a box that keeps a value between redraws without causing a redraw. Keep the newest
   // state and focus values in boxes, so the callbacks below always read fresh values without being
   // rebuilt.
@@ -168,33 +177,39 @@ export const ChartWindowsLayout = memo(function ChartWindowsLayout({
   stateRef.current = state;
   screenFocusedRef.current = isScreenFocused;
   tradeExecutionFocusResolverRef.current = isTradeExecutionFocused;
+
   // Position of the active pane in the list (0 or 1).
   const activeIndex = Math.max(
     0,
     state.panes.findIndex((pane) => pane.id === state.activePaneId),
   );
+
   // In the stacked layout, when the light pane is on top it touches the toolbar, so a thin line is
   // drawn between them.
   const auxiliaryPaneTouchesToolbar =
     rendersAuxiliaryPane
     && state.layout === 'horizontal'
     && activeIndex > 0;
+
   // useMemo = remembers a calculated value and only recalculates when the listed inputs change.
   // The light pane is the pane that is not active.
   const auxiliaryPane = useMemo<ChartWindowPane | null>(() => (
     state.panes.find((pane) => pane.id !== state.activePaneId) ?? null
   ), [state.activePaneId, state.panes]);
+
   // Id of the light pane really on screen now (null when none), kept in boxes to spot changes.
   const renderedAuxiliaryPaneId = rendersAuxiliaryPane ? auxiliaryPane?.id ?? null : null;
   const renderedAuxiliaryPaneIdRef = useRef(renderedAuxiliaryPaneId);
   const lastRenderedAuxiliaryPaneIdRef = useRef<string | null | undefined>(undefined);
   renderedAuxiliaryPaneIdRef.current = renderedAuxiliaryPaneId;
+
   // The light pane's own look settings (chart type, trade buttons...).
   // Read the auxiliary pane's own snapshot so its Area/Renko selection is not
   // overwritten by whichever visual type the active full WebView is using.
   const auxiliaryVisualPreferences = auxiliaryPane
     ? visualPreferencesByPane?.[auxiliaryPane.id]
     : undefined;
+
   // useCallback = keeps the same function between redraws so children do not redraw for nothing.
   // Safety check run before a trade from the light pane's row: may this row trade right now?
   const resolveAuxiliaryExecutionOwnership = useCallback((
@@ -205,23 +220,28 @@ export const ChartWindowsLayout = memo(function ChartWindowsLayout({
     const routeFocused = focusResolver
       ? focusResolver() === true
       : screenFocusedRef.current;
+
     // Another screen is in front, or the row has no pane id: block the trade.
     if (!routeFocused || !context.paneId) return false;
+
     // Allow it only if split view is still on and the pane still shows the same symbol and
     // timeframe the row was built for. This stops a trade on a symbol the user no longer sees.
     const current = stateRef.current;
+
     return current.panes.length > 1 && current.panes.some((pane) => (
       pane.id === context.paneId
       && pane.symbol === context.symbol
       && pane.timeframe === context.timeframe
     ));
   }, []);
+
   // Builds the Sell / Lot / Buy row for the light pane. The light pane calls this with its symbol.
   const renderAuxiliaryTradeRow = useCallback((
     context: AuxiliaryChartTradeRowRenderContext,
   ) => (
     <ChartWindowTradeRow
       context={context}
+
       // The row follows live prices only while the screen is in front and split view is on.
       active={isScreenFocused && isSplit}
       executionDisabled={executionDisabled}
@@ -229,6 +249,7 @@ export const ChartWindowsLayout = memo(function ChartWindowsLayout({
       lotSize={lotSize}
       lotInvalid={lotInvalid}
       invalidLotDisplay={invalidLotDisplay}
+
       // The safety check above, run by the buttons at the moment of a tap.
       resolveExecutionOwnership={resolveAuxiliaryExecutionOwnership}
       onTradeResult={onTradeResult}
@@ -237,6 +258,7 @@ export const ChartWindowsLayout = memo(function ChartWindowsLayout({
       onDecreaseLot={onDecreaseLot}
       onIncreaseLot={onIncreaseLot}
     />
+
   // Rebuild the row only when one of these values changes.
   ), [
     executionDisabled,
@@ -253,11 +275,13 @@ export const ChartWindowsLayout = memo(function ChartWindowsLayout({
     onTradeResult,
     resolveAuxiliaryExecutionOwnership,
   ]);
+
   // Double tap on the light pane: open the round tap menu for that pane at the tap point.
   const handleAuxiliaryDoubleTap = useCallback((gesture: ChartWindowPaneGesture) => {
     if (!auxiliaryPane || !onOpenPaneRadialMenu) return;
     const current = stateRef.current;
     const currentPane = current.panes.find((pane) => pane.id === auxiliaryPane.id);
+
     // Skip it if split view ended, or the pane changed its symbol or timeframe since the tap.
     if (
       current.panes.length <= 1
@@ -267,19 +291,23 @@ export const ChartWindowsLayout = memo(function ChartWindowsLayout({
     ) {
       return;
     }
+
     // Preserve the exact pane identity and tap coordinates. ChartScreen
     // revalidates this request after the selected pane/context has committed.
     onOpenPaneRadialMenu(createChartWindowRadialMenuRequest(currentPane, gesture));
   }, [auxiliaryPane, onOpenPaneRadialMenu]);
+
   // A finger touched the main chart: tell the screen this pane now owns the toolbar.
   const handleActivePaneTouchStart = useCallback(() => {
     onClaimPane(stateRef.current.activePaneId);
   }, [onClaimPane]);
+
   // A finger touched the light pane: tell the screen that pane now owns the toolbar.
   const handleAuxiliaryPaneTouchStart = useCallback(() => {
     if (!auxiliaryPane) return;
     onClaimPane(auxiliaryPane.id);
   }, [auxiliaryPane, onClaimPane]);
+
   // The light pane measured where its chart sits. Pass it on, but only when that pane is still the
   // one on screen (an old measure from a pane that just left is ignored).
   const handleAuxiliaryChartSurfaceFrameChange = useCallback((
@@ -292,8 +320,10 @@ export const ChartWindowsLayout = memo(function ChartWindowsLayout({
     ) {
       return;
     }
+
     onAuxiliaryPaneFrameChange?.({ paneId: measuredPaneId, ...frame });
   }, [auxiliaryPane?.id, onAuxiliaryPaneFrameChange]);
+
   // useEffect = runs after the screen is drawn and again when the listed values change. When the
   // light pane appears, disappears or changes, clear the old position first.
   useEffect(() => {
@@ -308,13 +338,16 @@ export const ChartWindowsLayout = memo(function ChartWindowsLayout({
     <View
       key="chart-window-active-engine"
       testID="chart-window-active-pane"
+
       // Claim the toolbar on the first touch, before React knows if it is a tap or a drag.
       onTouchStart={handleActivePaneTouchStart}
+
       // In split view the box gets a thin see-through border, so both panes line up.
       style={[
         styles.pane,
         rendersAuxiliaryPane && styles.splitPane,
         rendersAuxiliaryPane && styles.transparentSplitFrame,
+
         // Split panes normally clip their chart. Lift only the active pane while
         // the radial is visible so a menu near an edge can cross the divider.
         rendersAuxiliaryPane && radialMenuOpen && styles.radialMenuPane,
@@ -331,22 +364,26 @@ export const ChartWindowsLayout = memo(function ChartWindowsLayout({
       paneId={auxiliaryPane.id}
       symbol={auxiliaryPane.symbol}
       timeframe={auxiliaryPane.timeframe}
+
       // It only runs while the screen is in front and the pane is really shown.
       isScreenFocused={isScreenFocused && rendersAuxiliaryPane}
       isDark={isDark}
       layout={state.layout}
       lotSize={lotSize}
+
       // Show its trade row if its own settings say so, else follow the main setting.
       showTradeRow={
         auxiliaryVisualPreferences?.chartDisplay.showQuickTradingButtons
         ?? showTradeRow
       }
       visualPreferences={auxiliaryVisualPreferences}
+
       // This pane's own drawings, view command and price lines.
       drawings={drawingsByPane?.[auxiliaryPane.id] ?? []}
       viewportCommand={viewportCommandsByPane?.[auxiliaryPane.id]}
       overlayPriceLines={overlayPriceLinesByPane?.[auxiliaryPane.id] ?? []}
       positions={positions}
+
       // Touch and tap handlers: claim on first touch, select on tap, tap menu on double tap,
       // symbol picker on the symbol name.
       onChartSurfaceFrameChange={handleAuxiliaryChartSurfaceFrameChange}
@@ -372,6 +409,7 @@ export const ChartWindowsLayout = memo(function ChartWindowsLayout({
     >
       {activeChart}
       {rendersAuxiliaryPane ? auxiliaryChart : null}
+
       {/* Thin line between the toolbar and the light pane when the light pane is on top. */}
       {auxiliaryPaneTouchesToolbar ? (
         <View
@@ -396,6 +434,7 @@ const styles = StyleSheet.create({
     minHeight: 0,
     position: 'relative',
   },
+
   // Each pane takes an equal share and clips its chart.
   pane: {
     flex: 1,
@@ -403,13 +442,16 @@ const styles = StyleSheet.create({
     minHeight: 0,
     overflow: 'hidden',
   },
+
   // Border width for split panes, and a see-through border color.
   splitPane: {
     borderWidth: 1.5,
   },
+
   transparentSplitFrame: {
     borderColor: 'transparent',
   },
+
   // While the round tap menu is open, let the main pane draw outside its box and above the other
   // pane, so a menu near the edge is not cut off.
   radialMenuPane: {
@@ -417,6 +459,7 @@ const styles = StyleSheet.create({
     zIndex: 80,
     elevation: 80,
   },
+
   // The thin line at the top edge.
   toolbarBoundarySeparator: {
     position: 'absolute',

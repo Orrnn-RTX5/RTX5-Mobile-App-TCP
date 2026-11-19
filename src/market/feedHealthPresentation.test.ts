@@ -22,6 +22,7 @@
 
 // Strict assertion helpers from Node.js.
 import assert from 'node:assert/strict';
+
 // Node's built-in test runner.
 import test from 'node:test';
 
@@ -30,6 +31,7 @@ import {
   buildFeedHealthBannerModel,
   resolveCompactFeedStatusLabel,
 } from './feedHealthPresentation';
+
 // Import the pure feed-health state machine and initial state to construct test states.
 import { initialFeedHealthState, reduceFeedHealth } from './feedHealthState';
 
@@ -55,6 +57,7 @@ test('provider outage presentation is broker-scoped, critical, and retryable', (
     ask: 2,
     transport: 'websocket',
   });
+
   // Ticks have stopped (evaluated long after) and /ws/feed/status says down.
   const providerDown = reduceFeedHealth(withTick, {
     type: 'SERVER_STATUS',
@@ -64,18 +67,25 @@ test('provider outage presentation is broker-scoped, critical, and retryable', (
 
   // Build the banner model for `'trivanta-markets'`.
   const providerBanner = buildFeedHealthBannerModel(providerDown, 'trivanta-markets');
+
   // UI banners are suppressed on all surfaces; model still carries copy for diagnostics.
   assert.equal(providerBanner.visible, false);
+
   // Outage tone is `'critical'`.
   assert.equal(providerBanner.tone, 'critical');
+
   // Title indicates market data is unavailable.
   assert.equal(providerBanner.title, 'Market Data Unavailable');
+
   // Broker ID `'trivanta-markets'` is formatted into title case `'Trivanta Markets'`.
   assert.equal(providerBanner.brokerLabel, 'Trivanta Markets');
+
   // Reason explains that the broker market-data provider is offline.
   assert.equal(providerBanner.reasonLabel, 'Broker market-data provider is offline');
+
   // Preserves the timestamp (`1_000`) of the last acceptable live tick.
   assert.equal(providerBanner.lastSuccessAt, 1_000);
+
   // Outage state allows user retry.
   assert.equal(providerBanner.canRetry, true);
 });
@@ -84,17 +94,22 @@ test('provider outage presentation is broker-scoped, critical, and retryable', (
 test('a socket close is a retryable reconnect, never an auth failure', () => {
   // Dispatch `SOCKET_CLOSED` on the bound session.
   const closed = reduceFeedHealth(bound(), { type: 'SOCKET_CLOSED', identity });
+
   // Build the presentation model.
   const banner = buildFeedHealthBannerModel(closed, 'trivanta-markets');
 
   // State status is `'reconnecting'`.
   assert.equal(closed.status, 'reconnecting');
+
   // Banner remains hidden (`visible: false`).
   assert.equal(banner.visible, false);
+
   // Title is `'Prices Delayed'` (warning tone, not unavailable).
   assert.equal(banner.title, 'Prices Delayed');
+
   // Reason explains that the live connection was interrupted.
   assert.equal(banner.reasonLabel, 'Live connection was interrupted');
+
   // Reconnecting state is retryable.
   assert.equal(banner.canRetry, true);
 });
@@ -114,6 +129,7 @@ test('healthy feed does not render an outage banner', () => {
   // Status is `'healthy'` with reason `'live_ticks'`.
   assert.equal(healthy.status, 'healthy');
   assert.equal(healthy.reasonCategory, 'live_ticks');
+
   // Build the banner model and verify it is hidden and carries the healthy reason label.
   const banner = buildFeedHealthBannerModel(healthy, 'trivanta-markets');
   assert.equal(banner.visible, false);
@@ -129,12 +145,14 @@ test('an unconfigured feed URL keeps a diagnostic reason and ignores legacy feed
     transportConfigured: false,
     credentialApproved: true,
   });
+
   // Build the banner model.
   const banner = buildFeedHealthBannerModel(unconfigured, 'trivanta-markets');
 
   // Banner is hidden and reports `'Broker feed is not configured'`.
   assert.equal(banner.visible, false);
   assert.equal(banner.reasonLabel, 'Broker feed is not configured');
+
   // Verify legacy feed-token phrasing never appears.
   assert.doesNotMatch(banner.reasonLabel, /feed_auth_context|Feed token/);
 });
@@ -149,6 +167,7 @@ test('ticks without any health_policy are healthy, not "policy awaiting approval
     ask: 2,
     transport: 'websocket',
   });
+
   assert.notEqual(withTick.reasonCategory, 'health_policy_unconfigured');
   assert.equal(withTick.status, 'healthy');
 });

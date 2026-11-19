@@ -17,6 +17,7 @@ const tradeHandlerPath = 'src/features/chart/components/ChartTradeButtonsFeature
 const tradeButtonsPath = 'src/features/chart/components/ChartTradeButtonsFeature/ChartTradeButtonsFeature.tsx';
 const capabilities = { ...resolveTradeBackendCapabilities({}), pendingOrders: false };
 const pendingTypes = CHART_ORDER_TYPES.filter(isPendingChartOrderType);
+
 const placementLocked = (orderType: Parameters<typeof isPendingOrderPlacementBackendLocked>[0]) =>
   isPendingOrderPlacementBackendLocked(orderType, capabilities);
 
@@ -31,10 +32,13 @@ function initializers(file: ts.SourceFile, name: string): ts.Expression[] {
     if (ts.isVariableDeclaration(node) && node.name.getText(file) === name && node.initializer) {
       found.push(node.initializer);
     }
+
     ts.forEachChild(node, visit);
   };
+
   visit(file);
   assert.ok(found.length, `missing ${name}`);
+
   return found;
 }
 
@@ -43,7 +47,9 @@ function evaluate(expression: string, scope: Record<string, unknown>): any {
   const code = ts.transpileModule(`exports.value = (${expression});`, {
     compilerOptions: { target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.React },
   }).outputText;
+
   runInNewContext(code, { exports, ...scope });
+
   return exports.value;
 }
 
@@ -70,6 +76,7 @@ for (const [path, name, wrapped] of [
         setPendingSide: unexpected,
         ordersApi: { placePendingOrder: unexpected, placeMarketOrder: unexpected },
       });
+
       // Call twice to cover a retained/programmatic callback and repeat taps.
       await handler();
       await handler();
@@ -103,6 +110,7 @@ test('all four pending placement buttons render disabled and expose no press han
   const React = {
     createElement: (type: unknown, props: Record<string, unknown>) => ({ type, props }),
   };
+
   for (const [path, marker, expectedCount] of [
     [chartPath, 'handleSubmitPendingTradeFromSheet', 1],
     [featurePath, 'handlers.onSubmitPendingTrade', 2],
@@ -114,6 +122,7 @@ test('all four pending placement buttons render disabled and expose no press han
       if (ts.isJsxElement(node) && node.openingElement.getText(file).includes(marker)) buttons.push(node);
       ts.forEachChild(node, visit);
     };
+
     visit(file);
     assert.equal(buttons.length, expectedCount);
     for (const orderType of pendingTypes) {
@@ -128,6 +137,7 @@ test('all four pending placement buttons render disabled and expose no press han
           chartTradeOrderType: orderType, chartTradeCtaColor: '#2563eb',
           sheet: { chartTradeOrderType: orderType, chartTradeCtaColor: '#2563eb' },
         });
+
         assert.equal(rendered.props.disabled, true);
         assert.equal(rendered.props.accessibilityState.disabled, true);
         assert.equal(rendered.props.onPress, undefined);
@@ -160,6 +170,7 @@ test('quote strips block market execution only while a pending draft panel is vi
   ]) {
     assert.match(source(path).getText(), /executionDisabled=\{executionDisabled\}/);
   }
+
   const buttons = source(tradeButtonsPath).getText();
   assert.match(buttons, /useTradeHandler\(\{\s*symbol,\s*variant,\s*executionDisabled,/);
   assert.match(buttons, /const tradeControlsDisabled = !isCurrentChartSymbol;/,
@@ -184,11 +195,13 @@ test('retained quote-strip callbacks and scheduled execution recheck the latest 
         requestOrrnnDemoTradeAuth: () => { effects.push('auth'); return true; },
         oneClickAccepted: true, variant: 'compact', symbol: 'EURUSD',
       });
+
       const handleTrade = evaluate(handle.getText(file), {
         executionDisabledRef, executeTrade, variant: 'compact',
         markTradeIntent: () => effects.push('intent'),
         runCriticalTradeAction: (_label: string, action: () => unknown) => { scheduled = action; },
       });
+
       handleTrade(side);
       executeTrade(side);
       assert.deepEqual(effects, [], `${orderType} ${side}: retained callbacks must be inert`);
@@ -197,6 +210,7 @@ test('retained quote-strip callbacks and scheduled execution recheck the latest 
       handleTrade(side);
       assert.deepEqual(effects, ['intent']);
       assert.ok(scheduled);
+
       // Opening a pending panel after a press but before execution also blocks it.
       executionDisabledRef.current = true;
       scheduled();
@@ -217,8 +231,10 @@ test('compact and expanded quote-strip buttons remove press callbacks while bloc
   const visit = (node: ts.Node) => {
     if (ts.isJsxAttribute(node) && node.name.getText(file) === 'onPress'
       && node.getText(file).includes('handleTrade(')) presses.push(node);
+
     ts.forEachChild(node, visit);
   };
+
   visit(file);
   assert.equal(presses.length, 4);
   for (const press of presses) {
@@ -229,6 +245,7 @@ test('compact and expanded quote-strip buttons remove press callbacks while bloc
     const callback = evaluate(expression, {
       tradeBlocked: false, handleTrade: (side: string) => { invokedSide = side; },
     });
+
     callback();
     assert.ok(invokedSide === 'buy' || invokedSide === 'sell');
   }

@@ -98,10 +98,12 @@ export const reconcileChartWindowDrawingHistory = (
 ): ChartWindowDrawingHistory => {
   // No history yet for this pane: start one.
   if (!history) return createChartWindowDrawingHistory(drawings);
+
   // The saved drawings still match our present: keep the history (and its undo steps).
   if (drawingSnapshotSignature(history.present) === drawingSnapshotSignature(drawings)) {
     return history;
   }
+
   // The drawings were changed somewhere else (for example on another screen):
   // start fresh from them.
   return createChartWindowDrawingHistory(drawings);
@@ -119,6 +121,7 @@ export const recordChartWindowDrawingChange = (
   if (drawingSnapshotSignature(history.present) === drawingSnapshotSignature(drawings)) {
     return history;
   }
+
   return Object.freeze({
     // Keep only the newest 49 past versions, then add the old present (50 in total).
     past: Object.freeze([
@@ -138,10 +141,12 @@ export const undoChartWindowDrawingHistory = (
 ): ChartWindowDrawingHistoryTransition => {
   // The newest past version is the one to go back to.
   const previous = history.past[history.past.length - 1];
+
   // Nothing to undo: return the history unchanged.
   if (!previous) {
     return Object.freeze({ changed: false, history, drawings: history.present });
   }
+
   // Move the present to the front of the redo list, and make the previous version the present.
   const nextHistory = Object.freeze({
     past: Object.freeze(history.past.slice(0, -1)),
@@ -151,6 +156,7 @@ export const undoChartWindowDrawingHistory = (
       ...history.future.slice(0, MAX_CHART_WINDOW_DRAWING_HISTORY - 1),
     ]),
   });
+
   return Object.freeze({ changed: true, history: nextHistory, drawings: previous });
 };
 
@@ -162,10 +168,12 @@ export const redoChartWindowDrawingHistory = (
 ): ChartWindowDrawingHistoryTransition => {
   // The first version in the redo list is the one to bring back.
   const next = history.future[0];
+
   // Nothing to redo: return the history unchanged.
   if (!next) {
     return Object.freeze({ changed: false, history, drawings: history.present });
   }
+
   // Move the present back into the past, and make the redo version the present.
   const nextHistory = Object.freeze({
     past: Object.freeze([
@@ -175,6 +183,7 @@ export const redoChartWindowDrawingHistory = (
     present: next,
     future: Object.freeze(history.future.slice(1)),
   });
+
   return Object.freeze({ changed: true, history: nextHistory, drawings: next });
 };
 

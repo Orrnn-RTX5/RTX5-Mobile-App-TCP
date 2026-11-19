@@ -36,6 +36,7 @@ export const buildChartPositionStructuralSignature = (
       `${position.openPrice}\u001f${position.swap}\u001f${position.commission ?? 'n'}\u001f` +
       `${position.openTime}\u001f${position.sl ?? 'n'}\u001f${position.tp ?? 'n'}\u001e`;
   }
+
   return signature;
 };
 

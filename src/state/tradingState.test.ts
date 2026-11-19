@@ -32,11 +32,13 @@ const resetTradingState = () => {
 // Verify that calling `setAccount` with identical metric values returns the exact same state reference and fires zero subscriber notifications.
 test('unchanged account metrics do not rerender account subscribers', () => {
   resetTradingState();
+
   // Seed initial account summary snapshot.
   const data = { balance: 1000, currency: 'USD', floating: 10, equity: 1010, margin: 0, freeMargin: 1010, marginLevel: 0 };
   useTradingState.getState().setAccount(data);
   const before = useTradingState.getState().account;
   let notifications = 0;
+
   // Count Zustand store notifications.
   const unsubscribe = useTradingState.subscribe(() => notifications++);
   try {
@@ -44,6 +46,7 @@ test('unchanged account metrics do not rerender account subscribers', () => {
     for (let index = 0; index < 1000; index++) useTradingState.getState().setAccount({ balance: 1000, floating: 10 });
     assert.equal(notifications, 0);
     assert.equal(useTradingState.getState().account, before);
+
     // Dispatch a real change to `floating` and verify subscribers are notified exactly once while preserving `currency`.
     useTradingState.getState().setAccount({ floating: 11 });
     assert.equal(notifications, 1);
@@ -54,25 +57,32 @@ test('unchanged account metrics do not rerender account subscribers', () => {
 // Verify that `markQuoteMarketDataUnavailable` retains last-known prices and timestamps while flipping `stale: true, tradable: false, degraded: true`.
 test('connection interruption retains prices and original freshness while disabling execution', () => {
   resetTradingState();
+
   // Seed two live tradable quotes (`EURUSD.PRO` and `EURUSD`).
   const quote = { symbol: 'EURUSD.PRO', bid: 1.2, ask: 1.3, stale: false, tradable: true,
     degraded: false, feedTickAt: 1800000000000, lastReceivedAt: 1800000000001, lastPriceChangedAt: 1800000000001 } as any;
   const other = { ...quote, symbol: 'EURUSD' };
   useTradingState.setState({ quotes: { 'EURUSD.PRO': quote, EURUSD: other }, tickCount: 7 });
+
   // Mark only `EURUSD.pro` (case-insensitive) as unavailable.
   markQuoteMarketDataUnavailable('EURUSD.pro');
   const retained = useTradingState.getState().quotes['EURUSD.PRO'];
+
   // Verify `EURUSD.PRO` keeps its bid/ask/timestamps but becomes stale, non-tradable, and degraded.
   assert.deepEqual(retained, { ...quote, stale: true, tradable: false, degraded: true });
+
   // Verify `EURUSD` and `tickCount` were untouched.
   assert.strictEqual(useTradingState.getState().quotes.EURUSD, other);
   assert.equal(useTradingState.getState().tickCount, 7);
+
   // Calling `markQuoteMarketDataUnavailable` again on an already-degraded symbol must be a no-op preserving object identity.
   markQuoteMarketDataUnavailable('EURUSD.pro');
   assert.strictEqual(useTradingState.getState().quotes['EURUSD.PRO'], retained);
+
   // Calling `markQuoteMarketDataUnavailable()` without arguments marks all remaining symbols non-tradable.
   markQuoteMarketDataUnavailable();
   assert.equal(useTradingState.getState().quotes.EURUSD.tradable, false);
+
   // Sending a fresh tick restores `tradable: true` and updates `bid`.
   useTradingState.getState().setQuote('EURUSD.pro', { bid: 1.4, ask: 1.5,
     stale: false, tradable: true, degraded: false, feedTickAt: 1800000001000 });
@@ -91,6 +101,7 @@ test('backend quote digits replace stale cached quote precision', () => {
     digits: 2,
     digitsSource: 'backend',
   });
+
   // Update `BTCUSD` with 8 decimal digits from the backend.
   useTradingState.getState().setQuote('BTCUSD', {
     bid: 65000.12345678,
@@ -113,6 +124,7 @@ test('EURUSD quote without digits displays spread in points', () => {
     ask: 1.13751,
     spread: 0.00015,
   });
+
   const quote = useTradingState.getState().quotes.EURUSD;
   assert.equal(quote.digits, 5);
   assert.equal(quote.spread, 15);
@@ -121,6 +133,7 @@ test('EURUSD quote without digits displays spread in points', () => {
 // Verify that a metadata/volume-only patch cannot create a new quote without finite bid/ask prices, and real quotes do not fabricate static fields.
 test('new quotes require a real bid/ask and never receive static mock fields', () => {
   resetTradingState();
+
   // Attempting to set only `{ volume: 10 }` for an unknown symbol must be ignored.
   useTradingState.getState().setQuote('EURUSD', { volume: 10 });
   assert.equal(useTradingState.getState().quotes.EURUSD, undefined);
@@ -132,6 +145,7 @@ test('new quotes require a real bid/ask and never receive static mock fields', (
     transport: 'websocket',
     tradable: true,
   });
+
   const quote = useTradingState.getState().quotes.EURUSD;
   assert.equal(quote.contractSize, undefined);
   assert.equal(quote.high, undefined);

@@ -23,6 +23,7 @@
 type NativeAppState = {
   // Current lifecycle state string (`'active'`, `'background'`, `'inactive'`, `'unknown'`, or `null` during boot).
   currentState: string | null;
+
   // Subscribes `listener` to `'change'` events and returns a subscription handle with `.remove()`.
   addEventListener: (event: 'change', listener: (state: string) => void) => { remove: () => void };
 };
@@ -37,8 +38,10 @@ type QueryFocusManager = {
 export function bindNativeQueryFocus(
   // Runtime platform identifier (`'ios'`, `'android'`, `'web'`, etc.).
   platform: string,
+
   // Native `AppState` source providing current state and `'change'` events.
   appState: NativeAppState,
+
   // React Query `focusManager` receiving focus updates.
   manager: QueryFocusManager,
 ): () => void {
@@ -47,16 +50,20 @@ export function bindNativeQueryFocus(
 
   // Guard flag that prevents late/queued native events from mutating focus after cleanup.
   let disposed = false;
+
   // Evaluates a native `AppState` value and forwards concrete foreground/background state to `manager`.
   const updateFocus = (state: string | null) => {
     // React Native can briefly have no initial state. Wait for a concrete
     // lifecycle event rather than marking a visible startup as backgrounded.
     if (disposed || !state || state === 'unknown') return;
+
     // Focus is `true` only when the app is `'active'`; `'background'` and `'inactive'` set `false`.
     manager.setFocused(state === 'active');
   };
+
   // Subscribe to subsequent native `AppState` transitions.
   const subscription = appState.addEventListener('change', updateFocus);
+
   // Synchronize immediately with the initial `currentState` (e.g., if launched in background).
   updateFocus(appState.currentState);
 
@@ -64,10 +71,13 @@ export function bindNativeQueryFocus(
   return () => {
     // Ignore repeated `dispose()` calls.
     if (disposed) return;
+
     // Mark as disposed before removing the subscription so any in-flight callback becomes a no-op.
     disposed = true;
+
     // Unregister the native `AppState` listener.
     subscription.remove();
+
     // Release the native override when this provider is replaced/disposed.
     manager.setFocused(undefined);
   };

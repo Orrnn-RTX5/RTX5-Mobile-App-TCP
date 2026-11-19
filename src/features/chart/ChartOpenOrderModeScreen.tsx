@@ -17,6 +17,7 @@
 
 // A button that reacts quickly to touches, used here under the usual name for a button.
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
+
 /**
  * Chart Feature UI: ChartOpenOrderModeScreen
  *
@@ -59,13 +60,16 @@ export function ChartOpenOrderModeScreen({
   // The router and the translate function.
   const router = useRouter();
   const { t } = useTranslation();
+
   // A hidden hosted page follows theme changes only after the screen has been drawn, so it does
   // not slow the theme switch. A shown page follows them at once.
   const themeActive = !hosted || hostedActive;
   const T = useTheme({ active: themeActive });
   const isDark = useIsDarkTheme({ active: themeActive });
+
   // Space of the phone's status bar.
   const insets = useSafeAreaInsets();
+
   // useMemo = remembers a calculated value and only recalculates when the listed inputs change.
   // Here: the styles for the current theme.
   const styles = useMemo(() => makeStyles(T, isDark), [T, isDark]);
@@ -85,6 +89,7 @@ export function ChartOpenOrderModeScreen({
       onHostedBack();
       return;
     }
+
     safeRouterBack(router, '/chart/settings');
   };
 
@@ -109,6 +114,7 @@ export function ChartOpenOrderModeScreen({
         >
           <Ionicons name="arrow-back" size={22} color={T.text} />
         </Pressable>
+
         {/* Centred title, then an empty box as wide as the back button to keep it centred. */}
         <Text style={[styles.headerTitle, { color: T.text }]} numberOfLines={1}>
           {t('Open order mode')}
@@ -128,6 +134,7 @@ export function ChartOpenOrderModeScreen({
               <Ionicons name="checkmark" size={24} color={T.accent} />
             )}
           </Pressable>
+
           {/* Thin line between rows. */}
           <View style={styles.separator} />
 
@@ -164,6 +171,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     screen: {
       flex: 1,
     },
+
     // Header bar with a thin bottom line, the button boxes and the title text.
     header: {
       flexDirection: 'row',
@@ -173,16 +181,20 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: divider,
     },
+
     headerBtn: { width: 40, height: 48, alignItems: 'center', justifyContent: 'center' },
     headerTitle: { flex: 1, fontSize: 17, fontWeight: '500', textAlign: 'center', letterSpacing: 0.2 },
+
     // Scroll area and the space around its content.
     scrollView: {
       flex: 1,
     },
+
     scrollContent: {
       paddingBottom: 40,
       paddingTop: 16,
     },
+
     // Rounded card around the three rows.
     card: {
       backgroundColor: cardBg,
@@ -192,6 +204,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderWidth: 1,
       borderColor: cardBorder,
     },
+
     // One choice row: label on the left, check mark on the right.
     row: {
       flexDirection: 'row',
@@ -201,12 +214,14 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       paddingHorizontal: 16,
       minHeight: 52,
     },
+
     // Row label text.
     rowLabel: {
       fontSize: 16,
       fontWeight: '500',
       color: T.text,
     },
+
     // Thin line between rows, starting a bit in from the left.
     separator: {
       height: 1,

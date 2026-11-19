@@ -5,6 +5,7 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 
 const source = readFileSync('src/ui/components/SidebarDrawer.tsx', 'utf8').replace(/\r\n/g, '\n');
+
 const fragment = (from: string, until: string) => {
   const start = source.indexOf(from); const end = source.indexOf(until, start);
   assert.ok(start >= 0 && end > start); return source.slice(start, end);
@@ -25,6 +26,7 @@ test('an interrupted drawer close releases locks/overlays, and late completion c
     fragment('  const snapClosedForNavigation = useCallback', '  const closeForNavigation'),
     fragment('  const resetDrawerForLifecycle = useCallback', '  useEffect(() => registerInteractionLifecycleHandler'),
   ].join('\n') + '\n({ reset: resetDrawerForLifecycle, close: handleClose, reopen: revealDrawerImmediately });';
+
   const controller = runInNewContext(ts.transpileModule(code, {
     compilerOptions: { target: ts.ScriptTarget.ES2020 },
   }).outputText, {
@@ -55,6 +57,7 @@ test('an interrupted drawer close releases locks/overlays, and late completion c
       }),
     },
   }) as { reset: () => void; close: () => void; reopen: () => void };
+
   controller.close();
   assert.equal(closing.current, true);
   assert.equal(interactive, true, 'React still owns an open drawer when the native callback is lost');

@@ -20,10 +20,12 @@ export const keyHistoryRows = <Row extends { id: string }>(
 ): Array<Row & { listKey: string }> => {
   // Counts how many times each id has been seen so far.
   const occurrences = new Map<string, number>();
+
   return rows.map((row) => {
     // How many earlier rows had this same id (0 for the first one), then count this row too.
     const occurrence = occurrences.get(row.id) ?? 0;
     occurrences.set(row.id, occurrence + 1);
+
     // The key joins the id and that count, so two rows with the same id still get different keys.
     // Brokers can return repeated ticket IDs. Keep every row and disambiguate
     // against source order rather than the user-selected display order.

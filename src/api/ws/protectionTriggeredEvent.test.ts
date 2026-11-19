@@ -50,13 +50,16 @@ test('SL terminal envelope exposes the exact ticket, actual close, and backend r
   assert.ok(normalized);
   assert.equal(normalized.eventName, 'sl.triggered');
   assert.equal(normalized.ticket, 900123);
+
   // The clean row has the ticket, the position ticket and the hit name as status.
   assert.equal(normalized.row.ticket, 900123);
   assert.equal(normalized.row.position_ticket, 900123);
   assert.equal(normalized.row.status, 'sl.triggered');
+
   // The journal data has the real close price and the server's reason text.
   assert.equal(normalized.journalPayload.price_close, '1.08250');
   assert.equal(normalized.journalPayload.reason, 'stop_loss');
+
   // The fingerprint uses the close time.
   assert.equal(
     normalized.eventFingerprint,
@@ -93,19 +96,25 @@ test('unknown, aliased, or non-safe-integer tickets remain harmless', () => {
     // not a plain object,
     null,
     [],
+
     // not a hit event,
     { type: 'position_updated', data: { ticket: 1 } },
+
     // no ticket at all,
     { type: 'sl_triggered', data: {} },
+
     // the number is only in another id field (position ticket, order ticket),
     { type: 'sl_triggered', data: { position_ticket: 900124 } },
     { type: 'sl_triggered', data: { order_ticket: 900124 } },
+
     // the ticket is outside the details object,
     { type: 'sl_triggered', ticket: 900124, data: { symbol: 'EURUSD' } },
+
     // the ticket is not a number (empty text, object, text with digits),
     { type: 'tp_triggered', data: { ticket: '' } },
     { type: 'tp_triggered', data: { ticket: {} } },
     { type: 'tp_triggered', data: { ticket: '900124' } },
+
     // the ticket is zero, negative, not whole, or too big to store exactly.
     { type: 'tp_triggered', data: { ticket: 0 } },
     { type: 'tp_triggered', data: { ticket: -1 } },
@@ -143,11 +152,13 @@ test('contract v3: position_closed with close_reason sl/tp is an SL/TP hit', () 
   assert.ok(sl);
   assert.equal(sl.eventName, 'sl.triggered');
   assert.equal(sl.ticket, 2002);
+
   // The journal data: close price, reason, close reason and account.
   assert.equal(sl.journalPayload.price_close, 1.13);
   assert.equal(sl.journalPayload.reason, 'sl');
   assert.equal(sl.journalPayload.close_reason, 'sl');
   assert.equal(sl.journalPayload.account_login, 200074);
+
   // The fingerprint uses the event id.
   assert.equal(sl.eventFingerprint, 'sl.triggered:2002:evt-77');
 
@@ -158,6 +169,7 @@ test('contract v3: position_closed with close_reason sl/tp is an SL/TP hit', () 
     event_id: undefined,
     data: { ...envelope.data, close_reason: 'tp' },
   });
+
   // A take profit hit, and the fingerprint now uses the deal ticket.
   assert.ok(tp);
   assert.equal(tp.eventName, 'tp.triggered');
@@ -177,6 +189,7 @@ test('contract v3: other close reasons and plain closes are not SL/TP hits', () 
       null,
     );
   }
+
   // A modified event gives null, even when its data has the stop loss reason.
   assert.equal(
     normalizeProtectionTriggeredEvent(

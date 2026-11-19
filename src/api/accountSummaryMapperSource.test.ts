@@ -21,6 +21,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
+
 // Import functions and types under test from `./account.ts`
 import {
   formatMarginLevel,
@@ -57,6 +58,7 @@ test('account summary mapper reads the contract keys, used_margin first', () => 
   const accountSource = source();
   assert.match(accountSource, /export function mapAccountSummaryApiResponse/);
   assert.match(accountSource, /raw\.used_margin,[\s\S]*raw\.margin_used,[\s\S]*raw\.margin,/);
+
   // Missing server metrics are never recomputed from balance/credit.
   assert.doesNotMatch(accountSource, /balance \+ credit \+ profit|equity - margin|\(equity \/ margin\) \* 100/);
 
@@ -130,6 +132,7 @@ test('missing server metrics keep the last known values and are marked stale', (
     { ...failedCalculation, balance: 10005 } as unknown as AccountSummaryApiResponse,
     previous,
   );
+
   assert.equal(next.balance, 10005);
   assert.equal(next.equity, 10000.15);
   assert.equal(next.margin, 11.37);
@@ -142,6 +145,7 @@ test('missing server metrics keep the last known values and are marked stale', (
   const first = mapAccountSummaryApiResponse(
     { ...failedCalculation, balance: 10005, credit: 25 } as unknown as AccountSummaryApiResponse,
   );
+
   assert.equal(first.equity, 0);
   assert.equal(first.freeMargin, 0);
   assert.equal(first.staleMetrics.includes('equity'), true);

@@ -14,6 +14,7 @@ const REGISTER_LAUNCH_HIDDEN_STYLE = {
   opacity: 0,
   zIndex: 0,
 } as const;
+
 const REGISTER_LAUNCH_VISIBLE_STYLE = {
   elevation: 50,
   opacity: 1,
@@ -47,6 +48,7 @@ export function RegisterLaunchHost() {
     registerLaunchController.isVisible,
     registerLaunchController.isVisible,
   );
+
   pathnameRef.current = pathname;
 
   const popCommittedRegisterRoute = useCallback((
@@ -61,6 +63,7 @@ export function RegisterLaunchHost() {
         pathname: '/settings/broker-detail',
         params: selection,
       });
+
       backGuardTimerRef.current = setTimeout(() => {
         backInFlightRef.current = false;
         backGuardTimerRef.current = null;
@@ -79,6 +82,7 @@ export function RegisterLaunchHost() {
       backInFlightRef.current = false;
       return;
     }
+
     popCommittedRegisterRoute(pendingRevision, current.selection);
   }, [pathname, popCommittedRegisterRoute]);
 
@@ -97,6 +101,7 @@ export function RegisterLaunchHost() {
         backInFlightRef.current = false;
         backGuardTimerRef.current = null;
       }, 100);
+
       return;
     }
 
@@ -114,6 +119,7 @@ export function RegisterLaunchHost() {
       } else {
         pendingBackRevisionRef.current = current.revision;
       }
+
       return;
     }
 
@@ -144,6 +150,7 @@ export function RegisterLaunchHost() {
       closeLaunch();
       return true;
     });
+
     return () => subscription.remove();
   }, [closeLaunch]);
 

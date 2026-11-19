@@ -11,10 +11,13 @@
 
 // Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Import readFileSync to inspect source contracts in `src/api/publicDemo.ts`, `app/register.tsx`, and `scripts/ota/check-eas-env.js`.
 import { readFileSync } from 'node:fs';
+
 // Import resolve to construct absolute file paths.
 import { resolve } from 'node:path';
+
 // Import the built-in Node test runner.
 import test from 'node:test';
 
@@ -23,6 +26,7 @@ import type { CreateOrrnnDemoAccountRequest } from './publicDemo';
 
 // Synthetic base URL injected into `process.env` before importing `./publicDemo`.
 const TEST_PUBLIC_DEMO_API_BASE_URL = 'https://demo-api.example.com/api/v1';
+
 // Cached dynamic import promise for `./publicDemo` after environment variables are set.
 let configuredPublicDemoModule: Promise<typeof import('./publicDemo')> | null = null;
 
@@ -33,6 +37,7 @@ const loadConfiguredPublicDemo = () => {
   process.env.EXPO_PUBLIC_ORRNN_DEMO_INITIAL_BALANCE = '10000';
   process.env.EXPO_PUBLIC_ORRNN_DEMO_ORIGIN_BROKER = 'orrnn-demo-mobile';
   configuredPublicDemoModule ??= import('./publicDemo');
+
   return configuredPublicDemoModule;
 };
 
@@ -86,6 +91,7 @@ test('createOrrnnDemoAccount posts compact body to /api/v1/public/demo-account',
   const requestWithUncontractedFields = {
     ...demoRequest,
     phone: '+1-555-0100',
+
     // Runtime-only fields must not escape the explicit public creation DTO.
     tenant_id: 'must-not-be-sent',
     investor_pass: 'must-not-be-sent',
@@ -93,6 +99,7 @@ test('createOrrnnDemoAccount posts compact body to /api/v1/public/demo-account',
     currency: 'USD',
     leverage: 100,
   } as CreateOrrnnDemoAccountRequest;
+
   const response = await createOrrnnDemoAccount(requestWithUncontractedFields);
 
   assert.match(capturedUrl, /\/api\/v1\/public\/demo-account$/);
@@ -113,6 +120,7 @@ test('createOrrnnDemoAccount posts compact body to /api/v1/public/demo-account',
     'origin_broker',
     'phone',
   ]);
+
   assert.equal(response.login, 900000001);
   assert.equal(response.broker_id, 'orrnn-demo');
   assert.equal(response.group, 'orrnn-demo/demo-std');
@@ -227,15 +235,18 @@ test('register preflights the approved route and uses numeric demo login through
     source,
     /loginAPI\(\{[\s\S]*login: response\.login,[\s\S]*broker_id: canonicalBrokerId,[\s\S]*\}, \{[\s\S]*serverUrl: demoAuthRoute\.serverUrl,[\s\S]*signal: loginAbortController\.signal,[\s\S]*\}\)/,
   );
+
   assert.doesNotMatch(source, /username: createdAccountLogin|response\.api_key/);
   assert.match(
     source,
     /await commitBrokerSession\(\{[\s\S]*brokerId: demoAuthRoute\.endpoints\.brokerId,[\s\S]*apiBase: demoAuthRoute\.endpoints\.apiBase,[\s\S]*feedWsBase: demoAuthRoute\.endpoints\.feedWsBase,[\s\S]*feedStatusUrl: demoAuthRoute\.endpoints\.feedStatusUrl,[\s\S]*servicesDomain: demoAuthRoute\.endpoints\.servicesDomain,[\s\S]*configVersion: demoAuthRoute\.endpoints\.configVersion/,
   );
+
   assert.match(
     source,
     /credentials: \{[\s\S]*accessToken: sessionToken,[\s\S]*refreshToken: sessionRefreshToken,[\s\S]*expiresAt: sessionExpiresAt/,
   );
+
   assert.match(source, /\}, commitAuthorization\)/);
   assert.match(source, /isStaleBrokerSessionCommitError\(error\)/);
   assert.match(source, /cancelBrokerSessionCommitAuthorization\(commitAuthorization\)/);
@@ -250,6 +261,7 @@ test('public demo status and groups use the dedicated public demo API base URL',
     getOrrnnDemoStatus,
     isOrrnnDemoHealthy,
   } = await loadConfiguredPublicDemo();
+
   const capturedUrls: string[] = [];
 
   mockFetch(t, (async (input) => {
@@ -287,6 +299,7 @@ test('public demo status and groups use the dedicated public demo API base URL',
     `${PUBLIC_DEMO_API_BASE_URL}/public/demo-status`,
     `${PUBLIC_DEMO_API_BASE_URL}/public/demo-groups`,
   ]);
+
   assert.equal(isOrrnnDemoHealthy(status), true);
   assert.equal(groups.groups[0]?.name, 'demo\\RTX5-Demo');
   assert.equal(isOrrnnDemoHealthy({ ...status, broker_id: 'orrnn' }), false);
@@ -299,12 +312,14 @@ test('public demo setup failures use user-safe temporary unavailable copy', asyn
     getOrrnnDemoGroups,
     getOrrnnDemoStatus,
   } = await loadConfiguredPublicDemo();
+
   const temporaryUnavailableCopy =
     'Demo account service is temporarily unavailable. Please try again in a moment.';
   let requestCount = 0;
 
   mockFetch(t, (async () => {
     requestCount += 1;
+
     return new Response('The origin web server returned an invalid response.', {
       status: 502,
       headers: { 'Content-Type': 'text/plain' },
@@ -316,6 +331,7 @@ test('public demo setup failures use user-safe temporary unavailable copy', asyn
     assert.equal(error.statusCode, 502);
     assert.equal(error.message, temporaryUnavailableCopy);
     assert.doesNotMatch(error.message, /HTTP 502|origin web server/i);
+
     return true;
   };
 
@@ -379,6 +395,7 @@ test('createOrrnnDemoAccount treats documented 201 ExceptionResult as an error',
       assert.ok(error instanceof OrrnnDemoApiError);
       assert.equal(error.statusCode, 201);
       assert.match(error.message, /MT_RET_ERR_PERMISSIONS/);
+
       return true;
     },
   );
@@ -417,6 +434,7 @@ test('createOrrnnDemoAccount surfaces duplicate-email conflict without retrying'
   let requestCount = 0;
   mockFetch(t, (async () => {
     requestCount += 1;
+
     return new Response(
       JSON.stringify({ code: 'EMAIL_CONFLICT', message: 'A demo account already exists for this email.' }),
       { status: 409, headers: { 'Content-Type': 'application/json' } },
@@ -429,8 +447,10 @@ test('createOrrnnDemoAccount surfaces duplicate-email conflict without retrying'
       assert.ok(error instanceof OrrnnDemoApiError);
       assert.equal(error.statusCode, 409);
       assert.match(error.message, /EMAIL_CONFLICT/);
+
       return true;
     },
   );
+
   assert.equal(requestCount, 1);
 });

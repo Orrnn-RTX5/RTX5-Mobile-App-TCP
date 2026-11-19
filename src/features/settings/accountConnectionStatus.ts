@@ -26,6 +26,7 @@ type AccountDetails = UserPreferencesState['accountDetails'];
 export function hasAuthenticatedAccountSession(
   // isLoggedIn = the "logged in" flag from the app state.
   isLoggedIn: boolean,
+
   // accountDetails = details of the current account (can be null when logged out).
   accountDetails: AccountDetails,
 ): boolean {
@@ -34,6 +35,7 @@ export function hasAuthenticatedAccountSession(
   // A saved account is not enough for the green Connected badge.
   // Show it only after a real login session gives us both login id and token.
   const accountId = accountDetails?.id?.trim();
+
   // Read the access token (the secret pass the server gives after login) and trim it.
   const accessToken = accountDetails?.credentials?.accessToken?.trim();
 

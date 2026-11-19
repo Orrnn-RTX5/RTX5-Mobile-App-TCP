@@ -12,6 +12,7 @@
 
 // Canonicality check and type for the persisted broker session routing manifest.
 import { isCanonicalStoredBrokerSessionManifest, type ActiveBrokerSessionManifest } from '../state/activeBrokerSessionStorage';
+
 // Canonicality check and type for the persisted auth credential bundle.
 import { isCanonicalStoredAuthCredentialBundle, type SecureAuthCredentialBundle } from '../state/secureCredentialBundle';
 
@@ -24,6 +25,7 @@ export function resolveBrokerSessionRestoreWrites(
   return {
     // Rewrite credentials if the stored bundle was not in canonical format or if its `brokerId` casing changed.
     rewriteCredentials: !isCanonicalStoredAuthCredentialBundle(credentials) || credentials.brokerId !== nextManifest.brokerId,
+
     // Rewrite manifest if the stored manifest was not canonical, any field differs from `nextManifest`, or key counts differ.
     rewriteManifest: !isCanonicalStoredBrokerSessionManifest(manifest) ||
       Object.entries(nextManifest).some(([key, value]) => manifest[key as keyof ActiveBrokerSessionManifest] !== value) ||

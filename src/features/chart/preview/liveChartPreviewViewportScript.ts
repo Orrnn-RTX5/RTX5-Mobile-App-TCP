@@ -72,12 +72,16 @@ import {
 export type LiveChartPreviewRecentViewport = Readonly<{
   // Width of one candle in pixels.
   barSpacing: number;
+
   // Left edge of the view as a candle number (logical index; 0 is the oldest candle).
   from: number;
+
   // Right edge of the view: just after the newest candle plus the empty gap.
   rightEdge: number;
+
   // Same as the right edge.
   to: number;
+
   // How many candles fit on the screen.
   visibleBars: number;
 }>;
@@ -90,10 +94,13 @@ export type LiveChartPreviewRecentViewport = Readonly<{
 export function resolveLiveChartPreviewRecentViewport(input: Readonly<{
   // Area charts only: how many points the user wants to see (optional).
   areaVisibleBarTarget?: number;
+
   // Chart type, for example "candles", "bars", "line" or "area".
   chartType?: string;
+
   // Number of candles loaded.
   dataLength: number;
+
   // Chart width in pixels.
   viewportWidth: number;
 }>): LiveChartPreviewRecentViewport | null {
@@ -101,6 +108,7 @@ export function resolveLiveChartPreviewRecentViewport(input: Readonly<{
   const dataLength = Number.isFinite(input.dataLength)
     ? Math.max(0, Math.round(input.dataLength))
     : 0;
+
   // No candles loaded yet: there is nothing to show.
   if (dataLength <= 0) return null;
 
@@ -108,10 +116,12 @@ export function resolveLiveChartPreviewRecentViewport(input: Readonly<{
   const viewportWidth = Number.isFinite(input.viewportWidth)
     ? Math.max(0, input.viewportWidth)
     : 0;
+
   // The wanted number of Area points, or the Area maximum when none is given.
   const requestedAreaVisibleBars = Number.isFinite(input.areaVisibleBarTarget)
     ? Math.round(input.areaVisibleBarTarget as number)
     : CHART_AREA_VISIBLE_BAR_MAX;
+
   // Most candles on screen: for Area the wanted number kept between the Area limits, otherwise the
   // normal maximum.
   const visibleBarMax = input.chartType === 'area'
@@ -120,14 +130,17 @@ export function resolveLiveChartPreviewRecentViewport(input: Readonly<{
       Math.max(CHART_AREA_VISIBLE_BAR_MIN, requestedAreaVisibleBars),
     )
     : CHART_DEFAULT_VISIBLE_BAR_MAX;
+
   // Fewest candles on screen for this chart type.
   const visibleBarMin = input.chartType === 'area'
     ? CHART_AREA_VISIBLE_BAR_MIN
     : CHART_DEFAULT_VISIBLE_BAR_MIN;
+
   // Wanted width of one candle (or Area point) in pixels.
   const visibleBarTargetPx = input.chartType === 'area'
     ? CHART_AREA_VISIBLE_BAR_TARGET_PX
     : CHART_DEFAULT_VISIBLE_BAR_TARGET_PX;
+
   // How many candles fit: the usable width divided by the wanted candle width, kept between the
   // minimum and maximum, and never more than the candles loaded. 28 px of the width are left out,
   // as on the main chart.
@@ -147,8 +160,10 @@ export function resolveLiveChartPreviewRecentViewport(input: Readonly<{
         ),
       ),
     )
+
     // Width not known yet: show the maximum (or all candles when there are fewer).
     : Math.min(dataLength, visibleBarMax);
+
   // Width used for the candle width math (chart width minus the same 28 px).
   const usableWidth = viewportWidth > 0
     ? Math.max(
@@ -156,6 +171,7 @@ export function resolveLiveChartPreviewRecentViewport(input: Readonly<{
       input.chartType === 'area' ? CHART_AREA_VISIBLE_BAR_TARGET_PX : visibleBars,
     )
     : 0;
+
   // Candle width: usable width divided by the candle count, kept between the allowed limits. Falls
   // back to the default candle width when the width is unknown.
   const barSpacing = usableWidth > 0 && visibleBars > 0
@@ -169,6 +185,7 @@ export function resolveLiveChartPreviewRecentViewport(input: Readonly<{
       ),
     )
     : CHART_DEFAULT_TIME_SCALE_BAR_SPACING;
+
   // Right edge: half a candle after the newest one, plus the fixed empty gap on the right.
   const rightEdge = Math.max(0.5, dataLength - 0.5)
     + CHART_DEFAULT_TIME_SCALE_RIGHT_OFFSET;
@@ -176,6 +193,7 @@ export function resolveLiveChartPreviewRecentViewport(input: Readonly<{
   // Return the result as a frozen (read-only) object.
   return Object.freeze({
     barSpacing,
+
     // Left edge: the visible candle count before the right edge, but not before the first candle.
     from: Math.max(-0.5, rightEdge - visibleBars),
     rightEdge,

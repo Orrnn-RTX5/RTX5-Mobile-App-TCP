@@ -20,10 +20,12 @@ const source = readFileSync(
   resolve(process.cwd(), 'src/features/quotes/SymbolDetailsScreen/SymbolDetailsScreen.tsx'),
   'utf8',
 );
+
 const receiptsHookSource = readFileSync(
   resolve(process.cwd(), 'src/features/trade/useMarketTradeReceipts.ts'),
   'utf8',
 );
+
 const receiptCallbacksSource = readFileSync(
   resolve(process.cwd(), 'src/features/trade/marketTradeReceiptCallbacks.ts'),
   'utf8',
@@ -44,10 +46,12 @@ test('symbol-details order callbacks are bound to their originating broker epoch
     handler,
     /createTradeReceipt\(\{ symbol, side, volume: resolvedVolume \}, actionProvenance\.cacheNamespace\)/,
   );
+
   assert.match(
     receiptsHookSource,
     /\(\) => isMarketOrderFeedbackCurrent\(namespace\)/,
   );
+
   assert.match(
     receiptCallbacksSource,
     /status: isCurrent\(\) \? status : 'cancelled'/,

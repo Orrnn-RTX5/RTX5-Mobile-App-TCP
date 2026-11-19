@@ -7,6 +7,7 @@ export function createLogoutConfirmationController() {
     sessionNamespace = next;
     listeners.forEach(listener => listener());
   };
+
   return {
     getSnapshot: () => sessionNamespace,
     subscribe: (listener: () => void) => {
@@ -24,6 +25,7 @@ export function createLogoutConfirmationController() {
     },
     consume: (activeNamespace: string | null | undefined) => {
       const confirmedNamespace = sessionNamespace;
+
       // Close synchronously before invalidation or navigation can render.
       publish(null);
       return Boolean(confirmedNamespace && confirmedNamespace === activeNamespace);

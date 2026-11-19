@@ -47,6 +47,7 @@ test('pane, symbol, and timeframe form an isolated history scope', () => {
     getChartWindowDrawingHistoryKey('chart-window-1', 'EURUSD', 'M1'),
     getChartWindowDrawingHistoryKey('chart-window-2', 'EURUSD', 'M1'),
   );
+
   assert.notEqual(
     getChartWindowDrawingHistoryKey('chart-window-1', 'EURUSD', 'M1'),
     getChartWindowDrawingHistoryKey('chart-window-1', 'EURUSD', 'M5'),

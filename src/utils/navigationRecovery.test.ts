@@ -22,8 +22,10 @@
 
 // Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Import the built-in Node test runner function.
 import test from 'node:test';
+
 // Import the six route launch controllers and their navigation/cover-release schedulers.
 import { brokersLaunchController as brokers, scheduleBrokersLaunchNavigation, scheduleBrokersLaunchCoverRemoval } from '../features/settings/brokersLaunchController';
 import { brokerDetailLaunchController as detail, scheduleBrokerDetailLaunchNavigation, scheduleBrokerDetailLaunchCoverRemoval } from '../features/settings/brokerDetailLaunchController';
@@ -34,6 +36,7 @@ import { orderTicketLaunchController as order, scheduleOrderTicketLaunchNavigati
 
 // Sample broker selection fixture passed to Broker Detail and Demo Account launch controllers.
 const selection = { brokerId: 'test-broker', brokerName: 'Test Broker', brokerServer: 'Demo', brokerServerUrl: 'https://example.com', brokerLogoUrl: '', brokerDomain: 'example.com' };
+
 // Table of all six route launch flows with unified `show`, `navigate`, and `release` hooks.
 const flows = [
   { name: 'Brokers', controller: brokers, show: () => brokers.show(), navigate: scheduleBrokersLaunchNavigation, release: scheduleBrokersLaunchCoverRemoval },
@@ -49,6 +52,7 @@ for (const interruptSecondFrame of [false, true]) {
   test(`all route launches recover with ${interruptSecondFrame ? 'the second' : 'the first'} native frame interrupted`, async () => {
     const originalFrame = globalThis.requestAnimationFrame;
     const frames: FrameRequestCallback[] = [];
+
     // Capture `requestAnimationFrame` callbacks without firing them automatically.
     globalThis.requestAnimationFrame = callback => { frames.push(callback); return frames.length; };
     const counts = new Map<string, number>();
@@ -58,15 +62,19 @@ for (const interruptSecondFrame of [false, true]) {
         const revision = flow.show();
         flow.navigate(revision, () => counts.set(flow.name, (counts.get(flow.name) ?? 0) + 1));
       }
+
       // If testing second-frame interruption, flush only the first wave of RAF callbacks.
       if (interruptSecondFrame) frames.slice().forEach(frame => frame(0));
+
       // Wait 130ms for the fallback timers to fire.
       await new Promise(resolve => setTimeout(resolve, 130));
+
       // Verify every flow navigated once and marked `navigationStarted: true`.
       for (const flow of flows) {
         assert.equal(counts.get(flow.name), 1, `${flow.name} must navigate instead of remaining on the preview`);
         assert.equal(flow.controller.getSnapshot().navigationStarted, true);
       }
+
       // Flush any remaining late RAF callbacks and confirm no flow navigates a second time.
       frames.forEach(frame => frame(0));
       await new Promise(resolve => setTimeout(resolve, 0));
@@ -90,6 +98,7 @@ for (const interruptSecondFrame of [false, true]) {
 // Test 3: Verify superseded (older revision) or explicitly hidden launches ignore fallback timers.
 test('superseded and closed launch requests cannot navigate or hide a newer cover after recovery', async () => {
   const originalFrame = globalThis.requestAnimationFrame;
+
   // Stub RAF to never fire so all schedules rely on fallback timers.
   globalThis.requestAnimationFrame = () => 1;
   let staleCalls = 0;
@@ -101,15 +110,18 @@ test('superseded and closed launch requests cannot navigate or hide a newer cove
       flow.release?.(stale);
       flow.show();
     }
+
     // Wait for fallback timers and verify the superseded `stale` revision neither navigated nor hid the newer launch.
     await new Promise(resolve => setTimeout(resolve, 130));
     assert.equal(staleCalls, 0);
     for (const flow of flows) assert.equal(flow.controller.isVisible(), true, `${flow.name} must retain the newest launch`);
+
     // Now schedule navigation for the current revision and immediately hide the controller before timers fire.
     for (const flow of flows) {
       flow.navigate(flow.controller.getSnapshot().revision, () => staleCalls++);
       flow.controller.hide();
     }
+
     await new Promise(resolve => setTimeout(resolve, 130));
     assert.equal(staleCalls, 0, 'closed previews must stay closed when fallback timers run');
   } finally {

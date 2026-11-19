@@ -70,6 +70,7 @@ export const buildAuxiliaryChartTradeOverlayPriceLines = ({
 
   // No positions on this symbol: only the extra lines are left.
   if (positionLines.length === 0) return extraPriceLines;
+
   // No extra lines: return the position lines as they are.
   if (extraPriceLines.length === 0) return positionLines;
 

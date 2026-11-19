@@ -11,8 +11,10 @@ export const PUBLIC_BROKER_SIGN_UP_CONFIG_KEY = 'publicBrokerSignUpConfig';
 export type BrokerSignUpGate = Readonly<{
   /** Real-account sign-up may be shown. */
   real: boolean;
+
   /** Demo-account sign-up may be shown. */
   demo: boolean;
+
   /** Any sign-up entry point may be shown. */
   any: boolean;
 }>;
@@ -36,11 +38,14 @@ export function useBrokerSignUpGate(serverUrl: string | null | undefined): Broke
     staleTime: 5 * 60 * 1000,
     retry: 1,
   });
+
   if (!apiBase) {
     return { real: true, demo: true, any: true };
   }
+
   const loading = query.isPending && query.fetchStatus !== 'idle';
   const config = query.isError ? null : query.data;
+
   return {
     real: visible(resolveBrokerSignUpAvailability(config, 'real'), loading),
     demo: visible(resolveBrokerSignUpAvailability(config, 'demo'), loading),

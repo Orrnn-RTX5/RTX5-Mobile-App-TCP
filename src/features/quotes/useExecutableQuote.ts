@@ -61,6 +61,7 @@ export function toExecutableQuoteInput(
   // Read the sell and buy prices as positive numbers.
   const bid = toPositivePrice(quote.bid);
   const ask = toPositivePrice(quote.ask);
+
   // A price is missing or invalid: pass the snapshot on unchanged, and the trade check will reject
   // it.
   if (bid === undefined || ask === undefined) {
@@ -78,6 +79,7 @@ export function toExecutableQuoteInput(
     ask,
     lastReceivedAt: quote.lastReceivedAt ?? quote.lastTickAt,
     feedTickAt: quote.feedTickAt,
+
     // A REST snapshot always stays marked as REST, so it can never pass as a live tick. Anything
     // without a mark came through the live subscription, so it counts as websocket.
     // Live subscription path stamps websocket ticks; never promote REST.
@@ -107,8 +109,10 @@ export function useExecutableQuote(
 ) {
   // Keep the live price feed running for this symbol while active.
   useLiveQuoteSubscription(symbol, active);
+
   // Read the latest price and redraw when it changes.
   const quote = useLiveQuoteSnapshot(symbol, active, renderIntervalMs);
+
   // Read the feed health and redraw when it changes. useSyncExternalStore = a React hook that
   // reads a value kept outside React and redraws when it changes. The value itself is not read
   // below; it is only used as a "recalculate now" signal.
@@ -119,6 +123,7 @@ export function useExecutableQuote(
     getFeedHealthRenderSnapshot,
     getFeedHealthRenderSnapshot,
   );
+
   // The current time, remembered by the hook. useState = a value the hook remembers; changing it
   // redraws the component.
   const [now, setNow] = useState(() => Date.now());
@@ -143,6 +148,7 @@ export function useExecutableQuote(
     () => resolveSessionQuoteActionAvailability(executableQuote, now),
     [health, now, executableQuote],
   );
+
   // Function for the moment of the tap: reads the newest price straight from the store (or the
   // shown price when the hook is inactive) and runs the trade check with the exact current time.
   // useCallback = keeps the same function between redraws unless its inputs change.
@@ -153,6 +159,7 @@ export function useExecutableQuote(
       const latestQuote = active
         ? getCurrentLiveQuoteSnapshot(symbol)
         : quote;
+
       // Return that price together with the trade check result for it.
       return {
         quote: latestQuote,
@@ -164,6 +171,7 @@ export function useExecutableQuote(
     },
     [active, quote, symbol],
   );
+
   // Shortcut that returns only the result of the check above.
   const getCurrentAvailability = useCallback(
     () => getCurrentExecutableQuoteState().availability,

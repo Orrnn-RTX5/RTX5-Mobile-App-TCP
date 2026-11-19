@@ -98,6 +98,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       paddingTop: safeTop,
       backgroundColor: background,
     },
+
     header: {
       minHeight: 58,
       flexDirection: 'row',
@@ -106,6 +107,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: border,
     },
+
     backButton: {
       width: 40,
       height: 40,
@@ -113,11 +115,13 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     titleWrap: {
       flex: 1,
       minWidth: 0,
       alignItems: 'center',
     },
+
     title: {
       color: T.text,
       fontSize: 18,
@@ -125,6 +129,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       fontWeight: '500',
       letterSpacing: 0,
     },
+
     subtitle: {
       color: T.textSub,
       fontSize: 12,
@@ -133,10 +138,12 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       letterSpacing: 0,
       marginTop: 1,
     },
+
     headerSpacer: {
       width: 40,
       height: 40,
     },
+
     heroRow: {
       minHeight: 82,
       flexDirection: 'row',
@@ -150,6 +157,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       borderColor: border,
       backgroundColor: surface,
     },
+
     heroIcon: {
       width: 44,
       height: 44,
@@ -157,23 +165,27 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     heroCopy: {
       flex: 1,
       minWidth: 0,
       gap: 9,
     },
+
     skeletonTitle: {
       width: '62%',
       height: 14,
       borderRadius: 7,
       backgroundColor: skeleton,
     },
+
     skeletonSubtitle: {
       width: '42%',
       height: 10,
       borderRadius: 5,
       backgroundColor: skeletonMuted,
     },
+
     sectionLabel: {
       width: 136,
       height: 12,
@@ -183,6 +195,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       marginBottom: 8,
       backgroundColor: skeletonMuted,
     },
+
     previewRow: {
       minHeight: 64,
       flexDirection: 'row',
@@ -196,23 +209,27 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       borderColor: border,
       backgroundColor: surface,
     },
+
     rowIcon: {
       width: 36,
       height: 36,
       borderRadius: 8,
       backgroundColor: skeletonMuted,
     },
+
     rowCopy: {
       flex: 1,
       minWidth: 0,
       gap: 8,
     },
+
     rowLineStrong: {
       width: '54%',
       height: 12,
       borderRadius: 6,
       backgroundColor: skeleton,
     },
+
     rowLineMuted: {
       width: '36%',
       height: 9,

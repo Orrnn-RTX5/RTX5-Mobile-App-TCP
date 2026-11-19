@@ -42,6 +42,7 @@ function useImmediateField<T>(initial: T) {
   const [value, update] = useState(initial);
   const current = useRef(value);
   const setValue = useCallback((next: T) => { current.current = next; update(next); }, []);
+
   return [value, setValue, current] as const;
 }
 
@@ -82,6 +83,7 @@ export function GuestFlowHost() {
   const loginVariant = useRef<'login' | 'broker'>('login');
   if (flow.screen === 'choice') loginVariant.current = flow.variant ?? 'broker';
   else if (flow.screen === 'guest' || flow.screen === 'ready') loginVariant.current = 'login';
+
   const authorization = useRef<BrokerSessionCommitAuthorization | null>(null);
   const committedNamespace = useRef<string | null>(null);
   const submitting = useRef<number | null>(null);
@@ -100,12 +102,14 @@ export function GuestFlowHost() {
     setLocalError(''); setAmbiguous(false);
     setRegisteredAccount(null);
   }), []);
+
   useEffect(() => () => { brokerPickerRequest.current += 1; cancelBrokerSessionCommitAuthorization(authorization.current); dismissAuthFlow(); }, []);
   useEffect(() => {
     const previous = previousPath.current; previousPath.current = pathname;
     if (previous !== pathname) { brokerPickerRequest.current += 1; setBrokerPickerVisible(false); }
     if (completeDeferredAuthEntry(pathname)) return;
     if (previous === pathname || ['guest', 'ready'].includes(getAuthFlowState().screen)) return;
+
     // Child entry effects can open the modal before this route effect runs.
     // Keep both steps of that owned handoff; unrelated navigation still cancels.
     if (retainAuthEntryHandoff(pathname)) return;
@@ -113,9 +117,11 @@ export function GuestFlowHost() {
     dismissAuthFlow(); cancelBrokerSessionCommitAuthorization(authorization.current);
     if (committed && captureActiveBrokerSession()?.session.cacheNamespace === committed) void logoutBrokerSession();
   }, [pathname]);
+
   useEffect(() => {
     if (!directory.data) return;
     const activeSelection = captureActiveBrokerSession();
+
     // The pending public broker can differ from the authenticated account.
     // Directory refreshes reconcile that selection, never the private session.
     const targetBrokerId = context?.brokerId ?? brokerId;
@@ -124,13 +130,16 @@ export function GuestFlowHost() {
       !isLoggedIn &&
       !visible &&
       (normalizedTargetBrokerId === 'achiever' || failedGuestBrokersRef.current.has(normalizedTargetBrokerId));
+
     const candidates = isAutoSelectedDeadGuestBroker
       ? []
       : directory.data.selectableServers.filter(row => row.broker_id === targetBrokerId);
+
     const selected =
       candidates.find(row => row.market_api_url === (context?.apiBase ?? activeSelection?.session.apiBase)) ??
       candidates[0] ??
       (!context && isLoggedIn ? resolveStartupGuestBroker(directory.data.selectableServers) ?? undefined : undefined);
+
     if (!selected) {
       if (context) setPublicBrokerContext(null);
       if (!isLoggedIn && !brokerPickerVisible && getAuthFlowState().screen !== 'select-broker' && !startupBrokerSelectionAttempted.current) {
@@ -144,16 +153,20 @@ export function GuestFlowHost() {
           });
         }
       }
+
       return;
     }
+
     try {
       const verified = createPublicBrokerContext(selected);
+
       // Restoring a saved selection also finishes startup.
       startupBrokerSelectionAttempted.current = true;
       if (context?.brokerId === verified.brokerId && context.configVersion === verified.configVersion && context.apiBase === verified.apiBase && context.extendedApiBase === verified.extendedApiBase && context.feedWsBase === verified.feedWsBase && context.feedBrokerId === verified.feedBrokerId && context.feedStatusUrl === verified.feedStatusUrl && context.endpoints.tradeWsBase === verified.endpoints.tradeWsBase && context.endpoints.servicesDomain === verified.endpoints.servicesDomain) return;
       setPublicBrokerContext(selected);
     } catch (error) { setPublicBrokerContext(null); setLocalError(error instanceof Error ? error.message : 'Invalid broker configuration.'); }
   }, [directory.data, brokerId, context, isLoggedIn, visible, brokerPickerVisible]);
+
   const shouldFetchBrokerConfig = Boolean(context);
   useEffect(() => {
     const currentFlow = getAuthFlowState();
@@ -164,6 +177,7 @@ export function GuestFlowHost() {
     if (!context) return;
     setLocalError('');
   }, [context]);
+
   useEffect(() => {
     if (!context || !shouldFetchBrokerConfig) return;
     const controller = new AbortController();
@@ -171,8 +185,10 @@ export function GuestFlowHost() {
     if (!isLocalTcp) {
       void publicBrokerFetch('/broker/config?broker_id=' + encodeURIComponent(context.brokerId), controller.signal).then(response => { if (!response.ok) throw new Error(); return response.json(); })
         .then(payload => { if (isPublicBrokerContextCurrent(context)) setBrokerConfig({ context, payload: payload?.data ?? payload }); }).catch(() => {});
+
       return () => controller.abort();
     }
+
     void Promise.allSettled([
       publicBrokerFetch('/broker/config?broker_id=' + encodeURIComponent(context.brokerId), controller.signal)
         .then(response => { if (!response.ok) throw new Error(); return response.json(); })
@@ -189,25 +205,31 @@ export function GuestFlowHost() {
         groups.find(g => typeof g?.name === 'string' && /^demo[\\/]/i.test(g.name.trim())) ||
         groups.find(g => typeof g?.name === 'string' && /demo/i.test(g.name.trim())) ||
         groups.find(g => typeof g?.name === 'string' && g.name.trim().toLowerCase() !== 'live');
+
       const groupLeverage = Number(preferredGroup?.leverage);
       const groupBalance =
         Number(preferredGroup?.initial_balance ?? preferredGroup?.default_balance ?? preferredGroup?.balance) ||
         Number(baseCfg?.initial_balance ?? baseCfg?.demo_initial_balance ?? baseCfg?.default_balance) ||
         (preferredGroup ? 10000 : 0);
+
       const groupCurrency =
         typeof preferredGroup?.currency === 'string' && preferredGroup.currency.trim()
           ? preferredGroup.currency.trim()
           : undefined;
+
       const mergedCfg = {
         ...baseCfg,
         ...(Number.isFinite(groupLeverage) && groupLeverage > 0 ? { default_leverage: groupLeverage } : {}),
         ...(Number.isFinite(groupBalance) && groupBalance > 0 ? { initial_balance: groupBalance } : {}),
         ...(groupCurrency ? { default_currency: groupCurrency } : {}),
       };
+
       if (Object.keys(mergedCfg).length > 0) setBrokerConfig({ context, payload: mergedCfg });
     }).catch(() => {});
+
     return () => controller.abort();
   }, [context, shouldFetchBrokerConfig]);
+
   useEffect(() => {
     if (!context || isLoggedIn || visible) return;
     const controller = new AbortController();
@@ -222,15 +244,18 @@ export function GuestFlowHost() {
               .map(row => String(row.symbol))
           : [],
       );
+
       const candidatePool = quotedSet.size ? catalog.symbols.filter(symbol => quotedSet.has(symbol)) : catalog.symbols;
       const preferredOrder = ['EURUSD', 'GBPUSD', 'USDJPY', 'XAUUSD', 'BTCUSD', 'ETHUSD', 'AUDUSD', 'EURJPY', 'GBPJPY', 'XAGUSD', 'US30'];
       const prioritizedPool = [
         ...preferredOrder.filter(symbol => candidatePool.includes(symbol)),
         ...candidatePool.filter(symbol => !preferredOrder.includes(symbol)),
       ];
+
       if (!candidatePool.includes(preferences.chartSymbol) && prioritizedPool[0]) {
         preferences.setChartSymbol(prioritizedPool[0]);
       }
+
       const saved = preferences.quoteSymbols.filter(symbol => candidatePool.includes(symbol));
       preferences.setQuoteSymbols(saved.length ? saved : prioritizedPool.slice(0, 6)); preferences.setHasSetInitialSymbols(true);
     }).catch(() => {
@@ -241,12 +266,15 @@ export function GuestFlowHost() {
         void selectGuestBroker(fallback).catch(() => {});
       }
     });
+
     return () => controller.abort();
   }, [context, directory.data, isLoggedIn, visible]);
+
   useEffect(() => {
     if (!retryAt || !visible) return;
     return scheduleAuthRetryCountdown(retryAt, setNow);
   }, [retryAt, visible]);
+
   const demoAllowed = isDemoRegistrationEnabled(config);
   const close = () => {
     const committed = committedNamespace.current;
@@ -254,10 +282,12 @@ export function GuestFlowHost() {
     setInvestorPassword('');
     cancelBrokerSessionCommitAuthorization(authorization.current);
     committedNamespace.current = null;
+
     // Cancel only the incomplete session owned by this form. Opening or
     // cancelling a broker login must leave a previous account signed in.
     if (committed && captureActiveBrokerSession()?.session.cacheNamespace === committed) void logoutBrokerSession();
   };
+
   const submit = async () => {
     const currentFlow = getAuthFlowState();
     if (submitting.current || ['submitting', 'hydrating'].includes(currentFlow.screen) || retryAt > Date.now() && rateForm === currentFlow.form || ambiguous && currentFlow.form === 'demo' || !currentFlow.context || currentFlow.form === 'demo' && !demoAllowed) return;
@@ -265,8 +295,10 @@ export function GuestFlowHost() {
     if (currentFlow.form === 'demo' && !demoBrokerOptions.some(broker => broker.brokerId === currentFlow.context?.brokerId && broker.server)) {
       setLocalError('Choose an available broker from the broker list.'); return;
     }
+
     try { body = currentFlow.form === 'demo' ? demoRegistrationBody({ name: nameValue.current, email: identityValue.current, investorPassword: investorPasswordValue.current, password: passwordValue.current, confirmation: confirmationValue.current }, currentFlow.context.brokerId) : loginRequestBody(identityValue.current, passwordValue.current, currentFlow.context.brokerId); }
     catch (error) { setLocalError((error as Error).message); return; }
+
     const operation = beginAuthSubmission(); if (!operation) return;
     Keyboard.dismiss();
     const attempt = operation.state.attempt; const selected = operation.state.context!;
@@ -296,6 +328,7 @@ export function GuestFlowHost() {
         onActivated: active => {
           if (!isAuthAttemptCurrent(attempt)) return;
           committedNamespace.current = active.session.cacheNamespace;
+
           // Finish the ordinary login in this same activation turn. Waiting
           // for the coordinator Promise first permits a full intermediate
           // authenticated render underneath the still-visible login modal.
@@ -307,9 +340,11 @@ export function GuestFlowHost() {
             router.dismissTo('/(tabs)/quotes');
             if (__DEV__) console.info('[AuthTiming] dashboard navigation', Date.now() - authStartedAt);
           }
+
           const startSessionWork = () => {
             if (!isAuthAttemptCurrent(attempt) || captureActiveBrokerSession()?.session.cacheNamespace !== active.session.cacheNamespace) return;
             hydration = Promise.resolve().then(() => bootstrapApp({ accountLogin: session.accountLogin, expectedProvenance: getActiveBrokerSessionProvenance(active.session), waitFor: 'trading' }));
+
             // Pending Buy/Sell still waits for verified account/policy/catalog.
             // Plain Login lets the destination paint before sockets, requests
             // and optional saved-password writes compete for its first frame.
@@ -318,21 +353,25 @@ export function GuestFlowHost() {
               const passwordWrite = submittedRemember
                 ? setSavedAccountPassword(selected.brokerId, session.accountLogin, submittedPassword)
                 : removeSavedAccountPassword(selected.brokerId, session.accountLogin);
+
               void passwordWrite.catch(() => undefined);
             } else if (operation.state.form === 'demo') {
               void setSavedAccountPassword(selected.brokerId, session.accountLogin, submittedPassword).catch(() => undefined);
             }
           };
+
           if (didNavigate) scheduleAfterVisualFrame(startSessionWork);
           else startSessionWork();
         },
       }, authorization.current);
+
       if (didNavigate) return;
       if (!isAuthAttemptCurrent(attempt)) {
         // A cancelled response must never sign out a newer account/login.
         if (captureActiveBrokerSession()?.session.cacheNamespace === capture.session.cacheNamespace) await logoutBrokerSession();
         return;
       }
+
       committedNamespace.current = capture.session.cacheNamespace;
       const hydrated = await (hydration ?? bootstrapApp({ accountLogin: session.accountLogin, expectedProvenance: getActiveBrokerSessionProvenance(capture.session), waitFor: 'trading' }));
       if (!isAuthAttemptCurrent(attempt)) return;
@@ -357,6 +396,7 @@ export function GuestFlowHost() {
       setAuthProgress(attempt, 'recoverable-error', error instanceof Error ? error.message : 'Authentication could not be completed.');
     } finally { if (submitting.current === attempt) submitting.current = null; }
   };
+
   const changeBroker = () => {
     if (!beginAuthBrokerSelection()) return;
     Keyboard.dismiss();
@@ -364,6 +404,7 @@ export function GuestFlowHost() {
     setBrokerPickerVisible(true);
     setLocalError('');
   };
+
   const closeBrokerPicker = () => {
     if (brokerPickerRequest.current !== pickerRequest) return;
     brokerPickerRequest.current += 1;
@@ -371,6 +412,7 @@ export function GuestFlowHost() {
     cancelAuthBrokerSelection();
     setLocalError('');
   };
+
   const selectDemoBroker = useCallback((id: string) => {
     const current = getAuthFlowState();
     if (current.form !== 'demo' || ['submitting', 'hydrating'].includes(current.screen)) return;
@@ -381,6 +423,7 @@ export function GuestFlowHost() {
       if (selected && previousPath.current === entryPath && getAuthFlowState().screen === 'guest') openAuthFlow(undefined, 'demo');
     }).catch(error => setLocalError(error instanceof Error ? error.message : 'Broker selection could not be completed.'));
   }, [demoBrokerOptions]);
+
   // Directory labels do not change as credentials are typed or a countdown
   // ticks. Keep their normalization/sort work off those input renders.
   // Shared with the pre-built Login launch copy, which must show the same values.
@@ -392,7 +435,9 @@ export function GuestFlowHost() {
       disabled: directory.isFetching,
       onPress: () => { void directory.refetch(); },
     }];
+
     const rows = buildBrokerDirectoryRows(directory.data?.entries);
+
     return servers.map(server => ({
       label: server.broker_name,
       subtitle: rows.find(row => row.brokerId === server.broker_id && row.serverUrl === server.server_url)?.server || server.broker_id,
@@ -411,6 +456,7 @@ export function GuestFlowHost() {
       },
     }));
   }, [directory.data, directory.isFetching, directory.refetch, context, brokerPickerVisible, pickerRequest]);
+
   const explanation = flow.intent ? `${flow.intent.side?.toUpperCase()} ${flow.intent.symbol} · ${flow.intent.volume} lots. After authentication, you will review an order draft. The order will not be sent automatically.` : undefined;
   const activeRegisteredMeta = registeredAccount?.attempt === flow.attempt ? registeredAccount.metadata : undefined;
   const demoPolicy = resolveDemoAccountPolicy(config, flow.context?.name ?? '', activeRegisteredMeta);
@@ -418,8 +464,10 @@ export function GuestFlowHost() {
     if (typeof val !== 'number' && typeof val !== 'string') return undefined;
     if (typeof val === 'string' && !val.trim()) return undefined;
     const n = Number(val);
+
     return Number.isFinite(n) && n > 0 ? n : undefined;
   };
+
   const resolveCurrency = (meta?: Record<string, unknown>, cfg?: any): string | undefined => {
     const m = typeof meta?.currency === 'string' ? meta.currency.trim() : '';
     if (m) return m;
@@ -430,27 +478,33 @@ export function GuestFlowHost() {
         : Array.isArray(cfg?.supported_currencies) && typeof cfg.supported_currencies[0] === 'string'
           ? cfg.supported_currencies[0].trim()
           : '';
+
     return c || undefined;
   };
+
   const coverInitialBalance = resolvePositiveBalance(config?.initial_balance ?? config?.demo_initial_balance ?? config?.default_balance);
   const coverCurrency = resolveCurrency(undefined, config);
   const dialogInitialBalance = resolvePositiveBalance(activeRegisteredMeta ? activeRegisteredMeta.balance : (config?.initial_balance ?? config?.demo_initial_balance ?? config?.default_balance));
   const dialogCurrency = resolveCurrency(activeRegisteredMeta, config);
   const isTradeChoicePopup = flow.screen === 'choice' && flow.variant === 'login';
+
   // What the demo dialog shows on its first render for the selected broker.
   // The pre-built launch cover uses the same values, so the dialog appears on
   // top of an identical frame.
   const coverDemoBroker = demoBrokerOptions.find(broker => broker.brokerId === context?.brokerId);
   const coverDemoError = localError || (directory.data && !coverDemoBroker?.server ? 'Choose an available broker from the broker list.' : !demoAllowed ? 'Demo signup is disabled. Login and guest browsing are available.' : '');
+
   return <>
     {/* A constant animation type keeps one native dialog through choice,
         Login, Demo and broker changes, avoiding competing iOS presentations. */}
+
     {/* Pre-built copy of the Demo Account page, revealed in the tap that opens
         the demo form and released once this dialog is on screen. */}
     <DemoAccountLaunchCover available={Boolean(context)} brokerId={context?.brokerId ?? ''} brokerName={coverDemoBroker?.name ?? ''} brokerOptions={demoBrokerOptions}
       leverage={resolveDemoAccountPolicy(config, context?.name ?? '').leverage} initialBalance={coverInitialBalance} currency={coverCurrency} error={coverDemoError}
       retryMessage={retryAt > now && rateForm === 'demo' ? `Try again in ${Math.ceil((retryAt - now) / 1000)} seconds.` : undefined}
       termsUrl={config?.terms_url ?? config?.legal?.terms_url} privacyUrl={config?.privacy_url ?? config?.legal?.privacy_url} recoveryUrl={config?.recovery_url} />
+
     {/* Pre-built copy of the broker Login page, revealed in the tap that picks
         a broker on the Brokers screen and released the same way. */}
     <LoginAccountLaunchCover directory={directory.data} remember={remember} />

@@ -52,10 +52,13 @@ const hiddenSnapshot = (revision: number): RetainedActionSheetVisualSnapshot => 
 
 // Monotonically increasing counter so stale gestures can never commit or cancel a newer tap.
 let nextRevision = 0;
+
 // Current active visual snapshot across the app (starts hidden at revision 0).
 let snapshot = hiddenSnapshot(nextRevision);
+
 // Set of native visual applier callbacks registered by currently mounted `ActionSheet` hosts.
 const visualAppliers = new Set<RetainedActionSheetVisualApplier>();
+
 // Set of host parker callbacks registered by currently mounted `ActionSheet` hosts.
 const hostParkers = new Set<RetainedActionSheetHostParker>();
 
@@ -65,6 +68,7 @@ const applySnapshot = (nextSnapshot: RetainedActionSheetVisualSnapshot) => {
   visualAppliers.forEach((applier) => {
     applied = applier(nextSnapshot) || applied;
   });
+
   return applied;
 };
 
@@ -77,6 +81,7 @@ const publishVisualSnapshot = (
   if (apply) {
     return applySnapshot(snapshot);
   }
+
   return false;
 };
 
@@ -99,6 +104,7 @@ export function requestRetainedActionSheetPreview(visualKey: string) {
     visualKey,
     revision,
   });
+
   return revision;
 }
 
@@ -186,6 +192,7 @@ export function parkRetainedActionSheetHostForConfigSwap(activeVisualKey: string
   hostParkers.forEach((parker) => {
     parked = parker(activeVisualKey) || parked;
   });
+
   return parked;
 }
 

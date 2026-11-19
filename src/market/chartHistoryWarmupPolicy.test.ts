@@ -16,6 +16,7 @@
 
 // Strict assertion helpers from Node.js.
 import assert from 'node:assert/strict';
+
 // Node's built-in test runner.
 import test from 'node:test';
 
@@ -24,6 +25,7 @@ import {
   CLOSED_MARKET_HISTORY_WARM_LIMIT,
   INITIAL_HISTORY_LIMIT,
 } from '../domain/candles/stream/liveCandleStream/types';
+
 // Import the policy function under test.
 import { resolveChartSelectionHistoryWarmLimit } from './chartHistoryWarmupPolicy';
 
@@ -54,10 +56,13 @@ test('deep-warms every symbol class only when its backend quote session is expli
 test('keeps open, continuously streaming, and unknown symbols on the lightweight first window', () => {
   // Explicit `quote_open: true` uses the lightweight initial window.
   assert.equal(resolveChartSelectionHistoryWarmLimit({ quote_open: true }), INITIAL_HISTORY_LIMIT);
+
   // Missing `quote_open` property uses the lightweight initial window.
   assert.equal(resolveChartSelectionHistoryWarmLimit({}), INITIAL_HISTORY_LIMIT);
+
   // `undefined` status uses the lightweight initial window.
   assert.equal(resolveChartSelectionHistoryWarmLimit(undefined), INITIAL_HISTORY_LIMIT);
+
   // `null` status uses the lightweight initial window.
   assert.equal(resolveChartSelectionHistoryWarmLimit(null), INITIAL_HISTORY_LIMIT);
 });
@@ -69,6 +74,7 @@ test('crypto maintenance closure follows backend state instead of an asset-class
     resolveChartSelectionHistoryWarmLimit({ quote_open: false }),
     CLOSED_MARKET_HISTORY_WARM_LIMIT,
   );
+
   // When backend reports `quote_open: true`, keep the fast initial window.
   assert.equal(
     resolveChartSelectionHistoryWarmLimit({ quote_open: true }),

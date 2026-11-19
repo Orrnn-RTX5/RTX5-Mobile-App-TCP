@@ -7,11 +7,13 @@ import { CH_HTML } from '../../src/features/chart/rendering/ChartWebViewHtml';
 import { extractFunctionBody } from '../support/chartSourceTestUtils';
 
 const source=readFileSync('src/features/chart/rendering/ChartWebViewHtml.ts','utf8');
+
 test('the complete generated WebView document compiles, including all embedded bridge and gesture code',()=>{
   const scripts=[...CH_HTML.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)];
   assert.ok(scripts.length>=5);
   scripts.forEach((script,index)=>assert.doesNotThrow(()=>new Script(script[1],{filename:`chart-script-${index}`})));
 });
+
 class Node {
   style:Record<string,string>={}; attributes:Record<string,string>={}; children:Node[]=[]; parentNode:Node|null=null;
   listeners:Record<string,Function>={}; _text=''; _positionControl:any; _rtx5SideSpan:any; _rtx5ValueSpan:any;
@@ -27,6 +29,7 @@ class Node {
   releasePointerCapture(_id:number){}
   getBoundingClientRect(){return{left:parseFloat(this.style.left)||0,top:parseFloat(this.style.top)||0,width:150,height:parseFloat(this.style.height)||48};}
 }
+
 function harness(width=330,height=300){
   const nodes:Record<string,Node>={}; const messages:any[]=[]; const layer=new Node(); const windowListeners:Record<string,Function>={};
   const context:any={document:{createElement:(tag:string)=>new Node(tag.toUpperCase())},_overlayDomNodesByKey:nodes,
@@ -42,18 +45,23 @@ function harness(width=330,height=300){
     window:{addEventListener:(type:string,fn:Function)=>{windowListeners[type]=fn;},ReactNativeWebView:{postMessage:(raw:string)=>messages.push(JSON.parse(raw))}},
     isOpenPositionOverlayLine:(item:any)=>item.id.startsWith('open-'),
     OVERLAY_LABEL_LINE_HEIGHT:14,OVERLAY_LABEL_LINE_GAP:2,OVERLAY_POSITION_BOX_HEIGHT:18,resolvePositionBoxGap:()=>4};
+
   const runtime=runInNewContext(`${POSITION_CONTROLS_WEBVIEW_JS}
     function isPendingOrderDraftLine(line){${extractFunctionBody(source,'isPendingOrderDraftLine')}}
     function resolveAnchoredOverlayLabelTops(labels){${extractFunctionBody(source,'resolveAnchoredOverlayLabelTops')}}
     function repositionTradeOverlayDomNodes(){${extractFunctionBody(source,'repositionTradeOverlayDomNodes')}}
     ({renderPositionControl,updatePositionControlState,resolveAnchoredOverlayLabelTops,repositionTradeOverlayDomNodes});`,context);
+
   const item=(id='81',y=100):any=>({id:'open-'+id,y,paneVisible:true,labelSideText:'BUY 0.003',labelValueText:'-0.09000 EUR',
     color:'#2962FF',labelSideColor:'#2962FF',labelValueColor:'#ff4d4f',
     positionControl:{positionId:id,positionKey:'scoped-'+id,symbol:'EURUSD',sessionScope:'scope',dataContextSig:context.lastInitDataContextSig,chartGeneration:2,fontScale:1}});
+
   const render=(record=item(),top=76)=>{const label=nodes['label:anchored:'+record.id]??(nodes['label:anchored:'+record.id]=layer.appendChild(new Node()));
     runtime.renderPositionControl(label,record,top,layer,[],'label:anchored:'+record.id);return label;};
+
   return{runtime,nodes,messages,item,render,context,windowListeners};
 }
+
 const event=(x=0,y=0)=>({clientX:x,clientY:y,preventDefault(){},stopPropagation(){}});
 const control=(node:Node,action:string)=>node.querySelectorAll('button').find(button=>(button as any)._positionAction===action)!;
 
@@ -105,6 +113,7 @@ test('a tap still opens TP/SL; multitouch, cancellation and close-button swipes 
     button.listeners.lostpointercapture(event());
     button.listeners.click(event(21,102));assert.equal(h.messages[0].action,action);
   }
+
   for(const action of ['tp','close']){
     const h=harness(500,500),label=h.render(),button=control(label,action);
     button.listeners.pointerdown({...event(20,100),pointerId:1});
@@ -206,10 +215,12 @@ test('portrait TP and SL stay visible, have distinct chip colors, and send exact
     button.listeners.click(event());assert.equal(h.messages[0].action,action);assert.equal(h.messages[0].positionId,'81');
     assert.equal(h.messages[0].sessionScope,'scope');assert.equal(h.messages[0].chartGeneration,2);
   }
+
   const h=harness();const item=h.item();item.positionControl.modifyDisabledReason='Broker does not support modification';
   const node=h.render(item);for(const action of ['tp','sl']){
     const button=control(node,action);assert.equal((button as any).disabled,true);button.listeners.click(event());
   }
+
   assert.equal(h.messages.length,0);
 });
 
@@ -241,6 +252,7 @@ test('position TP/SL controls follow the price projection during pan, zoom and q
     assert.equal(node.style.visibility,y>=24&&y<=476?'visible':'hidden');
     assert.equal(node._rtx5ValueSpan.textContent,'+1.23000 EUR');
   }
+
   control(node,'sl').listeners.click(event());assert.equal(h.messages[0].positionId,'81');
 });
 
@@ -295,6 +307,7 @@ test('broker formatter and every main-scale series use instrument precision and 
     context.lastDisplayDecimals=digits;context.lastBrokerPriceStep=step;
     assert.equal(runtime.formatChartBrokerPrice(price),price.toFixed(digits));assert.equal(runtime.makePriceFormat(digits).minMove,step);
   }
+
   assert.doesNotMatch(source,/formatter: formatValueBasedPrice/);
   assert.match(source,/makePriceFormat\(displayDecimals\)[\s\S]*series = chart\.addSeries/);
 });

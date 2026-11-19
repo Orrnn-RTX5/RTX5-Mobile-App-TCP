@@ -24,6 +24,7 @@
 // The app's own fast button, used under the usual name "Pressable". It reacts to taps sooner than
 // the built-in one.
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
+
 // React, screen building blocks, icons, navigation, safe-area sizes (space taken by the notch and
 // system bars), translations, saved user settings, colors and the local helpers.
 /**
@@ -82,6 +83,7 @@ export function HistoryFilterScreen({
 }: HistoryFilterScreenProps = {}) {
   // "t" translates a text into the user's language; "language" is used to format dates.
   const { t, language } = useTranslation();
+
   // Read the saved filter (period name and custom start/end) and the functions that change it.
   // Each line subscribes to one value, so the screen only redraws when that value changes.
   const historyRange = useUserPreferences((s) => s.historyRange);
@@ -89,17 +91,22 @@ export function HistoryFilterScreen({
   const historyToMs = useUserPreferences((s) => s.historyToMs);
   const setHistoryRange = useUserPreferences((s) => s.setHistoryRange);
   const setHistoryDateRange = useUserPreferences((s) => s.setHistoryDateRange);
+
   // A hidden, pre-built copy of this screen does not need to follow theme changes at once.
   const themeActive = !hosted || hostedActive;
   const T = useTheme({ active: themeActive });
+
   // Space used by the notch and system bars, so content is not hidden under them.
   const insets = useSafeAreaInsets();
+
   // Screen width and the user's text size setting.
   const { width: viewportWidth, fontScale } = useWindowDimensions();
   const contentWidth = viewportWidth - insets.left - insets.right;
+
   // On narrow screens or with large text, show the start and end date boxes under each other
   // instead of side by side.
   const stackDateFields = contentWidth < 360 || fontScale > 1.2;
+
   // Build the styles for the current colors. useMemo remembers a calculated value and only
   // recalculates it when the listed inputs change (here: when the theme changes).
   const s = useMemo(() => makeHistoryFilterStyles(T), [T]);
@@ -109,11 +116,13 @@ export function HistoryFilterScreen({
     () => resolveEffectiveHistoryDateRange(historyRange, historyFromMs, historyToMs),
     [historyRange, historyFromMs, historyToMs],
   );
+
   // Which month the calendar opens on: the saved start date, or today when there is none.
   const initialCalendarDate = useMemo(
     () => (initialRange.fromMs == null ? new Date() : new Date(initialRange.fromMs)),
     [initialRange.fromMs],
   );
+
   // The saved start and end as "YYYY-MM-DD" keys, so the calendar can mark them as chosen.
   const initialStartDate = useMemo(
     () =>
@@ -126,15 +135,18 @@ export function HistoryFilterScreen({
           ),
     [initialRange.fromMs, initialCalendarDate],
   );
+
   const initialEndDate = useMemo(() => {
     if (initialRange.toMs == null) return null;
     const date = new Date(initialRange.toMs);
     return toDateKey(date.getFullYear(), date.getMonth(), date.getDate());
   }, [initialRange.toMs]);
+
   // Open with the calendar showing when the saved filter is a custom range. A saved custom range
   // is stored under its date label, which is not one of the preset names.
   const initialCustomMode =
     historyRange === 'Custom' || !PRESETS.includes(historyRange);
+
   // useRef is a box that keeps a value between redraws without causing a redraw. These hold the
   // scroll view, the calendar's position in it, and whether to scroll to the calendar once it has
   // been drawn.
@@ -149,6 +161,7 @@ export function HistoryFilterScreen({
   const [isCustom, setIsCustom] = useState(initialCustomMode);
   const [startDate, setStartDate] = useState<string | null>(initialStartDate);
   const [endDate, setEndDate] = useState<string | null>(initialEndDate);
+
   // Weekday names and the month title in the user's language.
   const weekdayLabels = useMemo(() => getWeekdayLabels(language), [language]);
   const monthLabel = useMemo(
@@ -165,10 +178,12 @@ export function HistoryFilterScreen({
       todayDate.getDate(),
     );
   }, [todayDate]);
+
   // The "next month" arrow only works until the current month (there is no future history).
   const canNavigateNextMonth =
     calYear < todayDate.getFullYear() ||
     (calYear === todayDate.getFullYear() && calMonth < todayDate.getMonth());
+
   // "Custom" shows as selected while the calendar is open or when a custom range is saved.
   const customPresetSelected =
     isCustom || historyRange === 'Custom' || !PRESETS.includes(historyRange);
@@ -180,13 +195,17 @@ export function HistoryFilterScreen({
       // True when the saved filter is a normal period (not a custom range).
       const startingFromPreset =
         PRESETS.includes(historyRange) && historyRange !== 'Custom';
+
       // If the calendar is not open yet, scroll to it as soon as it has been drawn.
       revealCalendarOnLayout.current = !isCustom;
+
       // The calendar is already open: just scroll down to it.
       if (isCustom) {
         scrollRef.current?.scrollTo({ y: calendarOffset.current, animated: true });
       }
+
       setIsCustom(true);
+
       // Coming from a normal period: start with an empty selection on the current month. (When a
       // custom range is already saved, its days stay selected.)
       if (startingFromPreset && !isCustom) {
@@ -195,6 +214,7 @@ export function HistoryFilterScreen({
         setCalYear(todayDate.getFullYear());
         setCalMonth(todayDate.getMonth());
       }
+
       return;
     }
 
@@ -210,15 +230,18 @@ export function HistoryFilterScreen({
   const handleDayPress = useCallback(
     (year: number, month: number, day: number) => {
       const key = toDateKey(year, month, day);
+
       // Nothing chosen yet, or a full range is already chosen: this tap starts a new range.
       if (!startDate || endDate) {
         setStartDate(key);
         setEndDate(null);
+
       // The second tap is before the first one: swap them so the range still runs forward.
       // ("YYYY-MM-DD" keys sort correctly as text.)
       } else if (key < startDate) {
         setEndDate(startDate);
         setStartDate(key);
+
       // The second tap is on or after the start day: it becomes the end day.
       } else {
         setEndDate(key);
@@ -246,20 +269,24 @@ export function HistoryFilterScreen({
     if (startDate) {
       const sDate = fromDateKey(startDate);
       const eDate = fromDateKey(endDate ?? startDate);
+
       // A key could not be read back into a date: do nothing.
       if (!sDate || !eDate) return;
       const effectiveEndDate = endDate ?? startDate;
+
       // The text shown on History for this range: one date, or "start – end".
       const label =
         startDate === effectiveEndDate
           ? formatLocalizedDate(sDate, language)
           : `${formatLocalizedDate(sDate, language)} – ${formatLocalizedDate(eDate, language)}`;
+
       // Save from the very start of the first day to the very last millisecond of the end day.
       setHistoryDateRange(
         sDate.setHours(0, 0, 0, 0),
         eDate.setHours(23, 59, 59, 999),
         label,
       );
+
       setIsCustom(false);
       handleBack();
     }
@@ -276,6 +303,7 @@ export function HistoryFilterScreen({
   // Show the next month, but never a month after the current one.
   const nextMonth = () => {
     if (!canNavigateNextMonth) return;
+
     // Going forward from December moves to January of the next year.
     if (calMonth === 11) {
       setCalMonth(0);
@@ -290,6 +318,7 @@ export function HistoryFilterScreen({
       onHostedBack();
       return;
     }
+
     // Opened as a normal route: go back, or to the History tab if there is no screen to go back
     // to.
     safeRouterBack(router, '/(tabs)/history');
@@ -305,6 +334,7 @@ export function HistoryFilterScreen({
 
     // Blank cells before the 1st, so it lands under the right weekday.
     for (let i = 0; i < firstDay; i++) currentRow.push(null);
+
     // Add each day; start a new row after every 7 cells.
     for (let d = 1; d <= daysInMonth; d++) {
       currentRow.push(d);
@@ -313,11 +343,13 @@ export function HistoryFilterScreen({
         currentRow = [];
       }
     }
+
     // Fill the last, part-full row with blank cells.
     if (currentRow.length > 0) {
       while (currentRow.length < 7) currentRow.push(null);
       rows.push(currentRow);
     }
+
     return rows;
   }, [calYear, calMonth]);
 
@@ -369,6 +401,7 @@ export function HistoryFilterScreen({
             >
               <Ionicons name="arrow-back" size={22} color={T.text} />
             </Pressable>
+
             {/* Screen title in the middle. It shrinks the text a little if it does not fit. */}
             <View style={s.headerTitleWrap} pointerEvents="none">
               <Text
@@ -380,10 +413,12 @@ export function HistoryFilterScreen({
                 {t('History Filter')}
               </Text>
             </View>
+
             {/* Empty space on the right, the same width as the back button, so the title stays
                 centered. */}
             <View style={s.headerSideSlot} />
           </View>
+
           {/* Short line explaining the screen. */}
           <Text style={s.intro}>{t('Choose which dates to show in your history.')}</Text>
         </View>
@@ -421,6 +456,7 @@ export function HistoryFilterScreen({
                   preset === 'Custom'
                     ? customPresetSelected
                     : historyRange === preset && !isCustom;
+
                 return (
                   // One period row. The ripple is turned off on Android; the selected look comes
                   // from styles.
@@ -449,6 +485,7 @@ export function HistoryFilterScreen({
                           <Text style={s.optionDetail}>{t('Choose exact dates')}</Text>
                         ) : null}
                       </View>
+
                       {/* Filled check circle when selected, empty circle when not. */}
                       <View style={s.optionStatus}>
                         <Ionicons
@@ -469,6 +506,7 @@ export function HistoryFilterScreen({
             {isCustom ? (
               <View
                 style={s.calendarCard}
+
                 // After the card is drawn, remember where it is and, if asked, scroll down to show
                 // it.
                 onLayout={(event) => {
@@ -500,6 +538,7 @@ export function HistoryFilterScreen({
                     >
                       <Ionicons name="chevron-back" size={20} color={T.text} />
                     </Pressable>
+
                     {/* Month and year title, for example "May 2024". */}
                     <Text
                       style={s.monthLabel}
@@ -508,6 +547,7 @@ export function HistoryFilterScreen({
                     >
                       {monthLabel}
                     </Text>
+
                     {/* Next month arrow; greyed out and disabled on the current month. */}
                     <Pressable
                       onPress={nextMonth}
@@ -571,6 +611,7 @@ export function HistoryFilterScreen({
                               isRangeStart && s.calCellRangeStart,
                               isRangeEnd && s.calCellRangeEnd,
                             ]}
+
                             // Tapping a day passes it to the day-tap handler above.
                             onPress={() =>
                               handleDayPress(calYear, calMonth, day)
@@ -630,6 +671,7 @@ export function HistoryFilterScreen({
                         {selectedStartLabel ?? '\u2014'}
                       </Text>
                     </View>
+
                     {/* End date box. */}
                     <View style={s.selectionField}>
                       <Text style={s.selectionFieldLabel}>{t('End date')}</Text>
@@ -646,6 +688,7 @@ export function HistoryFilterScreen({
             ) : null}
           </View>
         </ScrollView>
+
         {/* Bottom bar with the "Apply Custom Range" button, only while the calendar is open. */}
         {isCustom ? (
           <View style={[

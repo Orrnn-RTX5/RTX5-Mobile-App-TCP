@@ -26,11 +26,14 @@ const historySource = readFileSync(resolve(process.cwd(), 'src/features/history/
 const hookNames = ['usePositionHistoryQuery', 'useAccountDealsQuery', 'useOrdersByLoginQuery', 'useAccountSummary'];
 const tree = ts.createSourceFile('HistoryScreen.tsx', historySource, ts.ScriptTarget.ES2020, true, ts.ScriptKind.TSX);
 const calls: string[] = [];
+
 const visit = (node: ts.Node) => {
   if (ts.isCallExpression(node) && hookNames.includes(node.expression.getText(tree))) calls.push(node.getText(tree));
   ts.forEachChild(node, visit);
 };
+
 visit(tree);
+
 // Cut out the lines that decide when History listens and loads.
 const activitySource = historySource.slice(historySource.indexOf('  const appForeground ='), historySource.indexOf('  // Cached data shows instantly'));
 
@@ -46,6 +49,7 @@ test('all four history observers subscribe on visible focus before deferred fetc
       useDeferredActiveFlag: (active: boolean) => active && ready,
       accountLogin: 42, accountLoginString: '42', positionHistoryRange: {},
     };
+
     // Fake hooks that just record the options they were given.
     for (const hook of hookNames) context[hook] = (first: unknown, second?: unknown) => observed.push((second ?? first) as any);
     runInNewContext(activitySource + '\n' + calls.map(call => `${call};`).join('\n'), context);
@@ -70,9 +74,11 @@ test('unsubscribed history observer does no work for 100 shared-cache changes an
     enabled: false,
     select: (rows: number[]) => { computations++; return rows.reduce((sum, value) => sum + value, 0); },
   };
+
   const observer = new QueryObserver(client, options);
   let notifications = 0;
   const unsubscribe = observer.subscribe(() => { notifications++; });
+
   // While still listening, a cache change does notify the screen (this is why History must stop
   // listening when hidden).
   client.setQueryData(queryKey, [2]);
@@ -80,10 +86,12 @@ test('unsubscribed history observer does no work for 100 shared-cache changes an
   unsubscribe();
   const before = computations;
   const beforeNotifications = notifications;
+
   // After unsubscribing: 100 changes, and no extra calculations or notifications.
   for (let i = 0; i < 100; i++) client.setQueryData(queryKey, [i]);
   assert.equal(computations, before);
   assert.equal(notifications, beforeNotifications);
+
   // Reading again (like the first redraw when the tab opens) gives the newest value, 99.
   const latest = observer.getOptimisticResult(client.defaultQueryOptions(options));
   assert.equal(latest.data, 99, 'first focused render reads the current cache, not the old detached snapshot');
@@ -101,6 +109,7 @@ test('account and order query hooks forward explicit subscription control withou
     const source = readFileSync(resolve(process.cwd(), `src/query/${file}.ts`), 'utf8');
     const exports: Record<string, (...args: any[]) => any> = {};
     const stubs = new Proxy({}, { get: () => () => {} });
+
     // Run the hook file with fake versions of the query library and the session helpers, so each
     // hook just returns the options it would use.
     runInNewContext(ts.transpileModule(source, {
@@ -113,10 +122,12 @@ test('account and order query hooks forward explicit subscription control withou
           ? { useActiveBrokerQuerySession: () => ({}), getSessionQueryCacheNamespace: () => 'scope' }
           : stubs,
     });
+
     for (const hook of hooks) for (const subscribed of [true, false, undefined]) {
       const options = hook === 'useAccountOrdersQuery'
         ? exports[hook]({ enabled: false, subscribed })
         : exports[hook](42, { enabled: false, subscribed });
+
       assert.equal(options.subscribed, subscribed);
       assert.equal(options.enabled, false);
       assert.equal(options.refetchInterval, false);

@@ -24,12 +24,16 @@ test('calculator price buttons follow broker tick size and supported precision',
   assert.equal(resolveCalculatorPriceStep({ point: 0.001 }), 0.001);
   assert.equal(resolveCalculatorPriceStep({ digits: 5 }), 0.00001);
   assert.equal(resolveCalculatorPriceStep(undefined), undefined);
+
   // An empty field starts from the fallback price (2300.5) and adds one step.
   assert.equal(stepCalculatorInput('', 1, 0.25, 2300.5), '2300.75');
+
   // A comma is accepted as the decimal mark, and the five decimals are kept.
   assert.equal(stepCalculatorInput('1,25000', -1, 0.00001), '1.24999');
+
   // Adding 0.1 gives exactly 0.2, without floating point noise.
   assert.equal(stepCalculatorInput('0.1', 1, 0.1), '0.2');
+
   // Going down from the smallest step stops at that step and does not reach zero.
   assert.equal(stepCalculatorInput('0.01', -1, 0.01), '0.01');
 });
@@ -39,6 +43,7 @@ test('volume buttons respect min/max limits and malformed input is not sent as a
   // Already at the minimum: minus keeps the minimum. At the maximum (1): plus keeps 1.000.
   assert.equal(stepCalculatorInput('0.001', -1, 0.001, undefined, 0.001, 1), '0.001');
   assert.equal(stepCalculatorInput('1', 1, 0.001, undefined, 0.001, 1), '1.000');
+
   // Text with letters, "Infinity", or a missing step gives no result.
   assert.equal(stepCalculatorInput('1.25oops', 1, 0.01, 2), undefined);
   assert.equal(stepCalculatorInput('Infinity', 1, 0.01), undefined);

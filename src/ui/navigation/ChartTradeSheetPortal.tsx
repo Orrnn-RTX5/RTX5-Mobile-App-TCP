@@ -31,10 +31,13 @@ import React, {
   type PropsWithChildren,
   type ReactNode,
 } from 'react';
+
 // Import React Native layout container (`View`) and stylesheet utility (`StyleSheet`).
 import { StyleSheet, View } from 'react-native';
+
 // Import React Navigation hook to check whether the current screen is actively focused.
 import { useIsFocused } from '@react-navigation/native';
+
 // Import the external-store portal controller factory and its TypeScript interface.
 import {
   createChartTradeSheetPortalController,
@@ -43,6 +46,7 @@ import {
 
 // Context holding the single-slot portal controller for the Chart trade bottom sheet (`zIndex: 37`).
 const ChartTradeSheetPortalContext = createContext<ChartTradeSheetPortalController | null>(null);
+
 // Trade execution feedback (receipt bar / result dialog) must stack ABOVE the
 // sheet entry, so it gets its own single-slot controller and host.
 const ChartTradeFeedbackPortalContext = createContext<ChartTradeSheetPortalController | null>(null);
@@ -54,6 +58,7 @@ export function ChartTradeSheetPortalProvider({ children }: PropsWithChildren) {
   if (controllerRef.current === null) {
     controllerRef.current = createChartTradeSheetPortalController();
   }
+
   // Lazily create and retain the trade-feedback portal controller instance across renders.
   const feedbackControllerRef = useRef<ChartTradeSheetPortalController | null>(null);
   if (feedbackControllerRef.current === null) {
@@ -74,12 +79,16 @@ export function ChartTradeSheetPortalProvider({ children }: PropsWithChildren) {
 type ChartTradeSheetPortalProps = PropsWithChildren<{
   // Whether portaling to the root host is enabled (`true`) or children should render inline (`false`).
   enabled: boolean;
+
   // Whether the portaled subtree should stay mounted in the root host even while hidden.
   keepMounted: boolean;
+
   // Whether the portaled trade sheet is currently visible and interactive on screen.
   visible: boolean;
+
   // Top inset (in pixels) bounding the portaled sheet container.
   top: number;
+
   // Bottom inset (in pixels) bounding the portaled sheet container.
   bottom: number;
 }>;
@@ -95,16 +104,21 @@ export function ChartTradeSheetPortal({
 }: ChartTradeSheetPortalProps) {
   // Read the trade-sheet portal controller from context.
   const controller = useContext(ChartTradeSheetPortalContext);
+
   // Unique symbol identifying this `ChartTradeSheetPortal` instance as the portal owner.
   const ownerRef = useRef<symbol | null>(null);
+
   // Mutable ref holding the latest `children` JSX so the host can render updated content without re-registering.
   const latestChildrenRef = useRef<ReactNode>(children);
   latestChildrenRef.current = children;
+
   // Initialize the unique owner symbol once on first render.
   if (ownerRef.current === null) {
     ownerRef.current = Symbol('chart-trade-sheet-portal-owner');
   }
+
   const owner = ownerRef.current;
+
   // Stable getter function passed to the controller so the host can pull the latest `children`.
   const renderCurrent = useCallback(() => latestChildrenRef.current, []);
 
@@ -113,6 +127,7 @@ export function ChartTradeSheetPortal({
     if (!controller || !enabled) {
       return undefined;
     }
+
     return controller.register(owner, renderCurrent);
   }, [controller, enabled, owner, renderCurrent]);
 
@@ -129,6 +144,7 @@ export function ChartTradeSheetPortal({
       top,
       bottom,
     });
+
     // If presentation fields didn't change but the sheet is visible and `children` updated, bump `revision` so the host re-renders.
     if (!presentationChanged && visible) {
       controller.invalidate(owner);
@@ -189,6 +205,7 @@ const SubscribedChartTradeSheetPortalHost = memo(function SubscribedChartTradeSh
 // Public root host component mounted above the tab bar in `app/(tabs)/_layout.tsx` for the Chart trade sheet.
 export function ChartTradeSheetPortalHost() {
   const controller = useContext(ChartTradeSheetPortalContext);
+
   return controller
     ? <SubscribedChartTradeSheetPortalHost controller={controller} />
     : null;
@@ -212,20 +229,27 @@ type ChartTradeFeedbackPortalProps = PropsWithChildren<{
 export function ChartTradeFeedbackPortal({ children, enabled }: ChartTradeFeedbackPortalProps) {
   // Check whether the enclosing screen (`ChartScreen`) is currently focused in React Navigation.
   const isFocused = useIsFocused();
+
   // Only portal into the global host when both `enabled` AND the Chart screen is actively focused.
   const portalEnabled = enabled && isFocused;
+
   // Read the elevated trade-feedback portal controller (`zIndex: 38`) from context.
   const controller = useContext(ChartTradeFeedbackPortalContext);
+
   // Unique symbol identifying this feedback portal instance as the owner.
   const ownerRef = useRef<symbol | null>(null);
+
   // Mutable ref holding the latest feedback `children` JSX.
   const latestChildrenRef = useRef<ReactNode>(children);
   latestChildrenRef.current = children;
+
   // Initialize the unique owner symbol once on first render.
   if (ownerRef.current === null) {
     ownerRef.current = Symbol('chart-trade-feedback-portal-owner');
   }
+
   const owner = ownerRef.current;
+
   // Stable callback returning the latest feedback JSX to the root host.
   const renderCurrent = useCallback(() => latestChildrenRef.current, []);
 
@@ -234,6 +258,7 @@ export function ChartTradeFeedbackPortal({ children, enabled }: ChartTradeFeedba
     if (!controller || !portalEnabled) {
       return undefined;
     }
+
     return controller.register(owner, renderCurrent);
   }, [controller, portalEnabled, owner, renderCurrent]);
 
@@ -242,6 +267,7 @@ export function ChartTradeFeedbackPortal({ children, enabled }: ChartTradeFeedba
     if (!controller || !portalEnabled) {
       return;
     }
+
     // Full-screen entry; visibility is managed by the children themselves.
     const presentationChanged = controller.setPresentation(owner, {
       keepMounted: true,
@@ -249,6 +275,7 @@ export function ChartTradeFeedbackPortal({ children, enabled }: ChartTradeFeedba
       top: 0,
       bottom: 0,
     });
+
     if (!presentationChanged) {
       controller.invalidate(owner);
     }
@@ -256,6 +283,7 @@ export function ChartTradeFeedbackPortal({ children, enabled }: ChartTradeFeedba
 
   // When the Chart screen is not focused, render nothing so background trade feedback cannot appear.
   if (!isFocused) return null;
+
   // Render `null` inline when portaled to the root host, or render `children` inline when `portalEnabled` is false.
   return controller && portalEnabled ? null : <>{children}</>;
 }
@@ -293,6 +321,7 @@ const SubscribedChartTradeFeedbackPortalHost = memo(function SubscribedChartTrad
 // Public root host component mounted above `ChartTradeSheetPortalHost` in `app/(tabs)/_layout.tsx`.
 export function ChartTradeFeedbackPortalHost() {
   const controller = useContext(ChartTradeFeedbackPortalContext);
+
   return controller
     ? <SubscribedChartTradeFeedbackPortalHost controller={controller} />
     : null;
@@ -307,6 +336,7 @@ const styles = StyleSheet.create({
     pointerEvents: 'box-none',
     zIndex: 37,
   },
+
   // Positioned inner slot for the trade sheet, defaulting to `zIndex: 0` when hidden.
   entry: {
     position: 'absolute',
@@ -315,15 +345,18 @@ const styles = StyleSheet.create({
     elevation: 0,
     zIndex: 0,
   },
+
   // Elevated stacking applied to the trade sheet slot when visible (`zIndex: 37`).
   entryVisible: {
     // Above bottom tab chrome; below OrderTicketLaunchHost (38/39).
     elevation: 37,
     zIndex: 37,
   },
+
   // Full-screen overlay container for trade execution feedback (`zIndex: 38`, above the `37` trade sheet).
   feedbackHost: {
     ...StyleSheet.absoluteFillObject,
+
     // Above the trade sheet entry (37); declared before OrderTicketLaunchHost
     // so the launch shell still wins ties.
     elevation: 38,

@@ -18,8 +18,10 @@
 
 // Import symbol normalization helpers for exact quote-key and case-insensitive symbol matching.
 import { normalizeQuoteSymbolKey, normalizeSymbol } from '../domain/symbols';
+
 // Import price precision helpers to validate digit counts and derive decimals from step sizes.
 import { normalizePriceDigits, resolveDecimalsFromPriceStep } from '../utils/pricePrecision';
+
 // Import helper to derive the 10^-digits quote point from broker digits.
 import { derivePointFromDigits } from '../utils/pricePoint';
 
@@ -31,66 +33,95 @@ import { derivePointFromDigits } from '../utils/pricePoint';
 export interface InstrumentMetaDTO {
   // Canonical broker symbol identifier (e.g., "EURUSD", "BTCUSDm").
   symbol: string;
+
   // Broker trade mode (e.g., Full, CloseOnly, Disabled, or numeric MT5 enum).
   tradeMode?: string | number;
+
   // Whether the symbol is marked visible in the broker's Market Watch.
   visible?: boolean;
+
   // Whether trading/quoting is enabled for this symbol on the server.
   enabled?: boolean;
+
   // Human-readable instrument description or full name.
   name?: string;
+
   // Asset class or category grouping (e.g., "Forex", "Metals", "Crypto").
   category?: string;
+
   // Industry sector classification when provided by the broker.
   sector?: string;
+
   // Spread mode label for the Specification screen (e.g., "Floating" or "Fixed").
   spreadMode?: string;
+
   // Minimum distance (in points) required for Stop Loss / Take Profit placement.
   stopsLevel?: string;
+
   // Minimum distance (in points) within which orders/positions cannot be modified or closed.
   freezeLevel?: number;
+
   // Margin/profit calculation mode (e.g., "Forex", "CFD", "Futures").
   calculation?: string;
+
   // Chart price source mode (e.g., "By Bid" or "By Last").
   chartMode?: string;
+
   // Standard 1.0-lot contract size (e.g., 100,000 for standard FX).
   contractSize?: number;
+
   // Minimum tradable lot volume (e.g., 0.01).
   minVolume?: number;
+
   // Maximum tradable lot volume per order (e.g., 500).
   maxVolume?: number;
+
   // Lot volume increment step (e.g., 0.01).
   stepVolume?: number;
+
   // Value of 1 broker point (`10^-digits`), used for stops_level and pip/point math.
   point?: number;
+
   // Minimum price movement increment for trading ticks.
   tickSize?: number;
+
   // Monetary value of a single tick movement for 1.0 lot in profit currency.
   tickValue?: number;
+
   // Number of decimal places used to format prices in the UI (e.g., 5 for EURUSD, 2 for XAUUSD).
   digits?: number;
+
   // Reference or current spread in points from the instrument catalog.
   spread?: number;
+
   // Standard commission rate when reported by the catalog.
   commission?: number;
+
   // Initial margin requirement per lot or percentage.
   marginInitial?: number;
+
   // Maintenance margin requirement per lot or percentage.
   marginMaintenance?: number;
+
   // Overnight roll/swap rate for long positions.
   swapLong?: number;
+
   // Overnight roll/swap rate for short positions.
   swapShort?: number;
+
   // Base / margin currency code (e.g., "EUR" in EURUSD).
   baseCurrency?: string;
+
   // Profit / quote currency code (e.g., "USD" in EURUSD).
   profitCurrency?: string;
+
   // Optional array of trading session [open, close] time tuples.
   sessions?: Array<[string, string]>;
 }
 
 // In-memory map storing normalized InstrumentMetaDTO objects keyed by `<sessionScope>:<symbolKey>`.
 const instrumentMetaCache = new Map<string, InstrumentMetaDTO>();
+
 // Bootstrap, symbol discovery and metadata queries can consume the same parsed
 // response. Normalize it once without retaining response objects after their
 // owning request/query is collected. A fresh response always normalizes again.
@@ -103,6 +134,7 @@ let normalizedCatalogs = new WeakMap<object, readonly InstrumentMetaDTO[]>();
 export const resetInstrumentMetaCache = (): void => {
   // Clear all session-scoped symbol metadata entries.
   instrumentMetaCache.clear();
+
   // Reset the WeakMap of pre-normalized catalog response objects.
   normalizedCatalogs = new WeakMap();
 };
@@ -393,6 +425,7 @@ const pickStringLikeField = (record: Record<string, unknown>, keys: readonly str
     if (typeof value === 'string' && value.trim() !== '') {
       return value.trim();
     }
+
     if (typeof value === 'number' && Number.isFinite(value)) {
       return String(value);
     }
@@ -489,6 +522,7 @@ export const cacheInstrumentMeta = (meta: InstrumentMetaDTO, scope?: string) => 
   if (exactKey) {
     instrumentMetaCache.set(getScopedCacheKey(scope, exactKey), meta);
   }
+
   if (normalizedKey) {
     instrumentMetaCache.set(getScopedCacheKey(scope, normalizedKey), meta);
   }
@@ -501,6 +535,7 @@ export const cacheInstrumentMeta = (meta: InstrumentMetaDTO, scope?: string) => 
 export const getCachedInstrumentMeta = (symbol: string, scope?: string): InstrumentMetaDTO | undefined => {
   const exactKey = normalizeQuoteSymbolKey(symbol);
   const normalizedKey = normalizeSymbol(symbol);
+
   return (
     instrumentMetaCache.get(getScopedCacheKey(scope, exactKey)) ??
     instrumentMetaCache.get(getScopedCacheKey(scope, normalizedKey))
@@ -518,43 +553,58 @@ export const normalizeInstrumentMetaPayload = (
 ): InstrumentMetaDTO => {
   // Unwrap any outer envelope object.
   const record = unwrapInstrumentRecord(payload) ?? {};
+
   // Resolve the canonical symbol name or fall back to caller-supplied symbol.
   const symbol = pickStringField(record, INSTRUMENT_FIELD_KEYS) ?? fallbackSymbol ?? '';
+
   // Extract explicit price decimal digits if present.
   const digits = pickDigits(record);
+
   // Extract explicit positive point value if present.
   const point = pickPositiveNumber(record, POINT_FIELD_KEYS);
+
   // Extract positive tick size, defaulting to `point` when tick_size is omitted.
   const tickSize = pickPositiveNumber(record, TICK_SIZE_FIELD_KEYS) ?? point;
+
   // Extract positive tick value for P&L calculations.
   const tickValue = pickPositiveNumber(record, TICK_VALUE_FIELD_KEYS);
+
   // Extract positive contract size (e.g., 100,000).
   const contractSize = pickPositiveNumber(record, CONTRACT_SIZE_FIELD_KEYS);
+
   // Extract reference spread in points.
   const spread = pickFiniteNumber(record, SPREAD_FIELD_KEYS);
+
   // Extract commission value.
   const commission = pickFiniteNumber(record, COMMISSION_FIELD_KEYS);
+
   // Extract lot volume constraints for the Order Ticket volume input.
   const minVolume = pickPositiveNumber(record, MIN_VOLUME_FIELD_KEYS);
   const maxVolume = pickPositiveNumber(record, MAX_VOLUME_FIELD_KEYS);
   const stepVolume = pickPositiveNumber(record, STEP_VOLUME_FIELD_KEYS);
+
   // Extract minimum SL/TP stop distance and freeze level in points.
   const stopsLevel = pickStringLikeField(record, STOPS_LEVEL_FIELD_KEYS);
   const freezeLevel = pickFiniteNumber(record, ['freeze_level', 'freezeLevel', 'trade_freeze_level', 'FreezeLevel']);
+
   // Extract long and short swap rates for the Specification screen.
   const swapLong = pickFiniteNumber(record, SWAP_LONG_FIELD_KEYS);
   const swapShort = pickFiniteNumber(record, SWAP_SHORT_FIELD_KEYS);
+
   // Extract initial and maintenance margin values.
   const marginInitial = pickFiniteNumber(record, MARGIN_INITIAL_FIELD_KEYS);
   const marginMaintenance = pickFiniteNumber(record, MARGIN_MAINTENANCE_FIELD_KEYS);
+
   // Contract v3 has no base_currency; margin_currency is the base for FX.
   const baseCurrency = pickStringField(record, BASE_CURRENCY_FIELD_KEYS)
     ?? pickStringField(record, MARGIN_CURRENCY_FIELD_KEYS);
+
   // Extract profit currency, spread mode, calculation mode, and chart mode strings.
   const profitCurrency = pickStringField(record, PROFIT_CURRENCY_FIELD_KEYS);
   const spreadMode = pickStringField(record, SPREAD_MODE_FIELD_KEYS);
   const calculation = pickStringField(record, CALCULATION_FIELD_KEYS);
   const chartMode = pickStringField(record, CHART_MODE_FIELD_KEYS);
+
   // Construct the base DTO while preserving extra properties from `record`.
   const meta: InstrumentMetaDTO = {
     ...(typeof record.trade_mode === 'string' || typeof record.trade_mode === 'number' ? { tradeMode: record.trade_mode } : {}),
@@ -604,6 +654,7 @@ export const normalizeInstrumentMetaPayload = (
   if (stopsLevel !== undefined) {
     meta.stopsLevel = stopsLevel;
   }
+
   if (freezeLevel !== undefined && freezeLevel >= 0) meta.freezeLevel = freezeLevel;
 
   if (swapLong !== undefined) {
@@ -657,6 +708,7 @@ export const normalizeInstrumentMetaPayload = (
       meta.point = derivedPoint;
     }
   }
+
   // Default stopsLevel to '0' when a valid symbol record omits stops_level (as in Contract v3).
   if (meta.stopsLevel === undefined && meta.symbol) {
     meta.stopsLevel = '0';
@@ -681,10 +733,12 @@ const collectInstrumentItems = (value: unknown, items: unknown[], visited: Set<u
       if (!itemRecord) {
         continue;
       }
+
       for (const key of INSTRUMENT_LIST_KEYS) {
         collectInstrumentItems(itemRecord[key], items, visited);
       }
     }
+
     return;
   }
 
@@ -707,6 +761,7 @@ const collectInstrumentItems = (value: unknown, items: unknown[], visited: Set<u
  */
 export const primeInstrumentMetaCacheFromCatalogPayload = (payload: unknown, scope?: string): void => {
   if (!payload || typeof payload !== 'object') return;
+
   // Reuse already-normalized DTOs if this exact response object was already processed.
   let normalized = normalizedCatalogs.get(payload);
   if (!normalized) {
@@ -715,6 +770,7 @@ export const primeInstrumentMetaCacheFromCatalogPayload = (payload: unknown, sco
     normalized = items.map((item) => normalizeInstrumentMetaPayload(item)).filter((meta) => Boolean(meta.symbol));
     normalizedCatalogs.set(payload, normalized);
   }
+
   // Populate the session-scoped lookup map with each normalized instrument.
   for (const meta of normalized) {
     cacheInstrumentMeta(meta, scope);
@@ -748,6 +804,7 @@ export const findInstrumentMetaInCatalogPayload = (
 
     const exactKey = normalizeQuoteSymbolKey(meta.symbol);
     const normalizedKey = normalizeSymbol(meta.symbol);
+
     // Return immediately on an exact case-preserving symbol match.
     if (exactKey && exactKey === targetExactKey) {
       return meta;

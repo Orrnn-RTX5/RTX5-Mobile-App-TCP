@@ -22,6 +22,7 @@
 
 // Import the authenticated broker HTTP client.
 import { apiClient } from './apiClient';
+
 // Import numeric parser that handles formatted backend numbers.
 import { readBackendNumber } from '../utils/accountCurrency';
 
@@ -29,16 +30,22 @@ import { readBackendNumber } from '../utils/accountCurrency';
 export interface Transaction {
   // Unique transaction or deal ID.
   id: number | string;
+
   // Numeric account login ID that owns this balance entry.
   account_login: number;
+
   /** e.g. deposit / withdrawal / credit / correction */
   type: string;
+
   // Signed monetary amount of the balance operation.
   amount: number;
+
   /** Unix seconds. */
   time: number;
+
   // Account balance immediately after this operation was applied.
   balance_after: number;
+
   // Optional broker comment (e.g., "Initial deposit").
   comment?: string;
 }
@@ -49,10 +56,13 @@ export interface Transaction {
 export interface TransactionsPage {
   // Normalized transaction rows for the current page.
   transactions: Transaction[];
+
   /** `X-Total-Count`; null when the header is missing. */
   total: number | null;
+
   // Current 1-based page number.
   page: number;
+
   // Page size limit used for the query.
   limit: number;
 }
@@ -63,14 +73,19 @@ export interface TransactionsPage {
 export type TransactionsRequest = Readonly<{
   // Target account login number.
   login: number | string;
+
   // Optional 1-based page index (defaults to 1).
   page?: number;
+
   // Optional page size (defaults to `DEFAULT_TRANSACTIONS_LIMIT` = 50).
   limit?: number;
+
   /** Unix seconds start timestamp filter. */
   from?: number;
+
   /** Unix seconds end timestamp filter. */
   to?: number;
+
   // Optional transaction type filter (e.g., `'deposit'`, `'withdrawal'`).
   type?: string;
 }>;
@@ -92,6 +107,7 @@ const finiteNumber = (value: unknown, fallback = 0): number => {
   if (value === null || value === undefined) return fallback;
   if (typeof value === 'string' && value.trim() === '') return fallback;
   const parsed = Number(value);
+
   return Number.isFinite(parsed) ? parsed : fallback;
 };
 
@@ -100,6 +116,7 @@ const readHeaderInteger = (headers: HeaderReader | null | undefined, name: strin
   const raw = headers?.get(name);
   if (raw === null || raw === undefined || raw.trim() === '') return null;
   const parsed = Number(raw);
+
   return Number.isInteger(parsed) && parsed >= 0 ? parsed : null;
 };
 
@@ -108,20 +125,25 @@ const readHeaderInteger = (headers: HeaderReader | null | undefined, name: strin
  */
 export function buildTransactionsPath(request: TransactionsRequest): string {
   const login = String(request.login ?? '').trim();
+
   // Require a numeric account login ID.
   if (!/^\d+$/.test(login)) {
     throw new Error('Login ID is required to fetch transactions');
   }
+
   const params = new URLSearchParams();
   params.set('page', String(positiveInteger(request.page, 1)));
   params.set('limit', String(positiveInteger(request.limit, DEFAULT_TRANSACTIONS_LIMIT)));
   if (request.from !== undefined && Number.isFinite(request.from)) {
     params.set('from', String(Math.floor(request.from)));
   }
+
   if (request.to !== undefined && Number.isFinite(request.to)) {
     params.set('to', String(Math.floor(request.to)));
   }
+
   if (request.type?.trim()) params.set('type', request.type.trim());
+
   return `/accounts/${encodeURIComponent(login)}/history?${params.toString()}`;
 }
 
@@ -133,6 +155,7 @@ export function mapTransactionRow(row: unknown): Transaction | null {
   const record = row as Record<string, unknown>;
   const id = record.id;
   if (typeof id !== 'number' && typeof id !== 'string') return null;
+
   return {
     id,
     account_login: finiteNumber(record.account_login),
@@ -154,6 +177,7 @@ export function parseTransactionsPage(
   request: TransactionsRequest,
 ): TransactionsPage {
   const rows = Array.isArray(body) ? body : [];
+
   return {
     transactions: rows
       .map(mapTransactionRow)
@@ -178,6 +202,7 @@ export async function getTransactions(request: TransactionsRequest): Promise<Tra
     } catch (e) {
       // Ignored
     }
+
     throw new Error(`API Error ${response.status}: ${errorMsg}`);
   }
 
@@ -195,22 +220,29 @@ export type BalanceLedgerOperationType = 'deposit' | 'withdrawal' | 'credit';
 export interface BalanceLedgerOperation {
   // Unique stringified operation identifier.
   id: string;
+
   // Operation category ('deposit', 'withdrawal', or 'credit').
   type: BalanceLedgerOperationType;
+
   // Signed monetary amount (withdrawals are normalized to negative values).
   amount: number;
+
   // Timestamp in Unix milliseconds, or null if absent.
   timestamp: number | null;
+
   // Timestamp in Unix seconds when `timestamp` is present.
   time?: number;
+
   // Account balance after the operation when provided by the server.
   balance_after?: number;
+
   // Optional comment string.
   comment?: string;
 }
 
 // Page size (500 rows) used when paginating through full balance history.
 export const BALANCE_HISTORY_CHUNK_SIZE = 500;
+
 // Safety cap (500,000 rows) to prevent unbounded pagination loops.
 export const BALANCE_HISTORY_MAX_ROWS = 500_000;
 
@@ -228,6 +260,7 @@ const parseBalanceTimestampMs = (value: unknown): number | null => {
     if (!Number.isFinite(value) || value <= 0) return null;
     return value < 1e11 ? value * 1000 : value;
   }
+
   if (typeof value === 'string') {
     const trimmed = value.trim();
     if (!trimmed) return null;
@@ -236,9 +269,12 @@ const parseBalanceTimestampMs = (value: unknown): number | null => {
       if (numeric <= 0) return null;
       return numeric < 1e11 ? numeric * 1000 : numeric;
     }
+
     const parsed = Date.parse(trimmed);
+
     return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
   }
+
   return null;
 };
 
@@ -256,9 +292,11 @@ export function normalizeBalanceLedgerOperation(raw: unknown): BalanceLedgerOper
   const rawType = String(record.type ?? record.action ?? '')
     .trim()
     .toLowerCase();
+
   if (!VALID_BALANCE_OPERATION_TYPES.has(rawType as BalanceLedgerOperationType)) {
     return null;
   }
+
   const type = rawType as BalanceLedgerOperationType;
 
   const parsedAmount = readBackendNumber(record.amount ?? record.profit);
@@ -268,6 +306,7 @@ export function normalizeBalanceLedgerOperation(raw: unknown): BalanceLedgerOper
   const timestamp = parseBalanceTimestampMs(
     record.time ?? record.created_at ?? record.timestamp,
   );
+
   const balanceAfter = readBackendNumber(record.balance_after);
 
   return {
@@ -291,6 +330,7 @@ const extractBalanceHistoryArray = (payload: unknown, depth = 0): unknown[] => {
       return extractBalanceHistoryArray(record[key], depth + 1);
     }
   }
+
   return [];
 };
 
@@ -322,6 +362,7 @@ export async function fetchAllBalanceLedgerOperations(
 
   while (byId.size < maxRows) {
     let rawPage: unknown;
+
     // Allow callers/tests to inject a custom page fetcher or default to `GET /accounts/{login}/history`.
     if (options?.fetchPage) {
       rawPage = await options.fetchPage(pageSize, offset);
@@ -330,18 +371,23 @@ export async function fetchAllBalanceLedgerOperations(
         limit: String(pageSize),
         offset: String(offset),
       });
+
       if (options?.from !== undefined && Number.isFinite(options?.from)) {
         params.set('from', String(Math.floor(options.from)));
       }
+
       if (options?.to !== undefined && Number.isFinite(options?.to)) {
         params.set('to', String(Math.floor(options.to)));
       }
+
       const response = await apiClient(
         `/accounts/${encodeURIComponent(cleanLogin)}/history?${params.toString()}`,
       );
+
       if (!response.ok) {
         break;
       }
+
       rawPage = await response.json();
     }
 
@@ -359,6 +405,7 @@ export async function fetchAllBalanceLedgerOperations(
     if (sig && seenSignatures.has(sig)) {
       break;
     }
+
     if (sig) {
       seenSignatures.add(sig);
     }
@@ -367,12 +414,14 @@ export async function fetchAllBalanceLedgerOperations(
       if (!byId.has(op.id)) {
         byId.set(op.id, op);
       }
+
       if (byId.size >= maxRows) break;
     }
 
     if (rows.length < pageSize) {
       break;
     }
+
     offset += pageSize;
   }
 

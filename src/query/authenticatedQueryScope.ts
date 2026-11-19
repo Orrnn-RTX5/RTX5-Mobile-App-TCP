@@ -10,11 +10,13 @@
 
 // Import React's external store subscription hook to reactively track session changes.
 import { useSyncExternalStore } from 'react';
+
 // Import TanStack Query's QueryClient type for scoped cache invalidation helpers.
 import type { QueryClient } from '@tanstack/react-query';
 
 // Import the typed error thrown when an in-flight request's originating session is no longer current.
 import { StaleBrokerSessionError } from '../api/brokerApi';
+
 // Import low-level active broker session readers, provenance guards, and store subscription.
 import {
   captureActiveBrokerSessionProvenance,
@@ -48,8 +50,10 @@ export function useActiveBrokerQuerySession(): ActiveBrokerSession | null {
 export const getActiveBrokerCredentialScopeKey = (): string => {
   // Capture the current session provenance snapshot.
   const provenance = captureActiveBrokerSessionProvenance();
+
   // Fall back to the sentinel namespace when logged out.
   if (!provenance) return NO_ACTIVE_BROKER_CACHE_NAMESPACE;
+
   // Combine cacheNamespace, credentialGeneration, and credentialIdentity so token refreshes rotate this key.
   return [
     provenance.cacheNamespace,
@@ -86,6 +90,7 @@ export const isSessionQueryCacheNamespaceCurrent = (
 ): boolean => {
   // Capture the live session provenance.
   const provenance = captureActiveBrokerSessionProvenance();
+
   // Verify that a session exists, its namespace matches, and its epoch/provenance has not been superseded.
   return Boolean(
     provenance &&
@@ -104,6 +109,7 @@ export async function runSessionBoundQuery<T>(
 ): Promise<T> {
   // Capture the session provenance before starting the async network request.
   const provenance = captureActiveBrokerSessionProvenance();
+
   // Abort immediately with StaleBrokerSessionError if the session already changed or does not match `expectedCacheNamespace`.
   if (
     !provenance ||
@@ -115,10 +121,12 @@ export async function runSessionBoundQuery<T>(
 
   // Await the caller's network/API request function.
   const value = await request();
+
   // Verify after the await that the same broker session provenance is still active before returning data to TanStack Query.
   if (!isActiveBrokerSessionProvenanceCurrent(provenance)) {
     throw new StaleBrokerSessionError();
   }
+
   // Return the validated response payload.
   return value;
 }
@@ -150,8 +158,10 @@ export async function invalidateCurrentSessionQueryRoots(
 ): Promise<void> {
   // Look up the current session's cache namespace.
   const cacheNamespace = getCurrentSessionQueryCacheNamespace();
+
   // Skip if no broker session is active.
   if (!cacheNamespace) return;
+
   // Delegate to `invalidateSessionQueryRoots` with the active namespace.
   await invalidateSessionQueryRoots(queryClient, cacheNamespace, roots);
 }

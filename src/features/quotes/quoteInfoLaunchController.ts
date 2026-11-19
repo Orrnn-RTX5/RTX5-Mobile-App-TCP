@@ -32,6 +32,7 @@
 // Imports: helpers that run a function after the next painted frame (or two), with a short
 // fallback timer in case a frame is dropped, and the symbol name cleaner.
 import { scheduleAfterVisualFrame, scheduleAfterVisualFrames } from '../../utils/afterVisualFrame';
+
 /**
  * Controls the short handoff from a symbol option to Properties or Market
  * Statistics: prepare the symbol, show a lightweight screen, then open the real route.
@@ -40,6 +41,7 @@ import { normalizeSymbol } from '../../domain/symbols';
 
 // Which screen is being opened: Properties (Quote Details) or Market Statistics.
 export type QuoteInfoLaunchDestination = 'properties' | 'market-statistics';
+
 // The four steps of a launch, explained in the comment above.
 // prepared: symbol is ready; launching: preview is visible; covered: the real
 // screen has painted; hidden: the handoff has finished.
@@ -62,6 +64,7 @@ export type QuoteInfoLaunchSnapshot = Readonly<{
   destination: QuoteInfoLaunchDestination;
   navigationStarted: boolean;
   phase: QuoteInfoLaunchPhase;
+
   /** Changes on every launch so delayed work from an older tap can be ignored. */
   revision: number;
   symbol: string;
@@ -108,8 +111,10 @@ const createSnapshot = (
   navigationStarted,
   phase,
   revision,
+
   // Clean symbol name, EURUSD when empty.
   symbol: normalizeSymbol(symbol || 'EURUSD'),
+
   // The shell is only on screen during the "launching" step.
   visible: phase === 'launching',
 });
@@ -123,6 +128,7 @@ export function createQuoteInfoLaunchController(
 ): QuoteInfoLaunchController {
   // Who to tell when the state changes.
   const listeners = new Set<() => void>();
+
   // The 5-second safety timer, the current state, and the host's show/hide function.
   let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
   let snapshot = createSnapshot('hidden', 'properties', initialSymbol, false, 0);
@@ -148,6 +154,7 @@ export function createQuoteInfoLaunchController(
     // Remember whether there is anything to end, and stop the safety timer.
     const alreadyHidden = snapshot.phase === 'hidden';
     clearFallbackTimer();
+
     // Only hide the shell on screen if it is really showing. Doing it again when the real screen
     // already covers it would only slow down the Back tap.
     // Once the real route has covered the retained shell, its UI-thread value
@@ -156,10 +163,12 @@ export function createQuoteInfoLaunchController(
     if (snapshot.visible) {
       visualApplier?.(null);
     }
+
     // Nothing to end.
     if (alreadyHidden) {
       return false;
     }
+
     // Move to "hidden", keep the screen and symbol, and bump the revision.
     publish(createSnapshot(
       'hidden',
@@ -168,6 +177,7 @@ export function createQuoteInfoLaunchController(
       false,
       snapshot.revision + 1,
     ));
+
     return true;
   };
 
@@ -178,6 +188,7 @@ export function createQuoteInfoLaunchController(
       if (snapshot.destination !== destination || snapshot.phase === 'hidden') {
         return false;
       }
+
       return reset();
     },
 
@@ -189,6 +200,7 @@ export function createQuoteInfoLaunchController(
       if (revision !== undefined && snapshot.revision !== revision) {
         return false;
       }
+
       return reset();
     },
 
@@ -209,6 +221,7 @@ export function createQuoteInfoLaunchController(
       // Stop the safety timer and hide the shell, because the real screen now shows.
       clearFallbackTimer();
       visualApplier?.(null);
+
       // Move to "covered" (only once; repeated calls change nothing).
       if (snapshot.phase !== 'covered') {
         publish(createSnapshot(
@@ -219,6 +232,7 @@ export function createQuoteInfoLaunchController(
           snapshot.revision,
         ));
       }
+
       return true;
     },
 
@@ -228,6 +242,7 @@ export function createQuoteInfoLaunchController(
       // Clean the symbol name (EURUSD when empty).
       // Remember the tapped symbol while the options sheet is still visible.
       const normalizedSymbol = normalizeSymbol(symbol || 'EURUSD');
+
       // Already prepared for this symbol: nothing to do.
       if (snapshot.symbol === normalizedSymbol && snapshot.phase !== 'launching') {
         return;
@@ -238,6 +253,7 @@ export function createQuoteInfoLaunchController(
       if (snapshot.visible) {
         visualApplier?.(null);
       }
+
       // Move to "prepared" with the new symbol and a new revision.
       publish(createSnapshot(
         'prepared',
@@ -253,6 +269,7 @@ export function createQuoteInfoLaunchController(
     registerVisualApplier: (applier) => {
       visualApplier = applier;
       applier(snapshot.visible ? snapshot.destination : null);
+
       return () => {
         if (visualApplier === applier) {
           visualApplier = null;
@@ -282,6 +299,7 @@ export function createQuoteInfoLaunchController(
       // Safety: hide the preview if the real route never finishes opening.
       fallbackTimer = setTimeout(() => {
         fallbackTimer = null;
+
         // Still stuck on this same launch: the real screen never took over.
         if (snapshot.phase === 'launching' && snapshot.revision === revision) {
           visualApplier?.(null);
@@ -314,6 +332,7 @@ export function createQuoteInfoLaunchController(
         true,
         revision,
       ));
+
       return true;
     },
 
@@ -333,6 +352,7 @@ type QuoteInfoLaunchControllerGlobal = typeof globalThis & {
 
 // Version of this controller's design. Raising it makes a hot reload create a fresh controller.
 const QUOTE_INFO_LAUNCH_CONTROLLER_VERSION = 2;
+
 // Look for a controller left by an earlier load of this file.
 const controllerGlobal = globalThis as QuoteInfoLaunchControllerGlobal;
 const existingController = controllerGlobal.__rtx5QuoteInfoLaunchController;

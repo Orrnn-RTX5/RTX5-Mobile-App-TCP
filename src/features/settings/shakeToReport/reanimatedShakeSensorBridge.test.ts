@@ -60,6 +60,7 @@ function fixture(initialState = 'active') {
     onShake: () => { opens++; },
     now: () => time,
   });
+
   return {
     bridge, dispose,
     changeState: (value: string) => { state = value; changeState?.(value); },
@@ -122,6 +123,7 @@ test('background startup and unavailable hardware do not create reports', async 
   assert.equal(f.bridge.getSnapshot(), 0);
   f.changeState('active');
   await flush();
+
   // Missing hardware emits nothing; the initial empty sensor value must not
   // manufacture a shake. Invalid native coordinates reset the detector.
   f.bridge.emit(f.bridge.getSnapshot(), 0, 0, 0, 11_000);

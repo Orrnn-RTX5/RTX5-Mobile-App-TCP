@@ -18,6 +18,7 @@ const waitUntil = async (condition: () => boolean, timeoutMs = 1_000) => {
     if (Date.now() - startedAt >= timeoutMs) {
       throw new Error('Timed out waiting for coalesced refresh');
     }
+
     await new Promise<void>((resolve) => setTimeout(resolve, 1));
   }
 };
@@ -54,6 +55,7 @@ test('requests arriving during a refresh produce only one trailing refresh', asy
     refreshCalls += 1;
     await firstGate;
   });
+
   await waitUntil(() => refreshCalls === 1);
 
   // Enqueue 50 more requests while the first refresh is in flight.
@@ -62,7 +64,9 @@ test('requests arriving during a refresh produce only one trailing refresh', asy
       refreshCalls += 1;
     });
   }
+
   assert.equal(refreshCalls, 1);
+
   // Release the first refresh and confirm exactly one trailing refresh runs.
   releaseFirst();
 
@@ -95,6 +99,7 @@ test('cancel removes a pending refresh before it can run', async () => {
   scheduler.schedule(owner, 'session-a', () => {
     refreshCalls += 1;
   });
+
   scheduler.cancel(owner, 'session-a');
   await new Promise<void>((resolve) => setTimeout(resolve, 15));
 
@@ -118,10 +123,12 @@ test('a rejected refresh is contained and a later batch can still run', async ()
       errors += 1;
     },
   );
+
   await waitUntil(() => errors === 1);
   scheduler.schedule(owner, 'session-a', () => {
     successfulCalls += 1;
   });
+
   await waitUntil(() => successfulCalls === 1);
 
   assert.equal(errors, 1);
@@ -138,12 +145,14 @@ test('deferred refresh waits until busy gate clears and runs one coalesced refre
       return () => { listeners.delete(listener); };
     },
   });
+
   const owner = {};
   let refreshes = 0;
 
   for (let i = 0; i < 10; i += 1) {
     scheduler.schedule(owner, 'session-a', () => { refreshes += 1; });
   }
+
   await new Promise<void>((resolve) => setTimeout(resolve, 15));
   assert.equal(refreshes, 0, 'background refreshes must stay deferred while burst orders are active');
 

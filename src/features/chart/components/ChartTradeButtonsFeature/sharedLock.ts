@@ -20,6 +20,7 @@ import type { TradeSide } from '../../../../domain/tradeSide';
 
 // Short enough that a second Buy/Sell after opening the ticket feels instant.
 export const CHART_TRADE_TAP_RELEASE_DELAY_MS = 180;
+
 /** If a launch/nav path dies without releasing, recover so Buy/Sell work again. */
 export const CHART_TRADE_SHARED_LOCK_STALE_MS = 2_500;
 
@@ -49,18 +50,22 @@ export const acquireChartTradeButtonSharedLock = (side: TradeSide) => {
   // Someone already holds the lock.
   if (chartTradeButtonSharedLockSide !== null) {
     const heldForMs = Date.now() - chartTradeButtonSharedLockAcquiredAtMs;
+
     // Held only a short time: this tap is a duplicate, refuse it.
     // Recover from cancelled order-ticket launches that never released the lock.
     if (heldForMs < CHART_TRADE_SHARED_LOCK_STALE_MS) {
       return false;
     }
+
     // Held too long: the earlier launch must have failed, so free the lock and continue.
     clearSharedLockNow();
   }
+
   // Take the lock for this side and note the time.
   clearSharedLockReleaseTimer();
   chartTradeButtonSharedLockSide = side;
   chartTradeButtonSharedLockAcquiredAtMs = Date.now();
+
   return true;
 };
 
@@ -70,7 +75,9 @@ export const releaseChartTradeButtonSharedLock = (side: TradeSide, delayMs = 0) 
   if (chartTradeButtonSharedLockSide !== side) {
     return;
   }
+
   clearSharedLockReleaseTimer();
+
   // Delayed release: free the lock later, but only if the same side still holds it then.
   if (delayMs > 0) {
     chartTradeButtonSharedLockReleaseTimer = setTimeout(() => {
@@ -78,10 +85,13 @@ export const releaseChartTradeButtonSharedLock = (side: TradeSide, delayMs = 0) 
         chartTradeButtonSharedLockSide = null;
         chartTradeButtonSharedLockAcquiredAtMs = 0;
       }
+
       chartTradeButtonSharedLockReleaseTimer = null;
     }, delayMs);
+
     return;
   }
+
   // No delay: free the lock now.
   chartTradeButtonSharedLockSide = null;
   chartTradeButtonSharedLockAcquiredAtMs = 0;

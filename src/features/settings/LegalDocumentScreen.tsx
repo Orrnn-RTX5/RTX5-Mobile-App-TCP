@@ -14,6 +14,7 @@ export type LegalDocumentKind = 'terms' | 'privacy';
 
 export type LegalDocumentScreenProps = Readonly<{
   document: LegalDocumentKind;
+
   /** When true, shown from AboutDetailDestinationHost over About. */
   hosted?: boolean;
   hostedActive?: boolean;
@@ -39,6 +40,7 @@ export function LegalDocumentScreen({
     () => resolveLegalUrl(getConfiguredPrivacyPolicyUrl(), 'https://rtx5.orrnn.com/privacy-policy'),
     [],
   );
+
   const iconColor = isDark ? '#60A5FA' : '#1D4ED8';
   const backIconColor = isDark ? '#F8FAFC' : '#050505';
   const isTermsDocument = document === 'terms';
@@ -48,6 +50,7 @@ export function LegalDocumentScreen({
       onHostedBack();
       return;
     }
+
     safeRouterBack(router, '/settings/about');
   }, [hosted, onHostedBack, router]);
 
@@ -150,6 +153,7 @@ export function LegalDocumentScreen({
             <Ionicons name="open-outline" size={16} color={iconColor} />
           </FastPressable>
         ) : null}
+
         {/* Privacy page only: a link to the web copy of the same policy. */}
         {!isTermsDocument && configuredPrivacyPolicyUrl ? (
           <FastPressable
@@ -212,6 +216,7 @@ const makeStyles = (isDark: boolean) => {
       flex: 1,
       backgroundColor: palette.bg,
     },
+
     header: {
       minHeight: 72,
       flexDirection: 'row',
@@ -222,6 +227,7 @@ const makeStyles = (isDark: boolean) => {
       borderBottomWidth: 1,
       borderBottomColor: palette.border,
     },
+
     backButton: {
       width: 40,
       height: 42,
@@ -229,6 +235,7 @@ const makeStyles = (isDark: boolean) => {
       justifyContent: 'center',
       marginRight: 10,
     },
+
     headerTitle: {
       flex: 1,
       color: palette.text,
@@ -237,14 +244,17 @@ const makeStyles = (isDark: boolean) => {
       fontWeight: '500',
       letterSpacing: 0,
     },
+
     scroll: {
       flex: 1,
       backgroundColor: palette.bg,
     },
+
     content: {
       padding: 16,
       paddingBottom: 34,
     },
+
     hero: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -260,6 +270,7 @@ const makeStyles = (isDark: boolean) => {
       shadowOffset: { width: 0, height: 8 },
       elevation: isDark ? 2 : 1,
     },
+
     heroIcon: {
       width: 52,
       height: 52,
@@ -268,10 +279,12 @@ const makeStyles = (isDark: boolean) => {
       justifyContent: 'center',
       backgroundColor: palette.accentSoft,
     },
+
     heroCopy: {
       flex: 1,
       minWidth: 0,
     },
+
     heroTitle: {
       color: palette.text,
       fontSize: 18,
@@ -279,6 +292,7 @@ const makeStyles = (isDark: boolean) => {
       fontWeight: '600',
       letterSpacing: 0,
     },
+
     heroSubtitle: {
       color: palette.muted,
       fontSize: 13,
@@ -287,6 +301,7 @@ const makeStyles = (isDark: boolean) => {
       letterSpacing: 0,
       marginTop: 3,
     },
+
     updatedLabel: {
       color: palette.soft,
       fontSize: 11,
@@ -296,6 +311,7 @@ const makeStyles = (isDark: boolean) => {
       marginTop: 7,
       textTransform: 'uppercase',
     },
+
     noticePanel: {
       flexDirection: 'row',
       alignItems: 'flex-start',
@@ -307,6 +323,7 @@ const makeStyles = (isDark: boolean) => {
       borderColor: palette.warningBorder,
       backgroundColor: palette.warningBg,
     },
+
     noticeIcon: {
       width: 34,
       height: 34,
@@ -315,10 +332,12 @@ const makeStyles = (isDark: boolean) => {
       justifyContent: 'center',
       backgroundColor: isDark ? 'rgba(251,191,36,0.12)' : '#FEF3C7',
     },
+
     noticeCopy: {
       flex: 1,
       minWidth: 0,
     },
+
     noticeTitle: {
       color: palette.text,
       fontSize: 14,
@@ -326,6 +345,7 @@ const makeStyles = (isDark: boolean) => {
       fontWeight: '600',
       letterSpacing: 0,
     },
+
     noticeText: {
       color: palette.soft,
       fontSize: 13,
@@ -334,10 +354,12 @@ const makeStyles = (isDark: boolean) => {
       letterSpacing: 0,
       marginTop: 3,
     },
+
     sectionList: {
       marginTop: 14,
       gap: 10,
     },
+
     section: {
       padding: 15,
       borderRadius: 10,
@@ -345,6 +367,7 @@ const makeStyles = (isDark: boolean) => {
       borderColor: palette.border,
       backgroundColor: palette.surface,
     },
+
     sectionNumber: {
       alignSelf: 'flex-start',
       minWidth: 32,
@@ -356,6 +379,7 @@ const makeStyles = (isDark: boolean) => {
       marginBottom: 9,
       backgroundColor: palette.accentSoft,
     },
+
     sectionNumberText: {
       color: palette.accent,
       fontSize: 11,
@@ -363,6 +387,7 @@ const makeStyles = (isDark: boolean) => {
       fontWeight: '600',
       letterSpacing: 0,
     },
+
     sectionTitle: {
       color: palette.text,
       fontSize: 15,
@@ -371,6 +396,7 @@ const makeStyles = (isDark: boolean) => {
       letterSpacing: 0,
       marginBottom: 6,
     },
+
     sectionBody: {
       color: palette.soft,
       fontSize: 14,
@@ -378,6 +404,7 @@ const makeStyles = (isDark: boolean) => {
       fontWeight: '500',
       letterSpacing: 0,
     },
+
     privacyLink: {
       marginTop: 14,
       minHeight: 50,
@@ -390,6 +417,7 @@ const makeStyles = (isDark: boolean) => {
       justifyContent: 'center',
       gap: 9,
     },
+
     privacyLinkText: {
       color: palette.accent,
       fontSize: 15,

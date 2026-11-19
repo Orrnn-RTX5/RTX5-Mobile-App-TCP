@@ -14,18 +14,25 @@ import type { Candle } from './candleTypes';
 export type CandleValidationSummary = {
   // Total number of candidate candle items inspected.
   total: number;
+
   // Number of candles whose OHLC values violate `low <= open/close <= high` or `time <= 0`.
   invalidOhlc: number;
+
   // Number of candles sharing an identical `time` with an earlier candle in the array.
   duplicateTimes: number;
+
   // Number of candles whose `time` is strictly less than the immediately preceding valid candle's `time`.
   unsorted: number;
+
   // Number of candles missing a finite numeric `time`, `open`, `high`, `low`, `close`, or having a non-finite `volume`.
   invalidNumbers: number;
+
   // Number of adjacent candle pairs separated by more than `1.5 * expectedGapSeconds`.
   suspiciousGaps: number;
+
   // Minimum valid `time` observed in the series, or `null` if none.
   firstTime: number | null;
+
   // Maximum valid `time` observed in the series, or `null` if none.
   lastTime: number | null;
 };
@@ -145,6 +152,7 @@ const resolveValidationContext = (
     const timeframeSeconds =
       normalizeExpectedGapSeconds(timeframeOrContext.timeframeSeconds) ??
       normalizeExpectedGapSeconds(timeframeOrContext.timeframeMs ?? null);
+
     return {
       context: {
         ...timeframeOrContext,
@@ -181,6 +189,7 @@ const collectValidationIssues = (
   expectedGapSeconds: number | null,
 ): CandleValidationIssue[] => {
   const issues: CandleValidationIssue[] = [];
+
   // Tracks the first index at which each timestamp was seen to report duplicates.
   const seenTimes = new Map<number, number>();
   let previousTime: number | null = null;
@@ -200,10 +209,12 @@ const collectValidationIssues = (
         previous,
         next,
       });
+
       continue;
     }
 
     const typed = candle as Candle;
+
     // Check 2: Geometric OHLC bounds (`high < low`, `high < open`, etc.) or non-positive time.
     if (hasInvalidOhlcRange(typed)) {
       issues.push({
@@ -228,6 +239,7 @@ const collectValidationIssues = (
         next,
       });
     }
+
     seenTimes.set(typed.time, index);
 
     // Check 4: Out-of-order timestamps (`unsorted`) or gaps exceeding `1.5 * expectedGapSeconds` (`suspicious_gap`).
@@ -305,6 +317,7 @@ export const validateCandles = (
     if (seenTimes.has(typed.time)) {
       duplicateTimes += 1;
     }
+
     seenTimes.add(typed.time);
 
     if (previousTime !== null) {
@@ -317,6 +330,7 @@ export const validateCandles = (
         suspiciousGaps += 1;
       }
     }
+
     previousTime = typed.time;
 
     // Update earliest and latest valid timestamps observed.
@@ -367,6 +381,7 @@ export const logCandleSeriesDiagnosticsInDevelopment = (
   // Resolve context metadata and compute the validation summary.
   const { context, expectedGapSeconds } = resolveValidationContext(timeframeOrContext, symbol, timeframe);
   const summary = validateCandles(candles, context);
+
   // Skip console output unless dev candle debugging is explicitly enabled.
   if (!shouldLogCandleSeriesDebug()) {
     return summary;
@@ -379,6 +394,7 @@ export const logCandleSeriesDiagnosticsInDevelopment = (
       ...context,
       ...summary,
     });
+
     console.log('[candles] series validation issues', {
       label,
       ...context,

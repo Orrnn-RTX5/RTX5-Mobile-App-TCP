@@ -50,6 +50,7 @@ const PROFIT_KEYS = ['profit', 'pnl', 'pl', 'close_profit', 'closed_profit'];
 const SWAP_KEYS = ['swap', 'swaps'];
 const COMMISSION_KEYS = ['commission', 'commissions'];
 const FEE_KEYS = ['fee', 'fees'];
+
 // Text fields that may say what kind of row this is (for example "deposit" or "deal_balance").
 const BALANCE_OPERATION_TEXT_KEYS = [
   'action',
@@ -61,6 +62,7 @@ const BALANCE_OPERATION_TEXT_KEYS = [
   'category',
   'reason',
 ];
+
 // Fields that may hold the amount of a deposit or withdrawal.
 const BALANCE_OPERATION_AMOUNT_KEYS = [
   'amount',
@@ -71,8 +73,10 @@ const BALANCE_OPERATION_AMOUNT_KEYS = [
   'value',
   'money',
 ];
+
 // Words that mark a row as money moving in or out of the account (not a trade).
 const BALANCE_OPERATION_PATTERN = /\b(balance|deposit|withdraw|withdrawal|fund|funding|cash)\b/;
+
 // Words that mark money going out of the account.
 const WITHDRAWAL_PATTERN = /\b(withdraw|withdrawal)\b/;
 
@@ -151,6 +155,7 @@ function resolveClosedPositionMoney(position: ClosedPosition): {
   // Read the trade as a plain object so any field name can be tried.
   const source = position as unknown as JsonRecord;
   const netProfit = pickFiniteNumber(source, NET_PROFIT_KEYS);
+
   // The server already sent a net P/L: trust it and only read swap and commission next to it.
   if (netProfit !== undefined) {
     return {
@@ -365,11 +370,13 @@ const VALID_DEAL_TYPES = new Set([
 // True when a row is a real buy/sell trade that should count toward the profit totals.
 const isTradingDealRecord = (deal: any): boolean => {
   if (!deal || typeof deal !== 'object') return false;
+
   // Rows the app copied in from orders or closed positions are not deals; skip them to avoid
   // counting the same money twice.
   if (deal.historySource === 'order' || deal.historySource === 'closed-position') {
     return false;
   }
+
   // Canceled rows never moved money.
   if (deal.canceled === true || deal.cancelled === true) {
     return false;
@@ -380,9 +387,11 @@ const isTradingDealRecord = (deal: any): boolean => {
   const normalizedType = String(rawType ?? '')
     .trim()
     .toLowerCase();
+
   const normalizedEntry = String(deal.entry ?? '')
     .trim()
     .toLowerCase();
+
   const normalizedStatus = String(deal.status ?? deal.state ?? '')
     .trim()
     .toLowerCase();
@@ -435,6 +444,7 @@ export function calculateHistoryFinancialSummary(
     for (const deal of deals) {
       // Skip deposits, credit, canceled rows and other non-trade rows.
       if (!isTradingDealRecord(deal)) continue;
+
       // Read this trade's profit and costs; missing values count as 0. Some servers call swap
       // "storage".
       const dealProfit = readBackendNumber(deal.profit) ?? 0;
@@ -446,6 +456,7 @@ export function calculateHistoryFinancialSummary(
       commission += dealCommission;
       swap += dealSwap;
       fee += dealFee;
+
       // Net profit includes all costs (costs are negative numbers).
       profit += dealProfit + dealCommission + dealSwap + dealFee;
     }
@@ -498,11 +509,13 @@ const normalizeRecordTimestampMs = (record: any): number | null => {
   if (num !== undefined && num > 0) {
     return num < 1e11 ? num * 1000 : num;
   }
+
   // Not a number: try reading it as date text.
   if (typeof raw === 'string' && raw.trim()) {
     const parsed = Date.parse(raw.trim());
     if (Number.isFinite(parsed) && parsed > 0) return parsed;
   }
+
   return null;
 };
 
@@ -539,16 +552,20 @@ export function filterHistoryByPeriodAndSymbol<
     // No date range: keep everything.
     if (input.fromMs == null && input.toMs == null) return true;
     const tsMs = normalizeRecordTimestampMs(record);
+
     // A record with no time cannot be placed in a range, so it is hidden.
     if (tsMs === null) return false;
+
     // Before the start of the range: hide it.
     if (typeof input.fromMs === 'number' && Number.isFinite(input.fromMs) && tsMs < input.fromMs) {
       return false;
     }
+
     // After the end of the range: hide it.
     if (typeof input.toMs === 'number' && Number.isFinite(input.toMs) && tsMs > input.toMs) {
       return false;
     }
+
     return true;
   };
 
@@ -561,8 +578,10 @@ export function filterHistoryByPeriodAndSymbol<
       const dealSym = String(deal?.symbol ?? '')
         .trim()
         .toUpperCase();
+
       if (dealSym !== normalizedSymbol) return false;
     }
+
     return true;
   });
 
@@ -581,10 +600,13 @@ export function filterHistoryByPeriodAndSymbol<
  */
 export function formatHistoryBalanceMetric(account: unknown): string {
   const metrics = resolveTradeAccountMetrics(account);
+
   // Balance not loaded yet: show nothing instead of a wrong number.
   if (metrics.balance === null) {
     return METRIC_UNAVAILABLE;
   }
+
   const currencyDigits = resolveAccountCurrencyDigits(account);
+
   return formatAccountAmount(metrics.balance, currencyDigits);
 }

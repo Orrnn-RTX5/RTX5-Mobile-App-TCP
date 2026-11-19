@@ -39,16 +39,20 @@
 
 // AsyncStorage: simple key/value storage on the phone. It survives app restarts.
 import AsyncStorage from '@react-native-async-storage/async-storage';
+
 // AppState tells us whether the app is in front ('active') or in the background.
 // NativeEventSubscription is the type of the handle we get back when we start
 // listening; we call .remove() on it to stop listening.
 import { AppState, type NativeEventSubscription } from 'react-native';
+
 // React hooks: useEffect runs code after a component appears or changes;
 // useRef keeps a value between renders without causing a new render.
 import { useEffect, useRef } from 'react';
+
 // zustand: a small library for shared state (a "store") that any component
 // can read.
 import { create } from 'zustand';
+
 // Pure helpers from the helpers file: building, grading and trimming samples.
 import {
   buildUiFeedGapSample,
@@ -66,16 +70,21 @@ import {
 // true only in a development build. (__DEV__ is set by React Native. The
 // typeof check avoids a crash where __DEV__ does not exist, like Node tests.)
 const DEV_ENABLED = typeof __DEV__ !== 'undefined' && __DEV__;
+
 // Keep at most 80 samples (the newest ones).
 const SAMPLE_LIMIT = 80;
+
 // The name under which the samples are saved on the phone. The "v1" at the end
 // lets a future version use a new name if the saved format changes.
 const STORAGE_KEY = 'rtx5-ui-performance-diagnostics-v1';
+
 // After a new sample, wait 2 seconds before saving. If more samples arrive in
 // that time, the wait starts again, so a burst of samples is saved only once.
 const STORAGE_FLUSH_DEBOUNCE_MS = 2_000;
+
 // The stall watchdog's timer should tick every 500 ms.
 const UI_STALL_WATCHDOG_INTERVAL_MS = 500;
+
 // A tick that arrives 180 ms late (or later) is recorded as a stall.
 const UI_STALL_RECORD_THRESHOLD_MS = 180;
 
@@ -141,8 +150,10 @@ type UiPerformancePersistencePayload = {
 // not part of the store, because the screen never needs to show them.
 // true once loading has started, so loading happens only once:
 let persistenceHydrationStarted = false;
+
 // The waiting timer of a delayed save (null when no save is waiting):
 let persistenceFlushTimer: ReturnType<typeof setTimeout> | null = null;
+
 // The save that is running right now (null when none is running):
 let persistenceFlushInFlight: Promise<void> | null = null;
 
@@ -157,31 +168,38 @@ export const useUiPerformanceDiagnostics = create<UiPerformanceDiagnosticsState>
   enabled: false,
   hasHydrated: false,
   samples: [],
+
   // Delete all samples, then save the empty list right away.
   clearSamples: () => {
     set({ samples: [] });
     scheduleUiPerformanceSnapshotPersist(true);
   },
+
   // Put the new sample at the FRONT of the list (newest first) and cut the
   // list to 80. Then save later (after 2 seconds), not right away.
   recordSample: (sample) => {
     set((state) => ({
       samples: trimUiPerformanceSamples([sample, ...state.samples], SAMPLE_LIMIT),
     }));
+
     scheduleUiPerformanceSnapshotPersist(false);
   },
+
   // Switch recording on or off, then save right away.
   setEnabled: (enabled) => {
     set({ enabled });
     scheduleUiPerformanceSnapshotPersist(true);
   },
+
   // Mark that loading the saved data is finished.
   setHasHydrated: (hydrated) => set({ hasHydrated: hydrated }),
 }));
 
 // Old names, kept so that older code still works.
 export const useUiInteractionDiagnostics = useUiPerformanceDiagnostics;
+
 export type UiInteractionSample = UiPerformanceSample;
+
 // The grade type ('ok' | 'warning' | 'slow'), taken from the sample type.
 export type UiPerformanceSeverity = UiPerformanceSample['severity'];
 
@@ -193,6 +211,7 @@ export type UiPerformanceSeverity = UiPerformanceSample['severity'];
 function getUiPerformancePersistencePayload(): UiPerformancePersistencePayload {
   // getState() reads the store's current values from outside React.
   const state = useUiPerformanceDiagnostics.getState();
+
   return {
     enabled: state.enabled,
     samples: state.samples,
@@ -209,13 +228,16 @@ async function persistUiPerformanceSnapshotNow() {
 
   // Collect what to save.
   const payload = getUiPerformancePersistencePayload();
+
   // Start the save. JSON.stringify turns the data into text, because
   // AsyncStorage can only store text.
   persistenceFlushInFlight = AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(payload))
+
     // If the save fails, only write a log line. Do not crash the app.
     .catch((error) => {
       console.log('[UI Perf] Failed to persist diagnostics snapshot', error);
     })
+
     // Success or failure: the save is no longer running.
     .finally(() => {
       persistenceFlushInFlight = null;
@@ -254,6 +276,7 @@ function scheduleUiPerformanceSnapshotPersist(immediate: boolean) {
   persistenceFlushTimer = setTimeout(() => {
     // The timer has fired, so forget it...
     persistenceFlushTimer = null;
+
     // ...and save.
     void persistUiPerformanceSnapshotNow();
   }, STORAGE_FLUSH_DEBOUNCE_MS);
@@ -270,6 +293,7 @@ async function hydrateUiPerformanceDiagnosticsFromStorage() {
     if (!DEV_ENABLED) {
       useUiPerformanceDiagnostics.getState().setHasHydrated(true);
     }
+
     return;
   }
 
@@ -288,6 +312,7 @@ async function hydrateUiPerformanceDiagnosticsFromStorage() {
     // Turn the text back into data. Partial<...> means every field may be
     // missing, so each field is checked below before it is used.
     const parsed = JSON.parse(raw) as Partial<UiPerformancePersistencePayload> | null;
+
     // Not an object (for example the saved text was "null")? Then ignore it.
     if (!parsed || typeof parsed !== 'object') {
       return;
@@ -297,6 +322,7 @@ async function hydrateUiPerformanceDiagnosticsFromStorage() {
     useUiPerformanceDiagnostics.setState((state) => ({
       // Use the saved on/off switch only if it really is true or false.
       enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : state.enabled,
+
       // Use the saved samples only if they are a list. filter(Boolean) drops
       // empty entries (like null), and the list is cut to 80 again.
       samples: Array.isArray(parsed.samples)
@@ -359,10 +385,12 @@ function finalizeUiTrace(
   runOnNextFrame(() => {
     // Time from the start until this frame.
     const nextFrameMs = getNow() - startedAtMs;
+
     // Step 2: wait until the app is idle.
     runAfterInteractions(() => {
       // Time from the start until the app was idle.
       const settledMs = getNow() - startedAtMs;
+
       // How long the action's own code took.
       const handlerMs = handlerFinishedAtMs - startedAtMs;
 
@@ -376,8 +404,10 @@ function finalizeUiTrace(
         nextFrameMs,
         settledMs,
         context: options.context,
+
         // The real date and time now, like '2026-11-12T10:15:00.000Z'.
         recordedAtIso: new Date().toISOString(),
+
         // The grade, using the limits from the helpers file.
         severity: resolveUiPerformanceSeverity({
           kind,
@@ -408,6 +438,7 @@ export function traceUiInteraction(
 
   // Note the start time.
   const startedAtMs = getNow();
+
   // Will hold the time when the action finished.
   let handlerFinishedAtMs = startedAtMs;
 
@@ -441,6 +472,7 @@ export function recordUiFeedGap(label: string, gapMs: number, context?: string) 
       label,
       gapMs,
       context,
+
       // The pause started gapMs ago.
       startedAtMs: getNow() - gapMs,
       recordedAtIso: new Date().toISOString(),
@@ -463,14 +495,19 @@ export function recordUiFeedGap(label: string, gapMs: number, context?: string) 
 // How many parts of the app asked for the watchdog. It runs while this is
 // above 0. Counting lets several users share one timer.
 let uiStallWatchdogConsumers = 0;
+
 // The repeating timer (null while the watchdog is stopped).
 let uiStallWatchdogTimer: ReturnType<typeof setInterval> | null = null;
+
 // The watchdog's listener for "the app moved to the background or front".
 let uiStallAppStateSubscription: NativeEventSubscription | null = null;
+
 // When the timer last ticked (or when the app state last changed).
 let uiStallLastTickAtMs = 0;
+
 // The latest app state: 'active' (in front), 'background' or 'inactive'.
 let uiStallAppState = AppState.currentState;
+
 // A second listener (see SECTION 6) that saves the samples when the app
 // leaves the front.
 let uiPerformancePersistenceAppStateSubscription: NativeEventSubscription | null = null;
@@ -484,6 +521,7 @@ function startUiStallWatchdog() {
 
   // One more user.
   uiStallWatchdogConsumers += 1;
+
   // Already running? Then nothing else to do.
   if (uiStallWatchdogTimer) {
     return;
@@ -492,6 +530,7 @@ function startUiStallWatchdog() {
   // First start: note the time and the app state.
   uiStallLastTickAtMs = getNow();
   uiStallAppState = AppState.currentState;
+
   // When the app goes to the background and comes back, timers pause. That
   // pause is not a stall, so on every app-state change we reset the time.
   uiStallAppStateSubscription = AppState.addEventListener('change', (nextState) => {
@@ -502,6 +541,7 @@ function startUiStallWatchdog() {
   // The repeating check, every 500 ms.
   uiStallWatchdogTimer = setInterval(() => {
     const now = getNow();
+
     // How late this tick is (see the explanation at the top of this section).
     const driftMs = now - uiStallLastTickAtMs - UI_STALL_WATCHDOG_INTERVAL_MS;
     uiStallLastTickAtMs = now;
@@ -538,6 +578,7 @@ function stopUiStallWatchdog() {
 
   // One user less. Math.max(0, ...) makes sure the count never goes below 0.
   uiStallWatchdogConsumers = Math.max(0, uiStallWatchdogConsumers - 1);
+
   // Other users still need it? Keep it running.
   if (uiStallWatchdogConsumers > 0) {
     return;
@@ -582,6 +623,7 @@ export function useUiPerformanceDiagnosticsRuntime(pathname: string) {
 
     // Load the saved samples. It runs in the background; we do not wait for it.
     void hydrateUiPerformanceDiagnosticsFromStorage();
+
     // Start the stall watchdog.
     startUiStallWatchdog();
 

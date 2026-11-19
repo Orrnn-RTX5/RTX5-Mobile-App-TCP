@@ -25,10 +25,13 @@
 
 // Import TanStack Query hooks for queries, mutations, and cache invalidation.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
 // Import the underlying REST client methods and payload type for price alerts.
 import { alertsApi, type CreateAlertPayload } from '../api/alerts';
+
 // Import user preferences store to verify the user is currently logged in.
 import { useUserPreferences } from '../state/userPreferences';
+
 // Import session-scoping utilities to isolate alert caches and mutations per broker session.
 import {
   getSessionQueryCacheNamespace,
@@ -48,6 +51,7 @@ export const getAlertsQueryKey = (cacheNamespace: string) =>
 type PollingQueryOptions = {
   // Whether the query should actively fetch and poll (e.g., only when the screen is focused).
   enabled?: boolean;
+
   // Optional override for the polling interval in milliseconds, or `false` to disable polling.
   refetchInterval?: number | false;
 };
@@ -70,23 +74,30 @@ const resolvePollingRefetchInterval = (
 export function useAlertsQuery(options: PollingQueryOptions = {}) {
   // Read the active authenticated broker session snapshot.
   const session = useActiveBrokerQuerySession();
+
   // Resolve the immutable cache namespace for the active session.
   const cacheNamespace = getSessionQueryCacheNamespace(session);
+
   // Check the persisted login flag in user preferences.
   const isLoggedIn = useUserPreferences((state) => state.isLoggedIn);
+
   // Enable the query only when a session is active, the caller allows it, and the user is logged in.
   const enabled = Boolean(session) && (options.enabled ?? true) && isLoggedIn;
+
   // Register and return the TanStack Query observer for the alerts list.
   return useQuery({
     // Store the alerts list under the session-scoped query key.
     queryKey: getAlertsQueryKey(cacheNamespace),
+
     // Execute the GET request inside the session-bound provenance guard.
     queryFn: () => runSessionBoundQuery(
       cacheNamespace,
       () => alertsApi.getAlerts(),
     ),
+
     // Gate network activity on the computed `enabled` flag.
     enabled,
+
     // Poll every 30 seconds while enabled (unless overridden by the caller).
     refetchInterval: resolvePollingRefetchInterval(enabled, 30_000, options.refetchInterval),
   });
@@ -103,10 +114,13 @@ export function useAlertsQuery(options: PollingQueryOptions = {}) {
 export function useCreateAlertMutation() {
   // Access the shared QueryClient to invalidate the session's alerts cache after creation.
   const queryClient = useQueryClient();
+
   // Capture the active broker session snapshot.
   const session = useActiveBrokerQuerySession();
+
   // Resolve the session cache namespace at the time the hook renders.
   const cacheNamespace = getSessionQueryCacheNamespace(session);
+
   // Return the mutation hook for creating a price alert.
   return useMutation({
     // Run the POST request inside the session-bound guard so a mid-flight account switch rejects stale writes.
@@ -114,6 +128,7 @@ export function useCreateAlertMutation() {
       cacheNamespace,
       () => alertsApi.createAlert(payload),
     ),
+
     // When the alert is created, invalidate only the captured session's alerts cache root.
     onSuccess: () => {
       void invalidateSessionQueryRoots(queryClient, cacheNamespace, [ALERTS_KEY]);
@@ -133,10 +148,13 @@ export function useCreateAlertMutation() {
 export function useDeleteAlertMutation() {
   // Access the shared QueryClient to invalidate the session's alerts cache after deletion.
   const queryClient = useQueryClient();
+
   // Capture the active broker session snapshot.
   const session = useActiveBrokerQuerySession();
+
   // Resolve the session cache namespace at the time the hook renders.
   const cacheNamespace = getSessionQueryCacheNamespace(session);
+
   // Return the mutation hook for deleting a price alert by numeric ID.
   return useMutation({
     // Run the DELETE request inside the session-bound guard.
@@ -144,6 +162,7 @@ export function useDeleteAlertMutation() {
       cacheNamespace,
       () => alertsApi.deleteAlert(id),
     ),
+
     // When the alert is deleted, invalidate only the captured session's alerts cache root.
     onSuccess: () => {
       void invalidateSessionQueryRoots(queryClient, cacheNamespace, [ALERTS_KEY]);

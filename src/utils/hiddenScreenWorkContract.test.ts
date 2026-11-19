@@ -30,10 +30,13 @@
 
 // Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Import readFileSync to inspect source code files on disk as UTF-8 text.
 import { readFileSync } from 'node:fs';
+
 // Import resolve to construct absolute file paths from the project root.
 import { resolve } from 'node:path';
+
 // Import the built-in Node test runner function.
 import test from 'node:test';
 
@@ -85,6 +88,7 @@ test('hidden tab screens gate heavy work while a visited chart keeps one atomic 
   assert.match(quotesSource, /const pauseQuoteSheetFeed = useCallback\(\(durationMs = QUOTE_SHEET_OPEN_FEED_PAUSE_MS\) => \{/);
   assert.doesNotMatch(quotesSource, /quotesActionSheetOpen|quoteSheetTouchPending|quoteSheetInteractionBusy|quoteVisibleFeedActive/);
   assert.match(quotesSource, /if \(!authenticatedQuoteStickyFeedActive \|\| quoteFeedSymbols\.length === 0\)[\s\S]*quotesWsService\.setSubscriptions\(quoteFeedSymbols\)/);
+
   // The socket service is the single owner of accepted-tick feed-health
   // reduction. A retained Quotes screen must not report every tick a second
   // time while another tab is active.
@@ -96,6 +100,7 @@ test('hidden tab screens gate heavy work while a visited chart keeps one atomic 
     /const observedLiveItem = useLiveQuoteSnapshot\(liveSymbol, liveUpdatesActive\);[\s\S]*\(!liveUpdatesActive \? getCurrentLiveQuoteSnapshot\(liveSymbol\) : undefined\)/,
     'inactive quote rows must retain session-scoped display values without subscribing',
   );
+
   assert.match(quotesSource, /<TickCounter[\s\S]*active=\{quoteStickyFeedActive\}/);
   assert.doesNotMatch(quotesSource, /useWatchlistLiveQuotes\(quoteFeedSymbols, true\)/);
 
@@ -140,6 +145,7 @@ test('hidden tab screens gate heavy work while a visited chart keeps one atomic 
     chartSource,
     /useMarketStatus\(\s*chartSymbol,\s*chartSurfaceReady,\s*chartRuntimeActive,\s*\)/,
   );
+
   // Verify Register, RegisterEntry, and BrokerDetail screens return null when unfocused.
   assert.match(registerSource, /const isScreenFocused = useIsFocused\(\)/);
   assert.match(registerSource, /const registerDataActive = useDeferredActiveFlag\(\s*isScreenFocused && firstPaintReady,\s*REGISTER_ROUTE_DATA_DELAY_MS,\s*\)/);
@@ -172,10 +178,12 @@ test('hidden tab screens gate heavy work while a visited chart keeps one atomic 
     chartSource,
     /const ChartScreenInner = React\.memo\(function ChartScreenInner\(\{\s*isChartRouteActive,\s*isTradeExecutionFocused,\s*marketDemandAllowed,\s*\}: \{\s*isChartRouteActive: boolean;\s*isTradeExecutionFocused: \(\) => boolean;\s*marketDemandAllowed: boolean;\s*\}\)/,
   );
+
   assert.match(
     chartSource,
     /export function ChartScreen\(\) \{\s*const isScreenFocused = useIsFocused\(\);\s*const marketDemandAllowed = useAuthMarketDemandAllowed\(\);\s*const immediateFocusRef = useRef\(isScreenFocused && marketDemandAllowed\);\s*immediateFocusRef\.current = isScreenFocused && marketDemandAllowed;\s*const isTradeExecutionFocused = useCallback\([\s\S]*?\(\) => immediateFocusRef\.current,[\s\S]*?\[\],[\s\S]*?\);\s*const deferredScreenFocused = useNextFrameValue\(isScreenFocused && marketDemandAllowed\);\s*return \([\s\S]*?<ChartScreenInner[\s\S]*?isChartRouteActive=\{marketDemandAllowed && deferredScreenFocused\}[\s\S]*?isTradeExecutionFocused=\{isTradeExecutionFocused\}[\s\S]*?marketDemandAllowed=\{marketDemandAllowed\}[\s\S]*?\/>[\s\S]*?\);\s*\}/,
   );
+
   assert.match(chartSource, /import \{ useDeferredActiveFlag \} from '\.\.\/\.\.\/hooks\/useDeferredActiveFlag'/);
   assert.match(chartSource, /import \{ scheduleAfterFirstFrame, scheduleIdleWork \} from '\.\.\/\.\.\/utils\/startupScheduler'/);
   assert.match(chartSource, /const CHART_RUNTIME_ACTIVE_DELAY_MS = 0/);
@@ -184,6 +192,7 @@ test('hidden tab screens gate heavy work while a visited chart keeps one atomic 
   assert.match(chartSource, /const CHART_FOCUS_WORK_DELAY_MS = 120/);
   assert.match(chartSource, /const CHART_SURFACE_MOUNT_DELAY_MS = 0/);
   assert.match(chartSource, /const chartRuntimeActive = useDeferredActiveFlag\(isChartRouteActive, CHART_RUNTIME_ACTIVE_DELAY_MS\)/);
+
   // The WebView surface boots on the first real Chart focus, or earlier via
   // the idle-scheduled startup boot so a fresh app open pre-pays the document
   // boot + chart-library parse before the first Chart tap. The startup
@@ -203,16 +212,19 @@ test('hidden tab screens gate heavy work while a visited chart keeps one atomic 
     /if \(startupBooted \|\| surfaceAlreadyActivated \|\| !preferencesHydrated\) \{[\s\S]*return undefined;/,
     'the startup boot must wait for preference hydration and must yield to the focused path',
   );
+
   assert.doesNotMatch(
     chartStartupBootSource,
     /!isLoggedIn/,
     'logged-out public-market users must receive the same idle WebView surface prewarm',
   );
+
   assert.match(
     chartStartupBootSource,
     /return scheduleIdleWork\([\s\S]*\(\) => setStartupBooted\(true\),[\s\S]*delayMs: CHART_SURFACE_STARTUP_BOOT_DELAY_MS,/,
     'the startup boot must run through the idle scheduler so it never competes with startup navigation or first paint',
   );
+
   assert.doesNotMatch(chartSource, /const chartSurfaceReady = useDeferredActiveFlag\(/);
   assert.match(chartSource, /useLiveSymbolQuote\(chartSymbol, chartRuntimeActive, CHART_SCREEN_QUOTE_COMMIT_INTERVAL_MS\)/);
   assert.match(chartTradeOverlayLiveBridgeSource, /useLiveSymbolQuote\(symbol, active, 0\)/);
@@ -220,6 +232,7 @@ test('hidden tab screens gate heavy work while a visited chart keeps one atomic 
     chartSource,
     /<ChartTradeOverlayLiveBridge\s+key=\{chartTradeDisplayQuoteScopeKey\}\s+active=\{chartRuntimeActive && chartCanvasReady && webViewReady\}/,
   );
+
   assert.match(chartTradeOverlayLiveBridgeSource, /hasLiveQuoteFeedData\(liveQuote\)/);
   assert.doesNotMatch(chartLiveHeadersSource, /useMarketData|useLiveTick/);
   assert.match(chartTradeButtonsSource, /const TRADE_BUTTON_QUOTE_COMMIT_INTERVAL_MS = 16/);
@@ -229,11 +242,13 @@ test('hidden tab screens gate heavy work while a visited chart keeps one atomic 
     /const displayQuoteScopeKey =[\s\S]*activeSession\?\.cacheNamespace[\s\S]*props\.symbol\.trim\(\)\.toUpperCase\(\)[\s\S]*key=\{displayQuoteScopeKey\}[\s\S]*const retainedDisplayQuoteRef = React\.useRef/,
     'the footer must retain display prices only inside the current session and symbol scope',
   );
+
   assert.match(
     chartTradeButtonsSource,
     /Visual continuity only:[\s\S]*const displayBid =[\s\S]*retainedDisplayQuote\?\.bid \?\? 0[\s\S]*const displayAsk =[\s\S]*retainedDisplayQuote\?\.ask \?\? 0/,
     'inactive footer renders must preserve numeric text without keeping hidden tick subscriptions active',
   );
+
   assert.match(chartSource, /useMarketSymbols\(chartRuntimeActive\)/);
   assert.match(chartSource, /useInstrumentMeta\(chartSymbol, chartRuntimeActive\)/);
   assert.match(
@@ -241,33 +256,40 @@ test('hidden tab screens gate heavy work while a visited chart keeps one atomic 
     /const chartDataActive = chartRuntimeActive/,
     'the anonymous candle hook must remain focus-gated while the WebView surface prewarms',
   );
+
   assert.match(
     chartSource,
     /PUBLIC_CHART_HISTORY_STARTUP_PREFETCH_DELAY_MS = 500[\s\S]*if \(isPublicDemoMarket\) \{[\s\S]*ORRNN_DEMO_PUBLIC_CACHE_NAMESPACE[\s\S]*return scheduleIdleWork\([\s\S]*prefetchChartSelectionHistory\(chartSymbol, normalizedTimeframe\)/,
     'logged-out startup may warm shared REST history after first paint without enabling hidden live candle work',
   );
+
   assert.match(chartSource, /useLiveCandles\(\s*chartSymbol,\s*chartTimeframe,\s*chartDataActive,\s*CHART_SCREEN_CANDLE_COMMIT_INTERVAL_MS,?\s*\)/);
   assert.match(chartSource, /const activeChartSessionCacheNamespace = activeChartSession\?\.cacheNamespace \?\? ''/);
   assert.match(
     chartSource,
     /IMPORTANT LIVE-CANDLE \/ LIVE-PRICE-LINE CONTRACT[\s\S]*!chartSurfaceReady \|\|[\s\S]*\(!isPublicDemoMarket && \(!isLoggedIn \|\| !activeChartSessionCacheNamespace\)\)[\s\S]*const paintCanonicalLiveTick = \(allowUnchangedSnapshot = false\) => \{[\s\S]*projectChartLiveTickCandles\([\s\S]*updateLiveTick\(/,
   );
+
   assert.match(
     chartSource,
     /const releaseCandleConsumer = isPublicDemoMarket[\s\S]*liveCandlesEngine\.subscribe\([\s\S]*chartSymbol,[\s\S]*chartTimeframe,[\s\S]*scheduleCanonicalLivePaint/,
   );
+
   assert.match(
     chartSource,
     /const retainLatestChartTradeDisplayQuote = \(tick: QuoteTickEvent\) => \{[\s\S]*if \(!isPublicDemoMarket\) \{[\s\S]*captureExactChartQuote\(chartTradeDisplayQuoteScopeKey, tick\)[\s\S]*const canonicalCandles = readRenderableCanonicalCandles\(\)[\s\S]*accumulateCurrentChartBid\(exactQuote, canonicalCandles\)[\s\S]*retainedChartTradeDisplayQuoteRef\.current = exactQuote;[\s\S]*scheduleCanonicalLivePaint\(true\)[\s\S]*const releaseQuoteDemand = isPublicDemoMarket[\s\S]*orrnnDemoPublicMarketSocket\.subscribeToSymbol\([\s\S]*chartSymbol,[\s\S]*retainLatestChartTradeDisplayQuote,[\s\S]*quotesWsService\.subscribeToSymbol\([\s\S]*chartSymbol,[\s\S]*retainLatestChartTradeDisplayQuote,[\s\S]*cancelLivePaintSchedule\(\);[\s\S]*releaseQuoteDemand\(\);[\s\S]*releaseCandleConsumer\(\);/,
   );
+
   assert.match(
     chartSource,
     /const scheduleCanonicalLivePaint = \(allowUnchangedSnapshot = false\) => \{[\s\S]*livePaintPending = true[\s\S]*livePaintTimer = setTimeout\([\s\S]*flushCanonicalLivePaint,[\s\S]*CHART_LIVE_PAINT_FALLBACK_MS[\s\S]*requestAnimationFrame\(flushCanonicalLivePaint\)/,
     'the hidden retained bridge must pair its fast frame with a bounded timeout fallback',
   );
+
   const retainedLivePaintStart = chartSource.indexOf(
     'IMPORTANT LIVE-CANDLE / LIVE-PRICE-LINE CONTRACT',
   );
+
   const retainedLivePaintEnd = chartSource.indexOf('// Effect 2', retainedLivePaintStart);
   assert.notEqual(retainedLivePaintStart, -1, 'retained live-paint contract start was not found');
   assert.notEqual(retainedLivePaintEnd, -1, 'retained live-paint contract end was not found');
@@ -275,41 +297,49 @@ test('hidden tab screens gate heavy work while a visited chart keeps one atomic 
     retainedLivePaintStart,
     retainedLivePaintEnd,
   );
+
   assert.match(
     retainedLivePaintSource,
     /if \(\s*!marketDemandAllowed \|\|\s*!chartSurfaceReady \|\|/,
     'authentication must pause retained demand without changing normal hidden-tab warming',
   );
+
   assert.doesNotMatch(
     retainedLivePaintSource,
     /chartRuntimeActive|chartDataActive/,
     'the selected-symbol candle+Bid bridge must continue atomically while Chart is hidden',
   );
+
   assert.match(
     retainedLivePaintSource,
     /updateMode !== 'full_reload'[\s\S]*updateChartData\([\s\S]*preserveVisibleLogicalSpan: \$\{!resetVisibleRange\}[\s\S]*resetVisibleRange: \$\{resetVisibleRange\}[\s\S]*updateLiveTick\(/,
     'a rare hidden full-series replacement must catch up before the retained Chart can be revealed',
   );
+
   assert.doesNotMatch(
     chartSource,
     /const chartLiveQuote = useLiveSymbolQuote\(chartSymbol, chartSurfaceReady,/,
     'the large Chart host quote hook must stay route-gated while hidden',
   );
+
   assert.match(
     chartSource,
     /const chartMarketDataCacheNamespace = isPublicDemoMarket[\s\S]*ORRNN_DEMO_PUBLIC_CACHE_NAMESPACE[\s\S]*const chartTradeDisplayQuoteScopeKey =[\s\S]*chartMarketDataCacheNamespace[\s\S]*chartSymbol\.trim\(\)\.toUpperCase\(\)[\s\S]*const retainedChartTradeDisplayQuoteRef = useRef<ExactChartQuoteSnapshot \| null>\(null\)/,
     'retained footer prices must be scoped to the active market namespace and symbol',
   );
+
   assert.match(
     chartSource,
     /const chartTradeFooterFallbackBid =[\s\S]*retainedChartTradeDisplayQuote\?\.bid \?\? 0[\s\S]*const chartTradeFooterFallbackAsk =[\s\S]*retainedChartTradeDisplayQuote\?\.ask \?\? 0/,
     'inactive footers must render retained numeric prices without authorizing execution',
   );
+
   assert.doesNotMatch(
     chartSource,
     /const chartTradeFooterFallback(?:Bid|Ask) =[\s\S]{0,160}Number\.isFinite\(chart(?:Bid|Ask)\)/,
     'a quote from the previous hook render must not migrate into a new session or symbol scope',
   );
+
   assert.match(chartSource, /const refreshShowOnChartSources = useCallback\(\(\) => \{[\s\S]*if \(!chartRuntimeActive\) \{[\s\S]*return;[\s\S]*\}/);
   assert.match(chartSource, /scheduleIdleWork\([\s\S]*refreshShowOnChartSources\(\);[\s\S]*requestChartViewportRecovery\(3\);[\s\S]*delayMs: CHART_FOCUS_WORK_DELAY_MS/);
   assert.match(chartSource, /const hasPaintedCurrentChartContext =[\s\S]*lastPaintedChartDataContextSig === chartDataContextSig/);
@@ -327,17 +357,20 @@ test('hidden tab screens gate heavy work while a visited chart keeps one atomic 
       /active=\{chartRuntimeActive\}/,
       'each Buy/Sell footer must stop React quote commits while Chart is hidden',
     );
+
     assert.match(
       footerSource,
       /fallbackBid=\{chartTradeFooterFallbackBid\}[\s\S]*fallbackAsk=\{chartTradeFooterFallbackAsk\}/,
       'each inactive Buy/Sell footer must retain display-only numeric prices',
     );
   });
+
   assert.match(
     chartSource,
     /<ChartTradeButtons[\s\S]*?variant='mt5-market'[\s\S]*?active=\{chartRuntimeActive\}[\s\S]*?fallbackBid=\{chartTradeFooterFallbackBid\}[\s\S]*?fallbackAsk=\{chartTradeFooterFallbackAsk\}/,
     'the hidden legacy trade-sheet button must remain route-gated and session-scoped',
   );
+
   // Host instances mount outside any navigator screen, where useIsFocused()
   // is always true — hosted instances must trust only hostedActive.
   assert.match(priceAlertsSource, /const isScreenFocused = hosted \? hostedActive : navigationFocused/);
@@ -366,17 +399,20 @@ test('settings, trade, and history screens pause work when another screen is foc
   assert.match(accountsSource, /const ACCOUNTS_SCREEN_DATA_DELAY_MS = 0/);
   assert.match(accountsSource, /const \[firstPaintReady, setFirstPaintReady\] = React\.useState\(false\)/);
   assert.match(accountsSource, /const focusDataActive = useDeferredActiveFlag\(\s*isLoggedIn && isScreenFocused && firstPaintReady,\s*ACCOUNTS_SCREEN_DATA_DELAY_MS,\s*\)/);
+
   // A BOUNDED boot prewarm window may fill the caches once while hidden so the
   // first open shows real content; it must switch itself off so focus remains
   // the only long-lived activator of these queries.
   assert.match(accountsSource, /const ACCOUNTS_DATA_PREWARM_WINDOW_MS = 15000/);
   assert.match(accountsSource, /setDataPrewarmWindowActive\(false\),?\s*\)?,?\s*ACCOUNTS_DATA_PREWARM_DELAY_MS \+ ACCOUNTS_DATA_PREWARM_WINDOW_MS/);
   assert.match(accountsSource, /const screenDataActive = focusDataActive \|\| \(isLoggedIn && dataPrewarmWindowActive\)/);
+
   // Contract v3: GET /accounts is 403 for traders and /api/mt5/* does not exist.
   assert.doesNotMatch(accountsSource, /useAccounts\(|useMt5Status\(/);
   assert.match(accountsSource, /useBrokerConfig\(brokerId, screenDataActive\)/);
   assert.match(accountsSource, /useAccountDetails\(activeLogin, screenDataActive && !!activeLogin\)/);
   assert.match(accountsSource, /useHealth\(screenDataActive\)/);
+
   // The retained Accounts body is prepared while hidden, like the mounted
   // Trade tab, so opening the drawer destination does not mount a FlatList in
   // the tap turn. Network/live work below must still remain focus-gated.
@@ -413,16 +449,19 @@ test('settings, trade, and history screens pause work when another screen is foc
   assert.match(tradeSource, /const TRADE_POSITION_RENDER_BATCH_SIZE = 5/);
   assert.match(tradeSource, /const TRADE_SCREEN_FETCH_DELAY_MS = 0/);
   assert.match(tradeSource, /const TRADE_SCREEN_REFRESH_INTERVAL_MS = 3000/);
+
   // The native fast-tab layer is revealed before React Navigation focus. The
   // complete structural body must therefore already exist in the retained tab.
   assert.doesNotMatch(tradeSource, /TRADE_BODY_PREWARM_DELAY_MS|routeBodyReady|showTradeBody|useDeferredRouteContentReady/);
   assert.match(tradeSource, /<AppHeader title=\{t\('Trade'\)\} noBorder \/>[\s\S]*<TradeSummaryHeader[\s\S]*<FlatList/);
   assert.match(tradeSource, /const \[firstPaintReady, setFirstPaintReady\] = useState\(false\)/);
   assert.doesNotMatch(tradeSource, /sidebarOpen = useUIState/);
+
   // Live quote subscriptions activate immediately on the focused Trade tab;
   // the heavier backend ledger refresh still waits until after first paint.
   assert.match(tradeSource, /const tradeLiveActive = isLiveScreenFocused/);
   assert.match(tradeSource, /const tradeFetchActive = useDeferredActiveFlag\(isScreenFocused && firstPaintReady, TRADE_SCREEN_FETCH_DELAY_MS\)/);
+
   // A retained hidden Trade tab must not follow feed-health or price/P&L tick
   // mutations. Structural ledger changes do update it so first reveal is ready.
   assert.match(tradeSource, /const retainedFeedHealthRef = useRef\(getFeedHealthRenderSnapshot\(\)\)/);
@@ -467,6 +506,7 @@ test('settings, trade, and history screens pause work when another screen is foc
   assert.match(tradeSummarySource, /active: boolean/);
   assert.doesNotMatch(tradeSummarySource, /liveQuotePositions\?: PositionItem\[\]/);
   assert.match(tradeSummarySource, /positions\.map\(\(position\) => position\.symbol\)/);
+
   // Rows and summary subscribe directly to the per-symbol websocket listener so
   // TradeScreen itself does not re-render the FlatList on every quote tick.
   // The quote stream stays gated by `active`; the commit interval is a
@@ -498,6 +538,7 @@ test('settings, trade, and history screens pause work when another screen is foc
   assert.match(calendarSource, /const routeBodyReady = useRetainedRouteContentReady\(\s*isScreenFocused, ECON_CALENDAR_BODY_PREWARM_DELAY_MS,\s*\)/);
   assert.doesNotMatch(calendarSource, /const focusedBodyReady = isScreenFocused && routeBodyReady;/);
   assert.match(calendarSource, /\{routeBodyReady \? <>/);
+
   // One bounded idle prewarm is the only work the hidden calendar shell may do:
   // it fills the event cache once, well after boot, so the FIRST sidebar visit
   // reveals real rows (MT5 parity) instead of fetching on focus.

@@ -17,6 +17,7 @@ export function FilterPill({
 }) {
   const T = useTheme();
   const styles = useMemo(() => makeBrokersStyles(T), [T]);
+
   return (
     <Pressable
       style={({ pressed }) => [
@@ -40,6 +41,7 @@ export function MetaBadge({
 }) {
   const T = useTheme();
   const styles = useMemo(() => makeBrokersStyles(T), [T]);
+
   return (
     <View style={styles.metaBadge}>
       <Ionicons name={icon} size={11} color='#7e97bc' />
@@ -86,6 +88,7 @@ export function BrokerLogo({
 export function DetailStat({ label, value }: { label: string; value: string }) {
   const T = useTheme();
   const styles = useMemo(() => makeBrokersStyles(T), [T]);
+
   return (
     <View style={styles.detailStat}>
       <Text style={styles.detailLabel}>{label}</Text>

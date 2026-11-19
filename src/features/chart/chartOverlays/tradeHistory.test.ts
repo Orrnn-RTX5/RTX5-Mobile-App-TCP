@@ -142,6 +142,7 @@ test('atomic buy deal uses exact prices, execution-side arrows, and opening-side
       size: 2,
     },
   ]);
+
   // One thin connector from entry to exit, in the buy color (the side that opened the trade).
   assert.deepEqual(result.tradeHistorySegments, [{
     id: 'trade-history-segment-deal-11-deal-12',
@@ -165,6 +166,7 @@ test('an entry arrow appears before close, then remains while close arrow and co
     time: BASE + 5,
     price: 1.1042,
   });
+
   // Open only: one sell-colored down arrow above the price, no connector.
   const opened = build({ deals: [openingDeal] });
 
@@ -200,6 +202,7 @@ test('an entry arrow appears before close, then remains while close arrow and co
     opened.markers[0],
     'closing must keep the exact opening arrow instead of replacing or moving it',
   );
+
   assert.equal(closed.markers.length, 2);
   assert.equal(closed.markers.find((marker) => marker.id.endsWith('14'))?.price, 1.1028);
   assert.equal(closed.tradeHistorySegments.length, 1);
@@ -214,6 +217,7 @@ test('still-open and completed trades map correctly on every supported timeframe
     const bucketStart = getBucketStart(BASE + index * 12_345, timeframe);
     assert.notEqual(bucketStart, null, timeframe);
     const nextBucketStart = getExpectedNextCandleTime(bucketStart!, timeframe);
+
     // A buy deal just after the first candle opens and a sell deal just after the next one opens.
     const openExecution = deal({
       ticket: 100 + index * 2,
@@ -221,6 +225,7 @@ test('still-open and completed trades map correctly on every supported timeframe
       time: bucketStart! + 5,
       price: 1.1 + index / 10_000,
     });
+
     const closeExecution = deal({
       ticket: 101 + index * 2,
       position_ticket: 700 + index,
@@ -229,6 +234,7 @@ test('still-open and completed trades map correctly on every supported timeframe
       time: nextBucketStart + 5,
       price: 1.2 + index / 10_000,
     });
+
     const timeframeInput = {
       chartTimeframe: timeframe,
       candles: [candle(bucketStart!), candle(nextBucketStart)],
@@ -248,6 +254,7 @@ test('still-open and completed trades map correctly on every supported timeframe
       nextBucketStart,
       `${timeframe} close candle`,
     );
+
     assert.equal(closed.tradeHistorySegments.length, 1, `${timeframe} connector`);
   });
 });
@@ -310,6 +317,7 @@ test('retained opening stays visible and connects when only the close deal has a
     openPrice: 1.108,
     openTime: new Date((BASE + 5) * 1_000).toISOString(),
   } as const;
+
   const whileOpen = build({ openPositions: [retainedOpening] });
   const afterClose = build({
     openPositions: [retainedOpening],
@@ -331,6 +339,7 @@ test('retained opening stays visible and connects when only the close deal has a
     openingMarker,
     'the original entry arrow must survive the live-position to history handoff',
   );
+
   assert.equal(afterClose.markers.length, 2);
   assert.equal(afterClose.tradeHistorySegments.length, 1);
   assert.equal(afterClose.tradeHistorySegments[0].fromPrice, 1.108);
@@ -453,6 +462,7 @@ test('still-open arrows are symbol-scoped without a forex-only instrument list',
         symbol: brokerSymbol,
       })],
     });
+
     assert.equal(result.markers.length, 1, brokerSymbol);
     assert.equal(result.tradeHistorySegments.length, 0, brokerSymbol);
   });
@@ -489,6 +499,7 @@ test('no-ticket partial exits consume same-symbol opening lots in deterministic 
   const reversed = build({ deals: [...inputDeals].reverse() });
 
   assert.deepEqual(reversed, forward);
+
   // Four arrows (one per deal) and three connectors: the first exit closes 0.4 of the first buy
   // and 0.1 of the second; the second exit closes the rest of the second buy.
   assert.equal(forward.markers.length, 4, 'each execution gets one marker despite split matching');
@@ -583,6 +594,7 @@ test('closed fallback completes a position when the atomic deal feed has only a 
     result.tradeHistorySegments.map((segment) => segment.toPrice),
     [1.2, 1.3],
   );
+
   assert.equal(result.markers.filter((marker) => marker.id.includes('open')).length, 1);
   assert.equal(result.markers.filter((marker) => marker.id.includes('close')).length, 2);
 });
@@ -645,6 +657,7 @@ test('closed positions provide exact fallback arrows and one opening arrow for p
   assert.equal(result.markers.filter((marker) => marker.id.includes('closed-close')).length, 2);
   assert.equal(result.tradeHistorySegments.length, 2);
   assert.ok(result.tradeHistorySegments.every((segment) => segment.color === SELL_COLOR));
+
   // The sell entry arrow points down, sits above the price, at the exact entry price.
   const opening = result.markers.find((marker) => marker.id.includes('closed-open'));
   assert.equal(opening?.shape, 'arrowDown');
@@ -655,6 +668,7 @@ test('closed positions provide exact fallback arrows and one opening arrow for p
 // Servers send times in different units. All four units must land on the right candle.
 test('seconds, milliseconds, microseconds, and nanoseconds normalize to loaded candle seconds', () => {
   const multipliers = [1, 1_000, 1_000_000, 1_000_000_000];
+
   // Each unit gets its own candle and a closed trade inside it.
   multipliers.forEach((multiplier, index) => {
     const offset = index * 60;
@@ -666,6 +680,7 @@ test('seconds, milliseconds, microseconds, and nanoseconds normalize to loaded c
         time_close: (BASE + offset + 45) * multiplier,
       })],
     });
+
     assert.equal(result.markers.length, 2, `timestamp multiplier ${multiplier}`);
     assert.equal(result.tradeHistorySegments[0]?.fromTime, BASE + offset);
     assert.equal(result.tradeHistorySegments[0]?.toTime, BASE + offset);
@@ -679,12 +694,14 @@ test('events align only to a loaded containing candle and never to a later candl
     candles: [candle(BASE + 5)],
     closedPositions: [closedPosition({ time_create: BASE + 20, time_close: BASE + 40 })],
   });
+
   assert.equal(contained.tradeHistorySegments[0]?.fromTime, BASE + 5);
 
   const futureOnly = build({
     candles: [candle(BASE + 5)],
     closedPositions: [closedPosition({ time_create: BASE + 1, time_close: BASE + 2 })],
   });
+
   assert.deepEqual(futureOnly, { markers: [], tradeHistorySegments: [] });
 });
 
@@ -698,6 +715,7 @@ test('shifted broker candles contain executions across canonical M1 and D1 bound
       time_close: BASE + 62,
     })],
   });
+
   assert.equal(shiftedM1.tradeHistorySegments[0]?.fromTime, BASE + 5);
   assert.equal(shiftedM1.tradeHistorySegments[0]?.toTime, BASE + 5);
 
@@ -711,6 +729,7 @@ test('shifted broker candles contain executions across canonical M1 and D1 bound
       time_close: BASE + day + 4 * 60 * 60,
     })],
   });
+
   assert.equal(shiftedD1.tradeHistorySegments[0]?.fromTime, BASE + 5 * 60 * 60);
   assert.equal(shiftedD1.tradeHistorySegments[0]?.toTime, BASE + 5 * 60 * 60);
 });
@@ -731,6 +750,7 @@ test('monthly tail candle uses its real calendar boundary and preserves broker o
       time_close: Date.UTC(2026, 0, 31, 13) / 1_000,
     })],
   });
+
   assert.equal(january31.markers.length, 2);
   assert.equal(january31.tradeHistorySegments[0]?.fromTime, januaryStart);
 
@@ -744,6 +764,7 @@ test('monthly tail candle uses its real calendar boundary and preserves broker o
       time_close: marchStart + 13 * 60 * 60,
     })],
   });
+
   assert.deepEqual(afterFebruary, { markers: [], tradeHistorySegments: [] });
 
   // The broker's January candle starts 5 hours late. A trade 4 hours after the standard start of
@@ -759,10 +780,12 @@ test('monthly tail candle uses its real calendar boundary and preserves broker o
       time_close: februaryStart + fourHourBrokerOffset + 30 * 60,
     })],
   });
+
   assert.equal(
     shiftedJanuary.tradeHistorySegments[0]?.fromTime,
     januaryStart + fiveHourBrokerShift,
   );
+
   assert.equal(
     shiftedJanuary.tradeHistorySegments[0]?.toTime,
     januaryStart + fiveHourBrokerShift,
@@ -865,6 +888,7 @@ test('history is bounded by loaded candles but is not truncated to the legacy ei
     time_create: BASE + 1,
     time_close: BASE + 61,
   }));
+
   const result = build({ closedPositions: rows });
 
   assert.equal(result.markers.length, 24);
@@ -882,6 +906,7 @@ test('duplicate atomic records do not duplicate markers or segments', () => {
     time: BASE + 65,
     price: 1.2,
   });
+
   const result = build({ deals: [opening, closing, opening, closing] });
 
   assert.equal(result.markers.length, 2);
@@ -901,6 +926,7 @@ test('freshly closed trade on the live tail stays visible before next candle ope
     openPrice: 1.101,
     openTime: new Date((BASE + 65) * 1_000).toISOString(),
   };
+
   const optimisticClosed = closedPosition({
     ticket: 1501,
     symbol: 'EURUSD',
@@ -909,6 +935,7 @@ test('freshly closed trade on the live tail stays visible before next candle ope
     price_open: 1.101,
     price_close: 1.104,
     time_create: BASE + 65,
+
     // Slightly past the end of the latest loaded M1 candle (BASE + 120..180)
     // before the next live tick opens the BASE + 180 bar.
     time_close: BASE + 185,
@@ -920,6 +947,7 @@ test('freshly closed trade on the live tail stays visible before next candle ope
     openPositions: [retainedOpening],
     closedPositions: [optimisticClosed],
   });
+
   assert.equal(beforeDealsArrive.markers.length, 2);
   assert.equal(beforeDealsArrive.tradeHistorySegments.length, 1);
   assert.equal(beforeDealsArrive.tradeHistorySegments[0]?.fromTime, BASE + 60);
@@ -954,6 +982,7 @@ test('freshly closed trade on the live tail stays visible before next candle ope
     ],
     closedPositions: [optimisticClosed],
   });
+
   assert.equal(afterV3DealsArrive.markers.length, 2);
   assert.equal(afterV3DealsArrive.tradeHistorySegments.length, 1);
   assert.equal(afterV3DealsArrive.tradeHistorySegments[0]?.toPrice, 1.1042);

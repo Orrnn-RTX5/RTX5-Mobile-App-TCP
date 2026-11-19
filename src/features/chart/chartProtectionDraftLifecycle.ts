@@ -80,10 +80,12 @@ export function hasChartProtectionDraftReconciled({
   if (terminalTicketObserved) {
     return true;
   }
+
   // The position is not in the list yet: keep the draft.
   if (!currentPosition) {
     return false;
   }
+
   // Done when there was no earlier snapshot to compare with, or the position has changed since the
   // order was sent.
   return (
@@ -96,6 +98,7 @@ export function hasChartProtectionDraftReconciled({
 type ChartProtectionDraftExecutionListener = (
   event: ChartProtectionDraftExecutionEvent,
 ) => void;
+
 type ChartProtectionDraftSubmissionListener = (draftId: string) => void;
 
 // Listeners of each channel, the drafts being sent right now, and a counter for new draft ids.
@@ -121,7 +124,9 @@ export function tryBeginChartProtectionDraftSubmission(draftId: string): boolean
   if (!normalizedDraftId || activeSubmissionDraftIds.has(normalizedDraftId)) {
     return false;
   }
+
   activeSubmissionDraftIds.add(normalizedDraftId);
+
   return true;
 }
 
@@ -145,6 +150,7 @@ export function publishChartProtectionDraftExecution(
   if (!draftId) {
     return;
   }
+
   // Clean the event: trimmed id, a strict true/false for the confirmation, and the ticket only
   // when it is not empty. The event is frozen so listeners cannot change it.
   const ticket = event.ticket?.trim();
@@ -153,6 +159,7 @@ export function publishChartProtectionDraftExecution(
     executionConfirmed: event.executionConfirmed === true,
     ...(ticket ? { ticket } : {}),
   });
+
   executionListeners.forEach((listener) => listener(normalizedEvent));
 }
 
@@ -163,6 +170,7 @@ export function subscribeChartProtectionDraftExecution(
   listener: ChartProtectionDraftExecutionListener,
 ): () => void {
   executionListeners.add(listener);
+
   return () => {
     executionListeners.delete(listener);
   };
@@ -177,6 +185,7 @@ export function publishChartProtectionDraftSubmission(draftId: string): void {
   if (!normalizedDraftId) {
     return;
   }
+
   submissionListeners.forEach((listener) => listener(normalizedDraftId));
 }
 
@@ -187,6 +196,7 @@ export function subscribeChartProtectionDraftSubmission(
   listener: ChartProtectionDraftSubmissionListener,
 ): () => void {
   submissionListeners.add(listener);
+
   return () => {
     submissionListeners.delete(listener);
   };

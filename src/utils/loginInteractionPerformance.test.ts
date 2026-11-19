@@ -24,10 +24,13 @@
 
 // Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Import readFileSync to inspect source code files on disk.
 import { readFileSync } from 'node:fs';
+
 // Import resolve to construct absolute file paths from the project root.
 import { resolve } from 'node:path';
+
 // Import the built-in Node test runner function.
 import test from 'node:test';
 
@@ -63,10 +66,12 @@ test('login submit uses the shared stable fast press path', () => {
     source,
     /const isLoginSubmitDisabled = isLoading\s*\|\|\s*Boolean\(brokerSelectionError\)\s*\|\|\s*!isSelectedBrokerHealthVerified;/,
   );
+
   assert.doesNotMatch(
     source,
     /const isLoginSubmitDisabled = isLoading[\s\S]{0,120}isBrokerHealthChecking/,
   );
+
   assert.match(source, /disabled=\{isLoginSubmitDisabled\}/);
   assert.match(source, /hitSlop=\{LOGIN_BUTTON_HIT_SLOP\}/);
   assert.match(source, /pressRetentionOffset=\{LOGIN_BUTTON_PRESS_RETENTION_OFFSET\}/);
@@ -90,10 +95,12 @@ test('login screen pre-warms health from only the selected broker server URL', (
     source,
     /const serverUrl = normalizeBrokerServerUrl\(selectedBrokerOption\?\.serverUrl \|\| ''\);[\s\S]*warmedBrokerServerUrlRef\.current = serverUrl;[\s\S]*void probeBrokerHealth\(serverUrl\)/,
   );
+
   assert.match(
     source,
     /warmedBrokerServerUrlRef\.current = option\.serverUrl;\s*void probeBrokerHealth\(option\.serverUrl\);/,
   );
+
   assert.doesNotMatch(source, /probeBrokerHealth\(option\.endpoints\.feedStatusUrl\)/);
   assert.match(source, /const exactServerUrl = normalizeBrokerServerUrl\(broker\.server_url\)/);
   assert.match(source, /!isBrokerServerUrlForApiBase\(exactServerUrl, resolution\.endpoints\.apiBase\)/);
@@ -110,19 +117,23 @@ test('login submit requires health success for the exact selected broker server 
     source,
     /await checkBrokerServerHealth\(normalizedServerUrl\);[\s\S]*healthVerifiedBrokerServerUrlRef\.current = normalizedServerUrl;[\s\S]*setHealthVerifiedBrokerServerUrl\(normalizedServerUrl\)/,
   );
+
   assert.match(
     source,
     /const clearBrokerHealthVerification = useCallback\(\(\) => \{[\s\S]*healthVerifiedBrokerServerUrlRef\.current = '';[\s\S]*setHealthVerifiedBrokerServerUrl\(''\)/,
   );
+
   assert.match(
     source,
     /const selectBrokerOption = useCallback\(\(option: LoginBrokerOption\) => \{[\s\S]*clearBrokerHealthVerification\(\);[\s\S]*void probeBrokerHealth\(option\.serverUrl\)/,
   );
+
   assert.match(source, /setBrokerHealthWarning\(t\('Selected broker is unavailable'\)\)/);
   assert.match(
     source,
     /const isSelectedBrokerHealthVerified = Boolean\([\s\S]*healthVerifiedBrokerServerUrl === exactSelectedBrokerServerUrl/,
   );
+
   assert.match(
     source,
     /if \(healthVerifiedBrokerServerUrlRef\.current !== normalizedServerUrl\) \{[\s\S]*const unavailableMessage = t\('Selected broker is unavailable'\);[\s\S]*return;[\s\S]*if \(!normalizedAccountId \|\| !currentPassword\)/,
@@ -140,6 +151,7 @@ test('a healthy broker is never reported unavailable just because health is not 
     pressable,
     /const handleTouchStart = useCallback\([\s\S]*if \(disabledRef\.current\) \{[\s\S]*return;\s*\}[\s\S]*if \(activateOnTouchStart && onPress && !pressAlreadyHandled\) \{/,
   );
+
   assert.match(pressable, /disabledRef\.current = disabled;/);
 
   // Submit joins (or runs) the probe for the exact host before failing closed.
@@ -147,6 +159,7 @@ test('a healthy broker is never reported unavailable just because health is not 
     source,
     /if \(healthVerifiedBrokerServerUrlRef\.current !== normalizedServerUrl\) \{[\s\S]*await probeBrokerHealth\(normalizedServerUrl\);[\s\S]*\}\s*if \(healthVerifiedBrokerServerUrlRef\.current !== normalizedServerUrl\) \{\s*const unavailableMessage = t\('Selected broker is unavailable'\);/,
   );
+
   assert.match(source, /inFlight\.url === normalizedServerUrl[\s\S]*return inFlight\.promise;/);
 
   // A failed probe re-checks the same selected host with backoff.
@@ -155,6 +168,7 @@ test('a healthy broker is never reported unavailable just because health is not 
     source,
     /setBrokerHealthWarning\(t\('Selected broker is unavailable'\)\);\s*scheduleBrokerHealthReprobe\(normalizedServerUrl\);/,
   );
+
   assert.match(source, /selectedBrokerServerUrlRef\.current !== serverUrl/);
 
   // Pre-warm only clears a verification that belongs to a different host, and
@@ -163,6 +177,7 @@ test('a healthy broker is never reported unavailable just because health is not 
     source,
     /healthVerifiedBrokerServerUrlRef\.current\s*&& healthVerifiedBrokerServerUrlRef\.current !== serverUrl\s*\) \{\s*clearBrokerHealthVerification\(\);/,
   );
+
   assert.match(
     source,
     /if \(normalizeBrokerKey\(value\) === normalizeBrokerKey\(brokerIdValueRef\.current \?\? brokerId\)\) \{[\s\S]*return;\s*\}/,
@@ -190,6 +205,7 @@ test('login broker id can be selected from the broker directory dropdown', () =>
 
   assert.match(source, /from '\.\.\/src\/features\/settings\/loginBrokerPicker'/);
   assert.match(source, /import \{ useBrokerServers \} from '\.\.\/src\/query\/broker'/);
+
   // Open state must not live in the login screen's own state: toggling it
   // re-rendered the whole form inside the touch event (267ms first frame).
   assert.match(source, /const \[brokerPickerStore\] = useState\(createLoginBrokerPickerStore\)/);
@@ -228,15 +244,18 @@ test('login broker id can be selected from the broker directory dropdown', () =>
     source,
     /<View style=\{styles\.fieldValueColumn\}>[\s\S]*?<View style=\{styles\.brokerHealthStatusSlot\}>[\s\S]*?isBrokerHealthChecking[\s\S]*?brokerHealthWarning[\s\S]*?<\/View>\s*<\/View>\s*<LoginBrokerPickerExpandedState store=\{brokerPickerStore\}>\s*\{\(brokerPickerExpanded\) => \(\s*<Pressable/,
   );
+
   assert.match(source, /searchPlaceholder="Search brokers\.\.\."/);
   assert.match(
     source,
     /<LoginBrokerPickerSheet[\s\S]*store=\{brokerPickerStore\}[\s\S]*actions=\{brokerPickerActions\}[\s\S]*searchable=\{brokerOptions\.length > 0\}[\s\S]*detent="large"[\s\S]*instantOpen[\s\S]*entryMotion="instant"[\s\S]*immediateHostHideOnClose[\s\S]*runActionAfterClose=\{false\}/,
   );
+
   assert.match(
     source,
     /brokerInputRow:\s*\{[\s\S]*minHeight: Math\.max\(80, Math\.ceil\(80 \* fontScale\)\),[\s\S]*paddingVertical: 12,/,
   );
+
   assert.match(source, /inputRow:\s*\{\s*width: '100%',[\s\S]*minHeight: 58,/);
   assert.match(source, /brokerHealthStatusSlot:\s*\{[\s\S]*minHeight: 0,/);
   assert.match(source, /inputLeadingIcon:\s*\{[\s\S]*width: 32,[\s\S]*textAlign: 'center',[\s\S]*marginRight: 10,/);
@@ -249,28 +268,33 @@ test('logged-out demo broker is only an initial default and cannot overwrite a u
   const defaultEffectStart = source.indexOf(
     'hasResolvedLoggedOutBrokerDefaultRef.current ||',
   );
+
   const defaultEffectEnd = source.indexOf(
     'const selectedBrokerServerUrl',
     defaultEffectStart,
   );
+
   const defaultEffectSource = source.slice(defaultEffectStart, defaultEffectEnd);
 
   assert.match(
     source,
     /const hasResolvedLoggedOutBrokerDefaultRef = useRef\(false\)/,
   );
+
   assert.notEqual(defaultEffectStart, -1);
   assert.notEqual(defaultEffectEnd, -1);
   assert.match(
     defaultEffectSource,
     /hasResolvedLoggedOutBrokerDefaultRef\.current = true;[\s\S]*selectBrokerOption\(publicDemoOption\)/,
   );
+
   assert.match(defaultEffectSource, /option\.brokerId === ORRNN_PUBLIC_DEMO_LOGIN_BROKER_ID/);
   assert.match(defaultEffectSource, /option\.serverUrl === ORRNN_DEMO_PUBLIC_GATEWAY_BASE_URL/);
   assert.match(
     source,
     /const selectBrokerOptionFromPicker = useCallback\(\(option: LoginBrokerOption\) => \{\s*hasResolvedLoggedOutBrokerDefaultRef\.current = true;\s*selectBrokerOption\(option\);/,
   );
+
   assert.match(source, /onPress: \(\) => selectBrokerOptionFromPicker\(option\)/);
   assert.match(
     source,
@@ -286,6 +310,7 @@ test('login validation snapshots the latest committed native field values', () =
     'const isOrrnnDemoLogin = normalizedBrokerId === ORRNN_DEMO_PUBLIC_BROKER_ID;',
     normalizedAccountIdIndex,
   );
+
   const loginRequestIndex = source.indexOf('const loginRequestPromise = loginAPI(', demoLoginValidationIndex);
   const loadingIndex = source.indexOf('setIsLoading(true);', loginRequestIndex);
   const awaitLoginIndex = source.indexOf('const response: any = await loginRequestPromise;', loadingIndex);
@@ -309,16 +334,19 @@ test('login validation snapshots the latest committed native field values', () =
       && loadingIndex < awaitLoginIndex,
     'latest snapshotted account ID must be validated before the request, which starts before loading-state work',
   );
+
   const demoLoginRequestSource = source.slice(demoLoginValidationIndex, loadingIndex);
   assert.match(demoLoginRequestSource, /const numericDemoLogin = isOrrnnDemoLogin \? Number\(normalizedAccountId\) : null/);
   assert.match(
     demoLoginRequestSource,
     /if \(\s*isOrrnnDemoLogin &&\s*\(!Number\.isSafeInteger\(numericDemoLogin\) \|\| Number\(numericDemoLogin\) <= 0\)\s*\) \{[\s\S]*return;/,
   );
+
   assert.match(
     demoLoginRequestSource,
     /const loginRequestPromise = loginAPI\(\s*isOrrnnDemoLogin\s*\? \{[\s\S]*?login: Number\(numericDemoLogin\),[\s\S]*?password: currentPassword,[\s\S]*?broker_id: ORRNN_DEMO_PUBLIC_BROKER_ID,[\s\S]*?\}\s*: \{[\s\S]*?username: normalizedAccountId,[\s\S]*?password: currentPassword,[\s\S]*?broker_id: selectedEndpoints\.brokerId,[\s\S]*?\},\s*\{ serverUrl: normalizedServerUrl, signal: loginAbortController\.signal \},\s*\);/,
   );
+
   assert.match(source, /const brokerIdValueRef = useRef<string \| null>\(null\)/);
   assert.match(source, /const brokerServerUrlValueRef = useRef<string \| null>\(null\)/);
   assert.match(source, /const brokerLogoUrlValueRef = useRef<string \| null>\(null\)/);
@@ -391,9 +419,11 @@ test('login atomically commits the validated secure session before navigation', 
     tradeRouterReplaceIndex,
     quotesRouterReplaceIndex,
   ];
+
   const firstSuccessNavigationIndex = Math.min(...successNavigationIndices);
   const lastSuccessNavigationIndex = Math.max(...successNavigationIndices);
   const postLoginWorkIndex = source.indexOf('schedulePostLoginWork(() => {', lastSuccessNavigationIndex);
+
   // Contract v3: /broker/config server_name + /account/{login} name are
   // applied by the post-login profile enrichment.
   const brokerConfigRefreshIndex = source.indexOf('void enrichSignedInAccountProfile({', postLoginWorkIndex);
@@ -405,6 +435,7 @@ test('login atomically commits the validated secure session before navigation', 
   for (const navigationIndex of successNavigationIndices) {
     assert.notEqual(navigationIndex, -1);
   }
+
   assert.notEqual(postLoginWorkIndex, -1);
   assert.notEqual(brokerConfigRefreshIndex, -1);
   assert.notEqual(handleLoginEndIndex, -1);
@@ -415,6 +446,7 @@ test('login atomically commits the validated secure session before navigation', 
     /checkBrokerServerHealth/,
     'login should not run a serial health probe after the user presses submit',
   );
+
   assert.match(loginCriticalPath, /if \(!isSameBrokerId\(responseBrokerId, selectedEndpoints\.brokerId\)\)/);
   assert.match(loginCriticalPath, /await commitBrokerSession\(\{/);
   assert.match(loginCriticalPath, /brokerId: selectedEndpoints\.brokerId/);
@@ -432,24 +464,29 @@ test('login atomically commits the validated secure session before navigation', 
     1,
     'login must use one atomic broker-session commit',
   );
+
   assert.ok(
     brokerConfigRefreshIndex > loginRequestIndex,
     'broker config refresh should run after auth has already completed',
   );
+
   assert.ok(
     sessionCommitIndex > loginRequestIndex
       && pendingTradeIntentIndex > sessionCommitIndex
       && successNavigationIndices.every((navigationIndex) => navigationIndex > pendingTradeIntentIndex),
     'login must finish its atomic secure session commit before consuming and routing a pending trade intent',
   );
+
   assert.ok(
     postLoginWorkIndex > lastSuccessNavigationIndex,
     'non-critical login bookkeeping should be scheduled after navigation starts',
   );
+
   assert.ok(
     brokerConfigRefreshIndex > postLoginWorkIndex,
     'broker config refresh should stay in the post-navigation work queue',
   );
+
   assert.doesNotMatch(source, /await getBrokerConfig/);
   assert.doesNotMatch(source, /brokerConfig\s*=\s*await getBrokerConfig/);
   assert.doesNotMatch(source, /Login successful/);
@@ -457,13 +494,16 @@ test('login atomically commits the validated secure session before navigation', 
     source,
     /setTimeout\(\s*\(\)\s*=>\s*\{[\s\S]*router\.replace\('\/\(tabs\)\/quotes'\)[\s\S]*\},\s*1200\s*\)/,
   );
+
   assert.match(source, /const schedulePostLoginWork = \(task: \(\) => void\) => \{[\s\S]*requestAnimationFrame/);
   assert.match(
     source.slice(sessionCommitIndex, postLoginWorkIndex),
     /await commitBrokerSession\(\{[\s\S]*\}, commitAuthorization\);[\s\S]*const pendingTradeIntent = consumePendingTradeAuthIntent\(\);[\s\S]*pathname: '\/trade\/order-ticket'[\s\S]*router\.replace\('\/\(tabs\)\/trade'\);[\s\S]*router\.replace\('\/\(tabs\)\/quotes'\);[\s\S]*didStartSuccessNavigation = true;/,
   );
+
   assert.match(source, /authorizeBrokerSessionCommit\(\)[\s\S]*signal: loginAbortController\.signal/);
   assert.match(source, /bootstrapApp\(\{[\s\S]*expectedProvenance: committedProvenance/);
+
   // Contract v3: server_name/name arrive through the post-login enrichment;
   // the broker config cache root is invalidated instead of hand-seeded.
   assert.match(source, /void enrichSignedInAccountProfile\(\{[\s\S]*provenance: committedProvenance/);
@@ -503,6 +543,7 @@ test('broker detail login atomically commits the selected directory session befo
     sessionCommitIndex > loginRequestIndex && routerReplaceIndex > sessionCommitIndex,
     'broker detail must finish the atomic secure session commit before navigation',
   );
+
   assert.ok(postLoginWorkIndex > routerReplaceIndex, 'optional bookkeeping stays after navigation');
   assert.match(source, /await commitBrokerSession\(\{[\s\S]*\}, commitAuthorization\);[\s\S]*router\.replace\('\/\(tabs\)\/quotes'\);\s*didStartSuccessNavigation = true;\s*scheduleBrokerDetailPostLoginWork\(\(\) => \{/);
   assert.match(source, /authorizeBrokerSessionCommit\(\)[\s\S]*signal: loginAbortController\.signal/);
@@ -524,6 +565,7 @@ test('broker detail preserves only the exact selected broker ID and server URL',
   assert.match(source, /const isExactBrokerServerSelection = \(/);
   assert.match(source, /leftBrokerId === rightBrokerId[\s\S]*leftServerUrl === rightServerUrl/);
   assert.match(source, /serverOptions\.find\(\(option\) => \([\s\S]*isExactBrokerServerSelection\(option, initialServerOption\)[\s\S]*\)\) \?\? initialServerOption/);
+
   // The Server dropdown lists the FULL validated directory (broker switcher),
   // launch broker first; every option's endpoints come from
   // buildServerOptionFromBrokerServer, never from route params.
@@ -531,10 +573,12 @@ test('broker detail preserves only the exact selected broker ID and server URL',
     source,
     /\.map\(buildServerOptionFromBrokerServer\)[\s\S]*isExactBrokerServerSelection\(b, initialServerOption\)[\s\S]*isExactBrokerServerSelection\(a, initialServerOption\)/,
   );
+
   assert.match(
     source,
     /const hasInitialOption = out\.some\(\(option\) => \([\s\S]*isExactBrokerServerSelection\(option, initialServerOption\)[\s\S]*if \(!hasInitialOption && \(initialServerOption\.label \|\| initialServerOption\.brokerId\)\)/,
   );
+
   assert.doesNotMatch(source, /serverOptions\[0\] \?\? initialServerOption/);
   assert.match(reconcileSource, /option\.endpoints !== null[\s\S]*isExactBrokerServerSelection\(option, current\)/);
   assert.doesNotMatch(reconcileSource, /option\.brokerId\.trim\(\)\.toLowerCase\(\) === current\.brokerId\.trim\(\)\.toLowerCase\(\)/);

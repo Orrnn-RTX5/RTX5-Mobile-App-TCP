@@ -20,8 +20,10 @@ import type { PersistedChartDrawing } from '../drawingPersistence';
 
 // Longest allowed drawing name.
 const MAX_DRAWING_LABEL_LENGTH = 64;
+
 // Drawing kinds that mark one price and can therefore become a price alert.
 type PriceAlertDrawingKind = 'horizontalLine' | 'horizontalRay' | 'textLevel';
+
 type PriceAlertDrawing = PersistedChartDrawing & { kind: PriceAlertDrawingKind };
 
 const PRICE_ALERT_DRAWING_KINDS = new Set<PriceAlertDrawingKind>([
@@ -114,6 +116,7 @@ export function getDrawingObjectPriceAlertDraft(
   // Use the drawing's own symbol, or the chart's symbol when the drawing has none.
   const symbol = normalizeAlertSymbol(drawing.symbol || chartSymbol);
   const price = drawing.points[0]?.price;
+
   // No symbol or no usable price: no alert.
   if (!symbol || typeof price !== 'number' || !Number.isFinite(price) || price <= 0) {
     return null;
@@ -229,12 +232,14 @@ export function cloneDrawingObjectRecord(
   now = Date.now(),
 ) {
   const sourceIndex = drawings.findIndex((drawing) => drawing.id === drawingId);
+
   // The drawing was not found: return an unchanged copy of the list.
   if (sourceIndex < 0) {
     return [...drawings];
   }
 
   const source = drawings[sourceIndex];
+
   // Deep copy so the copy shares no data with the original.
   const clone = cloneSerializable(source);
   clone.id = getUniqueCloneId(source, drawings, now);

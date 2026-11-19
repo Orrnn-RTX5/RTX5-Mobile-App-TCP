@@ -39,8 +39,10 @@ const asRecord = (value: unknown): Record<string, unknown> | null =>
   // It must exist, be an object, and NOT be a list (in JavaScript a list also
   // counts as an object, so that case is ruled out on purpose).
   value && typeof value === 'object' && !Array.isArray(value)
+
     // Yes: give it back so its fields can be read by name.
     ? (value as Record<string, unknown>)
+
     // No: give back null.
     : null;
 
@@ -99,6 +101,7 @@ const collectSymbolLists = (value: unknown, lists: unknown[][], visited: Set<unk
   if (Array.isArray(value)) {
     // Remember that this list has been looked at.
     visited.add(value);
+
     // Keep the list - its items may be symbols.
     lists.push(value);
 
@@ -107,21 +110,25 @@ const collectSymbolLists = (value: unknown, lists: unknown[][], visited: Set<unk
     for (const item of value) {
       // Only a plain object can hold a nested list.
       const itemRecord = asRecord(item);
+
       // Plain text, numbers and so on have nothing inside: go to the next item.
       if (!itemRecord) {
         continue;
       }
+
       // Check each well-known field name on the item and walk into what is there.
       for (const key of SYMBOL_LIST_KEYS) {
         collectSymbolLists(itemRecord[key], lists, visited);
       }
     }
+
     // This list is fully handled.
     return;
   }
 
   // CASE 2: the value is not a list. It is only useful if it is a plain object.
   const record = asRecord(value);
+
   // Text, numbers and so on: nothing to search in, stop.
   if (!record) {
     return;
@@ -129,6 +136,7 @@ const collectSymbolLists = (value: unknown, lists: unknown[][], visited: Set<unk
 
   // Remember that this object has been looked at.
   visited.add(value);
+
   // Check each well-known field name on the object and walk into what is there.
   for (const key of SYMBOL_LIST_KEYS) {
     collectSymbolLists(record[key], lists, visited);
@@ -151,6 +159,7 @@ const pickSymbol = (item: unknown): string | null => {
 
   // Otherwise it has to be a plain object to be useful.
   const itemRecord = asRecord(item);
+
   // A number, a list, nothing...: there is no symbol here.
   if (!itemRecord) {
     return null;
@@ -167,6 +176,7 @@ const pickSymbol = (item: unknown): string | null => {
   for (const key of SYMBOL_FIELD_KEYS) {
     // Read the field.
     const value = itemRecord[key];
+
     // The first field that holds text is the symbol name.
     if (typeof value === 'string') {
       return value;
@@ -190,10 +200,13 @@ const pickSymbol = (item: unknown): string | null => {
 export function extractMarketSymbols(payload: unknown): string[] {
   // Basket for every list found inside the reply.
   const lists: unknown[][] = [];
+
   // Fill the basket. The new empty Set is the "already looked at" memory.
   collectSymbolLists(payload, lists, new Set());
+
   // Symbol names already put in the result (used to skip duplicates).
   const seen = new Set<string>();
+
   // The final result, built up below.
   const symbols: string[] = [];
 
@@ -203,6 +216,7 @@ export function extractMarketSymbols(payload: unknown): string[] {
     for (const item of list) {
       // Get the name out of the item (this can be null).
       const rawSymbol = pickSymbol(item);
+
       // Remove spaces at both ends. "?." means: skip this when there is no name.
       const symbol = rawSymbol?.trim();
 
@@ -213,6 +227,7 @@ export function extractMarketSymbols(payload: unknown): string[] {
 
       // Remember the name so that a later copy is skipped.
       seen.add(symbol);
+
       // Add the name to the result.
       symbols.push(symbol);
     }

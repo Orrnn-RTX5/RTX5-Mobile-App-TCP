@@ -7,7 +7,9 @@ import * as pendingRules from '../../domain/pendingOrders';
 import { safeRouterBack } from '../../utils/navigation';
 
 type Element = { type: string; props: Record<string, any>; children: unknown[] };
+
 type Hook = { value?: any; dependencies?: unknown[]; cleanup?: () => void };
+
 const compiled = ts.transpileModule(readFileSync('src/features/trade/PendingOrderScreen.tsx', 'utf8'), {
   compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React },
 }).outputText;
@@ -16,6 +18,7 @@ function descendants(node: unknown): Element[] {
   if (Array.isArray(node)) return node.flatMap(descendants);
   if (!node || typeof node !== 'object') return [];
   const element = node as Element;
+
   return [element, ...(element.children ?? []).flatMap(descendants)];
 }
 
@@ -49,10 +52,12 @@ function mount(options: { canGoBack?: boolean; backThrows?: boolean; platform?: 
       return () => { beforeRemove = undefined; };
     },
   };
+
   const next = () => hooks[cursor++] ?? (hooks[cursor - 1] = {});
   const changed = (hook: Hook, dependencies: unknown[]) => !hook.dependencies
     || dependencies.length !== hook.dependencies.length
     || dependencies.some((value, index) => !Object.is(value, hook.dependencies![index]));
+
   const react = {
     createElement: (type: string, props: object, ...children: unknown[]): Element => ({ type, props: props ?? {}, children }),
     useRef: (initial: unknown) => { const hook = next(); return hook.value ??= { current: initial }; },
@@ -71,6 +76,7 @@ function mount(options: { canGoBack?: boolean; backThrows?: boolean; platform?: 
       if (changed(hook, dependencies)) { hook.cleanup?.(); hook.dependencies = dependencies; hook.cleanup = effect() || undefined; }
     },
   };
+
   const owner = { cacheNamespace: 'account-A', accountLogin: '123' };
   const order = { ticket: 7, accountLogin: 123, symbol: 'EURUSD', type: 'buy_limit', price: 100, priceLimit: 0, sl: options.sl ?? null, tp: options.tp ?? null, volume: 0.01, timeInForce: 'GTC', expiry: null };
   const modules: Record<string, unknown> = {
@@ -109,22 +115,27 @@ function mount(options: { canGoBack?: boolean; backThrows?: boolean; platform?: 
     '../../api/tradingErrors': { classifyTradingError: (error: Error) => ({ message: error.message }) },
     '../../utils/navigation': { safeRouterBack },
   };
+
   const exports: { PendingOrderScreen?: () => Element } = {};
   runInNewContext(compiled, { exports, React: react, require: (name: string) => {
     assert.ok(name in modules, `unexpected dependency ${name}`);
     return modules[name];
   } });
+
   const render = () => {
     let tree: Element;
     let renders = 0;
     do { assert.ok(++renders < 10); dirty = false; cursor = 0; tree = exports.PendingOrderScreen!(); } while (dirty);
+
     return tree!;
   };
+
   const button = (label: string) => {
     const found = descendants(render()).find(node => node.props.accessibilityLabel === label);
     assert.ok(found);
     return found;
   };
+
   return {
     render, navigations, commands, modifications, invalidations: () => invalidations,
     fields: () => { const fields = descendants(render()).find(node => node.type === 'Fields'); assert.ok(fields); return fields.props; },
@@ -176,6 +187,7 @@ test('native Back invalidates pending requests before blur so their completion c
   for (const platform of ['ios', 'android'] as const) for (const action of ['save', 'delete'] as const) {
     const screen = mount({ platform });
     screen[action](); screen.nativeBack();
+
     // Keep isFocused true to reproduce the native-stack removal/blur gap.
     screen.back();
     await screen.complete();
@@ -283,6 +295,7 @@ for (const platform of ['ios', 'android'] as const) {
     assert.equal(screen.modifications[0].body.tp, 110.5);
     await screen.complete();
   });
+
   test(`${platform}: absent protection stays blank and explicitly cleared protection is removed`, async () => {
     const blank = mount({ platform });
     assert.equal(blank.fields().sl, 0); assert.equal(blank.fields().tp, 0);

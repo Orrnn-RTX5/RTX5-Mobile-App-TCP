@@ -6,6 +6,7 @@ import { getPublicBrokerContext, subscribePublicBrokerContext } from '../../stat
 import { deferAuthEntryUntilQuotes, openAuthFlow } from '../trade/authFlowState';
 import { hideRegisterLaunch } from '../settings/registerLaunchController';
 import { hideBrokerDetailLaunch } from '../settings/brokerDetailLaunchController';
+
 export function AuthEntryScreen({ form }: { form: 'login' | 'demo' }) {
   const pathname = usePathname();
   const focused = useIsFocused();
@@ -19,13 +20,16 @@ export function AuthEntryScreen({ form }: { form: 'login' | 'demo' }) {
       // Presenting now races UIKit's removal of this native stack screen and
       // can leave an invisible modal intercepting the hamburger on Quotes.
       deferAuthEntryUntilQuotes(form, pathname);
+
       // Keep one dashboard: replacing this entry would duplicate the tabs
       // already below it and retain a native screen over guest touch surfaces.
       router.dismissTo('/(tabs)/quotes');
       return;
     }
+
     openAuthFlow(undefined, form, pathname);
     router.dismissTo('/(tabs)/quotes');
   }, [context, form, pathname, focused]);
+
   return null;
 }

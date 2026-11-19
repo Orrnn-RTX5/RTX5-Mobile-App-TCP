@@ -27,8 +27,10 @@ type OrderTicketLaunchHostGlobal = typeof globalThis & {
 };
 
 const hostGlobal = globalThis as OrderTicketLaunchHostGlobal;
+
 const orderTicketLaunchVisibility =
   hostGlobal.__rtx5OrderTicketLaunchVisibility ?? makeMutable(0);
+
 hostGlobal.__rtx5OrderTicketLaunchVisibility = orderTicketLaunchVisibility;
 
 function writeOrderTicketLaunchVisibilityNow(visible: boolean) {
@@ -42,6 +44,7 @@ function writeOrderTicketLaunchVisibilityNow(visible: boolean) {
     if (typeof __DEV__ !== 'undefined' && __DEV__) {
       console.log('[OrderTicketLaunch] sync UI write unavailable, using async fallback:', error);
     }
+
     orderTicketLaunchVisibility.value = nextValue;
   }
 }
@@ -56,17 +59,21 @@ export function OrderTicketLaunchHost() {
     orderTicketLaunchController.getSnapshot,
     orderTicketLaunchController.getSnapshot,
   );
+
   const animatedStyle = useAnimatedStyle(() => {
     const visible = orderTicketLaunchVisibility.value === 1;
+
     return {
       elevation: visible ? 38 : 0,
       opacity: visible ? 1 : 0,
       zIndex: visible ? 38 : 0,
     };
   });
+
   const animatedProps = useAnimatedProps<ViewProps>(() => ({
     pointerEvents: orderTicketLaunchVisibility.value === 1 ? 'auto' : 'none',
   }));
+
   const shellActive = snapshot.visible;
 
   const popRouteWhenReady = useCallback((fallbackHref: ReturnType<typeof getOrderTicketOriginHref>) => {
@@ -85,6 +92,7 @@ export function OrderTicketLaunchHost() {
       if (attempt > 4) {
         return;
       }
+
       if (typeof globalThis.requestAnimationFrame === 'function') {
         globalThis.requestAnimationFrame(tryPop);
       } else {
@@ -113,6 +121,7 @@ export function OrderTicketLaunchHost() {
     if (backGuardTimerRef.current) {
       clearTimeout(backGuardTimerRef.current);
     }
+
     backGuardTimerRef.current = setTimeout(() => {
       backInFlightRef.current = false;
       backGuardTimerRef.current = null;
@@ -142,10 +151,12 @@ export function OrderTicketLaunchHost() {
     if (snapshot.revision === 0 || !snapshot.symbol) {
       return;
     }
+
     void preloadDeferredRouteModule(
       ORDER_TICKET_ROUTE_MODULE_CACHE_KEY,
       loadOrderTicketScreenRoute,
     );
+
     prefetchOrderTicketData(resolveTradingLoginString(), snapshot.symbol);
   }, [snapshot.revision, snapshot.symbol]);
 
@@ -160,13 +171,16 @@ export function OrderTicketLaunchHost() {
       if (backInFlightRef.current) {
         return true;
       }
+
       if (!orderTicketLaunchController.isVisible()) {
         return false;
       }
 
       closeLaunch();
+
       return true;
     });
+
     return () => subscription.remove();
   }, [closeLaunch]);
 
@@ -194,9 +208,11 @@ export function OrderTicketLaunchHost() {
 const styles = StyleSheet.create({
   host: {
     ...StyleSheet.absoluteFillObject,
+
     // Above chart trade chrome; below ActionSheet (9999).
     elevation: 38,
   },
+
   hostVisible: {
     elevation: 39,
     opacity: 1,

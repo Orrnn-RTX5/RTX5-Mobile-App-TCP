@@ -19,6 +19,7 @@
 export function createOtaReloadCoordinator(reload: () => Promise<void>) {
   // Holds the currently in-flight reload Promise, or null when idle.
   let pending: Promise<void> | null = null;
+
   // Returns a function that starts `reload()` if idle or returns the existing in-flight Promise.
   return (): Promise<void> => {
     if (!pending) pending = Promise.resolve().then(reload).finally(() => { pending = null; });

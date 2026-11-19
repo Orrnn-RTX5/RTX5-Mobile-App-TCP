@@ -25,6 +25,7 @@
 
 // Strict assertion helpers from Node's built-in `assert` module.
 import assert from 'node:assert/strict';
+
 // Built-in Node.js test runner.
 import test from 'node:test';
 
@@ -59,13 +60,17 @@ test('a changed position preserves unchanged row references and identical snapsh
   const dtos = Array.from({ length: 200 }, (_, index) => ({
     ...cachedPositionFixture, id: String(10000 + index), profit: 1.25,
   }));
+
   const current = buildMergedPositions([], dtos);
+
   // Merging identical DTOs returns the exact `current` array reference.
   assert.equal(buildMergedPositions(current, dtos), current);
+
   // Modify only index 50 (`profit: 9`).
   const changed = buildMergedPositions(current, dtos.map((dto, index) => index === 50 ? { ...dto, profit: 9 } : dto));
   assert.notEqual(changed, current);
   assert.equal(changed[50].pnl, 8.75);
+
   // Every index except 50 retains its exact object reference.
   for (let index = 0; index < current.length; index++) {
     if (index === 50) assert.notEqual(changed[index], current[index]);
@@ -81,6 +86,7 @@ test('indexed merge preserves first duplicate lookup, exact ticket spelling and 
     { ticket: ' 9101 ', price_current: 1.15 },
     { ticket: 9102, symbol: 'GBPUSD', openTime: first.openTime },
   ], { preserveMissingExisting: true });
+
   assert.deepEqual(merged.map(position => position.id), [' 9101 ', '9102']);
   assert.equal(merged[0].sl, first.sl);
   assert.equal(merged[0].currentPrice, 1.15);
@@ -108,14 +114,17 @@ test('open-position cache signature changes for open, close, size, and SL/TP led
     buildOpenPositionsCacheSignature([{ ...cachedPositionFixture, volume: 0.05 }]),
     initial,
   );
+
   assert.notEqual(
     buildOpenPositionsCacheSignature([{ ...cachedPositionFixture, sl: 1.135 }]),
     initial,
   );
+
   assert.notEqual(
     buildOpenPositionsCacheSignature([{ ...cachedPositionFixture, tp: 1.17 }]),
     initial,
   );
+
   assert.notEqual(
     buildOpenPositionsCacheSignature([
       cachedPositionFixture,
@@ -123,6 +132,7 @@ test('open-position cache signature changes for open, close, size, and SL/TP led
     ]),
     initial,
   );
+
   assert.notEqual(buildOpenPositionsCacheSignature([]), initial);
 });
 
@@ -209,6 +219,7 @@ test('buildMergedPositions preserves recent optimistic positions that are still 
 // Test 8: Full-snapshot confirmation clears `clientCreatedAt` so a subsequent empty snapshot removes the closed position.
 test('buildMergedPositions clears optimistic state after backend confirmation so SL/TP closes disappear', () => {
   const optimisticCreatedAt = Date.now() - 5000;
+
   // Confirm ticket `411` via a full snapshot.
   const confirmed = buildMergedPositions(
     [
@@ -311,6 +322,7 @@ test('incremental websocket confirmation keeps optimistic convergence without dr
     [],
     { preserveMissingExisting: true },
   );
+
   assert.deepEqual(laterEmptyIncremental.map((position) => position.id).sort(), ['421', '422']);
 });
 
@@ -338,6 +350,7 @@ test('position presence converges only after authoritative confirmation or actua
     ),
     true,
   );
+
   assert.equal(hasPositionPresenceConverged([optimisticPosition], '431', false), false);
   assert.equal(hasPositionPresenceConverged([], '431', false), true);
 });
@@ -524,6 +537,7 @@ test('buildMergedPositions distinguishes authoritative protection omission from 
     preserveMissingExisting: false,
     preserveModifiedMs: 0,
   });
+
   assert.equal(authoritative[0]?.sl, 0);
   assert.equal(authoritative[0]?.tp, 0);
 });

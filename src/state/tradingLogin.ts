@@ -22,10 +22,12 @@ import { useUserPreferences } from './userPreferences';
 const toPositiveLogin = (value: unknown): number | undefined => {
   // Convert non-number inputs by trimming their string representation first.
   const numeric = typeof value === 'number' ? value : Number(String(value ?? '').trim());
+
   // Accept only finite numbers strictly greater than zero.
   if (Number.isFinite(numeric) && numeric > 0) {
     return numeric;
   }
+
   return undefined;
 };
 
@@ -62,8 +64,10 @@ export function resolveTradingLogin(): number | undefined {
 export function useResolvedTradingLogin(): number | undefined {
   // Subscribe to the live WebSocket account login in Zustand.
   const liveLogin = useLiveAccountState((state) => state.login);
+
   // Subscribe to the persisted account ID in user preferences.
   const persistedLogin = useUserPreferences((state) => state.accountDetails?.id);
+
   // Session is not a React store; re-read each render so login switches that
   // also update live/preferences still resolve the session login first.
   const sessionLogin = toPositiveLogin(captureActiveBrokerSession()?.session.accountLogin);

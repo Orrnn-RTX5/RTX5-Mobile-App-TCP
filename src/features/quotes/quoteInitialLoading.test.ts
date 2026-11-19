@@ -87,6 +87,7 @@ test('ignores an inactive watchlist and hides after both initial queries settle'
     }),
     false,
   );
+
   assert.equal(shouldShowInitialQuotesSkeleton(settledState), false);
 });
 
@@ -105,14 +106,17 @@ test('QuotesScreen wires the skeleton to initial query loading and preserves rea
     source,
     /const showInitialQuotesSkeleton = shouldShowInitialQuotesSkeleton\(\{[\s\S]*quoteCatalogActive,[\s\S]*quoteWatchlistActive,[\s\S]*hasRenderableQuotes: quoteSymbols\.length > 0,[\s\S]*catalogIsLoading,[\s\S]*watchlistIsLoading,[\s\S]*\}\);/,
   );
+
   assert.match(
     source,
     /data=\{showInitialQuotesSkeleton \? EMPTY_QUOTE_SYMBOLS : filtered\}/,
   );
+
   assert.match(
     source,
     /showInitialQuotesSkeleton \? \([\s\S]*<QuoteInitialSkeletonRows[\s\S]*t\('Awaiting live instruments'\)/,
   );
+
   assert.match(source, /AccessibilityInfo\.isReduceMotionEnabled\(\)/);
   assert.match(source, /AccessibilityInfo\.addEventListener\(\s*'reduceMotionChanged'/);
   assert.match(source, /accessibilityState=\{\{ busy: true \}\}/);
@@ -121,17 +125,21 @@ test('QuotesScreen wires the skeleton to initial query loading and preserves rea
     source,
     /if \(!hasSetInitialSymbols\) \{[\s\S]*if \(!quoteCatalogActive\)[\s\S]*catalogIsLoading \|\| \(quoteWatchlistActive && watchlistIsLoading\)/,
   );
+
   // The public demo market fills in its symbols before the screen waits for the catalog to load.
   const publicSeedIndex = source.indexOf(
     'if (isPublicDemoMarket && currentSymbols.length === 0 && feedAwareSymbols.length === 0)',
   );
+
   const catalogWaitIndex = source.indexOf(
     'if (catalogIsLoading || (quoteWatchlistActive && watchlistIsLoading))',
   );
+
   assert.ok(publicSeedIndex >= 0 && publicSeedIndex < catalogWaitIndex);
   assert.match(
     source,
     /if \(isPublicDemoMarket && currentSymbols\.length === 0 && feedAwareSymbols\.length === 0\) return/,
   );
+
   assert.doesNotMatch(source, /isFetching: (catalog|watchlist)IsLoading/);
 });

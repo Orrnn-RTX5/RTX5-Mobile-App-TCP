@@ -32,6 +32,7 @@ export const buildAvailableChartSymbols = (
 ): string[] => {
   // One entry per symbol, found by its upper-case name.
   const symbols = new Map<string, string>();
+
   // Add every symbol once. When the same symbol appears twice with different case, the upper-case
   // spelling wins.
   for (const symbol of brokerSymbols ?? [chartSymbol, ...DEFAULT_CHART_SYMBOLS]) {
@@ -39,14 +40,17 @@ export const buildAvailableChartSymbols = (
     const key = symbolKey(trimmed);
     if (key && (!symbols.has(key) || trimmed === key)) symbols.set(key, trimmed);
   }
+
   // Find the chart's current symbol in the list.
   const selectedKey = symbolKey(chartSymbol);
   const selected = symbols.get(selectedKey);
+
   // It is in the list: move it to the front.
   if (selected) {
     symbols.delete(selectedKey);
     return [selected, ...symbols.values()];
   }
+
   // The chart's symbol is not offered: return the list as it is.
   return [...symbols.values()];
 };
@@ -62,10 +66,13 @@ export const resolveBrokerChartSymbol = (
   if (!brokerSymbols) return null;
   const available = buildAvailableChartSymbols(chartSymbol, brokerSymbols);
   const selectedKey = symbolKey(chartSymbol);
+
   // Look for the saved symbol in the catalog (any case).
   const selected = available.find((symbol) => symbolKey(symbol) === selectedKey);
+
   // Found: no change if spelled the same, else use the broker's spelling.
   if (selected) return selected === chartSymbol ? null : selected;
+
   // Not offered by this broker: pick XAUUSD (gold), else EURUSD, else the first symbol, else null
   // when the catalog is empty.
   return available.find((symbol) => symbolKey(symbol) === 'XAUUSD')

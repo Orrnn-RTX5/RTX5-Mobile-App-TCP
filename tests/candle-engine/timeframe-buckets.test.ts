@@ -20,6 +20,7 @@ test('M5 timestamp at 12:04:59 maps to 12:00 and 12:05:00 maps to a new bucket',
     alignTimeToBucket(secondsUtc(2024, 3, 22, 12, 4, 59), 'M5'),
     secondsUtc(2024, 3, 22, 12, 0, 0),
   );
+
   assert.equal(
     alignTimeToBucket(secondsUtc(2024, 3, 22, 12, 5, 0), 'M5'),
     secondsUtc(2024, 3, 22, 12, 5, 0),
@@ -47,6 +48,7 @@ test('H1 end-of-hour and day-change ticks map to the correct bucket starts', () 
     alignTimeToBucket(secondsUtc(2024, 3, 22, 12, 59, 59), 'H1'),
     secondsUtc(2024, 3, 22, 12, 0, 0),
   );
+
   assert.equal(
     alignTimeToBucket(secondsUtc(2024, 3, 23, 0, 0, 0), 'D1'),
     secondsUtc(2024, 3, 23, 0, 0, 0),
@@ -58,6 +60,7 @@ test('W1 buckets start on UTC Monday and MN buckets start on first day of month'
     alignTimeToBucket(secondsUtc(2024, 3, 24, 13, 15, 0), 'W1'),
     secondsUtc(2024, 3, 22, 0, 0, 0),
   );
+
   assert.equal(
     alignTimeToBucket(secondsUtc(2024, 4, 31, 23, 59, 59), 'MN'),
     secondsUtc(2024, 4, 1, 0, 0, 0),
@@ -73,6 +76,7 @@ test('live bucket alignment uses UTC month starts across uneven months', () => {
     alignTimeToBucketWithReference(februaryTick, 'MN', january31Bucket),
     secondsUtc(2024, 1, 1, 0, 0, 0),
   );
+
   assert.equal(
     alignTimeToBucketWithReference(marchTick, 'MN', january31Bucket),
     secondsUtc(2024, 2, 1, 0, 0, 0),
@@ -89,6 +93,7 @@ test('backend live candle snapshots map to exactly one bucket per timeframe', ()
       { time: eventTime, open: 1.1, high: 1.2, low: 1, close: 1.15, volume: 10 },
       timeframe,
     );
+
     const [candle] = materializeCandleMap(map);
     const bucket = candle.time;
 

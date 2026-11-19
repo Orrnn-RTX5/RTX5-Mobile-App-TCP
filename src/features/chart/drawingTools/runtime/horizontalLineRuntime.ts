@@ -47,6 +47,7 @@ import type { EnhancedDrawingToolRuntime } from '../types';
 export const horizontalLineEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
   // Tool id. It is the same id the script registers, and the id saved with each drawing.
   tool: 'horizontalLine',
+
   // The JavaScript text sent to the WebView. Lines inside the text cannot hold comments (that
   // would change what is sent), so the file header above explains its parts.
   script: `

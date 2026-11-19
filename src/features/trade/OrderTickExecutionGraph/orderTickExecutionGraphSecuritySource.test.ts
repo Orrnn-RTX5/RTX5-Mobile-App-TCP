@@ -7,6 +7,7 @@ const hookSource = readFileSync(
   resolve(process.cwd(), 'src/features/trade/OrderTickExecutionGraph/useOrderExecutionTicks.ts'),
   'utf8',
 );
+
 const helperSource = readFileSync(
   resolve(process.cwd(), 'src/features/trade/OrderTickExecutionGraph/tickHelpers.ts'),
   'utf8',

@@ -42,21 +42,26 @@ import {
   shouldShowChartTradeSheetHandle,
   shouldShowChartTradeSheetMarketExecutionButtons,
 } from '../chartTradeInteractionUtils';
+
 // A small live bid / ask price graph shown at the bottom of the trade sheet.
 import { LiveOrderTickExecutionGraph } from '../../trade/OrderTickExecutionGraph';
+
 // Checks that ask the active broker connection which trade features it supports right now.
 import { isPendingOrderPlacementBackendLocked, isPendingOrderTypeBackendLocked } from '../../trade/tradeBackendCapabilities';
 import { getActiveSltpUnavailableMessage } from '../../trade/tradeBackendCapabilities';
 import { PENDING_ORDER_PREVIEW_MESSAGE } from '../../../config/pendingOrderAvailability';
 import { useTranslation } from '../../../i18n/useTranslation';
+
 // The portal moves the trade sheet so it draws above the bottom tab bar, without opening a native
 // modal window.
 import { ChartTradeSheetPortal } from '../../../ui/navigation/ChartTradeSheetPortal';
 
 // How far above the bottom edge the footer lot picker pop-up sits (in screen points).
 const FOOTER_LOT_PICKER_BASE_OFFSET = 54;
+
 // Small gap kept under the Sell / Lot / Buy row on Android while the lot field is being edited.
 const FOOTER_TRADE_DOCK_ANDROID_BOTTOM_SAFE_GAP = 12;
+
 // An empty box with the same height as the footer trade row. It keeps the space when the row
 // itself is hidden, so the chart above does not jump.
 const INLINE_FOOTER_TRADE_ROW_RESERVE_STYLE = { height: COMPACT_TRADE_FOOTER_ROW_HEIGHT };
@@ -87,11 +92,14 @@ function ChartTradeSheetHeaderActions({
 }) {
   // The translate function: turns an English text key into the user's language.
   const { t } = useTranslation();
+
   // Is a stop loss / take profit already switched on for this trade.
   const slEnabled = !!sheet.chartTradeSlEnabled;
   const tpEnabled = !!sheet.chartTradeTpEnabled;
+
   // True when the user is editing SL/TP straight from a position line on the chart.
   const isDirectMarketProtection = !!sheet.chartDirectProtectionActive;
+
   // The user must first pick which open trade to change. This happens for a market order when the
   // symbol has more than one open position and none is chosen yet, or the chosen one has gone
   // away.
@@ -106,10 +114,12 @@ function ChartTradeSheetHeaderActions({
         !sheet.chartSelectedPositionTicket
       )
     );
+
   // SL/TP chips are locked when the broker does not support SL/TP, or when a position must be
   // picked first.
   const protectionControlsDisabled =
     !!sheet.chartProtectionBackendLocked || selectionRequired;
+
   return (
     // Row that holds the three buttons.
     <View style={styles.chartTradeQuickActions}>
@@ -123,6 +133,7 @@ function ChartTradeSheetHeaderActions({
         ]}
         onPress={() => handlers.onToggleStopLevel('sl')}
         disabled={protectionControlsDisabled}
+
         // React to the touch at once, with no small delay.
         unstable_pressDelay={0}
         accessibilityRole="button"
@@ -133,6 +144,7 @@ function ChartTradeSheetHeaderActions({
           SL
         </Text>
       </Pressable>
+
       {/* "TP" chip. Tapping it turns the take profit on or off. */}
       <Pressable
         style={[
@@ -152,6 +164,7 @@ function ChartTradeSheetHeaderActions({
           TP
         </Text>
       </Pressable>
+
       {/* Arrow button that opens the full trade panel, or shrinks it back when it is already open. */}
       <Pressable
         style={styles.chartTradeQuickExpandButton}
@@ -186,6 +199,7 @@ type ChartTradeSheetContentProps = {
     textMuted: string;
     sellPrimary: string;
   };
+
   // Data for the symbol title line. A symbol is the traded market, for example EURUSD or XAUUSD.
   // Bid is the sell price, ask is the buy price.
   symbolHeader: {
@@ -198,6 +212,7 @@ type ChartTradeSheetContentProps = {
   };
   sheet: any;
   handlers: any;
+
   // Optional scroll box reference, so the parent can scroll the sheet.
   tabs: {
     scrollRef?: React.RefObject<ScrollView | null>;
@@ -243,6 +258,7 @@ function ChartTradeVolumeSection({
   const primaryMetricValue = isMarginMode
     ? sheet.passiveLotDisplay
     : `${sheet.chartTradeMarginEstimate} ${sheet.accountCurrency}`;
+
   const secondaryMetricLabel = isMarginMode ? t('Max') : t('Balance');
   const secondaryMetricValue = isMarginMode
     ? sheet.chartTradeMaxVolumeDisplay
@@ -252,9 +268,11 @@ function ChartTradeVolumeSection({
   // hold the timers used while a plus or minus button is held down.
   const holdTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const holdIntervalRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
+
   // The newest volume value. Kept in a box so fast repeated steps build on each other, even before
   // the screen redraws with the new value.
   const latestVolRef = React.useRef<number>(Number(sheet.tradeVolume) || 0.01);
+
   // useEffect = runs after the screen is drawn and again when the listed values change; the
   // function it returns cleans up. Here it copies a new valid volume from the parent into the box.
   React.useEffect(() => {
@@ -271,6 +289,7 @@ function ChartTradeVolumeSection({
       clearTimeout(holdTimerRef.current);
       holdTimerRef.current = null;
     }
+
     if (holdIntervalRef.current) {
       clearInterval(holdIntervalRef.current);
       holdIntervalRef.current = null;
@@ -287,11 +306,13 @@ function ChartTradeVolumeSection({
     const minVol = Number(sheet.tradeVolumeBounds?.minVolume) > 0 ? Number(sheet.tradeVolumeBounds.minVolume) : 0.01;
     const maxVol = Number(sheet.tradeVolumeBounds?.maxVolume) > 0 ? Number(sheet.tradeVolumeBounds.maxVolume) : 100;
     const decimals = Number.isFinite(Number(sheet.tradeVolumeBounds?.decimals)) ? Number(sheet.tradeVolumeBounds.decimals) : 2;
+
     // Round to the allowed number of decimals, then keep the result inside the minimum and
     // maximum.
     const factor = Math.pow(10, Math.max(0, decimals));
     const current = latestVolRef.current > 0 ? latestVolRef.current : minVol;
     const next = Math.min(maxVol, Math.max(minVol, Math.round((current + direction * baseStep * stepMult) * factor) / factor));
+
     // Remember the new value right away, then tell the parent.
     latestVolRef.current = next;
     handlers.onChangeTradeVolume?.(next);
@@ -306,6 +327,7 @@ function ChartTradeVolumeSection({
     holdTimerRef.current = setTimeout(() => {
       holdIntervalRef.current = setInterval(() => {
         ticks += 1;
+
         // Speed up: normal steps first, then double steps, then five steps at a time.
         const mult = ticks > 18 ? 5 : ticks > 8 ? 2 : 1;
         stepVolumeBy(direction, mult);
@@ -342,6 +364,7 @@ function ChartTradeVolumeSection({
         >
           {/* "Volume" label. */}
           <Text style={{ color: textMuted, fontSize: 12, fontWeight: '600' }}>{t('Volume')}</Text>
+
           {/* Small box that joins the minus button, the text field and the plus button. */}
           <View
             style={{
@@ -373,6 +396,7 @@ function ChartTradeVolumeSection({
             >
               <Text style={{ color: textSub, fontSize: 15, fontWeight: '600', lineHeight: 17 }}>−</Text>
             </Pressable>
+
             {/* Text field where the user can type a volume. While typing it shows the draft text;
                 otherwise it shows the current value. The parent checks and applies the typed text
                 when typing ends. */}
@@ -401,6 +425,7 @@ function ChartTradeVolumeSection({
               placeholder={sheet.passiveLotDisplay}
               placeholderTextColor="#94A3B8"
             />
+
             {/* Plus button. Press and hold to keep raising the volume. */}
             <Pressable
               onPressIn={() => startVolumeHold(1)}
@@ -421,8 +446,10 @@ function ChartTradeVolumeSection({
             </Pressable>
           </View>
         </View>
+
         {/* Thin vertical divider line. */}
         <View style={{ width: 1, height: 24, backgroundColor: borderColor }} />
+
         {/* Button that switches the field between lots and margin (money). The small up/down arrows
             show it can be switched. */}
         <Pressable
@@ -511,6 +538,7 @@ function ChartTradeVolumeSection({
           </Text>
         </View>
         <View style={{ width: 1, height: 24, backgroundColor: borderColor }} />
+
         {/* Second column: balance in normal mode, maximum volume in margin mode. */}
         <View style={{ flex: 1, paddingHorizontal: 8, paddingVertical: 5, alignItems: 'center', justifyContent: 'center', gap: 1 }}>
           <Text style={{ color: textMuted, fontSize: 10, fontWeight: '600' }} numberOfLines={1}>
@@ -521,6 +549,7 @@ function ChartTradeVolumeSection({
           </Text>
         </View>
         <View style={{ width: 1, height: 24, backgroundColor: borderColor }} />
+
         {/* Third column: free margin (money still free for new trades) with the account currency. */}
         <View style={{ flex: 1, paddingHorizontal: 8, paddingVertical: 5, alignItems: 'center', justifyContent: 'center', gap: 1 }}>
           <Text style={{ color: textMuted, fontSize: 10, fontWeight: '600' }} numberOfLines={1}>
@@ -571,15 +600,19 @@ function ChartTradeStopLevelsSection({
   const tpEnabled = !!sheet.chartTradeTpEnabled;
   const showStopControls = slEnabled || tpEnabled;
   const isDirectMarketProtection = !!sheet.chartDirectProtectionActive;
+
   // Where the last "change SL/TP on an open trade" request stands (saving, confirming, saved,
   // rejected...). It is "idle" when nothing has been sent.
   const modifyPhase = String(sheet.chartModifyTicketState?.phase ?? 'idle');
+
   // True while a request to the server is still waiting for its answer.
   const modifyAttemptActive = sheet.chartModifyTicketState?.activeAttemptId !== undefined;
+
   // The open positions on this symbol that the SL/TP change could apply to.
   const positionCandidates = Array.isArray(sheet.chartPositionCandidates)
     ? sheet.chartPositionCandidates
     : [];
+
   // The user must pick one position first: either the chosen one is gone, or there are several and
   // none is chosen. This only applies to market orders, not when editing straight from the chart
   // line.
@@ -590,13 +623,17 @@ function ChartTradeStopLevelsSection({
       !!sheet.chartPositionSelectionInvalid ||
       (positionCandidates.length > 1 && !sheet.chartSelectedPositionTicket)
     );
+
   // The connected broker does not allow SL/TP changes at all.
   const protectionCapabilityLocked = !!sheet.chartProtectionBackendLocked;
+
   // The user sent too many changes in a short time, so the app is waiting before allowing more.
   const modifyRateLimited = !!sheet.chartModifyRateLimited;
+
   // All SL/TP buttons are locked if any of the three reasons above is true.
   const protectionControlsDisabled =
     protectionCapabilityLocked || positionSelectionRequired || modifyRateLimited;
+
   // Short status word shown next to "Position". The first matching reason wins: not supported,
   // rate limited, must pick a position, then the stage of the last save request, then simply
   // "Active" or "Off".
@@ -623,6 +660,7 @@ function ChartTradeStopLevelsSection({
                       : showStopControls
                         ? t('Active')
                         : t('Off');
+
   // Show the position picker for market orders when there are positions to choose from, or when
   // the chosen one became invalid (so the user sees the error).
   const showPositionSelector =
@@ -634,11 +672,13 @@ function ChartTradeStopLevelsSection({
   const handleStepStop = (kind: 'sl' | 'tp', direction: -1 | 1) => {
     // Do nothing while the controls are locked.
     if (protectionControlsDisabled) return;
+
     // Normal case: the parent knows how to move the price by one step, so let it do that.
     if (typeof handlers.onStepStopLevel === 'function') {
       handlers.onStepStopLevel(kind, direction);
       return;
     }
+
     // Fallback when the parent has no step function: switch the level on first, or open the price
     // stepper if it is already on.
     const enabled = kind === 'sl' ? slEnabled : tpEnabled;
@@ -671,6 +711,7 @@ function ChartTradeStopLevelsSection({
               // The ticket is the position's id number on the trading server.
               const ticket = String(position.id);
               const selected = String(sheet.chartSelectedPositionTicket ?? '') === ticket;
+
               return (
                 <Pressable
                   key={ticket}
@@ -702,6 +743,7 @@ function ChartTradeStopLevelsSection({
               );
             })}
           </View>
+
           {/* Red help text: the chosen position has closed, or the user still has to choose one. */}
           {sheet.chartPositionSelectionInvalid ? (
             <Text style={styles.chartTradePositionSelectorError}>
@@ -754,6 +796,7 @@ function ChartTradeStopLevelsSection({
             {t('Stop Loss')}
           </Text>
         </View>
+
         {/* Right side: a box that holds minus, price, optional clear, and plus. */}
         <View
           style={{
@@ -787,6 +830,7 @@ function ChartTradeStopLevelsSection({
           >
             <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>−</Text>
           </Pressable>
+
           {/* The stop loss price. Tap it to open the price stepper. Shows "Not set" when no stop
               loss is set. */}
           <Pressable
@@ -818,6 +862,7 @@ function ChartTradeStopLevelsSection({
               {slEnabled && sheet.chartTradeSlPrice > 0 ? formatBackendPrice(sheet.chartTradeSlPrice) : t('Not set')}
             </Text>
           </Pressable>
+
           {/* Small "x" button that removes the stop loss. Only shown when a price is set. */}
           {slEnabled && sheet.chartTradeSlPrice > 0 ? (
             <Pressable
@@ -837,6 +882,7 @@ function ChartTradeStopLevelsSection({
               <Text style={{ color: textMuted, fontSize: 14, fontWeight: '700' }}>×</Text>
             </Pressable>
           ) : null}
+
           {/* Plus button for the stop loss. */}
           <Pressable
             disabled={protectionControlsDisabled}
@@ -890,6 +936,7 @@ function ChartTradeStopLevelsSection({
             {t('Take Profit')}
           </Text>
         </View>
+
         {/* Right side: minus, price, optional clear, and plus. */}
         <View
           style={{
@@ -923,6 +970,7 @@ function ChartTradeStopLevelsSection({
           >
             <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>−</Text>
           </Pressable>
+
           {/* The take profit price. Tap it to open the price stepper. Shows "Not set" when none is
               set. */}
           <Pressable
@@ -953,6 +1001,7 @@ function ChartTradeStopLevelsSection({
               {tpEnabled && sheet.chartTradeTpPrice > 0 ? formatBackendPrice(sheet.chartTradeTpPrice) : t('Not set')}
             </Text>
           </Pressable>
+
           {/* Small "x" button that removes the take profit. Only shown when a price is set. */}
           {tpEnabled && sheet.chartTradeTpPrice > 0 ? (
             <Pressable
@@ -972,6 +1021,7 @@ function ChartTradeStopLevelsSection({
               <Text style={{ color: textMuted, fontSize: 14, fontWeight: '700' }}>×</Text>
             </Pressable>
           ) : null}
+
           {/* Plus button for the take profit. */}
           <Pressable
             disabled={protectionControlsDisabled}
@@ -1026,46 +1076,57 @@ function ChartTradeSheetContent({
   const textColor = T.text ?? '#F8FAFC';
   const textSub = T.textSub ?? 'rgba(235,235,245,0.72)';
   const textMuted = T.textMuted ?? colors.textMuted ?? 'rgba(235,235,245,0.48)';
+
   // The live Sell / Buy buttons and the volume slider are passed in from the chart screen.
   const {
     LiveTradeButtons,
     ChartTradeVolumeSlider,
   } = components;
+
   // True when the sheet uses the MetaTrader-like layout for pending orders (slightly different
   // styles).
   const useMtPendingTradeSheetLayout = sheet.useMtPendingTradeSheetLayout;
+
   // Hide the Sell / Buy buttons here when the footer below the chart already shows them for a
   // market order, so they do not appear twice.
   const shouldShowMarketExecutionButtons = shouldShowChartTradeSheetMarketExecutionButtons({
     chartTradeOrderType: sheet.chartTradeOrderType,
     showInlineFooterWhileSheetOpen: !!sheet.showInlineFooterWhileSheetOpen,
   });
+
   // True when the SL / TP values belong to an open position, not to the new order.
   const stopsTargetExistingPosition = !!sheet.chartStopsTargetExistingPosition;
+
   // The "Place" button is off when the broker cannot place pending orders, or the parent says the
   // order is not ready (for example a wrong price).
   const disablePendingTradePlaceButton =
     isPendingOrderPlacementBackendLocked(sheet.chartTradeOrderType) || sheet.disablePendingTradePlaceButton;
+
   // How much one minus / plus tap moves a price. Use the symbol's tick size; if missing, ten
   // points; if that is missing too, 0.01. A point is the smallest price change of the symbol.
   const priceStep = (sheet.chartProtectionTickSize && sheet.chartProtectionTickSize > 0)
     ? sheet.chartProtectionTickSize
     : ((sheet.chartPointSize && sheet.chartPointSize > 0) ? sheet.chartPointSize * 10 : 0.01);
+
   // Number of decimals the symbol's price uses. Used to round after each step.
   const priceDecimals = Math.max(0, symbolHeader.displayDecimals ?? 2);
   const priceFactor = Math.pow(10, priceDecimals);
+
   // Moves the pending order's trigger price one step down or up.
   const stepTriggerPrice = (direction: -1 | 1) => {
     // Do nothing while the order is being sent to the server.
     if (sheet.chartPendingOrderSubmitting) return;
+
     // Start from the current trigger price. If none is set yet, start from the bid price.
     const base = sheet.chartTradePrice > 0
       ? sheet.chartTradePrice
       : (sheet.chartBid > 0 ? sheet.chartBid : priceStep * 100);
+
     // Round the new price and never let it fall to zero or below.
     const next = Math.max(priceStep, Math.round((base + direction * priceStep) * priceFactor) / priceFactor);
     handlers.onDragPrice?.(next);
   };
+
   // Same as above, for the second price of a stop limit order. If it is not set yet, it starts
   // from the trigger price.
   const stepStopLimitPrice = (direction: -1 | 1) => {
@@ -1073,6 +1134,7 @@ function ChartTradeSheetContent({
     const base = sheet.chartTradeStopLimitPrice > 0
       ? sheet.chartTradeStopLimitPrice
       : (sheet.chartTradePrice > 0 ? sheet.chartTradePrice : priceStep * 100);
+
     const next = Math.max(priceStep, Math.round((base + direction * priceStep) * priceFactor) / priceFactor);
     handlers.onDragStopLimitPrice?.(next);
   };
@@ -1098,10 +1160,12 @@ function ChartTradeSheetContent({
               hitSlop={0}
               pressRetentionOffset={0}
               onPress={handlers.onOpenSymbolPicker}
+
               // Fire the action as soon as the finger touches, not when it lifts, so the picker
               // opens faster.
               activateOnPressIn
               activateOnTouchStart
+
               // Name used when the app measures how fast this tap responds.
               latencyLabel="chart.symbolPicker.open"
               unstable_pressDelay={0}
@@ -1118,6 +1182,7 @@ function ChartTradeSheetContent({
               </Text>
             </Pressable>
           </View>
+
           {/* The SL, TP and expand buttons (defined at the top of this file). */}
           <ChartTradeSheetHeaderActions
             styles={styles}
@@ -1132,9 +1197,11 @@ function ChartTradeSheetContent({
       <ScrollView
         ref={tabs.scrollRef}
         horizontal
+
         // Allow this sideways scroll inside the sheet's own up-and-down scroll.
         nestedScrollEnabled
         directionalLockEnabled
+
         // Taps on a tab work even while the keyboard is open.
         keyboardShouldPersistTaps="always"
         showsHorizontalScrollIndicator={false}
@@ -1152,9 +1219,11 @@ function ChartTradeSheetContent({
           // Is this the order type the user has chosen now.
           const active = option === sheet.chartTradeOrderType;
           const isMarketExecution = option === 'Market Execution';
+
           // The connected broker does not support this order type. The tab is disabled and shows a
           // lock icon.
           const isBackendLocked = isPendingOrderTypeBackendLocked(option);
+
           return (
             <Pressable
               key={option}
@@ -1171,6 +1240,7 @@ function ChartTradeSheetContent({
               accessibilityRole="button"
               accessibilityLabel={isBackendLocked ? `${t(option)}. ${t('Locked')}` : t(option)}
               accessibilityState={{ selected: active, disabled: isBackendLocked }}
+
               // Tapping a tab switches the sheet to that order type.
               onPress={() => handlers.onSelectOrderType(option)}
               unstable_pressDelay={0}
@@ -1184,6 +1254,7 @@ function ChartTradeSheetContent({
                   && styles.chartTradeTypeTabTextPendingMarketExecution,
                   active && styles.chartTradeTypeTabTextActive,
                   useMtPendingTradeSheetLayout && active && styles.chartTradeTypeTabTextPendingActive,
+
                   // The chosen pending tab is red for a sell order and blue for a buy order.
                   active && !isMarketExecution && {
                     color: getChartOrderSide(option) === 'sell' ? colors.sellPrimary : colors.blue,
@@ -1194,6 +1265,7 @@ function ChartTradeSheetContent({
               >
                 {t(option)}
               </Text>
+
               {/* Small lock icon on tabs the broker does not support. */}
               {isBackendLocked ? (
                 <Ionicons name="lock-closed" size={13} color={colors.textMuted} />
@@ -1220,6 +1292,7 @@ function ChartTradeSheetContent({
         <View style={{ gap: 8 }}>
           {/* Live price card: bid (sell price) on the left and ask (buy price) on the right. A dash
               shows until the first price arrives. */}
+
           {/* Live Bid / Ask Card */}
           <View
             style={{
@@ -1240,6 +1313,7 @@ function ChartTradeSheetContent({
                 {sheet.chartBid > 0 ? formatBackendPrice(sheet.chartBid) : '—'}
               </Text>
             </View>
+
             {/* Thin divider between bid and ask. */}
             <View style={{ width: 1, height: 16, backgroundColor: borderColor }} />
             <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 12 }}>
@@ -1270,6 +1344,7 @@ function ChartTradeSheetContent({
               <Text style={{ color: textColor, fontSize: 13, fontWeight: '600', letterSpacing: 0.1 }}>
                 {t('Trigger Price')}
               </Text>
+
               {/* Box with minus, price and plus. */}
               <View
                 style={{
@@ -1303,6 +1378,7 @@ function ChartTradeSheetContent({
                 >
                   <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>−</Text>
                 </Pressable>
+
                 {/* The price itself. Tap it to open the fine price stepper. */}
                 <Pressable
                   style={{ flex: 1, height: 34, alignItems: 'center', justifyContent: 'center' }}
@@ -1340,6 +1416,7 @@ function ChartTradeSheetContent({
                     </Text>
                   </PriceDragControl>
                 </Pressable>
+
                 {/* Plus button: raises the trigger price by one step. */}
                 <Pressable
                   disabled={!!sheet.chartPendingOrderSubmitting}
@@ -1383,6 +1460,7 @@ function ChartTradeSheetContent({
               <Text style={{ color: textColor, fontSize: 13, fontWeight: '600', letterSpacing: 0.1 }}>
                 {t('Stop Limit Price')}
               </Text>
+
               {/* Box with minus, price and plus, same as the trigger price card. */}
               <View
                 style={{
@@ -1415,6 +1493,7 @@ function ChartTradeSheetContent({
                 >
                   <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>−</Text>
                 </Pressable>
+
                 {/* The stop limit price. Tap to open its stepper, or drag up or down to change it. */}
                 <Pressable
                   style={{ flex: 1, height: 34, alignItems: 'center', justifyContent: 'center' }}
@@ -1449,6 +1528,7 @@ function ChartTradeSheetContent({
                     </Text>
                   </PriceDragControl>
                 </Pressable>
+
                 {/* Plus button for the stop limit price. */}
                 <Pressable
                   disabled={!!sheet.chartPendingOrderSubmitting}
@@ -1516,8 +1596,10 @@ function ChartTradeSheetContent({
                       onSubmitEditing={handlers.onSubmitComment}
                     />
                   </View>
+
                   {/* Check mark button that saves the comment. Disabled while the text is empty. */}
                   <Pressable
+
                     // As soon as the finger touches, note that the user wants to save. The text
                     // field loses focus at the same moment, and this note tells the blur step that
                     // it is a save, not a cancel.
@@ -1554,6 +1636,7 @@ function ChartTradeSheetContent({
                   <Text style={{ color: textMuted, fontSize: 12, fontWeight: '600' }}>
                     {t('Comment')}
                   </Text>
+
                   {/* The saved comment on the right, or a blue "Add comment" when it is empty. */}
                   <Text
                     style={{
@@ -1578,6 +1661,7 @@ function ChartTradeSheetContent({
             // Live Sell and Buy buttons that send a market order with the chosen volume and
             // comment.
             <LiveTradeButtons
+
               // A new key per symbol makes React build fresh buttons when the symbol changes.
               key={`chart-trade-sheet-market-${sheet.chartSymbol}`}
               symbol={sheet.chartSymbol}
@@ -1586,6 +1670,7 @@ function ChartTradeSheetContent({
               volumeBounds={sheet.tradeVolumeBounds}
               chartWindowPaneId={sheet.chartWindowPaneId}
               comment={sheet.chartTradeComment}
+
               // Send SL / TP with the new order only when they are meant for the new order (not
               // for an open position), the broker allows it, and the level is switched on.
               stopLossPrice={
@@ -1602,15 +1687,18 @@ function ChartTradeSheetContent({
                   ? sheet.chartTradeTpPrice
                   : undefined
               }
+
               // The symbol's price step; the buttons use it to check the SL / TP levels before
               // sending.
               pointSize={sheet.chartProtectionTickSize ?? 0}
               protectionDraftId={sheet.directMarketProtectionDraftId}
               variant='mt5-market'
+
               // Called with the trade result, and with each stage of the trade for the receipt
               // cards.
               onTradeResult={sheet.onTradeResult}
               onTradeQueueEvent={sheet.onTradeQueueEvent}
+
               // Prices to show until the buttons receive their own live prices.
               fallbackBid={sheet.chartBid}
               fallbackAsk={sheet.chartAsk}
@@ -1626,6 +1714,7 @@ function ChartTradeSheetContent({
             {isPendingOrderPlacementBackendLocked(sheet.chartTradeOrderType) ? (
               <Text style={styles.chartTradeMetaText}>{t(PENDING_ORDER_PREVIEW_MESSAGE)}</Text>
             ) : null}
+
             {/* "Place Buy Limit" (and so on) button. Colored when ready; grey and disabled when
                 not. */}
             <Pressable
@@ -1635,6 +1724,7 @@ function ChartTradeSheetContent({
                   ? styles.chartTradePlaceButtonDisabled
                   : { backgroundColor: sheet.chartTradeCtaColor },
               ]}
+
               // Tapping sends the pending order to the server.
               onPress={disablePendingTradePlaceButton ? undefined : handlers.onSubmitPendingTrade}
               disabled={disablePendingTradePlaceButton}
@@ -1693,6 +1783,7 @@ function ChartTradeSheetContent({
               </View>
             </View>
           </View>
+
           {/* Small live graph of the latest bid and ask prices. It only runs while the sheet is
               open. */}
           <LiveOrderTickExecutionGraph
@@ -1752,6 +1843,7 @@ function ChartTradeSheetPinnedHeader({
 }) {
   // The translate function for button texts.
   const { t } = useTranslation();
+
   // True when the MetaTrader-like layout for pending orders is used (slightly different styles).
   const useMtPendingTradeSheetLayout = sheet.useMtPendingTradeSheetLayout;
 
@@ -1770,6 +1862,7 @@ function ChartTradeSheetPinnedHeader({
         {/* Box around the symbol button. It takes the free space, so the button itself stays small. */}
         {/* The pinned header uses the same touch-start path as the inline
             header, keeping symbol-picker response equal in both layouts. */}
+
         {/* Keep the flexible spacing outside the symbol's touch target. */}
         <View
           style={[
@@ -1796,6 +1889,7 @@ function ChartTradeSheetPinnedHeader({
               </Text>
               <Ionicons name="chevron-down" size={12} color={colors.textMuted} />
             </View>
+
             {/* The long symbol name under the code, left out in the compact version to save height. */}
             {!compactForAppMenu ? (
               <Text style={styles.chartTradeSheetSymbolMeta} numberOfLines={1} adjustsFontSizeToFit>
@@ -1804,6 +1898,7 @@ function ChartTradeSheetPinnedHeader({
             ) : null}
           </Pressable>
         </View>
+
         {/* The SL, TP and expand buttons. */}
         <ChartTradeSheetHeaderActions
           styles={styles}
@@ -1836,9 +1931,11 @@ function ChartTradeSheetPinnedHeader({
           // Is this the chosen order type.
           const active = option === sheet.chartTradeOrderType;
           const isMarketExecution = option === 'Market Execution';
+
           // The connected broker does not support this order type, so the tab is disabled with a
           // lock icon.
           const isBackendLocked = isPendingOrderTypeBackendLocked(option);
+
           return (
             <Pressable
               key={option}
@@ -1855,6 +1952,7 @@ function ChartTradeSheetPinnedHeader({
               accessibilityRole="button"
               accessibilityLabel={isBackendLocked ? `${t(option)}. ${t('Locked')}` : t(option)}
               accessibilityState={{ selected: active, disabled: isBackendLocked }}
+
               // Tapping a tab switches the order type.
               onPress={() => handlers.onSelectOrderType(option)}
               unstable_pressDelay={0}
@@ -1868,6 +1966,7 @@ function ChartTradeSheetPinnedHeader({
                   && styles.chartTradeTypeTabTextPendingMarketExecution,
                   active && styles.chartTradeTypeTabTextActive,
                   useMtPendingTradeSheetLayout && active && styles.chartTradeTypeTabTextPendingActive,
+
                   // The chosen pending tab is red for sell orders and blue for buy orders.
                   active && !isMarketExecution && {
                     color: getChartOrderSide(option) === 'sell' ? colors.sellPrimary : colors.blue,
@@ -1878,6 +1977,7 @@ function ChartTradeSheetPinnedHeader({
               >
                 {t(option)}
               </Text>
+
               {/* Lock icon for order types the broker does not support. */}
               {isBackendLocked ? (
                 <Ionicons name="lock-closed" size={13} color={colors.textMuted} />
@@ -1927,6 +2027,7 @@ function ChartTradeSheetBody({
     LiveTradeButtons,
     ChartTradeVolumeSlider,
   } = components;
+
   // Theme colors, each with a dark-theme fallback.
   const panelColor = T.glass2 ?? '#1E1E1E';
   const softColor = T.glass1 ?? '#141414';
@@ -1937,21 +2038,27 @@ function ChartTradeSheetBody({
 
   // True when the MetaTrader-like layout for pending orders is used.
   const useMtPendingTradeSheetLayout = sheet.useMtPendingTradeSheetLayout;
+
   // Hide the Sell / Buy buttons here when the footer below the chart already shows them.
   const shouldShowMarketExecutionButtons = shouldShowChartTradeSheetMarketExecutionButtons({
     chartTradeOrderType: sheet.chartTradeOrderType,
     showInlineFooterWhileSheetOpen: !!sheet.showInlineFooterWhileSheetOpen,
   });
+
   // True when SL / TP belong to an open position, not to the new order.
   const stopsTargetExistingPosition = !!sheet.chartStopsTargetExistingPosition;
+
   // "Place" is off when the broker cannot place pending orders or the order is not ready.
   const disablePendingTradePlaceButton =
     isPendingOrderPlacementBackendLocked(sheet.chartTradeOrderType) || sheet.disablePendingTradePlaceButton;
+
   // How much one minus / plus tap moves a price: the symbol's tick size, else ten points, else
   // 0.01.
   const priceStep = sheet.chartProtectionTickSize ?? (sheet.chartPointSize > 0 ? sheet.chartPointSize * 10 : 0.01);
+
   // Number of decimals the symbol's price uses (2 if unknown).
   const decimals = Number.isFinite(symbolHeader.displayDecimals) ? symbolHeader.displayDecimals : 2;
+
   // Moves the trigger price one step down or up. Starts from the bid price when no price is set,
   // rounds to the symbol's decimals, and never goes below one step.
   const stepTriggerPrice = (dir: -1 | 1) => {
@@ -1959,6 +2066,7 @@ function ChartTradeSheetBody({
     const next = Number((Math.max(priceStep, base + dir * priceStep)).toFixed(decimals));
     handlers.onDragPrice?.(next);
   };
+
   // Same for the stop limit price. Starts from the trigger price when it is not set yet.
   const stepStopLimitPrice = (dir: -1 | 1) => {
     const base = sheet.chartTradeStopLimitPrice > 0 ? sheet.chartTradeStopLimitPrice : (sheet.chartTradePrice > 0 ? sheet.chartTradePrice : priceStep * 100);
@@ -2005,6 +2113,7 @@ function ChartTradeSheetBody({
               {(sheet.chartBid || symbolHeader.chartBid) > 0 ? formatBackendPrice(sheet.chartBid || symbolHeader.chartBid) : '--'}
             </Text>
           </View>
+
           {/* Thin divider between bid and ask. */}
           <View style={{ width: 1, height: 16, backgroundColor: borderColor }} />
           <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 12 }}>
@@ -2036,6 +2145,7 @@ function ChartTradeSheetBody({
             <Text style={{ color: textColor, fontSize: 13, fontWeight: '600', letterSpacing: 0.1 }}>
               {t('Trigger Price')}
             </Text>
+
             {/* Box with minus, price and plus. */}
             <View
               style={{
@@ -2068,6 +2178,7 @@ function ChartTradeSheetBody({
               >
                 <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>−</Text>
               </Pressable>
+
               {/* The price. Tap to open the price stepper. */}
               <Pressable
                 style={{ flex: 1, height: 34, alignItems: 'center', justifyContent: 'center' }}
@@ -2104,6 +2215,7 @@ function ChartTradeSheetBody({
                   </Text>
                 </PriceDragControl>
               </Pressable>
+
               {/* Plus button. */}
               <Pressable
                 disabled={!!sheet.chartPendingOrderSubmitting}
@@ -2146,6 +2258,7 @@ function ChartTradeSheetBody({
             <Text style={{ color: textColor, fontSize: 13, fontWeight: '600', letterSpacing: 0.1 }}>
               {t('Stop Limit Price')}
             </Text>
+
             {/* Box with minus, price and plus. */}
             <View
               style={{
@@ -2178,6 +2291,7 @@ function ChartTradeSheetBody({
               >
                 <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>−</Text>
               </Pressable>
+
               {/* The stop limit price. Tap to open its stepper, or drag to change it. */}
               <Pressable
                 style={{ flex: 1, height: 34, alignItems: 'center', justifyContent: 'center' }}
@@ -2211,6 +2325,7 @@ function ChartTradeSheetBody({
                   </Text>
                 </PriceDragControl>
               </Pressable>
+
               {/* Plus button for the stop limit price. */}
               <Pressable
                 disabled={!!sheet.chartPendingOrderSubmitting}
@@ -2289,8 +2404,10 @@ function ChartTradeSheetBody({
                     onSubmitEditing={handlers.onSubmitComment}
                   />
                 </View>
+
                 {/* Check mark that saves the comment. Disabled while the text is empty. */}
                 <Pressable
+
                   // Note the save at the first touch, so the blur that follows is treated as a
                   // save, not a cancel.
                   onPressIn={handlers.onPrepareCommentSubmit}
@@ -2326,6 +2443,7 @@ function ChartTradeSheetBody({
                 <Text style={{ color: textMuted, fontSize: 12, fontWeight: '600' }}>
                   {t('Comment')}
                 </Text>
+
                 {/* The saved comment on the right, or a blue "Add comment" when it is empty. */}
                 <Text
                   style={{
@@ -2356,6 +2474,7 @@ function ChartTradeSheetBody({
             volumeBounds={sheet.tradeVolumeBounds}
             chartWindowPaneId={sheet.chartWindowPaneId}
             comment={sheet.chartTradeComment}
+
             // Send SL / TP with the new order only when they belong to the new order, the broker
             // allows it, and the level is switched on.
             stopLossPrice={
@@ -2372,11 +2491,13 @@ function ChartTradeSheetBody({
                 ? sheet.chartTradeTpPrice
                 : undefined
             }
+
             // The symbol's price step; the buttons use it to check the SL / TP levels before
             // sending.
             pointSize={sheet.chartProtectionTickSize ?? 0}
             protectionDraftId={sheet.directMarketProtectionDraftId}
             variant='mt5-market'
+
             // Called with the trade result, and with each stage of the trade for the receipt
             // cards.
             onTradeResult={sheet.onTradeResult}
@@ -2394,6 +2515,7 @@ function ChartTradeSheetBody({
           {isPendingOrderPlacementBackendLocked(sheet.chartTradeOrderType) ? (
             <Text style={styles.chartTradeMetaText}>{t(PENDING_ORDER_PREVIEW_MESSAGE)}</Text>
           ) : null}
+
           {/* "Place Buy Limit" (and so on) button. Grey and disabled when the order is not ready. */}
           <Pressable
             style={[
@@ -2402,6 +2524,7 @@ function ChartTradeSheetBody({
                 ? styles.chartTradePlaceButtonDisabled
                 : { backgroundColor: sheet.chartTradeCtaColor },
             ]}
+
             // Tapping sends the pending order to the server.
             onPress={disablePendingTradePlaceButton ? undefined : handlers.onSubmitPendingTrade}
             disabled={disablePendingTradePlaceButton}
@@ -2449,6 +2572,7 @@ function ChartTradeSheetBody({
             </View>
           </View>
         </View>
+
         {/* Small live graph of bid and ask. It only runs while the sheet is open. */}
         <LiveOrderTickExecutionGraph
           symbol={sheet.chartSymbol}
@@ -2559,15 +2683,19 @@ export function ChartTradeOverlayLayer({
     LiveTradeButtons,
     ChartFooterLotPicker,
   } = components;
+
   // Whether the Sell / Lot / Buy row should stay docked while the sheet is open.
   const showInlineFooterDock = !!sheet.showInlineFooterDockWhileSheetOpen;
+
   // The scrolling body is only built when the sheet is expanded.
   const showSheetBody = shouldRenderChartTradeSheetBody({
     chartTradeSheetMode: sheet.chartTradeSheetMode,
   });
+
   // Use the slim header when the collapsed sheet sits in the bottom menu space (portal on).
   const compactForAppMenu =
     !!sheet.chartTradeSheetPortalEnabled && sheet.chartTradeSheetMode === 'collapsed';
+
   // The sheet frame always gets its full height. The animation then slides it down to show only
   // the collapsed part, so the header and tabs are never cut off.
   // Full max height + translateY for every mode (hidden/collapsed/expanded).
@@ -2582,20 +2710,24 @@ export function ChartTradeOverlayLayer({
       maxHeight: sheet.chartTradeSheetMaxHeight,
     }),
   );
+
   // Build the floating Sell / Lot / Buy row when it is needed, and show it when it is really
   // visible (for example once the keyboard has moved up).
   const showTradeFooterDock = showInlineFooterDock || footer.showFloatingFooterTradeRow;
   const tradeFooterDockVisible = showInlineFooterDock || footer.floatingFooterTradeRowVisible;
+
   // On Android, while the user types a lot size in the floating row, keep a small fixed gap at the
   // bottom.
   const isAndroidFloatingFooterLotEditor =
     Platform.OS === 'android' &&
     footer.footerLotEditorFocused &&
     footer.showFloatingFooterTradeRow;
+
   // Backup bottom position, used only if the helper below returns a bad number.
   const fallbackTradeFooterDockBottom = isAndroidFloatingFooterLotEditor
     ? FOOTER_TRADE_DOCK_ANDROID_BOTTOM_SAFE_GAP
     : footer.footerTradeRowKeyboardOffset;
+
   // Work out how high the floating trade row must sit so the keyboard does not cover it. The
   // helper handles the different keyboard behavior of Android and iOS.
   const resolvedTradeFooterDockBottom = resolveFooterTradeDockBottom({
@@ -2609,18 +2741,22 @@ export function ChartTradeOverlayLayer({
     footerKeyboardAvoidanceOffset: footer.footerKeyboardAvoidanceOffset,
     androidFocusedLotEditorBottomGap: FOOTER_TRADE_DOCK_ANDROID_BOTTOM_SAFE_GAP,
   });
+
   // Use the helper's answer when it is a real number, else the backup.
   const tradeFooterDockBottom = Number.isFinite(resolvedTradeFooterDockBottom)
     ? resolvedTradeFooterDockBottom
     : fallbackTradeFooterDockBottom;
+
   // Optional space the parent asks to keep free under the sheet. Zero when not given.
   const tradeSheetBottomInset =
     Number.isFinite(sheet.chartTradeSheetBottomInset) && sheet.chartTradeSheetBottomInset > 0
       ? sheet.chartTradeSheetBottomInset
       : 0;
+
   // Optional bottom reservation for callers that deliberately keep a footer
   // visible.
   const tradeSheetFrameBottom = tradeSheetBottomInset;
+
   // Build the sheet while the chart screen is focused, even when it is not shown yet. Then a tap
   // on SL / TP can show it at once, with no build delay.
   // Pre-mounted while Chart is focused for legacy/internal sheet routes.
@@ -2649,6 +2785,7 @@ export function ChartTradeOverlayLayer({
           style={[
             styles.chartTradeSheetLayer,
             { opacity: sheet.showChartTradeSheet ? 1 : 0 },
+
             // While the keyboard is open the parent may give a fixed height, so the layer does not
             // shrink when Android resizes the window.
             sheet.chartTradeSheetFrozenLayerHeight > 0 && { height: sheet.chartTradeSheetFrozenLayerHeight },
@@ -2662,6 +2799,7 @@ export function ChartTradeOverlayLayer({
               styles.chartTradeSheetOverlayFrame,
               { height: chartTradeSheetFrameHeight },
               tradeSheetFrameBottom > 0 && { bottom: tradeSheetFrameBottom },
+
               // Always drive translateY — skipping it in collapsed mode left the
               // sheet at the wrong offset and clipped handle/header/tabs.
               sheet.chartTradeSheetAnimatedStyle,
@@ -2669,6 +2807,7 @@ export function ChartTradeOverlayLayer({
           >
             {/* The sheet card (rounded panel with background). */}
             <View
+
               // Keep this view as a real native view so gestures and measuring work on it.
               collapsable={false}
               style={[
@@ -2686,6 +2825,7 @@ export function ChartTradeOverlayLayer({
               >
                 {/* Drag gesture from the chart screen: dragging the handle up or down opens or
                     closes the sheet. */}
+
                 {/* Keep the pan recognizer on the handle only. The pinned
                     symbol control opens on touch-start, so sharing the whole
                     header with the pan recognizer could open the picker when
@@ -2712,6 +2852,7 @@ export function ChartTradeOverlayLayer({
                   sheet={sheet}
                   handlers={handlers}
                   compactForAppMenu={compactForAppMenu}
+
                   // Lets the chart screen scroll the tab row, for example to show the chosen tab.
                   tabs={{
                     scrollRef: sheet.chartTradeTypeTabsOverlayScrollRef,
@@ -2723,36 +2864,45 @@ export function ChartTradeOverlayLayer({
               {/* Scrolling body, only when the sheet is expanded. */}
               {showSheetBody ? (
                 <ScrollView
+
                   // On iOS, a finger that starts on a button can still scroll the list.
                   canCancelContentTouches={Platform.OS === 'ios'}
+
                   // Lets the chart screen scroll the body, for example to a field above the
                   // keyboard.
                   ref={sheet.chartTradeSheetScrollRef}
                   style={styles.chartTradeSheetContentScroll}
                   contentContainerStyle={[
                     styles.chartTradeSheetContent,
+
                     // Extra space at the end, so the last card is not hidden under the system bar
                     // or keyboard.
                     { paddingBottom: sheet.chartTradeSheetContentBottomPadding },
                   ]}
                   nestedScrollEnabled
+
                   // Smooth native scrolling: allow light bounce on iOS, keep
                   // Android overscroll off, and avoid thrashing on every frame.
                   bounces={Platform.OS === 'ios'}
                   alwaysBounceVertical={false}
                   overScrollMode="never"
                   decelerationRate="normal"
+
                   // On Android, skip drawing parts that are scrolled out of view, for smoother
                   // scrolling.
                   removeClippedSubviews={Platform.OS === 'android'}
                   showsVerticalScrollIndicator={false}
+
                   // Taps work while the keyboard is open.
                   keyboardShouldPersistTaps="always"
+
                   // Scrolling closes the keyboard, except while the user types a comment.
                   keyboardDismissMode={sheet.chartTradeCommentFocused ? 'none' : Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+
                   // 16ms is enough for offset bookkeeping; lower values force
                   // JS scroll events every frame and make the sheet feel sticky.
                   scrollEventThrottle={32}
+
                   // Tell the chart screen how far the body is scrolled.
                   onScroll={(event) => {
                     handlers.onTradeSheetScroll(event.nativeEvent.contentOffset.y);
@@ -2867,6 +3017,7 @@ export function ChartTradeOverlayLayer({
             {/* Live Sell / Buy buttons with the lot field between them. */}
             <LiveTradeButtons
               key={`chart-trade-footer-dock-${sheet.chartSymbol}`}
+
               // Block Sell / Buy while a pending order preview is shown on the chart.
               executionDisabled={sheet.chartPendingPreviewActive}
               symbol={sheet.chartSymbol}
@@ -2874,16 +3025,19 @@ export function ChartTradeOverlayLayer({
               lotSize={sheet.tradeVolume}
               volumeBounds={sheet.tradeVolumeBounds}
               chartWindowPaneId={sheet.chartWindowPaneId}
+
               // Called with the trade result, and with each stage of the trade for the receipt
               // cards.
               onTradeResult={sheet.onTradeResult}
               onTradeQueueEvent={sheet.onTradeQueueEvent}
               comment={sheet.chartTradeComment}
+
               // SL / TP the user set straight on the chart, sent with a new market order.
               stopLossPrice={sheet.directMarketStopLossPrice}
               takeProfitPrice={sheet.directMarketTakeProfitPrice}
               protectionDraftId={sheet.directMarketProtectionDraftId}
               pointSize={sheet.chartProtectionTickSize ?? 0}
+
               // Lot field actions: open the editor, type, finish typing, and step the lot down or
               // up.
               onEditLot={handlers.onEditLot}
@@ -2914,6 +3068,7 @@ export function ChartTradeOverlayLayer({
           mode={footer.footerLotPickerMode ?? 'absolute'}
           value={sheet.tradeVolume}
           bounds={sheet.tradeVolumeBounds}
+
           // Place the picker just above the trade row. If the row floats above the keyboard, lift
           // it the same amount.
           bottomOffset={
@@ -2948,6 +3103,7 @@ type ChartTradeInlineFooterProps = {
   displayDecimals: number;
   tradeVolume: number;
   tradeVolumeBounds: any;
+
   // Called when a trade succeeds or fails, and when a trade request changes state in the queue.
   onTradeResult: (feedback: any) => void;
   onTradeQueueEvent: (event: any) => void;
@@ -2956,6 +3112,7 @@ type ChartTradeInlineFooterProps = {
   takeProfitPrice?: number | null;
   protectionDraftId?: string;
   pointSize?: number;
+
   // Lot field: open the editor, current text, the input box, typing callbacks, and minus / plus.
   onEditLot: () => void;
   onOpenLotEditor: (mode?: 'absolute' | 'increase' | 'decrease') => void;
@@ -2968,9 +3125,11 @@ type ChartTradeInlineFooterProps = {
   onLotDraftSubmit: (event?: any) => void;
   onDecreaseLot: () => void;
   onIncreaseLot: () => void;
+
   // Shows the lot in an error style when the typed size is not allowed.
   lotInvalid?: boolean;
   invalidLotDisplay?: string;
+
   // "active" is false while the chart is not running (for example another screen is open); the
   // buttons then stop following live prices. "executionDisabled" blocks Sell / Buy, for example
   // during a pending order preview.
@@ -2978,8 +3137,10 @@ type ChartTradeInlineFooterProps = {
   executionDisabled?: boolean;
   fallbackBid?: number | null;
   fallbackAsk?: number | null;
+
   // Smaller layout for a chart window in split view.
   compactPane?: boolean;
+
   // Reports the row's size, so the chart screen can make room for it.
   onLayout?: (event: LayoutChangeEvent) => void;
 };
@@ -3031,6 +3192,7 @@ export function ChartTradeInlineFooter({
 }: ChartTradeInlineFooterProps) {
   // The row is live only when the floating copy is not shown and the parent did not hide it.
   const inlineFooterReceivesTouches = !showFloatingFooterTradeRow && !hideInlineTradeRow;
+
   // Keep the row's space while the floating copy is shown.
   const shouldPreserveInlineFooterSpace = showFloatingFooterTradeRow && !hideInlineTradeRow;
 
@@ -3045,6 +3207,7 @@ export function ChartTradeInlineFooter({
       {/* The live row with Sell, the lot field and Buy. */}
       {inlineFooterReceivesTouches ? (
         <LiveTradeButtons
+
           // A new key per symbol gives fresh buttons when the symbol changes.
           key={`chart-trade-inline-footer-${chartSymbol}`}
           executionDisabled={executionDisabled}
@@ -3081,6 +3244,7 @@ export function ChartTradeInlineFooter({
           sellColor={sellColor}
           compactPane={compactPane}
         />
+
       // Empty box of the same height while the floating copy is shown.
       ) : shouldPreserveInlineFooterSpace ? (
         <View pointerEvents="none" style={INLINE_FOOTER_TRADE_ROW_RESERVE_STYLE} />

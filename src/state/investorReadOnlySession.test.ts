@@ -20,10 +20,13 @@
 
 // Strict assertion helpers from Node's built-in `assert` module.
 import assert from 'node:assert/strict';
+
 // Synchronous file reader for checking trade screen source contracts.
 import { readFileSync } from 'node:fs';
+
 // Path resolver from Node's `path` module.
 import { resolve } from 'node:path';
+
 // Built-in Node.js test runner.
 import test from 'node:test';
 
@@ -36,15 +39,19 @@ import {
   getActiveBrokerSessionIdentity,
   updateActiveBrokerSessionCredentials,
 } from './activeBrokerSession';
+
 // Active broker session manifest persistence helpers under test.
 import {
   createActiveBrokerSessionManifest,
   parseActiveBrokerSessionManifest,
 } from './activeBrokerSessionStorage';
+
 // Active session investor read-only selector under test.
 import { isActiveSessionInvestorReadOnly } from './investorReadOnlySession';
+
 // Raw API payload parser for the `investor` / `login_type` flag.
 import { readInvestorSessionFlag } from '../api/investorSession';
+
 // Refresh response normalizer from `brokerApi.ts`.
 import { normalizeBrokerRefreshResponse } from '../api/brokerApi';
 
@@ -59,6 +66,7 @@ const sessionInput = {
   servicesDomain: 'services.broker-a.com',
   configVersion: 'cfg-1',
 };
+
 // Sample valid credentials fixture.
 const credentials = {
   accessToken: 'access-a',
@@ -82,12 +90,14 @@ test('sessions default to trading-enabled and an investor login is read-only', (
     { ...sessionInput, investor: true },
     credentials,
   );
+
   assert.equal(isActiveSessionInvestorReadOnly(), true);
 });
 
 // Test 2: Refreshing credentials with `investor: true` updates the in-memory session flag without rotating `cacheNamespace`.
 test('refresh investor:true marks the same session read-only without a new namespace', () => {
   const capture = activateBrokerSession(beginActiveBrokerSessionTransition(), sessionInput, credentials);
+
   // Normalize a simulated refresh response carrying `investor: true`.
   const normalized = normalizeBrokerRefreshResponse({
     access_token: 'access-b',
@@ -95,14 +105,18 @@ test('refresh investor:true marks the same session read-only without a new names
     expires_at: 4_102_444_800,
     investor: true,
   });
+
   assert.equal(normalized.investor, true);
+
   // Apply rotated credentials and the updated `investor` flag to the active session.
   assert.equal(updateActiveBrokerSessionCredentials(
     getActiveBrokerSessionIdentity(capture.session),
     { ...credentials, accessToken: 'access-b' },
     { investor: normalized.investor },
   ), true);
+
   const current = captureActiveBrokerSession();
+
   // Session is now marked read-only while preserving its original `cacheNamespace`.
   assert.equal(current?.session.investor, true);
   assert.equal(current?.session.cacheNamespace, capture.session.cacheNamespace);
@@ -125,6 +139,7 @@ test('manifest persists investor and older manifests restore as not investor', (
   const restored = parseActiveBrokerSessionManifest(JSON.stringify(legacy));
   assert.ok(restored);
   assert.notEqual(restored.investor, true);
+
   // Non-boolean `investor` values (`'yes'`, `1`, `null`, `{ nested: true }`) never restore as `true`.
   for (const garbage of ['yes', 1, null, { nested: true }]) {
     assert.notEqual(

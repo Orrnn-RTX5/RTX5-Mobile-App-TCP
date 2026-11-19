@@ -38,6 +38,7 @@
 
 // Import low-level `/auth/login` caller
 import { loginAPI } from './auth';
+
 // Import account environment and group resolvers
 import {
   readRawAccountGroup,
@@ -45,8 +46,10 @@ import {
   type AccountEnvironment,
   type AccountEnvironmentSource,
 } from '../domain/accountType';
+
 // Import investor read-only session detector
 import { isInvestorReadOnlySession } from './investorSession';
+
 // Import positive integer account login validator
 import { positiveAccountLogin } from './guestAuthentication';
 
@@ -57,16 +60,22 @@ export const NO_TRADING_ACCOUNT_MESSAGE = 'No trading account linked to this use
 export interface SignInRequest {
   // Login ID or username entered in the sign-in form
   username: string;
+
   // Password entered in the sign-in form
   password: string;
+
   /** Sent exactly as the directory lists it; broker_id is case-sensitive. */
   brokerId: string;
+
   /** Directory `broker_name`, used as the server label until /broker/config answers. */
   brokerName?: string;
+
   // Broker service base URL from the directory
   serverUrl?: string;
+
   // Optional broker logo URL for saved account cards
   logoUrl?: string;
+
   // Optional AbortSignal to cancel the sign-in request
   signal?: AbortSignal;
 }
@@ -75,28 +84,40 @@ export interface SignInRequest {
 export interface SignInResult {
   // JWT access token
   accessToken: string;
+
   // Refresh token for cyclic token renewal
   refreshToken: string;
+
   // ISO-8601 expiration timestamp for the access token
   expiresAtIso: string;
+
   // Validated numeric trading account login string
   accountLogin: string;
+
   // Initial account holder display name (enriched post-login from `/account/{login}`)
   accountName: string;
+
   // Initial server display label (enriched post-login from `/broker/config`)
   serverName: string;
+
   // Exact case-sensitive broker identifier
   brokerId: string;
+
   // Broker service base URL
   serverUrl: string;
+
   // Broker logo URL
   logoUrl: string;
+
   // Initial account environment classification ('demo' | 'real' | 'contest' | 'unknown')
   accountType: AccountEnvironment;
+
   // Source of the initial account environment classification
   accountEnvironmentSource: AccountEnvironmentSource;
+
   // Raw account group if included in the login response
   accountGroup?: string;
+
   /** `login_type: "investor"`: read-only session, trading is hidden. */
   investor: boolean;
 }
@@ -125,6 +146,7 @@ export function readLoginAccountLogin(response: unknown, typedLogin?: string): s
   const root = response && typeof response === 'object' && !Array.isArray(response)
     ? response as Record<string, any>
     : {};
+
   // Explicitly reject `account_login: null` or `""` with NO_TRADING_ACCOUNT_MESSAGE
   if (
     Object.prototype.hasOwnProperty.call(root, 'account_login') &&
@@ -132,16 +154,19 @@ export function readLoginAccountLogin(response: unknown, typedLogin?: string): s
   ) {
     throw new SignInError(NO_TRADING_ACCOUNT_MESSAGE);
   }
+
   // Read `account_login` from top-level or legacy nested fields
   const raw =
     root.account_login ??
     root.accountLogin ??
     root.user?.account_login;
+
   // Validate that the login is a positive integer string
   const value = positiveAccountLogin(raw);
   if (!value) {
     throw new SignInError(NO_TRADING_ACCOUNT_MESSAGE);
   }
+
   return value;
 }
 
@@ -171,7 +196,9 @@ export function readAccountDisplayName(accountDetail: unknown, expectedLogin?: s
   const record = accountDetail && typeof accountDetail === 'object' && !Array.isArray(accountDetail)
     ? accountDetail as Record<string, unknown>
     : null;
+
   if (!record) return '';
+
   // Guard against using a display name from a different account login
   if (expectedLogin !== undefined && expectedLogin !== null && record.login !== undefined) {
     const loginValue = record.login;
@@ -182,6 +209,7 @@ export function readAccountDisplayName(accountDetail: unknown, expectedLogin?: s
       return '';
     }
   }
+
   return cleanText(record.name);
 }
 
@@ -192,8 +220,10 @@ export function resolveLoginExpiresAtIso(response: Record<string, any>): string 
     const ms = response.expires_at > 1e12 ? response.expires_at : response.expires_at * 1000;
     return new Date(ms).toISOString();
   }
+
   if (typeof response.expires_at === 'string' && Number.isFinite(Date.parse(response.expires_at))) return new Date(response.expires_at).toISOString();
   const expiresInSec = Number(response.expires_in);
+
   return expiresInSec > 0 ? new Date(Date.now() + expiresInSec * 1000).toISOString() : '';
 }
 
@@ -211,6 +241,7 @@ export async function signInWithCredentials({
   const response: any = await loginAPI({
     ...(/^\d+$/.test(username.trim()) ? { login: username.trim() } : { username }),
     password,
+
     // Exactly as the directory lists it (e.g. "Orrnn", "trivanta-markets").
     broker_id: brokerId,
   }, { serverUrl, signal });
@@ -221,8 +252,10 @@ export async function signInWithCredentials({
   if (!accessToken) {
     throw new SignInError('Login server did not return an access token.');
   }
+
   // Extract and validate `account_login`
   const accountLogin = readLoginAccountLogin(response, username);
+
   // Verify that the returned `broker_id` matches the requested `brokerId` with exact case
   const canonicalBrokerId = response.broker_id ?? response.brokerId;
   if (!isSameBrokerId(canonicalBrokerId, brokerId)) {
@@ -236,13 +269,16 @@ export async function signInWithCredentials({
     cleanText(response.name) ||
     cleanText(response.username) ||
     'Trader';
+
   // Resolve initial server name label
   const serverName = resolveLoginServerName({
     brokerConfigServerName: response.server ?? response.broker_server,
     directoryBrokerName: brokerName,
   });
+
   // Resolve any account environment evidence present in the login payload
   const accountEnvironmentEvidence = resolveAccountEnvironment(response, true);
+
   // Read raw group string if present
   const accountGroup = readRawAccountGroup(response);
 
@@ -254,6 +290,7 @@ export async function signInWithCredentials({
     accountLogin,
     accountName,
     serverName,
+
     // The selected directory id keeps its exact case for later requests.
     brokerId,
     serverUrl: serverUrl ?? '',

@@ -68,6 +68,7 @@ export function SettingsEnterpriseHeader({
       <Ionicons name={icon} size={21} color={accent} />
     </View>
   );
+
   const headerCopy = <>
     <View style={styles.eyebrowRow}>
       <View style={[styles.eyebrowBullet, { backgroundColor: accent }]} />
@@ -76,12 +77,14 @@ export function SettingsEnterpriseHeader({
     <Text style={styles.title}>{title}</Text>
     <Text style={styles.headerSubtitle}>{subtitle}</Text>
   </>;
+
   const statusBadge = (
     <View style={styles.statusBadge}>
       {status.icon ? <Ionicons name={status.icon} size={12} color={status.color} /> : <View style={[styles.statusDot, { backgroundColor: status.color }]} />}
       <Text style={styles.statusText}>{status.label}</Text>
     </View>
   );
+
   return (
     <View style={styles.commandHeader}>
       <LinearGradient

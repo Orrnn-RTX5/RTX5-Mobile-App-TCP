@@ -107,6 +107,7 @@ test('deriveClosedPositionsFromDeals tolerates a missing entry_in deal', () => {
 
   const result = deriveClosedPositionsFromDeals(deals);
   assert.equal(result.length, 1);
+
   // Closing a deal_sell means a BUY position was flattened
   assert.equal(result[0].side, 'buy');
   assert.equal(result[0].price_open, 0); // unknown without entry_in
@@ -129,8 +130,10 @@ test('deriveClosedPositionsFromDeals propagates fee from the closing deal', () =
   ];
 
   const [closed] = deriveClosedPositionsFromDeals(deals);
+
   // fee is duck-typed onto the record so resolveClosedPositionNetProfit picks it up.
   assert.equal((closed as unknown as { fee?: number }).fee, -0.05);
+
   // Net P/L (profit + swap + commission + fee) totals 10 + (-0.5) + (-0.25) + (-0.05) = 9.20
   const net = (closed.profit ?? 0) + (closed.swap ?? 0) + (closed.commission ?? 0) + ((closed as unknown as { fee?: number }).fee ?? 0);
   assert.equal(Number(net.toFixed(2)), 9.20);
@@ -154,6 +157,7 @@ test('deriveClosedPositionsFromDeals pairs by symbol (FIFO) when position_ticket
   const jpy = result.find((r) => r.symbol === 'USDJPY');
 
   assert.ok(gbp && jpy);
+
   // Each close inherits its own instrument's open price — no cross-contamination.
   assert.equal(gbp!.price_open, 1.32358);
   assert.equal(jpy!.price_open, 160.256);
@@ -184,6 +188,7 @@ test('mergeClosedPositionSources dedupes across ms-vs-seconds time mismatches', 
   const fromHistory: ClosedPosition[] = [
     { ticket: 500, account_login: 1, symbol: 'BTCUSD', side: 'buy', volume: 0.1, price_open: 100, price_close: 105, profit: 10, swap: 0, time_create: 1, time_update: 2, time_close: 1_700_000_500_000 } as ClosedPosition,
   ];
+
   const fromDeals: ClosedPosition[] = [
     { ticket: 500, account_login: 1, symbol: 'BTCUSD', side: 'buy', volume: 0.1, price_open: 100, price_close: 105, profit: 10, swap: 0, time_create: 1, time_update: 2, time_close: 1_700_000_500 } as ClosedPosition,
   ];
@@ -198,6 +203,7 @@ test('mergeClosedPositionSources prefers history records when (ticket, time_clos
   const fromHistory: ClosedPosition[] = [
     { ticket: 100, account_login: 1, symbol: 'BTCUSD', side: 'buy', volume: 0.1, price_open: 30_000, price_close: 30_500, profit: 50, swap: 0, time_create: 1, time_update: 2, time_close: 1_700_000_900 } as ClosedPosition,
   ];
+
   const fromDeals: ClosedPosition[] = [
     { ticket: 100, account_login: 1, symbol: 'BTCUSD', side: 'buy', volume: 0.1, price_open: 0, price_close: 30_500, profit: 50, swap: 0, time_create: 1, time_update: 2, time_close: 1_700_000_900 } as ClosedPosition,
     { ticket: 200, account_login: 1, symbol: 'EURUSD', side: 'sell', volume: 0.2, price_open: 1.1, price_close: 1.05, profit: 25, swap: 0, time_create: 1, time_update: 2, time_close: 1_700_000_500 } as ClosedPosition,
@@ -207,10 +213,12 @@ test('mergeClosedPositionSources prefers history records when (ticket, time_clos
 
   // Two unique closed positions
   assert.equal(merged.length, 2);
+
   // The history record (with real price_open=30000) wins over the synthetic one
   const collision = merged.find((r) => r.ticket === 100);
   assert.ok(collision);
   assert.equal(collision!.price_open, 30_000);
+
   // The deal-only record is preserved
   assert.ok(merged.some((r) => r.ticket === 200));
 });
@@ -250,6 +258,7 @@ test('entry_out fallback fills closes missing from history and merges on the clo
     v3Deal({ ticket: 5006, symbol: 'XAUUSD', action: 'deal_buy', entry: 'entry_in', volume: 0.02, price: 2400, time: 1790241700 }),
     v3Deal({ ticket: 5007, symbol: 'XAUUSD', action: 'deal_sell', entry: 'entry_out', volume: 0.02, price: 2410, profit: 20, time: 1790241800 }),
   ];
+
   const derived = deriveClosedPositionsFromDeals(deals);
   assert.equal(derived.length, 2);
 
@@ -259,6 +268,7 @@ test('entry_out fallback fills closes missing from history and merges on the clo
     [historyRecord({ time_close: 1790241601, time_update: 1790241601 })],
     derived,
   );
+
   assert.equal(merged.length, 2, 'EURUSD is not duplicated; XAUUSD is filled from deals');
   assert.ok(merged.some((record) => record.ticket === 2002 && record.symbol === 'EURUSD'));
   assert.ok(merged.some((record) => record.symbol === 'XAUUSD' && record.profit === 20));
@@ -273,6 +283,7 @@ test('two same-size closes in the same second are not collapsed when history has
     v3Deal({ ticket: 3, symbol: 'EURUSD', action: 'deal_sell', entry: 'entry_out', volume: 0.01, time: 1790241600 }),
     v3Deal({ ticket: 4, symbol: 'EURUSD', action: 'deal_sell', entry: 'entry_out', volume: 0.01, time: 1790241600 }),
   ]);
+
   const merged = mergeClosedPositionSources([historyRecord({})], derived);
   assert.equal(merged.length, 2);
 });

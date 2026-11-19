@@ -72,8 +72,10 @@ export const FEED_SOCKET_HEADERS = { origin: '' } as const;
 type NativeWebSocketConstructor = new (
   // The address of the socket server.
   url: string,
+
   // Optional sub-protocol names. We pass nothing (null) for the feed.
   protocols?: string | string[] | null,
+
   // Optional extra settings. Here only the headers of the first request.
   options?: { headers: Record<string, string> } | null,
 ) => WebSocket;
@@ -85,8 +87,10 @@ type NativeWebSocketConstructor = new (
 export function createFeedWebSocket(
   // The address of the feed socket.
   url: string,
+
   // The platform name of the device (android, ios or web).
   platformOs: string,
+
   // The socket builder to use. Normally the built-in one. Tests pass a fake
   // builder here, so they can see which arguments were used.
   WebSocketImpl: NativeWebSocketConstructor = WebSocket as unknown as NativeWebSocketConstructor,
@@ -96,6 +100,7 @@ export function createFeedWebSocket(
     // So open a normal socket with only the address.
     return new WebSocketImpl(url);
   }
+
   // On a phone: open the socket with no sub-protocol and with a fresh copy of
   // the headers above (the empty origin). A copy is used so the shared,
   // read-only object is never handed to other code.

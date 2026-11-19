@@ -20,10 +20,13 @@
 
 // Import `useMemo` so the returned layout object reference stays stable across renders when dimensions and insets have not changed.
 import { useMemo } from 'react';
+
 // Import `useWindowDimensions` to reactively read live app-window `width`, `height`, and OS accessibility `fontScale`.
 import { useWindowDimensions } from 'react-native';
+
 // Import `useSafeAreaInsets` to reactively read the device's `top`, `right`, `bottom`, and `left` safe-area insets.
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
 // Import the pure responsive breakpoint and usable-space calculator.
 import { resolveResponsiveLayout } from './responsiveLayout';
 
@@ -31,8 +34,10 @@ import { resolveResponsiveLayout } from './responsiveLayout';
 export function useResponsiveLayout() {
   // Subscribe to current window width, height, and system text scale (automatically updates on rotation, split-screen resize, or font size change).
   const { width, height, fontScale } = useWindowDimensions();
+
   // Subscribe to current safe-area insets (notch, status bar, home indicator, and landscape side cutouts).
   const { top, right, bottom, left } = useSafeAreaInsets();
+
   // Memoize and return the derived layout metrics so consumer UI components only re-compute when a dimension, font scale, or inset value actually changes.
   return useMemo(
     () => resolveResponsiveLayout({ width, height, fontScale }, { top, right, bottom, left }),

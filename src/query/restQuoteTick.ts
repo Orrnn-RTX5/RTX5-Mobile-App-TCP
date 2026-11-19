@@ -14,6 +14,7 @@ import {
   normalizeQuoteTickPayload,
   type QuoteTickEvent,
 } from '../api/ws/quoteTickNormalizer';
+
 // Import timestamp normalizer to convert mixed server timestamp formats into epoch milliseconds.
 import { normalizeQuoteTickTimestampToMs } from '../api/ws/quoteTimestamp';
 
@@ -29,8 +30,10 @@ export const buildRestQuoteTickEvent = (
   const record = snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot)
     ? (snapshot as Record<string, unknown>)
     : {};
+
   // Run the shared quote payload normalizer, defaulting `symbol` to `requestedSymbol` if omitted by the payload.
   const normalized = normalizeQuoteTickPayload({ symbol: requestedSymbol, ...record }, receivedAt);
+
   // Reject snapshots that lack a usable positive bid/ask pair.
   if (!normalized.ok) {
     return null;
@@ -38,6 +41,7 @@ export const buildRestQuoteTickEvent = (
 
   // Extract the validated quote update fields.
   const { update } = normalized;
+
   // Resolve the feed tick timestamp in milliseconds, falling back to `receivedAt`.
   const rawTimestamp = update.timestamp ?? receivedAt;
   const feedTickAt = normalizeQuoteTickTimestampToMs(rawTimestamp) ?? receivedAt;

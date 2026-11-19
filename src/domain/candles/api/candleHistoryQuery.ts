@@ -7,10 +7,13 @@ import { asRecord } from '../core/candleUtils';
 /** Options for paginating historical candle requests. */
 export type CandleHistoryRequestOptions = {
   signal?: AbortSignal;
+
   /** Immutable active-session namespace captured by the caller/query key. */
   cacheNamespace?: string;
+
   /** Unix timestamp in seconds. JavaScript milliseconds are accepted and normalized at the service boundary. */
   from?: number;
+
   /** Unix timestamp in seconds. JavaScript milliseconds are accepted and normalized at the service boundary. */
   to?: number;
 };
@@ -43,10 +46,12 @@ const readCandleHistoryEnv = (
     (env && typeof env.EXPO_PUBLIC_CANDLE_HISTORY_PATH === 'string'
       ? env.EXPO_PUBLIC_CANDLE_HISTORY_PATH
       : process.env.EXPO_PUBLIC_CANDLE_HISTORY_PATH) || 'candles';
+
   const queryStyle =
     (env && typeof env.EXPO_PUBLIC_CANDLE_HISTORY_QUERY_STYLE === 'string'
       ? env.EXPO_PUBLIC_CANDLE_HISTORY_QUERY_STYLE
       : process.env.EXPO_PUBLIC_CANDLE_HISTORY_QUERY_STYLE) || 'timeframeLimit';
+
   return { path, queryStyle };
 };
 
@@ -57,6 +62,7 @@ export const resolveCandleHistoryRouteContract = (
   const pathPrefix = String(configured.path)
     .trim()
     .replace(/^\/+|\/+$/g, '');
+
   const queryStyle = String(configured.queryStyle).trim();
   if (
     !pathPrefix ||
@@ -67,6 +73,7 @@ export const resolveCandleHistoryRouteContract = (
   ) {
     return null;
   }
+
   return Object.freeze({ pathPrefix, queryStyle });
 };
 

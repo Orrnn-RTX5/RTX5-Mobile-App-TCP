@@ -27,9 +27,11 @@ test('native chart reactively disables Buy and Sell on the strict per-symbol quo
   const component = readSource(
     'src/features/chart/components/ChartTradeButtonsFeature/ChartTradeButtonsFeature.tsx',
   );
+
   const handler = readSource(
     'src/features/chart/components/ChartTradeButtonsFeature/useTradeHandler.ts',
   );
+
   const availability = readSource(
     'src/features/chart/components/ChartTradeButtonsFeature/tradeAvailability.ts',
   );
@@ -40,6 +42,7 @@ test('native chart reactively disables Buy and Sell on the strict per-symbol quo
     component,
     /useExecutableQuote\(symbol, active, TRADE_BUTTON_QUOTE_COMMIT_INTERVAL_MS\)/,
   );
+
   assert.match(component, /getCurrentExecutableQuoteState/);
   assert.match(component, /resolveChartTradeQuoteAvailability\(\{/);
   assert.match(component, /quoteActionAllowed: quoteActionAvailability\.allowed/);
@@ -55,6 +58,7 @@ test('native chart reactively disables Buy and Sell on the strict per-symbol quo
     handler,
     /const isPublicDemoTradePrompt = useUserPreferences\([\s\S]*!state\.isLoggedIn/,
   );
+
   assert.match(component, /const tradeBlocked = chartTradeActionDisabled \|\| lotInvalid/);
   assert.doesNotMatch(component, /tradeBlocked = isPublicDemoTradePrompt/);
   assert.doesNotMatch(handler, /chartTradeActionDisabled = isPublicDemoTradePrompt/);
@@ -67,6 +71,7 @@ test('native chart reactively disables Buy and Sell on the strict per-symbol quo
     availability,
     /quote\.stale === true \|\| toReportedAgeMs\(quote\) > MARKET_QUOTE_STALE_AFTER_MS/,
   );
+
   assert.match(availability, /quote\.degraded === true/);
   assert.match(component, /tradeBlocked && baseStyles\.chartTradeActionButtonDisabled/);
 
@@ -74,16 +79,19 @@ test('native chart reactively disables Buy and Sell on the strict per-symbol quo
   // Every immediate dispatch is authorized from the current per-symbol cache.
   assert.match(handler, /currentQuoteActionAvailabilityRef\.current\(\)/);
   assert.doesNotMatch(handler, /tradeQueueRef|processNextQueuedTrade/);
+
   // If the newest check fails, the tap stops before reading the lot size. Otherwise buy uses the
   // ask and sell uses the bid from that same check.
   assert.match(
     handler,
     /const currentQuoteAvailability = resolveCurrentQuoteActionAvailability\(\);[\s\S]*if \(!currentQuoteAvailability\.allowed\)[\s\S]*const volume = Number\(lotSize\)/,
   );
+
   assert.match(
     handler,
     /entryPrice: action\.side === 'buy'[\s\S]*currentQuoteAvailability\.ask[\s\S]*currentQuoteAvailability\.bid/,
   );
+
   // A tap does not open the order ticket screen. The off state uses the symbol, one-click and
   // quote checks, and the busy look follows the side being sent.
   assert.doesNotMatch(handler, /showOrderTicketLaunch|scheduleOrderTicketLaunchNavigation/);
@@ -91,6 +99,7 @@ test('native chart reactively disables Buy and Sell on the strict per-symbol quo
     handler,
     /resolveChartTradeActionDisabled\(\{[\s\S]*isCurrentChartSymbol,[\s\S]*oneClickAccepted: true,[\s\S]*quoteActionAllowed,/,
   );
+
   assert.match(
     handler,
     /isChartTradeActionVisuallyLocked = \(side: TradeSide\) => isChartTradeActionBusy\(side\)/,
@@ -102,6 +111,7 @@ test('native chart reactively disables Buy and Sell on the strict per-symbol quo
 // prices.
 test('web chart quick trades use the same strict current quote without candle fallback', () => {
   const source = readSource('src/features/chart/ChartScreen.web.tsx');
+
   // Cut out the trade buttons part of the web chart screen.
   const start = source.indexOf('const LiveTradeButtons');
   const end = source.indexOf('// Micro-component:', start + 1);
@@ -114,17 +124,21 @@ test('web chart quick trades use the same strict current quote without candle fa
     tradeButtons,
     /const currentQuote = getCurrentExecutableQuoteState\(\)/,
   );
+
   assert.match(
     tradeButtons,
     /const isPublicDemoTradePrompt = useUserPreferences\([\s\S]*!state\.isLoggedIn/,
   );
+
   assert.match(
     tradeButtons,
     /disabled=\{!quoteActionAvailability\.allowed\}/,
   );
+
   assert.match(
     tradeButtons,
     /requestOrrnnDemoTradeAuth\(\{[\s\S]*side,[\s\S]*\}\)[\s\S]*const currentQuote = getCurrentExecutableQuoteState\(\)/,
   );
+
   assert.doesNotMatch(tradeButtons, /latestTick|latestClose|\.close/);
 });

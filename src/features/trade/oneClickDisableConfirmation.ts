@@ -1,4 +1,5 @@
 export const ONE_CLICK_DISABLE_TITLE = 'Disable One-Click Trading?';
+
 export const ONE_CLICK_DISABLE_MESSAGE =
   'One-Click Trading places trades faster with fewer taps. Are you sure you want to disable it?';
 

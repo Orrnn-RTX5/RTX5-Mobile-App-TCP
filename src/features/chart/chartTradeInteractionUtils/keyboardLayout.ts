@@ -60,10 +60,12 @@ export function resolveKeyboardDockOffset({
     Number.isFinite(keyboardHeight) && keyboardHeight > 0
       ? keyboardHeight
       : 0;
+
   const normalizedScreenHeight =
     Number.isFinite(screenHeight) && screenHeight > 0
       ? screenHeight
       : 0;
+
   const normalizedSafeAreaBottom =
     Number.isFinite(safeAreaBottom) && safeAreaBottom > 0
       ? safeAreaBottom
@@ -112,10 +114,12 @@ export function resolveKeyboardResizesHost({
     Number.isFinite(keyboardVisibleHeight) && keyboardVisibleHeight > 0
       ? keyboardVisibleHeight
       : 0;
+
   const normalizedKeyboardFreeHostHeight =
     Number.isFinite(keyboardFreeHostHeight) && keyboardFreeHostHeight > 0
       ? keyboardFreeHostHeight
       : 0;
+
   const normalizedCurrentHostHeight =
     Number.isFinite(currentHostHeight) && currentHostHeight > 0
       ? currentHostHeight
@@ -136,6 +140,7 @@ export function resolveKeyboardResizesHost({
 
   // How much smaller the area is now than without the keyboard.
   const hostShrink = normalizedKeyboardFreeHostHeight - normalizedCurrentHostHeight;
+
   // How much shrinking counts as "resized for the keyboard" (see the constants above).
   const resizeThreshold = Math.min(
     normalizedKeyboardHeight,

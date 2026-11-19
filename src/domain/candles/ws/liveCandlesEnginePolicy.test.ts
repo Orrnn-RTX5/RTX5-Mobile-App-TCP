@@ -189,8 +189,10 @@ test('shouldAdoptCachedSeries rejects an identical cache snapshot', () => {
 test('resolveVisibleSeriesMode allows backend live data when history is absent', () => {
   // No history, but live and current candles -> show the current candles.
   assert.equal(resolveVisibleSeriesMode([], [makeCandle(220)], [makeCandle(160)], 'M1'), 'current');
+
   // No history, only live candles -> show the current candles.
   assert.equal(resolveVisibleSeriesMode([], [makeCandle(220)], [], 'M1'), 'current');
+
   // Nothing anywhere -> empty.
   assert.equal(resolveVisibleSeriesMode([], [], [], 'M1'), 'empty');
 });
@@ -204,6 +206,7 @@ test('resolveVisibleSeriesMode always merges history and live without splitting 
 
   // A gap still gives merged.
   assert.equal(resolveVisibleSeriesMode(history, detachedLive, history, 'M1'), 'merged');
+
   // Live candles right after the history also give merged.
   assert.equal(resolveVisibleSeriesMode([makeCandle(100), makeCandle(160)], [makeCandle(220)], [makeCandle(160)], 'M1'), 'merged');
 });
@@ -218,6 +221,7 @@ test('resolveCurrentVisibleSeries keeps the freshest live segment for API caller
     resolveCurrentVisibleSeries([makeCandle(100), makeCandle(160)], liveOnly, current),
     liveOnly,
   );
+
   // No live candles -> the current list is chosen.
   assert.deepEqual(resolveCurrentVisibleSeries([makeCandle(100), makeCandle(160)], [], current), current);
 });
@@ -227,6 +231,7 @@ test('shouldSyncVisibleSeriesCache stores any non-empty canonical visible series
   assert.equal(shouldSyncVisibleSeriesCache('history', [makeCandle(100)], 'M1'), true);
   assert.equal(shouldSyncVisibleSeriesCache('merged', [makeCandle(100), makeCandle(160)], 'M1'), true);
   assert.equal(shouldSyncVisibleSeriesCache('current', [makeCandle(340)], 'M1'), true);
+
   // Empty -> not saved, so a good saved list is not wiped out.
   assert.equal(shouldSyncVisibleSeriesCache('empty', [], 'M1'), false);
 });
@@ -236,8 +241,10 @@ test('shouldSyncVisibleSeriesCache stores any non-empty canonical visible series
 test('shouldKeepBootstrappingOnHistoryFailure stays true only while nothing is visible', () => {
   // No history and nothing visible -> keep starting.
   assert.equal(shouldKeepBootstrappingOnHistoryFailure(0, 0), true);
+
   // Some history -> stop starting.
   assert.equal(shouldKeepBootstrappingOnHistoryFailure(1, 0), false);
+
   // Some visible candles -> stop starting.
   assert.equal(shouldKeepBootstrappingOnHistoryFailure(0, 2), false);
 });

@@ -97,6 +97,7 @@ export const mergeCandleIntoMap = (
   }
 
   candleMap.set(candle.time, next);
+
   return next;
 };
 
@@ -107,6 +108,7 @@ export const sortAndDedupeCandles = <TCandle extends Candle>(candles: readonly T
     if (!validateCandle(candle)) {
       continue;
     }
+
     const existing = byTime.get(candle.time);
     byTime.set(
       candle.time,
@@ -130,6 +132,7 @@ export const createCandleMap = (candles: readonly Candle[] = []): Map<number, Mu
       closed: true,
     });
   }
+
   return map;
 };
 
@@ -164,6 +167,7 @@ const materializeMapCandle = (
   if (candle.lastUpdateTime !== undefined) withMetadata.lastUpdateTime = candle.lastUpdateTime;
   if (candle.lastBackendUpdateTime !== undefined) withMetadata.lastBackendUpdateTime = candle.lastBackendUpdateTime;
   if (candle.lastQuoteTime !== undefined) withMetadata.lastQuoteTime = candle.lastQuoteTime;
+
   return withMetadata;
 };
 

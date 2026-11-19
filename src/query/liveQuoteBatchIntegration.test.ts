@@ -31,14 +31,18 @@ import { resolveContextBoundLiveSymbolQuote } from './liveSymbolQuoteContext';
 
 // Minimal quote and tick shapes used by the test harness.
 type Quote = { symbol: string; bid: number; ask: number; volume?: number };
+
 type Tick = { symbol: string; bid: number; ask: number; receivedAt: number; volume?: number };
+
 // Read `src/query/websocket.ts` source text with normalized LF line endings.
 const source = readFileSync(resolve(process.cwd(), 'src/query/websocket.ts'), 'utf8').replace(/\r\n/g, '\n');
+
 // Extracts a slice of `websocket.ts` between `from` and `until` markers.
 const fragment = (from: string, until: string) => {
   const start = source.indexOf(from);
   const end = source.indexOf(until, start);
   assert.ok(start >= 0 && end > start);
+
   return source.slice(start, end);
 };
 
@@ -46,6 +50,7 @@ const fragment = (from: string, until: string) => {
 // React host. Separate provenance tests cover the real session guard as well.
 function mountQuoteHook(symbols: string[], single = false) {
   __resetActiveBrokerSessionForTests();
+
   // Activate an authenticated broker session for the test.
   const capture = activateBrokerSession(beginActiveBrokerSessionTransition(), {
     brokerId: 'broker-a', accountLogin: '1001', apiBase: 'https://services.broker-a.com/api/v2',
@@ -53,6 +58,7 @@ function mountQuoteHook(symbols: string[], single = false) {
     feedStatusUrl: 'https://services.broker-a.com/ws/feed/status', servicesDomain: 'services.broker-a.com',
     investor: false, configVersion: 'cfg-1',
   }, { accessToken: 'access-a', refreshToken: 'refresh-a', expiresAt: '2099-01-01T00:00:00.000Z' });
+
   // Seed initial frozen quote snapshots for every requested symbol.
   const seed = Object.fromEntries(symbols.map(symbol => [symbol, Object.freeze({ symbol, bid: 1, ask: 2, volume: 7 })]));
   const listeners = new Map<string, (tick: Tick) => void>();
@@ -61,6 +67,7 @@ function mountQuoteHook(symbols: string[], single = false) {
   let writes = 0;
   let commits = 0;
   let restSubscriptions = 0;
+
   // Minimal React hooks runtime for executing the production hook inside `vm`.
   const react = {
     useRef: (value: unknown) => ({ current: value }),
@@ -69,6 +76,7 @@ function mountQuoteHook(symbols: string[], single = false) {
     useState: (initial: unknown) => {
       const index = states.length;
       states.push(typeof initial === 'function' ? initial() : initial);
+
       return [states[index], (update: unknown) => {
         const value = typeof update === 'function' ? update(states[index]) : update;
         if (!Object.is(value, states[index]) && index === 0) writes++;
@@ -77,16 +85,20 @@ function mountQuoteHook(symbols: string[], single = false) {
     },
     startTransition: (action: () => void) => action(),
   };
+
   // Subclass `SymbolQuoteBatch` to count how many times `.commit()` is invoked.
   class MeasuredBatch<T> extends SymbolQuoteBatch<T> {
     commit(previous: Record<string, T>) { commits++; return super.commit(previous); }
   }
+
   const exports: Record<string, (...args: unknown[]) => unknown> = {};
+
   // Concatenate the snapshot equality/merge helpers with either the single-symbol or multi-symbol hook.
   const hookSource = fragment('const areQuoteSnapshotsEqual =', 'function useOrrnnDemoPublicLiveSymbolQuote') +
     (single
       ? fragment('export function useLiveSymbolQuote(', '/**\n * Multi-symbol sibling')
       : fragment('export function useLiveSymbolQuotes(', '/**\n * Hook to subscribe to live account'));
+
   runInNewContext(ts.transpileModule(hookSource, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText, {
@@ -108,11 +120,14 @@ function mountQuoteHook(symbols: string[], single = false) {
     LIVE_QUOTE_STALE_MS: 60_000, isOrrnnDemoPublicMarketSelection: () => false,
     useOrrnnDemoPublicLiveSymbolQuote: () => undefined, resolveContextBoundLiveSymbolQuote,
   });
+
   // Invoke the hook and run all mounted `useEffect` callbacks.
   if (single) exports.useLiveSymbolQuote(symbols[0], true, 16);
   else exports.useLiveSymbolQuotes(symbols, true, 16);
+
   const cleanups = effects.map(effect => effect()).filter(Boolean) as Array<() => void>;
   writes = 0;
+
   return {
     tick: (symbol: string, bid: number, volume?: number) => listeners.get(symbol)?.({ symbol, bid, ask: bid + 1, volume, receivedAt: Date.now() }),
     get snapshot() { return states[0] as Record<string, Quote> & Quote; },

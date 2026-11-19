@@ -25,6 +25,7 @@ const source = readFileSync(
   resolve(process.cwd(), 'src/features/chart/useChartWindowToolbarRouter.ts'),
   'utf8',
 );
+
 const screenSource = readFileSync(
   resolve(process.cwd(), 'src/features/chart/ChartScreen.native.tsx'),
   'utf8',
@@ -49,6 +50,7 @@ test('confirmed pane handoff executes the latest handler instead of a stale clos
     source,
     /runOnToolbarTarget\(\(confirmation\) => \{[\s\S]*handlersRef\.current\[action\]\(confirmation\)/,
   );
+
   assert.match(source, /mode: 'all' \| 'pane'/);
   assert.match(source, /targetPaneIds: readonly string\[\]/);
 });
@@ -61,6 +63,7 @@ test('every shared top-toolbar control routes through confirmed window ownership
     screenSource.indexOf('const renderCompactHeaderToolbar'),
     screenSource.indexOf('const renderChartTradeSheetTopHeader'),
   );
+
   // Each toolbar command must be sent through the router by name.
   for (const command of ['crosshair', 'timeframe', 'sltp', 'oneClick', 'drawings', 'more']) {
     assert.match(
@@ -68,6 +71,7 @@ test('every shared top-toolbar control routes through confirmed window ownership
       new RegExp(`routeChartWindowToolbarAction\\('${command}'\\)`),
     );
   }
+
   assert.match(
     screenSource,
     /useChartWindowToolbarRouter\([\s\S]*chartWindows\.runOnToolbarTarget/,
@@ -83,12 +87,15 @@ test('timeframe broadcasts before selection and fullscreen isolates after select
     screenSource,
     /const chartMoreActions = useMemo\([\s\S]*label: t\(isChartExpanded \? 'Exit fullscreen' : 'Fullscreen'\)[\s\S]*hideChartActionSheet\(\);\s*handleToggleChartExpanded\(\);/,
   );
+
   assert.doesNotMatch(screenSource, /accessibilityLabel="Toggle Fullscreen"/);
+
   // With no pane picked, the new timeframe goes to every pane.
   assert.match(
     screenSource,
     /chartWindows\.toolbarTargetPaneId === null[\s\S]*chartWindows\.state\.panes[\s\S]*chartWindows\.updateToolbarTargetContext\(\{ timeframe: nextTimeframe \}\)/,
   );
+
   // Fullscreen shows only the picked pane.
   assert.match(
     screenSource,
@@ -105,19 +112,23 @@ test('pane-scoped SL/TP and drawing modes retain the confirmed owner only', () =
     screenSource,
     /const handleActivateDirectChartProtection = useCallback\(\([\s\S]*confirmation: ChartWindowToolbarTargetConfirmation[\s\S]*chartDirectProtectionOwnerPaneIdRef\.current =[\s\S]*resolveChartWindowCommandOwnerPaneId\(confirmation\)[\s\S]*runImmediateAction\('chart\.sltp\.direct'/,
   );
+
   assert.match(
     screenSource,
     /const handleOpenDrawingTools = useCallback\(\([\s\S]*confirmation: ChartWindowToolbarTargetConfirmation[\s\S]*chartDrawingToolOwnerPaneIdRef\.current =[\s\S]*resolveChartWindowCommandOwnerPaneId\(confirmation\)[\s\S]*runImmediateAction\('chart\.drawingTools\.open'/,
   );
+
   assert.match(
     screenSource,
     /useChartWindowToolbarRouter\([\s\S]*sltp: handleActivateDirectChartProtection[\s\S]*drawings: handleOpenDrawingTools/,
   );
+
   // When the active pane changes away from the owner pane, the mode is released.
   assert.match(
     screenSource,
     /shouldReleaseChartWindowOwnedAction\(protectionOwnerPaneId, activePaneId\)[\s\S]*clearChartDirectProtectionDraft\(\)/,
   );
+
   assert.match(
     screenSource,
     /shouldReleaseChartWindowOwnedAction\(drawingOwnerPaneId, activePaneId\)[\s\S]*setActiveTool\(CHART_NO_DRAWING_TOOL\)/,

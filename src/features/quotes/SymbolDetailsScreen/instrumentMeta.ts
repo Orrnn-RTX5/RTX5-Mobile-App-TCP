@@ -25,6 +25,7 @@ import { Ionicons } from '@expo/vector-icons';
  * Color for a change value: green when up, red when down, grey when zero.
  */
 export const dCol = (c: number, T: any) => c > 0 ? T.up : c < 0 ? T.down : T.textMuted;
+
 /**
  * A "+" sign for positive numbers (negative numbers already have "-").
  */
@@ -130,9 +131,11 @@ export function getMeta(sym: string): Meta {
     calculation: 'Forex',
     chartMode: 'By Bid',
     sessions: DEFAULT_SESSIONS,
+
     // Values from the known table win over the defaults.
     ...META[sym],
   };
+
   // Return everything with the trading hours cleaned.
   return {
     ...base,

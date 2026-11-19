@@ -25,6 +25,7 @@ export function scheduleLanguagePreferenceCommit(
   if (commitScheduled) {
     return;
   }
+
   commitScheduled = true;
 
   const runCommit = () => {
@@ -37,6 +38,7 @@ export function scheduleLanguagePreferenceCommit(
     if (!next || !apply) {
       return;
     }
+
     apply(next);
   };
 

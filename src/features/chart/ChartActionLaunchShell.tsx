@@ -72,17 +72,22 @@ export const ChartActionLaunchShell = memo(function ChartActionLaunchShell({
   // Clean the symbol name, and remove any slash for the title (EUR/USD becomes EURUSD).
   const normalizedSymbol = normalizeSymbol(symbol || 'EURUSD');
   const displaySymbol = normalizedSymbol.replace(/\//g, '');
+
   // Space taken by the phone's status bar, so the header starts below it.
   const insets = useSafeAreaInsets();
+
   // Dark or light mode. A hidden shell follows a theme change only after a short delay, so the
   // four hidden shells do not slow down the theme switch itself.
   const shellThemeMode = useActiveOrDeferredThemeMode(active, 240);
   const isDark = shellThemeMode === 'dark';
+
   // The colour set for the mode, the translate function, and the matching styles.
   const T = isDark ? GDark : GLight;
   const { t } = useTranslation();
+
   // useMemo = remembers a calculated value and only recalculates when the listed inputs change.
   const styles = useMemo(() => makeStyles(T, isDark), [T, isDark]);
+
   // The header title for the page this shell copies (translated).
   const title = destination === 'objects'
     ? t('Objects')
@@ -114,11 +119,13 @@ export const ChartActionLaunchShell = memo(function ChartActionLaunchShell({
         {/* Back arrow icon. */}
         <Ionicons name="arrow-back" size={24} color={T.text} />
       </FastPressable>
+
       {/* Title. Objects shows only its name; the other pages add the symbol, like "Calculator ·
           EURUSD". */}
       <Text style={styles.headerTitle} numberOfLines={1} adjustsFontSizeToFit>
         {title}{destination === 'objects' || destination === 'indicators' ? '' : ` · ${displaySymbol}`}
       </Text>
+
       {/* Empty box as wide as the back button, to keep the title centred. */}
       <View style={styles.backButton} />
     </View>
@@ -153,6 +160,7 @@ export const ChartActionLaunchShell = memo(function ChartActionLaunchShell({
 
 // Helper types: the style set, and the translate function.
 type LaunchStyles = ReturnType<typeof makeStyles>;
+
 type Translate = (key: string) => string;
 
 // Wait 120 ms after the chart is ready, then build the Objects copy in the next quiet moment (at
@@ -179,6 +187,7 @@ function ObjectsLaunchBody({
   onBack,
 }: {
   active: boolean;
+
   /** Shown only if a launch starts before the page could be built. */
   header: ReactNode;
   isDark: boolean;
@@ -191,6 +200,7 @@ function ObjectsLaunchBody({
     isChartObjectsLaunchPrepared,
     isChartObjectsLaunchPrepared,
   );
+
   // useState = a value the screen remembers; changing it redraws the screen. Here: whether the
   // Objects page copy has been built. Once built, it stays built.
   const [built, setBuilt] = useState(false);
@@ -202,15 +212,18 @@ function ObjectsLaunchBody({
     if (built) {
       return undefined;
     }
+
     // The user tapped Objects before the copy was built: build it now.
     if (active) {
       setBuilt(true);
       return undefined;
     }
+
     // The chart has not been on screen yet: wait.
     if (!prepared) {
       return undefined;
     }
+
     // Build the copy in a quiet moment shortly after, so the chart's own first frames are not
     // slowed. The returned function cancels this if the shell goes away first.
     return scheduleIdleWork(() => setBuilt(true), {
@@ -237,6 +250,7 @@ function IndicatorsLaunchBody({
   onBack,
 }: {
   active: boolean;
+
   /** Shown only if a launch starts before the page could be built. */
   header: ReactNode;
   onBack: () => void;
@@ -246,19 +260,23 @@ function IndicatorsLaunchBody({
     isChartObjectsLaunchPrepared,
     isChartObjectsLaunchPrepared,
   );
+
   const [built, setBuilt] = useState(false);
 
   useEffect(() => {
     if (built) {
       return undefined;
     }
+
     if (active) {
       setBuilt(true);
       return undefined;
     }
+
     if (!prepared) {
       return undefined;
     }
+
     return scheduleIdleWork(() => setBuilt(true), {
       delayMs: OBJECTS_LAUNCH_PAGE_BUILD_DELAY_MS,
       timeoutMs: OBJECTS_LAUNCH_PAGE_IDLE_TIMEOUT_MS,
@@ -286,6 +304,7 @@ function CalculatorLaunchBody({
         <View style={[styles.segment, styles.segmentActive]}><Text style={styles.segmentTextActive}>{t('Buy')}</Text></View>
         <View style={styles.segment}><Text style={styles.segmentText}>{t('Sell')}</Text></View>
       </View>
+
       {/* Volume field with minus and plus icons and the smallest volume. */}
       <FieldLabel styles={styles}>{t('Volume, lots')}</FieldLabel>
       <View style={styles.stepperField}>
@@ -293,12 +312,14 @@ function CalculatorLaunchBody({
         <Text style={styles.fieldValue}>0.01</Text>
         <Ionicons name="add" size={18} color={T.textMuted} />
       </View>
+
       {/* Leverage picker showing a fixed sample value. */}
       <FieldLabel styles={styles}>{t('Leverage')}</FieldLabel>
       <View style={styles.selectField}>
         <Text style={styles.fieldValue}>1:2000 ({t('Account leverage')})</Text>
         <Ionicons name="chevron-down" size={17} color={T.textMuted} />
       </View>
+
       {/* "Open at" price field, showing "Market price" as a hint. */}
       <FieldLabel styles={styles}>{t('Open at')}</FieldLabel>
       <View style={styles.stepperField}>
@@ -306,6 +327,7 @@ function CalculatorLaunchBody({
         <Text style={styles.fieldPlaceholder}>{t('Market price')}</Text>
         <Ionicons name="add" size={18} color={T.textMuted} />
       </View>
+
       {/* "Close at" price field, still empty. */}
       <FieldLabel styles={styles}>{t('Close at')}</FieldLabel>
       <View style={styles.stepperField}>
@@ -313,6 +335,7 @@ function CalculatorLaunchBody({
         <Text style={styles.fieldPlaceholder}>0.000</Text>
         <Ionicons name="add" size={18} color={T.textMuted} />
       </View>
+
       {/* Summary card: margin, free margin, max lots, commission and spread, each with a dash and
           an info icon. The last row has no bottom line. */}
       <View style={[styles.card, styles.summaryCard]}>
@@ -361,14 +384,17 @@ function AnalyticsLaunchBody({
           ))}
         </View>
       </View>
+
       {/* Daily range card: title with a "Live" dot in the up colour, a dash for the price, a
           half-filled bar, and Low / High labels. */}
       <View style={[styles.card, styles.analyticsCard]}>
         <View style={styles.cardTitleRow}>
           <Text style={styles.cardTitle}>{t('Daily Range')}</Text>
+
           {/* Small dot in the up colour with the word "Live". */}
           <View style={styles.livePill}><View style={[styles.liveDot, { backgroundColor: T.up }]} /><Text style={[styles.liveText, { color: T.up }]}>{t('Live')}</Text></View>
         </View>
+
         {/* Big price placeholder, then a bar filled about half way. */}
         <Text style={styles.heroPrice}>—</Text>
         <View style={styles.rangeTrack}><View style={[styles.rangeFill, { backgroundColor: T.trading.buy.primary }]} /></View>
@@ -377,6 +403,7 @@ function AnalyticsLaunchBody({
           <Text style={styles.fieldPlaceholder}>{t('High')}</Text>
         </View>
       </View>
+
       {/* High margin card: only its title and subtitle. */}
       <View style={[styles.card, styles.analyticsCard]}>
         <Text style={styles.cardTitle}>{t('High Margin Requirements')}</Text>
@@ -405,6 +432,7 @@ function SpecificationLaunchBody({
     t('Spread'),
     t('Stop level, pips'),
   ];
+
   return (
     <View style={styles.body}>
       {/* Trading hours card with a clock icon and "Loading..." text. */}
@@ -418,6 +446,7 @@ function SpecificationLaunchBody({
         </View>
         <Ionicons name="chevron-forward" size={18} color={T.textMuted} />
       </View>
+
       {/* Info card: one row per name with a dash as the value. */}
       <SectionLabel styles={styles}>{t('INFO')}</SectionLabel>
       <View style={styles.card}>
@@ -447,6 +476,7 @@ function FieldLabel({ children, styles }: { children: ReactNode; styles: LaunchS
 // dark mode.
 function createChartActionShellStyles(T: ThemeColors, isDark: boolean) {
   const surface = isDark ? T.glass2 : '#FFFFFF';
+
   return StyleSheet.create({
     // The full page, the header bar, the back button box and the centred title.
     root: { flex: 1, backgroundColor: T.bg },
@@ -460,8 +490,10 @@ function createChartActionShellStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'space-between',
     },
+
     backButton: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
     headerTitle: { flex: 1, textAlign: 'center', fontSize: 16, fontWeight: '500', color: T.text },
+
     // Page body, section labels, cards and card text.
     body: { flex: 1, paddingHorizontal: 16, paddingTop: 16 },
     sectionLabel: { color: T.textMuted, fontSize: 12, fontWeight: '700', letterSpacing: 0.8, marginTop: 14, marginBottom: 10 },
@@ -469,6 +501,7 @@ function createChartActionShellStyles(T: ThemeColors, isDark: boolean) {
     rowLast: { borderBottomWidth: 0 },
     actionLabel: { color: T.text, fontSize: 16, fontWeight: '600' },
     actionSubtitle: { color: T.textMuted, fontSize: 13, marginTop: 4 },
+
     // Calculator: Buy/Sell switch, field labels, input fields and their text.
     segmented: { height: 40, flexDirection: 'row', padding: 3, borderRadius: 8, backgroundColor: surface, marginBottom: 14 },
     segment: { flex: 1, alignItems: 'center', justifyContent: 'center', borderRadius: 6 },
@@ -480,12 +513,14 @@ function createChartActionShellStyles(T: ThemeColors, isDark: boolean) {
     selectField: { height: 46, paddingHorizontal: 14, borderRadius: 8, backgroundColor: surface, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
     fieldValue: { color: T.text, fontSize: 13, fontWeight: '500' },
     fieldPlaceholder: { color: T.textMuted, fontSize: 12 },
+
     // Rows inside cards: label on the left, value on the right, a thin line between rows.
     summaryCard: { marginTop: 18 },
     summaryRow: { minHeight: 43, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: T.borderSubtle },
     summaryValueWrap: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     rowLabel: { color: T.text, fontSize: 13 },
     rowValue: { color: T.textMuted, fontSize: 13, fontWeight: '500' },
+
     // Analytics: card titles, performance row, live dot, big price and the daily range bar.
     cardTitle: { color: T.text, fontSize: 15, fontWeight: '700', paddingHorizontal: 14, paddingTop: 14 },
     cardSubtitle: { color: T.textMuted, fontSize: 13, paddingHorizontal: 14, paddingTop: 8, paddingBottom: 16 },
@@ -496,6 +531,7 @@ function createChartActionShellStyles(T: ThemeColors, isDark: boolean) {
     performanceValue: { fontSize: 10, fontWeight: '700' },
     analyticsCard: { marginTop: 16, paddingBottom: 16 },
     cardTitleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingRight: 14 },
+
     // The "Live" dot and text, the big price, the range bar and its Low/High labels.
     livePill: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 14 },
     liveDot: { width: 6, height: 6, borderRadius: 3 },
@@ -504,6 +540,7 @@ function createChartActionShellStyles(T: ThemeColors, isDark: boolean) {
     rangeTrack: { height: 6, marginHorizontal: 14, marginTop: 24, borderRadius: 3, backgroundColor: T.borderSubtle, overflow: 'hidden' },
     rangeFill: { width: '52%', height: '100%' },
     rangeLabels: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 14, paddingTop: 8 },
+
     // Specification: the trading hours card and its clock icon box.
     tradingHoursCard: { minHeight: 76, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center' },
     timeIcon: { width: 42, height: 42, borderRadius: 12, backgroundColor: isDark ? T.glass3 : '#EEF2F7', alignItems: 'center', justifyContent: 'center', marginRight: 12 },

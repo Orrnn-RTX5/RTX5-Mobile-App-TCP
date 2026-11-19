@@ -4,6 +4,7 @@ import { BugReportError, type BugReportAttachment, type BugReportOptions } from 
 import { inspectBugReportFile, isPlainTextBytes, scrubBugReportLog } from './bugReportAttachmentPolicy';
 
 type PickedFile = { uri: string; name: string; file?: globalThis.File };
+
 export async function prepareBugReportAttachment(asset: PickedFile, options: BugReportOptions): Promise<BugReportAttachment> {
   // Load optional native capabilities only after a file has been selected.
   // Missing modules must not prevent app startup or a text-only bug report.
@@ -22,6 +23,7 @@ export async function prepareBugReportAttachment(asset: PickedFile, options: Bug
     const handle = nativeFile.open();
     try { header = await handle.readBytes(Math.min(size, 48)); } finally { handle.close(); }
   } else header = new Uint8Array(await blob!.slice(0, 48).arrayBuffer());
+
   let mimeType = inspectBugReportFile(header);
   const imageTools = mimeType?.startsWith('image/') ? await import('expo-image-manipulator') : undefined;
   let ownedCache = false;
@@ -43,6 +45,7 @@ export async function prepareBugReportAttachment(asset: PickedFile, options: Bug
       throw new BugReportError('validation', 'This HEIC image could not be converted. Choose a PNG or JPEG, or send the report without it.');
     }
   }
+
   let textPreview: string | undefined;
   if (mimeType?.startsWith('image/') && mimeType !== 'image/heic') {
     // Decode with the platform image library; magic bytes alone cannot prove an image is valid.
@@ -55,6 +58,7 @@ export async function prepareBugReportAttachment(asset: PickedFile, options: Bug
       throw new BugReportError('validation', 'This image could not be decoded. Choose another image.');
     }
   }
+
   if (!mimeType) {
     const bytes = nativeFile ? await nativeFile.bytes() : new Uint8Array(await blob!.arrayBuffer());
     if (!isPlainTextBytes(bytes)) throw new BugReportError('validation', 'The selected file is not a supported plain-text log.');
@@ -68,14 +72,17 @@ export async function prepareBugReportAttachment(asset: PickedFile, options: Bug
       nativeFile.create(); nativeFile.write(textPreview); uri = nativeFile.uri; ownedCache = true;
     }
   }
+
   if (!mimeType || !['image/png', 'image/jpeg', 'image/webp', 'text/plain'].includes(mimeType)) throw new BugReportError('validation', 'Choose a valid PNG, JPEG, WebP or plain-text file.');
   const finalSize = nativeFile?.size ?? blob!.size;
   if (!finalSize || finalSize > options.maxFileBytes) {
     if (ownedCache) nativeFile?.delete();
     throw new BugReportError('validation', 'The prepared file exceeds the broker attachment size limit.');
   }
+
   return { uri, name, mimeType, size: finalSize, contentVerified: true, reviewed: false, textPreview, blob, ownedCache };
 }
+
 export function releaseBugReportAttachment(file: BugReportAttachment) {
   if (file.ownedCache && Platform.OS !== 'web') {
     void import('expo-file-system').then(({ File }) => {

@@ -28,12 +28,16 @@ import { apiClient } from './apiClient';
 export interface SendEmailRequest {
   // Account login identifier associated with the email
   account: string;
+
   // Recipient email address
   to: string;
+
   // Recipient display name
   to_name: string;
+
   // Email subject line
   subject: string;
+
   // Email body content (plain text or HTML)
   body: string;
 }
@@ -42,6 +46,7 @@ export interface SendEmailRequest {
 export interface SendEmailResponse {
   // Whether the email was queued/sent successfully
   success: boolean;
+
   // Server status message
   message: string;
 }
@@ -70,6 +75,7 @@ export async function sendEmail(payload: SendEmailRequest): Promise<SendEmailRes
     } catch (e) {
       // Response may not be JSON (e.g. 502 returns HTML)
     }
+
     throw new Error(`API Error ${response.status}: ${errorMsg}`);
   }
 

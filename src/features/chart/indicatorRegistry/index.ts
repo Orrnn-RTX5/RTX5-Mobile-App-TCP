@@ -32,6 +32,7 @@ export type {
   IndicatorStyleLine,
   IndicatorMeta,
 } from './types';
+
 // Choice lists for "Apply to", "MA method", line styles, and the color palette.
 export {
   APPLY_TO_OPTIONS,
@@ -39,8 +40,10 @@ export {
   LINE_STYLE_OPTIONS,
   COLOR_PALETTE,
 } from './options';
+
 // The table of all indicators.
 export { INDICATOR_REGISTRY } from './registry';
+
 // Lookups: name to id, id to indicator, and default values.
 export {
   INDICATOR_ID_BY_NAME,

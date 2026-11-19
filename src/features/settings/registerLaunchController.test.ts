@@ -55,10 +55,12 @@ test('register launch reveals, navigates single-flight, and hides with revision 
   const unregisterVisual = controller.registerVisualApplier((visible) => {
     visualEvents.push(visible);
   });
+
   const unsubscribe = controller.subscribe(() => {
     const snapshot = controller.getSnapshot();
     snapshotEvents.push(`${snapshot.visible}:${snapshot.navigationStarted}:${snapshot.revision}`);
   });
+
   visualEvents.length = 0;
 
   assert.deepEqual(controller.getSnapshot(), {
@@ -69,6 +71,7 @@ test('register launch reveals, navigates single-flight, and hides with revision 
     selection: null,
     revision: 0,
   });
+
   assert.equal(Object.isFrozen(controller.getSnapshot()), true);
 
   const revision = controller.show(GTA);
@@ -161,6 +164,7 @@ test('scheduled register navigation waits for two paints and cancels stale work'
     scheduleRegisterLaunchNavigation(staleRevision, () => {
       navigations += 1;
     });
+
     registerLaunchController.hide(staleRevision);
     frames.flush();
     frames.flush();
@@ -232,6 +236,7 @@ test('register preview keeps its five-second route-commit watchdog after navigat
     fallbackDelay = delay;
     return fallbackHandle;
   }) as typeof setTimeout;
+
   globalThis.clearTimeout = ((handle: ReturnType<typeof setTimeout>) => {
     if (handle === fallbackHandle) {
       fallbackCleared = true;

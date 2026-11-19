@@ -11,6 +11,7 @@
 
 // Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Import the test runner from Node's built-in test module.
 import test from 'node:test';
 
@@ -26,8 +27,10 @@ import {
 class MemorySecureStorage implements SecureCredentialStorage {
   // Backing map storing raw key-value strings.
   readonly values = new Map<string, string>();
+
   // Optional artificial delay (in ms) applied to the very first canonical bundle write.
   delayFirstBundleWriteMs = 0;
+
   // Counter tracking how many times `AUTH_CREDENTIAL_BUNDLE_KEY` has been written.
   private bundleWriteCount = 0;
 
@@ -44,6 +47,7 @@ class MemorySecureStorage implements SecureCredentialStorage {
         await new Promise((resolve) => setTimeout(resolve, this.delayFirstBundleWriteMs));
       }
     }
+
     this.values.set(key, value);
   }
 
@@ -70,13 +74,17 @@ const credentials = (
 test('legacy-only cleanup scrubs aliases without changing canonical authority', async () => {
   const storage = new MemorySecureStorage();
   const store = new SecureCredentialBundleStore(storage);
+
   // Write a canonical credential bundle for Broker-A / 1001.
   await store.replace(credentials('Broker-A', '1001', 'access-a'));
   const canonical = storage.values.get(AUTH_CREDENTIAL_BUNDLE_KEY);
+
   // Seed all legacy credential keys with obsolete values.
   LEGACY_AUTH_CREDENTIAL_KEYS.forEach(key => storage.values.set(key, 'obsolete'));
+
   // Run legacy-only housekeeping.
   await store.clearLegacy();
+
   // Verify the canonical bundle is untouched and all legacy keys are removed.
   assert.equal(storage.values.get(AUTH_CREDENTIAL_BUNDLE_KEY), canonical);
   LEGACY_AUTH_CREDENTIAL_KEYS.forEach(key => assert.equal(storage.values.has(key), false));
@@ -93,17 +101,22 @@ test('deferred legacy cleanup serializes behind a replacement and cannot clear i
     setItem: async (key, value) => { await writeGate; values.set(key, value); },
     removeItem: async key => { removed.push(key); values.delete(key); },
   });
+
   // Start a replacement write that pauses on `writeGate`.
   const replacement = store.replace(credentials('Broker-B', '2002', 'access-b'));
   await new Promise(resolve => setImmediate(resolve));
+
   // Queue a legacy cleanup while the replacement is still in flight.
   const cleanup = store.clearLegacy();
   await new Promise(resolve => setImmediate(resolve));
+
   // Only the replacement's own legacy removals should have executed so far.
   assert.equal(removed.length, LEGACY_AUTH_CREDENTIAL_KEYS.length, 'background cleanup must wait for the active credential writer');
+
   // Release the replacement write and await both promises.
   finishWrite();
   await Promise.all([replacement, cleanup]);
+
   // Verify both legacy removal passes ran, the canonical bundle was never removed, and `access-b` is readable.
   assert.equal(removed.length, LEGACY_AUTH_CREDENTIAL_KEYS.length * 2);
   assert.equal(removed.includes(AUTH_CREDENTIAL_BUNDLE_KEY), false);
@@ -116,9 +129,11 @@ test('failed legacy-only cleanup does not roll back current credentials', async 
   const store = new SecureCredentialBundleStore(storage);
   await store.replace(credentials('Broker-A', '1001', 'access-a'));
   const canonical = storage.values.get(AUTH_CREDENTIAL_BUNDLE_KEY);
+
   // Force `removeItem` to fail on the first legacy key.
   storage.removeItem = async key => { if (key === LEGACY_AUTH_CREDENTIAL_KEYS[0]) throw new Error('legacy delete failed'); storage.values.delete(key); };
   await assert.rejects(store.clearLegacy(), /legacy delete failed/);
+
   // Confirm the canonical bundle was not rolled back.
   assert.equal(storage.values.get(AUTH_CREDENTIAL_BUNDLE_KEY), canonical);
 });
@@ -134,6 +149,7 @@ test('credential replacement is broker/account bound and removes legacy feed-tok
   const brokerA = await store.get({ brokerId: 'Broker-A', accountLogin: '1001' });
   assert.equal(brokerA?.accessToken, 'access-a');
   assert.equal('feedToken' in (brokerA ?? {}), false);
+
   // Querying with a mismatched brokerId must return `null`.
   assert.equal(await store.get({ brokerId: 'broker-b', accountLogin: '1001' }), null);
   LEGACY_AUTH_CREDENTIAL_KEYS.forEach((key) => assert.equal(storage.values.has(key), false));
@@ -196,6 +212,7 @@ test('legacy credentials migrate once into the versioned bundle and are erased',
     brokerId: 'broker-a',
     accountLogin: '1001',
   });
+
   assert.deepEqual(restored, migrated);
 });
 
@@ -214,6 +231,7 @@ test('stale preference identity cannot erase the current secure session bundle',
     JSON.parse(storage.values.get(AUTH_CREDENTIAL_BUNDLE_KEY) ?? '{}').brokerId,
     'broker-a',
   );
+
   assert.equal(
     JSON.parse(storage.values.get(AUTH_CREDENTIAL_BUNDLE_KEY) ?? '{}').accountLogin,
     '1001',
@@ -285,6 +303,7 @@ test('pre-v3 feed-token fields on an input are never persisted', async () => {
     'refreshToken',
     'version',
   ]);
+
   assert.doesNotMatch(
     storage.values.get(AUTH_CREDENTIAL_BUNDLE_KEY) ?? '',
     /legacy-feed-secret|feedToken|feedAuthContext/,
@@ -304,6 +323,7 @@ test('a pre-v3 bundle carrying feed-token fields still restores the session', as
     feedToken: 'legacy-feed-secret',
     feedAuthContext: { mode: 'disabled_unconfigured', reason: 'missing_credential' },
   }));
+
   const store = new SecureCredentialBundleStore(storage);
 
   const restored = await store.get({ brokerId: 'orrnn', accountLogin: 200074 });
@@ -331,23 +351,28 @@ test('legacy cleanup overlaps a slow bundle write, but a cleanup failure waits b
     await pendingWrite;
     storage.values.set(key, value);
   };
+
   storage.removeItem = async key => {
     removed.push(key);
     if (failCleanup && key === LEGACY_AUTH_CREDENTIAL_KEYS[0]) {
       failCleanup = false;
       throw cleanupError;
     }
+
     storage.values.delete(key);
   };
+
   const store = new SecureCredentialBundleStore(storage);
   let settled = false;
   const replacement = store.replace(credentials('Broker-A', '1001', 'access-a'))
     .catch(error => { settled = true; assert.equal(error, cleanupError); });
   await new Promise(resolve => setImmediate(resolve));
+
   // Confirm legacy key deletion started immediately while `setItem` is still waiting on `pendingWrite`.
   assert.ok(removed.includes(LEGACY_AUTH_CREDENTIAL_KEYS[0]), 'cleanup starts before the bundle write finishes');
   assert.equal(removed.includes(AUTH_CREDENTIAL_BUNDLE_KEY), false, 'rollback waits for the pending writer');
   assert.equal(settled, false);
+
   // Finish the bundle write and verify rollback removes the bundle key and leaves the store empty.
   finishWrite(); await replacement;
   assert.equal(storage.values.has(AUTH_CREDENTIAL_BUNDLE_KEY), false);

@@ -45,10 +45,12 @@ export const computeHistoryRetryPlan = (
   if (isPaginationRequest || entry.historyCandles.length > 0) {
     return { shouldRetry: false, delayMs: 0, nextAttempt: attempt };
   }
+
   const delayMs =
     attempt < HISTORY_FAILURE_RETRY_BACKOFF_MS.length
       ? HISTORY_FAILURE_RETRY_BACKOFF_MS[attempt]
       : HISTORY_RETRY_STEADY_INTERVAL_MS;
+
   return {
     shouldRetry: true,
     delayMs,

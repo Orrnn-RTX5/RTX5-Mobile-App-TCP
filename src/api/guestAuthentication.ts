@@ -29,10 +29,13 @@
 
 // Import helper to verify the user has not switched or dismissed the selected public broker
 import { isPublicBrokerContextCurrent, type PublicBrokerContext } from '../state/publicBrokerContext';
+
 // Import latency-instrumented fetch wrapper
 import { timedFetch } from '../utils/apiLatency';
+
 // Import redaction helper so backend error strings never leak passwords or tokens in UI alerts
 import { redactSensitiveString } from '../utils/securityRedaction';
+
 // Import helper to switch the local Binary TCP bridge (`127.0.0.1:18404`) before authenticating
 import { switchTcpBroker } from './broker';
 
@@ -41,16 +44,19 @@ export type GuestSession = Readonly<{
   accessToken: string; refreshToken: string; expiresAt: string; accountLogin: string;
   brokerId: string; investor: boolean; metadata: Record<string, unknown>;
 }>;
+
 // Structured error thrown when guest login or demo registration fails
 export class GuestAuthError extends Error {
   constructor(message: string, public status = 0, public code = '', public retryAt = 0, public ambiguous = false) { super(message); }
 }
+
 // Validates and returns a positive integer account login string (supporting >53-bit integers via BigInt), or `''` if invalid
 export const positiveAccountLogin = (value: unknown): string => {
   if (typeof value === 'number' && (!Number.isSafeInteger(value) || value <= 0)) return '';
   const text = typeof value === 'number' || typeof value === 'string' ? String(value).trim() : '';
   return /^\d+$/.test(text) && BigInt(text) > 0n ? text : '';
 };
+
 // Validates and normalizes a `/auth/login` or `/auth/register` response payload into a `GuestSession`
 export function normalizeGuestSession(payload: any, brokerId: string, operation: 'login' | 'register', now = Date.now()): GuestSession {
   const accessToken = payload?.access_token ?? payload?.token;
@@ -58,22 +64,29 @@ export function normalizeGuestSession(payload: any, brokerId: string, operation:
   if (typeof accessToken !== 'string' || !accessToken.trim() || !accountLogin || payload?.broker_id !== brokerId) {
     throw new GuestAuthError('The server returned an incomplete or mismatched trading session. Use login or account recovery.', 0, 'INVALID_SESSION', 0, operation === 'register');
   }
+
   let expires = NaN;
   const raw = payload.expires_at;
   if (typeof raw === 'number' || typeof raw === 'string' && /^\d+(\.\d+)?$/.test(raw)) {
     const value = Number(raw); expires = value > 1e12 ? value : value * 1000;
   } else if (typeof raw === 'string') expires = Date.parse(raw);
+
   if (!Number.isFinite(expires) && Number(payload.expires_in) > 0) expires = now + Number(payload.expires_in) * 1000;
+
   return Object.freeze({ accessToken: accessToken.trim(), refreshToken: typeof payload.refresh_token === 'string' ? payload.refresh_token : '',
     expiresAt: Number.isFinite(expires) && expires > 0 ? new Date(expires).toISOString() : '',
     accountLogin, brokerId, investor: payload.login_type === 'investor' || payload.role === 'investor' || payload.investor === true,
+
     // API keys are deliberately excluded from the session and metadata.
     metadata: Object.fromEntries(['name', 'broker_name', 'group', 'server', 'leverage', 'currency', 'balance'].filter(key => payload[key] !== undefined).map(key => [key, payload[key]])) });
 }
+
 // Form fields entered by the user on the Demo Account Registration screen
 export type DemoForm = { name: string; email: string; investorPassword: string; password: string; confirmation: string };
+
 // Returns true unless the broker config explicitly disables demo or general registration
 export const isDemoRegistrationEnabled = (config: any): boolean => config?.demo_registration_enabled !== false && config?.registration_enabled !== false && config?.capabilities?.demo_registration_enabled !== false;
+
 // Validates the demo registration form and returns a user-facing error message or `null` when valid
 export function validateDemoForm(form: DemoForm): string | null {
   if (!form.name.trim()) return 'Enter your full name.';
@@ -84,22 +97,27 @@ export function validateDemoForm(form: DemoForm): string | null {
   if (form.password !== form.confirmation) return 'Master passwords must match exactly.';
   if (!form.investorPassword) return 'Enter an investor password.';
   if (form.investorPassword.length < 8 || !/[A-Za-z]/.test(form.investorPassword) || !/[0-9]/.test(form.investorPassword)) return 'Investor password: use at least 8 characters, including a letter and a number.';
+
   return null;
 }
+
 // Builds the allowlisted request body for `POST /auth/register` after validating `form`
 export function demoRegistrationBody(form: DemoForm, brokerId: string) {
   const error = validateDemoForm(form); if (error) throw new GuestAuthError(error, 400, 'INVALID_INPUT');
   return { name: form.name.trim(), email: form.email.trim(), username: form.email.trim(), investor_pass: form.investorPassword, password: form.password, broker_id: brokerId };
 }
+
 // Serializes the request body for `POST /auth/login`, preserving exact integer precision for numeric logins
 export function loginRequestBody(identity: string, password: string, brokerId: string): string {
   const value = identity.trim(); if (!value || !password) throw new GuestAuthError('Enter your login and password.');
   if (/^\d+$/.test(value) && !positiveAccountLogin(value)) throw new GuestAuthError('Enter a positive account login.');
   const rest = JSON.stringify({ password, broker_id: brokerId }).slice(1);
+
   // Keep arbitrary-size numeric account identities exact without converting to Number.
   return /^\d+$/.test(value) && positiveAccountLogin(value)
     ? `{"login":${BigInt(value).toString()},${rest}` : JSON.stringify({ username: value, password, broker_id: brokerId });
 }
+
 // Maps an HTTP error status, response payload, and `Retry-After` header into a redacted `GuestAuthError`
 export function authenticationError(status: number, payload: any, retryAfter: string | null, registering: boolean, now = Date.now()): GuestAuthError {
   const code = typeof payload?.code === 'string' ? payload.code : typeof payload?.error === 'string' ? payload.error : payload?.error?.code || (status === 0 ? 'NETWORK_ERROR' : '');
@@ -109,6 +127,7 @@ export function authenticationError(status: number, payload: any, retryAfter: st
     CONFLICT: 'This identity already exists. Try logging in or recovering the account.',
     CALCULATION_POLICY_UNSUPPORTED: 'This broker’s calculation policy does not support demo signup.',
   };
+
   const ambiguous = registering && (status === 0 || status >= 500 && (status !== 503 || !['DEMO_REGISTRATION_UNAVAILABLE', 'DEMO_THROTTLE_UNAVAILABLE', 'DEMO_POLICY_UNAVAILABLE'].includes(code)));
   const backendMessage = typeof payload?.message === 'string' ? redactSensitiveString(payload.message.trim()) : '';
   const message = ambiguous ? 'The result could not be confirmed. An account may have been created. Try login or account recovery before submitting again.'
@@ -116,8 +135,10 @@ export function authenticationError(status: number, payload: any, retryAfter: st
     : backendMessage || messages[code] || (status === 413 ? 'The submitted information is too large.' : status === 429 ? 'Too many requests. Wait before trying again.'
       : status === 503 ? registering ? 'Demo signup is unavailable because of broker configuration, policy or licensing. Try login or continue as a guest.' : 'The broker login service is unavailable. Try again later.'
       : status >= 500 ? 'The broker service is unavailable. Try again later.' : status === 401 ? 'The login or password was not accepted.' : 'Authentication was not accepted. Check your details.');
+
   const seconds = Number(retryAfter);
   const retryAt = retryAfter ? Number.isFinite(seconds) ? now + Math.max(0, seconds) * 1000 : Date.parse(retryAfter) || 0 : 0;
+
   return new GuestAuthError(message, status, code, retryAt, ambiguous);
 }
 
@@ -130,17 +151,21 @@ function pickPreferredDemoGroup(payload: any): { group: string; leverage?: numbe
     : Array.isArray(payload)
       ? payload
       : [];
+
   const validRows = rows.filter((row): row is { name: string; leverage?: unknown; currency?: unknown } =>
     typeof row?.name === 'string' && row.name.trim().length > 0,
   );
+
   const picked =
     validRows.find(row => /^demo[\\/].*std/i.test(row.name.trim())) ||
     validRows.find(row => /^demo[\\/]/i.test(row.name.trim())) ||
     validRows.find(row => /demo/i.test(row.name.trim())) ||
     validRows.find(row => row.name.trim().toLowerCase() !== 'live');
+
   const parsedLeverage = Number(picked?.leverage);
   const leverage = Number.isFinite(parsedLeverage) && parsedLeverage > 0 ? parsedLeverage : undefined;
   const currency = typeof picked?.currency === 'string' && picked.currency.trim() ? picked.currency.trim() : undefined;
+
   return {
     group: picked ? picked.name.trim() : 'demo/STD',
     ...(leverage !== undefined ? { leverage } : {}),
@@ -157,6 +182,7 @@ async function fetchManagerDemoGroup(
   if (cached && cached.expiresAt > Date.now()) {
     return { group: cached.group, leverage: cached.leverage, currency: cached.currency };
   }
+
   try {
     const response = await timedFetch(`${origin}/api/v1/public/demo-groups`, {
       method: 'GET',
@@ -164,15 +190,18 @@ async function fetchManagerDemoGroup(
       signal,
       headers: { Accept: 'application/json', 'X-Broker-ID': context.brokerId },
     }, { label: 'auth.guest.demoGroups', method: 'GET', endpoint: '/api/v1/public/demo-groups', source: 'auth', timeoutMs: 5000 });
+
     if (response.ok) {
       const payload = await response.json().catch(() => ({}));
       const resolved = pickPreferredDemoGroup(payload);
       cachedBrokerDemoGroups.set(context.brokerId, { ...resolved, expiresAt: Date.now() + 60_000 });
+
       return resolved;
     }
   } catch {
     // Fall back to canonical demo/STD if the demo-groups lookup fails.
   }
+
   return { group: 'demo/STD' };
 }
 
@@ -181,6 +210,7 @@ function parseAuthJsonText(text: string): { ok: boolean; payload: any } {
     const payload = JSON.parse(
       text.replace(/("(?:account_login|accountLogin|login|Login)"\s*:\s*)(\d{16,})(?=\s*[,}])/g, '$1"$2"'),
     );
+
     return { ok: true, payload };
   } catch {
     return { ok: false, payload: {} };
@@ -209,10 +239,12 @@ async function requestManagerDemoAccountCreate(
       phone: fields.phone,
     }),
   }, { label: 'auth.guest.register', method: 'POST', endpoint: '/api/v1/public/demo-account', source: 'auth', timeoutMs: 15000 });
+
   const parsed = parseAuthJsonText(await response.text());
   const createdLogin = positiveAccountLogin(
     parsed.payload?.login ?? parsed.payload?.Login ?? parsed.payload?.account_login ?? parsed.payload?.accountLogin,
   );
+
   return { response, parsed, createdLogin };
 }
 
@@ -235,6 +267,7 @@ async function registerPublicDemoViaManager(
   if (signal.aborted || !isPublicBrokerContextCurrent(context)) {
     throw new GuestAuthError('Authentication was cancelled.');
   }
+
   const group = resolvedGroup.group;
   const fields = { email, password, investorPass, firstName, lastName, phone };
 
@@ -249,11 +282,13 @@ async function registerPublicDemoViaManager(
   if (!createParsed.ok && createResponse.ok) {
     throw new GuestAuthError('The broker returned an invalid authentication response. Try again later.', createResponse.status, 'INVALID_RESPONSE', 0, true);
   }
+
   const createPayload = createParsed.payload;
   if (!createResponse.ok || !createdLogin) {
     const errorStatus = !createResponse.ok ? createResponse.status : (createResponse.status === 201 ? 422 : 500);
     throw authenticationError(errorStatus, createPayload, createResponse.headers.get('Retry-After'), true);
   }
+
   if (signal.aborted || !isPublicBrokerContextCurrent(context)) {
     throw new GuestAuthError('Authentication was cancelled.');
   }
@@ -270,10 +305,12 @@ async function registerPublicDemoViaManager(
   if (!loginParsed.ok && loginResponse.ok) {
     throw new GuestAuthError('The broker returned an invalid authentication response. Try again later.', loginResponse.status, 'INVALID_RESPONSE', 0, true);
   }
+
   const loginPayload = loginParsed.payload;
   if (!loginResponse.ok) {
     throw authenticationError(loginResponse.status, loginPayload, loginResponse.headers.get('Retry-After'), true);
   }
+
   if (signal.aborted || !isPublicBrokerContextCurrent(context)) {
     throw new GuestAuthError('Authentication was cancelled.');
   }
@@ -315,6 +352,7 @@ export async function authenticateGuest(context: PublicBrokerContext, operation:
         controller.signal,
       );
     }
+
     // Cancelled or timed out while the bridge was prepared: never send the login.
     if (controller.signal.aborted) throw Object.assign(new Error('Authentication was aborted.'), { name: 'AbortError' });
     const parsedRecord: Record<string, unknown> | null =
@@ -323,6 +361,7 @@ export async function authenticateGuest(context: PublicBrokerContext, operation:
           ? (() => { try { return JSON.parse(body); } catch { return null; } })()
           : (body && typeof body === 'object' ? body : null))
         : null;
+
     const hasManagerDemoCredentials = Boolean(
       parsedRecord &&
       typeof parsedRecord.email === 'string' &&
@@ -330,20 +369,25 @@ export async function authenticateGuest(context: PublicBrokerContext, operation:
       typeof parsedRecord.password === 'string' &&
       parsedRecord.password,
     );
+
     if (operation === 'register' && isLocalTcpBridge && hasManagerDemoCredentials && parsedRecord) {
       return await registerPublicDemoViaManager(context, parsedRecord, controller.signal);
     }
+
     const response = await timedFetch(`${context.extendedApiBase}/auth/${operation}`, {
       method: 'POST', credentials: 'omit', signal: controller.signal,
       headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Broker-ID': context.brokerId },
       body: typeof body === 'string' ? body : JSON.stringify(body),
     }, { label: `auth.guest.${operation}`, method: 'POST', endpoint: `/auth/${operation}`, source: 'auth', timeoutMs: 15000 });
+
     const text = await response.text();
+
     // Preserve account identity when a server returns an integer larger than JS precision.
     const parsed = parseAuthJsonText(text);
     if (!parsed.ok && response.ok) {
       throw new GuestAuthError('The broker returned an invalid authentication response. Try again later.', response.status, 'INVALID_RESPONSE', 0, operation === 'register');
     }
+
     const payload = parsed.payload;
     if (!response.ok) {
       if (
@@ -355,10 +399,13 @@ export async function authenticateGuest(context: PublicBrokerContext, operation:
       ) {
         return await registerPublicDemoViaManager(context, parsedRecord, controller.signal);
       }
+
       throw authenticationError(response.status, payload, response.headers.get('Retry-After'), operation === 'register');
     }
+
     if (response.status !== (operation === 'register' ? 201 : 200)) throw new GuestAuthError('Unexpected authentication response. Use login or recovery.', response.status, 'INVALID_SESSION', 0, operation === 'register');
     if (signal.aborted || !isPublicBrokerContextCurrent(context)) throw new GuestAuthError('Authentication was cancelled.');
+
     return normalizeGuestSession(payload, context.brokerId, operation);
   } catch (error) {
     if (signal.aborted || !isPublicBrokerContextCurrent(context)) throw new GuestAuthError('Authentication was cancelled.', 0, 'AUTH_CANCELLED');
@@ -368,6 +415,7 @@ export async function authenticateGuest(context: PublicBrokerContext, operation:
       throw new GuestAuthError(ambiguous ? authenticationError(0, {}, null, true).message
         : 'Login request timed out. Check your connection and try again.', 0, 'AUTH_TIMEOUT', 0, ambiguous);
     }
+
     throw authenticationError(0, {}, null, operation === 'register');
   } finally { clearTimeout(timeout); signal.removeEventListener('abort', abort); }
 }

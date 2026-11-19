@@ -25,10 +25,13 @@
 
 // Strict assertion helpers from Node's built-in `assert` module.
 import assert from 'node:assert/strict';
+
 // Synchronous file reader used to inspect `store.ts` source text.
 import { readFileSync } from 'node:fs';
+
 // Path resolver used to locate `src/state/userPreferences/store.ts` from the repo root.
 import { resolve } from 'node:path';
+
 // Built-in Node.js test runner.
 import test from 'node:test';
 
@@ -43,30 +46,38 @@ test('persisted user preferences are normalized before second-launch hydration r
   // Schema version 23 and separate drawing storage key must be defined.
   assert.match(storeSource, /const PREFERENCES_STORAGE_VERSION = 23/);
   assert.match(storeSource, /const CHART_DRAWING_RECORDS_STORAGE_KEY = 'rtx5-chart-drawing-records-v1'/);
+
   // Persisted state normalizer function must exist.
   assert.match(storeSource, /normalizePersistedUserPreferencesState/);
+
   // Watchlist symbols, default chart symbol (`GBPUSD`), and candle timeframe normalization must be enforced.
   assert.match(storeSource, /quoteSymbols: asStringArray\(state\.quoteSymbols\)/);
   assert.match(storeSource, /chartSymbol = asString\(state\.chartSymbol, 'GBPUSD'\)/);
   assert.match(storeSource, /chartTimeframe: normalizeCandleHistoryTimeframe\(state\.chartTimeframe\)/);
+
   // `normalizeChartVisualType` migrates retired `'bars'` to `'candles'` and preserves valid chart types.
   assert.match(storeSource, /const normalizeChartVisualType = \(value: unknown\): ChartVisualType => \{[\s\S]*if \(value === 'bars'\) return 'candles';[\s\S]*value === 'candles' \|\| value === 'line' \|\| value === 'area' \|\| value === 'hollow' \|\| value === 'renko'/);
   assert.match(storeSource, /chartVisualType: normalizeChartVisualType\(state\.chartVisualType\)/);
+
   // Vertical scroll lock and auto-scale flags default to `false`; One-Click trading defaults to `true`.
   assert.match(storeSource, /chartVerticalScrollingLocked: asBoolean\(state\.chartVerticalScrollingLocked, false\)/);
   assert.match(storeSource, /chartAutoScaleEnabled: asBoolean\(state\.chartAutoScaleEnabled, false\)/);
   assert.match(storeSource, /oneClickAccepted: asBoolean\(state\.oneClickAccepted, true\)/);
   assert.match(storeSource, /oneClickAccepted: true/);
+
   // Legacy `showBidPriceLine` migrates to `showLivePriceLine` while `showAskPriceLine` defaults to `false`.
   assert.match(storeSource, /hasPersistedLivePriceLine = typeof record\.showLivePriceLine === 'boolean'/);
   assert.match(storeSource, /!hasPersistedLivePriceLine && typeof record\.showBidPriceLine === 'boolean'[\s\S]*next\.showLivePriceLine = record\.showBidPriceLine/);
   assert.match(storeSource, /next\.showAskPriceLine = asBoolean\(record\.showAskPriceLine, false\)/);
+
   // Legacy `showClosedPositions` migrates to `chartDisplay.showTradeHistory`.
   assert.match(
     storeSource,
     /typeof persistedChartDisplay\.showTradeHistory !== 'boolean'[\s\S]*nextChartDisplay\.showTradeHistory = legacyShowOnChartState\.showClosedPositions/,
   );
+
   assert.match(storeSource, /chartDisplay: nextChartDisplay/);
+
   // Legacy blue default chart colors migrate to `DEFAULT_CHART_COLOR_SCHEME` (`green_on_black`).
   assert.match(storeSource, /DEFAULT_CHART_COLOR_SCHEME/);
   assert.match(storeSource, /LEGACY_BLUE_DEFAULT_CHART_COLORS/);
@@ -75,22 +86,28 @@ test('persisted user preferences are normalized before second-launch hydration r
   assert.match(storeSource, /chartColors: nextChartColors/);
   assert.match(storeSource, /chartColorScheme: DEFAULT_CHART_COLOR_SCHEME/);
   assert.match(storeSource, /chartColors: buildChartColorsForScheme\(DEFAULT_CHART_COLOR_SCHEME\)/);
+
   // `setChartVisualType` normalizes incoming chart types and does not use a loose `isChartVisualType` guard.
   assert.match(storeSource, /setChartVisualType: \(chartType\) => set\(\{ chartVisualType: normalizeChartVisualType\(chartType\) \}\)/);
   assert.doesNotMatch(storeSource, /const isChartVisualType/);
+
   // Chart drawings persist to their dedicated key and hydrate atomically via `completeChartDrawingHydration`.
   assert.match(storeSource, /persistChartDrawingRecordsBySymbol\(nextRecordsBySymbol\)/);
   assert.match(storeSource, /readChartDrawingRecordsBySymbol\(\)[\s\S]*\.then\(\(storedRecordsBySymbol\) => \{[\s\S]*useUserPreferences\.setState\(current => completeChartDrawingHydration\([\s\S]*\.catch\(\(restoreError\) => \{[\s\S]*setHasHydrated\(true\)/);
+
   // `onRehydrateStorage` must not re-serialize or re-persist chart drawings during startup hydration.
   const restoreSource = storeSource.slice(storeSource.indexOf('onRehydrateStorage:'));
   assert.doesNotMatch(restoreSource, /state\.setChartDrawingRecordsForSymbol|persistChartDrawingRecordsBySymbol|JSON\.stringify/);
+
   // Obsolete market-news bookmark state must not exist in `store.ts`.
   assert.doesNotMatch(storeSource, /marketNewsSavedIds|setMarketNewsSavedIds|toggleMarketNewsSavedId/);
+
   // Logged-in state requires an `accessToken`, and clean installs default to the public demo gateway.
   assert.match(storeSource, /Boolean\(accountDetails\?\.credentials\?\.accessToken\)/);
   assert.match(storeSource, /resolveBrokerConnectionWithPublicDemoDefault\(\{/);
   assert.match(storeSource, /brokerId: ''/);
   assert.match(storeSource, /brokerServerUrl: ORRNN_DEMO_PUBLIC_GATEWAY_BASE_URL/);
+
   // Account environment keys and legacy persisted environment migrations are wired through `mergeAccountEnvironment`.
   assert.match(storeSource, /buildAccountEnvironmentKey\(brokerId, accountDetails\.id\)/);
   assert.match(storeSource, /source: 'legacy-persisted'/);
@@ -98,9 +115,11 @@ test('persisted user preferences are normalized before second-launch hydration r
   assert.match(storeSource, /accountType: state\.accountType/);
   assert.match(storeSource, /accountEnvironmentSource: state\.accountEnvironmentSource/);
   assert.match(storeSource, /accountEnvironmentKey: state\.accountEnvironmentKey/);
+
   // Zustand `merge` normalizes persisted state and logs/clears invalid persisted JSON.
   assert.match(storeSource, /merge: \(persistedState, currentState\) => \(\{/);
   assert.match(storeSource, /Ignoring invalid persisted preferences/);
+
   // Post-frame write coalescing, 100 ms background fallback timer, auth sanitization, and quota-error retry must be present.
   assert.match(storeSource, /let preferenceWriteFlushScheduled = false/);
   assert.match(storeSource, /let preferenceWriteFlushFallbackTimer: ReturnType<typeof setTimeout> \| null = null/);
@@ -110,10 +129,12 @@ test('persisted user preferences are normalized before second-launch hydration r
     storeSource,
     /function flushPendingPreferenceWrites\(\) \{[\s\S]*sanitizePreferenceAuthStorageValue\(value\)[\s\S]*AsyncStorage\.setItem\(name, JSON\.stringify\(sanitized\)\)/,
   );
+
   assert.match(
     storeSource,
     /setItem: \(name, value\) => \{\s*pendingPreferenceWrites\.set\(name, value\);\s*schedulePreferenceWriteFlush\(\);\s*\}/,
   );
+
   assert.match(storeSource, /isAsyncStorageCapacityError\(error\)/);
   assert.match(storeSource, /await pruneObsoleteSessionCaches\(\);[\s\S]*await persistWrite\(\)/);
   assert.match(storeSource, /export const flushUserPreferencesPersistence/);
@@ -129,16 +150,19 @@ test('persisted preferences strip credentials and migrate the legacy blob before
   assert.match(storeSource, /migrateLegacyAuthSessionCredentials\(\{/);
   assert.match(storeSource, /await AsyncStorage\.setItem\(name, JSON\.stringify\(persistedStorageValue\)\)/);
   assert.match(storeSource, /AsyncStorage\.removeItem\(name\)/);
+
   // `partializeUserPreferences` keeps only `id`, `name`, and `server` inside `accountDetails`.
   assert.match(
     storeSource,
     /accountDetails: state\.accountDetails[\s\S]*id: state\.accountDetails\.id,[\s\S]*name: state\.accountDetails\.name,[\s\S]*server: state\.accountDetails\.server/,
   );
+
   // Verify that `partializeUserPreferences` never references `accessToken`, `refreshToken`, `expiresAt`, or `credentials:`.
   const partializeStart = storeSource.indexOf('function partializeUserPreferences');
   const partializeEnd = storeSource.indexOf('\nexport const useUserPreferences', partializeStart);
   const partializeSource = storeSource.slice(partializeStart, partializeEnd);
   assert.doesNotMatch(partializeSource, /accessToken|refreshToken|expiresAt|credentials:/);
+
   // Missing/stale plain preferences must not call `clearAuthSessionTokens` to erase the authoritative SecureStore bundle.
   assert.doesNotMatch(storeSource, /clearAuthSessionTokens/);
   assert.match(
@@ -157,6 +181,7 @@ test('candidate broker setters cannot rebind an authenticated session', () => {
     storeSource,
     /setBrokerId: \(id\) =>[\s\S]*set\(\(state\) => state\.isLoggedIn \? state : \{ brokerId: id \}\)/,
   );
+
   // `setBrokerConnection` returns `state` unchanged when `state.isLoggedIn` is truthy.
   assert.match(
     storeSource,
@@ -174,20 +199,24 @@ test('account environment is account scoped, atomically derived, and cleared on 
     storeSource,
     /const accountEnvironment = mergeAccountEnvironment\(null,[\s\S]*allowInitialFallback: true/,
   );
+
   // `mergeAccountEnvironmentForAccount` verifies `accountKey === currentAccountKey` and `state.accountEnvironmentKey === currentAccountKey`.
   assert.match(
     storeSource,
     /mergeAccountEnvironmentForAccount: \(accountKey, resolved, source\) =>[\s\S]*accountKey !== currentAccountKey[\s\S]*state\.accountEnvironmentKey !== currentAccountKey[\s\S]*allowInitialFallback: false/,
   );
+
   // `logout` resets `accountType`, `accountEnvironmentSource`, `accountEnvironmentKey`, and `isDemoAccount` together.
   assert.match(
     storeSource,
     /logout: \(\) => \{[\s\S]*accountType: 'unknown'[\s\S]*accountEnvironmentSource: 'unknown'[\s\S]*accountEnvironmentKey: ''[\s\S]*isDemoAccount: false/,
   );
+
   // `isDemoAccount` is always derived from `environment.isDemoAccount`, with no standalone `setIsDemoAccount` action.
   assert.match(
     storeSource,
     /isDemoAccount: environment\.isDemoAccount/,
   );
+
   assert.doesNotMatch(storeSource, /setIsDemoAccount/);
 });

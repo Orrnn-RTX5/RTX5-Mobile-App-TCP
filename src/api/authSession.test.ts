@@ -50,6 +50,7 @@ let lastBody: Record<string, unknown> = {};
 const mockLogin = (body: unknown, status = 200) => {
   globalThis.fetch = (async (_input, init) => {
     lastBody = JSON.parse(String(init?.body ?? '{}'));
+
     return new Response(JSON.stringify(body), {
       status,
       headers: { 'Content-Type': 'application/json' },
@@ -85,8 +86,10 @@ test('login succeeds without feed_token / feed_auth_context and returns no feed 
   assert.equal('feedToken' in result, false);
   assert.equal('feedAuthContext' in result, false);
   assert.equal(result.investor, false);
+
   // server is not sent: the directory broker_name is the initial label.
   assert.equal(result.serverName, 'ORRNN');
+
   // account type is not sent: unknown until /account/{login} group arrives.
   assert.equal(result.accountType, 'unknown');
 });
@@ -150,6 +153,7 @@ test('account_login null stops the login with "No trading account linked to this
       assert.ok(error instanceof SignInError);
       assert.equal(error.message, NO_TRADING_ACCOUNT_MESSAGE);
       assert.equal(error.message, 'No trading account linked to this user');
+
       return true;
     },
   );
@@ -176,10 +180,12 @@ test('server name: /broker/config server_name, else directory broker_name, else 
     resolveLoginServerName({ brokerConfigServerName: 'RTX5-Live', directoryBrokerName: 'Trivanta Markets' }),
     'RTX5-Live',
   );
+
   assert.equal(
     resolveLoginServerName({ brokerConfigServerName: '', directoryBrokerName: 'Trivanta Markets' }),
     'Trivanta Markets',
   );
+
   assert.equal(resolveLoginServerName({ brokerId: 'trivanta-markets' }), 'trivanta-markets');
 });
 
@@ -199,6 +205,7 @@ test('expires_at is epoch seconds; expires_in is the fallback', () => {
     resolveLoginExpiresAtIso({ expires_at: 1_790_327_807 }),
     new Date(1_790_327_807_000).toISOString(),
   );
+
   const before = Date.now();
   const fromExpiresIn = Date.parse(resolveLoginExpiresAtIso({ expires_in: 60 }));
   assert.ok(fromExpiresIn >= before + 59_000 && fromExpiresIn <= Date.now() + 61_000);

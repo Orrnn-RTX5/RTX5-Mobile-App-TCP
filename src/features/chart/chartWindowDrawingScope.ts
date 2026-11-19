@@ -52,6 +52,7 @@ export const isChartDrawingForWindowContext = (
   ) {
     return false;
   }
+
   // No timeframe saved means "all timeframes"; otherwise both timeframes are turned into the app's
   // standard name first (so different spellings of the same timeframe match).
   return !drawing.timeframe
@@ -94,8 +95,10 @@ export function expandChartDrawingsForSplitWindows(
 ): PersistedChartDrawing[] {
   // Only one window: nothing to split, keep the list as it is.
   if (panes.length <= 1) return drawings as PersistedChartDrawing[];
+
   // Ids of the windows that exist right now, for quick lookup.
   const livePaneIds = new Set(panes.map((pane) => pane.id));
+
   // Remembers if any drawing was copied or dropped.
   let changed = false;
   const next: PersistedChartDrawing[] = [];
@@ -110,6 +113,7 @@ export function expandChartDrawingsForSplitWindows(
       } else {
         changed = true;
       }
+
       return;
     }
 
@@ -118,6 +122,7 @@ export function expandChartDrawingsForSplitWindows(
       getChartDrawingBucketKey(pane.symbol) === getChartDrawingBucketKey(bucketSymbol)
       && isChartDrawingForWindowContext(drawing, pane.symbol, pane.timeframe)
     ));
+
     // No window shows this drawing right now, so keep it shared for later.
     if (matchingPanes.length === 0) {
       next.push(drawing);
@@ -143,17 +148,22 @@ export function collapseChartDrawingsToSingleWindow(
   paneId: string,
 ): PersistedChartDrawing[] {
   let changed = false;
+
   // Turn each drawing into zero or one drawing in the new list.
   const next = drawings.flatMap((drawing) => {
     // Shared drawing: keep it unchanged.
     if (!drawing.chartWindowPaneId) return [drawing];
     changed = true;
+
     // Owned by a window that is going away: remove it.
     if (drawing.chartWindowPaneId !== paneId) return [];
+
     // Owned by the kept window: remove the owner field so it becomes a normal drawing.
     const { chartWindowPaneId: _windowPaneId, ...unscoped } = drawing;
+
     return [{ ...unscoped }];
   });
+
   return changed ? next : drawings as PersistedChartDrawing[];
 }
 
@@ -170,12 +180,14 @@ export function replaceChartWindowPaneDrawings(
     drawing.chartWindowPaneId === pane.id
     && isChartDrawingForWindowContext(drawing, pane.symbol, pane.timeframe)
   ));
+
   // Mark each new drawing as owned by this window and give it its own copy of the points.
   const scopedNext = nextPaneDrawings.map((drawing) => ({
     ...drawing,
     chartWindowPaneId: pane.id,
     points: drawing.points.map((point) => ({ ...point })),
   }));
+
   return [...retained, ...scopedNext];
 }
 
@@ -191,6 +203,7 @@ export function clearChartWindowTargetDrawings(
 ): PersistedChartDrawing[] {
   // The windows the user's action applies to.
   const targetIds = new Set(targetPaneIds);
+
   // Drop a drawing when at least one target window shows it.
   return current.filter((drawing) => !panes.some((pane) => (
     targetIds.has(pane.id)
@@ -208,6 +221,7 @@ export function removeChartWindowPaneDrawings(
 ): PersistedChartDrawing[] {
   // Ids of the windows that still exist.
   const paneIds = new Set(panes.map((pane) => pane.id));
+
   return current.filter(
     (drawing) => !drawing.chartWindowPaneId || paneIds.has(drawing.chartWindowPaneId),
   );

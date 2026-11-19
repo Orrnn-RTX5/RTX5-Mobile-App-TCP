@@ -70,6 +70,7 @@ test('normalizes broker aliases, milliseconds, numeric booleans, and nested data
   });
 
   assert.equal(normalized.symbol, 'US30.pro');
+
   // trade_open is authoritative when present (contract v3): false => closed.
   assert.equal(normalized.status, 'closed');
   assert.equal(
@@ -77,6 +78,7 @@ test('normalizes broker aliases, milliseconds, numeric booleans, and nested data
     'after_hours',
     'legacy status strings still apply when trade_open is absent',
   );
+
   assert.equal(normalized.quote_open, false);
   assert.equal(normalized.trade_open, false);
   assert.equal(normalized.session_open, 1_785_000_000);

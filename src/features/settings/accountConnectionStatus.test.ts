@@ -10,12 +10,16 @@
 //
 // Node's checking tool.
 import assert from 'node:assert/strict';
+
 // readFileSync = read a file from disk as text.
 import { readFileSync } from 'node:fs';
+
 // resolve = build a full file path from parts.
 import { resolve } from 'node:path';
+
 // Node's test function.
 import test from 'node:test';
+
 // The function that we want to test.
 import { hasAuthenticatedAccountSession } from './accountConnectionStatus';
 
@@ -25,6 +29,7 @@ const authenticatedAccount = {
   id: '900001',
   name: 'Account 900001',
   server: 'Orrnn',
+
   // The login tokens that the server gave.
   credentials: {
     accessToken: 'access-token',
@@ -41,10 +46,13 @@ const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 
 test('connected account status requires a completed authenticated session', () => {
   // Logged in + full account -> true.
   assert.equal(hasAuthenticatedAccountSession(true, authenticatedAccount), true);
+
   // Not logged in -> false, even with a full account.
   assert.equal(hasAuthenticatedAccountSession(false, authenticatedAccount), false);
+
   // Logged in but no account details -> false.
   assert.equal(hasAuthenticatedAccountSession(true, null), false);
+
   // Logged in but the account id is empty -> false.
   assert.equal(
     hasAuthenticatedAccountSession(true, {
@@ -54,6 +62,7 @@ test('connected account status requires a completed authenticated session', () =
     }),
     false,
   );
+
   // Logged in but the access token is empty -> false.
   assert.equal(
     hasAuthenticatedAccountSession(true, {
@@ -71,6 +80,7 @@ test('connected account status requires a completed authenticated session', () =
 test('settings screens gate connected account UI behind authenticated session state', () => {
   // Read the source text of the Settings screen.
   const settingsSource = readSource('src/features/settings/SettingsScreen/SettingsScreen.tsx');
+
   // Read the source text of the Accounts screen.
   const accountsSource = readSource('src/features/settings/AccountsScreen.tsx');
 
@@ -86,16 +96,22 @@ test('settings screens gate connected account UI behind authenticated session st
 
   // That starting text must exist in the file.
   assert.notEqual(settingsCardStart, -1);
+
   // The card must have the tap label that opens the Accounts screen.
   assert.match(settingsCardBlock, /latencyLabel="settings\.accounts\.open"/);
+
   // The card must use the accountCard style.
   assert.match(settingsCardBlock, /styles\.accountCard/);
+
   // The card must NOT contain the old "connected" pill, green dot or server dot.
   assert.doesNotMatch(settingsCardBlock, /styles\.connectedPill|styles\.greenDot|styles\.accServerDot/);
+
   // It must not have a "Connected" accessibility label.
   assert.doesNotMatch(settingsCardBlock, /accessibilityLabel=\{t\('Connected'\)\}/);
+
   // It must not show the word "Connected" as text.
   assert.doesNotMatch(settingsCardBlock, /styles\.connectedText|<Text[^>]*>\{t\('Connected'\)\}<\/Text>/);
+
   // The block must end with ") : null}", which means: draw nothing when not connected.
   assert.match(settingsCardBlock, /\) : null\}/);
 
@@ -107,10 +123,13 @@ test('settings screens gate connected account UI behind authenticated session st
 
   // That starting text must exist.
   assert.notEqual(accountsBadgeStart, -1);
+
   // The badge must use the connectedBadge style,
   assert.match(accountsBadgeBlock, /styles\.connectedBadge/);
+
   // the small dot style,
   assert.match(accountsBadgeBlock, /styles\.connectedDot/);
+
   // and must not show the word "Connected" as text.
   assert.doesNotMatch(accountsBadgeBlock, /styles\.connectedLabel|t\('Connected'\)/);
 });

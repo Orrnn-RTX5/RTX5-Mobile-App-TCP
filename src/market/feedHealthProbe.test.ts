@@ -23,10 +23,13 @@
 
 // Strict assertion helpers from Node.js.
 import assert from 'node:assert/strict';
+
 // Synchronous file reader used to inspect `feedHealthProbe.ts` source text.
 import { readFileSync } from 'node:fs';
+
 // Path resolver used to locate `src/market/feedHealthProbe.ts`.
 import { resolve } from 'node:path';
+
 // Node's built-in test runner.
 import test from 'node:test';
 
@@ -35,6 +38,7 @@ import {
   FEED_STATUS_PROBE_TIMEOUT_MS,
   normalizeFeedStatusVerdict,
 } from './feedHealthProbe';
+
 // Import state reducer and socket-blocking guard to verify a `'down'` verdict never blocks the socket.
 import {
   feedHealthBlocksSocketConnection,
@@ -53,6 +57,7 @@ const TRIVANTA_STATUS = {
   symbols_stale: 2,
   providers: [{ id: 'rtx_market_data', connected: true }],
 };
+
 // Live reading from Orrnn where `status` is `'upstream_disconnected'` while `symbols_fresh` is 57.
 const ORRNN_STATUS = {
   broker_id: 'Orrnn',
@@ -104,8 +109,10 @@ test('down = no provider connected and symbols_fresh == 0', () => {
     symbols_fresh: 0,
     providers: [{ id: 'rtx_market_data', connected: false }],
   }, 1);
+
   assert.equal(down?.verdict, 'down');
   assert.equal(down?.providerConnected, false);
+
   // Empty `providers: []` with `symbols_fresh: 0` also classifies as `'down'`.
   assert.equal(
     normalizeFeedStatusVerdict({ symbols_fresh: 0, providers: [] }, 1)?.verdict,
@@ -137,6 +144,7 @@ test('a "down" verdict is diagnostic only and never blocks the quote socket', ()
     transportConfigured: true,
     credentialApproved: true,
   });
+
   const down = normalizeFeedStatusVerdict({ symbols_fresh: 0, providers: [] }, 5_000)!;
   const afterStatus = reduceFeedHealth(bound, { type: 'SERVER_STATUS', identity, health: down });
   assert.equal(afterStatus.status, 'provider_down');

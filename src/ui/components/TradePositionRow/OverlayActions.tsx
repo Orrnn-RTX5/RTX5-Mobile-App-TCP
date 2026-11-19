@@ -29,18 +29,25 @@
 
 // Low-latency pressable wrapper used for all 6 circular action buttons in the swipe drawer.
 import { FastPressable as Pressable } from '../FastPressable';
+
 // Standard React Native View container used for the inner 38x38px circular icon badge.
 import { View } from 'react-native';
+
 // Vector icon pack used to render the Close, Modify, Add, Chart, Bulk, and Close Sell icons.
 import { Ionicons } from '@expo/vector-icons';
+
 // Reanimated view primitive that slides the drawer horizontally via `overlayStyle` (`translateX`).
 import Animated from 'react-native-reanimated';
+
 // TypeScript type for the active light/dark theme color token palette.
 import type { ThemeColors } from '../../theme/useTheme';
+
 // Strict 10ms latency budget constant used to monitor the Close Position button press.
 import { CRITICAL_TRADE_ACTION_MAX_LATENCY_MS } from '../../../utils/actionLatency';
+
 // Localization hook used to translate accessibility labels for screen readers.
 import { useTranslation } from '../../../i18n/useTranslation';
+
 // Co-located StyleSheet rules for the swipe drawer and circular action buttons.
 import { tradePositionRowStyles as styles } from './styles';
 
@@ -48,24 +55,34 @@ import { tradePositionRowStyles as styles } from './styles';
 export type OverlayActionsProps = {
   // Active theme color palette for surface backgrounds, borders, and icon colors.
   T: ThemeColors;
+
   // True when Dark Mode is active; selects between `T.glass1` and `T.glass2` button fills.
   isDark: boolean;
+
   // Color of the 1px vertical divider line separating the drawer's left edge from the row card.
   dividerColor: string;
+
   // True for 320ms after any drawer button is tapped, disabling all buttons to block double-submits.
   overlayActionLocked: boolean;
+
   // Reanimated animated style carrying `{ transform: [{ translateX }] }` to slide the drawer in/out.
   overlayStyle: any;
+
   // Callback invoked when the user taps the red "X" button to immediately close the position.
   onClose: () => void;
+
   // Callback invoked when the user taps the pencil button to modify Stop Loss / Take Profit.
   onModify: () => void;
+
   // Callback invoked when the user taps the "+" button to open a new Order Ticket for this symbol.
   onOrderTicket: () => void;
+
   // Callback invoked when the user taps the bar-chart button to view this symbol on the Chart tab.
   onOpenChart: () => void;
+
   // Optional callback invoked when the user taps the layers button to open Bulk Operations.
   onBulk?: () => void;
+
   // Optional callback invoked when the user taps the down-arrow circle button to Close Sell Positions.
   onCloseSell?: () => void;
 };
@@ -86,14 +103,17 @@ export function OverlayActions({
 }: OverlayActionsProps) {
   // Retrieve the `t` translation helper for localized accessibility labels.
   const { t } = useTranslation();
+
   return (
     // Animated horizontal drawer container anchored to the right edge of the position card (`zIndex: 100`).
     <Animated.View
       style={[
         // Fixed 270px width, absolute right-edge positioning, and horizontal row layout.
         styles.overlayMenu,
+
         // Dynamic `translateX` transform driven by the user's horizontal swipe gesture.
         overlayStyle,
+
         // Theme-aware glass surface fill, left divider border color, and top stacking order.
         { backgroundColor: T.glass2, borderLeftColor: dividerColor, zIndex: 100 },
       ]}
@@ -117,10 +137,13 @@ export function OverlayActions({
         style={({ pressed }) => [
           // 44x44px touch target box.
           styles.actionBtnContainer,
+
           // Rounded 24px pressable boundary.
           styles.actionBtnPressable,
+
           // Dim to 55% opacity while an overlay action lock is active.
           overlayActionLocked && styles.actionBtnDisabled,
+
           // Slight opacity and 0.96 scale-down feedback while finger is pressing the button.
           pressed && styles.actionBtnPressed,
         ]}

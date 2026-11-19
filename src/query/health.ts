@@ -14,8 +14,10 @@
 
 // Import TanStack Query's `useQuery` hook.
 import { useQuery } from '@tanstack/react-query';
+
 // Import the health check API fetcher and response DTO type.
 import { getHealth, HealthResponse } from '../api/health';
+
 // Import session-scoping helpers so health checks are isolated per broker session.
 import {
   getSessionQueryCacheNamespace,
@@ -37,16 +39,21 @@ export const getHealthQueryKey = (cacheNamespace: string) =>
 export function useHealth(enabled = true) {
   // Read the active authenticated broker session snapshot.
   const session = useActiveBrokerQuerySession();
+
   // Resolve the session's immutable cache namespace.
   const cacheNamespace = getSessionQueryCacheNamespace(session);
+
   // Enable the query only when the caller allows it and an authenticated session is active.
   const isEnabled = enabled && Boolean(session);
+
   // Register and return the TanStack Query observer.
   return useQuery<HealthResponse, Error>({
     // Scope the health cache entry to the active session namespace.
     queryKey: getHealthQueryKey(cacheNamespace),
+
     // Run the health check inside the session-bound provenance guard.
     queryFn: () => runSessionBoundQuery(cacheNamespace, getHealth),
+
     // Gate execution and polling on `isEnabled`.
     enabled: isEnabled,
     staleTime: 15000,       // 15s before stale

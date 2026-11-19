@@ -25,6 +25,7 @@ import * as dateRange from './historyDateRange';
 // Execute the actual UI handlers and preference actions without loading native
 // modules. Setter changes are visible on the next interaction, like a render.
 const expressions = new Map<string, string>();
+
 // Read each file, walk through its code tree, and keep the code of the five functions this test
 // needs.
 for (const file of ['src/features/history/HistoryFilterScreen/HistoryFilterScreen.tsx', 'src/state/userPreferences/store.ts']) {
@@ -37,8 +38,10 @@ for (const file of ['src/features/history/HistoryFilterScreen/HistoryFilterScree
         expressions.set(name, ts.transpile(`(${node.initializer.getText(tree)})`, { target: ts.ScriptTarget.ES2020 }));
       }
     }
+
     ts.forEachChild(node, visit);
   };
+
   visit(tree);
 }
 
@@ -49,11 +52,13 @@ function createFilter() {
   const writes: typeof preferences[] = [];
   const draft = { isCustom: false, startDate: null as string | null, endDate: null as string | null };
   let backCount = 0;
+
   // The real "save period" and "save custom dates" actions, connected to the fake preferences.
   // Every save is recorded.
   const actions = Object.fromEntries(['setHistoryRange', 'setHistoryDateRange'].map(name => [name, runInNewContext(expressions.get(name)!, {
     set: (patch: Partial<typeof preferences>) => { Object.assign(preferences, patch); writes.push({ ...preferences }); },
   })]));
+
   // Runs one real tap handler with the current fake state. State changes become visible on the
   // next call, like a redraw on a real screen.
   const invoke = (name: string, ...args: unknown[]) => {
@@ -68,8 +73,10 @@ function createFilter() {
       useCallback: (callback: unknown) => callback,
       handleBack: () => { backCount++; },
     });
+
     callback(...args);
   };
+
   return { preferences, writes, draft, invoke, backCount: () => backCount };
 }
 
@@ -123,11 +130,13 @@ test('Custom accepts dates in reverse order and preserves both dates in one upda
 // shown, or the app comes back to the foreground), and only then.
 test('History refetches after deferred focus activation and after foreground resume', () => {
   const source = readFileSync(resolve(process.cwd(), 'src/features/history/HistoryScreen.tsx'), 'utf8');
+
   // Cut the reload code out of the History screen source.
   const effect = source.slice(source.indexOf('  const wasFocusedRef ='), source.indexOf('  const accountLoginStr ='));
   assert.ok(effect.includes('useEffect'));
   const ref = { current: false };
   const refreshes = { positions: 0, deals: 0, orders: 0 };
+
   // Play a sequence of redraws: hidden, shown but not yet active, active twice, inactive (app in
   // background), active again. Two of these are "became active", so each list must reload exactly
   // twice.
@@ -140,5 +149,6 @@ test('History refetches after deferred focus activation and after foreground res
       refetchOrders: () => { refreshes.orders++; },
     });
   }
+
   assert.deepEqual(refreshes, { positions: 2, deals: 2, orders: 2 });
 });

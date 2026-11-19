@@ -27,18 +27,23 @@
 
 // Import authenticated API client and default base URL
 import { apiClient, API_BASE_URL } from './apiClient';
+
 // Import broker URL builders and validation helpers
 import {
   buildBrokerApiBaseUrl,
   getBrokerBackendDomainUnavailableMessage,
   isBrokerServiceBaseUrl,
 } from './brokerRouting';
+
 // Import latency-instrumented fetch wrapper
 import { timedFetch } from '../utils/apiLatency';
+
 // Import lossless numeric login body serializer and validator
 import { loginRequestBody, positiveAccountLogin } from './guestAuthentication';
+
 // Import local TCP bridge broker switcher so the bridge targets the broker before login
 import { switchTcpBroker } from './broker';
+
 // Import telemetry helpers to record login/register outcomes without leaking host secrets
 import {
   fingerprintMarketDataHost,
@@ -89,6 +94,7 @@ export const extractBackendErrorCode = (payload: any): string | undefined => {
       return candidate.trim();
     }
   }
+
   return undefined;
 };
 
@@ -96,6 +102,7 @@ export const extractBackendErrorCode = (payload: any): string | undefined => {
 export type BackendAuthError = Error & {
   /** HTTP status of the rejected auth request. */
   statusCode?: number;
+
   /** Gateway error code, e.g. INVALID_BROKER, UNAUTHORIZED, RATE_LIMITED. */
   code?: string;
 };
@@ -110,6 +117,7 @@ export const createBackendAuthError = (
   error.statusCode = status;
   const code = extractBackendErrorCode(payload);
   if (code) error.code = code;
+
   return error;
 };
 
@@ -134,6 +142,7 @@ export const createBackendAuthError = (
 type LoginRequestBase = {
   // Trader's master or investor password
   password: string;
+
   // Exact case-sensitive broker identifier from the broker directory
   broker_id: string;
 };
@@ -186,6 +195,7 @@ export interface RegisterRequest {
 export interface ChangePasswordRequest {
   // User's existing password for verification
   current_password: string;
+
   // New password chosen by the user in the Change Password form
   new_password: string;
 }
@@ -246,11 +256,13 @@ export const loginAPI = async (
     didCallerAbort = true;
     controller.abort();
   };
+
   if (options.signal?.aborted) {
     controller.abort();
   } else {
     options.signal?.addEventListener('abort', abortFromCaller, { once: true });
   }
+
   // Start the 8-second login timeout timer
   const timeout = setTimeout(() => {
     controller.abort();
@@ -263,9 +275,11 @@ export const loginAPI = async (
     if (!isBrokerServiceBaseUrl(options.serverUrl)) {
       throw new Error(getBrokerBackendDomainUnavailableMessage(credentials.broker_id));
     }
+
     // Normalize the broker's `/api/v2` base URL
     const apiBaseUrl = buildBrokerApiBaseUrl(options.serverUrl);
     apiHostFingerprint = fingerprintMarketDataHost(apiBaseUrl);
+
     // Point the local TCP bridge at the selected broker before authenticating
     await switchTcpBroker({ brokerId: credentials.broker_id }, controller.signal);
 
@@ -295,19 +309,24 @@ export const loginAPI = async (
           operation: 'login', outcome: 'cancelled', brokerId: credentials.broker_id,
           apiHostFingerprint,
         });
+
         throw new LoginRequestAbortedError();
       }
+
       recordMarketDataEvent('auth_outcome', {
         operation: 'login', outcome: 'timeout', brokerId: credentials.broker_id,
         apiHostFingerprint,
       });
+
       throw new Error('Login request timed out. Please check your connection and try again.');
     }
+
     // Record network/transport failure telemetry and rethrow
     recordMarketDataEvent('auth_outcome', {
       operation: 'login', outcome: 'request_failed', brokerId: credentials.broker_id,
       apiHostFingerprint,
     });
+
     throw error;
   } finally {
     // Always clean up timeout and abort listener
@@ -324,6 +343,7 @@ export const loginAPI = async (
       apiHostFingerprint, status: response.status,
       ...(error.code ? { errorCode: error.code } : {}),
     });
+
     throw error;
   }
 
@@ -336,13 +356,16 @@ export const loginAPI = async (
       operation: 'login', outcome: 'invalid_response', brokerId: credentials.broker_id,
       apiHostFingerprint, status: response.status,
     });
+
     throw new Error('Login server returned an invalid response. Please try again.');
   }
+
   // Record successful login outcome telemetry and return the parsed response
   recordMarketDataEvent('auth_outcome', {
     operation: 'login', outcome: 'accepted', brokerId: credentials.broker_id,
     apiHostFingerprint, status: response.status,
   });
+
   return payload;
 };
 
@@ -379,6 +402,7 @@ export const registerAPI = async (data: RegisterRequest): Promise<AuthResponse> 
       operation: 'register', outcome: 'rejected', brokerId: data.broker_id,
       apiHostFingerprint: fingerprintMarketDataHost(API_BASE_URL), status: response.status,
     });
+
     throw new Error(extractBackendErrorMessage(errorBody, 'Registration failed'));
   }
 
@@ -388,6 +412,7 @@ export const registerAPI = async (data: RegisterRequest): Promise<AuthResponse> 
     operation: 'register', outcome: 'accepted', brokerId: data.broker_id,
     apiHostFingerprint: fingerprintMarketDataHost(API_BASE_URL), status: response.status,
   });
+
   return payload;
 };
 

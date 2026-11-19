@@ -18,6 +18,7 @@
 // Imports: the fast button, icons, React Native parts, SVG drawing (for the sample line), the
 // theme color type, and the line style type.
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
+
 /**
  * Shared primitives for MT5-style indicator configuration screens.
  * Line preview, row chrome, section headers, and MT5 color palette.
@@ -52,6 +53,7 @@ export function LinePreview({
     : style === 'dotted' ? '2,3'
     : style === 'dashdot' ? '6,3,2,3'
     : '6,3,2,3,2,3';
+
   return (
     // A small drawing area with one flat line across its middle, with rounded ends.
     <Svg width={previewWidth} height={12}>
@@ -165,6 +167,7 @@ export function Row({
           </Text>
         )}
         {rightNode}
+
         {/* Arrow on the right, only for rows that open something. */}
         {showChevron && onPress && (
           <Ionicons name="chevron-forward" size={16} color="#64748B" />
@@ -172,10 +175,12 @@ export function Row({
       </View>
     </>
   );
+
   // Rows with no tap action are plain boxes.
   if (!onPress) {
     return <View style={s.row}>{content}</View>;
   }
+
   return (
     // Rows with a tap action get a light background while pressed.
     <Pressable
@@ -211,11 +216,13 @@ const s = StyleSheet.create({
     marginTop: 24,
     marginBottom: 10,
   },
+
   sectionTitle: {
     fontSize: 11,
     fontWeight: '600',
     letterSpacing: 1.1,
   },
+
   // Rounded card with side margins; it clips its rows to the round corners.
   card: {
     marginHorizontal: 14,
@@ -223,6 +230,7 @@ const s = StyleSheet.create({
     borderWidth: 1,
     overflow: 'hidden',
   },
+
   // One row: at least 52 points high, label and right part side by side.
   row: {
     minHeight: 52,
@@ -231,17 +239,20 @@ const s = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
   },
+
   // Label takes the free space; the right part groups value, custom part and arrow.
   rowLabel: {
     flex: 1,
     fontSize: 15,
     fontWeight: '500',
   },
+
   rowRight: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
+
   // Value text with digits of equal width so numbers line up.
   rowValue: {
     fontSize: 14,

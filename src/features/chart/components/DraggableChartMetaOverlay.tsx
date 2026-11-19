@@ -15,6 +15,7 @@
 // screen styles, and the size constants plus the edge clamp helper.
 import React, {  } from 'react';
 import { PanResponder, Text, View } from 'react-native';
+
 // Type imports. Only the tap menu bounds type is used in this file.
 import {
   type ChartTapMenuBounds,
@@ -62,14 +63,17 @@ export function DraggableChartMetaOverlay({
     width: CHART_META_FALLBACK_WIDTH,
     height: CHART_META_FALLBACK_HEIGHT,
   });
+
   // The card's current place (left and top), starting at the default corner.
   const [position, setPosition] = React.useState({
     left: CHART_META_DEFAULT_LEFT,
     top: CHART_META_DEFAULT_TOP,
   });
+
   // useRef = a box that keeps a value between redraws without causing a redraw. Where the card was
   // when the current drag started.
   const dragOriginRef = React.useRef(position);
+
   // Size of the area the card may move in: the measured chart area, or the screen size as
   // fallback.
   const containerWidth = bounds.width > 0 ? bounds.width : viewport.width;
@@ -109,15 +113,18 @@ export function DraggableChartMetaOverlay({
         // The card takes every touch that starts on it, so the chart under it does not scroll.
         onStartShouldSetPanResponder: () => true,
         onStartShouldSetPanResponderCapture: () => true,
+
         // A finger that moved more than 4 points counts as a drag.
         onMoveShouldSetPanResponder: (_event, gestureState) =>
           Math.abs(gestureState.dx) > 4 || Math.abs(gestureState.dy) > 4,
         onMoveShouldSetPanResponderCapture: (_event, gestureState) =>
           Math.abs(gestureState.dx) > 4 || Math.abs(gestureState.dy) > 4,
+
         // Drag starts: remember where the card is now.
         onPanResponderGrant: () => {
           dragOriginRef.current = position;
         },
+
         // While dragging: start place plus how far the finger moved.
         onPanResponderMove: (_event, gestureState) => {
           applyCardPosition(
@@ -125,6 +132,7 @@ export function DraggableChartMetaOverlay({
             dragOriginRef.current.top + gestureState.dy,
           );
         },
+
         // Finger lifted: set the final place.
         onPanResponderRelease: (_event, gestureState) => {
           applyCardPosition(
@@ -132,6 +140,7 @@ export function DraggableChartMetaOverlay({
             dragOriginRef.current.top + gestureState.dy,
           );
         },
+
         // The system took over the touch: keep the card where it was dragged to.
         onPanResponderTerminate: (_event, gestureState) => {
           applyCardPosition(
@@ -139,6 +148,7 @@ export function DraggableChartMetaOverlay({
             dragOriginRef.current.top + gestureState.dy,
           );
         },
+
         // Do not give the touch away to other parts while dragging.
         onPanResponderTerminationRequest: () => false,
       }),
@@ -155,6 +165,7 @@ export function DraggableChartMetaOverlay({
     <View
       collapsable={false}
       pointerEvents="box-only"
+
       // On Android, draw the card as one picture so moving it is smooth.
       renderToHardwareTextureAndroid
       needsOffscreenAlphaCompositing
@@ -173,6 +184,7 @@ export function DraggableChartMetaOverlay({
         style={styles.chartMetaOhlc}
         onLayout={(event) => {
           const { width, height } = event.nativeEvent.layout;
+
           // Store the new size only when it really changed, to avoid extra redraws.
           setCardSize((current) =>
             current.width === width && current.height === height

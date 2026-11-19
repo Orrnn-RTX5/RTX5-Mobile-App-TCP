@@ -13,6 +13,7 @@
 
 // Strict assertion helpers from Node.js.
 import assert from 'node:assert/strict';
+
 // Node's built-in test runner.
 import test from 'node:test';
 
@@ -28,14 +29,17 @@ test('foreground snapshot reconciliation is identity-bound and unsubscribable', 
   // Clear any leftover listeners before starting.
   __resetQuoteSnapshotReconcileForTests();
   const received: unknown[] = [];
+
   // Subscribe a listener that pushes each received identity into `received`.
   const unsubscribe = subscribeQuoteSnapshotReconcile((identity) => received.push(identity));
   const identity = { brokerId: 'broker-a', accountLogin: '1001', sessionEpoch: 3 };
 
   // Emit a reconcile request while subscribed -> listener receives `identity`.
   requestQuoteSnapshotReconcile(identity);
+
   // Unsubscribe the listener.
   unsubscribe();
+
   // Emit a second reconcile request after unsubscribing -> listener does not receive it.
   requestQuoteSnapshotReconcile({ ...identity, sessionEpoch: 4 });
 

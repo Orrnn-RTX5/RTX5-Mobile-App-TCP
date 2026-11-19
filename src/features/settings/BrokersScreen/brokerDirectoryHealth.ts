@@ -22,6 +22,7 @@ const RESULT: Record<BrokerDirectoryHealthState, BrokerDirectoryHealthResult> = 
   healthy: Object.freeze({ state: 'healthy', label: 'Market data available' }),
   delayed: Object.freeze({ state: 'delayed', label: 'Prices delayed' }),
   provider_down: Object.freeze({ state: 'provider_down', label: 'Provider unavailable' }),
+
   // Only the market-data status endpoint failed (e.g. Trivanta's /ws/feed/status
   // answering a Cloudflare 502 while /health and REST are up). Say so, rather
   // than a bare "Status unavailable" that reads as "broker unavailable".
@@ -69,6 +70,7 @@ export const probeBrokerDirectoryHealth = async (
       source: 'brokerDirectory',
       timeoutMs: 3_000,
     });
+
     if (!response.ok) return RESULT.unavailable;
     return classifyBrokerDirectoryHealth(await response.json(), Date.now());
   } catch {

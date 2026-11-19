@@ -82,6 +82,7 @@ const getQuoteMonotonicOrderMs = (quote: ExactChartQuoteSnapshot): number | null
 const getQuoteCandleTimeMs = (quote: ExactChartQuoteSnapshot): number | null => {
   const receivedAtMs = normalizeQuoteTickTimestampToMs(quote.receivedAt);
   const feedTickAtMs = normalizeQuoteTickTimestampToMs(quote.feedTickAt);
+
   // Use the server's tick time when there is no receive time, or when both times are close (see
   // the limits above).
   if (
@@ -92,6 +93,7 @@ const getQuoteCandleTimeMs = (quote: ExactChartQuoteSnapshot): number | null => 
   ) {
     return feedTickAtMs;
   }
+
   // Otherwise use the receive time (or the tick time if that is all there is).
   return receivedAtMs ?? feedTickAtMs;
 };
@@ -115,8 +117,10 @@ const mergeBidIntoCandle = (
 ): Candle => {
   // The stored candle, only when it is for the same time slot.
   const sameBucketTail = canonicalTail?.time === base.time ? canonicalTail : null;
+
   return {
     time: base.time,
+
     // A history/candle frame can arrive after quote-only public traffic has
     // already opened this bucket locally. Once available, its canonical open
     // is authoritative; Bid still owns only the forming close.
@@ -141,6 +145,7 @@ export const accumulateChartBidTick = (
   const contextKey = input.contextKey.trim();
   const timeframe = normalizeTimeframe(input.timeframe);
   const bid = input.quote.bid;
+
   // No context or no usable price: keep the old accumulator as it is.
   if (!contextKey || !Number.isFinite(bid) || bid <= 0) {
     return previous ?? null;
@@ -149,6 +154,7 @@ export const accumulateChartBidTick = (
   // Find the time slot (in seconds) the quote belongs to.
   const quoteTimeMs = getQuoteCandleTimeMs(input.quote);
   let bucketTime = quoteTimeMs === null ? null : getBucketStart(quoteTimeMs, timeframe);
+
   // The quote has no usable time: keep the old accumulator if it is for this context.
   if (bucketTime === null) {
     return previous?.contextKey === contextKey ? previous : null;
@@ -157,15 +163,18 @@ export const accumulateChartBidTick = (
   // True when the old accumulator is for the same account, symbol and timeframe.
   const sameContext =
     previous?.contextKey === contextKey && previous.timeframe === timeframe;
+
   // Read the order times of the new quote.
   const quoteOrderMs = getQuoteOrderMs(input.quote);
   const quoteMonotonicOrderMs = getQuoteMonotonicOrderMs(input.quote);
+
   // Is the new quote older than the last one used? Use the steady clock when both quotes have it,
   // else the wall-clock order time. A quote without any order time counts as older.
   const bothHaveMonotonicOrder =
     previous?.quoteMonotonicOrderMs !== null &&
     previous?.quoteMonotonicOrderMs !== undefined &&
     quoteMonotonicOrderMs !== null;
+
   const isOlderQuote = sameContext && (
     bothHaveMonotonicOrder
       ? quoteMonotonicOrderMs < previous.quoteMonotonicOrderMs!
@@ -173,6 +182,7 @@ export const accumulateChartBidTick = (
         previous?.quoteOrderMs !== undefined &&
         (quoteOrderMs === null || quoteOrderMs < previous.quoteOrderMs)
   );
+
   // Quotes can arrive out of order: never let an older price overwrite a newer one.
   if (isOlderQuote) {
     return previous;
@@ -184,9 +194,11 @@ export const accumulateChartBidTick = (
     input.quote.feedTickAt !== null && input.quote.feedTickAt !== undefined
       ? getBucketStart(input.quote.feedTickAt, timeframe)
       : null;
+
   const canonicalTailBucketTime = input.canonicalTail
     ? getBucketStart(input.canonicalTail.time, timeframe)
     : null;
+
   // The stored newest candle is in the same slot: use its exact time.
   if (
     input.canonicalTail &&
@@ -196,10 +208,12 @@ export const accumulateChartBidTick = (
   ) {
     bucketTime = input.canonicalTail.time;
   }
+
   // The newest slot already known: from the stored candles, or from the accumulator.
   const currentKnownBucket =
     input.canonicalTail?.time ??
     (previous?.contextKey === contextKey ? previous.candle.time : null);
+
   // The known slot is newer than the quote's slot, but the quote clearly belongs to it (one of its
   // times is in that slot, or it is at most 60 seconds behind): put the quote in the known slot.
   if (
@@ -220,6 +234,7 @@ export const accumulateChartBidTick = (
   if (sameContext && previous && bucketTime < previous.candle.time) {
     return previous;
   }
+
   // The stored candles already moved past this slot: ignore the quote.
   if (input.canonicalTail && input.canonicalTail.time > bucketTime) {
     return sameContext ? previous ?? null : null;
@@ -256,6 +271,7 @@ export const projectChartLiveTickCandles = (
   // No accumulator for this context: send the stored candles as they are.
   if (!accumulator || accumulator.contextKey !== contextKey) {
     const candles = canonicalCandles as Candle[];
+
     return {
       candles,
       activeCandle: candles[candles.length - 1] ?? null,
@@ -265,6 +281,7 @@ export const projectChartLiveTickCandles = (
   }
 
   const accumulated = accumulator.candle;
+
   // No stored candles yet: show only the forming candle built from live prices.
   if (canonicalCandles.length === 0) {
     return {
@@ -277,6 +294,7 @@ export const projectChartLiveTickCandles = (
 
   // The newest stored candle.
   const tail = canonicalCandles[canonicalCandles.length - 1];
+
   // The stored candles are already ahead of the accumulator: use them alone.
   if (tail.time > accumulated.time) {
     const candles = canonicalCandles as Candle[];
@@ -299,6 +317,8 @@ export const projectChartLiveTickCandles = (
     close: accumulator.bid,
     volume: Math.max(accumulated.volume ?? 0, tail.volume ?? 0),
   };
+
   const candles = [...canonicalCandles.slice(0, -1), merged];
+
   return { candles, activeCandle: merged, usedAccumulator: true, quoteOnlyBootstrap: false };
 };

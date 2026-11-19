@@ -124,9 +124,11 @@ const colorWithAlpha = (color: string, alpha: number) => {
   const raw = match[1].length === 3
     ? match[1].split('').map((part) => part + part).join('')
     : match[1];
+
   const red = Number.parseInt(raw.slice(0, 2), 16);
   const green = Number.parseInt(raw.slice(2, 4), 16);
   const blue = Number.parseInt(raw.slice(4, 6), 16);
+
   return `rgba(${red}, ${green}, ${blue}, ${clamp(alpha, 0, 1).toFixed(2)})`;
 };
 
@@ -139,6 +141,7 @@ const makeDefaultLevel = (
   color = kind === 'fibExtension' ? '#F59E0B' : '#64748B',
 ): PersistedFibLevel => {
   const major = value === 0 || value === 1 || value === 1.618 || value === 2.618;
+
   // The new level. Its fill is the line colour at 8% strength.
   return {
     id: buildLevelId(kind, value),
@@ -161,6 +164,7 @@ const getDefaultFibLevels = (kind: FibDrawingKind): PersistedFibLevel[] => {
   const source = kind === 'fibExtension'
     ? FIB_EXTENSION_DEFAULT_VALUES
     : FIB_RETRACEMENT_DEFAULT_VALUES;
+
   return source.map(([value, label, color]) => makeDefaultLevel(kind, value, label, color));
 };
 
@@ -173,6 +177,7 @@ const getSuggestedValues = (kind: FibDrawingKind) =>
 function normalizeFibLevel(kind: FibDrawingKind, level: Partial<PersistedFibLevel> | undefined, index: number) {
   const fallback = getDefaultFibLevels(kind)[index] ?? makeDefaultLevel(kind, 0);
   const value = normalizeLevelValue(level?.value, fallback.value);
+
   // Colour: the saved line colour, else the saved colour, else the default.
   const color = typeof level?.lineColor === 'string'
     ? level.lineColor
@@ -180,10 +185,12 @@ function normalizeFibLevel(kind: FibDrawingKind, level: Partial<PersistedFibLeve
 
   return {
     ...fallback,
+
     // Keep the saved id; build one from the value when missing.
     id: typeof level?.id === 'string' && level.id.trim().length > 0 ? level.id.trim() : buildLevelId(kind, value),
     value,
     visible: level?.visible !== false,
+
     // Label: the saved text, else the value as text.
     label: typeof level?.label === 'string' && level.label.trim().length > 0
       ? level.label.trim()
@@ -193,6 +200,7 @@ function normalizeFibLevel(kind: FibDrawingKind, level: Partial<PersistedFibLeve
     lineWidth: normalizeLineWidth(level?.lineWidth, fallback.lineWidth),
     lineStyle: normalizeLineStyle(level?.lineStyle ?? fallback.lineStyle),
     fillColor: typeof level?.fillColor === 'string' ? level.fillColor : colorWithAlpha(color, 0.08),
+
     // Fill strength at most 60%. Price and percent show unless saved as hidden.
     fillOpacity: typeof level?.fillOpacity === 'number' && Number.isFinite(level.fillOpacity)
       ? clamp(level.fillOpacity, 0, 0.6)
@@ -252,12 +260,14 @@ export function applyFibLevelPatch(
     const nextColor = typeof patch.color === 'string' && patch.color.trim().length > 0
       ? patch.color.trim()
       : undefined;
+
     const nextValue = patch.value !== undefined ? normalizeLevelValue(patch.value, level.value) : level.value;
     const color = nextColor ?? level.lineColor ?? level.color ?? '#64748B';
 
     return {
       ...level,
       value: nextValue,
+
       // Label: the new text (max 24 characters). When only the value changed, the label follows
       // the new value. Otherwise the old label stays.
       label: typeof patch.label === 'string' && patch.label.trim().length > 0
@@ -268,6 +278,7 @@ export function applyFibLevelPatch(
       lineColor: color,
       lineWidth: patch.lineWidth !== undefined ? normalizeLineWidth(patch.lineWidth, level.lineWidth) : level.lineWidth,
       lineStyle: patch.lineStyle ? normalizeLineStyle(patch.lineStyle) : level.lineStyle,
+
       // A new colour also gives a matching very light fill.
       fillColor: nextColor ? colorWithAlpha(nextColor, 0.08) : level.fillColor,
       showPrice: patch.showPrice ?? level.showPrice,
@@ -292,11 +303,13 @@ export function addFibLevel(drawing: PersistedChartDrawing, now = Date.now()) {
   }
 
   const levels = getNormalizedLevels(drawing);
+
   // Values already used (rounded so tiny decimal noise does not matter).
   const existingValues = new Set(levels.map((level) => Number(level.value.toFixed(6))));
   const suggested = getSuggestedValues(drawing.kind).find((value) => !existingValues.has(Number(value.toFixed(6))));
   const value = suggested ?? Math.min(10, Math.max(0, levels[levels.length - 1]?.value ?? 0) + 0.1);
   const nextLevel = makeDefaultLevel(drawing.kind, value);
+
   // Make sure the new id is unique by adding a number when needed.
   const existingIds = new Set(levels.map((level) => level.id));
   let candidateId = nextLevel.id;
@@ -327,6 +340,7 @@ export function removeFibLevel(
   }
 
   const levels = getNormalizedLevels(drawing);
+
   // Only one level left: keep it.
   if (levels.length <= 1) {
     return drawing;

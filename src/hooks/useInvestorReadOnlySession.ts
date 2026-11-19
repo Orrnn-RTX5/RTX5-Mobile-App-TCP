@@ -28,16 +28,21 @@
  */
 // React Native's native pop-up dialog box, used to tell the user why trading is blocked.
 import { Alert } from 'react-native';
+
 // React hook for subscribing a component to state stored outside React.
 import { useSyncExternalStore } from 'react';
+
 // Listener helper that notifies subscribers whenever the active broker login session changes.
 import { subscribeActiveBrokerSession } from '../state/activeBrokerSession';
+
 // Bring in the read-only alert title, alert message, and check function from the session state module.
 import {
   // Body text explaining that an investor password cannot place trades.
   INVESTOR_READ_ONLY_MESSAGE,
+
   // Heading text ("Read-Only Account") shown at the top of the alert popup.
   INVESTOR_READ_ONLY_TITLE,
+
   // Pure function that checks whether the current active broker session is read-only.
   isActiveSessionInvestorReadOnly,
 } from '../state/investorReadOnlySession';
@@ -60,8 +65,10 @@ export function useInvestorReadOnlySession(): boolean {
   return useSyncExternalStore(
     // 1st argument: how React listens for changes to the active session.
     subscribe,
+
     // 2nd argument: how React reads the current `true`/`false` read-only status on the client.
     isActiveSessionInvestorReadOnly,
+
     // 3rd argument: safe default (`false`) used if rendered on a server with no active session.
     () => false,
   );
@@ -78,8 +85,10 @@ export const blockInvestorTradeAction = (
 ): boolean => {
   // If this is a normal trading account (not read-only), return `false` so the trade can go ahead.
   if (!isActiveSessionInvestorReadOnly()) return false;
+
   // Account IS read-only: show a pop-up alert with the translated title and explanation message.
   Alert.alert(translate(INVESTOR_READ_ONLY_TITLE), translate(INVESTOR_READ_ONLY_MESSAGE));
+
   // Return `true` to tell the caller "this action was blocked — stop right here".
   return true;
 };

@@ -33,6 +33,7 @@ test('does not split live candle from latest history candle', () => {
     makeTrustedHistoryCandle(t1000, { open: 100, high: 110, low: 95, close: 105 }),
     makeTrustedHistoryCandle(t1001, { open: 105, high: 108, low: 101, close: 102 }),
   ];
+
   const live = [makeBackendLiveCandle(t1001, { open: 105, high: 109, low: 99, close: 99 })];
 
   const visible = buildFreshHistoryLiveCandleSeries(history, live, 'M1');
@@ -68,6 +69,7 @@ test('preserves candle wick high and low', () => {
     low: 90,
     close: 100,
   });
+
   const visible = buildFreshHistoryLiveCandleSeries([], [live], 'M1');
   const chartCandles = convertCandlesForChart(visible);
 
@@ -114,6 +116,7 @@ test('empty history plus later live tick renders first live candle', () => {
     expectedSymbol: 'EURUSD',
     expectedTimeframe: 'M1',
   });
+
   assert.ok(tick);
 
   aggregateTickToCandleMap(map, tick, { expectedSymbol: 'EURUSD', expectedTimeframe: 'M1' });
@@ -133,6 +136,7 @@ test('history reload after live update reconciles without duplication', () => {
   const map = createCandleMap([
     makeTrustedHistoryCandle(t1000, { open: 100, high: 110, low: 95, close: 105 }),
   ]);
+
   applyLiveCandleToCandleMap(
     map,
     makeBackendLiveCandle(t1001, { open: 105, high: 109, low: 101, close: 108 }),
@@ -143,6 +147,7 @@ test('history reload after live update reconciles without duplication', () => {
     makeTrustedHistoryCandle(t1000, { open: 100, high: 110, low: 95, close: 105 }),
     makeTrustedHistoryCandle(t1001, { open: 105, high: 109, low: 101, close: 108 }),
   ];
+
   const prunedLive = pruneLiveCandleMapCoveredByHistory(map, caughtUpHistory[caughtUpHistory.length - 1].time);
   const visible = buildFreshHistoryLiveCandleSeries(caughtUpHistory, materializeCandleMap(prunedLive), 'M1');
 
@@ -170,6 +175,7 @@ test('scrolling left retains previous candles', () => {
     low: 99 + index,
     close: 100.5 + index,
   }));
+
   const live = [makeBackendLiveCandle(t1000 + 1_000 * 60, { open: 1200, high: 1202, low: 1199, close: 1201 })];
 
   const visible = buildFreshHistoryLiveCandleSeries(history, live, 'M1');
@@ -198,5 +204,6 @@ test('zoom/data-density path does not convert candlesticks into line data', () =
       volume: 10,
     },
   ]);
+
   assert.deepEqual(convertCandlesToLinePoints([candle]), [{ time: t1001, value: 100 }]);
 });

@@ -46,6 +46,7 @@ test('chart action launch controller reveals every retained shell before route c
   const unregister = controller.registerVisualApplier((destination) => {
     visualEvents.push(destination);
   });
+
   // Registering calls the applier once with the current state; forget that first call.
   visualEvents.length = 0;
 
@@ -60,6 +61,7 @@ test('chart action launch controller reveals every retained shell before route c
     const revision = controller.show(destination, 'XAUUSDm');
     assert.equal(visualEvents.at(-1), destination);
     assert.equal(controller.getSnapshot().visible, true);
+
     // A chart refresh calls prepare again, even for another symbol. While the cover is visible
     // this must change nothing: same revision, same destination, cover still shown.
     controller.prepare('XAUUSDm');
@@ -68,16 +70,19 @@ test('chart action launch controller reveals every retained shell before route c
     assert.equal(controller.getSnapshot().destination, destination);
     assert.equal(controller.getSnapshot().visible, true);
     assert.equal(visualEvents.at(-1), destination);
+
     // Navigation starts only for the current revision, and only once.
     assert.equal(controller.startNavigation(revision + 1), false);
     assert.equal(controller.startNavigation(revision), true);
     assert.equal(controller.startNavigation(revision), false);
+
     // The real screen can mark itself "covered" only with the right revision. This hides the
     // launch cover (the applier gets null).
     assert.equal(controller.markCovered(destination, revision + 1), false);
     assert.equal(controller.markCovered(destination, revision), true);
     assert.equal(visualEvents.at(-1), null);
     assert.equal(controller.getSnapshot().phase, 'covered');
+
     // Completing the launch moves the controller back to hidden, ready for the next tap.
     assert.equal(controller.complete(destination, revision), true);
     assert.equal(controller.getSnapshot().phase, 'hidden');
@@ -109,6 +114,7 @@ test('chart action launch navigation waits for one cover frame', async () => {
     scheduleChartActionLaunchNavigation(revision, () => {
       navigations += 1;
     });
+
     assert.equal(navigations, 0);
 
     // Run the queued frame, then wait a little for any follow-up work.
@@ -120,6 +126,7 @@ test('chart action launch navigation waits for one cover frame', async () => {
     // After the frame, the navigation ran exactly once and the controller knows it started.
     assert.equal(navigations, 1);
     assert.equal(chartActionLaunchController.getSnapshot().navigationStarted, true);
+
   // Always clean up: hide the cover and put the real frame timer back (or remove the fake one), so
   // other tests are not affected.
   } finally {
@@ -153,6 +160,7 @@ test('hiding a chart action cover cancels its scheduled route', async () => {
     scheduleChartActionLaunchNavigation(revision, () => {
       navigations += 1;
     });
+
     chartActionLaunchController.hide(revision);
 
     // Now let the frame run.
@@ -164,6 +172,7 @@ test('hiding a chart action cover cancels its scheduled route', async () => {
     // No navigation happened and the cover is not visible.
     assert.equal(navigations, 0);
     assert.equal(chartActionLaunchController.isVisible(), false);
+
   // Clean up the shared controller and the frame timer.
   } finally {
     chartActionLaunchController.hide();
@@ -218,6 +227,7 @@ test('real route coverage waits two frames and requires the exact explicit revis
     assert.equal(chartActionLaunchController.getSnapshot().phase, 'launching', 'coverage follows the second paint');
     await new Promise(resolve => setTimeout(resolve, 0));
     assert.equal(chartActionLaunchController.getSnapshot().phase, 'covered');
+
   // Clean up the shared controller and the frame timer.
   } finally {
     chartActionLaunchController.hide();
@@ -238,6 +248,7 @@ test('chart action launch singleton is versioned across development refreshes', 
     resolve(process.cwd(), 'src/features/chart/chartActionLaunchController.ts'),
     'utf8',
   );
+
   assert.match(source, /CHART_ACTION_LAUNCH_CONTROLLER_VERSION = 6/);
   assert.match(source, /__rtx5ChartActionLaunchControllerVersion === CHART_ACTION_LAUNCH_CONTROLLER_VERSION/);
   assert.match(source, /__rtx5ChartActionLaunchControllerVersion = CHART_ACTION_LAUNCH_CONTROLLER_VERSION/);

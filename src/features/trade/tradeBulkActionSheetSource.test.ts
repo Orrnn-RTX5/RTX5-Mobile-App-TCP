@@ -45,6 +45,7 @@ test('trade bulk launcher opens through the shared Quotes-style action sheet pat
     source,
     /const showBulkSheet = useCallback\(\(\) => \{[\s\S]*runImmediateAction\('trade\.bulkSheet\.open', \(\) => showTradeActionSheet\(bulkActionSheetConfig\)\)/,
   );
+
   assert.match(summarySource, /latencyLabel="trade\.bulk\.open"[\s\S]*activateOnTouchStart/);
   assert.doesNotMatch(source, /requestAnimationFrame\(showBulkSheet\)/);
   assert.doesNotMatch(source, /Close BTCUSD Positions/);

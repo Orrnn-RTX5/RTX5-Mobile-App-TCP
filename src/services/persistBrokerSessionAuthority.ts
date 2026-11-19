@@ -23,12 +23,15 @@ export async function persistBrokerSessionAuthority<T>(tasks: {
     Promise.resolve().then(tasks.writeCredentials),
     Promise.resolve().then(tasks.writeManifest),
   ]);
+
   // If either writer rejected, throw the first rejection reason after both writers have settled.
   for (const result of results) {
     if (result.status === 'rejected') throw result.reason;
   }
+
   // Extract and return the resolved value of `writeCredentials` (`results[0]`).
   const credentials = results[0];
   if (credentials.status === 'rejected') throw credentials.reason;
+
   return credentials.value;
 }

@@ -41,11 +41,13 @@ test('pane-owned drawings are restored independently and rendered read-only in t
     screenSource,
     /filterChartDrawingRecordsForCurrentChart\([\s\S]*chartWindows\.isSplit \? chartWindows\.activePane\.id : undefined/,
   );
+
   assert.match(screenSource, /replaceChartWindowPaneDrawings\(/);
   assert.match(
     screenSource,
     /chartWindows\.isSplit[\s\S]*msg\.chartWindowPaneId !== chartWindows\.activePane\.id/,
   );
+
   // The layout passes each second pane its own drawings, and the preview draws them with the
   // drawing tools inside its WebView (a small built-in browser) with editing locked.
   assert.match(layoutSource, /drawings=\{drawingsByPane\?\.\[auxiliaryPane\.id\] \?\? \[\]\}/);
@@ -87,6 +89,7 @@ test('persisted positions reach every matching-symbol auxiliary pane with its lo
     auxiliarySource,
     /symbol,[\s\S]*positions,[\s\S]*liveBid: bid,[\s\S]*liveAsk: ask,[\s\S]*showOnChart: chartShowOnChart/,
   );
+
   assert.match(
     auxiliarySource,
     /overlayPriceLines=\{combinedOverlayPriceLines\}/,
@@ -112,10 +115,12 @@ test('a delayed single tap cannot dismiss or replace an immediate toolbar action
   const selectionStart = screenSource.indexOf(
     'const handleSelectChartWindowPane = useCallback',
   );
+
   const selectionEnd = screenSource.indexOf(
     'const cancelPendingChartWindowRadialMenu = useCallback',
     selectionStart,
   );
+
   const selectionSource = screenSource.slice(selectionStart, selectionEnd);
 
   assert.match(selectionSource, /currentState\.activePaneId === paneId/);
@@ -138,6 +143,7 @@ test('split drawing undo redo zoom and tool restoration are pane aware', () => {
     screenSource,
     /const handleZoomTool = useCallback[\s\S]*routeChartWindowViewportCommand\('resetViewport'\)/,
   );
+
   assert.match(
     screenSource,
     /setSerializedDrawings\([\s\S]*setDrawingTool\(\$\{JSON\.stringify\(bridgedTool\)\}/,

@@ -32,6 +32,7 @@ const KNOWN_BASE_SYMBOLS = new Set([
   'US30', 'SPX500', 'NAS100', 'GER40', 'UK100', 'FRA40', 'JP225',
   'USOIL', 'UKOIL', 'NGAS',
 ]);
+
 // The same names, longest first, so a longer name wins when two could match.
 const KNOWN_BASE_SYMBOLS_BY_LENGTH = [...KNOWN_BASE_SYMBOLS]
   .sort((left, right) => right.length - left.length);
@@ -40,6 +41,7 @@ const KNOWN_BASE_SYMBOLS_BY_LENGTH = [...KNOWN_BASE_SYMBOLS]
 // Common MT5 broker suffixes that get concatenated without a separator.
 // e.g. GBPUSDpro, EURUSDecn, XAUUSDmicro, BTCUSDstd
 const BROKER_SUFFIXES_RE = /(?:PRO|ECN|STD|STP|RAW|ZERO|CENT|MICRO|MINI|NANO|FIX|VAR|SWAP|NDD|PRIME|CLASSIC|STANDARD|M|C|E|X|S|R|B|F|K)$/;
+
 // True only when the whole text is one broker ending and nothing else.
 const BROKER_SUFFIX_ONLY_RE = /^(?:PRO|ECN|STD|STP|RAW|ZERO|CENT|MICRO|MINI|NANO|FIX|VAR|SWAP|NDD|PRIME|CLASSIC|STANDARD|M|C|E|X|S|R|B|F|K)$/;
 
@@ -50,6 +52,7 @@ const BROKER_SUFFIX_ONLY_RE = /^(?:PRO|ECN|STD|STP|RAW|ZERO|CENT|MICRO|MINI|NANO
 export const normalizeChartOverlaySymbol = (symbol: string): string => {
   // Use the app's general symbol cleaner first (missing symbol becomes empty text).
   const normalized = normalizeSymbol(symbol ?? '');
+
   // Step 1: strip everything after a separator (., _, -)
   const strippedTransportSuffix = normalized.replace(/[._-].*$/, '');
   const upper = strippedTransportSuffix.toUpperCase();
@@ -68,6 +71,7 @@ export const normalizeChartOverlaySymbol = (symbol: string): string => {
     && upper.length > base.length
     && BROKER_SUFFIX_ONLY_RE.test(upper.slice(base.length))
   ));
+
   // A known index or commodity name with a broker ending: return the known name.
   if (knownSuffixedBase) return knownSuffixedBase;
 
@@ -80,8 +84,10 @@ export const normalizeChartOverlaySymbol = (symbol: string): string => {
   if (upper.length > 6) {
     // Longer than 6 letters: try to cut one broker ending off the end.
     const stripped = upper.replace(BROKER_SUFFIXES_RE, '');
+
     // Only accept the stripping if we end up with a reasonable base (≥5 chars)
     if (stripped.length >= 5 && stripped.length <= 6) return stripped;
+
     // Fallback: take the first 6 characters (covers GBPUSDPRO → GBPUSD etc.)
     return upper.slice(0, 6);
   }
@@ -99,6 +105,7 @@ export const resolveDisplayPrecision = (symbol: string): number => {
   if (normalized.includes('JPY')) return 3;
   if (normalized.includes('XAU') || normalized.includes('XAG')) return 2;
   if (normalized.includes('BTC') || normalized.includes('ETH')) return 2;
+
   return 5;
 };
 
@@ -110,6 +117,7 @@ export const inferContractSize = (symbol: string): number => {
   const normalized = normalizeChartOverlaySymbol(symbol);
   if (normalized.includes('XAU') || normalized.includes('XAG')) return 100;
   if (normalized.includes('BTC') || normalized.includes('ETH')) return 1;
+
   // Stock indices (Dow, S&P, Nasdaq, DAX, UK).
   if (
     normalized.includes('US30') ||
@@ -120,8 +128,10 @@ export const inferContractSize = (symbol: string): number => {
   ) {
     return 10;
   }
+
   // Yen pairs and the default for other forex pairs.
   if (normalized.includes('JPY')) return 1000;
+
   return 100000;
 };
 
@@ -130,6 +140,7 @@ export const inferContractSize = (symbol: string): number => {
  */
 export const resolvePointSize = (symbol: string): number => {
   const precision = resolveDisplayPrecision(symbol);
+
   // No usable decimals: use a step of 1.
   if (!Number.isFinite(precision) || precision <= 0) return 1;
   return Math.pow(10, -precision);

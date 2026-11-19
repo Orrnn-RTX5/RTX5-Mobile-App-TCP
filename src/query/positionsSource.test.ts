@@ -33,6 +33,7 @@ test('position history supports an isolated bounded Journal cache and time-windo
     positionsSource,
     /export const getPositionHistoryQueryKey = \([\s\S]*pageLimit\?: number[\s\S]*maxPages\?: number[\s\S]*from\?: number[\s\S]*to\?: number[\s\S]*pageLimit \?\? null,\s*maxPages \?\? null,\s*from \?\? null,\s*to \?\? null/,
   );
+
   // Contract v3 6.4: the history endpoint ignores limit/offset, so maxPages
   // bounds the number of from/to windows and pageLimit is never sent.
   assert.match(
@@ -56,20 +57,24 @@ test('closed-position history is refreshed by events; its poll is only a slow sa
   // Every history request is journaled by the gateway, so a fast poll fills
   // the account journal with "Position history loaded" rows.
   assert.match(positionsSource, /export const POSITION_HISTORY_FALLBACK_POLL_MS = 5 \* 60_000;/);
+
   // A failed walk may have cached only some windows: retry at the fast cadence.
   assert.match(positionsSource, /export const POSITION_HISTORY_RETRY_POLL_MS = 30_000;/);
   assert.match(
     positionsSource,
     /export const resolvePositionHistoryPollMs = \(lastLoadFailed: boolean\): number =>\s*lastLoadFailed \? POSITION_HISTORY_RETRY_POLL_MS : POSITION_HISTORY_FALLBACK_POLL_MS;/,
   );
+
   // A caller's own interval (including `false`) still wins; a disabled query never polls.
   assert.match(
     hook,
     /refetchInterval: enabled\s*\? options\.refetchInterval\s*\?\? \(\(query\) => resolvePositionHistoryPollMs\(query\.state\.status === 'error'\)\)\s*: false,/,
   );
+
   // Re-entering a screen reuses the cache unless a close invalidated it.
   assert.match(hook, /staleTime: options\.staleTime \?\? POSITION_HISTORY_FALLBACK_POLL_MS/);
   assert.doesNotMatch(hook, /30000|30_000|15_000/);
+
   // Open positions keep their fast poll: that reconciliation is what detects a close.
   assert.match(positionsSource, /refetchInterval: resolvePollingRefetchInterval\(enabled, 5000, options\.refetchInterval\)/);
 
@@ -82,5 +87,6 @@ test('closed-position history is refreshed by events; its poll is only a slow sa
     2,
     'both the all-time and the ranged snapshot are stamped as not yet fetched',
   );
+
   assert.doesNotMatch(prewarmSource, /setQueryData\((?:allTimePosKey|rangedPosKey), parsed\.closedPositions\);/);
 });

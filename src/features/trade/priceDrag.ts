@@ -11,5 +11,6 @@ export function priceAfterVerticalDrag(start: number, deltaY: number, step: numb
   if (maximumTick < minimumTick) return start;
   const nextTick = Math.min(maximumTick, Math.max(minimumTick, Math.round(start / step) + ticks));
   const next = Number((nextTick * step).toFixed(digits));
+
   return Number.isFinite(next) && next > 0 ? next : start;
 }

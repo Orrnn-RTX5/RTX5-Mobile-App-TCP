@@ -51,6 +51,7 @@ const parseHexColor = (color: string): RgbColor | null => {
   const value = match[1].length === 4
     ? match[1].slice(0, 3)
     : match[1].slice(0, 6);
+
   // Short form: each digit is doubled ("F" means "FF").
   if (value.length === 3) {
     return [
@@ -74,12 +75,14 @@ const parseRgbColor = (color: string): RgbColor | null => {
   const match = color.trim().match(
     /^rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)(?:\s*,\s*(?:\d+(?:\.\d+)?|\.\d+)\s*)?\)$/i,
   );
+
   if (!match) return null;
 
   const channels = match.slice(1, 4).map(Number);
   if (channels.some((channel) => !Number.isFinite(channel) || channel < 0 || channel > 255)) {
     return null;
   }
+
   return [channels[0], channels[1], channels[2]];
 };
 
@@ -88,12 +91,14 @@ const parseCssColor = (color: string): RgbColor | null => {
   const normalized = color.trim().toLowerCase();
   if (normalized === 'black') return [0, 0, 0];
   if (normalized === 'white') return [255, 255, 255];
+
   return parseHexColor(normalized) ?? parseRgbColor(normalized);
 };
 
 // Turns one screen colour value into real light strength (standard sRGB formula).
 const toLinearChannel = (channel: number): number => {
   const normalized = channel / 255;
+
   return normalized <= 0.04045
     ? normalized / 12.92
     : ((normalized + 0.055) / 1.055) ** 2.4;
@@ -122,6 +127,7 @@ const pickCanvasContrastColor = (
   const parsedBackground = parseCssColor(background);
   const parsedDarkCanvasColor = parseCssColor(darkCanvasColor);
   const parsedLightCanvasColor = parseCssColor(lightCanvasColor);
+
   // A colour could not be read (unknown format): fall back to the dark-background colour.
   if (!parsedBackground || !parsedDarkCanvasColor || !parsedLightCanvasColor) {
     return darkCanvasColor;

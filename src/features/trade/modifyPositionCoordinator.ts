@@ -28,6 +28,7 @@ import {
 } from './modifyPositionSessionKey';
 
 const MODIFY_POSITION_REQUEST_TIMEOUT_MS = 10_000;
+
 // Live device reads normally complete in 1-2.4s and the observed slow healthy
 // tail was just under 5s. Keep headroom without allowing reconciliation to
 // hold the UI behind the 30-40s auth/request stalls reproduced on-device.
@@ -83,9 +84,11 @@ const coordinator = new ModifyPositionCoordinatorCore({
     const position = usePositionsState.getState().positions.find(
       (candidate) => String(candidate.id) === String(input.ticket),
     );
+
     if (!position) return undefined;
     const priceSl = Number(position.sl);
     const priceTp = Number(position.tp);
+
     return Object.freeze({
       price_sl: Number.isFinite(priceSl) && priceSl > 0 ? priceSl : 0,
       price_tp: Number.isFinite(priceTp) && priceTp > 0 ? priceTp : 0,
@@ -133,12 +136,14 @@ export const submitModifyPosition = (
   if (!capture) {
     throw new Error('The active broker session is unavailable.');
   }
+
   const ticket = normalizePositiveSafeIntegerPathSegment(input.ticket, 'Position ticket');
   const accountLogin = normalizePositiveSafeIntegerPathSegment(input.accountLogin, 'Account login');
   const symbol = input.symbol.trim();
   if (!symbol) {
     throw new TypeError('Modify Position requires the selected position symbol.');
   }
+
   if (accountLogin.path !== capture.session.accountLogin) {
     throw new Error('The selected position does not belong to the active broker session.');
   }
@@ -151,6 +156,7 @@ export const submitModifyPosition = (
     ticket: ticket.numeric,
     accountLogin: accountLogin.numeric,
   });
+
   return coordinator.submit(Object.freeze({
     ticket: ticket.numeric,
     symbol,
@@ -184,6 +190,7 @@ export const useModifyPositionTicketState = (
   ticket: string | number | null | undefined,
 ): TicketMutationState => {
   const key = String(ticket ?? '');
+
   return useSyncExternalStore(
     (listener) => coordinator.subscribe(key, listener),
     () => coordinator.getTicketState(key),

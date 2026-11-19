@@ -11,10 +11,13 @@
 
 // Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Import `readFileSync` to inspect source files directly from disk.
 import { readFileSync } from 'node:fs';
+
 // Import `resolve` to construct absolute paths from the workspace root.
 import { resolve } from 'node:path';
+
 // Import the test runner from Node's built-in test module.
 import test from 'node:test';
 
@@ -29,6 +32,7 @@ test('request rows are paired with their result and back-filled with its latency
     source,
     /function takeRequestLatencyMs\(key: string\)[\s\S]*pendingRequests\.delete\(key\)[\s\S]*setEntryLatency\(pending\.entryId, latencyMs\)/,
   );
+
   assert.match(source, /const PENDING_REQUEST_MAX = 50/);
 });
 
@@ -45,6 +49,7 @@ test('market orders, close, modify and account flows are all timed', () => {
       `${kind} success and failure must both report latency`,
     );
   }
+
   assert.match(source, /const ACCOUNT_FLOW_PREFIXES = \['broker detail login', 'demo account', 'account switch', 'login'\]/);
   assert.match(source, /if \(flowKey && \/\\brequested\\b\/i\.test\(trimmedMessage\)\) \{\s*markRequestStarted\(flowKey, id\);/);
 });
@@ -66,6 +71,7 @@ test('LATENCY prefers the measured gateway round trip over whole-flow time', () 
     positionsSource,
     /const sentAtMs = getApiLatencyNow\(\);[\s\S]*recordClosePositionGatewayLatency\(descriptor\.ticket, getApiLatencyNow\(\) - sentAtMs\)/,
   );
+
   assert.match(
     positionsSource,
     /replayAfterAuthRefresh: false,\s*\}\);\s*recordModifyPositionGatewayLatency\(normalizedTicket\.path, getApiLatencyNow\(\) - sentAtMs\)/,
@@ -98,13 +104,16 @@ test('the Terminal executed row is driven by the backend realtime event', () => 
     orderSource,
     /const startedAtMs = getApiLatencyNow\(\);[\s\S]{0,300}watchMarketOrderExecution\(clientOrderId, \{ \.\.\.journalPayload, symbol: canonicalSymbol \}, startedAtMs\)/,
   );
+
   assert.match(positionsSource, /watchClosePositionExecution\(prepared\.clientOrderId, descriptor\.ticket, sentAtMs\)/);
+
   // The realtime event's echoed client_order_id closes the watch.
   assert.match(realtimeSource, /recordTerminalExecutionEvent\(frame\.clientOrderId, eventName, frame\.payload\)/);
 
   assert.match(source, /const ORDER_EXECUTION_EVENT = \/\(opened\|increased\|decreased\|reversed\)\$\//);
   assert.match(terminal, /const latencyMs = nowMs - watch\.sentAtMs/);
   assert.match(terminal, /origin: 'Terminal'/);
+
   // Price and ticket come from the backend event, not the request.
   assert.match(terminal, /formatPrice\(row\.price_open \?\? row\.price, symbol\)/);
   assert.match(terminal, /row\.ticket \?\? row\.position_ticket \?\? watch\.ticket/);

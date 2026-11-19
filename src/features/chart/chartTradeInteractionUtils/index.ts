@@ -30,6 +30,7 @@ export {
   type FooterLotPickerQuickAdjustment,
   type FooterLotPickerValueOption,
 } from './footerLotPicker';
+
 // Trade sheet and Sell/Lot/Buy row helpers.
 export {
   resolveFooterTradeRowState,
@@ -53,6 +54,7 @@ export {
   shouldRenderChartTradeSheetBody,
   shouldShowChartTradeSheetMarketExecutionButtons,
 } from './chartTradeSheet';
+
 // Keyboard helpers.
 export {
   resolveKeyboardDockOffset,

@@ -21,6 +21,7 @@ export function PriceDragControl(props: Props) {
       const next = priceAfterVerticalDrag(active.value, dy, active.step, active.decimals, active.min, active.max);
       if (next !== active.last) { active.last = next; latest.current.onChange(next); }
     };
+
     return PanResponder.create({
       onStartShouldSetPanResponder: () => false,
       onMoveShouldSetPanResponderCapture: (_event, gesture) => enabled() && Math.abs(gesture.dy) > 6 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
@@ -36,9 +37,11 @@ export function PriceDragControl(props: Props) {
       onPanResponderTerminationRequest: () => false,
     });
   }, []);
+
   return <View style={props.style} {...responder.panHandlers}
     accessibilityRole={props.enabled !== false ? 'adjustable' : undefined} accessibilityLabel={props.label}
     accessibilityHint="Drag up to increase the price or down to decrease it"
+
     // Fabric's numeric accessibility fields accept integers, while prices contain decimals.
     accessibilityValue={{ text: String(props.value) }}
     accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}

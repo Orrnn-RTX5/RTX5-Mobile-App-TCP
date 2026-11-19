@@ -47,24 +47,32 @@ import {
   type ActiveBrokerSessionIdentity,
   type ActiveBrokerSessionOwnerStamp,
 } from '../state/activeBrokerSession';
+
 // Import type for encrypted credential storage bundles
 import type { SecureAuthCredentialBundle } from '../state/secureCredentialBundle';
+
 // Import default fetch timeout and latency-instrumented fetch wrapper
 import { API_FETCH_TIMEOUT_MS, timedFetch } from '../utils/apiLatency';
+
 // Import URL builders that bind relative paths to the active broker's REST API base
 import {
   buildApiUrl,
   buildVersionedBrokerApiUrl,
   type BrokerApiVersion,
 } from './brokerRouting';
+
 // Import helper to parse the `investor` read-only flag from auth payloads
 import { readInvestorSessionFlag } from './investorSession';
+
 // Import trade idempotency key generator and route classifier
 import { createTradeIdempotencyKey, getTradeIdempotencyAction } from './tradeIdempotency';
+
 // Import trading access and order readiness guards
 import { assertTradingSession, assertOrderReadiness } from '../services/tradingAccess';
+
 // Import helper that normalizes positive integer account logins
 import { positiveAccountLogin } from './guestAuthentication';
+
 // Import telemetry helpers for recording auth refresh outcomes
 import {
   fingerprintMarketDataHost,
@@ -73,13 +81,17 @@ import {
 
 // Proactive refresh window: refresh access credentials when within 60 seconds of expiry
 const TOKEN_REFRESH_SKEW_MS = 60_000;
+
 // Contract v3 recommends 8 s. A refresh that times out is retried by the next
 // caller; a premature abort there only wastes a rotation round trip.
 export const AUTH_REFRESH_TIMEOUT_MS = 8000;
+
 // Standard error message when a refresh rotation fails or expires
 const AUTH_SESSION_EXPIRED_MESSAGE = 'Refresh token invalid or expired.';
+
 // Standard error message when an authenticated call is made with no active session
 const AUTH_SESSION_UNAVAILABLE_MESSAGE = 'No authenticated broker session available.';
+
 // Set of Response body-reading methods guarded by Proxy ownership checks
 const GUARDED_RESPONSE_BODY_READERS = new Set<PropertyKey>([
   'json',
@@ -94,24 +106,30 @@ const GUARDED_RESPONSE_BODY_READERS = new Set<PropertyKey>([
 export type BrokerApiRequestInit = RequestInit & {
   // Internal flag preventing infinite 401 retry loops
   _retry?: boolean;
+
   // When true, omits the Authorization Bearer header
   skipAuth?: boolean;
+
   // When true, skips proactive pre-flight credential refresh
   skipRefresh?: boolean;
+
   /** Use a broker-owned REST version other than the active session default. */
   apiVersion?: BrokerApiVersion;
+
   /**
    * Client-side abort budget for this request. Defaults to the shared
    * API_FETCH_TIMEOUT_MS; pass 0 to wait indefinitely (chart candle history —
    * a slow backend must be awaited, not failed with a timeout error).
    */
   timeoutMs?: number;
+
   /**
    * Defaults to true for idempotent reads and backend-deduplicated mutations.
    * Existing-position SL/TP PUT has no replay contract, so it refreshes the
    * session after a 401 but returns that response without replaying the write.
    */
   replayAfterAuthRefresh?: boolean;
+
   /** Native upload byte progress. Used only for FormData requests. */
   onUploadProgress?: (progress: number) => void;
 };
@@ -136,18 +154,21 @@ const xhrUpload = (
     cleanup();
     callback();
   };
+
   const abortFromSignal = () => xhr.abort();
 
   // Open asynchronous XHR request and configure timeout and headers
   xhr.open(method, url, true);
   xhr.timeout = timeoutMs === 0 ? 0 : (timeoutMs ?? API_FETCH_TIMEOUT_MS);
   new Headers(config.headers ?? {}).forEach((value, key) => xhr.setRequestHeader(key, value));
+
   // Report normalized [0..1] byte upload progress to the caller's callback
   xhr.upload.onprogress = (event) => {
     if (event.lengthComputable && event.total > 0) {
       onUploadProgress(Math.min(1, Math.max(0, event.loaded / event.total)));
     }
   };
+
   // Convert completed XHR response into a standard Fetch `Response` object
   xhr.onload = () => finish(() => {
     if (xhr.status === 0) { reject(new TypeError('Network request failed')); return; }
@@ -156,12 +177,14 @@ const xhrUpload = (
       const separator = line.indexOf(':');
       if (separator > 0) responseHeaders.append(line.slice(0, separator).trim(), line.slice(separator + 1).trim());
     });
+
     resolve(new Response(xhr.responseText, {
       status: xhr.status,
       statusText: xhr.statusText,
       headers: responseHeaders,
     }));
   });
+
   xhr.onerror = () => finish(() => reject(new TypeError('Network request failed')));
   xhr.ontimeout = () => finish(() => reject(new Error('Network request timed out')));
   xhr.onabort = () => finish(() => {
@@ -175,8 +198,10 @@ const xhrUpload = (
     const error = new Error('The request was aborted.');
     error.name = 'AbortError';
     finish(() => reject(error));
+
     return;
   }
+
   config.signal?.addEventListener('abort', abortFromSignal, { once: true });
   onUploadProgress(0);
   xhr.send((config.body ?? null) as XMLHttpRequestBodyInit | null);
@@ -186,14 +211,19 @@ const xhrUpload = (
 export type BrokerApiJsonResponse<T> = Readonly<{
   // Whether the HTTP status was 2xx
   ok: boolean;
+
   // Numeric HTTP status code
   status: number;
+
   // Parsed JSON body
   data: T;
+
   // Broker/account/epoch identity that owned the request
   identity: ActiveBrokerSessionIdentity;
+
   // Exact credential generation owner stamp that owned the request
   owner: ActiveBrokerSessionOwnerStamp;
+
   // Scoped cache namespace for the owning session
   cacheNamespace: string;
 }>;
@@ -202,14 +232,19 @@ export type BrokerApiJsonResponse<T> = Readonly<{
 type NormalizedAuthResponse = {
   // Newly issued JWT access credential
   accessToken: string;
+
   // Newly rotated refresh credential
   refreshToken: string;
+
   // ISO-8601 expiration timestamp for the new access credential
   expiresAt: string;
+
   /** Lower-cased: broker_id is compared ignoring case. */
   brokerId?: string;
+
   /** String form: account_login is a JSON number on the wire. */
   accountLogin?: string;
+
   /** Refresh `investor` (bool); absent when the response does not say. */
   investor?: boolean;
 };
@@ -218,6 +253,7 @@ type NormalizedAuthResponse = {
 type InFlightRequest = {
   // AbortController used to cancel the request if the session transitions
   controller: AbortController;
+
   // Cleanup callback to remove the caller's AbortSignal listener
   removeCallerAbortListener: () => void;
 };
@@ -264,6 +300,7 @@ const isAuthFailureStatus = (status: number): boolean =>
 // Internal helper: checks if an error represents an expired or unavailable auth session
 const isAuthSessionError = (error: unknown): boolean => {
   const message = error instanceof Error ? error.message : String(error ?? '');
+
   return (
     message.includes(AUTH_SESSION_EXPIRED_MESSAGE) ||
     message.includes(AUTH_SESSION_UNAVAILABLE_MESSAGE) ||
@@ -285,7 +322,9 @@ const parseExpiresAtMs = (expiresAt: string | undefined | null): number => {
   if (Number.isFinite(numeric) && numeric > 0) {
     return numeric > 1e12 ? numeric : numeric * 1000;
   }
+
   const parsed = Date.parse(expiresAt);
+
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
@@ -301,12 +340,15 @@ export const normalizeBrokerRefreshResponse = (
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     throw new Error('Refresh response was not an object.');
   }
+
   const root = payload as Record<string, unknown>;
+
   // Read access credential and rotated refresh credential
   const accessToken = String(root.access_token ?? root.token ?? '').trim();
   const refreshToken = String(
     root.refresh_token ?? root.refreshToken ?? '',
   ).trim();
+
   const rawExpiresAt = root.expires_at ?? root.expiresAt;
 
   // Normalize expiration timestamp into an ISO-8601 string
@@ -327,6 +369,7 @@ export const normalizeBrokerRefreshResponse = (
   if (!accessToken) {
     throw new Error('Refresh response did not include an access token.');
   }
+
   if (!refreshToken) {
     throw new Error('Refresh response did not include a rotated refresh token.');
   }
@@ -337,6 +380,7 @@ export const normalizeBrokerRefreshResponse = (
     : typeof root.brokerId === 'string'
       ? root.brokerId.trim()
       : undefined;
+
   const accountLoginValue = root.account_login ?? root.accountLogin;
   const accountLogin =
     typeof accountLoginValue === 'string' || typeof accountLoginValue === 'number'
@@ -375,6 +419,7 @@ const accountLoginsMatch = (a: string | number, b: string | number): boolean => 
   const left = String(a).trim();
   const right = String(b).trim();
   if (left === right) return true;
+
   return /^\d+$/.test(left) && /^\d+$/.test(right) && BigInt(left) === BigInt(right);
 };
 
@@ -394,6 +439,7 @@ export const resolveRefreshIdentityMismatch = (
   ) {
     return 'broker_identity_mismatch';
   }
+
   // Check if the refresh response returned a different account_login
   if (
     normalized.accountLogin &&
@@ -401,6 +447,7 @@ export const resolveRefreshIdentityMismatch = (
   ) {
     return 'account_identity_mismatch';
   }
+
   return null;
 };
 
@@ -413,6 +460,7 @@ const appendQueryCredential = (
   for (const [key, value] of params) {
     url.searchParams.set(key, value);
   }
+
   return url.toString();
 };
 
@@ -420,12 +468,16 @@ const appendQueryCredential = (
 export class BrokerAPI {
   // Singleton instance reference
   private static instance: BrokerAPI | null = null;
+
   // Map of single-flight refresh promises keyed by session `cacheNamespace`
   private readonly refreshPromises = new Map<string, Promise<CredentialLease>>();
+
   // Map of active AbortControllers keyed by session `cacheNamespace`
   private readonly inFlight = new Map<string, Set<AbortController>>();
+
   // Unsubscribe function for active broker session transition events
   private readonly unsubscribeFromSession: () => void;
+
   // Optional callback invoked when a session's credentials are terminally invalidated
   private sessionInvalidationHandler: SessionInvalidationHandler | null = null;
 
@@ -444,6 +496,7 @@ export class BrokerAPI {
     if (!BrokerAPI.instance) {
       BrokerAPI.instance = new BrokerAPI();
     }
+
     return BrokerAPI.instance;
   }
 
@@ -459,6 +512,7 @@ export class BrokerAPI {
     for (const requests of this.inFlight.values()) {
       for (const controller of requests) controller.abort();
     }
+
     this.inFlight.clear();
   }
 
@@ -475,6 +529,7 @@ export class BrokerAPI {
     }
 
     const owned = await this.executeRequest(endpoint, options, capture);
+
     return this.bindResponseBodyReaders(owned.response, owned.owner);
   }
 
@@ -484,6 +539,7 @@ export class BrokerAPI {
     if (!result.ok) {
       throw { response: { status: result.status, data: result.data } };
     }
+
     return result.data;
   }
 
@@ -509,7 +565,9 @@ export class BrokerAPI {
       if (response.ok) throw error;
       data = {} as T;
     }
+
     this.assertOwnerCurrent(owned.owner);
+
     return Object.freeze({
       ok: response.ok,
       status: response.status,
@@ -535,6 +593,7 @@ export class BrokerAPI {
     ) {
       throw new StaleBrokerSessionError();
     }
+
     return commit(result.data);
   }
 
@@ -545,6 +604,7 @@ export class BrokerAPI {
     const identity = getActiveBrokerSessionIdentity(capture.session);
     const lease = await this.getValidAccessTokenForCapture(capture, identity, forceRefresh);
     this.assertOwnerCurrent(lease.owner);
+
     return lease.accessToken;
   }
 
@@ -555,10 +615,12 @@ export class BrokerAPI {
     if (!capture.session.tradeWsBase) {
       throw new Error('The active broker did not provide a validated trading WebSocket endpoint.');
     }
+
     const lease = await this.getValidAccessTokenForCapture(capture, identity, false);
     this.assertOwnerCurrent(lease.owner);
     if (!lease.accessToken) throw new Error(AUTH_SESSION_UNAVAILABLE_MESSAGE);
     const session = this.requireCurrentCapture(identity).session;
+
     return appendQueryCredential(session.tradeWsBase!, [['token', lease.accessToken]]);
   }
 
@@ -584,6 +646,7 @@ export class BrokerAPI {
     const ownership: RequestOwnership = {
       owner: this.requireCurrentOwnerStamp(identity),
     };
+
     const request = this.createInFlightRequest(capture, options.signal);
     try {
       const response = await this.requestForCapture(
@@ -594,7 +657,9 @@ export class BrokerAPI {
         ownership,
         request.controller.signal,
       );
+
       this.assertOwnerCurrent(ownership.owner);
+
       return Object.freeze({
         response,
         identity,
@@ -605,6 +670,7 @@ export class BrokerAPI {
       if (!isActiveBrokerSessionOwnerStampCurrent(ownership.owner)) {
         throw new StaleBrokerSessionError();
       }
+
       throw error;
     } finally {
       request.removeCallerAbortListener();
@@ -634,6 +700,7 @@ export class BrokerAPI {
     if (shouldAuthenticate && !activeToken) {
       return createUnauthenticatedResponse();
     }
+
     if (shouldAuthenticate && !options.skipRefresh) {
       try {
         const lease = this.getValidAccessTokenForCapture(capture, identity, false);
@@ -643,6 +710,7 @@ export class BrokerAPI {
         if (isAuthSessionError(error)) {
           return createUnauthenticatedResponse(AUTH_SESSION_EXPIRED_MESSAGE);
         }
+
         throw error;
       }
     }
@@ -651,6 +719,7 @@ export class BrokerAPI {
       if (!activeToken) return createUnauthenticatedResponse();
       headers.set('Authorization', `Bearer ${activeToken}`);
     }
+
     // Enforce trading session and order readiness checks on `/orders` and `/positions` mutations
     const mutationPath = /^https?:\/\//i.test(endpoint) ? new URL(endpoint).pathname : endpoint.split('?')[0];
     const tradingMutation = method !== 'GET' && method !== 'HEAD' && /^\/(?:api\/v2\/)?(?:orders|positions)(?:\/|$)/.test(mutationPath);
@@ -662,12 +731,14 @@ export class BrokerAPI {
         assertOrderReadiness(capture.session.cacheNamespace, body);
       }
     }
+
     if (!headers.has('accept')) headers.set('accept', 'application/json');
     if (!headers.has('Content-Type') && (
       tradeIdempotencyAction || (options.body && !(options.body instanceof FormData))
     )) {
       headers.set('Content-Type', 'application/json');
     }
+
     // Attach an `Idempotency-Key` header for trade mutations (preferring `client_order_id` from body if present)
     if (tradeIdempotencyAction) {
       let bodyClientOrderId = '';
@@ -681,6 +752,7 @@ export class BrokerAPI {
           // Non-JSON bodies fall back to the header logic below.
         }
       }
+
       if (bodyClientOrderId) {
         headers.set('Idempotency-Key', bodyClientOrderId);
       } else if (!headers.has('Idempotency-Key')) {
@@ -692,6 +764,7 @@ export class BrokerAPI {
     const url = options.apiVersion
       ? buildVersionedBrokerApiUrl(endpoint, capture.session.apiBase, options.apiVersion)
       : buildApiUrl(endpoint, capture.session.apiBase);
+
     const {
       _retry: _ignoredRetry,
       skipAuth: _ignoredSkipAuth,
@@ -703,6 +776,7 @@ export class BrokerAPI {
       onUploadProgress,
       ...fetchOptions
     } = options;
+
     const requestConfig: RequestInit = { ...fetchOptions, headers, signal };
     if (shouldAuthenticate) {
       // A successful preflight refresh owns the next request only when its
@@ -711,6 +785,7 @@ export class BrokerAPI {
     } else {
       this.assertOwnerCurrent(ownership.owner);
     }
+
     const sendRequest = (config: RequestInit) => (
       onUploadProgress && options.body instanceof FormData
         ? xhrUpload(url, config, timeoutMs, onUploadProgress)
@@ -722,6 +797,7 @@ export class BrokerAPI {
           timeoutMs,
         })
     );
+
     let response = await sendRequest(requestConfig);
     this.assertOwnerCurrent(ownership.owner);
 
@@ -734,8 +810,10 @@ export class BrokerAPI {
         if (isAuthSessionError(error)) {
           return createUnauthenticatedResponse(AUTH_SESSION_EXPIRED_MESSAGE);
         }
+
         throw error;
       }
+
       const refreshedToken = refreshedLease.accessToken;
       if (!refreshedToken) return response;
       if (
@@ -751,6 +829,7 @@ export class BrokerAPI {
 
       const retryHeaders = new Headers(headers);
       retryHeaders.set('Authorization', `Bearer ${refreshedToken}`);
+
       // Adopt only the refresh operation's exact owner immediately before the
       // replay. An unrelated credential rotation makes this lease stale.
       this.adoptCredentialLease(ownership, identity, refreshedLease);
@@ -772,21 +851,25 @@ export class BrokerAPI {
     if (!current.credentials.accessToken) {
       return Object.freeze({ accessToken: '', owner });
     }
+
     const expiresAtMs = parseExpiresAtMs(current.credentials.expiresAt);
     if (expiresAtMs > 0 && expiresAtMs <= Date.now() && !current.credentials.refreshToken) {
       return this.invalidateAuthSession(identity).then(() => Object.freeze({ accessToken: '', owner }));
     }
+
     const shouldRefresh = forceRefresh || (
       Boolean(current.credentials.refreshToken) &&
       expiresAtMs > 0 &&
       expiresAtMs - Date.now() < TOKEN_REFRESH_SKEW_MS
     );
+
     if (!shouldRefresh) {
       return Object.freeze({
         accessToken: current.credentials.accessToken,
         owner,
       });
     }
+
     return this.refreshToken(capture, identity);
   }
 
@@ -805,7 +888,9 @@ export class BrokerAPI {
         this.refreshPromises.delete(namespace);
       }
     });
+
     this.refreshPromises.set(namespace, promise);
+
     return promise;
   }
 
@@ -828,6 +913,7 @@ export class BrokerAPI {
         ...extra,
       });
     };
+
     if (!credentials.refreshToken) {
       recordRefreshOutcome('missing_refresh_credential');
       await this.invalidateAuthSession(identity);
@@ -846,6 +932,7 @@ export class BrokerAPI {
         source: 'auth',
         timeoutMs: AUTH_REFRESH_TIMEOUT_MS,
       });
+
       this.assertOwnerCurrent(refreshOwner);
 
       if (!response.ok) {
@@ -854,6 +941,7 @@ export class BrokerAPI {
           await this.invalidateAuthSession(identity);
           throw new Error(AUTH_SESSION_EXPIRED_MESSAGE);
         }
+
         throw new Error(`Token refresh failed with status ${response.status}.`);
       }
 
@@ -867,12 +955,14 @@ export class BrokerAPI {
         await this.invalidateAuthSession(identity);
         throw new Error(AUTH_SESSION_EXPIRED_MESSAGE);
       }
+
       const identityMismatch = resolveRefreshIdentityMismatch(normalized, session);
       if (identityMismatch) {
         recordRefreshOutcome(identityMismatch);
         await this.invalidateAuthSession(identity);
         throw new Error(AUTH_SESSION_EXPIRED_MESSAGE);
       }
+
       // The current-owner check and queued secure replacement are invoked in
       // the same turn. A subsequent broker commit queues behind this write.
       this.assertOwnerCurrent(refreshOwner);
@@ -887,14 +977,17 @@ export class BrokerAPI {
           refreshToken: normalized.refreshToken,
           expiresAt: normalized.expiresAt,
         });
+
         this.assertOwnerCurrent(refreshOwner);
       } catch (error) {
         recordRefreshOutcome('secure_storage_failed');
         if (isActiveBrokerSessionOwnerStampCurrent(refreshOwner)) {
           await this.invalidateAuthSession(identity);
         }
+
         throw error;
       }
+
       this.assertOwnerCurrent(refreshOwner);
 
       // Token-rotation signal: this emits `credentials_updated` through
@@ -905,17 +998,20 @@ export class BrokerAPI {
         refreshToken: storedCredentials.refreshToken,
         expiresAt: storedCredentials.expiresAt,
       }, normalized.investor !== undefined ? { investor: normalized.investor } : undefined);
+
       if (!updated) throw new StaleBrokerSessionError();
       const owner = this.requireCurrentOwnerStamp(identity);
       const current = this.requireCurrentCapture(identity);
       if (current.credentials.accessToken !== normalized.accessToken) {
         throw new StaleBrokerSessionError();
       }
+
       const { rebindActiveBrokerFeedHealthSession } =
         await import('../services/brokerSessionCoordinator');
       this.assertOwnerCurrent(owner);
       rebindActiveBrokerFeedHealthSession(this.requireCurrentCapture(identity));
       recordRefreshOutcome('accepted', { status: response.status });
+
       return Object.freeze({
         accessToken: normalized.accessToken,
         owner,
@@ -926,12 +1022,14 @@ export class BrokerAPI {
           error instanceof StaleBrokerSessionError ? 'stale_session' : 'request_failed',
         );
       }
+
       if (
         !isActiveBrokerSessionOwnerStampCurrent(refreshOwner) &&
         !(error instanceof Error && isAuthSessionError(error))
       ) {
         throw new StaleBrokerSessionError();
       }
+
       throw error;
     } finally {
       request.removeCallerAbortListener();
@@ -946,6 +1044,7 @@ export class BrokerAPI {
       await this.sessionInvalidationHandler(identity);
       return;
     }
+
     beginActiveBrokerSessionTransition();
     try {
       const { clearAuthSessionTokens } = await import('../state/brokerSessionStorage');
@@ -970,6 +1069,7 @@ export class BrokerAPI {
     this.assertCurrent(identity);
     const capture = captureActiveBrokerSession();
     if (!capture) throw new StaleBrokerSessionError();
+
     return capture;
   }
 
@@ -995,6 +1095,7 @@ export class BrokerAPI {
     ) {
       throw new StaleBrokerSessionError();
     }
+
     return owner;
   }
 
@@ -1016,6 +1117,7 @@ export class BrokerAPI {
     if (current.credentials.accessToken !== lease.accessToken) {
       throw new StaleBrokerSessionError();
     }
+
     ownership.owner = lease.owner;
   }
 
@@ -1035,6 +1137,7 @@ export class BrokerAPI {
             this.assertOwnerCurrent(owner);
             const clone = target.clone();
             this.assertOwnerCurrent(owner);
+
             return this.bindResponseBodyReaders(clone, owner);
           };
         }
@@ -1053,6 +1156,7 @@ export class BrokerAPI {
             }
           };
         }
+
         return typeof value === 'function' ? value.bind(target) : value;
       },
     });
@@ -1072,6 +1176,7 @@ export class BrokerAPI {
     const requests = this.inFlight.get(namespace) ?? new Set<AbortController>();
     requests.add(controller);
     this.inFlight.set(namespace, requests);
+
     return {
       controller,
       removeCallerAbortListener: () => callerSignal?.removeEventListener('abort', abortFromCaller),

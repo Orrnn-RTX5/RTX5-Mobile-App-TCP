@@ -13,6 +13,7 @@
 
 // React component type used to type the `wrapWithSentry` identity wrapper.
 import type { ComponentType } from 'react';
+
 // React error-boundary metadata type accepted by `captureErrorBoundaryException`.
 import type { ErrorInfo } from 'react';
 

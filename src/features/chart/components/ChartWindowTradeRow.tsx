@@ -69,12 +69,14 @@ export const ChartWindowTradeRow = memo(function ChartWindowTradeRow({
 }: ChartWindowTradeRowProps) {
   // Theme colors, used for the buy and sell button colors.
   const theme = useTheme();
+
   // useCallback = keeps the same function between redraws. A ready-made check for this pane: may
   // it trade right now?
   const isExecutionOwner = useCallback(
     () => resolveExecutionOwnership(context),
     [context, resolveExecutionOwnership],
   );
+
   // The lot size is shown as invalid if the main screen says so, or if it does not fit this pane's
   // own symbol limits (the two charts can have different symbols with different limits).
   const paneLotInvalid = lotInvalid
@@ -87,6 +89,7 @@ export const ChartWindowTradeRow = memo(function ChartWindowTradeRow({
       displayDecimals={context.displayDecimals}
       lotSize={lotSize}
       volumeBounds={context.volumeBounds}
+
       // Marks trades with this pane's id, so the receipt cards show under the right chart.
       chartWindowPaneId={context.paneId}
       onTradeResult={onTradeResult}
@@ -94,10 +97,12 @@ export const ChartWindowTradeRow = memo(function ChartWindowTradeRow({
       onOpenLotEditor={onOpenLotEditor}
       onDecreaseLot={onDecreaseLot}
       onIncreaseLot={onIncreaseLot}
+
       // Smaller layout that fits under a half-size chart.
       variant="compact"
       active={active}
       executionDisabled={executionDisabled}
+
       // Checked at the moment of the tap, just before the order is sent.
       isSymbolExecutionOwner={isExecutionOwner}
       isDark={isDark}
@@ -105,6 +110,7 @@ export const ChartWindowTradeRow = memo(function ChartWindowTradeRow({
       sellColor={theme.trading.sell.primary}
       lotInvalid={paneLotInvalid}
       invalidLotDisplay={invalidLotDisplay}
+
       // Even smaller layout when the pane is narrow (for example when the charts sit side by
       // side).
       compactPane={context.compactPane}

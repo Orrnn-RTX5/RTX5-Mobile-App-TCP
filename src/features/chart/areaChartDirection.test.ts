@@ -53,6 +53,7 @@ test('Area direction compares the latest period value with the fixed first value
     ]),
     'up',
   );
+
   assert.equal(
     resolveAreaChartDirection([
       { time: 1, value: 100 },
@@ -107,6 +108,7 @@ test('Area auto and 1 Day follow the finite Quotes daily percentage', () => {
     points,
     dailyChangePct: -0.83,
   }), 'down');
+
   // 1 Day: the candles fall from 120 to 100, but the day is up 0.12%, so the answer is "up".
   assert.equal(resolveAreaChartDirectionForRange({
     range: '1d',
@@ -116,6 +118,7 @@ test('Area auto and 1 Day follow the finite Quotes daily percentage', () => {
     ],
     dailyChangePct: 0.12,
   }), 'up');
+
   // A change of exactly 0% counts as "up".
   assert.equal(resolveAreaChartDirectionForRange({
     range: '1d',
@@ -153,6 +156,7 @@ test('Area range presets compare the first and last candle inside the selected r
     ['1y', 'up'],
     ['all', 'down'],
   ] as const);
+
   // Check every preset. The range name is passed as the failure message, so a failing test says
   // which preset was wrong.
   expected.forEach((direction, range) => {
@@ -191,6 +195,7 @@ test('Area range direction falls back to candles and limits auto to its recent w
     dailyChangePct: Number.NaN,
     autoVisiblePointCount: 3,
   }), 'up');
+
   // 1 Day with no daily percent: two candles 12 hours apart go from 120 to 100, so "down".
   assert.equal(resolveAreaChartDirectionForRange({
     range: '1d',

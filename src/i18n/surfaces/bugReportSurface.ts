@@ -2,6 +2,7 @@ import type { LanguageCode } from '../../state/userPreferences';
 import type { Dictionary } from '../translations';
 
 const keys = ['Report a Bug', 'Title, required', 'Description, required', 'Category', 'Severity', 'Steps to reproduce', 'Expected behavior', 'Actual behavior', 'Incident date/time', 'Technical context', 'Submit report', 'Bug report submitted', 'Trading', 'Order', 'Position', 'Market data', 'Authentication', 'Interface & display', 'Performance', 'Connection', 'Account', 'Configuration', 'Other', 'Low', 'Medium', 'High', 'Critical'] as const;
+
 const labels: Record<LanguageCode, readonly string[]> = {
   en: keys,
   es: ['Informar de un error', 'Título, obligatorio', 'Descripción, obligatoria', 'Categoría', 'Gravedad', 'Pasos para reproducir', 'Comportamiento esperado', 'Comportamiento real', 'Fecha y hora del incidente', 'Contexto técnico', 'Enviar informe', 'Informe de error enviado', 'Trading', 'Orden', 'Posición', 'Datos de mercado', 'Autenticación', 'Interfaz y visualización', 'Rendimiento', 'Conexión', 'Cuenta', 'Configuración', 'Otro', 'Baja', 'Media', 'Alta', 'Crítica'],
@@ -19,4 +20,5 @@ const labels: Record<LanguageCode, readonly string[]> = {
   ko: ['버그 신고', '제목, 필수', '설명, 필수', '분류', '심각도', '재현 단계', '예상 동작', '실제 동작', '발생 날짜 및 시간', '기술 정보', '보고서 제출', '버그 보고서 제출 완료', '거래', '주문', '포지션', '시장 데이터', '인증', '인터페이스 및 표시', '성능', '연결', '계좌', '설정', '기타', '낮음', '보통', '높음', '긴급'],
   id: ['Laporkan bug', 'Judul, wajib', 'Deskripsi, wajib', 'Kategori', 'Tingkat keparahan', 'Langkah reproduksi', 'Perilaku yang diharapkan', 'Perilaku sebenarnya', 'Tanggal dan waktu kejadian', 'Konteks teknis', 'Kirim laporan', 'Laporan bug terkirim', 'Trading', 'Order', 'Posisi', 'Data pasar', 'Autentikasi', 'Antarmuka dan tampilan', 'Kinerja', 'Koneksi', 'Akun', 'Konfigurasi', 'Lainnya', 'Rendah', 'Sedang', 'Tinggi', 'Kritis'],
 };
+
 export const bugReportSurface = Object.fromEntries(Object.entries(labels).map(([language, values]) => [language, Object.fromEntries(keys.map((key, i) => [key, values[i]]))])) as Record<LanguageCode, Dictionary>;

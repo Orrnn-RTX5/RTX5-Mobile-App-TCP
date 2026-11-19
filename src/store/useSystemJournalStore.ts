@@ -29,12 +29,16 @@ export type SystemJournalEntryType = 'info' | 'success' | 'warning' | 'error';
 export interface SystemJournalEntry {
   // Unique string identifier for the entry (e.g., `'init-1'` or `'sys-<epochMs>-<rand>'`).
   id: string;
+
   // Creation timestamp in Unix epoch milliseconds (`Date.now()`).
   time: number; // Unix epoch ms
+
   // Severity classification of the log record (`'info'`, `'success'`, `'warning'`, or `'error'`).
   type: SystemJournalEntryType;
+
   // Primary human-readable log message (also used as the 1-second consecutive deduplication key).
   message: string;
+
   // Optional secondary diagnostic or descriptive text attached to the entry.
   details?: string;
 }
@@ -43,23 +47,29 @@ export interface SystemJournalEntry {
 interface SystemJournalState {
   // Newest-first array of system journal entries, bounded to `MAX_SYSTEM_JOURNAL_ENTRIES` (200).
   entries: SystemJournalEntry[];
+
   // Appends a new system journal entry at index 0 unless deduplicated within `DEDUPLICATION_WINDOW_MS`.
   addEntry: (
     // Severity level for the new entry.
     type: SystemJournalEntryType,
+
     // Primary log message string.
     message: string,
+
     // Optional additional details string.
     details?: string,
+
     // Optional alert flag kept in the signature for web-terminal store API compatibility.
     playAlert?: boolean,
   ) => void;
+
   // Empties all stored entries back to `[]`.
   clearEntries: () => void;
 }
 
 // Hard cap on the number of entries held in memory; entries beyond index 199 are truncated.
 const MAX_SYSTEM_JOURNAL_ENTRIES = 200;
+
 // Coalescing window in milliseconds (1,000 ms = 1 second) for suppressing consecutive identical messages.
 const DEDUPLICATION_WINDOW_MS = 1_000;
 
@@ -70,24 +80,31 @@ export const useSystemJournalStore = create<SystemJournalState>((set) => ({
     {
       // Static identifier for the initial startup record.
       id: 'init-1',
+
       // Capture the module initialization time in Unix epoch milliseconds.
       time: Date.now(),
+
       // Mark the startup record as informational.
       type: 'info',
+
       // Primary welcome message.
       message: 'Welcome to the terminal',
+
       // Secondary initialization status text.
       details: 'System initialized and ready for connection.',
     },
   ],
+
   // Action that validates, deduplicates, and prepends a new `SystemJournalEntry`.
   addEntry: (type, message, details) => {
     // Capture the current wall-clock timestamp in epoch milliseconds.
     const now = Date.now();
+
     // Run an atomic Zustand state updater function.
     set((state) => {
       // Read the newest existing entry at index 0 (if any).
       const latest = state.entries[0];
+
       // Check whether a newest entry exists, has the exact same `message`, and arrived within 1,000 ms.
       if (
         // Ensure the store is not empty.
@@ -105,12 +122,16 @@ export const useSystemJournalStore = create<SystemJournalState>((set) => ({
       const nextEntry: SystemJournalEntry = {
         // Generate a unique ID combining `now` and a 6-character random base-36 suffix.
         id: `sys-${now}-${Math.random().toString(36).slice(2, 8)}`,
+
         // Record the creation timestamp in epoch milliseconds.
         time: now,
+
         // Record the severity level (`'info' | 'success' | 'warning' | 'error'`).
         type,
+
         // Record the primary log message.
         message,
+
         // Conditionally spread `details` only when defined so `details: undefined` is not stored as an own property.
         ...(details !== undefined ? { details } : {}),
       };
@@ -122,6 +143,7 @@ export const useSystemJournalStore = create<SystemJournalState>((set) => ({
       };
     });
   },
+
   // Action that resets `entries` to an empty list.
   clearEntries: () => set({ entries: [] }),
 }));

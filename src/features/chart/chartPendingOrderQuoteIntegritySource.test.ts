@@ -40,18 +40,22 @@ test('native chart draft defaults require healthy Bid/Ask and broker minimum dis
     resolver,
     /resolveSessionQuoteActionAvailability\(chartLiveQuote, Date\.now\(\)\)/,
   );
+
   assert.match(resolver, /if \(!currentQuoteAvailability\.allowed\) \{\s*return 0;/);
   assert.match(resolver, /const \{ bid, ask \} = currentQuoteAvailability/);
   assert.match(resolver, /defaultPendingPrice\(/);
   assert.match(resolver, /stopsLevel: chartInstrumentMeta\?\.stopsLevel/);
+
   // It does not use the visible chart middle here.
   assert.doesNotMatch(resolver, /resolveVisiblePendingEntryPrice\(/);
+
   // The health check comes before reading the bid and ask.
   assert.ok(
     resolver.indexOf('if (!currentQuoteAvailability.allowed)')
       < resolver.indexOf('const { bid, ask }'),
     'quote-based defaults still require a healthy session quote',
   );
+
   // No fallback to the last candle close or other stored prices.
   assert.doesNotMatch(resolver, /latestChartClose|chartBid|chartAsk|fallback/);
   assert.doesNotMatch(source, /chartTradePrice \|\| chartBid/);
@@ -69,15 +73,18 @@ test('native chart pending-order submission rechecks the active session quote an
     handler,
     /resolveSessionQuoteActionAvailability\(chartLiveQuote, Date\.now\(\)\)/,
   );
+
   assert.match(handler, /if \(!currentQuoteAvailability\.allowed\)/);
   assert.match(handler, /quoteActionBlockMessage\(currentQuoteAvailability\)/);
   assert.match(handler, /bid: currentQuoteAvailability\.bid/);
   assert.match(handler, /ask: currentQuoteAvailability\.ask/);
+
   // The check happens before the order is sent to the server.
   assert.ok(
     handler.indexOf('if (!currentQuoteAvailability.allowed)')
       < handler.indexOf('ordersApi.placePendingOrder(payload)'),
   );
+
   // The pending order button is also disabled while the quote is not allowed.
   assert.match(source, /\|\| !chartPendingQuoteAvailability\.allowed/);
 });
@@ -96,17 +103,21 @@ test('native chart pending-order completions are bound to the captured broker ep
     handler,
     /const pendingOrderSessionProvenance = getActiveBrokerSessionProvenance\([\s\S]*?pendingOrderSessionCapture\.session/,
   );
+
   assert.match(handler, /isActiveBrokerSessionProvenanceCurrent\(pendingOrderSessionProvenance\)/);
+
   // The trading login must still match the captured account.
   assert.match(
     handler,
     /String\(tradingLogin\) !== pendingOrderSessionCapture\.session\.accountLogin/,
   );
+
   // After the answer, and also after an error, nothing happens if the session changed. The result
   // is reported before the background refreshes start.
   assert.match(handler, /const data = await request;\s*if \(!isPendingOrderSessionCurrent\(\)\) return;/);
   assert.ok(handler.indexOf('reportPendingResult({', handler.indexOf('const pendingOrderEvidence')) < handler.indexOf('void Promise.allSettled('));
   assert.match(handler, /catch \(error: any\) \{\s*if \(!isPendingOrderSessionCurrent\(\)\) return;/);
+
   // At the end the submit lock is released, a receipt from an old session is closed, and the
   // "sending" state is cleared.
   assert.match(handler, /finally \{\s*chartPendingSubmitLockRef\.current = false;\s*if \(!isPendingOrderSessionCurrent\(\)\) chartTradeReceiptStackController\.dismiss\(receipt\.queueId\);\s*setChartPendingOrderSubmitting\(false\);/);

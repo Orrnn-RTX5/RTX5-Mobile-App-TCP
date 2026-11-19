@@ -42,10 +42,13 @@ const preferCanonical = (
 ): string => {
   // First name seen for this key: take it.
   if (!existing) return candidate;
+
   // The name already chosen is the clean form: keep it.
   if (existing === key) return existing;
+
   // The new name is the clean form: switch to it.
   if (candidate === key) return candidate;
+
   // Both are non-canonical; keep the first-seen entry.
   return existing;
 };
@@ -99,6 +102,7 @@ export const isMarketSymbolCatalogScopedToWatchlist = (
       .map((symbol) => normalizeQuoteSymbolKey(symbol))
       .filter(Boolean),
   );
+
   if (watchlistKeys.size === 0) {
     return false;
   }
@@ -109,6 +113,7 @@ export const isMarketSymbolCatalogScopedToWatchlist = (
       .map((symbol) => normalizeQuoteSymbolKey(symbol))
       .filter(Boolean),
   ));
+
   // More available symbols than watchlist symbols: it is a real full list.
   if (availableKeys.length === 0 || availableKeys.length > watchlistKeys.size) {
     return false;
@@ -134,14 +139,17 @@ export const resolveQuoteFeedSymbols = (
   // Build both lookup tables once.
   const availableByKey = buildAvailableSymbolKeyLookup(availableSymbols);
   const availableByNormalized = buildAvailableSymbolLookup(availableSymbols);
+
   return requestedSymbols.map((symbol) => {
     // First try an exact match on the cleaned key.
     const exact = availableByKey.get(normalizeQuoteSymbolKey(symbol));
     if (exact) {
       return exact;
     }
+
     // Then try the canonical name; if that also fails, keep the original name.
     const normalized = normalizeSymbol(symbol);
+
     return (normalized && availableByNormalized.get(normalized)) || symbol;
   });
 };

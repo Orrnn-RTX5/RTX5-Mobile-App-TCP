@@ -133,6 +133,7 @@ test('price alert drafts are created only from supported price-level objects', (
       { time: 2, price: 1.2345 },
     ],
   };
+
   const textLevel: PersistedChartDrawing = {
     ...baseDrawing,
     id: 'text_level_1',
@@ -141,6 +142,7 @@ test('price alert drafts are created only from supported price-level objects', (
     points: [{ time: 1, price: 2500 }],
     text: 'Entry',
   };
+
   const horizontalRay: PersistedChartDrawing = {
     ...baseDrawing,
     id: 'horizontal_ray_1',

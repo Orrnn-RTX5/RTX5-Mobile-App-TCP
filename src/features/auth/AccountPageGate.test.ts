@@ -5,7 +5,9 @@ import test from 'node:test';
 import ts from 'typescript';
 
 type Element = { type: string; props: Record<string, any>; children: unknown[] };
+
 const source = readFileSync('src/features/auth/AccountPageGate.tsx', 'utf8');
+
 const compiled = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React },
 }).outputText;
@@ -18,6 +20,7 @@ function mount(page: 'Trade' | 'History') {
     createElement: (type: string, props: object, ...children: unknown[]) => ({ type, props, children }),
     useSyncExternalStore: (_subscribe: unknown, snapshot: () => unknown) => snapshot(),
   };
+
   const modules: Record<string, unknown> = {
     react: { ...react, default: react },
     '../../state/activeBrokerSession': {},
@@ -26,11 +29,13 @@ function mount(page: 'Trade' | 'History') {
       hasTradingSession: () => authenticated,
     },
   };
+
   const exports: { AccountPageGate?: (props: object) => unknown } = {};
   runInNewContext(compiled, { exports, require: (name: string) => {
     assert.ok(name in modules, `unexpected dependency: ${name}`);
     return modules[name];
   } });
+
   return {
     child,
     setAuthenticated: (value: boolean) => { authenticated = value; },

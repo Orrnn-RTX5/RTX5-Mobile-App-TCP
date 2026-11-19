@@ -27,6 +27,7 @@ const evaluateTimeAxisRuntime = () => {
     String,
     isFinite,
   };
+
   vm.runInNewContext(LIVE_CHART_PREVIEW_TIME_AXIS_SCRIPT, sandbox);
   return sandbox;
 };

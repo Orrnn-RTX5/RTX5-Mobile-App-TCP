@@ -38,15 +38,18 @@ export {
   type ChartOverlayCandle,
   EMPTY_OVERLAY_TRADE_HISTORY_SEGMENTS,
 } from './types';
+
 // Symbol cleaner and live profit/loss colours.
 export { normalizeChartOverlaySymbol } from './symbolUtils';
 export { LIVE_CHART_PNL_COLORS, resolveLiveChartPnlColor } from './livePnlColors';
+
 // SL/TP label helpers.
 export {
   calculatePositionTargetPnl,
   formatTpSlOverlayLabel,
   formatTpSlOverlayValueLabel,
 } from './orderHelpers';
+
 // The main payload builder and the quick label updates for open trades.
 export {
   applyChartOpenPositionLabelPatches,
@@ -55,6 +58,7 @@ export {
   buildChartOverlayPayload,
   type ChartOpenPositionLabelPatch,
 } from './buildPayload';
+
 // Drag keys for SL/TP lines of open trades.
 export {
   buildChartPositionStopDragKey,
@@ -62,6 +66,7 @@ export {
   type ChartPositionStopDragTarget,
   type ChartPositionStopKind,
 } from './positionStopDragKeys';
+
 // Trade history arrows and lines.
 export {
   buildChartTradeHistoryOverlay,

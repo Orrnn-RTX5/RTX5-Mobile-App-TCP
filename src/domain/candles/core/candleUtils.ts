@@ -9,8 +9,10 @@
 
 // Import canonical candle and timeframe types.
 import type { Candle, MutableCandle, Timeframe } from './candleTypes';
+
 // Import the geometric candle validator.
 import { validateCandle } from './candleValidator';
+
 // Import bucket alignment, symbol/timeframe normalization, and Unix-seconds timestamp conversion helpers.
 import {
   getBucketStart,
@@ -44,12 +46,16 @@ export const TICK_TIME_KEYS = [
 
 // Candidate property names inspected when extracting a candle's `open` price.
 export const CANDLE_OPEN_KEYS = ['open', 'Open', 'OPEN', 'o', 'O'] as const;
+
 // Candidate property names inspected when extracting a candle's `high` price.
 export const CANDLE_HIGH_KEYS = ['high', 'High', 'HIGH', 'h', 'H'] as const;
+
 // Candidate property names inspected when extracting a candle's `low` price.
 export const CANDLE_LOW_KEYS = ['low', 'Low', 'LOW', 'l', 'L'] as const;
+
 // Candidate property names inspected when extracting a candle's `close` price.
 export const CANDLE_CLOSE_KEYS = ['close', 'Close', 'CLOSE', 'c', 'C'] as const;
+
 // Candidate property names inspected when extracting a candle's tick/trade `volume`.
 export const CANDLE_VOLUME_KEYS = [
   'volume',
@@ -61,6 +67,7 @@ export const CANDLE_VOLUME_KEYS = [
   'v',
   'V',
 ] as const;
+
 // Candidate property names inspected when extracting a candle payload's instrument symbol.
 export const CANDLE_SYMBOL_KEYS = [
   'symbol',
@@ -71,6 +78,7 @@ export const CANDLE_SYMBOL_KEYS = [
   'instrument',
   'instrumentSymbol',
 ] as const;
+
 // Candidate property names inspected when extracting a candle payload's timeframe code.
 export const CANDLE_TIMEFRAME_KEYS = [
   'timeframe',
@@ -81,6 +89,7 @@ export const CANDLE_TIMEFRAME_KEYS = [
   'period',
   'interval',
 ] as const;
+
 // Candidate property names inspected when extracting whether a candle is finalized/closed.
 export const CANDLE_CLOSED_KEYS = [
   'closed',
@@ -139,6 +148,7 @@ export const pickFirst = (
       return value;
     }
   }
+
   return undefined;
 };
 
@@ -188,6 +198,7 @@ export const coerceClosedFlag = (value: unknown): boolean | null => {
     if (['true', '1', 'closed', 'complete', 'completed', 'final'].includes(normalized)) {
       return true;
     }
+
     if (['false', '0', 'open', 'forming', 'current', 'partial', 'incomplete'].includes(normalized)) {
       return false;
     }
@@ -211,6 +222,7 @@ export const pickClosedFlag = (
       return closed;
     }
   }
+
   return null;
 };
 
@@ -231,11 +243,13 @@ export const pickNormalizedTimeframe = (
 export const extractCandlePrimitiveFields = (record: ObjectRecord) => {
   // Normalize timestamp to Unix seconds.
   const time = normalizeTimestampToSeconds(pickFirst(record, CANDLE_TIME_KEYS));
+
   // Parse OHLC prices as finite numbers.
   const open = toFiniteNumber(pickFirst(record, CANDLE_OPEN_KEYS));
   const high = toFiniteNumber(pickFirst(record, CANDLE_HIGH_KEYS));
   const low = toFiniteNumber(pickFirst(record, CANDLE_LOW_KEYS));
   const close = toFiniteNumber(pickFirst(record, CANDLE_CLOSE_KEYS));
+
   // Parse volume as a non-negative finite number, defaulting to `0` when omitted.
   const volume = toNonNegativeFiniteNumber(pickFirst(record, CANDLE_VOLUME_KEYS)) ?? 0;
 
@@ -254,10 +268,12 @@ export const createSanitizedCandle = (
   },
 ): Candle | null => {
   const { time, open, high, low, close } = fields;
+
   // Require all five core fields (`time`, `open`, `high`, `low`, `close`) to be non-null.
   if (time === null || open === null || high === null || low === null || close === null) {
     return null;
   }
+
   // Reject geometrically impossible candles where `high` is below `open`/`close`/`low` or `low` is above `open`/`close`/`high`.
   if (
     high < open ||

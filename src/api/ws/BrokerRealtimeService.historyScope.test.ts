@@ -76,8 +76,10 @@ const compiled = ts.transpileModule(
 // The fake account number, and the cache name of its fake session.
 const LOGIN = '200025';
 const NAMESPACE = 'broker-a:200025:1:test-nonce';
+
 // All three history caches (sorted): what a closing event must refresh.
 const ALL_HISTORY_ROOTS = ['accountDeals', 'deals', 'positionHistory'];
+
 // Only the two deal caches (sorted): what an open or an increase must refresh.
 const ENTRY_DEAL_ROOTS = ['accountDeals', 'deals'];
 
@@ -86,6 +88,7 @@ const flushMicrotasks = () => new Promise<void>((done) => setImmediate(done));
 
 // Counter that gives every built message its own event id.
 let eventSequence = 0;
+
 // Builds one position message in the nested shape, as JSON text: a fake XAUUSD
 // buy position with ticket 5201234. The second argument adds or changes fields.
 const positionEvent = (type: string, row: Record<string, unknown> = {}): string => JSON.stringify({
@@ -111,14 +114,18 @@ async function mountConnectedRealtimeService() {
   // Fake timers: each one is stored here and runs only when the test fires it.
   const timeouts = new Map<number, () => void>();
   let timerId = 0;
+
   // Every cache refresh asked through the query client: cache name, session
   // cache name, and the "cancel a running load" flag.
   const historyKeys: Array<readonly unknown[]> = [];
+
   // Every cache name refreshed through the session refresh helper (account
   // summary, orders, ...).
   const lifecycleRoots: string[] = [];
+
   // Every console error the service writes. The tests expect none.
   const errors: unknown[][] = [];
+
   // While holding is on, a cache refresh does not finish until the test lets it
   // go. This lets a test act while a refresh is still running.
   const held: Array<() => void> = [];
@@ -127,6 +134,7 @@ async function mountConnectedRealtimeService() {
   // Every fake socket the service opened.
   type FakeSocket = InstanceType<typeof FakeWebSocket>;
   const sockets: FakeSocket[] = [];
+
   // A fake WebSocket. It records the messages the service sends, and the test
   // calls its open and message handlers by hand.
   class FakeWebSocket {
@@ -135,23 +143,29 @@ async function mountConnectedRealtimeService() {
     static readonly OPEN = 1;
     static readonly CLOSING = 2;
     static readonly CLOSED = 3;
+
     // A new socket starts in the connecting state.
     readyState: number = FakeWebSocket.CONNECTING;
+
     // Every message the service sent on this socket.
     readonly sent: string[] = [];
+
     // The handlers the service sets: open, message, close, error.
     onopen: (() => void) | null = null;
     onmessage: ((event: { data: string }) => void) | null = null;
     onclose: ((event?: { code?: number }) => void) | null = null;
     onerror: (() => void) | null = null;
+
     // A new socket remembers its address and adds itself to the list.
     constructor(readonly url: string) {
       sockets.push(this);
     }
+
     // Sending only records the message.
     send(message: string) {
       this.sent.push(message);
     }
+
     // Closing only changes the state.
     close() {
       this.readyState = FakeWebSocket.CLOSED;
@@ -167,6 +181,7 @@ async function mountConnectedRealtimeService() {
     cacheNamespace: NAMESPACE,
     sessionEpoch: 1,
   };
+
   // The fake owner stamp: the full identity of the session that owns the socket.
   const ownerStamp = {
     brokerId: session.brokerId,
@@ -177,6 +192,7 @@ async function mountConnectedRealtimeService() {
     credentialGeneration: 1,
     credentialIdentity: 'credential-1',
   };
+
   // A fake positions store. The test can set the positions the app holds; the
   // methods that change positions do nothing.
   const positionsState = {
@@ -191,6 +207,7 @@ async function mountConnectedRealtimeService() {
   const modules: Record<string, unknown> = {
     // Fake broker API: gives the socket address with a token.
     '../brokerApi': { brokerApi: { getWebSocketUrl: async () => `${session.tradeWsBase}?token=access-1` } },
+
     // Real pending order helpers, with fake pending order stores.
     './pendingOrderEvents': pendingOrderEvents,
     '../orders/pendingOrders': { normalizePendingOrderDto: (row: unknown) => row },
@@ -200,14 +217,18 @@ async function mountConnectedRealtimeService() {
       usePendingOrdersState: { getState: () => ({ cacheNamespace: NAMESPACE, orders: [] }) },
     },
     '../../state/pendingOrderNotifications': { notifyPendingOrder() {} },
+
     // React Native: only the app state, which is always "active".
     'react-native': { AppState: { currentState: 'active' } },
+
     // Fake live account store.
     '../../state/liveAccountState': {
       useLiveAccountState: { getState: () => ({ applyMetricsSnapshot() {}, updateMetrics() {} }) },
     },
+
     // The fake positions store from above.
     '../../state/positionsState': { usePositionsState: { getState: () => positionsState } },
+
     // Fake query client: records each refresh, and holds it when asked to.
     '../../state/providers/AppProviders': {
       appQueryClient: {
@@ -218,6 +239,7 @@ async function mountConnectedRealtimeService() {
         },
       },
     },
+
     // Fake active session store: one session that is always current.
     '../../state/activeBrokerSession': {
       captureActiveBrokerSession: () => ({
@@ -234,39 +256,49 @@ async function mountConnectedRealtimeService() {
       isActiveBrokerSessionOwnerStampCurrent: () => true,
       subscribeActiveBrokerSession: () => () => {},
     },
+
     // Real socket helpers.
     './socketClosePolicy': socketClosePolicy,
     './socketPayloadIdentity': socketPayloadIdentity,
     './reconnectBackoff': reconnectBackoff,
+
     // Fake redaction: gives back the value unchanged.
     '../../utils/securityRedaction': { redactDiagnosticValue: (value: unknown) => value },
+
     // Fake session cache refresh: records the cache names.
     '../../query/authenticatedQueryScope': {
       invalidateSessionQueryRoots: async (_client: unknown, _namespace: string, roots: readonly string[]) => {
         lifecycleRoots.push(...roots);
       },
     },
+
     // Real position policy and account helpers.
     './realtimePositionPolicy': realtimePositionPolicy,
     './accountSocket.helpers': accountSocketHelpers,
+
     // Fake modify-position coordinator.
     '../../features/trade/modifyPositionCoordinator': {
       notifyModifyPositionSocketHint() {},
       notifyModifyPositionSocketSubscription() {},
     },
+
     // No local position change is in progress.
     '../../state/positionsMutationBarrier': { hasProtectedPositionsMutation: () => false },
+
     // Real position state helpers.
     '../../state/positionsState.helpers': positionsStateHelpers,
+
     // Fake Terminal journal.
     '../../state/terminalJournalState': {
       recordProtectionTriggeredJournalEvent() {},
       recordTerminalExecutionEvent: () => false,
     },
+
     // Fake order command realtime notifier.
     '../orders/orderCommands': {
       notifyOrderCommandRealtimeEvent: () => false,
     },
+
     // Real protection event and trade socket protocol helpers.
     './protectionTriggeredEvent': protectionTriggeredEvent,
     './tradeSocketProtocol': tradeSocketProtocol,
@@ -276,23 +308,29 @@ async function mountConnectedRealtimeService() {
   const exports = {} as {
     brokerRealtimeService: { connect: () => void };
   };
+
   // Run the service code in the sandbox, with the fakes below.
   runInNewContext(compiled, {
     exports,
+
     // The fake WebSocket class.
     WebSocket: FakeWebSocket,
+
     // A quiet console that only records errors.
     console: {
       log() {},
       warn() {},
       error: (...args: unknown[]) => { errors.push(args); },
     },
+
     // Fake timers: stored, and run only when the test fires them.
     setTimeout: (task: () => void) => { timeouts.set(++timerId, task); return timerId; },
     clearTimeout: (id: number) => { timeouts.delete(id); },
+
     // The 15 s heartbeat is never due inside a test.
     setInterval: () => ++timerId,
     clearInterval: () => {},
+
     // Only the modules in the table may be imported.
     require: (name: string) => {
       assert.ok(name in modules, `unexpected import: ${name}`);
@@ -309,6 +347,7 @@ async function mountConnectedRealtimeService() {
       task();
     }
   };
+
   // One full step of the service: let promises run, fire the timers, and let
   // promises run again.
   const settle = async () => {
@@ -316,15 +355,18 @@ async function mountConnectedRealtimeService() {
     fireTimers();
     await flushMicrotasks();
   };
+
   /** History roots invalidated since the last call, sorted. */
   const takeHistoryRoots = (): string[] => {
     // Take every recorded refresh and empty the list.
     const keys = historyKeys.splice(0);
+
     // Each refresh must use this session's cache name and cancel a stale load.
     for (const key of keys) {
       assert.equal(key[1], NAMESPACE, 'invalidation is fenced to the session namespace');
       assert.equal(key[2], true, 'a history refresh cancels the stale in-flight read');
     }
+
     // Give back only the cache names, sorted.
     return keys.map((key) => String(key[0])).sort();
   };
@@ -333,12 +375,14 @@ async function mountConnectedRealtimeService() {
   exports.brokerRealtimeService.connect();
   await flushMicrotasks();
   assert.equal(sockets.length, 1, 'the trade socket was opened');
+
   // Mark the socket open and call its open handler, as a real socket would.
   const socket = sockets[0];
   socket.readyState = FakeWebSocket.OPEN;
   assert.ok(socket.onopen && socket.onmessage);
   socket.onopen();
   await settle();
+
   // Keep the refreshes caused by the connect (the first test checks them),
   // then clear both lists so every test starts clean.
   const reconnectRoots = takeHistoryRoots();
@@ -348,21 +392,27 @@ async function mountConnectedRealtimeService() {
   return {
     // The history caches refreshed by the connect.
     reconnectRoots,
+
     // Feeds one message to the socket's message handler.
     deliver: (frame: string) => { socket.onmessage?.({ data: frame }); },
     settle,
     takeHistoryRoots,
+
     // The other cache names refreshed since the last call, sorted.
     takeLifecycleRoots: () => lifecycleRoots.splice(0).sort(),
+
     /** The open positions the app already holds when the next frame arrives. */
     setPositions: (positions: typeof positionsState.positions) => { positionsState.positions = positions; },
+
     // Start holding cache refreshes (they do not finish).
     holdRefreshes: () => { holdInvalidations = true; },
+
     // Stop holding, and let every held refresh finish.
     releaseRefreshes: () => {
       holdInvalidations = false;
       held.splice(0).forEach((release) => release());
     },
+
     // The service wrote no console errors.
     assertNoErrors: () => assert.deepEqual(errors, []),
   };
@@ -372,6 +422,7 @@ async function mountConnectedRealtimeService() {
 // never the closed-position history. The account and order caches still follow.
 test('opening or increasing a position refreshes deals but never re-walks closed-position history', async () => {
   const realtime = await mountConnectedRealtimeService();
+
   // A (re)connect may have missed a close, so it still refreshes everything.
   assert.deepEqual(realtime.reconnectRoots, ALL_HISTORY_ROOTS);
 
@@ -380,6 +431,7 @@ test('opening or increasing a position refreshes deals but never re-walks closed
     realtime.deliver(positionEvent(type));
     await realtime.settle();
     assert.deepEqual(realtime.takeHistoryRoots(), ENTRY_DEAL_ROOTS, type);
+
     // Balance, margin and order caches still follow every fill.
     assert.deepEqual(
       realtime.takeLifecycleRoots(),
@@ -387,6 +439,7 @@ test('opening or increasing a position refreshes deals but never re-walks closed
       type,
     );
   }
+
   realtime.assertNoErrors();
 });
 
@@ -406,6 +459,7 @@ test('every event that can close volume still refreshes closed-position history'
     await realtime.settle();
     assert.deepEqual(realtime.takeHistoryRoots(), ALL_HISTORY_ROOTS, `${type} ${JSON.stringify(row)}`);
   }
+
   realtime.assertNoErrors();
 });
 
@@ -414,6 +468,7 @@ test('every event that can close volume still refreshes closed-position history'
 // The same is true inside a batch of rows.
 test('a partial close arrives as position_updated: lost volume refreshes closed history, a reprice does not', async () => {
   const realtime = await mountConnectedRealtimeService();
+
   // The app holds one buy position of 0.02 lots.
   realtime.setPositions([{ id: '5201234', volume: 0.02, side: 'buy' }]);
 
@@ -443,6 +498,7 @@ test('a partial close arrives as position_updated: lost volume refreshes closed 
     channel: `positions.${LOGIN}`,
     data: { type: 'position_update', data: [{ ticket: 5201234, volume: 0.005, profit: 1 }] },
   }));
+
   await realtime.settle();
   assert.deepEqual(realtime.takeHistoryRoots(), ALL_HISTORY_ROOTS);
 
@@ -451,6 +507,7 @@ test('a partial close arrives as position_updated: lost volume refreshes closed 
     channel: `positions.${LOGIN}`,
     data: { type: 'position_update', data: [{ ticket: 5201234, volume: 0.02, profit: 3.1 }] },
   }));
+
   await realtime.settle();
   assert.deepEqual(realtime.takeHistoryRoots(), []);
   realtime.assertNoErrors();
@@ -506,6 +563,7 @@ test('a close that lands while an entry refresh is in flight gets its own full r
   for (let tap = 0; tap < 5; tap += 1) {
     realtime.deliver(positionEvent('position_opened', { ticket: 5201250 + tap }));
   }
+
   await realtime.settle();
   assert.deepEqual(realtime.takeHistoryRoots(), ENTRY_DEAL_ROOTS);
   realtime.assertNoErrors();

@@ -44,6 +44,7 @@ export function parseAndDiff(valA?: string, valB?: string, positiveColor = GDark
   const isPositive = diff > 0;
   const sign = isPositive ? '+' : '';
   const diffStr = sign + (diff).toFixed(hasPct ? 2 : 1) + suffix;
+
   return {
     text: diffStr,
     color: isPositive ? positiveColor : '#F87171',
@@ -56,6 +57,7 @@ export function getDateLabel(dayOffset: number): string {
   d.setDate(d.getDate() + dayOffset);
   const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
   return `${days[d.getDay()]}, ${months[d.getMonth()]} ${d.getDate()}`;
 }
 
@@ -93,6 +95,7 @@ export function getEventsForTab(tab: string, eventsList: EconomicEvent[]): { dat
     if (!grouped.has(key)) {
       grouped.set(key, { d: evDate, events: [] });
     }
+
     grouped.get(key)!.events.push(ev);
   }
 
@@ -103,6 +106,7 @@ export function getEventsForTab(tab: string, eventsList: EconomicEvent[]): { dat
       if (Number.isFinite(timeA) && Number.isFinite(timeB) && timeA !== timeB) {
         return timeA - timeB;
       }
+
       return (a.time || '').localeCompare(b.time || '');
     });
   }

@@ -16,12 +16,14 @@ const createFakeSchedule = () => {
     const job: ScheduledJob = { work, cancelCount: 0 };
     jobs.push(job);
     let cancelled = false;
+
     return () => {
       if (cancelled) return;
       cancelled = true;
       job.cancelCount += 1;
     };
   };
+
   return { jobs, schedule };
 };
 
@@ -52,6 +54,7 @@ test('chart context scheduler keeps only the latest rapid symbol request', () =>
     prepare: () => prepared.push('A'),
     commit: () => committed.push('A'),
   });
+
   scheduler.request({
     prepare: () => prepared.push('B'),
     commit: () => committed.push('B'),
@@ -77,6 +80,7 @@ test('chart context scheduler cleanup is idempotent and rejects a cancelled call
     prepare: () => undefined,
     commit: () => committed.push('A'),
   });
+
   scheduler.cancelPending();
   scheduler.cancelPending();
 
@@ -96,6 +100,7 @@ test('chart context scheduler clears a completed handle before later cleanup', (
       commitCount += 1;
     },
   });
+
   jobs[0].work();
   scheduler.cancelPending();
 

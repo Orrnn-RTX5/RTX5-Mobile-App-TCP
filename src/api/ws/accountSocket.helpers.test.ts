@@ -47,9 +47,11 @@ const activeCapture = (overrides: Record<string, unknown> = {}) => ({
     cacheNamespace: 'broker-a:200101:7',
     sessionEpoch: 7,
     configVersion: 'v1',
+
     // The test's own changes are written last, so they win.
     ...overrides,
   },
+
   // The login tokens of the session.
   credentials: {
     accessToken: 'jwt-token',
@@ -82,6 +84,7 @@ test('resolveAccountWsSession uses the immutable active account identity', () =>
 test('resolveAccountWsSession fails closed without an explicit trading websocket', () => {
   // The session has no trading socket address -> no socket session.
   assert.equal(resolveAccountWsSession(activeCapture({ tradeWsBase: undefined })), null);
+
   // There is no active session -> no socket session.
   assert.equal(resolveAccountWsSession(null), null);
 });

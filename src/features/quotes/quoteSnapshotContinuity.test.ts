@@ -19,11 +19,13 @@ import { markQuoteSnapshotUnavailable, QuoteSnapshotContinuity } from './quoteSn
 
 // A fixed time, a sample live price and a sample session scope (session key plus token key).
 const now = 1_800_000_000_000;
+
 const quote: LiveQuoteSnapshot = {
   symbol: 'EURUSD.PRO', bid: 1.12, ask: 1.1202, digits: 5,
   transport: 'websocket', stale: false, tradable: true, degraded: false,
   lastReceivedAt: now, lastTickAt: now, feedTickAt: now, updateSeq: 17,
 };
+
 const scope = { sessionKey: 'broker:account:activation-1', credentialKey: 'token-1' };
 
 // With a new token in the same session, the same prices and times come back, but marked stale, not
@@ -43,12 +45,14 @@ test('same-session token rotation retains actual prices but rejects execution un
   assert.equal(retained.tradable, false);
   assert.equal(retained.degraded, true);
   assert.equal(resolveQuoteActionAvailability(retained, now).allowed, false);
+
   // A new live tick arrives after the renewal and is stored for the new token.
   const fresh = applyLiveQuoteTickToSnapshot(quote.symbol, retained, {
     symbol: quote.symbol, bid: 1.13, ask: 1.1302, transport: 'websocket',
     tradable: true, stale: false, degraded: false, timestamp: now + 1,
     feedTickAt: now + 1, receivedAt: now + 1,
   }, 18)!;
+
   cache.retain(rotated, quote.symbol, fresh);
   assert.equal(cache.read(rotated, quote.symbol), fresh);
   assert.equal(fresh.bid, 1.13);
@@ -79,6 +83,7 @@ test('invalid quote values cannot replace the retained valid price and exact sym
     cache.retain(scope, quote.symbol, invalid);
     assert.equal(cache.read(scope, quote.symbol), quote);
   }
+
   assert.equal(cache.read(scope, 'EURUSD'), undefined);
   assert.equal(cache.read(scope, 'EURUSD.PRO.A'), undefined);
 });

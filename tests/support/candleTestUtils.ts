@@ -39,11 +39,13 @@ import {
   normalizeSymbol,
   sortAndDedupeCandles,
 } from '../../src/domain/candles/core/candles';
+
 // Provenance types describing the price basis ('bid' | 'ask' | 'mid' | 'last') and closed REST history candles.
 import type {
   CandlePriceBasis,
   TrustedHistoryCandle,
 } from '../../src/domain/candles/core/candleProvenance';
+
 // Canonical `Candle` shape (`{ time, open, high, low, close, volume }`) used across state and chart pipelines.
 import type { Candle } from '../../src/state/tradingState';
 
@@ -54,14 +56,19 @@ export type CandleOverrides = Partial<Candle> & Record<string, unknown>;
 export type MockHistoryRequest = {
   // Instrument symbol requested (normalized to uppercase when recorded).
   symbol: string;
+
   // Candle timeframe string (e.g., 'M1', 'M5', 'H1', 'D1').
   timeframe: string;
+
   // Optional maximum number of candles requested.
   limit?: number;
+
   // Optional start timestamp (Unix seconds) for range queries.
   from?: number;
+
   // Optional end timestamp (Unix seconds) for range queries.
   to?: number;
+
   // Optional `AbortSignal` used to test request cancellation in flight.
   signal?: AbortSignal;
 };
@@ -70,6 +77,7 @@ export type MockHistoryRequest = {
 type MockRestResponse =
   // Successful REST response returning `candles` after an optional `delayMs` wait.
   | { type: 'history'; candles: Candle[]; delayMs: number }
+
   // Failed REST response throwing `error` after an optional `delayMs` wait.
   | { type: 'failure'; error: Error; delayMs: number };
 
@@ -77,8 +85,10 @@ type MockRestResponse =
 export type BackendLiveCandle = Candle & {
   // Marks this candle as originating from the backend live candle WebSocket stream.
   source: 'live_candle';
+
   // Live stream snapshots represent the currently forming (unclosed) bucket.
   closed: false;
+
   // Optional server-reported timeframe tag (e.g., 'M1') carried on the payload.
   serverTimeframe?: string;
 };
@@ -87,16 +97,22 @@ export type BackendLiveCandle = Candle & {
 export const secondsUtc = (
   // Four-digit UTC year (e.g., 2024).
   year: number,
+
   // Zero-based UTC month index (`0` = January, `3` = April, `11` = December).
   monthIndex: number,
+
   // Day of the month (`1..31`).
   day: number,
+
   // UTC hour (`0..23`), defaulting to `0`.
   hour = 0,
+
   // UTC minute (`0..59`), defaulting to `0`.
   minute = 0,
+
   // UTC second (`0..59`), defaulting to `0`.
   second = 0,
+
   // Divide epoch milliseconds from `Date.UTC(...)` by `1000` and floor to whole Unix seconds.
 ): number => Math.floor(Date.UTC(year, monthIndex, day, hour, minute, second) / 1000);
 
@@ -104,10 +120,13 @@ export const secondsUtc = (
 export const makeCandle = (time: number, overrides: CandleOverrides = {}): Candle => {
   // Use the caller's numeric `open` if provided; otherwise default to `1.1`.
   const open = typeof overrides.open === 'number' ? overrides.open : 1.1;
+
   // Use the caller's numeric `close` if provided; otherwise default to `open` (flat bar).
   const close = typeof overrides.close === 'number' ? overrides.close : open;
+
   // Use the caller's numeric `high` if provided; otherwise default to `Math.max(open, close)` so `high` is never below `open` or `close`.
   const high = typeof overrides.high === 'number' ? overrides.high : Math.max(open, close);
+
   // Use the caller's numeric `low` if provided; otherwise default to `Math.min(open, close)` so `low` is never above `open` or `close`.
   const low = typeof overrides.low === 'number' ? overrides.low : Math.min(open, close);
 
@@ -118,6 +137,7 @@ export const makeCandle = (time: number, overrides: CandleOverrides = {}): Candl
     high,
     low,
     close,
+
     // Default `volume` to `10` unless a numeric `overrides.volume` is explicitly supplied.
     volume: typeof overrides.volume === 'number' ? overrides.volume : 10,
     ...overrides,
@@ -128,6 +148,7 @@ export const makeCandle = (time: number, overrides: CandleOverrides = {}): Candl
 export const makeTrustedHistoryCandle = (
   // Bucket start timestamp in Unix seconds.
   time: number,
+
   // Optional OHLCV and provenance (`priceBasis`, `serverTimeframe`) overrides.
   overrides: CandleOverrides & {
     priceBasis?: CandlePriceBasis;
@@ -136,12 +157,16 @@ export const makeTrustedHistoryCandle = (
 ): TrustedHistoryCandle => ({
   // Start from a valid base `Candle` built with `makeCandle`.
   ...makeCandle(time, overrides),
+
   // Tag the candle as coming from the authoritative REST history endpoint.
   source: 'rest',
+
   // Mark the historical bucket as permanently closed.
   closed: true,
+
   // Default `priceBasis` to `'bid'` unless overridden.
   priceBasis: overrides.priceBasis ?? 'bid',
+
   // Default `serverTimeframe` to `'M1'` unless overridden.
   serverTimeframe: overrides.serverTimeframe ?? 'M1',
 });
@@ -150,6 +175,7 @@ export const makeTrustedHistoryCandle = (
 export const makeBackendLiveCandle = (
   // Bucket start timestamp in Unix seconds.
   time: number,
+
   // Optional OHLCV and `serverTimeframe` overrides.
   overrides: CandleOverrides & {
     serverTimeframe?: string;
@@ -157,10 +183,13 @@ export const makeBackendLiveCandle = (
 ): BackendLiveCandle => ({
   // Start from a valid base `Candle` built with `makeCandle`.
   ...makeCandle(time, overrides),
+
   // Tag the candle as originating from the backend live candle WebSocket stream.
   source: 'live_candle',
+
   // Mark the bucket as still open/forming (`closed: false`).
   closed: false,
+
   // Attach `serverTimeframe` only when explicitly provided as a string.
   ...(typeof overrides.serverTimeframe === 'string' ? { serverTimeframe: overrides.serverTimeframe } : {}),
 });
@@ -173,6 +202,7 @@ export const cloneCandles = <TCandle extends Candle>(candles: readonly TCandle[]
 export const assertNoDuplicateCandleTimes = (
   // Read-only sequence of objects containing at least a `time` property.
   candles: readonly Pick<Candle, 'time'>[],
+
   // Human-readable series name included in assertion failure messages.
   label = 'candle series',
 ): void => {
@@ -181,6 +211,7 @@ export const assertNoDuplicateCandleTimes = (
   for (const candle of candles) {
     // Fail immediately if `candle.time` was already seen earlier in the array.
     assert.equal(seen.has(candle.time), false, `${label} contains duplicate time ${candle.time}`);
+
     // Record `candle.time` as seen.
     seen.add(candle.time);
   }
@@ -190,18 +221,22 @@ export const assertNoDuplicateCandleTimes = (
 export const assertValidCandleSeries = (
   // Candle array to validate.
   candles: readonly Candle[],
+
   // Human-readable series name included in assertion failure messages.
   label = 'candle series',
 ): void => {
   // First verify there are no duplicate bucket timestamps.
   assertNoDuplicateCandleTimes(candles, label);
+
   // Track the previous candle's timestamp to verify strict ascending order.
   let previousTime = -Infinity;
   candles.forEach((candle, index) => {
     // Verify that `candle` has finite positive OHLC values with `high >= max(open, close)` and `low <= min(open, close)`.
     assert.equal(isStructurallyValidCandle(candle), true, `${label}[${index}] has invalid OHLC`);
+
     // Verify that each candle timestamp is strictly greater than the preceding candle's timestamp.
     assert.ok(candle.time > previousTime, `${label}[${index}] is not strictly sorted by time`);
+
     // Advance `previousTime` to the current candle's timestamp.
     previousTime = candle.time;
   });
@@ -211,10 +246,13 @@ export const assertValidCandleSeries = (
 export const assertContinuousHistoryLive = (
   // Historical candle array.
   historyCandles: readonly Candle[],
+
   // Live candle array.
   liveCandles: readonly Candle[],
+
   // Timeframe parameter (kept in signature for call-site consistency with materialization helpers).
   _timeframe: string,
+
   // Human-readable label included in assertion failure messages.
   label = 'history/live',
 ): void => {
@@ -226,17 +264,22 @@ export const assertContinuousHistoryLive = (
 export const materializeAndAssertClean = (
   // Historical REST candles.
   historyCandles: Candle[],
+
   // Live WebSocket candles.
   liveCandles: Candle[],
+
   // Target timeframe string (e.g., 'M1', 'M5').
   timeframe: string,
 ): Candle[] => {
   // Ensure `historyCandles` and `liveCandles` have no colliding bucket timestamps before merging.
   assertContinuousHistoryLive(historyCandles, liveCandles, timeframe);
+
   // Materialize the canonical merged series using production merge logic.
   const materialized = materializeCanonicalHistoryAndLiveCandles(historyCandles, liveCandles, timeframe);
+
   // Verify the merged series has no duplicates, valid OHLC geometry, and strict ascending order.
   assertValidCandleSeries(materialized);
+
   // Return the verified canonical candle series to the test.
   return materialized;
 };
@@ -245,23 +288,29 @@ export const materializeAndAssertClean = (
 export const buildContiguousHistory = (
   // Bucket start time (Unix seconds) of the first generated candle.
   startTime: number,
+
   // Number of consecutive candles to generate.
   count: number,
+
   // Timeframe string (e.g., 'M1', 'H1') used by `getExpectedNextCandleTime` to advance each bucket.
   timeframe: string,
+
   // Optional per-bar callback returning custom `CandleOverrides` for bar `index` at timestamp `time`.
   overrides: (index: number, time: number) => CandleOverrides = () => ({}),
 ): TrustedHistoryCandle[] => {
   // Accumulator array for the generated trusted history candles.
   const candles: TrustedHistoryCandle[] = [];
+
   // Current bucket timestamp cursor initialized to `startTime`.
   let time = startTime;
   for (let index = 0; index < count; index += 1) {
     // Build and append the trusted history candle for the current bucket `time`.
     candles.push(makeTrustedHistoryCandle(time, overrides(index, time)));
+
     // Advance `time` to the exact next bucket boundary for `timeframe`.
     time = getExpectedNextCandleTime(time, timeframe);
   }
+
   // Return the contiguous array of trusted history candles.
   return candles;
 };
@@ -287,6 +336,7 @@ export class MockRestHistoryProvider {
       error: typeof error === 'string' ? new Error(error) : error,
       delayMs,
     });
+
     return this;
   }
 
@@ -294,8 +344,10 @@ export class MockRestHistoryProvider {
   async fetchHistory(request: MockHistoryRequest): Promise<Candle[]> {
     // Record a copy of the request with its `symbol` normalized (trimmed and uppercased).
     this.requests.push({ ...request, symbol: normalizeSymbol(request.symbol) });
+
     // Dequeue the oldest pre-programmed response.
     const next = this.responses.shift();
+
     // If no response was queued, resolve with an empty candle array.
     if (!next) {
       return [];

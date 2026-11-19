@@ -25,10 +25,13 @@
 
 // Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Import readFileSync to inspect component and controller source files on disk.
 import { readFileSync } from 'node:fs';
+
 // Import resolve to build absolute paths from the project root.
 import { resolve } from 'node:path';
+
 // Import the built-in Node test runner function.
 import test from 'node:test';
 
@@ -43,6 +46,7 @@ test('native-revealable sidebar destinations keep the settled theme while hidden
     hostSource,
     /<ThemeModeRenderPriorityContext\.Provider\s+value=\{active \|\| visualActive \? 'immediate' : 'retained'\}\s*>[\s\S]*<DestinationView active=\{active\}/,
   );
+
   assert.doesNotMatch(hostSource, /'frozen'/);
 });
 
@@ -157,6 +161,7 @@ test('sidebar drawer reveals instantly and keeps navigation and closing work non
   const navigateStart = source.indexOf('const navigateSidebarRoute = useCallback', runNavigationStart);
   assert.notEqual(navigateStart, -1);
   const runNavigationSource = source.slice(runNavigationStart, navigateStart);
+
   // Pathname is read from a ref (fed by the null-rendering SidebarPathnameSync
   // child) so route changes do NOT re-render the drawer — usePathname directly
   // in the drawer body put two drawer re-renders on every navigation commit.
@@ -177,6 +182,7 @@ test('sidebar drawer reveals instantly and keeps navigation and closing work non
     navigateSource,
     /if \(!shouldNavigate\) \{[\s\S]*?if \(hostedPath === targetPath && resolveSidebarHostDestination\(route\)\) \{\s*showSidebarDestination\(route, 'sidebar'\);/,
   );
+
   const hostedBranchStart = navigateSource.indexOf('if (resolveSidebarHostDestination(route))');
   const primaryBranchStart = navigateSource.indexOf('if (SIDEBAR_PRIMARY_TAB_ROUTES.has(route))');
   const fallbackBranchStart = navigateSource.indexOf('\n    closeForNavigation();', navigateSource.indexOf('\n      return;', primaryBranchStart));
@@ -185,6 +191,7 @@ test('sidebar drawer reveals instantly and keeps navigation and closing work non
   assert.notEqual(fallbackBranchStart, -1);
   const hostedBranchSource = navigateSource.slice(hostedBranchStart, primaryBranchStart);
   const primaryBranchSource = navigateSource.slice(primaryBranchStart, fallbackBranchStart);
+
   // Selection commits the target and closes the drawer in the same touch turn.
   assert.match(hostedBranchSource, /showSidebarDestination\(route, 'sidebar'\);\s*closeForNavigation\(\);\s*unlockSidebarNavigation\(\);\s*return;/);
   assert.ok(
@@ -192,6 +199,7 @@ test('sidebar drawer reveals instantly and keeps navigation and closing work non
       < hostedBranchSource.indexOf('closeForNavigation('),
     'hosted destination must become visible before drawer close work starts',
   );
+
   assert.doesNotMatch(hostedBranchSource, /runSidebarNavigation|navigateMountedSidebarTab|router\.(?:navigate|push|replace|dismissTo)/);
   assert.match(primaryBranchSource, /const revision = showFastTabVisualForSidebar\(route\);\s*hideSidebarDestination\(\);\s*closeForNavigation\(\);\s*unlockSidebarNavigation\(\);/);
   assert.match(primaryBranchSource, /scheduleFastTabNavigation\(revision, \(\) => runSidebarNavigation\(route\), TAB_BAR_NAVIGATION_SETTLE_DELAY_MS\)/);
@@ -200,11 +208,13 @@ test('sidebar drawer reveals instantly and keeps navigation and closing work non
       < primaryBranchSource.indexOf('closeForNavigation('),
     'Trade/Settings must switch the shared visual layer before drawer close starts',
   );
+
   assert.ok(
     primaryBranchSource.indexOf('closeForNavigation(')
       < primaryBranchSource.indexOf('runSidebarNavigation(route)'),
     'the native close must start before mounted-tab navigation work',
   );
+
   assert.doesNotMatch(navigateSource, /handleClose\(/);
   assert.doesNotMatch(navigateSource, /scheduleCloseAfterRevealFrame|scheduleAfterTapVisualFrame|runSidebarNavigation\(route\);[\s\S]*showSidebarDestination/);
   assert.match(source, /import \{[\s\S]*showSidebarDestination,[\s\S]*sidebarDestinationController,[\s\S]*\} from '\.\/sidebarDestinationHostController'/);
@@ -252,12 +262,14 @@ test('sidebar drawer reveals instantly and keeps navigation and closing work non
     /renderToHardwareTextureAndroid|shouldRasterizeIOS/,
     'the theme-sensitive drawer must not keep a stale rasterized text and icon texture',
   );
+
   assert.match(source, /overlay: \{[\s\S]*left: 0,[\s\S]*zIndex: 0,[\s\S]*elevation: 0,/);
   assert.match(
     source,
     /overlay: \{[\s\S]*backgroundColor: 'rgba\(0,0,0,0\.3\)'/,
     'both themes keep the translucent scrim so the main screen updates visibly alongside the sidebar drawer',
   );
+
   assert.doesNotMatch(source, /overlay: \{\s*\.\.\.StyleSheet\.absoluteFillObject/);
   assert.match(source, /drawer: \{[\s\S]*zIndex: 1,[\s\S]*elevation: 1,/);
   assert.match(source, /Keep the account block compact so the first menu rows sit higher on phone screens/);
@@ -293,6 +305,7 @@ test('sidebar drawer reveals instantly and keeps navigation and closing work non
   assert.match(source, /normalizeSidebarPath\(route\)/);
   assert.doesNotMatch(source, /scheduleAfterFirstVisualFrame/);
   assert.doesNotMatch(source, /showSidebarRouteTransition/);
+
   // Detail routes push over (tabs) (keeping the tab navigator + warm chart
   // WebView mounted) so BACK is an instant pop, not a tab re-mount. Detail →
   // detail REPLACES the top screen instead of pushing: stacked details stay
@@ -307,6 +320,7 @@ test('sidebar drawer reveals instantly and keeps navigation and closing work non
   assert.match(source, /router\.navigate\(route as any\)/);
   assert.doesNotMatch(source, /prefetchSidebarRoute\(route\);\s*router\.push\(route as any\)/);
   assert.match(source, /unlockSidebarNavigation\(\)/);
+
   // Menu rows are memoized so drawer-level state flips (interactive, profile
   // data) cannot re-reconcile eight Pressables mid-animation.
   assert.match(source, /const SidebarMenuRow = memo\(function SidebarMenuRow/);
@@ -335,6 +349,7 @@ test('trade route keeps its structural body mounted while deferring live work', 
   assert.match(source, /const \[firstPaintReady, setFirstPaintReady\] = useState\(false\)/);
   assert.match(source, /requestAnimationFrame\(markReady\)/);
   assert.doesNotMatch(source, /sidebarOpen = useUIState/);
+
   // Structural ledger content is already mounted before selection. Live quotes
   // and backend refresh work remain deferred until after the route paint.
   assert.match(source, /<AppHeader title=\{t\('Trade'\)\} noBorder \/>[\s\S]*<TradeSummaryHeader[\s\S]*<FlatList/);
@@ -367,6 +382,7 @@ test('settings sidebar route renders its complete page while deferring account-c
   assert.match(source, /useAccountDetails\(activeLogin, settingsDataActive && !!activeLogin\)/);
   assert.doesNotMatch(source, /const settingsDataActive = isAccountConnected && isScreenFocused/);
 });
+
 test('journal sidebar route defers live account queries until after first paint', () => {
   const source = readSource('src/features/settings/JournalScreen/liveJournal.ts');
 
@@ -406,6 +422,7 @@ test('journal sidebar destination keeps menu access for repeated MT-style drawer
   assert.doesNotMatch(source, /import \{ SidebarDrawer \}|<SidebarDrawer|drawerReady|showDrawer/);
   assert.match(rootLayoutSource, /import \{ SidebarDrawer \} from '..\/src\/ui\/components\/SidebarDrawer'/);
   assert.match(rootLayoutSource, /<SidebarDrawer \/>/);
+
   // The server journal virtualizes its own rows (fixed-height FlatList).
   assert.match(source, /<ServerJournalPanel/);
   assert.doesNotMatch(source, /groups\.map\(\(group\)/);
@@ -439,6 +456,7 @@ test('settings detail back buttons pop instantly instead of re-mounting the tab 
 
   for (const file of directBackFiles) {
     const source = readSource(file);
+
     // Back is an instant pop to the already-mounted previous screen. The old
     // router.replace('/(tabs)/settings') re-mounted the entire (tabs) navigator
     // (re-booting the pre-warmed chart WebView) — a ~1.8s freeze on a real
@@ -515,6 +533,7 @@ test('sidebar hosts detail destinations directly and shares the fast primary-tab
     'app/settings/help.tsx',
     'app/settings/about.tsx',
   ];
+
   const journalRouteSource = readSource('app/settings/journal.tsx');
   const accountsRouteSource = readSource('app/settings/accounts.tsx');
   const actionWarmupSource = readSource('src/utils/actionRouteWarmup.ts');
@@ -565,9 +584,11 @@ test('sidebar hosts detail destinations directly and shares the fast primary-tab
   for (const name of ['quotes', 'chart', 'trade', 'history', 'settings']) {
     assert.match(tabsLayoutSource, new RegExp(`<Tabs\\.Screen[\\s\\S]{0,120}name='${name}'`));
   }
+
   for (const name of ['journal', 'economic-calendar', 'user-guide', 'help', 'about']) {
     assert.doesNotMatch(tabsLayoutSource, new RegExp(`<Tabs\\.Screen[\\s\\S]{0,80}name='${name}'`));
   }
+
   const rootStackCloseIndex = rootLayoutSource.indexOf('</Stack>');
   const destinationHostMountIndex = rootLayoutSource.indexOf('<SidebarDestinationHost />');
   assert.notEqual(rootStackCloseIndex, -1);
@@ -581,6 +602,7 @@ test('sidebar hosts detail destinations directly and shares the fast primary-tab
   assert.match(destinationControllerSource, /listeners\.forEach\(\(listener\) => listener\(\)\)/);
   assert.match(destinationControllerSource, /registerVisualApplier: \(applier\) => \{/);
   assert.match(destinationControllerSource, /visualApplier\?\.\(destination\);[\s\S]*publish\(\{/);
+
   // Focus work yields past paint without a fixed animation delay.
   assert.doesNotMatch(destinationControllerSource, /FOCUS_NOTIFY_SETTLE_DELAY_MS/);
   assert.match(destinationControllerSource, /const FOCUS_NOTIFY_FAILSAFE_DELAY_MS = 250/);
@@ -604,6 +626,7 @@ test('sidebar hosts detail destinations directly and shares the fast primary-tab
   assert.match(destinationHostSource, /'user-guide': createActiveAwareSidebarDestinationAdapter\(UserGuideScreenInner\)/);
   assert.match(destinationHostSource, /help: createActiveAwareSidebarDestinationAdapter\(HelpScreenInner\)/);
   assert.match(destinationHostSource, /about: createActiveAwareSidebarDestinationAdapter\(AboutScreenInner\)/);
+
   // "Manage accounts" must stay a hosted destination: as a pushed route the
   // navigation commit was measured blocking the tap turn ~1.2s on-device.
   assert.match(destinationHostSource, /import \{ AccountsScreenInner \} from/);
@@ -617,6 +640,7 @@ test('sidebar hosts detail destinations directly and shares the fast primary-tab
     ['src/features/settings/AboutScreen.tsx', 'AboutScreenInner'],
     ['src/features/settings/AccountsScreen.tsx', 'AccountsScreenInner'],
   ] as const;
+
   for (const [file, innerName] of activeAwareDestinationViews) {
     assert.match(
       readSource(file),
@@ -624,8 +648,10 @@ test('sidebar hosts detail destinations directly and shares the fast primary-tab
       `${file} must export its inactive-aware retained host view`,
     );
   }
+
   assert.match(destinationHostSource, /useSyncExternalStore\(\s*controller\.subscribe,\s*controller\.getFocusSnapshot,\s*controller\.getFocusSnapshot/);
   assert.match(destinationControllerSource, /getFocusSnapshot: \(\) => focusSnapshot/);
+
   // The touch-turn visual path is native-only. React subscribes once for the
   // intentionally deferred focus/query state; the registered visual applier
   // updates only the previous and next native layers.
@@ -637,6 +663,7 @@ test('sidebar hosts detail destinations directly and shares the fast primary-tab
   assert.match(destinationHostSource, /const applyVisualDestinationNow = useCallback[\s\S]*const previousDestination = nativeVisualDestinationRef\.current;[\s\S]*layerRefs\.current\[visualDestination\]\?\.setNativeProps[\s\S]*layerRefs\.current\[previousDestination\]\?\.setNativeProps[\s\S]*nativeVisualDestinationRef\.current = visualDestination/);
   assert.match(destinationHostSource, /useLayoutEffect\(\(\) => \{[\s\S]*let firstApplication = true;[\s\S]*controller\.registerVisualApplier\(\(destination\) => \{[\s\S]*if \(firstApplication\)[\s\S]*sweepVisualDestinationNow\(destination\);[\s\S]*applyVisualDestinationNow\(destination\)/);
   assert.match(destinationHostSource, /ref=\{layerRef\}[\s\S]*collapsable=\{false\}/);
+
   // Keep the controller's compatibility API/version for Fast Refresh even
   // though the Host deliberately avoids its visual-store subscription.
   assert.match(destinationControllerSource, /subscribeVisual: \(listener: \(\) => void\) => \{/);
@@ -679,6 +706,7 @@ test('sidebar hosts detail destinations directly and shares the fast primary-tab
   assert.match(journalRouteSource, /return <JournalScreen \/>/);
   assert.doesNotMatch(journalRouteSource, /DeferredRouteModule|JournalRouteFallback|loadJournalScreenRoute/);
   assert.match(accountsRouteSource, /DeferredRouteModule/);
+
   // The route and the startup warmup must share the SAME cache key + loader
   // (accountsScreenPreload.ts) so the warmed module is the one the route
   // mounts synchronously — a literal key here could silently drift.
@@ -689,6 +717,7 @@ test('sidebar hosts detail destinations directly and shares the fast primary-tab
   assert.match(accountsRouteSource, /SettingsRouteLaunchPreview/);
   assert.match(actionWarmupSource, /ACTION_DEFERRED_MODULE_WARMUPS/);
   assert.match(actionWarmupSource, /preloadDeferredRouteModule\(module\.cacheKey, module\.load\)/);
+
   // "Manage accounts" (sidebar) and the Settings row both land on
   // /settings/accounts; its heavy module must be in the startup idle warmup
   // so the first open mounts the real screen instead of the launch preview.
@@ -716,6 +745,7 @@ test('sidebar detail screens prewarm complete retained content before their firs
       source.indexOf('accessibilityLabel="Open menu"'),
       source.indexOf("accessibilityLabel={t('Open menu')}"),
     );
+
     const bodyGateIndex = source.indexOf('routeBodyReady ?');
 
     assert.match(source, /import \{ useRetainedRouteContentReady \} from/);
@@ -725,6 +755,7 @@ test('sidebar detail screens prewarm complete retained content before their firs
       source,
       new RegExp(`const routeBodyReady = useRetainedRouteContentReady\\(\\s*isScreenFocused, ${prewarmConstant},\\s*\\)`),
     );
+
     assert.doesNotMatch(source, /const focusedBodyReady = isScreenFocused && routeBodyReady;/);
     assert.notEqual(headerIndex, -1, `${file} must render its real menu header`);
     assert.notEqual(bodyGateIndex, -1, `${file} must retain its complete lower body after prewarm`);
@@ -733,6 +764,7 @@ test('sidebar detail screens prewarm complete retained content before their firs
   }
 
   const journalSource = readSource('src/features/settings/JournalScreen/JournalScreen.tsx');
+
   // Prewarmed while hidden, but journal requests and overlays are focus-only.
   assert.match(journalSource, /<ServerJournalPanel[\s\S]*isScreenFocused=\{isScreenFocused\}/);
   const serverJournalHookSource = readSource('src/features/settings/JournalScreen/serverJournal/useServerJournal.ts');
@@ -766,6 +798,7 @@ test('sidebar detail screens prewarm complete retained content before their firs
     interfaceSource,
     /const retainedListReady = useRetainedRouteContentReady\(\s*isScreenFocused, INTERFACE_LIST_PREWARM_DELAY_MS,\s*\)/,
   );
+
   assert.match(interfaceSource, /const showLanguageList = isScreenFocused \|\| retainedListReady;/);
   assert.match(interfaceSource, /\{showLanguageList \? \([\s\S]*<ScrollView[\s\S]*SUPPORTED_LANGUAGES\.map/);
   assert.doesNotMatch(interfaceSource, /\{isScreenFocused \? \(/);
@@ -781,6 +814,7 @@ test('retained destinations hold their first visible rows before the reveal', ()
   assert.doesNotMatch(helpSource, /isScreenFocused \? HELP_CATEGORY_FILTERS : \[\]/);
   assert.match(helpSource, /\{HELP_CATEGORY_FILTERS\.map\(\(category\) => \{/);
   assert.match(helpSource, /\{visibleFaqItems\.length > 0 \? visibleFaqItems\.map\(\(item\) => \(/);
+
   // Overlays stay focus-only.
   assert.match(helpSource, /\{questionFormOpen && isScreenFocused \? \(/);
 
@@ -788,6 +822,7 @@ test('retained destinations hold their first visible rows before the reveal', ()
   assert.doesNotMatch(calendarSource, /isScreenFocused \? sections : \[\]/);
   assert.doesNotMatch(calendarSource, /isScreenFocused \? CURRENCY_FILTERS : \[\]/);
   assert.match(calendarSource, /\{CURRENCY_FILTERS\.map\(\(cur\) => \{/);
+
   // The hidden list is bounded to the first screenful; the rest joins after
   // focus as a deferred update so it can never block the reveal.
   assert.match(calendarSource, /const ECON_CALENDAR_RETAINED_EVENT_ROWS = 12/);
@@ -796,8 +831,10 @@ test('retained destinations hold their first visible rows before the reveal', ()
     calendarSource,
     /selectRenderedSections\(\s*sections,\s*fullListActive \? Number\.POSITIVE_INFINITY : ECON_CALENDAR_RETAINED_EVENT_ROWS,\s*\)/,
   );
+
   assert.match(calendarSource, /const EconomicEventRow = React\.memo\(function EconomicEventRow/);
   assert.match(calendarSource, /\}, areEventRowPropsEqual\);/);
+
   // The shortened hidden section still reports its real size.
   assert.match(calendarSource, /\{section\.totalEvents\} \{t\('events'\)\}/);
 
@@ -814,5 +851,6 @@ test('retained destinations hold their first visible rows before the reveal', ()
     1,
     'the hidden prewarm must never poll',
   );
+
   assert.match(journalPanelSource, /active: isScreenFocused,[\s\S]{0,260}prewarm: !isScreenFocused,/);
 });

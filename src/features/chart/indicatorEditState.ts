@@ -113,6 +113,7 @@ export const useIndicatorEditState = create<State>((set) => ({
     for (const p of meta.parameters) {
       values[p.key] = p.default;
     }
+
     // Each default level becomes a gray, thin, dotted line with no description.
     const levels: IndicatorLevel[] = (meta.defaultLevels ?? []).map((v) => ({
       id: nextLevelId(),
@@ -122,6 +123,7 @@ export const useIndicatorEditState = create<State>((set) => ({
       style: 'dotted',
       description: '',
     }));
+
     // Replace the whole store with the new indicator's data.
     set({
       meta,
@@ -162,6 +164,7 @@ export const useIndicatorEditState = create<State>((set) => ({
         { id, value: 0, color: '#808080', width: 1, style: 'dotted', description: '' },
       ],
     }));
+
     return id;
   },
 

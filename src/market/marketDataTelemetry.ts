@@ -41,22 +41,29 @@ export type MarketDataEventName =
 export type MarketDataTelemetryEvent = Readonly<{
   // Category name of the event.
   name: MarketDataEventName;
+
   // Wall-clock timestamp (`Date.now()`) when the event was recorded.
   recordedAt: number;
+
   // Redacted metadata payload describing the event.
   details: unknown;
 }>;
 
 // Maximum number of recent telemetry events retained in memory.
 const MAX_EVENTS = 200;
+
 // Newest-first list of retained telemetry events (bounded to `MAX_EVENTS`).
 let events: MarketDataTelemetryEvent[] = [];
+
 // Current number of open live quote WebSockets (`0` or `1`).
 let liveQuoteSocketCount = 0;
+
 // Timestamp (ms) when the current reconnect cycle started, or `null` when not reconnecting.
 let reconnectStartedAt: number | null = null;
+
 // Duration (ms) of the most recently completed reconnect cycle, or `null` if none has completed yet.
 let lastReconnectDurationMs: number | null = null;
+
 // Total number of reconnect cycles that successfully reached `socket_open`.
 let completedReconnectCount = 0;
 
@@ -79,16 +86,19 @@ export const fingerprintMarketDataHost = (urlOrHost: string): string => {
     // If `urlOrHost` is already a bare hostname rather than a full URL, trim and lowercase it.
     host = String(urlOrHost ?? '').trim().toLowerCase();
   }
+
   // Return `'missing'` when no hostname is present.
   if (!host) return 'missing';
 
   // Standard 32-bit FNV-1a offset basis (`0x811c9dc5`).
   let hash = 0x811c9dc5;
+
   // XOR each character code into `hash` and multiply by the 32-bit FNV prime (`0x01000193`).
   for (let index = 0; index < host.length; index += 1) {
     hash ^= host.charCodeAt(index);
     hash = Math.imul(hash, 0x01000193);
   }
+
   // Convert to unsigned 32-bit integer (`>>> 0`) and format as an 8-digit lowercase hex string.
   return (hash >>> 0).toString(16).padStart(8, '0');
 };
@@ -103,13 +113,16 @@ export const setLiveQuoteSocketConnected = (connected: boolean): void => {
 export const recordMarketDataEvent = (
   // Event name identifier.
   name: MarketDataEventName,
+
   // Optional diagnostic details (automatically redacted before storage).
   details: unknown = {},
 ): void => {
   const recordedAt = Date.now();
+
   // Start tracking reconnect duration when `reconnect_scheduled` fires.
   if (name === 'reconnect_scheduled' && reconnectStartedAt === null) {
     reconnectStartedAt = recordedAt;
+
   // When `socket_open` fires, mark socket connected and complete any in-progress reconnect measurement.
   } else if (name === 'socket_open') {
     setLiveQuoteSocketConnected(true);
@@ -118,6 +131,7 @@ export const recordMarketDataEvent = (
       completedReconnectCount += 1;
       reconnectStartedAt = null;
     }
+
   // When `socket_close` fires, mark the quote socket disconnected.
   } else if (name === 'socket_close') {
     setLiveQuoteSocketConnected(false);
@@ -129,6 +143,7 @@ export const recordMarketDataEvent = (
     recordedAt,
     details: redactDiagnosticValue(details),
   });
+
   // Prepend the new event and cap the list at `MAX_EVENTS` (200).
   events = [event, ...events].slice(0, MAX_EVENTS);
 };

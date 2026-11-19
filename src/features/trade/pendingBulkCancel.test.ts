@@ -9,6 +9,7 @@ const order = (ticket: number, type: PendingOrderReadModel['type'] = 'buy_limit'
   volume: '0.01', price: '1.1', priceLimit: null, sl: null, tp: null, expiry: null,
   timeDone: null, comment: null, stateVersion: '1', triggerPhase: null, timeInForce: 'GTC', ...extra,
 });
+
 const types = ['buy_limit', 'sell_limit', 'buy_stop', 'sell_stop', 'buy_stop_limit', 'sell_stop_limit'] as const;
 const rows = () => types.map((type, index) => order(index + 1, type));
 const options = (orders: readonly PendingOrderReadModel[]) => ({ namespace: 'test-account', accountLogin: '123', assertCurrent() {}, getPendingOrders: () => orders, cancel: async (_ticket: number): Promise<unknown> => undefined });
@@ -36,11 +37,13 @@ test('only reviewed tickets are deleted, exactly once, with one request in fligh
     },
     onProgress: completed => progress.push(completed),
   });
+
   current = [...current, order(999)];
   for (let i = 0; i < 3; i++) {
     assert.deepEqual(attempted, [1, 2, 3].slice(0, i + 1));
     release[i](); await new Promise(resolve => setImmediate(resolve));
   }
+
   const result = await pending;
   assert.equal(peak, 1); assert.equal(result.cancelled, 3); assert.equal(result.failed, 0);
   assert.deepEqual(progress, [1, 2, 3]); assert.ok(current.some(row => row.ticket === 999));
@@ -53,6 +56,7 @@ test('orders that fill or disappear during a batch are skipped rather than cance
     ...options(current), getPendingOrders: () => current,
     cancel: async ticket => { attempted.push(ticket); current = current.filter(row => row.ticket !== 2).map(row => row.ticket === 3 ? { ...row, status: 'filled' } : row); },
   });
+
   assert.deepEqual(attempted, [1]); assert.equal(result.cancelled, 1); assert.equal(result.skipped, 2);
 });
 
@@ -64,6 +68,7 @@ test('switching accounts or leaving the page stops unsent deletions', async () =
       assertCurrent: () => { if (!current) { const error = new Error('Changed'); error.name = name; throw error; } },
       cancel: async ticket => { attempted.push(ticket); current = false; },
     });
+
     assert.deepEqual(attempted, [1]); assert.equal(result.cancelled, 1); assert.equal(result.notAttempted, 5);
   }
 });
@@ -81,6 +86,7 @@ for (const [label, error] of [
   const result = await runBulkPendingCancellation(rows(), {
     ...options(rows()), cancel: async ticket => { attempted.push(ticket); throw error; },
   });
+
   assert.deepEqual(attempted, [1]); assert.equal(result.failed, 1); assert.equal(result.notAttempted, 5);
   assert.equal(result.stopError, error);
 });
@@ -90,6 +96,7 @@ test('a ticket-specific rejection is reported while unrelated reviewed orders co
   const result = await runBulkPendingCancellation(rows().slice(0, 3), {
     ...options(rows()), cancel: async ticket => { attempted.push(ticket); if (ticket === 2) throw createTradingApiError(409, { error: 'ORDER_STATE_CHANGED' }); },
   });
+
   assert.deepEqual(attempted, [1, 2, 3]); assert.equal(result.cancelled, 2); assert.equal(result.failed, 1);
 });
 

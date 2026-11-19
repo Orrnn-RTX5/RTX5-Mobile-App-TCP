@@ -35,9 +35,12 @@ function callback(file: ts.SourceFile, name: string) {
   const visit = (node: ts.Node) => {
     if (ts.isVariableDeclaration(node) && node.name.getText(file) === name
       && node.initializer && ts.isCallExpression(node.initializer)) result = node.initializer.arguments[0];
+
     ts.forEachChild(node, visit);
   };
+
   visit(file);
+
   return result?.getText(file);
 }
 
@@ -48,6 +51,7 @@ function evaluate(code: string, scope: Record<string, any>): any {
   runInNewContext(ts.transpileModule(`exports.value = (${code});`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
   }).outputText, { exports, ...scope });
+
   return exports.value;
 }
 
@@ -58,9 +62,12 @@ function centeringEffects(file: ts.SourceFile, scrollName: string) {
   const visit = (node: ts.Node) => {
     if (ts.isCallExpression(node) && node.expression.getText(file) === 'useEffect'
       && node.arguments[0]?.getText(file).includes(scrollName)) found.push(node.arguments[0].getText(file));
+
     ts.forEachChild(node, visit);
   };
+
   visit(file);
+
   return found;
 }
 
@@ -72,6 +79,7 @@ test('changing chart selection preserves both manually scrolled option rails aft
   // in "frames" so the test can run them by hand.
   const moves: unknown[] = [];
   const frames: Array<() => void> = [];
+
   // Fake values the chart code needs: both tab rows with a scroll function that records calls, the
   // size and place of each tab, and the visible width of each row.
   const scope: Record<string, any> = {
@@ -84,9 +92,11 @@ test('changing chart selection preserves both manually scrolled option rails aft
     chartTradeTypeTabsInlineViewportWidthRef: { current: 300 },
     requestAnimationFrame: (frame: () => void) => frames.push(frame),
   };
+
   // Load the chart's tab scroll helper if the screen still has one.
   const scroll = callback(native, 'scrollChartTradeTypeTabsToOrderType');
   if (scroll) scope.scrollChartTradeTypeTabsToOrderType = evaluate(scroll, scope);
+
   // Select each order type in turn, run every effect that may scroll, then run the queued frames.
   // No scroll call may have happened.
   for (const type of CHART_ORDER_TYPES) {
@@ -103,6 +113,7 @@ test('changing chart selection preserves both manually scrolled option rails aft
 test('ticket option taps update only selection without scrolling the rail', () => {
   let press = '';
   let hitSlop = '';
+
   // Walk the ticket screen code and find the order-type tab button. Keep the code of its press
   // handler and of its extra touch area setting.
   const visit = (node: ts.Node) => {
@@ -111,19 +122,24 @@ test('ticket option taps update only selection without scrolling the rail', () =
       if (attribute && ts.isJsxAttribute(attribute) && attribute.initializer && ts.isJsxExpression(attribute.initializer)) {
         press = attribute.initializer.expression!.getText(ticket);
       }
+
       const hit = node.attributes.properties.find((prop) => ts.isJsxAttribute(prop) && prop.name.getText(ticket) === 'hitSlop');
       if (hit && ts.isJsxAttribute(hit) && hit.initializer && ts.isJsxExpression(hit.initializer)) {
         hitSlop = hit.initializer.expression!.getText(ticket);
       }
     }
+
     ts.forEachChild(node, visit);
   };
+
   visit(ticket);
+
   // Both pieces must exist, and the extra touch area must be zero on the left and right.
   assert.ok(press);
   assert.ok(hitSlop);
   assert.equal(evaluate(hitSlop, {}).left, 0);
   assert.equal(evaluate(hitSlop, {}).right, 0);
+
   // Fake ticket state: no type is locked, the chosen type is saved in "selected", and the tab row
   // records scroll requests.
   const moves: unknown[] = [];
@@ -135,8 +151,10 @@ test('ticket option taps update only selection without scrolling the rail', () =
     orderTypeTabsViewportWidthRef: { current: 300 },
     orderTypeTabLayoutsRef: { current: Object.fromEntries(CHART_ORDER_TYPES.map((type, i) => [type, { x: i * 110, width: 100 }])) },
   };
+
   const scroll = callback(ticket, 'scrollOrderTypeTabsToSelection');
   if (scroll) scope.scrollOrderTypeTabsToSelection = evaluate(scroll, scope);
+
   // Tap each tab, then run the effects that react to the new type. The chosen type must change and
   // the row must not scroll.
   for (const type of CHART_ORDER_TYPES) {
@@ -168,17 +186,21 @@ test('instant SL/TP presentation reaches its final offset without scheduling ent
     withSpring: () => { animations.push('spring'); return -1; },
     withTiming: () => { animations.push('timing'); return -1; },
   };
+
   // Load the real function that moves the trade panel.
   const snap = callback(native, 'snapTradeSheet')!;
+
   // Instant open: the panel is at the collapsed place at once, with no animation.
   evaluate(snap, scope)('collapsed', true);
   assert.equal(scope.chartTradeSheetTranslateY.value, 400);
   assert.deepEqual(animations, []);
+
   // Instant hide: the hide is finished at once, still with no animation.
   scope.showChartTradeSheet = true;
   evaluate(snap, scope)('hidden', true);
   assert.equal(hidden, 1);
   assert.deepEqual(animations, []);
+
   // A normal (not instant) expand still uses the spring animation.
   evaluate(snap, scope)('expanded');
   assert.deepEqual(animations, ['spring'], 'existing drag/expand animation remains available');
@@ -188,23 +210,28 @@ test('instant SL/TP presentation reaches its final offset without scheduling ent
 // press delay, and its press opens the SL/TP action. This removes waiting time from the tap.
 test('the SL/TP toolbar uses first-press activation without an artificial press delay', () => {
   let opening = '';
+
   // Find the toolbar button whose press opens SL/TP, and turn its opening tag into a self-closing
   // tag so it can run on its own.
   const visit = (node: ts.Node) => {
     if (ts.isJsxOpeningElement(node) && node.getText(native).includes("routeChartWindowToolbarAction('sltp')")) {
       opening = node.getText(native).replace(/>$/, '/>');
     }
+
     ts.forEachChild(node, visit);
   };
+
   visit(native);
   assert.ok(opening);
   const routes: string[] = [];
+
   // Run the tag with a fake React that just returns the props, so the test can read them.
   const props = evaluate(opening, {
     React: { createElement: (_type: unknown, attributes: unknown) => attributes }, Pressable: 'Pressable',
     styles: {}, chartSlTpBackendLocked: false, chartDirectProtectionActive: false, showChartTradeSheet: false,
     routeChartWindowToolbarAction: (action: string) => routes.push(action),
   });
+
   // The button fires on touch down, has no delay, and pressing it asks for the SL/TP action.
   assert.equal(props.activateOnPressIn, true);
   assert.equal(props.unstable_pressDelay, 0);

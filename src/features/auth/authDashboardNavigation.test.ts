@@ -8,6 +8,7 @@ import type { StackActionType } from '@react-navigation/routers';
 import ts from 'typescript';
 
 const readSource = (file: string) => readFileSync(resolve(process.cwd(), 'src/features/auth', file), 'utf8');
+
 const entrySource = ts.transpileModule(readSource('AuthEntryScreen.tsx'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
 }).outputText;
@@ -19,6 +20,7 @@ function createNavigation(initialRouteName = '(tabs)') {
     routeParamList: {},
     routeGetIdList: {},
   };
+
   let state = stack.getInitialState(options);
   const dispatch = (action: StackActionType) => {
     const next = stack.getStateForAction(state, action, options);
@@ -27,16 +29,19 @@ function createNavigation(initialRouteName = '(tabs)') {
     if (next.stale !== false) throw new Error('Unexpected partial navigation state');
     state = next;
   };
+
   // Expo Router maps the nested Quotes href to the tabs route in the root
   // stack, with dismissTo -> POP_TO and replace -> REPLACE.
   const rootDestination = (href: string) => {
     assert.equal(href, '/(tabs)/quotes');
     return ['(tabs)', { screen: 'quotes', params: {} }] as const;
   };
+
   const router = {
     dismissTo: (href: string) => dispatch(StackActions.popTo(...rootDestination(href))),
     replace: (href: string) => dispatch(StackActions.replace(...rootDestination(href))),
   };
+
   return { router, dispatch, getState: () => state };
 }
 
@@ -63,6 +68,7 @@ function runEntry(
     '../settings/registerLaunchController': { hideRegisterLaunch: () => undefined },
     '../settings/brokerDetailLaunchController': { hideBrokerDetailLaunch: () => undefined },
   };
+
   runInNewContext(entrySource, {
     exports,
     require: (name: string) => {
@@ -70,9 +76,11 @@ function runEntry(
       return dependencies[name];
     },
   });
+
   assert.ok(exports.AuthEntryScreen);
   exports.AuthEntryScreen({ form });
   effects.forEach(effect => effect());
+
   return authEntries;
 }
 
@@ -144,8 +152,10 @@ test('every login and registration completion reuses the dashboard beneath an en
       && node.expression.expression.getText(source) === 'router'
       && node.arguments.length > 0 && ts.isStringLiteral(node.arguments[0])
       && node.arguments[0].text === '/(tabs)/quotes') dashboardCalls.push(node.getText(source));
+
     ts.forEachChild(node, visit);
   };
+
   visit(source);
   assert.equal(dashboardCalls.length, 3, 'ordinary login, rejected trade symbol, and completed registration');
   for (const call of dashboardCalls) {

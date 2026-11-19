@@ -30,12 +30,14 @@ export const CHART_SHOW_ON_CHART_ITEMS = [
     label: 'Show buy trade',
     description: 'Shows your open buy positions, with their SL / TP, on the chart.',
   },
+
   // Open sell trades.
   {
     key: 'sellTrade',
     label: 'Show sell trade',
     description: 'Shows your open sell positions, with their SL / TP, on the chart.',
   },
+
   // Stop loss and take profit lines.
   {
     key: 'slTpLevels',
@@ -92,6 +94,7 @@ export function normalizeChartShowOnChartSettings(
     value && typeof value === 'object' && !Array.isArray(value)
       ? (value as Record<string, unknown>)
       : {};
+
   // For each option, use the saved value only if it is a real true / false; otherwise use the
   // default.
   return {

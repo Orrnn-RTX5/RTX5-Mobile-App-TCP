@@ -84,6 +84,7 @@ const CONTACT_DETAILS_VISIBLE_GAP = 24;
 // Layout for the in-app Privacy Policy that opens over the Account Deletion
 // form: the form keeps filling the screen, and the policy covers all of it.
 const PRIVACY_POLICY_OVER_FORM_HOST_STYLE = { flex: 1 } as const;
+
 const PRIVACY_POLICY_OVER_FORM_STYLE = {
   position: 'absolute',
   top: 0,
@@ -112,6 +113,7 @@ export const AboutScreenInner = memo(function AboutScreenInner({ isScreenFocused
   const routeBodyReady = useRetainedRouteContentReady(
     isScreenFocused, ABOUT_BODY_PREWARM_DELAY_MS,
   );
+
   const router = useRouter();
   const pathname = usePathname();
   const isDark = useIsDarkTheme();
@@ -177,6 +179,7 @@ export const AboutScreenInner = memo(function AboutScreenInner({ isScreenFocused
           return;
         case 'user-guide':
           hideAboutDetailDestination();
+
           // Swap to the retained User Guide layer (same as the drawer item).
           if (!showSidebarDestination('user-guide', 'programmatic')) {
             router.push('/settings/user-guide');
@@ -273,6 +276,7 @@ export function DeveloperContactRequestScreen({
   const [selectedContactCategory, setSelectedContactCategory] = useState<AboutContactCategory | null>(() =>
     isAccountDeletion ? getAboutContactCategory('account-deletion') : null,
   );
+
   const [contactName, setContactName] = useState('');
   const [contactEmail, setContactEmail] = useState('');
   const [contactTitle, setContactTitle] = useState(() => (isAccountDeletion ? 'Account deletion request' : ''));
@@ -284,6 +288,7 @@ export function DeveloperContactRequestScreen({
       }),
     [accountDetails?.id, accountDetails?.server],
   );
+
   const [contactMessage, setContactMessage] = useState(() => (isAccountDeletion ? buildDeletionMessage() : ''));
   const [contactConsent, setContactConsent] = useState(false);
   const accountDeletionSeedRef = useRef(isAccountDeletion ? contactMessage : '');
@@ -327,10 +332,12 @@ export function DeveloperContactRequestScreen({
     if (!privacyPolicyOpen) {
       return undefined;
     }
+
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       setPrivacyPolicyOpen(false);
       return true;
     });
+
     return () => subscription.remove();
   }, [privacyPolicyOpen]);
 
@@ -381,6 +388,7 @@ export function DeveloperContactRequestScreen({
       onHostedBack();
       return;
     }
+
     safeRouterBack(router, '/settings/about');
   }, [hosted, onHostedBack, router]);
 
@@ -443,6 +451,7 @@ export function DeveloperContactRequestScreen({
         }
         styles={styles}
       />
+
       {/* The in-app Privacy Policy, drawn over the whole form while open. */}
       {privacyPolicyOpen ? (
         <View style={PRIVACY_POLICY_OVER_FORM_STYLE}>
@@ -599,6 +608,7 @@ function ContactDeveloperScreen({
     trimmedEmail.length > 0 && !isEmailValid
       ? t('Enter a valid email address.')
       : undefined;
+
   const canSend =
     name.trim().length > 0 &&
     isEmailValid &&
@@ -606,11 +616,13 @@ function ContactDeveloperScreen({
     title.trim().length > 0 &&
     message.trim().length > 0 &&
     consentAccepted;
+
   const resolvedScreenTitle = screenTitle ?? t('Contact Developer');
   const resolvedHeroTitle = heroTitle ?? `${appName} ${t('support')}`;
   const resolvedHeroText =
     heroText ??
     t('Send a structured request to the developer team. Include the area, title, and details so the issue can be reviewed clearly.');
+
   const resolvedDetailsPlaceholder = detailsPlaceholder ?? t('Describe your problem in detail here');
   const resolvedSendAccessibilityLabel = sendAccessibilityLabel ?? 'Send developer support request';
 
@@ -626,6 +638,7 @@ function ContactDeveloperScreen({
       0,
       viewportHeight - keyboardInsetRef.current - CONTACT_DETAILS_VISIBLE_GAP,
     );
+
     const nextY = Math.max(0, layout.y + layout.height - visibleHeight);
     contactScrollRef.current?.scrollTo({ y: nextY, animated });
   }, []);

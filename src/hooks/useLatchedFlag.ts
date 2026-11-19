@@ -28,11 +28,13 @@ import { useRef } from 'react';
 export function useLatchedFlag(value: boolean): boolean {
   // Create a persistent box (`latchedRef`) starting at the initial `value` (`true` or `false`).
   const latchedRef = useRef(value);
+
   // Whenever `value` is `true` on the current render, lock the stored value to `true`.
   if (value) {
     // Flip the ref to `true`; nothing ever sets it back to `false` while mounted.
     latchedRef.current = true;
   }
+
   // Return `true` if `value` is `true` now OR was ever `true` on any earlier render; otherwise `false`.
   return latchedRef.current;
 }

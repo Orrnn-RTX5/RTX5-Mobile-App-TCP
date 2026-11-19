@@ -69,6 +69,7 @@ export type ChartCandleGap = {
   expectedTime: number;
   toTime: number;
   missingSeconds: number;
+
   /** Whole-bar count of the gap for the active timeframe (>= 1 when the gap is at least one bar). */
   missingBars: number;
   label: string;
@@ -146,7 +147,9 @@ const isCandleAlignedToTimeframe = (
   if (!Number.isFinite(time) || time < 0) {
     return false;
   }
+
   const normalized = normalizeTimeframe(timeframe);
+
   // Daily, weekly and monthly candles: ask the calendar helper where the step starts. Time zero (1
   // January 1970) counts as aligned.
   // Calendar-aligned timeframes need real-date arithmetic via getBucketStart.
@@ -157,10 +160,13 @@ const isCandleAlignedToTimeframe = (
     if (time === 0) {
       return true;
     }
+
     return getBucketStart(time, timeframe) === time;
   }
+
   // Other timeframes: the time must divide evenly by the step length in seconds.
   const intervalSeconds = getTimeframeSeconds(normalized);
+
   return intervalSeconds > 0 && time % intervalSeconds === 0;
 };
 
@@ -187,12 +193,15 @@ export const formatCandleGapForTimeframe = (
   const safeFrom = Math.max(0, Math.floor(Number.isFinite(fromTime) ? fromTime : 0));
   const safeTo = Math.max(safeFrom, Math.floor(Number.isFinite(toTime) ? toTime : 0));
   const missingSeconds = Math.max(0, safeTo - safeFrom);
+
   // No time between them: no gap.
   if (missingSeconds === 0) {
     return { label: '0s', missingBars: 0, missingSeconds };
   }
+
   // How many bar steps fit in the gap.
   const missingBars = getBucketGapCount(safeFrom, safeTo, timeframe);
+
   // Less than one bar: show only the time, for example "30s".
   if (missingBars === 0) {
     return {
@@ -201,8 +210,10 @@ export const formatCandleGapForTimeframe = (
       missingSeconds,
     };
   }
+
   // "1 bar" or "N bars".
   const barsLabel = missingBars === 1 ? '1 bar' : `${missingBars} bars`;
+
   // Is the gap exactly a whole number of bars? Monthly bars never count as exact, because months
   // have different lengths.
   // For non-MN timeframes the bar boundary is exact, so check whether the
@@ -210,10 +221,12 @@ export const formatCandleGapForTimeframe = (
   // calendar months vary and a numeric multiple wouldn't be reliable.)
   const tfSeconds = getTimeframeSeconds(timeframe);
   const isCleanMultiple = normalizeTimeframe(timeframe) !== 'MN' && missingSeconds === missingBars * tfSeconds;
+
   // Exact: show only the bar count.
   if (isCleanMultiple) {
     return { label: barsLabel, missingBars, missingSeconds };
   }
+
   // Not exact: show the bar count and the real time, for example "3 bars (17m 0s)".
   return {
     label: `${barsLabel} (${formatCandleGapDuration(missingSeconds)})`,
@@ -239,12 +252,15 @@ export const formatCandleGapDuration = (seconds: number): string => {
   if (days > 0) {
     parts.push(`${days}d`);
   }
+
   if (hours > 0 || parts.length > 0) {
     parts.push(`${hours}h`);
   }
+
   if (minutes > 0 || parts.length > 0) {
     parts.push(`${minutes}m`);
   }
+
   parts.push(`${remainingSeconds}s`);
 
   return parts.join(' ');
@@ -268,12 +284,15 @@ export const resolveLatestCandleGap = (
     if (!Number.isFinite(candle.time)) {
       continue;
     }
+
     if (candle.time < previousTime) {
       sorted = false;
     }
+
     previousTime = candle.time;
     sortedCandles.push(candle);
   }
+
   // Sort them by time only when needed.
   if (!sorted) {
     sortedCandles.sort((left, right) => left.time - right.time);
@@ -298,6 +317,7 @@ export const resolveLatestCandleGap = (
   if (!isCandleAlignedToTimeframe(lastCandle.time, timeframe)) {
     return null;
   }
+
   if (sortedCandles.length >= 2) {
     const previousCandle = sortedCandles[sortedCandles.length - 2];
     if (!isCandleAlignedToTimeframe(previousCandle.time, timeframe)) {
@@ -312,9 +332,11 @@ export const resolveLatestCandleGap = (
 
   // The current time in seconds, if the caller gave one.
   const nowSeconds = Math.floor(Number.isFinite(options.nowSeconds) ? Number(options.nowSeconds) : 0);
+
   // Check the gap from the last candle up to now.
   if (nowSeconds > 0) {
     const expectedTime = getExpectedNextCandleTime(lastCandle.time, timeframe);
+
     // The next candle should already exist. Report it when at least one whole bar is missing.
     if (nowSeconds > expectedTime) {
       const gap = formatCandleGapForTimeframe(expectedTime, nowSeconds, timeframe);
@@ -337,10 +359,12 @@ export const resolveLatestCandleGap = (
     const current = sortedCandles[index];
     const next = sortedCandles[index + 1];
     const expectedTime = getExpectedNextCandleTime(current.time, timeframe);
+
     // The next candle came on time: no gap here.
     if (next.time <= expectedTime) {
       continue;
     }
+
     // Report the first gap of at least one whole bar.
     const gap = formatCandleGapForTimeframe(expectedTime, next.time, timeframe);
     if (gap.missingBars >= 1) {

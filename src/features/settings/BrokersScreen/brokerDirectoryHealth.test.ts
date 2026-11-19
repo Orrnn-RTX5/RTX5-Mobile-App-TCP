@@ -21,10 +21,12 @@ test('directory badge maps the v3 verdict: healthy, degraded, down', () => {
     state: 'healthy',
     label: 'Market data available',
   });
+
   assert.deepEqual(classifyBrokerDirectoryHealth({ ...orrnnLive, symbols_fresh: 0 }, 1_000), {
     state: 'delayed',
     label: 'Prices delayed',
   });
+
   assert.deepEqual(classifyBrokerDirectoryHealth({ symbols_fresh: 0, providers: [] }, 1_000), {
     state: 'provider_down',
     label: 'Provider unavailable',
@@ -57,6 +59,7 @@ test('directory badge observations refresh and expire on a bounded cadence', () 
     BROKER_DIRECTORY_HEALTH_RESULT_MAX_AGE_MS >
       BROKER_DIRECTORY_HEALTH_REFRESH_INTERVAL_MS,
   );
+
   assert.ok(
     BROKER_DIRECTORY_HEALTH_RESULT_MAX_AGE_MS <=
       BROKER_DIRECTORY_HEALTH_REFRESH_INTERVAL_MS * 2,

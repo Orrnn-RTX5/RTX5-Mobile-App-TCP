@@ -6,6 +6,7 @@ export function inspectBugReportFile(bytes: Uint8Array): string | undefined {
   if (at(0, [82, 73, 70, 70]) && at(8, [87, 69, 66, 80]) && bytes.length >= 16) return 'image/webp';
   const ascii = Array.from(bytes.subarray(0, 48), (byte) => String.fromCharCode(byte)).join('');
   if (ascii.slice(4, 8) === 'ftyp' && /heic|heix|hevc|hevx|mif1|msf1/.test(ascii.slice(8))) return 'image/heic';
+
   return undefined;
 }
 
@@ -23,7 +24,9 @@ export function isPlainTextBytes(bytes: Uint8Array): boolean {
     for (let n = 1; n <= count; n++) if (bytes[i + n] < 128 || bytes[i + n] > 191) return false;
     i += count;
   }
+
   const prefix = Array.from(bytes.subarray(0, 512), (byte) => String.fromCharCode(byte)).join('').trimStart();
+
   // ASCII formats such as SVG/PDF are not accepted as disguised text logs.
   return !/^%PDF|^<(?:\?xml|!doctype|svg|html)/i.test(prefix);
 }
@@ -37,6 +40,7 @@ export function scrubBugReportLog(text: string, knownSecrets: readonly string[] 
     /password|passwd|\bpwd\b|\btoken\b|access[_ -]?token|refresh[_ -]?token|authorization|\bcookies?\b|api[_ -]?key|license[_ -]?key|secret|secure.?stor|async.?stor|local.?stor|session.?stor|credential/i.test(line)
       ? '[REDACTED SENSITIVE LINE]' : line,
   ).join('\n');
+
   return clean
     .replace(/\bBearer\s+[^\s,;]+/gi, '[REDACTED]')
     .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, '[REDACTED]')

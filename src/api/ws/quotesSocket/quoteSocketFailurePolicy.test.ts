@@ -40,6 +40,7 @@ test('former auth close codes are ordinary retryable transport closes on /ws/fee
   for (const code of [1000, 1006, 1008, 1011, 4001, 4401, 4403]) {
     // The socket had opened: still a network close.
     assert.equal(classifyQuoteSocketClose({ code, reason: '', didOpen: true }), 'transport');
+
     // The socket never opened: still a network close.
     assert.equal(classifyQuoteSocketClose({ code, reason: '', didOpen: false }), 'transport');
   }
@@ -65,14 +66,18 @@ test('silence marks prices stale after 8 s and asks for a market check only afte
   // The two limits have the agreed values.
   assert.equal(QUOTE_WS_SILENT_STALE_MS, 8_000);
   assert.equal(QUOTE_WS_SILENT_RECONNECT_MS, 60_000);
+
   // No silence, and exactly 8 s: nothing to do.
   assert.equal(decideQuoteSocketSilenceAction(0), 'none');
   assert.equal(decideQuoteSocketSilenceAction(8_000), 'none');
+
   // Just over 8 s, and just under 60 s: grey the prices only.
   assert.equal(decideQuoteSocketSilenceAction(8_001), 'mark_stale');
   assert.equal(decideQuoteSocketSilenceAction(59_999), 'mark_stale');
+
   // Exactly 60 s: check the market.
   assert.equal(decideQuoteSocketSilenceAction(60_000), 'check_market_then_reconnect');
+
   // A broken number: nothing to do.
   assert.equal(decideQuoteSocketSilenceAction(Number.NaN), 'none');
 });
@@ -85,16 +90,21 @@ test('silence reconnect needs the market open; unknown status counts as open', (
     { symbol: 'EURUSD', status: 'open' as const, quote_open: true, trade_open: true },
     { symbol: 'EURJPY', status: 'closed' as const, quote_open: false, trade_open: false },
   ];
+
   // Only the open symbol: open.
   assert.equal(isMarketOpenForSymbols(rows, ['EURUSD']), true);
+
   // Only the closed symbol: closed.
   assert.equal(isMarketOpenForSymbols(rows, ['EURJPY']), false);
+
   // One closed and one open: open (one open symbol is enough).
   assert.equal(isMarketOpenForSymbols(rows, ['EURJPY', 'EURUSD']), true);
+
   // Unknown: request failed, empty list, or no row for the subscribed symbol.
   assert.equal(isMarketOpenForSymbols(null, ['EURUSD']), true);
   assert.equal(isMarketOpenForSymbols([], ['EURUSD']), true);
   assert.equal(isMarketOpenForSymbols(rows, ['BTCUSD']), true);
+
   // A row that says neither open nor closed also counts as open.
   assert.equal(
     isMarketOpenForSymbols([{ symbol: 'XAUUSD', status: 'unknown' }], ['XAUUSD']),

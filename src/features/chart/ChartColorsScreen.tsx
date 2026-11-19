@@ -23,6 +23,7 @@
 
 // A button that reacts quickly to touches, used here under the usual name for a button.
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
+
 /**
  * Chart Feature UI: ChartColorsScreen
  * 
@@ -90,6 +91,7 @@ export function ChartColorsScreen() {
   const isDark = useIsDarkTheme();
   const insets = useSafeAreaInsets();
   const chartColors = useUserPreferences((s) => s.chartColors);
+
   // The router, loaded on demand. It is not used further in this page.
   const router = require('expo-router').useRouter();
   
@@ -100,9 +102,11 @@ export function ChartColorsScreen() {
   // useState = a value the screen remembers; changing it redraws the screen. Here: which colour is
   // being edited. While it is set, the colour panel is open.
   const [activeKey, setActiveKey] = useState<keyof ChartColorsConfig | null>(null);
+
   // The chosen colour scheme (a ready-made one, or "custom") and the function that saves a colour.
   const chartColorScheme = useUserPreferences((s) => s.chartColorScheme);
   const setChartColor = useUserPreferences((s) => s.setChartColor);
+
   // The colours as the chart really shows them now. Ready-made schemes adjust some colours to dark
   // or light mode, so the saved values alone are not enough.
   const resolvedChartColors = useMemo(
@@ -125,6 +129,7 @@ export function ChartColorsScreen() {
   const handleSelectColor = (color: string) => {
     // No row is being edited (should not happen while the panel is open).
     if (!activeKey) return;
+
     // Leaving a ready-made scheme: first save every other colour as it looks now.
     // Entering Custom from a preset scheme: freeze the theme-resolved palette
     // first so the other structural colors keep looking exactly as rendered
@@ -137,6 +142,7 @@ export function ChartColorsScreen() {
         }
       });
     }
+
     // Save the chosen colour (this also switches the scheme to "custom") and close the panel.
     setChartColor(activeKey, color);
     setActiveKey(null);
@@ -156,6 +162,7 @@ export function ChartColorsScreen() {
             <View style={styles.sectionHeaderRow}>
               <Text style={styles.sectionHeader}>{t(section.title)}</Text>
             </View>
+
             {/* Rounded card holding the rows of the group. */}
             <View style={[styles.sectionCard, styles.cardShadow]}>
               {section.items.map((item, idx) => (
@@ -184,6 +191,7 @@ export function ChartColorsScreen() {
                       <Ionicons name="chevron-forward" size={16} color={T.textMuted} style={{ marginLeft: 6 }} />
                     </View>
                   </Pressable>
+
                   {/* Thin line between rows (not after the last one). */}
                   {idx < section.items.length - 1 && <View style={styles.separator} />}
                 </View>
@@ -191,6 +199,7 @@ export function ChartColorsScreen() {
             </View>
           </View>
         ))}
+
         {/* Empty space at the end of the list. */}
         <View style={{ height: 60 }} />
       </ScrollView>
@@ -204,6 +213,7 @@ export function ChartColorsScreen() {
         visible={!!activeKey}
         animationType="none"
         {...OVERLAY_MODAL_PROPS}
+
         // See ChartPropertiesScreen: the first translucent-nav modal of an
         // Android process lays out under the opaque nav bar. Non-translucent
         // keeps every open at identical geometry.
@@ -219,6 +229,7 @@ export function ChartColorsScreen() {
           <Pressable style={{ backgroundColor: isDark ? '#1E1E1E' : '#FFFFFF', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: Platform.OS === 'ios' ? Math.max(48, 24 + insets.bottom) : 48 }} onPress={(e) => e.stopPropagation()}>
             {/* Panel title "Select Color". */}
             <Text style={{ fontSize: 16, fontWeight: '600', color: isDark ? '#FFFFFF' : '#000000', marginBottom: 16, textAlign: 'center' }}>{t('Select Color')}</Text>
+
             {/* The colour circles, wrapped over several rows. */}
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12, justifyContent: 'center' }}>
               {PRESET_COLORS.map(c => (
@@ -257,12 +268,15 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       backgroundColor: T.bg,
       paddingHorizontal: 0,
     },
+
     scrollView: {
       flex: 1,
     },
+
     scrollContent: {
       paddingBottom: 48,
     },
+
     // Group title row and its small grey upper-case text.
     sectionHeaderRow: {
       flexDirection: 'row',
@@ -271,6 +285,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       paddingBottom: 10,
       gap: 8,
     },
+
     sectionHeader: {
       fontSize: 12,
       fontWeight: '700',
@@ -278,6 +293,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       letterSpacing: 1.2,
       textTransform: 'uppercase',
     },
+
     // The rounded card around a group's rows.
     sectionCard: {
       backgroundColor: isDark ? 'rgba(30, 41, 59, 0.4)' : '#FFFFFF',
@@ -287,6 +303,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderWidth: 1,
       borderColor: isDark ? 'rgba(255,255,255,0.05)' : '#E2E8F0',
     },
+
     // Soft shadow under the card, written per platform (iPhone, Android, web).
     cardShadow: {
       ...Platform.select({
@@ -304,6 +321,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
         }
       })
     },
+
     // One row: label on the left, code and square on the right.
     colorRow: {
       flexDirection: 'row',
@@ -313,10 +331,12 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       paddingHorizontal: 16,
       minHeight: 56,
     },
+
     rowLeft: {
       flexDirection: 'row',
       alignItems: 'center',
     },
+
     // Row label text.
     rowLabel: {
       fontSize: 16,
@@ -324,18 +344,21 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       color: isDark ? '#F8FAFC' : '#0F172A',
       letterSpacing: 0.3,
     },
+
     // Right side of a row, and the grey colour code text.
     rowRight: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 8,
     },
+
     hexText: {
       fontSize: 12,
       fontWeight: '600',
       color: isDark ? 'rgba(255,255,255,0.3)' : '#94A3B8',
       fontVariant: ['tabular-nums'],
     },
+
     // The colour square: a rounded frame, the colour filling it, and a light shine on top.
     colorSwatchWrap: {
       width: 32,
@@ -346,9 +369,11 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.06)',
       position: 'relative',
     },
+
     colorSwatch: {
       ...StyleSheet.absoluteFillObject,
     },
+
     colorSwatchHighlight: {
       ...StyleSheet.absoluteFillObject,
       backgroundColor: 'rgba(255,255,255,0.1)',
@@ -356,6 +381,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderTopColor: 'rgba(255,255,255,0.3)',
       borderRadius: 8,
     },
+
     // Thin line between rows, starting a bit in from the left.
     separator: {
       height: 1,

@@ -68,11 +68,13 @@
 // The shape of the account numbers in the live account store. Only the type
 // is imported, no code.
 import type { LiveAccountData } from '../../state/liveAccountState';
+
 // The types of the active session snapshot and of the session identity.
 import type {
   ActiveBrokerSessionCapture,
   ActiveBrokerSessionIdentity,
 } from '../../state/activeBrokerSession';
+
 // Two shared tools: one turns a server value into a number (it also accepts
 // text like "1,250.5"), the other finds how many decimals the money has.
 import { readBackendNumber, resolveAccountCurrencyDigits } from '../../utils/accountCurrency';
@@ -85,6 +87,7 @@ import { readBackendNumber, resolveAccountCurrencyDigits } from '../../utils/acc
 export type AccountWsSession = {
   // The trading account number as text. It is used in the channel names.
   login: string;
+
   // The broker, account and session epoch. Used to drop late messages that
   // belong to an older login or to another account.
   identity: ActiveBrokerSessionIdentity;
@@ -108,6 +111,7 @@ function pickFiniteNumber(...values: unknown[]): number | undefined {
   for (const value of values) {
     // Try to turn it into a number.
     const parsed = toFiniteNumber(value);
+
     // It worked: this is the answer, the later values are not needed.
     if (parsed !== undefined) {
       return parsed;
@@ -141,8 +145,10 @@ function extractMetricsFromRecord(source: Record<string, unknown>): Partial<Live
     source.account_number,
     source.accountNumber,
   );
+
   // The balance (money without open trades).
   const balance = pickFiniteNumber(source.balance_amount, source.balance, source.Balance);
+
   // The credit or bonus money that the broker added to the account.
   const credit = pickFiniteNumber(
     source.credit_amount,
@@ -150,8 +156,10 @@ function extractMetricsFromRecord(source: Record<string, unknown>): Partial<Live
     source.credit_bonus,
     source.bonus,
   );
+
   // The equity (balance plus the result of open trades).
   const equity = pickFiniteNumber(source.equity_amount, source.equity, source.Equity);
+
   // Account snapshots use several aliases across the REST and realtime
   // gateways. Prefer the explicit "used" fields before the legacy `margin`
   // field so a placeholder `margin: 0` cannot hide a populated used-margin
@@ -165,6 +173,7 @@ function extractMetricsFromRecord(source: Record<string, unknown>): Partial<Live
     source.usedMargin,
     source.margin,
   );
+
   // The free margin (money still available for new trades).
   const marginFree = pickFiniteNumber(
     source.free_margin_amount,
@@ -174,8 +183,10 @@ function extractMetricsFromRecord(source: Record<string, unknown>): Partial<Live
     source.margin_available,
     source.marginAvailable,
   );
+
   // The margin level in percent.
   const marginLevel = pickFiniteNumber(source.margin_level, source.marginLevel);
+
   // The floating profit or loss of all open trades. This has the longest
   // list of names because every server calls it something different.
   const floating = pickFiniteNumber(
@@ -208,6 +219,7 @@ function extractMetricsFromRecord(source: Record<string, unknown>): Partial<Live
     // Remove spaces and use capital letters, so every screen shows it the same.
     metrics.currency = source.currency.trim().toUpperCase();
   }
+
   // The number of decimals of the currency, when the server sends it.
   if (source.currency_digits !== undefined || source.currencyDigits !== undefined) {
     // Check the value with the shared tool. It refuses strange values.
@@ -215,50 +227,63 @@ function extractMetricsFromRecord(source: Record<string, unknown>): Partial<Live
       source,
       source.currency_digits ?? source.currencyDigits,
     );
+
     // Store it only when the value was accepted.
     if (digits !== null) {
       metrics.currency_digits = digits;
     }
   }
+
   // The leverage of the account (for example 100 for 1:100).
   const leverage = pickFiniteNumber(source.leverage);
+
   // Zero or a negative leverage makes no sense, so it is ignored.
   if (leverage !== undefined && leverage > 0) {
     metrics.leverage = leverage;
   }
+
   // The publication token: a stamp the server puts on each set of account
   // numbers. The store uses it to refuse numbers older than the ones it has.
   const rawToken = source.publication_token ?? source.publicationToken;
+
   // Keep it only when it is non-empty text, without outer spaces.
   if (typeof rawToken === 'string' && rawToken.trim()) {
     metrics.publication_token = rawToken.trim();
   }
+
   // The server may say the numbers are valid or not.
   if (typeof source.valid === 'boolean') {
     metrics.valid = source.valid;
   }
+
   // The server may say the numbers are old (stale).
   if (typeof source.stale === 'boolean') {
     metrics.stale = source.stale;
   }
+
   // A status word from the server, only when it is non-empty text.
   if (typeof source.status === 'string' && source.status.trim()) {
     metrics.status = source.status.trim();
   }
+
   // The time the server calculated these numbers.
   if (source.calculated_at !== undefined || source.calculatedAt !== undefined) {
     metrics.calculated_at = (source.calculated_at ?? source.calculatedAt) as string | number;
   }
+
   // The time these numbers are valid for ("as of").
   if (source.as_of !== undefined || source.asOf !== undefined) {
     metrics.as_of = (source.as_of ?? source.asOf) as string | number;
   }
+
   // The time of the source data that the numbers were built from.
   if (source.source_as_of !== undefined || source.sourceAsOf !== undefined) {
     metrics.source_as_of = (source.source_as_of ?? source.sourceAsOf) as string | number;
   }
+
   // The broker that sent the numbers.
   const rawBrokerId = source.broker_id ?? source.brokerId;
+
   // Keep it only when it exists and is not empty text after trimming.
   if (rawBrokerId !== undefined && rawBrokerId !== null && String(rawBrokerId).trim()) {
     metrics.broker_id = String(rawBrokerId).trim();
@@ -292,8 +317,10 @@ function extractNestedLiveAccountMetrics(
 
   // Remember that this object is now being read.
   seen.add(data);
+
   // Treat the value as an object with named fields.
   const source = data as Record<string, unknown>;
+
   // Read the numbers written directly on this object.
   const directMetrics = extractMetricsFromRecord(source);
 
@@ -301,8 +328,10 @@ function extractNestedLiveAccountMetrics(
   for (const key of ['data', 'account', 'snapshot', 'metrics', 'payload']) {
     // The value inside this wrapper field (may be missing).
     const nested = source[key];
+
     // Read the numbers inside it, going deeper again if needed.
     const nestedMetrics = extractNestedLiveAccountMetrics(nested, seen);
+
     // The first wrapper that holds numbers gives the answer.
     if (nestedMetrics) {
       // Join both: the inner numbers win when the same field is in both
@@ -334,8 +363,10 @@ export function resolveAccountWsSession(
   ) {
     return null;
   }
+
   // The account number as clean text (a missing value becomes empty text).
   const login = String(capture.session.accountLogin ?? '').trim();
+
   // Without an account number we cannot name the channels: refuse.
   if (!login) {
     return null;
@@ -345,12 +376,15 @@ export function resolveAccountWsSession(
   return {
     // The account number used in the channel names.
     login,
+
     // The identity used later to drop messages from an older session.
     identity: {
       // Which broker.
       brokerId: capture.session.brokerId,
+
       // Which account (the same clean text as above).
       accountLogin: login,
+
       // Which login session.
       sessionEpoch: capture.session.sessionEpoch,
     },

@@ -29,6 +29,7 @@ import { readBootstrapSnapshot } from './bootstrapSnapshotRetry';
 
 // Helper: builds a mock `SnapshotResponse` with `ok`, `status`, and optional `retryAfter`.
 const response = (status: number, retryAfter?: string) => ({ ok: status >= 200 && status < 300, status, retryAfter });
+
 // Helper: creates a manually resolvable promise for concurrency assertions.
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -43,10 +44,12 @@ test('a transient failure of each required startup snapshot gets one independent
     let reads = 0;
     const result = await readBootstrapSnapshot({
       endpoint, isCurrent: () => true,
+
       // Return HTTP 503 on the first attempt and HTTP 200 on the second attempt.
       read: async () => response(++reads === 1 ? 503 : 200),
       wait: async delay => { delays.push(delay); },
     });
+
     // Verify the retry succeeded after 2 reads and a single 500 ms wait.
     assert.equal(result?.ok, true);
     assert.equal(reads, 2);
@@ -62,6 +65,7 @@ test('a second failure ends recovery and leaves the failed snapshot unavailable'
     read: async () => { reads += 1; return response(503); },
     wait: async () => {},
   });
+
   assert.equal(result?.ok, false);
   assert.equal(reads, 2);
 });
@@ -75,6 +79,7 @@ test('successful, unauthorized, forbidden and permanent failures never retry', a
       read: async () => { reads += 1; return response(status); },
       wait: async () => { assert.fail('must not delay'); },
     });
+
     assert.equal(reads, 1, `HTTP ${status}`);
   }
 });
@@ -88,6 +93,7 @@ test('ancillary snapshots and authentication mutations have no bootstrap retry',
       read: async () => { reads += 1; return response(503); },
       wait: async () => { assert.fail('must not retry'); },
     });
+
     assert.equal(reads, 1);
   }
 });
@@ -100,6 +106,7 @@ test('identified network errors, request timeouts and HTTP 408 recover once', as
     Object.assign(new Error('Request timed out after 7000ms'), { name: 'AbortError' }),
     Object.assign(new Error('Failed to fetch the instrument catalog'), { status: 503 }),
   ];
+
   for (const error of errors) {
     let reads = 0;
     const result = await readBootstrapSnapshot({
@@ -107,9 +114,11 @@ test('identified network errors, request timeouts and HTTP 408 recover once', as
       read: async () => { if (++reads === 1) throw error; return response(200); },
       wait: async () => {},
     });
+
     assert.equal(result?.ok, true);
     assert.equal(reads, 2);
   }
+
   // Verify HTTP 408 Request Timeout response also retries once and succeeds.
   let reads = 0;
   assert.equal((await readBootstrapSnapshot({
@@ -133,6 +142,7 @@ test('stale sessions, caller cancellation and invalid response parsing are not r
       read: async () => { reads += 1; throw error; },
       wait: async () => { assert.fail('must not retry'); },
     }), caught => caught === error);
+
     assert.equal(reads, 1);
   }
 });
@@ -140,6 +150,7 @@ test('stale sessions, caller cancellation and invalid response parsing are not r
 // TEST 7: HTTP 429 retries only when `Retry-After` parses to `[0, 5000]` ms and waits the exact requested duration.
 test('429 only retries with a valid bounded Retry-After and never earlier than requested', async () => {
   const now = Date.parse('2026-10-06T00:00:00Z');
+
   // Both `'2'` (delta-seconds) and an HTTP-date 2 seconds in the future produce a `2000` ms retry delay.
   for (const retryAfter of ['2', 'Tue, 06 Oct 2026 00:00:02 GMT']) {
     const delays: number[] = [];
@@ -149,9 +160,11 @@ test('429 only retries with a valid bounded Retry-After and never earlier than r
       read: async () => response(++reads === 1 ? 429 : 200, retryAfter),
       wait: async delay => { delays.push(delay); },
     });
+
     assert.equal(result?.ok, true);
     assert.deepEqual(delays, [2000]);
   }
+
   // Missing, blank, non-numeric, `> 5000` ms (`'60'`), or negative (`'-1'`) `Retry-After` values do not retry.
   for (const retryAfter of [undefined, '', 'invalid', '60', '-1']) {
     let reads = 0;
@@ -160,6 +173,7 @@ test('429 only retries with a valid bounded Retry-After and never earlier than r
       read: async () => { reads += 1; return response(429, retryAfter); },
       wait: async () => { assert.fail('must not retry'); },
     });
+
     assert.equal(reads, 1);
   }
 });
@@ -171,11 +185,14 @@ test('logout or account/credential change during retry delay cancels further req
   const result = await readBootstrapSnapshot({
     endpoint: '/auth/me', isCurrent: () => current,
     read: async () => { reads += 1; return response(503); },
+
     // Simulate a logout/session switch occurring during the 500 ms wait.
     wait: async () => { current = false; },
   });
+
   assert.equal(result, null);
   assert.equal(reads, 1);
+
   // Verify that when `isCurrent()` is already `false`, `read` is never invoked.
   await readBootstrapSnapshot({
     endpoint: '/auth/me', isCurrent: () => false,
@@ -197,6 +214,7 @@ test('a recovered core snapshot becomes ready while ancillary work remains pendi
     }),
     readBootstrapSnapshot({ endpoint: '/instruments', read: async () => response(200), isCurrent: () => true }),
   ]);
+
   assert.equal(snapshots.every(snapshot => snapshot?.ok), true);
   assert.equal(ancillaryReady, false);
   ancillary.resolve();

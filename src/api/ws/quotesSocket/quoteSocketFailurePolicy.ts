@@ -69,6 +69,7 @@
 // The shape of one row in the market status list from the server.
 // "import type" brings in only the type; no code is loaded at run time.
 import type { MarketStatusDTO } from '../../marketStatus';
+
 // Two helpers that clean a symbol name (upper case, no spaces, no slashes),
 // so the same symbol written in two ways still gives the same text.
 import { normalizeQuoteSymbolKey, normalizeSymbol } from '../../../domain/symbols';
@@ -85,8 +86,10 @@ export type QuoteSocketFailureCategory = 'transport';
 export type QuoteSocketCloseDetails = Readonly<{
   // The close code number, when the socket gave one.
   code?: number;
+
   // The close reason text. It can be empty or missing.
   reason?: string | null;
+
   // True when the socket had opened before it closed.
   // False when it failed during the very first connect.
   didOpen: boolean;
@@ -96,6 +99,7 @@ export type QuoteSocketCloseDetails = Readonly<{
 // shown as stale (grey), but the socket stays open.
 /** After this much silence prices are shown stale; the socket stays open. */
 export const QUOTE_WS_SILENT_STALE_MS = 8_000;
+
 // Silence limit 2: 60 seconds without any message. After that we check the
 // market, and we reconnect only when the market is open.
 /** Silence needed (with the market open) before a silence reconnect. */
@@ -115,6 +119,7 @@ export const QUOTE_WS_SILENT_RECONNECT_MS = 60_000;
 export const classifyQuoteSocketClose = (
   // The facts about the close (not used today, see above).
   _details: QuoteSocketCloseDetails,
+
   // The answer is always the word transport: retry with backoff.
 ): QuoteSocketFailureCategory => 'transport';
 
@@ -138,6 +143,7 @@ export const decideQuoteSocketSilenceAction = (silentForMs: number): QuoteSocket
     // Tell the watchdog to do nothing.
     return 'none';
   }
+
   // The silence is longer than 8 seconds. At 60 seconds or more, ask for the
   // market check (and maybe a reconnect). Below that, only grey the prices.
   return silentForMs >= QUOTE_WS_SILENT_RECONNECT_MS ? 'check_market_then_reconnect' : 'mark_stale';
@@ -168,26 +174,32 @@ export const isMarketOpenForSymbols = (
   // The status rows. Only four fields of each row are needed here. It is null
   // or undefined when the status request failed.
   statuses: readonly Pick<MarketStatusDTO, 'symbol' | 'status' | 'quote_open' | 'trade_open'>[] | null | undefined,
+
   // The symbols the socket is subscribed to right now.
   symbols: Iterable<string>,
 ): boolean => {
   // No status at all: we cannot know, so we answer "open". A reconnect that
   // was not needed costs little; a missed one could leave prices frozen.
   if (!statuses || statuses.length === 0) return true;
+
   // One set with every cleaned spelling of every subscribed symbol.
   const wanted = new Set(Array.from(symbols).flatMap(symbolKeys));
+
   // Keep only the status rows that belong to one of our symbols.
   const matched = statuses.filter((row) => symbolKeys(row.symbol).some((key) => wanted.has(key)));
+
   // No row for any of our symbols: unknown again, so we answer "open".
   if (matched.length === 0) return true;
 
   // Remembers if we saw at least one row that clearly says "closed".
   let sawClosed = false;
+
   // Look at each matching row, one after the other.
   for (const row of matched) {
     // Any clear sign of "open" (prices open, trading open, or status open)
     // for ANY one symbol is enough: the market is open, reconnect is allowed.
     if (row.quote_open === true || row.trade_open === true || row.status === 'open') return true;
+
     // A clear sign of "closed" for this symbol: remember it, keep looking.
     if (row.quote_open === false || row.trade_open === false || row.status === 'closed') {
       // Note that we saw a closed symbol.
@@ -198,6 +210,7 @@ export const isMarketOpenForSymbols = (
       return true;
     }
   }
+
   // We only get here when every matching row clearly said "closed". Then the
   // answer is false: the market is closed and the silence is expected.
   return !sawClosed;

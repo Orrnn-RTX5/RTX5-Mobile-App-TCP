@@ -22,8 +22,10 @@ import {
 } from '../../../state/activeBrokerSession';
 
 const STORAGE_KEY_PREFIX = CANDLE_SESSION_CACHE_STORAGE_PREFIX;
+
 /** Schema version. Bump this if `PersistedCandleCacheEntry` structure changes. */
 const STORAGE_VERSION = 4;
+
 /** Minimum delay between writing to device storage to prevent IO thrashing. */
 const PERSIST_THROTTLE_MS = 5000;
 
@@ -31,6 +33,7 @@ const PERSIST_THROTTLE_MS = 5000;
 type PersistedCandleCacheEntry = {
   symbol: string;
   timeframe: string;
+
   /** Unix timestamp of when this entry was last saved. */
   updatedAt: number;
   candles: Candle[];
@@ -40,6 +43,7 @@ type PersistedCandleCacheEntry = {
 type PersistedCandleCacheState = {
   version: typeof STORAGE_VERSION;
   cacheNamespace: string;
+
   /** Map of normalized string keys (e.g. "EURUSD.M1") to their cache entries. */
   entries: Record<string, PersistedCandleCacheEntry>;
 };
@@ -92,6 +96,7 @@ const trimEntries = (entries: Record<string, PersistedCandleCacheEntry>) => {
   const ordered = Object.entries(entries).sort(
     (left, right) => right[1].updatedAt - left[1].updatedAt,
   );
+
   return Object.fromEntries(ordered.slice(0, MAX_PERSISTED_CANDLE_CACHE_ENTRIES));
 };
 
@@ -128,6 +133,7 @@ const parseStorage = (
       if (!timeframe) {
         continue;
       }
+
       const candles = sanitizeCandles(entry.candles, timeframe);
       if (!isTrustworthyCandleBootstrapSeed(candles, timeframe)) {
         continue;
@@ -169,6 +175,7 @@ const clearPersistedCandleCacheRuntime = (): void => {
   for (const timer of writeTimers.values()) {
     clearTimeout(timer);
   }
+
   writeTimers.clear();
   pendingWrites.clear();
   lastWriteAt.clear();
@@ -178,6 +185,7 @@ const clearPersistedCandleCacheRuntime = (): void => {
   storageReadPromise = null;
   diskWriter?.cancel();
   diskWriter = null;
+
   // Keep existing I/O ordered even when a new session binds during a write.
   boundCacheNamespace = null;
 };
@@ -186,6 +194,7 @@ const bindPersistedCandleCacheNamespace = (cacheNamespace: string): void => {
   if (boundCacheNamespace === cacheNamespace) {
     return;
   }
+
   clearPersistedCandleCacheRuntime();
   boundCacheNamespace = cacheNamespace;
 };
@@ -209,6 +218,7 @@ const captureCandleCacheScope = (
   }
 
   bindPersistedCandleCacheNamespace(capture.session.cacheNamespace);
+
   return Object.freeze({
     cacheNamespace: capture.session.cacheNamespace,
     identity: expectedProvenance?.identity ?? getActiveBrokerSessionIdentity(capture.session),
@@ -218,6 +228,7 @@ const captureCandleCacheScope = (
 
 const isCandleCacheScopeCurrent = (scope: CandleCacheScope): boolean => {
   const capture = captureActiveBrokerSession();
+
   return (
     scope.resetGeneration === candleCacheResetGeneration &&
     boundCacheNamespace === scope.cacheNamespace &&
@@ -248,6 +259,7 @@ const readStorage = async (
         if (isCandleCacheScopeCurrent(scope)) {
           storageSnapshot = state;
         }
+
         return state;
       });
   }
@@ -289,18 +301,22 @@ const flushPersistedEntry = (key: string, scheduledScope: CandleCacheScope) => {
         const nextState: PersistedCandleCacheState = {
           version: STORAGE_VERSION, cacheNamespace: scope.cacheNamespace, entries: trimEntries(entries),
         };
+
         await AsyncStorage.setItem(getPersistedCandleStorageKey(scope.cacheNamespace), JSON.stringify(nextState));
         if (isCandleCacheScopeCurrent(scope)) storageSnapshot = nextState;
       });
+
       storageWriteQueue = operation.catch(() => undefined);
       return operation;
     }, (error, batch) => {
       for (const [entryKey, item] of batch) {
         if (isCandleCacheScopeCurrent(item.scope)) lastScheduledSignature.delete(entryKey);
       }
+
       console.error('[persistedCandleCache] Failed to write candle cache', error);
     });
   }
+
   diskWriter.enqueue(key, pendingWrite);
 };
 
@@ -320,6 +336,7 @@ const schedulePersistedEntry = (key: string, scope: CandleCacheScope) => {
     writeTimers.delete(key);
     flushPersistedEntry(key, scope);
   }, delay);
+
   writeTimers.set(key, timer);
 };
 
@@ -374,6 +391,7 @@ export const persistCanonicalCandleCache = (
       candles: safeCandles,
     },
   });
+
   schedulePersistedEntry(normalized.key, scope);
 };
 
@@ -427,6 +445,7 @@ export const hydratePersistedCandleCache = async (
         normalized.timeframe,
         safeCandles,
       );
+
       return safeCandles;
     })
     .catch((error) => {
@@ -440,6 +459,7 @@ export const hydratePersistedCandleCache = async (
     });
 
   hydrationPromises.set(normalized.key, hydration);
+
   return hydration;
 };
 

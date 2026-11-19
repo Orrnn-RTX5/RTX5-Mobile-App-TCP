@@ -37,6 +37,7 @@ function mountOpenHandler(platform: 'ios' | 'android') {
     registerSidebarOpenHandler,
     scheduleAfterSidebarOpenVisual,
   });
+
   return {
     get interactive() { return interactive; },
     get sidebarOpen() { return sidebarOpen; },
@@ -86,10 +87,12 @@ test('iOS hamburger and drawer navigation wait for a completed tap; Android reta
     'src/features/settings/JournalScreen/JournalScreen.tsx',
     'src/features/settings/EconomicCalendarScreen/EconomicCalendarScreen.tsx',
   ];
+
   for (const path of headers) {
     const header = readFileSync(path, 'utf8');
     assert.match(header, /onPress=\{handleOpen(?:Sidebar|Menu)\}\s+activateOnTouchStart=\{Platform.OS !== 'ios'\}/, path);
   }
+
   // Evaluate the real drawer row, rather than just assert its attribute text.
   const rowStart = source.indexOf('const SidebarMenuRow = memo(');
   const rowEnd = source.indexOf('\n});', rowStart) + '\n});'.length;
@@ -102,9 +105,11 @@ test('iOS hamburger and drawer navigation wait for a completed tap; Android reta
       Platform: { OS: platform }, Pressable: 'Pressable', Text: 'Text', Ionicons: 'Ionicons',
       SIDEBAR_MENU_ITEM_HIT_SLOP: {},
     }) as (props: object) => { activateOnPressIn: boolean };
+
     const button = row({ item: { label: 'Settings', icon: 'settings-outline' }, ds: {}, onPressItem() {} });
     assert.equal(button.activateOnPressIn, platform !== 'ios');
   }
+
   const guestAction = source.slice(source.indexOf("onPress={() => navigateSidebarRoute('/login')}"));
   assert.match(guestAction, /activateOnPressIn=\{Platform.OS !== 'ios'\}/);
 });

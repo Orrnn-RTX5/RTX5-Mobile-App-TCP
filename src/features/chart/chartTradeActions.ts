@@ -30,6 +30,7 @@ export type ChartTradeActionMeta = {
   marketAccessibilityLabel: 'Buy' | 'Sell';
   testID: 'chart-trade-buy-button' | 'chart-trade-sell-button';
   marketTestID: 'chart-trade-buy-market-button' | 'chart-trade-sell-market-button';
+
   // Which price the button shows and trades at.
   priceSource: 'ask' | 'bid';
   orderType: 'market';
@@ -44,6 +45,7 @@ export const CHART_TRADE_ACTIONS: Record<TradeSide, ChartTradeActionMeta> = {
     side: TRADE_SIDE.buy,
     buttonPressed: TRADE_SIDE.buy,
     displayLabel: 'BUY',
+
     // MT5 parity: the trade sheet's execution buttons read plain "Buy"/"Sell".
     marketLabel: 'Buy',
     accessibilityLabel: 'Buy',
@@ -53,6 +55,7 @@ export const CHART_TRADE_ACTIONS: Record<TradeSide, ChartTradeActionMeta> = {
     priceSource: 'ask',
     orderType: 'market',
   },
+
   // Sell button: trades at the bid price.
   [TRADE_SIDE.sell]: {
     side: TRADE_SIDE.sell,
@@ -101,6 +104,7 @@ export function buildChartMarketOrderPayload({
   comment,
   stopLossPrice,
   takeProfitPrice,
+
 // Types of the inputs listed above. Account login may be a number or text.
 }: {
   accountLogin: number | string;

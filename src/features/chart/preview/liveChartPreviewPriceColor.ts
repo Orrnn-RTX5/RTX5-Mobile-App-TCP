@@ -36,6 +36,7 @@ export const resolvePreviewLivePriceColor = ({
   const direction = fullChartParity && latestCandle
     ? (latestCandle.close >= latestCandle.open ? 'up' : 'down')
     : fallbackDirection;
+
   // Use the user's candle colors, or default blue / red when a color is missing.
   return direction === 'up'
     ? (colors.candlesUptrend || '#2962FF')

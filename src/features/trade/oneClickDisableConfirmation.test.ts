@@ -49,6 +49,7 @@ test('disabling One-Click Trading waits for OK and Cancel leaves it enabled', ()
     { text: 'Cancel', style: 'cancel' },
     { text: 'OK', style: undefined },
   ]);
+
   assert.deepEqual(committed, []);
 
   capturedButtons[0]?.onPress?.();

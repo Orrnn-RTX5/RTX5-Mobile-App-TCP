@@ -46,9 +46,11 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
   return StyleSheet.create({
     // Full-height screen container.
     screen: { flex: 1, minHeight: 0, backgroundColor: screenBg },
+
     // Keep the details card's negative-margin bleed inside the scrolling list.
     // `minHeight: 0` ensures the flex child FlatList shrinks to viewport height so vertical scrolling always works.
     list: { flex: 1, minHeight: 0, backgroundColor: screenBg, overflow: 'hidden', zIndex: 0 },
+
     // `flexGrow: 1` allows touch-scrolling even when few items are open; `paddingBottom: 96` clears the bottom tab bar.
     listContent: { flexGrow: 1, paddingBottom: 96 },
     marketDataBanner: {
@@ -62,14 +64,17 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       gap: 10,
     },
+
     marketDataBannerCritical: {
       backgroundColor: 'rgba(239,68,68,0.10)',
       borderColor: 'rgba(239,68,68,0.50)',
     },
+
     marketDataBannerWarning: {
       backgroundColor: 'rgba(245,158,11,0.10)',
       borderColor: 'rgba(245,158,11,0.50)',
     },
+
     marketDataBannerCopy: { flex: 1, minWidth: 0 },
     marketDataBannerTitle: { fontSize: 13, fontWeight: '700' },
     marketDataBannerReason: { marginTop: 2, fontSize: 11, fontWeight: '500' },
@@ -78,6 +83,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       fontSize: 10,
       fontWeight: '400',
     },
+
     marketDataRetry: {
       paddingHorizontal: 10,
       paddingVertical: 7,
@@ -85,7 +91,9 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       borderWidth: 1,
       borderColor: 'rgba(245,158,11,0.65)',
     },
+
     marketDataRetryText: { color: '#F59E0B', fontSize: 11, fontWeight: '700' },
+
     /** Applied to the pinned Floating P/L card only while the account details are
      *  expanded: it drops its own bottom edge and rounding so the scrolling details
      *  card below reads as one continuous card. The divider is drawn by `summaryTop`. */
@@ -94,6 +102,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       borderBottomLeftRadius: 0,
       borderBottomRightRadius: 0,
     },
+
     /** Account details card — same shell as `summaryBlock`, but it lives inside the
      *  positions FlatList header so it scrolls away under the pinned Floating P/L
      *  card. See TRADE_SUMMARY_OVERSCROLL_BLEED for the negative top margin. */
@@ -115,6 +124,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       elevation: 0,
       overflow: 'hidden',
     },
+
     summaryDetailsCardScrolling: { marginTop: 0, paddingTop: 0 },
     summaryBlock: {
       marginTop: spacing.md,
@@ -122,6 +132,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       borderRadius: 16,
       backgroundColor: cardBg,
       borderWidth: 1,
+
       // RN 0.81 Android turns a removed edge-width override into NaN, which
       // clips out this card's children. Keep it numeric in both toggle states.
       borderBottomWidth: 1,
@@ -130,14 +141,17 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       shadowOffset: { width: 0, height: 0 },
       shadowOpacity: 0,
       shadowRadius: 0,
+
       // Keep zero elevation shadow so tapping the summary card never flashes a shadow box.
       elevation: 0,
       zIndex: 1,
       overflow: 'hidden',
     },
+
     summaryTop: {
       // Keep the headline toggle easy to tap in both visibility states.
       minHeight: 56,
+
       // Reset the expanded divider explicitly instead of unsetting its width.
       borderBottomWidth: 0,
       paddingHorizontal: spacing.md,
@@ -147,6 +161,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       backgroundColor: 'transparent',
     },
+
     summaryHeadlineRow: {
       flexDirection: 'row',
       justifyContent: 'space-between',
@@ -154,6 +169,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       width: '100%',
       gap: 12,
     },
+
     summaryHeadlineLabel: {
       fontSize: 11,
       fontWeight: '600',
@@ -163,6 +179,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       flex: 1,
       flexShrink: 1,
     },
+
     summaryHeadlineRight: {
       minWidth: 0,
       flexShrink: 1,
@@ -171,6 +188,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'flex-end',
       gap: 8,
     },
+
     summaryHeadlineValue: {
       fontSize: 23,
       fontWeight: '700',
@@ -180,6 +198,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       minWidth: 0,
       flexShrink: 1,
     },
+
     summaryMetricRow: {
       flexDirection: 'row',
       justifyContent: 'space-between',
@@ -189,6 +208,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       columnGap: 8,
       rowGap: 4,
     },
+
     summaryMetricLabel: {
       fontSize: 11,
       lineHeight: 18,
@@ -198,10 +218,12 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       maxWidth: '100%',
       flexShrink: 1,
     },
+
     summaryMetricCurrency: {
       fontSize: 10,
       fontWeight: '600',
     },
+
     summaryMetricValue: {
       fontSize: 13,
       lineHeight: 18,
@@ -212,12 +234,14 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       maxWidth: '100%',
       flexShrink: 1,
     },
+
     summaryLabel: {
       fontSize: 11,
       fontWeight: '600',
       letterSpacing: 0,
       textTransform: 'uppercase',
     },
+
     floating: {
       fontSize: 24,
       fontWeight: '600',
@@ -225,6 +249,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       letterSpacing: 0,
       marginTop: 2,
     },
+
     floatingPositive: { color: T.up },
     floatingNegative: { color: T.down },
     summaryHint: {
@@ -233,6 +258,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '500',
       fontVariant: ['tabular-nums'],
     },
+
     summaryMetrics: { paddingTop: 14, paddingHorizontal: 16, paddingBottom: 14, gap: 7 },
     metricsCard: {
       borderTopWidth: 1,
@@ -240,6 +266,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       backgroundColor: cardBg,
       overflow: 'hidden',
     },
+
     gridRow: { flexDirection: 'row' },
     gridCol: {
       flex: 1,
@@ -252,6 +279,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'space-between',
       alignItems: 'center',
     },
+
     gridLabel: { maxWidth: '100%', flexShrink: 1, fontSize: 12, fontWeight: '500' },
     gridValue: {
       maxWidth: '100%',
@@ -261,6 +289,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       fontVariant: ['tabular-nums'],
       letterSpacing: 0,
     },
+
     positionsHeader: {
       marginTop: spacing.md,
       marginHorizontal: spacing.md,
@@ -272,6 +301,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       gap: 10,
       borderBottomWidth: 1,
     },
+
     sectionSwitcher: {
       flex: 1,
       minWidth: 0,
@@ -284,6 +314,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       gap: 4,
     },
+
     sectionTab: {
       flex: 1,
       minWidth: 0,
@@ -296,6 +327,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'center',
       gap: 5,
     },
+
     sectionTabActive: {
       backgroundColor: isDark ? '#262932' : '#FFFFFF',
       borderWidth: 1,
@@ -306,12 +338,14 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       shadowRadius: 6,
       elevation: 2,
     },
+
     sectionTabText: {
       fontSize: 12,
       fontWeight: '700',
       letterSpacing: 0,
       flexShrink: 1,
     },
+
     sectionBadge: {
       minWidth: 20,
       height: 18,
@@ -320,11 +354,13 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     sectionBadgeText: {
       fontSize: 10.5,
       fontWeight: '700',
       fontVariant: ['tabular-nums'],
     },
+
     positionsHeaderLeft: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -333,17 +369,20 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       minWidth: 0,
       flexShrink: 1,
     },
+
     positionsTitleRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10 },
     totalPnlBadge: {
       paddingHorizontal: 8,
       paddingVertical: 2,
       borderRadius: 6,
     },
+
     totalPnlText: {
       fontSize: 12,
       fontWeight: '700',
       fontVariant: ['tabular-nums'] as any,
     },
+
     positionsTitle: { fontSize: 19, fontWeight: '600', letterSpacing: 0 },
     positionsMeta: { marginTop: 2, fontSize: 13, fontWeight: '500' },
     bulkButton: {
@@ -356,12 +395,14 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'center',
       flexShrink: 0,
     },
+
     /* Empty state */
     emptyState: {
       alignItems: 'center',
       justifyContent: 'center',
       paddingVertical: 60,
     },
+
     emptyTitle: { fontSize: 16, fontWeight: '600', marginTop: 12 },
     emptySub: { fontSize: 13, fontWeight: '500', marginTop: 4 },
     bulkButtonText: {
@@ -370,6 +411,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       letterSpacing: 0,
       textTransform: 'uppercase',
     },
+
     oneClick: {
       marginTop: spacing.lg,
       marginHorizontal: spacing.md,
@@ -386,6 +428,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       shadowRadius: isDark ? 16 : 24,
       elevation: 4,
     },
+
     oneClickTitle: { fontSize: 15, fontWeight: '700' },
     oneClickSub: { fontSize: 12, fontWeight: '500', marginTop: 2 },
     statusPill: {
@@ -394,7 +437,9 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       borderRadius: 999,
       borderWidth: 1,
     },
+
     statusPillText: { fontSize: 10, fontWeight: '600', letterSpacing: 0 },
+
     /* Header */
     headerGrad: { paddingBottom: 0 },
     headerRow: {
@@ -405,6 +450,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       paddingTop: 16,
       paddingBottom: 12,
     },
+
     menuBtn: {
       width: 40,
       height: 40,
@@ -415,6 +461,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       borderWidth: 1,
       borderColor: T.border,
     },
+
     headerActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
     headerIconBtn: {
       width: 40,
@@ -426,6 +473,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     newOrderHeaderBtn: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -440,8 +488,10 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       shadowRadius: 6,
       elevation: 5,
     },
+
     newOrderHeaderBtnPressed: { backgroundColor: '#1D4ED8' },
     newOrderHeaderText: { color: '#fff', fontSize: 12, fontWeight: '700' },
+
     /* P/L Section */
     plSection: { flex: 1 },
     floatingRow: {
@@ -450,6 +500,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       gap: 8,
       marginTop: 2,
     },
+
     trendBadge: {
       width: 30,
       height: 30,
@@ -457,9 +508,11 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     trendUp: { backgroundColor: T.upGlow },
     trendDown: { backgroundColor: 'rgba(248,113,113,0.1)' },
     plMeta: { flexDirection: 'row', alignItems: 'center', marginTop: 4 },
+
     /* Balance */
     balanceQuick: { alignItems: 'flex-end', justifyContent: 'center' },
     balanceQuickLabel: {
@@ -469,6 +522,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       letterSpacing: 0,
       marginBottom: 2,
     },
+
     balanceQuickValue: {
       fontSize: 24,
       fontWeight: '700',
@@ -476,6 +530,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       letterSpacing: 0,
       marginTop: 2,
     },
+
     balanceQuickCurrency: { fontSize: 13, fontWeight: '600', marginBottom: 8 },
     equityRow: { flexDirection: 'row', alignItems: 'center' },
     equityLabel: { fontSize: 12, fontWeight: '600' },
@@ -484,6 +539,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '700',
       fontVariant: ['tabular-nums'],
     },
+
     /* Exposure */
     exposureSection: {
       marginTop: spacing.md,
@@ -499,24 +555,28 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       shadowRadius: 24,
       elevation: 4,
     },
+
     exposureHeader: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
       marginBottom: 10,
     },
+
     exposureSectionTitle: {
       fontSize: 11,
       fontWeight: '600',
       letterSpacing: 0,
       textTransform: 'uppercase',
     },
+
     exposureCount: { fontSize: 11, fontWeight: '600' },
     exposureRow: {
       flexDirection: 'row',
       alignItems: 'center',
       paddingVertical: 5,
     },
+
     exposureSymbol: { width: 50, fontSize: 12, fontWeight: '700' },
     exposureBarWrap: {
       flex: 1,
@@ -526,6 +586,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       overflow: 'hidden',
       justifyContent: 'center',
     },
+
     exposureBar: { height: 10, borderRadius: 5 },
     exposureNet: {
       width: 80,

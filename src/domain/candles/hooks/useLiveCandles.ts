@@ -44,11 +44,13 @@ const getCandleStreamSnapshotKey = (symbol: string, timeframe: string): string =
   }
 
   const last = state.candles[state.candles.length - 1];
+
   return [
     state.requestId,
     state.loading ? 1 : 0,
     state.error ?? '',
     state.isLiveConnected ? 1 : 0,
+
     // Consumers gate the chart's loading overlay on this, so a change must be
     // able to move the key on its own — otherwise the flag can flip inside the
     // engine and never reach React.
@@ -141,16 +143,19 @@ export function useLiveCandles(
     getPublicBrokerContext,
     getPublicBrokerContext,
   );
+
   const isPublicDemoSelection = isOrrnnDemoPublicMarketSelection({
     brokerId: selectedBrokerId,
     isLoggedIn,
   });
+
   const isPublicDemoActive = active && isPublicDemoSelection;
   const publicDemoCandles = useOrrnnDemoPublicCandles(
     symbol,
     timeframe,
     isPublicDemoActive,
   );
+
   const isLiveActive = active && isLoggedIn;
   const safeCommitIntervalMs = Math.max(0, Math.floor(commitIntervalMs));
 
@@ -167,6 +172,7 @@ export function useLiveCandles(
         normalizedSymbol,
         normalizedTimeframe,
       );
+
       const unsubscribeQuoteDemand = quotesWsService.subscribeToSymbol(symbol, () => { });
       let lastNotificationAt = 0;
       let notificationTimer: ReturnType<typeof setTimeout> | null = null;
@@ -174,26 +180,31 @@ export function useLiveCandles(
         const state = liveCandlesEngine.getState(normalizedSymbol, normalizedTimeframe);
         return state ? `${state.loading ? 1 : 0}|${state.error ?? ''}` : '';
       };
+
       let lastNotifiedLoadStateKey = readLoadStateKey();
       const notifyReact = () => {
         if (notificationTimer !== null) {
           clearTimeout(notificationTimer);
         }
+
         notificationTimer = null;
         if (safeCommitIntervalMs > 0 && readLoadStateKey() === lastNotifiedLoadStateKey && isMarketOrderBurstActive()) {
           notificationTimer = setTimeout(notifyReact, Math.max(40, getMarketOrderBurstRemainingMs() + 16));
           (notificationTimer as { unref?: () => void }).unref?.();
           return;
         }
+
         lastNotificationAt = Date.now();
         lastNotifiedLoadStateKey = readLoadStateKey();
         listener();
       };
+
       const scheduleReactNotification = () => {
         if (safeCommitIntervalMs === 0) {
           notifyReact();
           return;
         }
+
         // History arriving (loading -> false) or failing is what removes the
         // loading cover; it must not wait up to a full live-tick throttle
         // window behind an unrelated tick notification.
@@ -201,6 +212,7 @@ export function useLiveCandles(
           notifyReact();
           return;
         }
+
         if (notificationTimer !== null) {
           return;
         }
@@ -210,23 +222,28 @@ export function useLiveCandles(
         const delayMs = isMarketOrderBurstActive()
           ? Math.max(baseDelayMs, getMarketOrderBurstRemainingMs() + 16)
           : baseDelayMs;
+
         if (delayMs === 0) {
           notifyReact();
           return;
         }
+
         notificationTimer = setTimeout(notifyReact, delayMs);
         (notificationTimer as { unref?: () => void }).unref?.();
       };
+
       const unsubscribeEngine = liveCandlesEngine.subscribe(
         normalizedSymbol,
         normalizedTimeframe,
         scheduleReactNotification,
       );
+
       return () => {
         if (notificationTimer !== null) {
           clearTimeout(notificationTimer);
           notificationTimer = null;
         }
+
         unsubscribeQuoteDemand();
         unsubscribeEngine();
         unsubscribeCandleDemand();

@@ -187,10 +187,12 @@ test('resolveAccountEnvironment reports accurate backend evidence source', () =>
     resolveAccountEnvironment({ account_type: 'demo', group: 'live/STD' }, true),
     { accountType: 'demo', source: 'backend-explicit' },
   );
+
   assert.deepEqual(
     resolveAccountEnvironment({ account_type: 'cent', Group: ' demo\\RTX5-Demo ' }, true),
     { accountType: 'demo', source: 'backend-group' },
   );
+
   assert.deepEqual(
     resolveAccountEnvironment({ group: 'standard' }, true),
     { accountType: 'unknown', source: 'backend-group' },
@@ -202,10 +204,12 @@ test('readRawAccountGroup preserves supported aliases and original text', () => 
     readRawAccountGroup({ user: { account_group: '  demo/STD  ' } }),
     '  demo/STD  ',
   );
+
   assert.equal(
     readRawAccountGroup({ user: { account: { accountGroup: 'live/CENT' } } }),
     'live/CENT',
   );
+
   assert.equal(readRawAccountGroup({ Group: 'demo\\RTX5-Demo' }), 'demo\\RTX5-Demo');
   assert.equal(readRawAccountGroup({ group: ' ' }), undefined);
 });
@@ -271,6 +275,7 @@ test('mergeAccountEnvironment preserves known state on Unknown refresh', () => {
       resolved: 'unknown',
       source: 'backend-group',
     });
+
     assert.equal(merged, previous);
   }
 });
@@ -318,10 +323,12 @@ test('mergeAccountEnvironment allows fresh known evidence to replace prior evide
       resolved: transition.resolved,
       source: transition.expectedSource,
     });
+
     assert.deepEqual(
       merged,
       state(accountKey, transition.resolved, transition.expectedSource),
     );
+
     assert.equal(merged?.isDemoAccount, transition.resolved === 'demo');
   }
 });
@@ -333,6 +340,7 @@ test('recognized Live group corrects a stale Demo registration seed', () => {
     resolved: 'demo',
     source: 'demo-registration',
   });
+
   assert.ok(seeded);
 
   const refreshed = mergeAccountEnvironment(seeded, {
@@ -340,6 +348,7 @@ test('recognized Live group corrects a stale Demo registration seed', () => {
     resolved: resolveAccountEnvironment({ group: 'live/standard' }),
     source: 'backend-group',
   });
+
   assert.equal(refreshed?.accountType, 'real');
   assert.equal(refreshed?.accountEnvironmentSource, 'backend-group');
   assert.equal(refreshed?.isDemoAccount, false);
@@ -355,6 +364,7 @@ test('account switch never inherits the previous account environment', () => {
     resolved: 'unknown',
     source: 'unknown',
   });
+
   assert.equal(unknownB, previousA);
 
   const fallbackB = mergeAccountEnvironment(previousA, {
@@ -363,6 +373,7 @@ test('account switch never inherits the previous account environment', () => {
     source: 'unknown',
     allowInitialFallback: true,
   });
+
   assert.deepEqual(fallbackB, state(accountB, 'real', 'initial-fallback'));
 
   const lateA = mergeAccountEnvironment(fallbackB, {
@@ -370,6 +381,7 @@ test('account switch never inherits the previous account environment', () => {
     resolved: 'demo',
     source: 'backend-group',
   });
+
   assert.equal(lateA, fallbackB);
 
   const explicitSwitchToA = mergeAccountEnvironment(fallbackB, {
@@ -378,6 +390,7 @@ test('account switch never inherits the previous account environment', () => {
     source: 'backend-explicit',
     allowInitialFallback: true,
   });
+
   assert.deepEqual(explicitSwitchToA, state(accountA, 'demo', 'backend-explicit'));
 });
 
@@ -386,6 +399,7 @@ test('buildAccountEnvironmentKey scopes repeated login numbers by normalized bro
     buildAccountEnvironmentKey(' Broker-A ', ' 1001 '),
     buildAccountEnvironmentKey('broker-a', 1001),
   );
+
   assert.notEqual(
     buildAccountEnvironmentKey('broker-a', 1001),
     buildAccountEnvironmentKey('broker-b', 1001),

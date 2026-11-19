@@ -9,7 +9,9 @@ import { filterActionSheetActions } from '../../ui/components/ActionSheet/search
 import { demoRegistrationBody, validateDemoForm } from '../../api/guestAuthentication';
 
 type Element = { type: string; props: Record<string, any>; children: unknown[] };
+
 const source = readFileSync(resolve(process.cwd(), 'src/features/auth/DemoAccountScreen.tsx'), 'utf8');
+
 const compiled = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React },
 }).outputText;
@@ -34,6 +36,7 @@ function createForm(platform: 'android' | 'ios' = 'android', extraProps: Record<
     useMemo: (factory: () => unknown) => factory(),
     useEffect: () => {},
   };
+
   const modules: Record<string, unknown> = {
     react: { ...react, default: react },
     'react-native': {
@@ -54,6 +57,7 @@ function createForm(platform: 'android' | 'ios' = 'android', extraProps: Record<
     '../../ui/components/ActionSheet': { ActionSheet: 'ActionSheet' },
     './phoneCountries': phoneCountries,
   };
+
   const exports: { DemoAccountScreen?: (props: Record<string, unknown>) => Element } = {};
   runInNewContext(compiled, {
     exports, require: (name: string) => {
@@ -61,6 +65,7 @@ function createForm(platform: 'android' | 'ios' = 'android', extraProps: Record<
       return modules[name];
     },
   });
+
   let tree: Element;
   const submitted: ReturnType<typeof demoRegistrationBody>[] = [];
   const props = {
@@ -73,10 +78,12 @@ function createForm(platform: 'android' | 'ios' = 'android', extraProps: Record<
     onConfirmationChange: (value: string) => { props.confirmation = value; },
     onSubmit: () => { submitted.push(demoRegistrationBody(props, props.brokerId)); },
   };
+
   const render = () => {
     cursor = 0;
     tree = exports.DemoAccountScreen!({ ...props, ...extraProps });
   };
+
   const findAll = (predicate: (element: Element) => boolean): Element[] => {
     const found: Element[] = [];
     const visit = (value: unknown) => {
@@ -86,21 +93,29 @@ function createForm(platform: 'android' | 'ios' = 'android', extraProps: Record<
       if (predicate(element)) found.push(element);
       visit(element.children);
     };
+
     visit(tree);
+
     return found;
   };
+
   const find = (predicate: (element: Element) => boolean): Element => {
     const visit = (value: unknown): Element | undefined => {
       if (Array.isArray(value)) return value.map(visit).find(Boolean);
       if (!value || typeof value !== 'object' || !('children' in value)) return;
       const element = value as Element;
+
       return predicate(element) ? element : visit(element.children);
     };
+
     const result = visit(tree);
     assert.ok(result, 'requested form control is missing');
+
     return result;
   };
+
   render();
+
   return {
     render,
     find,
@@ -117,6 +132,7 @@ function createForm(platform: 'android' | 'ios' = 'android', extraProps: Record<
         if (element.type === 'Text') labels.push(element.children.filter(child => typeof child === 'string').join(''));
         visit(element.children);
       };
+
       visit(tree); return labels;
     },
     picker: () => find(element => element.type === 'ActionSheet' && element.props.title === 'Select country code').props,
@@ -200,6 +216,7 @@ for (const platform of ['android', 'ios'] as const) {
       assert.equal(form.submitted.length, 0);
       assert.ok(form.labels().includes('Investor password: use at least 8 characters, including a letter and a number.'));
     }
+
     input('Investor password').onChangeText('Investor123'); form.render();
     input('Master password').onChangeText('short'); form.render(); register(); form.render();
     assert.equal(form.submitted.length, 0);
@@ -235,6 +252,7 @@ test('the display-only preview shows the same fields but takes no input and moun
     assert.equal(input.props.editable, false, `${input.props.accessibilityLabel} must not accept input in the preview`);
     assert.equal(input.props.importantForAutofill, 'no');
   }
+
   for (const input of inputs(interactive)) {
     assert.equal(input.props.editable, true);
     assert.equal(input.props.importantForAutofill, undefined);

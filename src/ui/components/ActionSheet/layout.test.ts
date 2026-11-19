@@ -26,6 +26,7 @@ test('a logically hidden retained host cannot expose stale backdrop pixels', () 
     startingClose: false,
     retainedCommitOwnsHost: false,
   }), false);
+
   assert.equal(resolveActionSheetVisibilityBarrierOpen({
     visible: true,
     hiddenImperatively: false,
@@ -33,6 +34,7 @@ test('a logically hidden retained host cannot expose stale backdrop pixels', () 
     startingClose: false,
     retainedCommitOwnsHost: false,
   }), true);
+
   assert.equal(resolveActionSheetVisibilityBarrierOpen({
     visible: true,
     hiddenImperatively: true,
@@ -40,6 +42,7 @@ test('a logically hidden retained host cannot expose stale backdrop pixels', () 
     startingClose: false,
     retainedCommitOwnsHost: false,
   }), false);
+
   assert.equal(resolveActionSheetVisibilityBarrierOpen({
     visible: false,
     hiddenImperatively: true,
@@ -47,6 +50,7 @@ test('a logically hidden retained host cannot expose stale backdrop pixels', () 
     startingClose: false,
     retainedCommitOwnsHost: true,
   }), false);
+
   assert.equal(resolveActionSheetVisibilityBarrierOpen({
     visible: false,
     hiddenImperatively: false,
@@ -54,6 +58,7 @@ test('a logically hidden retained host cannot expose stale backdrop pixels', () 
     startingClose: true,
     retainedCommitOwnsHost: false,
   }), true);
+
   assert.equal(resolveActionSheetVisibilityBarrierOpen({
     visible: false,
     hiddenImperatively: true,
@@ -61,6 +66,7 @@ test('a logically hidden retained host cannot expose stale backdrop pixels', () 
     startingClose: true,
     retainedCommitOwnsHost: false,
   }), false);
+
   assert.equal(resolveActionSheetVisibilityBarrierOpen({
     visible: false,
     hiddenImperatively: false,
@@ -68,6 +74,7 @@ test('a logically hidden retained host cannot expose stale backdrop pixels', () 
     startingClose: false,
     retainedCommitOwnsHost: true,
   }), false);
+
   assert.equal(resolveActionSheetVisibilityBarrierOpen({
     visible: false,
     hiddenImperatively: false,
@@ -83,6 +90,7 @@ test('a logically hidden retained host cannot expose stale backdrop pixels', () 
     /<View[\s\S]*ref=\{visibilityBarrierRef\}[\s\S]*opacity: visibilityBarrierOpen \? 1 : 0[\s\S]*<Animated\.View[\s\S]*ref=\{overlayLayerRef\}/,
     'the React-owned barrier must be a plain parent of every animated sheet pixel',
   );
+
   assert.match(source, /const setVisibilityBarrierNow = useCallback[\s\S]*opacity: nextVisible \? 1 : 0/);
   assert.match(stylesSource, /overlay:\s*\{[\s\S]*backgroundColor: 'transparent'/);
   assert.match(stylesSource, /backdropDefault:\s*\{[\s\S]*rgba\(0,0,0,0\.12\)/);
@@ -107,6 +115,7 @@ test('MT5 entry uses the resolved capped body instead of a stale or full-list me
     }),
     432,
   );
+
   assert.equal(
     resolveActionSheetMt5EntryTranslateY({
       estimatedTranslateY: 697,
@@ -114,6 +123,7 @@ test('MT5 entry uses the resolved capped body instead of a stale or full-list me
     }),
     697,
   );
+
   assert.equal(
     resolveActionSheetMt5EntryTranslateY({
       estimatedTranslateY: 0,
@@ -154,6 +164,7 @@ test('adaptive action sheets keep a stable minimum height instead of shrinking t
     }),
     736,
   );
+
   assert.equal(
     resolveActionSheetFloor({
       detent: 'adaptive',
@@ -173,6 +184,7 @@ test('large and searchable action sheet floors preserve their existing detents',
     }),
     1408,
   );
+
   assert.equal(
     resolveActionSheetFloor({
       detent: 'adaptive',
@@ -181,6 +193,7 @@ test('large and searchable action sheet floors preserve their existing detents',
     }),
     864,
   );
+
   assert.equal(
     resolveActionSheetFloor({
       detent: 'auto',
@@ -291,14 +304,17 @@ test('MT5 entry stays on the Reanimated UI runtime with capped body geometry', (
     source,
     /import Reanimated, \{[\s\S]*executeOnUIRuntimeSync,[\s\S]*useAnimatedStyle,[\s\S]*useSharedValue,[\s\S]*withDelay,[\s\S]*withTiming,[\s\S]*type SharedValue,[\s\S]*\} from 'react-native-reanimated'/,
   );
+
   assert.match(
     source,
     /const mt5OverlayOpacity = useSharedValue\(0\)[\s\S]*const mt5HostOpacity = useSharedValue\(0\)[\s\S]*const mt5SheetTranslateY = useSharedValue\(28\)/,
   );
+
   assert.match(
     source,
     /const mt5BackdropAnimatedStyle = useAnimatedStyle\(\(\) => \(\{[\s\S]*opacity: mt5HostOpacity\.value \* mt5OverlayOpacity\.value/,
   );
+
   assert.match(
     source,
     /const mt5SheetBodyAnimatedStyle = useAnimatedStyle\(\(\) => \(\{[\s\S]*opacity: mt5HostOpacity\.value,[\s\S]*transform: \[\{ translateY: mt5SheetTranslateY\.value \}\]/,
@@ -309,6 +325,7 @@ test('MT5 entry stays on the Reanimated UI runtime with capped body geometry', (
     'const startActionSheetExitAnimation',
     uiValueWriterStart,
   );
+
   assert.notEqual(uiValueWriterStart, -1);
   assert.notEqual(entryAnimationEnd, -1);
   const uiEntrySource = source.slice(uiValueWriterStart, entryAnimationEnd);
@@ -317,22 +334,27 @@ test('MT5 entry stays on the Reanimated UI runtime with capped body geometry', (
     uiEntrySource,
     /executeOnUIRuntimeSync\(\([\s\S]*'worklet';[\s\S]*cancelReanimatedAnimation\(nextHostValue\)[\s\S]*cancelReanimatedAnimation\(nextOverlayValue\)[\s\S]*cancelReanimatedAnimation\(nextSheetValue\)[\s\S]*nextHostValue\.value = 0[\s\S]*nextOverlayValue\.value = nextOpacity[\s\S]*nextSheetValue\.value = nextTranslateY/,
   );
+
   assert.match(
     uiEntrySource,
     /if \(isMt5Slide && mt5HostOpacity && mt5OverlayOpacity && mt5SheetTranslateY\) \{[\s\S]*executeOnUIRuntimeSync\(\([\s\S]*hostValue\.value = 0;[\s\S]*overlayValue\.value = 0;[\s\S]*sheetValue\.value = entryTranslateY;[\s\S]*hostValue\.value = withDelay\([\s\S]*primeDelayMs,[\s\S]*withTiming\(1, \{ duration: 0 \}\)/,
   );
+
   assert.match(
     uiEntrySource,
     /overlayValue\.value = withDelay\([\s\S]*primeDelayMs,[\s\S]*withTiming\(1, \{[\s\S]*duration: overlayDurationMs,[\s\S]*easing: ReanimatedEasing\.out\(ReanimatedEasing\.cubic\)/,
   );
+
   assert.match(
     uiEntrySource,
     /sheetValue\.value = withDelay\([\s\S]*primeDelayMs,[\s\S]*withTiming\(0, \{[\s\S]*duration: sheetDurationMs,[\s\S]*easing: ReanimatedEasing\.out\(ReanimatedEasing\.cubic\)/,
   );
+
   assert.match(
     uiEntrySource,
     /\}\)\(\s*mt5HostOpacity,\s*mt5OverlayOpacity,\s*mt5SheetTranslateY,\s*mt5TranslateY,\s*ACTION_SHEET_MT5_OPEN_PRIME_DELAY_MS,\s*mt5OverlayDurationMs,\s*mt5SheetDurationMs,\s*\)/,
   );
+
   assert.ok(
     uiEntrySource.indexOf('executeOnUIRuntimeSync') <
       uiEntrySource.indexOf('sheetTranslateY.setValue(isMt5Slide'),
@@ -344,6 +366,7 @@ test('MT5 entry stays on the Reanimated UI runtime with capped body geometry', (
     'const sheetFloorMinHeight',
     cappedGeometryStart,
   );
+
   assert.notEqual(cappedGeometryStart, -1);
   assert.notEqual(cappedGeometryEnd, -1);
   const cappedGeometrySource = source.slice(cappedGeometryStart, cappedGeometryEnd);
@@ -351,10 +374,12 @@ test('MT5 entry stays on the Reanimated UI runtime with capped body geometry', (
     cappedGeometrySource,
     /Math\.min\([\s\S]*maxVisibleHeight,[\s\S]*sheetTargetHeight,[\s\S]*reservedChromeHeight \+ maximumActionsViewportHeight/,
   );
+
   assert.match(
     cappedGeometrySource,
     /mt5EntryTranslateYRef\.current = Math\.max\(160, sheetMaxHeight \+ 1\)/,
   );
+
   assert.doesNotMatch(
     cappedGeometrySource,
     /activeActions\.reduce|measuredSheetBodyHeightRef\.current/,
@@ -365,11 +390,13 @@ test('MT5 entry stays on the Reanimated UI runtime with capped body geometry', (
     source,
     /const sheetBodyTranslateY = activeEntryMotion === 'instant' \|\| activeEntryMotion === 'mt5Slide'[\s\S]*\? 0[\s\S]*: sheetTranslateY/,
   );
+
   assert.doesNotMatch(source, /shouldSeedMt5EntryTransform/);
   assert.match(
     source,
     /const renderedSheetBody = activeEntryMotion === 'mt5Slide' \? \([\s\S]*<Reanimated\.View style=\{\[styles\.sheetContainer, mt5SheetBodyAnimatedStyle\]\}>[\s\S]*\{sheetBody\}/,
   );
+
   assert.match(
     source,
     /activeEntryMotion === 'mt5Slide' \? \([\s\S]*<Reanimated\.View[\s\S]*styles\.backdropMt5Plain,[\s\S]*mt5BackdropAnimatedStyle/,
@@ -383,10 +410,12 @@ test('an alternating MT5 config is parked before React can paint replacement row
     'useLayoutEffect(() => {',
     parkerStart,
   );
+
   const visibilityEffectEnd = source.indexOf(
     'const applyRetainedVisualSnapshot',
     visibilityEffectStart,
   );
+
   assert.notEqual(parkerStart, -1);
   assert.notEqual(visibilityEffectStart, -1);
   assert.notEqual(visibilityEffectEnd, -1);
@@ -396,10 +425,12 @@ test('an alternating MT5 config is parked before React can paint replacement row
     parkerSource,
     /activeVisualKeyRef\.current !== expectedVisualKey[\s\S]*pendingActionCancelRef\.current\(\)[\s\S]*retainedVisualOwnerRef\.current = null[\s\S]*entryAnimationStartedForOpenRef\.current = false/,
   );
+
   assert.match(
     parkerSource,
     /mt5ConfigSwapHostParkedRef\.current = true[\s\S]*refreshMt5ConfigSwapGuard[\s\S]*writeMt5ActionSheetValuesOnUI\([\s\S]*mt5HostOpacity,[\s\S]*mt5OverlayOpacity,[\s\S]*mt5SheetTranslateY,[\s\S]*0,[\s\S]*entryTranslateY[\s\S]*style: \{ opacity: 0 \}[\s\S]*hostHiddenImperativelyRef\.current = true/,
   );
+
   assert.match(
     parkerSource,
     /registerRetainedActionSheetHostParker\(parkRetainedHostForConfigSwap\)/,
@@ -409,14 +440,17 @@ test('an alternating MT5 config is parked before React can paint replacement row
     visibilityEffectStart,
     visibilityEffectEnd,
   );
+
   assert.match(
     visibilityEffectSource,
     /const shouldRestoreHiddenOpen = visible && hostHiddenImperativelyRef\.current;[\s\S]*const shouldPrepareParkedMt5Open =[\s\S]*shouldRestoreHiddenOpen && activeEntryMotion === 'mt5Slide'[\s\S]*const shouldReleaseParkedMt5Open =[\s\S]*mt5ConfigSwapAnimationPendingRef\.current &&[\s\S]*!mt5ConfigSwapHostParkedRef\.current[\s\S]*!shouldRestoreHiddenOpen &&[\s\S]*!shouldReleaseParkedMt5Open/,
   );
+
   assert.match(
     visibilityEffectSource,
     /if \(shouldPrepareParkedMt5Open\) \{[\s\S]*mt5ConfigSwapHostParkedRef\.current = true;[\s\S]*mt5ConfigSwapAnimationPendingRef\.current = true;[\s\S]*writeMt5ActionSheetValuesOnUI\(/,
   );
+
   const seedIndex = visibilityEffectSource.indexOf('writeMt5ActionSheetValuesOnUI(');
   const restoreIndex = visibilityEffectSource.indexOf('if (hostHiddenImperativelyRef.current)');
   const startIndex = visibilityEffectSource.indexOf('startActionSheetEntryAnimation({');
@@ -426,14 +460,17 @@ test('an alternating MT5 config is parked before React can paint replacement row
     visibilityEffectSource.slice(startIndex),
     /startActionSheetEntryAnimation\([\s\S]*entryAnimationStartedForOpenRef\.current = true/,
   );
+
   assert.match(
     visibilityEffectSource,
     /if \(retainedMt5RevealInFlight\) \{[\s\S]*mt5ConfigSwapAnimationPendingRef\.current = false[\s\S]*scheduleAfterVisualFrame\(\(\) => \{[\s\S]*mt5ConfigSwapHostParkedRef\.current = false[\s\S]*refreshMt5ConfigSwapGuard/,
   );
+
   assert.match(
     visibilityEffectSource,
     /mt5ConfigSwapHostParkedRef\.current = false[\s\S]*setNativeProps\(\{ style: \{ opacity: 1 \} \}\)[\s\S]*mt5ConfigSwapAnimationCancelRef\.current = scheduleAfterVisualFrame\(\(\) => \{[\s\S]*startActionSheetEntryAnimation\(\{[\s\S]*mt5ConfigSwapAnimationPendingRef\.current = false/,
   );
+
   assert.match(
     source,
     /activeEntryMotion === 'mt5Slide'[\s\S]*&& mt5ConfigSwapAnimationPendingRef\.current[\s\S]*A parked config swap owns its two-phase release[\s\S]*return;[\s\S]*if \(entryAnimationStartedForOpenRef\.current\)/,
@@ -447,34 +484,42 @@ test('android instant sheets keep final-frame opening while MT5 sheets snap the 
     source,
     /activeConfig\.instantOpen \?\? true/,
   );
+
   assert.match(
     source,
     /instant sheets start from the visible window/,
   );
+
   assert.match(
     source,
     /ACTION_SHEET_INSTANT_OPEN_OPACITY = 1/,
   );
+
   assert.match(
     source,
     /ACTION_SHEET_INSTANT_OPEN_TRANSLATE_Y = 0/,
   );
+
   assert.match(
     source,
     /if \(mode === 'instant'\) \{/,
   );
+
   assert.match(
     source,
     /if \(mode === 'instant'\) \{[\s\S]*overlayOpacity\.setValue\(ACTION_SHEET_INSTANT_OPEN_OPACITY\);[\s\S]*sheetTranslateY\.setValue\(ACTION_SHEET_INSTANT_OPEN_TRANSLATE_Y\);[\s\S]*return;/,
   );
+
   assert.match(
     source,
     /ACTION_SHEET_OPEN_OVERLAY_DURATION_MS = 50/,
   );
+
   assert.match(
     source,
     /ACTION_SHEET_OPEN_SHEET_DURATION_MS = 50/,
   );
+
   assert.match(source, /ACTION_SHEET_MT5_OPEN_OVERLAY_DURATION_MS = 180/);
   assert.match(source, /ACTION_SHEET_MT5_OPEN_SHEET_DURATION_MS = 210/);
   assert.match(source, /ACTION_SHEET_MT5_OPEN_PRIME_DELAY_MS = 18/);
@@ -490,6 +535,7 @@ test('android instant sheets keep final-frame opening while MT5 sheets snap the 
     /72 \+ activeActions\.reduce/,
     'virtualized MT5 entry distance must not use every offscreen action row',
   );
+
   assert.match(source, /ref=\{sheetBodyRef\}[\s\S]*onLayout=\{handleSheetBodyLayout\}/);
   assert.match(source, /startActionSheetEntryAnimation\(\{[\s\S]*mode: activeEntryMotion,[\s\S]*mt5TranslateY: resolveMt5EntryTranslateY\(\)/);
   assert.match(source, /retainedMt5RevealInFlight/);
@@ -499,10 +545,12 @@ test('android instant sheets keep final-frame opening while MT5 sheets snap the 
     source,
     /easing: Easing\.out\(Easing\.cubic\)/,
   );
+
   assert.match(
     source,
     /pointerEvents=\{visible \? 'auto' : 'none'\}/,
   );
+
   assert.match(source, /ref=\{overlayLayerRef\}[\s\S]*collapsable=\{false\}/);
   assert.match(source, /ref=\{sheetBodyRef\}[\s\S]*collapsable=\{false\}/);
   assert.match(source, /getRetainedActionSheetVisualSnapshot\(\)/);
@@ -515,6 +563,7 @@ test('android instant sheets keep final-frame opening while MT5 sheets snap the 
     source,
     /if \(!visible && !mounted\) \{/,
   );
+
   assert.match(source, /ACTION_SHEET_CLOSE_SHEET_DURATION_MS = 50/);
   assert.match(source, /const closeSheetTranslateY = instantOpen \? 80 : ACTION_SHEET_INSTANT_OPEN_TRANSLATE_Y/);
   assert.match(source, /toValue: closeSheetTranslateY/);
@@ -522,70 +571,85 @@ test('android instant sheets keep final-frame opening while MT5 sheets snap the 
     source,
     /const sheetBodyTranslateY = activeEntryMotion === 'instant' \|\| activeEntryMotion === 'mt5Slide'[\s\S]*\? 0[\s\S]*: sheetTranslateY/,
   );
+
   assert.doesNotMatch(source, /shouldSeedMt5EntryTransform/);
   assert.match(source, /transform: \[\{ translateY: sheetBodyTranslateY \}\]/);
   assert.match(
     source,
     /const hideMt5ActionSheetHostNow = useCallback\(\(\) => \{[\s\S]*activeEntryMotion !== 'mt5Slide' && !activeImmediateHostHideOnClose[\s\S]*overlayLayerRef\.current\?\.setNativeProps\(\{[\s\S]*style: \{ opacity: 0 \}[\s\S]*accessibilityElementsHidden: true[\s\S]*importantForAccessibility: 'no-hide-descendants'[\s\S]*pointerEvents: 'none'[\s\S]*return true;/,
   );
+
   assert.match(
     source,
     /const hideMt5ActionSheetNow = useCallback\(\(\) => \{[\s\S]*hideMt5ActionSheetHostNow\(\)[\s\S]*cancelRetainedActionSheetPreview\(\);[\s\S]*retainedVisualOwnerRef\.current = null;[\s\S]*retainedAdoptionVisualKeyRef\.current = null;[\s\S]*overlayOpacity\.stopAnimation\(\);[\s\S]*sheetTranslateY\.stopAnimation\(\);[\s\S]*overlayOpacity\.setValue\(0\);[\s\S]*sheetTranslateY\.setValue\(resolveMt5EntryTranslateY\(\)\);[\s\S]*closeAnimationRunningRef\.current = false;[\s\S]*mt5DismissCompletedRef\.current = true;[\s\S]*sheetBodyRef\.current\?\.setNativeProps\(\{ pointerEvents: 'none' \}\);/,
   );
+
   assert.match(
     source,
     /const hideMt5ActionSheetNow = useCallback\(\(\) => \{[\s\S]*hideMt5ActionSheetHostNow\(\)[\s\S]*searchInputRef\.current\?\.blur\(\);/,
   );
+
   assert.match(
     source,
     /const hideMt5ActionSheetNow = useCallback\(\(\) => \{[\s\S]*mt5ConfigSwapRevealCancelRef\.current\(\)[\s\S]*mt5ConfigSwapAnimationCancelRef\.current\(\)[\s\S]*mt5ConfigSwapAnimationPendingRef\.current = false;[\s\S]*writeMt5ActionSheetValuesOnUI\(/,
   );
+
   assert.match(
     source,
     /if \(wantsVisible && activeEntryMotion === 'mt5Slide'\) \{[\s\S]*mt5ConfigSwapRevealCancelRef\.current\(\)[\s\S]*mt5ConfigSwapAnimationCancelRef\.current\(\)[\s\S]*mt5ConfigSwapAnimationPendingRef\.current = false;[\s\S]*mt5ConfigSwapHostParkedRef\.current = false;[\s\S]*writeMt5ActionSheetValuesOnUI\([\s\S]*style: \{ opacity: interactive \? 1 : 0 \}[\s\S]*hostHiddenImperativelyRef\.current = !interactive;[\s\S]*startActionSheetEntryAnimation\(/,
   );
+
   assert.match(
     source,
     /const dismissActionSheet = useCallback\(\(\) => \{\s*hideMt5ActionSheetNow\(\);\s*onClose\(\);/,
   );
+
   assert.match(source, /const mt5DismissAlreadyCompleted = !visible && mt5DismissCompletedRef\.current/);
   assert.match(source, /handleBackdropPress[\s\S]*dismissActionSheet\(\)/);
   const passiveVisibilityEffectStart = source.indexOf(
     '// A hidden-render passive effect can be queued before retained adoption',
   );
+
   const passiveVisibilityEffectEnd = source.indexOf(
     'if (visible || !pendingActionRef.current)',
     passiveVisibilityEffectStart,
   );
+
   assert.notEqual(passiveVisibilityEffectStart, -1);
   assert.notEqual(passiveVisibilityEffectEnd, -1);
   const passiveVisibilityEffectSource = source.slice(
     passiveVisibilityEffectStart,
     passiveVisibilityEffectEnd,
   );
+
   assert.match(
     passiveVisibilityEffectSource,
     /if \(activeEntryMotion === 'mt5Slide' \|\| activeImmediateHostHideOnClose\) \{[\s\S]*setKeyboardHeight\(0\);[\s\S]*hasMeasuredOverlayRef\.current = false;[\s\S]*return;/,
   );
+
   assert.doesNotMatch(
     passiveVisibilityEffectSource,
     /hideMt5ActionSheetNow\(\)/,
     'a stale passive close must not hide a newly opening native host',
   );
+
   assert.match(
     passiveVisibilityEffectSource,
     /if \(!reactVisibleRef\.current\) \{\s*return;\s*\}[\s\S]*setMounted\(true\);[\s\S]*runEntryAnimation\(activeEntryMotion\)/,
     'a stale visible passive effect must not reveal a sheet React already closed',
   );
+
   assert.match(
     source,
     /if \(!activeRunActionAfterClose\) \{[\s\S]*pendingActionRef\.current = null;[\s\S]*hideMt5ActionSheetHostNow\(\);[\s\S]*try \{[\s\S]*actionPress\?\.\(\);[\s\S]*finally \{[\s\S]*hideMt5ActionSheetNow\(\);[\s\S]*onClose\(\);/,
   );
+
   assert.match(source, /const hostHiddenImperativelyRef = useRef\(false\)/);
   assert.match(
     source,
     /if \(visible\) \{[\s\S]*if \(hostHiddenImperativelyRef\.current\) \{[\s\S]*activeEntryMotion === 'mt5Slide' \? \{\} : \{ style: \{ opacity: 1 \} \}[\s\S]*pointerEvents: 'auto'[\s\S]*hostHiddenImperativelyRef\.current = false/,
   );
+
   assert.match(source, /overlayLayerRef\.current\?\.setNativeProps\(\{\s*style: \{ opacity: 0 \},[\s\S]*hostHiddenImperativelyRef\.current = true/);
   assert.match(source, /const maximumVisibleActionRowCount = activeMaximumVisibleActionRows[\s\S]*Math\.floor\(activeMaximumVisibleActionRows\)/);
   assert.match(source, /const maximumActionsViewportHeight = maximumVisibleActionRowCount[\s\S]*activeActions[\s\S]*slice\(0, maximumVisibleActionRowCount\)[\s\S]*ACTION_SHEET_SUBTITLE_ROW_MIN_HEIGHT[\s\S]*reservedChromeHeight \+ maximumActionsViewportHeight/);
@@ -596,6 +660,7 @@ test('android instant sheets keep final-frame opening while MT5 sheets snap the 
     source,
     /initialNumToRender=\{initialActionRowsToRender\}[\s\S]*windowSize=\{actionListWindowSize\}[\s\S]*getItemLayout=\{hasVariableActionRowHeights/,
   );
+
   assert.match(source, /const actionListWindowSize = activeDeferOffscreenActions \? 7 : 3/);
   assert.match(source, /const actionListNeedsScroll = scrollSheetChrome \|\| estimatedFilteredActionsHeight > actionsMaxHeight/);
   assert.match(source, /actionListNeedsScroll\s*\? \{ height: actionsMaxHeight \}/);
@@ -603,6 +668,7 @@ test('android instant sheets keep final-frame opening while MT5 sheets snap the 
     source,
     /activeDetent === 'large'\s*\?\s*Number\.POSITIVE_INFINITY\s*:\s*reservedChromeHeight \+ maximumActionsViewportHeight/,
   );
+
   assert.match(source, /length: uniformActionRowHeight,[\s\S]*offset: uniformActionRowHeight \* index/);
   assert.match(source, /const deferredActionListKey = activeDeferOffscreenActions[\s\S]*searchableActionListKey\(activeVisualKey, activeSearchable && !scrollSheetChrome, query\)/);
   assert.match(source, /key=\{deferredActionListKey\}/);
@@ -619,6 +685,7 @@ test('android instant sheets keep final-frame opening while MT5 sheets snap the 
     source,
     /sheetTranslateY\.setValue\(resolveMt5EntryTranslateY\(\)\);[\s\S]*closeAnimationRunningRef\.current = false;[\s\S]*refreshHiddenConfig\(\(revision\) => revision \+ 1\);/,
   );
+
   assert.doesNotMatch(source, /<Modal/);
   assert.doesNotMatch(source, /OVERLAY_MODAL_PROPS/);
   assert.doesNotMatch(source, /ACTION_SHEET_ANDROID_GEOMETRY_SETTLE_MS/);
@@ -639,6 +706,7 @@ test('android searchable sheets clamp to live overlay height during keyboard foc
     source,
     /const shouldLockSheetHeight = activeDetent === 'large' \|\| contentSizedAutoSheet/,
   );
+
   assert.match(source, /\? \{ height: sheetMaxHeight \}/);
   assert.match(source, /const contentSizedAutoSheet =[\s\S]*activeDetent === 'auto'[\s\S]*!activeSearchable/);
   assert.match(source, /const iosKeyboardAvoidanceEnabled =[\s\S]*Platform\.OS === 'ios' && activeSearchable && !keepFullHeightSheet/);
@@ -648,10 +716,12 @@ test('android searchable sheets clamp to live overlay height during keyboard foc
     source,
     /const overlayKeyboardLift = androidSearchableSheet[\s\S]*measuredHeight - \(currentOverlayHeight \|\| measuredHeight\)/,
   );
+
   assert.match(
     source,
     /const windowKeyboardLift = androidSearchableSheet[\s\S]*measuredHeight - \(windowHeight \|\| measuredHeight\)/,
   );
+
   assert.match(source, /const eventKeyboardLift = androidSearchableSheet[\s\S]*activeAndroidKeyboardAvoidance === 'resize' \? 0 : Math\.max\(0, keyboardHeight\)/);
   assert.match(source, /const resizeKeyboardLift = Math\.max\(overlayKeyboardLift, windowKeyboardLift\)/);
   assert.match(source, /const effectiveKeyboardLift = Math\.max\(resizeKeyboardLift, eventKeyboardLift\)/);
@@ -662,12 +732,14 @@ test('android searchable sheets clamp to live overlay height during keyboard foc
     source,
     /const syncOverlayHeightFromWindow = \(\) => \{[\s\S]*Dimensions\.get\('window'\)\.height[\s\S]*setCurrentOverlayHeight\(nextWindowHeight\)/,
   );
+
   assert.match(source, /syncOverlayHeightFromWindow\(\);\s*setKeyboardHeight\(nextKeyboardHeight\)/);
   assert.match(source, /setKeyboardHeight\(nextKeyboardHeight\)/);
   assert.match(
     source,
     /const measuredVisibleHeight = androidSearchableSheet[\s\S]*measuredHeight - effectiveKeyboardLift/,
   );
+
   assert.match(source, /const bottomSpacerHeight = unhandledKeyboardLift/);
   assert.match(source, /setCurrentOverlayHeight\(h\)/);
   assert.match(source, /const availableWindowHeight = Math\.max\(0, measuredVisibleHeight\)/);
@@ -706,6 +778,7 @@ test('muted action sheet rows look disabled while remaining tappable', () => {
     source,
     /onPress=\{isActiveDisabled \? undefined : \(\) => handleActionRowPress\([\s\S]*action\.onPress,[\s\S]*action\.deferCloseCommitForVisualHandoff/,
   );
+
   assert.match(source, /disabled=\{isActiveDisabled\}/);
   assert.match(source, /isVisuallyMuted && \([\s\S]*styles\.actionTextDisabledMt5Plain : styles\.actionTextDisabled/);
 });

@@ -18,10 +18,12 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
       paddingLeft: insets.left,
       paddingRight: insets.right,
     },
+
     container: {
       flex: 1,
       backgroundColor: pageBg,
     },
+
     /* Header */
     headerRow: {
       flexDirection: 'row',
@@ -29,6 +31,7 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
       paddingHorizontal: 20,
       paddingVertical: 8,
     },
+
     backBtn: {
       width: 40,
       height: 40,
@@ -38,6 +41,7 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
       marginRight: 8,
       backgroundColor: T.glass1,
     },
+
     headerTitle: {
       flex: 1,
       minWidth: 0,
@@ -61,6 +65,7 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
       paddingTop: 0,
       paddingBottom: 30,
     },
+
     sectionTitle: {
       color: T.text,
       fontSize: 22,
@@ -69,6 +74,7 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
       textAlign: 'left',
       letterSpacing: 0,
     },
+
     sectionSubtitle: {
       color: T.textSub,
       fontSize: 15,
@@ -90,6 +96,7 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
     fieldBlock: {
       marginBottom: 14,
     },
+
     inputRow: {
       width: '100%',
       flexDirection: 'row',
@@ -109,11 +116,13 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
       shadowOffset: { width: 0, height: 3 },
       elevation: isDark ? 0 : 1,
     },
+
     brokerInputRow: {
       minHeight: Math.max(80, Math.ceil(80 * fontScale)),
       paddingVertical: 12,
       alignItems: 'center',
     },
+
     inputLabel: {
       color: T.text,
       fontSize: 14,
@@ -122,6 +131,7 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
       marginBottom: 8,
       backgroundColor: 'transparent',
     },
+
     input: {
       flex: 1,
       minWidth: 0,
@@ -140,22 +150,26 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
       shadowOpacity: 0,
       elevation: 0,
     },
+
     fieldValueColumn: {
       flex: 1,
       minWidth: 0,
       justifyContent: 'center',
     },
+
     stackedInput: {
       height: Math.max(40, Math.ceil(22 * fontScale + 16)),
       minHeight: 40,
       marginTop: 0,
     },
+
     brokerInput: {
       flex: 0,
       height: Math.max(25, Math.ceil(22 * fontScale + 3)),
       minHeight: 25,
       marginTop: 0,
     },
+
     brokerPickerBtn: {
       width: 36,
       height: 36,
@@ -166,9 +180,11 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
       borderWidth: 0,
       backgroundColor: 'transparent',
     },
+
     brokerPickerBtnPressed: {
       opacity: 0.78,
     },
+
     brokerInlineHint: {
       color: T.textSub,
       fontSize: 12,
@@ -176,9 +192,11 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
       lineHeight: 16,
       marginTop: 1,
     },
+
     brokerInlineHintError: {
       color: T.trading.sell.primary,
     },
+
     brokerHealthStatusSlot: {
       // An empty status must not shift the broker name away from the logo's
       // center. The row can grow when a checking/error message is present.
@@ -202,11 +220,13 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
       marginLeft: 8,
       backgroundColor: 'transparent',
     },
+
     inputLeadingIcon: {
       width: 32,
       textAlign: 'center',
       marginRight: 10,
     },
+
     brokerAvatar: {
       width: 32,
       height: 32,
@@ -217,13 +237,16 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
       overflow: 'hidden',
       backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : '#F8FAFC',
     },
+
     brokerAvatarFallback: {
       backgroundColor: T.trading.buy.primary,
     },
+
     brokerAvatarImage: {
       width: 24,
       height: 24,
     },
+
     brokerAvatarInitials: {
       color: '#FFFFFF',
       fontSize: 11,
@@ -240,6 +263,7 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
       marginBottom: 14,
       paddingVertical: 2,
     },
+
     checkboxText: {
       flexShrink: 1,
       color: T.textSub,
@@ -264,9 +288,11 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
       shadowOffset: { width: 0, height: 8 },
       elevation: 6,
     },
+
     loginBtnPressed: {
       opacity: 0.85,
     },
+
     loginBtnText: {
       textAlign: 'center',
       flexShrink: 1,
@@ -283,6 +309,7 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
       justifyContent: 'center',
       marginTop: 16,
     },
+
     registerPromptText: {
       textAlign: 'center',
       color: T.textSub,
@@ -290,6 +317,7 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
       lineHeight: 20,
       fontWeight: '500',
     },
+
     registerAccountBtn: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -299,9 +327,11 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
       marginLeft: 4,
       backgroundColor: 'transparent',
     },
+
     registerAccountBtnPressed: {
       opacity: 0.82,
     },
+
     registerAccountText: {
       textAlign: 'center',
       color: secondaryText,
@@ -317,6 +347,7 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
       zIndex: 999,
       elevation: 999,
     },
+
     successModal: {
       width: '100%',
       maxWidth: 340,
@@ -326,10 +357,12 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
       borderColor: T.borderMedium,
       shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.2, shadowRadius: 24, elevation: 12,
     },
+
     successModalContent: {
       padding: 24,
       alignItems: 'center',
     },
+
     successIconBox: {
       width: 64,
       height: 64,
@@ -339,12 +372,14 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
       alignItems: 'center',
       marginBottom: 16,
     },
+
     successTitle: {
       color: T.text,
       fontSize: 20,
       fontWeight: '700',
       marginBottom: 8,
     },
+
     successDesc: {
       color: T.textSub,
       fontSize: 14,
@@ -352,6 +387,7 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
       marginBottom: 24,
       lineHeight: 20,
     },
+
     successBtn: {
       backgroundColor: T.accent,
       width: '100%',
@@ -359,6 +395,7 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
       borderRadius: 12,
       alignItems: 'center',
     },
+
     successBtnText: {
       color: '#fff',
       fontSize: 16,

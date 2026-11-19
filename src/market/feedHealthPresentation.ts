@@ -39,16 +39,22 @@ export type FeedHealthBannerTone = 'warning' | 'critical';
 export type FeedHealthBannerModel = Readonly<{
   // Whether the full banner component should render on screen (kept `false` across surfaces).
   visible: boolean;
+
   // Visual severity (`'warning'` for delayed/reconnecting, `'critical'` for unavailable/down).
   tone: FeedHealthBannerTone;
+
   // Short headline summarizing the feed issue.
   title: 'Prices Delayed' | 'Market Data Unavailable';
+
   // Formatted Title Case broker name (e.g. `'Trivanta Markets'`) or `'Selected broker'`.
   brokerLabel: string;
+
   // Human-readable sentence explaining the current `reasonCategory`.
   reasonLabel: string;
+
   // Epoch timestamp (ms) of the last acceptable websocket tick, if one was received in this session.
   lastSuccessAt?: number;
+
   // Whether the user can safely trigger a manual reconnect attempt right now.
   canRetry: boolean;
 }>;
@@ -73,6 +79,7 @@ const TERMINAL_FEED_STATUSES = new Set<FeedHealthStatus>([
 export const resolveCompactFeedStatusLabel = (
   // Current state-machine status of the quote feed.
   status: FeedHealthStatus,
+
   // Whether the caller has observed a fresh live tick within its local window.
   hasFreshTick: boolean,
 ): CompactFeedStatusLabel => {
@@ -80,19 +87,23 @@ export const resolveCompactFeedStatusLabel = (
   if (TERMINAL_FEED_STATUSES.has(status)) {
     return 'Unavailable';
   }
+
   // Socket interruption while reconnecting shows `'Reconnecting...'`.
   if (status === 'reconnecting') {
     return 'Reconnecting...';
   }
+
   // Aged-out ticks or server-degraded status shows `'Delayed'`.
   if (status === 'stale_or_degraded') {
     return 'Delayed';
   }
+
   // A proven connection can be quiet while the header's narrower tick sample
   // is warming. It has not returned to an initial connection attempt.
   if (status === 'healthy' && !hasFreshTick) {
     return 'Delayed';
   }
+
   // Otherwise show `'LIVE'` when a fresh tick is present, or `'Connecting...'` during initial startup.
   return hasFreshTick ? 'LIVE' : 'Connecting...';
 };
@@ -120,8 +131,10 @@ const reasonLabels: Record<FeedHealthReasonCategory, string> = {
 const cleanBrokerLabel = (brokerName: string): string => {
   // Coerce to string and trim surrounding whitespace.
   const value = String(brokerName ?? '').trim();
+
   // Fall back to generic `'Selected broker'` if no broker name is available.
   if (!value) return 'Selected broker';
+
   // Split on hyphens, underscores, or spaces, capitalize each word, and join with spaces.
   return value
     .split(/[-_\s]+/g)
@@ -134,6 +147,7 @@ const cleanBrokerLabel = (brokerName: string): string => {
 export const buildFeedHealthBannerModel = (
   // Current feed-health state snapshot.
   state: FeedHealthState,
+
   // Raw broker name or broker ID to format for display.
   brokerName: string,
 ): FeedHealthBannerModel => {
@@ -151,16 +165,22 @@ export const buildFeedHealthBannerModel = (
   return Object.freeze({
     // Keep banner hidden across UI surfaces while retaining full diagnostic properties.
     visible: false,
+
     // Use `'critical'` (red) for unavailable states, or `'warning'` (amber) for delayed/reconnecting states.
     tone: unavailable ? 'critical' : 'warning',
+
     // Headline matching the severity category.
     title: unavailable ? 'Market Data Unavailable' : 'Prices Delayed',
+
     // Human-friendly Title Case broker name.
     brokerLabel: cleanBrokerLabel(brokerName),
+
     // User-facing reason string mapped from `state.reasonCategory`.
     reasonLabel: reasonLabels[state.reasonCategory],
+
     // Include `lastSuccessAt` only when at least one valid websocket tick has been recorded.
     ...(state.lastSuccessAt ? { lastSuccessAt: state.lastSuccessAt } : {}),
+
     // Whether the Retry action is permitted for this state.
     canRetry: feedHealthCanSafelyRetry(state),
   });

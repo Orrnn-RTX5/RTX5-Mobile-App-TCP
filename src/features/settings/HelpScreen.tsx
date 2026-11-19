@@ -60,11 +60,13 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
   const routeBodyReady = useRetainedRouteContentReady(
     isScreenFocused, HELP_BODY_PREWARM_DELAY_MS,
   );
+
   const categoryCounts = useMemo(() => getHelpCategoryCounts(), []);
   const visibleFaqItems = useMemo(
     () => selectHelpFaqItems({ category: selectedCategory, query: faqQuery }),
     [faqQuery, selectedCategory],
   );
+
   // The FAQ rows and topic chips stay mounted in the hidden retained layer, so
   // a Settings/sidebar tap reveals the finished page instead of building the
   // list after the tap. Each visit still starts from the top of the page.
@@ -74,6 +76,7 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
       faqScrollRef.current?.scrollTo({ y: 0, animated: false });
     }
   }, [isScreenFocused]);
+
   const normalizedQuery = faqQuery.trim();
   const menuIconColor = isDark ? T.text : '#050505';
   const accentColor = isDark ? '#60A5FA' : '#0A6EEB';
@@ -220,6 +223,7 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
         >
           {HELP_CATEGORY_FILTERS.map((category) => {
             const selected = category === selectedCategory;
+
             return (
               <FastPressable
                 key={category}

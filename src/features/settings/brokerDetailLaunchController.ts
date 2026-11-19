@@ -1,4 +1,5 @@
 import { scheduleAfterVisualFrames } from '../../utils/afterVisualFrame';
+
 /**
  * Controls the short handoff from a broker row to the full broker login route.
  * The preview contains only the live directory fields already shown to the user;
@@ -27,6 +28,7 @@ export type BrokerDetailLaunchSnapshot = Readonly<{
   visible: boolean;
   navigationStarted: boolean;
   selection: BrokerDetailLaunchSelection;
+
   /** Changes on every launch so delayed work from an older tap is ignored. */
   revision: number;
 }>;
@@ -65,6 +67,7 @@ const cleanServerLabel = (value: string | undefined, fallback: string) => {
     .replace(/\s*\((?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\)\s*/g, '')
     .replace(/\s*\([^)]*:\d+\)\s*/g, '')
     .trim();
+
   if (
     !cleaned
     || /^(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?$/.test(cleaned)
@@ -72,6 +75,7 @@ const cleanServerLabel = (value: string | undefined, fallback: string) => {
   ) {
     return fallback;
   }
+
   return cleaned;
 };
 
@@ -81,6 +85,7 @@ export function normalizeBrokerDetailLaunchSelection(
 ): BrokerDetailLaunchSelection {
   const brokerId = clean(selection.brokerId);
   const brokerName = clean(selection.brokerName) || brokerId || 'Broker';
+
   return Object.freeze({
     brokerId,
     brokerName,
@@ -163,6 +168,7 @@ export function createBrokerDetailLaunchController(
     }
 
     publish(createSnapshot(false, false, snapshot.selection, snapshot.revision + 1));
+
     return true;
   };
 
@@ -175,6 +181,7 @@ export function createBrokerDetailLaunchController(
       if (revision !== undefined && snapshot.revision !== revision) {
         return false;
       }
+
       return hideCurrent();
     },
 
@@ -193,12 +200,14 @@ export function createBrokerDetailLaunchController(
       if (snapshot.visible) {
         visualApplier?.(false);
       }
+
       publish(createSnapshot(false, false, normalized, snapshot.revision + 1));
     },
 
     registerVisualApplier: (applier) => {
       visualApplier = applier;
       applier(snapshot.visible);
+
       return () => {
         if (visualApplier === applier) {
           visualApplier = null;
@@ -212,6 +221,7 @@ export function createBrokerDetailLaunchController(
       const preparedSelection = sameSelection(snapshot.selection, normalized)
         ? snapshot.selection
         : normalized;
+
       const revision = snapshot.revision + 1;
 
       // Publish the live broker first, then reveal the already-mounted layer.

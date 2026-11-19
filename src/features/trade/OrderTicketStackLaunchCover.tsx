@@ -38,11 +38,13 @@ export const OrderTicketStackLaunchCover = memo(function OrderTicketStackLaunchC
 
   const handleBack = useCallback(() => {
     const current = orderTicketLaunchController.getSnapshot();
+
     // Before the route push starts, Back just cancels the handoff. Once it has
     // started, the real ticket takes over within frames and owns Back itself.
     if (!current.visible || current.navigationStarted) {
       return;
     }
+
     orderTicketLaunchController.hide(current.revision);
   }, []);
 
@@ -65,6 +67,7 @@ export const OrderTicketStackLaunchCover = memo(function OrderTicketStackLaunchC
 const styles = StyleSheet.create({
   cover: {
     ...StyleSheet.absoluteFillObject,
+
     // Above every layer of the calling route, including its receipt stack.
     elevation: 40,
     zIndex: 40,

@@ -31,6 +31,7 @@ const BROKERS_LAUNCH_HIDDEN_STYLE = {
   opacity: 0,
   zIndex: 0,
 } as const;
+
 const BROKERS_LAUNCH_VISIBLE_STYLE = {
   elevation: 34,
   opacity: 1,
@@ -60,6 +61,7 @@ export function BrokersLaunchHost() {
     brokersLaunchController.isVisible,
     brokersLaunchController.isVisible,
   );
+
   pathnameRef.current = pathname;
 
   const armBackGuard = useCallback((delayMs: number) => {
@@ -79,6 +81,7 @@ export function BrokersLaunchHost() {
     }
 
     pendingBackRevisionRef.current = null;
+
     // The explicit route-sync owner survives stale/frozen tab pathname state.
     showSidebarDestination('accounts', 'route-sync');
     brokersLaunchController.hide(revision);
@@ -108,6 +111,7 @@ export function BrokersLaunchHost() {
       showSidebarDestination('accounts', 'route-sync');
       brokersLaunchController.hide(currentSnapshot.revision);
       armBackGuard(100);
+
       return;
     }
 
@@ -126,9 +130,11 @@ export function BrokersLaunchHost() {
     if (!broker.selectable) {
       return;
     }
+
     const selectedLaunchRevision = brokersLaunchController.getSnapshot().revision;
     const isSelectedPickerStillActive = () => {
       const current = brokersLaunchController.getSnapshot();
+
       return (
         (current.visible && current.revision === selectedLaunchRevision)
         || (
@@ -146,6 +152,7 @@ export function BrokersLaunchHost() {
         void selectGuestBrokerById(broker.brokerId, isSelectedPickerStillActive).then(selected => {
           if (!selected || !isSelectedPickerStillActive()) return;
           openAuthFlow(undefined, undefined, '/settings/brokers');
+
           // The pending Accounts -> Brokers push owns this cover. Hiding it
           // here would cancel a fast tap's push and leave Quotes underneath
           // the form. The focused Brokers route removes its own cover.
@@ -172,11 +179,13 @@ export function BrokersLaunchHost() {
             cancelFormWarmup = null;
             if (brokersLaunchController.isVisible()) void warmDemoAccountForm();
           });
+
           pendingBackRevisionRef.current = null;
           backInFlightRef.current = false;
         }
       },
     );
+
     return () => {
       cancelFormWarmup?.();
       unregister();
@@ -195,13 +204,16 @@ export function BrokersLaunchHost() {
       if (!brokersLaunchController.isVisible()) {
         return false;
       }
+
       if (backInFlightRef.current) {
         return true;
       }
 
       closeLaunch();
+
       return true;
     });
+
     return () => subscription.remove();
   }, [closeLaunch]);
 
@@ -217,6 +229,7 @@ export function BrokersLaunchHost() {
           styles.hostLayer,
           renderVisible ? styles.hostLayerVisible : styles.hostLayerHidden,
         ]}
+
         // Keep the established diagnostic id for ADB/UI automation.
         testID="brokers-launch-animated-host"
       >
@@ -239,9 +252,11 @@ const styles = StyleSheet.create({
   hostRoot: {
     ...StyleSheet.absoluteFillObject,
   },
+
   hostLayer: {
     ...StyleSheet.absoluteFillObject,
   },
+
   hostLayerHidden: BROKERS_LAUNCH_HIDDEN_STYLE,
   hostLayerVisible: BROKERS_LAUNCH_VISIBLE_STYLE,
 });

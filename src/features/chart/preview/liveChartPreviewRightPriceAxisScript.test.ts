@@ -56,6 +56,7 @@ class FakeElement {
     const index = before ? this.children.indexOf(before) : -1;
     if (index >= 0) this.children.splice(index, 0, child);
     else this.children.push(child);
+
     return child;
   }
 
@@ -63,6 +64,7 @@ class FakeElement {
     const index = this.children.indexOf(child);
     if (index >= 0) this.children.splice(index, 1);
     child.parentNode = null;
+
     return child;
   }
 
@@ -91,14 +93,17 @@ const evaluateAxisRuntime = (displayDecimals = 2) => {
   const callbacks: Array<() => void> = [];
   const logicalRangeListeners: Listener[] = [];
   let nextRaf = 1;
+
   // Prices 50 to 200 are visible; the offset shifts them to fake a price move.
   let priceOffset = 0;
+
   // Fake right price axis (62 pixels wide, not upside down).
   const priceScale = {
     getVisibleRange: () => ({ from: 50 + priceOffset, to: 200 + priceOffset }),
     options: () => ({ invertScale: false }),
     width: () => 62,
   };
+
   // Fake time axis. It keeps the listeners the script adds for scroll changes, so the test can
   // count them.
   const timeScale = {
@@ -109,6 +114,7 @@ const evaluateAxisRuntime = (displayDecimals = 2) => {
       if (index >= 0) logicalRangeListeners.splice(index, 1);
     },
   };
+
   // Fake chart with a white background and dark text color.
   const chart = {
     options: () => ({
@@ -120,16 +126,19 @@ const evaluateAxisRuntime = (displayDecimals = 2) => {
     priceScale: () => priceScale,
     timeScale: () => timeScale,
   };
+
   // Fake candle series: turns a pixel position into a price (2 pixels per price unit).
   const series = {
     coordinateToPrice: (coordinate: number) => 200 + priceOffset - coordinate / 2,
   };
+
   // Fake window: divided mode on, one candle of data, and the broker decimals.
   const windowObject: Record<string, any> = {
     _fullChartParity: true,
     _lastChartData: [{ time: 1, open: 1, high: 2, low: 1, close: 2 }],
     _previewDisplayDecimals: displayDecimals,
   };
+
   // Everything the script may use, including helper functions that other preview scripts normally
   // provide (price axis access, range cleanup, axis size).
   const sandbox: Record<string, any> = {
@@ -147,6 +156,7 @@ const evaluateAxisRuntime = (displayDecimals = 2) => {
       if (!range || !Number.isFinite(range.from) || !Number.isFinite(range.to)) return null;
       return range.from < range.to ? range : { from: range.to, to: range.from };
     },
+
     // Instead of waiting for a real screen frame, keep the callback until flush.
     requestAnimationFrame: (callback: () => void) => {
       callbacks.push(callback);
@@ -164,8 +174,10 @@ const evaluateAxisRuntime = (displayDecimals = 2) => {
     series,
     window: windowObject,
   };
+
   // Run the script text inside the fake page.
   vm.runInNewContext(LIVE_CHART_PREVIEW_RIGHT_PRICE_AXIS_SCRIPT, sandbox);
+
   return {
     chartHost,
     flush: () => {
@@ -190,11 +202,14 @@ test('split price-axis runtime paints the shared 12px medium typography', () => 
   const layer = harness.chartHost.children.find(
     (child) => child.className === 'rtx5-preview-right-price-axis',
   );
+
   assert.ok(layer);
   const labels = layer.children.filter(
     (child) => child.className === 'rtx5-preview-right-price-axis-label',
   );
+
   assert.ok(labels.length >= 7);
+
   // Check the style of the first label against the shared values.
   assert.equal(labels[0].style.fontSize, `${CHART_PRICE_SCALE_LABEL_FONT_SIZE}px`);
   assert.equal(labels[0].style.fontWeight, CHART_PRICE_SCALE_LABEL_FONT_WEIGHT);
@@ -212,11 +227,13 @@ test('split price-axis runtime refreshes values and detaches without owning gest
 
   harness.window.installPreviewRightPriceAxis();
   harness.flush();
+
   // Remember the first label's text before prices move.
   const layer = harness.chartHost.children[0];
   const firstLabel = layer.children.find(
     (child) => child.className === 'rtx5-preview-right-price-axis-label',
   );
+
   assert.ok(firstLabel);
   const firstValue = firstLabel.textContent;
 
@@ -242,9 +259,11 @@ test('Android split-axis labels use value-based decimals even when broker metada
   harness.flush();
   const layer = harness.chartHost.children[0];
   const labels = layer.children.filter(child => child.className === 'rtx5-preview-right-price-axis-label');
+
   // Every label has exactly two decimals.
   assert.ok(labels.length > 0);
   for (const label of labels) assert.match(label.textContent, /^\d+\.\d{2}$/);
+
   // Shift prices down to around 1 and refresh.
   harness.setPriceOffset(-199);
   harness.window.schedulePreviewRightPriceAxisRefresh();

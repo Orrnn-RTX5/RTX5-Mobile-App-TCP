@@ -17,12 +17,14 @@ function resolvePendingFieldAppearance(label: string, isBuyOrder: boolean, T: Re
       valueColor: '#F8FAFC',
     };
   }
+
   if (normalized.includes('take profit')) {
     return {
       dotColor: '#3B82F6',
       valueColor: '#F8FAFC',
     };
   }
+
   return {
     dotColor: isBuyOrder ? buyColor : sellColor,
     valueColor: '#F8FAFC',
@@ -243,6 +245,7 @@ export function PendingExpirationPicker({ value, expiry, onChange, disabled = fa
       }}>
         {options.map(option => {
           const active = value === option.mode;
+
           return <FastPressable
             key={option.mode}
             disabled={disabled}

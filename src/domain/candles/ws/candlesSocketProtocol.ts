@@ -59,9 +59,11 @@
 
 // Helpers that clean a market name and a timeframe into their standard form.
 import { normalizeSymbol, normalizeTimeframeStrict } from '../core/candles';
+
 // Checks a secure socket address and gives it back cleaned, or empty text when
 // the address is not allowed.
 import { normalizeBrokerWssUrl } from '../../../api/brokerRouting';
+
 // Small helpers for reading candle fields:
 // - turn a value into a plain object (or null),
 // - the lists of allowed spellings for open, high, low, close, symbol and
@@ -94,6 +96,7 @@ import {
 export const resolveCandlesWsUrl = (
   // The trading socket address of the active broker (may be missing).
   exactTradeWsBase?: string | null,
+
 // Let the shared broker address checker decide. It returns the cleaned
 // address, or empty text when the address is not allowed.
 ): string => normalizeBrokerWssUrl(exactTradeWsBase);
@@ -110,17 +113,22 @@ const CANDLE_WS_TIMEFRAME_BY_CANONICAL = {
   // One minute and five minutes.
   M1: '1m',
   M5: '5m',
+
   // Fifteen minutes and thirty minutes.
   M15: '15m',
   M30: '30m',
+
   // One hour and four hours.
   H1: '1h',
   H4: '4h',
+
   // One day and one week.
   D1: '1d',
   W1: '1w',
+
   // One month. Note the CAPITAL M: a small m would mean one minute.
   MN: '1M',
+
 // "as const" makes the table read-only and keeps the exact texts as types.
 } as const;
 
@@ -129,6 +137,7 @@ export const resolveCandleWsTimeframe = (tf: string): string | null => {
   // First clean the timeframe into the app spelling. Unknown values (for
   // example M3 or H2, which the app does not support) give null.
   const normalizedTimeframe = normalizeTimeframeStrict(tf);
+
   // Known timeframe: look it up in the table. Unknown: give null.
   return normalizedTimeframe ? CANDLE_WS_TIMEFRAME_BY_CANONICAL[normalizedTimeframe] : null;
 };
@@ -141,8 +150,10 @@ export const createCandleChannel = (symbol: string, tf: string): string | null =
   // Clean the market name (upper case). The broker's exact symbol is kept,
   // also a suffix after a dot.
   const normalizedSymbol = normalizeSymbol(symbol);
+
   // Translate the timeframe into the server spelling (or null).
   const wsTimeframe = resolveCandleWsTimeframe(tf);
+
   // Both parts are known: join the word candles, the symbol and the timeframe
   // with dots. If one part is missing there is no valid channel: give null.
   return normalizedSymbol && wsTimeframe
@@ -159,10 +170,12 @@ export const createCandleChannel = (symbol: string, tf: string): string | null =
 const pickTimeframeValue = (record: Record<string, unknown> | null, keys: readonly string[]): unknown => {
   // Take the first filled field from the list of allowed spellings.
   const value = pickFirst(record, keys);
+
   // Text that is not only spaces is accepted as it is.
   if (typeof value === 'string' && value.trim()) {
     return value;
   }
+
   // A real number (not NaN, not Infinity) is accepted too. Otherwise null.
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 };
@@ -194,10 +207,13 @@ const hasAnyKey = (record: Record<string, unknown> | null, keys: readonly string
 export const hasBackendCandleShape = (payload: unknown): boolean => {
   // Turn the message into a plain object (null if it is not one).
   const record = asRecord(payload);
+
   // Look for a candle one level deeper.
   const nested = getNestedRecord(record);
+
   // Check the inner candle if there is one, otherwise the message itself.
   const candidate = nested ?? record;
+
   // All four prices must be present (in any of the allowed spellings).
   return (
     hasAnyKey(candidate, CANDLE_OPEN_KEYS) &&
@@ -221,6 +237,7 @@ const extractChannelContext = (channel: unknown): { symbol: string | null; tf: s
 
   // Cut the name into parts at every dot.
   const parts = channel.split('.');
+
   // A candle channel has at least three parts and starts with the word
   // candles. Any other channel is not a candle channel: we know nothing.
   if (parts.length < 3 || parts[0] !== 'candles') {
@@ -229,9 +246,11 @@ const extractChannelContext = (channel: unknown): { symbol: string | null; tf: s
 
   // The LAST part is the timeframe. Clean it into the app spelling.
   const tf = normalizeTimeframeStrict(parts[parts.length - 1]);
+
   // Everything between the first and the last part is the symbol. The parts
   // are joined with dots again, because a symbol may itself contain a dot.
   const symbol = normalizeSymbol(parts.slice(1, -1).join('.'));
+
   // Give back what we found. Empty text for the symbol becomes null.
   return {
     symbol: symbol || null,
@@ -247,16 +266,20 @@ const extractChannelContext = (channel: unknown): { symbol: string | null; tf: s
 export const extractCandlePayloadContext = (payload: unknown): { symbol: string | null; tf: string | null } => {
   // Turn the message into a plain object (null if it is not one).
   const record = asRecord(payload);
+
   // The inner object, if the server put the candle one level deeper.
   const nested = getNestedRecord(record);
+
   // What the channel name of the message says.
   const channelContext = extractChannelContext(record?.channel);
+
   // The symbol: trust the channel name first, then a symbol field on the
   // message, then a symbol field on the inner object.
   const symbol =
     channelContext.symbol ??
     pickString(record, CANDLE_SYMBOL_KEYS) ??
     pickString(nested, CANDLE_SYMBOL_KEYS);
+
   // The timeframe: same order. Channel name, then the message, then the
   // inner object.
   const timeframe =
@@ -268,6 +291,7 @@ export const extractCandlePayloadContext = (payload: unknown): { symbol: string 
   return {
     // A found symbol is cleaned (upper case). Nothing found gives null.
     symbol: symbol ? normalizeSymbol(symbol) : null,
+
     // The timeframe is cleaned into the app spelling. Unknown gives null.
     tf: normalizeTimeframeStrict(timeframe),
   };
@@ -293,6 +317,7 @@ export const getCandlePayloadItems = (payload: unknown): unknown[] => {
 
   // Turn the message into a plain object.
   const record = asRecord(payload);
+
   // Not an object (text, number, nothing): there are no candles.
   if (!record) {
     return [];
@@ -310,6 +335,7 @@ export const getCandlePayloadItems = (payload: unknown): unknown[] => {
   const nestedData = asRecord(record.data);
   const nestedPayload = asRecord(record.payload);
   const nestedResult = asRecord(record.result);
+
   // Keep only the inner objects that really exist.
   const nestedCandidates = [nestedData, nestedPayload, nestedResult].filter(
     (entry): entry is Record<string, unknown> => entry !== null,
@@ -328,6 +354,7 @@ export const getCandlePayloadItems = (payload: unknown): unknown[] => {
   // It is put into a list of one.
   if (record.candle) return [record.candle];
   if (record.bar) return [record.bar];
+
   // Layout 5: ONE candle one level deeper. This is how a v2 update arrives:
   // a data object that holds a candle field, or a data object that IS the
   // candle (it has open, high, low and close itself).
@@ -336,9 +363,11 @@ export const getCandlePayloadItems = (payload: unknown): unknown[] => {
     if (nested.bar) return [nested.bar];
     if (hasBackendCandleShape(nested)) return [nested];
   }
+
   // Layout 6: the data field is some other object. Hand it over as one item;
   // the caller's shape check will skip it if it is not a candle.
   if (record.data && typeof record.data === 'object') return [record.data];
+
   // Last try: the message itself may be one candle.
   return [record];
 };

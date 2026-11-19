@@ -26,6 +26,7 @@ function mountDrag() {
   const source = ts.transpileModule(readFileSync('src/features/trade/PriceDragControl.tsx', 'utf8'), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React },
   }).outputText;
+
   const slots: any[] = [];
   let cursor = 0;
   const changes: number[] = [];
@@ -37,6 +38,7 @@ function mountDrag() {
     useRef: (initial: unknown) => { const index = cursor++; return slots[index] ?? (slots[index] = { current: initial }); },
     useMemo: (factory: () => unknown) => { const index = cursor++; return slots[index] ?? (slots[index] = factory()); },
   };
+
   const exports = {} as { PriceDragControl: (props: any) => { props: any } };
   runInNewContext(source, { exports, require: (name: string) => {
     if (name === 'react') return { ...react, default: react };
@@ -44,6 +46,7 @@ function mountDrag() {
     if (name === './priceDrag') return { priceAfterVerticalDrag };
     assert.fail(`Unexpected dependency ${name}`);
   } });
+
   return { changes, props, starts: () => starts,
     render: () => { cursor = 0; return exports.PriceDragControl(props).props; } };
 }

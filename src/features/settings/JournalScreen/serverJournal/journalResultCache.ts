@@ -12,6 +12,7 @@ export function createJournalResultCache() {
     if (rows) rowCount -= rows.length;
     entries.delete(key);
   };
+
   return {
     get(key: string) {
       const rows = entries.get(key);
@@ -19,10 +20,12 @@ export function createJournalResultCache() {
         entries.delete(key);
         entries.set(key, rows);
       }
+
       return rows;
     },
     set(key: string, rows: JournalLogEntry[]) {
       remove(key);
+
       // The active screen still renders the full response; only optional cached
       // copies are bounded. Never truncate journal results to fit the cache.
       if (rows.length > JOURNAL_CACHE_MAX_ROWS) return;

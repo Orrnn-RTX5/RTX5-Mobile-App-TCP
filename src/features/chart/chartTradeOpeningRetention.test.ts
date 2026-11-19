@@ -36,6 +36,7 @@ const opening = (id: string, symbol = 'XAUUSD') => ({
 // same opening. This keeps the open arrow on the chart until the history catches up.
 test('opening survives the live-position removal that follows a close', () => {
   const state = createChartTradeOpeningRetentionState();
+
   // First call: the trade is still open. Second call: the live list is empty (trade closed). The
   // text "broker-a:200156:7" is the session key (broker, account and session).
   const whileOpen = retainChartTradeOpenings(state, 'broker-a:200156:7', [opening('1')]);
@@ -54,6 +55,7 @@ test('retained openings never cross broker/account session scope', () => {
 
   // Another account: the old opening must not come back.
   assert.deepEqual(retainChartTradeOpenings(state, 'broker-b:300156:8', []), []);
+
   // No session at all: return nothing, even when positions are passed in.
   assert.deepEqual(retainChartTradeOpenings(state, '', [opening('2')]), []);
 });

@@ -52,6 +52,7 @@ export function useDataAnalyzer() {
     const runAnalysis = async () => {
       // The download needs the user's login token.
       const token = getStoredAccessToken();
+
       // The user is not logged in yet: print a note and stop (it does not try again).
       if (!token) {
         console.log('[DataAnalyzer] Waiting for user to log in...');
@@ -126,6 +127,7 @@ export function useDataAnalyzer() {
             console.log(`   -> Missing Buckets (Gaps): ${gapCount} total gaps (Max contiguous gap: ${maxGap})`);
             console.log(`   -> Invalid OHLC Geometry: ${invalidOhlc}`);
             console.log(`   -> Last Candle Age: ${ageSeconds} seconds ago (Is forming? ${isForming})`);
+
           // The download failed: print the error and continue with the next one.
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
@@ -142,12 +144,14 @@ export function useDataAnalyzer() {
       // Now print every live candle update that comes from the WebSocket.
       console.log('\n[DataAnalyzer] Listening for WebSocket live candles...');
       const wsService = CandlesWebSocketService.getInstance();
+
       // Only print events that change the last candle or add a new one.
       const wsListener = (event: CandleStreamEvent) => {
         if (event.type === 'replace_last' || event.type === 'append') {
           console.log(`[WS Live Candle] ${event.symbol} ${event.tf}:`, JSON.stringify(event.candle));
         }
       };
+
       wsService.addStreamListener(wsListener);
 
       // Stop listening after 30 seconds.
@@ -159,6 +163,7 @@ export function useDataAnalyzer() {
 
     // Start the check 5 seconds after mount. If the screen closes first, cancel it.
     const timer = setTimeout(runAnalysis, 5000);
+
     return () => clearTimeout(timer);
   }, []);
 }

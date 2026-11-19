@@ -19,8 +19,10 @@
 
 // Tells us who is logged in right now. Keys are tied to one account session.
 import { captureActiveBrokerSessionOwnerStamp } from '../../state/activeBrokerSession';
+
 // Creates a new unique order ID.
 import { createMarketOrderClientOrderId } from '../tradeIdempotency';
+
 // The types of the order request and of the order answer.
 import type { PlaceOrderPayload, PlaceOrderResponse } from './types';
 
@@ -38,9 +40,11 @@ type OrderRequestRegistryCallbacks = {
 export function createOrderRequestRegistry<T>(callbacks?: OrderRequestRegistryCallbacks) {
   // Map: key -> the promise of the request that is still running.
   const pending = new Map<string, Promise<T>>();
+
   // Functions to call every time a request starts or ends. Screens use them to update their loading
   // state.
   const listeners = new Set<() => void>();
+
   // Call every listener. If one listener throws an error, ignore it, so the other listeners still
   // run and the order is not affected.
   const notify = () => listeners.forEach(listener => { try { listener(); } catch {} });
@@ -51,47 +55,60 @@ export function createOrderRequestRegistry<T>(callbacks?: OrderRequestRegistryCa
       finishNotifyTimer = null;
       notify();
     }, 0);
+
     (finishNotifyTimer as { unref?: () => void }).unref?.();
   };
+
   // Return the public registry interface.
   return {
     // Add a listener. The function that is returned removes the listener again.
     subscribe(listener: () => void) {
       // Register the listener in the active set.
       listeners.add(listener);
+
       // Return an unsubscribe function that deletes this listener.
       return () => { listeners.delete(listener); };
     },
+
     // Is any running request key starting with this text? It is used to ask "is something running
     // for this account + symbol + side?".
     hasPrefix(prefix: string) {
       // Check every active key in the map and return true as soon as one starts with `prefix`.
       for (const key of pending.keys()) if (key.startsWith(prefix)) return true;
+
       // Return false when no running request matches the prefix.
       return false;
     },
+
     /** Returns true while any order request is still in flight in this registry. */
     hasAny() {
       return pending.size > 0;
     },
+
     // Start a request, or join a request with the same key that is already running. "start" is the
     // function that really sends the request.
     run(key: string, start: () => Promise<T>): Promise<T> {
       // Look for a running request with the same key.
       const existing = pending.get(key);
+
       // Found one: return the same promise. No second network call is made.
       if (existing) return existing;
+
       // Hold the resolve callback of our shared promise.
       let resolve!: (value: T) => void;
+
       // Hold the reject callback of our shared promise.
       let reject!: (error: unknown) => void;
+
       // Create the shared promise and capture its resolve and reject controls.
       const request = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+
       // Save the promise under the key BEFORE sending. A duplicate tap that arrives while sending
       // will then find it.
       // Reserve before transport starts, including reentrant native callbacks.
       pending.set(key, request);
       callbacks?.onStart?.();
+
       // Remove the finished key synchronously so in-flight checks see completion immediately,
       // and defer subscriber UI notifications past settlement microtasks so receipts commit first.
       const finish = () => {
@@ -99,21 +116,27 @@ export function createOrderRequestRegistry<T>(callbacks?: OrderRequestRegistryCa
         if (pending.size === 0) {
           callbacks?.onEmpty?.();
         }
+
         scheduleFinishNotify();
       };
+
       // Start the underlying transport operation inside a try block.
       try {
         // Send the request now.
         const operation = start();
+
         // Tell the listeners that a request is running. The send above has already started, so
         // showing "loading" cannot delay it.
         // Transport starts before subscribers can render busy feedback.
         notify();
+
         // When the answer arrives: clean up, then pass the value on. When it fails: clean up, then
         // pass the error on.
         operation.then(value => { finish(); resolve(value); }, error => { finish(); reject(error); });
+
       // If starting the request throws an error at once, also clean up and pass the error on.
       } catch (error) { finish(); reject(error); }
+
       // Give the caller the promise to wait on.
       return request;
     },
@@ -145,6 +168,7 @@ const scheduleMarketOrderBurstCheck = () => {
   if (marketOrderRequests.hasAny()) {
     return;
   }
+
   const delayMs = Math.max(0, marketOrderBurstUntilMs - Date.now());
   marketOrderBurstTimer = setTimeout(() => {
     marketOrderBurstTimer = null;
@@ -152,6 +176,7 @@ const scheduleMarketOrderBurstCheck = () => {
       notifyMarketOrderBurstListeners();
     }
   }, delayMs);
+
   (marketOrderBurstTimer as { unref?: () => void }).unref?.();
 };
 
@@ -162,6 +187,7 @@ export function noteMarketOrderBurstActivity(windowMs = DEFAULT_MARKET_ORDER_BUR
   if (nextUntilMs > marketOrderBurstUntilMs) {
     marketOrderBurstUntilMs = nextUntilMs;
   }
+
   scheduleMarketOrderBurstCheck();
 }
 
@@ -190,31 +216,42 @@ export function marketOrderRequestKey(scope: string, payload: PlaceOrderPayload)
   const protection = (canonical: 'sl' | 'tp', legacy: 'price_sl' | 'price_tp') => {
     // Was the new field given at all?
     const hasCanonical = Object.prototype.hasOwnProperty.call(payload, canonical);
+
     // Was the old field given at all?
     const hasLegacy = Object.prototype.hasOwnProperty.call(payload, legacy);
+
     // Both were given. That is a mistake in the request. Both values go into the key, so this
     // request can never merge with a valid one.
     if (hasCanonical && hasLegacy) return ['conflicting-fields', payload[canonical], payload[legacy]];
+
     // Use the field that was given.
     const value = hasCanonical ? payload[canonical] : payload[legacy];
+
     // Not set (null or missing) counts as 0, which means "no protection".
     if (value == null) return 0;
+
     // Turn the value into a number.
     const number = Number(value);
+
     // Not a real number, or a zero in the new field (which is not allowed): mark it as invalid, so
     // it can never merge with a valid order.
     if (!Number.isFinite(number) || (hasCanonical && number === 0)) return ['invalid', String(value)];
+
     // A normal price.
     return number;
   };
+
   // Build the full request key: prefix + serialized array of all order parameters:
   return prefix(scope, payload.symbol, payload.side) + JSON.stringify([
     // Account login and order volume as numbers.
     Number(payload.account_login), Number(payload.volume),
+
     // Normalized Stop Loss and Take Profit values.
     protection('sl', 'price_sl'), protection('tp', 'price_tp'),
+
     // Optional comment, trailing stop distance, and trailing step.
     payload.comment ?? '', payload.trailing_stop ?? 0, payload.trailing_step ?? 0,
+
     // With a tap ID: every tap has its own key, so different taps never merge. Without a tap ID
     // (old callers): equal requests share one key, so duplicates are merged.
     payload.frontendIntentId === undefined ? ['legacy'] : ['intent', payload.frontendIntentId],
@@ -248,6 +285,7 @@ export function getMarketOrderBurstRemainingMs(): number {
 /** Subscribes to trailing end-of-burst notifications fired when `isMarketOrderBurstActive()` clears. */
 export function subscribeMarketOrderBurst(listener: () => void): () => void {
   marketOrderBurstListeners.add(listener);
+
   return () => {
     marketOrderBurstListeners.delete(listener);
   };

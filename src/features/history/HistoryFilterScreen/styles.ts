@@ -20,12 +20,14 @@ function createHistoryFilterStyles(T: ThemeColors) {
     // The whole screen and the page inside it use the theme background color.
     screen: { backgroundColor: T.bg },
     page: { flex: 1, backgroundColor: T.bg },
+
     // Top bar: back button, centered title and the side slot that balances it. Buttons are at
     // least 44 points tall and wide so they are easy to tap.
     header: {
       paddingBottom: 12,
       backgroundColor: T.bg,
     },
+
     headerRow: { minHeight: 44, flexDirection: 'row', alignItems: 'center' },
     headerBackButton: {
       width: 44,
@@ -33,8 +35,10 @@ function createHistoryFilterStyles(T: ThemeColors) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     headerSideSlot: { width: 44, minHeight: 44 },
     headerTitleWrap: { flex: 1, minWidth: 0, paddingHorizontal: 8 },
+
     // Screen title text, centered.
     headerTitle: {
       color: T.text,
@@ -43,10 +47,12 @@ function createHistoryFilterStyles(T: ThemeColors) {
       fontWeight: '500',
       textAlign: 'center',
     },
+
     // The scrolling area, and a center column that is at most 600 points wide on tablets.
     scrollView: { flex: 1 },
     scrollContent: { flexGrow: 1, paddingTop: 16 },
     contentColumn: { width: '100%', maxWidth: 600, alignSelf: 'center' },
+
     // Short grey intro line under the title.
     intro: {
       color: T.textMuted,
@@ -59,9 +65,11 @@ function createHistoryFilterStyles(T: ThemeColors) {
       maxWidth: 600,
       alignSelf: 'center',
     },
+
     // Section titles such as "Time period" and "Custom range".
     sectionHeader: { marginBottom: 8 },
     sectionTitle: { color: T.text, fontSize: 16, lineHeight: 22, fontWeight: '600' },
+
     // The rounded box that holds the list of periods.
     presetList: {
       borderRadius: 10,
@@ -70,6 +78,7 @@ function createHistoryFilterStyles(T: ThemeColors) {
       borderColor: T.border,
       backgroundColor: T.glass2,
     },
+
     // One period row: tap area, layout, thin divider line between rows and the tinted background
     // of the selected row.
     optionPressTarget: { minHeight: 52, overflow: 'hidden' },
@@ -82,8 +91,10 @@ function createHistoryFilterStyles(T: ThemeColors) {
       gap: 12,
       backgroundColor: T.glass2,
     },
+
     optionDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: T.border },
     optionSelected: { backgroundColor: T.accentGlow },
+
     // Row texts: the period name (accent color when selected), the small hint under "Custom", and
     // the circle icon on the right.
     optionCopy: { flex: 1, minWidth: 0 },
@@ -91,6 +102,7 @@ function createHistoryFilterStyles(T: ThemeColors) {
     optionTextSelected: { color: T.accent, fontWeight: '600' },
     optionDetail: { marginTop: 2, color: T.textMuted, fontSize: 12, lineHeight: 18 },
     optionStatus: { width: 22, height: 22, alignItems: 'center', justifyContent: 'center' },
+
     // The calendar section under the list, separated by a thin line.
     calendarCard: {
       marginTop: 24,
@@ -98,6 +110,7 @@ function createHistoryFilterStyles(T: ThemeColors) {
       borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: T.border,
     },
+
     calendarHeading: { marginBottom: 14 },
     calendarSurface: {
       marginTop: 0,
@@ -105,25 +118,30 @@ function createHistoryFilterStyles(T: ThemeColors) {
       paddingTop: 4,
       paddingBottom: 12,
     },
+
     // Month bar: arrow buttons (faded when disabled) and the month title.
     monthNav: { minHeight: 44, marginBottom: 8, flexDirection: 'row', alignItems: 'center' },
     monthNavButton: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
     monthNavButtonDisabled: { opacity: 0.32 },
     monthLabel: { flex: 1, minWidth: 0, color: T.text, fontSize: 16, lineHeight: 22, fontWeight: '600', textAlign: 'center' },
+
     // Weekday names row and the rows of day cells (7 equal columns).
     dayHeaderRow: { flexDirection: 'row', marginBottom: 6 },
     dayHeaderText: { flex: 1, color: T.textMuted, fontSize: 12, lineHeight: 18, fontWeight: '500', textAlign: 'center' },
     calRow: { flexDirection: 'row' },
     calCell: { minHeight: 44, flex: 1, alignItems: 'center', justifyContent: 'center' },
+
     // The tinted band behind days inside the chosen range, with rounded ends at the first and last
     // day.
     calCellInRange: { backgroundColor: T.accentGlow },
     calCellRangeStart: { backgroundColor: T.accentGlow, borderTopLeftRadius: 22, borderBottomLeftRadius: 22 },
     calCellRangeEnd: { backgroundColor: T.accentGlow, borderTopRightRadius: 22, borderBottomRightRadius: 22 },
+
     // The round marker behind a day number: filled for a chosen day, outlined for today.
     calDayCircle: { width: 36, minHeight: 36, maxWidth: '100%', borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
     calDaySelected: { backgroundColor: T.accent },
     calDayToday: { borderWidth: 1, borderColor: T.accent },
+
     // Day number text in its different states: normal, chosen (white), today, inside the range,
     // and future (faded). "tabular-nums" gives all digits the same width so columns line up.
     calDayText: { color: T.text, fontSize: 14, lineHeight: 20, fontWeight: '500', fontVariant: ['tabular-nums'] },
@@ -131,6 +149,7 @@ function createHistoryFilterStyles(T: ThemeColors) {
     calDayTextToday: { color: T.accent, fontWeight: '600' },
     calDayTextInRange: { color: T.accent, fontWeight: '600' },
     calDayTextDisabled: { color: T.textDimmed, opacity: 0.5 },
+
     // The "Start date" / "End date" boxes: side by side, or under each other on small screens.
     selectionInfo: { marginTop: 16 },
     selectionFields: { flexDirection: 'row', gap: 10 },
@@ -146,8 +165,10 @@ function createHistoryFilterStyles(T: ThemeColors) {
       borderWidth: 1,
       borderColor: T.border,
     },
+
     selectionFieldLabel: { color: T.textMuted, fontSize: 12, lineHeight: 18 },
     selectionFieldValue: { marginTop: 4, color: T.text, fontSize: 14, lineHeight: 21, fontWeight: '500', fontVariant: ['tabular-nums'] },
+
     // The bottom bar and the "Apply Custom Range" button (faded while disabled).
     footer: { paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: T.border, backgroundColor: T.bg },
     applyBtn: {
@@ -162,6 +183,7 @@ function createHistoryFilterStyles(T: ThemeColors) {
       justifyContent: 'center',
       backgroundColor: T.accent,
     },
+
     applyBtnDisabled: { opacity: 0.4 },
     applyBtnText: { color: '#FFFFFF', fontSize: 15, lineHeight: 22, fontWeight: '600', textAlign: 'center' },
   });

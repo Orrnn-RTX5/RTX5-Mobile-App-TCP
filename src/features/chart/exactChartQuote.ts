@@ -74,6 +74,7 @@ export const captureExactChartQuote = (
 ): ExactChartQuoteSnapshot | null => {
   // No scope or no quote at all.
   if (!scopeKey || !quote) return null;
+
   // Both prices must be real numbers above zero, and Ask must not be below Bid.
   const bid = positiveFinite(quote.bid);
   const ask = positiveFinite(quote.ask);
@@ -84,6 +85,7 @@ export const captureExactChartQuote = (
     positiveFinite(quote.feedTickAt) ??
     positiveFinite(quote.timestamp) ??
     positiveFinite(quote.lastTickAt);
+
   // The receive time can come under two names.
   const receivedAt =
     positiveFinite(quote.receivedAt) ?? positiveFinite(quote.lastReceivedAt);
@@ -133,6 +135,7 @@ const compareOptionalOrder = (left: number | null, right: number | null): number
   if (left === null && right === null) return 0;
   if (left === null) return -1;
   if (right === null) return 1;
+
   return left === right ? 0 : left > right ? 1 : -1;
 };
 
@@ -150,6 +153,7 @@ export const selectNewestExactChartQuote = (
 ): ExactChartQuoteSnapshot | null => {
   // No candidate: keep what we have.
   if (!candidate) return current ?? null;
+
   // Nothing saved yet, or the saved one is for another symbol or broker: take the candidate.
   if (!current || current.scopeKey !== candidate.scopeKey) return candidate;
 
@@ -158,6 +162,7 @@ export const selectNewestExactChartQuote = (
     positiveFinite(candidate.receiptMonotonicAt) ?? null,
     positiveFinite(current.receiptMonotonicAt) ?? null,
   );
+
   if (
     candidate.receiptMonotonicAt !== undefined &&
     current.receiptMonotonicAt !== undefined &&
@@ -171,6 +176,7 @@ export const selectNewestExactChartQuote = (
     normalizeQuoteTickTimestampToMs(candidate.receivedAt),
     normalizeQuoteTickTimestampToMs(current.receivedAt),
   );
+
   if (receivedComparison !== 0) {
     return receivedComparison > 0 ? candidate : current;
   }
@@ -180,5 +186,6 @@ export const selectNewestExactChartQuote = (
     normalizeQuoteTickTimestampToMs(candidate.feedTickAt),
     normalizeQuoteTickTimestampToMs(current.feedTickAt),
   );
+
   return feedComparison > 0 ? candidate : current;
 };

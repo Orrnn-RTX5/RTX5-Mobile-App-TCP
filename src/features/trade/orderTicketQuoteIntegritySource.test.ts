@@ -23,14 +23,17 @@ test('market and pending submissions recheck session feed health and quote integ
     source,
     /const resolveCurrentQuoteAvailability = \(\) =>\s*resolveSessionQuoteActionAvailability\(executableLiveQuote, Date\.now\(\)\)/,
   );
+
   const marketHandler = source.slice(
     source.indexOf('const handlePlaceOrder'),
     source.indexOf('const queryClient'),
   );
+
   const pendingHandler = source.slice(
     source.indexOf('const handlePlacePendingOrder'),
     source.indexOf('return (', source.indexOf('const handlePlacePendingOrder')),
   );
+
   assert.match(marketHandler, /currentQuoteAvailability\.allowed/);
   assert.match(marketHandler, /Market Data Unavailable/);
   assert.match(pendingHandler, /currentQuoteAvailability\.allowed/);
@@ -43,6 +46,7 @@ test('market Buy and Sell surface an account-session mismatch instead of silentl
     source.indexOf('const handlePlaceOrder'),
     source.indexOf('const queryClient'),
   );
+
   assert.match(marketHandler, /Account Session Changed/);
   assert.match(marketHandler, /Reopen New Order from the current account/);
   assert.match(marketHandler, /showModal\(\{[\s\S]*side: requestedSide/);

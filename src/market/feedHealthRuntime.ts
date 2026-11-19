@@ -38,6 +38,7 @@ import {
   type FeedHealthThresholds,
   type FeedServerStatus,
 } from './feedHealthState';
+
 // Import telemetry recorder to log `health_transition` events when the public snapshot changes.
 import { recordMarketDataEvent } from './marketDataTelemetry';
 
@@ -54,14 +55,19 @@ type FeedHealthListener = () => void;
  */
 // Notify-gated snapshot read by React `useSyncExternalStore` subscribers.
 let snapshot: FeedHealthState = initialFeedHealthState;
+
 // Always-current state (including per-tick timestamp updates) used by logic guards and timers.
 let latestState: FeedHealthState = initialFeedHealthState;
+
 // Handle for the single active freshness evaluation timer, or `null` when none is armed.
 let evaluationTimer: ReturnType<typeof setTimeout> | null = null;
+
 // Epoch timestamp (ms) when `evaluationTimer` is currently scheduled to fire (`0` when disarmed).
 let evaluationDeadline = 0;
+
 // Session identity that owns the currently armed `evaluationTimer`, or `null` when disarmed.
 let evaluationIdentity: FeedHealthIdentity | null = null;
+
 // Set of active React / runtime listener callbacks.
 const listeners = new Set<FeedHealthListener>();
 
@@ -71,6 +77,7 @@ const clearEvaluationTimer = (): void => {
     clearTimeout(evaluationTimer);
     evaluationTimer = null;
   }
+
   evaluationDeadline = 0;
   evaluationIdentity = null;
 };
@@ -92,6 +99,7 @@ const scheduleFreshnessEvaluation = (): void => {
   // Compute the exact timestamp when the latest tick will become stale.
   const nextDeadline = latestState.lastLocalTickAt + resolveLocalTickStaleAfterMs(latestState);
   const now = Date.now();
+
   // If the deadline is invalid or already in the past, clear the timer and return.
   if (!Number.isFinite(nextDeadline) || nextDeadline <= now) {
     clearEvaluationTimer();
@@ -104,11 +112,13 @@ const scheduleFreshnessEvaluation = (): void => {
   // Earlier deadlines (policy changes) and session switches still rearm now.
   if (evaluationTimer && evaluationDeadline <= nextDeadline &&
       sameFeedHealthIdentity(evaluationIdentity, latestState.identity)) return;
+
   // Clear any prior timer before arming the new deadline.
   clearEvaluationTimer();
   const expectedIdentity = latestState.identity;
   evaluationDeadline = nextDeadline;
   evaluationIdentity = expectedIdentity;
+
   // Schedule `EVALUATE` to run at `nextDeadline`.
   evaluationTimer = setTimeout(() => {
     evaluationTimer = null;
@@ -126,6 +136,7 @@ const scheduleFreshnessEvaluation = (): void => {
 const publish = (next: FeedHealthState): void => {
   // Always save the newest state (including updated tick timestamps) in `latestState`.
   latestState = next;
+
   // Check whether `next` is visibly identical to `snapshot` (ignoring tick/status timestamps).
   if (areFeedHealthStatesEquivalent(snapshot, next)) {
     // Bookkeeping-only change (tick/success timestamps moved, nothing a
@@ -135,6 +146,7 @@ const publish = (next: FeedHealthState): void => {
     scheduleFreshnessEvaluation();
     return;
   }
+
   // A meaningful state transition occurred: advance `snapshot` and record telemetry.
   const previous = snapshot;
   snapshot = next;
@@ -145,8 +157,10 @@ const publish = (next: FeedHealthState): void => {
     brokerId: next.identity?.brokerId,
     sessionEpoch: next.identity?.sessionEpoch,
   });
+
   // Update the freshness timer for the new state.
   scheduleFreshnessEvaluation();
+
   // Notify a snapshot copy of all subscribed listeners.
   for (const listener of [...listeners]) {
     listener();
@@ -185,10 +199,13 @@ export const subscribeFeedHealth = (listener: FeedHealthListener): (() => void) 
 export type BindFeedHealthSessionInput = Readonly<{
   // Active `{ brokerId, accountLogin, sessionEpoch }` session identity.
   identity: FeedHealthIdentity;
+
   // Whether the session has a valid WebSocket feed URL configured.
   transportConfigured: boolean;
+
   // Whether session credentials are valid/approved.
   credentialApproved: boolean;
+
   /**
    * Omit to preserve a previously approved policy for this exact identity.
    * Pass null only when the contract is explicitly absent/revoked.
@@ -258,6 +275,7 @@ export const requestFeedHealthRetry = (identity: FeedHealthIdentity): boolean =>
   if (!sameFeedHealthIdentity(latestState.identity, identity) || !feedHealthCanSafelyRetry(latestState)) {
     return false;
   }
+
   // The reducer deliberately preserves the truthful outage state until the
   // transport's one bounded server-health probe succeeds.
   dispatchFeedHealthEvent({ type: 'RETRY_REQUESTED', identity });

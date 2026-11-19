@@ -96,22 +96,29 @@
 
 // The store that holds the live account numbers for the screens.
 import { useLiveAccountState } from '../../state/liveAccountState';
+
 // Tells us if the app is on screen ("active") or in the background.
 import { AppState } from 'react-native';
+
 // The store that holds the list of open positions for the screens.
 import { usePositionsState } from '../../state/positionsState';
+
 // The broker API. It gives the exact socket address for the active session.
 import { brokerApi } from '../brokerApi';
+
 // Says if a close code means "the server rejected our login".
 import { isSocketAuthenticationFailure } from './socketClosePolicy';
+
 // Says if a message belongs to our broker, account and session.
 import { payloadMatchesSocketIdentity } from './socketPayloadIdentity';
+
 // Tools to take a snapshot of the active broker session and to check if a
 // saved identity is still the current one.
 import {
   captureActiveBrokerSession,
   isActiveBrokerSessionCurrent,
 } from '../../state/activeBrokerSession';
+
 // Helpers of this socket: read account numbers from a message, build the
 // socket session from the snapshot, and the type of that session.
 import {
@@ -119,6 +126,7 @@ import {
   resolveAccountWsSession,
   type AccountWsSession,
 } from './accountSocket.helpers';
+
 // Hides secrets (tokens, passwords) before something is written to the log.
 import { redactDiagnosticValue } from '../../utils/securityRedaction';
 
@@ -169,10 +177,13 @@ const asRecord = (value: unknown): Record<string, unknown> | null =>
 const normalizeEventName = (value: unknown): string =>
   // Turn the value into text,
   String(value ?? '')
+
     // cut spaces at both ends,
     .trim()
+
     // use small letters only,
     .toLowerCase()
+
     // and replace underscores and dashes with one dot.
     .replace(/[_-]+/g, '.');
 
@@ -217,6 +228,7 @@ const isPositionLikeRecord = (record: Record<string, unknown>): boolean =>
 const getLifecycleHints = (record: Record<string, unknown>): Record<string, unknown> => {
   // Start with no hints.
   const hints: Record<string, unknown> = {};
+
   // Look at each known hint field.
   for (const key of ['event', 'type', 'action', 'status', 'state', 'position_state', 'positionStatus']) {
     // Copy the field only when the object has it.
@@ -224,6 +236,7 @@ const getLifecycleHints = (record: Record<string, unknown>): Record<string, unkn
       hints[key] = record[key];
     }
   }
+
   // Give back the hints that were found (may be empty).
   return hints;
 };
@@ -253,15 +266,18 @@ const extractPositionItems = (
 
   // Anything else must be a plain object.
   const record = asRecord(value);
+
   // Not an object, or already visited on this walk: nothing to find here.
   if (!record || seen.has(record)) {
     return [];
   }
+
   // Remember that this object is now being read.
   seen.add(record);
 
   // The hints for the inside: the wrapper's hints plus this object's own.
   const hints = { ...parentHints, ...getLifecycleHints(record) };
+
   // This object is itself a position: return it with the wrapper's hints.
   // (Its own hint fields are already part of it.)
   if (isPositionLikeRecord(record)) {
@@ -272,10 +288,12 @@ const extractPositionItems = (
   for (const key of ['positions', 'items', 'data', 'payload', 'result', 'position', 'item']) {
     // The value inside this wrapper field.
     const nested = record[key];
+
     // Only look when the field exists.
     if (nested !== undefined) {
       // Dig into it, handing down the hints collected so far.
       const nestedItems = extractPositionItems(nested, hints, seen);
+
       // The first wrapper that holds positions gives the answer.
       if (nestedItems.length > 0) {
         return nestedItems;
@@ -299,6 +317,7 @@ const extractPositionSnapshot = (value: unknown): Record<string, unknown>[] | nu
 
   // Otherwise it must be a plain object.
   const record = asRecord(value);
+
   // Not an object: this is not a snapshot.
   if (!record) {
     return null;
@@ -308,6 +327,7 @@ const extractPositionSnapshot = (value: unknown): Record<string, unknown>[] | nu
   for (const key of ['positions', 'items', 'data', 'result']) {
     // The value inside this wrapper field.
     const nested = record[key];
+
     // The first field that holds a list is the snapshot. The wrapper's
     // hints are handed down to each position in it.
     if (Array.isArray(nested)) {
@@ -335,13 +355,16 @@ const isTruthySnapshotFlag = (value: unknown): boolean => {
   if (value === true) {
     return true;
   }
+
   // A text value: check the word.
   if (typeof value === 'string') {
     // Cut outer spaces and use small letters, so the compare is simple.
     const normalized = value.trim().toLowerCase();
+
     // Yes only for one of the four accepted words.
     return normalized === 'true' || normalized === 'full' || normalized === 'complete' || normalized === 'snapshot';
   }
+
   // Anything else (false, numbers, missing): no.
   return false;
 };
@@ -356,6 +379,7 @@ const isAuthoritativePositionSnapshot = (
 ): boolean => {
   // The list's wrapper object (null when the value is a bare list).
   const record = asRecord(value);
+
   // Collect the event names from the outer message hints and from the
   // wrapper itself, all cleaned into the same simple form.
   const eventHints = [
@@ -434,27 +458,37 @@ class AccountWebSocketService {
 
   // The one shared object of this class (see the singleton getter below).
   private static instance: AccountWebSocketService;
+
   // The open socket, or null when there is none.
   private ws: WebSocket | null = null;
+
   // The repeating heartbeat timer, or null when it is not running.
   private heartbeatInterval: ReturnType<typeof setInterval> | null = null;
+
   // The waiting timer for the next retry, or null when none is waiting.
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
   // True while the socket is open and ready. At the moment the class only
   // writes this flag; no code reads it.
   private isConnected = false;
+
   // True when somebody wants the connection. False after logout, after a
   // rejected login and after too many failed tries.
   private shouldReconnect = false;
+
   // True while the app is in the background. It starts as true when the app
   // is not on screen at the moment this object is created.
   private isSuspended = AppState.currentState !== 'active';
+
   // How many reconnect tries were made since the last good connection.
   private reconnectAttempts = 0;
+
   // After this many tries we stop trying until the next login.
   private readonly maxReconnectAttempts = 5;
+
   // The session (login + identity) that the socket was opened for, or null.
   private activeSession: AccountWsSession | null = null;
+
   // True while we wait for the broker API to give us the socket address.
   // It stops two connection attempts from running at the same time.
   private isResolvingSocketUrl = false;
@@ -472,6 +506,7 @@ class AccountWebSocketService {
     if (!AccountWebSocketService.instance) {
       AccountWebSocketService.instance = new AccountWebSocketService();
     }
+
     // Always give back the same object.
     return AccountWebSocketService.instance;
   }
@@ -484,17 +519,22 @@ class AccountWebSocketService {
   public connect(): void {
     // Build the socket session from the active broker session.
     const desiredSession = this.resolveSession();
+
     // No usable session (no login, no token or no socket address):
     if (!desiredSession) {
       // close everything and wait for the next login,
       this.pauseUntilNextLogin();
+
       // and leave.
       return;
     }
+
     // Remember that a connection is wanted from now on.
     this.shouldReconnect = true;
+
     // A fresh request starts the retry counter from zero.
     this.reconnectAttempts = 0;
+
     // Cancel a retry that may still be waiting from before.
     this.clearReconnectTimer();
 
@@ -510,6 +550,7 @@ class AccountWebSocketService {
       // of the old account right now.)
       useLiveAccountState.getState().resetMetrics();
       usePositionsState.getState().clearPositions();
+
       // Close the old account's socket. The numbers were just emptied above,
       // so this close does not need to empty them again.
       this.teardownSocket(false);
@@ -517,6 +558,7 @@ class AccountWebSocketService {
 
     // The app is in the background: do not open now. Resume will do it.
     if (this.isSuspended) return;
+
     // Start connecting. "void" means we do not wait for the result here.
     void this.doConnect();
   }
@@ -526,14 +568,19 @@ class AccountWebSocketService {
   public disconnect(): void {
     // Nobody wants the connection any more.
     this.shouldReconnect = false;
+
     // Start the retry counter from zero for the next login.
     this.reconnectAttempts = 0;
+
     // Forget the session of the socket.
     this.activeSession = null;
+
     // Cancel a waiting retry.
     this.clearReconnectTimer();
+
     // Empty the positions list, so the next account never sees these trades.
     usePositionsState.getState().clearPositions();
+
     // Close the socket AND empty the live account numbers (the true below).
     this.teardownSocket(true);
   }
@@ -544,10 +591,13 @@ class AccountWebSocketService {
   public suspend(): void {
     // Already paused: nothing to do.
     if (this.isSuspended) return;
+
     // Mark the service as paused. Every callback checks this flag.
     this.isSuspended = true;
+
     // Cancel a waiting retry.
     this.clearReconnectTimer();
+
     // Close the socket only. The false below means: keep the account numbers
     // and the positions in the stores, so the screens still show the last
     // values while the app is away.
@@ -558,21 +608,28 @@ class AccountWebSocketService {
   public resume(): void {
     // Not paused: nothing to do.
     if (!this.isSuspended) return;
+
     // The service is active again.
     this.isSuspended = false;
+
     // Nobody asked for a connection before the pause: stay closed.
     if (!this.shouldReconnect) return;
+
     // Take a fresh snapshot of the active session.
     const session = this.resolveSession();
+
     // The session is gone (for example the user logged out meanwhile):
     if (!session) {
       // close everything and wait for the next login,
       this.pauseUntilNextLogin();
+
       // and leave.
       return;
     }
+
     // Remember the session that the new socket will be opened for.
     this.activeSession = session;
+
     // Connect again. We do not wait for the result here.
     void this.doConnect();
   }
@@ -603,6 +660,7 @@ class AccountWebSocketService {
 
     // Take a fresh snapshot of the session this socket will serve.
     const session = this.resolveSession();
+
     // No usable session: close everything and wait for the next login.
     if (!session) {
       this.pauseUntilNextLogin();
@@ -611,6 +669,7 @@ class AccountWebSocketService {
 
     // Mark that we are now asking for the socket address.
     this.isResolvingSocketUrl = true;
+
     // The address will be stored here.
     let wsUrl = '';
     try {
@@ -620,6 +679,7 @@ class AccountWebSocketService {
     } catch (error) {
       // Asking failed. We are not asking any more.
       this.isResolvingSocketUrl = false;
+
       // Only react if the app is on screen, the session is still the current
       // one and a connection is still wanted.
       if (
@@ -631,11 +691,14 @@ class AccountWebSocketService {
         warnAccountWsDiagnostic('[Account WS] Trading websocket unavailable.', error);
         this.attemptReconnect(session);
       }
+
       // Nothing more can be done in this attempt.
       return;
     }
+
     // Asking is finished.
     this.isResolvingSocketUrl = false;
+
     // Things may have changed while we waited: a logout happened, the app
     // went to the background, no address came back, or the user switched
     // to another session.
@@ -650,15 +713,18 @@ class AccountWebSocketService {
       if (this.shouldReconnect && this.resolveSession()) {
         void this.doConnect();
       }
+
       // The address we got belongs to the old situation, so do not use it.
       return;
     }
+
     // Remember which session the new socket belongs to.
     this.activeSession = session;
 
     try {
       // Open the new socket.
       const socket = new WebSocket(wsUrl);
+
       // Remember it as the current socket.
       this.ws = socket;
 
@@ -674,14 +740,19 @@ class AccountWebSocketService {
           socket.close();
           return;
         }
+
         // Write a note for developers.
         logAccountWsDiagnostic('[Account WS] Connected');
+
         // The connection is ready.
         this.isConnected = true;
+
         // It worked, so forget the earlier failed tries.
         this.reconnectAttempts = 0;
+
         // Start the ping timer that keeps the line alive.
         this.startHeartbeat(session);
+
         // Different backend deployments still expose either `metrics.LOGIN`
         // or `account.LOGIN` for the same live account-summary stream.
         // `deals.LOGIN` is dropped (contract v3: nothing is sent on it).
@@ -702,9 +773,11 @@ class AccountWebSocketService {
           this.isSuspended ||
           !isActiveBrokerSessionCurrent(session.identity)
         ) return;
+
         try {
           // The message is text in JSON form. Turn it into an object.
           const payload = JSON.parse(event.data as string);
+
           // Check it and store its data.
           this.handlePayload(payload, session);
         } catch (error) {
@@ -718,13 +791,17 @@ class AccountWebSocketService {
       socket.onclose = (event) => {
         // A close event of an old socket is not interesting.
         if (this.ws !== socket) return;
+
         // Write a note for developers.
         logAccountWsDiagnostic('[Account WS] Closed');
+
         // No more pings on a closed line.
         this.stopHeartbeat();
+
         // Forget the socket and mark the service as not connected.
         this.isConnected = false;
         this.ws = null;
+
         // Did the server close because it rejected our login?
         if (isSocketAuthenticationFailure(event?.code)) {
           // Yes: trying again with the same login cannot work. Stop and wait
@@ -732,6 +809,7 @@ class AccountWebSocketService {
           this.pauseUntilNextLogin();
           return;
         }
+
         // Any other reason: try again, but only for the current session.
         if (isActiveBrokerSessionCurrent(session.identity)) {
           this.attemptReconnect(session);
@@ -743,15 +821,18 @@ class AccountWebSocketService {
         // Only note it for the current socket and session. No retry is
         // started here, because a close event always follows an error.
         if (this.ws !== socket || !isActiveBrokerSessionCurrent(session.identity)) return;
+
         // The state of the socket at the moment of the error (a number:
         // 0 opening, 1 open, 2 closing, 3 closed). It helps when debugging.
         const state = socket.readyState;
+
         // Write a note for developers.
         warnAccountWsDiagnostic(`[Account WS] Connection error - readyState: ${state}`);
       };
     } catch (error) {
       // Creating the socket itself failed (for example a bad address).
       logAccountWsDiagnostic('[Account WS] Connection initialization failed', error);
+
       // Plan a retry.
       this.attemptReconnect(session);
     }
@@ -773,12 +854,16 @@ class AccountWebSocketService {
     ) {
       return;
     }
+
     // The message as a plain object (null when it is a list or a value).
     const payloadRecord = asRecord(payload);
+
     // The channel name, or empty text when the message has none.
     const channel = typeof payloadRecord?.channel === 'string' ? payloadRecord.channel : '';
+
     // The event name in its cleaned form. Some servers call it "type".
     const eventName = normalizeEventName(payloadRecord?.event ?? payloadRecord?.type);
+
     // The real content of the message. When the message is not an object,
     // the message itself is the content.
     const data = payloadRecord ? getPayloadData(payloadRecord) : payload;
@@ -794,6 +879,7 @@ class AccountWebSocketService {
     ) {
       // Read the numbers in the store's own shape.
       const metrics = extractLiveAccountMetrics(data);
+
       // Save them when any were found. Screens update by themselves.
       if (metrics) {
         useLiveAccountState.getState().updateMetrics(metrics);
@@ -820,6 +906,7 @@ class AccountWebSocketService {
     if (eventName === 'account.snapshot' && data) {
       // Read the numbers in the store's own shape.
       const metrics = extractLiveAccountMetrics(data);
+
       // Save them when any were found.
       if (metrics) {
         useLiveAccountState.getState().updateMetrics(metrics);
@@ -840,18 +927,21 @@ class AccountWebSocketService {
     if (snapshot) {
       // Is it the FULL list, or only a part of it?
       const isAuthoritativeSnapshot = isAuthoritativePositionSnapshot(data, parentHints);
+
       // Give the list to the store. For a partial list the store is told to
       // keep the positions that are missing from it; for a full list the
       // missing positions are removed (they were closed).
       usePositionsState.getState().applyPositionsSnapshot(snapshot, accountLogin, {
         preserveMissingExisting: !isAuthoritativeSnapshot,
       });
+
       // The list is handled; nothing more to do.
       return;
     }
 
     // Not a list: collect the single position changes in the message.
     const updates = extractPositionItems(data, parentHints);
+
     // Nothing that looks like a position: ignore the message.
     if (updates.length === 0) {
       return;
@@ -895,6 +985,7 @@ class AccountWebSocketService {
 
     // Look at the session that is active now.
     const currentSession = this.resolveSession();
+
     // It is gone, or it is a different session than the failed socket had:
     // retrying the old one makes no sense. Stop and wait for the next login.
     if (!currentSession || !sameAccountWsSession(currentSession, session)) {
@@ -906,21 +997,26 @@ class AccountWebSocketService {
     if (this.reconnectAttempts >= this.maxReconnectAttempts) {
       // write a note for developers,
       warnAccountWsDiagnostic('[Account WS] Max reconnect attempts reached. Giving up until next login.');
+
       // stop wanting a connection (a new connect request starts again),
       this.shouldReconnect = false;
+
       // and leave.
       return;
     }
 
     // Count this try.
     this.reconnectAttempts += 1;
+
     // Work out the wait. It doubles each time but never goes above 10
     // seconds: 2 s, 4 s, 8 s, then 10 s, 10 s.
     const timeout = Math.min(1000 * 2 ** this.reconnectAttempts, 10000);
+
     // Write a note for developers with the wait and the try number.
     logAccountWsDiagnostic(
       `[Account WS] Reconnecting in ${timeout}ms... (Attempt ${this.reconnectAttempts}/${this.maxReconnectAttempts})`,
     );
+
     // Start the waiting timer.
     this.scheduleRetry(timeout, session);
   }
@@ -942,6 +1038,7 @@ class AccountWebSocketService {
     this.reconnectTimer = setTimeout(() => {
       // The timer has fired, so it is not waiting any more.
       this.reconnectTimer = null;
+
       // Connect again unless the app went to the background or the session
       // changed while we waited.
       if (!this.isSuspended && isActiveBrokerSessionCurrent(session.identity)) {
@@ -956,6 +1053,7 @@ class AccountWebSocketService {
     if (this.reconnectTimer) {
       // stop the timer,
       clearTimeout(this.reconnectTimer);
+
       // and mark that no retry is waiting.
       this.reconnectTimer = null;
     }
@@ -970,15 +1068,18 @@ class AccountWebSocketService {
   private startHeartbeat(session: AccountWsSession): void {
     // Stop an old heartbeat first, so two timers never run together.
     this.stopHeartbeat();
+
     // Start the repeating timer.
     this.heartbeatInterval = setInterval(() => {
       // The session changed (logout or account switch):
       if (!isActiveBrokerSessionCurrent(session.identity)) {
         // close this old socket quietly (this also stops the heartbeat),
         this.teardownSocket(false);
+
         // and send nothing.
         return;
       }
+
       // Send the ping message.
       this.send({ type: 'ping' });
     }, 15000);
@@ -990,6 +1091,7 @@ class AccountWebSocketService {
     if (this.heartbeatInterval) {
       // stop it,
       clearInterval(this.heartbeatInterval);
+
       // and mark that it is not running.
       this.heartbeatInterval = null;
     }
@@ -1004,8 +1106,10 @@ class AccountWebSocketService {
   private teardownSocket(resetMetrics: boolean): void {
     // Keep a local copy of the socket so we can still close it below.
     const currentSocket = this.ws;
+
     // No more pings.
     this.stopHeartbeat();
+
     // Forget the socket and mark the service as not connected.
     this.isConnected = false;
     this.ws = null;
@@ -1018,6 +1122,7 @@ class AccountWebSocketService {
       currentSocket.onmessage = null;
       currentSocket.onerror = null;
       currentSocket.onclose = null;
+
       // Now really close the connection.
       currentSocket.close();
     }
@@ -1034,15 +1139,20 @@ class AccountWebSocketService {
   private pauseUntilNextLogin(): void {
     // Nobody wants the connection any more.
     this.shouldReconnect = false;
+
     // Start the retry counter from zero for the next time.
     this.reconnectAttempts = 0;
+
     // Forget the session of the socket.
     this.activeSession = null;
+
     // Forget a running address request. If it still returns, it will see
     // that no connection is wanted and do nothing.
     this.isResolvingSocketUrl = false;
+
     // Cancel a waiting retry.
     this.clearReconnectTimer();
+
     // Close the socket quietly and keep the account numbers.
     this.teardownSocket(false);
   }

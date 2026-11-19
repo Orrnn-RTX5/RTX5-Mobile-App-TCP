@@ -47,6 +47,7 @@ export type HistoryPrefetchRecord = {
 };
 
 export type CandleHistoryFetcher = typeof getCandleHistory;
+
 export const defaultCandleHistoryFetcher: CandleHistoryFetcher = getCandleHistory;
 export const HISTORY_REQUEST_TIMEOUT_MS = 15_000;
 export const HISTORY_REQUEST_TIMEOUT_ERROR_MESSAGE = 'Candle history request timed out.';
@@ -69,10 +70,12 @@ export const waitForHistoryPrefetchSettlement = (
     if (finished) {
       return;
     }
+
     finished = true;
     clearTimeout(timeout);
     resolve(result);
   };
+
   const timeout = setTimeout(() => finish('timed_out'), Math.max(0, timeoutMs));
   void promise.then(
     () => finish('settled'),
@@ -106,31 +109,38 @@ const scheduleInitialHistoryRetry = (
   if (!retryPlan.shouldRetry) {
     return;
   }
+
   entry.historyRetryAttempt = retryPlan.nextAttempt;
   const attemptNumber = retryPlan.nextAttempt;
   if (entry.historyRetryTimer) {
     clearTimeout(entry.historyRetryTimer);
   }
+
   entry.historyRetryTimer = setTimeout(() => {
     const retryEntry = manager.entries.get(entry.key);
     if (!retryEntry) {
       return;
     }
+
     retryEntry.historyRetryTimer = null;
+
     // Superseded by a symbol/timeframe switch, manual refresh, or a
     // request that already started: the requestId moved on — no-op.
     if (retryEntry.requestId !== requestId) {
       return;
     }
+
     // Cache/prefetch already filled history while we waited — no-op.
     if (retryEntry.historyCandles.length > 0) {
       return;
     }
+
     logDebug('history_retry', {
       symbol: entry.symbol,
       timeframe: entry.timeframe,
       attempt: attemptNumber,
     });
+
     runLoadHistory(manager, retryEntry, limit, { isRetry: true });
   }, retryPlan.delayMs);
 };
@@ -158,6 +168,7 @@ const releaseSupersededHistoryRequest = (
   const replayEvents = live.bufferedEvents
     .splice(0)
     .sort((left, right) => getEventTime(left) - getEventTime(right) || left.order - right.order);
+
   manager.applyLiveEvents(live, replayEvents);
   manager.commit(live);
   manager.notify(live);
@@ -203,6 +214,7 @@ const releaseTimedOutHistoryRequest = (
   const replayEvents = live.bufferedEvents
     .splice(0)
     .sort((left, right) => getEventTime(left) - getEventTime(right) || left.order - right.order);
+
   manager.applyLiveEvents(live, replayEvents);
   manager.commit(live);
   manager.notify(live);
@@ -212,6 +224,7 @@ const releaseTimedOutHistoryRequest = (
     requestId,
     replayedLiveEvents: replayEvents.length,
   });
+
   scheduleInitialHistoryRetry(manager, live, limit, requestId, isPaginationRequest);
 };
 
@@ -236,6 +249,7 @@ export const runLoadHistory = (
   if (!manager.entries.has(entry.key)) {
     return;
   }
+
   const sessionProvenance = captureActiveBrokerSessionProvenance();
   if (!sessionProvenance) {
     // Cold-open race: the chart can subscribe before the broker session
@@ -246,20 +260,24 @@ export const runLoadHistory = (
     if (!options?.to && entry.historyCandles.length === 0) {
       scheduleInitialHistoryRetry(manager, entry, limit, entry.requestId, false);
     }
+
     return;
   }
 
   const isPaginationRequest = Boolean(options?.to);
+
   // A new load supersedes any pending failure-retry for this entry.
   if (entry.historyRetryTimer) {
     clearTimeout(entry.historyRetryTimer);
     entry.historyRetryTimer = null;
   }
+
   // A fresh (non-retry) initial load resets the bounded retry budget, so a
   // user-driven refresh or symbol re-open gets a clean set of attempts.
   if (!isPaginationRequest && !options?.isRetry) {
     entry.historyRetryAttempt = 0;
   }
+
   entry.requestId += 1;
   const requestId = entry.requestId;
   clearHistoryRequestTimeout(entry);
@@ -267,6 +285,7 @@ export const runLoadHistory = (
   const controller = new AbortController();
   entry.abortController = controller;
   const hasRenderableHistorySeed = !isPaginationRequest && entry.historyCandles.length > 0;
+
   // A self-heal retry after a visible failure runs in the background: the
   // failure stays on screen (and live ticks keep applying) until a retry
   // succeeds. Re-raising the loader on every attempt made a broker answering
@@ -276,12 +295,14 @@ export const runLoadHistory = (
     !hasRenderableHistorySeed &&
     Boolean(options?.isRetry) &&
     entry.error !== null;
+
   // Cached candles already make this chart renderable. Refresh them in the
   // background without showing the loader again or buffering live ticks.
   entry.loading = !hasRenderableHistorySeed && !isQuietRetry;
   if (!isQuietRetry) {
     entry.error = null;
   }
+
   if (isPaginationRequest) {
     entry.historyPageLoading = true;
   } else {
@@ -292,6 +313,7 @@ export const runLoadHistory = (
       MAX_RENDERED_HISTORY_CANDLES,
       Math.max(INITIAL_HISTORY_LIMIT, limit),
     );
+
     entry.historyPaginationCursorTime = null;
     entry.historyLoading = !hasRenderableHistorySeed && !isQuietRetry;
     entry.historyPageLoading = false;
@@ -299,6 +321,7 @@ export const runLoadHistory = (
       entry.bufferedEvents = [];
     }
   }
+
   manager.notify(entry);
 
   const symbol = entry.symbol;
@@ -327,6 +350,7 @@ export const runLoadHistory = (
       if (!live || live.requestId !== requestId || controller.signal.aborted) {
         return;
       }
+
       clearHistoryRequestTimeout(live);
       if (!isActiveBrokerSessionProvenanceCurrent(history.provenance)) {
         releaseSupersededHistoryRequest(manager, live);
@@ -342,10 +366,12 @@ export const runLoadHistory = (
         if (historyCandles.length > MAX_RETAINED_HISTORY_CANDLES) {
           historyCandles = historyCandles.slice(-MAX_RETAINED_HISTORY_CANDLES);
         }
+
         const newOlderHistoryCount =
           typeof previousOldestHistoryTime === 'number'
             ? historyCandles.filter((candle) => candle.time < previousOldestHistoryTime).length
             : 0;
+
         if (newOlderHistoryCount > 0) {
           live.historyPaginationCursorTime = null;
           live.renderHistoryLimit = Math.min(
@@ -378,10 +404,12 @@ export const runLoadHistory = (
             historySeed.closedHistoryLastTime,
             timeframe,
           );
+
           live.liveCandleMap = pruneLiveCandleMapCoveredByHistory(
             live.liveCandleMap,
             historySeed.closedHistoryLastTime,
           );
+
           live.historyLastTime = historySeed.closedHistoryLastTime;
         }
 
@@ -403,6 +431,7 @@ export const runLoadHistory = (
       const replayEvents = live.bufferedEvents
         .splice(0)
         .sort((left, right) => getEventTime(left) - getEventTime(right) || left.order - right.order);
+
       manager.applyLiveEvents(live, replayEvents);
       manager.commit(live);
       logDebug('history_success', {
@@ -426,6 +455,7 @@ export const runLoadHistory = (
       if (!live || live.requestId !== requestId || controller.signal.aborted) {
         return;
       }
+
       clearHistoryRequestTimeout(live);
       if (!isActiveBrokerSessionProvenanceCurrent(sessionProvenance)) {
         releaseSupersededHistoryRequest(manager, live);
@@ -439,6 +469,7 @@ export const runLoadHistory = (
       const replayEvents = live.bufferedEvents
         .splice(0)
         .sort((left, right) => getEventTime(left) - getEventTime(right) || left.order - right.order);
+
       manager.applyLiveEvents(live, replayEvents);
       manager.commit(live);
       manager.notify(live);
@@ -488,11 +519,13 @@ export const runPrefetchHistory = (
   if (!normalizedSymbol || !normalizedTimeframe) {
     return Promise.resolve(0);
   }
+
   const sessionProvenance = captureActiveBrokerSessionProvenance();
   if (!sessionProvenance) return Promise.resolve(0);
   const finiteRequestedLimit = Number.isFinite(limit)
     ? Math.floor(limit)
     : INITIAL_HISTORY_LIMIT;
+
   const requestedLimit = Math.min(
     MAX_RENDERED_HISTORY_CANDLES,
     Math.max(INITIAL_HISTORY_LIMIT, finiteRequestedLimit),
@@ -503,6 +536,7 @@ export const runPrefetchHistory = (
   if (activeEntry?.historyLoading && requestedLimit <= activeEntry.renderHistoryLimit) {
     return Promise.resolve(activeEntry.candles.length);
   }
+
   if (
     activeEntry &&
     activeEntry.historyCandles.length >= requestedLimit &&
@@ -537,6 +571,7 @@ export const runPrefetchHistory = (
       if (!isActiveBrokerSessionProvenanceCurrent(history.provenance)) return 0;
       const seed = getHistorySeedSnapshot(history);
       const candles = seed.candles;
+
       // A deeper request can supersede an earlier shallow warm-up. Never let
       // the late shallow response replace the deeper exact history — but while
       // the deeper response is still in flight, the shallow one may seed an
@@ -556,6 +591,7 @@ export const runPrefetchHistory = (
           return 0;
         }
       }
+
       candleMemoryCache.set(normalizedSymbol, normalizedTimeframe, candles);
       syncMergedCandleCache(normalizedSymbol, normalizedTimeframe, history.closedCandles, {
         canonical: true,
@@ -563,6 +599,7 @@ export const runPrefetchHistory = (
       });
 
       const liveEntry = manager.entries.get(key);
+
       // Do not let an older warm-up result replace history already loaded
       // by the active chart.
       if (
@@ -575,17 +612,20 @@ export const runPrefetchHistory = (
           MAX_RENDERED_HISTORY_CANDLES,
           Math.max(INITIAL_HISTORY_LIMIT, requestedLimit),
         );
+
         liveEntry.historyCandles = foldCoveredLiveExtremesIntoHistory(
           candles,
           liveEntry.liveCandleMap,
           seed.closedHistoryLastTime,
           timeframe,
         );
+
         liveEntry.historyLastTime = seed.closedHistoryLastTime;
         liveEntry.liveCandleMap = pruneLiveCandleMapCoveredByHistory(
           liveEntry.liveCandleMap,
           seed.closedHistoryLastTime,
         );
+
         manager.commit(liveEntry);
       }
 
@@ -597,6 +637,7 @@ export const runPrefetchHistory = (
         timeframe: normalizedTimeframe,
         message: error instanceof Error ? error.message : String(error),
       });
+
       return 0;
     })
     .finally(() => {
@@ -607,5 +648,6 @@ export const runPrefetchHistory = (
 
   prefetchRecord = { limit: requestedLimit, promise: prefetch };
   manager.historyPrefetches.set(key, prefetchRecord);
+
   return prefetch;
 };

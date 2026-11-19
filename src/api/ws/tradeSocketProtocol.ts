@@ -123,12 +123,15 @@ export const buildTradeSocketSubscriptionMessages = (
 ): ReadonlyArray<TradeSocketSubscribeMessage> => {
   // Turn the login into a clean text. A missing login becomes an empty text.
   const login = String(accountLogin ?? '').trim();
+
   // Without a login there is nothing to subscribe to, so send no messages.
   if (!login) return [];
+
   // For each channel kind build one frozen (unchangeable) message.
   return TRADE_SOCKET_CHANNEL_PREFIXES.map((prefix) => Object.freeze({
     // The action word the server expects for a subscription.
     action: 'subscribe' as const,
+
     // The channel name: the channel kind, a dot, and the login.
     // A test reads this line as plain text, so keep it written exactly like this.
     channel: `${prefix}.${login}`,
@@ -147,8 +150,10 @@ type UnknownRecord = Record<string, unknown>;
 const asRecord = (value: unknown): UnknownRecord | null =>
   // It must be present, of type object, and not a list.
   value && typeof value === 'object' && !Array.isArray(value)
+
     // Yes: use it as an object.
     ? (value as UnknownRecord)
+
     // No: answer null.
     : null;
 
@@ -164,8 +169,10 @@ const cleanString = (value: unknown): string =>
 export const normalizeTradeSocketEventName = (value: unknown): string =>
   // Start from a clean text (empty when the value is not a text or a number).
   cleanString(value)
+
     // Make every letter lower case.
     .toLowerCase()
+
     // Turn every run of underscores or dashes into one dot.
     .replace(/[_-]+/g, '.');
 
@@ -177,19 +184,25 @@ export const normalizeTradeSocketEventName = (value: unknown): string =>
 export type TradeSocketFrame =
   // pong: the server answered our keep-alive ping, so the line is alive.
   | Readonly<{ kind: 'pong' }>
+
   // ack: the server confirmed the subscription to the named channel.
   | Readonly<{ kind: 'ack'; channel: string }>
+
   // error: the server reported a problem on the named channel, with a message.
   | Readonly<{ kind: 'error'; channel: string; message: string }>
+
   // event: real data (a position change, new account numbers, an order change).
   | Readonly<{
       // Marks this shape as an event.
       kind: 'event';
+
       // The channel the event came on (for example the positions channel).
       channel: string;
+
       // The cleaned event name, with dots between the words.
       /** Normalized dotted event name, e.g. `position.closed`, `metrics.update`. */
       eventName: string;
+
       // The object that holds the event name (see the note below for both shapes).
       /**
        * The record that carries the event name. For the nested contract this is
@@ -197,18 +210,23 @@ export type TradeSocketFrame =
        * outer data object or the frame itself.
        */
       envelope: UnknownRecord | null;
+
       // The data of the event: one row (an object) or many rows (a list).
       /** The event payload: `data.data` (object or array) for the nested contract. */
       payload: unknown;
+
       // True when the message used the newer nested shape.
       /** True when the frame used the nested `{channel, data:{type, data}}` envelope. */
       nested: boolean;
+
       // Optional: the server's own id for this event, when it sent one.
       eventId?: string;
+
       // Optional: the id this phone gave to its own order when it sent it. When
       // it is present, the event is the server's answer to a command from this phone.
       clientOrderId?: string;
     }>
+
   // unknown: the message is not a plain object, so it cannot be read.
   | Readonly<{ kind: 'unknown' }>;
 
@@ -230,13 +248,16 @@ const CONTROL_ACK_TYPES = new Set(['subscribed', 'subscribe.ack', 'subscribed.ac
 export const parseTradeSocketFrame = (payload: unknown): TradeSocketFrame => {
   // Use the message only when it is a plain object.
   const record = asRecord(payload);
+
   // Not an object (null, a list, a number, ...): the kind is unknown.
   if (!record) return Object.freeze({ kind: 'unknown' as const });
 
   // Read the cleaned action word of the message (the pong reply uses it).
   const action = normalizeTradeSocketEventName(record.action);
+
   // Read the cleaned type word of the message (acks and errors use it).
   const type = normalizeTradeSocketEventName(record.type);
+
   // Read the channel name. Some servers call this field topic instead.
   const channel = cleanString(record.channel ?? record.topic);
 
@@ -245,17 +266,20 @@ export const parseTradeSocketFrame = (payload: unknown): TradeSocketFrame => {
     // Report a pong. The service only uses it as proof that the line is alive.
     return Object.freeze({ kind: 'pong' as const });
   }
+
   // The type word says "you are subscribed".
   if (CONTROL_ACK_TYPES.has(type)) {
     // Report an ack together with the channel it is about.
     return Object.freeze({ kind: 'ack' as const, channel });
   }
+
   // The server reported an error.
   if (type === 'error') {
     // Report the error kind and the channel it is about ...
     return Object.freeze({
       kind: 'error' as const,
       channel,
+
       // ... and a readable message: the message field, else the error field,
       // else a default text when both are empty.
       message: cleanString(record.message ?? record.error) || 'Trade socket error',
@@ -265,13 +289,16 @@ export const parseTradeSocketFrame = (payload: unknown): TradeSocketFrame => {
   // From here on the message is an event. First find the outer data. Servers
   // have used three field names for it: data, payload and result.
   const outerData = record.data ?? record.payload ?? record.result;
+
   // The outer data as an object (null when it is a list or missing).
   const outerRecord = asRecord(outerData);
+
   // The event name inside the outer data: its type, event or action field,
   // cleaned. In the newer nested shape the event name lives here.
   const outerEventName = normalizeTradeSocketEventName(
     outerRecord?.type ?? outerRecord?.event ?? outerRecord?.action,
   );
+
   // Is this the newer nested shape? Yes when all three checks are true:
   const nested = Boolean(
     // there is an outer data object,
@@ -288,18 +315,25 @@ export const parseTradeSocketFrame = (payload: unknown): TradeSocketFrame => {
     return Object.freeze({
       // It is an event.
       kind: 'event' as const,
+
       // The channel from the top level of the message.
       channel,
+
       // The event name that was found inside the outer data.
       eventName: outerEventName,
+
       // The outer data is the envelope: it holds the event id, the type and the rows.
       envelope: outerRecord,
+
       // The rows are the inner data (one object, or a list of objects).
       payload: outerRecord.data,
+
       // Mark that the nested shape was used.
       nested: true,
+
       // Add the event id only when the server sent a non-empty one.
       ...(cleanString(outerRecord.event_id) ? { eventId: cleanString(outerRecord.event_id) } : {}),
+
       // Add the client order id only when the server sent a non-empty one.
       ...(cleanString(outerRecord.client_order_id)
         ? { clientOrderId: cleanString(outerRecord.client_order_id) }
@@ -312,6 +346,7 @@ export const parseTradeSocketFrame = (payload: unknown): TradeSocketFrame => {
   // Legacy flat shapes: `{channel, event, data:[rows]}`, `{channel, data:{...row}}`,
   // `{type:'position.update', data:{...}}`, or a bare record.
   const explicitEventName = normalizeTradeSocketEventName(record.event ?? record.type ?? record.action);
+
   // Choose the event name. Use the top-level name when it is not empty and not
   // just a general word (event, message, update) that says nothing. Otherwise
   // use the name from the outer data, and when that is empty too, keep the
@@ -320,18 +355,24 @@ export const parseTradeSocketFrame = (payload: unknown): TradeSocketFrame => {
   // That field must not hide an ORDER_PLACED / ORDER_MODIFIED envelope.
   const eventName = explicitEventName && !['event', 'message', 'update'].includes(explicitEventName)
     ? explicitEventName : outerEventName || explicitEventName;
+
   // Report an event in the flat shape.
   return Object.freeze({
     // It is an event.
     kind: 'event' as const,
+
     // The channel from the top level of the message.
     channel,
+
     // The chosen event name. It can be empty when the message has none.
     eventName,
+
     // The envelope is the outer data object, or the whole message when there is none.
     envelope: outerRecord ?? record,
+
     // The data is the outer data (an object or a list), or the whole message.
     payload: outerData ?? record,
+
     // Mark that the nested shape was not used.
     nested: false,
   });
@@ -349,20 +390,25 @@ export type PositionEventKind =
   // upsert: the row describes a whole position, so add it or replace the stored one.
   /** A full row for one position (opened/increased/decreased/reversed/modified/swap). */
   | 'upsert'
+
   // partial_close: part of a position was closed. The row may not tell the size
   // that is left, so the service asks the server for the true list instead.
   /** A partial close: history changes; the row's volume semantics are not guaranteed. */
   | 'partial_close'
+
   // closed: the whole position is gone.
   /** The position is gone (`position_closed`). */
   | 'closed'
+
   // batch: the data is a list of rows (price and profit updates for many positions).
   /** `position_update`: `data.data` is an array of rows (unversioned hints). */
   | 'batch'
+
   // account: the event is about the whole account, not one position (for example
   // a margin call: a warning that the account has too little money left).
   /** Account-level risk event (e.g. `margin_call`). */
   | 'account'
+
   // unknown: an event name that is not in the table below.
   | 'unknown';
 
@@ -370,22 +416,31 @@ export type PositionEventKind =
 const POSITION_EVENT_KINDS: Readonly<Record<string, PositionEventKind>> = Object.freeze({
   // A new position was opened.
   'position.opened': 'upsert',
+
   // A position was made bigger.
   'position.increased': 'upsert',
+
   // A position was made smaller.
   'position.decreased': 'upsert',
+
   // A position flipped its direction (buy became sell, or sell became buy).
   'position.reversed': 'upsert',
+
   // The stop loss or the take profit of a position was changed.
   'position.modified': 'upsert',
+
   // A swap (the overnight fee) was charged or paid on a position.
   'swap.applied': 'upsert',
+
   // Part of a position was closed.
   'position.partial.close': 'partial_close',
+
   // A whole position was closed.
   'position.closed': 'closed',
+
   // Price and profit updates for a list of positions.
   'position.update': 'batch',
+
   // A margin call for the whole account.
   'margin.call': 'account',
 });
@@ -402,9 +457,11 @@ const HISTORY_CHANGING_EVENTS = new Set([
   // A whole position was closed, or a part of it.
   'position.closed',
   'position.partial.close',
+
   // A position was made smaller, or it flipped direction (both close some volume).
   'position.decreased',
   'position.reversed',
+
   // A position was made bigger, or a new one was opened (both add an entry deal).
   'position.increased',
   'position.opened',
@@ -439,8 +496,10 @@ export const isEntryOnlyPositionEvent = (eventName: string): boolean =>
 const ACCOUNT_CHANGING_EVENTS = new Set([
   // Every history event above also changes the account.
   ...HISTORY_CHANGING_EVENTS,
+
   // A swap (the overnight fee) changes the balance.
   'swap.applied',
+
   // A margin call is about the money of the account.
   'margin.call',
 ]);
@@ -457,12 +516,16 @@ export const isAccountChangingPositionEvent = (eventName: string): boolean =>
 export const POSITION_CLOSE_REASONS = [
   // the stop loss price was reached,
   'sl',
+
   // the take profit price was reached,
   'tp',
+
   // stop out: the server closed it because the account had too little margin,
   'stop_out',
+
   // netting close: a trade in the other direction closed it (netting accounts),
   'netting_close',
+
   // netting reverse: a bigger trade in the other direction closed it and
   // opened a position in the other direction.
   'netting_reverse',
@@ -476,19 +539,26 @@ export type PositionCloseReason = (typeof POSITION_CLOSE_REASONS)[number];
 export const readPositionCloseReason = (row: unknown): PositionCloseReason | null => {
   // Use the row only when it is a plain object.
   const record = asRecord(row);
+
   // Not an object: there is no reason to read.
   if (!record) return null;
+
   // Read the reason (servers use two field names for it) as a clean text ...
   const raw = cleanString(record.close_reason ?? record.closeReason)
+
     // ... make every letter lower case ...
     .toLowerCase()
+
     // ... and turn every run of dots, spaces or dashes into one underscore, so
     // all spellings of "stop out" end up the same.
     .replace(/[.\s-]+/g, '_');
+
   // Answer the reason only when it is one of the five known reasons.
   return (POSITION_CLOSE_REASONS as readonly string[]).includes(raw)
+
     // Known: answer it.
     ? (raw as PositionCloseReason)
+
     // Unknown (for example a manual close): answer null.
     : null;
 };
@@ -497,6 +567,7 @@ export const readPositionCloseReason = (row: unknown): PositionCloseReason | nul
 export const isMetricsEventName = (eventName: string): boolean => {
   // Clean the name first.
   const normalized = normalizeTradeSocketEventName(eventName);
+
   // Yes for the metrics update event, and for every name that starts with
   // the word metrics.
   return normalized === 'metrics.update' || normalized.startsWith('metrics');
@@ -517,6 +588,7 @@ export const isMetricsEventName = (eventName: string): boolean => {
 export const shouldCycleTradeSocketForSessionEvent = (
   // The event from the active session store: its type, and the session it is about.
   event: Readonly<{ type: string; activeSession?: unknown }>,
+
   // True while the app wants the trade socket to be open (its data is needed).
   socketDemandActive: boolean,
 ): boolean => Boolean(

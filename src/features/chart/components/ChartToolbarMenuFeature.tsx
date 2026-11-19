@@ -51,6 +51,7 @@ const baseStyles = StyleSheet.create({
     justifyContent: 'center',
     borderLeftWidth: 1,
   },
+
   // The small square button inside the slot.
   toolbarIconButton: {
     width: 26,
@@ -145,6 +146,7 @@ export function ChartToolbarMoreActionSheet({
       showActionIcons
       detent="adaptive"
       instantOpen
+
       // The menu rows: each has a label, an icon and the action to run.
       actions={[
         // Remove the current symbol from the favorites list.
@@ -153,18 +155,21 @@ export function ChartToolbarMoreActionSheet({
           icon: <Ionicons name="star" size={20} color={textMutedColor} />,
           onPress: onRemoveFromFavorites,
         },
+
         // Open the trading calculator.
         {
           label: 'Trading calculator',
           icon: <Ionicons name="calculator-outline" size={20} color={textMutedColor} />,
           onPress: onOpenTradingCalculator,
         },
+
         // Open analytics for the symbol.
         {
           label: 'Analytics',
           icon: <Ionicons name="analytics-outline" size={20} color={textMutedColor} />,
           onPress: onOpenAnalytics,
         },
+
         // Open the symbol specification (contract size, digits, trading hours and so on).
         {
           label: 'Specification',

@@ -40,8 +40,10 @@ import { apiClient } from './apiClient';
 export interface WatchlistItem {
   // Broker instrument symbol (e.g., "EURUSD").
   symbol: string;
+
   /** Unix timestamp (seconds) when the symbol was added */
   added_at: number;
+
   /** Display order (ascending) */
   sort_order: number;
 }
@@ -50,6 +52,7 @@ export interface WatchlistItem {
 interface WatchlistPutEntry {
   // Broker instrument symbol.
   symbol: string;
+
   // 0-based ascending display index in the Watchlist UI.
   sort_order: number;
 }
@@ -79,10 +82,13 @@ export const watchlistApi = {
       const err = await response.json().catch(() => ({}));
       throw { response: { data: err, status: response.status } };
     }
+
     const json = await response.json();
+
     // Accept either a bare array or a `{ data: [...] }` envelope.
     if (Array.isArray(json)) return json;
     if (Array.isArray(json?.data)) return json.data;
+
     return [];
   },
 
@@ -100,6 +106,7 @@ export const watchlistApi = {
     const response = await apiClient(`/watchlist/${encodeURIComponent(symbol)}`, {
       method: 'POST',
     });
+
     // 2xx (including 200 for an existing symbol) is success; a legacy 400
     // "already in watchlist" is a no-op, not an error.
     if (!isWatchlistAddAccepted(response.status)) {
@@ -119,6 +126,7 @@ export const watchlistApi = {
     const response = await apiClient(`/watchlist/${encodeURIComponent(symbol)}`, {
       method: 'DELETE',
     });
+
     if (!response.ok) {
       const err = await response.json().catch(() => ({}));
       throw { response: { data: err, status: response.status } };
@@ -141,10 +149,12 @@ export const watchlistApi = {
       symbol,
       sort_order: index,
     }));
+
     const response = await apiClient('/watchlist', {
       method: 'PUT',
       body: JSON.stringify(body),
     });
+
     if (!response.ok) {
       const err = await response.json().catch(() => ({}));
       throw { response: { data: err, status: response.status } };

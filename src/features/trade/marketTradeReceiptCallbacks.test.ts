@@ -9,6 +9,7 @@ test('ten concurrent mixed trades retain ten ordered popups when responses arriv
     queueId: i + 1, side: i % 2 ? 'buy' : 'sell', symbol: i % 2 ? 'BTCUSD' : 'EURUSD',
     volume: 0.01 * (i + 1), status: 'pending',
   }, () => true));
+
   assert.equal(controller.getSnapshot().length, 10);
   assert.ok(controller.getSnapshot().every(row => row.status === 'pending'));
   for (const i of [9, 3, 1, 7, 0, 2, 4, 8, 6, 5]) {
@@ -16,6 +17,7 @@ test('ten concurrent mixed trades retain ten ordered popups when responses arriv
     callbacks[i].onSettled();
     callbacks[i].onSuccess({ status: 'filled', position_ticket: 'wrong-duplicate', price: 999 });
   }
+
   controller.getSnapshot().forEach((row, i) => {
     assert.equal(row.queueId, i + 1);
     assert.equal(row.status, 'confirmed');
@@ -33,6 +35,7 @@ test('account switch or cleared screen cannot resurrect old trade receipts', () 
       { queueId: 1, side: 'buy', symbol: 'BTCUSD', volume: 0.01, status: 'pending' }, () => current);
     if (clear) controller.clear();
     else current = false;
+
     callbacks.onSuccess({ position_ticket: '123', price: 81621.85 });
     callbacks.onSettled();
     assert.equal(controller.getSnapshot().length, 0);

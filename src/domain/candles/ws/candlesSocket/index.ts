@@ -72,6 +72,7 @@
 
 // Hand on the service class, so other files can reach it through this folder.
 export { CandlesWebSocketService } from './CandlesWebSocketService';
+
 // Hand on the listener shapes and the stream record shape (types only, they
 // disappear when the app is built).
 export type { TickListener, ArrayListener, StreamListener, SubscriptionState } from './types';

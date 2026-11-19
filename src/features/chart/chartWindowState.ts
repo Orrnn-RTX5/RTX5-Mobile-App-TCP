@@ -28,6 +28,7 @@ const CHART_WINDOW_PANE_ID_PREFIX = 'chart-window-';
  * How two windows are placed on screen. A window id is plain text.
  */
 export type ChartWindowLayout = 'horizontal' | 'vertical';
+
 export type ChartWindowPaneId = string;
 
 /**
@@ -51,6 +52,7 @@ export type ChartWindowPane = Readonly<ChartWindowContext & {
  */
 export type ChartWindowState = Readonly<{
   activePaneId: ChartWindowPaneId;
+
   /** Null means toolbar actions target every divided pane. */
   toolbarTargetPaneId: ChartWindowPaneId | null;
   layout: ChartWindowLayout;
@@ -113,6 +115,7 @@ const createState = (
     toolbarTargetPaneId: normalizedToolbarTargetPaneId,
     layout,
     nextPaneSequence,
+
     // Reuse an already frozen list; otherwise freeze a copy so nobody can change it later.
     panes: Object.isFrozen(panes) ? panes : Object.freeze([...panes]),
   });
@@ -197,6 +200,7 @@ export function openNewChartWindow(state: ChartWindowState): ChartWindowState {
   }
 
   const activePane = getActiveChartWindowPane(state);
+
   // No window at all (should not happen): do nothing.
   if (!activePane) {
     return state;
@@ -282,6 +286,7 @@ export function selectChartWindowPaneFromTap(
   if (!state.panes.some((pane) => pane.id === paneId)) {
     return state;
   }
+
   // The tapped window is already active and already the toolbar target.
   if (
     paneId === state.activePaneId
@@ -350,6 +355,7 @@ export function updateToolbarTargetChartWindowContext(
   // The windows to change.
   const targetPaneIds = new Set(getChartWindowToolbarTargetPaneIds(state));
   let changed = false;
+
   // Build the new window list: windows that are not targets, or that already show the requested
   // values, are kept as the same object.
   const panes = state.panes.map((pane) => {
@@ -358,8 +364,10 @@ export function updateToolbarTargetChartWindowContext(
     const timeframe = patch.timeframe ?? pane.timeframe;
     if (symbol === pane.symbol && timeframe === pane.timeframe) return pane;
     changed = true;
+
     return createPane(pane.id, { symbol, timeframe });
   });
+
   // An explicit target becomes the active window; otherwise the active window stays.
   const activePaneId = state.toolbarTargetPaneId ?? state.activePaneId;
 
@@ -442,6 +450,7 @@ export function moveChartWindowPane(
   toIndex: number,
 ): ChartWindowState {
   const fromIndex = state.panes.findIndex((pane) => pane.id === paneId);
+
   // Unknown window or a broken target position.
   if (fromIndex < 0 || !Number.isFinite(toIndex)) {
     return state;
@@ -452,6 +461,7 @@ export function moveChartWindowPane(
     0,
     Math.min(state.panes.length - 1, Math.trunc(toIndex)),
   );
+
   if (fromIndex === targetIndex) {
     return state;
   }
@@ -488,6 +498,7 @@ export function chartWindowReducer(
       return claimChartWindowToolbarTarget(state, action.paneId);
     case 'select-pane-from-tap':
       return selectChartWindowPaneFromTap(state, action.paneId);
+
     // Changing what windows show, and how they are placed.
     case 'update-active-pane':
       return updateActiveChartWindowContext(state, action.patch);
@@ -495,11 +506,13 @@ export function chartWindowReducer(
       return updateToolbarTargetChartWindowContext(state, action.patch);
     case 'set-layout':
       return setChartWindowLayout(state, action.layout);
+
     // Closing and reordering windows.
     case 'remove-pane':
       return removeChartWindowPane(state, action.paneId);
     case 'move-pane':
       return moveChartWindowPane(state, action.paneId, action.toIndex);
+
     // Unknown action: keep the state.
     default:
       return state;

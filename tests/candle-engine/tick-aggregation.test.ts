@@ -69,6 +69,7 @@ test('wrong symbol and wrong timeframe live ticks are ignored during normalizati
     }),
     null,
   );
+
   assert.equal(
     normalizeLiveTick({ symbol: 'EURUSD', timeframe: 'M5', timestamp: base + 10, price: 109 }, 'M1', {
       expectedSymbol: 'EURUSD',
@@ -110,6 +111,7 @@ test('same bucket ticks update high low and close while preserving open', () => 
     expectedSymbol: 'EURUSD',
     expectedTimeframe: 'M1',
   });
+
   aggregateTickToCandleMap(map, normalizeRequiredTick({ symbol: 'EURUSD', timestamp: base + 30, price: 99 }), {
     expectedSymbol: 'EURUSD',
     expectedTimeframe: 'M1',
@@ -142,6 +144,7 @@ test('boundary tick exactly at new bucket starts a new candle', () => {
     normalizeRequiredTick({ symbol: 'EURUSD', timestamp: base + 59, price: 104 }),
     { expectedSymbol: 'EURUSD', expectedTimeframe: 'M1' },
   );
+
   const atBoundary = aggregateTickToCandleMap(
     map,
     normalizeRequiredTick({ symbol: 'EURUSD', timestamp: base + 60, price: 103 }),
@@ -161,6 +164,7 @@ test('out of order tick handling is deterministic and does not mutate newer cand
     expectedSymbol: 'EURUSD',
     expectedTimeframe: 'M1',
   });
+
   const stale = aggregateTickToCandleMap(
     map,
     normalizeRequiredTick({ symbol: 'EURUSD', timestamp: base + 20, price: 120 }),
@@ -222,14 +226,17 @@ test('wick high and low are preserved through tick aggregation and chart adapter
     expectedSymbol: 'EURUSD',
     expectedTimeframe: 'M1',
   });
+
   aggregateTickToCandleMap(map, normalizeRequiredTick({ symbol: 'EURUSD', timestamp: base + 2, price: 120 }), {
     expectedSymbol: 'EURUSD',
     expectedTimeframe: 'M1',
   });
+
   aggregateTickToCandleMap(map, normalizeRequiredTick({ symbol: 'EURUSD', timestamp: base + 3, price: 90 }), {
     expectedSymbol: 'EURUSD',
     expectedTimeframe: 'M1',
   });
+
   aggregateTickToCandleMap(map, normalizeRequiredTick({ symbol: 'EURUSD', timestamp: base + 4, price: 100 }), {
     expectedSymbol: 'EURUSD',
     expectedTimeframe: 'M1',
@@ -244,6 +251,7 @@ test('wick high and low are preserved through tick aggregation and chart adapter
     close: 100,
     volume: 0,
   });
+
   assert.deepEqual(convertCandlesForChart([candle]), [
     {
       time: base,
@@ -266,6 +274,7 @@ test('large tick aggregation uses indexed candle map and keeps exact output stab
       timestamp: base + index * 60,
       price: 100 + index / 1000,
     });
+
     aggregateTickToCandleMap(map, tick, { expectedSymbol: 'EURUSD', expectedTimeframe: 'M1' });
   }
 

@@ -24,10 +24,13 @@ const sentrySource = readFileSync(resolve(process.cwd(), 'src/services/sentry.ts
 test('Sentry is disabled in Binary TCP builds with safe no-op wrappers', () => {
   // Verify `isSentryEnabled` is exported as `false`.
   assert.match(sentrySource, /export const isSentryEnabled = false;/);
+
   // Verify `wrapWithSentry` returns `Component` unchanged.
   assert.match(sentrySource, /export const wrapWithSentry = <P extends object>\(Component: ComponentType<P>\): ComponentType<P> =>\s*Component;/);
+
   // Verify `captureErrorBoundaryException` signature is preserved.
   assert.match(sentrySource, /export const captureErrorBoundaryException = \(_error: Error, _errorInfo: ErrorInfo\) => \{/);
+
   // Verify the explanatory comment inside `captureErrorBoundaryException` is present.
   assert.match(sentrySource, /Sentry disabled in Binary TCP builds/);
 });

@@ -53,11 +53,13 @@ export function resolveChartWindowRemovalIds(
 ): readonly string[] {
   // Turn the ticked ids into a set for quick checks.
   const selected = new Set(selectedRemovalIds);
+
   // Walk the charts in screen order and keep each ticked one once.
   return panes.reduce<string[]>((ids, pane) => {
     if (selected.has(pane.id) && !ids.includes(pane.id)) {
       ids.push(pane.id);
     }
+
     return ids;
   }, []);
 }

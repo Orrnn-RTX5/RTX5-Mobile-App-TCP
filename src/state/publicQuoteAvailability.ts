@@ -12,8 +12,10 @@
 /** Invalidation carries no synthetic price and is scoped to the current guest context. */
 // Set of registered listener callbacks that accept an invalidated `symbol` string.
 const listeners = new Set<(symbol: string) => void>();
+
 // Broadcasts to all registered listeners that `symbol`'s public quote has been invalidated.
 export const invalidatePublicQuote = (symbol: string) => listeners.forEach(listener => listener(symbol));
+
 // Subscribes `listener` to public quote invalidation events and returns an unsubscribe function.
 export const subscribePublicQuoteInvalidation = (listener: (symbol: string) => void) => {
   listeners.add(listener);

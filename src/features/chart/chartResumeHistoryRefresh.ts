@@ -29,10 +29,13 @@ export type ChartResumeHistoryRefreshOptions = {
    * price arrives, and return a function that stops listening.
    */
   waitForFirstLiveTick: (onTick: () => void) => () => void;
+
   /** Reloads the latest candles of the chart that is on screen. */
   refreshHistory: () => void;
+
   /** Minimum absence that counts. Defaults to 15 seconds. */
   minAwayMs?: number;
+
   /** Clock, in milliseconds. Tests pass their own clock. */
   now?: () => number;
 };
@@ -40,6 +43,7 @@ export type ChartResumeHistoryRefreshOptions = {
 export type ChartResumeHistoryRefresh = {
   /** Call with every app state change ("active", "background", "inactive"). */
   handleAppState: (state: string | null | undefined) => void;
+
   /** Stops any pending wait. Call when the chart changes or is removed. */
   dispose: () => void;
 };
@@ -52,9 +56,11 @@ export function createChartResumeHistoryRefresh(
 
   // When the app left the screen (null while it is on screen).
   let leftAtMs: number | null = null;
+
   // true once a real absence happened and the reload has not been asked yet.
   // It stays true over later short absences, so the hole is never forgotten.
   let refreshOwed = false;
+
   // Stops the current "wait for the first live price" (null when not waiting).
   let stopWaiting: (() => void) | null = null;
   let disposed = false;
@@ -77,11 +83,13 @@ export function createChartResumeHistoryRefresh(
       refreshOwed = false;
       options.refreshHistory();
     });
+
     // The price may arrive while the listener is still being set up.
     if (ticked) {
       stop();
       return;
     }
+
     stopWaiting = stop;
   };
 

@@ -23,8 +23,10 @@
  */
 // Number of display frames (1) to wait before firing a post-dismiss action callback.
 const ACTION_SHEET_DISMISS_SETTLE_FRAMES = 1;
+
 // Number of display frames (2) to wait before committing React close state after a synchronous visual handoff.
 const ACTION_SHEET_VISUAL_HANDOFF_CLOSE_FRAMES = 2;
+
 // Fallback delay in milliseconds (~60fps = 16ms) used only when `requestAnimationFrame` is unavailable.
 const ACTION_SHEET_FRAME_FALLBACK_MS = 16;
 
@@ -32,10 +34,13 @@ const ACTION_SHEET_FRAME_FALLBACK_MS = 16;
 function scheduleAfterFrames(callback: () => void, frameCount: number): () => void {
   // Tracks whether the caller cancelled this scheduled callback before it fired.
   let cancelled = false;
+
   // Holds the fallback `setTimeout` ID if `requestAnimationFrame` is not present.
   let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
+
   // Holds the active `requestAnimationFrame` ID so we can cancel it on cleanup.
   let frameHandle: number | null = null;
+
   // Counter tracking how many visual frames remain before we execute `callback()`.
   let framesRemaining = frameCount;
 

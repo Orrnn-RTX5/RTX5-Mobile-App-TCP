@@ -17,6 +17,7 @@
 
 // Import Stack from Expo Router so we can configure the navigation header for this screen.
 import { Stack } from 'expo-router';
+
 // Import the shared developer contact & bug-report screen component from AboutScreen.
 import { DeveloperContactRequestScreen } from '../../src/features/settings/AboutScreen';
 
@@ -28,6 +29,7 @@ export default function ContactDeveloperRoute() {
     <>
       {/* Hide Expo Router's default top header bar because DeveloperContactRequestScreen renders its own custom header. */}
       <Stack.Screen options={{ headerShown: false }} />
+
       {/* Render the contact screen in "contact-developer" mode for bug reports and support inquiries. */}
       <DeveloperContactRequestScreen mode="contact-developer" />
     </>

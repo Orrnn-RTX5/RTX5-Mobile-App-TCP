@@ -44,6 +44,7 @@ const extractEmbeddedFunction = (functionName: string): string => {
       if (depth === 0) return CH_HTML.slice(start, index + 1);
     }
   }
+
   throw new Error(`${functionName} body is unterminated`);
 };
 
@@ -54,6 +55,7 @@ test('trade history connectors use exact chart time and price coordinates', () =
     source,
     /function renderTradeHistorySegmentDom\([\s\S]*timeScale\.timeToCoordinate\(segment\.fromTime\)[\s\S]*timeScale\.timeToCoordinate\(segment\.toTime\)[\s\S]*series\.priceToCoordinate\(segment\.fromPrice\)[\s\S]*series\.priceToCoordinate\(segment\.toPrice\)/,
   );
+
   assert.match(source, /var length = Math\.hypot\(deltaX, deltaY\)/);
   assert.match(source, /var angle = Math\.atan2\(deltaY, deltaX\)/);
   assert.match(source, /line\.style\.position = 'absolute'/);
@@ -72,18 +74,22 @@ test('trade history connector nodes are keyed, clipped, repositioned, and pruned
     source,
     /upsertOverlayDomNode\(layer, key, 'rtx5-trade-history-segment'\)/,
   );
+
   assert.match(
     source,
     /renderTradeHistorySegmentDom\(layer, payload, liveOverlayKeys, false\)[\s\S]*pruneOverlayDomNodes\(liveOverlayKeys\)/,
   );
+
   assert.match(
     source,
     /function repositionTradeOverlayDomNodes\(\)[\s\S]*renderTradeHistorySegmentDom\(historyLayer, payload, null, true\)/,
   );
+
   assert.match(
     source,
     /function renderTradeHistorySegmentDom\([\s\S]*syncOverlayLabelLayerPaneClip\(layer\)/,
   );
+
   assert.match(
     source,
     /function pruneTradeHistorySegmentDomNodes\([\s\S]*key\.indexOf\('history-segment:'\) !== 0/,
@@ -97,10 +103,12 @@ test('overlay geometry signature tracks exact history and marker geometry', () =
     source,
     /function buildOverlayNativeLineSignature\([\s\S]*String\(mk\.id \|\| ''\)[\s\S]*String\(mk\.price \|\| ''\)[\s\S]*String\(mk\.size \|\| ''\)/,
   );
+
   assert.match(
     source,
     /String\(segment\.id \|\| ''\)[\s\S]*String\(segment\.fromTime \|\| ''\)[\s\S]*String\(segment\.fromPrice \|\| ''\)[\s\S]*String\(segment\.toTime \|\| ''\)[\s\S]*String\(segment\.toPrice \|\| ''\)[\s\S]*String\(segment\.color \|\| ''\)[\s\S]*String\(segment\.lineWidth \|\| 1\)/,
   );
+
   // The three parts (lines, markers, connectors) are joined with separators.
   assert.match(
     source,
@@ -115,10 +123,12 @@ test('trade history arrows scale with candle width without changing other marker
     source,
     /function resolveTradeHistoryMarkerScale\(\)[\s\S]*options\.barSpacing[\s\S]*Math\.max\(12, Math\.min\(30, barSpacing\)\)[\s\S]*oddBaseHeight % 2 === 0[\s\S]*baseHeight % 2 !== 0[\s\S]*Math\.round\(barSpacing \+ 10\)[\s\S]*size: desiredHeight \/ baseHeight/,
   );
+
   assert.match(
     source,
     /function scaleTradeHistoryMarkers\(markers, scale\)[\s\S]*marker\.id\.indexOf\('trade-history-'\) !== 0[\s\S]*return marker[\s\S]*Object\.assign\(\{\}, marker, \{ size: scale\.size \}\)/,
   );
+
   assert.match(
     source,
     /_overlayMarkerSource = nativeMarkers\.slice\(\)[\s\S]*scaleTradeHistoryMarkers\(_overlayMarkerSource, markerScale\)/,
@@ -133,6 +143,7 @@ test('trade history deals render as thin DOM arrows whose tip sits on the exact 
   // Only non-trade markers go to the library's series markers.
   assert.match(source, /var expectedMarkers = selectNativeOverlayMarkers\(payload\.markers\)/);
   assert.match(source, /var nativeMarkers = selectNativeOverlayMarkers\(markers\);/);
+
   // Arrows are drawn in the connector pass, at the exact time and price, with their own key.
   // Arrows live in the connector pass, so they share its clipping,
   // repositioning on pan/zoom, and pruning.
@@ -140,28 +151,34 @@ test('trade history deals render as thin DOM arrows whose tip sits on the exact 
     source,
     /function renderTradeHistorySegmentDom\([\s\S]*isTradeHistoryArrowMarker\(arrowMarker\)[\s\S]*timeScale\.timeToCoordinate\(arrowMarker\.time\)[\s\S]*series\.priceToCoordinate\(arrowMarker\.price\)[\s\S]*var arrowKey = 'history-arrow:' \+ arrowMarker\.id/,
   );
+
   assert.match(
     source,
     /arrowNode\.style\.top = \(arrowUp\s*\? arrowY - arrowInset\s*: arrowY - arrowSize\.height \+ arrowInset\) \+ 'px'/,
     'buy tips point up at the price from below; sell tips point down at it from above',
   );
+
   // Arrows are centred on the candle and ignore touches.
   assert.match(source, /arrowNode\.style\.left = \(arrowX - arrowSize\.width \/ 2\) \+ 'px'/);
   assert.match(source, /arrowNode\.style\.pointerEvents = 'none'/);
+
   // Arrow elements are removed by the history clean-up, not by the general overlay clean-up, and
   // are repositioned when the payload has arrows.
   assert.match(
     source,
     /function pruneTradeHistorySegmentDomNodes\([\s\S]*key\.indexOf\('history-arrow:'\) !== 0/,
   );
+
   assert.match(
     source,
     /function pruneOverlayDomNodes\([\s\S]*key\.indexOf\('history-arrow:'\) !== 0/,
   );
+
   assert.match(
     source,
     /function repositionTradeOverlayDomNodes\(\)[\s\S]*hasTradeHistoryArrowMarkers\(_appliedOverlayPayload\)/,
   );
+
   // The arrow is a thin line (not filled); a down arrow is the up arrow flipped.
   // A thin single arrow: an unfilled stroked stem plus an open head.
   assert.match(source, /path\.setAttribute\('fill', 'none'\)/);
@@ -178,18 +195,21 @@ test('trade history arrows and connectors are clipped to the plot, never over th
     source,
     /function ensureTradeHistoryPlotLayer\(parentLayer\)[\s\S]*plotLayer\.style\.overflow = 'hidden'[\s\S]*parentLayer\.insertBefore\(plotLayer, parentLayer\.firstChild\)/,
   );
+
   // Its right edge is where the price scale starts.
   // The right clip edge is where the visible price scale begins.
   assert.match(
     source,
     /function ensureTradeHistoryPlotLayer\(parentLayer\)[\s\S]*var axisMetrics = resolveMarketPriceScaleAxisMetrics\(parentLayer\);[\s\S]*Math\.round\(axisMetrics\.axisLeft\)[\s\S]*plotLayer\.style\.width = plotWidth \+ 'px'/,
   );
+
   // If the layer is created again, old history elements are removed.
   // Nodes attached elsewhere are dropped when the layer is (re)created.
   assert.match(
     source,
     /if \(!plotLayer \|\| plotLayer\.parentNode !== parentLayer\) \{[\s\S]*pruneTradeHistorySegmentDomNodes\(\[\]\);/,
   );
+
   // Connectors and arrows are always drawn into this layer.
   // Both connectors and arrows render into it, on every render/reposition.
   assert.match(
@@ -208,6 +228,7 @@ test('only trade history arrow markers are drawn as DOM arrows', () => {
      ${extractEmbeddedFunction('selectNativeOverlayMarkers')};
      return selectNativeOverlayMarkers(markers);`,
   ) as (markers: Array<Record<string, unknown>>) => Array<Record<string, unknown>>;
+
   // Sample markers: two trade arrows, one pattern signal and one alert.
   const openArrow = { id: 'trade-history-open-1', shape: 'arrowUp' };
   const closeArrow = { id: 'trade-history-close-1', shape: 'arrowDown' };
@@ -265,6 +286,7 @@ test('trade history arrow scale matches Lightweight Charts 5.1 placement math', 
     const scale = evaluate({
       timeScale: () => ({ options: () => ({ barSpacing: spacing }) }),
     });
+
     assert.equal(scale.key, `${desired}:${base}`, `bar spacing ${spacing}`);
     assert.equal(scale.size, desired / base, `bar spacing ${spacing}`);
 
@@ -276,6 +298,7 @@ test('trade history arrow scale matches Lightweight Charts 5.1 placement math', 
     const drawnHeight = ceiledDrawInput % 2 === 0
       ? ceiledDrawInput - 1
       : ceiledDrawInput;
+
     const tipGap = (internalPlacementHeight - drawnHeight + 1) / 2;
     assert.ok(drawnHeight >= previousDrawnHeight, `bar spacing ${spacing} must not shrink`);
     assert.ok(tipGap >= 0 && tipGap <= 1, `bar spacing ${spacing} tip gap ${tipGap}`);
@@ -299,6 +322,7 @@ test('zoom scaling clones history markers and leaves signal markers untouched', 
     markers: Array<Record<string, unknown>>,
     scale: { size: number },
   ) => Array<Record<string, unknown>>;
+
   const historyMarker = { id: 'trade-history-open-1', size: 2, color: '#2563EB' };
   const signalMarker = { id: 'pattern-signal-1', size: 3, color: '#F59E0B' };
 
@@ -333,11 +357,13 @@ test('trade history arrow scale refresh reuses the current marker primitive on z
     source,
     /function refreshTradeHistoryMarkerScale\(force\)[\s\S]*_overlayMarkers\.getSeries\(\) !== series[\s\S]*scale\.key === _lastTradeHistoryMarkerScaleKey[\s\S]*_overlayMarkers\.setMarkers\(scaleTradeHistoryMarkers\(_overlayMarkerSource, scale\)\)/,
   );
+
   assert.match(
     source,
     /function scheduleTradeOverlayReposition\(\)[\s\S]*requestAnimationFrame\(function\(\)[\s\S]*refreshTradeHistoryMarkerScale\(false\)[\s\S]*repositionTradeOverlayDomNodes\(\)/,
     'visible-range updates must resize arrows in the same animation frame as their connector',
   );
+
   assert.match(
     source,
     /key: desiredHeight \+ ':' \+ baseHeight/,

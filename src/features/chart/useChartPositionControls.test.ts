@@ -33,6 +33,7 @@ import { parseChartPositionStopDragKey } from './chartOverlays/positionStopDragK
 
 // Waits one turn of the event loop so started async work can finish.
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
+
 // Builds one test setup: a sample position, fake app services, the compiled hook, and helper
 // functions to send actions and change the fake state. Each test makes a fresh one.
 function harness() {
@@ -40,20 +41,25 @@ function harness() {
   // ties chart messages to one account session, symbol, data and chart build.
   const position = {id:'81',symbol:'EURUSD',side:'buy' as const,volume:0.003,openPrice:1.1,currentPrice:1.101,pnl:3,swap:0,sl:1.09,tp:1.12,openTime:'2026-10-14T00:00:00Z'};
   const scope = {sessionScope:'broker/server/account',symbol:'EURUSD',dataContextSig:'scoped:EURUSD:M1',chartGeneration:1};
+
   // Fake app state that tests can change: open positions, active session, whether position editing
   // is locked by the broker, read-only mode, and whether one-click trading is accepted.
   let positions = [position]; let activeSession = scope.sessionScope;
   let locked = false; let readonly = false; let oneClick = true;
+
   // What closing and ordering do. By default both succeed; tests swap them to fail or wait.
   let closeWork: () => Promise<void> = async () => { positions=[]; };
   let orderWork: () => Promise<unknown> = async () => ({status:'filled'});
+
   // Lists that record everything the hook does, so tests can check it afterwards.
   const submissions:unknown[]=[]; const closed:string[]=[]; const sheets:any[]=[]; const alerts:any[]=[];
   const feedback:any[]=[]; const scripts:string[]=[]; const shared:unknown[]=[]; const modified:unknown[]=[];
   const state = {get positions(){return positions;}};
+
   // Fake React refs. A ref is a box that keeps a value between redraws. They are kept by call
   // order, so a second "render" gets the same boxes back.
   const refs: any[]=[]; let refIndex=0;
+
   // Fake modules for every import of the hook: React, alerts and share, the orders API, error
   // text, the active broker session, positions, preferences, the action sheet, read-only mode, the
   // close flow, the TP/SL editor host, broker capabilities and quote freshness. Real modules are
@@ -78,25 +84,31 @@ function harness() {
     './chartOverlays/symbolUtils':{normalizeChartOverlaySymbol:(symbol:string)=>symbol},
     './chartOverlays/positionStopDragKeys':{parseChartPositionStopDragKey},
   };
+
   // Compile the hook to plain JavaScript and run it. An import with no fake fails at once.
   const code = ts.transpileModule(readFileSync('src/features/chart/useChartPositionControls.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
   const exports:Record<string,any>={};
   runInNewContext(code,{exports,require:(path:string)=>{if(!imports[path])throw new Error('Unmocked import '+path);return imports[path];},console});
+
   // The hook input: current scope, a fresh quote (bid/ask = sell/buy price), account currency,
   // price digits, volume limits, and functions to send scripts to the chart and show messages.
   const input:any={scope,active:true,quote:{bid:1.101,ask:1.102,lastReceivedAt:Date.now()},currency:'EUR',priceDigits:5,
     volumeBounds:{minVolume:0.001,maxVolume:100,stepVolume:0.001},inject:(script:string)=>scripts.push(script),feedback:(title:string,message:string)=>feedback.push({title,message})};
+
   // Run the hook once and keep its message handler.
   let handle = exports.useChartPositionControls(input).handle;
   let request=0;
+
   // Sends a position action message like the chart would, with a new request number each time. The
   // patch can change fields to build broken or old messages.
   const send=(action:string,patch:Record<string,unknown>={})=>handle({...scope,type:'CHART_POSITION_ACTION',positionId:position.id,
     positionKey:controls.positionControlKey(scope.sessionScope,position.id,position.symbol),requestId:++request,action,...patch});
+
   return {position,scope,input,submissions,closed,sheets,alerts,feedback,scripts,shared,modified,send,
     setClose:(fn:()=>Promise<void>)=>{closeWork=fn;},setOrder:(fn:()=>Promise<unknown>)=>{orderWork=fn;},
     setPositions:(rows:any[])=>{positions=rows;},setSession:(value:string)=>{activeSession=value;},setLocked:(value:boolean)=>{locked=value;},
     setReadonly:(value:boolean)=>{readonly=value;},setOneClick:(value:boolean)=>{oneClick=value;},
+
     // Runs the hook again, like a redraw, with the same refs.
     render:()=>{refIndex=0;handle=exports.useChartPositionControls(input).handle;}};
 }
@@ -130,6 +142,7 @@ test('native reversal waits for the confirmed close, then submits the opposite s
   h.send('reverse'); assert.equal(h.alerts.length,1); h.alerts[0].buttons[1].onPress(); await tick();
   assert.equal(h.submissions.length,0); finish(); await tick();
   assert.equal((h.submissions[0] as any).side,'sell');
+
   // Second setup: close works, but the new order is rejected for margin.
   const failure=harness(); failure.setClose(async()=>{}); failure.setOrder(async()=>{throw new Error('Margin rejected');});
   failure.send('reverse'); failure.alerts[0].buttons[1].onPress(); await tick();
@@ -141,6 +154,7 @@ test('native reversal waits for the confirmed close, then submits the opposite s
 test('native reversal does not submit the replacement after close rejection or scope change', async()=>{
   const h=harness(); h.setClose(async()=>{throw new Error('Close failed');}); h.send('reverse'); h.alerts[0].buttons[1].onPress(); await tick();
   assert.equal(h.submissions.length,0); assert.match(h.feedback[0].message,/Close failed/);
+
   // Second setup: during the close the chart switches to BTCUSD and redraws.
   const stale=harness(); stale.setClose(async()=>{stale.input.scope={...stale.scope,symbol:'BTCUSD'};stale.render();});
   stale.send('reverse'); stale.alerts[0].buttons[1].onPress(); await tick(); assert.equal(stale.submissions.length,0);

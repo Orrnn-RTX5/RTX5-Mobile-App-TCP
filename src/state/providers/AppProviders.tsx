@@ -35,18 +35,25 @@
 
 // TanStack React Query focus controller, cache client class, and React context provider.
 import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+
 // React `PropsWithChildren` type for wrapper components and `useEffect` hook for lifecycle setup.
 import { PropsWithChildren, useEffect } from 'react';
+
 // React Native `AppState` (foreground/background detector) and `Platform` (`'ios' | 'android' | 'web'`).
 import { AppState, Platform } from 'react-native';
+
 // Root native view required by `react-native-gesture-handler` to capture and coordinate touch gestures in the UI.
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+
 // Safe-area context provider and synchronous boot metrics so UI insets are known before the first frame paints.
 import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
+
 // Logic helper that syncs React Native `AppState` with React Query's `focusManager`.
 import { bindNativeQueryFocus } from './nativeQueryFocus';
+
 // Lifecycle helper that resets stuck UI touch/press states when the app blurs, backgrounds, or resumes.
 import { bindNativeInteractionLifecycle } from '../../utils/interactionLifecycle';
+
 // Floating top UI alert banner that shows triggered/cancelled pending order notifications.
 import { PendingOrderEventBanner } from '../../ui/components/PendingOrderEventBanner';
 
@@ -59,10 +66,12 @@ function getQueryErrorStatus(error: unknown): number | undefined {
 
   // Treat the error object as a key-value map to inspect common status properties.
   const record = error as Record<string, unknown>;
+
   // Direct `.status` number (used by `ApiError` and standard HTTP errors).
   if (typeof record.status === 'number') {
     return record.status;
   }
+
   // Alternative `.statusCode` number used by some backend/transport errors.
   if (typeof record.statusCode === 'number') {
     return record.statusCode;
@@ -83,6 +92,7 @@ function getQueryErrorStatus(error: unknown): number | undefined {
 function shouldRetryQuery(failureCount: number, error: unknown) {
   // Look up the HTTP status code on the error, if any.
   const status = getQueryErrorStatus(error);
+
   // Never retry permanent 4xx client errors (e.g., 400, 401, 403, 404), except 408 (Timeout) and 429 (Rate Limit).
   if (status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429) {
     return false;
@@ -98,10 +108,13 @@ export const appQueryClient = new QueryClient({
     queries: {
       // Keep fetched data fresh for 5 seconds so quick tab/screen switches reuse cached data.
       staleTime: 5_000,
+
       // Retain unused query cache entries in memory for 10 minutes before garbage collection.
       gcTime: 10 * 60_000,
+
       // Use the status-aware retry rule defined above.
       retry: shouldRetryQuery,
+
       // Disable automatic refetch on window focus so foreground recovery remains controlled.
       refetchOnWindowFocus: false,
     },
@@ -119,8 +132,10 @@ export function AppProviders({ children }: PropsWithChildren) {
     // Restore UI touch ownership first (on AppState change or Android blur/focus) before query polling resumes.
     // This UI recovery also runs for logged-out guests and never waits for auth token validation.
     const unbindInteractions = bindNativeInteractionLifecycle(Platform.OS, AppState);
+
     // Connect native foreground/background transitions to React Query's `focusManager`.
     const unbindQueryFocus = bindNativeQueryFocus(Platform.OS, AppState, focusManager);
+
     // Clean up both native listeners when the root provider unmounts.
     return () => { unbindInteractions(); unbindQueryFocus(); };
   }, []);

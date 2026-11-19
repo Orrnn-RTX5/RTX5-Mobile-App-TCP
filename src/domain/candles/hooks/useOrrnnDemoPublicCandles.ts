@@ -45,6 +45,7 @@ const mergePublicHistoryWithRetainedLiveCandles = (
   const retainedLiveCandles = currentCandles.filter(
     (candle) => candle.source === 'live_candle',
   );
+
   return mergePublicBars(historyCandles, retainedLiveCandles, ORRNN_DEMO_PUBLIC_CANDLE_LIMIT);
 };
 
@@ -58,17 +59,21 @@ export function useOrrnnDemoPublicCandles(
     getPublicBrokerContext,
     getPublicBrokerContext,
   );
+
   const selection = useMemo(
     () => resolveOrrnnDemoPublicCandleSelection(symbol, timeframe),
     [symbol, timeframe, ORRNN_DEMO_PUBLIC_CACHE_NAMESPACE],
   );
+
   const queryOptions = useMemo(
     () => getOrrnnDemoPublicCandleQueryOptions(symbol, timeframe, active),
     [active, symbol, timeframe, ORRNN_DEMO_PUBLIC_CACHE_NAMESPACE],
   );
+
   const queryClient = useQueryClient();
   const historyQuery = useQuery(queryOptions);
   const refetchHistory = historyQuery.refetch;
+
   // Read the exact shared key directly as a fallback. The disabled hidden
   // observer is allowed one `data` notification so the retained WebView can
   // paint REST history before navigation, without attaching its live socket.
@@ -79,12 +84,15 @@ export function useOrrnnDemoPublicCandles(
       )
       : undefined
   );
+
   const contextKey = selection
     ? `${ORRNN_DEMO_PUBLIC_CACHE_NAMESPACE}:${selection.symbol}:${selection.timeframe}`
     : '';
+
   const [liveState, setLiveState] = useState<PublicCandleLiveState>(
     INACTIVE_PUBLIC_CANDLE_LIVE_STATE,
   );
+
   const paginationRequestRef = useRef<{ contextKey: string } | null>(null);
 
   useEffect(() => {
@@ -117,6 +125,7 @@ export function useOrrnnDemoPublicCandles(
       if (cancelled || pendingIncoming.size === 0) {
         return;
       }
+
       const batch = [...pendingIncoming.values()];
       pendingIncoming.clear();
       lastFlushAt = Date.now();
@@ -126,6 +135,7 @@ export function useOrrnnDemoPublicCandles(
         for (const incoming of batch) {
           candles = mergePublicCandle(candles, incoming);
         }
+
         return { contextKey, candles };
       });
     };
@@ -139,18 +149,22 @@ export function useOrrnnDemoPublicCandles(
         if (cancelled) {
           return;
         }
+
         pendingIncoming.set(incoming.time, incoming);
         if (flushTimer !== null) {
           return;
         }
+
         const delayMs = Math.max(
           0,
           PUBLIC_LIVE_CANDLE_COMMIT_INTERVAL_MS - (Date.now() - lastFlushAt),
         );
+
         if (delayMs === 0) {
           flushPendingCandles();
           return;
         }
+
         flushTimer = setTimeout(flushPendingCandles, delayMs);
       },
     );
@@ -160,6 +174,7 @@ export function useOrrnnDemoPublicCandles(
         clearTimeout(flushTimer);
         flushTimer = null;
       }
+
       // A re-run for the same context (REST refetch, refresh, pagination)
       // must not drop coalesced bar updates; a different context discards
       // them via the contextKey check on the next run.
@@ -179,6 +194,7 @@ export function useOrrnnDemoPublicCandles(
       void refetchHistory();
     }
   }, [active, refetchHistory]);
+
   const paginate = useCallback(() => {
     if (!active || !selection) {
       return;
@@ -188,6 +204,7 @@ export function useOrrnnDemoPublicCandles(
       selection.symbol,
       selection.timeframe,
     );
+
     const cachedHistory = queryClient.getQueryData<CandleParams[]>(queryKey);
     if (
       (cachedHistory?.length ?? 0) >= ORRNN_DEMO_PUBLIC_CANDLE_LIMIT
@@ -216,6 +233,7 @@ export function useOrrnnDemoPublicCandles(
   const candles = active && liveState.contextKey === contextKey
     ? liveState.candles
     : cachedRestCandles;
+
   const error = active && resolvedHistoryCandles === undefined && historyQuery.error
     ? historyQuery.error instanceof Error
       ? historyQuery.error.message

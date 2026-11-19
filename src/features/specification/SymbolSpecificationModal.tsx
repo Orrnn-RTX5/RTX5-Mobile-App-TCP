@@ -143,6 +143,7 @@ const PropertyRows = ({
   const availableRows = rows.filter(
     (row): row is DisplayRow & { value: string } => row.value !== null,
   );
+
   if (availableRows.length === 0) return null;
 
   return (
@@ -212,6 +213,7 @@ const SectionHeading = ({
   styles: SpecStyles;
 }) => {
   const isSelected = Boolean(rowKey && selectedRowKey === rowKey);
+
   return (
     <Pressable
       onPress={rowKey ? () => onSelectRow?.(rowKey) : undefined}
@@ -359,6 +361,7 @@ const CommissionTable = ({
   styles: SpecStyles;
 }) => {
   if (schedules.length === 0) return null;
+
   return (
     <View accessibilityLabel="Commission">
       {schedules.map((schedule, scheduleIndex) => (
@@ -374,6 +377,7 @@ const CommissionTable = ({
             const label = tier.range ?? tier.label ?? 'Commission';
             const rowKey = `commission:${scheduleIndex}:${tierIndex}`;
             const isSelected = selectedRowKey === rowKey;
+
             return (
               <Pressable
                 key={`${label}-${tierIndex}`}
@@ -427,6 +431,7 @@ const MarginSpreadsTable = ({
   styles: SpecStyles;
 }) => {
   if (spreads.length === 0) return null;
+
   return (
     <View accessibilityLabel="Spreads">
       <View style={styles.headingRow}>
@@ -446,6 +451,7 @@ const MarginSpreadsTable = ({
       {spreads.map((spread, index) => {
         const rowKey = `spread:${index}`;
         const isSelected = selectedRowKey === rowKey;
+
         return (
           <Pressable
             key={`${spread.name}-${index}`}
@@ -508,11 +514,13 @@ const MarginRatesTable = ({
   const headingDetails = [mode, basis]
     .filter((value): value is string => Boolean(value))
     .map(formatMarginHeadingPart);
+
   if (currency) headingDetails.push(currency.toUpperCase());
   const heading =
     headingDetails.length > 0
       ? `Margin rates: ${headingDetails.join(', ')}`
       : 'Margin rates';
+
   const asOfText = formatSpecDate(asOf);
   const perLotHeading = currency ? `${currency.toLowerCase()} / lot` : 'usd / lot';
 
@@ -525,6 +533,7 @@ const MarginRatesTable = ({
     const formatted = formatSpecGroupedNumber(value, 2, 2) ?? '—';
     const prefixed = `${approximate ? '~' : ''}${formatted}`;
     if (!rowCurrency || rowCurrency.toUpperCase() === currency?.toUpperCase()) return prefixed;
+
     return `${prefixed} ${rowCurrency}`;
   };
 
@@ -600,6 +609,7 @@ const MarginRatesTable = ({
         const groupStart =
           Boolean(rate.range) &&
           (index === 0 || effectiveRates[index - 1]?.label !== rate.label);
+
         const groupKey = `margin-group:${rate.label}:${index}`;
         const isGroupSelected = selectedRowKey === groupKey;
         const rowKey = `margin-rate:${rate.label}:${rate.range ?? 'all'}:${index}`;
@@ -611,6 +621,7 @@ const MarginRatesTable = ({
           rate.currency,
           rate.initialPerLotApproximate,
         );
+
         const maintenanceText = formatSpecGroupedNumber(rate.maintenance, 7, 7) ?? '—';
         const maintenancePerLotText = formatPerLot(
           rate.maintenancePerLot,
@@ -754,6 +765,7 @@ export const SymbolSpecificationSurface: React.FC<SymbolSpecificationSurfaceProp
     snapshot.marginHedgedUseLeg === true
       ? 'calculate using larger leg'
       : formatSpecNumber(snapshot.marginHedged);
+
   const isTradeDisabled = snapshot.tradeMode?.trim().toLowerCase() === 'disabled';
 
   const mainRows: DisplayRow[] = [
@@ -854,6 +866,7 @@ export const SymbolSpecificationSurface: React.FC<SymbolSpecificationSurfaceProp
   const swapRateRows: DisplayRow[] = WEEKDAYS.map(day => {
     const value = snapshot.swapRates[day.key];
     const isStandardWeekday = day.key !== 'sunday' && day.key !== 'saturday';
+
     return {
       label: day.label,
       value:
@@ -1101,6 +1114,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'center',
       padding: 12,
     },
+
     dialogContainer: {
       flex: 1,
       maxHeight: '92%',
@@ -1110,6 +1124,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderRadius: 18,
       overflow: 'hidden',
     },
+
     header: {
       height: 46,
       backgroundColor: cardBg,
@@ -1120,16 +1135,19 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'space-between',
       paddingHorizontal: 14,
     },
+
     headerTitle: {
       color: isDark ? '#F8FAFC' : '#0F172A',
       fontSize: 15,
       fontWeight: '600',
     },
+
     headerActions: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
     },
+
     headerBtn: {
       width: 30,
       height: 30,
@@ -1137,11 +1155,13 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'center',
       borderRadius: 8,
     },
+
     bodyOuter: {
       flex: 1,
       paddingHorizontal: 10,
       paddingTop: 10,
     },
+
     scrollSurface: {
       flex: 1,
       backgroundColor: cardBg,
@@ -1150,6 +1170,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderRadius: 16,
       overflow: 'hidden',
     },
+
     surfaceInner: {
       backgroundColor: cardBg,
       borderWidth: 1,
@@ -1157,6 +1178,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderRadius: 16,
       overflow: 'hidden',
     },
+
     bannerRow: {
       minHeight: 38,
       backgroundColor: sectionBg,
@@ -1169,25 +1191,30 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       paddingVertical: 7,
       gap: 8,
     },
+
     bannerLeft: {
       flex: 1,
       flexDirection: 'row',
       alignItems: 'center',
       gap: 8,
     },
+
     bannerIconBox: {
       backgroundColor: isDark ? 'rgba(96,165,250,0.12)' : 'rgba(37,99,235,0.08)',
       borderColor: isDark ? 'rgba(96,165,250,0.22)' : 'rgba(37,99,235,0.16)',
     },
+
     bannerText: {
       color: isDark ? '#F8FAFC' : '#0F172A',
       fontSize: 13,
       fontWeight: '700',
       flex: 1,
     },
+
     bannerLinkText: {
       color: isDark ? '#60A5FA' : T.trading.buy.primary,
     },
+
     gridRow: {
       minHeight: 34,
       flexDirection: 'row',
@@ -1195,15 +1222,19 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: cellDivider,
     },
+
     rowEven: {
       backgroundColor: cardBg,
     },
+
     rowOdd: {
       backgroundColor: cardBg,
     },
+
     rowSelected: {
       backgroundColor: isDark ? 'rgba(52,125,255,0.20)' : 'rgba(37,99,235,0.10)',
     },
+
     headingRow: {
       minHeight: 34,
       backgroundColor: sectionBg,
@@ -1213,15 +1244,18 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       flexDirection: 'row',
       alignItems: 'stretch',
     },
+
     headingText: {
       color: isDark ? '#F8FAFC' : '#0F172A',
       fontSize: 12.5,
       fontWeight: '700',
     },
+
     asOfSubtext: {
       color: isDark ? '#94A3B8' : '#64748B',
       fontSize: 10.5,
     },
+
     labelCell: {
       width: '44%',
       flexDirection: 'row',
@@ -1230,6 +1264,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       paddingVertical: 5,
       gap: 8,
     },
+
     valueCell: {
       width: '56%',
       borderLeftWidth: StyleSheet.hairlineWidth,
@@ -1239,12 +1274,14 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       paddingHorizontal: 10,
       paddingVertical: 5,
     },
+
     labelText: {
       color: isDark ? '#CBD5E1' : '#334155',
       fontSize: 12.5,
       fontWeight: '500',
       flexShrink: 1,
     },
+
     valueText: {
       color: isDark ? '#F8FAFC' : '#0F172A',
       fontSize: 12.5,
@@ -1252,21 +1289,27 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       textAlign: 'right',
       fontVariant: ['tabular-nums'],
     },
+
     textMuted: {
       color: isDark ? '#64748B' : '#94A3B8',
     },
+
     textPositive: {
       color: '#22C55E',
     },
+
     textNegative: {
       color: '#EF4444',
     },
+
     textSelected: {
       color: isDark ? '#FFFFFF' : '#1D4ED8',
     },
+
     rightAlign: {
       textAlign: 'right',
     },
+
     markerBox: {
       width: 21,
       height: 21,
@@ -1277,10 +1320,12 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     markerBoxSelected: {
       backgroundColor: isDark ? 'rgba(96,165,250,0.22)' : 'rgba(37,99,235,0.14)',
       borderColor: isDark ? 'rgba(96,165,250,0.40)' : 'rgba(37,99,235,0.30)',
     },
+
     sessionDayCol: {
       width: '38.5%',
       flexDirection: 'row',
@@ -1289,6 +1334,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       paddingVertical: 5,
       gap: 8,
     },
+
     sessionTimeCol: {
       width: '30.75%',
       borderLeftWidth: StyleSheet.hairlineWidth,
@@ -1297,12 +1343,14 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       paddingHorizontal: 10,
       paddingVertical: 5,
     },
+
     spreadNameCol: {
       width: '38.5%',
       justifyContent: 'center',
       paddingHorizontal: 10,
       paddingVertical: 5,
     },
+
     spreadLegCol: {
       width: '20.5%',
       borderLeftWidth: StyleSheet.hairlineWidth,
@@ -1311,6 +1359,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       paddingHorizontal: 10,
       paddingVertical: 5,
     },
+
     spreadMarginCol: {
       width: '20.5%',
       borderLeftWidth: StyleSheet.hairlineWidth,
@@ -1319,6 +1368,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       paddingHorizontal: 10,
       paddingVertical: 5,
     },
+
     marginLabelCol: {
       width: '36%',
       flexDirection: 'row',
@@ -1328,9 +1378,11 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       paddingVertical: 5,
       gap: 8,
     },
+
     indentedRange: {
       paddingLeft: 28,
     },
+
     marginValCol: {
       width: '16%',
       borderLeftWidth: StyleSheet.hairlineWidth,
@@ -1339,6 +1391,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       paddingHorizontal: 5,
       paddingVertical: 5,
     },
+
     loadingState: {
       minHeight: 180,
       alignItems: 'center',
@@ -1346,10 +1399,12 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       padding: 24,
       gap: 10,
     },
+
     loadingText: {
       color: isDark ? '#94A3B8' : '#64748B',
       fontSize: 12.5,
     },
+
     footer: {
       height: 52,
       backgroundColor: cardBg,
@@ -1359,6 +1414,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'center',
       paddingHorizontal: 14,
     },
+
     closeFooterBtn: {
       minWidth: 112,
       height: 34,
@@ -1370,6 +1426,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'center',
       paddingHorizontal: 18,
     },
+
     closeFooterBtnText: {
       color: isDark ? '#F8FAFC' : '#0F172A',
       fontSize: 13,

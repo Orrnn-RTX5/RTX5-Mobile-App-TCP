@@ -7,14 +7,17 @@ import { dismissAuthFlow, getAuthFlowState, openAuthFlow } from './authFlowState
 import { shouldRequestTradingAuth, shouldRequestOrrnnDemoTradeAuth, type TradeAuthIntent } from './tradeAuthGate';
 
 const brokers = ['orrnn-demo', 'orrnn', 'Nexa', 'new-broker-with-no-special-case'];
+
 function brokerFixture(brokerId: string) {
   const domain = `${brokerId.toLowerCase()}.example.com`;
+
   return publicBrokerFixture(brokerId, {
     services_domain: domain, server_url: `https://${domain}`, market_api_url: `https://${domain}/api/v2`,
     feed_wss_url: `wss://${domain}/ws/feed`, feed_status_https_url: `https://${domain}/ws/feed/status`,
     trade_wss_url: `wss://${domain}/ws/v2`,
   });
 }
+
 const intents: TradeAuthIntent[] = [
   { kind: 'trade-tab' },
   { kind: 'history-tab' },
@@ -30,10 +33,12 @@ function createPrompt(brokerId: string, isLoggedIn = false) {
     brokerId, isLoggedIn, tradeVolume: 0.02,
     accountDetails: isLoggedIn ? { id: '12345', credentials: { accessToken: 'persisted-test-token' } } : undefined,
   };
+
   const active = isLoggedIn ? {
     session: { brokerId, accountLogin: '12345' },
     credentials: { accessToken: 'active-test-token', expiresAt: '', refreshToken: '' },
   } : null;
+
   const prompt = loadProductionModule<{
     hasTradingSession(): boolean;
     requireTradingSession(intent: TradeAuthIntent): boolean;
@@ -43,6 +48,7 @@ function createPrompt(brokerId: string, isLoggedIn = false) {
     useUserPreferences: { getState: () => preferences },
     shouldRequestTradingAuth, openAuthFlow,
   });
+
   return { ...prompt, preferences, active };
 }
 
@@ -56,6 +62,7 @@ test('all guest account/trade actions open the same popup for the selected broke
     for (const intent of intents) {
       dismissAuthFlow();
       let executions = 0;
+
       // This is the shared boundary used before navigation or order transport.
       if (!prompt.requireTradingSession(intent)) executions++;
       assert.equal(executions, 0, `${broker}: ${intent.kind} cannot execute as a guest`);
@@ -103,6 +110,7 @@ test('the broker-independent policy has no broker allowlist and rejects missing 
   for (const brokerId of [...brokers, undefined]) {
     assert.equal(shouldRequestTradingAuth({ selectedBrokerId: brokerId, isLoggedIn: false }), true);
   }
+
   assert.equal(shouldRequestTradingAuth({
     selectedBrokerId: '', activeBrokerId: '', isLoggedIn: true,
     accountId: '12345', accessToken: 'test', activeAccountLogin: '12345', activeAccessToken: 'test',

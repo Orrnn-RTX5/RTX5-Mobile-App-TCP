@@ -93,16 +93,19 @@ const makePointerEvent = (x: number, y: number, pointerId = 1) => ({
 // lists of calls the script made, the current price range and time range, and the fake window.
 const evaluatePriceScaleRuntime = () => {
   const chartHost = new FakeEventTarget();
+
   // Lists that record each call the script makes, so tests can check them later.
   const chartOptions: Array<Record<string, any>> = [];
   const priceScaleOptions: Array<Record<string, any>> = [];
   const autoScaleCalls: boolean[] = [];
   const visibleRangeCalls: Array<{ from: number; to: number }> = [];
   const logicalRangeCalls: Array<{ from: number; to: number }> = [];
+
   // Start state: prices 100 to 200 are visible, and candles 20 to 88 (by position) are visible.
   let visibleRange = { from: 100, to: 200 };
   let logicalRange = { from: 20, to: 88 };
   let badgeRefreshes = 0;
+
   // Fake right price axis: it stores the range the script sets and is 64 pixels wide.
   const priceScale = {
     applyOptions: (options: Record<string, any>) => priceScaleOptions.push(options),
@@ -114,6 +117,7 @@ const evaluatePriceScaleRuntime = () => {
     },
     width: () => 64,
   };
+
   // Fake time axis: it stores the visible candle range the script sets.
   const timeScale = {
     getVisibleLogicalRange: () => ({ ...logicalRange }),
@@ -122,6 +126,7 @@ const evaluatePriceScaleRuntime = () => {
       logicalRangeCalls.push({ ...range });
     },
   };
+
   // Fake chart: it records option changes and only allows the right price axis.
   const chart = {
     applyOptions: (options: Record<string, any>) => chartOptions.push(options),
@@ -131,19 +136,23 @@ const evaluatePriceScaleRuntime = () => {
     },
     timeScale: () => timeScale,
   };
+
   // Fake candle series: turns a vertical pixel position into a price (top = 200, 3 pixels per
   // price unit).
   const series = {
     coordinateToPrice: (coordinate: number) => 200 - coordinate / 3,
   };
+
   // Fake window that also says touch events are supported and prices have 2 decimals.
   const windowTarget = new FakeEventTarget() as FakeEventTarget & {
     PointerEvent: Function;
     _previewDisplayDecimals: number;
     [key: string]: any;
   };
+
   windowTarget.PointerEvent = function PointerEvent() {};
   windowTarget._previewDisplayDecimals = 2;
+
   // Everything the script may use. Redrawing the live price badge is only counted.
   const sandbox: Record<string, any> = {
     Date,
@@ -163,8 +172,10 @@ const evaluatePriceScaleRuntime = () => {
     series,
     window: windowTarget,
   };
+
   // Run the script text inside the fake page.
   vm.runInNewContext(LIVE_CHART_PREVIEW_PRICE_SCALE_SCRIPT, sandbox);
+
   return {
     autoScaleCalls,
     badgeRefreshes: () => badgeRefreshes,
@@ -172,6 +183,7 @@ const evaluatePriceScaleRuntime = () => {
     chartOptions,
     logicalRange: () => ({ ...logicalRange }),
     logicalRangeCalls,
+
     // Changes the price range directly, as if the chart library changed it (for example during a
     // pinch).
     overwriteVisibleRange: (range: { from: number; to: number }) => {
@@ -193,24 +205,29 @@ test('preview runtime embeds the canonical MT5 price-scale constants and resolve
     LIVE_CHART_PREVIEW_PRICE_SCALE_SCRIPT,
     new RegExp(`PREVIEW_PRICE_SCALE_MINIMUM_WIDTH = ${CHART_RIGHT_PRICE_SCALE_MINIMUM_WIDTH}`),
   );
+
   assert.match(
     LIVE_CHART_PREVIEW_PRICE_SCALE_SCRIPT,
     new RegExp(`PREVIEW_PRICE_SCALE_OCTAVES_PER_PLOT = ${MT5_PRICE_SCALE_OCTAVES_PER_PLOT}`),
   );
+
   assert.match(
     LIVE_CHART_PREVIEW_PRICE_SCALE_SCRIPT,
     new RegExp(`PREVIEW_PRICE_SCALE_BOUND_OCTAVES = ${MT5_PRICE_SCALE_BOUND_OCTAVES}`),
   );
+
   assert.match(
     LIVE_CHART_PREVIEW_PRICE_SCALE_SCRIPT,
     new RegExp(`PREVIEW_PRICE_SCALE_MAX_DRAG_OCTAVES = ${MT5_PRICE_SCALE_MAX_DRAG_OCTAVES}`),
   );
+
   assert.match(
     LIVE_CHART_PREVIEW_PRICE_SCALE_SCRIPT,
     new RegExp(
       `PREVIEW_PRICE_SCALE_MIN_VISIBLE_TICK_INTERVALS = ${MT5_PRICE_SCALE_MIN_VISIBLE_TICK_INTERVALS}`,
     ),
   );
+
   // The drag-range function is written out in the script, not copied in as text from a live
   // function.
   assert.match(LIVE_CHART_PREVIEW_PRICE_SCALE_SCRIPT, /function resolveMt5PriceScaleDragRange/);
@@ -225,6 +242,7 @@ test('install disables competing native vertical transforms but keeps horizontal
 
   assert.equal(harness.window.installPreviewPriceScaleInteractions(), true);
   assert.equal(harness.chartOptions.length, 1);
+
   // Scroll settings: everything on except vertical touch drag.
   assert.deepEqual(
     JSON.parse(JSON.stringify(harness.chartOptions[0].handleScroll)),
@@ -235,6 +253,7 @@ test('install disables competing native vertical transforms but keeps horizontal
       vertTouchDrag: false,
     },
   );
+
   // Zoom settings: wheel and pinch on; dragging on the time axis on, dragging on the price axis
   // off.
   assert.deepEqual(
@@ -245,6 +264,7 @@ test('install disables competing native vertical transforms but keeps horizontal
       axisPressedMouseMove: { time: true, price: false },
     },
   );
+
   assert.equal(
     harness.chartOptions[0].rightPriceScale.minimumWidth,
     CHART_RIGHT_PRICE_SCALE_MINIMUM_WIDTH,
@@ -294,6 +314,7 @@ test('body vertical drag shifts price without changing its span and retains the 
   assert.equal(range.to - range.from, 100);
   assert.equal(range.from, 110);
   assert.equal(range.to, 210);
+
   // The saved manual range matches what is on screen.
   const snapshot = harness.window.getPreviewManualPriceScaleSnapshot();
   assert.equal(snapshot.from, 110);
@@ -335,6 +356,7 @@ test('manual price range reapplies after data replacement and auto-scale clears 
     harness.window.restorePreviewManualPriceScale({ from: 75, to: 125, referenceSpan: 80 }),
     true,
   );
+
   // Forget earlier calls so only the reapply call is checked.
   harness.visibleRangeCalls.length = 0;
   assert.equal(harness.window.reapplyPreviewManualPriceScale(), true);
@@ -347,6 +369,7 @@ test('manual price range reapplies after data replacement and auto-scale clears 
     JSON.parse(JSON.stringify(harness.priceScaleOptions.at(-1))),
     { autoScale: true },
   );
+
   assert.equal(harness.autoScaleCalls.at(-1), true);
 });
 
@@ -360,6 +383,7 @@ test('auto-scale setter applies both price-scale APIs for enabled and disabled s
     JSON.parse(JSON.stringify(harness.priceScaleOptions.at(-1))),
     { autoScale: false },
   );
+
   assert.equal(harness.autoScaleCalls.at(-1), false);
 
   // And back on again.
@@ -368,6 +392,7 @@ test('auto-scale setter applies both price-scale APIs for enabled and disabled s
     JSON.parse(JSON.stringify(harness.priceScaleOptions.at(-1))),
     { autoScale: true },
   );
+
   assert.equal(harness.autoScaleCalls.at(-1), true);
 });
 
@@ -446,6 +471,7 @@ test('vertical lock blocks both body pan and right-axis scaling', () => {
 // and the app can find it.
 test('integration APIs are explicitly published on the preview window', () => {
   const harness = evaluatePriceScaleRuntime();
+
   // The names of the functions the script must make public.
   const apiNames = [
     'applyPreviewPriceScaleInteractionOptions',

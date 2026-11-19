@@ -28,6 +28,7 @@ test('foldCoveredLiveExtremesIntoHistory keeps the wick observed live when histo
   const history: Candle[] = [
     { time: B0, open: 0.70300, high: 0.70320, low: 0.70290, close: 0.70310, volume: 5 },
   ];
+
   const liveMap = new Map<number, MutableCandle>([
     [B0, liveCandle(B0, 0.70300, 0.70360, 0.70280, 0.70310)],
   ]);
@@ -45,6 +46,7 @@ test('foldCoveredLiveExtremesIntoHistory is a no-op when history already covers 
   const history: Candle[] = [
     { time: B0, open: 0.70300, high: 0.70380, low: 0.70260, close: 0.70310, volume: 5 },
   ];
+
   const liveMap = new Map<number, MutableCandle>([
     [B0, liveCandle(B0, 0.70300, 0.70360, 0.70280, 0.70310)],
   ]);
@@ -60,6 +62,7 @@ test('foldCoveredLiveExtremesIntoHistory ignores spurious live extremes (incoher
   const history: Candle[] = [
     { time: B0, open: 0.70300, high: 0.70320, low: 0.70290, close: 0.70310, volume: 5 },
   ];
+
   const liveMap = new Map<number, MutableCandle>([
     [B0, liveCandle(B0, 0.70300, 0.90000, 0.70280, 0.70310)], // 0.9 is a bad tick
   ]);
@@ -74,6 +77,7 @@ test('foldCoveredLiveExtremesIntoHistory leaves a still-forming (not yet covered
   const history: Candle[] = [
     { time: B0, open: 0.70300, high: 0.70320, low: 0.70290, close: 0.70310, volume: 5 },
   ];
+
   // B1 live candle is newer than the closed cutoff (B0) — still live, must be skipped.
   const liveMap = new Map<number, MutableCandle>([
     [B1, liveCandle(B1, 0.70310, 0.70400, 0.70250, 0.70330)],
@@ -88,6 +92,7 @@ test('fresh history/live merge keeps one bucket and lets live OHLC update the ac
     { time: 1_713_744_000, open: 1.1, high: 1.2, low: 1.0, close: 1.15, volume: 10 },
     { time: 1_713_744_060, open: 1.15, high: 1.18, low: 1.12, close: 1.16, volume: 12 },
   ];
+
   const live = [
     { time: 1_713_744_075, open: 1.16, high: 1.24, low: 1.14, close: 1.22, volume: 20 },
     { time: 1_713_744_120, open: 1.22, high: 1.25, low: 1.21, close: 1.23, volume: 4 },
@@ -100,6 +105,7 @@ test('fresh history/live merge keeps one bucket and lets live OHLC update the ac
     1_713_744_060,
     1_713_744_120,
   ]);
+
   assert.equal(new Set(merged.map((candle) => candle.time)).size, merged.length);
   assert.deepEqual(merged[1], {
     time: 1_713_744_060,
@@ -123,6 +129,7 @@ test('backend live OHLC generates candles in the requested timeframe bucket befo
     'M5',
     { historyCutoffTime: 1_713_744_000 },
   );
+
   applyLiveCandleToCandleMap(
     liveMap,
     { time: 1_713_744_660, open: 110, high: 113, low: 108, close: 108, volume: 6 },
@@ -136,6 +143,7 @@ test('backend live OHLC generates candles in the requested timeframe bucket befo
   assert.deepEqual(live, [
     { time: 1_713_744_600, open: 110, high: 113, low: 108, close: 108, volume: 6 },
   ]);
+
   assert.deepEqual(merged.map((candle) => candle.time), [1_713_744_000, 1_713_744_600]);
 });
 
@@ -215,6 +223,7 @@ test('fresh history/live merge preserves backend live provenance for chart displ
     undefined,
     { closedHistoryLastTime: 1_713_744_000, preserveProvenance: true },
   );
+
   const tail = merged[merged.length - 1] as MutableCandle;
 
   assert.equal(tail.time, 1_713_744_120);

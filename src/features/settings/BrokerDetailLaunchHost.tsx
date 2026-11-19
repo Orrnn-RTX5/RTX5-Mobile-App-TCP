@@ -21,6 +21,7 @@ const BROKER_DETAIL_LAUNCH_HIDDEN_STYLE = {
   opacity: 0,
   zIndex: 0,
 } as const;
+
 const BROKER_DETAIL_LAUNCH_VISIBLE_STYLE = {
   elevation: 42,
   opacity: 1,
@@ -50,12 +51,15 @@ export function BrokerDetailLaunchHost() {
     () => brokerDetailLaunchController.getSnapshot().selection,
     () => brokerDetailLaunchController.getSnapshot().selection,
   );
+
   const renderVisible = useSyncExternalStore(
     brokerDetailLaunchController.subscribe,
     brokerDetailLaunchController.isVisible,
     brokerDetailLaunchController.isVisible,
   );
+
   pathnameRef.current = pathname;
+
   // Contract v3: the launch panel follows the broker's public sign-up flags.
   // Same query key as BrokerDetailScreen, so no extra request is made.
   const signUpGate = useBrokerSignUpGate(renderVisible ? selection.brokerServerUrl : null);
@@ -103,6 +107,7 @@ export function BrokerDetailLaunchHost() {
       showBrokersReturnLaunch();
       brokerDetailLaunchController.hide(current.revision);
       armBackGuard(100);
+
       return;
     }
 
@@ -131,11 +136,13 @@ export function BrokerDetailLaunchHost() {
         registerLaunchController.hide(registerRevision);
         return;
       }
+
       scheduleBackNavigationAfterVisualFrame(() => {
         router.push({
           pathname: '/settings/broker-detail',
           params: current.selection,
         });
+
         scheduleRegisterLaunchNavigation(registerRevision, () => {
           router.push({
             pathname: '/register-entry',
@@ -146,6 +153,7 @@ export function BrokerDetailLaunchHost() {
           });
         });
       });
+
       return;
     }
 
@@ -167,6 +175,7 @@ export function BrokerDetailLaunchHost() {
         if (visible && !registerLaunchController.isVisible()) {
           pendingBackRevisionRef.current = null;
           backInFlightRef.current = false;
+
           // Warm Demo Account form while Broker Detail is on screen so the
           // "Open a demo account" tap only reveals a ready module.
           void warmDemoAccountForm();
@@ -186,8 +195,10 @@ export function BrokerDetailLaunchHost() {
       if (!brokerDetailLaunchController.isVisible()) return false;
       if (backInFlightRef.current) return true;
       closeLaunch();
+
       return true;
     });
+
     return () => subscription.remove();
   }, [closeLaunch]);
 
@@ -203,6 +214,7 @@ export function BrokerDetailLaunchHost() {
           styles.hostLayer,
           renderVisible ? styles.hostLayerVisible : styles.hostLayerHidden,
         ]}
+
         // Keep the established diagnostic id for ADB/UI automation.
         testID="broker-detail-launch-animated-host"
       >

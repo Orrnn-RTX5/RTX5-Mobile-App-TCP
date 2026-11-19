@@ -32,14 +32,18 @@
 import {
   // Captures an immutable snapshot of the currently logged-in broker session.
   captureActiveBrokerSessionOwnerStamp,
+
   // Checks whether a captured session snapshot is still the active one.
   isActiveBrokerSessionOwnerStampCurrent,
+
   // Type of the immutable broker session snapshot.
   type ActiveBrokerSessionOwnerStamp,
 } from '../../state/activeBrokerSession';
+
 // apiClient sends a normal HTTPS request to the trading server. It adds the server address and the
 // login token for us.
 import { apiClient } from '../apiClient';
+
 // The fast binary TCP order connection: the action numbers for "cancel pending" and "modify
 // pending", the flags that mean "clear Stop Loss" and "clear Take Profit", and the function that
 // sends a binary order and returns an HTTP-like answer (or null when the fast connection is not
@@ -47,34 +51,47 @@ import { apiClient } from '../apiClient';
 import {
   // Binary TCP action code for cancelling a pending order.
   BIN_ACTION_CANCEL_PENDING,
+
   // Binary TCP action code for modifying a pending order.
   BIN_ACTION_MODIFY_PENDING,
+
   // Binary TCP bit-flag indicating that Stop Loss should be cleared.
   BIN_FLAG_CLEAR_SL,
+
   // Binary TCP bit-flag indicating that Take Profit should be cleared.
   BIN_FLAG_CLEAR_TP,
+
   // Sends a binary TCP order frame and wraps the reply as an HTTP `Response` (or null).
   executeBinaryOrderAsHttpResponse,
 } from '../binaryTcpOrderClient';
+
 // The error used when the login session changed.
 import { StaleBrokerSessionError } from '../brokerApi';
+
 // Stops the change when it sets or clears Stop Loss / Take Profit but this broker does not allow
 // that.
 import { assertActivePendingProtectionAllowed } from '../sltpCapabilityGuard';
+
 // Creates a new random unique ID.
 import { createUuidV4 } from '../tradeIdempotency';
+
 // Computes the expiry time for DAY / GTD orders; and the type of the expiry mode (GTC, DAY or GTD).
 import { pendingExpiry, type PendingTimeInForce } from '../../domain/pendingOrders';
+
 // The app's pending-orders store: replace the whole list, remove one order, add or update one
 // order, and read the store.
 import { publishPendingOrdersSnapshot, removePendingOrder, upsertPendingOrder, usePendingOrdersState } from '../../state/pendingOrdersState';
+
 // Builds the normal app error from an HTTP status and an error body.
 import { createTradingApiError } from '../tradingErrors';
+
 // Checks that a value is a whole number above 0, and gives it back both as a number and as text for
 // the web address.
 import { normalizePositiveSafeIntegerPathSegment } from '../positions/modifyPositionWire';
+
 // Turns a type label into one of the six official pending types.
 import { normalizePendingOrderReadType } from './pendingOrderPayload';
+
 // The type that lists the six pending order types.
 import type { PendingOrderType } from './types';
 
@@ -87,9 +104,11 @@ type UnknownRecord = Record<string, unknown>;
 // The server may take up to 25 seconds for a change, so the app waits up to 35 seconds.
 /** The server waits up to 25 s for pending mutations; client timeout must be >= 30 s. */
 export const PENDING_ORDER_MUTATION_TIMEOUT_MS = 35_000;
+
 // When the server answers "503 busy", try again after 1 s, then 2 s, then 4 s (at most 3 times).
 /** 503 temporary server condition retry schedule (1 s, 2 s, 4 s, max 3 retries). */
 export const PENDING_ORDER_RETRY_DELAYS_MS = [1_000, 2_000, 4_000] as const;
+
 // After a "202 accepted" answer, wait 1.5 s before reading the list, so the server has time to
 // finish the change.
 /** HTTP 202 accepted follow-up list refresh delay (1-2 s). */
@@ -109,36 +128,52 @@ export const PENDING_ORDER_ACCEPTED_RECONCILE_DELAY_MS = 1_500;
 export type PendingOrderReadModel = Readonly<{
   // The order ID.
   ticket: number;
+
   // The trading account number.
   accountLogin: number;
+
   // The instrument, in capital letters.
   symbol: string;
+
   // One of the six pending types.
   type: PendingOrderType;
+
   // For example "pending".
   status: string;
+
   // When the order was created.
   timeSetup: number;
+
   // The size in lots.
   volume: string | null;
+
   // The trigger price.
   price: string | null;
+
   // The limit price (stop-limit orders only).
   priceLimit: string | null;
+
   // Stop Loss price.
   sl: string | null;
+
   // Take Profit price.
   tp: string | null;
+
   // When the order expires (null = never).
   expiry: number | null;
+
   // When the order was finished (filled, cancelled and so on).
   timeDone: number | null;
+
   // Free text.
   comment: string | null;
+
   // A version number from the server that goes up with every change of the order.
   stateVersion: string | null;
+
   // The trigger state that the server reports, for example "armed".
   triggerPhase: string | null;
+
   // How long the order stays: GTC, DAY or GTD.
   timeInForce: PendingTimeInForce;
 }>;
@@ -148,16 +183,22 @@ export type PendingOrderReadModel = Readonly<{
 export type ModifyPendingOrderInput = Readonly<{
   // A new trigger price.
   price?: number | string;
+
   // A new limit price (stop-limit orders only).
   price_limit?: number | string;
+
   // A new Stop Loss; null, "" or 0 removes it.
   sl?: number | string | null;
+
   // A new Take Profit; null, "" or 0 removes it.
   tp?: number | string | null;
+
   // A new expiry time in Unix seconds; null removes it.
   expiry?: number | null;
+
   // A new expiry mode.
   time_in_force?: PendingTimeInForce;
+
   // Optional safety check: change the order only if it still has this version number.
   expected_version?: number | string | null;
 }>;
@@ -172,8 +213,10 @@ export type PendingOrderMutationOptions = Readonly<{
    */
   clientOrderId?: string;
   idempotencyKey?: string;
+
   // Lets the caller cancel the request.
   signal?: AbortSignal;
+
   // The time limit and the waiting times. The defaults are the values above (tests pass small
   // ones).
   timeoutMs?: number;
@@ -185,10 +228,13 @@ export type PendingOrderMutationOptions = Readonly<{
 export type PendingOrderReconciliationResult = Readonly<{
   // the order ID,
   ticket: number;
+
   // "present" (the order is still in the server list) or "absent" (it is gone),
   outcome: 'present' | 'absent';
+
   // the order row from the server list (or null),
   order: PendingOrderReadModel | null;
+
   // and the request ID that was used.
   idempotencyKey: string;
   clientOrderId?: string;
@@ -235,6 +281,7 @@ const sleepWithOwner = (
       reject(new Error('Pending-order request aborted.'));
       return;
     }
+
     // Start the timer. When it ends: check the session, then finish.
     const timer = setTimeout(() => {
       try {
@@ -244,6 +291,7 @@ const sleepWithOwner = (
         reject(error);
       }
     }, Math.max(0, ms));
+
     // When the caller stops the request: cancel the timer and fail.
     if (signal) {
       signal.addEventListener(
@@ -270,12 +318,14 @@ const resolvePendingMutationClientOrderId = (
     options.clientOrderId?.trim() ||
     options.idempotencyKey?.trim() ||
     createUuidV4();
+
   if (!CLIENT_ORDER_ID_PATTERN.test(candidate)) {
     throw createTradingApiError(400, {
       error: 'CLIENT_ORDER_ID_REQUIRED',
       message: 'Pending-order client_order_id must be 8 to 64 allowed characters.',
     });
   }
+
   return candidate;
 };
 
@@ -288,6 +338,7 @@ const extractPendingErrorCode = (error: unknown): string | null => {
   const data = asRecord(rec.data) ?? asRecord(rec.payload);
   if (typeof data?.error === 'string' && data.error.trim()) return data.error.trim().toUpperCase();
   if (typeof data?.code === 'string' && data.code.trim()) return data.code.trim().toUpperCase();
+
   return null;
 };
 
@@ -298,14 +349,17 @@ const isNetworkOrTimeoutError = (
 ): boolean => {
   // No error, or the caller stopped the request: no.
   if (!error || signal?.aborted) return false;
+
   // A session change: no.
   if (error instanceof StaleBrokerSessionError) {
     return false;
   }
+
   // The server answered with a status code: no (the result is known).
   if (typeof error === 'object' && 'status' in error && typeof (error as { status?: unknown }).status === 'number') {
     return false;
   }
+
   // Anything else: yes, a network or time-out problem.
   return true;
 };
@@ -316,6 +370,7 @@ const capturePendingOrderOwner = (): PendingOrderOwner => {
   if (!owner) {
     throw new StaleBrokerSessionError();
   }
+
   return owner;
 };
 
@@ -341,6 +396,7 @@ const toCanonicalDecimalString = (
   label: string,
 ): string => {
   let raw: string;
+
   // A number: write it with 8 decimals and remove the zeros at the end. If that text is not exactly
   // the same number (it had more than 8 decimals), it is invalid.
   if (typeof value === 'number') {
@@ -354,6 +410,7 @@ const toCanonicalDecimalString = (
     // Text: only remove the spaces around it.
     raw = value.trim();
   }
+
   // The text must be digits with an optional "." and 1 to 8 decimals, and it must not be zero.
   if (!/^(?:0|[1-9]\d*)(?:\.\d{1,8})?$/.test(raw) || !/[1-9]/.test(raw)) {
     throw createTradingApiError(400, {
@@ -361,6 +418,7 @@ const toCanonicalDecimalString = (
       message: `${label} must be a positive decimal with at most 8 fractional digits.`,
     });
   }
+
   // Remove extra zeros at the start and at the end.
   return raw.replace(/^0+(?=\d)/, '').replace(/(?:\.0+|(\.\d+?)0+)$/, '$1');
 };
@@ -374,10 +432,12 @@ const normalizeResponseDecimal = (
   if (typeof value === 'string') {
     return toCanonicalDecimalString(value, label);
   }
+
   if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
     const fixed = value.toFixed(8).replace(/(?:\.0+|(\.\d+?)0+)$/, '$1');
     return toCanonicalDecimalString(fixed, label);
   }
+
   throw createTradingApiError(502, {
     error: 'INVALID_RESPONSE',
     message: `Pending-order ${label} is malformed.`,
@@ -395,8 +455,10 @@ const readDecimalFamily = (
     if (!hasOwn(record, key)) continue;
     const value = record[key];
     if (value === null || value === undefined || Number(value) === 0) return null;
+
     return normalizeResponseDecimal(value, label);
   }
+
   return null;
 };
 
@@ -419,8 +481,10 @@ const readOptionalUnixSeconds = (
         message: `Pending-order ${label} is malformed.`,
       });
     }
+
     return numeric;
   }
+
   return null;
 };
 
@@ -451,6 +515,7 @@ export const normalizePendingOrderDto = (
       (record.ticket ?? record.id ?? record.order_ticket) as string | number,
       'Pending-order ticket',
     ).numeric;
+
     accountLogin = normalizePositiveSafeIntegerPathSegment(
       (record.account_login ?? fallbackAccountLogin) as string | number,
       'Pending-order account login',
@@ -461,16 +526,21 @@ export const normalizePendingOrderDto = (
       message: 'Pending-order ticket or account identity is malformed.',
     });
   }
+
   // The symbol in capital letters.
   const symbol = typeof record.symbol === 'string'
     ? record.symbol.trim().toUpperCase()
     : '';
+
   // One of the six pending types.
   const type = normalizePendingOrderReadType(record.type);
+
   // The status text.
   const status = typeof record.status === 'string' ? record.status.trim() : '';
+
   // When the order was created.
   const timeSetup = readOptionalUnixSeconds(record, ['time_setup', 'created_at', 'time_create'], 'setup time');
+
   // All four of these are needed.
   if (!symbol || !type || !status || timeSetup === null) {
     throw createTradingApiError(502, {
@@ -494,6 +564,7 @@ export const normalizePendingOrderDto = (
     type,
     status,
     timeSetup,
+
     // Decimal values: the most exact field name comes first (for example "price_decimal" before
     // "price").
     volume: readDecimalFamily(record, ['volume_decimal', 'volume_exact', 'volume'], 'volume'),
@@ -509,6 +580,7 @@ export const normalizePendingOrderDto = (
       ['tp_decimal', 'tp_exact', 'price_tp_exact', 'tp', 'price_tp'],
       'Take Profit',
     ),
+
     // The expiry, the finish time, the comment, the version number and the trigger state.
     expiry,
     timeDone: readOptionalUnixSeconds(record, ['time_done', 'filled_at', 'cancelled_at', 'updated_at'], 'completion time'),
@@ -517,6 +589,7 @@ export const normalizePendingOrderDto = (
       ? null
       : String(record.state_version),
     triggerPhase: typeof record.trigger_phase === 'string' ? record.trigger_phase : null,
+
     // The expiry mode: DAY or GTD when the server says so, otherwise GTC.
     timeInForce: ['DAY', 'GTD'].includes(String(record.time_in_force).toUpperCase())
       ? String(record.time_in_force).toUpperCase() as PendingTimeInForce : 'GTC',
@@ -554,8 +627,10 @@ export const buildModifyPendingOrderRequestBody = (
         message: 'Pending trigger price cannot be null.',
       });
     }
+
     body.price = toCanonicalDecimalString(input.price, 'Pending trigger price');
   }
+
   // A new limit price must be a real value. It is sent as exact decimal text.
   if (hasOwn(source, 'price_limit')) {
     if (input.price_limit === null || input.price_limit === undefined) {
@@ -564,17 +639,21 @@ export const buildModifyPendingOrderRequestBody = (
         message: 'Pending limit price cannot be null.',
       });
     }
+
     body.price_limit = toCanonicalDecimalString(input.price_limit, 'Pending limit price');
   }
+
   // Stop Loss and Take Profit:
   for (const key of ['sl', 'tp'] as const) {
     if (!hasOwn(source, key)) continue;
     const value = input[key];
+
     // Contract: clearing SL/TP is `null`, never 0; values are decimal strings.
     // null, empty text or 0 means "remove it", which is sent as null...
     const clears = value === null ||
       (typeof value === 'string' && value.trim() === '') ||
       Number(value) === 0;
+
     // ...any other value is sent as exact decimal text.
     body[key] = clears
       ? null
@@ -583,20 +662,24 @@ export const buildModifyPendingOrderRequestBody = (
         key === 'sl' ? 'Pending Stop Loss' : 'Pending Take Profit',
       );
   }
+
   // A new expiry mode was given:
   if (input.time_in_force !== undefined) {
     // only GTC, DAY and GTD are allowed...
     if (!['GTC', 'DAY', 'GTD'].includes(input.time_in_force)) {
       throw createTradingApiError(400, { message: 'Invalid pending expiration mode.' });
     }
+
     // ...compute the expiry time for it (GTC has none)...
     let resolvedExpiry: number | null;
     try { resolvedExpiry = pendingExpiry(input.time_in_force, input.expiry, nowUnixSeconds * 1000); }
     catch (error) { throw createTradingApiError(400, { message: (error as Error).message }); }
+
     // ...only DAY is sent as a mode field; GTC and GTD are told apart by the expiry alone...
     if (input.time_in_force === 'DAY') {
       body.time_in_force = 'DAY';
     }
+
     // ...and send the expiry (null for GTC).
     body.expiry = resolvedExpiry;
   } else if (hasOwn(source, 'expiry')) {
@@ -618,6 +701,7 @@ export const buildModifyPendingOrderRequestBody = (
       body.expiry = expiry;
     }
   }
+
   // An optional version check is sent as whole-number text.
   if (hasOwn(source, 'expected_version') && input.expected_version !== undefined && input.expected_version !== null) {
     try {
@@ -640,6 +724,7 @@ export const buildModifyPendingOrderRequestBody = (
       message: 'Pending-order modification requires at least one changed field.',
     });
   }
+
   // The finished, read-only body.
   return Object.freeze(body);
 };
@@ -663,28 +748,35 @@ const listPendingOrdersForOwner = async (
 ): Promise<PendingOrderReadModel[]> => {
   // The session must still be the same.
   assertPendingOrderOwnerCurrent(owner);
+
   // The account number, checked and ready for the address.
   const login = normalizePositiveSafeIntegerPathSegment(
     owner.accountLogin,
     'Pending-order account login',
   );
+
   // For a normal read: remember the store's version now. If an order event changes the store while
   // the read is running, this older result is not saved over it.
   const startedRevision = authoritative ? undefined : usePendingOrdersState.getState().revision;
+
   // Ask the server: GET /orders/pending/{account}.
   const response = await apiClient(`/orders/pending/${login.path}`, {
     method: 'GET',
     headers: { accept: 'application/json' },
   });
+
   // Check the session again after the wait.
   assertPendingOrderOwnerCurrent(owner);
+
   // Anything other than 200 is an error.
   if (response.status !== 200) {
     throw createTradingApiError(response.status, await readError(response));
   }
+
   // Read the body, and check the session again.
   const value = await response.json();
   assertPendingOrderOwnerCurrent(owner);
+
   // The answer must be a list.
   if (!Array.isArray(value)) {
     throw createTradingApiError(502, {
@@ -692,8 +784,10 @@ const listPendingOrdersForOwner = async (
       message: 'Pending-order list response must be an array.',
     });
   }
+
   // Clean every row.
   const orders = value.map(row => normalizePendingOrderDto(row, owner.accountLogin));
+
   // A row of ANOTHER account means the answer is wrong: stop with an error.
   if (orders.some((order) => String(order.accountLogin) !== owner.accountLogin)) {
     throw createTradingApiError(502, {
@@ -701,8 +795,10 @@ const listPendingOrdersForOwner = async (
       message: 'Pending-order list returned a row for another account.',
     });
   }
+
   // Save the list into the app's store (only for the same session).
   publishPendingOrdersSnapshot(owner, orders, startedRevision);
+
   // Return the list (read-only).
   return Object.freeze(orders) as PendingOrderReadModel[];
 };
@@ -735,6 +831,7 @@ const reconcilePendingMutation = async (
   assertPendingOrderOwnerCurrent(owner);
   const orders = await listPendingOrdersForOwner(owner, true);
   const order = orders.find((candidate) => candidate.ticket === ticket) ?? null;
+
   return Object.freeze({
     outcome: order ? 'present' : 'absent',
     order,
@@ -752,40 +849,51 @@ export const modifyPendingOrder = async (
 ): Promise<PendingOrderReconciliationResult> => {
   // Save the logged-in session.
   const owner = capturePendingOrderOwner();
+
   // The order ticket must be a whole number above 0.
   const ticket = normalizePositiveSafeIntegerPathSegment(
     ticketValue,
     'Pending-order ticket',
   );
+
   // Check the change and build the body fields.
   const fields = buildModifyPendingOrderRequestBody(input);
+
   // The request ID for this change.
   const clientOrderId = resolvePendingMutationClientOrderId(options);
+
   // The full body: the fields, the request ID and the account number.
   const body = {
     ...fields,
     client_order_id: clientOrderId,
     account_login: Number(owner.accountLogin),
   };
+
   // Find the order in the app's store (only when the store belongs to this session).
   const snapshot = usePendingOrdersState.getState();
   const previous = snapshot.cacheNamespace === owner.cacheNamespace
     ? snapshot.orders.find(row => row.ticket === ticket.numeric) : undefined;
+
   // A limit price may only be changed on a stop-limit order.
   if (input.price_limit !== undefined && previous && !previous.type.endsWith('_stop_limit')) {
     throw createTradingApiError(400, { message: 'Stop Limit price is only allowed for stop-limit orders.' });
   }
+
   // Stop when the change sets or removes Stop Loss / Take Profit but this broker does not allow
   // that.
   assertActivePendingProtectionAllowed(body);
+
   // The waiting times and the time limit (the defaults, or the caller's values).
   const retryDelays = options.retryDelaysMs ?? PENDING_ORDER_RETRY_DELAYS_MS;
   const acceptedDelayMs = options.acceptedRetryDelayMs ?? PENDING_ORDER_ACCEPTED_RECONCILE_DELAY_MS;
   const timeoutMs = options.timeoutMs ?? PENDING_ORDER_MUTATION_TIMEOUT_MS;
+
   // The body as JSON text.
   const serializedBody = JSON.stringify(body);
+
   // The error of the change itself (if any).
   let primaryError: unknown;
+
   // true when the server answered "202 accepted".
   let accepted202 = false;
 
@@ -797,9 +905,11 @@ export const modifyPendingOrder = async (
     if ('sl' in fields && (fields.sl === null || Number(fields.sl) === 0)) {
       modFlags |= BIN_FLAG_CLEAR_SL;
     }
+
     if ('tp' in fields && (fields.tp === null || Number(fields.tp) === 0)) {
       modFlags |= BIN_FLAG_CLEAR_TP;
     }
+
     // Try the fast binary TCP connection first...
     const binResp = await executeBinaryOrderAsHttpResponse(
       {
@@ -817,8 +927,10 @@ export const modifyPendingOrder = async (
       },
       { signal: options.signal, timeoutMs },
     );
+
     // ...use its answer when it worked...
     if (binResp) return binResp;
+
     // ...otherwise send the normal HTTPS request: PUT
     // /orders/pending/{ticket}?account_login={account}. The "Idempotency-Key" header holds the same
     // request ID as the body.
@@ -856,8 +968,10 @@ export const modifyPendingOrder = async (
         // The network broke, so the result is UNKNOWN. Only once:
         if (!networkRetried && isNetworkOrTimeoutError(transportError, options.signal)) {
           networkRetried = true;
+
           // read the server list to find out what happened...
           const check = await reconcilePendingMutation(owner, ticket.numeric).catch(() => null);
+
           // ...if the order is gone, it was filled or cancelled in the meantime: report "409
           // already processed"...
           if (check && check.outcome === 'absent') {
@@ -866,22 +980,26 @@ export const modifyPendingOrder = async (
               message: 'Order is no longer pending.',
             });
           }
+
           // ...otherwise send the same change again, with the SAME request ID, so it cannot be done
           // twice.
           continue;
         }
+
         // Any other error: stop.
         throw transportError;
       }
 
       // There is an answer. Check the session again.
       assertPendingOrderOwnerCurrent(owner);
+
       // "503 busy": wait (1 s, 2 s, 4 s) and send again, at most 3 times.
       if (response.status === 503 && retryIndex < retryDelays.length) {
         await sleepWithOwner(retryDelays[retryIndex], owner, options.signal);
         retryIndex += 1;
         continue;
       }
+
       // A usable answer: leave the loop.
       break;
     }
@@ -900,8 +1018,10 @@ export const modifyPendingOrder = async (
       // captured-owner list re-fetch below is always authoritative.
       // Check that the answer is about this ticket and is not a refusal.
       parseModifyPendingOrderResponse(await response.json(), ticket.numeric);
+
       // Check the session again.
       assertPendingOrderOwnerCurrent(owner);
+
       // Update the order in the app's store at once with the new values, so the screen shows them
       // immediately.
       if (previous) {
@@ -925,6 +1045,7 @@ export const modifyPendingOrder = async (
   if (!isPendingOrderOwnerCurrent(owner)) {
     throw new StaleBrokerSessionError();
   }
+
   // Read the real list from the server (the final truth).
   let reconciliation;
   try {
@@ -932,17 +1053,21 @@ export const modifyPendingOrder = async (
   } catch {
     // The list read failed. If the change also failed, report the change error.
     if (primaryError !== undefined) throw primaryError;
+
     // Otherwise the change was confirmed, so it still counts as successful: take the order from the
     // app's store instead of the server list.
     assertPendingOrderOwnerCurrent(owner);
+
     // An acknowledged write remains successful when the follow-up GET is offline.
     const state = usePendingOrdersState.getState();
     const order = state.cacheNamespace === owner.cacheNamespace
       ? state.orders.find(row => row.ticket === ticket.numeric) ?? null : null;
     reconciliation = { outcome: order ? 'present' as const : 'absent' as const, order };
   }
+
   // The change failed: report its error.
   if (primaryError !== undefined) throw primaryError;
+
   // Success: the ticket, "present" or "absent", the order row, and the request ID.
   return Object.freeze({
     ticket: ticket.numeric,
@@ -1010,22 +1135,27 @@ export const cancelPendingOrder = async (
 ): Promise<PendingOrderReconciliationResult> => {
   // Save the logged-in session.
   const owner = capturePendingOrderOwner();
+
   // The order ticket must be a whole number above 0.
   const ticket = normalizePositiveSafeIntegerPathSegment(
     ticketValue,
     'Pending-order ticket',
   );
+
   // The request ID for this cancel.
   const clientOrderId = resolvePendingMutationClientOrderId(options);
+
   // The waiting times and the time limit (the defaults, or the caller's values).
   const retryDelays = options.retryDelaysMs ?? PENDING_ORDER_RETRY_DELAYS_MS;
   const acceptedDelayMs = options.acceptedRetryDelayMs ?? PENDING_ORDER_ACCEPTED_RECONCILE_DELAY_MS;
   const timeoutMs = options.timeoutMs ?? PENDING_ORDER_MUTATION_TIMEOUT_MS;
+
   // The body: only the request ID and the account number.
   const serializedBody = JSON.stringify({
     client_order_id: clientOrderId,
     account_login: Number(owner.accountLogin),
   });
+
   // The error of the cancel itself (if any).
   let primaryError: unknown;
 
@@ -1042,7 +1172,9 @@ export const cancelPendingOrder = async (
       },
       { signal: options.signal, timeoutMs },
     );
+
     if (binResp) return binResp;
+
     return apiClient(
       `/orders/pending/${ticket.path}?account_login=${encodeURIComponent(owner.accountLogin)}`,
       {
@@ -1076,12 +1208,15 @@ export const cancelPendingOrder = async (
         // The network broke, so the result is UNKNOWN. Only once:
         if (!networkRetried && isNetworkOrTimeoutError(transportError, options.signal)) {
           networkRetried = true;
+
           // read the server list...
           const check = await reconcilePendingMutation(owner, ticket.numeric).catch(() => null);
+
           // ...if the order is already gone, the cancel worked: remove it from the app's store and
           // report "absent"...
           if (check && check.outcome === 'absent') {
             removePendingOrder(owner, ticket.numeric);
+
             return Object.freeze({
               ticket: ticket.numeric,
               outcome: 'absent' as const,
@@ -1090,21 +1225,25 @@ export const cancelPendingOrder = async (
               clientOrderId,
             });
           }
+
           // ...otherwise send the same cancel again, with the SAME request ID.
           continue;
         }
+
         // Any other error: stop.
         throw transportError;
       }
 
       // There is an answer. Check the session again.
       assertPendingOrderOwnerCurrent(owner);
+
       // "503 busy": wait (1 s, 2 s, 4 s) and send again, at most 3 times.
       if (response.status === 503 && retryIndex < retryDelays.length) {
         await sleepWithOwner(retryDelays[retryIndex], owner, options.signal);
         retryIndex += 1;
         continue;
       }
+
       // A usable answer: leave the loop.
       break;
     }
@@ -1130,6 +1269,7 @@ export const cancelPendingOrder = async (
   if (!isPendingOrderOwnerCurrent(owner)) {
     throw new StaleBrokerSessionError();
   }
+
   // Read the real list from the server. If the order is gone, also remove it from the app's store.
   let reconciliation: Readonly<{ outcome: 'present' | 'absent'; order: PendingOrderReadModel | null }> | null = null;
   try {
@@ -1140,10 +1280,13 @@ export const cancelPendingOrder = async (
   } catch {
     // The list read failed. If the cancel also failed, report the cancel error.
     if (primaryError !== undefined) throw primaryError;
+
     // Otherwise the cancel was confirmed and still counts as successful.
     assertPendingOrderOwnerCurrent(owner);
+
     // The broker has acknowledged cancellation; reconciliation can retry later.
   }
+
   // The cancel failed...
   if (primaryError !== undefined) {
     // ...but some accounts answer "409 LP_COMMAND_UNSUPPORTED" when the order is not pending any
@@ -1162,9 +1305,11 @@ export const cancelPendingOrder = async (
         clientOrderId,
       });
     }
+
     // Any other failure: report it.
     throw primaryError;
   }
+
   // Success: the ticket, "present" or "absent" (normally "absent"), the order row, and the request
   // ID.
   return Object.freeze({

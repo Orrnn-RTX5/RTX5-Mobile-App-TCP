@@ -32,8 +32,10 @@ const readChartWebViewHtmlSource = (): string => {
     resolve(process.cwd(), 'src/features/chart/rendering/ChartWebViewHtml.ts'),
     resolve(process.cwd(), 'rtx5-app/src/features/chart/rendering/ChartWebViewHtml.ts'),
   ];
+
   const filePath = candidates.find((candidate) => existsSync(candidate));
   assert.ok(filePath, 'ChartWebViewHtml.ts was not found from the test working directory');
+
   return readFileSync(filePath, 'utf8');
 };
 

@@ -28,12 +28,14 @@ import { CANDLE_HISTORY_TIMEFRAMES } from '../../domain/candles/core/timeframeUt
 // Size of the round handle on the trade slider, in pixels.
 // Basic constants
 export const CHART_TRADE_SLIDER_THUMB_SIZE = 20;
+
 // Size and position of the symbol/price header in the chart's top-left corner, used before its
 // real size is measured.
 export const CHART_META_FALLBACK_WIDTH = 196;
 export const CHART_META_FALLBACK_HEIGHT = 34;
 export const CHART_META_DEFAULT_LEFT = 12;
 export const CHART_META_DEFAULT_TOP = 10;
+
 // Sizes of the small chart preview shown inside the trade panel: price axis width, height,
 // padding, and the size of the price tags on it.
 export const CHART_TRADE_MINI_PREVIEW_AXIS_WIDTH = 72;
@@ -43,14 +45,18 @@ export const CHART_TRADE_MINI_PREVIEW_TOP_PAD = 14;
 export const CHART_TRADE_MINI_PREVIEW_BOTTOM_PAD = 16;
 export const CHART_TRADE_MINI_PREVIEW_TAG_WIDTH = 68;
 export const CHART_TRADE_MINI_PREVIEW_TAG_HEIGHT = 22;
+
 // Smallest width of the price scale on the right side of the chart.
 export const CHART_RIGHT_PRICE_SCALE_MINIMUM_WIDTH = 62;
+
 // While drawing a line, a point within 18 pixels of a candle price snaps onto it ("magnet").
 export const CHART_DRAWING_MAGNET_THRESHOLD_PX = 18;
+
 // Normal charts: show at most 88 bars, aim for 8 pixels per bar, and show at least 42 bars.
 export const CHART_DEFAULT_VISIBLE_BAR_MAX = 88;
 export const CHART_DEFAULT_VISIBLE_BAR_TARGET_PX = 8;
 export const CHART_DEFAULT_VISIBLE_BAR_MIN = 42;
+
 // Area chart (one filled line): many more points on screen, less than one pixel each, and a thin
 // line.
 // Area charts stay faithful to every candle close, but compress a bounded
@@ -62,10 +68,12 @@ export const CHART_AREA_VISIBLE_BAR_TARGET_PX = 0.65;
 export const CHART_AREA_VISIBLE_BAR_MIN = 120;
 export const CHART_AREA_TIME_SCALE_MIN_BAR_SPACING = 0.5;
 export const CHART_AREA_LINE_WIDTH = 1;
+
 // Normal space between bars in pixels, and the limits used when the view is reset.
 export const CHART_DEFAULT_TIME_SCALE_BAR_SPACING = 9;
 export const CHART_DEFAULT_RESET_BAR_SPACING_MAX = 11;
 export const CHART_DEFAULT_RESET_BAR_SPACING_MIN = 5;
+
 // Number of empty bars kept on the right (reason above), and the smallest bar spacing when the
 // user zooms out.
 // Reserved empty bars on the right of the time-scale.
@@ -81,13 +89,16 @@ export const CHART_DEFAULT_RESET_BAR_SPACING_MIN = 5;
 // and the right price scale without wasting too much chart width.
 export const CHART_DEFAULT_TIME_SCALE_RIGHT_OFFSET = 7;
 export const CHART_DEFAULT_TIME_SCALE_MIN_BAR_SPACING = 3;
+
 // Do not lock the left edge of the time scale; the user may scroll back freely.
 export const CHART_TIME_SCALE_FIX_LEFT_EDGE = false;
+
 // Keep the library clamp disabled: LightweightCharts clamps positive
 // rightOffset back to the last bar when fixRightEdge is true. The native
 // WebView enforces the live-edge bound itself at latest + rightOffset so the
 // live candle gets the MT-style gap without allowing unlimited future scroll.
 export const CHART_TIME_SCALE_FIX_RIGHT_EDGE = false;
+
 // Grid lines: sparse dotted style (see the list above), the number of horizontal lines, the first
 // line's offset and the spacing between lines in pixels.
 // LightweightCharts v5 LineStyle enum:
@@ -105,11 +116,13 @@ export const CHART_GRID_LINE_STYLE = 4;
 export const CHART_GRID_HORIZONTAL_LINE_COUNT = 13;
 export const CHART_GRID_FIRST_INTERIOR_HORIZONTAL_OFFSET = 118;
 export const CHART_GRID_HORIZONTAL_SPACING = 75;
+
 // Space between vertical grid lines and the dash pattern (7 pixels line, 5 pixels gap).
 // WebView vertical guides keep this measured visual spacing while anchoring
 // their phase to LightweightCharts logical coordinates, so they pan with candles.
 export const CHART_GRID_VERTICAL_SPACING = 56;
 export const CHART_GRID_DASH_PATTERN = '7 5';
+
 // Grid line thickness, and the line between the chart and its axes (thickness and colour for dark
 // and light mode).
 // SVG uses CSS pixels inside the Android WebView. A full 1px stroke reads
@@ -119,28 +132,35 @@ export const CHART_GRID_STROKE_WIDTH = 0.5;
 export const CHART_AXIS_DIVIDER_STROKE_WIDTH = 1;
 export const CHART_AXIS_DIVIDER_DARK_COLOR = 'rgba(148,163,184,0.38)';
 export const CHART_AXIS_DIVIDER_LIGHT_COLOR = '#CBD5E1';
+
 // How solid the candles are drawn (1 = fully solid). Falling candles are a little more solid.
 // Main-chart candles stay readable while yielding visual priority to live
 // trade P/L labels drawn over the same price area. Stored/custom hues remain
 // untouched; this alpha is applied only inside the candle renderer.
 export const CHART_CANDLE_RENDER_OPACITY = 0.56;
 export const CHART_BEARISH_CANDLE_RENDER_OPACITY = 0.58;
+
 // The menu that opens when the user taps the chart keeps 10 pixels from the edges. When the user
 // touches the chart while the lot size editor is open, the tap menu stays closed for 450 ms, so
 // the touch that closes the editor does not also open the menu.
 export const CHART_TAP_MENU_PADDING = 10;
 export const CHART_TAP_MENU_LOT_INPUT_SUPPRESSION_MS = 450;
+
 // Height of the trade bar under the chart before it is measured.
 export const CHART_TRADE_INLINE_FOOTER_FALLBACK_HEIGHT = 72;
+
 // The compact sheet expands exactly to the divider below the chart toolbar so
 // the toolbar stays fully visible without leaving an artificial chart strip.
 export const CHART_TRADE_COMPACT_SHEET_TOP_GAP = 0;
+
 // Gap above the full trade panel, and the size of one item in the lot size picker.
 export const CHART_TRADE_SHEET_TOP_GAP = 10;
 export const FOOTER_LOT_PICKER_VALUE_ITEM_HEIGHT = 44;
 export const FOOTER_LOT_PICKER_VALUE_ITEM_WIDTH = 56;
+
 // Safety time: if a chart touch never reports its end, treat it as ended after 8 seconds.
 export const CHART_VIEWPORT_TOUCH_FAILSAFE_MS = 8000;
+
 // The symbol picker loads data for at most 8 symbols ahead of time, 32 ms apart.
 export const CHART_SYMBOL_PICKER_PREFETCH_LIMIT = 8;
 export const CHART_SYMBOL_PICKER_PREFETCH_DELAY_MS = 32;
@@ -159,7 +179,9 @@ export type ChartTapMenuViewport = {
 // Position of one order type tab; which line is being dragged in the trade preview (entry,
 // stop-limit price, SL or TP); and the event of a text field when its value is confirmed.
 export type ChartTradeTypeTabLayout = { x: number; width: number };
+
 export type ChartTradePreviewDragKey = 'entry' | 'stopLimit' | 'sl' | 'tp';
+
 export type TextInputCommitEvent = { nativeEvent: { text: string } };
 
 // Keeps a value between a minimum and a maximum. The "worklet" mark lets it also run on the
@@ -176,6 +198,7 @@ export function clampValue(value: number, min: number, max: number) {
  */
 export function clampOverlayOffset(value: number, containerSize: number, overlaySize: number) {
   'worklet';
+
   return clampValue(
     value,
     CHART_TAP_MENU_PADDING,
@@ -197,6 +220,7 @@ export const formatLooseTradeVolumeLabel = (value: number, bounds?: TradeVolumeB
  */
 export function resolveMaxTradeVolumeForMargin(freeMargin: number, marginPerLot: number, bounds: TradeVolumeBounds) {
   const resolved = resolveTradeVolumeBounds(bounds);
+
   // No free margin, or the margin per lot is unknown: no trade is possible.
   if (!Number.isFinite(freeMargin) || freeMargin <= 0 || !Number.isFinite(marginPerLot) || marginPerLot <= 0) {
     return 0;
@@ -204,6 +228,7 @@ export function resolveMaxTradeVolumeForMargin(freeMargin: number, marginPerLot:
 
   // How many lots the money covers, but not more than the symbol maximum.
   const rawMaxVolume = Math.min(resolved.maxVolume, freeMargin / marginPerLot);
+
   // Not even the smallest lot size is affordable.
   if (rawMaxVolume < resolved.minVolume) {
     return 0;
@@ -234,6 +259,7 @@ export const getChartTradeContractSize = (symbol: string) => {
   if (normalized.includes('XAU') || normalized.includes('XAG')) return 100;
   if (normalized.includes('BTC') || normalized.includes('ETH')) return 1;
   if (normalized.includes('US30') || normalized.includes('SPX') || normalized.includes('NAS') || normalized.includes('GER') || normalized.includes('UK')) return 10;
+
   return 100000;
 };
 
@@ -282,9 +308,11 @@ export const resolveVisiblePendingEntryPrice = (
   // MT5 starts each newly selected pending type in the middle of the price
   // plot, including when a previous draft was dragged to another level.
   const midpoint = visibleRange.from / 2 + visibleRange.to / 2;
+
   // A middle price that is 0 or below is not a real price.
   if (!(midpoint > 0)) return null;
   const price = roundPrice(midpoint);
+
   return Number.isFinite(price) && price > 0 ? price : null;
 };
 
@@ -305,6 +333,7 @@ export const resolveVisibleTradeStopPreviewPrice = (
   const fallbackPrice = resolveTradeStopPreviewPrice(kind, entryPrice, side, offset, roundPrice);
   const rangeFrom = Number(visibleRange?.from);
   const rangeTo = Number(visibleRange?.to);
+
   // No real entry price or no usable visible range: use the plain start price.
   if (
     !Number.isFinite(entryPrice)
@@ -322,19 +351,23 @@ export const resolveVisibleTradeStopPreviewPrice = (
   const upperBound = Math.max(rangeFrom, rangeTo);
   const rangeSpan = upperBound - lowerBound;
   const direction = (side === 'buy' ? 1 : -1) * (kind === 'tp' ? 1 : -1);
+
   // The smallest allowed distance: one price step (or a tiny number if the step is unknown).
   const minimumOffset = Number.isFinite(minimumPriceStep) && minimumPriceStep > 0
     ? minimumPriceStep
     : Number.EPSILON;
+
   // The chart symbol/OHLC header is painted over the upper portion of the
   // price area. Keep newly-created guides out of both edge bands so their
   // labels remain readable instead of landing under that header or the sheet.
   const edgePadding = rangeSpan * 0.15;
+
   // Free room between the entry and the screen edge in the line's direction: with the 15% edge
   // bands left out, and without them.
   const paddedDirectionalRoom = direction > 0
     ? upperBound - edgePadding - entryPrice
     : entryPrice - (lowerBound + edgePadding);
+
   const fullDirectionalRoom = direction > 0
     ? upperBound - entryPrice
     : entryPrice - lowerBound;
@@ -348,10 +381,12 @@ export const resolveVisibleTradeStopPreviewPrice = (
   const availableOffset = paddedDirectionalRoom >= minimumOffset
     ? paddedDirectionalRoom
     : fullDirectionalRoom * 0.25;
+
   // Take the smallest of: the requested distance, 18% of the visible height, and the free room.
   const requestedOffset = Number.isFinite(offset) && offset > 0 ? offset : minimumOffset;
   const preferredVisibleOffset = Math.max(minimumOffset, rangeSpan * 0.18);
   const visibleOffset = Math.min(requestedOffset, preferredVisibleOffset, availableOffset);
+
   // No positive distance is possible: use the plain start price.
   if (!(visibleOffset > 0)) {
     return fallbackPrice;

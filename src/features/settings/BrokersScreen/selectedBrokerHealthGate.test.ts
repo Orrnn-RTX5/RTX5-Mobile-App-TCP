@@ -12,18 +12,22 @@ test('selected broker health URL maps service root and REST base to /health', ()
     buildSelectedBrokerHealthUrl('https://services.growtradingacademy.com'),
     'https://services.growtradingacademy.com/health',
   );
+
   assert.equal(
     buildSelectedBrokerHealthUrl('https://services.myprop.trade/'),
     'https://services.myprop.trade/health',
   );
+
   assert.equal(
     buildSelectedBrokerHealthUrl('https://services.myprop.trade/api/v2'),
     'https://services.myprop.trade/health',
   );
+
   assert.equal(
     buildSelectedBrokerHealthUrl('https://demobackend.orrnn.com'),
     'https://demobackend.orrnn.com/health',
   );
+
   assert.equal(buildSelectedBrokerHealthUrl('http://203.0.113.10'), '');
   assert.equal(buildSelectedBrokerHealthUrl(''), '');
 });
@@ -47,6 +51,7 @@ test('selected broker probe uses only the selected server and requires an HTTP s
     ),
     false,
   );
+
   assert.equal(
     await probeSelectedBrokerHealth(
       'https://services.myprop.trade',
@@ -67,6 +72,7 @@ test('selected broker probe retries a timeout once but never an HTTP or network 
     }),
     true,
   );
+
   assert.equal(calls, 2);
 
   calls = 0;
@@ -77,6 +83,7 @@ test('selected broker probe retries a timeout once but never an HTTP or network 
     }),
     false,
   );
+
   assert.equal(calls, 2);
 
   calls = 0;
@@ -87,6 +94,7 @@ test('selected broker probe retries a timeout once but never an HTTP or network 
     }),
     false,
   );
+
   assert.equal(calls, 1);
 
   calls = 0;
@@ -97,6 +105,7 @@ test('selected broker probe retries a timeout once but never an HTTP or network 
     }),
     false,
   );
+
   assert.equal(calls, 1);
 });
 
@@ -143,10 +152,12 @@ test('double taps cannot start a second health probe or open login twice', async
   let openCount = 0;
   const gate = createSelectedBrokerHealthGate(() => {
     probeCount += 1;
+
     return new Promise<boolean>((resolve) => {
       finishProbe = resolve;
     });
   });
+
   const request = {
     serverUrl: 'https://services.growtradingacademy.com',
     onAvailable: () => { openCount += 1; },

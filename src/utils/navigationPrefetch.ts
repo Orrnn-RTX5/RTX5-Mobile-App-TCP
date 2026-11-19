@@ -21,15 +21,19 @@
 
 // Import the API call that fetches the account summary for a specific login.
 import { getAccountSummary } from '../api/account';
+
 // Import candle history API fetchers and provenance commit helpers.
 import {
   commitCandleHistoryResponse,
   getCandleHistory,
 } from '../domain/candles/api/candles';
+
 // Import the API call that fetches instrument metadata (digits, contract size, volume step, etc.).
 import { fetchInstrumentMeta } from '../api/instruments';
+
 // Import the market status API call and DTO type (`quote_open`, `trade_open`).
 import { fetchMarketStatus, type MarketStatusDTO } from '../api/marketStatus';
+
 // Import candle history constants and strict timeframe normalization.
 import {
   CANDLE_HISTORY_QUERY_GC_MS,
@@ -37,44 +41,61 @@ import {
   LATEST_DAILY_CANDLE_HISTORY_LIMIT,
   normalizeCandleHistoryTimeframeStrict,
 } from '../domain/candles/core/candles';
+
 // Import symbol normalization helper.
 import { normalizeSymbol } from '../domain/symbols';
+
 // Import the shared React Query client instance.
 import { appQueryClient } from '../state/providers/AppProviders';
+
 // Import active broker session capture helper so prefetches stay strictly session-scoped.
 import { captureActiveBrokerSession } from '../state/activeBrokerSession';
+
 // Import query key builder for account summary queries.
 import { getAccountSummaryQueryKey } from '../query/account';
+
 // Import session-bound query execution and namespace validation helpers.
 import {
   isSessionQueryCacheNamespaceCurrent,
   runSessionBoundQuery,
 } from '../query/authenticatedQueryScope';
+
 // Import query key builder for market status queries.
 import { getMarketStatusQueryKey } from '../query/marketStatus';
+
 // Import query key version constant for instrument metadata.
 import { INSTRUMENT_META_QUERY_VERSION } from '../query/instruments';
+
 // Import query key factory for candle history and latest daily candle queries.
 import { candleKeys } from '../domain/candles/query/candles';
+
 // Import logged-out public demo candle query options and symbol/timeframe resolver.
 import {
   getOrrnnDemoPublicCandleQueryOptions,
   resolveOrrnnDemoPublicCandleSelection,
 } from '../domain/candles/query/orrnnDemoPublicCandles';
+
 // Import helper to merge fetched historical bars into the in-memory candle cache.
 import { mergeHistoryIntoCandleCache } from '../domain/candles/state/candleCache';
+
 // Import the singleton live candles engine for authenticated chart history prefetching.
 import { liveCandlesEngine } from '../api/ws/liveCandlesEngine';
+
 // Import policy that chooses 120 bars when open/unknown or 500 bars when `quote_open === false`.
 import { resolveChartSelectionHistoryWarmLimit } from '../market/chartHistoryWarmupPolicy';
+
 // Import helper to detect whether the user is viewing the logged-out public demo market.
 import { isOrrnnDemoPublicMarketSelection } from '../api/orrnnDemoPublicMarket';
+
 // Import user preferences store to read `brokerId`, `isLoggedIn`, and `tradeVolume`.
 import { useUserPreferences } from '../state/userPreferences';
+
 // Import margin calculator API and payload type for Order Ticket margin prefetching.
 import { calculatorsApi, type MarginCalcPayload } from '../api/calculators';
+
 // Import query key builder for margin calculation queries.
 import { getMarginCalculationQueryKey } from '../query/calculators';
+
 // Import volume normalization helper so prefetched margin uses the same clamped lot size as Order Ticket.
 import { normalizeTradeVolume } from './tradeVolume';
 
@@ -137,10 +158,12 @@ export function prefetchChartCandles(symbol: string, timeframe: string) {
         DEFAULT_CANDLE_HISTORY_LIMIT,
         { cacheNamespace },
       );
+
       return commitCandleHistoryResponse(response, (current) => {
         mergeHistoryIntoCandleCache(normalizedSymbol, normalizedTimeframe, current.candles, {
           provenance: current.provenance,
         });
+
         return current.candles;
       });
     },
@@ -180,6 +203,7 @@ export function prefetchChartSelectionHistory(symbol: string, timeframe: string)
   const requestedSymbol = symbol.trim();
   const normalizedSymbol = normalizeSymbol(requestedSymbol);
   const normalizedTimeframe = normalizeCandleHistoryTimeframeStrict(timeframe);
+
   // Bail out if the symbol or timeframe is invalid.
   if (!requestedSymbol || !normalizedSymbol || !normalizedTimeframe) {
     return Promise.resolve(0);
@@ -209,6 +233,7 @@ export function prefetchChartSelectionHistory(symbol: string, timeframe: string)
   const statusQueryKey = getMarketStatusQueryKey(cacheNamespace, requestedSymbol);
   const cachedStatus = appQueryClient.getQueryData<MarketStatusDTO>(statusQueryKey);
   const initialLimit = resolveChartSelectionHistoryWarmLimit(cachedStatus);
+
   // Immediately start prefetching candle history with `initialLimit`.
   const initialHistoryPromise = liveCandlesEngine.prefetchHistory(
     normalizedSymbol,
@@ -235,6 +260,7 @@ export function prefetchChartSelectionHistory(symbol: string, timeframe: string)
       ) {
         return initialHistoryPromise;
       }
+
       return liveCandlesEngine.prefetchHistory(
         normalizedSymbol,
         normalizedTimeframe,
@@ -263,6 +289,7 @@ export function prefetchLatestDailyCandle(symbol: string) {
         LATEST_DAILY_CANDLE_HISTORY_LIMIT,
         { cacheNamespace },
       );
+
       return commitCandleHistoryResponse(
         response,
         (current) => current.currentCandle ?? current.candles[current.candles.length - 1] ?? null,
@@ -297,25 +324,31 @@ export function prefetchOrderTicketMargin(login?: string, symbol?: string) {
   const normalizedSymbol = symbol ? normalizeSymbol(symbol) : '';
   const loginNum = Number(login);
   const capture = captureActiveBrokerSession();
+
   // Require a valid symbol, positive numeric login, and active broker session.
   if (!normalizedSymbol || !Number.isFinite(loginNum) || loginNum <= 0 || !capture) {
     return;
   }
+
   const cacheNamespace = capture.session.cacheNamespace;
+
   // Read cached instrument volume constraints if available so the prefetched volume matches Order Ticket.
   const cachedMeta = appQueryClient.getQueryData<{
     minVolume?: number;
     maxVolume?: number;
     stepVolume?: number;
   }>(['instrument', cacheNamespace, INSTRUMENT_META_QUERY_VERSION, normalizedSymbol]);
+
   const volume = normalizeTradeVolume(useUserPreferences.getState().tradeVolume, {
     minVolume: cachedMeta?.minVolume,
     maxVolume: cachedMeta?.maxVolume,
     stepVolume: cachedMeta?.stepVolume,
   });
+
   if (!(volume > 0)) {
     return;
   }
+
   // Build the exact margin calculation request payload used by the Order Ticket screen.
   const payload: MarginCalcPayload = {
     account_login: loginNum,
@@ -323,6 +356,7 @@ export function prefetchOrderTicketMargin(login?: string, symbol?: string) {
     side: 'buy',
     volume,
   };
+
   // Prefetch the margin calculation result with a 30-second staleTime.
   void appQueryClient.prefetchQuery({
     queryKey: getMarginCalculationQueryKey(cacheNamespace, payload),

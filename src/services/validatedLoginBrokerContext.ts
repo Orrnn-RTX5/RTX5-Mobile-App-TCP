@@ -17,6 +17,7 @@
 
 // Input session routing structure passed to `activateBrokerSession`.
 import type { ActivateBrokerSessionInput } from '../state/activeBrokerSession';
+
 // Reference-identity check and type for the currently selected `PublicBrokerContext`.
 import {
   isPublicBrokerContextCurrent,
@@ -33,6 +34,7 @@ export function validateLoginBrokerContext(
   if (!isPublicBrokerContextCurrent(context)) {
     throw new Error('Broker selection changed. Select the broker again before signing in.');
   }
+
   // Verify exact `brokerId` and `configVersion` equality.
   if (
     context.brokerId !== session.brokerId ||
@@ -40,6 +42,7 @@ export function validateLoginBrokerContext(
   ) {
     throw new Error('Broker configuration changed. Select the broker again before signing in.');
   }
+
   // Verify every normalized endpoint URL and `servicesDomain` matches `context`.
   if (
     context.apiBase !== session.apiBase ||
@@ -50,6 +53,7 @@ export function validateLoginBrokerContext(
   ) {
     throw new Error('Trading session endpoints do not match the verified broker context.');
   }
+
   // Return the verified `PublicBrokerContext`.
   return context;
 }

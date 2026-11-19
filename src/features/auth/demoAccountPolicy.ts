@@ -1,8 +1,10 @@
 const text = (value: unknown): string => typeof value === 'string' ? value.trim() : '';
+
 const positiveLeverage = (value: unknown): number | undefined => {
   if (typeof value !== 'number' && typeof value !== 'string') return undefined;
   if (typeof value === 'string' && !value.trim()) return undefined;
   const parsed = Number(value);
+
   return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
 };
 

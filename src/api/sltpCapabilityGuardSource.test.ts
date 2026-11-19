@@ -9,10 +9,13 @@
 
 // Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Import readFileSync to inspect source code across order, position, and chart trade modules.
 import { readFileSync } from 'node:fs';
+
 // Import resolve to build absolute file paths from workspace-relative paths.
 import { resolve } from 'node:path';
+
 // Import the built-in Node test runner.
 import test from 'node:test';
 
@@ -48,18 +51,21 @@ test('every direct SL/TP mutation helper fails before transport', () => {
     "apiClient('/orders'",
     'market order',
   );
+
   assertBefore(
     pending,
     'assertActivePendingProtectionAllowed(',
     "apiClient('/orders/pending'",
     'pending order',
   );
+
   assertBefore(
     positions.slice(positions.indexOf('modifyPosition: async')),
     'assertActiveExistingPositionSltpAllowed()',
     'apiClient(`/positions/${normalizedTicket.path}`',
     'position PUT',
   );
+
   assertBefore(
     coordinator.slice(coordinator.indexOf('export const submitModifyPosition')),
     'assertActiveExistingPositionSltpAllowed()',
@@ -73,12 +79,14 @@ test('one-click immediate trades check protection before dispatch', () => {
   const source = readSource(
     'src/features/chart/components/ChartTradeButtonsFeature/useTradeHandler.ts',
   );
+
   const occurrences = source.match(/isNewMarketOrderProtectionBackendLocked\(\)/g) ?? [];
   assert.ok(occurrences.length >= 1);
   assert.match(
     source,
     /\(hasStopLossPrice \|\| hasTakeProfitPrice\) &&[\s\S]*isNewMarketOrderProtectionBackendLocked\(\)[\s\S]*getActiveSltpUnavailableMessage\(\)[\s\S]*return;/,
   );
+
   assertBefore(
     source.slice(source.indexOf('const executeTrade =')),
     'isNewMarketOrderProtectionBackendLocked()',

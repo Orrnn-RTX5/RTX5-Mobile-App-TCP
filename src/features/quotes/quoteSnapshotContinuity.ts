@@ -49,6 +49,7 @@ export const markQuoteSnapshotUnavailable = (
 export class QuoteSnapshotContinuity {
   // The session the kept prices belong to (empty = none yet).
   private sessionKey = '';
+
   // Kept quotes by symbol, each with the credential key (token) that was active when it was saved.
   private snapshots = new Map<string, {
     credentialKey: string;
@@ -63,6 +64,7 @@ export class QuoteSnapshotContinuity {
       this.clear();
       this.sessionKey = scope.sessionKey;
     }
+
     return Boolean(scope.sessionKey && scope.credentialKey);
   }
 
@@ -74,6 +76,7 @@ export class QuoteSnapshotContinuity {
       typeof quote.ask !== 'number' || !Number.isFinite(quote.ask) || quote.ask < quote.bid) {
       return;
     }
+
     // Remember the quote together with the token it was received with.
     this.snapshots.set(symbol, { credentialKey: scope.credentialKey, quote });
   }
@@ -83,8 +86,10 @@ export class QuoteSnapshotContinuity {
     // Incomplete scope, or a new session (the store was just emptied): nothing to give.
     if (!this.selectSession(scope)) return undefined;
     const retained = this.snapshots.get(symbol);
+
     // No price kept for this symbol.
     if (!retained) return undefined;
+
     // Same token as when saved: return the quote as it is. Saved under an older token: return it
     // marked unavailable (visible, but not tradable).
     return retained.credentialKey === scope.credentialKey

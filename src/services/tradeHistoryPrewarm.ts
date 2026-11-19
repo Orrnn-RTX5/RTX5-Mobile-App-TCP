@@ -22,36 +22,45 @@
 
 // Unencrypted key-value storage used to cache capped trade-history snapshots per broker and account.
 import AsyncStorage from '@react-native-async-storage/async-storage';
+
 // API clients, normalizers, and types for deals, orders, and closed positions.
 import { fetchAccountDealHistory, dealsApi, type Deal, type DealHistoryResult } from '../api/deals';
 import { normalizeOrderHistoryRow } from '../api/orders/orderHistory';
 import { ordersApi, type LoginOrder } from '../api/orders';
 import { positionsApi, type ClosedPosition } from '../api/positions';
+
 // Helper that resolves the user's selected History date filter into epoch millisecond bounds.
 import { resolveEffectiveHistoryDateRange } from '../features/history/historyDateRange';
+
 // Query key builders and time-range filter helpers for chart deals, account deals, orders, and position history.
 import { getChartDealsQueryKey } from '../query/deals';
 import { buildAccountDealsQueryKey, filterDealsByTimeRange } from '../query/dealsHistory';
 import { getOrdersByLoginQueryKey } from '../query/orders';
 import { getPositionHistoryQueryKey } from '../query/positions';
+
 // Provenance verification helper ensuring background work aborts if the session changes.
 import {
   isActiveBrokerSessionProvenanceCurrent,
   type ActiveBrokerSessionProvenance,
 } from '../state/activeBrokerSession';
+
 // Shared TanStack Query client read by the History and Chart UI screens.
 import { appQueryClient } from '../state/providers/AppProviders';
+
 // User preferences store holding the active History date-range filter selection.
 import { useUserPreferences } from '../state/userPreferences';
+
 // Idle scheduler used to defer background history fetches until startup frames settle.
 import { scheduleIdleWork } from '../utils/startupScheduler';
 
 // Key prefix for persisted trade history snapshots in `AsyncStorage`.
 const PERSISTED_TRADE_HISTORY_PREFIX = 'rtx5-trade-history-v1';
+
 // Maximum number of closed positions, deals, and orders stored per account on disk.
 const MAX_PERSISTED_POSITIONS = 500;
 const MAX_PERSISTED_DEALS = 1000;
 const MAX_PERSISTED_ORDERS = 500;
+
 /**
  * Closed positions restored from disk are only a first paint: an older,
  * capped copy of the history. They are stamped as never fetched, so the first
@@ -94,6 +103,7 @@ async function hydratePersistedTradeHistory(
     // Read the JSON snapshot from `AsyncStorage` and verify `provenance` is still current.
     const raw = await AsyncStorage.getItem(buildStorageKey(brokerId, accountLogin));
     if (!raw || !isActiveBrokerSessionProvenanceCurrent(provenance)) return;
+
     // Parse and verify the snapshot version, `brokerId`, and `accountLogin`.
     const parsed = JSON.parse(raw) as Partial<PersistedTradeHistorySnapshot>;
     if (
@@ -111,6 +121,7 @@ async function hydratePersistedTradeHistory(
       prefs.historyFromMs,
       prefs.historyToMs,
     );
+
     const posFrom = fromMs != null ? Math.floor(fromMs / 1000) : undefined;
     const posTo = toMs != null ? Math.floor(toMs / 1000) : undefined;
     const dealsFrom = fromMs != null ? Math.floor(fromMs / 1000) : undefined;
@@ -124,6 +135,7 @@ async function hydratePersistedTradeHistory(
           updatedAt: PERSISTED_POSITIONS_UPDATED_AT,
         });
       }
+
       if (posFrom !== undefined || posTo !== undefined) {
         const rangedPosKey = getPositionHistoryQueryKey(cacheNamespace, loginNum, undefined, undefined, posFrom, posTo);
         if (!appQueryClient.getQueryData(rangedPosKey)) {
@@ -142,10 +154,12 @@ async function hydratePersistedTradeHistory(
         reason: null,
         fullFetchedAt: parsed.savedAt ?? Date.now(),
       };
+
       const chartDealsKey = getChartDealsQueryKey(cacheNamespace, loginNum);
       if (!appQueryClient.getQueryData(chartDealsKey)) {
         appQueryClient.setQueryData(chartDealsKey, fullDealResult);
       }
+
       const historyDealsKey = buildAccountDealsQueryKey(cacheNamespace, loginNum, dealsFrom, dealsTo);
       if (!appQueryClient.getQueryData(historyDealsKey)) {
         appQueryClient.setQueryData(historyDealsKey, {
@@ -161,6 +175,7 @@ async function hydratePersistedTradeHistory(
       if (!appQueryClient.getQueryData(allTimeOrdersKey)) {
         appQueryClient.setQueryData(allTimeOrdersKey, parsed.orders);
       }
+
       if (posFrom !== undefined || posTo !== undefined) {
         const rangedOrdersKey = [...getOrdersByLoginQueryKey(cacheNamespace, loginNum), posFrom, posTo] as const;
         if (!appQueryClient.getQueryData(rangedOrdersKey)) {
@@ -202,6 +217,7 @@ async function persistTradeHistorySnapshot(
       dealsComplete: patch.dealsComplete ?? existing?.dealsComplete ?? true,
       orders: (patch.orders ?? existing?.orders ?? []).slice(0, MAX_PERSISTED_ORDERS),
     };
+
     await AsyncStorage.setItem(key, JSON.stringify(next));
   } catch {
     // Best-effort persistence only.
@@ -219,6 +235,7 @@ export function hydratePersistedTradeHistorySnapshot(
   if (!brokerId || !accountLogin || !Number.isSafeInteger(loginNum) || loginNum <= 0) {
     return;
   }
+
   void hydratePersistedTradeHistory(brokerId, accountLogin, cacheNamespace, provenance);
 }
 
@@ -239,6 +256,7 @@ export function hydrateAndPrewarmTradeHistory(
   if (inFlightPrewarmBySession.has(prewarmKey)) {
     return;
   }
+
   inFlightPrewarmBySession.add(prewarmKey);
 
   // Step 1: Ensure persisted snapshot is hydrated into QueryClient immediately.
@@ -260,6 +278,7 @@ export function hydrateAndPrewarmTradeHistory(
       prefs.historyFromMs,
       prefs.historyToMs,
     );
+
     const posFrom = fromMs != null ? Math.floor(fromMs / 1000) : undefined;
     const posTo = toMs != null ? Math.floor(toMs / 1000) : undefined;
     const dealsFrom = fromMs != null ? Math.floor(fromMs / 1000) : undefined;
@@ -295,6 +314,7 @@ export function hydrateAndPrewarmTradeHistory(
         }
 
         if (!isActiveBrokerSessionProvenanceCurrent(provenance)) return;
+
         // Commit final deal history into `appQueryClient` and persist to `AsyncStorage`.
         appQueryClient.setQueryData(getChartDealsQueryKey(cacheNamespace, loginNum), result);
         appQueryClient.setQueryData(
@@ -304,6 +324,7 @@ export function hydrateAndPrewarmTradeHistory(
             deals: filterDealsByTimeRange(result.deals, dealsFrom, dealsTo),
           },
         );
+
         void persistTradeHistorySnapshot(brokerId, accountLogin, provenance, {
           deals: result.deals,
           dealsComplete: result.complete,
@@ -324,6 +345,7 @@ export function hydrateAndPrewarmTradeHistory(
           posFrom,
           posTo,
         );
+
         const closedPositions = await positionsApi.getPositionHistory(loginNum, {
           from: posFrom,
           to: posTo,
@@ -332,8 +354,10 @@ export function hydrateAndPrewarmTradeHistory(
             appQueryClient.setQueryData(posKey, partial);
           },
         });
+
         if (!isActiveBrokerSessionProvenanceCurrent(provenance)) return;
         appQueryClient.setQueryData(posKey, closedPositions);
+
         // Persist closed positions to disk only when fetched without a date-range filter.
         if (posFrom === undefined && posTo === undefined) {
           void persistTradeHistorySnapshot(brokerId, accountLogin, provenance, {
@@ -352,12 +376,14 @@ export function hydrateAndPrewarmTradeHistory(
           from: posFrom,
           to: posTo,
         });
+
         if (!isActiveBrokerSessionProvenanceCurrent(provenance)) return;
         const normalized = orders.map((row) => normalizeOrderHistoryRow(row));
         appQueryClient.setQueryData(
           [...getOrdersByLoginQueryKey(cacheNamespace, loginNum), posFrom, posTo],
           normalized,
         );
+
         if (posFrom === undefined && posTo === undefined) {
           void persistTradeHistorySnapshot(brokerId, accountLogin, provenance, {
             orders: normalized,

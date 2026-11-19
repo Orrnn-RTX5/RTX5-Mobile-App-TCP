@@ -15,5 +15,6 @@
 
 // Import the ChartSpecificationScreen UI component from the chart features folder.
 import { ChartSpecificationScreen } from '../../src/features/chart/ChartSpecificationScreen';
+
 // Export ChartSpecificationScreen as the default route component so Expo Router displays it at "/chart/specification".
 export default ChartSpecificationScreen;

@@ -9,13 +9,18 @@ import { classifyTradingError, createTradingApiError } from '../../api/tradingEr
 import { safeRouterBack } from '../../utils/navigation';
 
 type Element = { type: unknown; props: Record<string, any>; children: unknown[] };
+
 type Hook = { value?: any; dependencies?: readonly unknown[]; cleanup?: () => void };
+
 const descendants = (value: unknown): Element[] => Array.isArray(value) ? value.flatMap(descendants)
   : value && typeof value === 'object' ? [value as Element, ...((value as Element).children ?? []).flatMap(descendants)] : [];
+
 const compiled = (name: string) => ts.transpileModule(readFileSync(`src/features/trade/${name}.tsx`, 'utf8'), {
   compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React },
 }).outputText;
+
 let sequence = 0;
+
 function mount(component: 'PendingBulkOperationScreen' | 'PendingOrdersSection', options: {
   platform?: 'ios' | 'android'; dark?: boolean; mode?: string; readOnly?: boolean; empty?: boolean; scope?: string; deferFirst?: boolean; rejectTicket?: number;
 } = {}) {
@@ -29,12 +34,14 @@ function mount(component: 'PendingBulkOperationScreen' | 'PendingOrdersSection',
     timeSetup: 1, volume: '0.01', price: '1.1', priceLimit: null, sl: null, tp: null, expiry: null, timeDone: null,
     comment: null, stateVersion: '1', triggerPhase: null, timeInForce: 'GTC',
   }));
+
   const attempted: number[] = [], navigations: any[] = []; let invalidations = 0;
   const uiState = {
     scopedActionSheets: { trade: null as any },
     showTradeActionSheet: (config: unknown) => { uiState.scopedActionSheets.trade = config; },
     hideTradeActionSheet: () => { uiState.scopedActionSheets.trade = null; },
   };
+
   let focusCallback: (() => void | (() => void)) | undefined, focusCleanup: (() => void) | undefined;
   let beforeRemove: (() => void) | undefined;
   const navigation = { isFocused: () => focused, addListener: (_name: string, callback: () => void) => { beforeRemove = callback; return () => { beforeRemove = undefined; }; } };
@@ -49,6 +56,7 @@ function mount(component: 'PendingBulkOperationScreen' | 'PendingOrdersSection',
     useCallback: (callback: unknown, deps: readonly unknown[]) => { const hook = next(); if (changed(hook, deps)) { hook.value = callback; hook.dependencies = deps; } return hook.value; },
     useEffect: (effect: () => void | (() => void), deps: readonly unknown[]) => { const hook = next(); if (changed(hook, deps)) { hook.cleanup?.(); hook.dependencies = deps; hook.cleanup = effect() || undefined; } },
   };
+
   const modules: Record<string, unknown> = {
     react,
     'react-native': { ActivityIndicator: 'Spinner', Platform: { OS: options.platform ?? 'ios' }, ScrollView: 'ScrollView', Text: 'Text', View: 'View', StyleSheet: { create: (styles: object) => styles, hairlineWidth: 1 } },
@@ -77,11 +85,13 @@ function mount(component: 'PendingBulkOperationScreen' | 'PendingOrdersSection',
     '../../utils/navigation': { safeRouterBack }, './pendingBulkCancel': bulk,
     '../quotes/useLiveQuotes': { useLiveQuoteSubscription() {}, useLiveQuoteSnapshot: () => undefined },
   };
+
   const exports: Record<string, (props?: object) => Element> = {};
   runInNewContext(compiled(component), { exports, React: react, require: (name: string) => { assert.ok(name in modules, name); return modules[name]; } });
   let active = true;
   const render = () => { let tree!: Element, count = 0; do { assert.ok(++count < 10); dirty = false; cursor = 0; tree = exports[component]({ active }); } while (dirty); return tree; };
   const find = (label: string) => { const node = descendants(render()).find(row => row.props.accessibilityLabel === label); assert.ok(node, label); return node; };
+
   return { render, find, attempted, navigations, namespace, invalidations: () => invalidations, rows: () => rows,
     execute: () => find('Delete reviewed pending orders').props.onPress(), back: () => find('Back').props.onPress(),
     release: async () => { release(); await new Promise(resolve => setImmediate(resolve)); render(); },
@@ -111,6 +121,7 @@ for (const platform of ['ios', 'android'] as const) {
       assert.equal(screen.navigations[0].params.mode, mode); assert.equal(screen.navigations[0].params.accountScope, screen.namespace);
     }
   });
+
   test(`${platform}: review executes the selected pending subset once and refreshes the account`, async () => {
     for (const [mode, expected] of [['all', [1, 2, 3]], ['buy', [1, 3]], ['sell', [2]]] as const) {
       const screen = mount('PendingBulkOperationScreen', { platform, mode });
@@ -128,6 +139,7 @@ test('empty, read-only, invalid-mode and account-mismatch review screens cannot 
     if (execute) { assert.equal(execute.props.disabled, true); execute.props.onPress(); }
     await screen.flush(); assert.deepEqual(screen.attempted, []);
   }
+
   const readOnly = mount('PendingOrdersSection', { readOnly: true });
   assert.equal(descendants(readOnly.render()).some(row => row.props.accessibilityLabel === 'Pending order bulk options'), false);
 });

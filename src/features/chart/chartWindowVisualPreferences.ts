@@ -104,6 +104,7 @@ export function reconcileChartWindowVisualPreferences(
   const currentIds = Object.keys(current);
   const missingPane = paneIds.some((paneId) => !current[paneId]);
   const stalePane = currentIds.some((paneId) => !paneIdSet.has(paneId));
+
   // Everything already matches: keep the same object so nothing redraws.
   if (!missingPane && !stalePane) return current;
 
@@ -113,6 +114,7 @@ export function reconcileChartWindowVisualPreferences(
     next[paneId] = current[paneId]
       ?? cloneChartWindowVisualPreferences(fallback);
   });
+
   return Object.freeze(next);
 }
 
@@ -132,16 +134,19 @@ export function syncChartWindowVisualPreferences(
   // A frozen copy of the new settings and its comparison text.
   const nextPreferences = cloneChartWindowVisualPreferences(preferences);
   const nextSignature = buildChartWindowVisualPreferencesSignature(nextPreferences);
+
   // Which windows should receive the change.
   const targetIds = toolbarTargetPaneId === null
     ? paneIds
     : paneIds.filter((paneId) => paneId === toolbarTargetPaneId);
+
   // The toolbar target window no longer exists: change nothing.
   if (targetIds.length === 0) return current;
 
   // Start from a copy of the current map and remember if any window was updated.
   let changed = false;
   const next = { ...current };
+
   // For each target window, skip it when its settings are already the same as the new ones.
   targetIds.forEach((paneId) => {
     const previous = current[paneId];
@@ -151,10 +156,12 @@ export function syncChartWindowVisualPreferences(
     ) {
       return;
     }
+
     // Otherwise give it the new settings.
     next[paneId] = nextPreferences;
     changed = true;
   });
+
   // Return a new frozen map only when something changed.
   return changed ? Object.freeze(next) : current;
 }

@@ -1,4 +1,5 @@
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
+
 /**
  * Settings Feature UI: BrokersScreen
  *
@@ -82,12 +83,14 @@ const BROKER_ROW_PRESS_CANCEL_MOVE_PX = 14;
 
 // TEMP-BT-START (temporary tap timing, removed before finishing)
 const TEMP_BT_USE_COVER = true;
+
 const tempBtMark = (label: string) => {
   const g = globalThis as any;
   const now = performance.now();
   if (label === 'tap') g.__btTapAt = now;
   console.log(`[BT-TIMING] ${label} +${Math.round(now - (g.__btTapAt ?? now))}ms monotonicMs=${Math.round(g.__btTapAt ?? now)}`);
 };
+
 // TEMP-BT-END
 
 type BrokerRow = BrokerDirectoryRow;
@@ -109,12 +112,14 @@ function getBrokerPressPoint(event: GestureResponderEvent): BrokerPressPoint | n
   if (!Number.isFinite(pageX) || !Number.isFinite(pageY)) {
     return null;
   }
+
   return { pageX, pageY };
 }
 
 function hasBrokerPressMovedBeyondThreshold(start: BrokerPressPoint, end: BrokerPressPoint) {
   const deltaX = end.pageX - start.pageX;
   const deltaY = end.pageY - start.pageY;
+
   return (
     deltaX * deltaX + deltaY * deltaY >
     BROKER_ROW_PRESS_CANCEL_MOVE_PX * BROKER_ROW_PRESS_CANCEL_MOVE_PX
@@ -155,21 +160,26 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
     brokerPickerFocusedRef.current = isScreenFocused;
     return () => { brokerPickerFocusedRef.current = false; };
   }, [isScreenFocused]);
+
   useEffect(() => {
     // Only this route opens the Login dialog itself. Inside that dialog the
     // picker already lives in the dialog's own window, above any root layer.
     if (!isScreenFocused || onSelectBroker) return undefined;
+
     // Keep a pre-built copy of the Login page ready while brokers are listed.
     return armLoginAccountLaunchCover();
   }, [isScreenFocused, onSelectBroker]);
+
   const brokerPressGestureRef = useRef<BrokerPressGesture>({
     start: null,
     handled: false,
     cancelled: false,
     selection: null,
   });
+
   const coveredLaunchRevisionRef = useRef<number | null>(null);
   const styles = useMemo(() => makeStyles(T, isDark, insets.top), [T, isDark, insets.top]);
+
   // ── GET /broker/servers — live broker directory ──────────────────────────
   // The endpoint is public, so the query is always enabled. The screen is
   // reachable from the Accounts "+" icon both before and after login, and
@@ -189,12 +199,14 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
     () => buildBrokerDirectoryRows(brokerDirectory?.entries),
     [brokerDirectory?.entries],
   );
+
   const isIdentityOnlyDirectory = brokerDirectory?.mode === 'identity_only';
 
   useLayoutEffect(() => {
     if (!isScreenFocused) {
       return;
     }
+
     if (onSelectBroker) return;
     const launchSnapshot = brokersLaunchController.getSnapshot();
     if (
@@ -203,7 +215,9 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
     ) {
       return;
     }
+
     coveredLaunchRevisionRef.current = launchSnapshot.revision;
+
     // The mounted route owns loading, identity-only, empty, and error states.
     // Remove an empty retained shell immediately so the user sees the real
     // loader/error instead of a blank list for the request timeout window.
@@ -221,6 +235,7 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
       // landing state, but we never hide the rest of the list.
       return sortBrokerDirectoryRows(brokerRecords);
     }
+
     return brokerRecords.filter((broker) => {
       return (
         broker.name.toLowerCase().includes(trimmedQuery) ||
@@ -238,6 +253,7 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
     const record = brokerDirectory?.selectableServers.find(row => row.broker_id === selection.brokerId);
     if (!record) return;
     if (onSelectBroker) { onSelectBroker(record); return; }
+
     // Selecting the broker re-renders the screens underneath and then builds
     // the dialog, all in this one turn. Reveal the pre-built copy of this
     // broker's Login page first, so the tap is answered at once; the dialog
@@ -249,12 +265,14 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
         hideLoginAccountLaunchCover();
         return;
       }
+
       openAuthFlow(undefined, undefined, '/settings/brokers');
       tempBtMark(`openAuthFlow returned screen=${getAuthFlowState().screen}`); setTimeout(() => tempBtMark('js turn finished'), 0); // TEMP-BT
       if (getAuthFlowState().screen !== 'choice') {
         // The broker Login dialog did not open: never strand the copy.
         hideLoginAccountLaunchCover();
       }
+
       hideBrokersLaunch(); hideSidebarDestination();
     }).catch(error => {
       hideLoginAccountLaunchCover();
@@ -270,8 +288,10 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
         cancelled: true,
         selection: null,
       };
+
       return;
     }
+
     const selection = toBrokerDetailLaunchSelection(broker);
     brokerPressGestureRef.current = {
       start: getBrokerPressPoint(event),
@@ -279,6 +299,7 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
       cancelled: false,
       selection,
     };
+
     if (!onSelectBroker) {
       // Fill the hidden Login copy with this broker while the finger is still
       // down. Nothing is shown and nothing is requested here: the tap reveals
@@ -328,6 +349,7 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
         cancelled: true,
         selection: null,
       };
+
       return true;
     }
 
@@ -337,6 +359,7 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
       cancelled: false,
       selection: gesture.selection,
     };
+
     return false;
   };
 
@@ -348,9 +371,11 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
       cancelBrokerRowPressForScroll();
       return;
     }
+
     if (shouldIgnoreBrokerRowPress(event)) {
       return;
     }
+
     const selection = toBrokerDetailLaunchSelection(broker);
     tempBtMark('tap'); // TEMP-BT
     void selectedBrokerHealthGate.run({
@@ -358,6 +383,7 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
       onAvailable: () => {
         tempBtMark('health gate passed'); // TEMP-BT
         if (!brokerPickerFocusedRef.current) return;
+
         // Open the broker account form after validating the selected server.
         openBrokerDetail(selection);
       },
@@ -373,12 +399,14 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
    */
   const handleBack = useCallback(() => {
     if (onBack) { onBack(); return; }
+
     // Restore the already-mounted Accounts pixels immediately, while its
     // focus/query work waits until after the native Brokers pop.
     showSidebarDestination('accounts', 'route-sync');
     if (brokersLaunchController.isVisible()) {
       hideBrokersLaunch();
     }
+
     scheduleBackNavigationAfterVisualFrame(() => {
       safeRouterBack(routerInstance, '/(tabs)/quotes');
     });
@@ -390,6 +418,7 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
       handleBack();
       return true;
     });
+
     return () => subscription.remove();
   }, [handleBack, isScreenFocused, onSelectBroker]);
 
@@ -624,6 +653,7 @@ function BrokerAvatar({
   const logoUri = broker.selectable
     ? broker.logoUrl || buildBrokerDomainLogoUrl(broker.domain)
     : '';
+
   if (!logoUri || failed) {
     return (
       <View style={[styles.avatar, styles.avatarFallback]}>
@@ -631,6 +661,7 @@ function BrokerAvatar({
       </View>
     );
   }
+
   return (
     <View style={styles.avatar}>
       <Image
@@ -675,6 +706,7 @@ function BrokerDirectoryHealthBadge({
         broker.feedStatusUrl,
         activeController.signal,
       );
+
       if (stopped || activeController.signal.aborted) return;
       if (controller === activeController) controller = null;
 
@@ -695,6 +727,7 @@ function BrokerDirectoryHealthBadge({
 
     setHealth(null);
     void runProbe();
+
     return () => {
       stopped = true;
       if (refreshTimer !== null) clearTimeout(refreshTimer);
@@ -730,11 +763,13 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
   const softSurface = isDark ? 'rgba(255,255,255,0.045)' : '#F8FAFC';
   const dividerColor = isDark ? T.borderSubtle : 'rgba(15,23,42,0.08)';
   const cardBorder = isDark ? T.border : 'rgba(15,23,42,0.08)';
+
   return StyleSheet.create({
     page: {
       flex: 1,
       backgroundColor: pageBg,
     },
+
     header: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -745,18 +780,21 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       gap: 8,
       backgroundColor: pageBg,
     },
+
     iconBtn: {
       width: 40,
       height: 40,
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     headerTitle: {
       flex: 1,
       color: T.text,
       fontSize: 20,
       fontWeight: '500',
     },
+
     searchRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -771,6 +809,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       borderWidth: 1,
       borderColor: cardBorder,
     },
+
     searchInput: {
       flex: 1,
       color: T.text,
@@ -778,6 +817,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       paddingVertical: 6,
       backgroundColor: 'transparent',
     },
+
     searchClearBtn: {
       width: 30,
       height: 30,
@@ -786,6 +826,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       justifyContent: 'center',
       backgroundColor: isDark ? 'rgba(148,163,184,0.12)' : 'rgba(148,163,184,0.16)',
     },
+
     contractWarning: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -799,6 +840,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       borderColor: isDark ? 'rgba(245,158,11,0.38)' : 'rgba(217,119,6,0.30)',
       backgroundColor: isDark ? 'rgba(245,158,11,0.10)' : 'rgba(245,158,11,0.08)',
     },
+
     contractWarningText: {
       flex: 1,
       color: T.textMuted,
@@ -806,24 +848,29 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       fontWeight: '600',
       lineHeight: 17,
     },
+
     divider: {
       height: 1,
       backgroundColor: dividerColor,
       marginHorizontal: 20,
     },
+
     brokerList: {
       flex: 1,
       backgroundColor: pageBg,
     },
+
     listContent: {
       paddingHorizontal: 12,
       paddingBottom: 14,
       backgroundColor: pageBg,
       flexGrow: 1,
     },
+
     cardGap: {
       height: 10,
     },
+
     brokerRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -840,19 +887,23 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       shadowRadius: isDark ? 16 : 8,
       elevation: isDark ? 4 : 1,
     },
+
     brokerRowPressed: {
       backgroundColor: isDark ? '#1E1E1E' : '#F8FAFC',
     },
+
     brokerRowDisabled: {
       borderColor: isDark ? 'rgba(245,158,11,0.30)' : 'rgba(217,119,6,0.22)',
       shadowOpacity: 0,
       elevation: 0,
     },
+
     rowDivider: {
       height: 1,
       backgroundColor: dividerColor,
       marginLeft: 64,
     },
+
     avatar: {
       width: 46,
       height: 46,
@@ -862,28 +913,34 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       justifyContent: 'center',
       overflow: 'hidden',
     },
+
     avatarFallback: {
       backgroundColor: '#2563EB',
     },
+
     avatarInitials: {
       color: '#FFFFFF',
       fontSize: 17,
       fontWeight: '700',
       letterSpacing: 0,
     },
+
     avatarImage: {
       width: 36,
       height: 36,
     },
+
     brokerInfo: {
       flex: 1,
       minWidth: 0,
     },
+
     brokerName: {
       color: T.text,
       fontSize: 17,
       fontWeight: '600',
     },
+
     brokerIdRow: {
       alignSelf: 'flex-start',
       maxWidth: '100%',
@@ -894,21 +951,25 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       justifyContent: 'center',
       backgroundColor: isDark ? 'rgba(37,99,235,0.16)' : 'rgba(37,99,235,0.10)',
     },
+
     brokerIdLabel: {
       color: MT5_BLUE,
       fontSize: 12,
       fontWeight: '700',
     },
+
     pendingConfigurationRow: {
       marginTop: 6,
       maxWidth: '100%',
     },
+
     pendingConfigurationText: {
       color: '#F59E0B',
       fontSize: 11,
       fontWeight: '700',
       lineHeight: 15,
     },
+
     brokerHealthRow: {
       marginTop: 6,
       flexDirection: 'row',
@@ -916,35 +977,41 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       gap: 6,
       maxWidth: '100%',
     },
+
     brokerHealthDot: {
       width: 7,
       height: 7,
       borderRadius: 4,
     },
+
     brokerHealthLabel: {
       flexShrink: 1,
       color: T.textMuted,
       fontSize: 11,
       fontWeight: '600',
     },
+
     selectBtn: {
       width: 36,
       height: 36,
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     emptyState: {
       alignItems: 'center',
       paddingHorizontal: 24,
       paddingTop: 56,
       gap: 16,
     },
+
     emptyTitle: {
       color: T.textSub,
       fontSize: 16,
       fontWeight: '600',
       textAlign: 'center',
     },
+
     emptyText: {
       color: T.textMuted,
       fontSize: 13,
@@ -952,6 +1019,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       lineHeight: 18,
       textAlign: 'center',
     },
+
     retryBtn: {
       marginTop: 8,
       backgroundColor: MT5_BLUE,
@@ -959,12 +1027,14 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       paddingVertical: 10,
       borderRadius: 22,
     },
+
     retryText: {
       color: '#FFFFFF',
       fontSize: 13,
       fontWeight: '600',
       letterSpacing: 0,
     },
+
     footerBtn: {
       flexDirection: 'row',
       minHeight: 56,
@@ -975,6 +1045,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       borderTopColor: dividerColor,
       backgroundColor: surface,
     },
+
     footerText: {
       color: T.text,
       fontSize: 14,

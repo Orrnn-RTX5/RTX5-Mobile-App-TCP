@@ -21,14 +21,17 @@
 
 // Plain key-value storage used on web only to scrub legacy auth keys.
 import AsyncStorage from '@react-native-async-storage/async-storage';
+
 // React Native platform detector (`'ios'`, `'android'`, `'web'`).
 import { Platform } from 'react-native';
+
 // Hardware-backed SecureStore wrappers.
 import {
   getSecureItemAsync,
   removeSecureItemAsync,
   setSecureItemAsync,
 } from '../utils/secureStorage';
+
 // Versioned credential bundle store, key constants, and types.
 import {
   AUTH_CREDENTIAL_BUNDLE_KEY,
@@ -44,16 +47,22 @@ import {
 
 // Legacy SecureStore key that previously held the selected broker ID.
 export const ACTIVE_BROKER_ID_KEY = 'broker_id';
+
 // Legacy SecureStore key that previously held the selected broker server URL.
 export const ACTIVE_BROKER_SERVER_URL_KEY = 'server_url';
+
 // Legacy SecureStore key that previously held the selected broker logo URL.
 export const ACTIVE_BROKER_LOGO_URL_KEY = 'logo_url';
+
 // Re-exported legacy individual access-token key constant.
 export const ACCESS_TOKEN_KEY = LEGACY_ACCESS_TOKEN_KEY;
+
 // Re-exported legacy individual refresh-token key constant.
 export const REFRESH_TOKEN_KEY = LEGACY_REFRESH_TOKEN_KEY;
+
 // Re-exported legacy individual token-expiration key constant.
 export const EXPIRES_AT_KEY = LEGACY_EXPIRES_AT_KEY;
+
 // Re-exported canonical versioned credential bundle key (`'rtx5_auth_credential_bundle_v1'`).
 export { AUTH_CREDENTIAL_BUNDLE_KEY };
 
@@ -104,6 +113,7 @@ export async function clearAuthSessionTokens(): Promise<void> {
     await clearLegacyWebAuthStorage();
     return;
   }
+
   await secureCredentialBundleStore.clear();
 }
 
@@ -113,6 +123,7 @@ export async function clearLegacyAuthSessionCredentials(): Promise<void> {
     await AsyncStorage.multiRemove([...LEGACY_AUTH_CREDENTIAL_KEYS]);
     return;
   }
+
   await secureCredentialBundleStore.clearLegacy();
 }
 

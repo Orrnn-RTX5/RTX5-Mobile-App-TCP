@@ -62,6 +62,7 @@ test('fib level editor resolves default retracement and extension levels', () =>
     id: 'fib_ext_1',
     kind: 'fibExtension',
   });
+
   assert.ok(extensionLevels.some((level) => level.value === 1.618));
   assert.ok(extensionLevels.some((level) => level.value > 1));
 });
@@ -71,6 +72,7 @@ test('fib level editor resolves default retracement and extension levels', () =>
 // level, that the other level is left alone, and that the edit time is stored.
 test('applyFibLevelPatch updates selected level controls only', () => {
   const [firstLevel, secondLevel] = getFibLevelEditorLevels(baseFib);
+
   // Start from a drawing with just the first two default levels, then edit only the first one.
   const updated = applyFibLevelPatch(
     { ...baseFib, levels: [firstLevel!, secondLevel!] },
@@ -94,6 +96,7 @@ test('applyFibLevelPatch updates selected level controls only', () => {
   assert.equal(edited?.value, 0.65);
   assert.equal(edited?.label, 'Entry');
   assert.equal(edited?.visible, false);
+
   // One color choice sets both the line color and the general color of the level.
   assert.equal(edited?.lineColor, '#14B8A6');
   assert.equal(edited?.color, '#14B8A6');

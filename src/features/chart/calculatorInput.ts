@@ -29,8 +29,10 @@ export function resolveCalculatorPriceStep(meta: {
   for (const step of [meta?.tickSize, meta?.point]) {
     if (typeof step === 'number' && Number.isFinite(step) && step > 0) return step;
   }
+
   // Fall back to the digit count, but only a whole number from 0 to 8.
   const digits = meta?.digits;
+
   return typeof digits === 'number' && Number.isInteger(digits) && digits >= 0 && digits <= 8
     ? 10 ** -digits : undefined;
 }
@@ -50,17 +52,22 @@ export function stepCalculatorInput(
 ): string | undefined {
   // No usable step is known for this symbol, so the buttons do nothing.
   if (step === undefined || !Number.isFinite(step) || step <= 0) return undefined;
+
   // Read the typed value. If the field is empty, start from the fallback value (for example the
   // live price).
   const current = value.trim() ? parsePositiveDecimalInput(value) : fallback;
+
   // The text is not a positive number and there is no fallback, so do nothing.
   if (current === undefined || !Number.isFinite(current) || current <= 0) return undefined;
+
   // Add or remove one step, then keep the result inside the allowed range.
   const next = Math.min(maximum, Math.max(minimum ?? step, current + direction * step));
   if (!Number.isFinite(next) || next <= 0) return undefined;
+
   // Write the result with as many decimals as the step or the minimum needs (for example five
   // decimals for a 0.00001 step), so no digit is lost or rounded away.
   const decimals = Math.max(resolveDecimalsFromPriceStep(step) ?? 0,
     resolveDecimalsFromPriceStep(minimum) ?? 0);
+
   return next.toFixed(decimals);
 }

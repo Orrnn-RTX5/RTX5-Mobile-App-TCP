@@ -58,16 +58,19 @@ export function createAboutDetailDestinationController(): AboutDetailDestination
       if (revision !== undefined && snapshot.revision !== revision) {
         return false;
       }
+
       if (!snapshot.visible) {
         visualApplier?.(null);
         return false;
       }
+
       visualApplier?.(null);
       publish(Object.freeze({
         destination: snapshot.destination,
         revision: snapshot.revision + 1,
         visible: false,
       }));
+
       return true;
     },
 
@@ -76,6 +79,7 @@ export function createAboutDetailDestinationController(): AboutDetailDestination
     registerVisualApplier: (applier) => {
       visualApplier = applier;
       applier(snapshot.visible ? snapshot.destination : null);
+
       return () => {
         if (visualApplier === applier) {
           visualApplier = null;
@@ -85,6 +89,7 @@ export function createAboutDetailDestinationController(): AboutDetailDestination
 
     show: (destination) => {
       const revision = snapshot.revision + 1;
+
       // UI-thread / native visibility first — same ordering as sidebar hosts.
       visualApplier?.(destination);
       publish(Object.freeze({
@@ -92,6 +97,7 @@ export function createAboutDetailDestinationController(): AboutDetailDestination
         revision,
         visible: true,
       }));
+
       return revision;
     },
 

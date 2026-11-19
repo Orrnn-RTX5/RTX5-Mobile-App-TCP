@@ -34,6 +34,7 @@ export function ChartMenuOrderScreen() {
   const T = useTheme();
   const isDark = useIsDarkTheme();
   const insets = useSafeAreaInsets();
+
   // useMemo = remembers a calculated value and only recalculates when the listed inputs change.
   // Here: the styles for the current theme.
   const styles = useMemo(() => makeStyles(T, isDark), [T, isDark]);
@@ -53,16 +54,19 @@ export function ChartMenuOrderScreen() {
           >
             <Ionicons name="arrow-back" size={24} color={isDark ? '#F8FAFC' : '#0F172A'} />
           </Pressable>
+
           {/* Centred title. It ignores touches so it never blocks the back button. */}
           <View style={styles.headerTitleWrap} pointerEvents="none">
             <Text style={styles.headerTitle} numberOfLines={1} adjustsFontSizeToFit>
               {t('Order of menu items')}
             </Text>
           </View>
+
           {/* Empty box as wide as the back button, to keep the title centred. */}
           <View style={styles.headerBackBtn} />
         </View>
       </View>
+
       {/* Empty body that fills the rest of the page. */}
       <View style={styles.content} />
     </Screen>
@@ -77,6 +81,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       backgroundColor: T.bg,
       paddingHorizontal: 0,
     },
+
     // Header bar with a thin bottom line, and the row inside it.
     header: {
       paddingHorizontal: 16,
@@ -85,11 +90,13 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderBottomColor: isDark ? 'rgba(255,255,255,0.08)' : '#E3E8F0',
       backgroundColor: T.bg,
     },
+
     headerRow: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
     },
+
     // Square box for the back button (and the empty box on the right).
     headerBackBtn: {
       width: 32,
@@ -97,6 +104,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     // Title area in the middle, and the title text.
     headerTitleWrap: {
       flex: 1,
@@ -104,12 +112,14 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'center',
       paddingHorizontal: 8,
     },
+
     headerTitle: {
       color: isDark ? '#F8FAFC' : '#0F172A',
       fontSize: 17,
       fontWeight: '500',
       letterSpacing: 0.3,
     },
+
     // The empty body fills the remaining space.
     content: {
       flex: 1,

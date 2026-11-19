@@ -34,8 +34,10 @@
 
 // Zustand store factory.
 import { create } from 'zustand';
+
 // Coalesce React subscriber notifications during rapid market-order bursts.
 import { installBurstCoalescedSubscribe } from './storeBurstCoalescer';
+
 // Publication-token ordering and explicit metrics-unavailable helpers.
 import {
   accountMetricsUnavailable,
@@ -50,50 +52,69 @@ import {
 export type LiveAccountData = {
   /** The unique numeric MT5 login ID for the account */
   login: number;
+
   /** The settled cash balance of the account */
   // UI: Rendered as "Balance" in the Trade and History account headers.
   balance: number;
+
   /** Optional credit/bonus balance */
   // UI: Rendered as "Credit" when non-zero in the account summary header.
   credit?: number;
+
   /** The current equity (balance + floating PnL) */
   // UI: Rendered as "Equity" in the Trade screen header and account cards.
   equity: number;
+
   /** The amount of margin currently tied up in open positions */
   // UI: Rendered as "Margin" in the Trade screen summary rows.
   margin: number;
+
   /** The available margin that can be used to open new positions */
   // UI: Rendered as "Free Margin" in the Trade screen and Order Ticket.
   margin_free: number;
+
   /** The margin level percentage (equity / margin * 100) */
   // UI: Rendered as "Margin Level (%)" in the Trade screen summary rows.
   margin_level: number;
+
   /** The current aggregate unrealized profit/loss from all open positions */
   // UI: Rendered as the colored header Floating PnL number at the top of the Trade screen.
   floating: number;
+
   /** Optional profile & provenance metadata */
   // UI: Account deposit currency code (e.g., `'USD'`, `'EUR'`) used to format monetary amounts.
   currency?: string;
+
   // UI: Decimal precision for formatting `currency` amounts (e.g., `2`).
   currency_digits?: number | null;
+
   // UI: Account leverage ratio (e.g., `100` for `1:100`) shown on account badges.
   leverage?: number;
+
   // Monotonic server publication token used to reject out-of-order updates.
   publication_token?: string;
+
   // UI: `'unavailable'` when the backend explicitly reports account metrics cannot be calculated.
   metricsStatus?: 'ok' | 'unavailable';
+
   // Optional backend validity flag.
   valid?: boolean;
+
   // Optional backend staleness flag.
   stale?: boolean;
+
   // Optional backend status string.
   status?: string;
+
   // Optional timestamp when the server calculated the metrics.
   calculated_at?: string | number;
+
   // Optional snapshot timestamp alias.
   as_of?: string | number;
+
   // Optional upstream source timestamp alias.
   source_as_of?: string | number;
+
   // Optional broker identifier attached to the payload.
   broker_id?: string;
 };
@@ -137,28 +158,33 @@ type LiveAccountState = LiveAccountData & {
    */
   // UI: Controls whether the Trade screen renders live numbers or loading placeholders.
   hasMetrics: boolean;
+
   /**
    * Tracks which individual financial metrics have arrived for the current login.
    */
   // UI: Allows individual metric rows to show `--` until that specific metric has been received.
   metricFlags: LiveAccountMetricFlags;
+
   /**
    * Metrics whose latest account snapshot omitted them. The stored value is the
    * last known one. Cleared per metric when a fresh value arrives.
    */
   // UI: Marks individual metric rows as stale when omitted from the latest server snapshot.
   staleMetricFlags: LiveAccountMetricFlags;
+
   /**
    * Updates one or more properties of the live account state.
    * @param data - Partial metrics to merge into current state
    */
   updateMetrics: (data: Partial<LiveAccountData>) => void;
+
   /**
    * Applies a full account snapshot (REST `GET /account/{login}` or a
    * `metrics_update` frame): present metrics are updated, and server-calculated
    * metrics that are missing keep their last value and are marked stale.
    */
   applyMetricsSnapshot: (data: Partial<LiveAccountData>) => void;
+
   /**
    * Resets the account metrics to their default (zero) state.
    */
@@ -211,8 +237,10 @@ function buildMetricFlags(
           if (nextFlags === currentFlags) nextFlags = { ...currentFlags };
           nextFlags[key] = false;
         }
+
         continue;
       }
+
       // Copy-on-write when transitioning a flag from `false` to `true`.
       if (!nextFlags[key]) {
         if (nextFlags === currentFlags) nextFlags = { ...currentFlags };
@@ -236,6 +264,7 @@ function clearStaleFlags(
       nextFlags[key] = false;
     }
   }
+
   return nextFlags;
 }
 
@@ -283,6 +312,7 @@ function mergeMetrics(state: LiveAccountState, data: Partial<LiveAccountData>, s
   const currentToken = !loginChanged && isValidPublicationToken(state.publication_token)
     ? state.publication_token
     : undefined;
+
   const incomingTokenRaw = data.publication_token;
   const incomingToken = isValidPublicationToken(incomingTokenRaw) ? incomingTokenRaw : undefined;
 
@@ -297,15 +327,18 @@ function mergeMetrics(state: LiveAccountState, data: Partial<LiveAccountData>, s
       if (Object.keys(profilePatch).length === 0) {
         return state;
       }
+
       return { ...state, ...profilePatch };
     }
 
     if (incomingToken) {
       const cmp = comparePublicationTokens(incomingToken, currentToken);
+
       // Reject older publication tokens completely.
       if (cmp < 0) {
         return state;
       }
+
       // For an identical publication token, only backfill missing profile metadata (`currency`, `currency_digits`, `leverage`).
       if (cmp === 0) {
         const profilePatch: Partial<LiveAccountData> = {};
@@ -316,12 +349,15 @@ function mergeMetrics(state: LiveAccountState, data: Partial<LiveAccountData>, s
         ) {
           profilePatch.currency_digits = data.currency_digits;
         }
+
         if (state.leverage === undefined && data.leverage !== undefined) {
           profilePatch.leverage = data.leverage;
         }
+
         if (Object.keys(profilePatch).length === 0) {
           return state;
         }
+
         return { ...state, ...profilePatch };
       }
     }
@@ -332,6 +368,7 @@ function mergeMetrics(state: LiveAccountState, data: Partial<LiveAccountData>, s
   if (typeof normalizedData.margin === 'number' && normalizedData.margin < 0) {
     normalizedData.margin = 0;
   }
+
   if (hasExplicitValidityField) {
     normalizedData.metricsStatus = 'ok';
   }
@@ -339,6 +376,7 @@ function mergeMetrics(state: LiveAccountState, data: Partial<LiveAccountData>, s
   // Compute updated readiness and staleness flags.
   const metricFlags = buildMetricFlags(data, loginChanged ? initialMetricFlags : state.metricFlags);
   let staleMetricFlags = clearStaleFlags(data, loginChanged ? initialMetricFlags : state.staleMetricFlags);
+
   // On a full snapshot, mark any omitted server-calculated metric as stale while retaining its previous value.
   if (snapshot) {
     const previousFlags = staleMetricFlags;
@@ -349,13 +387,16 @@ function mergeMetrics(state: LiveAccountState, data: Partial<LiveAccountData>, s
       }
     }
   }
+
   const hasMetrics = hasAnyMetric(metricFlags);
+
   // Fast-path no-op: if nothing changed, return the exact `state` reference so subscribers do not re-render.
   if (!loginChanged && metricFlags === state.metricFlags && staleMetricFlags === state.staleMetricFlags
       && hasMetrics === state.hasMetrics
       && (Object.keys(normalizedData) as Array<keyof LiveAccountData>).every(key => Object.is(normalizedData[key], state[key]))) {
     return state;
   }
+
   return { ...(loginChanged ? initialState : state), ...normalizedData, hasMetrics, metricFlags, staleMetricFlags };
 }
 
@@ -371,10 +412,13 @@ export const useLiveAccountState = create<LiveAccountState>((set, _get, api) => 
     hasMetrics: false,
     metricFlags: initialMetricFlags,
     staleMetricFlags: initialMetricFlags,
+
     // Partial update entry point (merges present fields without marking missing fields stale).
     updateMetrics: (data) => set(state => mergeMetrics(state, data)),
+
     // Full-snapshot entry point (updates present fields and marks missing server-calculated fields stale).
     applyMetricsSnapshot: (data) => set(state => mergeMetrics(state, data, true)),
+
     // Resets all financial numbers and flags back to initial zero/false defaults.
     resetMetrics: () => set({
       ...initialState,

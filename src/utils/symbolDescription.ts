@@ -96,14 +96,17 @@ export const getFallbackSymbolDescription = (symbol: string): string => {
       : suffixMatch?.[1] === 'PERP'
         ? ' Perpetual'
         : '';
+
   const withoutDerivativeSuffix = suffixMatch
     ? normalized.slice(0, -suffixMatch[0].length)
     : normalized;
+
   // Strip broker suffixes after `.` or `_` (e.g. `'EURUSD.pro'` -> `'EURUSD'`) and trailing micro `'M'`.
   const rawBrokerRoot = withoutDerivativeSuffix.split(/[._]/)[0] ?? withoutDerivativeSuffix;
   const brokerRoot = /^[A-Z]{6}M$/.test(rawBrokerRoot)
     ? rawBrokerRoot.slice(0, -1)
     : rawBrokerRoot;
+
   // Normalize `'EUROUSD'` alias and remove pair delimiters (`/`, `-`, `:`).
   const root =
     brokerRoot === 'EUROUSD'
@@ -147,6 +150,7 @@ export const isTickerOnlyDescription = (symbol: string, candidate: string): bool
   const compactBrokerRoot = compactAlphanumeric(
     /^[A-Z]{6}M$/.test(rawBrokerRoot) ? rawBrokerRoot.slice(0, -1) : rawBrokerRoot,
   );
+
   if (compactBrokerRoot && compactCandidate === compactBrokerRoot) return true;
 
   // Also treat short slash/dash code pairs like `'EUR/USD'` as ticker-only when a rich fallback exists.

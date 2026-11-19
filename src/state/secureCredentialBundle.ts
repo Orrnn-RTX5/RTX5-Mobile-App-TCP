@@ -17,15 +17,19 @@
 
 // Schema version of the persisted secure credential bundle.
 export const AUTH_CREDENTIAL_BUNDLE_VERSION = 1 as const;
+
 // Canonical SecureStore key under which the JSON credential bundle is stored.
 export const AUTH_CREDENTIAL_BUNDLE_KEY = 'rtx5_auth_credential_bundle_v1';
 
 // Legacy SecureStore key that previously stored an unbound access token.
 export const LEGACY_ACCESS_TOKEN_KEY = 'access_token';
+
 // Legacy SecureStore key that previously stored an unbound refresh token.
 export const LEGACY_REFRESH_TOKEN_KEY = 'refresh_token';
+
 // Legacy SecureStore key that previously stored an unbound token expiration timestamp.
 export const LEGACY_EXPIRES_AT_KEY = 'expires_at';
+
 /**
  * Secure-store keys from the removed feed-token era. They are never read; they
  * are only deleted on every credential replace/clear so no stale secret stays
@@ -50,14 +54,19 @@ export const LEGACY_AUTH_CREDENTIAL_KEYS = [
 export type SecureAuthCredentialBundle = {
   // Bundle schema version (`1`).
   version: typeof AUTH_CREDENTIAL_BUNDLE_VERSION;
+
   // Canonical broker identifier owning these tokens.
   brokerId: string;
+
   // Numeric account login string owning these tokens.
   accountLogin: string;
+
   // Bearer access token for REST and WebSocket authentication.
   accessToken: string;
+
   // Optional refresh token (empty string when not issued).
   refreshToken: string;
+
   // Optional ISO expiration timestamp (empty string when not provided).
   expiresAt: string;
 };
@@ -66,18 +75,23 @@ export type SecureAuthCredentialBundle = {
 export type SecureAuthCredentialInput = {
   // Broker identifier to bind the credentials to.
   brokerId: string;
+
   // Account login string or safe integer to bind the credentials to.
   accountLogin: string | number;
+
   // Non-empty access token string.
   accessToken: string;
+
   // Optional refresh token.
   refreshToken?: string | null;
+
   // Optional expiration timestamp string.
   expiresAt?: string | null;
 };
 
 // Read provenance only; never persisted as part of the credential bundle.
 const canonicalStoredBundles = new WeakSet<SecureAuthCredentialBundle>();
+
 // Returns true if `bundle` was parsed from a clean canonical stored object with no extra legacy fields.
 export const isCanonicalStoredAuthCredentialBundle = (bundle: SecureAuthCredentialBundle): boolean =>
   canonicalStoredBundles.has(bundle);
@@ -110,6 +124,7 @@ const createBundle = (input: SecureAuthCredentialInput): SecureAuthCredentialBun
   const brokerId = normalizeBrokerId(input.brokerId);
   const accountLogin = cleanString(input.accountLogin);
   const accessToken = cleanString(input.accessToken);
+
   // Require a non-empty brokerId, a positive integer accountLogin, and a non-empty accessToken.
   if (!brokerId || !/^\d+$/.test(accountLogin) || !/[1-9]/.test(accountLogin) || typeof input.accountLogin === 'number' && !Number.isSafeInteger(input.accountLogin) || !accessToken) {
     throw new Error('Secure auth credentials require brokerId, accountLogin, and accessToken.');
@@ -138,6 +153,7 @@ const parseBundle = (value: string | null): SecureAuthCredentialBundle | null =>
     if (!parsed || parsed.version !== AUTH_CREDENTIAL_BUNDLE_VERSION) {
       return null;
     }
+
     const bundle = createBundle({
       brokerId: parsed.brokerId ?? '',
       accountLogin: parsed.accountLogin ?? '',
@@ -145,11 +161,13 @@ const parseBundle = (value: string | null): SecureAuthCredentialBundle | null =>
       refreshToken: parsed.refreshToken,
       expiresAt: parsed.expiresAt,
     });
+
     // Mark the bundle as canonical if the stored JSON had no extra legacy properties.
     if (Object.keys(parsed).length === Object.keys(bundle).length &&
       Object.entries(bundle).every(([key, value]) => (parsed as Record<string, unknown>)[key] === value)) {
       canonicalStoredBundles.add(bundle);
     }
+
     return bundle;
   } catch {
     return null;
@@ -164,6 +182,7 @@ const matchesIdentity = (
 ): boolean => {
   const expectedBrokerId = normalizeBrokerId(brokerId);
   const expectedAccountLogin = cleanString(accountLogin);
+
   return (
     (!expectedBrokerId || bundle.brokerId === expectedBrokerId) &&
     (!expectedAccountLogin || bundle.accountLogin === expectedAccountLogin)
@@ -185,6 +204,7 @@ export class SecureCredentialBundleStore {
       () => undefined,
       () => undefined,
     );
+
     return next;
   }
 
@@ -193,6 +213,7 @@ export class SecureCredentialBundleStore {
     const results = await Promise.allSettled(
       LEGACY_AUTH_CREDENTIAL_KEYS.map((key) => this.storage.removeItem(key)),
     );
+
     const failed = results.find((result) => result.status === 'rejected');
     if (failed?.status === 'rejected') {
       throw failed.reason;
@@ -213,6 +234,7 @@ export class SecureCredentialBundleStore {
     if (!bundle || !matchesIdentity(bundle, expected?.brokerId, expected?.accountLogin)) {
       return null;
     }
+
     return bundle;
   }
 
@@ -220,6 +242,7 @@ export class SecureCredentialBundleStore {
   replace(input: SecureAuthCredentialInput): Promise<SecureAuthCredentialBundle> {
     return this.enqueueMutation(async () => {
       const bundle = createBundle(input);
+
       // One versioned value makes credential replacement atomic at the secure
       // storage boundary. Legacy keys are never read, so their independent
       // deletion can overlap the bundle write. Settle both before rollback.
@@ -228,6 +251,7 @@ export class SecureCredentialBundleStore {
           this.storage.setItem(AUTH_CREDENTIAL_BUNDLE_KEY, JSON.stringify(bundle)),
           this.removeLegacyCredentials(),
         ]);
+
         const failed = results.find(result => result.status === 'rejected');
         if (failed?.status === 'rejected') throw failed.reason;
       } catch (error) {
@@ -235,8 +259,10 @@ export class SecureCredentialBundleStore {
           this.storage.removeItem(AUTH_CREDENTIAL_BUNDLE_KEY),
           ...LEGACY_AUTH_CREDENTIAL_KEYS.map((key) => this.storage.removeItem(key)),
         ]);
+
         throw error;
       }
+
       return bundle;
     });
   }
@@ -284,6 +310,7 @@ export class SecureCredentialBundleStore {
       }
 
       const supplied = input.credentials ?? {};
+
       // Only the broker/account-bound legacy preference blob is eligible for
       // migration. Individual legacy secure keys have no account binding, so
       // treating them as credentials for the selected broker could recreate
@@ -304,8 +331,10 @@ export class SecureCredentialBundleStore {
         refreshToken,
         expiresAt,
       });
+
       await this.storage.setItem(AUTH_CREDENTIAL_BUNDLE_KEY, JSON.stringify(bundle));
       await this.removeLegacyCredentials();
+
       return bundle;
     });
   }

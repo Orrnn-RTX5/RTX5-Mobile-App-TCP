@@ -8,6 +8,7 @@ import { fmt } from '../../utils/format';
 import { formatMarginLevel } from '../../api/accountsMapper';
 
 type Element = { type: string; props: Record<string, any>; children: any[] };
+
 const React = {
   memo: (render: unknown) => render,
   createElement: (type: string | ((props: any) => Element), props: Record<string, any> | null, ...children: any[]): Element =>
@@ -26,21 +27,26 @@ function expression(path: string, name: string, scope: Record<string, unknown>):
     if (ts.isVariableDeclaration(node) && node.name.getText(file) === name) initializer = node.initializer;
     ts.forEachChild(node, visit);
   };
+
   visit(file);
   assert.ok(initializer, `missing ${name}`);
   const code = ts.transpileModule(`exports.value = ${initializer.getText(file)};`, {
     compilerOptions: { target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.React },
   }).outputText;
+
   const exports: Record<string, any> = {};
   runInNewContext(code, { exports, React, View: 'View', Text: 'Text', FastPressable: 'Button',
     useTranslation: () => ({ t: (value: string) => value }), fmt, ...scope });
+
   return exports.value;
 }
+
 function text(node: any): string {
   if (node == null || typeof node === 'boolean') return '';
   if (typeof node !== 'object') return String(node);
   return (Array.isArray(node) ? node : node.children ?? []).map(text).join('');
 }
+
 function button(node: Element): Element | undefined {
   if (node.type === 'Button') return node;
   for (const child of node.children.flat()) {
@@ -49,6 +55,7 @@ function button(node: Element): Element | undefined {
       if (result) return result;
     }
   }
+
   return undefined;
 }
 
@@ -57,12 +64,14 @@ function tradeStyles(source: string, isDark: boolean): Record<string, any> {
   const code = ts.transpileModule(source, {
     compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
   }).outputText;
+
   runInNewContext(code, { exports, require: (name: string) => {
     if (name === 'react-native') return { StyleSheet: { create: (styles: unknown) => styles } };
     if (name === '../../../ui/theme/index') return { spacing: { xs: 4, sm: 8, md: 12, lg: 16, xl: 24 } };
     if (name === '../../../ui/theme/glass') return { GDark: {}, GLight: {} };
     throw new Error(`Unexpected styles dependency: ${name}`);
   } });
+
   return exports.makeTradeScreenStyles({}, isDark);
 }
 
@@ -80,6 +89,7 @@ test('Trade details display the backend margin level when positions are open and
       formatMarginLevel,
       SummaryMetricRow: ({ label, value }: any) => React.createElement('Text', {}, label, ': ', value, ';'),
     });
+
     const openNode = render({ positions: [{ symbol: 'XAUUSD', swap: 0 }], s: {}, T: {}, isDark: false, totalVolume: 0.01, onBulkPress: () => {} });
     assert.ok(text(openNode).includes(`Margin Level: ${expected};`));
 
@@ -106,6 +116,7 @@ test('Trade collapse never unsets an active native border edge on the headline',
         const node: Element = render({ account: { floating: 35.42, currency: 'USD' }, s, T: {},
           isDark, detailsVisible: visible, hasOpenPositions: true,
           onToggleDetails: () => { visible = !visible; } });
+
         const toggle = button(node);
         assert.ok(toggle);
         const current = [flattenStyle(node.props.style), flattenStyle(toggle.props.style)];
@@ -116,11 +127,13 @@ test('Trade collapse never unsets an active native border edge on the headline',
             assert.ok(Number.isFinite(style[edge]), `${index === 0 ? 'card' : 'toggle'} ${edge} became unset`);
           }
         });
+
         previous = current;
         toggle.props.onPress();
       }
     }
   };
+
   checkTransitions(source);
 
   // Prove this catches the original styles without changing the working tree.
@@ -132,10 +145,13 @@ test('Trade collapse never unsets an active native border edge on the headline',
           context.factory.updateObjectLiteralExpression(node.initializer,
             node.initializer.properties.filter((property) => property.name?.getText(original) !== 'borderBottomWidth')));
       }
+
       return ts.visitEachChild(node, visit, context);
     };
+
     return (file) => ts.visitNode(file, visit) as ts.SourceFile;
   }]);
+
   const oldSource = ts.createPrinter().printFile(transformed.transformed[0]);
   transformed.dispose();
   assert.throws(() => checkTransitions(oldSource), /card borderBottomWidth became unset/);
@@ -151,6 +167,7 @@ test('Trade Hide/Show keeps the live P/L label, signed value, currency, and togg
         const node: Element = render({ account: { floating, currency: 'EUR' }, s: {},
           T: { up: 'positive', down: 'negative' }, isDark, detailsVisible: visible,
           hasOpenPositions: true, onToggleDetails: () => { visible = !visible; } });
+
         assert.equal(text(node), `Floating Profit/Loss${fmt.pnlPrecise(floating)} EUR`);
         const toggle = button(node);
         assert.ok(toggle);
@@ -170,6 +187,7 @@ test('History Hide/Show keeps the balance label, cents, currency, and toggle', (
         historySummaryDetailsVisible: visible,
         toggleHistorySummaryDetails: () => { visible = !visible; },
       });
+
       assert.equal(text(node), `Account SummaryBalance${balance === undefined ? '--' : fmt.decimal(balance)}EUR`);
       const toggle = button(node);
       assert.ok(toggle);
@@ -198,15 +216,18 @@ test('Trade header tap collapses only details and keeps live updates in pinned a
       formatMarginLevel: (value: number) => `${value}%`,
       LiveUnrealizedPnLHeader: expression(path, 'LiveUnrealizedPnLHeader', {}),
     };
+
     const floatingHeader = expression(path, 'TradeFloatingSummaryHeader', scope);
     const detailsHeader = expression(path, 'TradeSummaryDetailsHeader', {
       ...scope,
       TradeFloatingSummaryHeader: floatingHeader,
       SummaryMetricRow: ({ label, currency, value }: any) => React.createElement('Text', {}, label, currency, value),
     });
+
     const props = { positions: [{ symbol: 'XAUUSD', swap: 0 }], s: {}, T: {},
       isDark: true, totalVolume: 0.01, scrollSummary,
       onBulkPress: () => { bulkPresses++; } };
+
     const render = () => React.createElement('View', {},
       scrollSummary ? null : floatingHeader(props), detailsHeader(props));
 
@@ -235,6 +256,7 @@ test('Trade header tap collapses only details and keeps live updates in pinned a
         }
       }
     };
+
     const bulk = findBulk(collapsed);
     assert.ok(bulk);
     bulk.props.onPress();

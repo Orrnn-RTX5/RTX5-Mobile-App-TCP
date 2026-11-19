@@ -32,10 +32,13 @@ const source = readFileSync(
 test('account environment refresh uses the singular active-broker account route and Bearer client', () => {
   // Verify `getAccountByIdResult` is imported from `../api/accounts`.
   assert.match(source, /import \{ getAccountByIdResult \} from '\.\.\/api\/accounts'/);
+
   // Verify `getAccountByIdResult` is called with `provenance.identity.accountLogin`.
   assert.match(source, /await getAccountByIdResult\(provenance\.identity\.accountLogin\)/);
+
   // Verify the raw payload is passed to `commitActiveAccountEnvironmentPayload` with `provenance` and `refreshToken`.
   assert.match(source, /commitActiveAccountEnvironmentPayload\(raw, provenance, refreshToken\)/);
+
   // Verify forbidden words (`GroupList`, `GroupGet`, `balance`, `leverage`, `currency`) never appear anywhere in the file.
   assert.doesNotMatch(source, /GroupList|GroupGet|balance|leverage|currency/);
 });
@@ -45,21 +48,28 @@ test('account environment refresh uses the singular active-broker account route 
 test('account environment commits are scoped, ordered, and unknown preserving', () => {
   // Verify active session provenance check is present.
   assert.match(source, /isActiveBrokerSessionProvenanceCurrent\(expectedProvenance\)/);
+
   // Verify payload login is compared against `cleanIdentityPart(expectedProvenance.identity.accountLogin)`.
   assert.match(source, /payloadAccountLogin !== cleanIdentityPart\(expectedProvenance\.identity\.accountLogin\)/);
+
   // Verify refresh-order tracker check (`accountEnvironmentRefreshOrder.isCurrent(`) is present.
   assert.match(source, /accountEnvironmentRefreshOrder\.isCurrent\(/);
+
   // Verify `resolveAccountEnvironment(record, true)` is used to classify the payload.
   assert.match(source, /const environmentEvidence = resolveAccountEnvironment\(record, true\)/);
+
   // Verify `resolved === 'unknown'` returns `{ status: 'unknown' }` immediately.
   assert.match(source, /if \(resolved === 'unknown'\) \{\s*return \{ status: 'unknown' \};\s*\}/);
+
   // Verify `mergeAccountEnvironmentForAccount` is called with `accountKey`, `resolved`, and `environmentEvidence.source`.
   assert.match(
     source,
     /mergeAccountEnvironmentForAccount\(\s*accountKey,\s*resolved,\s*environmentEvidence\.source/,
   );
+
   // Verify `readRawAccountLogin(record)` is used to read the payload's login.
   assert.match(source, /readRawAccountLogin\(record\)/);
+
   // Verify there is no redundant `resolved === 'demo' ? true : false` ternary.
   assert.doesNotMatch(source, /resolved === 'demo' \? true : false/);
 });
@@ -71,8 +81,10 @@ test('recognized account evidence updates only the matching saved account metada
     source,
     /buildAccountEnvironmentKey\(account\.brokerId, account\.login\) === accountKey/,
   );
+
   // Verify `accountEnvironmentSource: environmentEvidence.source` is written to the saved account.
   assert.match(source, /accountEnvironmentSource: environmentEvidence\.source/);
+
   // Verify `readRawAccountGroup(record)` is used to extract any group name from the payload.
   assert.match(source, /readRawAccountGroup\(record\)/);
 });

@@ -28,10 +28,12 @@ const parseHex = (color: string): RgbColor => [
 const luminance = (color: string): number => {
   const channels = parseHex(color).map((channel) => {
     const normalized = channel / 255;
+
     return normalized <= 0.04045
       ? normalized / 12.92
       : ((normalized + 0.055) / 1.055) ** 2.4;
   });
+
   return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
 };
 
@@ -49,14 +51,17 @@ test('live chart P/L uses vivid colors on dark canvases and accessible colors on
     resolveLiveChartPnlColor(12.5, '#121212', '#2962FF'),
     LIVE_CHART_PNL_COLORS.darkCanvas.profit,
   );
+
   assert.equal(
     resolveLiveChartPnlColor(-12.5, 'rgb(18, 18, 18)', '#2962FF'),
     LIVE_CHART_PNL_COLORS.darkCanvas.loss,
   );
+
   assert.equal(
     resolveLiveChartPnlColor(12.5, '#FFFFFF', '#2962FF'),
     LIVE_CHART_PNL_COLORS.lightCanvas.profit,
   );
+
   assert.equal(
     resolveLiveChartPnlColor(-12.5, 'white', '#2962FF'),
     LIVE_CHART_PNL_COLORS.lightCanvas.loss,

@@ -23,6 +23,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
  */
 // AsyncStorage key prefix for session-scoped persisted chart candle caches.
 export const CANDLE_SESSION_CACHE_STORAGE_PREFIX = 'rtx5:chart-candle-cache:v2';
+
 // AsyncStorage key prefix for session-scoped persisted open-position caches.
 export const OPEN_POSITIONS_SESSION_CACHE_STORAGE_PREFIX = 'rtx5-open-positions-v2';
 
@@ -59,6 +60,7 @@ export const selectObsoleteSessionCacheKeys = (
     const isDisposableSessionCache = SESSION_CACHE_STORAGE_PREFIXES.some((prefix) =>
       key.startsWith(`${prefix}:`),
     );
+
     return isDisposableSessionCache && !preservedKeys?.has(key);
   });
 };
@@ -70,6 +72,7 @@ export const pruneObsoleteSessionCaches = async (
 ): Promise<number> => {
   // Enumerate all keys currently stored in AsyncStorage.
   const storageKeys = await storage.getAllKeys();
+
   // Background cleanup can outlive a login or account switch. Resolve the
   // current namespace after enumeration, then select and queue removal in
   // this same turn. Any later activation uses a new namespace that cannot
@@ -77,15 +80,18 @@ export const pruneObsoleteSessionCaches = async (
   const currentNamespace = typeof preserveCacheNamespace === 'function'
     ? preserveCacheNamespace()
     : preserveCacheNamespace;
+
   // Filter down to obsolete disposable session cache keys.
   const obsoleteKeys = selectObsoleteSessionCacheKeys(
     storageKeys,
     currentNamespace,
   );
+
   // Batch-delete obsolete keys if any were found.
   if (obsoleteKeys.length > 0) {
     await storage.multiRemove(obsoleteKeys);
   }
+
   // Return the count of deleted keys.
   return obsoleteKeys.length;
 };
@@ -99,6 +105,7 @@ export const isAsyncStorageCapacityError = (error: unknown): boolean => {
   const record = typeof error === 'object'
     ? error as Record<string, unknown>
     : null;
+
   const diagnostic = [
     typeof error === 'string' ? error : '',
     record?.name,

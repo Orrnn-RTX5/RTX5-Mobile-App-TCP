@@ -43,19 +43,23 @@ test('drawing tools action sheet exposes the full supported tool set', () => {
   const rectangleSource = readSource('src/features/chart/drawingTools/rectangleTool.tsx');
   const redoSource = readSource('src/features/chart/drawingTools/redoDrawingTool.tsx');
   const undoSource = readSource('src/features/chart/drawingTools/undoDrawingTool.tsx');
+
   // Cut the list file into parts: sheet tools, commands, toolbar tools, and the sheet builder.
   const sheetOptions = source.slice(
     source.indexOf('export const DRAWING_SHEET_OPTIONS'),
     source.indexOf('export const DRAWING_TOOL_COMMANDS'),
   );
+
   const commandOptions = source.slice(
     source.indexOf('export const DRAWING_TOOL_COMMANDS'),
     source.indexOf('export const DRAWING_TOOL_SIDEBAR_GROUPS'),
   );
+
   const toolbarOptions = source.slice(
     source.indexOf('export const DRAWING_TOOL_OPTIONS'),
     source.indexOf('export const DRAWING_SHEET_OPTIONS'),
   );
+
   const actionSheetFactory = source.slice(
     source.indexOf('export function createDrawingToolsActionSheetActions'),
   );
@@ -66,6 +70,7 @@ test('drawing tools action sheet exposes the full supported tool set', () => {
   assert.match(toolbarOptions, /\bextendedLineDrawingTool\b/);
   assert.match(toolbarOptions, /\bhorizontalRayDrawingTool\b/);
   assert.match(sheetOptions, /\.\.\.DRAWING_TOOL_OPTIONS/);
+
   // Each tool shows its expected name in the sheet.
   assert.match(arrowSource, /actionLabel:\s*'Arrow \/ Marker'/);
   assert.match(ellipseSource, /actionLabel:\s*'Circle \/ Ellipse'/);
@@ -78,6 +83,7 @@ test('drawing tools action sheet exposes the full supported tool set', () => {
   assert.match(rectangleSource, /actionLabel:\s*'Rectangle'/);
   assert.match(undoSource, /actionLabel:\s*'Undo Drawing'/);
   assert.match(redoSource, /actionLabel:\s*'Redo Drawing'/);
+
   // Undo comes before redo, both form the "history" group, and the sheet builds history, tools,
   // then utility commands in that order.
   assert.match(commandOptions, /undoDrawingToolAction[\s\S]*redoDrawingToolAction/);
@@ -87,13 +93,16 @@ test('drawing tools action sheet exposes the full supported tool set', () => {
     actionSheetFactory,
     /return \[\s*\.\.\.historyCommands\.map\(buildCommandAction\)[\s\S]*\.\.\.DRAWING_SHEET_OPTIONS\.map[\s\S]*\.\.\.utilityCommands\.map\(buildCommandAction\)/,
   );
+
   // The classic sheet keeps its original roster; selection-management rows are
   // double-tap-quick-menu-only.
   assert.doesNotMatch(actionSheetFactory.slice(0, actionSheetFactory.indexOf('export function createDrawingQuickActionsSheetActions')), /selectionCommands/);
+
   // Sheet rows do not fire on touch down (so scrolling the list does not pick a tool by mistake).
   assert.doesNotMatch(actionSheetFactory, /activateOnPressIn:\s*true/);
   assert.match(source, /\bmagnetModeDrawingToolAction\b/);
   assert.match(magnetSource, /actionLabel:\s*\(\{ drawingMagnetMode \}\)/);
+
   // These newer tools must all be in the sheet.
   for (const toolDefinition of [
     'horizontalLineDrawingTool',
@@ -126,6 +135,7 @@ test('drawing-management options stay conditional on chart drawing state', () =>
     source.indexOf('export const DRAWING_TOOL_COMMANDS'),
     source.indexOf('export const DRAWING_TOOL_SIDEBAR_GROUPS'),
   );
+
   const undoSource = readSource('src/features/chart/drawingTools/undoDrawingTool.tsx');
   const redoSource = readSource('src/features/chart/drawingTools/redoDrawingTool.tsx');
   const selectSource = readSource('src/features/chart/drawingTools/selectDrawingTool.tsx');
@@ -161,6 +171,7 @@ test('drawing-management options stay conditional on chart drawing state', () =>
     lockSelectedSource,
     /selectedDrawingLocked \? 'Unlock Selected Drawing' : 'Lock Selected Drawing'/,
   );
+
   assert.match(lockSelectedSource, /isDisabled:\s*\(\{ hasSelectedDrawing \}\) => hasSelectedDrawing !== true/);
   assert.match(hideSelectedSource, /actionLabel:\s*'Hide Selected Drawing'/);
   assert.match(hideSelectedSource, /isDisabled:\s*\(\{ hasSelectedDrawing \}\) => hasSelectedDrawing !== true/);
@@ -192,6 +203,7 @@ test('drawing-management options stay conditional on chart drawing state', () =>
     chartSource,
     /const handleRequestDeleteAllDrawings = useCallback\(\(\) => \{[\s\S]*?Alert\.alert\([\s\S]*?t\('Delete All Drawings'\)[\s\S]*?style: 'destructive'/,
   );
+
   // Selected-drawing commands are sent into the chart WebView, and a menu request message from the
   // WebView opens the sheet for the selected drawing with the current undo state.
   assert.match(chartSource, /injectChartScript\('removeSelectedDrawing\(\);'\)/);
@@ -210,14 +222,17 @@ test('drawing-management options stay conditional on chart drawing state', () =>
     chartSource,
     /const openDrawingQuickActionsSheet = useCallback\(\(\) => \{[\s\S]*?if \(!hasChartDrawings\)[\s\S]*?createDrawingQuickActionsSheetActions\(/,
   );
+
   // The quick sheet uses only the allowed command keys and the same handlers as the full sheet.
   const quickFactory = source.slice(
     source.indexOf('export function createDrawingQuickActionsSheetActions'),
   );
+
   assert.match(
     quickFactory,
     /QUICK_ACTION_COMMAND_KEYS\.has\(definition\.key\)[\s\S]*onPress: commandHandlers\[definition\.key\]/,
   );
+
   // Every management command key must be in the quick sheet's allowed list.
   for (const quickKey of [
     "'undoDrawing'",
@@ -253,18 +268,22 @@ test('blank drawing search keeps every tool directly selectable on the chart', (
   const actionSheetFactory = drawingSource.slice(
     drawingSource.indexOf('export function createDrawingToolsActionSheetActions'),
   );
+
   const setToolHandler = chartSource.slice(
     chartSource.indexOf('const handleSetTool = useCallback'),
     chartSource.indexOf('const handleClearDrawings = useCallback'),
   );
+
   const drawingSheetConfig = chartSource.slice(
     chartSource.indexOf('const drawingToolsActionSheetConfig'),
     chartSource.indexOf('const handleOpenDrawingTools'),
   );
+
   const drawingSheetHandler = chartSource.slice(
     chartSource.indexOf('const handleOpenDrawingTools'),
     chartSource.indexOf('const handleOpenSettingsScreen'),
   );
+
   const drawingSheetPreload = chartSource.slice(
     chartSource.indexOf("preloadScopedActionSheet('chart', drawingToolsActionSheetConfig)"),
     chartSource.indexOf('const handleOpenDrawingTools'),
@@ -276,12 +295,15 @@ test('blank drawing search keeps every tool directly selectable on the chart', (
     actionSheetFactory,
     /DRAWING_SHEET_OPTIONS\.map\(\(definition\) => \(\{[\s\S]*onPress:\s*\(\) => config\.onSelectTool\(definition\.tool\)/,
   );
+
   assert.match(chartSource, /onSelectTool:\s*handleSetTool/);
+
   // The set-tool handler saves the tool, turns drawing input on or off, and sends the tool to the
   // WebView.
   assert.match(setToolHandler, /setActiveTool\(tool\)/);
   assert.match(setToolHandler, /setChartDrawingInputActive\(nextDrawingInputActive\)/);
   assert.match(setToolHandler, /injectChartScript\(`setDrawingTool\(/);
+
   // Sheet settings: search, row count, size, instant open with the MT5 slide, keyboard and action
   // timing.
   assert.match(drawingSheetConfig, /searchable:\s*true/);
@@ -292,11 +314,13 @@ test('blank drawing search keeps every tool directly selectable on the chart', (
   assert.doesNotMatch(drawingSheetConfig, /entryMotion:\s*'instant'/);
   assert.match(drawingSheetConfig, /keepFullHeightOnKeyboard:\s*true/);
   assert.match(drawingSheetConfig, /runActionAfterClose:\s*false/);
+
   // When the chart sheet closes, the drawing sheet is preloaded again for the next open.
   assert.match(
     drawingSheetPreload,
     /useUIState\.subscribe\(\(state, previousState\) => \{[\s\S]*previousState\.scopedActionSheets\.chart !== null[\s\S]*state\.scopedActionSheets\.chart === null[\s\S]*preloadScopedActionSheet\('chart', drawingToolsActionSheetConfig\)/,
   );
+
   // Open: show the kept preview first; if it was accepted, take over the real sheet after the
   // first frame. If not, cancel the preview and open the sheet directly. Both close the tap menu
   // first.
@@ -304,14 +328,17 @@ test('blank drawing search keeps every tool directly selectable on the chart', (
     drawingSheetHandler,
     /requestRetainedActionSheetPreview\(drawingToolsVisualKey\)[\s\S]*commitRetainedActionSheetPreview\([\s\S]*retainedRevision,[\s\S]*drawingToolsVisualKey,[\s\S]*\)[\s\S]*if \(retainedRevealAccepted\) \{[\s\S]*scheduleAfterFirstFrame\(adoptDrawingToolsSheet\)[\s\S]*return;/,
   );
+
   assert.match(
     drawingSheetHandler,
     /cancelRetainedActionSheetPreview\(retainedRevision\);[\s\S]*adoptDrawingToolsSheet\(\)/,
   );
+
   assert.match(
     drawingSheetHandler,
     /const adoptDrawingToolsSheet = \(\) => \{[\s\S]*closeChartTapMenu\(\);[\s\S]*showChartActionSheet\(drawingToolsActionSheetConfig\);[\s\S]*scheduleChartActionSheetContextReset\(\);/,
   );
+
   // No older smooth-open helper, no frame waits and no timers in the open handler.
   assert.doesNotMatch(drawingSheetHandler, /openChartActionSheetSmoothly/);
   assert.doesNotMatch(drawingSheetHandler, /requestAnimationFrame|setTimeout/);
@@ -337,6 +364,7 @@ test('every drawing action dismisses the sheet before applying its selection', (
     chartSource.indexOf('const drawingToolsActions = useMemo'),
     chartSource.indexOf('const drawingToolsVisualKey'),
   );
+
   assert.match(
     drawingActions,
     /dismissBeforeDrawingToolsSelection\([\s\S]*createDrawingToolsActionSheetActions\([\s\S]*hideChartActionSheet/,

@@ -16,6 +16,7 @@ import {
   getMarketDataOperationalMetricsSnapshot,
   getMarketDataTelemetrySnapshot,
 } from './marketDataTelemetry';
+
 // Import aggregate quote latency percentiles snapshot getter.
 import { getQuoteLatencyMetricsSnapshot } from './quoteLatencyMetrics';
 
@@ -27,10 +28,13 @@ import { getQuoteLatencyMetricsSnapshot } from './quoteLatencyMetrics';
 export const getMarketDataSupportSnapshot = () => Object.freeze({
   // Timestamp (ms) when this support snapshot was generated.
   generatedAt: Date.now(),
+
   // Aggregate quote delivery and row-visibility latency percentiles.
   latency: getQuoteLatencyMetricsSnapshot(),
+
   // Current live socket count and reconnect operational counters.
   operational: getMarketDataOperationalMetricsSnapshot(),
+
   // Recent redacted market-data lifecycle events (up to 200).
   events: getMarketDataTelemetrySnapshot(),
 });

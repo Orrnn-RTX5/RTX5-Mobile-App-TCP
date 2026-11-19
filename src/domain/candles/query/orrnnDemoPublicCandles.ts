@@ -15,6 +15,7 @@ import { candleKeys } from './candles';
 export const ORRNN_DEMO_PUBLIC_CANDLE_INITIAL_LIMIT = 120;
 export const ORRNN_DEMO_PUBLIC_CANDLE_LIMIT = 500;
 export const ORRNN_DEMO_PUBLIC_CANDLE_STALE_MS = 30_000;
+
 // Preserve visited public-chart histories for the lifetime of this QueryClient
 // (the app session). Staleness still triggers background refreshes, while an
 // inactive symbol is no longer discarded and forced through a cold load.
@@ -51,6 +52,7 @@ export const getOrrnnDemoPublicCandleQueryKey = (
   timeframe: string,
 ) => {
   const selection = resolveOrrnnDemoPublicCandleSelection(symbol, timeframe);
+
   return candleKeys.history(
     ORRNN_DEMO_PUBLIC_CACHE_NAMESPACE,
     selection?.symbol ?? '',
@@ -75,6 +77,7 @@ export const fetchOrrnnDemoPublicCandleSeries = async (
     limit,
     signal,
   );
+
   return normalizeCandleSeries(
     response.candles,
     selection.timeframe,
@@ -99,6 +102,7 @@ export const getOrrnnDemoPublicCandleQueryOptions = (
       );
     },
     enabled: enabled && Boolean(selection),
+
     // A hidden public Chart receives exactly the prefetched REST snapshot so it
     // can paint the warmed WebView before the first tap. Only `data` may wake
     // that retained tree; fetch-status churn and the live socket stay gated by

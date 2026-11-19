@@ -56,6 +56,7 @@ export const LivePriceHeader = React.memo(({ styles, displayDecimals, priceSourc
     priceSource === 'ask'
       ? (typeof ask === 'number' && Number.isFinite(ask) && ask > 0 ? ask : null)
       : (typeof bid === 'number' && Number.isFinite(bid) && bid > 0 ? bid : null);
+
   const currentPrice = selectedQuote;
 
   // No price yet (still loading or market data missing): show "---".
@@ -77,10 +78,12 @@ export const LivePriceHeader = React.memo(({ styles, displayDecimals, priceSourc
       <Text style={[styles.symbolText, { textTransform: 'uppercase', letterSpacing: 1.2, marginBottom: -1, opacity: 0.9 }]}>
         {priceLabel}
       </Text>
+
       {/* The big price on one line; the text shrinks to fit. */}
       <Text style={styles.livePriceText} numberOfLines={1} adjustsFontSizeToFit>
         {formatBackendPrice(currentPrice)}
       </Text>
+
       {/* The daily change in percent, in the up / down color. */}
       <Text
         style={[styles.priceChangeText, { color: hasDailyChange ? (isUp ? T.trading.profit : '#F23645') : T.textMuted }]}
@@ -99,10 +102,12 @@ export const LivePriceHeader = React.memo(({ styles, displayDecimals, priceSourc
  */
 export const LiveQuotePairHeader = React.memo(({ bid, ask, changePct, styles, displayDecimals }: PriceHeaderProps) => {
   const T = useTheme();
+
   // Color from the daily change; gray when the change is unknown.
   const tone = typeof changePct === 'number' && Number.isFinite(changePct)
     ? (changePct >= 0 ? T.trading.profit : '#F23645')
     : T.textMuted;
+
   // Only real positive numbers count as prices.
   const hasBid = typeof bid === 'number' && Number.isFinite(bid) && bid > 0;
   const hasAsk = typeof ask === 'number' && Number.isFinite(ask) && ask > 0;
@@ -118,6 +123,7 @@ export const LiveQuotePairHeader = React.memo(({ bid, ask, changePct, styles, di
         >
           {hasBid ? formatBackendPrice(bid) : '---'}
         </Text>
+
         {/* Ask price, or a gray "---" when there is none. */}
         <Text
           style={[styles.quoteValueText, !hasAsk && styles.quoteValuePlaceholder, hasAsk && { color: tone }]}
@@ -162,6 +168,7 @@ export const LiveClock = React.memo(({ styles, active = true }: { styles: Record
       const offsetHoursAbs = Math.floor(Math.abs(offsetMinutes) / 60);
       const offsetMinsAbs = Math.abs(offsetMinutes) % 60;
       const sign = offsetMinutes > 0 ? '-' : '+';
+
       // Edge case: exactly UTC is just UTC
       const offsetStr = offsetMinutes === 0 ? 'UTC' : `UTC${sign}${offsetHoursAbs}:${String(offsetMinsAbs).padStart(2, '0')}`;
 
@@ -171,6 +178,7 @@ export const LiveClock = React.memo(({ styles, active = true }: { styles: Record
     // Show the time at once, then update it every second.
     updateClock();
     const interval = setInterval(updateClock, 1000);
+
     return () => clearInterval(interval);
   }, [active]);
 

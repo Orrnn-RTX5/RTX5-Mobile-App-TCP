@@ -44,6 +44,7 @@
 
 // Gives a snapshot of the broker session that is active right now (or nothing).
 import { captureActiveBrokerSession } from '../../../../state/activeBrokerSession';
+
 // Helpers that clean a market name and a timeframe into their standard form.
 import { normalizeSymbol, normalizeTimeframeStrict } from '../../core/candles';
 
@@ -82,6 +83,7 @@ export const createSubscriptionKey = (symbol: string, tf: string): string => {
   // Turn the timeframe into its standard form (for example M1 or H1).
   // A timeframe that the app does not know gives null.
   const normalizedTimeframe = normalizeTimeframeStrict(tf);
+
   // Join the cleaned symbol and the cleaned timeframe with two colons between
   // them. An unknown timeframe becomes empty text, so the key keeps its layout.
   return `${normalizeSymbol(symbol)}::${normalizedTimeframe ?? ''}`;

@@ -3,6 +3,7 @@ import test from 'node:test';
 import { beginAuthSubmission, beginAuthBrokerSelection, cancelAuthBrokerSelection, completeAuthenticatedFlow, completeAuthenticatedLogin, dismissAuthFlow, getAuthFlowState, isAuthAttemptCurrent, openAuthFlow, setAuthProgress, showAuthForm, retainAuthEntryHandoff } from './authFlowState';
 import { setPublicBrokerContext } from '../../state/publicBrokerContext';
 import { publicBrokerFixture } from '../../testFixtures/publicBroker';
+
 test.beforeEach(() => { setPublicBrokerContext(publicBrokerFixture()); dismissAuthFlow(); });
 test.afterEach(() => { dismissAuthFlow(); setPublicBrokerContext(null); });
 
@@ -28,6 +29,7 @@ test('Buy/Sell and demo entry still wait for hydration; quick Login cannot consu
     assert.equal(getAuthFlowState().screen, 'hydrating');
     assert.equal(completeAuthenticatedFlow(submission.state.attempt, true, false)?.symbol, 'EURUSD.pro');
   }
+
   dismissAuthFlow(); openAuthFlow(undefined, 'demo');
   const demo = beginAuthSubmission()!; setAuthProgress(demo.state.attempt, 'hydrating');
   assert.equal(completeAuthenticatedLogin(demo.state.attempt), false);
@@ -79,6 +81,7 @@ test('picker cancellation restores the form and dismissal prevents a late select
   cancelAuthBrokerSelection();
   assert.equal(getAuthFlowState().screen, 'guest');
 });
+
 test('repeated taps preserve the first draft and duplicate submissions are blocked', () => {
   openAuthFlow({ kind: 'market-order', symbol: 'EURUSD.pro', side: 'buy', volume: .02 });
   openAuthFlow({ kind: 'market-order', symbol: 'OTHER', side: 'sell', volume: 1 });
@@ -90,14 +93,17 @@ test('repeated taps preserve the first draft and duplicate submissions are block
   assert.equal(draft?.symbol, 'EURUSD.pro'); assert.equal(draft?.volume, .02);
   assert.equal(completeAuthenticatedFlow(submission.state.attempt, true, false), null);
 });
+
 test('plain Login, generic New Order, close/modify/bulk and investor sessions produce no draft', () => {
   for (const intent of [undefined, { kind: 'order-ticket' }, { kind: 'position-action', symbol: 'EURUSD', side: 'buy' }, { kind: 'bulk-action', symbol: 'EURUSD', side: 'buy' }] as const) {
     dismissAuthFlow(); openAuthFlow(intent, 'login'); const submission = beginAuthSubmission()!;
     setAuthProgress(submission.state.attempt, 'hydrating'); assert.equal(completeAuthenticatedFlow(submission.state.attempt, true, false), null);
   }
+
   dismissAuthFlow(); openAuthFlow({ kind: 'market-order', symbol: 'EURUSD', side: 'sell' }, 'login'); const submission = beginAuthSubmission()!;
   setAuthProgress(submission.state.attempt, 'hydrating'); assert.equal(completeAuthenticatedFlow(submission.state.attempt, true, true), null);
 });
+
 test('Back/dismissal and broker switching invalidate results and clear intents', () => {
   openAuthFlow({ kind: 'market-order', symbol: 'EURUSD', side: 'buy' }, 'login');
   const submission = beginAuthSubmission()!; dismissAuthFlow();

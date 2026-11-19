@@ -46,11 +46,13 @@ test('retained chart clocks stop while hidden and resume once without losing ove
     schedulePriceScaleHealthCheck: () => {},
     scheduleOverlayVisibleCandleScaleRecovery: () => {},
   };
+
   const functions = [
     ['stopOverlayResync', ''], ['startOverlayResync', ''],
     ['stopCandleCountdownTicker', ''], ['scheduleNextCandleCountdownTick', ''],
     ['syncChartRuntimeTimers', ''], ['setChartRuntimeActive', 'active'],
   ].map(([name, args]) => `function ${name}(${args}) {${extractFunctionBody(source, name)}}`).join('\n');
+
   const runtime = runInNewContext(`${functions}; ({setChartRuntimeActive, syncChartRuntimeTimers, scheduleNextCandleCountdownTick})`, context);
 
   runtime.scheduleNextCandleCountdownTick();
@@ -88,12 +90,14 @@ test('setData full reload clears and recreates overlay price lines and markers',
     /Do not drop the live marker handle here: setData preserves the/,
     'full data reload must keep the live marker primitive attached to the series',
   );
+
   assertSourceContains(body, /applyOverlayPayload\(_overlayPayload\)/, 'full data reload must recreate overlays');
   assertSourceContains(
     extractFunctionBody(source, 'applyOverlayPayload'),
     /clearOverlayMarkers\(\)/,
     'overlay recreation must clear stale marker refs before creating new ones',
   );
+
   assertSourceContains(
     extractFunctionBody(source, 'clearOverlayMarkers'),
     /_overlayMarkers = null/,
@@ -142,21 +146,25 @@ test('market price lines extend over the right price scale without filled badges
     /axisLeft = Math\.round\(\(metrics\.leftAxisWidth \|\| 0\) \+ \(metrics\.paneWidth \|\| 0\)\)/,
     'bid/ask extension must start exactly where the main plot hands off to the right price scale',
   );
+
   assertSourceContains(
     extensionBody,
     /extension\.style\.width = Math\.min\(axisWidth, Math\.max\(0, chartWidth - axisLeft\)\) \+ 'px'/,
     'live price extension must cover only the right price-scale width',
   );
+
   assertSourceContains(
     extensionBody,
     /extension\.style\.height = MARKET_PRICE_SCALE_EXTENSION_HEIGHT \+ 'px'/,
     'live price extension must be a thin line, not a filled price badge',
   );
+
   assertSourceContains(
     extensionsBody,
     /renderMarketPriceScaleExtension\(layer, lastLivePrice, marketLiveColor\)/,
     'the live price line must be extended over the right price scale',
   );
+
   assertSourceContains(
     refreshMarketBody,
     /renderMarketPriceScaleExtensions\(layer\)/,
@@ -185,16 +193,19 @@ test('overlay injection before series exists self-heals through init, native res
     /applyOverlayPayload\(_overlayPayload\)/,
     'chart init must apply cached overlay payload once series exists',
   );
+
   assertSourceContains(
     source,
     /const resyncInterval = setInterval\(\(\) => \{[\s\S]*setChartOverlays\([\s\S]*\$\{JSON\.stringify\(payload\)\},[\s\S]*\$\{JSON\.stringify\(chartDataContextSig\)\}[\s\S]*\}, 5000\)/,
     'native side must periodically re-push overlays on the geometry path',
   );
+
   assertSourceContains(
     source,
     /empty payload[\s\S]*stale price lines, markers, and trade history/,
     'native resync must include empty payload clears',
   );
+
   assertSourceContains(
     extractFunctionBody(source, 'startOverlayResync'),
     /_positionLinesArr\.length !== countOverlayNativePriceLines\(_overlayPayload\.priceLines\)[\s\S]*applyOverlayPayload\(_overlayPayload\)/,
@@ -216,6 +227,7 @@ test('dragging SL/TP line suppresses overlay recreation until drag finishes', ()
     /if \(activeTradeLineDrag\)[\s\S]*scheduleTradeLineDragDomRefresh\(\)[\s\S]*return/,
     'overlay updates must not recreate lines while trade-line drag is active',
   );
+
   assertSourceContains(
     extractFunctionBody(source, 'updatePositionLines'),
     /if \(activeTradeLineDrag\)[\s\S]*return/,

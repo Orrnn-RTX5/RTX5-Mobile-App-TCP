@@ -18,8 +18,10 @@ export function useMarketTradeReceipts() {
         controller.clear();
       }
     });
+
     return () => { unsubscribe(); controller.clear(); };
   }, [controller]);
+
   const createTradeReceipt = useCallback((
     trade: { side: TradeSide; symbol: string; volume: number },
     namespace: string,
@@ -28,5 +30,6 @@ export function useMarketTradeReceipts() {
     { ...trade, queueId: nextMarketReceiptId++, status: 'pending' },
     () => isMarketOrderFeedbackCurrent(namespace),
   ), [controller]);
+
   return { controller, createTradeReceipt };
 }

@@ -12,12 +12,14 @@ const readModuleSource = (relativePath: string): string => {
   if (existsSync(filePath)) {
     return readFileSync(filePath, 'utf8');
   }
+
   if (existsSync(folderPath) && statSync(folderPath).isDirectory()) {
     return readdirSync(folderPath)
       .filter((entry) => entry.endsWith('.ts'))
       .map((entry) => readFileSync(join(folderPath, entry), 'utf8'))
       .join('\n');
   }
+
   throw new Error(`module source not found: ${relativePath}`);
 };
 
@@ -74,6 +76,7 @@ test('verified feed session high low metrics never become candle wick extremes',
     },
     time: secondsUtc(2026, 4, 15, 10, 28, 13),
   };
+
   const normalized = normalizeQuoteTickPayload(feedPayload);
   assert.equal(normalized.ok, true);
   if (!normalized.ok) return;
@@ -99,6 +102,7 @@ test('verified feed session high low metrics never become candle wick extremes',
     { price: normalized.update.bid, time: normalized.update.timestamp },
     'M1',
   );
+
   const active = materializeCandleMap(map)[0];
 
   assert.equal(result.ignored, false);
@@ -115,6 +119,7 @@ test('backend live candle snapshot creates the chart incremental update', () => 
     makeTrustedHistoryCandle(secondsUtc(2024, 3, 22, 10, 1, 0), { close: 2299.8 }),
     makeTrustedHistoryCandle(secondsUtc(2024, 3, 22, 10, 2, 0), { close: 2300.0 }),
   ];
+
   const map = createCandleMap(history);
   const result = applyLiveCandleToCandleMap(
     map,
@@ -131,6 +136,7 @@ test('backend live candle snapshot creates the chart incremental update', () => 
     'M1',
     { historyCutoffTime: history[history.length - 1].time },
   );
+
   const visible = materializeCandleMap(map);
   const previousSnapshot = buildChartSeriesSnapshot(history);
   const nextSnapshot = buildChartSeriesSnapshot(visible);
@@ -145,6 +151,7 @@ test('backend live candle snapshot creates the chart incremental update', () => 
     close: 2300.1,
     volume: 12,
   });
+
   assert.equal(getChartSeriesUpdateMode(previousSnapshot, nextSnapshot), 'incremental');
 });
 
@@ -181,6 +188,7 @@ test('backend live data can materialize a keyed candle stream even when REST his
     },
     'M1',
   );
+
   const liveCandles = materializeCandleMap(map);
 
   assert.equal(result.ignored, false);
@@ -226,6 +234,7 @@ test('legacy API websocket cannot own executable quote or candle updates', () =>
     socketSource,
     /normalized === 'prices' \|\| normalized\.startsWith\('quotes\.'\)[\s\S]*Quote channels are disabled; executable quotes use \/ws\/feed only/,
   );
+
   assert.match(socketSource, /if \(channel\.startsWith\('account\.'\)\) \{[\s\S]*store\.setAccount\(data\)/);
 });
 

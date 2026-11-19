@@ -38,6 +38,7 @@ export const PRESETS = [
 
 // English weekday and month names, used when the phone cannot format dates in its own language.
 export const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
 export const MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
@@ -61,6 +62,7 @@ export function getDaysInMonth(year: number, month: number) {
  */
 export function getFirstDayOfMonth(year: number, month: number) {
   const day = new Date(year, month, 1).getDay();
+
   // JavaScript counts Sunday as 0, so move Sunday to the end of the week.
   return day === 0 ? 6 : day - 1; // Monday-first
 }
@@ -70,13 +72,16 @@ export function getFirstDayOfMonth(year: number, month: number) {
  */
 export function getWeekDates(date: Date): [Date, Date] {
   const day = date.getDay();
+
   // How many days to go back to reach Monday (a Sunday goes back 6 days).
   const mondayOffset = day === 0 ? -6 : 1 - day;
   const monday = new Date(date);
   monday.setDate(date.getDate() + mondayOffset);
+
   // Sunday is Monday plus 6 days.
   const sunday = new Date(monday);
   sunday.setDate(monday.getDate() + 6);
+
   return [monday, sunday];
 }
 
@@ -93,14 +98,17 @@ export function toDateKey(year: number, month: number, day: number): string {
 /** Parses a calendar key as local time instead of UTC midnight. */
 export function fromDateKey(value: string): Date | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+
   // Not in "YYYY-MM-DD" form.
   if (!match) return null;
 
   const year = Number(match[1]);
   const month = Number(match[2]) - 1;
   const day = Number(match[3]);
+
   // Build the date in local time (a plain text date would be read as UTC and could shift the day).
   const date = new Date(year, month, day);
+
   // If JavaScript had to roll the date over (for example 31 February became 3 March), the parts no
   // longer match, so the text was not a real day.
   return date.getFullYear() === year && date.getMonth() === month && date.getDate() === day
@@ -146,8 +154,10 @@ export function formatMonthYear(year: number, month: number, locale: string): st
 export function getWeekdayLabels(locale: string): string[] {
   try {
     const formatter = new Intl.DateTimeFormat(locale, { weekday: 'short' });
+
     // 2 August 2021 was a Monday; starting there and adding 0 to 6 days gives Monday to Sunday.
     const monday = new Date(2021, 7, 2);
+
     return DAYS.map((_, offset) => {
       const day = new Date(monday);
       day.setDate(monday.getDate() + offset);

@@ -39,36 +39,52 @@ export type OrderLatencyPhase =
 export type OrderLatencySample = {
   /** Monotonically increasing; assigned by the buffer. */
   sequence: number;
+
   /** Wall clock (Date.now()); becomes the journal row datetime. */
   recordedAtEpochMs: number;
+
   // Lifecycle phase name (e.g. `'placement_terminal'`).
   phase: OrderLatencyPhase;
+
   // Transport over which the order command completed (`'websocket'` or `'rest'`).
   transport: 'websocket' | 'rest';
+
   /** Last 8 characters of clientOrderId, or "unknown". */
   traceId: string;
+
   /** The same id sent to the server as client_order_id. */
   clientOrderId?: string;
+
   /** Journal session scope captured when the order was placed. */
   sessionScope?: string;
+
   // Instrument symbol (e.g. `'EURUSD'`, `'XAUUSD'`).
   symbol?: string;
+
   // Order direction (`'buy'` or `'sell'`).
   side?: 'buy' | 'sell';
+
   // Order volume in lots.
   volume?: number;
+
   // Final terminal status of the order attempt.
   terminalStatus?: OrderTerminalStatus;
+
   // Normalized backend error code when rejected or failed.
   errorCode?: string;
+
   // Human-readable error message when rejected or failed.
   errorMessage?: string;
+
   /** Backend-measured execution duration in milliseconds (`0x39.execMicros / 1000` or server header/body), when available. */
   backendLatencyMs?: number;
+
   /** Tap-to-result duration from a MONOTONIC clock. */
   totalMs?: number;
+
   // Optional realtime terminal WebSocket round-trip duration in milliseconds.
   terminalRttMs?: number;
+
   // Optional HTTP REST round-trip duration in milliseconds.
   restRttMs?: number;
 };
@@ -84,6 +100,7 @@ export function resolveOrderSampleLatencyMs(
   ) {
     return sample.backendLatencyMs;
   }
+
   return typeof sample.totalMs === 'number' && Number.isFinite(sample.totalMs)
     ? sample.totalMs
     : undefined;
@@ -99,8 +116,10 @@ export const ORDER_LATENCY_BUFFER_LIMIT = 200;
 
 // In-memory ring buffer array (oldest first, newest last).
 let samples: OrderLatencySample[] = [];
+
 // Monotonically increasing sample sequence counter.
 let sequence = 0;
+
 // Registered listener callbacks notified on new samples.
 const listeners = new Set<(sample: OrderLatencySample) => void>();
 
@@ -117,6 +136,7 @@ export function traceIdFor(clientOrderId: string | undefined): string {
 export function recordOrderLatencySample(input: OrderLatencySampleInput): OrderLatencySample {
   // Assign the next monotonic sequence number.
   sequence += 1;
+
   // Build the normalized sample record.
   const sample: OrderLatencySample = {
     ...input,
@@ -124,11 +144,13 @@ export function recordOrderLatencySample(input: OrderLatencySampleInput): OrderL
     recordedAtEpochMs: input.recordedAtEpochMs ?? Date.now(),
     traceId: traceIdFor(input.clientOrderId),
   };
+
   // Append to the buffer and trim oldest entries if over `ORDER_LATENCY_BUFFER_LIMIT`.
   samples.push(sample);
   if (samples.length > ORDER_LATENCY_BUFFER_LIMIT) {
     samples = samples.slice(samples.length - ORDER_LATENCY_BUFFER_LIMIT);
   }
+
   // Notify subscribers asynchronously on the next macrotask turn.
   if (listeners.size > 0) {
     setTimeout(() => {
@@ -141,6 +163,7 @@ export function recordOrderLatencySample(input: OrderLatencySampleInput): OrderL
       }
     }, 0);
   }
+
   return sample;
 }
 
@@ -152,6 +175,7 @@ export function getOrderLatencySamples(): OrderLatencySample[] {
 // Subscribes `listener` to newly recorded latency samples and returns an unsubscribe function.
 export function subscribeOrderLatencySamples(listener: (sample: OrderLatencySample) => void): () => void {
   listeners.add(listener);
+
   return () => {
     listeners.delete(listener);
   };

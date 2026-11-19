@@ -21,8 +21,10 @@
 
 // Import the canonical `Candle` type.
 import type { Candle } from '../core/candleTypes';
+
 // Import the single-candle geometric validator.
 import { validateCandle } from '../core/candleValidator';
+
 // Import the deduplicating chronological sort helper.
 import { sortAndDedupeCandles } from '../series/candleSeriesMerger';
 
@@ -52,8 +54,10 @@ export type ChartLinePoint = {
 export type SanitizeCandlesForChartOptions = {
   // Optional timeframe code (e.g., `'M1'`, `'D1'`).
   timeframe?: string;
+
   // UI: When true, removes trailing synthetic flat live bars and frozen closed-market REST suffixes.
   pruneSyntheticFlatLiveTail?: boolean;
+
   // UI: Exclusive Unix-seconds timestamp of the last market session close used to clamp post-close bars.
   closedMarketSessionClose?: number | null;
 };
@@ -82,6 +86,7 @@ const isSyntheticFlatLiveTailCandle = (
 
   // Treat flat live bars with at most 1 tick of volume at the exact prior close price as synthetic heartbeat tails.
   const volume = Number.isFinite(candle.volume) ? candle.volume : 0;
+
   return (
     volume <= 1 &&
     isFlatCandle(candle) &&
@@ -92,6 +97,7 @@ const isSyntheticFlatLiveTailCandle = (
 // Walks backward from the end of `candles` to find the start index of a contiguous trailing run of identical flat bars.
 const getRepeatedFlatTailStartIndex = <TCandle extends Candle>(candles: readonly TCandle[]): number => {
   const terminalCandle = candles[candles.length - 1];
+
   // If the series is empty or the final bar is not flat, the trailing flat run has length 0 (starts at `candles.length`).
   if (!terminalCandle || !isFlatCandle(terminalCandle)) {
     return candles.length;
@@ -110,6 +116,7 @@ const getRepeatedFlatTailStartIndex = <TCandle extends Candle>(candles: readonly
     ) {
       break;
     }
+
     repeatedFlatTailStart = index;
   }
 
@@ -136,6 +143,7 @@ const pruneSyntheticFlatLiveTail = <TCandle extends Candle>(
     : candles.length;
 
   const repeatedFlatTailLength = candles.length - repeatedFlatTailStart;
+
   // Only slice off the repeated flat suffix if there is at least one genuine predecessor bar (`repeatedFlatTailStart > 0`) and at least 3 flat bars.
   const withoutRepeatedFlatTail =
     allowRepeatedHistoryFallback && repeatedFlatTailStart > 0 && repeatedFlatTailLength >= 3
@@ -151,6 +159,7 @@ const pruneSyntheticFlatLiveTail = <TCandle extends Candle>(
     if (!isSyntheticFlatLiveTailCandle(candle, previous)) {
       break;
     }
+
     firstSyntheticTailIndex = index;
   }
 
@@ -173,11 +182,13 @@ const clampCandlesToClosedMarketSession = <TCandle extends Candle>(
   // Session close is an exclusive backend timestamp. Comparing candle starts
   // directly avoids assuming UTC-midnight D1/W1/MN alignment for every broker.
   const firstPostCloseIndex = candles.findIndex((candle) => candle.time >= sessionClose);
+
   // A close timestamp older than the whole visible series is stale for this
   // payload. Fail open instead of blanking the chart on a bad status response.
   if (firstPostCloseIndex === 0) {
     return { candles, usedAuthoritativeBoundary: false };
   }
+
   return {
     candles: firstPostCloseIndex < 0 ? candles : candles.slice(0, firstPostCloseIndex),
     usedAuthoritativeBoundary: candles.length > 0,
@@ -191,16 +202,19 @@ export const sanitizeCandlesForChart = (
 ): Candle[] => {
   // Sort chronologically, deduplicate by timestamp, and keep only geometrically valid candles.
   const normalized = sortAndDedupeCandles(candles).filter(validateCandle);
+
   // Clamp any bars at or after `options.closedMarketSessionClose`.
   const sessionClamp = clampCandlesToClosedMarketSession(
     normalized,
     options.timeframe,
     options.closedMarketSessionClose,
   );
+
   // Optionally prune synthetic flat live tails (and repeated flat history suffixes when no authoritative session boundary was applied).
   return options.pruneSyntheticFlatLiveTail
     ? pruneSyntheticFlatLiveTail(
         sessionClamp.candles,
+
         // Repeated flat history is only a conservative missing-boundary repair.
         // A real session boundary is stronger evidence and must preserve valid
         // in-session flat bars (common on illiquid stocks/commodities).

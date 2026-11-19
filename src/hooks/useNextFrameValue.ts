@@ -17,6 +17,7 @@
 
 // Bring in `useEffect` (to schedule the next-frame update) and `useState` (to hold the 1-frame-delayed value).
 import { useEffect, useState } from 'react';
+
 // Helper that runs a callback after the next visual frame, with a safety timeout if a native frame is dropped.
 import { scheduleAfterVisualFrame } from '../utils/afterVisualFrame';
 
@@ -44,6 +45,7 @@ export function useNextFrameValue<T>(value: T): T {
     if (typeof globalThis.requestAnimationFrame !== 'function') {
       // Copy `value` straight into `deferred` without waiting for a frame.
       setDeferred(value);
+
       // Exit early since no async frame was scheduled.
       return;
     }
@@ -54,6 +56,7 @@ export function useNextFrameValue<T>(value: T): T {
     // Schedule `setDeferred(value)` to run after the next visual frame (or its ~100 ms fallback timer),
     // and return the cancel function so React cleans it up if `value` changes again or the screen unmounts.
     return scheduleAfterVisualFrame(() => setDeferred(value));
+
   // Watch both `deferred` and `value` so rapid back-and-forth changes cancel stale pending updates.
   }, [deferred, value]);
 

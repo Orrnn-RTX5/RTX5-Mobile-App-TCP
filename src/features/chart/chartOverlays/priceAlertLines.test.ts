@@ -36,6 +36,7 @@ test('chart alert lines label above, below and cross separately', () => {
     [alert(1, 'above'), alert(2, 'below'), alert(3, 'cross')],
     'EURUSD',
   );
+
   assert.deepEqual(lines.map((line) => line.title), ['ALERT ABOVE', 'ALERT BELOW', 'ALERT CROSS']);
   assert.equal(new Set(lines.map((line) => line.color)).size, 3);
 });
@@ -47,6 +48,7 @@ test('alert rows show a Cross label instead of treating cross as Below', () => {
     resolve(process.cwd(), 'src/features/chart/PriceAlertsScreen/AlertRow.tsx'),
     'utf8',
   );
+
   assert.match(source, /isCross = alert\.condition === 'cross'/);
   assert.match(source, /'↕ Cross'/);
 });

@@ -25,6 +25,7 @@ const controlledPromise = <T>(): ControlledPromise<T> => {
     resolve = nextResolve;
     reject = nextReject;
   });
+
   return Object.freeze({ promise, resolve, reject });
 };
 
@@ -36,6 +37,7 @@ const waitUntil = async (
     if (predicate()) return;
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
   }
+
   assert.fail(message);
 };
 
@@ -79,6 +81,7 @@ test('same-ticket jobs serialize and retain only the latest queued intent', asyn
     controlledPromise<void>(),
     controlledPromise<void>(),
   ];
+
   const modifyCalls: ModifyPositionCoordinatorInput[] = [];
   const events: string[] = [];
 
@@ -87,6 +90,7 @@ test('same-ticket jobs serialize and retain only the latest queued intent', asyn
       const gate = modifyGates[modifyCalls.length];
       modifyCalls.push(job);
       events.push(`modify:${job.request.price_sl}`);
+
       return gate.promise;
     },
     readPositions: async (job) => {
@@ -125,6 +129,7 @@ test('same-ticket jobs serialize and retain only the latest queued intent', asyn
     'modify:1.083',
     'read:1.083',
   ]);
+
   assert.equal(core.getTicketState(101).mutationEpoch, 2);
   assert.equal(core.getTicketState(101).phase, 'saved');
   assert.equal(core.getTicketState(101).queuedLatestIntent, undefined);
@@ -135,6 +140,7 @@ test('different tickets may execute concurrently', async () => {
     [201, controlledPromise<void>()],
     [202, controlledPromise<void>()],
   ]);
+
   let activeModifications = 0;
   let maximumActiveModifications = 0;
   const started: number[] = [];
@@ -147,6 +153,7 @@ test('different tickets may execute concurrently', async () => {
         maximumActiveModifications,
         activeModifications,
       );
+
       await gates.get(job.ticket)?.promise;
       activeModifications -= 1;
     },
@@ -160,6 +167,7 @@ test('different tickets may execute concurrently', async () => {
     () => started.length === 2,
     'different-ticket mutations did not start concurrently',
   );
+
   assert.equal(maximumActiveModifications, 2);
 
   gates.get(202)?.resolve(undefined);
@@ -191,6 +199,7 @@ test('out-of-order different-ticket GETs commit only their exact targets', async
         ledger.delete(job.ticket);
         return;
       }
+
       ledger.set(job.ticket, request(
         Number(position.price_sl),
         Number(position.price_tp),
@@ -208,6 +217,7 @@ test('out-of-order different-ticket GETs commit only their exact targets', async
     { ticket: 301, price_sl: 1.01, price_tp: 1.11 },
     matchingSnapshot(secondJob),
   ]);
+
   assert.equal((await second).status, 'saved');
   assert.deepEqual(ledger.get(302), secondJob.request);
 
@@ -217,6 +227,7 @@ test('out-of-order different-ticket GETs commit only their exact targets', async
     matchingSnapshot(firstJob),
     { ticket: 302, price_sl: 1.02, price_tp: 1.12 },
   ]);
+
   assert.equal((await first).status, 'saved');
   assert.deepEqual(ledger.get(301), firstJob.request);
   assert.deepEqual(ledger.get(302), secondJob.request);
@@ -242,6 +253,7 @@ test('exact-target absence removes only that ticket', async () => {
         ledger.delete(job.ticket);
         return;
       }
+
       ledger.set(job.ticket, request(
         Number(position.price_sl),
         Number(position.price_tp),
@@ -343,6 +355,7 @@ test('only acknowledged or ambiguous PUT outcomes reconcile', async () => {
       modify: scenario.modify,
       readPositions: async () => {
         reads += 1;
+
         return [{
           ticket: job.ticket,
           price_sl: scenario.matching ? job.request.price_sl : 1.075,
@@ -441,6 +454,7 @@ test('a socket-epoch-stale hint GET cannot commit and is replaced by a current G
       reads += 1;
       if (reads === 1) return [matchingSnapshot(currentJob)];
       if (reads === 2) return staleRead.promise;
+
       return currentRead.promise;
     },
     commitPosition: (position) => {
@@ -460,6 +474,7 @@ test('a socket-epoch-stale hint GET cannot commit and is replaced by a current G
     price_sl: 1.01,
     price_tp: 1.2,
   }]);
+
   await waitUntil(() => reads === 3, 'current socket-epoch GET did not replace stale GET');
   assert.equal(commits.length, 0, 'stale GET must be side-effect free');
 
@@ -469,6 +484,7 @@ test('a socket-epoch-stale hint GET cannot commit and is replaced by a current G
     () => core.getTicketState(job.ticket).phase === 'saved',
     'current hint reconciliation did not settle',
   );
+
   const state = core.getTicketState(job.ticket);
   assert.equal(state.socketSubscriptionEpoch, 1);
   assert.equal(state.refreshSequence, 3);
@@ -493,6 +509,7 @@ test('websocket hints queued before mandatory reconciliation are consumed by its
     () => core.getTicketState(job.ticket).mutationInFlight,
     'mutation did not start',
   );
+
   core.notifyPositionsHint([job.ticket], job.accountLogin);
   core.notifyPositionsHint([job.ticket], job.accountLogin);
   modifyGate.resolve(undefined);
@@ -546,6 +563,7 @@ test('a websocket hint during mandatory reconciliation refreshes in the backgrou
     undefined,
     'background freshness must not retain the active mutation attempt',
   );
+
   hintedRead.resolve([matchingSnapshot(job)]);
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
   assert.equal(reads, 2, 'multiple websocket hints must coalesce to one extra GET');
@@ -579,6 +597,7 @@ test('session reset invalidates active work and resolves queued work without rec
     () => core.getTicketState(firstInput.ticket).mutationInFlight,
     'active mutation did not enter pending state',
   );
+
   const queued = core.submit(queuedInput);
 
   currentSession = false;
@@ -589,6 +608,7 @@ test('session reset invalidates active work and resolves queued work without rec
     'session_changed',
     'session reset must settle active callers before their transport returns',
   );
+
   assert.equal(core.getTicketState(firstInput.ticket).phase, 'idle');
 
   modifyGate.resolve(undefined);
@@ -627,6 +647,7 @@ test('unsubscribing every view does not cancel an already-started ticket job', a
   const unsubscribe = core.subscribe(job.ticket, () => {
     notifications += 1;
   });
+
   const resultPromise = core.submit(job);
   await waitUntil(() => modifyCalls === 1, 'mutation did not start');
   unsubscribe();
@@ -652,6 +673,7 @@ test('an explicit empty hint ticket list never fans out to retained entries', as
     },
     commitPosition: () => {},
   });
+
   assert.equal((await core.submit(job)).status, 'saved');
 
   core.notifyPositionsHint([], job.accountLogin);
@@ -674,6 +696,7 @@ test('socket resubscription does not fan out GETs for settled saved entries', as
     },
     commitPosition: () => {},
   });
+
   assert.equal((await core.submit(job)).status, 'saved');
 
   core.notifySocketSubscription();
@@ -754,10 +777,12 @@ test('idle websocket hint bursts are bounded to one trailing refresh', async () 
       reads += 1;
       if (reads === 1) return [matchingSnapshot(currentJob)];
       if (reads === 2) return firstIdleRead.promise;
+
       return trailingIdleRead.promise;
     },
     commitPosition: () => {},
   });
+
   assert.equal((await core.submit(job)).status, 'saved');
 
   core.notifyPositionsHint([job.ticket], job.accountLogin);
@@ -765,11 +790,13 @@ test('idle websocket hint bursts are bounded to one trailing refresh', async () 
   for (let index = 0; index < 5; index += 1) {
     core.notifyPositionsHint([job.ticket], job.accountLogin);
   }
+
   firstIdleRead.resolve([matchingSnapshot(job)]);
   await waitUntil(() => reads === 3, 'single trailing idle refresh did not start');
   for (let index = 0; index < 5; index += 1) {
     core.notifyPositionsHint([job.ticket], job.accountLogin);
   }
+
   trailingIdleRead.resolve([matchingSnapshot(job)]);
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
   assert.equal(reads, 3);
@@ -790,12 +817,14 @@ test('socket resubscription during a trailing idle GET forces one eligible repla
       if (reads === 1) return [matchingSnapshot(currentJob)];
       if (reads === 2) return firstIdleRead.promise;
       if (reads === 3) return staleTrailingRead.promise;
+
       return replacementRead.promise;
     },
     commitPosition: () => {
       commits += 1;
     },
   });
+
   assert.equal((await core.submit(job)).status, 'saved');
 
   core.notifyPositionsHint([job.ticket], job.accountLogin);

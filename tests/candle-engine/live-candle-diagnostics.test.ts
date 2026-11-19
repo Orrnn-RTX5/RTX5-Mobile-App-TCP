@@ -8,6 +8,7 @@ const readCanonicalLiveStreamSource = (): string => {
     resolve(process.cwd(), 'src/domain/candles/stream/liveCandleStream'),
     resolve(process.cwd(), 'rtx5-app/src/domain/candles/stream/liveCandleStream'),
   ];
+
   for (const folder of folderCandidates) {
     if (existsSync(folder) && statSync(folder).isDirectory()) {
       return readdirSync(folder)
@@ -16,12 +17,15 @@ const readCanonicalLiveStreamSource = (): string => {
         .join('\n');
     }
   }
+
   const candidates = [
     resolve(process.cwd(), 'src/domain/candles/stream/liveCandleStream.ts'),
     resolve(process.cwd(), 'rtx5-app/src/domain/candles/stream/liveCandleStream.ts'),
   ];
+
   const filePath = candidates.find((candidate) => existsSync(candidate));
   assert.ok(filePath, 'stream/liveCandleStream not found from the test working directory');
+
   return readFileSync(filePath, 'utf8');
 };
 
@@ -32,8 +36,10 @@ const readRepoSource = (relativePath: string): string => {
     resolve(process.cwd(), relativePath),
     resolve(process.cwd(), 'rtx5-app', relativePath),
   ];
+
   const filePath = candidates.find((candidate) => existsSync(candidate));
   assert.ok(filePath, `${relativePath} was not found from the test working directory`);
+
   return readFileSync(filePath, 'utf8');
 };
 
@@ -51,6 +57,7 @@ test('canonical live stream exposes safe REST history prefetch for fast timefram
   assert.match(source, /const shouldLoadIntoActiveEntry = Boolean\([\s\S]*requestedLimit > entry\.renderHistoryLimit[\s\S]*requestedLimit === entry\.renderHistoryLimit[\s\S]*!this\.isHistoryRequestActive\(entry\)[\s\S]*entry\.renderHistoryLimit = requestedLimit/);
   assert.match(source, /entry\.historyCandles\.length >= requestedLimit[\s\S]*this\.commit\(entry\)/);
   assert.match(source, /pendingPrefetch && pendingPrefetch\.limit >= requestedLimit[\s\S]*return pendingPrefetch\.promise/);
+
   // In-flight prefetches are deduplicated at the fetch layer, and the fresh
   // load path chains onto a pending prefetch (issuing a real load only if it
   // yields nothing) instead of treating it as an active request — a failed
@@ -59,6 +66,7 @@ test('canonical live stream exposes safe REST history prefetch for fast timefram
   assert.match(source, /existing && existing\.limit >= requestedLimit[\s\S]*return existing\.promise/);
   assert.doesNotMatch(source, /this\.historyPrefetches\.has\(entry\.key\)/);
   assert.match(source, /const pendingPrefetchRecord = this\.historyPrefetches\.get\(entry\.key\)/);
+
   // Rejected and never-settling warm-ups share one bounded join. A transport
   // hang must relinquish the key so future revisits cannot keep joining the
   // same dead promise until the app is restarted.
@@ -67,11 +75,14 @@ test('canonical live stream exposes safe REST history prefetch for fast timefram
     source,
     /result === 'timed_out'[\s\S]*this\.historyPrefetches\.get\(entry\.key\) === pendingPrefetchRecord[\s\S]*this\.historyPrefetches\.delete\(entry\.key\)/,
   );
+
   assert.match(
     source,
     /waitForHistoryPrefetchSettlement\(pendingPrefetchRecord\.promise\)[\s\S]*\.then\(settlePendingPrefetch\)/,
   );
+
   assert.match(source, /live\.historyCandles\.length > 0[\s\S]*const fallbackLoadLimit = Math\.min\([\s\S]*live\.renderHistoryLimit[\s\S]*runLoadHistory\(this, live, fallbackLoadLimit\)/);
+
   // A warm revisit is cache-seeded, so the chained prefetch always takes the
   // "already has history" branch and issues no load of its own. Nothing else
   // would recompute `loading`, so that branch must settle it explicitly or the
@@ -81,6 +92,7 @@ test('canonical live stream exposes safe REST history prefetch for fast timefram
     source,
     /private settleIdleLoading\(entry: StreamEntry\): void \{[\s\S]*entry\.loading = entry\.historyLoading \|\| entry\.historyPageLoading;[\s\S]*this\.notify\(entry\)/,
   );
+
   assert.match(source, /candleMemoryCache\.set\(normalizedSymbol, normalizedTimeframe, candles\)/);
   assert.match(source, /syncMergedCandleCache\(normalizedSymbol, normalizedTimeframe, history\.closedCandles, \{[\s\S]*provenance: history\.provenance/);
 });
@@ -127,6 +139,7 @@ test('canonical live stream buffers and replays live data around REST history', 
   assert.match(source, /entry\.bufferedEvents = \[\]/);
   assert.match(source, /entry\.bufferedEvents\.push\(event\)/);
   assert.match(source, /sort\(\(left, right\) => getEventTime\(left\) - getEventTime\(right\) \|\| left\.order - right\.order\)/);
+
   // Accept either `this.applyLiveEvents` (in-class call) or `manager.applyLiveEvents`
   // (the extracted historyFetching helper post 500-line refactor).
   assert.match(source, /(?:this|manager)\.applyLiveEvents\(live, replayEvents\)/);
@@ -153,6 +166,7 @@ test('live candle hook keeps quote socket demand active for fast forming candles
   const hookSource = readRepoSource('src/domain/candles/hooks/useLiveCandles.ts');
 
   assert.match(hookSource, /import \{ quotesWsService \} from '\.\.\/\.\.\/\.\.\/api\/ws\/quotesSocket'/);
+
   // Contract v3: live candles come from /ws/feed subscribe_candles on the
   // quote socket; the /ws/v2 candle service is no longer used by the hook.
   assert.doesNotMatch(hookSource, /candlesWsService/);
@@ -188,6 +202,7 @@ test('data analyzer is opt-in and avoids engine-only REST history probes', () =>
     /const isDataAnalyzerEnabled = \(\) =>\s*typeof __DEV__ !== 'undefined' &&\s*__DEV__ &&/,
     'the analyzer must be dev-build only, never production',
   );
+
   assert.doesNotMatch(analyzerSource, /console\.(?:warn|error)\(/);
   assert.match(analyzerSource, /CANDLE_HISTORY_TIMEFRAMES/);
   assert.doesNotMatch(analyzerSource, /SUPPORTED_TIMEFRAMES/);
@@ -200,6 +215,7 @@ test('canonical live stream commits one fresh history plus backend live candle s
     source,
     /materializeLiveCandleMap\(entry\.liveCandleMap, entry\.historyLastTime,\s*\{\s*preserveProvenance: true,\s*\}\)/,
   );
+
   assert.match(source, /renderHistoryLimit = Math\.min\(/);
   assert.match(source, /buildFreshHistoryLiveCandleSeries\(/);
   assert.match(source, /closedHistoryLastTime: entry\.historyLastTime/);

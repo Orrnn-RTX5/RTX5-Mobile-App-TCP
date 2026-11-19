@@ -138,6 +138,7 @@ function getNormalizedRatios(drawing: PersistedChartDrawing): PersistedXabcdRati
   }
 
   const source = drawing.ratios ?? [];
+
   return Array.from({ length: XABCD_RATIO_COUNT }, (_, index) =>
     normalizeXabcdRatio(source[index], index));
 }
@@ -162,6 +163,7 @@ export function getActiveXabcdPresetId(
       ratio.visible &&
       ratio.target !== null &&
       Math.abs(ratio.target - candidate.targets[index]) <= XABCD_PRESET_EPSILON));
+
   return preset?.id ?? null;
 }
 

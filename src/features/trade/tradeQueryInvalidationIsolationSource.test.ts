@@ -25,6 +25,7 @@ test('trade completions invalidate only their captured broker/account/epoch name
     } else {
       assert.match(source, /isActiveBrokerSessionProvenanceCurrent\(/, file);
     }
+
     assert.match(source, /invalidateSessionQueryRoots\(/, file);
     assert.doesNotMatch(source, /\.invalidateQueries\(/, file);
   }
@@ -39,6 +40,7 @@ test('trade completions invalidate only their captured broker/account/epoch name
     modifyScreenSource,
     /invalidateSessionQueryRoots|\.invalidateQueries\(|positionsApi\.modifyPosition/,
   );
+
   assert.match(modifyCoordinatorSource, /captureActiveBrokerSession\(\)/);
   assert.match(modifyCoordinatorSource, /buildModifyPositionSessionKey\(capture\.session\)/);
   assert.match(modifySessionKeySource, /session\.cacheNamespace/);
@@ -50,15 +52,18 @@ test('trade completions invalidate only their captured broker/account/epoch name
     `${modifyCoordinatorSource}\n${modifySessionKeySource}`,
     /credentialGeneration|credentialIdentity/,
   );
+
   assert.match(modifyCoordinatorSource, /positionsApi\.getPositionsForReconciliation/);
   assert.match(
     modifyCoordinatorSource,
     /modify: \(input, signal\)[\s\S]*positionsApi\.modifyPosition\([\s\S]*signal,[\s\S]*timeoutMs: MODIFY_POSITION_REQUEST_TIMEOUT_MS/,
   );
+
   assert.match(
     modifyCoordinatorSource,
     /readPositions: async \(input, signal\)[\s\S]*getPositionsForReconciliation\([\s\S]*signal,[\s\S]*timeoutMs: MODIFY_POSITION_RECONCILIATION_TIMEOUT_MS/,
   );
+
   assert.match(modifyCoordinatorSource, /mutationTimeoutMs: MODIFY_POSITION_REQUEST_TIMEOUT_MS/);
   assert.match(
     modifyCoordinatorSource,

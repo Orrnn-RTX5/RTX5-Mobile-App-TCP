@@ -17,6 +17,7 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
+
 // Import binary protocol constants, encoder, and decoder under test
 import {
   BIN_ACTION_CANCEL_PENDING,
@@ -105,6 +106,7 @@ test('0x38 encodeBinaryOrderFastReq packs exact 128-byte little-endian header an
     BIN_FLAG_HAS_PRICE |
     BIN_FLAG_HAS_STOP_LIMIT |
     BIN_FLAG_HAS_EXPIRATION;
+
   assert.equal(dv.getUint16(4, true), expectedFlags);
   assert.equal(dv.getUint16(6, true), 0);
   assert.equal(dv.getBigInt64(8, true), 5001234n);
@@ -205,30 +207,37 @@ test('encodePendingOrderSubType maps all 6 pending order types to exact TCP side
     side: BIN_SIDE_BUY,
     subType: BIN_SUBTYPE_BUY_LIMIT,
   });
+
   assert.deepEqual(encodePendingOrderSubType('SELL_LIMIT'), {
     side: BIN_SIDE_SELL,
     subType: BIN_SUBTYPE_SELL_LIMIT,
   });
+
   assert.deepEqual(encodePendingOrderSubType('buy_stop'), {
     side: BIN_SIDE_BUY,
     subType: BIN_SUBTYPE_BUY_STOP,
   });
+
   assert.deepEqual(encodePendingOrderSubType('sell_stop'), {
     side: BIN_SIDE_SELL,
     subType: BIN_SUBTYPE_SELL_STOP,
   });
+
   assert.deepEqual(encodePendingOrderSubType('buy_stop_limit'), {
     side: BIN_SIDE_BUY,
     subType: BIN_SUBTYPE_BUY_STOP_LIMIT,
   });
+
   assert.deepEqual(encodePendingOrderSubType('sell_stop_limit'), {
     side: BIN_SIDE_SELL,
     subType: BIN_SUBTYPE_SELL_STOP_LIMIT,
   });
+
   assert.deepEqual(encodePendingOrderSubType('unknown'), {
     side: BIN_SIDE_NONE,
     subType: BIN_SUBTYPE_MARKET,
   });
+
   assert.ok(BIN_ACTION_MODIFY_POSITION > 0);
   assert.ok(BIN_ACTION_PLACE_PENDING > 0);
   assert.ok(BIN_ACTION_MODIFY_PENDING > 0);
@@ -375,6 +384,7 @@ test('executeBinaryOrderAsHttpResponse reuses persistent WebSocket and produces 
     activeSocket.send = (data: Uint8Array) => {
       const frame = new Uint8Array(data);
       activeSocket.sentFrames.push(frame);
+
       // Extract symbol + clientOrderId from 0x38 header [88..127] after 4-byte reqId prefix.
       const cid = new TextDecoder().decode(frame.subarray(4 + 88, 4 + 128)).replace(/\0+$/, '');
       const resp = new Uint8Array(4 + BINARY_ORDER_RESP_HEADER_SIZE);
@@ -393,6 +403,7 @@ test('executeBinaryOrderAsHttpResponse reuses persistent WebSocket and produces 
         activeSocket.onmessage?.({ data: resp.buffer } as MessageEvent);
       });
     };
+
     const [fb1, fb2] = await Promise.all([
       executeBinaryOrderAsHttpResponse({
         action: BIN_ACTION_PLACE_MARKET,
@@ -413,6 +424,7 @@ test('executeBinaryOrderAsHttpResponse reuses persistent WebSocket and produces 
         clientOrderId: 'cid-fallback-2',
       }),
     ]);
+
     assert.ok(fb1 && fb2);
     const fb1Json = await fb1.json();
     const fb2Json = await fb2.json();
@@ -493,6 +505,7 @@ test('executeBinaryOrderFast uses compact 132B Mode A after JWT cache sync, retr
       symbol: 'XAUUSD',
       clientOrderId: 'cid-mode-1',
     };
+
     const r1 = await executeBinaryOrderFast(input1);
     assert.ok(r1);
     assert.equal(r1.status, 200);

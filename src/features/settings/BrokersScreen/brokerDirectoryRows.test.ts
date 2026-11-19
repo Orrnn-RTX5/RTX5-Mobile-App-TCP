@@ -16,6 +16,7 @@ const broker = (
   overrides: Partial<BrokerServer> & Pick<BrokerServer, 'broker_id' | 'broker_name'>,
 ): BrokerServer => {
   const { broker_id, broker_name, ...rest } = overrides;
+
   return {
     id: 1,
     protocol: 'https',
@@ -58,14 +59,17 @@ test('broker logo URLs normalize explicit origins without fabricating an unconfi
     normalizeBrokerLogoUrl(' http://cdn.example.com/logo.png '),
     'https://cdn.example.com/logo.png',
   );
+
   assert.equal(
     normalizeBrokerLogoUrl('//cdn.example.com/logo.png'),
     'https://cdn.example.com/logo.png',
   );
+
   assert.equal(
     normalizeBrokerLogoUrl('/brokers/example/logo'),
     'http://127.0.0.1:18404/brokers/example/logo',
   );
+
   assert.equal(
     normalizeBrokerLogoUrl('assets/logo.png'),
     'http://127.0.0.1:18404/api/v2/assets/logo.png',
@@ -85,6 +89,7 @@ test('broker logo resolver honors direct and nested backend fields', () => {
   const nested = broker({ broker_id: 'nested', broker_name: 'Nested Broker' }) as BrokerServer & {
     branding: { image_url: string };
   };
+
   nested.branding = { image_url: '/images/nested.png' };
   assert.equal(
     resolveBrokerLogoUrl(nested),
@@ -137,6 +142,7 @@ test('raw v2 hides TEST-NET rows and keeps exact valid server_url selectable', (
     directory.selectableServers.map((record) => record.broker_id),
     ['myprop-trade'],
   );
+
   assert.equal(rows.length, 1);
   assert.deepEqual(rows[0], {
     id: 'srv-77',
@@ -182,6 +188,7 @@ test('runtime row refuses an approved entry whose server_url differs from its re
     schema_version: 'broker-directory.rich.v1',
     brokers: [richDirectoryRecord()],
   }).entries[0];
+
   assert.equal(approved.kind, 'approved');
   if (approved.kind !== 'approved') return;
 
@@ -203,6 +210,7 @@ test('dedupe by broker ID always promotes the approved entry over identity-only 
     schema_version: 'broker-directory.rich.v1',
     brokers: [richDirectoryRecord()],
   }).entries[0];
+
   const identity: BrokerDirectoryEntry = {
     kind: 'identity_only',
     id: 'legacy-7',

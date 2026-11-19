@@ -134,6 +134,7 @@ const CHART_SETTINGS_HORIZONTAL_SWIPE_RATIO = 1.35;
 const isChartSettingsLeftSwipeIntent = (dx: number, dy: number) => {
   const horizontalDistance = Math.abs(dx);
   const verticalDistance = Math.abs(dy);
+
   return (
     dx < 0 &&
     horizontalDistance >= CHART_SETTINGS_LEFT_SWIPE_CLAIM_DISTANCE &&
@@ -163,8 +164,10 @@ export function ChartSettingsScreen({
 }: ChartSettingsScreenProps = {}) {
   // t() translates a text into the user's language.
   const { t } = useTranslation();
+
   // When hosted but inactive, freeze theme so light/dark toggles stay cheap.
   const themeActive = !hosted || hostedActive;
+
   // Theme colors, dark mode, safe area sizes (space for the notch) and styles. useMemo = remembers
   // a calculated value and only recalculates when the listed inputs change.
   const T = useTheme({ active: themeActive });
@@ -186,9 +189,11 @@ export function ChartSettingsScreen({
   const setChartAutoScaleEnabled = useUserPreferences((s) => s.setChartAutoScaleEnabled);
   const setChartDisplaySetting = useUserPreferences((s) => s.setChartDisplaySetting);
   const setChartShowOnChartItem = useUserPreferences((s) => s.setChartShowOnChartItem);
+
   // Puts a one-time command (like "scroll to last bar") in a queue that the chart runs when it is
   // visible.
   const queueChartCommand = useUIState((s) => s.queueChartCommand);
+
   // useCallback = keeps the same function between redraws so children do not redraw for nothing.
   /**
    * Closes Chart Preferences and returns to the live chart.
@@ -201,11 +206,13 @@ export function ChartSettingsScreen({
       onHostedBack();
       return;
     }
+
     // Shown as its own page: go back one page after the next frame is drawn.
     scheduleBackNavigationAfterVisualFrame(() => {
       safeRouterBack(router, '/(tabs)/chart');
     });
   }, [hosted, onHostedBack]);
+
   // Shows one of the deeper settings pages over this screen. The label names the action for the
   // tap speed measurement.
   /**
@@ -245,6 +252,7 @@ export function ChartSettingsScreen({
       if (hosted && onHostedBack) {
         onHostedBack();
       }
+
       // Show the Chart tab at once. If the tab screen is not mounted yet, use normal navigation.
       showFastTabVisual('chart');
       if (!navigateMountedSidebarTab('/chart')) {
@@ -252,6 +260,7 @@ export function ChartSettingsScreen({
       }
     });
   }, [hosted, onHostedBack]);
+
   // Is a display switch on? A linked switch reads its "show on chart" value instead.
   const getChartDisplaySettingEnabled = useCallback(
     (key: keyof ChartDisplaySettings) => {
@@ -259,10 +268,12 @@ export function ChartSettingsScreen({
       if (linkedShowOnChartKey) {
         return chartShowOnChart[linkedShowOnChartKey];
       }
+
       return Boolean(chartDisplay[key]);
     },
     [chartDisplay, chartShowOnChart],
   );
+
   /**
    * Toggles a specific display setting (like OHLC, grid, ticker) within the user's chart display preferences.
    */
@@ -277,6 +288,7 @@ export function ChartSettingsScreen({
     },
     [setChartDisplaySetting, setChartShowOnChartItem],
   );
+
   /**
    * Toggles whether the user can scroll the chart freely along the vertical price axis.
    */
@@ -287,6 +299,7 @@ export function ChartSettingsScreen({
     },
     [setChartVerticalScrollingLocked],
   );
+
   // Save a buy trade or sell trade switch.
   /**
    * Toggles whether trade-specific UI elements (like SL/TP levels, open positions, history) are rendered directly on the chart.
@@ -297,6 +310,7 @@ export function ChartSettingsScreen({
     },
     [setChartShowOnChartItem],
   );
+
   /**
    * Executes a global chart command (such as reverting to default settings or clearing drawings).
    */
@@ -308,18 +322,21 @@ export function ChartSettingsScreen({
     },
     [handleReturnToChart, queueChartCommand],
   );
+
   // Swipe-left-to-go-back handling. PanResponder is React Native's touch gesture tool.
   const chartReturnSwipePanResponder = useMemo(
     () =>
       PanResponder.create({
         // Do not take a plain touch, so taps on rows still work.
         onStartShouldSetPanResponder: () => false,
+
         // Take over the touch only when the finger moves clearly to the left. The "capture"
         // version lets this win even when the touch started on a row or the scroll list.
         onMoveShouldSetPanResponder: (_event, gestureState) =>
           isChartSettingsLeftSwipeIntent(gestureState.dx, gestureState.dy),
         onMoveShouldSetPanResponderCapture: (_event, gestureState) =>
           isChartSettingsLeftSwipeIntent(gestureState.dx, gestureState.dy),
+
         // Finger lifted: go back if the swipe was long or fast enough.
         onPanResponderRelease: (_event, gestureState) => {
           if (
@@ -332,6 +349,7 @@ export function ChartSettingsScreen({
             handleReturnToChart();
           }
         },
+
         // Give the touch back if another view asks for it.
         onPanResponderTerminationRequest: () => true,
       }),
@@ -357,14 +375,17 @@ export function ChartSettingsScreen({
             >
               <Ionicons name="arrow-back" size={24} color={isDark ? '#F8FAFC' : '#0F172A'} />
             </FastPressable>
+
             {/* Title in the middle. */}
             <View style={styles.headerTitleWrap} pointerEvents="none">
               <Text style={styles.headerTitle} numberOfLines={1}>{t('Chart Preferences')}</Text>
             </View>
+
             {/* Empty box the same size as the back arrow, so the title stays centred. */}
             <View style={styles.headerBackBtn} />
           </View>
         </View>
+
         {/* Scrollable list of all settings. */}
         <ScrollView
           keyboardShouldPersistTaps="always"
@@ -377,6 +398,7 @@ export function ChartSettingsScreen({
           <Ionicons name="build-outline" size={13} color={isDark ? '#94A3B8' : '#64748B'} />
           <Text style={styles.sectionTitle}>{t('CHART CONFIGURATION')}</Text>
         </View>
+
         {/* Links to the deeper settings pages. */}
         <View style={styles.card}>
           {/* Chart Schema & Colors page. */}
@@ -387,6 +409,7 @@ export function ChartSettingsScreen({
             styles={styles}
           />
           <View style={styles.separator} />
+
           {/* Chart: goes to the Chart tab. */}
           <NavRow
             label="Chart"
@@ -395,6 +418,7 @@ export function ChartSettingsScreen({
             styles={styles}
           />
           <View style={styles.separator} />
+
           {/* Price source: shows whether the chart uses bid or ask prices. */}
           <NavRow
             label="Price source"
@@ -403,6 +427,7 @@ export function ChartSettingsScreen({
             styles={styles}
           />
           <View style={styles.separator} />
+
           {/* Open order mode: shows the current mode. */}
           <NavRow
             label="Open order mode"
@@ -429,6 +454,7 @@ export function ChartSettingsScreen({
             latencyLabel="chartSettings.scrollToLastBar"
           />
           <View style={styles.separator} />
+
           {/* Command: fit the price scale again. */}
           <ActionPreferenceRow
             title="Reset vertical scale"
@@ -440,6 +466,7 @@ export function ChartSettingsScreen({
             latencyLabel="chartSettings.resetVerticalScale"
           />
           <View style={styles.separator} />
+
           {/* Switch: keep the price scale fitted to the visible prices. */}
           <PreferenceToggleRow
             title="Auto-scale"
@@ -452,6 +479,7 @@ export function ChartSettingsScreen({
             latencyLabel="chartSettings.autoScale"
           />
           <View style={styles.separator} />
+
           {/* Switch: allow moving the chart up and down by hand. The lock icon changes with it. */}
           <PreferenceToggleRow
             title="Vertical movement"
@@ -506,6 +534,7 @@ export function ChartSettingsScreen({
               <View style={styles.separator} />
             </React.Fragment>
           ))}
+
           {/* Then the buy trade and sell trade switches (no line after the last one). */}
           {CHART_TRADE_VISIBILITY_ITEMS.map((item, index) => (
             <React.Fragment key={item.key}>
@@ -534,6 +563,7 @@ export function ChartSettingsScreen({
             styles={styles}
           />
         </View>
+
         {/* Small note at the bottom. */}
         <View style={styles.noteRow}>
           <Ionicons name="information-circle-outline" size={13} color={isDark ? '#475569' : '#94A3B8'} />
@@ -557,6 +587,7 @@ function ToggleRow({
   isDark,
   onValueChange,
   styles,
+
 // Types of the inputs: the switch item, its on / off state, theme, change handler and styles.
 }: {
   item: (typeof CHART_SHOW_ON_CHART_ITEMS)[number];
@@ -589,8 +620,10 @@ function ToggleRow({
           <Text style={styles.toggleDescription} numberOfLines={2}>{t(item.description)}</Text>
         </View>
       </View>
+
       {/* The on / off switch on the right. It only shows the state; the row handles the tap. */}
       <Switch
+
         // Row press owns the toggle so iOS/Android never double-fire Switch + row.
         pointerEvents="none"
         value={enabled}
@@ -618,6 +651,7 @@ function PreferenceToggleRow({
   onValueChange,
   styles,
   latencyLabel,
+
 // Types of the inputs. "latencyLabel" names the tap for the speed measurement.
 }: {
   title: string;
@@ -651,8 +685,10 @@ function PreferenceToggleRow({
           <Text style={styles.toggleDescription} numberOfLines={2}>{t(description)}</Text>
         </View>
       </View>
+
       {/* The on / off switch; display only, the row handles the tap. */}
       <Switch
+
         // Row press owns the toggle so iOS/Android never double-fire Switch + row.
         pointerEvents="none"
         value={enabled}
@@ -678,6 +714,7 @@ function ActionPreferenceRow({
   styles,
   isDark,
   latencyLabel,
+
 // Types of the inputs: texts, icon, tap handler, styles, theme and the speed label.
 }: {
   title: string;
@@ -689,6 +726,7 @@ function ActionPreferenceRow({
   latencyLabel: string;
 }) {
   const { t } = useTranslation();
+
   return (
     // The whole row is the button; it reacts when the finger is lifted.
     <FastPressable
@@ -706,6 +744,7 @@ function ActionPreferenceRow({
           <Text style={styles.toggleDescription} numberOfLines={2}>{t(description)}</Text>
         </View>
       </View>
+
       {/* Arrow on the right instead of a switch. */}
       <Ionicons name="chevron-forward" size={16} color={isDark ? '#64748B' : '#94A3B8'} />
     </FastPressable>
@@ -721,6 +760,7 @@ function NavRow({
   value,
   onPress,
   styles,
+
 // Types of the inputs.
 }: {
   label: string;
@@ -729,6 +769,7 @@ function NavRow({
   styles: ReturnType<typeof makeStyles>;
 }) {
   const { t } = useTranslation();
+
   return (
     <FastPressable
       style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
@@ -753,15 +794,19 @@ function createChartSettingsStyles(T: ThemeColors, isDark: boolean) {
     screen: {
       backgroundColor: T.bg,
     },
+
     swipeHost: {
       flex: 1,
     },
+
     scroll: {
       flex: 1,
     },
+
     content: {
       paddingBottom: 40,
     },
+
     // Top bar with a thin bottom line.
     header: {
       paddingHorizontal: 16,
@@ -770,12 +815,14 @@ function createChartSettingsStyles(T: ThemeColors, isDark: boolean) {
       borderBottomColor: isDark ? 'rgba(255,255,255,0.08)' : '#E3E8F0',
       backgroundColor: T.bg,
     },
+
     // Top bar row: back arrow, title and spacer side by side.
     headerRow: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
     },
+
     // Square tap area for the back arrow (also used for the empty spacer).
     headerBackBtn: {
       width: 32,
@@ -783,18 +830,21 @@ function createChartSettingsStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     // Centred title area and the title text.
     headerTitleWrap: {
       flex: 1,
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     headerTitle: {
       color: isDark ? '#F8FAFC' : '#0F172A',
       fontSize: 17,
       fontWeight: '500',
       letterSpacing: 0,
     },
+
     // Section title row (small icon + upper-case text).
     sectionHeader: {
       flexDirection: 'row',
@@ -804,6 +854,7 @@ function createChartSettingsStyles(T: ThemeColors, isDark: boolean) {
       marginTop: 24,
       marginBottom: 10,
     },
+
     // Small grey upper-case section title text.
     sectionTitle: {
       color: isDark ? '#94A3B8' : '#64748B',
@@ -812,6 +863,7 @@ function createChartSettingsStyles(T: ThemeColors, isDark: boolean) {
       letterSpacing: 0,
       textTransform: 'uppercase',
     },
+
     // White / dark rounded card that holds a group of rows, with a soft shadow.
     card: {
       marginHorizontal: 14,
@@ -826,12 +878,14 @@ function createChartSettingsStyles(T: ThemeColors, isDark: boolean) {
       shadowRadius: 6,
       elevation: 2,
     },
+
     // Thin line between rows, starting after the icon.
     separator: {
       height: StyleSheet.hairlineWidth,
       backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : '#EEF2F7',
       marginLeft: 56,
     },
+
     // Link row, and the light grey background while any row is pressed.
     row: {
       minHeight: 56,
@@ -840,9 +894,11 @@ function createChartSettingsStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       gap: 12,
     },
+
     rowPressed: {
       backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.03)',
     },
+
     // Buy / sell trade switch rows: icon and text on the left, switch on the right.
     toggleRow: {
       minHeight: 74,
@@ -853,6 +909,7 @@ function createChartSettingsStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'space-between',
       gap: 12,
     },
+
     // Other switch rows and command rows, same layout.
     preferenceToggleRow: {
       minHeight: 74,
@@ -863,6 +920,7 @@ function createChartSettingsStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'space-between',
       gap: 12,
     },
+
     // Left side of a row (icon + text). minWidth 0 lets long text wrap instead of pushing the
     // switch out.
     toggleLeft: {
@@ -872,12 +930,14 @@ function createChartSettingsStyles(T: ThemeColors, isDark: boolean) {
       gap: 12,
       minWidth: 0,
     },
+
     // Text column with the title and help text.
     preferenceToggleText: {
       flex: 1,
       minWidth: 0,
       gap: 3,
     },
+
     // Round grey circle behind each row icon.
     toggleIconWrap: {
       width: 30,
@@ -887,6 +947,7 @@ function createChartSettingsStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'center',
       backgroundColor: isDark ? 'rgba(148,163,184,0.10)' : '#F1F5F9',
     },
+
     // Row titles (both kinds of rows).
     toggleLabel: {
       color: isDark ? '#F8FAFC' : '#0F172A',
@@ -894,12 +955,14 @@ function createChartSettingsStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '500',
       lineHeight: 18,
     },
+
     preferenceToggleTitle: {
       color: isDark ? '#F8FAFC' : '#0F172A',
       fontSize: 13,
       fontWeight: '500',
       lineHeight: 18,
     },
+
     // Smaller grey help text under a row title.
     toggleDescription: {
       color: isDark ? '#94A3B8' : '#64748B',
@@ -907,10 +970,12 @@ function createChartSettingsStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: '500',
       lineHeight: 16,
     },
+
     // Switches are drawn a little smaller than normal.
     toggleSwitch: {
       transform: [{ scaleX: 0.86 }, { scaleY: 0.86 }],
     },
+
     // Link row label.
     rowLabel: {
       flex: 1,
@@ -918,18 +983,21 @@ function createChartSettingsStyles(T: ThemeColors, isDark: boolean) {
       fontSize: 13,
       fontWeight: '500',
     },
+
     // Value and arrow on the right of a link row.
     navRight: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
     },
+
     navValue: {
       color: isDark ? '#94A3B8' : '#64748B',
       fontSize: 13,
       fontWeight: '500',
       fontVariant: ['tabular-nums'],
     },
+
     // Bottom note row.
     noteRow: {
       flexDirection: 'row',
@@ -938,6 +1006,7 @@ function createChartSettingsStyles(T: ThemeColors, isDark: boolean) {
       paddingHorizontal: 20,
       marginTop: 10,
     },
+
     // Bottom note text.
     preferencesNote: {
       flex: 1,

@@ -53,6 +53,7 @@ test('the exact current directory context authorizes handoff without another net
     requests += 1;
     throw new Error('Validation must not fetch the directory again.');
   }) as typeof fetch;
+
   try {
     assert.equal(validateLoginBrokerContext(context, sessionFor(context)), context);
     assert.equal(requests, 0);
@@ -117,6 +118,7 @@ test('each session routing field must equal the authorized directory value', () 
     { servicesDomain: 'other.example.com' },
     { servicesDomain: 'SERVICES.EXAMPLE.COM' },
   ];
+
   for (const change of changes) {
     assert.throws(() => validateLoginBrokerContext(context, { ...sessionFor(context), ...change }), /endpoints do not match/);
   }

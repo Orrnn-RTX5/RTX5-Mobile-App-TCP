@@ -77,12 +77,15 @@ export const normalizeSymbol = (symbol: string): string => {
   }
 
   const result = normalizeQuoteSymbolKey(symbol);
+
   // Bounded guard: symbols are a small fixed universe, but never let an
   // unexpected flood of inputs grow the cache without limit.
   if (NORMALIZE_SYMBOL_CACHE.size >= NORMALIZE_SYMBOL_CACHE_LIMIT) {
     NORMALIZE_SYMBOL_CACHE.clear();
   }
+
   NORMALIZE_SYMBOL_CACHE.set(symbol, result);
+
   return result;
 };
 
@@ -98,6 +101,7 @@ export const isCryptoSymbol = (symbol: string): boolean => {
     if (!normalized.endsWith(quote) || normalized.length <= quote.length) {
       continue;
     }
+
     const base = normalized.slice(0, -quote.length);
     if (CRYPTO_BASE_ASSETS.has(base)) {
       return true;
@@ -137,6 +141,7 @@ const computeSymbolFamily = (symbol: string): string => {
     if (strippedBrokerSuffix.length >= 5 && strippedBrokerSuffix.length <= 6) {
       return strippedBrokerSuffix;
     }
+
     return strippedTransportSuffix.slice(0, 6);
   }
 

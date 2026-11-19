@@ -150,11 +150,14 @@ type OrderTicketTradeAction = {
 };
 
 const ORDER_TICKET_FULL_CONTENT_DELAY_MS = 0;
+
 const ORDER_TICKET_DIAGNOSTICS_ENABLED =
   typeof process !== 'undefined' && process.env.EXPO_PUBLIC_DEBUG_CHART_TRADE === 'true';
+
 const logOrderTicketDiagnostic = (...args: Parameters<typeof console.log>) => {
   if (ORDER_TICKET_DIAGNOSTICS_ENABLED) console.log(...args.map(redactDiagnosticValue));
 };
+
 const warnOrderTicketDiagnostic = (...args: Parameters<typeof console.log>) => {
   if (ORDER_TICKET_DIAGNOSTICS_ENABLED) console.log(...args.map(redactDiagnosticValue));
 };
@@ -195,6 +198,7 @@ export function OrderTicketScreen() {
     if (!isScreenFocused || !contentReady) {
       return;
     }
+
     hideOrderTicketLaunch();
   }, [contentReady, isScreenFocused]);
 
@@ -226,6 +230,7 @@ function OrderTicketInitialShell() {
     if (backNavigationStartedRef.current) {
       return;
     }
+
     backNavigationStartedRef.current = true;
     hideOrderTicketLaunch();
     scheduleBackNavigationAfterVisualFrame(() => {
@@ -321,6 +326,7 @@ function OrderTicketInteractiveContent() {
     protectionDraftId?: string;
     origin?: string;
   }>();
+
   const resolvedOrigin = resolveOrderTicketOrigin(origin);
   const originHref = getOrderTicketOriginHref(resolvedOrigin);
   const routeInitialSymbol = String(routeSymbol || 'EURUSD').trim() || 'EURUSD';
@@ -328,6 +334,7 @@ function OrderTicketInteractiveContent() {
     typeof routeProtectionDraftIdParam === 'string'
       ? routeProtectionDraftIdParam.trim()
       : '';
+
   const [symbol, setSymbol] = useState(routeInitialSymbol);
   const routeSymbolRef = useRef(routeInitialSymbol);
   const routeSide = normalizeTradeSide(routeSideParam);
@@ -339,11 +346,13 @@ function OrderTicketInteractiveContent() {
     && initialRouteSlPrice > 0
     ? initialRouteSlPrice
     : 0;
+
   const initialTpPrice = !initialMarketProtectionBackendLocked
     && Number.isFinite(initialRouteTpPrice)
     && initialRouteTpPrice > 0
     ? initialRouteTpPrice
     : 0;
+
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const isScreenFocused = useIsFocused();
@@ -358,6 +367,7 @@ function OrderTicketInteractiveContent() {
   const { t } = useTranslation();
   const isDark = useIsDarkTheme();
   const styles = useMemo(() => makeStyles(T, isDark), [T, isDark]);
+
   // The outer route already painted its shell. Start values and graph now,
   // without another timer for each section.
   const heavyContentReady = isScreenFocused;
@@ -378,7 +388,9 @@ function OrderTicketInteractiveContent() {
     if (backNavigationStartedRef.current) {
       return;
     }
+
     backNavigationStartedRef.current = true;
+
     // Drop any leftover handoff shell first, then pop after the press frame
     // so return to chart stays smooth (same ordering as Chart Preferences back).
     hideOrderTicketLaunch();
@@ -405,6 +417,7 @@ function OrderTicketInteractiveContent() {
   // a pending order with an editable trigger price.
   const [orderType, setOrderType] = useState<ChartOrderType>('Market Execution');
   const { data: instrumentMeta } = useInstrumentMeta(symbol, routeQueriesActive);
+
   // Broker metadata defines the valid lot range and step size for the symbol.
   const volumeBounds = useMemo(
     () => ({
@@ -414,6 +427,7 @@ function OrderTicketInteractiveContent() {
     }),
     [instrumentMeta?.maxVolume, instrumentMeta?.minVolume, instrumentMeta?.stepVolume],
   );
+
   const [volume, setVolume] = useState(() => normalizeTradeVolume(tradeVolume, volumeBounds));
   const [volumeInput, setVolumeInput] = useState(() => formatTradeVolume(tradeVolume, volumeBounds));
   const [slEnabled, setSlEnabled] = useState(initialSlPrice > 0);
@@ -426,9 +440,11 @@ function OrderTicketInteractiveContent() {
     if (!isScreenFocused || symbolCatalogReady) {
       return;
     }
+
     const frameId = requestAnimationFrame(() => {
       setSymbolCatalogReady(true);
     });
+
     return () => cancelAnimationFrame(frameId);
   }, [isScreenFocused, symbolCatalogReady]);
 
@@ -436,6 +452,7 @@ function OrderTicketInteractiveContent() {
     if (!symbolCatalogReady) {
       return [];
     }
+
     const seen = new Set<string>();
     const options: string[] = [];
     const addSymbol = (candidate: string | undefined) => {
@@ -443,6 +460,7 @@ function OrderTicketInteractiveContent() {
       if (!nextSymbol || seen.has(nextSymbol)) {
         return;
       }
+
       seen.add(nextSymbol);
       options.push(nextSymbol);
     };
@@ -497,13 +515,16 @@ function OrderTicketInteractiveContent() {
     title: '',
     message: '',
   });
+
   const [orderTicketReceiptController] = useState(createChartTradeReceiptStackController);
   const [orderTicketReceiptAnchor] = useState<OrderTicketReceiptAnchor>(() => {
     const anchor = createOrderTicketReceiptAnchor();
     if (Object.keys(lastOrderTicketReceiptGeometry).length > 0) {
       anchor.update({ ...lastOrderTicketReceiptGeometry, scrollOffset: 0 });
     }
+
     const baseUpdate = anchor.update;
+
     return {
       ...anchor,
       update(patch) {
@@ -512,6 +533,7 @@ function OrderTicketInteractiveContent() {
       },
     };
   });
+
   const nextReceiptIdRef = useRef(1);
   const showModal = useCallback((
     state: TradeFeedbackState,
@@ -520,6 +542,7 @@ function OrderTicketInteractiveContent() {
   ) => {
     const submitted = receiptId === undefined ? undefined
       : orderTicketReceiptController.getSnapshot().find(event => event.queueId === receiptId);
+
     // Unmount/account cleanup must not resurrect an old submitted receipt.
     if (receiptId !== undefined && !submitted) return;
     const receipt = resolveConfirmedTradeReceipt(state);
@@ -532,18 +555,22 @@ function OrderTicketInteractiveContent() {
         volume: Number(state.volume),
         feedback: state,
       });
+
       setModalState(current => current.visible ? TRADE_MODAL_INITIAL : current);
       return;
     }
+
     if (submitted) {
       orderTicketReceiptController.applyEvent({
         ...submitted,
         status: unresolvedStatus ?? (state.type === 'error' ? 'failed' : 'unconfirmed'),
         feedback: state,
       });
+
       setModalState(current => current.visible ? TRADE_MODAL_INITIAL : current);
       return;
     }
+
     // Keep rejection and incomplete-execution details; never mark them done.
     setModalState(state);
   }, [orderTicketReceiptController]);
@@ -558,6 +585,7 @@ function OrderTicketInteractiveContent() {
         setModalState(TRADE_MODAL_INITIAL);
       }
     });
+
     return () => {
       unsubscribe();
       orderTicketReceiptController.clear();
@@ -567,6 +595,7 @@ function OrderTicketInteractiveContent() {
   const handleModalClose = useCallback(() => {
     setModalState(prev => ({ ...prev, visible: false }));
   }, []);
+
   // Keep the editable volume field aligned with saved preferences and the
   // latest broker volume limits.
   useEffect(() => {
@@ -588,6 +617,7 @@ function OrderTicketInteractiveContent() {
     ?? liveQuote?.lastTickAt
     ?? liveQuote?.lastReceivedAt
     ?? null;
+
   const [quoteFreshnessNow, setQuoteFreshnessNow] = useState(() => Date.now());
   useEffect(() => {
     if (!isScreenFocused) return;
@@ -597,13 +627,16 @@ function OrderTicketInteractiveContent() {
         setQuoteFreshnessNow(now);
       }
     }, 1_000);
+
     return () => clearInterval(timer);
   }, [isScreenFocused]);
+
   const quoteTimeMs = normalizeQuoteTickTimestampToMs(
     liveQuote?.lastReceivedAt
       ?? liveQuote?.lastTickAt
       ?? tickTimestamp,
   );
+
   // Same executable shape for UI disable + submit recheck. Spreading liveQuote
   // alone used to drop normalized bid/ask/receipt time on the press path and
   // show a false "live quote is stale" while the tiles still had prices.
@@ -617,10 +650,12 @@ function OrderTicketInteractiveContent() {
         transport: liveQuote.transport ?? ('websocket' as const),
       }
     : null;
+
   const quoteActionAvailability = resolveSessionQuoteActionAvailability(
     executableLiveQuote,
     Math.max(Date.now(), quoteFreshnessNow),
   );
+
   const quoteIsUnavailable = !quoteActionAvailability.allowed;
   const executableLiveQuoteRef = useRef(executableLiveQuote);
   executableLiveQuoteRef.current = executableLiveQuote;
@@ -632,6 +667,7 @@ function OrderTicketInteractiveContent() {
   const isMarketExecution = orderType === 'Market Execution';
 
   const loginStr = resolveTradingLoginString();
+
   // Reactive numeric login — the codebase's standard source for query hooks
   // keyed by account login (see useResolvedTradingLogin docs).
   const loginNum = useResolvedTradingLogin();
@@ -639,9 +675,11 @@ function OrderTicketInteractiveContent() {
   const backendLeverage = isOrderTicketLeverageValue(accountSummary?.leverage)
     ? accountSummary.leverage
     : null;
+
   const leverageDisplay = backendLeverage !== null
     ? formatOrderTicketLeverage(backendLeverage)
     : '--';
+
   const currency = accountSummary?.currency;
 
   // Authoritative margin from the server calculator. It applies the account's
@@ -653,54 +691,67 @@ function OrderTicketInteractiveContent() {
     if (!routeQueriesActive) return null;
     if (loginNum === undefined || loginNum <= 0) return null;
     if (!symbol || !(volume > 0)) return null;
+
     return { account_login: loginNum, symbol, side: 'buy', volume };
   }, [loginNum, routeQueriesActive, symbol, volume]);
+
   const [marginCalcPayload, setMarginCalcPayload] = useState<MarginCalcPayload | null>(rawMarginCalcPayload);
   useEffect(() => {
     if (rawMarginCalcPayload === null) {
       setMarginCalcPayload(null);
       return;
     }
+
     const timer = setTimeout(() => {
       setMarginCalcPayload(rawMarginCalcPayload);
     }, ORDER_TICKET_MARGIN_DEBOUNCE_MS);
+
     return () => clearTimeout(timer);
   }, [rawMarginCalcPayload]);
+
   const { data: serverMargin, isFetching: marginFetching, isError: marginError } = useMarginCalculation(marginCalcPayload);
 
   const serverRequiredMargin = resolveOrderTicketRequiredMargin(serverMargin, {
     isLoading: marginFetching,
     isError: marginError,
   });
+
   const marginDisplay = orderTicketMarginDisplay(serverRequiredMargin, currency);
 
   const baseSymbol = symbol.replace(/[a-z_.-].*$/, '');
   const pipSize = baseSymbol.includes('JPY') ? 0.01 : baseSymbol.includes('BTC') ? 10 : baseSymbol.includes('XAU') ? 0.1 : 0.0001;
   const priceTickSize = instrumentMeta?.tickSize && instrumentMeta.tickSize > 0 ? instrumentMeta.tickSize : pipSize;
+
   // Price precision comes from broker tick size when available; otherwise the
   // ticket falls back to a symbol-family pip size.
   const priceDecimals = useMemo(
     () => instrumentMeta?.digits ?? resolveOrderTicketPriceDecimals(priceTickSize, BID, ASK),
     [ASK, BID, priceTickSize, instrumentMeta?.digits],
   );
+
   const pricePointSize = useMemo(() => {
     if (priceTickSize > 0) {
       return priceTickSize;
     }
+
     return Math.pow(10, -Math.max(priceDecimals, 0));
   }, [priceDecimals, priceTickSize]);
+
   const pendingOffset = useMemo(
     () => Math.max(resolveOrderTicketPendingOffset(baseSymbol, pricePointSize), pendingMinimumDistance({ digits: priceDecimals, stopsLevel: instrumentMeta?.stopsLevel }) + pricePointSize),
     [baseSymbol, pricePointSize, priceDecimals, instrumentMeta?.stopsLevel],
   );
+
   const stopLimitOffset = useMemo(
     () => resolveOrderTicketStopLimitOffset(baseSymbol, pricePointSize, pendingOffset),
     [baseSymbol, pendingOffset, pricePointSize],
   );
+
   const roundPendingPrice = useCallback(
     (value: number) => roundOrderTicketPrice(value, priceTickSize, priceDecimals),
     [priceDecimals, priceTickSize],
   );
+
   const resolveDefaultPendingPrice = useCallback(
     (type: ChartOrderType) =>
       resolveOrderTicketDefaultPendingPrice({
@@ -712,6 +763,7 @@ function OrderTicketInteractiveContent() {
       }),
     [ASK, BID, pendingOffset, roundPendingPrice],
   );
+
   const [pendingEntryPrice, setPendingEntryPrice] = useState(0);
   const [pendingStopLimitPrice, setPendingStopLimitPrice] = useState(0);
   const [pendingTimeInForce, setPendingTimeInForce] = useState<PendingTimeInForce>('GTC');
@@ -727,6 +779,7 @@ function OrderTicketInteractiveContent() {
   const protectionBackendLocked = isPendingOrderType
     ? pendingOrderProtectionBackendLocked
     : newMarketOrderProtectionBackendLocked;
+
   const hasProtectionIntent =
     slEnabled
     || tpEnabled
@@ -737,6 +790,7 @@ function OrderTicketInteractiveContent() {
     if (!protectionBackendLocked) {
       return;
     }
+
     setSlEnabled(false);
     setSlPrice(0);
     setTpEnabled(false);
@@ -785,6 +839,7 @@ function OrderTicketInteractiveContent() {
     setPendingStopLimitPrice(
       resolveDefaultStopLimitPrice(orderType, nextEntry, stopLimitOffset, roundPendingPrice),
     );
+
     lastConfiguredPendingOrderTypeRef.current = orderType;
   }, [
     isPendingOrderType,
@@ -811,6 +866,7 @@ function OrderTicketInteractiveContent() {
     },
     [orderType, roundPendingPrice, stopLimitOffset],
   );
+
   // Helper text explains which pending-order line can be moved in the preview.
   const pendingPreviewSummary = useMemo(() => {
     const triggerValue = pendingEntryPrice > 0 ? formatBackendPrice(pendingEntryPrice) : '--';
@@ -842,12 +898,15 @@ function OrderTicketInteractiveContent() {
     },
     [],
   );
+
   // Pending-order preview submission has its own lock. Market taps are
   // independent intents; FastPressable handles duplicate callbacks per gesture.
   const tradeTapLockRef = useRef(false);
   const tradeTapLockSideRef = useRef<TradeSide | null>(null);
+
   // Investor (read-only) login: every order action is disabled.
   const investorReadOnly = useInvestorReadOnlySession();
+
   // Match One-Click submission: local permissions and quotes guard the tap;
   // the order endpoint decides final market/margin acceptance. Calculator
   // previews load independently and never hold up an executable order.
@@ -855,6 +914,7 @@ function OrderTicketInteractiveContent() {
     buy: checkOrderPolicy(instrumentMeta, volume, 'buy', accountDetails),
     sell: checkOrderPolicy(instrumentMeta, volume, 'sell', accountDetails),
   }), [instrumentMeta, volume, accountDetails]);
+
   const tradeActionUnavailable = investorReadOnly || quoteIsUnavailable
     || Boolean(tradePolicyErrors.buy && tradePolicyErrors.sell);
   const tradeActionDisabled = tradeActionUnavailable
@@ -892,6 +952,7 @@ function OrderTicketInteractiveContent() {
       execTestID: 'order-ticket-buy-market-button',
     },
   ];
+
   const sellTradeAction = tradeButtonActions[0];
   const buyTradeAction = tradeButtonActions[1];
 
@@ -909,12 +970,14 @@ function OrderTicketInteractiveContent() {
     })) {
       return;
     }
+
     if (blockInvestorTradeAction(t)) return;
     const policyError = checkOrderPolicy(instrumentMeta, volume, side, accountDetails);
     if (policyError) {
       showModal({ visible: true, type: 'error', title: 'Trading unavailable', message: policyError, side });
       return;
     }
+
     const requestedSide = assertTradeSide(side);
     if (!isMarketExecution) {
       logOrderTicketDiagnostic('[TRADE-BUTTON-PRESS]', {
@@ -927,8 +990,10 @@ function OrderTicketInteractiveContent() {
         reason: 'order-type-not-market',
         timestamp: new Date().toISOString(),
       });
+
       return;
     }
+
     const marketProtectionLockedAtSubmit =
       isNewMarketOrderProtectionBackendLocked();
     if (marketProtectionLockedAtSubmit && hasProtectionIntent) {
@@ -939,8 +1004,10 @@ function OrderTicketInteractiveContent() {
         message: t(getActiveSltpUnavailableMessage()),
         side: requestedSide,
       });
+
       return;
     }
+
     const currentQuoteAvailability = resolveCurrentQuoteAvailability();
     if (!currentQuoteAvailability.allowed) {
       recordBlockedPriceAction('order_ticket_market_order', currentQuoteAvailability);
@@ -951,8 +1018,10 @@ function OrderTicketInteractiveContent() {
         message: quoteActionBlockMessage(currentQuoteAvailability),
         side: requestedSide,
       });
+
       return;
     }
+
     logOrderTicketDiagnostic('[TRADE-BUTTON-PRESS]', {
       symbol,
       buttonPressed: requestedSide,
@@ -967,6 +1036,7 @@ function OrderTicketInteractiveContent() {
         'Authentication Error',
         'The app does not have a valid local trading session. Log in again before placing an order.',
       );
+
       showModal({ visible: true, type: 'error', title: feedback.title, message: feedback.message, side: requestedSide });
       return;
     }
@@ -977,9 +1047,11 @@ function OrderTicketInteractiveContent() {
         'Account Error',
         'The app could not resolve the active trading account from local state. Select an account and try again.',
       );
+
       showModal({ visible: true, type: 'error', title: feedback.title, message: feedback.message, side: requestedSide });
       return;
     }
+
     const marketActionProvenance = captureActiveBrokerSessionProvenance();
     if (
       !marketActionProvenance ||
@@ -989,6 +1061,7 @@ function OrderTicketInteractiveContent() {
         'Account Session Changed',
         'The active trading account changed before this order could be sent. Reopen New Order from the current account and try again.',
       );
+
       showModal({
         visible: true,
         type: 'error',
@@ -996,6 +1069,7 @@ function OrderTicketInteractiveContent() {
         message: feedback.message,
         side: requestedSide,
       });
+
       return;
     }
 
@@ -1030,6 +1104,7 @@ function OrderTicketInteractiveContent() {
         ...(!marketProtectionLockedAtSubmit && tpEnabled && tpPrice > 0 ? { price_tp: tpPrice } : {}),
         comment: routeComment?.trim() || '',
       };
+
       logOrderTicketDiagnostic('[TRADE-PAYLOAD]', {
         symbol: payload.symbol,
         side: payload.side,
@@ -1050,6 +1125,7 @@ function OrderTicketInteractiveContent() {
         releaseProtectionSubmissionOnExit = true;
         publishChartProtectionDraftSubmission(routeProtectionDraftId);
       }
+
       // Start transport before React busy-state rendering can occupy the tap.
       const request = ordersApi.placeMarketOrder(payload);
       submittedReceiptId = nextReceiptIdRef.current++;
@@ -1060,6 +1136,7 @@ function OrderTicketInteractiveContent() {
         symbol: symbol.replace(/\//g, ''),
         volume,
       });
+
       setMarketPendingCounts(counts => ({ ...counts, [requestedSide]: counts[requestedSide] + 1 }));
       const data = await request;
       if (!isMarketOrderFeedbackCurrent(marketActionProvenance.cacheNamespace)) return;
@@ -1075,6 +1152,7 @@ function OrderTicketInteractiveContent() {
           { status: 400, data: { message: data.comment || `Server returned status: ${data.status}` } },
           { action: 'place-order' },
         );
+
         showModal({ visible: true, type: 'error', title: feedback.title, message: feedback.message, side: requestedSide }, submittedReceiptId);
         return;
       }
@@ -1082,6 +1160,7 @@ function OrderTicketInteractiveContent() {
       const executionEvidence = resolveBrokerExecutionEvidence(data);
       const positionTicket = executionEvidence.ticket;
       const executionPrice = executionEvidence.executionPrice;
+
       // ExecutionResult is a mutation hint only. Netting can open, increase,
       // decrease, close, or reverse an existing position, and it does not echo
       // authoritative SL/TP. The API-owned captured-session reconciliation is
@@ -1110,12 +1189,15 @@ function OrderTicketInteractiveContent() {
           symbol: displaySymbol,
           volume,
         };
+
       if (positionTicket) {
         successFeedback.ticket = String(positionTicket);
       }
+
       if (executionPrice !== undefined) {
         successFeedback.price = executionPrice;
       }
+
       if (
         routeProtectionDraftId &&
         resolvedOrigin === 'chart' &&
@@ -1128,19 +1210,24 @@ function OrderTicketInteractiveContent() {
             ? { ticket: String(positionTicket) }
             : {}),
         });
+
         releaseProtectionSubmissionOnExit = false;
       }
+
       showModal(successFeedback, submittedReceiptId);
+
       // Display broker evidence first. The API already reconciles positions;
       // coalesce summary refreshes through the same path as One-Click Trading.
       scheduleMarketOrderSummaryRefresh(queryClient, marketActionProvenance.cacheNamespace);
     } catch (error: any) {
       if (!isMarketOrderFeedbackCurrent(marketActionProvenance.cacheNamespace)) return;
       const feedback = classifyTradingError(error, { action: 'place-order' });
+
       // Extract raw server message for redacted diagnostics; user-facing modal uses mapped feedback
       const rawMsg = redactSensitiveString(
         String(error?.response?.data?.message || error?.response?.data?.error || error?.data?.message || ''),
       );
+
       const displayMsg = feedback.message || rawMsg;
       warnOrderTicketDiagnostic('[TRADE-RESPONSE]', {
         requestSide: requestedSide,
@@ -1148,6 +1235,7 @@ function OrderTicketInteractiveContent() {
         backendSide: error?.response?.data?.side ?? error?.data?.side ?? null,
         rawResponse: error?.response?.data ?? error?.data ?? error,
       });
+
       showModal(
         { visible: true, type: 'error', title: feedback.title, message: displayMsg, side: requestedSide },
         submittedReceiptId,
@@ -1160,9 +1248,11 @@ function OrderTicketInteractiveContent() {
       if (unsettledReceipt?.status === 'pending') {
         orderTicketReceiptController.applyEvent({ ...unsettledReceipt, status: 'cancelled' });
       }
+
       if (releaseProtectionSubmissionOnExit && routeProtectionDraftId) {
         releaseChartProtectionDraftSubmission(routeProtectionDraftId);
       }
+
       if (submittedReceiptId !== undefined) {
         setMarketPendingCounts(counts => ({ ...counts, [requestedSide]: Math.max(0, counts[requestedSide] - 1) }));
       }
@@ -1188,6 +1278,7 @@ function OrderTicketInteractiveContent() {
       setVolumeInput(formatTradeVolume(volume, volumeBounds));
       return;
     }
+
     updateVolume(volumeInput);
   }, [updateVolume, volume, volumeBounds, volumeInput]);
 
@@ -1215,8 +1306,10 @@ function OrderTicketInteractiveContent() {
           title: t('Market Data Unavailable'),
           message: t('Wait for a live price before setting Stop Loss or Take Profit.'),
         });
+
         return;
       }
+
       const nextPrice = roundPendingPrice(seed + direction * pricePointSize * 10);
       if (nextPrice <= 0) return;
       setSlEnabled(true);
@@ -1235,8 +1328,10 @@ function OrderTicketInteractiveContent() {
           title: t('Market Data Unavailable'),
           message: t('Wait for a live price before setting Stop Loss or Take Profit.'),
         });
+
         return;
       }
+
       const nextPrice = roundPendingPrice(seed + direction * pricePointSize * 10);
       if (nextPrice <= 0) return;
       setTpEnabled(true);
@@ -1258,6 +1353,7 @@ function OrderTicketInteractiveContent() {
         adjustStopLoss(direction);
         return;
       }
+
       adjustTakeProfit(direction);
     },
     [adjustStopLoss, adjustTakeProfit, protectionBackendLocked, t],
@@ -1277,6 +1373,7 @@ function OrderTicketInteractiveContent() {
     })) {
       return;
     }
+
     if (blockInvestorTradeAction(t)) return;
     if (isMarketExecution) return;
     const pendingProtectionLockedAtSubmit =
@@ -1289,8 +1386,10 @@ function OrderTicketInteractiveContent() {
         message: t(getActiveSltpUnavailableMessage()),
         side: getChartOrderSide(orderType),
       });
+
       return;
     }
+
     const currentQuoteAvailability = resolveCurrentQuoteAvailability();
     if (!currentQuoteAvailability.allowed) {
       const pendingSideValue = getChartOrderSide(orderType);
@@ -1302,8 +1401,10 @@ function OrderTicketInteractiveContent() {
         message: quoteActionBlockMessage(currentQuoteAvailability),
         side: pendingSideValue,
       });
+
       return;
     }
+
     if (tradeTapLockRef.current || tradeActionLocked || pendingSide !== null) return;
 
     const pendingSideValue = getChartOrderSide(orderType);
@@ -1312,22 +1413,26 @@ function OrderTicketInteractiveContent() {
       showModal({ visible: true, type: 'error', title: 'Symbol Details Unavailable', message: 'Wait for the symbol price precision and stop distance to load.', side: pendingSideValue });
       return;
     }
+
     const pendingValidation = pendingType ? validatePendingOrder({
       type: pendingType, price: roundPendingPrice(pendingEntryPrice), priceLimit: roundPendingPrice(pendingStopLimitPrice),
       sl: slEnabled ? roundPendingPrice(slPrice) : null, tp: tpEnabled ? roundPendingPrice(tpPrice) : null,
       bid: currentQuoteAvailability.bid, ask: currentQuoteAvailability.ask,
       digits: priceDecimals, tickSize: priceTickSize, stopsLevel: instrumentMeta?.stopsLevel,
     }) : 'Select a valid pending order type.';
+
     if (pendingValidation) {
       showModal({ visible: true, type: 'error', title: 'Invalid Pending Order', message: pendingValidation, side: pendingSideValue });
       return;
     }
+
     const pendingPolicyError = checkOrderPolicy(instrumentMeta, volume, pendingSideValue, accountDetails);
     if (pendingPolicyError) {
       const feedback = createFrontendTradingError('Order Not Allowed', pendingPolicyError);
       showModal({ visible: true, type: 'error', title: feedback.title, message: feedback.message, side: pendingSideValue });
       return;
     }
+
     tradeTapLockRef.current = true;
     tradeTapLockSideRef.current = pendingSideValue;
     const releaseLock = () => {
@@ -1342,8 +1447,10 @@ function OrderTicketInteractiveContent() {
         'Authentication Error',
         'Log in again before placing an order.',
       );
+
       showModal({ visible: true, type: 'error', title: feedback.title, message: feedback.message, side: pendingSideValue });
       releaseLock();
+
       return;
     }
 
@@ -1352,8 +1459,10 @@ function OrderTicketInteractiveContent() {
       const feedback = createFrontendTradingError('Account Error', 'Could not resolve the active trading account.');
       showModal({ visible: true, type: 'error', title: feedback.title, message: feedback.message, side: pendingSideValue });
       releaseLock();
+
       return;
     }
+
     const pendingActionProvenance = captureActiveBrokerSessionProvenance();
     if (
       !pendingActionProvenance ||
@@ -1391,6 +1500,7 @@ function OrderTicketInteractiveContent() {
       orderTicketReceiptController.applyEvent({
         queueId: pendingReceiptId, status: 'pending', side: pendingSideValue, symbol, volume,
       });
+
       setTradeActionLocked(true);
       setPendingSide(pendingSideValue);
       const data = await request;
@@ -1401,6 +1511,7 @@ function OrderTicketInteractiveContent() {
           { status: 400, data: { message: data.comment || `Server returned status: ${data.status}` } },
           { action: 'place-order' },
         );
+
         showModal({ visible: true, type: 'error', title: feedback.title, message: feedback.message, side: pendingSideValue }, pendingReceiptId);
         return;
       }
@@ -1430,6 +1541,7 @@ function OrderTicketInteractiveContent() {
           volume,
         }, pendingReceiptId);
       }
+
       // Reconcile only after the receipt, without holding the submit lock.
       void invalidateSessionQueryRoots(
         queryClient,
@@ -1442,6 +1554,7 @@ function OrderTicketInteractiveContent() {
       const rawMsg = redactSensitiveString(
         String(error?.response?.data?.message || error?.response?.data?.error || error?.data?.message || ''),
       );
+
       const displayMsg = feedback.message || rawMsg;
       showModal(
         { visible: true, type: 'error', title: feedback.title, message: displayMsg, side: pendingSideValue },
@@ -1459,6 +1572,7 @@ function OrderTicketInteractiveContent() {
   const rawSpreadPoints = pricePointSize > 0 && ASK > 0 && BID > 0 && Number.isFinite(ASK) && Number.isFinite(BID)
     ? Math.round((ASK - BID) / pricePointSize)
     : Number.NaN;
+
   const spread = Math.max(0, rawSpreadPoints);
 
   return (
@@ -1593,6 +1707,7 @@ function OrderTicketInteractiveContent() {
             const active = option === orderType;
             const isSell = option.toLowerCase().startsWith('sell');
             const isBackendLocked = isPendingOrderTypeBackendLocked(option);
+
             return (
               <FastPressable
                 key={option}
@@ -1614,6 +1729,7 @@ function OrderTicketInteractiveContent() {
                   if (isPendingOrderTypeBackendLocked(option)) {
                     return;
                   }
+
                   setOrderType(option);
                 }}
                 latencyLabel={`orderTicket.orderType.${option}`}
@@ -1862,6 +1978,7 @@ function OrderTicketInteractiveContent() {
             {pendingOrderPlacementBackendLocked ? (
               <Text style={styles.pendingSubmitText}>{t(PENDING_ORDER_PREVIEW_MESSAGE)}</Text>
             ) : null}
+
             {/* Placement stays disabled while pending orders are preview-only. */}
             <View
               style={[styles.execRow, { marginTop: 8 }]}
@@ -1996,6 +2113,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       backgroundColor: SURFACE, borderWidth: 1, borderColor: T.border,
       shadowColor: isDark ? '#000' : '#64748B', shadowOffset: { width: 0, height: 8 }, shadowOpacity: isDark ? 0.3 : 0.08, shadowRadius: 24, elevation: 4
     },
+
     priceHalf: { flex: 1, minWidth: 0, alignItems: 'center', paddingVertical: 10 },
     priceHalfPressed: { transform: [{ scale: 0.985 }] },
     priceTag: { fontSize: 10, fontWeight: '600', letterSpacing: 1.2 },
@@ -2015,6 +2133,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       paddingBottom: 2,
       overflow: 'hidden',
     },
+
     sectionTitle: { color: T.textSub, fontSize: 10, fontWeight: '600', letterSpacing: 1, textTransform: 'uppercase', marginTop: 10, marginBottom: 2 },
 
     flatRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, paddingVertical: 10 },
@@ -2037,20 +2156,25 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderWidth: 1,
       borderColor: T.border,
     },
+
     orderTypeTabActive: {
       backgroundColor: isDark ? 'rgba(34,211,238,0.1)' : T.glass3,
     },
+
     orderTypeTabLocked: {
       opacity: 0.58,
     },
+
     orderTypeTabText: {
       color: SUB,
       fontSize: 13,
       fontWeight: '600',
     },
+
     orderTypeTabTextActive: {
       color: WHITE,
     },
+
     volSection: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8 },
     volStepper: { flexDirection: 'row', alignItems: 'center', height: 40, borderRadius: 8, backgroundColor: ELEVATED, overflow: 'hidden', borderWidth: 1, borderColor: T.border },
     volBtn: { width: 40, height: '100%', alignItems: 'center', justifyContent: 'center' },
@@ -2094,11 +2218,13 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderColor: isDark ? 'rgba(255,59,48,0.45)' : 'rgba(220,38,38,0.35)',
       backgroundColor: isDark ? 'rgba(255,59,48,0.08)' : 'rgba(220,38,38,0.06)',
     },
+
     marketDataGuardText: { flex: 1, color: SUB, fontSize: 12, lineHeight: 17 },
 
     execRow: { flexDirection: 'row', direction: 'ltr', paddingHorizontal: 12, paddingVertical: 6, gap: 8 },
     execBtn: { flex: 1, borderRadius: 10, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', paddingVertical: 14, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 8, elevation: 6 },
     execButtonContent: { alignItems: 'center' },
+
     // Mirrors the chart trade buttons' stale-quote dim (opacity 0.5) so the
     // order screen reads as blocked whenever the executable quote is stale.
     execBtnDisabled: { opacity: 0.5 },
@@ -2112,12 +2238,14 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderWidth: 0,
       borderColor: 'transparent',
     },
+
     executionGraphPlaceholder: {
       height: 300,
       width: '100%',
       borderRadius: 12,
       backgroundColor: BG,
     },
+
     pendingSubmitPlaceholder: {
       flexDirection: 'row',
       alignItems: 'flex-start',
@@ -2131,20 +2259,24 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderWidth: 1,
       borderColor: T.border,
     },
+
     pendingSubmitCopy: {
       flex: 1,
     },
+
     pendingSubmitTitle: {
       color: WHITE,
       fontSize: 14,
       fontWeight: '700',
     },
+
     pendingSubmitText: {
       color: SUB,
       fontSize: 12,
       lineHeight: 17,
       marginTop: 4,
     },
+
     /* Success / Error Modal */
     modalOverlay: {
       ...StyleSheet.absoluteFillObject,
@@ -2155,6 +2287,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       zIndex: 999,
       elevation: 999,
     },
+
     modalCard: {
       width: '92%',
       maxWidth: 360,
@@ -2172,6 +2305,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       shadowRadius: 40,
       elevation: 16,
     },
+
     modalIconWrap: {
       width: 80,
       height: 80,
@@ -2179,12 +2313,14 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       marginBottom: 20,
     },
+
     modalIconGlow: {
       position: 'absolute',
       width: 80,
       height: 80,
       borderRadius: 40,
     },
+
     modalIconCircle: {
       width: 56,
       height: 56,
@@ -2192,6 +2328,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'center',
       alignItems: 'center',
     },
+
     modalTitle: {
       color: T.text,
       fontSize: 21,
@@ -2199,27 +2336,32 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       letterSpacing: 0,
       marginBottom: 12,
     },
+
     modalSymbolRow: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 8,
       marginBottom: 6,
     },
+
     modalSymbolText: {
       color: T.text,
       fontSize: 16,
       fontWeight: '700',
     },
+
     modalSidePill: {
       paddingHorizontal: 10,
       paddingVertical: 3,
       borderRadius: 6,
     },
+
     modalSidePillText: {
       fontSize: 11,
       fontWeight: '600',
       letterSpacing: 0.8,
     },
+
     modalPrice: {
       color: T.text,
       fontSize: 36,
@@ -2229,12 +2371,14 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       marginTop: 4,
       marginBottom: 20,
     },
+
     modalDivider: {
       width: '100%',
       height: StyleSheet.hairlineWidth,
       backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)',
       marginBottom: 16,
     },
+
     modalDetailsRow: {
       flexDirection: 'row',
       width: '100%',
@@ -2242,10 +2386,12 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       marginBottom: 24,
     },
+
     modalDetailItem: {
       flex: 1,
       alignItems: 'center',
     },
+
     modalDetailLabel: {
       color: SUB,
       fontSize: 11,
@@ -2254,17 +2400,20 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       textTransform: 'uppercase',
       letterSpacing: 0.5,
     },
+
     modalDetailValue: {
       color: T.text,
       fontSize: 13,
       fontWeight: '700',
       fontVariant: ['tabular-nums'] as any,
     },
+
     modalDetailSep: {
       width: 1,
       height: 28,
       backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)',
     },
+
     modalMessage: {
       color: SUB,
       fontSize: 14,
@@ -2273,17 +2422,20 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       marginBottom: 24,
       paddingHorizontal: 4,
     },
+
     modalBtn: {
       width: '100%',
       paddingVertical: 15,
       borderRadius: 14,
       alignItems: 'center',
     },
+
     modalBtnText: {
       color: '#fff',
       fontSize: 16,
       fontWeight: '700',
     },
+
     // Overlay shared with the One-Click receipt stack; it never affects page layout.
     tradeFeedbackAnchor: { position: 'relative' },
     tradeReceiptHost: {

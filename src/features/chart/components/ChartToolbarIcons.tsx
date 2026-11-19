@@ -22,11 +22,13 @@
  */
 
 import React from 'react';
+
 // SVG drawing parts: Path (free shape), Circle, Rect (box), Line, Polyline (connected lines).
 import Svg, { Path, Circle, Rect, Line, Polyline, G, Defs, LinearGradient, Stop } from 'react-native-svg';
 
 // Default size of icons in the chart header.
 export const CHART_HEADER_ICON_SIZE = 22;
+
 // Pencil and menu-dot font glyphs need a smaller size to visually balance
 // with the crosshair and clock SVGs in the header.
 export const CHART_HEADER_GLYPH_SIZE = 18;
@@ -46,6 +48,7 @@ export const TvTradeClock = ({
 }) => {
   // Use blue when active, otherwise the given color.
   const iconColor = active ? '#2962FF' : color;
+
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       {/* Left half of split trade-clock ring */}
@@ -53,11 +56,13 @@ export const TvTradeClock = ({
         d="M11.35 2.77A9.25 9.25 0 0 0 11.35 21.23L11.35 18.32A6.35 6.35 0 0 1 11.35 5.68Z"
         fill={iconColor}
       />
+
       {/* Right half of split trade-clock ring */}
       <Path
         d="M12.65 2.77A9.25 9.25 0 0 1 12.65 21.23L12.65 18.32A6.35 6.35 0 0 0 12.65 5.68Z"
         fill={iconColor}
       />
+
       {/* Center trade-clock hands (12 o'clock to 4:30) */}
       <Path
         d="M12 7.65V12.15L14.4 14.55"
@@ -86,6 +91,7 @@ export const TvOneClick = ({
   active?: boolean;
 }) => {
   const iconColor = active ? '#2962FF' : color;
+
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       {/* The filled lightning bolt. */}
@@ -115,6 +121,7 @@ export const TvCrosshair = ({ color, size = 26, strokeWidth = 2, active = false 
         strokeLinecap="round"
         strokeLinejoin="round"
       />
+
     // When not active: four short lines with a gap and a dot in the middle.
     ) : (
       <>
@@ -285,6 +292,7 @@ export const TvFreehandBrush = ({ color }: { color: string }) => (
       strokeLinecap="round"
       strokeLinejoin="round"
     />
+
     {/* The pen body and its tip. */}
     <Path d="M18.6 5.6l3.8 3.8-4.2 4.2-3.8-3.8 4.2-4.2z" stroke={color} strokeWidth="1.4" strokeLinejoin="round" />
     <Path d="M15 10.2l-1.6 4.4 4.4-1.6" stroke={color} strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
@@ -355,6 +363,7 @@ export const TvTpSl = ({ color }: { color: string }) => (
     <Path d="M8 9h10" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
     <Path d="M8 19h10" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
     <Path d="M14 6v16" stroke={color} strokeWidth="1.1" strokeLinecap="round" strokeDasharray="2 2" opacity="0.35" />
+
     {/* Fixed colors: blue for the take profit level, red for the stop loss level. */}
     <Circle cx="8" cy="9" r="1.6" fill="#2962FF" />
     <Circle cx="8" cy="19" r="1.6" fill="#F23645" />
@@ -523,6 +532,7 @@ export const TvTileWindows = ({ color }: { color: string }) => (
       strokeLinecap="round"
       strokeLinejoin="round"
     />
+
     {/* The front window: a full box in front. */}
     <Rect x="9" y="10" width="13" height="11" rx="0.8" stroke={color} strokeWidth="1.6" />
   </Svg>
@@ -649,6 +659,7 @@ export const TvXabcd = ({ color }: { color: string }) => (
       strokeLinejoin="round"
       fill="none"
     />
+
     {/* Faint dashed lines between the pattern points, then a dot on each point. */}
     <Path d="M5 7L17 9" stroke={color} strokeWidth="1" strokeDasharray="2 2" opacity={0.6} />
     <Path d="M17 9L24 6" stroke={color} strokeWidth="1" strokeDasharray="2 2" opacity={0.6} />
@@ -673,6 +684,7 @@ export const TvRadialObjects = ({ color }: { color: string }) => (
       strokeLinejoin="round"
       fill="none"
     />
+
     {/* Middle layer edge. */}
     <Path
       d="M4.6 10.2L10 13.2L15.4 10.2"
@@ -682,6 +694,7 @@ export const TvRadialObjects = ({ color }: { color: string }) => (
       strokeLinejoin="round"
       fill="none"
     />
+
     {/* Bottom layer edge. */}
     <Path
       d="M4.6 13.5L10 16.4L15.4 13.5"
@@ -708,6 +721,7 @@ export const TvRadialShapes = ({ color }: { color: string }) => (
       strokeLinejoin="round"
       fill="none"
     />
+
     {/* Circle at the top right. */}
     <Circle
       cx="13"
@@ -717,6 +731,7 @@ export const TvRadialShapes = ({ color }: { color: string }) => (
       strokeWidth="1.35"
       fill="none"
     />
+
     {/* Triangle at the bottom right. */}
     <Path
       d="M13 10 L8 17 L18 17 Z"
@@ -742,6 +757,7 @@ export const TvRadialPencil = ({ color }: { color: string }) => (
       strokeLinejoin="round"
       fill="none"
     />
+
     {/* Eraser end at the top of the pencil. */}
     <Path
       d="M12.7 4.8L14 3.5C14.5 3 15.2 3 15.7 3.5L16.7 4.5C17.2 5 17.2 5.7 16.7 6.2L15.4 7.5"
@@ -751,6 +767,7 @@ export const TvRadialPencil = ({ color }: { color: string }) => (
       strokeLinejoin="round"
       fill="none"
     />
+
     {/* Line that separates the eraser from the body. */}
     <Path
       d="M11.9 6.9L15.2 10.2"
@@ -771,6 +788,7 @@ export const TvRadialSettings = ({ color }: { color: string }) => (
     <Line x1="3.5" y1="5.5" x2="16.5" y2="5.5" stroke={color} strokeWidth="1.4" strokeLinecap="round" />
     <Line x1="3.5" y1="10" x2="16.5" y2="10" stroke={color} strokeWidth="1.4" strokeLinecap="round" />
     <Line x1="3.5" y1="14.5" x2="16.5" y2="14.5" stroke={color} strokeWidth="1.4" strokeLinecap="round" />
+
     {/* The white knobs on the sliders. */}
     <Circle cx="7.5" cy="5.5" r="1.6" fill="#FFFFFF" stroke={color} strokeWidth="1.3" />
     <Circle cx="12.5" cy="10" r="1.6" fill="#FFFFFF" stroke={color} strokeWidth="1.3" />

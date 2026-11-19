@@ -13,14 +13,17 @@
 
 // Import strict assertion library from Node
 import assert from 'node:assert/strict';
+
 // Import Node's built-in test runner
 import test from 'node:test';
 
 // The directory base URL is read when brokerRouting loads, so set it first and
 // import the modules dynamically inside the tests.
 process.env.EXPO_PUBLIC_BROKER_DIRECTORY_BASE_URL = 'https://superadmin-prod.orrnn.com/api/v2';
+
 process.env.EXPO_PUBLIC_ADDITIONAL_BROKER_DIRECTORY_BASE_URL =
   'https://nexa-terminal.orrnn.com/discovery-api/api/v2';
+
 process.env.EXPO_PUBLIC_ADDITIONAL_BROKER_IDS = 'Nexa';
 
 // Saved reference to globalThis.fetch restored after each test
@@ -53,6 +56,7 @@ test('directory is requested from superadmin-prod /broker/servers without auth o
     'https://superadmin-prod.orrnn.com/api/v2/broker/servers',
     'https://nexa-terminal.orrnn.com/discovery-api/api/v2/broker/servers',
   ]);
+
   assert.equal(requestHeaders.get('Authorization'), null);
   assert.equal(requestHeaders.get('X-Broker-ID'), null);
 });
@@ -73,6 +77,7 @@ test('a non-JSON (HTML) directory response is a "broker list unavailable" error,
       assert.equal(error.code, 'invalid_json');
       assert.equal(error.message, BROKER_LIST_UNAVAILABLE_MESSAGE);
       assert.match(error.message, /broker list unavailable/i);
+
       return true;
     },
   );
@@ -142,6 +147,7 @@ test('the allowlisted additional directory contributes Nexa but excludes its loc
           feed_wss_url: 'wss://service.achiever.orrnn.com/ws/feed',
           feed_status_https_url: 'https://service.achiever.orrnn.com/ws/feed/status',
         }];
+
     return new Response(JSON.stringify(rows), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
@@ -169,10 +175,12 @@ test('sign-up availability follows /broker/config registration flags', async () 
     resolveBrokerSignUpAvailability({ registration_enabled: true, demo_registration_enabled: false }),
     'enabled',
   );
+
   assert.equal(
     resolveBrokerSignUpAvailability({ registration_enabled: true, demo_registration_enabled: false }, 'demo'),
     'disabled',
   );
+
   assert.equal(resolveBrokerSignUpAvailability({}), 'unknown');
   assert.equal(resolveBrokerSignUpAvailability(null), 'unknown');
 });
@@ -185,6 +193,7 @@ test('public broker config is read unauthenticated from {server_url}/api/v2/brok
   globalThis.fetch = (async (input, init) => {
     requestedUrl = String(input);
     authorization = new Headers(init?.headers).get('Authorization');
+
     return new Response(JSON.stringify({
       broker_name: 'Trivanta Markets',
       server_name: 'RTX5-Live',

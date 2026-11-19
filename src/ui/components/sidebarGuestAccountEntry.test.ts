@@ -50,6 +50,7 @@ function mountGuestDrawerAction(pathname = '/quotes') {
     runSidebarNavigation: (route: string) => { routes.push(route); },
     showFastTabVisualForSidebar, scheduleFastTabNavigation, TAB_BAR_NAVIGATION_SETTLE_DELAY_MS: 0,
   }) as (route: string) => void;
+
   return {
     press: () => navigate('/login'), events, routes,
     finishNavigationLock: () => {
@@ -67,6 +68,7 @@ test.beforeEach(() => {
   clearFastTabVisual();
   hideSidebarDestination();
 });
+
 test.afterEach(() => {
   dismissAuthFlow();
   setPublicBrokerContext(null);
@@ -91,6 +93,7 @@ test('the guest drawer opens login every time for any broker without pushing a n
       drawer.finishNavigationLock();
       dismissAuthFlow();
     }
+
     assert.deepEqual(drawer.routes, [], 'login does not depend on a push/pop pathname handoff');
     assert.deepEqual(drawer.events.slice(0, 5), ['cancel-tab', 'hide-host', 'close-drawer', 'unlock', 'open-auth']);
   }
@@ -111,6 +114,7 @@ test('a cold guest account request remains visible until verified broker selecti
   assert.equal(getAuthFlowState().form, 'login');
   assert.equal(getAuthFlowState().context, null);
   assert.deepEqual(drawer.routes, []);
+
   // Directory loading may publish another empty context before it can resolve.
   setPublicBrokerContext(null);
   assert.equal(getAuthFlowState().screen, 'select-broker');
@@ -151,11 +155,13 @@ test('opening guest login removes hosted content and cancels real queued tab nav
       staleNavigations++;
       dismissAuthFlow();
     });
+
     const drawer = mountGuestDrawerAction();
     drawer.press();
     assert.equal(sidebarDestinationController.isVisible(), false);
     assert.equal(fastTabVisualController.getSnapshot().routeName, null);
     assert.equal(getAuthFlowState().screen, 'login');
+
     // Deliver even cancelled native frames, then let the scheduler fallback expire.
     for (const callback of queuedFrames.splice(0)) callback(0);
     await new Promise(resolve => setTimeout(resolve, 280));
@@ -165,6 +171,7 @@ test('opening guest login removes hosted content and cancels real queued tab nav
   } finally {
     if (originalRaf) globalThis.requestAnimationFrame = originalRaf;
     else Reflect.deleteProperty(globalThis, 'requestAnimationFrame');
+
     if (originalCancelRaf) globalThis.cancelAnimationFrame = originalCancelRaf;
     else Reflect.deleteProperty(globalThis, 'cancelAnimationFrame');
   }

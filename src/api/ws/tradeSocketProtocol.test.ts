@@ -43,6 +43,7 @@ import {
   readPositionCloseReason,
   shouldCycleTradeSocketForSessionEvent,
 } from './tradeSocketProtocol.ts';
+
 // The shared helper that reads account numbers from a metrics message.
 import { extractLiveAccountMetrics } from './accountSocket.helpers.ts';
 
@@ -55,11 +56,13 @@ test('trade socket subscribes to positions, metrics and pending orders, one chan
     { action: 'subscribe', channel: 'metrics.200074' },
     { action: 'subscribe', channel: 'orders.200074' },
   ]);
+
   // A text login: no message is for the deals channel.
   assert.equal(
     buildTradeSocketSubscriptionMessages('200074').some((message) => message.channel.startsWith('deals.')),
     false,
   );
+
   // A blank login: no messages.
   assert.deepEqual(buildTradeSocketSubscriptionMessages('  '), []);
 });
@@ -72,16 +75,19 @@ test('control frames: pong, subscribed ack, and channel error', () => {
     parseTradeSocketFrame({ request_id: null, action: 'pong', success: true, data: { time: 1790241500123 } }),
     { kind: 'pong' },
   );
+
   // The confirmation of a subscription, with its channel.
   assert.deepEqual(
     parseTradeSocketFrame({ type: 'subscribed', channel: 'positions.200074' }),
     { kind: 'ack', channel: 'positions.200074' },
   );
+
   // An error about a channel, with its message.
   assert.deepEqual(
     parseTradeSocketFrame({ type: 'error', channel: 'deals.200074', message: 'unknown channel' }),
     { kind: 'error', channel: 'deals.200074', message: 'unknown channel' },
   );
+
   // Null and a list cannot be read.
   assert.deepEqual(parseTradeSocketFrame(null), { kind: 'unknown' });
   assert.deepEqual(parseTradeSocketFrame([1, 2]), { kind: 'unknown' });
@@ -115,12 +121,14 @@ test('nested position envelope reads the event from data.type and the row from d
   // It is an event (the next line stops here otherwise, for TypeScript).
   assert.equal(frame.kind, 'event');
   if (frame.kind !== 'event') return;
+
   // Channel, cleaned event name, shape, event id and client order id.
   assert.equal(frame.channel, 'positions.200074');
   assert.equal(frame.eventName, 'position.opened');
   assert.equal(frame.nested, true);
   assert.equal(frame.eventId, 'evt-1');
   assert.equal(frame.clientOrderId, 'order-6f1c2c1e');
+
   // The data is the inner row, and the event is in the "store the row" group.
   assert.equal((frame.payload as Record<string, unknown>).ticket, 2002);
   assert.equal(classifyPositionEvent(frame.eventName), 'upsert');
@@ -139,9 +147,11 @@ test('position_update carries an array payload and classifies as a batch', () =>
       ],
     },
   });
+
   // It is an event (the next line stops here otherwise, for TypeScript).
   assert.equal(frame.kind, 'event');
   if (frame.kind !== 'event') return;
+
   // The name, the list of two rows, and the batch group.
   assert.equal(frame.eventName, 'position.update');
   assert.ok(Array.isArray(frame.payload));
@@ -171,6 +181,7 @@ test('every contract position event maps onto the existing hint/refresh logic', 
   assert.equal(isHistoryChangingPositionEvent('position_partial_close'), true);
   assert.equal(isHistoryChangingPositionEvent('position_modified'), false);
   assert.equal(isHistoryChangingPositionEvent('position_update'), false);
+
   // A margin call and a swap change the account. A price update does not.
   assert.equal(isAccountChangingPositionEvent('margin_call'), true);
   assert.equal(isAccountChangingPositionEvent('swap_applied'), true);
@@ -186,6 +197,7 @@ test('only an open or an increase is entry-only; anything that can close volume 
     assert.equal(isEntryOnlyPositionEvent(eventName), true, eventName);
     assert.equal(isHistoryChangingPositionEvent(eventName), true, eventName);
   }
+
   // None of these is entry only, not even an empty name.
   for (const eventName of [
     'position_closed',
@@ -227,17 +239,21 @@ test('SL/TP hits are position_closed events with close_reason', () => {
       },
     },
   });
+
   // It is an event (the next line stops here otherwise, for TypeScript).
   assert.equal(frame.kind, 'event');
   if (frame.kind !== 'event') return;
+
   // It is in the closed group, and the reason is the stop loss.
   assert.equal(classifyPositionEvent(frame.eventName), 'closed');
   assert.equal(readPositionCloseReason(frame.payload), 'sl');
+
   // Each known reason is read (upper case too).
   assert.equal(readPositionCloseReason({ close_reason: 'TP' }), 'tp');
   assert.equal(readPositionCloseReason({ close_reason: 'stop_out' }), 'stop_out');
   assert.equal(readPositionCloseReason({ close_reason: 'netting_close' }), 'netting_close');
   assert.equal(readPositionCloseReason({ close_reason: 'netting_reverse' }), 'netting_reverse');
+
   // An unknown reason, or no reason, gives null.
   assert.equal(readPositionCloseReason({ close_reason: 'manual' }), null);
   assert.equal(readPositionCloseReason({}), null);
@@ -265,11 +281,14 @@ test('metrics_update frames expose the new keys through the shared normalizer', 
       },
     },
   });
+
   // It is an event (the next line stops here otherwise, for TypeScript).
   assert.equal(frame.kind, 'event');
   if (frame.kind !== 'event') return;
+
   // It is a metrics event.
   assert.equal(isMetricsEventName(frame.eventName), true);
+
   // The numbers come out under the app's names (for example used margin becomes margin).
   assert.deepEqual(extractLiveAccountMetrics(frame.payload), {
     login: 200074,
@@ -290,9 +309,11 @@ test('metrics frames that omit failed calculations do not invent zero values', (
     channel: 'metrics.200074',
     data: { type: 'metrics_update', data: { login: 200074, balance: 10000, credit: 0 } },
   });
+
   // It is an event (the next line stops here otherwise, for TypeScript).
   assert.equal(frame.kind, 'event');
   if (frame.kind !== 'event') return;
+
   // Only the numbers that were sent come out.
   assert.deepEqual(extractLiveAccountMetrics(frame.payload), { login: 200074, balance: 10000 });
 });
@@ -305,6 +326,7 @@ test('legacy flat frames remain tolerated', () => {
     event: 'position.update',
     data: [{ ticket: 2002 }],
   });
+
   assert.equal(flatArray.kind, 'event');
   if (flatArray.kind === 'event') {
     assert.equal(flatArray.nested, false);
@@ -326,6 +348,7 @@ test('legacy flat frames remain tolerated', () => {
     channel: 'positions.200074',
     data: { type: 'sl_triggered', data: { ticket: 900123 } },
   });
+
   assert.equal(legacyProtection.kind, 'event');
   if (legacyProtection.kind === 'event') {
     assert.equal(legacyProtection.eventName, 'sl.triggered');
@@ -340,16 +363,19 @@ test('trade socket cycles on every credential rotation while it has demand', () 
     shouldCycleTradeSocketForSessionEvent({ type: 'credentials_updated', activeSession: {} }, true),
     true,
   );
+
   // The socket is not wanted: do not reopen.
   assert.equal(
     shouldCycleTradeSocketForSessionEvent({ type: 'credentials_updated', activeSession: {} }, false),
     false,
   );
+
   // No active session: do not reopen.
   assert.equal(
     shouldCycleTradeSocketForSessionEvent({ type: 'credentials_updated', activeSession: null }, true),
     false,
   );
+
   // A different session event (not a token change): do not reopen.
   assert.equal(
     shouldCycleTradeSocketForSessionEvent({ type: 'activated', activeSession: {} }, true),
@@ -363,6 +389,7 @@ test('a token refresh commit emits credentials_updated, which cycles the trade s
   // Load the real active session store and start from an empty state.
   const session = await import('../../state/activeBrokerSession.ts');
   session.__resetActiveBrokerSessionForTests();
+
   // A fake broker session (addresses and account of a test broker).
   const sessionInput = {
     brokerId: 'trivanta-markets',
@@ -375,6 +402,7 @@ test('a token refresh commit emits credentials_updated, which cycles the trade s
     investor: false,
     configVersion: 'cfg-1',
   } as unknown as Parameters<typeof session.activateBrokerSession>[1];
+
   // Builds fake login tokens around the given access token.
   const credentials = (accessToken: string) => ({
     accessToken,
@@ -388,7 +416,9 @@ test('a token refresh commit emits credentials_updated, which cycles the trade s
     sessionInput,
     credentials('access-1'),
   );
+
   const identity = session.getActiveBrokerSessionIdentity(capture.session);
+
   // Listen to the store like the trade socket does. On every reopen signal,
   // write down the token that is stored at that moment.
   const cycles: string[] = [];
@@ -401,8 +431,10 @@ test('a token refresh commit emits credentials_updated, which cycles the trade s
   // Refresh the token twice.
   assert.equal(session.updateActiveBrokerSessionCredentials(identity, credentials('access-2')), true);
   assert.equal(session.updateActiveBrokerSessionCredentials(identity, credentials('access-3')), true);
+
   // Two reopen signals, each one already seeing its new token.
   assert.deepEqual(cycles, ['access-2', 'access-3']);
+
   // Clean up so other tests start from an empty store.
   session.__resetActiveBrokerSessionForTests();
 });

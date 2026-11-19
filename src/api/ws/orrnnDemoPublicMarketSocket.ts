@@ -51,14 +51,19 @@
 // AppState: tells if the app is on screen. Platform: tells which device kind
 // this is (android, ios or web).
 import { AppState, Platform } from 'react-native';
+
 // The one safe way to open a price feed socket (it fixes the Origin header).
 import { createFeedWebSocket } from './feedWebSocket';
+
 // The store with the user's settings: is the user logged in, which broker.
 import { useUserPreferences } from '../../state/userPreferences';
+
 // Reads the broker that is currently chosen for public (guest) market data.
 import { getPublicBrokerContext } from '../../state/publicBrokerContext';
+
 // The class that does the real socket work.
 import { PublicMarketSocketService } from './publicMarketSocketCore';
+
 // Pass on the type of a live candle listener, so other files can import it
 // from here.
 export type { OrrnnDemoPublicCandleListener } from './publicMarketSocketCore';
@@ -72,19 +77,23 @@ export const orrnnDemoPublicMarketSocket = new PublicMarketSocketService({
   // Start active when the app state is still unknown (empty) or when the app
   // is on screen. In the background the service stays quiet.
   initialActive: AppState.currentState == null || AppState.currentState === 'active',
+
   // Answers "is the user a guest of the chosen broker?". It reads the user's
   // settings, and the answer is yes only when the user is NOT logged in AND
   // the public broker that is set up is the same broker the user picked.
   isGuest: () => { const preferences = useUserPreferences.getState(); return !preferences.isLoggedIn && getPublicBrokerContext()?.brokerId === preferences.brokerId; },
+
   // Lets the service hear about login and broker changes. It listens to the
   // settings store, and it calls the listener only when the login state or
   // the chosen broker really changed (other setting changes are ignored).
   // The store gives back an unsubscribe function, which is returned as is.
   subscribeGuest: listener => useUserPreferences.subscribe((state, previous) => { if (state.isLoggedIn !== previous.isLoggedIn || state.brokerId !== previous.brokerId) listener(); }),
+
   // Lets the service hear when the app goes to the background or comes back.
   // On every app state change, it tells the listener true (on screen) or
   // false (not on screen). It returns a function that removes this watcher.
   subscribeVisibility: listener => { const subscription = AppState.addEventListener('change', state => listener(state === 'active')); return () => subscription.remove(); },
+
   // How to open a socket: always through the safe feed socket helper, with
   // the platform name of this device.
   openSocket: socketUrl => createFeedWebSocket(socketUrl, Platform.OS),

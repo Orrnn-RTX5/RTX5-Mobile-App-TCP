@@ -42,6 +42,7 @@ test('History sort sheet prepares its actions before the press-in opener runs', 
     source.slice(openerStart, triggerStart),
     /runImmediateAction\('history\.sortSheet\.open'[\s\S]*showHistoryActionSheet\(historySortSheetConfig\)/,
   );
+
   // The sort button fires on press-in (not on touch-start), has a screen-reader label and no press
   // delay.
   assert.match(triggerSource, /activateOnPressIn/);

@@ -21,6 +21,7 @@ import type { DrawingToolCommandDefinition } from './types';
 export const showAllDrawingsToolAction: DrawingToolCommandDefinition = {
   /** The label displayed for this action in the UI, such as in menus or action sheets. */
   actionLabel: 'Show All Drawings',
+
   /**
    * Only offered when at least one drawing is individually hidden while the
    * global hide-all toggle is off (that toggle already reads "Show All
@@ -28,8 +29,10 @@ export const showAllDrawingsToolAction: DrawingToolCommandDefinition = {
    */
   isVisible: ({ chartHideAll, hasDrawings, hasHiddenDrawings }) =>
     hasDrawings !== false && !chartHideAll && hasHiddenDrawings === true,
+
   /** The unique key identifying this command action. */
   key: 'showAllDrawings',
+
   /**
    * Function to render the icon for this tool.
    * @param color The theme color to apply to the icon.

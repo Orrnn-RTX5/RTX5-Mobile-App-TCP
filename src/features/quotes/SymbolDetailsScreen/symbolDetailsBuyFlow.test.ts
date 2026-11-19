@@ -26,10 +26,12 @@ import { createChartTradeReceiptStackController } from '../../chart/components/c
 const source = readFileSync('src/features/quotes/SymbolDetailsScreen/SymbolDetailsScreen.tsx', 'utf8');
 const file = ts.createSourceFile('SymbolDetailsScreen.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 let handler: ts.Expression | undefined;
+
 const visit = (node: ts.Node) => {
   if (ts.isVariableDeclaration(node) && node.name.getText(file) === 'handleTrade') handler = node.initializer;
   ts.forEachChild(node, visit);
 };
+
 visit(file); assert.ok(handler);
 
 // Builds one test setup: One Click on or off, and whether the current price allows trading. It
@@ -40,6 +42,7 @@ function harness(enabled: boolean, quoteAllowed = true) {
   const navigation: any[] = [];
   const receipts = createChartTradeReceiptStackController({ terminalDismissMs: 0 });
   let nextReceiptId = 1;
+
   // Everything the handler uses, replaced by fakes: a BTCUSD symbol with size limits, the price
   // check, the logged-in account 123, the order sender (records each request), receipt creation,
   // alerts, navigation and data prefetch.
@@ -62,10 +65,12 @@ function harness(enabled: boolean, quoteAllowed = true) {
     router: { navigate: (route: unknown) => { events.push('navigation'); navigation.push(JSON.parse(JSON.stringify(route))); } },
     prefetchOrderTicketData: () => { events.push('prefetch'); },
   };
+
   // Turn the handler into plain JavaScript and run it with the fakes above.
   const press = runInNewContext(ts.transpileModule(`(${handler!.getText(file)})`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText, scope);
+
   return { press, requests, events, alerts, state, navigation, receipts };
 }
 
@@ -82,17 +87,20 @@ test('quote-details Buy/Sell dispatches immediately with One Click ON and displa
     assert.equal(h.requests.length, 10);
     assert.equal(new Set(h.requests.map(request => request.payload.frontendIntentId)).size, 10);
     assert.equal(h.receipts.getSnapshot().length, 10);
+
     // The server answers each order as filled, newest first.
     for (let index = 9; index >= 0; index--) {
       const callbacks = h.requests[index].callbacks;
       callbacks.onSuccess({ status: 'filled', position_ticket: `900719925474099${index}`, price: 81621.851234 + index });
       callbacks.onSettled();
     }
+
     h.receipts.getSnapshot().forEach((row, index) => {
       assert.equal(row.status, 'confirmed');
       assert.equal(row.feedback?.ticket, `900719925474099${index}`);
       assert.equal(row.feedback?.price, 81621.851234 + index);
     });
+
     assert.equal(h.alerts.length, 0, 'each result updates its own stacked popup');
     assert.ok(!h.events.includes('navigation'));
     assert.ok(!h.events.includes('prefetch'));
@@ -131,5 +139,6 @@ test('quote-details trade actions activate on touch-down without a timer-based r
     const props = source.slice(start, source.indexOf('latencyLabel=', start));
     assert.match(props, /activateOnPressIn[\s\S]*activateOnTouchStart[\s\S]*unstable_pressDelay=\{0\}/);
   }
+
   assert.doesNotMatch(handler!.getText(file), /setTimeout|releaseTradeTapLockAfter/);
 });

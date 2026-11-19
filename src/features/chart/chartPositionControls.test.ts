@@ -38,15 +38,19 @@ import type { ChartColorsConfig } from '../../state/userPreferences';
 // The chart's current scope: which broker session, which chart data, which chart build
 // ("generation") and which symbol. Every intent must match it.
 const scope = { sessionScope: 'broker/server/account/epoch', dataContextSig: 'broker/server/account/epoch:EURUSD:M1', chartGeneration: 3, symbol: 'EURUSD' };
+
 // A sample EURUSD buy. Its ticket is a very long number kept as text, to make sure it is never
 // rounded (it is too big for a normal JavaScript number).
 const position: PositionItem = { id:'90071992547409931234', symbol:'EURUSD', side:'buy', volume:0.003,
   openPrice:1.1, currentPrice:1.101, pnl:12.5, swap:-0.25, commission:-0.1, openTime:'2026-10-14T05:00:00Z', sl:1.09, tp:1.12 };
+
 // A valid "close this position" intent for that position.
 const intent: ChartPositionIntent = { ...scope, type:'CHART_POSITION_ACTION', positionId:position.id,
   positionKey:positionControlKey(scope.sessionScope, position.id, position.symbol), requestId:1, action:'close' };
+
 // The few chart colors the overlay builder needs.
 const colors = { background:'#111827', tradeOpen:'#2962FF', tradeStopOut:'#ef4444', tradeTpSl:'#22c55e' } as ChartColorsConfig;
+
 // Helper: build the chart lines for some positions on the EURUSD chart (EUR account, 5 price
 // digits, lot step 0.001), with optional changes.
 const overlay = (positions: PositionItem[], extras: Record<string, unknown> = {}) => buildChartOverlayPayload({
@@ -61,13 +65,16 @@ test('confirmed fill merges immediately, keeps the exact broker ticket and entry
   const fill = confirmedPositionFill({position_ticket:position.id,status:'filled',action:'opened',price:1.10017,
     volume:0.003,symbol:'EURUSD',side:'buy',profit:-0.09}, Date.now());
   assert.ok(fill); assert.equal(fill.ticket,position.id);
+
   // Merge the fill into an empty list, mark it as just created (like the store does), then merge
   // an empty list on top: the new position must be kept for a short time.
   const merged = buildMergedPositions([], [fill], {preserveMissingExisting:true});
+
   // Match the store's causal retention marker set by upsertPosition.
   merged[0].clientCreatedAt = Date.now();
   const retained = buildMergedPositions(merged, [], {preserveOptimisticMs:30_000});
   assert.equal(retained.length,1);
+
   // One entry line at the fill price, tied to the ticket, labelled with the lots and P/L, and not
   // draggable.
   const lines = overlay(retained).priceLines;
@@ -86,6 +93,7 @@ test('accepted/pending/unfilled requests and incomplete or netted receipts never
   for (const change of [{status:'accepted'}, {status:'rejected'}, {action:'increased'}, {volume:undefined}, {position_ticket:undefined}, {price:undefined}]) {
     assert.equal(confirmedPositionFill({...fill,...change}),null);
   }
+
   // A ticket given as text is kept exactly. A ticket given as a number that is too big to be exact
   // is not trusted as a confirmation.
   assert.equal(resolveBrokerExecutionEvidence({position_ticket:position.id,price:1.1}).ticket,position.id);
@@ -111,7 +119,9 @@ test('typed intents reject missing/wrong session, chart generation, context, sym
   for (const patch of [{sessionScope:'other-account'}, {chartGeneration:2}, {dataContextSig:'old-chart'}, {symbol:'GBPUSD'},
     {positionId:'some-other-ticket'}, {positionKey:'wrong'}, {requestId:NaN}, {requestId:0}, {action:'executeJS'},
     {groupPositionIds:[123]}, {positionId:123}]) assert.equal(validatePositionIntent({...intent,...patch},scope,[position]),null);
+
   assert.equal(validatePositionIntent(intent,scope,[]),null);
+
   // The WebView message parser accepts the intent, but not when a number field arrives as text.
   assert.ok(parseChartBridgeMessage(JSON.stringify(intent)));
   assert.equal(parseChartBridgeMessage(JSON.stringify({...intent,chartGeneration:'3'})),null);
@@ -143,11 +153,13 @@ test('drag bridge binds proposed price and level role to the same exact ticket a
 test('duplicate intents and concurrent requests for one ticket cannot submit twice; failure releases the lock', async () => {
   // The same intent can be claimed only once.
   const gate = createPositionActionGate(); assert.equal(gate.claim(intent),true); assert.equal(gate.claim(intent),false);
+
   // While one action runs for the ticket, a new request cannot claim it and a second run fails
   // with "already pending".
   let finish!:()=>void; const pending = gate.run(intent.positionKey,()=>new Promise<void>(resolve=>{finish=resolve;}));
   assert.equal(gate.claim({...intent,requestId:2}),false);
   await assert.rejects(gate.run(intent.positionKey,async()=>{}),/already pending/);
+
   // After it ends, a run that fails with a broker rejection passes the error on and still frees
   // the lock, so a new request can be claimed.
   finish(); await pending;
@@ -183,12 +195,15 @@ test('entry and protection prices use broker precision across asset classes; lot
       payload.priceLines.find(line=>line.id.startsWith('tp-'))?.labelValueText,
       formatTpSlOverlayValueLabel(symbol, 'buy', price, price + 1, p.volume) || (price+1).toFixed(digits),
     );
+
     assert.equal(payload.priceLines.find(line=>line.id.startsWith('tp-'))?.price,price+1);
     assert.equal(payload.priceLines.find(line=>line.id.startsWith('open-'))?.price,price);
   }
+
   // Lot text shows the real remaining volume, even when it is finer than the lot step.
   assert.equal(formatPositionLots(0.003,0.001),'0.003'); assert.equal(formatPositionLots(1.25,0.25),'1.25');
   assert.equal(formatPositionLots(0.003,0.01),'0.003'); assert.equal(formatPositionLots(2,1),'2');
+
   // With no account currency known, the label uses USD.
   assert.equal(overlay([position],{accountCurrency:undefined}).priceLines.find(line=>line.id.startsWith('open-'))?.labelValueText,'+12.50 USD');
 });
@@ -199,11 +214,13 @@ test('reverse waits for confirmed close, never opens after failed close or accou
   const events:string[]=[]; let finish!:()=>void;
   const pending = reverseConfirmedPosition({close:()=>new Promise<void>(resolve=>{finish=resolve;events.push('close');}),isCurrent:()=>true,openOpposite:async()=>{events.push('open');}});
   assert.deepEqual(events,['close']); finish(); await pending; assert.deepEqual(events,['close','open']);
+
   // A failed close, or an account change during the close, means no new trade is opened.
   let opened=0;
   await assert.rejects(reverseConfirmedPosition({close:async()=>{throw new Error('close rejected');},isCurrent:()=>true,openOpposite:async()=>{opened++;}}),/close rejected/);
   await reverseConfirmedPosition({close:async()=>{},isCurrent:()=>false,openOpposite:async()=>{opened++;}});
   assert.equal(opened,0);
+
   // If the close worked but the new trade failed, the error says so clearly (the position is
   // closed, the replacement failed and why).
   await assert.rejects(reverseConfirmedPosition({close:async()=>{},isCurrent:()=>true,openOpposite:async()=>{throw new Error('insufficient margin');}}),/Position closed.*replacement.*insufficient margin/);
@@ -216,12 +233,14 @@ test('broker stop/freeze rules use liquidation price, accept profitable SL, tick
   // A valid move of a buy's SL to above the entry (a profitable SL is allowed).
   const base = {side:'buy' as const,role:'sl' as const,previous:1.09,proposed:1.101,marketPrice:1.102,tickSize:0.00001,point:0.00001,stopsLevel:50,freezeLevel:20};
   assert.equal(validatePositionLevelChange(base),null);
+
   // Errors: too close to the price, on the wrong side of the price, not on a tick step, and
   // removing an SL that is inside the freeze zone.
   assert.match(validatePositionLevelChange({...base,proposed:1.1019})!,/distance/);
   assert.match(validatePositionLevelChange({...base,proposed:1.103})!,/wrong side/);
   assert.match(validatePositionLevelChange({...base,proposed:1.101001})!,/tick size/);
   assert.match(validatePositionLevelChange({...base,previous:1.1019,proposed:0})!,/freeze/);
+
   // No error for an unchanged level, for removing the SL (zero), or for a valid sell SL.
   assert.equal(validatePositionLevelChange({...base,proposed:base.previous}),null);
   assert.equal(validatePositionLevelChange({...base,proposed:0}),null);

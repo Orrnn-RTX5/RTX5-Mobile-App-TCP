@@ -18,22 +18,28 @@
 
 // Import the Journal route cache key and loader function.
 import { JOURNAL_ROUTE_CACHE_KEY, loadJournalScreenRoute } from '../features/settings/JournalScreen/deferredRoute';
+
 // Import the Accounts route cache key and loader function.
 import {
   ACCOUNTS_ROUTE_MODULE_CACHE_KEY,
   loadAccountsScreenRoute,
 } from '../features/settings/accountsScreenPreload';
+
 // Import the shared deferred route module cache preloader.
 import { preloadDeferredRouteModule } from '../ui/components/DeferredRouteMount';
+
 // Import the idle scheduler so module preloading never competes with animations or user touches.
 import { scheduleIdleWork } from './startupScheduler';
 
 // Delay before warming the first Sidebar destination module (0ms -> next idle slot).
 const SIDEBAR_ROUTE_MODULE_WARMUP_INITIAL_DELAY_MS = 0;
+
 // Delay between warming consecutive Sidebar destination modules (16ms).
 const SIDEBAR_ROUTE_MODULE_WARMUP_BATCH_DELAY_MS = 16;
+
 // Maximum idle timeout for the first warmup slice (450ms).
 const SIDEBAR_ROUTE_MODULE_WARMUP_INITIAL_TIMEOUT_MS = 450;
+
 // Maximum idle timeout for each subsequent warmup slice (650ms).
 const SIDEBAR_ROUTE_MODULE_WARMUP_BATCH_TIMEOUT_MS = 650;
 
@@ -80,6 +86,7 @@ export function warmSidebarRouteModules() {
         delayMs: SIDEBAR_ROUTE_MODULE_WARMUP_BATCH_DELAY_MS,
         timeoutMs: SIDEBAR_ROUTE_MODULE_WARMUP_BATCH_TIMEOUT_MS,
       });
+
       cancelScheduledWork.push(cancel);
     }
   };
@@ -89,6 +96,7 @@ export function warmSidebarRouteModules() {
     delayMs: SIDEBAR_ROUTE_MODULE_WARMUP_INITIAL_DELAY_MS,
     timeoutMs: SIDEBAR_ROUTE_MODULE_WARMUP_INITIAL_TIMEOUT_MS,
   });
+
   cancelScheduledWork.push(cancelInitialWarmup);
 
   // Return a cleanup callback that cancels any pending idle timers and resets the start flag if incomplete.
@@ -97,6 +105,7 @@ export function warmSidebarRouteModules() {
     if (cursor < SIDEBAR_ROUTE_MODULE_LOADERS.length) {
       sidebarRouteModuleWarmupStarted = false;
     }
+
     cancelScheduledWork.forEach((cancel) => cancel());
     cancelScheduledWork.length = 0;
   };

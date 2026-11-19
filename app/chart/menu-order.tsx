@@ -14,5 +14,6 @@
 
 // Import the ChartMenuOrderScreen UI component from the chart features folder.
 import { ChartMenuOrderScreen } from '../../src/features/chart/ChartMenuOrderScreen';
+
 // Export ChartMenuOrderScreen as the default route component so Expo Router displays it at "/chart/menu-order".
 export default ChartMenuOrderScreen;

@@ -42,6 +42,7 @@ export function resolveChartTradeButtonQuote(
   // (object destructure of undefined was the OTA ErrorBoundary failure).
   const liveBid = input?.liveBid;
   const liveAsk = input?.liveAsk;
+
   return {
     bid: toPositiveFiniteNumber(liveBid) ?? 0,
     ask: toPositiveFiniteNumber(liveAsk) ?? 0,
@@ -62,6 +63,7 @@ export function resolveChartTradeButtonDisplayQuote(
   const liveAsk = input?.liveAsk;
   const fallbackBid = input?.fallbackBid;
   const fallbackAsk = input?.fallbackAsk;
+
   // Live price first, then the fallback price, then 0.
   return {
     bid: toPositiveFiniteNumber(liveBid) ?? toPositiveFiniteNumber(fallbackBid) ?? 0,

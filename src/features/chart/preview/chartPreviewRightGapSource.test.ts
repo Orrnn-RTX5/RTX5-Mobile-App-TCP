@@ -44,6 +44,7 @@ test('standalone chart previews keep their compact right-gap tuning', () => {
     webSource,
     /rightOffset: LIVE_CHART_PREVIEW_TIME_SCALE_RIGHT_OFFSET,[\s\S]*barSpacing: 13/,
   );
+
   assert.doesNotMatch(nativeSource, /rightOffset: 0/);
   assert.doesNotMatch(webSource, /rightOffset: 0/);
 });

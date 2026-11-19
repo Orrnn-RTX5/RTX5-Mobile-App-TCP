@@ -30,13 +30,16 @@
  */
 // React hook used by `useFastTabVisualSnapshot` to subscribe to the controller store.
 import { useSyncExternalStore } from 'react';
+
 // Utility that schedules a callback right after the next visual frame has painted (with a fallback timeout).
 import { scheduleAfterVisualFrame } from '../../utils/afterVisualFrame';
+
 // Lifecycle listener registrar that notifies us when the app suspends to background or resumes to foreground.
 import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
 
 // Ordered tuple of the 5 primary bottom-tab route names in the app.
 export const FAST_TAB_ROUTE_NAMES = ['quotes', 'chart', 'trade', 'history', 'settings'] as const;
+
 // Union type of valid fast-tab route names (`'quotes' | 'chart' | 'trade' | 'history' | 'settings'`).
 export type FastTabRouteName = (typeof FAST_TAB_ROUTE_NAMES)[number];
 
@@ -53,22 +56,31 @@ export type FastTabVisualApplier = (routeName: FastTabRouteName, force?: boolean
 type FastTabVisualController = {
   // Schema version number used to validate reuse across hot-module reloads.
   version: number;
+
   // Returns the current frozen `{ routeName, revision }` snapshot.
   getSnapshot: () => FastTabVisualSnapshot;
+
   // Subscribes a React listener to snapshot changes and returns an unsubscribe function.
   subscribe: (listener: () => void) => () => void;
+
   // Records the real route committed by React Navigation and reconciles any pending optimistic tab selection.
   setActualRouteName: (routeName: FastTabRouteName) => void;
+
   // Immediately applies `routeName` to all native scene and tab-bar appliers and returns the new `revision` number.
   show: (routeName: FastTabRouteName, notifySubscribers?: boolean) => number;
+
   // Reverts a pending optimistic visual switch back to `actualRouteName` (optionally gated by `revision`).
   clear: (revision?: number) => void;
+
   // Clears the pending optimistic state and fallback timer once `revision` has been confirmed.
   confirm: (revision: number) => void;
+
   // Forcibly re-runs all scene and tab-bar appliers (`force = true`) after the app resumes from background.
   reapply: () => void;
+
   // Registers a native scene layer applier (from `FastTabView`) and immediately syncs it to the current route.
   registerVisualApplier: (applier: FastTabVisualApplier) => () => void;
+
   // Registers a native tab-bar icon/label opacity applier (from `FastTabVisualItem`) and immediately syncs it.
   registerSidebarChromeApplier: (applier: FastTabVisualApplier) => () => void;
 };
@@ -88,14 +100,19 @@ const isFastTabRouteName = (value: string): value is FastTabRouteName =>
 // Normalizes a URL path or route string (e.g. `'/(tabs)/chart?symbol=EURUSD'` -> `'chart'`) into a `FastTabRouteName`, or `null`.
 export function resolveFastTabRouteName(pathOrName: string): FastTabRouteName | null {
   const normalized = pathOrName
+
     // Strip any query string (`?...`).
     .replace(/\?.*$/, '')
+
     // Strip any URL hash (`#...`).
     .replace(/#.*$/, '')
+
     // Strip Expo Router route group segments like `/(tabs)`.
     .replace(/\/\([^)]*\)/g, '')
+
     // Trim leading and trailing slashes.
     .replace(/^\/+|\/+$/g, '');
+
   // Extract the first path segment and check if it is a valid fast-tab route name.
   const firstSegment = normalized.split('/')[0] ?? '';
   return isFastTabRouteName(firstSegment) ? firstSegment : null;
@@ -105,14 +122,19 @@ export function resolveFastTabRouteName(pathOrName: string): FastTabRouteName | 
 export function createFastTabVisualController(): FastTabVisualController {
   // Set of subscribed React `useSyncExternalStore` listeners.
   const listeners = new Set<() => void>();
+
   // The last route name officially committed by React Navigation.
   let actualRouteName: FastTabRouteName | null = null;
+
   // Current optimistic visual snapshot (`routeName: null` means no optimistic tap is pending).
   let snapshot: FastTabVisualSnapshot = Object.freeze({ routeName: null, revision: 0 });
+
   // 5-second safety timer that reverts an unconfirmed optimistic visual switch back to `actualRouteName`.
   let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
   // Registered native scene appliers (updates `SceneLayer` visibility and `pointerEvents` in `FastTabNavigator`).
   const visualAppliers = new Set<FastTabVisualApplier>();
+
   // Registered native tab-bar icon/label appliers (updates active/inactive layer opacity in `FastTabVisualItem`).
   const sidebarChromeAppliers = new Set<FastTabVisualApplier>();
 
@@ -165,6 +187,7 @@ export function createFastTabVisualController(): FastTabVisualController {
         applySidebarChromeRoute(pendingRouteName);
         return;
       }
+
       // The real route has caught up. Clear the temporary tap choice so normal
       // navigation and Android Back always agree with the visible menu item.
       applyVisualRoute(routeName);
@@ -174,25 +197,31 @@ export function createFastTabVisualController(): FastTabVisualController {
           clearTimeout(fallbackTimer);
           fallbackTimer = null;
         }
+
         publish(null, snapshot.revision);
       }
     },
     show: (routeName: FastTabRouteName, notifySubscribers = true) => {
       // Increment the monotonic revision counter for this new tap.
       const revision = snapshot.revision + 1;
+
       // Clear any previous 5-second fallback timer.
       if (fallbackTimer) {
         clearTimeout(fallbackTimer);
       }
+
       // Immediately flip the native scene layer in `FastTabNavigator` so the user sees the tapped screen on touch-down.
       applyVisualRoute(routeName);
+
       // Scene, icon, and label are one visual transaction. Whether React
       // subscribers are notified must never decide which menu item is blue.
       applySidebarChromeRoute(routeName);
+
       // Drawer taps already switch the retained native layers imperatively.
       // They can postpone the React tab-bar adoption until real navigation so
       // no retained-tree reconciliation competes with the close animation.
       publish(routeName, revision, notifySubscribers);
+
       // Safety: if navigation never confirms the tap, return to the real route
       // instead of leaving the temporary screen visible forever.
       fallbackTimer = setTimeout(() => {
@@ -202,6 +231,7 @@ export function createFastTabVisualController(): FastTabVisualController {
           publish(null, revision);
         }
       }, 5000);
+
       return revision;
     },
     clear: (revision?: number) => {
@@ -209,11 +239,13 @@ export function createFastTabVisualController(): FastTabVisualController {
       if (revision !== undefined && snapshot.revision !== revision) {
         return;
       }
+
       // Cancel the 5-second safety timer if running.
       if (fallbackTimer) {
         clearTimeout(fallbackTimer);
         fallbackTimer = null;
       }
+
       // If an optimistic route was active, restore the real route in the UI and clear `snapshot.routeName`.
       if (snapshot.routeName !== null) {
         restoreActualRoute();
@@ -225,11 +257,13 @@ export function createFastTabVisualController(): FastTabVisualController {
       if (snapshot.revision !== revision) {
         return;
       }
+
       // Cancel the 5-second fallback timer and clear `snapshot.routeName` now that the tap is confirmed.
       if (fallbackTimer) {
         clearTimeout(fallbackTimer);
         fallbackTimer = null;
       }
+
       if (snapshot.routeName !== null) {
         publish(null, snapshot.revision);
       }
@@ -240,6 +274,7 @@ export function createFastTabVisualController(): FastTabVisualController {
       if (snapshot.routeName ?? actualRouteName) {
         applier((snapshot.routeName ?? actualRouteName) as FastTabRouteName);
       }
+
       return () => {
         visualAppliers.delete(applier);
       };
@@ -258,6 +293,7 @@ export function createFastTabVisualController(): FastTabVisualController {
       if (snapshot.routeName ?? actualRouteName) {
         applier((snapshot.routeName ?? actualRouteName) as FastTabRouteName);
       }
+
       return () => {
         sidebarChromeAppliers.delete(applier);
       };
@@ -268,6 +304,7 @@ export function createFastTabVisualController(): FastTabVisualController {
 // Reuse the existing global controller across hot reloads if its version and methods match, or create a new one.
 const controllerGlobal = globalThis as FastTabVisualGlobal;
 const existingController = controllerGlobal.__rtx5FastTabVisualController;
+
 export const fastTabVisualController =
   existingController
     && existingController.version === FAST_TAB_VISUAL_CONTROLLER_VERSION
@@ -277,6 +314,7 @@ export const fastTabVisualController =
     && typeof existingController.registerSidebarChromeApplier === 'function'
     ? existingController
     : createFastTabVisualController();
+
 controllerGlobal.__rtx5FastTabVisualController = fastTabVisualController;
 
 /**
@@ -314,6 +352,7 @@ export function clearFastTabVisual(revision?: number) {
     cancelPendingFastTabNavigation?.();
     cancelPendingFastTabNavigation = null;
   }
+
   fastTabVisualController.clear(revision);
 }
 
@@ -341,11 +380,13 @@ export function useFastTabVisualSnapshot() {
 
 // Holds the cancel function for the currently scheduled post-frame tab navigation commit, if any.
 let cancelPendingFastTabNavigation: (() => void) | null = null;
+
 // When the app suspends to background, clear any unconfirmed optimistic tab switch; when it resumes, forcibly reapply native props.
 registerInteractionLifecycleHandler(phase => {
   if (phase === 'suspend') clearFastTabVisual();
   else fastTabVisualController.reapply();
 });
+
 // Default post-paint settle delay (0ms) before running the React Navigation commit.
 const FAST_TAB_NAVIGATION_SETTLE_DELAY_MS = 0;
 
@@ -368,10 +409,12 @@ export function scheduleFastTabNavigation(
   // Cancel any earlier in-flight post-frame navigation commit so only the latest tap can commit.
   cancelPendingFastTabNavigation?.();
   cancelPendingFastTabNavigation = null;
+
   // Capture the route name associated with `revision` at schedule time.
   const requestedSnapshot = fastTabVisualController.getSnapshot();
   const requestedRouteName =
     requestedSnapshot.revision === revision ? requestedSnapshot.routeName : null;
+
   // Executes `action()` only if `revision` and `requestedRouteName` are still the active optimistic selection.
   const runIfCurrent = () => {
     cancelPendingFastTabNavigation = null;
@@ -387,16 +430,20 @@ export function scheduleFastTabNavigation(
 
   // Optional timer handle used only when `settleDelayMs > 0`.
   let settleTimer: ReturnType<typeof setTimeout> | undefined;
+
   // Wait until the next visual frame has painted (with a 250ms max fallback), then run `runIfCurrent`.
   const cancelFrame = scheduleAfterVisualFrame(() => {
     if (settleDelayMs > 0) settleTimer = setTimeout(runIfCurrent, settleDelayMs);
     else runIfCurrent();
   }, 250);
+
   // Combined cancellation callback that aborts both the visual-frame wait and any settle timer.
   const cancel = () => {
     cancelFrame();
     if (settleTimer !== undefined) clearTimeout(settleTimer);
   };
+
   cancelPendingFastTabNavigation = cancel;
+
   return cancel;
 }

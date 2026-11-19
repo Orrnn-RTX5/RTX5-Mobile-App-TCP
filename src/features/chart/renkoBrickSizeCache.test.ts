@@ -42,12 +42,14 @@ test('shares one stable ATR size per broker symbol timeframe and price grid', ()
 
   // First call: a calm history gives 0.2, which is now remembered.
   assert.equal(resolveStableRenkoBrickSize({ ...base, candles: makeHistory(0.2) }), 0.2);
+
   // Second call in the same context: the remembered 0.2 is reused.
   assert.equal(
     resolveStableRenkoBrickSize({ ...base, candles: makeHistory(2) }),
     0.2,
     'the same chart context must reuse the established grid across surfaces',
   );
+
   // Another broker session: its own size is worked out.
   assert.equal(
     resolveStableRenkoBrickSize({ ...base, scopeKey: 'renko-cache-stable-b', candles: makeHistory(2) }),

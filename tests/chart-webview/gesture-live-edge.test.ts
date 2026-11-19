@@ -31,16 +31,20 @@ function harness() {
     scheduleActiveScrollPriceScaleRecovery() {}, scheduleOverlayPriceScaleLock() {},
     scheduleOverlayDomRefresh() {}, requestHistoryPaginationForVisibleRange() {}, deferVerticalGestureDomWork() {},
   };
+
   context.chart = { timeScale: () => ({ setVisibleLogicalRange: (range: {from:number;to:number}) => {
     writes.push({ ...range }); context.range = { ...range };
   } }) };
+
   const functions = [
     ['getBoundedLiveRightEdge', 'lengthOverride'], ['clampVisibleLogicalRangeToLiveEdge', 'range'],
     ['isHorizontalScrollMotionActive', ''], ['scheduleVisibleRangeIdleWork', ''], ['finishHorizontalScrollGesture', ''],
     ['schedulePriceScaleHealthCheck', 'reason, allowManualReset, attempts'], ['healCollapsedPriceScaleRange', 'reason, allowManualReset'],
   ].map(([name, args]) => `function ${name}(${args}) {${extractFunctionBody(CH_HTML, name)}}`).join('\n');
+
   const runtime = runInNewContext(`${functions}; ({clampVisibleLogicalRangeToLiveEdge, scheduleVisibleRangeIdleWork, finishHorizontalScrollGesture, schedulePriceScaleHealthCheck})`, context);
   const flush = () => { const callbacks = [...timers.values()]; timers.clear(); callbacks.forEach((callback) => callback()); };
+
   return { context, runtime, writes, recoveryWrites, flush };
 }
 
@@ -56,6 +60,7 @@ test('leftward overscroll never rewrites the viewport during a drag or its kinet
     h.flush();
     assert.equal(h.writes.length, 0, `drag frame ${frame} must remain owned by the chart library`);
   }
+
   h.context.lastPostedChartTouchActive = false;
   h.runtime.finishHorizontalScrollGesture();
   for (let frame = 1; frame <= 10; frame++) {
@@ -64,6 +69,7 @@ test('leftward overscroll never rewrites the viewport during a drag or its kinet
     h.runtime.scheduleVisibleRangeIdleWork();
     assert.equal(h.writes.length, 0, 'momentum must not fight a range correction');
   }
+
   h.flush();
   assert.equal(h.writes.length, 1);
   assert.deepEqual(h.writes[0], { from: 60, to: 106.5 });
@@ -94,6 +100,7 @@ test('rightward history scrolling remains unconstrained and idle live-edge paddi
     h.context.range = { from: 60 - offset, to: 106.5 - offset };
     h.runtime.clampVisibleLogicalRangeToLiveEdge(h.context.range);
   }
+
   assert.equal(h.writes.length, 0);
   h.context.range = { from: 100, to: 146.5 };
   h.runtime.clampVisibleLogicalRangeToLiveEdge(h.context.range);

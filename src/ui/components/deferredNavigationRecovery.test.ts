@@ -11,8 +11,10 @@ const fragment = (file: string, start: string, end: string) => {
   const from = source.indexOf(start);
   const until = source.indexOf(end, from);
   assert.ok(from >= 0 && until > from);
+
   return source.slice(from, until);
 };
+
 const evaluate = (source: string, context: Record<string, unknown>) => runInNewContext(ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2020 },
 }).outputText, context);
@@ -37,8 +39,10 @@ test('deferred route mount becomes ready after an interrupted paint and cancels 
           },
         },
       ) as (delay: number) => boolean;
+
       return () => hook(0);
     };
+
     const ready = mount();
     assert.equal(ready(), false);
     await new Promise(resolve => setTimeout(resolve, 130));
@@ -71,6 +75,7 @@ test('Chart launch focus subscription recovers once and cancels its pending deli
       useCallback: (callback: unknown) => callback,
       chartActionLaunchController: { subscribe: (listener: () => void) => { notify = listener; return () => { unsubscribed = true; }; } },
     }) as (listener: () => void) => (() => void);
+
     dispose = subscribe(() => deliveries++);
     notify!(); notify!();
     await new Promise(resolve => setTimeout(resolve, 130));

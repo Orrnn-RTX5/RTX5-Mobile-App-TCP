@@ -63,6 +63,7 @@
 
 // Tells us if the phone has a network connection (wifi or mobile data).
 import NetInfo from '@react-native-community/netinfo';
+
 // Tells us if the app is on screen ("active") or in the background.
 import { AppState } from 'react-native';
 
@@ -74,14 +75,19 @@ import {
   isActiveBrokerSessionCurrent,
   type ActiveBrokerSessionIdentity,
 } from '../../state/activeBrokerSession';
+
 // The store that holds trading data for the screens (here: the account).
 import { useTradingState } from '../../state/tradingState';
+
 // The broker API. It gives the exact socket address for the active session.
 import { brokerApi } from '../brokerApi';
+
 // Says if a close code means "the server rejected our login".
 import { isSocketAuthenticationFailure } from './socketClosePolicy';
+
 // Says if a message belongs to our broker, account and session.
 import { payloadMatchesSocketIdentity } from './socketPayloadIdentity';
+
 // Hides secrets (tokens, passwords) before something is written to the log.
 import { redactDiagnosticValue } from '../../utils/securityRedaction';
 
@@ -93,6 +99,7 @@ import { redactDiagnosticValue } from '../../utils/securityRedaction';
 type SubscriptionMessage = {
   // Start listening or stop listening.
   type: 'subscribe' | 'unsubscribe';
+
   // The name of the channel.
   channel: string;
 };
@@ -145,30 +152,42 @@ export class WebSocketService {
 
   // The one shared object of this class (see the singleton getter below).
   private static instance: WebSocketService;
+
   // The open socket, or null when there is none.
   private ws: WebSocket | null = null;
+
   // How many reconnect tries were made since the last good connection.
   private reconnectAttempts = 0;
+
   // After this many tries we stop trying.
   private readonly maxReconnectAttempts = 10;
+
   // The wait before the first retry, in milliseconds (2 seconds).
   private readonly reconnectDelay = 2000;
+
   // True while the socket is open and ready.
   private isConnected = false;
+
   // True when somebody wants the connection. False after logout.
   private shouldReconnect = false;
+
   // True while the app is in the background. It starts as true when the app
   // is not on screen at the moment this object is created.
   private isSuspended = AppState.currentState !== 'active';
+
   // True while we wait for the broker API to give us the socket address.
   // It stops two connection attempts from running at the same time.
   private isResolvingSocketUrl = false;
+
   // The session that the open socket belongs to, or null.
   private activeIdentity: ActiveBrokerSessionIdentity | null = null;
+
   // The function that stops listening to network changes, or null.
   private netInfoUnsubscribe: (() => void) | null = null;
+
   // The waiting timer for the next retry, or null when none is waiting.
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
   // The names of all channels the app wants. It is kept while the socket is
   // closed, so the channels can be requested again after a reconnect.
   private activeSubscriptions: Set<string> = new Set();
@@ -186,6 +205,7 @@ export class WebSocketService {
     if (!WebSocketService.instance) {
       WebSocketService.instance = new WebSocketService();
     }
+
     // Always give back the same object.
     return WebSocketService.instance;
   }
@@ -203,19 +223,25 @@ export class WebSocketService {
   public connect(): void {
     // Take a snapshot of the active broker session (may be missing).
     const capture = captureActiveBrokerSession();
+
     // No session, or the session has no checked trading socket address:
     if (!capture?.session.tradeWsBase) {
       // there is nowhere to connect, so stop wanting a connection,
       this.shouldReconnect = false;
+
       // write a note for developers,
       logTradingSocketDiagnostic('[WebSocket] Active broker has no validated trading WebSocket endpoint.');
+
       // and leave.
       return;
     }
+
     // Remember that a connection is wanted from now on.
     this.shouldReconnect = true;
+
     // The app is in the background: do not open now. Resume will do it.
     if (this.isSuspended) return;
+
     // Start connecting for this exact session. "void" means we do not wait
     // for the result here.
     void this.connectForIdentity(getActiveBrokerSessionIdentity(capture.session));
@@ -234,6 +260,7 @@ export class WebSocketService {
     ) {
       return;
     }
+
     // Stop when a socket for this same session is already open or opening.
     // We must not create a second one.
     if (
@@ -245,6 +272,7 @@ export class WebSocketService {
 
     // Mark that we are now asking for the socket address.
     this.isResolvingSocketUrl = true;
+
     // The address will be stored here.
     let wsUrl = '';
     try {
@@ -254,26 +282,32 @@ export class WebSocketService {
     } catch (error) {
       // Asking failed. We are not asking any more.
       this.isResolvingSocketUrl = false;
+
       // Only react if the connection is still wanted for this same session.
       if (!this.isSuspended && this.shouldReconnect && isActiveBrokerSessionCurrent(identity)) {
         // Write a note for developers and plan a retry.
         logTradingSocketDiagnostic('[WebSocket] Trading WebSocket URL unavailable.', error);
         this.attemptReconnect(identity);
       }
+
       // Nothing more can be done in this attempt.
       return;
     }
+
     // Asking is finished.
     this.isResolvingSocketUrl = false;
+
     // Things may have changed while we waited: the app went to the
     // background, a logout happened, no address came back, or the user
     // switched to another session.
     if (this.isSuspended || !this.shouldReconnect || !wsUrl || !isActiveBrokerSessionCurrent(identity)) {
       // Look at the session that is active now.
       const current = captureActiveBrokerSession();
+
       // If a connection is still wanted and that session can be reached,
       // start again from the top for the new session.
       if (this.shouldReconnect && current?.session.tradeWsBase) this.connect();
+
       // The address we got belongs to the old situation, so do not use it.
       return;
     }
@@ -283,8 +317,10 @@ export class WebSocketService {
     try {
       // Open the new socket.
       const socket = new WebSocket(wsUrl);
+
       // Remember it as the current socket.
       this.ws = socket;
+
       // Remember which session it belongs to.
       this.activeIdentity = identity;
 
@@ -296,10 +332,13 @@ export class WebSocketService {
           socket.close();
           return;
         }
+
         // The connection is ready.
         this.isConnected = true;
+
         // It worked, so forget the earlier failed tries.
         this.reconnectAttempts = 0;
+
         // Ask the server again for every channel the app wants. The server
         // forgets all channels when a socket closes.
         this.activeSubscriptions.forEach((channel) => {
@@ -326,16 +365,19 @@ export class WebSocketService {
       socket.onclose = (event) => {
         // A close event of an old socket is not interesting.
         if (this.ws !== socket) return;
+
         // Forget the socket and mark the service as not connected.
         this.ws = null;
         this.isConnected = false;
         this.activeIdentity = null;
+
         // Did the server close because it rejected our login?
         if (isSocketAuthenticationFailure(event?.code)) {
           // Yes: trying again with the same login cannot work. Stop.
           this.shouldReconnect = false;
           return;
         }
+
         // Any other reason: try again, but only for the current session.
         if (isActiveBrokerSessionCurrent(identity)) this.attemptReconnect(identity);
       };
@@ -351,6 +393,7 @@ export class WebSocketService {
     } catch (error) {
       // Creating the socket itself failed (for example a bad address).
       logTradingSocketDiagnostic('[WebSocket] Connection initialization failed.', error);
+
       // Plan a retry.
       this.attemptReconnect(identity);
     }
@@ -365,14 +408,19 @@ export class WebSocketService {
   public disconnect(): void {
     // Nobody wants the connection any more.
     this.shouldReconnect = false;
+
     // Start the retry counter from zero for the next login.
     this.reconnectAttempts = 0;
+
     // Forget every wanted channel.
     this.activeSubscriptions.clear();
+
     // Cancel a waiting retry.
     this.clearReconnectTimer();
+
     // Stop waiting for the network to come back.
     this.clearNetInfoListener();
+
     // Close the socket.
     this.teardownSocket();
   }
@@ -383,12 +431,16 @@ export class WebSocketService {
   public suspend(): void {
     // Already paused: nothing to do.
     if (this.isSuspended) return;
+
     // Mark the service as paused. Every callback checks this flag.
     this.isSuspended = true;
+
     // Cancel a waiting retry.
     this.clearReconnectTimer();
+
     // Stop waiting for the network to come back.
     this.clearNetInfoListener();
+
     // Close the socket.
     this.teardownSocket();
   }
@@ -397,15 +449,20 @@ export class WebSocketService {
   public resume(): void {
     // Not paused: nothing to do.
     if (!this.isSuspended) return;
+
     // The service is active again.
     this.isSuspended = false;
+
     // Open a socket only if a connection is wanted and at least one channel
     // is wanted. Without channels the socket would have no work.
     if (!this.shouldReconnect || this.activeSubscriptions.size === 0) return;
+
     // Take a fresh snapshot of the active session.
     const capture = captureActiveBrokerSession();
+
     // Without a socket address or without a login token we cannot connect.
     if (!capture?.session.tradeWsBase || !capture.credentials.accessToken) return;
+
     // Connect for the session that is active now.
     void this.connectForIdentity(getActiveBrokerSessionIdentity(capture.session));
   }
@@ -418,6 +475,7 @@ export class WebSocketService {
   public subscribe(channel: string): void {
     // Clean the name: make it text and cut spaces at both ends.
     const normalized = String(channel ?? '').trim();
+
     // Price channels are forbidden on this socket. Live prices must come
     // only from the quote feed socket, so they can never be doubled.
     if (normalized === 'prices' || normalized.startsWith('quotes.')) {
@@ -425,10 +483,13 @@ export class WebSocketService {
       console.error('[WebSocket] Quote channels are disabled; executable quotes use /ws/feed only.');
       return;
     }
+
     // An empty name, or a channel we already listen to: nothing to do.
     if (!normalized || this.activeSubscriptions.has(normalized)) return;
+
     // Remember the channel as wanted.
     this.activeSubscriptions.add(normalized);
+
     // Socket is open: tell the server right now.
     if (this.isConnected && this.activeIdentity) {
       this.send({ type: 'subscribe', channel: normalized }, this.activeIdentity);
@@ -442,8 +503,10 @@ export class WebSocketService {
   public unsubscribe(channel: string): void {
     // Clean the name the same way as in subscribe.
     const normalized = String(channel ?? '').trim();
+
     // Remove it from the wanted list. If it was not in the list, stop here.
     if (!this.activeSubscriptions.delete(normalized)) return;
+
     // Socket is open: tell the server to stop sending this channel.
     if (this.isConnected && this.activeIdentity) {
       this.send({ type: 'unsubscribe', channel: normalized }, this.activeIdentity);
@@ -491,6 +554,7 @@ export class WebSocketService {
     void NetInfo.fetch().then((network) => {
       // The situation may have changed while we waited for the answer.
       if (this.isSuspended || !this.shouldReconnect || !isActiveBrokerSessionCurrent(identity)) return;
+
       // The phone is offline. Retrying on a timer would only waste tries.
       if (network.isConnected === false) {
         // Start listening for network changes, but only once.
@@ -504,24 +568,29 @@ export class WebSocketService {
               !nextNetwork.isConnected ||
               !isActiveBrokerSessionCurrent(identity)
             ) return;
+
             // The network is back: stop listening and connect at once.
             this.clearNetInfoListener();
             void this.connectForIdentity(identity);
           });
         }
+
         // Do not start a timer while offline.
         return;
       }
 
       // The phone is online: count this try.
       this.reconnectAttempts += 1;
+
       // Work out the wait. It grows by half each time:
       // 2 seconds, 3 seconds, 4.5 seconds, 6.75 seconds, and so on.
       const delay = this.reconnectDelay * Math.pow(1.5, this.reconnectAttempts - 1);
+
       // Start the waiting timer.
       this.reconnectTimer = setTimeout(() => {
         // The timer has fired, so it is not waiting any more.
         this.reconnectTimer = null;
+
         // Connect again unless the app went to the background meanwhile.
         if (!this.isSuspended) void this.connectForIdentity(identity);
       }, delay);
@@ -536,6 +605,7 @@ export class WebSocketService {
   private clearReconnectTimer(): void {
     // Stop the timer when it exists.
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+
     // Mark that no retry is waiting.
     this.reconnectTimer = null;
   }
@@ -544,6 +614,7 @@ export class WebSocketService {
   private clearNetInfoListener(): void {
     // Call the stop function when it exists.
     this.netInfoUnsubscribe?.();
+
     // Mark that we are not listening any more.
     this.netInfoUnsubscribe = null;
   }
@@ -552,18 +623,22 @@ export class WebSocketService {
   private teardownSocket(): void {
     // Keep a local copy of the socket so we can still close it below.
     const socket = this.ws;
+
     // Forget the socket and reset the connection state first.
     this.ws = null;
     this.isConnected = false;
     this.activeIdentity = null;
+
     // There was no socket: nothing to close.
     if (!socket) return;
+
     // Remove all event handlers. This way the close below does not call our
     // own close handler, which would otherwise try to reconnect.
     socket.onopen = null;
     socket.onmessage = null;
     socket.onerror = null;
     socket.onclose = null;
+
     // Now really close the connection.
     socket.close();
   }
@@ -577,16 +652,20 @@ export class WebSocketService {
     // The socket must still belong to this session, and the session must
     // still be the current one. Otherwise drop the message.
     if (!sameIdentity(this.activeIdentity, identity) || !isActiveBrokerSessionCurrent(identity)) return;
+
     // The message itself must not name another broker, account or session.
     if (!payloadMatchesSocketIdentity(payload, identity)) return;
+
     // Take the three fields we need out of the message.
     const { type, channel, data } = payload as Record<string, any>;
+
     // Only real channel messages with a text channel name are handled.
     // Replies like "subscribed" or "pong" are ignored.
     if (type !== 'channel_message' || typeof channel !== 'string') return;
 
     // Get the trading store so we can write into it.
     const store = useTradingState.getState();
+
     // A message on an account channel carries the newest account data.
     if (channel.startsWith('account.')) {
       // Save it. Screens that show the account update by themselves.

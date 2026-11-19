@@ -33,6 +33,7 @@
 import { makeStyles } from './ChartScreen.web.styles';
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 import { markTradeIntent } from '../../utils/tradeIntent';
+
 /**
  * Core Charting Interface for Web
  * 
@@ -93,6 +94,7 @@ import { useAccountSummary } from '../../query/account';
 import { useInstrumentMeta } from '../../query/instruments';
 import { useActiveBrokerQuerySession } from '../../query/authenticatedQueryScope';
 import { ORRNN_DEMO_PUBLIC_CACHE_NAMESPACE } from '../../config/orrnnDemoPublicMarket';
+
 // The chart library: create a chart, add series (candles, bars, line, area, volume), markers, and
 // settings for colors, crosshair and line styles.
 import {
@@ -128,6 +130,7 @@ import { usePositionHistoryQuery } from '../../query/positions';
 import { useChartDealsQuery } from '../../query/deals';
 import { useAlertsQuery } from '../../query/alerts';
 import { requestOrrnnDemoTradeAuth } from '../trade/tradeAuthPrompt';
+
 // Custom candle drawing, Renko bricks, live chart sync helpers, overlays, price decimals, area
 // chart color, time range presets, sentiment, candle clean-up and trade volume helpers.
 import {
@@ -170,6 +173,7 @@ import {
 import type { TradeSide } from '../../domain/tradeSide';
 import { buildChartMarketOrderPayload, getChartTradeAction } from './chartTradeActions';
 import { resolveChartTradeButtonQuote } from './components/ChartTradeButtonsFeature/quoteFallback';
+
 // Symbol flags, logos, groups and names, and shared chart numbers (bar spacing, opacity...).
 import {
   SYMBOL_FLAGS,
@@ -192,9 +196,11 @@ import {
   CHART_TIME_SCALE_FIX_RIGHT_EDGE,
 } from './ChartScreen.constants';
 import { useAreaChartHistoryExpansion } from './useAreaChartHistoryExpansion';
+
 // Timeframes the user can pick (M = minutes, H = hours, D1 = day, W1 = week, MN = month). A
 // timeframe is the time one candle covers.
 const timeframes = ['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1', 'W1', 'MN'];
+
 // Colors of the O / H / L / C values (open, high, low, close of the last candle) at the top left:
 // open and close use a neutral color (white in dark mode, near-black in light mode), high is green
 // and low is red.
@@ -212,14 +218,17 @@ const applyWebAreaRecentViewport = (
 ): void => {
   // No data yet: nothing to scroll.
   if (!(dataLength > 0)) return;
+
   // How many bars to show (at least 1, at most all of them) and where the right edge is.
   // Lightweight Charts counts bars by index; half a bar of space keeps the last bar fully visible.
   const visibleBars = Math.min(dataLength, Math.max(1, Math.round(visibleBarTarget)));
   const rightEdge = Math.max(0.5, dataLength - 0.5);
+
   // Allow bars to get thin enough to fit, then set the visible range.
   chart.timeScale().applyOptions({
     minBarSpacing: CHART_AREA_TIME_SCALE_MIN_BAR_SPACING,
   });
+
   chart.timeScale().setVisibleLogicalRange({
     from: Math.max(-0.5, rightEdge - visibleBars),
     to: rightEdge,
@@ -256,12 +265,14 @@ const shouldExpandUntouchedWebAreaViewport = (input: Readonly<{
   if (input.previousRange.to < priorRightEdge - 1.25) {
     return false;
   }
+
   // Widen only if the default would now show more bars, and the current view still has the default
   // width (with a small tolerance), meaning the user did not zoom.
   const priorDefaultBars = Math.min(input.previousLength, input.visibleBarTarget);
   const nextDefaultBars = Math.min(input.nextLength, input.visibleBarTarget);
   const span = input.previousRange.to - input.previousRange.from;
   const tolerance = Math.max(2, priorDefaultBars * 0.03);
+
   return nextDefaultBars > priorDefaultBars && Math.abs(span - priorDefaultBars) <= tolerance;
 };
 
@@ -312,6 +323,7 @@ const withAlpha = (color: string | undefined, alpha: number): string => {
     const r = parseInt(hex.slice(0, 2), 16);
     const g = parseInt(hex.slice(2, 4), 16);
     const b = parseInt(hex.slice(4, 6), 16);
+
     return `rgba(${r}, ${g}, ${b}, ${alpha})`;
   }
 
@@ -360,31 +372,39 @@ const buildVolumeDatum = (
 // Micro-component: isolated 4fps render cycle, 0 DOM depth
 const LivePriceHeader = React.memo(({ symbol, styles, displayDecimals, priceSource, active = true }: any) => {
   const T = useTheme({ active });
+
   // Live prices for this symbol. A quote is the current bid (sell) and ask (buy) price.
   const liveQuotes = useMarketData([symbol], active);
   const q = liveQuotes[symbol] || {};
+
   // Pick bid or ask, as set in the price source preference. Zero or missing means "no price yet".
   const selectedQuote =
     priceSource === 'ask'
       ? (typeof q.ask === 'number' && q.ask > 0 ? q.ask : null)
       : (typeof q.bid === 'number' && q.bid > 0 ? q.bid : null);
+
   const currentPrice = selectedQuote;
+
   // No price yet: show dashes.
   if (currentPrice === null) return <View style={styles.priceSection}><Text style={[styles.livePriceText, { fontWeight: '700', opacity: 0.9 }]}>---</Text></View>;
+
   // "LIVE PRICE" when the price is fresh enough to trade on, otherwise "DELAYED SNAPSHOT".
   const priceLabel = resolveSessionQuoteActionAvailability(q).allowed
     ? 'LIVE PRICE'
     : 'DELAYED SNAPSHOT';
+
   return (
     // Label, price, and the daily change (green up, red down, grey when unknown).
     <View style={styles.priceSection}>
       <Text style={[styles.symbolText, { textTransform: 'uppercase', letterSpacing: 1.2, marginBottom: 2, opacity: 0.9 }]}>{priceLabel}</Text>
       <Text style={styles.livePriceText}>{formatBackendPrice(currentPrice)}</Text>
+
       {/* Daily change in percent, colored by direction. */}
       {(() => {
         const changePct = q.changePct;
         const hasDailyChange = typeof changePct === 'number' && Number.isFinite(changePct);
         const isUp = typeof changePct === 'number' && changePct >= 0;
+
         return (
           <Text style={[styles.priceChangePct, { color: hasDailyChange ? (isUp ? T.trading.profit : '#F23645') : T.textMuted }]}>
             {formatBackendDailyChange(changePct)}
@@ -408,6 +428,7 @@ const LiveTradeButtons = React.memo(({ symbol, styles, displayDecimals, lotSize,
     quote: liveQuote,
     getCurrentExecutableQuoteState,
   } = useExecutableQuote(symbol, active, 16);
+
   // Bid (sell price) and ask (buy price) for the button labels; 0 means "not known".
   const latestBid = typeof liveQuote?.bid === 'number' && liveQuote.bid > 0 ? liveQuote.bid : 0;
   const latestAsk = typeof liveQuote?.ask === 'number' && liveQuote.ask > 0 ? liveQuote.ask : 0;
@@ -416,11 +437,13 @@ const LiveTradeButtons = React.memo(({ symbol, styles, displayDecimals, lotSize,
   const isPublicDemoTradePrompt = useUserPreferences(
     (state) => !state.isLoggedIn,
   );
+
   // Can the buttons be used right now? (A fresh price is needed.) Otherwise they are greyed out.
   const quoteActionAvailability = resolveChartTradeQuoteAvailability({
     quote: liveQuote,
     isPublicDemoTradePrompt,
   });
+
   // Function that sends an order to the server, and the fixed details of both buttons.
   const placeOrder = usePlaceOrderExecutor();
   const sellAction = getChartTradeAction('sell');
@@ -430,6 +453,7 @@ const LiveTradeButtons = React.memo(({ symbol, styles, displayDecimals, lotSize,
   const handleTrade = (side: TradeSide) => {
     // Tap time for the Journal's order latency telemetry.
     markTradeIntent();
+
     // Not signed in: show the sign-in prompt instead of trading, and stop.
     if (requestOrrnnDemoTradeAuth({
       kind: useUserPreferences.getState().oneClickAccepted ? 'market-order' : 'order-ticket',
@@ -439,14 +463,17 @@ const LiveTradeButtons = React.memo(({ symbol, styles, displayDecimals, lotSize,
     })) {
       return;
     }
+
     // One-click trading is off: open the order ticket screen for this symbol and side, and stop.
     if (!useUserPreferences.getState().oneClickAccepted) {
       router.navigate({
         pathname: '/trade/order-ticket',
         params: { symbol, side, origin: 'chart' },
       });
+
       return;
     }
+
     // Read the newest quote at the moment of the tap and check it can be traded on.
     const action = getChartTradeAction(side);
     const currentQuote = getCurrentExecutableQuoteState();
@@ -454,6 +481,7 @@ const LiveTradeButtons = React.memo(({ symbol, styles, displayDecimals, lotSize,
       quote: currentQuote.quote,
       isPublicDemoTradePrompt,
     });
+
     // No fresh price (for example the market is closed or the feed stalled):
     // record the blocked tap and tell the user why.
     if (!currentQuoteAvailability.allowed) {
@@ -461,18 +489,22 @@ const LiveTradeButtons = React.memo(({ symbol, styles, displayDecimals, lotSize,
       Alert.alert('Market Data Unavailable', quoteActionBlockMessage(currentQuoteAvailability));
       return;
     }
+
     // Take a snapshot of the current broker session (which account and server this tap belongs
     // to).
     const actionProvenance = captureActiveBrokerSessionProvenance();
+
     // No active broker session: ask the user to sign in.
     if (!actionProvenance) {
       const feedback = createFrontendTradingError(
         'Sign In Required',
         'Please sign in to the active broker account before placing an order.',
       );
+
       Alert.alert(feedback.title, feedback.message);
       return;
     }
+
     // The selected trading account must match the session snapshot. If not (for example the user
     // switched account at the same moment), stop with an error instead of trading on the wrong
     // account.
@@ -482,6 +514,7 @@ const LiveTradeButtons = React.memo(({ symbol, styles, displayDecimals, lotSize,
         'Account Error',
         'The app could not resolve the active trading account from local state. Select an account and try again.',
       );
+
       Alert.alert(feedback.title, feedback.message);
       return;
     }
@@ -494,6 +527,7 @@ const LiveTradeButtons = React.memo(({ symbol, styles, displayDecimals, lotSize,
       side: action.side,
       volume: Number(lotSize),
     }), frontendIntentId: createMarketOrderIntentId() };
+
     // Send the order. The receipt card on the chart shows its progress; it is tied to the session
     // snapshot so a result from an old session is never shown.
     placeOrder(
@@ -558,6 +592,7 @@ const LiveTradeButtons = React.memo(({ symbol, styles, displayDecimals, lotSize,
 // Micro-component: isolated 4fps render cycle, 0 DOM depth
 const LiveTvLegend = React.memo(({ symbol, styles, displayDecimals, candles, active = true }: any) => {
   const T = useTheme({ active });
+
   // The newest live candle of this symbol and the live quote (for the daily change).
   const latestTick = useLiveTick(symbol, undefined, active);
   const liveQuotes = useMarketData([symbol], active);
@@ -615,6 +650,7 @@ const CustomDatePicker = ({ visible, onClose, onSelectDate, bg, text, accent, bo
     <>
       {/* Dark layer behind the calendar; clicking it closes the calendar. */}
       <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 9998, backgroundColor: 'rgba(0,0,0,0.3)' }} onClick={onClose} />
+
       {/* The calendar box in the middle of the window. It never gets wider or taller than the
           window. */}
       <div style={{
@@ -642,10 +678,12 @@ const CustomDatePicker = ({ visible, onClose, onSelectDate, bg, text, accent, bo
             <Ionicons name="arrow-down" size={16} color={text} style={{ cursor: 'pointer' }} onClick={handleNext} />
           </div>
         </div>
+
         {/* Weekday names. */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 4, textAlign: 'center', fontSize: 11, marginBottom: 8, color: accent, fontWeight: '600' }}>
           {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map(d => <div key={d}>{d}</div>)}
         </div>
+
         {/* Grid of days. Clicking a day selects it and closes the calendar. Empty cells are
             invisible. */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 6, textAlign: 'center', fontSize: 13 }}>
@@ -665,6 +703,7 @@ const CustomDatePicker = ({ visible, onClose, onSelectDate, bg, text, accent, bo
             </div>
           ))}
         </div>
+
         {/* Clear (just close) and Today (select today and close). */}
         <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 16, fontSize: 13, cursor: 'pointer', fontWeight: '600' }}>
           <Text style={{ color: accent }} onPress={(e: any) => { e.stopPropagation(); onClose(); }}>Clear</Text>
@@ -683,6 +722,7 @@ const mapTf = (tf: string) => {
   if (tf === 'D1') return '1 d';
   if (tf === 'W1') return '1 w';
   if (tf === 'MN') return '1 M';
+
   return tf;
 };
 
@@ -714,6 +754,7 @@ const resolveChartDate = (value: number | string): Date | null => {
   if (absValue > 4.2e16) return new Date(Math.floor(value / 1_000_000));
   if (absValue > 4.2e13) return new Date(Math.floor(value / 1_000));
   if (absValue > 4.2e10) return new Date(value);
+
   return new Date(value * 1000);
 };
 
@@ -739,12 +780,15 @@ const formatChartTickLabel = (value: number | string, includeDate: boolean): str
 const formatXLabel = (time: number, tf: string): string => {
   const d = resolveChartDate(time);
   if (!d) return '';
+
   // Daily, weekly and monthly charts show "day/month"; shorter timeframes show "HH:MM".
   if (['D1', 'W1', 'MN'].includes(tf)) {
     return `${d.getUTCDate()}/${d.getUTCMonth() + 1}`;
   }
+
   const hh = String(d.getUTCHours()).padStart(2, '0');
   const mm = String(d.getUTCMinutes()).padStart(2, '0');
+
   return `${hh}:${mm}`;
 };
 
@@ -773,6 +817,7 @@ const mapWebChartData = (
     ...item,
     volume: item.volume ?? 0,
   }));
+
   // Renko is path-dependent, so build bricks from the complete source history
   // before choosing the Lightweight Charts data shape.
   const renderedData = chartType === 'renko'
@@ -837,6 +882,7 @@ const getContainerChartDimensions = (container: { clientWidth: number; clientHei
 export function ChartScreen() {
   // Small cards that show the progress of orders placed from this screen.
   const { controller: tradeReceiptController, createTradeReceipt } = useMarketTradeReceipts();
+
   // True while the Chart screen is the one in front. Most live data is only loaded while it is.
   const isScreenFocused = useIsFocused();
   const T = useTheme();
@@ -847,6 +893,7 @@ export function ChartScreen() {
   const BLUE = T.trading.buy.primary;
   const RED = T.trading.sell.primary;
   const TEXT_MUTED = T.textMuted;
+
   // Read the chart settings from the user preferences store in one go: symbol, timeframe, chart
   // type, price source (bid or ask), colors, display options, trade volume, and setters.
   // useShallow redraws only when one of these values really changes.
@@ -880,17 +927,21 @@ export function ChartScreen() {
       setTradeVolume: state.setTradeVolume,
     })),
   );
+
   // True once the saved settings have been loaded from the phone or browser storage.
   const preferencesHydrated = useUserPreferences((s) => s.hasHydrated);
   const chartShowOnChart = useUserPreferences((s) => s.chartShowOnChart);
+
   // useMemo = remembers a calculated value and only recalculates when the listed inputs change.
   // The final chart colors for the chosen color scheme and dark / light mode.
   const resolvedChartColors = useMemo(
     () => resolveChartColorsForTheme(chartColors, chartColorScheme, isDark),
     [chartColors, chartColorScheme, isDark],
   );
+
   // Safely strip MT4/MT5 suffixes like 'm', '.c', '_std' to resolve flags properly
   const baseSymbol = useMemo(() => resolveChartSymbolKey(chartSymbol), [chartSymbol]);
+
   // Live quote and symbol details (digits, lot limits...) for the chart symbol.
   const chartLiveQuotes = useMarketData(chartSymbol ? [chartSymbol] : [], isScreenFocused);
   const chartLiveQuote = chartLiveQuotes[chartSymbol];
@@ -910,6 +961,7 @@ export function ChartScreen() {
   const refreshPositions = usePositionsState((s) => s.refreshPositions);
   const accountLogin = useResolvedTradingLogin();
   const activeBrokerQuerySession = useActiveBrokerQuerySession();
+
   // useEffect = runs after the screen is drawn and again when the listed values change; the
   // function it returns cleans up. While the screen is in front and an account is known: load
   // positions now and every 10 seconds.
@@ -923,6 +975,7 @@ export function ChartScreen() {
 
     return () => clearInterval(interval);
   }, [accountLogin, isScreenFocused, refreshPositions]);
+
   // useRef = a box that keeps a value between redraws without causing a redraw. Boxes for the
   // chart object, its main series (the price drawing), the markers, the volume bars, and the last
   // values sent, so updates can be small and skipped when nothing changed.
@@ -949,10 +1002,12 @@ export function ChartScreen() {
   const setIsChartExpanded = useUIState((s) => s.setChartFullscreen);
   const [activeTool, setActiveTool] = useState<string>('crosshair');
   const [showDrawingToolbar, setShowDrawingToolbar] = useState(false);
+
   // Toolbar icon colors; the fullscreen icon turns blue while fullscreen is on.
   const toolbarNeutralIconColor = isDark ? '#D1D4DC' : '#131722';
   const toolbarFullscreenIconColor = isChartExpanded ? BLUE : toolbarNeutralIconColor;
   const [showCalendar, setShowCalendar] = useState(false);
+
   // The drawing tools manager (draws lines and shapes on the chart).
   const drawingToolsRef = useRef<DrawingToolsManager | null>(null);
   const [overlayRevision, setOverlayRevision] = useState(0);
@@ -963,6 +1018,7 @@ export function ChartScreen() {
     () => buildAvailableChartSymbols(chartSymbol, apiSymbols),
     [apiSymbols, chartSymbol],
   );
+
   // Allowed trade sizes of the symbol: minimum, maximum and step (in lots).
   const tradeVolumeBounds = useMemo(
     () => ({
@@ -972,6 +1028,7 @@ export function ChartScreen() {
     }),
     [chartInstrumentMeta?.maxVolume, chartInstrumentMeta?.minVolume, chartInstrumentMeta?.stepVolume],
   );
+
   // The text in the volume box (it can differ from the saved volume while the user types).
   const [lotInput, setLotInput] = useState(() => formatTradeVolume(tradeVolume, tradeVolumeBounds));
 
@@ -983,6 +1040,7 @@ export function ChartScreen() {
       setTradeVolume(normalized);
       return;
     }
+
     setLotInput(formatTradeVolume(normalized, tradeVolumeBounds));
   }, [setTradeVolume, tradeVolume, tradeVolumeBounds]);
 
@@ -1004,14 +1062,17 @@ export function ChartScreen() {
       setLotInput(formatTradeVolume(tradeVolume, tradeVolumeBounds));
       return;
     }
+
     updateTradeVolume(lotInput);
   }, [lotInput, tradeVolume, tradeVolumeBounds, updateTradeVolume]);
 
   // Chosen quick time range (bottom bar) and a custom date from the calendar.
   const [activeDateRange, setActiveDateRange] = useState<ChartTimeRange>('auto');
   const [customDateValue, setCustomDateValue] = useState<Date | null>(null);
+
   // Load candles only while the screen is in front.
   const chartDataActive = isScreenFocused;
+
   // Live candles for the symbol and timeframe: history from the server plus live updates. Also
   // gives loading and error states, a refresh function and a function to load older history.
   const {
@@ -1022,6 +1083,7 @@ export function ChartScreen() {
     refresh: refreshChartHistory,
     paginate,
   } = useLiveCandles(chartSymbol, chartTimeframe, chartDataActive);
+
   // Area chart: how many bars to show. It grows as older history is loaded in the background.
   const areaVisibleBarTarget = useAreaChartHistoryExpansion({
     active: chartDataActive,
@@ -1034,16 +1096,19 @@ export function ChartScreen() {
     historyLoading: chartDataLoading,
     paginate,
   });
+
   // Clean candles (sorted, no duplicates, no broken values) ready for the chart.
   const sanitizedCandles = useMemo(
     () => sanitizeCandlesForChart(candles, { timeframe: chartTimeframe }),
     [candles, chartTimeframe],
   );
+
   // Prices of the newest candle, used to guess decimals when nothing better is known.
   const latestChartPrecisionPrices = useMemo(() => {
     const latest = sanitizedCandles[sanitizedCandles.length - 1];
     return latest ? [latest.open, latest.high, latest.low, latest.close] : [];
   }, [sanitizedCandles]);
+
   // How many decimals to show for prices. The symbol details and the live quote are preferred;
   // candle prices are only a fallback.
   const displayDecimals = useMemo(() => {
@@ -1060,6 +1125,7 @@ export function ChartScreen() {
       liveQuoteLast: chartLiveQuote?.close,
       candlePrices: latestChartPrecisionPrices,
     });
+
   // Recalculate when any of these symbol or quote details change.
   }, [
     chartInstrumentMeta?.digits,
@@ -1075,10 +1141,12 @@ export function ChartScreen() {
     hasLiveChartQuote,
     latestChartPrecisionPrices,
   ]);
+
   // Smallest price step from the symbol details, under its server name.
   const renkoExplicitInstrumentTickSize = (
     chartInstrumentMeta as (Record<string, unknown> & { tick_size?: unknown }) | undefined
   )?.tick_size;
+
   // Smallest price step for Renko bricks: the first real value from the broker data, or one unit
   // of the last decimal as a fallback.
   // Prefer broker tick/point metadata for the brick grid. Decimal precision is
@@ -1094,6 +1162,7 @@ export function ChartScreen() {
       ],
       1 / Math.pow(10, displayDecimals),
     ),
+
     // Recalculate when any price step source or the decimals change.
     [
       chartInstrumentMeta?.point,
@@ -1104,6 +1173,7 @@ export function ChartScreen() {
       renkoExplicitInstrumentTickSize,
     ],
   );
+
   // Renko brick size for this account, symbol and timeframe. It is cached so the size does not
   // jump while new candles arrive.
   const resolveCachedRenkoBrickSize = useCallback((sourceCandles: typeof sanitizedCandles) => {
@@ -1115,6 +1185,7 @@ export function ChartScreen() {
       minimumPriceIncrement: renkoMinimumPriceIncrement,
       candles: sourceCandles,
     });
+
   // Rebuild this function when the account, symbol, timeframe or price step changes.
   }, [
     activeBrokerQuerySession?.cacheNamespace,
@@ -1123,11 +1194,14 @@ export function ChartScreen() {
     displayDecimals,
     renkoMinimumPriceIncrement,
   ]);
+
   // Today's daily candle (for the day's high and low).
   const { data: chartDailyRangeCandle = null } = useLatestDailyCandle(chartSymbol, isScreenFocused);
   const hasCandles = sanitizedCandles.length > 0;
+
   // Latest candles in a box, for code that runs outside a redraw.
   const timeRangeCandlesRef = useRef(sanitizedCandles);
+
   // Candles inside the chosen time range (for example the last day, or from a calendar date).
   const chartCandles = useMemo(
     () =>
@@ -1138,6 +1212,7 @@ export function ChartScreen() {
       ),
     [activeDateRange, customDateValue, sanitizedCandles],
   );
+
   // Area chart: is the price up or down over the chosen range? This decides the area color.
   const areaChartDirection = useMemo(
     () => resolveAreaChartDirectionForRange({
@@ -1148,25 +1223,31 @@ export function ChartScreen() {
     }),
     [activeDateRange, chartLiveQuote?.changePct, customDateValue, sanitizedCandles],
   );
+
   // The area color for that direction (up color or down color).
   const areaChartColor = useMemo(
     () => resolveAreaChartColor(areaChartDirection, resolvedChartColors),
     [areaChartDirection, resolvedChartColors],
   );
+
   // Latest area color in a box, for the chart code that runs outside a redraw.
   const areaChartColorRef = useRef(areaChartColor);
   areaChartColorRef.current = areaChartColor;
+
   // Keep the candles box up to date after each redraw.
   useEffect(() => {
     timeRangeCandlesRef.current = sanitizedCandles;
   }, [sanitizedCandles]);
+
   // Formats a price for display with the server's own number of decimals.
   const formatChartValue = useCallback(
     (value: number | null | undefined) => formatBackendPrice(value),
     [displayDecimals],
   );
+
   // The newest candle in range, used for the O / H / L / C values.
   const chartMetaLastCandle = chartCandles.length > 0 ? chartCandles[chartCandles.length - 1] : null;
+
   // Prices used for the market sentiment bar: live bid and ask, or the last close when there is no
   // live price, plus today's high and low.
   const chartSentimentQuote = useMemo(
@@ -1184,14 +1265,17 @@ export function ChartScreen() {
     }),
     [chartLiveQuote?.ask, chartLiveQuote?.bid, chartLiveQuote?.high, chartLiveQuote?.low, chartMetaLastCandle?.close],
   );
+
   // Market sentiment bar: where the current price sits between today's low and high, shown as a
   // sell percent and a buy percent.
   const sentiment = useMemo(
     () => calculateMarketSentiment(chartSentimentQuote, chartDailyRangeCandle),
     [chartDailyRangeCandle, chartSentimentQuote],
   );
+
   // Color for the open and close values, depending on dark or light mode.
   const chartMetaNeutralColor = isDark ? CHART_OHLC_NEUTRAL_DARK_COLOR : CHART_OHLC_NEUTRAL_LIGHT_COLOR;
+
   // The four values shown at the top left of the chart: O (open), H (high), L (low), C (close) of
   // the newest candle, each with its own color. Empty while there is no candle.
   const chartMetaItems = useMemo(
@@ -1206,36 +1290,44 @@ export function ChartScreen() {
         : [],
     [chartMetaLastCandle, chartMetaNeutralColor, formatChartValue, isDark],
   );
+
   // Show the O / H / L / C row only when the user turned it on, the chart is not Renko, and there
   // is a candle.
   // Renko bricks can span price movement across source candles, so displaying
   // them as one timed candle's O/H/L/C row would be misleading.
   const showChartMetaRow =
     chartDisplay.showOHLC && chartType !== 'renko' && chartMetaItems.length > 0;
+
   // Data that can be drawn on the chart, loaded only while the screen is in front:
   // closed positions, deals (single executed buys or sells), pending orders (orders that wait for
   // a price), price alerts and the account summary.
   const { data: closedPositions = [], refetch: refetchClosedPositions } = usePositionHistoryQuery(accountLogin, {
     enabled: isScreenFocused,
   });
+
   const { data: chartDeals = [], refetch: refetchChartDeals } = useChartDealsQuery(accountLogin, {
     enabled: isScreenFocused,
   });
+
   const { data: activePendingOrders, refetch: refetchOrders } = usePendingOrdersQuery(isScreenFocused);
+
   // Pending orders in the shape the chart overlay needs.
   const orders = useMemo(() => pendingOrdersToChartOrders(activePendingOrders), [activePendingOrders]);
   const { data: alerts = [], refetch: refetchAlerts } = useAlertsQuery({
     enabled: isScreenFocused,
   });
+
   const { data: accountSummary, refetch: refetchAccountSummary } = useAccountSummary(
     accountLogin ? String(accountLogin) : undefined,
     { enabled: isScreenFocused },
   );
+
   // Live account values: equity (balance plus open profit), margin (money held for open trades)
   // and margin level (equity compared to margin, in percent).
   const liveAccountEquity = useLiveAccountState((s) => s.equity);
   const liveAccountMargin = useLiveAccountState((s) => s.margin);
   const liveAccountMarginLevel = useLiveAccountState((s) => s.margin_level);
+
   // Account values for the chart overlay: live values when any are known, otherwise the last
   // account summary from the server.
   const overlayAccountMetrics = useMemo(() => {
@@ -1258,10 +1350,12 @@ export function ChartScreen() {
     accountSummary?.margin,
     accountSummary?.marginLevel,
   ]);
+
   // Asks the overlay code to redraw (by bumping a counter).
   const requestOverlaySync = useCallback(() => {
     setOverlaySyncRevision((revision) => revision + 1);
   }, []);
+
   // Reloads everything drawn on top of the chart: positions, pending orders, closed positions,
   // deals, alerts and the account summary, and asks for an overlay redraw.
   const refreshShowOnChartSources = useCallback(() => {
@@ -1269,11 +1363,13 @@ export function ChartScreen() {
     if (accountLogin) {
       refreshPositions(String(accountLogin));
     }
+
     void refetchOrders();
     void refetchClosedPositions();
     void refetchChartDeals();
     void refetchAlerts();
     void refetchAccountSummary();
+
   // Rebuild when the account or any reload function changes.
   }, [
     accountLogin,
@@ -1285,6 +1381,7 @@ export function ChartScreen() {
     refetchAccountSummary,
     requestOverlaySync,
   ]);
+
   // useFocusEffect = runs each time this screen comes to the front. Reload the overlay data
   // whenever the user returns to the chart.
   useFocusEffect(
@@ -1292,8 +1389,10 @@ export function ChartScreen() {
       refreshShowOnChartSources();
     }, [refreshShowOnChartSources]),
   );
+
   // The colors as text, to notice quickly when any color changed.
   const chartColorsSignature = useMemo(() => JSON.stringify(resolvedChartColors), [resolvedChartColors]);
+
   // After 10 seconds without candles, stop showing the loading spinner (so the user sees "no data"
   // instead of a spinner forever).
   const [forceHideLoading, setForceHideLoading] = useState(false);
@@ -1341,12 +1440,14 @@ export function ChartScreen() {
         textColor: resolvedChartColors.foreground,
         fontSize: 11,
       },
+
       // Grid lines, only when the user turned the grid on.
       grid: {
         // Sparse dotted guides match the MT5 mobile chart grid.
         vertLines: { color: chartDisplay.showGrid ? resolvedChartColors.grid : 'transparent', style: LineStyle.SparseDotted },
         horzLines: { color: chartDisplay.showGrid ? resolvedChartColors.grid : 'transparent', style: LineStyle.SparseDotted },
       },
+
       // The library's own crosshair (cursor lines) is fully hidden.
       crosshair: {
         mode: CrosshairMode.Hidden,
@@ -1367,18 +1468,21 @@ export function ChartScreen() {
           labelBackgroundColor: 'transparent',
         },
       },
+
       // Time text shown by the library, in our own format.
       localization: {
         timeFormatter: (timestamp: number) => {
           return formatChartTickLabel(timestamp, true);
         },
       },
+
       // Bottom time axis: show hours and minutes, bar width, and keep the view on the newest bar
       // when a new bar arrives.
       timeScale: {
         borderColor: chartDisplay.showGrid ? resolvedChartColors.grid : 'transparent',
         timeVisible: true,
         secondsVisible: false,
+
         // Labels under the time axis use our "DD Mon HH:MM" format.
         tickMarkFormatter: (time: number) => {
           return formatChartTickLabel(time, true);
@@ -1390,6 +1494,7 @@ export function ChartScreen() {
         fixLeftEdge: CHART_TIME_SCALE_FIX_LEFT_EDGE,
         fixRightEdge: CHART_TIME_SCALE_FIX_RIGHT_EDGE,
       },
+
       // Right price axis: always visible and auto-fitted, with space at the top and bottom (the
       // bottom space is for the volume bars).
       rightPriceScale: {
@@ -1399,6 +1504,7 @@ export function ChartScreen() {
         autoScale: true,
         entireTextOnly: false,
         minimumWidth: CHART_RIGHT_PRICE_SCALE_MINIMUM_WIDTH,
+
         // Empty space: 8% at the top, 25% at the bottom.
         scaleMargins: {
           top: 0.08,
@@ -1427,11 +1533,13 @@ export function ChartScreen() {
       drawingToolsRef.current = null;
       try { overlayMarkersRef.current?.detach(); } catch (e) { }
       overlayMarkersRef.current = null;
+
       // Remove the price series before removing the whole chart.
       if (seriesRef.current) {
         try { chart.removeSeries(seriesRef.current); } catch (e) { }
         seriesRef.current = null;
       }
+
       try { chart.remove(); } catch (e) { }
       chartRef.current = null;
     };
@@ -1560,12 +1668,14 @@ export function ChartScreen() {
         priceLineVisible: false,
         lastValueVisible: false,
       });
+
       // Volume bars only use the bottom part of the chart (from 84% down).
       chart.priceScale('volume').applyOptions({
         scaleMargins: { top: 0.84, bottom: 0.02 },
         visible: false,
       });
     }
+
     // Keep room at the bottom for volume bars; Renko has no volume, so it uses the full height.
     chart.priceScale('right').applyOptions({
       scaleMargins: {
@@ -1573,6 +1683,7 @@ export function ChartScreen() {
         bottom: chartType === 'renko' ? 0.08 : 0.25,
       },
     });
+
     lastVolumePointRef.current = null;
 
     // Forget what was sent before, so the data effect below sends the full data to the new series.
@@ -1614,6 +1725,7 @@ export function ChartScreen() {
   // Moves the chart view to a quick time range from the bottom bar.
   const applyWebTimeRange = useCallback((range: ChartTimeRange, nextCustomDateValue?: Date | null) => {
     const visibleCandles = timeRangeCandlesRef.current;
+
     // No chart or no candles yet: nothing to move.
     if (!chartRef.current || visibleCandles.length === 0) return;
 
@@ -1622,9 +1734,11 @@ export function ChartScreen() {
       if (typeof chartRef.current?.priceScale === 'function') {
         chartRef.current.priceScale('right').applyOptions({ autoScale: true });
       }
+
       if (typeof chartRef.current?.timeScale === 'function') {
         chartRef.current.timeScale().scrollToRealTime();
       }
+
       return;
     }
 
@@ -1666,6 +1780,7 @@ export function ChartScreen() {
   const prefetchChartTimeframeHistory = useCallback((targetSymbol: string, targetTimeframe: string) => {
     return liveCandlesEngine.prefetchHistory(targetSymbol, targetTimeframe);
   }, []);
+
   // When the symbol list opens: quietly load history for the first few other symbols in the list,
   // so picking one of them shows the chart quickly.
   const prefetchSymbolPickerHistory = useCallback(() => {
@@ -1673,6 +1788,7 @@ export function ChartScreen() {
     const targets = availableSymbols
       .filter((symbol) => symbol.trim().toUpperCase() !== currentSymbolKey)
       .slice(0, CHART_SYMBOL_PICKER_PREFETCH_LIMIT);
+
     // Nothing to load.
     if (targets.length === 0 || !chartTimeframe) {
       return;
@@ -1698,10 +1814,12 @@ export function ChartScreen() {
       timeoutMs: 1500,
     });
   }, [availableSymbols, chartSymbol, chartTimeframe, prefetchChartTimeframeHistory]);
+
   // Asks for fresh history for a symbol and timeframe the user just picked.
   const refreshSelectedChartHistory = useCallback((targetSymbol: string, targetTimeframe: string) => {
     const normalizedSymbol = normalizeSymbol(targetSymbol);
     const normalizedTimeframe = normalizeTimeframeStrict(targetTimeframe);
+
     // Unknown symbol or timeframe: do nothing.
     if (!normalizedSymbol || !normalizedTimeframe) {
       return;
@@ -1773,24 +1891,29 @@ export function ChartScreen() {
     // Name of the current data context. A different name means a full reload is needed.
     const sig = `${chartSymbol}-${chartTimeframe}-${isDark}-${chartType}-${chartColorsSignature}`;
     const safeCandles = sanitizedCandles;
+
     // Renko only: the brick size, and all bricks built from the full history.
     const renkoBrickSize = chartType === 'renko'
       ? resolveCachedRenkoBrickSize(safeCandles)
       : undefined;
+
     // Renko is path-dependent: one source-candle update can complete several
     // boxes. Diff the rendered bricks, not only the canonical candle list.
     const renkoMappedData = chartType === 'renko'
       ? mapWebChartData(safeCandles, chartType, resolvedChartColors, renkoBrickSize)
       : null;
+
     // A short summary of what the chart showed before and what it should show now, plus the
     // current view range (needed for the area chart check further down).
     const previousSnapshot = renderedSeriesSnapshotRef.current;
     const previousVisibleLogicalRange = chartRef.current
       ?.timeScale()
       .getVisibleLogicalRange() ?? null;
+
     const nextSnapshot = buildChartSeriesSnapshot(
       (renkoMappedData ?? safeCandles) as typeof safeCandles,
     );
+
     // Choose how to update: full reload when the context changed or all candles disappeared;
     // otherwise compare old and new summaries to pick "nothing", "update last bar" or "full
     // reload".
@@ -1817,6 +1940,7 @@ export function ChartScreen() {
           const volData = volumeCandles.map((item, index) =>
             buildVolumeDatum(item, resolvedChartColors, index === volumeCandles.length - 1),
           );
+
           volumeSeriesRef.current.setData(volData as any);
           lastVolumePointRef.current = volData.length > 0
             ? { time: volData[volData.length - 1].time, value: volData[volData.length - 1].value }
@@ -1828,10 +1952,12 @@ export function ChartScreen() {
         const mappedTick = renkoMappedData
           ? renkoMappedData[renkoMappedData.length - 1]
           : mapWebChartTick(lastCandle, chartType, resolvedChartColors);
+
         // Nothing to send.
         if (!mappedTick) {
           return;
         }
+
         // Update or add the newest bar.
         seriesRef.current.update(mappedTick as any);
 
@@ -1842,6 +1968,7 @@ export function ChartScreen() {
             resolvedChartColors,
             true,
           );
+
           volumeSeriesRef.current.update(volumePoint as any);
           lastVolumePointRef.current = { time: volumePoint.time, value: volumePoint.value };
         }
@@ -1897,6 +2024,7 @@ export function ChartScreen() {
   // Open positions, and a box for the price lines currently drawn on the chart.
   const positions = usePositionsState((s) => s.positions);
   const positionLinesRef = useRef<any[]>([]);
+
   // Bid and ask for the overlay: live prices when there is a live feed, otherwise the last close
   // price.
   const { bid: chartBid, ask: chartAsk } = useMemo(
@@ -1909,6 +2037,7 @@ export function ChartScreen() {
       }),
     [chartLiveQuote?.ask, chartLiveQuote?.bid, chartMetaLastCandle?.close, hasLiveChartQuote],
   );
+
   // Only real positive prices are used; otherwise "no price".
   const overlayLiveBid = useMemo(
     () =>
@@ -1917,6 +2046,7 @@ export function ChartScreen() {
         : null,
     [chartBid],
   );
+
   // Same for the ask price.
   const overlayLiveAsk = useMemo(
     () =>
@@ -1925,6 +2055,7 @@ export function ChartScreen() {
         : null,
     [chartAsk],
   );
+
   // Everything drawn on top of the price series: price lines (positions, SL / TP, pending orders,
   // alerts, live price) and markers (trade arrows). Built by the shared overlay builder.
   const overlayPayload = useMemo(
@@ -1957,12 +2088,14 @@ export function ChartScreen() {
         chartTimeframe,
         activeTool,
       });
+
       // Optional dashed Ask line (the buy price), when the user turned it on and a live ask
       // exists.
       if (chartDisplay.showAskPriceLine && hasLiveChartQuote && overlayLiveAsk !== null && overlayLiveAsk > 0) {
         nextPayload.priceLines = [...nextPayload.priceLines, { id: 'live-ask', price: overlayLiveAsk, color: RED,
           lineWidth: 1, lineStyle: 2, axisLabelVisible: false, labelPlacement: 'line', title: `ASK @ ${overlayLiveAsk}` }];
       }
+
       // Renko bricks do not have real candle times, so markers cannot be placed; keep only the
       // lines.
       // Canonical candle-time markers cannot be attached safely to synthetic
@@ -1971,6 +2104,7 @@ export function ChartScreen() {
         ? { ...nextPayload, markers: [] }
         : nextPayload;
     },
+
     // Rebuild the overlay when any of these inputs change.
     [
       preferencesHydrated,
@@ -1997,6 +2131,7 @@ export function ChartScreen() {
       activeTool,
     ],
   );
+
   // The overlay as text, so it is only redrawn when something really changed.
   const overlayPayloadSignature = useMemo(() => JSON.stringify(overlayPayload), [overlayPayload]);
 
@@ -2010,6 +2145,7 @@ export function ChartScreen() {
     positionLinesRef.current.forEach((line) => {
       try { seriesRef.current.removePriceLine(line); } catch (e) { }
     });
+
     positionLinesRef.current = [];
 
     try { overlayMarkersRef.current?.detach(); } catch (e) { }
@@ -2054,6 +2190,7 @@ export function ChartScreen() {
       width: e.nativeEvent.layout.width,
       height: e.nativeEvent.layout.height,
     });
+
     if (chartRef.current && chartContainerRef.current) {
       chartRef.current.applyOptions(getSafeChartDimensions(e.nativeEvent.layout.width - 4, e.nativeEvent.layout.height - 8));
     }
@@ -2084,6 +2221,7 @@ export function ChartScreen() {
     if (chartCandles.length === 0) return [];
     const labelCount = 3;
     const labels: { text: string; position: `${number}%` }[] = [];
+
     // Take candles at 1/4, 2/4 and 3/4 of the list and turn their times into labels.
     for (let i = 0; i < labelCount; i++) {
       const idx = Math.floor((chartCandles.length / (labelCount + 1)) * (i + 1));
@@ -2095,6 +2233,7 @@ export function ChartScreen() {
         });
       }
     }
+
     return labels;
   }, [chartCandles, chartTimeframe]);
 
@@ -2137,6 +2276,7 @@ export function ChartScreen() {
                   ) : null}
                   <Ionicons name="chevron-down" size={12} color={TEXT_MUTED} />
                 </View>
+
                 {/* Full symbol name, for example "Euro / US Dollar". */}
                 <Text style={styles.symbolSubText}>{symbolName}</Text>
               </View>
@@ -2144,6 +2284,7 @@ export function ChartScreen() {
 
             {/* Live price (its own small component so price changes do not redraw the whole
                 screen). */}
+
             {/* Right: Balance + Price + P/L */}
             <View style={styles.rightSection}>
               <LivePriceHeader symbol={chartSymbol} styles={styles} displayDecimals={displayDecimals} priceSource={priceSource} candles={sanitizedCandles} active={isScreenFocused} />
@@ -2158,6 +2299,7 @@ export function ChartScreen() {
         <View style={styles.chartContainer}>
           {/* Toolbar above the chart. It scrolls sideways when the window is narrow. Each button
               reacts on touch-down for speed. */}
+
           {/* Top Integrated Toolbar (TradingView Exact Style) */}
           <View style={styles.chartTopToolbar}>
             <ScrollView
@@ -2228,6 +2370,7 @@ export function ChartScreen() {
               </View>
             </ScrollView>
           </View>
+
           {/* Row with the drawing toolbar on the left and the chart on the right. */}
           <View style={{ flex: 1, flexDirection: 'row' }}>
             {/* Left drawing toolbar: always shown in fullscreen, otherwise only when opened (then
@@ -2246,6 +2389,7 @@ export function ChartScreen() {
                 <div title="Crosshair" style={{ display: 'flex', justifyContent: 'center', width: '100%' }}>
                   <Pressable style={[styles.toolIcon, activeTool === 'crosshair' && styles.toolIconActive]} onPress={() => { setActiveTool('crosshair'); drawingToolsRef.current?.setActiveTool('crosshair'); setShowDrawingToolbar(false); }}><TvCrosshair color={activeTool === 'crosshair' ? BLUE : TEXT_MUTED} /></Pressable>
                 </div>
+
                 {/* Drawing tools: trend line, Fibonacci levels, text, and a long position
                     (prediction) box. */}
                 <div title="Trend Line" style={{ display: 'flex', justifyContent: 'center', width: '100%' }}>
@@ -2254,15 +2398,18 @@ export function ChartScreen() {
                 <div title="Fib Retracement" style={{ display: 'flex', justifyContent: 'center', width: '100%' }}>
                   <Pressable style={[styles.toolIcon, activeTool === 'fib' && styles.toolIconActive]} onPress={() => { setActiveTool('fib'); drawingToolsRef.current?.setActiveTool('fib'); setShowDrawingToolbar(false); }}><TvFib color={activeTool === 'fib' ? BLUE : TEXT_MUTED} /></Pressable>
                 </div>
+
                 {/* Text tool. */}
                 <div title="Text" style={{ display: 'flex', justifyContent: 'center', width: '100%' }}>
                   <Pressable style={[styles.toolIcon, activeTool === 'text' && styles.toolIconActive]} onPress={() => { setActiveTool('text'); drawingToolsRef.current?.setActiveTool('text'); setShowDrawingToolbar(false); }}><TvText color={activeTool === 'text' ? BLUE : TEXT_MUTED} /></Pressable>
                 </div>
+
                 {/* Long position box (shows entry, target and stop on the chart). */}
                 <div title="Long Position" style={{ display: 'flex', justifyContent: 'center', width: '100%' }}>
                   <Pressable style={[styles.toolIcon, activeTool === 'prediction' && styles.toolIconActive]} onPress={() => { setActiveTool('prediction'); drawingToolsRef.current?.setActiveTool('prediction'); setShowDrawingToolbar(false); }}><TvPrediction color={activeTool === 'prediction' ? BLUE : TEXT_MUTED} /></Pressable>
                 </div>
                 <View style={styles.toolSeparator} />
+
                 {/* Measure and zoom tools. */}
                 <div title="Measure" style={{ display: 'flex', justifyContent: 'center', width: '100%' }}>
                   <Pressable style={[styles.toolIcon, activeTool === 'measure' && styles.toolIconActive]} onPress={() => { setActiveTool('measure'); drawingToolsRef.current?.setActiveTool('measure'); setShowDrawingToolbar(false); }}><TvMeasure color={activeTool === 'measure' ? BLUE : TEXT_MUTED} /></Pressable>
@@ -2271,29 +2418,35 @@ export function ChartScreen() {
                   <Pressable style={[styles.toolIcon, activeTool === 'zoom' && styles.toolIconActive]} onPress={() => { setActiveTool('zoom'); drawingToolsRef.current?.setActiveTool('zoom'); setShowDrawingToolbar(false); }}><TvZoom color={activeTool === 'zoom' ? BLUE : TEXT_MUTED} /></Pressable>
                 </div>
                 <View style={styles.toolSeparator} />
+
                 {/* Modes: stay in drawing mode, lock all drawings, hide all drawings. */}
                 <div title="Stay in Drawing Mode" style={{ display: 'flex', justifyContent: 'center', width: '100%' }}>
                   <Pressable style={[styles.toolIcon, activeTool === 'stay_in_drawing_mode' && styles.toolIconActive]} onPress={() => { setActiveTool('stay_in_drawing_mode'); drawingToolsRef.current?.setActiveTool('stay_in_drawing_mode'); setShowDrawingToolbar(false); }}><TvStayInDrawingMode color={activeTool === 'stay_in_drawing_mode' ? BLUE : TEXT_MUTED} /></Pressable>
                 </div>
+
                 {/* Lock all drawings so they cannot be moved. */}
                 <div title="Lock All Drawings" style={{ display: 'flex', justifyContent: 'center', width: '100%' }}>
                   <Pressable style={[styles.toolIcon, activeTool === 'lock' && styles.toolIconActive]} onPress={() => { setActiveTool('lock'); drawingToolsRef.current?.setActiveTool('lock'); setShowDrawingToolbar(false); }}><TvLock color={activeTool === 'lock' ? BLUE : TEXT_MUTED} /></Pressable>
                 </div>
+
                 {/* Hide all drawings. */}
                 <div title="Hide All Drawings" style={{ display: 'flex', justifyContent: 'center', width: '100%' }}>
                   <Pressable style={[styles.toolIcon, activeTool === 'hide' && styles.toolIconActive]} onPress={() => { setActiveTool('hide'); drawingToolsRef.current?.setActiveTool('hide'); setShowDrawingToolbar(false); }}><TvHide color={activeTool === 'hide' ? BLUE : TEXT_MUTED} /></Pressable>
                 </div>
                 <View style={styles.toolSeparator} />
+
                 {/* Delete all drawings and go back to the crosshair. */}
                 <div title="Remove Drawings" style={{ display: 'flex', justifyContent: 'center', width: '100%' }}>
                   <Pressable style={[styles.toolIcon]} onPress={() => { drawingToolsRef.current?.removeAllDrawings(); setActiveTool('crosshair'); }}><TvTrash color={TEXT_MUTED} /></Pressable>
                 </div>
               </ScrollView>
             )}
+
             {/* The chart area. Its size changes are passed to the chart. */}
             <View style={{ flex: 1, position: 'relative' }} onLayout={handleLayout}>
               {/* Hides the small library logo that Lightweight Charts adds to the chart. */}
               <style>{`#tv-attr-logo { display: none !important; }`}</style>
+
               {/* O / H / L / C values at the top left. Touches pass through to the chart. */}
               {showChartMetaRow && (
                 <View pointerEvents="none" style={styles.chartMetaOverlay}>
@@ -2327,6 +2480,7 @@ export function ChartScreen() {
 
               {/* Error message when the candles could not be loaded, with Retry and Select Symbol
                   buttons. */}
+
               {/* Error / Retry */}
               {isError && !isLoading && (
                 <View style={styles.chartOverlay}>
@@ -2338,6 +2492,7 @@ export function ChartScreen() {
                     <Pressable accessibilityRole="button" style={styles.overlayAction} onPress={refreshChartHistory}>
                       <Text style={styles.overlayActionText}>Retry</Text>
                     </Pressable>
+
                     {/* Select Symbol: open the symbol list to try another symbol. */}
                     <Pressable accessibilityRole="button" style={styles.overlayAction} onPress={handleOpenSymbolPicker}>
                       <Text style={styles.overlayActionText}>Select Symbol</Text>
@@ -2373,6 +2528,7 @@ export function ChartScreen() {
 
               {/* Badge at the live price that counts down until the current candle closes. Shown
                   only when the live price line is on, candles exist, and the chart is not Renko. */}
+
               {/* A Renko brick closes at a price threshold, not a timeframe
                   boundary, so no truthful time countdown exists below price. */}
               <ChartCandleCountdownBadge
@@ -2438,12 +2594,15 @@ export function ChartScreen() {
                   </Text>
                   <Ionicons name="chevron-down" size={10} color="#787B86" style={{ marginLeft: 4 }} />
                 </div>
+
                 {/* The calendar. A picked day is turned into "YYYY-MM-DD" text and the chart shows
                     that date. */}
+
                 {/* Custom Overlay */}
                 <CustomDatePicker
                   visible={showCalendar}
                   onClose={() => setShowCalendar(false)}
+
                   // Turn the picked day into "YYYY-MM-DD" and use it like a date typed in a date
                   // field.
                   onSelectDate={(d: Date) => {
@@ -2458,8 +2617,10 @@ export function ChartScreen() {
                   borderColor={isDark ? '#2A2E39' : '#E0E3EB'}
                 />
               </div>
+
               {/* A ticking clock with a fixed time zone label. */}
               <LiveClock style={styles.tvRangeTimeText} suffix="(UTC+5:30)" />
+
               {/* "auto": go back to the automatic view (blue while it is active). */}
               <Pressable onPress={() => handleRangePress('auto')}>
                 <Text style={[styles.tvRangeAutoText, activeDateRange === 'auto' && { color: BLUE }]}>auto</Text>
@@ -2493,6 +2654,7 @@ export function ChartScreen() {
                 <Ionicons name="remove" size={18} color={T.textSub} />
               </Pressable>
               <Text style={styles.lotLabelText}>Lot:</Text>
+
               {/* Typed volume. Only number characters are kept while typing; the value is checked
                   and saved when the user leaves the box or presses done. */}
               <TextInput
@@ -2506,6 +2668,7 @@ export function ChartScreen() {
                 placeholder={formatTradeVolume(tradeVolume, tradeVolumeBounds)}
                 placeholderTextColor={T.textMuted}
               />
+
               {/* Plus: one volume step up. */}
               <Pressable style={styles.lotStepperBtn} onPress={() => updateTradeVolume(incrementTradeVolume(tradeVolume, 1, tradeVolumeBounds))}>
                 <Ionicons name="add" size={18} color={T.textSub} />
@@ -2535,6 +2698,7 @@ export function ChartScreen() {
         detent='adaptive'
         instantOpen
         runActionAfterClose={false}
+
         // One row per symbol that the broker offers.
         actions={availableSymbols.map((sym) => ({
           label: sym,
@@ -2567,6 +2731,7 @@ export function ChartScreen() {
         detent="auto"
         instantOpen
         presentation="mt5Plain"
+
         // The five chart types.
         actions={[
           { label: 'Candlestick', onPress: () => setChartVisualType('candles') },
@@ -2596,6 +2761,7 @@ export function ChartScreen() {
               showChartSettingsHost();
             }),
           },
+
           // Remove this symbol from the favourite symbols (quotes list).
           {
             label: 'Remove from favorites',
@@ -2605,18 +2771,21 @@ export function ChartScreen() {
               useUserPreferences.getState().removeQuoteSymbol(chartSymbol);
             }
           },
+
           // Open the trading calculator for this symbol.
           {
             label: 'Trading calculator',
             icon: <Ionicons name="calculator-outline" size={20} color={TEXT_MUTED} />,
             onPress: () => { setShowMoreMenu(false); router.push({ pathname: '/chart/calculator', params: { symbol: chartSymbol } }); }
           },
+
           // Open the analytics page for this symbol.
           {
             label: 'Analytics',
             icon: <Ionicons name="analytics-outline" size={20} color={TEXT_MUTED} />,
             onPress: () => { setShowMoreMenu(false); router.push({ pathname: '/chart/analytics', params: { symbol: chartSymbol } }); }
           },
+
           // Open the symbol specification page.
           {
             label: 'Specification',
@@ -2632,6 +2801,7 @@ export function ChartScreen() {
         onClose={() => setShowSignalDetails(false)}
         symbol={chartSymbol}
       />
+
       {/* Small cards that show the progress and result of orders placed from the Sell / Buy
           buttons. */}
       <ChartTradeReceiptStack

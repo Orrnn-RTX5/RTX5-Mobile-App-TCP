@@ -51,6 +51,7 @@ const areSeriesEqual = (left: Candle[], right: Candle[]): boolean => {
       return false;
     }
   }
+
   return true;
 };
 
@@ -78,6 +79,7 @@ const resolveCurrentCandleCacheProvenance = (
   provided?: ActiveBrokerSessionProvenance,
 ): ActiveBrokerSessionProvenance | null => {
   const provenance = provided ?? captureActiveBrokerSessionProvenance();
+
   return provenance && isActiveBrokerSessionProvenanceCurrent(provenance)
     ? provenance
     : null;
@@ -98,6 +100,7 @@ const buildClosedHistoryCacheSeries = (candles: Candle[], timeframe: string): Ca
     timeframe,
     getConfiguredCandlePriceBasis(),
   );
+
   return closedHistory.slice(-MAX_CANDLE_SERIES_LENGTH);
 };
 
@@ -134,6 +137,7 @@ export const syncMergedCandleCache = (
   if (!isActiveBrokerSessionProvenanceCurrent(provenance)) return false;
   useTradingState.getState().setCandleHistory(normalized.symbol, normalized.timeframe, nextCandles);
   persistCanonicalCandleCache(normalized.symbol, normalized.timeframe, nextCandles, provenance);
+
   return true;
 };
 

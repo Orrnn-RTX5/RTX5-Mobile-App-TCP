@@ -12,20 +12,28 @@
 export type Timeframe =
   // 1-minute bars.
   | 'M1'
+
   // 5-minute bars.
   | 'M5'
+
   // 15-minute bars.
   | 'M15'
+
   // 30-minute bars.
   | 'M30'
+
   // 1-hour bars.
   | 'H1'
+
   // 4-hour bars.
   | 'H4'
+
   // 1-day (UTC daily) bars.
   | 'D1'
+
   // 1-week (Monday-anchored UTC weekly) bars.
   | 'W1'
+
   // 1-month (1st-of-month UTC monthly) bars.
   | 'MN';
 
@@ -39,14 +47,19 @@ export type Timeframe =
 export type Candle = {
   // Bucket start timestamp in Unix seconds (strictly positive finite number).
   time: number;
+
   // Opening price of the timeframe bucket.
   open: number;
+
   // Highest price reached during the timeframe bucket (`high >= max(open, close, low)`).
   high: number;
+
   // Lowest price reached during the timeframe bucket (`low <= min(open, close, high)`).
   low: number;
+
   // Latest or final closing price of the timeframe bucket.
   close: number;
+
   // Non-negative tick or trade volume accumulated during the timeframe bucket.
   volume: number;
 };
@@ -55,14 +68,19 @@ export type Candle = {
 export type MutableCandle = Candle & {
   // Epoch timestamp when this bucket was first created in the local aggregator.
   firstUpdateTime?: number;
+
   // Epoch timestamp of the most recent update (either backend candle or quote tick) applied to this bucket.
   lastUpdateTime?: number;
+
   // Epoch timestamp of the most recent authoritative backend candle frame applied to this bucket.
   lastBackendUpdateTime?: number;
+
   // Epoch timestamp of the most recent live quote tick used to extend this active bucket.
   lastQuoteTime?: number;
+
   // Provenance tag distinguishing authoritative REST history from live WebSocket candles.
   source?: 'history' | 'live_candle';
+
   // True when the bucket is finalized/closed; false while still forming.
   closed?: boolean;
 };
@@ -71,10 +89,13 @@ export type MutableCandle = Candle & {
 export type LiveCandle = Candle & {
   // Optional normalized symbol identifier carried on the wire frame (e.g., `'EURUSD'`).
   symbol?: string;
+
   // Optional timeframe string carried on the wire frame (e.g., `'M1'`, `'1m'`).
   timeframe?: string;
+
   // Optional upstream event timestamp in Unix seconds.
   updateTime?: number;
+
   // Optional boolean flag indicating whether the backend marked this candle as closed.
   closed?: boolean;
 };
@@ -89,22 +110,31 @@ export type CandleStreamKey = `${string}:${Timeframe}`;
 export type CandleStreamState = {
   // Normalized uppercase symbol name (e.g., `'EURUSD'`).
   symbol: string;
+
   // Canonical timeframe code (e.g., `'M1'`, `'H1'`).
   timeframe: Timeframe;
+
   // Composite key (`"${symbol}:${timeframe}"`) for this stream entry.
   streamKey: CandleStreamKey;
+
   // Monotonically increasing request counter used to discard stale async REST history responses.
   requestId: number;
+
   // Current merged, sorted, and sanitized array of `Candle` bars ready for chart consumption.
   candles: Candle[];
+
   // True while an initial or paginated REST history load is in flight.
   loading: boolean;
+
   // Human-readable error message if the most recent history load failed, or `null`.
   error: string | null;
+
   // True when the underlying real-time WebSocket candle/quote feed is connected.
   isLiveConnected: boolean;
+
   // Epoch millisecond timestamp of the most recent candle commit, or `null` if never updated.
   lastUpdateTime: number | null;
+
   // True if `candles` was initially populated from the local memory or AsyncStorage cache before REST finished.
   seededFromCache: boolean;
 };

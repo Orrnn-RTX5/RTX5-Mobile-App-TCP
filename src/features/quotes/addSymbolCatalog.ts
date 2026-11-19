@@ -25,6 +25,7 @@ import {
 // (oil, natural gas, copper). Object.freeze makes the list read-only.
 export const DEFAULT_ADD_SYMBOL_CATALOG: readonly string[] = Object.freeze([
   ...DEFAULT_QUOTE_WATCHLIST,
+
   // More currency pairs.
   'AUDCAD',
   'AUDCHF',
@@ -36,14 +37,17 @@ export const DEFAULT_ADD_SYMBOL_CATALOG: readonly string[] = Object.freeze([
   'NZDUSD',
   'USDCAD',
   'USDCHF',
+
   // Metals: silver, platinum, palladium.
   'XAGUSD',
   'XPTUSD',
   'XPDUSD',
+
   // Crypto coins: Ethereum, Litecoin, Ripple.
   'ETHUSD',
   'LTCUSD',
   'XRPUSD',
+
   // Stock market indices (USA, Germany, UK, Japan).
   'US30',
   'NAS100',
@@ -51,6 +55,7 @@ export const DEFAULT_ADD_SYMBOL_CATALOG: readonly string[] = Object.freeze([
   'GER40',
   'UK100',
   'JPN225',
+
   // Energy and commodities: two kinds of crude oil, natural gas, copper.
   'WTIUSD',
   'BRENTUSD',
@@ -87,8 +92,10 @@ export const buildAddSymbolCatalog = (
   // The result list, and the set of names already added.
   const ordered: string[] = [];
   const seen = new Set<string>();
+
   // No server list counts as an empty list.
   const brokerSymbols = apiSymbols ?? [];
+
   // Add the fallback names when the server sent nothing, or when the server's list only holds the
   // user's own watchlist (so it is clearly not the full list).
   const shouldAppendFallbackCatalog =
@@ -106,5 +113,6 @@ export const buildAddSymbolCatalog = (
   // Otherwise add the user's watchlist symbols, then the built-in list (duplicates are skipped).
   existingSymbols.forEach((symbol) => pushUniqueSymbol(ordered, seen, symbol));
   DEFAULT_ADD_SYMBOL_CATALOG.forEach((symbol) => pushUniqueSymbol(ordered, seen, symbol));
+
   return ordered;
 };

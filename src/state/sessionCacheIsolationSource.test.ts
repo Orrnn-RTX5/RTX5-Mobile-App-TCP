@@ -10,10 +10,13 @@
 
 // Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Import `readFileSync` to inspect source files directly from disk.
 import { readFileSync } from 'node:fs';
+
 // Import `resolve` to construct absolute paths from the workspace root.
 import { resolve } from 'node:path';
+
 // Import the test runner from Node's built-in test module.
 import test from 'node:test';
 
@@ -27,13 +30,17 @@ test('open-position cache is bound to the immutable active-session namespace', (
 
   // Verify the shared v2 cache prefix is used.
   assert.match(source, /OPEN_POSITIONS_CACHE_PREFIX = OPEN_POSITIONS_SESSION_CACHE_STORAGE_PREFIX/);
+
   // Verify cache keys are derived from `cacheNamespace` rather than bare `accountLogin`.
   assert.match(source, /getOpenPositionsCacheKey = \(cacheNamespace: string\)/);
   assert.match(source, /cacheNamespace: scope\.cacheNamespace/);
+
   // Verify session identity is re-checked against the active broker session.
   assert.match(source, /isActiveBrokerSessionCurrent\(scope\.identity\)/);
+
   // Verify hydration re-checks `isPositionsCacheScopeCurrent(cacheScope)` immediately after awaiting `readCachedOpenPositions`.
   assert.match(source, /const cachedPositions = await readCachedOpenPositions\(cacheScope\);[\s\S]*if \(!isPositionsCacheScopeCurrent\(cacheScope\)\)/);
+
   // Ensure legacy login-only cache keys and unvalidated JSON array casts are absent.
   assert.doesNotMatch(source, /getOpenPositionsCacheKey\(accountLogin\)/);
   assert.doesNotMatch(source, /JSON\.parse\(rawValue\)[\s\S]{0,160}\? payload\s*:/);
@@ -50,6 +57,7 @@ test('position reset cancels deferred writes and clears prior-session memory', (
   assert.match(source, /latestOpenPositionsCacheSignatureByNamespace\.clear\(\)/);
   assert.match(source, /positionsRateLimitUntilByNamespace\.clear\(\)/);
   assert.match(source, /optimisticCloseUntilByPositionId\.clear\(\)/);
+
   // Verify the active broker session listener triggers `resetPositionsSessionState()` on `'transition'`.
   assert.match(source, /event\.type === 'transition'[\s\S]*resetPositionsSessionState\(\)/);
 });
@@ -57,10 +65,12 @@ test('position reset cancels deferred writes and clears prior-session memory', (
 // Test 3: `scheduleOpenPositionsCacheWrite` must compare the structural signature before normalizing or queueing a write.
 test('open-position cache skips market-only ticks before rebuilding or writing the payload', () => {
   const source = readSource('src/state/positionsState.ts');
+
   // Locate the signature gate and the payload normalization step.
   const signatureGate = source.indexOf(
     'latestOpenPositionsCacheSignatureByNamespace.get(scope.cacheNamespace) === signature',
   );
+
   const payloadNormalization = source.indexOf(
     'positions: normalizeCachedPositions(positions)',
     signatureGate,
@@ -109,6 +119,7 @@ test('market and instrument queries use the active epoch namespace and guarded J
     market,
     /const cacheNamespace = isPublicDemoMarket[\s\S]*\? ORRNN_DEMO_PUBLIC_CACHE_NAMESPACE[\s\S]*: authenticatedCacheNamespace/,
   );
+
   assert.match(market, /queryKey: \['market', cacheNamespace, 'symbols', 'instrument-catalog-v3'\]/);
   assert.match(market, /if \(isPublicDemoMarket\) \{[\s\S]*getOrrnnDemoPublicMarketCatalog\(\)[\s\S]*return catalog\.symbols/);
   assert.match(market, /fetchInstrumentCatalogResponse\(authenticatedCacheNamespace\)/);
@@ -132,10 +143,12 @@ test('session teardown preserves only broker-directory and tokenless public-mark
     coordinator,
     /const isSessionIndependentQuery = \(queryKey: readonly unknown\[\]\) =>[\s\S]*queryKey\[0\] === BROKER_SERVERS_KEY[\s\S]*queryKey\.includes\(ORRNN_DEMO_PUBLIC_CACHE_NAMESPACE\)/,
   );
+
   assert.match(
     coordinator,
     /appQueryClient\.cancelQueries\(\{[\s\S]*predicate: \(query\) => !isSessionIndependentQuery\(query\.queryKey\)/,
   );
+
   assert.match(
     coordinator,
     /appQueryClient\.removeQueries\(\{[\s\S]*predicate: \(query\) => !isSessionIndependentQuery\(query\.queryKey\)/,

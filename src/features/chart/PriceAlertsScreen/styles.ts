@@ -29,6 +29,7 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
     // The whole screen, and a helper that fills the remaining space.
     screen: { flex: 1, backgroundColor: screenBg },
     flex1: { flex: 1 },
+
     // Top bar: a 48-point row with a thin line under it.
     header: {
       flexDirection: 'row',
@@ -39,6 +40,7 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
       borderBottomColor: divider,
       backgroundColor: screenBg,
     },
+
     // Back button area and the centered title.
     headerBtn: { width: 40, height: 48, alignItems: 'center', justifyContent: 'center' },
     headerTitle: { flex: 1, fontSize: 17, fontWeight: '500', textAlign: 'center', letterSpacing: 0.2 },
@@ -55,6 +57,7 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
       paddingTop: 16,
       paddingBottom: 8,
     },
+
     sectionTitle: {
       fontSize: 12,
       fontWeight: '700',
@@ -82,6 +85,7 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
       paddingHorizontal: 16,
       minHeight: 52,
     },
+
     // Field label, and the field text aligned right with even-width digits.
     fieldLabel: { fontSize: 15, fontWeight: '500', minWidth: 80 },
     fieldInput: {
@@ -102,6 +106,7 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
       borderColor: divider,
       backgroundColor: isDark ? raisedBg : 'transparent',
     },
+
     conditionPillText: { fontSize: 13, fontWeight: '700' },
 
     // Form error row and its text.
@@ -112,6 +117,7 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
       paddingHorizontal: 16,
       paddingBottom: 10,
     },
+
     errorText: { fontSize: 13, fontWeight: '500' },
 
     // The "Set Alert" button (also used for Retry) and its white text.
@@ -122,6 +128,7 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     createBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700', letterSpacing: 0.3 },
 
     // Thin line between rows, starting a little in from the left.
@@ -136,6 +143,7 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
       paddingHorizontal: 14,
       gap: 12,
     },
+
     // The rounded direction icon box.
     alertIcon: {
       width: 38,
@@ -145,6 +153,7 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'center',
       flexShrink: 0,
     },
+
     // Text part of a row: symbol line, condition, note, time and the trash button padding.
     alertBody: { flex: 1, gap: 2 },
     alertTopRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
@@ -161,6 +170,7 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
       paddingHorizontal: 6,
       paddingVertical: 2,
     },
+
     triggeredBadgeText: {
       fontSize: 10,
       fontWeight: '600',
@@ -181,6 +191,7 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
       borderColor: border,
       backgroundColor: isDark ? cardBg : 'transparent',
     },
+
     emptyText: { fontSize: 16, fontWeight: '600', marginTop: 4 },
     emptySubText: { fontSize: 13, fontWeight: '500', textAlign: 'center', paddingHorizontal: 24 },
   });

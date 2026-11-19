@@ -73,10 +73,13 @@ function createNode(tagName: string): FakeNode {
           visit(child);
         }
       };
+
       visit(node as FakeNode);
+
       return matches;
     },
   };
+
   // `layer.textContent = ''` is how the WebView empties the SVG grid layer.
   Object.defineProperty(node, 'textContent', {
     get: () => '',
@@ -85,6 +88,7 @@ function createNode(tagName: string): FakeNode {
       node.children = [];
     },
   });
+
   return node as FakeNode;
 }
 
@@ -203,6 +207,7 @@ function harness() {
     // updateMovingVerticalGridTransformOnly.
     `function ${name}(${args}) {${extractFunctionBody(CH_HTML, `${name}(`)}}`
   )).join('\n');
+
   const runtime = runInNewContext(
     `${functions}; ({ applyMovingVerticalGridColor, applyChartVisualTheme })`,
     context,
@@ -213,6 +218,7 @@ function harness() {
     frames.clear();
     callbacks.forEach((callback) => callback());
   };
+
   const gridLines = () => gridLayer.querySelectorAll('line')
     .filter((line) => line.style.display !== 'none');
 
@@ -232,6 +238,7 @@ test('the WebView grid layer hides and restores in place', () => {
   h.flushFrames();
   assert.equal(h.context.movingVerticalGridVisible, true);
   assert.equal(h.gridLayer.style.display, 'block');
+
   // 360px / 56px vertical guides + the measured horizontal guide rows.
   assert.equal(h.gridLines().length, 14);
   assert.ok(h.gridLines().every((line) => line.attributes.stroke === DARK_GRID));
@@ -265,6 +272,7 @@ test('the visual-theme bridge toggles the grid without rebuilding the chart', ()
   assert.equal(h.gridLayer.style.display, 'none');
   assert.equal(h.gridLines().length, 0);
   assert.deepEqual(h.rebuilds, [], 'hiding the grid must not tear down or re-initialize the chart');
+
   // A later rebuild (chart type change, surface recovery) reuses these retained
   // host options, so it must keep the trader's choice instead of restoring the grid.
   assert.equal(h.context.lastInitHostOptions.customColors.grid, 'transparent');
@@ -291,16 +299,19 @@ test('Chart 3-dot menu offers Hide Grid / Show Grid through the shared display p
     /label: t\(chartDisplay\.showGrid \? 'Hide Grid' : 'Show Grid'\),\s*icon: <Ionicons name=\{chartDisplay\.showGrid \? 'eye-off-outline' : 'grid-outline'\}[^\n]*\/>,\s*onPress: \(\) => handleToggleChartDisplayAction\('showGrid'\),/,
     'the More menu must toggle the persisted showGrid preference',
   );
+
   assert.match(
     moreSource,
     /'Hide Volume Bar' : 'Show Volume Bar'[\s\S]*'Hide Grid' : 'Show Grid'[\s\S]*label: t\('Reset Chart'\)/,
     'the grid toggle sits with the other view toggles',
   );
+
   assert.match(
     moreSource,
     /\[\s*TEXT_MUTED,[\s\S]*chartDisplay\.showGrid,[\s\S]*\],\s*\);\s*$/,
     'the menu label must refresh when grid visibility changes',
   );
+
   // Same toggle path as the Chart settings sheet and Chart Preferences.
   assert.match(nativeSource, /\{ key: 'showGrid', label: 'Show grid', icon: 'grid-outline' \}/);
   assert.match(
@@ -331,17 +342,20 @@ test('native chart applies grid visibility in place instead of rebuilding the sh
     /grid: chartDisplay\.showGrid\s*\?\s*\(nextIsDark \? nextColors\.grid : MT5_LIGHT_GRID_COLOR\)\s*:\s*'transparent'/,
     'the in-place bridge payload must carry the current grid visibility',
   );
+
   assert.match(applierSource, /window\.applyChartVisualTheme\(\$\{JSON\.stringify\(payload\)\}\)/);
   assert.match(
     applierSource,
     /\}, \[[\s\S]*chartDisplay\.showGrid,[\s\S]*webViewReady,\s*\]\);/,
     'a grid toggle must re-run the in-place applier',
   );
+
   assert.match(
     nativeSource,
     /useLayoutEffect\(\(\) => \{\s*const unregister = registerImmediateThemeVisualApplier\(applyImmediateChartVisualTheme\);[\s\S]{0,260}applyImmediateChartVisualTheme\(isDarkRef\.current \? 'dark' : 'light'\);\s*return unregister;\s*\}, \[applyImmediateChartVisualTheme\]\);/,
     'the applier must push the new grid state in the same commit as the toggle',
   );
+
   // A real rebuild (chart type, series colors, WebView reload) still starts
   // from the current preference.
   assert.match(
@@ -362,6 +376,7 @@ test('Hide Grid and Show Grid are translated for every supported language', () =
       assert.notEqual(show, 'Show Grid', `${code}: Show Grid must be translated`);
     }
   }
+
   assert.equal(translate('Hide Grid', 'en'), 'Hide Grid');
   assert.equal(translate('Show Grid', 'en'), 'Show Grid');
 });

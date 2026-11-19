@@ -10,6 +10,7 @@ const readGraphSource = (): string => {
   if (existsSync(filePath)) {
     return readFileSync(filePath, 'utf8');
   }
+
   const folderPath = resolve(process.cwd(), 'src/features/trade/OrderTickExecutionGraph');
   if (existsSync(folderPath) && statSync(folderPath).isDirectory()) {
     return readdirSync(folderPath)
@@ -17,6 +18,7 @@ const readGraphSource = (): string => {
       .map((entry) => readFileSync(resolve(folderPath, entry), 'utf8'))
       .join('\n');
   }
+
   throw new Error('OrderTickExecutionGraph source not found');
 };
 
@@ -28,10 +30,12 @@ test('order execution graph keeps uniform spacing between all horizontal guides'
     source,
     /const gridLineSpacing = Math\.max\([\s\S]*height - GRAPH_TOP_PADDING - GRAPH_BOTTOM_PADDING[\s\S]*\/ Math\.max\(GRAPH_LABEL_COUNT, 1\)/,
   );
+
   assert.match(
     source,
     /const plotHeight = Math\.max\(0, gridLineSpacing \* Math\.max\(GRAPH_LABEL_COUNT - 1, 0\)\);/,
   );
+
   assert.match(
     source,
     /GRAPH_TOP_PADDING \+ gridLineSpacing \* Math\.max\(GRAPH_LABEL_COUNT, 1\)/,
@@ -47,6 +51,7 @@ test('order execution graph keeps the right-side price labels close to the grid 
     source,
     /const plotWidth = Math\.max\(0, layoutWidth - GRAPH_RIGHT_AXIS_WIDTH - GRAPH_LEFT_PADDING\);/,
   );
+
   assert.match(
     source,
     /const priceLabelX = Math\.min\([\s\S]*layoutWidth - GRAPH_AXIS_LABEL_RIGHT_PADDING,[\s\S]*plotRight \+ GRAPH_AXIS_LABEL_OFFSET/,
@@ -60,6 +65,7 @@ test('order execution graph renders a price label for the lowest dotted guide', 
     source,
     /const bottomGuidePriceLevel =\s*chartMin - chartSpan \/ Math\.max\(GRAPH_LABEL_COUNT - 1, 1\);/,
   );
+
   assert.match(
     source,
     /y=\{graphBottomGuideY \+ 4\}[\s\S]*\{formatBackendPrice\(bottomGuidePriceLevel\)\}/,

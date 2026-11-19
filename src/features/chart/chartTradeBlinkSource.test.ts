@@ -28,13 +28,16 @@ test('chart buy/sell tiles never swap to a spinner and never animate price color
   assert.doesNotMatch(source, /ActivityIndicator/);
   assert.doesNotMatch(source, /from 'react-native'[\s\S]*Animated/);
   assert.doesNotMatch(source, /TRADE_BUTTON_PRICE_UP_FLASH|TRADE_BUTTON_PRICE_DOWN_FLASH/);
+
   // The code keeps its explaining comments about these rules.
   assert.match(source, /Busy state must NOT swap children|Keep labels, prices and touch targets stable during direct market dispatch/);
   assert.match(source, /No per-tick color animation/);
+
   // While busy only the border color changes; the border width stays 2, so the layout never moves.
   assert.match(source, /borderWidth: 2,\s*borderColor: sellBusy \?/);
   assert.match(source, /borderWidth: 2,\s*borderColor: buyBusy \?/);
   assert.doesNotMatch(source, /borderWidth: (?:sellBusy|buyBusy) \?/);
+
   // The shown prices come from the live quote; the order itself reads the current executable quote
   // at tap time and checks it can be used.
   // Display fallback stays object-based, while execution reads the imperative
@@ -43,13 +46,16 @@ test('chart buy/sell tiles never swap to a spinner and never animate price color
     source,
     /resolveChartTradeButtonDisplayQuote\(\{\s*liveBid: liveQuote\?\.bid,/,
   );
+
   assert.match(
     source,
     /useExecutableQuote\(symbol, active, TRADE_BUTTON_QUOTE_COMMIT_INTERVAL_MS\)/,
   );
+
   assert.match(source, /getCurrentExecutableQuoteState/);
   assert.match(source, /resolveChartTradeQuoteAvailability\(\{/);
   assert.match(source, /getCurrentQuoteActionAvailability,/);
+
   // No old price-only quote object.
   assert.doesNotMatch(source, /quoteActionQuote:/);
 });
@@ -62,6 +68,7 @@ test('chart overlay geometry stays isolated while open-trade labels follow every
   const liveBridge = readSource(
     'src/features/chart/components/ChartTradeOverlayLiveBridge.tsx',
   );
+
   const html = readSource('src/features/chart/rendering/ChartWebViewHtml.ts');
 
   // The screen keeps a geometry signature and mounts the live bridge only while the chart and
@@ -72,6 +79,7 @@ test('chart overlay geometry stays isolated while open-trade labels follow every
     native,
     /<ChartTradeOverlayLiveBridge\s+key=\{chartTradeDisplayQuoteScopeKey\}\s+active=\{chartRuntimeActive && chartCanvasReady && webViewReady\}\s+symbol=\{chartSymbol\}\s+onQuote=\{applyLiveChartTradeOverlayQuote\}/,
   );
+
   // The bridge listens to the quote with no delay, ignores quotes without a usable bid or ask,
   // passes the quote on and draws nothing itself.
   assert.match(liveBridge, /useLiveSymbolQuote\(symbol, active, 0\)/);
@@ -79,51 +87,61 @@ test('chart overlay geometry stays isolated while open-trade labels follow every
   assert.match(liveBridge, /\(!hasUsableBid && !hasUsableAsk\)/);
   assert.match(liveBridge, /onQuote\(liveQuote\)/);
   assert.match(liveBridge, /return null/);
+
   // Each quote builds small label patches from the live bid/ask and sends only those to the
   // WebView, with the chart data signature; the stored payload is patched too.
   assert.match(
     native,
     /buildChartOpenPositionLabelPatches\(\{[\s\S]*liveBid: quote\.bid,[\s\S]*liveAsk: quote\.ask,[\s\S]*liveQuote: quote/,
   );
+
   assert.match(
     native,
     /updateOverlayTradeLabelValues\([\s\S]*\$\{JSON\.stringify\(patches\)\},[\s\S]*\$\{JSON\.stringify\(chartDataContextSig\)\}[\s\S]*\)/,
   );
+
   assert.match(
     native,
     /overlayPayloadRef\.current = applyChartOpenPositionLabelPatches\(\s*overlayPayload,\s*latestPatches\.patches/,
   );
+
   // No old timer that delayed label updates.
   assert.doesNotMatch(native, /overlayLabelFlushTimerRef|lastOverlayLabelFlushAtRef/);
   assert.doesNotMatch(native, /Math\.max\(0, 400 - elapsedMs\)/);
+
   // Patches apply only to open trade lines, and are dropped when their context key changed.
   assert.match(native, /line\.id\.startsWith\('open-'\)/);
   assert.match(
     native,
     /latestPatches\.contextKey !== chartOpenPositionLabelPatchContextKey[\s\S]*patches: \[\]/,
   );
+
   // The context key for patches changes with the quote scope, the position structure and the
   // buy/sell visibility; the effect reruns when it changes.
   assert.match(
     native,
     /const chartOpenPositionLabelPatchContextKey = useMemo\([\s\S]*chartTradeDisplayQuoteScopeKey,[\s\S]*chartPositionStructuralSignature,[\s\S]*chartShowOnChart\.buyTrade,[\s\S]*chartShowOnChart\.sellTrade/,
   );
+
   assert.match(
     native,
     /chartCanvasReady,\s*chartDataContextSig,\s*chartOpenPositionLabelPatchContextKey,\s*chartReadyEpoch,/,
   );
+
   // The WebView has functions to update only label values or labels, and a line signature.
   assert.match(html, /function updateOverlayTradeLabelValues\(patches\)/);
   assert.match(html, /window\.updateOverlayTradeLabelValues = updateOverlayTradeLabelValues/);
   assert.match(html, /function updateOverlayTradeLabels\(payload\)/);
   assert.match(html, /window\.updateOverlayTradeLabels = updateOverlayTradeLabels/);
   assert.match(html, /buildOverlayNativeLineSignature/);
+
   // A full overlay update only schedules a light price scale check; it does not recenter the
   // candles (that caused a blink).
   assert.match(
     html,
     /applyOverlayPayload\(_overlayPayload\);[\s\S]*schedulePriceScaleHealthCheck\('overlay_update', false, 1\)/,
   );
+
   assert.doesNotMatch(
     html,
     /applyOverlayPayload\(_overlayPayload\);[\s\S]*scheduleOverlayVisibleCandleScaleRecovery\('overlay_update'\)/,
@@ -145,11 +163,13 @@ test('open-trade DOM lines/labels update in place (never full-layer wipe on tick
   assert.match(html, /NEVER wipe the whole overlay layer on routine refreshes/);
   assert.match(html, /upsertOverlayDomNode\(layer, lineKey, 'rtx5-anchored-trade-line'\)/);
   assert.match(html, /pruneOverlayDomNodes\(liveOverlayKeys\)/);
+
   // The layer is cleared only when there is no chart series at all.
   assert.match(
     html,
     /function refreshOverlayDomLabels\(payload\)[\s\S]*if \(!series\) \{\s*clearOverlayDomLabels\(\)/,
   );
+
   // A live price tick only refreshes the market price badge on the axis.
   // Live quote ticks must not rebuild trade labels — market badge only.
   assert.match(html, /function scheduleMarketPriceScaleDomOnly\(\)/);
@@ -170,6 +190,7 @@ test('trade screen keeps its complete retained body mounted and never remounts F
   assert.ok(headerIndex < summaryIndex);
   assert.ok(summaryIndex < listIndex);
   assert.ok(listIndex < emptyStateIndex);
+
   // No delayed body, the list data signature comes from the positions, and no focus counter key
   // that would remount the list.
   assert.doesNotMatch(source, /TRADE_BODY_PREWARM_DELAY_MS|routeBodyReady|showTradeBody|useDeferredRouteContentReady/);
@@ -186,6 +207,7 @@ test('trade feedback modal is an absolute overlay (not RN Modal) to avoid WebVie
   assert.doesNotMatch(source, /<Modal/);
   assert.doesNotMatch(source, /Animated\.timing|opacityAnim|slideAnim/,
     'receipt reconciliation must not hide and restart an already visible popup');
+
   // Both overlays fill the screen and sit on top of everything.
   assert.match(source, /receiptOverlay:\s*\{[\s\S]*\.\.\.StyleSheet\.absoluteFillObject/);
   assert.match(source, /overlay:\s*\{[\s\S]*\.\.\.StyleSheet\.absoluteFillObject/);

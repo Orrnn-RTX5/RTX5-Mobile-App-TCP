@@ -42,8 +42,10 @@ export const ChartSymbolPickerSheetHost = memo(function ChartSymbolPickerSheetHo
     getChartSymbolPickerSheetSnapshot,
     getChartSymbolPickerSheetSnapshot,
   );
+
   // Use the empty settings until the Chart screen preloads the real symbol list.
   const config = current.config ?? emptyConfig;
+
   // Dispose only when the dedicated host truly leaves the tree, not whenever
   // ChartScreen rerenders or hides the retained sheet.
   useEffect(() => () => disposeChartSymbolPickerSheet(), []);
@@ -52,6 +54,7 @@ export const ChartSymbolPickerSheetHost = memo(function ChartSymbolPickerSheetHo
   // otherwise.
   return (
     <ActionSheet
+
       // The controller raises this number after each real open and close. A new key makes React
       // build a fresh sheet, so the next open starts clean (Android could otherwise reuse the old
       // final position).
@@ -60,6 +63,7 @@ export const ChartSymbolPickerSheetHost = memo(function ChartSymbolPickerSheetHo
       detent={config.detent ?? 'large'}
       instantOpen={config.instantOpen ?? true}
       visible={current.visible}
+
       // Closing (swipe down, back button, tap outside) tells the controller to hide the sheet.
       onClose={hideChartSymbolPickerSheet}
     />

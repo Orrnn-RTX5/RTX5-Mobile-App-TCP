@@ -44,8 +44,10 @@ const normalizedPath = (endpoint: string): string => {
   const relativePath = /^https?:\/\//i.test(withoutQuery)
     ? new URL(withoutQuery).pathname
     : withoutQuery;
+
   const withLeadingSlash = relativePath.startsWith('/') ? relativePath : `/${relativePath}`;
   const withoutApiPrefix = withLeadingSlash.replace(/^\/api\/v2(?=\/|$)/, '');
+
   return (withoutApiPrefix.replace(/\/+$/, '') || '/');
 };
 
@@ -56,6 +58,7 @@ export const getTradeIdempotencyAction = (endpoint: string, method: string): str
 
   // Market order placement: `POST /orders` -> `'order'`.
   if (normalizedMethod === 'POST' && path === '/orders') return 'order';
+
   // Pending order placement: `POST /orders/pending` -> `'pending'`.
   if (normalizedMethod === 'POST' && path === '/orders/pending') return 'pending';
 
@@ -63,6 +66,7 @@ export const getTradeIdempotencyAction = (endpoint: string, method: string): str
   const closeMatch = normalizedMethod === 'POST'
     ? path.match(/^\/positions\/([^/]+)\/close$/)
     : null;
+
   if (closeMatch) return `close-${closeMatch[1]}`;
 
   // Pending order modify (`PUT`) or cancel (`DELETE`): `/orders/pending/{ticket}`.
@@ -81,6 +85,7 @@ const normalizeAction = (action: string): string => {
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, '-')
     .replace(/^-+|-+$/g, '');
+
   return normalized || 'trade';
 };
 
@@ -90,6 +95,7 @@ const randomHex = (length: number): string => {
   while (out.length < length) {
     out += Math.floor(Math.random() * 0x100000000).toString(16).padStart(8, '0');
   }
+
   return out.slice(0, length);
 };
 
@@ -117,6 +123,7 @@ export const createUuidV4 = (): string => {
   fallbackSequence = (fallbackSequence + 1) % 0x1000;
   const timeHex = Date.now().toString(16).padStart(12, '0').slice(-12);
   const variant = (8 + Math.floor(Math.random() * 4)).toString(16);
+
   return [
     randomHex(8),
     randomHex(4),
@@ -147,11 +154,13 @@ export const createClosePositionClientOrderId = (ticket: string | number): strin
   if (!/^\d+$/.test(ticketText)) {
     throw new TypeError('A close client_order_id requires a numeric broker ticket.');
   }
+
   // Keep at most the last 8 digits of the ticket so the full ID fits within the 40-byte binary TCP slot.
   const ticketTail = ticketText.slice(-8);
   const candidate = `cls-${ticketTail}-${randomHex(24)}`;
   if (!CLIENT_ORDER_ID_PATTERN.test(candidate)) {
     return `cls-${createUuidV4()}`;
   }
+
   return candidate;
 };

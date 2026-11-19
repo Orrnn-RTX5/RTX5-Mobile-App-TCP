@@ -38,6 +38,7 @@ test('same-bucket backend live candle snapshot replaces the active bucket instea
     { time: bucket + 5, open: 100, high: 101, low: 99, close: 100.5, volume: 10 },
     'M1',
   );
+
   applyLiveCandleToCandleMap(
     map,
     { time: bucket + 30, open: 100, high: 102, low: 98, close: 102, volume: 12 },
@@ -60,6 +61,7 @@ test('far-ahead backend live candle merges into one series while preserving the 
     ...history.map((candle) => candle.time),
     secondsUtc(2024, 3, 22, 10, 10, 0),
   ]);
+
   assertNoDuplicateCandleTimes(chartVisible);
 });
 

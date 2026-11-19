@@ -15,5 +15,6 @@
 
 // Import the ChartTradingCalculatorScreen UI component from the chart features folder.
 import { ChartTradingCalculatorScreen } from '../../src/features/chart/ChartTradingCalculatorScreen';
+
 // Export ChartTradingCalculatorScreen as the default route component so Expo Router displays it at "/chart/calculator".
 export default ChartTradingCalculatorScreen;

@@ -46,6 +46,7 @@ test('chart trade sheet removes the full-width dividers around the symbol header
   assert.doesNotMatch(symbolHeader, /borderBottomColor/);
   assert.doesNotMatch(dragRegion, /borderBottomWidth/);
   assert.doesNotMatch(dragRegion, /borderBottomColor/);
+
   // The panel keeps its thin top border and the handle keeps its size.
   assert.match(sheet, /borderTopWidth:\s*1/);
   assert.match(sheet, /borderColor:\s*TRADE_SHEET_BORDER/);

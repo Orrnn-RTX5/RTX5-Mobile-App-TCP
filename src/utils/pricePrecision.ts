@@ -101,6 +101,7 @@ export const resolveDecimalsFromPriceValue = (value: unknown): number | undefine
 // Infers decimal precision from a positive price step/tick size (e.g. `0.0001` -> `4`, `1` -> `0`).
 export const resolveDecimalsFromPriceStep = (value: unknown): number | undefined => {
   const parsed = toFiniteNumber(value);
+
   // Step size must be a positive finite number.
   if (parsed === undefined || parsed <= 0) {
     return undefined;
@@ -108,5 +109,6 @@ export const resolveDecimalsFromPriceStep = (value: unknown): number | undefined
 
   // Prefer the original string representation if provided, falling back to `String(parsed)`.
   const sourceText = typeof value === 'string' ? value : String(parsed);
+
   return countDecimalPlacesFromText(sourceText) ?? countDecimalPlacesFromText(String(parsed));
 };

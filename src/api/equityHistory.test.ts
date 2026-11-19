@@ -16,6 +16,7 @@
 
 // Import strict assertion library from Node
 import assert from 'node:assert/strict';
+
 // Import Node's built-in test runner
 import test from 'node:test';
 
@@ -36,6 +37,7 @@ test('equity history uses GET /account/{login}/equity with unix-second from/to',
     buildEquityHistoryPath(200074, { from: NOW_S - 86400, to: NOW_S }),
     `/account/200074/equity?from=${NOW_S - 86400}&to=${NOW_S}`,
   );
+
   assert.throws(() => buildEquityHistoryPath('abc', { from: 0, to: 1 }), /Login ID is required/);
 });
 
@@ -65,5 +67,6 @@ test('equity rows map the contract shape and sort ascending by time', () => {
       { equity: 10000.15, balance: 10000, margin: 11.37, free_margin: 9988.78, time: 1790241560 },
     ],
   );
+
   assert.deepEqual(parseEquityHistoryRows({ history: [] }), []);
 });

@@ -56,6 +56,7 @@ export type PositionItem = {
   openPrice: number;
   currentPrice: number;
   pnl: number;
+
   /** False while a confirmed fill has not supplied broker floating profit yet. */
   pnlReported?: boolean;
   swap: number;

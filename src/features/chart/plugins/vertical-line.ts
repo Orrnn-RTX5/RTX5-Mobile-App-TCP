@@ -45,12 +45,14 @@ class VertLinePaneRenderer implements IPrimitivePaneRenderer {
 			// The time is not on screen: draw nothing.
 			if (this._x === null) return;
 			const ctx = scope.context;
+
 			// Work out the line's start and width in whole device pixels so it is sharp.
 			const position = positionsLine(
 				this._x,
 				scope.horizontalPixelRatio,
 				this._options.width
 			);
+
 			// Fill a thin box from the top to the bottom of the chart area.
 			ctx.fillStyle = this._options.color;
 			ctx.fillRect(
@@ -73,6 +75,7 @@ class VertLinePaneView implements IPrimitivePaneView {
 		this._source = source;
 		this._options = options;
 	}
+
 	// Turn the line's time into a screen position.
 	update() {
 		const timeScale = this._source._chart.timeScale();
@@ -93,11 +96,13 @@ class VertLineTimeAxisView implements ISeriesPrimitiveAxisView {
 		this._source = source;
 		this._options = options;
 	}
+
 	// Turn the line's time into a screen position for the label.
 	update() {
 		const timeScale = this._source._chart.timeScale();
 		this._x = timeScale.timeToCoordinate(this._source._time);
 	}
+
 	// The label and its small tick show only when the options say so.
 	visible() {
 		return this._options.showLabel;
@@ -105,6 +110,7 @@ class VertLineTimeAxisView implements ISeriesPrimitiveAxisView {
 	tickVisible() {
 		return this._options.showLabel;
 	}
+
 	// Where the label sits (0 when the time is not on screen), its text and its colors.
 	coordinate() {
 		return this._x ?? 0;
@@ -164,17 +170,20 @@ export class VertLine implements ISeriesPrimitive<Time> {
 			...defaultOptions,
 			...options,
 		};
+
 		this._chart = chart;
 		this._series = series;
 		this._time = time;
 		this._paneViews = [new VertLinePaneView(this, vertLineOptions)];
 		this._timeAxisViews = [new VertLineTimeAxisView(this, vertLineOptions)];
 	}
+
 	// Called by the chart before drawing: refresh both views.
 	updateAllViews() {
 		this._paneViews.forEach(pw => pw.update());
 		this._timeAxisViews.forEach(tw => tw.update());
 	}
+
 	// The views the chart should draw: the label on the time axis and the line on the chart.
 	timeAxisViews() {
 		return this._timeAxisViews;

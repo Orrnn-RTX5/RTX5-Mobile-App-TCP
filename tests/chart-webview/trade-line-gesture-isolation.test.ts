@@ -13,6 +13,7 @@ function assignedBody(name: string) {
     if (CH_HTML[i] === '{') depth++;
     if (CH_HTML[i] === '}' && --depth === 0) return CH_HTML.slice(open + 1, i);
   }
+
   throw new Error(`Unclosed ${name}`);
 }
 
@@ -39,18 +40,22 @@ function harness() {
     roundOverlayDragPrice: (price: number) => price,
     scheduleChartTradeLineDragMove() {}, stopChartEvent() {},
   };
+
   let runtime: any;
   context.chart = { timeScale: () => ({ setVisibleLogicalRange: (range: any) => {
     writes.push({ ...range });
     context.range = { ...range };
+
     // Lightweight Charts may synchronously notify range subscribers.
     runtime.keepTradeLineDragTimeScaleLocked(false);
   } }) };
+
   const functions = ['keepTradeLineDragTimeScaleLocked', 'shouldFollowLiveRightEdge', 'followLiveRightEdge']
     .map((name) => `function ${name}(${name === 'keepTradeLineDragTimeScaleLocked' ? 'force' : name === 'shouldFollowLiveRightEdge' ? 'range, lengthOverride' : 'previousRange, lengthOverride'}) {${extractFunctionBody(CH_HTML, name)}}`).join('\n');
   runtime = runInNewContext(`${functions}
     function continueTradeLineDrag(event) {${assignedBody('continueTradeLineDrag')}}
     ({keepTradeLineDragTimeScaleLocked, shouldFollowLiveRightEdge, followLiveRightEdge, continueTradeLineDrag})`, context);
+
   return { context, runtime, writes, prices };
 }
 
@@ -64,6 +69,7 @@ test('starting a handle drag stops momentum and retains its viewport through new
     h.runtime.keepTradeLineDragTimeScaleLocked(false);
     assert.deepEqual(h.context.range, { from: 50, to: 100 });
   }
+
   assert.equal(h.writes.length, 11, 'synchronous notifications must not recurse');
   assert.match(assignedBody('beginTradeLineDrag'), /logicalRangeLock: getVisibleLogicalRangeSnapshot\(\)/);
   assert.match(assignedBody('beginTradeLineDrag'), /keepTradeLineDragTimeScaleLocked\(true\)/);
@@ -78,6 +84,7 @@ test('dragging SL/TP updates only its price while the chart viewport stays still
     assert.deepEqual(h.context.range, { from: 50, to: 100 });
     assert.equal(h.context.activeTradeLineDrag.lastPrice, y / 100);
   }
+
   assert.deepEqual(h.prices, [1.2, 1.25, 1.35, 1.4]);
 });
 

@@ -9,6 +9,7 @@
 
 // Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Import the test runner from Node's built-in test module.
 import test from 'node:test';
 
@@ -25,6 +26,7 @@ test('persistent terminal journal strips payload secrets and arbitrary URL query
 
   // Confirm none of the raw secret values appear in the sanitized output.
   assert.doesNotMatch(sanitized, /access-secret|feed-secret|broker-a/);
+
   // Confirm the Authorization header and query parameter values were replaced with `[redacted]`.
   assert.match(sanitized, /Authorization: \[redacted\]/);
   assert.match(sanitized, /jwt=\[redacted\]/);

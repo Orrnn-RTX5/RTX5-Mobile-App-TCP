@@ -30,6 +30,7 @@ test('one quote reaches every timeframe for its exact symbol and no other symbol
         } as StreamEntry,
       );
     }
+
     manager.entries.set(
       `GBPUSD:M5`,
       {
@@ -55,6 +56,7 @@ test('one quote reaches every timeframe for its exact symbol and no other symbol
       routed.map(({ symbol, timeframe }) => `${symbol}:${timeframe}`),
       SUPPORTED_TIMEFRAMES.map((timeframe) => `${normalized}:${timeframe}`),
     );
+
     assert.equal(routed.every(({ symbol }) => symbol === normalized), true);
     assert.equal(
       routed.every(({ event }) => (
@@ -75,6 +77,7 @@ test('lost animation frame falls back to timeout and later ticks can schedule ag
     nextFrame += 1;
     return nextFrame;
   }) as typeof requestAnimationFrame;
+
   globalThis.cancelAnimationFrame = ((handle: number) => {
     cancelledFrames.push(handle);
   }) as typeof cancelAnimationFrame;
@@ -89,6 +92,7 @@ test('lost animation frame falls back to timeout and later ticks can schedule ag
       flushFrame: null,
       flushTimer: null,
     } as unknown as StreamEntry;
+
     manager.entries.set(entry.key, entry);
 
     let applied = 0;
@@ -97,6 +101,7 @@ test('lost animation frame falls back to timeout and later ticks can schedule ag
       applied += events.length;
       return true;
     }) as typeof manager.applyLiveEvents;
+
     manager.commit = (() => {
       committed += 1;
     }) as typeof manager.commit;
@@ -110,6 +115,7 @@ test('lost animation frame falls back to timeout and later ticks can schedule ag
         time: 1_785_000_000 + order,
         order,
       });
+
       (manager as unknown as { scheduleFlush: (target: StreamEntry) => void })
         .scheduleFlush(entry);
     };
@@ -133,6 +139,7 @@ test('lost animation frame falls back to timeout and later ticks can schedule ag
     } else {
       globalThis.requestAnimationFrame = originalRequestAnimationFrame;
     }
+
     if (originalCancelAnimationFrame === undefined) {
       delete (globalThis as { cancelAnimationFrame?: typeof cancelAnimationFrame }).cancelAnimationFrame;
     } else {

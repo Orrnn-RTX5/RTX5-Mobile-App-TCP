@@ -47,6 +47,7 @@ test('backgrounding an opening/closing sheet cancels delayed actions and removes
     searchInputRef: ref({ blur: () => { blurred++; } }), setKeyboardHeight: (value: number) => { keyboardHeight = value; },
     hasMeasuredOverlayRef: ref(true), onClose: () => { closes++; },
   }) as () => void;
+
   try {
     reset();
     assert.equal(visible.current, false); assert.equal(parked.current, false); assert.equal(closing.current, false);

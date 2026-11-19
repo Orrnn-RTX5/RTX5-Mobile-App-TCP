@@ -10,6 +10,7 @@ function sourceBetween(source: string, startMarker: string, endMarker: string): 
   const end = source.indexOf(endMarker, start + startMarker.length);
   assert.notEqual(start, -1, `missing source marker: ${startMarker}`);
   assert.notEqual(end, -1, `missing source marker: ${endMarker}`);
+
   return source.slice(start, end);
 }
 
@@ -32,13 +33,16 @@ test('all guest trading entry points share one root authentication modal', () =>
   for (const modal of modals) {
     assert.match(modal, /animationType="none"/, 'every auth stage must use one stable instant native presentation');
   }
+
   assert.match(host, /<Modal visible=\{brokerPickerVisible \|\| visible && \(Boolean\(context\) \|\| flow.screen === 'select-broker'\)\} animationType="none" onRequestClose=\{brokerPickerVisible \? closeBrokerPicker : close\}/);
   assert.match(host, /The order will not be sent automatically/);
 });
+
 test('active login and demo routes delegate to the modal and only return one reviewed draft', () => {
   for (const path of ['app/login.tsx', 'app/register.tsx', 'app/register-entry.tsx']) {
     const source = readSource(path); assert.match(source, /export default function SharedAuthenticationEntry\(\) \{ return <AuthEntryScreen/);
   }
+
   const host = readSource('src/features/auth/GuestFlowHost.tsx');
   assert.match(host, /completeAuthenticatedFlow\(attempt, true, investor\)/);
   assert.match(host, /const investor = captureActiveBrokerSession\(\)\?\.session\.investor === true/);
@@ -87,6 +91,7 @@ test('primary trade entry points guard before navigation, prefetch, or execution
     'const navigateSidebarRoute',
     'const openSupportEmail',
   );
+
   assert.doesNotMatch(sidebarNavigation, /requestOrrnnDemoTradeAuth/);
 
   const quotes = readSource('src/features/quotes/QuotesScreen.tsx');
@@ -95,6 +100,7 @@ test('primary trade entry points guard before navigation, prefetch, or execution
     'const openOrderTicketForSymbol',
     'const quoteTapActionSheetConfigs',
   );
+
   assertGuardBefore(quoteOrder, 'runQuoteSheetOption');
   assertGuardBefore(quoteOrder, 'prepareOrderTicketLaunch');
 
@@ -112,6 +118,7 @@ test('primary trade entry points guard before navigation, prefetch, or execution
     /if \(!resolveSymbolExecutionOwnership\(\)\)[\s\S]*return;[\s\S]*if \(requestOrrnnDemoTradeAuth/,
     'stale chart-window ownership must fail closed before prompting for trade authentication',
   );
+
   assertGuardBefore(chartTrade, 'resolveCurrentQuoteActionAvailability');
   assert.doesNotMatch(chartTrade, /showOrderTicketLaunch/);
   assertGuardBefore(chartTrade, 'dispatchChartTradeImmediately');
@@ -119,6 +126,7 @@ test('primary trade entry points guard before navigation, prefetch, or execution
   const chartButtons = readSource(
     'src/features/chart/components/ChartTradeButtonsFeature/ChartTradeButtonsFeature.tsx',
   );
+
   assert.match(chartButtons, /const tradeBlocked = chartTradeActionDisabled \|\| lotInvalid/);
   assert.match(details, /disabled=\{!isPublicDemoTradePrompt && oneClickAccepted && !quoteActionAvailability\.allowed\}/);
 
@@ -128,6 +136,7 @@ test('primary trade entry points guard before navigation, prefetch, or execution
     'const handleTrade',
     '// Micro-component: isolated 4fps render cycle',
   );
+
   assertGuardBefore(webTrade, 'getCurrentExecutableQuoteState');
   assert.match(webChart, /disabled=\{!quoteActionAvailability\.allowed\}/);
 });
@@ -158,6 +167,7 @@ test('order ticket and position mutations guard before validation or API calls',
     'const handleClosePosition',
     '// Inactive retained layers',
   );
+
   assertGuardBefore(closeSubmit, 'getCurrentAvailability');
   assertGuardBefore(closeSubmit, 'positionsApi.closePosition');
 
@@ -167,6 +177,7 @@ test('order ticket and position mutations guard before validation or API calls',
     'const handleModify',
     '// Inactive retained layers',
   );
+
   assertGuardBefore(modifySubmit, 'getCurrentClosingMarketPrice');
   assertGuardBefore(modifySubmit, 'submitModifyPosition');
 
@@ -176,12 +187,14 @@ test('order ticket and position mutations guard before validation or API calls',
     'const commitChartPositionStopLevels',
     'const commitChartTradeSheetStopsForPosition',
   );
+
   assertGuardBefore(chartModify, 'submitModifyPosition');
   const chartPending = sourceBetween(
     nativeChart,
     'const handleSubmitPendingTradeFromSheet',
     'const handleToggleChartTradeSheetMode',
   );
+
   assert.ok(chartPending.indexOf('isPendingOrderPlacementBackendLocked') < chartPending.indexOf('requestOrrnnDemoTradeAuth'),
     'preview-only chart actions must return before opening authentication');
   assertGuardBefore(chartPending, 'ordersApi.placePendingOrder');

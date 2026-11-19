@@ -6,9 +6,11 @@ import ts from 'typescript';
 import { createLogoutConfirmationController } from './logoutConfirmationController';
 
 type Element = { type: string; props: Record<string, any>; children: Element[] };
+
 const source = ts.createSourceFile('LogoutConfirmation.tsx', readFileSync('src/features/settings/SettingsScreen/LogoutConfirmation.tsx', 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const component = source.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'PresentedLogoutConfirmation');
 assert.ok(component);
+
 const compiled = ts.transpileModule(`${component.getText(source)}\nexports.render = PresentedLogoutConfirmation;`, {
   compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText;
@@ -42,14 +44,17 @@ function mount(platform: string, onConfirm: () => void = () => {}) {
     FastPressable: 'Button', Ionicons: 'Icon', StyleSheet: { absoluteFillObject: {} },
     OVERLAY_MODAL_PROPS: {}, styles: {},
   });
+
   const render = () => {
     cursor = 0;
     return exports.render!({ layout: {}, T: { trading: { sell: {} } }, onConfirm: () => { confirms++; onConfirm(); }, onCancel: () => { cancels++; } });
   };
+
   const find = (tree: Element, id: string): Element | undefined => {
     if (tree.props?.testID === id) return tree;
     return tree.children?.map(child => child && typeof child === 'object' ? find(child, id) : undefined).find(Boolean);
   };
+
   return {
     render,
     confirm: () => find(render(), 'logout-confirmation-confirm')!.props.onPress(),
@@ -83,6 +88,7 @@ test('cancellation or unmount revokes a pending native logout acknowledgement', 
     staleDismiss();
     assert.equal(dialog.counts().confirms, 0);
   }
+
   const cancelled = mount('ios');
   cancelled.cancel();
   cancelled.render().props.onDismiss();

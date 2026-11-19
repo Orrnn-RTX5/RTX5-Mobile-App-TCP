@@ -10,6 +10,7 @@
 
 // Import React Native `View` container and `ViewStyle` type.
 import { View, ViewStyle } from 'react-native';
+
 // Import `useSafeAreaInsets` to read the hardware top status-bar / notch height.
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -17,6 +18,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 type SafeAreaTopSpacerProps = {
   // Optional minimum vertical height (in px) when `insets.top` is smaller (defaults to 0).
   minHeight?: number;
+
   // Optional style overrides (e.g., background color) applied to the spacer View.
   style?: ViewStyle;
 };

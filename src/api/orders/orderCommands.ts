@@ -34,6 +34,7 @@
 // apiClient sends a request to the trading server. It adds the server address and the login token
 // for us.
 import { apiClient } from '../apiClient';
+
 // Error helpers: the special "confirmation pending" error code, the function that builds the normal
 // app error, and the type of that error.
 import {
@@ -44,8 +45,10 @@ import {
 
 // Wait 500 ms between two questions.
 export const ORDER_COMMAND_POLL_INTERVAL_MS = 500;
+
 // Stop asking after 30 seconds (30_000 ms; the "_" only makes the number easier to read).
 export const ORDER_COMMAND_POLL_TIMEOUT_MS = 30_000;
+
 // One single question may take at most 10 seconds. This stops one slow answer from using up the
 // whole 30 seconds.
 /** Per-poll HTTP budget; a single slow poll must not eat the whole window. */
@@ -72,10 +75,13 @@ const lower = (value: unknown): string =>
 export const isOrderAcceptedResponse = (httpStatus: number, body: unknown): boolean => {
   // Status 202 alone is enough.
   if (httpStatus === 202) return true;
+
   // Otherwise look inside the body.
   const record = asRecord(body);
+
   // No body object: it is not the "accepted" answer.
   if (!record) return false;
+
   // Check the two body fields.
   return lower(record.type) === 'order_accepted' || lower(record.status) === 'accepted';
 };
@@ -84,6 +90,7 @@ export const isOrderAcceptedResponse = (httpStatus: number, body: unknown): bool
 export type OrderCommandFinalResult =
   // "filled": the order was executed. "data" holds the fill details from the server.
   | Readonly<{ kind: 'filled'; data: UnknownRecord }>
+
   // "rejected": the order was refused. It holds the error code, the message, and "retryable" (true
   // when trying again may work).
   | Readonly<{
@@ -102,19 +109,24 @@ export const parseOrderCommandResult = (value: unknown): OrderCommandFinalResult
   // The answer must be an object. Otherwise it is not final.
   const record = asRecord(value);
   if (!record) return null;
+
   // Read the answer type in lower-case.
   const type = lower(record.type);
+
   // The order was executed.
   if (type === 'order_filled') {
     // Take the fill details. Use an empty object when they are missing.
     const data = asRecord(record.data) ?? {};
+
     // Return a frozen (read-only) "filled" result.
     return Object.freeze({ kind: 'filled', data });
   }
+
   // The order was refused.
   if (type === 'order_rejected') {
     // Take the error details. Use an empty object when they are missing.
     const error = asRecord(record.error) ?? {};
+
     // The error code: the code inside the error details first; if there is none, the "error" field
     // when it is text; otherwise "ORDER_REJECTED". It is always written in capital letters.
     const code = typeof error.code === 'string' && error.code.trim()
@@ -122,6 +134,7 @@ export const parseOrderCommandResult = (value: unknown): OrderCommandFinalResult
       : typeof record.error === 'string' && record.error.trim()
         ? record.error.trim().toUpperCase()
         : 'ORDER_REJECTED';
+
     // The message: the message inside the error details first, then the top-level message,
     // otherwise a standard sentence.
     const message = typeof error.message === 'string' && error.message.trim()
@@ -129,6 +142,7 @@ export const parseOrderCommandResult = (value: unknown): OrderCommandFinalResult
       : typeof record.message === 'string' && record.message.trim()
         ? record.message.trim()
         : 'The order was rejected by the trading server.';
+
     // Return a frozen "rejected" result. "retryable" is true only when the server said exactly
     // true.
     return Object.freeze({
@@ -138,6 +152,7 @@ export const parseOrderCommandResult = (value: unknown): OrderCommandFinalResult
       retryable: error.retryable === true,
     });
   }
+
   // Any other type (for example "order_accepted") means: not final yet.
   return null;
 };
@@ -177,6 +192,7 @@ const parseValidTicket = (value: unknown): string | number | undefined => {
     const trimmed = value.trim();
     return /^\d+$/.test(trimmed) && !/^0+$/.test(trimmed) ? trimmed : undefined;
   }
+
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined;
 };
 
@@ -193,6 +209,7 @@ const pruneRecentRealtimeOutcomes = (nowMs: number): void => {
   for (const [key, entry] of recentRealtimeOutcomes) {
     if (entry.expiresAtMs <= nowMs) recentRealtimeOutcomes.delete(key);
   }
+
   while (recentRealtimeOutcomes.size > REALTIME_OUTCOME_MAX_ENTRIES) {
     const oldestKey = recentRealtimeOutcomes.keys().next().value;
     if (oldestKey === undefined) break;
@@ -217,6 +234,7 @@ const parseRealtimeOrderCommandOutcome = (
     const data = asRecord(env?.data) ?? row;
     return Object.freeze({ kind: 'filled', data });
   }
+
   if (normalizedEvent === 'order.rejected' || normalizedEvent === 'rejected') {
     return parseOrderCommandResult({
       type: 'order_rejected',
@@ -246,6 +264,7 @@ const parseRealtimeOrderCommandOutcome = (
 
   const orderTicket = parseValidTicket(row.order_ticket);
   const timeValue = row.time ?? row.open_time ?? row.time_create ?? row.closed_at;
+
   // Unversioned WS position events must not leak unconfirmed SL/TP onto the receipt/fill.
   const data: UnknownRecord = {
     status: 'filled',
@@ -264,6 +283,7 @@ const parseRealtimeOrderCommandOutcome = (
     ...(timeValue !== undefined && timeValue !== null ? { time: timeValue } : {}),
     client_order_id: clientOrderId,
   };
+
   return Object.freeze({ kind: 'filled', data });
 };
 
@@ -289,6 +309,7 @@ export const notifyOrderCommandRealtimeEvent = (input: Readonly<{
     input.payload,
     input.envelope,
   );
+
   if (!outcome) return false;
 
   const nowMs = input.nowMs ?? Date.now();
@@ -302,6 +323,7 @@ export const notifyOrderCommandRealtimeEvent = (input: Readonly<{
         // Ignore waiter errors so remaining waiters still settle cleanly.
       }
     }
+
     return true;
   }
 
@@ -311,6 +333,7 @@ export const notifyOrderCommandRealtimeEvent = (input: Readonly<{
     outcome,
     expiresAtMs: nowMs + REALTIME_OUTCOME_TTL_MS,
   }));
+
   return true;
 };
 
@@ -330,6 +353,7 @@ const consumeRealtimeOrderCommandOutcome = (
   const entry = recentRealtimeOutcomes.get(key);
   if (!entry) return null;
   recentRealtimeOutcomes.delete(key);
+
   return entry.expiresAtMs > nowMs ? entry.outcome : null;
 };
 
@@ -346,6 +370,7 @@ const createRealtimeOrderCommandWaiter = (
     set.add(resolve);
     realtimeOrderWaiters.set(key, set);
   });
+
   const dispose = () => {
     if (!key || !listener) return;
     const set = realtimeOrderWaiters.get(key);
@@ -353,8 +378,10 @@ const createRealtimeOrderCommandWaiter = (
       set.delete(listener);
       if (set.size === 0) realtimeOrderWaiters.delete(key);
     }
+
     listener = null;
   };
+
   return { promise, dispose };
 };
 
@@ -366,8 +393,10 @@ export const createOrderCommandRejectedError = (
 ): TradingApiError => createTradingApiError(400, {
   // Pass the normalized uppercase error code.
   error: result.code,
+
   // Pass the human-readable rejection message.
   message: result.message,
+
   // Pass whether the server marked this rejection as retryable.
   retryable: result.retryable,
 });
@@ -380,8 +409,10 @@ export const createOrderConfirmationPendingError = (
 ): TradingApiError => createTradingApiError(202, {
   // Special error code recognized by `classifyTradingError` as "Confirmation Pending".
   error: ORDER_CONFIRMATION_PENDING_CODE,
+
   // Explanation message when polling reaches the 30-second deadline without a final status.
   message: 'The server accepted the request but did not confirm it within 30 seconds.',
+
   // Preserve the `client_order_id` for diagnostics and follow-up tracking.
   client_order_id: clientOrderId,
 });
@@ -394,20 +425,27 @@ export type OrderCommandPollResponse = Readonly<{ status: number; body: unknown 
 export type PollOrderCommandOptions = Readonly<{
   // The order ID from the server's "accepted" answer.
   clientOrderId: string;
+
   // The trading account number.
   accountLogin: string | number;
+
   // Optional check that runs between the steps. It throws an error to stop polling (for example
   // when the user logged out).
   /** Throws (for example StaleBrokerSessionError) to abort polling. */
   assertCurrent?: () => void;
+
   // Optional: a custom function that does one polling request.
   fetchCommand?: (path: string) => Promise<OrderCommandPollResponse>;
+
   // Optional: a custom "wait" function.
   sleep?: (ms: number) => Promise<void>;
+
   // Optional: a custom clock that returns the time in milliseconds.
   now?: () => number;
+
   // Optional: a different waiting time between questions.
   intervalMs?: number;
+
   // Optional: a different total time limit.
   timeoutMs?: number;
 }>;
@@ -433,6 +471,7 @@ const defaultFetchCommand = async (path: string): Promise<OrderCommandPollRespon
     headers: { accept: 'application/json' },
     timeoutMs: ORDER_COMMAND_POLL_REQUEST_TIMEOUT_MS,
   });
+
   // Read the body as JSON. If the body is not valid JSON, use null.
   let body: unknown = null;
   try {
@@ -440,6 +479,7 @@ const defaultFetchCommand = async (path: string): Promise<OrderCommandPollRespon
   } catch {
     body = null;
   }
+
   // Give back the status and the body.
   return { status: response.status, body };
 };
@@ -468,8 +508,10 @@ export const pollOrderCommand = async (
   const now = options.now ?? Date.now;
   const intervalMs = options.intervalMs ?? ORDER_COMMAND_POLL_INTERVAL_MS;
   const timeoutMs = options.timeoutMs ?? ORDER_COMMAND_POLL_TIMEOUT_MS;
+
   // The address to ask.
   const path = buildOrderCommandPath(options.clientOrderId, options.accountLogin);
+
   // The moment polling must stop: now + time limit.
   const deadline = now() + timeoutMs;
 
@@ -479,6 +521,7 @@ export const pollOrderCommand = async (
     options.clientOrderId,
     Date.now(),
   );
+
   if (initialRealtime) {
     return initialRealtime;
   }
@@ -499,17 +542,20 @@ export const pollOrderCommand = async (
         options.clientOrderId,
         Date.now(),
       );
+
       if (cachedRealtime) {
         return cachedRealtime;
       }
 
       const fetchPromise = fetchCommand(path);
+
       // Ignore late rejection if the WebSocket confirms the order first.
       fetchPromise.catch(() => undefined);
 
       let settled:
         | { source: 'http'; response: OrderCommandPollResponse }
         | { source: 'realtime'; outcome: OrderCommandFinalResult };
+
       try {
         settled = await Promise.race([
           fetchPromise.then((response) => ({ source: 'http' as const, response })),
@@ -518,10 +564,12 @@ export const pollOrderCommand = async (
       } catch (error) {
         // The request failed (for example there is no network). First check the session again...
         options.assertCurrent?.();
+
         // ...stop polling when the error says that the login session changed...
         if (error && typeof error === 'object' && (error as { name?: string }).name === 'StaleBrokerSessionError') {
           throw error;
         }
+
         // ...otherwise wait (waking immediately if WebSocket confirms first) and try again.
         const remaining = deadline - now();
         if (remaining > 0) {
@@ -529,11 +577,13 @@ export const pollOrderCommand = async (
             sleep(Math.min(intervalMs, remaining)).then(() => null),
             realtimeWaiter.promise,
           ]);
+
           if (sleepOutcome) {
             options.assertCurrent?.();
             return sleepOutcome;
           }
         }
+
         continue;
       }
 
@@ -555,12 +605,14 @@ export const pollOrderCommand = async (
           sleep(Math.min(intervalMs, remaining)).then(() => null),
           realtimeWaiter.promise,
         ]);
+
         if (sleepOutcome) {
           options.assertCurrent?.();
           return sleepOutcome;
         }
       }
     }
+
     // Time is up without a final answer: return "pending".
     return Object.freeze({ kind: 'pending' });
   } finally {

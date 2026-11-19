@@ -124,6 +124,7 @@ export function createChartActionLaunchController(
 ): ChartActionLaunchController {
   // Functions to call whenever the snapshot changes (React components subscribe here).
   const listeners = new Set<() => void>();
+
   // The 5-second safety timer, the current snapshot (start: hidden) and the registered visual
   // applier.
   let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
@@ -149,14 +150,17 @@ export function createChartActionLaunchController(
   const reset = (revision = snapshot.revision + 1) => {
     const alreadyHidden = snapshot.phase === 'hidden';
     clearFallbackTimer();
+
     // The cover is on screen: take it off screen right away, before React updates.
     if (snapshot.visible) {
       visualApplier?.(null);
     }
+
     // Nothing to publish when the launch was already hidden.
     if (alreadyHidden) {
       return false;
     }
+
     // Publish the hidden state, keeping the last destination and symbol.
     publish(createSnapshot(
       'hidden',
@@ -165,6 +169,7 @@ export function createChartActionLaunchController(
       false,
       revision,
     ));
+
     return true;
   };
 
@@ -180,6 +185,7 @@ export function createChartActionLaunchController(
       ) {
         return false;
       }
+
       return reset();
     },
 
@@ -192,6 +198,7 @@ export function createChartActionLaunchController(
       if (revision !== undefined && snapshot.revision !== revision) {
         return false;
       }
+
       return reset();
     },
 
@@ -213,6 +220,7 @@ export function createChartActionLaunchController(
       // Stop the safety timer and take the cover off screen right away.
       clearFallbackTimer();
       visualApplier?.(null);
+
       // Move to "covered" only once. Navigation is marked as started because the real page is
       // open.
       if (snapshot.phase !== 'covered') {
@@ -224,6 +232,7 @@ export function createChartActionLaunchController(
           snapshot.revision,
         ));
       }
+
       return true;
     },
 
@@ -231,6 +240,7 @@ export function createChartActionLaunchController(
     // a tap already shows the right symbol.
     prepare: (symbol) => {
       const normalizedSymbol = normalizeSymbol(symbol || 'EURUSD');
+
       // A launch is on screen, or the symbol did not change: leave everything as it is.
       // A chart refresh must never tear down an in-flight visual handoff. show()
       // owns the launch symbol and a later chart effect can prepare the next
@@ -256,6 +266,7 @@ export function createChartActionLaunchController(
     registerVisualApplier: (applier) => {
       visualApplier = applier;
       applier(snapshot.visible ? snapshot.destination : null);
+
       return () => {
         // Only remove it if no newer host has replaced it meanwhile.
         if (visualApplier === applier) {
@@ -268,8 +279,10 @@ export function createChartActionLaunchController(
     // new revision, which the caller passes to the real page.
     show: (destination, symbol) => {
       clearFallbackTimer();
+
       // Every tap starts a new launch with its own revision.
       const revision = snapshot.revision + 1;
+
       // Use the given symbol, or the prepared one, or EURUSD as a last choice.
       const normalizedSymbol = normalizeSymbol(symbol || snapshot.symbol || 'EURUSD');
 
@@ -286,9 +299,11 @@ export function createChartActionLaunchController(
       // Start the 5-second safety timer for this launch.
       fallbackTimer = setTimeout(() => {
         fallbackTimer = null;
+
         // The same launch is still waiting for its real page: give up and hide the cover.
         if (snapshot.phase === 'launching' && snapshot.revision === revision) {
           visualApplier?.(null);
+
           // Publish the hidden state with a new revision, so a late real page cannot act on this
           // launch.
           publish(createSnapshot(
@@ -314,6 +329,7 @@ export function createChartActionLaunchController(
       ) {
         return false;
       }
+
       // Same launch, now with navigation started.
       publish(createSnapshot(
         'launching',
@@ -322,6 +338,7 @@ export function createChartActionLaunchController(
         true,
         revision,
       ));
+
       return true;
     },
 
@@ -450,9 +467,11 @@ export function scheduleChartActionLaunchCovered(
   if (typeof revision !== 'number' || !Number.isFinite(revision)) {
     return;
   }
+
   // Read the current launch state.
   const snapshot = chartActionLaunchController.getSnapshot();
   const expectedRevision = revision;
+
   // No cover is shown, or it belongs to another page or to a newer launch: do nothing.
   if (
     !snapshot.visible
@@ -466,5 +485,6 @@ export function scheduleChartActionLaunchCovered(
   const markIfCurrent = () => {
     markChartActionLaunchCovered(destination, expectedRevision);
   };
+
   return scheduleAfterVisualFrames(markIfCurrent);
 }

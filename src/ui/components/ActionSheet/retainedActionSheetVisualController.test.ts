@@ -34,6 +34,7 @@ test('a matching retained preparation reveals only after the tap is committed', 
     commitRetainedActionSheetPreview(revision, 'quotes|tap|EURUSD'),
     true,
   );
+
   assert.equal(applied.at(-1)?.mode, 'committed');
 
   const appliedCountBeforeReactHandoff = applied.length;
@@ -113,6 +114,7 @@ test('multiple mounted ActionSheets keep their appliers until each one unregiste
     firstApplied.push({ ...snapshot });
     return snapshot.visualKey === 'quotes|tap|EURUSD';
   });
+
   registerRetainedActionSheetVisualApplier((snapshot) => {
     secondApplied.push({ ...snapshot });
     return snapshot.visualKey === 'quotes|tap|BTCUSD';
@@ -134,13 +136,16 @@ test('a config swap parks only the mounted host that owns the outgoing visual ke
     if (visualKey !== 'chart.symbolPicker') {
       return false;
     }
+
     parked.push(`first:${visualKey}`);
     return true;
   });
+
   registerRetainedActionSheetHostParker((visualKey) => {
     if (visualKey !== 'trade.bulk') {
       return false;
     }
+
     parked.push(`second:${visualKey}`);
     return true;
   });
@@ -149,6 +154,7 @@ test('a config swap parks only the mounted host that owns the outgoing visual ke
     parkRetainedActionSheetHostForConfigSwap('chart.symbolPicker'),
     true,
   );
+
   assert.deepEqual(parked, ['first:chart.symbolPicker']);
 
   unregisterFirst();
@@ -156,5 +162,6 @@ test('a config swap parks only the mounted host that owns the outgoing visual ke
     parkRetainedActionSheetHostForConfigSwap('chart.symbolPicker'),
     false,
   );
+
   assert.deepEqual(parked, ['first:chart.symbolPicker']);
 });

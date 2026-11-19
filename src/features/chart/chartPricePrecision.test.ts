@@ -64,6 +64,7 @@ test('chart display decimals prefer backend quote digits before inferred or fall
     }),
     5,
   );
+
   assert.equal(
     resolveChartDisplayDecimals({
       liveQuoteDigits: 5,
@@ -80,6 +81,7 @@ test('chart display decimals infer from live price text before metadata fallback
   assert.equal(inferChartPriceDecimalsFromValues(['156.123']), 3);
   assert.equal(inferChartPriceDecimalsFromValues(['2350.50']), 2);
   assert.equal(inferChartPriceDecimalsFromValues([65000]), undefined);
+
   // When the price text has no decimals to count, or there is no price, the fallback digits are
   // used.
   assert.equal(
@@ -90,6 +92,7 @@ test('chart display decimals infer from live price text before metadata fallback
     }),
     2,
   );
+
   assert.equal(
     resolveChartDisplayDecimals({
       liveQuoteDigits: 2,
@@ -112,6 +115,7 @@ test('chart display decimals derive from backend point and tick size before live
     }),
     2,
   );
+
   assert.equal(
     resolveChartDisplayDecimals({
       instrumentTickSize: '0.00001',
@@ -120,6 +124,7 @@ test('chart display decimals derive from backend point and tick size before live
     }),
     5,
   );
+
   // A point of 0.01 with a gold-like price also gives 2 decimals.
   assert.equal(
     resolveChartDisplayDecimals({

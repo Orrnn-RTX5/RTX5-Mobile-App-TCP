@@ -27,6 +27,7 @@ const sliceCallback = (source: string, declaration: string): string => {
   assert.ok(start >= 0, `${declaration} must exist`);
   const end = source.indexOf('\n  }, [', start);
   assert.ok(end > start, `${declaration} must end with a dependency list`);
+
   return source.slice(start, end);
 };
 
@@ -36,10 +37,12 @@ test('About > Privacy Policy opens the in-app policy in the tap, never the brows
     source.indexOf('export const AboutScreenInner'),
     source.indexOf('export function AboutScreen()'),
   );
+
   const handler = sliceCallback(aboutScreen, 'const handleOpenPrivacyPolicy = useCallback(');
 
   assert.match(handler, /showAboutDetailDestination\('privacy-policy'\)/);
   assert.doesNotMatch(handler, /Linking|openURL|openExternalUrl/);
+
   // About no longer reads the web address at all; the in-app page owns it.
   assert.doesNotMatch(source, /getConfiguredPrivacyPolicyUrl/);
 });
@@ -50,16 +53,19 @@ test('the Account Deletion form shows the in-app policy over the form and keeps 
     source.indexOf('export function DeveloperContactRequestScreen('),
     source.indexOf('function AppNameMark('),
   );
+
   const handler = sliceCallback(form, 'const handleOpenPrivacyPolicy = useCallback(');
 
   assert.match(handler, /setPrivacyPolicyOpen\(true\)/);
   assert.match(handler, /router\.push\(\{ pathname: '\/settings\/legal', params: \{ document: 'privacy' \} \}\)/);
   assert.doesNotMatch(handler, /Linking|openURL|openExternalUrl|showAboutDetailDestination/);
+
   // The form stays mounted; the policy is drawn over it only while it is open.
   assert.match(
     form,
     /<ContactDeveloperScreen[\s\S]*\{privacyPolicyOpen \? \([\s\S]*<LegalDocumentScreen[\s\S]*onHostedBack=\{handleClosePrivacyPolicy\}/,
   );
+
   // While the policy is open, the Back button closes only the policy.
   assert.match(
     form,

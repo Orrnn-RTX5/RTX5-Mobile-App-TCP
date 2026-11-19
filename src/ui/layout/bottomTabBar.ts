@@ -30,8 +30,10 @@
 
 // Default base height (84px, before bottom safe-area inset) for the bottom tab bar in standard portrait windows.
 export const MT5_BOTTOM_TAB_BAR_BASE_HEIGHT = 84;
+
 // Reduced base height (64px, before bottom safe-area inset) used in landscape or short (<600px) portrait windows to save vertical screen space.
 export const MT5_BOTTOM_TAB_BAR_LANDSCAPE_BASE_HEIGHT = 64;
+
 // Extra 2px vertical buffer added to the resolved tab bar height for the top hairline border and pixel rounding headroom.
 export const BOTTOM_TAB_BAR_EXTRA_HEIGHT = 2;
 
@@ -39,18 +41,23 @@ export const BOTTOM_TAB_BAR_EXTRA_HEIGHT = 2;
 type BottomTabBarHeightInput = {
   // Bottom safe-area inset in pixels (e.g., iOS Home Indicator or Android 3-button / gesture navigation bar).
   safeAreaBottom: number;
+
   // Optional flag indicating whether the caller is resolving height for the Chart tab dock.
   isChartTab?: boolean;
+
   // True when the app window width is greater than its height.
   isLandscape?: boolean;
+
   // Total height of the app viewport in pixels (used to detect short portrait / split-screen windows).
   viewportHeight?: number;
+
   // System accessibility text scale multiplier from `useWindowDimensions().fontScale` (defaults to 1).
   fontScale?: number;
 };
 
 // Base single-line height (16px) of each bottom tab text label at `fontScale = 1` (matches `styles.tabLabel.lineHeight` in `app/(tabs)/_layout.tsx`).
 const BOTTOM_TAB_LABEL_LINE_HEIGHT = 16;
+
 // Maximum font-scale multiplier (1.6x) allowed on bottom tab labels and the Trade tab's live floating P/L readout so oversized OS text never overflows a tab item.
 export const BOTTOM_TAB_LABEL_MAX_FONT_MULTIPLIER = 1.6;
 
@@ -68,16 +75,20 @@ export function resolveBottomTabBarHeight({
 }: BottomTabBarHeightInput) {
   // `isChartTab` is accepted for call-site parity with `ChartScreen.native.tsx`; both Chart and regular tabs share the exact same height formula.
   void isChartTab;
+
   // Check whether the current window qualifies for compact vertical chrome (landscape or height < 600px).
   const compact = isCompactViewport(isLandscape, viewportHeight);
+
   // Select the 64px compact base height or the 84px standard portrait base height.
   const baseHeight = compact
     ? MT5_BOTTOM_TAB_BAR_LANDSCAPE_BASE_HEIGHT
     : MT5_BOTTOM_TAB_BAR_BASE_HEIGHT;
+
   // Keep the icon, scaled label, and a 44px touch target inside the bar even
   // on a short window. Insets belong to the bar, never to a scaled phone frame.
   // Clamp the effective font scale between 1x and 1.6x (`BOTTOM_TAB_LABEL_MAX_FONT_MULTIPLIER`).
   const labelScale = Math.max(1, Math.min(fontScale, BOTTOM_TAB_LABEL_MAX_FONT_MULTIPLIER));
+
   // Compute the height needed to fit the 28px icon slot + scaled 16px label + 4px label margin + top/bottom bar padding (8px total in compact, 16px in standard).
   const contentHeight = 28 + BOTTOM_TAB_LABEL_LINE_HEIGHT * labelScale + 4 + (compact ? 8 : 16);
 
@@ -97,16 +108,20 @@ export function resolveBottomTabBarLayout({
 }: BottomTabBarHeightInput & { availableWidth: number; isLandscape: boolean }) {
   // Determine whether compact vertical padding (4px instead of 8px) applies.
   const compact = isCompactViewport(isLandscape, viewportHeight);
+
   // Clamp the accessibility font scale between 1x and 1.6x so inline-label width checks account for enlarged text.
   const labelScale = Math.max(1, Math.min(fontScale, BOTTOM_TAB_LABEL_MAX_FONT_MULTIPLIER));
 
   return {
     // Total pixel height of the bottom tab bar container.
     height: resolveBottomTabBarHeight({ safeAreaBottom, isLandscape, viewportHeight, fontScale }),
+
     // Top inner padding above the tab icons (4px in compact/landscape, 8px in standard portrait).
     paddingTop: compact ? 4 : 8,
+
     // Bottom inner padding below the tab labels: at least `safeAreaBottom` so system gesture bars never overlap the text, with a 4px/8px floor when `safeAreaBottom` is 0.
     paddingBottom: Math.max(safeAreaBottom, compact ? 4 : 8),
+
     // Five equal tab items need room for both the icon and a readable label.
     // Rotation alone is insufficient on small phones or with larger text.
     // Place icon and label side-by-side (`flexDirection: 'row'`) only in landscape when each of the 5 tabs has at least `112 * labelScale` px of horizontal space.

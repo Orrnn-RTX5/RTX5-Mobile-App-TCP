@@ -17,6 +17,7 @@ function loadModule(file: string, modules: Record<string, unknown>, globals = {}
       esModuleInterop: true,
     },
   }).outputText;
+
   const exports: Record<string, any> = {};
   runInNewContext(compiled, {
     exports,
@@ -26,11 +27,14 @@ function loadModule(file: string, modules: Record<string, unknown>, globals = {}
     },
     ...globals,
   }, { filename: file });
+
   return exports;
 }
 
 type Element = { type: string; props: Record<string, any> };
+
 type Effect = { deps?: unknown[]; cleanup?: (() => void) | void };
+
 type Completion = (result: { finished: boolean }) => void;
 
 const flattenStyle = (style: any): Record<string, any> => Array.isArray(style)
@@ -101,6 +105,7 @@ function mountSheet(options: { dark?: boolean; reduceMotion?: boolean } = {}) {
       if (this.value && this.config) this.value.setValue(this.config.toValue);
       this.callback?.({ finished: true });
     }
+
     // Reproduce a queued native callback arriving after its animation was stopped.
     deliverStaleCompletion() { this.callback?.({ finished: true }); }
   }
@@ -111,12 +116,15 @@ function mountSheet(options: { dark?: boolean; reduceMotion?: boolean } = {}) {
     animations.push(animation);
     return animation;
   };
+
   const parallel = (children: Animation[]) => {
     children.forEach((child) => { child.parent = true; });
     const animation = new Animation(children);
     animations.push(animation);
+
     return animation;
   };
+
   const same = (a: unknown[] | undefined, b: unknown[] | undefined) =>
     !!a && !!b && a.length === b.length && a.every((value, index) => Object.is(value, b[index]));
   const memo = (factory: () => unknown, deps: unknown[]) => {
@@ -124,8 +132,10 @@ function mountSheet(options: { dark?: boolean; reduceMotion?: boolean } = {}) {
     if (!slots[index] || !same(deps, slots[index].deps)) {
       slots[index] = { deps, value: factory() };
     }
+
     return slots[index].value;
   };
+
   const react = {
     memo: (component: unknown) => component,
     forwardRef: (component: unknown) => component,
@@ -133,11 +143,13 @@ function mountSheet(options: { dark?: boolean; reduceMotion?: boolean } = {}) {
       if (props?.ref && typeof props.ref === 'object' && !props.ref.current) {
         props.ref.current = { setNativeProps: (next: Record<string, unknown>) => nativeWrites.push(next) };
       }
+
       return { type, props: { ...props, children: children.flat(Infinity) } };
     },
     useState(initial: unknown) {
       const index = cursor++;
       if (!(index in slots)) slots[index] = typeof initial === 'function' ? initial() : initial;
+
       return [slots[index], (next: any) => {
         if (disposed) stateUpdatesAfterUnmount++;
         slots[index] = typeof next === 'function' ? next(slots[index]) : next;
@@ -163,16 +175,19 @@ function mountSheet(options: { dark?: boolean; reduceMotion?: boolean } = {}) {
       });
     },
   };
+
   const theme = {
     bg: '#111111', glass1: '#171717', glass2: '#202020', glass3: '#303030',
     border: '#404040', borderHi: '#505050', borderSubtle: '#353535',
     text: '#eeeeee', textSub: '#cccccc', textMuted: '#999999', accent: '#3880ff',
     trading: { buy: { active: '#3b82f6' }, profit: '#00ff00' },
   };
+
   const addListener = (name: string, callback: (...args: any[]) => any) => {
     listeners.set(name, callback);
     return { remove: () => listeners.delete(name) };
   };
+
   const native = {
     View: 'View', Text: 'Text',
     Dimensions: { get: () => ({ width: 390, height: 844, scale: 1, fontScale: 1 }) },
@@ -194,6 +209,7 @@ function mountSheet(options: { dark?: boolean; reduceMotion?: boolean } = {}) {
       inOut: (easing: unknown) => easing,
     },
   };
+
   const styles = loadModule('styles.ts', { 'react-native': native });
   const helpers = loadModule('eventHelpers.ts', { '../../../ui/theme/glass': { GDark: theme } });
   const module = loadModule('EconomicEventFiltersSheet.tsx', {
@@ -215,6 +231,7 @@ function mountSheet(options: { dark?: boolean; reduceMotion?: boolean } = {}) {
     },
     cancelAnimationFrame: (id: number) => frames.delete(id),
   });
+
   const render = () => {
     cursor = 0;
     effectCursor = 0;
@@ -222,33 +239,41 @@ function mountSheet(options: { dark?: boolean; reduceMotion?: boolean } = {}) {
       selectedImpacts: selected,
       onApply(next: Set<string>) { applied.push(new Set(next)); selected = new Set(next); },
     }, handle);
+
     const scheduled = pendingEffects;
     pendingEffects = [];
     scheduled.forEach((effect) => effect());
+
     return tree;
   };
+
   const nodes = (node: any = tree): Element[] => node && typeof node === 'object'
     ? [node, ...(node.props?.children ?? []).flatMap((child: unknown) => nodes(child))]
     : [];
+
   const button = (suffix: string) => {
     const found = nodes().find((node) => node.props.latencyLabel === `economicCalendar.filters.${suffix}`);
     assert.ok(found, `Missing filter action: ${suffix}`);
     return found;
   };
+
   const flushFrames = () => {
     const queued = [...frames.values()];
     frames.clear();
     queued.forEach((callback) => callback(now));
     render();
   };
+
   const resolveInitialMotion = async (enabled: boolean) => {
     resolveReduceMotion(enabled);
     await Promise.resolve();
     await Promise.resolve();
     render();
   };
+
   render();
   render();
+
   return {
     render, applied, animations, handle, nativeWrites, listeners, theme, nodes, button,
     get tree() { return tree; },
@@ -268,6 +293,7 @@ function mountSheet(options: { dark?: boolean; reduceMotion?: boolean } = {}) {
       const transform = flattenStyle(card!.props.style).transform as Array<{ translateY?: Value }>;
       const value = transform.find((part) => part.translateY)?.translateY;
       assert.ok(value instanceof Value);
+
       return value;
     },
     open() { handle.current!.open(); render(); flushFrames(); },

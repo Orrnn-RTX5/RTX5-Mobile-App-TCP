@@ -17,6 +17,7 @@
 
 // Strict assertion helpers from Node.js.
 import assert from 'node:assert/strict';
+
 // Node's built-in test runner.
 import test from 'node:test';
 
@@ -25,6 +26,7 @@ import { evaluateQuoteStreamTick } from './quoteStreamIntegrity';
 
 // Sample active broker session identity.
 const identity = { brokerId: 'broker-a', accountLogin: '10001', sessionEpoch: 3 };
+
 // Sample normalized quote update for EURUSD at timestamp `1_700_000_000` (sec) and sequence `10`.
 const update = {
   symbol: 'EURUSD', rawSymbol: 'EURUSD', bid: 1.1, ask: 1.2,
@@ -51,6 +53,7 @@ test('duplicate, backward-time, and lower-sequence ticks are rejected', () => {
     accepted: false,
     reason: 'duplicate',
   });
+
   // Earlier timestamp (`1_699_999_999` < `1_700_000_000`) -> rejected as `'backward_time'`.
   assert.deepEqual(evaluateQuoteStreamTick({}, {
     ...update,
@@ -60,6 +63,7 @@ test('duplicate, backward-time, and lower-sequence ticks are rejected', () => {
     accepted: false,
     reason: 'backward_time',
   });
+
   // Lower sequence (`9` < `10`) -> rejected as `'lower_sequence'`.
   assert.deepEqual(evaluateQuoteStreamTick({}, {
     ...update,

@@ -21,6 +21,7 @@ import {
 
 // The most brick sizes kept at once.
 const MAX_STABLE_RENKO_SIZE_ENTRIES = 64;
+
 // The stored brick sizes, by key. A Map remembers the order in which keys were added.
 // Intentionally runtime-only: restart recomputes the derived ATR grid from
 // canonical candles instead of persisting potentially stale synthetic state.
@@ -68,6 +69,7 @@ export const resolveStableRenkoBrickSize = (
   // Look for a stored size.
   const key = buildStableRenkoBrickSizeKey(input);
   const cached = stableRenkoBrickSizes.get(key);
+
   // A good stored size exists: use it.
   if (typeof cached === 'number' && Number.isFinite(cached) && cached > 0) {
     // Promote the entry so the bounded map behaves as a tiny LRU cache.
@@ -80,6 +82,7 @@ export const resolveStableRenkoBrickSize = (
   const resolution = resolveRenkoBrickSizeDetails(input.candles, {
     minimumPriceIncrement: input.minimumPriceIncrement,
   });
+
   // Store it only when there were more candles than the ATR period and the size really came from
   // ATR (not from a fallback used when there is too little or flat data).
   if (
@@ -89,6 +92,7 @@ export const resolveStableRenkoBrickSize = (
     && resolution.brickSize > 0
   ) {
     stableRenkoBrickSizes.set(key, resolution.brickSize);
+
     // Too many stored sizes: remove the oldest ones (the first keys in the Map).
     while (stableRenkoBrickSizes.size > MAX_STABLE_RENKO_SIZE_ENTRIES) {
       const oldestKey = stableRenkoBrickSizes.keys().next().value;
@@ -96,6 +100,7 @@ export const resolveStableRenkoBrickSize = (
       stableRenkoBrickSizes.delete(oldestKey);
     }
   }
+
   // Return the new size (stored or not).
   return resolution.brickSize;
 };

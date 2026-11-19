@@ -60,6 +60,7 @@ test('trade summary renders normalized margin fields and uses the REST summary a
 
   assert.match(summarySource, /label=\{t\('Margin'\)\} value=\{fmt\.decimal\(safeMargin\)\}/);
   assert.match(summarySource, /label=\{t\('Free Margin'\)\} value=\{fmt\.decimal\(safeFreeMargin\)\}/);
+
   // Backend zero and unavailable margin levels render as an explicit zero.
   assert.match(summarySource, /label=\{t\('Margin Level'\)\} value=\{formatMarginLevel\(safeMarginLevel, fmt\.decimal\)\}/);
   assert.match(summarySource, /floating: restAccountSummary\.profit/);
@@ -84,6 +85,7 @@ test('trade pins its hero when space permits and scrolls account details and pos
   assert.match(hero, /detailsVisible && s\.summaryBlockFused/);
   assert.match(summarySource, /state\.tradeSummaryDetailsVisible/);
   assert.match(summarySource, /state\.setTradeSummaryDetailsVisible/);
+
   // History parity: the toggle is the row itself, with no extra affordance chrome.
   assert.doesNotMatch(summarySource, /summaryDetailsActionLabel|summaryDetailsActionIcon/);
   assert.doesNotMatch(summarySource, /t\('Hide'\)|t\('Details'\)|expand-outline|chevron-up/);
@@ -129,6 +131,7 @@ test('active and inactive Trade tab labels share one live P/L subscription owner
   assert.ok(providerStart >= 0 && labelStart > providerStart);
   assert.equal(badgeSource.match(/useTradeLiveAccountSummary\(\{/g)?.length, 1);
   assert.match(badgeSource.slice(providerStart, labelStart), /<TradeTabFloatingPnlContext\.Provider value=\{floating\}>\s*\{children\}/);
+
   // Both native label layers still render instantly, but neither owns quote
   // listeners or a second copy of the position/account derivation.
   assert.match(badgeSource.slice(labelStart), /useContext\(TradeTabFloatingPnlContext\)/);
@@ -158,6 +161,7 @@ test('trade summary details bleed past the clip boundary so a fast fling cannot 
   assert.match(detailsStyle, /marginTop: -TRADE_SUMMARY_OVERSCROLL_BLEED/);
   assert.match(detailsStyle, /paddingTop: TRADE_SUMMARY_OVERSCROLL_BLEED/);
   assert.match(detailsStyle, /summaryDetailsCardScrolling: \{ marginTop: 0, paddingTop: 0 \}/);
+
   // Fused with the pinned hero: no top edge, square top corners, shared shell.
   assert.match(detailsStyle, /borderTopWidth: 0/);
   assert.match(detailsStyle, /borderTopLeftRadius: 0/);

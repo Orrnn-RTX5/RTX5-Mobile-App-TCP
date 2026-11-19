@@ -11,6 +11,7 @@ import type { JournalLogEntry } from './journalModel';
 const compiled = ts.transpileModule(readFileSync(resolve(process.cwd(), 'src/features/settings/JournalScreen/serverJournal/useServerJournal.ts'), 'utf8'), {
   compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
 }).outputText;
+
 const flush = async () => { for (let i = 0; i < 4; i++) await Promise.resolve(); };
 const logs = (message: string): JournalLogEntry[] => [{ code: 0, code_text: '', type: 1, type_text: '', datetime: 1, source: 'test', message }];
 
@@ -30,6 +31,7 @@ function mount({ foreground = true, authenticated = true, active = true, prewarm
     resolve: (response: { logs: JournalLogEntry[] }) => void;
     reject: (error: Error) => void;
   }> = [];
+
   const react = {
     useState(initial: unknown) {
       const index = cursor++;
@@ -52,6 +54,7 @@ function mount({ foreground = true, authenticated = true, active = true, prewarm
       });
     },
   };
+
   const exports = {} as { useServerJournal: (options: typeof input) => any };
   const modules: Record<string, unknown> = {
     react,
@@ -63,6 +66,7 @@ function mount({ foreground = true, authenticated = true, active = true, prewarm
     '../../../../utils/interactionLifecycle': { interactionLifecycle: lifecycle },
     './journalResultCache': { createJournalResultCache },
   };
+
   runInNewContext(compiled, {
     exports, AbortController,
     setInterval: (task: () => void) => { intervals.set(++timerId, task); return timerId; },
@@ -71,6 +75,7 @@ function mount({ foreground = true, authenticated = true, active = true, prewarm
     clearTimeout: (id: number) => timers.delete(id),
     require: (name: string) => { assert.ok(name in modules, name); return modules[name]; },
   });
+
   const input = { active, prewarm, isAuthenticated: authenticated, sessionScope: 'broker-a/account-1', mode: 2, type: 0, filter: '' };
   const render = () => {
     cursor = 0;
@@ -79,12 +84,16 @@ function mount({ foreground = true, authenticated = true, active = true, prewarm
     const scheduled = pendingEffects;
     pendingEffects = [];
     scheduled.forEach(effect => effect());
+
     return result;
   };
+
   render();
+
   return {
     lifecycle, requests, intervals, timers, input, render,
     tick: () => [...intervals.values()].forEach(task => task()),
+
     /** Elapses every pending one-shot delay (the hidden prewarm). */
     runTimers: () => { const pending = [...timers.values()]; timers.clear(); pending.forEach(task => task()); },
     dispose: () => effects.forEach(effect => effect.cleanup?.()),

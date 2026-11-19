@@ -28,6 +28,7 @@ import { createForegroundSessionRecovery } from './foregroundSessionRecovery';
 
 // Helper: flushes 12 microtask ticks so chained promises inside `request()` settle deterministically.
 const settle = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
+
 // Helper: builds an isolated `createForegroundSessionRecovery` harness with controllable fakes and call logging.
 function setup() {
   let foreground = true;
@@ -47,6 +48,7 @@ function setup() {
     schedule: (callback, delay) => { const id = ++sequence; timers.set(id, { callback, delay }); return id as unknown as ReturnType<typeof setTimeout>; },
     cancel: (id) => { timers.delete(id as unknown as number); },
   });
+
   // Return the recovery instance, recorded `calls`, scheduled `timers`, and mutator helpers.
   return {
     recovery, calls, timers,
@@ -63,15 +65,18 @@ function setup() {
 // TEST 1: Offline failure retains `pending = true` and schedules a retry; immediate reconnect `request()` recovers and clears `pending`.
 test('offline foreground failure retains recovery and network reconnect retries immediately', async () => {
   const f = setup();
+
   // First attempt fails with an offline error -> logs `'validate'`, `'error'`, and schedules 1 timer.
   f.validation(async () => { throw new Error('offline'); });
   f.recovery.request(); await settle();
   assert.deepEqual(f.calls, ['validate', 'error']); assert.equal(f.timers.size, 1);
+
   // Network reconnects and calls `request()` immediately -> validates, resumes, refreshes, and cancels timer.
   f.validation(async () => 'new-token');
   f.recovery.request(); await settle();
   assert.deepEqual(f.calls.slice(-3), ['validate', 'resume', 'refresh:account-A']);
   assert.equal(f.timers.size, 0);
+
   // Subsequent `request()` while already recovered (`pending === false`) is a no-op.
   f.recovery.request(); await settle();
   assert.equal(f.calls.filter((call) => call === 'resume').length, 1);
@@ -85,6 +90,7 @@ test('retries back off to 30 seconds and recover without another foreground even
     assert.equal([...f.timers.values()][0]?.delay, delay);
     f.tick(); await settle();
   }
+
   f.validation(async () => 'token'); f.tick(); await settle();
   assert.ok(f.calls.includes('resume')); assert.equal(f.timers.size, 0);
 });

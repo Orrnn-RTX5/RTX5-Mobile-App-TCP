@@ -57,26 +57,36 @@
 import {
   // Makes an error object from an HTTP status and the server's body.
   createTradingApiError,
+
   // Reads the error code text, for example "POSITION_ALREADY_CLOSED".
   getTradingErrorCode,
+
   // The type of such an error object.
   type TradingApiError,
+
 // Import from ../tradingErrors.
 } from '../tradingErrors';
+
 // Tools for the "202 accepted, the result comes later" flow.
 import {
   // Makes the error for "the server refused the command".
   createOrderCommandRejectedError,
+
   // Makes the "Confirmation Pending" error.
   createOrderConfirmationPendingError,
+
   // Answers: "is this the 202 order_accepted answer?"
   isOrderAcceptedResponse,
+
   // Result of polling: filled, rejected or pending.
   type PollOrderCommandOutcome,
+
 // Import from ../orders/orderCommands.
 } from '../orders/orderCommands';
+
 // The prepared close request (see closePayload.ts).
 import type { ClosePositionRequestDescriptor } from './closePayload';
+
 // The shape of the success result (see types.ts).
 import type { ClosePositionResponse } from './types';
 
@@ -92,10 +102,13 @@ import type { ClosePositionResponse } from './types';
 export type CloseTransportResponse = Readonly<{
   // HTTP status code, for example 200, 202, 409 or 503.
   status: number;
+
   // The answer data, already read from JSON. Its shape is not trusted yet.
   body: unknown;
+
   // The "retry-after" header: how long the server asks us to wait after a 429.
   retryAfter?: string | null;
+
 // End of `CloseTransportResponse`.
 }>;
 
@@ -107,8 +120,10 @@ export type CloseTransportResponse = Readonly<{
 export type ClosePositionExecutionDeps = Readonly<{
   // Sends the close request and gives back the server's answer.
   send: (descriptor: ClosePositionRequestDescriptor) => Promise<CloseTransportResponse>;
+
   // Keeps asking the server for the final result of one command (found by its id).
   pollCommand: (clientOrderId: string) => Promise<PollOrderCommandOutcome>;
+
   /**
    * Authoritative open-positions read used when a 202 never becomes final.
    *
@@ -117,6 +132,7 @@ export type ClosePositionExecutionDeps = Readonly<{
    */
   // Fetches the list of currently open position ticket strings from the server.
   readOpenTickets: () => Promise<readonly string[]>;
+
 // End of `ClosePositionExecutionDeps`.
 }>;
 
@@ -132,8 +148,10 @@ export type ClosePositionExecutionDeps = Readonly<{
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   // "condition ? A : B" means: when the condition is true use A, otherwise B.
   value && typeof value === 'object' && !Array.isArray(value)
+
     // `value` is a non-null, non-array object -> cast to `Record<string, unknown>`.
     ? (value as Record<string, unknown>)
+
     // Otherwise return `null`.
     : null;
 
@@ -149,10 +167,13 @@ const asRecord = (value: unknown): Record<string, unknown> | null =>
 const toTicketString = (value: unknown): string | undefined => {
   // A whole number that JavaScript holds exactly and that is above 0 -> text.
   if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return String(value);
+
   // A text made of digits only (spaces around it are ignored) -> the trimmed text.
   if (typeof value === 'string' && /^\d+$/.test(value.trim())) return value.trim();
+
   // Anything else is not a ticket.
   return undefined;
+
 // End of `toTicketString`.
 };
 
@@ -180,45 +201,61 @@ const toTicketString = (value: unknown): string | undefined => {
 export const normalizeClosePositionResponse = (
   // Raw response payload from the server or order-command poll.
   value: unknown,
+
   // Ticket string from the close request descriptor, used if `value.ticket` is missing.
   fallbackTicket: string,
+
 // Returns the normalized `ClosePositionResponse`.
 ): ClosePositionResponse => {
   // Use the answer when it is an object; otherwise start from an empty object.
   const record = asRecord(value) ?? {};
+
   // Make a copy, so the original answer object is never changed.
   const normalized: Record<string, unknown> = { ...record };
+
   // Read `order_ticket` as text (`undefined` when missing or not valid).
   const orderTicket = toTicketString(record.order_ticket);
+
   // Read `deal_ticket` as text (`undefined` when missing or not valid).
   const dealTicket = toTicketString(record.deal_ticket);
+
   // Store the text form of `order_ticket` when a valid ticket was found.
   if (orderTicket !== undefined) normalized.order_ticket = orderTicket;
+
   // Store the text form of `deal_ticket` when a valid ticket was found.
   if (dealTicket !== undefined) normalized.deal_ticket = dealTicket;
+
   // The change counter: when the server sent one, store it as text.
   if (record.state_version !== undefined && record.state_version !== null) {
     // Convert `state_version` to a string.
     normalized.state_version = String(record.state_version);
+
   // End of `state_version` normalization.
   }
+
   // The server sent no ticket -> use the ticket we asked to close.
   if (normalized.ticket === undefined || normalized.ticket === null) {
     // Try converting `fallbackTicket` into a JavaScript number.
     const numeric = Number(fallbackTicket);
+
     // Store it as a number when it fits safely; a very large 64-bit ticket stays text.
     normalized.ticket = Number.isSafeInteger(numeric) ? numeric : fallbackTicket;
+
   // End of `ticket` fallback.
   }
+
   // The server sent no usable status text -> work it out here:
   // "partial_closed" when the answer says `partial` is true, else "closed".
   if (typeof normalized.status !== 'string' || !normalized.status.trim()) {
     // Derive `'partial_closed'` or `'closed'` from `record.partial`.
     normalized.status = record.partial === true ? 'partial_closed' : 'closed';
+
   // End of `status` fallback.
   }
+
   // Tell TypeScript that the tidy object now has the ClosePositionResponse shape.
   return normalized as ClosePositionResponse;
+
 // End of `normalizeClosePositionResponse`.
 };
 
@@ -231,18 +268,24 @@ export const normalizeClosePositionResponse = (
 const alreadyClosedResponse = (descriptor: ClosePositionRequestDescriptor): ClosePositionResponse => {
   // The ticket is text inside the descriptor; try to get it as a number.
   const numeric = Number(descriptor.ticket);
+
   // Return the minimal synthetic close response.
   return {
     // A number when it fits safely in JS, else left `undefined`.
     ticket: Number.isSafeInteger(numeric) ? numeric : undefined,
+
     // The trade is closed.
     status: 'closed',
+
     // The unique id of our close action.
     client_order_id: descriptor.clientOrderId,
+
     // Marks: "it was closed already, before this request".
     already_closed: true,
+
   // End of synthetic response object.
   };
+
 // End of `alreadyClosedResponse`.
 };
 
@@ -275,8 +318,10 @@ const isPositionAlreadyClosed = (status: number, body: unknown): boolean =>
 export const executeClosePositionRequest = async (
   // Complete close request descriptor (ticket, endpoint, method, clientOrderId, body).
   descriptor: ClosePositionRequestDescriptor,
+
   // Injected transport, polling, and open-positions reconciliation callbacks.
   deps: ClosePositionExecutionDeps,
+
 // Resolves to a normalized `ClosePositionResponse` or throws a trading/order error.
 ): Promise<ClosePositionResponse> => {
   // Send the request and wait for the server's first answer.
@@ -286,6 +331,7 @@ export const executeClosePositionRequest = async (
   if (response.status === 200) {
     // Tidy up the answer and return it. Finished.
     return normalizeClosePositionResponse(response.body, descriptor.ticket);
+
   // End of Case 1.
   }
 
@@ -303,51 +349,67 @@ export const executeClosePositionRequest = async (
     // Ask the server again and again for the final result of this command.
     // This can take up to about 30 seconds.
     const outcome = await deps.pollCommand(descriptor.clientOrderId);
+
     // "filled" = the close was carried out. Tidy up the result and return it.
     if (outcome.kind === 'filled') {
       // Normalize the filled command payload and return it.
       return normalizeClosePositionResponse(outcome.data, descriptor.ticket);
+
     // End of `filled` branch.
     }
+
     // "rejected" = the server refused the close.
     if (outcome.kind === 'rejected') {
       // Refused only because the trade is already closed -> that is a success.
       if (outcome.code === 'POSITION_ALREADY_CLOSED') return alreadyClosedResponse(descriptor);
+
       // Refused for any other reason -> stop with an error for the user.
       throw createOrderCommandRejectedError(outcome);
+
     // End of `rejected` branch.
     }
+
     // Not final after 30 s: reconcile against the authoritative open list.
     // Simple words: we still do not know the result, so load the tickets of
     // all open trades and look whether our trade is still among them.
     let openTickets: readonly string[] | null = null;
+
     // Try fetching the current list of open position tickets.
     try {
       // Read the authoritative open tickets from the server.
       openTickets = await deps.readOpenTickets();
+
     // If reading open positions fails for any reason ...
     } catch {
       // ... leave `openTickets` as `null` so we fall through to Confirmation Pending.
       openTickets = null;
+
     // End of reconciliation `try / catch`.
     }
+
     // The list was loaded AND our ticket is not in it -> the trade is closed.
     if (openTickets && !openTickets.includes(descriptor.ticket)) {
       // Return a synthetic closed response confirmed by open-positions reconciliation.
       return {
         // Start from the small synthetic success result ...
         ...alreadyClosedResponse(descriptor),
+
         // ... but mark `already_closed: false` because this request closed it ...
         already_closed: false,
+
         // ... and record that the open-trades list confirmed the close.
         confirmed_by: 'reconciliation',
+
       // End of reconciled response object.
       };
+
     // End of reconciliation-confirmed branch.
     }
+
     // The trade is still open, or the list could not be loaded. We cannot say
     // "closed" and we cannot say "failed" -> the "Confirmation Pending" error.
     throw createOrderConfirmationPendingError(descriptor.clientOrderId);
+
   // End of Case 2.
   }
 
@@ -355,6 +417,7 @@ export const executeClosePositionRequest = async (
   if (isPositionAlreadyClosed(response.status, response.body)) {
     // Return the synthetic `already_closed: true` success response.
     return alreadyClosedResponse(descriptor);
+
   // End of Case 3.
   }
 
@@ -362,27 +425,35 @@ export const executeClosePositionRequest = async (
   if (response.status >= 200 && response.status < 300) {
     // Unknown 2xx: never a rejection, but not a confirmed close either.
     throw createOrderConfirmationPendingError(descriptor.clientOrderId);
+
   // End of Case 4.
   }
 
   // ----- CASE 5: everything else is a failure (400, 404, 429, 503 ...) -----
   // Extra headers that are attached to the error.
   const headers: Record<string, string> = {};
+
   // 429 means "too many requests". Keep the server's "retry-after" value, so
   // the app knows how long to wait before trying again.
   if (response.status === 429) headers['retry-after'] = response.retryAfter || '';
+
   // Build the error from the status, the server's body (an empty object when
   // there is no body) and the headers.
   const error: TradingApiError = createTradingApiError(
     // HTTP failure status code.
     response.status,
+
     // Parsed response body (or `{}` if null/undefined).
     response.body ?? {},
+
     // Optional response headers (such as `retry-after`).
     headers,
+
   // End of `createTradingApiError`.
   );
+
   // Stop here and hand the error to the caller.
   throw error;
+
 // End of `executeClosePositionRequest`.
 };

@@ -1,4 +1,5 @@
 import type { LanguageCode } from '../../state/userPreferences';
+
 export const otaSurface: Record<LanguageCode, Record<string, string>> = {
   "en": {
     "Update available": "Update available",

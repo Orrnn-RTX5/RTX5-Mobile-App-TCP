@@ -16,6 +16,7 @@ import ts from 'typescript';
 
 // Parse `src/query/orders.ts` into a TypeScript AST so individual declarations can be extracted and transpiled.
 const file = ts.createSourceFile('orders.ts', readFileSync('src/query/orders.ts', 'utf8'), ts.ScriptTarget.Latest, true);
+
 // Finds a top-level variable declaration by `name` in `orders.ts` and returns its initializer source text.
 function callback(name: string) {
   let expression: ts.Expression | undefined;
@@ -23,6 +24,7 @@ function callback(name: string) {
     if (ts.isVariableDeclaration(node) && node.name.getText(file) === name) expression = node.initializer;
     ts.forEachChild(node, visit);
   };
+
   visit(file); assert.ok(expression, name); return expression.getText(file);
 }
 
@@ -50,11 +52,13 @@ function harness() {
       return new Promise<object>((yes, no) => { resolve = yes; reject = no; });
     } },
   });
+
   let settle!: () => void;
   const settled = new Promise<void>(done => { settle = done; });
   const options = {
     onSuccess: (value: any) => feedback.push(value), onError: (error: any) => feedback.push(error), onSettled: settle,
   };
+
   return { execute: exports.execute, requests, feedback, options, settled,
     succeed: (data: object) => resolve(data), fail: (error: unknown) => reject(error),
     switchAccount: () => { owner = null; } };
@@ -117,6 +121,7 @@ test('ticket and One-Click share a deferred summary refresh without an extra pos
       assert.equal(owner, queryClient); refreshed.push({ namespace, roots: Array.from(roots) });
     },
   });
+
   assert.equal(exports.scheduleMarketOrderSummaryRefresh(queryClient, 'account-a'), undefined);
   assert.equal(scheduled.length, 1);
   assert.deepEqual(refreshed, [], 'no cache traversal runs in the receipt callback');

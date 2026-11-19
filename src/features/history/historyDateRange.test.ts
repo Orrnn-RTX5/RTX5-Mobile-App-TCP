@@ -83,6 +83,7 @@ test('orders use their displayed setup or completion date and include both bound
     { id: 'filled-yesterday', status: 'filled', time_setup: (fromMs - 1000) / 1000, time_done: fromMs / 1000 },
     { id: 'missing-completion', status: 'closed', time_setup: fromMs / 1000, time_done: 0 },
   ];
+
   assert.deepEqual(filterOrderRecordsByDateRange(records, fromMs, toMs).map(r => r.id),
     ['closed-today', 'canceled-final-ms', 'filled-today', 'missing-completion']);
   assert.equal(filterOrderRecordsByDateRange(records, null, null), records);

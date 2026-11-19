@@ -19,8 +19,10 @@
 
 // Check functions. "strict" means values are compared with ===.
 import assert from 'node:assert/strict';
+
 // Node's built-in test runner. Each test(...) call is one test case.
 import test from 'node:test';
+
 // Everything under test. ("type" marks a name that is only a TypeScript type.)
 import {
   buildUiPerformanceTraceMetrics,
@@ -142,8 +144,10 @@ test('formatUiPerformanceSampleMetrics and trace details expose the full stall t
 
   // The short tag in the list.
   assert.equal(formatUiPerformanceSampleKind(sample), 'STALL');
+
   // The one-line summary in the list.
   assert.equal(formatUiPerformanceSampleMetrics(sample), 'Blocked 420ms');
+
   // Every row of the detail view, in this exact order.
   assert.deepEqual(buildUiPerformanceTraceMetrics(sample), [
     { label: 'Blocked', value: '420ms' },

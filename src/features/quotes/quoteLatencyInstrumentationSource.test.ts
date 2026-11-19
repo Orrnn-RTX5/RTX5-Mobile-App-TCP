@@ -32,6 +32,7 @@ test('websocket quote cache commits carry only timing and update sequence into m
 // visible. It does not subscribe to the measurement data itself.
 test('each mounted QuoteCard reports its own next visible animation frame', () => {
   const source = readSource('src/features/quotes/QuotesScreen.tsx');
+
   // Cut out the quote row component's code (up to the next block comment).
   const quoteCardStart = source.indexOf('const QuoteCard = React.memo');
   const quoteCardEnd = source.indexOf('/*', quoteCardStart + 1);

@@ -21,5 +21,6 @@ export {
   resolveX5StartupSplashDimensions,
   type X5StartupSplashProps,
 } from '../../components/X5StartupSplash';
+
 // Re-export the default `X5StartupSplash` component export.
 export { default } from '../../components/X5StartupSplash';

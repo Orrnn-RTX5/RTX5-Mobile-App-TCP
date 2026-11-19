@@ -17,6 +17,7 @@ function mountButton(activateOnTouchStart: boolean, activateOnPressIn = !activat
     useEffect: (effect: () => (() => void) | undefined) => { if (mounted) return; const cleanup = effect(); if (cleanup) cleanups.push(cleanup); },
     createElement: (_type: unknown, props: unknown) => props,
   };
+
   const exports: Record<string, (props: object) => Record<string, (event: object) => void>> = {};
   runInNewContext(ts.transpileModule(readFileSync('src/ui/components/FastPressable.tsx', 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2020 },
@@ -29,16 +30,20 @@ function mountButton(activateOnTouchStart: boolean, activateOnPressIn = !activat
       if (name === 'react-native') return { Pressable: 'Pressable' };
       if (name.endsWith('interactionLifecycle')) return { interactionLifecycle: lifecycle, registerInteractionLifecycleHandler: lifecycle.register };
       if (name.endsWith('actionLatency')) return { getInteractionNow: () => 0, FAST_PRESS_GUARD_RESET_MS: 10, scheduleActionLatencyCheck() {} };
+
       return { recordAppActionJournalEvent() {} };
     },
   });
+
   let props: Record<string, unknown> = { onPress: () => { presses++; }, activateOnTouchStart, activateOnPressIn };
   let button: Record<string, (event: object) => void>;
   const rerender = (patch: Record<string, unknown> = {}) => {
     props = { ...props, ...patch }; refIndex = 0;
     button = exports.FastPressable(props); mounted = true;
   };
+
   rerender();
+
   return { get button() { return button; }, rerender, lifecycle, get presses() { return presses; },
     flushTimers: () => { const callbacks = [...timers.values()]; timers.clear(); callbacks.forEach(callback => callback()); },
     unmount: () => cleanups.splice(0).forEach(cleanup => cleanup()) };
@@ -56,6 +61,7 @@ for (const pressInFirst of [true, false]) {
         host.rerender({ onPress: () => { submits++; } });
         host.button[first](event);
         assert.equal(submits, tap, 'the first callback must submit immediately');
+
         // Starting a trade updates parent state between native event delivery.
         host.rerender({ onPress: () => { submits++; } });
         host.button[second](event);
@@ -77,6 +83,7 @@ test('native press-in begins a new gesture immediately after a cancelled touch w
       host.button.onPressIn(event); host.button.onTouchStart(event);
       assert.equal(host.presses, tap);
       host.button.onTouchCancel(event);
+
       // Cancellation may omit onPress; the next gesture still fires immediately.
     }
   } finally { host.unmount(); }
@@ -109,6 +116,7 @@ test('mouse, keyboard and accessibility activations remain independent without r
         assert.equal(host.presses, before + 1);
       }
     }
+
     const mouse = { nativeEvent: { type: 'mousedown' } };
     host.button.onPressIn(mouse); host.button.onPressOut(mouse);
     host.flushTimers(); // A cancelled mouse gesture has no raw touch-end callback.
@@ -145,6 +153,7 @@ test('10 rapid gestures start 10 unsettled actions while same-gesture callbacks 
     host.rerender({ onPress: () => {
       requests.push(new Promise(resolve => resolveRequests.push(resolve)));
     } });
+
     for (let tap = 1; tap <= 10; tap++) {
       host.button.onTouchStart(event);
       host.button.onTouchStart(event);
@@ -154,6 +163,7 @@ test('10 rapid gestures start 10 unsettled actions while same-gesture callbacks 
       host.button.onPress(event);
       assert.equal(requests.length, tap, 'each new gesture submits once even before previous actions settle');
     }
+
     for (let index = 9; index >= 0; index--) resolveRequests[index](index + 1);
     assert.deepEqual(await Promise.all(requests), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
   } finally { host.unmount(); }
@@ -168,6 +178,7 @@ for (const touchStart of [false, true]) {
       for (let cycle = 0; cycle < 100; cycle++) {
         down(event);
         assert.equal(host.presses, cycle * 2 + 1);
+
         // The OS cancels the touch: no release/press-out event arrives.
         host.lifecycle.setActive(false);
         down(event);
@@ -177,6 +188,7 @@ for (const touchStart of [false, true]) {
         host.button.onPressOut(event); host.button.onPress(event);
         assert.equal(host.presses, cycle * 2 + 2, 'the first foreground tap fires exactly once');
       }
+
       host.button.onPress(event);
       assert.equal(host.presses, 201, 'accessibility clicks without touch-down remain available');
     } finally { host.unmount(); }
@@ -195,10 +207,12 @@ for (const release of ['onTouchEnd', 'onTouchCancel']) {
         host.button.onTouchStart(event);
         assert.equal(host.presses, tap, 'duplicate touch-start delivery must not submit twice');
         host.rerender({ disabled: true });
+
         // Native Pressability can omit onPressIn/out/press after disabling.
         host.button[release](event);
         host.rerender({ disabled: false });
       }
+
       host.button.onTouchStart(event);
       host.button.onPressIn(event);
       host.button.onTouchEnd(event);

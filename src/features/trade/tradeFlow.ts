@@ -23,6 +23,7 @@ export function symbolDisplayName(symbol: string) {
     XAUUSD: 'Gold vs US Dollar',
     MBTUSD: 'Micro Bitcoin vs US Dollar',
   };
+
   return map[normalizeSymbol(symbol)] ?? symbol;
 }
 
@@ -62,27 +63,34 @@ export function filterPositionsForBulk(
   if (normalized === 'profitable') {
     return dedupePositionsById(positions.filter((position) => resolvePnl(position) > 0));
   }
+
   if (normalized === 'losing') {
     return dedupePositionsById(positions.filter((position) => resolvePnl(position) < 0));
   }
+
   if (normalized === 'buy') {
     return dedupePositionsById(positions.filter((position) => position.side === 'buy'));
   }
+
   if (normalized === 'sell') {
     return dedupePositionsById(positions.filter((position) => position.side === 'sell'));
   }
+
   if (normalized?.startsWith('symbol:')) {
     const targetSymbol = normalizeSymbol(normalized.replace('symbol:', ''));
+
     return dedupePositionsById(
       positions.filter((position) => normalizeSymbol(position.symbol) === targetSymbol),
     );
   }
+
   return dedupePositionsById(positions);
 }
 
 export function positionPairCandidates(positions: PositionItem[], position?: PositionItem) {
   if (!position) return [];
   const targetSymbol = normalizeSymbol(position.symbol);
+
   return dedupePositionsById(
     positions.filter(
       (candidate) =>

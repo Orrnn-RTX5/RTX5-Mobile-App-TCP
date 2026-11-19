@@ -10,6 +10,7 @@ test('action sheet search matches raw, localized, and subtitle text', () => {
     { label: 'Fibonacci Retracement' },
     { label: 'EURUSD', subtitle: 'Euro vs US Dollar' },
   ];
+
   const translate = (value: string) => (
     value === 'Horizontal Line' ? 'Línea horizontal' : value
   );
@@ -40,6 +41,7 @@ test('action sheet search trims whitespace and preserves the full list for a bla
     { label: 'Trend Line' },
     { label: 'Fibonacci Retracement' },
   ];
+
   const translate = (value: string) => value;
 
   assert.deepEqual(filterActionSheetActions(actions, '  FIBO  ', translate), [actions[1]]);

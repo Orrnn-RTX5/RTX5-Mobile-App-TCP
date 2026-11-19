@@ -38,6 +38,7 @@ export const toCandleParams = (candles: Candle[]): CandleParams[] => candles as 
  */
 export const getHistorySeedSnapshot = (history: CandleHistorySnapshot): HistorySeedSnapshot => {
   const seed = buildRestHistorySeedCandles(history.closedCandles, history.currentCandle);
+
   return {
     candles: sanitizeCandlesForChart(seed.candles, { timeframe: history.timeframe }).slice(-MAX_CANDLE_SERIES_LENGTH),
     closedHistoryLastTime: seed.closedHistoryLastTime,
@@ -55,7 +56,9 @@ export const getStoreCache = (symbol: string, timeframe: string): Candle[] => {
   if (!normalizedSymbol || !normalizedTimeframe) {
     return [];
   }
+
   const cached = useTradingState.getState().candles[`${normalizedSymbol}.${normalizedTimeframe}`] ?? [];
+
   return sanitizeCandlesForChart(cached, { timeframe: normalizedTimeframe }).slice(-MAX_CANDLE_SERIES_LENGTH);
 };
 
@@ -67,6 +70,7 @@ const getSeriesMetadata = (candle: Candle): Partial<CandleParams> => candle as P
 const isSameCandleMetadata = (left: Candle, right: Candle): boolean => {
   const a = getSeriesMetadata(left);
   const b = getSeriesMetadata(right);
+
   return (
     a.source === b.source &&
     a.closed === b.closed &&
@@ -100,6 +104,7 @@ export const isSameSeries = (left: readonly Candle[], right: readonly Candle[]):
       return false;
     }
   }
+
   return true;
 };
 
@@ -143,9 +148,11 @@ export const hasLiveEdgeHistoryGap = (
   ) {
     return false;
   }
+
   if (firstLiveBucketTime <= historyLastTime) {
     return false;
   }
+
   return firstLiveBucketTime > getExpectedNextCandleTime(historyLastTime, timeframe);
 };
 

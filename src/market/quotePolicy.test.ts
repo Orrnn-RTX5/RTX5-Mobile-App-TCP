@@ -15,6 +15,7 @@
 
 // Strict assertion helpers from Node.js.
 import assert from 'node:assert/strict';
+
 // Node's built-in test runner.
 import test from 'node:test';
 
@@ -28,12 +29,16 @@ import {
 // Test 1: Quotes are fresh up to 15,000 ms and become stale at 15,001 ms or when `stale: true`.
 test('market quotes become stale only after fifteen seconds', () => {
   const now = 1_800_000_000_000;
+
   // Staleness threshold constant is 15,000 ms.
   assert.equal(MARKET_QUOTE_STALE_AFTER_MS, 15_000);
+
   // Exactly 15,000 ms old is still fresh (`false`).
   assert.equal(isMarketQuoteStale({ timeMs: now - 15_000 }, now), false);
+
   // 15,001 ms old is stale (`true`).
   assert.equal(isMarketQuoteStale({ timeMs: now - 15_001 }, now), true);
+
   // Explicit `stale: true` is immediately stale even at `timeMs: now`.
   assert.equal(isMarketQuoteStale({ timeMs: now, stale: true }, now), true);
 });

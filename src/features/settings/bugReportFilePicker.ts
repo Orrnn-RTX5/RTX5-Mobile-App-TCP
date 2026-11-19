@@ -17,5 +17,6 @@ export function bugReportFilePickerErrorMessage(error: unknown): string {
   if (/newer installed app|cannot find native module.*ExpoDocumentPicker/i.test(message)) {
     return 'File selection requires an updated installed app. You can still send this report without attachments.';
   }
+
   return 'The file picker could not be opened. Please try again.';
 }

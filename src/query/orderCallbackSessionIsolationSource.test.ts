@@ -25,15 +25,19 @@ test('order executor never delivers a completion callback to a later broker epoc
     executor,
     /\.then\(\(\{ data, owner: settledOwner \}\) => \{\s*const currentOwner = captureActiveBrokerSessionOwnerStamp\(\);\s*if \([\s\S]*currentOwner\.cacheNamespace !== settledOwner\.cacheNamespace[\s\S]*return;[\s\S]*options\.onSuccess\?\.\(data\);/,
   );
+
   // Verify the rejection handler checks that `currentOwner.cacheNamespace === cacheNamespace` before calling `callOnError`.
   assert.match(
     executor,
     /\}, \(error\) => \{\s*const currentOwner = captureActiveBrokerSessionOwnerStamp\(\);\s*if \(!currentOwner \|\| currentOwner\.cacheNamespace !== cacheNamespace\) return;\s*callOnError\(error\);/,
   );
+
   // Verify pre-dispatch session mismatch immediately calls `callOnError(new StaleBrokerSessionError())` and `callOnSettled()`.
   assert.match(executor, /callOnError\(new StaleBrokerSessionError\(\)\);\s*callOnSettled\(\);/);
+
   // Verify `.finally` unconditionally calls `callOnSettled()`.
   assert.match(executor, /\.finally\(\(\) => \{\s*callOnSettled\(\);/);
+
   // Verify a two-argument `.then(onFulfilled, onRejected)` is used instead of a chained `.catch(...)`.
   assert.doesNotMatch(executor, /\.catch\(/);
 });

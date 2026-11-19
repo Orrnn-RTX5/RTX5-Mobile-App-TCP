@@ -24,13 +24,16 @@ function brokersScreenHandler(name: string, scope: Record<string, unknown>) {
     if (ts.isVariableDeclaration(node) && node.name.getText(source) === name) expression = node.initializer;
     ts.forEachChild(node, visit);
   };
+
   visit(source);
   assert.ok(expression, `missing handler ${name}`);
   const compiled = ts.transpileModule(`exports.handler = ${expression.getText(source)};`, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText;
+
   const exports: { handler?: (...args: any[]) => void } = {};
   runInNewContext(compiled, { exports, ...scope });
+
   return exports.handler!;
 }
 
@@ -106,11 +109,13 @@ test('a dismissed dialog removes the copy; the cancellation before its own dialo
   assert.equal(controller.isVisible(), false, 'reports while hidden change nothing');
 
   controller.show(broker);
+
   // Selecting a broker first cancels any previous authentication.
   controller.noteDialogState(false);
   assert.equal(controller.isVisible(), true);
   controller.noteDialogState(true);
   assert.equal(controller.isVisible(), true);
+
   // The dialog was dismissed before it reported that it is on screen.
   controller.noteDialogState(false);
   assert.equal(controller.isVisible(), false);
@@ -153,6 +158,7 @@ test('the copy and the dialog resolve the broker label and logo the same way', (
     approvedServers: [alpha, beta],
     selectableServers: [alpha, beta],
   } as unknown as BrokerDirectoryResult;
+
   const rows = buildBrokerDirectoryRows(directory.entries);
   const alphaRow = rows.find(row => row.brokerId === 'alpha')!;
   assert.equal(alphaRow.selectable, true);
@@ -166,7 +172,9 @@ test('the copy and the dialog resolve the broker label and logo the same way', (
     serverName: alphaRow.server,
     logoUrl: 'https://cdn.example.com/alpha.png',
   });
+
   assert.equal(shown.serverName, 'Alpha-Live');
+
   // ...is what the copy shows before it is selected (same record, same rule).
   assert.deepEqual(resolveLoginBrokerPresentation(directory, createPublicBrokerContext(alpha)), shown);
   assert.equal(resolveLoginBrokerPresentation(directory, createPublicBrokerContext(beta)).brokerName, 'Beta Capital');
@@ -175,6 +183,7 @@ test('the copy and the dialog resolve the broker label and logo the same way', (
   assert.deepEqual(resolveLoginBrokerPresentation(undefined, selected), {
     brokerId: 'alpha', brokerName: 'Alpha Markets', serverName: 'Alpha Markets', logoUrl: undefined,
   });
+
   assert.deepEqual(resolveLoginBrokerPresentation(directory, null), {
     brokerId: '', brokerName: '', serverName: '', logoUrl: undefined,
   });
@@ -201,8 +210,10 @@ test('a broker tap reveals the copy before the broker switch and never leaves it
       hideSidebarDestination: () => {},
       Alert: { alert: () => { calls.push('alert'); } },
     });
+
     open({ brokerId: 'B' });
     await new Promise(done => setImmediate(done));
+
     return calls;
   };
 
@@ -214,6 +225,7 @@ test('a broker tap reveals the copy before the broker switch and never leaves it
     await run({ selection: async () => { throw new Error('Invalid broker configuration.'); } }),
     ['show:B', 'select', 'hide', 'alert'],
   );
+
   // Inside the dialog the picker is already in the dialog's own window.
   assert.deepEqual(await run({ inDialog: true }), ['dialog-picker']);
 });
@@ -233,6 +245,7 @@ test('finger-down fills the hidden copy only on the Brokers route', () => {
       prepareLoginAccountLaunchCover: (broker: unknown) => { prepared.push(broker); },
       ...overrides,
     });
+
     return { handler, prepared, gesture };
   };
 
@@ -270,6 +283,7 @@ test('the reveal stays behind the health gate and the copy exists only while bro
     openDetailSource.indexOf('showLoginAccountLaunchCover(record)') < openDetailSource.indexOf('selectGuestBroker(record)'),
     'the copy is revealed before the work that blocks the thread starts',
   );
+
   assert.match(openDetailSource, /if \(onSelectBroker\) \{ onSelectBroker\(record\); return; \}[\s\S]*showLoginAccountLaunchCover\(record\)/);
   const rowPressSource = screen.slice(rowPress, back);
   assert.match(rowPressSource, /selectedBrokerHealthGate\.run\(\{[\s\S]*onAvailable: \(\) => \{[\s\S]*openBrokerDetail\(selection\)/);
@@ -300,6 +314,7 @@ test('the copy is a display-only page that is cheap to reveal', () => {
 
   // Built in an idle slot while a broker list is on screen, dropped afterwards.
   assert.match(cover, /if \(!armed\) \{[\s\S]*?setBuilt\(false\);\s*return undefined;\s*\}\s*return scheduleIdleWork\(\(\) => setBuilt\(true\), \{/);
+
   // The applier exists only while the page does, and each commit reports the
   // broker its finished copy shows.
   assert.match(cover, /if \(!built\) \{\s*return undefined;\s*\}[\s\S]*registerVisualApplier/);
@@ -307,11 +322,13 @@ test('the copy is a display-only page that is cheap to reveal', () => {
   assert.match(cover, /resolveLoginBrokerPresentation\(directory, createPublicBrokerContext\(broker\)\)/);
   assert.match(cover, /noteDialogState\(screen !== 'guest' && screen !== 'ready'\)/);
 
-  // Nothing inside the copy reacts to touch, focus, autofill or the keyboard.
+  // Nothing inside the copy reacts to touch, focus, autofill or the keyboard,
+  // and login inputs opt out of OS autofill to avoid Android/iOS yellow highlight tinting.
   assert.match(cover, /accessibilityElementsHidden\s+importantForAccessibility="no-hide-descendants"/);
   assert.match(cover, /<View pointerEvents="none" style=\{styles\.page\}>\s*<LoginAccountScreen\s+preview\s+variant="broker"/);
   assert.match(form, /preview\?: boolean;/);
-  assert.match(form, /editable=\{!props\.busy && !props\.preview\} importantForAutofill=\{props\.preview \? 'no' : undefined\}/);
+  assert.match(form, /editable=\{!props\.busy && !props\.preview\} importantForAutofill="no"/);
+  assert.match(form, /textContentType="none" autoComplete="off"/);
   assert.match(form, /enabled=\{Platform\.OS !== 'ios' && !props\.preview\}/);
 
   // The dialog host feeds the copy and takes its broker values from the same
@@ -323,11 +340,13 @@ test('the copy is a display-only page that is cheap to reveal', () => {
     host,
     /function releaseLaunchCoversAfterPresented\(\) \{\s*releaseDemoAccountLaunchCoverAfterPresented\(\);\s*releaseLoginAccountLaunchCoverAfterPresented\(\);\s*\}/,
   );
+
   assert.match(host, /onShow=\{releaseLaunchCoversAfterPresented\}/);
 });
 
 test('the hidden New Account copy does not re-render inside a broker tap', () => {
   const demoCover = readSource('src/features/auth/DemoAccountLaunchCover.tsx');
+
   // Its values change when another broker is picked. They are applied at low
   // priority, and the memoised form skips the urgent pass entirely.
   assert.match(demoCover, /const DemoAccountPreview = memo\(DemoAccountScreen\);/);

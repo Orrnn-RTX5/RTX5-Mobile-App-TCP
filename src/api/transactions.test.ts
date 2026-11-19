@@ -9,6 +9,7 @@
 
 // Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Import the built-in Node test runner.
 import test from 'node:test';
 
@@ -32,10 +33,12 @@ test('transactions use GET /accounts/{login}/history with page/limit and optiona
     buildTransactionsPath({ login: 200074 }),
     '/accounts/200074/history?page=1&limit=50',
   );
+
   assert.equal(
     buildTransactionsPath({ login: '200074', page: 2, limit: 25, from: 1790000000, to: 1790241600, type: 'deposit' }),
     '/accounts/200074/history?page=2&limit=25&from=1790000000&to=1790241600&type=deposit',
   );
+
   assert.throws(() => buildTransactionsPath({ login: '' }), /Login ID is required/);
 });
 

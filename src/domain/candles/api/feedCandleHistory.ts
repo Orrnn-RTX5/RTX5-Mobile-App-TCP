@@ -42,15 +42,18 @@ export const buildFeedCandleHistoryUrl = (
   if (!root || !tf || !normalizedSymbol) {
     return '';
   }
+
   const safeLimit = Math.min(
     FEED_CANDLE_HISTORY_LIMIT,
     Math.max(1, Number.isFinite(limit) ? Math.floor(limit) : FEED_CANDLE_HISTORY_LIMIT),
   );
+
   const params = new URLSearchParams({
     symbol: normalizedSymbol,
     tf,
     limit: String(safeLimit),
   });
+
   return `${root}/api/v1/candles?${params.toString()}`;
 };
 
@@ -82,6 +85,7 @@ export const fetchFeedCandleRows = async (
     source: 'candles',
     timeoutMs: FEED_CANDLE_HISTORY_TIMEOUT_MS,
   });
+
   if (!response.ok) {
     throw new Error(`live-feed history HTTP ${response.status}`);
   }
@@ -90,9 +94,11 @@ export const fetchFeedCandleRows = async (
   const record = payload && typeof payload === 'object' && !Array.isArray(payload)
     ? payload as Record<string, unknown>
     : null;
+
   if (!record || !Array.isArray(record.candles)) {
     throw new Error('live-feed history returned an invalid response');
   }
+
   const expectedTf = resolveFeedCandleTimeframe(timeframe);
   if (
     (typeof record.symbol === 'string' && normalizeSymbol(record.symbol) !== normalizeSymbol(symbol))
@@ -100,5 +106,6 @@ export const fetchFeedCandleRows = async (
   ) {
     throw new Error('live-feed history returned data for a different market selection');
   }
+
   return record.candles;
 };

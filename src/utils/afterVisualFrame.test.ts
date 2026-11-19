@@ -22,6 +22,7 @@ test('after-paint work runs once, and cancellation works before and after rAF', 
   const originalCancel = globalThis.cancelAnimationFrame;
   const frames = new Map<number, FrameRequestCallback>();
   let id = 0;
+
   // Stub `requestAnimationFrame` / `cancelAnimationFrame` with an in-memory map of frame callbacks.
   globalThis.requestAnimationFrame = callback => { frames.set(++id, callback); return id; };
   globalThis.cancelAnimationFrame = key => { if (typeof key === 'number') frames.delete(key); };
@@ -33,14 +34,17 @@ test('after-paint work runs once, and cancellation works before and after rAF', 
     assert.equal(calls, 0);
     frames.get(1)?.(0);
     assert.equal(calls, 0, 'rAF runs before paint');
+
     // After the post-rAF `setTimeout(..., 0)` macrotask flushes, the action runs exactly once.
     await new Promise(resolve => setTimeout(resolve, 0));
     assert.equal(calls, 1);
+
     // 2. Schedule work and cancel it BEFORE `rAF` fires; the frame callback must be removed.
     const before = scheduleAfterVisualFrame(() => calls++, 30);
     cancels.push(before);
     before();
     assert.equal(frames.has(2), false);
+
     // 3. Schedule work, fire `rAF`, and cancel it BEFORE the post-rAF macrotask or fallback timer fires.
     const after = scheduleAfterVisualFrame(() => calls++, 30);
     cancels.push(after);
@@ -53,6 +57,7 @@ test('after-paint work runs once, and cancellation works before and after rAF', 
     cancels.forEach(cancel => cancel());
     if (originalFrame) globalThis.requestAnimationFrame = originalFrame;
     else Reflect.deleteProperty(globalThis, 'requestAnimationFrame');
+
     if (originalCancel) globalThis.cancelAnimationFrame = originalCancel;
     else Reflect.deleteProperty(globalThis, 'cancelAnimationFrame');
   }
@@ -62,6 +67,7 @@ test('after-paint work runs once, and cancellation works before and after rAF', 
 test('a dropped native frame still completes once within the fallback window', async () => {
   const originalFrame = globalThis.requestAnimationFrame;
   let callback: FrameRequestCallback | undefined;
+
   // Capture the frame callback without invoking it, simulating a stalled native frame queue.
   globalThis.requestAnimationFrame = action => { callback = action; return 1; };
   let calls = 0;
@@ -70,6 +76,7 @@ test('a dropped native frame still completes once within the fallback window', a
     // Wait past the 20ms fallback window; the callback must have executed once.
     await new Promise(resolve => setTimeout(resolve, 35));
     assert.equal(calls, 1);
+
     // If the delayed `rAF` finally fires later, the action must NOT run a second time.
     callback?.(0);
     await new Promise(resolve => setTimeout(resolve, 0));

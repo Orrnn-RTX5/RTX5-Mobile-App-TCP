@@ -16,8 +16,10 @@
 
 // Import strict assertion library from Node
 import assert from 'node:assert/strict';
+
 // Import Node's built-in test runner
 import test from 'node:test';
+
 // Import the read cache factory under test
 import { createBrokerDirectoryReadCache } from './brokerDirectoryReadCache';
 
@@ -26,6 +28,7 @@ function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (error: unknown) => void;
   const promise = new Promise<T>((onResolve, onReject) => { resolve = onResolve; reject = onReject; });
+
   return { promise, resolve, reject };
 }
 

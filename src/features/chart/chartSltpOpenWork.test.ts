@@ -28,6 +28,7 @@ function evaluate(code: string, scope: Record<string, any>): any {
   runInNewContext(ts.transpileModule(`exports.value = (${code});`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText, { exports, ...scope });
+
   return exports.value;
 }
 
@@ -38,7 +39,9 @@ function variable(file: ts.SourceFile, name: string) {
     if (ts.isVariableDeclaration(node) && node.name.getText(file) === name) result = node.initializer;
     ts.forEachChild(node, visit);
   };
+
   visit(file);
+
   return result;
 }
 
@@ -51,16 +54,20 @@ function overlayField(name: string) {
       for (const attribute of node.attributes.properties) {
         if (!ts.isJsxAttribute(attribute) || attribute.name.getText(chart) !== 'sheet'
           || !attribute.initializer || !ts.isJsxExpression(attribute.initializer)) continue;
+
         const object = attribute.initializer.expression;
         if (!object || !ts.isObjectLiteralExpression(object)) continue;
         const property = object.properties.find((item) => item.name?.getText(chart) === name);
         if (property && ts.isPropertyAssignment(property)) result = property.initializer.getText(chart);
       }
     }
+
     ts.forEachChild(node, visit);
   };
+
   visit(chart);
   assert.ok(result, name);
+
   return result;
 }
 
@@ -76,10 +83,13 @@ test('opening SL/TP does not mount either display-none full editor copy', () => 
       && node.expression.getText(chart).includes("display: 'none', paddingBottom: 0")) {
       legacyCondition = node.expression.left.getText(chart);
     }
+
     ts.forEachChild(node, visit);
   };
+
   visit(chart);
   assert.ok(legacyCondition);
+
   // Read the "mount hidden copy" switch and test both normal and full-screen layouts with the
   // panel open: both copies must stay unmounted.
   const flag = variable(chart, 'mountHiddenInlineTradeSheet');
@@ -88,6 +98,7 @@ test('opening SL/TP does not mount either display-none full editor copy', () => 
       isChartExpanded, showChartTradeSheet: true, chartWindows: { isSplit: false },
       mountHiddenInlineTradeSheet: flag ? evaluate(flag.getText(chart), {}) : undefined,
     };
+
     assert.equal(evaluate(overlayField('showHiddenInlineTradeSheet'), scope), false,
       'opening must not mount the invisible graph/slider/editor inside the overlay');
     assert.equal(evaluate(legacyCondition, scope), false,
@@ -109,6 +120,7 @@ test('the visible SL/TP header is pre-mounted in normal and fullscreen chart lay
 test('the pre-mounted panel remains invisible until it is opened', () => {
   const feature = parse('src/features/chart/components/ChartTradeFeature.tsx');
   let layerStyle = '';
+
   // Find the panel layer element in the trade panel component and copy its style code.
   const visit = (node: ts.Node) => {
     if (ts.isJsxOpeningElement(node) && node.getText(feature).includes('styles.chartTradeSheetLayer')) {
@@ -117,15 +129,19 @@ test('the pre-mounted panel remains invisible until it is opened', () => {
         layerStyle = attribute.initializer.expression!.getText(feature);
       }
     }
+
     ts.forEachChild(node, visit);
   };
+
   visit(feature);
   assert.ok(layerStyle);
+
   // Evaluate the style for closed and open, and check the opacity (0 = invisible, 1 = visible).
   for (const visible of [false, true]) {
     const styles = evaluate(layerStyle, {
       styles: {}, sheet: { showChartTradeSheet: visible, chartTradeSheetFrozenLayerHeight: 0 },
     });
+
     assert.equal(styles.find((item: any) => item && typeof item.opacity === 'number')?.opacity, visible ? 1 : 0);
   }
 });
@@ -138,6 +154,7 @@ test('already-active toolbar ownership confirms immediately without selecting or
   const initializer = variable(windows, 'runOnToolbarTarget');
   assert.ok(initializer && ts.isCallExpression(initializer));
   const code = initializer.arguments[0].getText(windows);
+
   // One pane that is both active and the toolbar target, plus records of frames, selections and
   // confirmations.
   const pane = { id: 'one', symbol: 'EURUSD', timeframe: 'M1' };
@@ -146,6 +163,7 @@ test('already-active toolbar ownership confirms immediately without selecting or
   let selections = 0;
   const confirmations: unknown[] = [];
   const context = { symbol: 'EURUSD', timeframe: 'M1' };
+
   // Fake values for everything the function uses.
   const scope = {
     stateRef: { current: state }, currentContextRef: { current: context },
@@ -160,6 +178,7 @@ test('already-active toolbar ownership confirms immediately without selecting or
       confirmed(pane, context);
     },
   };
+
   // Run it: one confirmation in the same call, no selection, no frame.
   evaluate(code, scope)((confirmed: unknown) => confirmations.push(confirmed));
   assert.equal(confirmations.length, 1, 'the current chart must open its options in this call');
@@ -172,6 +191,7 @@ test('already-active toolbar ownership confirms immediately without selecting or
 test('a different pane or context still waits for its committed selection before showing options', () => {
   const initializer = variable(windows, 'runOnToolbarTarget');
   assert.ok(initializer && ts.isCallExpression(initializer));
+
   // Test both cases: another pane, and the same pane with another symbol.
   for (const change of ['pane', 'context']) {
     const target = { id: change === 'pane' ? 'two' : 'one', symbol: 'EURUSD', timeframe: 'M1' };
@@ -180,6 +200,7 @@ test('a different pane or context still waits for its committed selection before
     const frames: Array<() => void> = [];
     const confirmations: any[] = [];
     let selection: ((pane: typeof target, context: typeof contextRef.current) => void) | undefined;
+
     // Fake values; the selection request stores its callback so the test can finish it later.
     const scope = {
       stateRef, currentContextRef: contextRef, pendingTransitionRef: { current: null },
@@ -189,15 +210,18 @@ test('a different pane or context still waits for its committed selection before
       requestAnimationFrame: (frame: () => void) => frames.push(frame),
       requestPaneSelection: (_pane: unknown, confirmed: NonNullable<typeof selection>) => { selection = confirmed; },
     };
+
     // Run it: nothing is confirmed yet, and the real selection path was used.
     evaluate(initializer.arguments[0].getText(windows), scope)((value: unknown) => confirmations.push(value));
     assert.equal(confirmations.length, 0, change);
     assert.ok(selection, `${change}: the real context-selection path must remain in use`);
+
     // Finish the selection: the target is now active with its symbol. Still nothing is confirmed.
     stateRef.current = { ...stateRef.current, activePaneId: target.id };
     contextRef.current = { symbol: target.symbol, timeframe: target.timeframe };
     selection(target, contextRef.current);
     assert.equal(confirmations.length, 0, 'pane-local restoration still runs before the toolbar callback');
+
     // After the frame runs, one confirmation for the right pane and symbol.
     frames.splice(0).forEach((frame) => frame());
     assert.equal(confirmations.length, 1);

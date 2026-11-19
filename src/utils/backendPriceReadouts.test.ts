@@ -36,6 +36,7 @@ test('live readouts follow integer-digit rules regardless of symbol, broker suff
     { symbol: 'WHOLE', digits: 0, bid: 123, ask: 124, text: ['123.00', '124.00'] },
     { symbol: 'FINE', digits: 12, bid: 1.234567891234, ask: 1.234567891235, text: ['1.2346', '1.2346'] },
   ];
+
   for (const payload of cases) {
     const normalized = normalizeQuoteTickPayload(payload, 1700000000000);
     assert.equal(normalized.ok, true);
@@ -46,6 +47,7 @@ test('live readouts follow integer-digit rules regardless of symbol, broker suff
       const expected = payload.text[side === 'bid' ? 0 : 1];
       assert.equal(formatBackendPrice(snapshot[side]), expected);
       assert.equal(snapshot[side], payload[side]);
+
       // Ensure Chart trade button leading+trailing price split recombines to the exact formatted readout string.
       const parts = splitFormattedChartTradePrice(formatBackendPrice(snapshot[side]));
       assert.equal(parts.leading + parts.trailing, expected);
@@ -72,6 +74,7 @@ test('BTCUSD OHLC readouts round the screenshot values while candle data stays e
     time: 1791528300, open: 82512.79, high: 82554.83,
     low: 82469.79, close: 82535.65000000001,
   };
+
   const normalized = normalizeHistoryCandle(raw);
   assert.ok(normalized);
   const [candle] = convertCandlesForChart([normalized]);

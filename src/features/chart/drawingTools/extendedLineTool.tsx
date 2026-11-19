@@ -21,10 +21,13 @@ import type { SelectableDrawingToolDefinition } from './types';
 export const extendedLineDrawingTool: SelectableDrawingToolDefinition = {
   // Name shown in the Drawing Tools list.
   actionLabel: 'Extended Line',
+
   // Draws the tool icon in the color the list asks for (for example blue when the tool is active).
   renderIcon: (color) => <TvExtendedLine color={color} />,
+
   // Name the chart script gives drawings of this tool. Kept equal to the name in the runtime file.
   runtimeLabel: 'Extended Line',
+
   // Tool id sent to the chart script when the user picks this tool. It must match the id that the
   // runtime file registers.
   tool: 'extendedLine',

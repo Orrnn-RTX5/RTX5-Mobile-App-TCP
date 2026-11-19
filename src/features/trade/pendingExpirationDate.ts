@@ -15,6 +15,7 @@ export function pendingExpiryWithLocalDate(current: Date, text: string): Date | 
   const next = new Date(current);
   next.setFullYear(year, month - 1, day);
   next.setSeconds(0, 0);
+
   return Number.isFinite(next.getTime()) && next.getFullYear() === year && next.getMonth() === month - 1 && next.getDate() === day ? next : null;
 }
 
@@ -25,5 +26,6 @@ export function pendingExpiryWithLocalTime(current: Date, text: string): Date | 
   if (hours > 23 || minutes > 59) return null;
   const next = new Date(current);
   next.setHours(hours, minutes, 0, 0);
+
   return Number.isFinite(next.getTime()) && next.getHours() === hours && next.getMinutes() === minutes ? next : null;
 }

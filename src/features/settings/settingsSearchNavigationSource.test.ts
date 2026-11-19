@@ -58,6 +58,7 @@ test('settings account card only shows connected status when an authenticated lo
   const accountCardEnd = source.indexOf('<View style={styles.metricsRow}', accountCardStart);
   const accountCard = source.slice(accountCardStart, accountCardEnd);
   assert.notEqual(accountCardStart, -1);
+
   // The green "connected" pill was removed from the card design; connection is
   // communicated by the card rendering only for authenticated sessions.
   assert.match(accountCard, /\{displayEmail\}/);
@@ -77,6 +78,7 @@ test('Report a Bug and New Account open in the press turn like the hosted rows',
     source,
     /const handleReportBug = useCallback\(\(\) => \{\s*primeBugReportContext\('\/settings'\);[\s\S]*?showAboutDetailDestination\('contact-developer'\);\s*\}, \[\]\)/,
   );
+
   assert.doesNotMatch(source, /router\.push\('\/settings\/contact-developer'\)/);
   assert.match(source, /if \(item\.action === 'report-bug'\) \{\s*handleReportBug\(\);\s*return;/);
   assert.match(source, /title=\{t\('Report a Bug'\)\}[\s\S]*onPress=\{handleReportBug\}/);
@@ -100,6 +102,7 @@ test('New Account follows the demo broker sign-up flag in the row and in search'
     source,
     /resolveOrrnnDemoBrokerAuthRoute\(ORRNN_DEMO_BROKER_ID, signUpBrokerServers \?\? \[\]\)\.serverUrl/,
   );
+
   assert.match(source, /const showNewAccountEntry = useBrokerSignUpGate\(demoSignUpServerUrl\)\.demo/);
   assert.match(source, /\.filter\(\(item\) => showNewAccountEntry \|\| item\.routePath !== '\/register-entry'\)/);
   assert.match(

@@ -31,6 +31,7 @@ test('keeps retrying at the slow steady interval after the fast ramp (never stra
     delayMs: HISTORY_RETRY_STEADY_INTERVAL_MS,
     nextAttempt: rampLength + 1,
   });
+
   const muchLater = computeHistoryRetryPlan({ historyCandles: [], historyRetryAttempt: 50 }, false);
   assert.deepEqual(muchLater, {
     shouldRetry: true,

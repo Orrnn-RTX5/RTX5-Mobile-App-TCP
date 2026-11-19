@@ -62,10 +62,13 @@ export type ApplyTickOptions = NormalizeLiveTickOptions & {
 export type ApplyTickResult = {
   /** The resulting public candle, if successfully applied. */
   candle: Candle | null;
+
   /** True if the candle map was updated (new candle or changed OHLCV). */
   changed: boolean;
+
   /** True if the tick was rejected. */
   ignored: boolean;
+
   /** Reason for rejection if ignored is true. */
   reason?: string;
 };
@@ -92,6 +95,7 @@ const pickPrice = (record: Record<string, unknown>): { price: number; field: Liv
       return { price, field: key };
     }
   }
+
   return null;
 };
 
@@ -106,6 +110,7 @@ const getCurrentTail = (candleMap: Map<number, MutableCandle>): number | null =>
       tail = time;
     }
   }
+
   return tail;
 };
 
@@ -119,6 +124,7 @@ const expectedSymbolMatches = (tickSymbol: string | undefined, expectedSymbol: s
   if (!expectedSymbol || !tickSymbol) {
     return true;
   }
+
   return normalizeSymbol(tickSymbol) === normalizeSymbol(expectedSymbol);
 };
 
@@ -133,6 +139,7 @@ const expectedTimeframeMatches = (
   if (!expectedTimeframe || !tickTimeframe) {
     return true;
   }
+
   return tickTimeframe === normalizeTimeframeStrict(expectedTimeframe);
 };
 
@@ -220,6 +227,7 @@ export const aggregateTickToCandleMap = (
   if (!expectedSymbolMatches(tick.symbol, options.expectedSymbol)) {
     return { candle: null, changed: false, ignored: true, reason: 'symbol_mismatch' };
   }
+
   if (!expectedTimeframeMatches(tick.timeframe, options.expectedTimeframe)) {
     return { candle: null, changed: false, ignored: true, reason: 'timeframe_mismatch' };
   }
@@ -286,6 +294,7 @@ export const aggregateTickToCandleMap = (
   const publicCandle = toPublicCandle(next);
   const changed = !existing || !areCandleValuesEqual(toPublicCandle(existing), publicCandle);
   candleMap.set(tick.bucketTime, next);
+
   return { candle: publicCandle, changed, ignored: false };
 };
 

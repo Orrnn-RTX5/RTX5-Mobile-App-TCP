@@ -39,6 +39,7 @@ export function useOrderExecutionTicks({
       bid,
       ask,
     };
+
     const tickKey = `${nextTick.time}:${nextTick.bid}:${nextTick.ask}`;
     if (tickKey !== lastRealTickKeyRef.current) {
       lastRealTickKeyRef.current = tickKey;

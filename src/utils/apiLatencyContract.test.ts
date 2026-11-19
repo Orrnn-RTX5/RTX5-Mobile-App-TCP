@@ -19,6 +19,7 @@ import test from 'node:test';
 
 // Reads a repository source file as UTF-8 text.
 const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
+
 // Strips block and line comments from source text before scanning for raw `fetch(` calls.
 const stripComments = (source: string) =>
   source
@@ -51,6 +52,7 @@ test('REST API calls are routed through the backend latency recorder', () => {
     ...walkSourceFiles('src/api'),
     ...walkSourceFiles('src/domain/candles/api'),
   ];
+
   const rawFetchPattern = /(^|[^\w.])fetch\s*\(/;
 
   for (const file of files) {
@@ -85,6 +87,7 @@ test('trade and registration paths record backend response latency', () => {
   assert.match(apiLatencySource, /signal: controller\.signal/);
   assert.match(apiLatencySource, /Promise\.race\(\[fetchPromise, timedRequest\.timeoutPromise\]\)/);
   assert.match(apiLatencySource, /Request timed out after \$\{timeoutMs\}ms/);
+
   // Verify auth, demo, brokerApi, and candle history telemetry labels.
   assert.match(authSource, /label: 'auth\.login'/);
   assert.match(authSource, /label: 'auth\.register'/);
@@ -98,6 +101,7 @@ test('trade and registration paths record backend response latency', () => {
   assert.match(candlesSource, /commitApiJson\(result, cacheNamespace,/);
   assert.doesNotMatch(candlesSource, /label: 'candles\.publicHistory'/);
   assert.match(brokerSource, /const BROKER_SERVERS_TIMEOUT_MS = 10000/);
+
   // Matches the Settings/Accounts gate (SELECTED_BROKER_HEALTH_TIMEOUT_MS).
   // The first probe after logout pays a cold DNS + TCP + TLS handshake before
   // the backend responds; a tighter budget false-fired "broker unavailable"
@@ -108,10 +112,12 @@ test('trade and registration paths record backend response latency', () => {
     brokerSource,
     /const isHealthProbeTimeout = \(error: unknown\): boolean =>[\s\S]*error\.name === 'AbortError'/,
   );
+
   assert.match(
     brokerSource,
     /if \(!isHealthProbeTimeout\(firstError\)\) \{[\s\S]*?throw new BrokerConfigError\(0, 'Selected broker is unavailable'\);[\s\S]*?\}[\s\S]*?response = await requestBrokerHealthUrl\(healthUrl\);/,
   );
+
   assert.match(brokerSource, /const controller = new AbortController\(\)/);
   assert.match(brokerSource, /timedFetch\(`\$\{baseUrl\}\/broker\/servers`/);
   assert.match(brokerSource, /fetchBrokerDirectoryFromBase\(PUBLIC_BROKER_DIRECTORY_BASE_URL\)/);
@@ -120,9 +126,11 @@ test('trade and registration paths record backend response latency', () => {
     brokerSource,
     /label: 'broker\.servers'[\s\S]*timeoutMs: BROKER_SERVERS_TIMEOUT_MS/,
   );
+
   assert.match(brokerSource, /label: 'broker\.health'/);
   assert.match(brokerSource, /Broker list request timed out\. Please check your connection and try again\./);
   assert.match(brokerSource, /clearTimeout\(timeout\)/);
+
   // Verify health endpoint and market order placement latency recording.
   assert.match(healthSource, /const capture = captureActiveBrokerSession\(\)/);
   assert.match(healthSource, /const statusUrl = capture\.session\.feedStatusUrl/);
@@ -150,6 +158,7 @@ test('expired broker sessions fail fast and do not keep stale secure tokens aliv
   assert.match(brokerApiSource, /const namespace = capture\.session\.cacheNamespace/);
   assert.match(brokerApiSource, /const existing = this\.refreshPromises\.get\(namespace\)/);
   assert.match(brokerApiSource, /if \(isAuthFailureStatus\(response\.status\)\) \{[\s\S]*await this\.invalidateAuthSession\(identity\)/);
+
   // Contract v3: broker_id is compared ignoring case, account_login as number or string.
   assert.match(brokerApiSource, /const identityMismatch = resolveRefreshIdentityMismatch\(normalized, session\);[\s\S]*await this\.invalidateAuthSession\(identity\)/);
   assert.match(brokerApiSource, /private async invalidateAuthSession\(identity: ActiveBrokerSessionIdentity\)/);

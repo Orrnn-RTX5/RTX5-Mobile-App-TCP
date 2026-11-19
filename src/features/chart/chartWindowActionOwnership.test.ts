@@ -27,6 +27,7 @@ test('explicit pane confirmations own SL/TP and drawing commands', () => {
     toolbarTargetPaneId: 'chart-window-2',
     targetPaneIds: ['chart-window-2'],
   }), 'chart-window-2');
+
   assert.equal(shouldReleaseChartWindowOwnedAction('chart-window-2', 'chart-window-2'), false);
   assert.equal(shouldReleaseChartWindowOwnedAction('chart-window-2', 'chart-window-1'), true);
 });
@@ -38,6 +39,7 @@ test('untouched split commands remain shared across both panes', () => {
     toolbarTargetPaneId: null,
     targetPaneIds: ['chart-window-1', 'chart-window-2'],
   }), null);
+
   assert.equal(shouldReleaseChartWindowOwnedAction(null, 'chart-window-1'), false);
   assert.equal(shouldReleaseChartWindowOwnedAction(null, 'chart-window-2'), false);
 });

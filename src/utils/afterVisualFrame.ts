@@ -28,6 +28,7 @@ export function scheduleAfterVisualFrames(action: () => void, frameCount = 2, fa
   let frame: number | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let fallback: ReturnType<typeof setTimeout> | undefined;
+
   // Cancels any pending animation frame, post-frame macrotask timer, and fallback timeout.
   const cancel = () => {
     finished = true;
@@ -35,12 +36,14 @@ export function scheduleAfterVisualFrames(action: () => void, frameCount = 2, fa
     if (timer !== undefined) clearTimeout(timer);
     if (fallback !== undefined) clearTimeout(fallback);
   };
+
   // Executes `action()` once and cleans up all timers/frame handles.
   const run = () => {
     if (finished) return;
     cancel();
     action();
   };
+
   // When `requestAnimationFrame` is available, count down `frameCount` frames and then yield one macrotask past paint.
   if (typeof globalThis.requestAnimationFrame === 'function') {
     fallback = setTimeout(run, fallbackMs);
@@ -53,10 +56,12 @@ export function scheduleAfterVisualFrames(action: () => void, frameCount = 2, fa
         else timer = setTimeout(run, 0);
       });
     };
+
     requestNextFrame();
   } else {
     // Fallback for environments without `requestAnimationFrame` (e.g., headless tests).
     timer = setTimeout(run, 0);
   }
+
   return cancel;
 }

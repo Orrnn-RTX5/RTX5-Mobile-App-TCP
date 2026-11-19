@@ -11,6 +11,7 @@ const readSource = (relativePath: string) =>
 
 const collectFiles = (dir: string): string[] => {
   const absoluteDir = resolve(root, dir);
+
   return readdirSync(absoluteDir).flatMap((entry) => {
     const absolutePath = join(absoluteDir, entry);
     const stats = statSync(absolutePath);
@@ -46,6 +47,7 @@ test('shared ActionSheet surfaces use the instant host contract', () => {
   // Login also keeps broker selection inside its retained form.
   // Pending Orders shares the Trade host with Positions rather than mounting another sheet.
   assert.equal(actionSheetMounts.length, 22);
+
   // Chart position controls contribute the details and grouped-position sheets,
   // and TradeScreen contributes the Bulk Operations sheet.
   assert.equal(scopedActionSheetCalls.length, 17);
@@ -101,6 +103,7 @@ test('opening the next sheet restores a shared host hidden by an MT5 close', () 
     'const applyRetainedVisualSnapshot',
     visibilityEffectStart,
   );
+
   const visibilityEffectSource = actionSheetSource.slice(
     visibilityEffectStart,
     visibilityEffectEnd,
@@ -110,6 +113,7 @@ test('opening the next sheet restores a shared host hidden by an MT5 close', () 
     actionSheetSource,
     /const activeUsesTransparentMt5Host =[\s\S]*activePresentation === 'mt5Plain' \|\| activePresentation === 'mt5TimeframeGrid'/,
   );
+
   assert.match(
     visibilityEffectSource,
     /if \(visible\) \{[\s\S]*if \(hostHiddenImperativelyRef\.current\) \{[\s\S]*overlayLayerRef\.current\?\.setNativeProps\(\{[\s\S]*style: \{ opacity: 1 \}[\s\S]*hostHiddenImperativelyRef\.current = false/,
@@ -124,6 +128,7 @@ test('an open MT5 sheet runs its entry animation only once per visibility transi
     actionSheetSource,
     /if \(visible\) \{[\s\S]*entryAnimationStartedForOpenRef\.current = false;[\s\S]*openedAtRef\.current = Date\.now\(\)/,
   );
+
   assert.match(
     actionSheetSource,
     /retainedAdoptionVisualKeyRef\.current = null;[\s\S]*entryAnimationStartedForOpenRef\.current = true;[\s\S]*if \(entryAnimationStartedForOpenRef\.current\) \{[\s\S]*return;[\s\S]*entryAnimationStartedForOpenRef\.current = true;[\s\S]*runEntryAnimation\(activeEntryMotion\)/,
@@ -139,16 +144,19 @@ test('the Quotes symbol sheet stays outside the shared ActionSheet host', () => 
     quotesSource,
     /const openQuotesSymbolSheet = useCallback[\s\S]*runImmediateAction\(actionName, \(\) => \{[\s\S]*presentQuotesSymbolActionSheet\(config\)/,
   );
+
   assert.match(quotesSource, /openQuotesSymbolSheet\(\s*config,\s*'quotes\.symbolSheet\.tap\.open'/);
   assert.match(quotesSource, /openQuotesSymbolSheet\(\s*config,\s*'quotes\.symbolSheet\.longPress\.open'/);
   assert.doesNotMatch(
     quotesSource,
     /showQuotesActionSheet|preloadQuotesActionSheet|showScopedActionSheet|preloadScopedActionSheet|ensureQuoteSheetConfigMounted|scheduleQuoteSheetConfigPaint/,
   );
+
   assert.doesNotMatch(
     quotesSheetSource,
     /from ['"][^'"]*ui\/components\/ActionSheet(?:\/index)?['"]|from ['"][^'"]*state\/uiState['"]|<ActionSheet\b/,
   );
+
   assert.match(quotesSheetSource, /export const QuotesSymbolActionSheetHost = memo/);
   assert.match(
     tabsLayoutSource,
@@ -173,6 +181,7 @@ test('high-traffic shared action sheets open through immediate action wrappers',
   assert.match(accountsSource, /runImmediateAction\('accounts\.optionsSheet\.open'[\s\S]*showAccountsActionSheet\(accountsOptionsSheetConfig\)/);
   assert.match(brokerDetailSource, /runImmediateAction\('brokerDetail\.serverSheet\.open'[\s\S]*showBrokerDetailActionSheet\(\{/);
   assert.match(chartSource, /runImmediateAction\('chart\.symbolPicker\.open'[\s\S]*showChartSymbolPickerSheet\(/);
+
   // Timeframe uses a retained centered overlay (not the shared bottom ActionSheet).
   assert.match(chartSource, /runImmediateAction\('chart\.timeframePicker\.open'[\s\S]*showChartTimeframePicker\(\)/);
   assert.match(chartSource, /runImmediateAction\('chart\.drawingTools\.open'[\s\S]*showChartActionSheet\(drawingToolsActionSheetConfig\)/);

@@ -85,6 +85,7 @@ type QuotesSymbolActionSheetSnapshot = Readonly<{
 const QUOTES_SHEET_OPEN_BACKDROP_MS = 170;
 const QUOTES_SHEET_OPEN_SURFACE_MS = 195;
 const QUOTES_SHEET_CLOSE_MS = 150;
+
 // Sizes used to work out the sheet's height: the title, each option row, and the space under them.
 const QUOTES_SHEET_TITLE_HEIGHT = 64;
 const QUOTES_SHEET_ROW_HEIGHT = 47;
@@ -92,6 +93,7 @@ const QUOTES_SHEET_ACTIONS_BOTTOM_PADDING = 8;
 
 // The tiny store: who is listening, and the current state (closed at start).
 const listeners = new Set<() => void>();
+
 let snapshot: QuotesSymbolActionSheetSnapshot = Object.freeze({
   config: null,
   revision: 0,
@@ -117,17 +119,21 @@ const getSnapshot = () => snapshot;
 // tells the screen through the sheet's close function. Returns true when it closed.
 const commitHidden = (revision: number) => {
   const current = snapshot;
+
   // Already closed, or a newer sheet has opened since: do nothing.
   if (!current.visible || current.revision !== revision) {
     return false;
   }
+
   publishSnapshot({
     config: null,
     revision: current.revision + 1,
     visible: false,
   });
+
   // Tell the screen that the sheet is closed.
   current.config?.onClose?.();
+
   return true;
 };
 
@@ -145,6 +151,7 @@ export function hideQuotesSymbolActionSheet() {
   if (!snapshot.visible) {
     return false;
   }
+
   return commitHidden(snapshot.revision);
 }
 
@@ -165,10 +172,12 @@ const writeHiddenValuesOnUI = (
     entryY: number,
   ) => {
     'worklet';
+
     // Stop any running animation first.
     cancelAnimation(host);
     cancelAnimation(backdrop);
     cancelAnimation(sheet);
+
     // Hidden values: no host, no backdrop, sheet below the screen.
     host.value = 0;
     backdrop.value = 0;
@@ -192,25 +201,30 @@ const startOpenAnimationOnUI = (
     motionReduced: boolean,
   ) => {
     'worklet';
+
     // Stop any running animation and show the host at once.
     cancelAnimation(host);
     cancelAnimation(backdrop);
     cancelAnimation(sheet);
     host.value = 1;
+
     // The user asked the phone for less motion: show the backdrop and the sheet at once.
     if (motionReduced) {
       backdrop.value = 1;
       sheet.value = 0;
       return;
     }
+
     // Start from hidden...
     backdrop.value = 0;
     sheet.value = entryY;
+
     // ...fade the backdrop in...
     backdrop.value = withTiming(1, {
       duration: QUOTES_SHEET_OPEN_BACKDROP_MS,
       easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
     });
+
     // ...and slide the sheet up into place.
     sheet.value = withTiming(0, {
       duration: QUOTES_SHEET_OPEN_SURFACE_MS,
@@ -236,22 +250,27 @@ const startCloseAnimationOnUI = (
     motionReduced: boolean,
   ) => {
     'worklet';
+
     // Stop any running animation.
     cancelAnimation(host);
     cancelAnimation(backdrop);
     cancelAnimation(sheet);
+
     // Less motion wanted: hide everything at once.
     if (motionReduced) {
       host.value = 0;
       backdrop.value = 0;
       sheet.value = entryY;
+
       return;
     }
+
     // Fade the backdrop out and slide the sheet down, both in 150 ms.
     backdrop.value = withTiming(0, {
       duration: QUOTES_SHEET_CLOSE_MS,
       easing: ReanimatedEasing.in(ReanimatedEasing.quad),
     });
+
     sheet.value = withTiming(entryY, {
       duration: QUOTES_SHEET_CLOSE_MS,
       easing: ReanimatedEasing.in(ReanimatedEasing.quad),
@@ -270,6 +289,7 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
   // store that lives outside React.
   const current = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   const config = current.config;
+
   // Theme: while the sheet is open, the current theme; while closed, a copy that changes 140 ms
   // later, so a theme switch elsewhere does not make the hidden sheet work right away.
   const deferredThemeMode = useDeferredThemeMode(140);
@@ -279,27 +299,35 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
       [current.visible, deferredThemeMode],
     ),
   );
+
   // Theme colors.
   const isDark = themeMode === 'dark';
   const T = isDark ? GDark : GLight;
+
   // Space taken by the phone's home bar, and the screen height.
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
+
   // The shared sheet look, built for the current theme. useMemo = remembers a calculated value and
   // only recalculates when the listed inputs change.
   const styles = useMemo(() => makeActionSheetStyles(T, isDark), [T, isDark]);
+
   // The phone's "reduce motion" setting.
   const [reduceMotion, setReduceMotion] = useState(false);
+
   // The timer that finishes a close after its animation. useRef = a box that keeps a value between
   // redraws without causing a redraw.
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   // True once the hidden position was written, so it is not written again on every redraw.
   const hasWrittenHiddenRef = useRef(false);
+
   // Animation values that the UI thread can read and change: how visible the host is, how visible
   // the backdrop is, and how far down the sheet is (it starts a full screen below).
   const hostOpacity = useSharedValue(0);
   const backdropOpacity = useSharedValue(0);
   const sheetTranslateY = useSharedValue(windowHeight);
+
   // How far below its place the sheet starts: its own height (title, rows, bottom space and home
   // bar), but never more than 72% of the screen.
   const actionCount = config?.actions.length ?? 0;
@@ -325,17 +353,20 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
   useEffect(() => {
     // False after the host is removed, so a late answer is ignored.
     let mounted = true;
+
     // Ask once for the current setting.
     void AccessibilityInfo.isReduceMotionEnabled().then((enabled) => {
       if (mounted) {
         setReduceMotion(enabled);
       }
     });
+
     // Then listen for changes; the cleanup stops listening.
     const subscription = AccessibilityInfo.addEventListener(
       'reduceMotionChanged',
       setReduceMotion,
     );
+
     return () => {
       mounted = false;
       subscription.remove();
@@ -347,6 +378,7 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
   useLayoutEffect(() => {
     // A new state wins over a close that is still waiting.
     clearCloseTimer();
+
     // Closed: write the hidden position, only once.
     if (!current.visible || !config) {
       if (!hasWrittenHiddenRef.current) {
@@ -358,8 +390,10 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
           entryTranslateY,
         );
       }
+
       return;
     }
+
     // Open (or a new sheet): play the opening animation.
     hasWrittenHiddenRef.current = false;
     startOpenAnimationOnUI(
@@ -369,6 +403,7 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
       entryTranslateY,
       reduceMotion,
     );
+
   // It runs again for every new revision, so a new sheet always animates in.
   }, [
     backdropOpacity,
@@ -391,6 +426,7 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
     if (!current.visible) {
       return;
     }
+
     // Remember which sheet is closing, then start the animation.
     const revision = current.revision;
     clearCloseTimer();
@@ -401,16 +437,19 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
       entryTranslateY,
       reduceMotion,
     );
+
     // No animation: mark it closed now.
     if (reduceMotion) {
       commitHidden(revision);
       return;
     }
+
     // Mark it closed when the 150 ms animation has finished.
     closeTimerRef.current = setTimeout(() => {
       closeTimerRef.current = null;
       commitHidden(revision);
     }, QUOTES_SHEET_CLOSE_MS);
+
   // The values the close function uses.
   }, [
     backdropOpacity,
@@ -430,9 +469,11 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
       if (!getSnapshot().visible) {
         return false;
       }
+
       finishAnimatedClose();
       return true;
     });
+
     return () => subscription.remove();
   }, [finishAnimatedClose]);
 
@@ -452,10 +493,12 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
     if (action.disabled || action.selected || !current.visible) {
       return;
     }
+
     // Hide the sheet at once, so the next screen is not covered by a sliding sheet.
     const revision = current.revision;
     clearCloseTimer();
     hideImmediately();
+
     // Run the option. Even if it fails, the sheet is marked closed afterwards.
     try {
       action.onPress?.();
@@ -469,9 +512,11 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
   const hostStyle = useAnimatedStyle(() => ({
     opacity: hostOpacity.value,
   }));
+
   const backdropStyle = useAnimatedStyle(() => ({
     opacity: backdropOpacity.value,
   }));
+
   const sheetStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: sheetTranslateY.value }],
   }));
@@ -526,11 +571,13 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
                   {config.title}
                 </Text>
               </View>
+
               {/* The option rows. */}
               <View style={styles.actionsContentMt5Plain}>
                 {config.actions.map((action, index) => {
                   // A selected option (the current view mode) is shown as turned off.
                   const disabled = action.disabled === true || action.selected === true;
+
                   return (
                     // One option button. It reacts on touch-down when the option asks for it and
                     // is not turned off. The timing label lets the app measure how fast the tap is
@@ -543,6 +590,7 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
                       disabled={disabled}
                       latencyLabel={`quotes.symbolSheet.${action.label}`}
                       onPress={() => runAction(action)}
+
                       // Pressed and turned-off looks.
                       style={({ pressed }) => [
                         styles.action,
@@ -587,18 +635,21 @@ const localStyles = StyleSheet.create({
   animatedHost: {
     ...StyleSheet.absoluteFillObject,
   },
+
   hiddenHost: {
     // React owns this non-animated visibility barrier. Even if an interrupted
     // UI-thread animation restores stale child opacity after logical close,
     // no backdrop or sheet pixel can escape this transparent parent.
     opacity: 0,
   },
+
   // The host covers the whole screen and sits above everything else.
   host: {
     ...StyleSheet.absoluteFillObject,
     elevation: 10000,
     zIndex: 10000,
   },
+
   // The sheet is pinned to the bottom edge, full width.
   sheetPosition: {
     bottom: 0,

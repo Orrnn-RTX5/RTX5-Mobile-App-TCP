@@ -43,15 +43,18 @@ export const BrokersLaunchShell = memo(function BrokersLaunchShell({
     () => makeStyles(T, isDark, insets.top),
     [T, insets.top, isDark],
   );
+
   const previewRows = useMemo(() => {
     const liveRows = sortBrokerDirectoryRows(
       buildBrokerDirectoryRows(brokerDirectory?.entries),
     );
+
     // A launch shell may render only directory-validated identities. Showing
     // invented broker rows while discovery is loading would be a UI fallback
     // that users could mistake for a live universal directory.
     return liveRows.slice(0, 8);
   }, [brokerDirectory?.entries]);
+
   const isIdentityOnlyDirectory = brokerDirectory?.mode === 'identity_only';
 
   return (
@@ -95,6 +98,7 @@ export const BrokersLaunchShell = memo(function BrokersLaunchShell({
           const logoUri = row.selectable
             ? row.logoUrl || buildBrokerDomainLogoUrl(row.domain)
             : '';
+
           const rowContent = (
             <>
               <View style={styles.avatar}>
@@ -177,10 +181,13 @@ function makeStyles(T: ThemeColors, isDark: boolean, safeTop: number) {
     if (cached) {
       return cached;
     }
+
     const created = buildBrokersLaunchStyles(T, isDark, safeTop);
     BROKERS_LAUNCH_STYLES_CACHE.set(key, created);
+
     return created;
   }
+
   return buildBrokersLaunchStyles(T, isDark, safeTop);
 }
 
@@ -195,6 +202,7 @@ function buildBrokersLaunchStyles(T: ThemeColors, isDark: boolean, safeTop: numb
       flex: 1,
       backgroundColor: T.bg,
     },
+
     header: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -205,18 +213,21 @@ function buildBrokersLaunchStyles(T: ThemeColors, isDark: boolean, safeTop: numb
       gap: 8,
       backgroundColor: T.bg,
     },
+
     iconButton: {
       width: 40,
       height: 40,
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     headerTitle: {
       flex: 1,
       color: T.text,
       fontSize: 20,
       fontWeight: '500',
     },
+
     searchRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -231,6 +242,7 @@ function buildBrokersLaunchStyles(T: ThemeColors, isDark: boolean, safeTop: numb
       borderWidth: 1,
       borderColor: cardBorder,
     },
+
     searchPlaceholder: {
       flex: 1,
       color: T.textMuted,
@@ -238,6 +250,7 @@ function buildBrokersLaunchStyles(T: ThemeColors, isDark: boolean, safeTop: numb
       paddingVertical: 6,
       backgroundColor: 'transparent',
     },
+
     contractWarning: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -251,6 +264,7 @@ function buildBrokersLaunchStyles(T: ThemeColors, isDark: boolean, safeTop: numb
       borderColor: isDark ? 'rgba(245,158,11,0.38)' : 'rgba(217,119,6,0.30)',
       backgroundColor: isDark ? 'rgba(245,158,11,0.10)' : 'rgba(245,158,11,0.08)',
     },
+
     contractWarningText: {
       flex: 1,
       color: T.textMuted,
@@ -258,6 +272,7 @@ function buildBrokersLaunchStyles(T: ThemeColors, isDark: boolean, safeTop: numb
       fontWeight: '600',
       lineHeight: 17,
     },
+
     list: {
       flex: 1,
       paddingHorizontal: 12,
@@ -266,6 +281,7 @@ function buildBrokersLaunchStyles(T: ThemeColors, isDark: boolean, safeTop: numb
       overflow: 'hidden',
       backgroundColor: T.bg,
     },
+
     brokerRow: {
       minHeight: 76,
       flexDirection: 'row',
@@ -282,11 +298,13 @@ function buildBrokersLaunchStyles(T: ThemeColors, isDark: boolean, safeTop: numb
       shadowRadius: isDark ? 16 : 8,
       elevation: isDark ? 4 : 1,
     },
+
     brokerRowDisabled: {
       borderColor: isDark ? 'rgba(245,158,11,0.30)' : 'rgba(217,119,6,0.22)',
       shadowOpacity: 0,
       elevation: 0,
     },
+
     avatar: {
       width: 46,
       height: 46,
@@ -296,24 +314,29 @@ function buildBrokersLaunchStyles(T: ThemeColors, isDark: boolean, safeTop: numb
       justifyContent: 'center',
       overflow: 'hidden',
     },
+
     avatarImage: {
       width: 36,
       height: 36,
     },
+
     avatarFallbackText: {
       color: T.text,
       fontSize: 13,
       fontWeight: '700',
     },
+
     brokerCopy: {
       flex: 1,
       minWidth: 0,
     },
+
     brokerName: {
       color: T.text,
       fontSize: 17,
       fontWeight: '600',
     },
+
     brokerIdPill: {
       alignSelf: 'flex-start',
       maxWidth: '100%',
@@ -324,11 +347,13 @@ function buildBrokersLaunchStyles(T: ThemeColors, isDark: boolean, safeTop: numb
       justifyContent: 'center',
       backgroundColor: isDark ? 'rgba(37,99,235,0.16)' : 'rgba(37,99,235,0.10)',
     },
+
     brokerIdText: {
       color: '#0A84FF',
       fontSize: 12,
       fontWeight: '700',
     },
+
     pendingConfigurationText: {
       marginTop: 6,
       color: '#F59E0B',
@@ -336,12 +361,14 @@ function buildBrokersLaunchStyles(T: ThemeColors, isDark: boolean, safeTop: numb
       fontWeight: '700',
       lineHeight: 15,
     },
+
     chevronSpace: {
       width: 36,
       height: 36,
       alignItems: 'center',
       justifyContent: 'center',
     },
+
     footer: {
       minHeight: 56,
       flexDirection: 'row',
@@ -352,6 +379,7 @@ function buildBrokersLaunchStyles(T: ThemeColors, isDark: boolean, safeTop: numb
       borderTopColor: dividerColor,
       backgroundColor: surface,
     },
+
     footerText: {
       color: T.text,
       fontSize: 14,

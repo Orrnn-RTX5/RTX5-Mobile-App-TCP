@@ -24,16 +24,19 @@
 
 // Strict assertion helpers from Node.js.
 import assert from 'node:assert/strict';
+
 // Node's built-in test runner.
 import test from 'node:test';
 
 // Import quote staleness window constant (`15_000` ms).
 import { MARKET_QUOTE_STALE_AFTER_MS } from './quotePolicy';
+
 // Import quote integrity functions under test.
 import {
   recordBlockedPriceAction,
   resolveQuoteActionAvailability,
 } from './quoteIntegrity';
+
 // Import telemetry helpers to inspect `trade_blocked` events.
 import {
   getMarketDataTelemetrySnapshot,
@@ -57,6 +60,7 @@ test('allows a fresh websocket quote while respecting an explicit non-tradable f
     }, NOW),
     { allowed: true, bid: 1.1, ask: 1.1002 },
   );
+
   // Broker ticks often omit or falsely set tradable — do not block live one-click.
   // Explicit `tradable: false` blocks with `reason: 'not_tradable'`.
   assert.deepEqual(
@@ -70,6 +74,7 @@ test('allows a fresh websocket quote while respecting an explicit non-tradable f
     }, NOW),
     { allowed: false, reason: 'not_tradable' },
   );
+
   // Omitted `tradable` (`undefined`) is allowed when prices and timestamps are valid.
   assert.deepEqual(
     resolveQuoteActionAvailability({
@@ -100,6 +105,7 @@ test('stale, degraded and non-tradable flags fail closed despite recent receipt'
     transport: 'websocket' as const,
     tradable: true,
   };
+
   // Broker stale/degraded flags alone must not block a fresh live WS tick
   // (Modify Position was showing "live quote is stale" with live bid/ask).
   assert.equal(resolveQuoteActionAvailability({ ...quote, stale: true }, NOW).allowed, false);
@@ -115,6 +121,7 @@ test('stale, degraded and non-tradable flags fail closed despite recent receipt'
     }, NOW).allowed,
     false,
   );
+
   // Stale receipt with no usable source clock fails closed.
   assert.equal(
     resolveQuoteActionAvailability({
@@ -124,6 +131,7 @@ test('stale, degraded and non-tradable flags fail closed despite recent receipt'
     }, NOW).allowed,
     false,
   );
+
   // Stale receipt can still pass when the source clock is fresh.
   assert.equal(
     resolveQuoteActionAvailability({
@@ -154,6 +162,7 @@ test('fresh websocket receipt is executable when the broker omits or mis-stamps 
     bid: 1.1,
     ask: 1.1002,
   });
+
   // Fresh receipt wins over an ancient/wrong source clock.
   assert.deepEqual(resolveQuoteActionAvailability({
     ...quote,
@@ -163,11 +172,13 @@ test('fresh websocket receipt is executable when the broker omits or mis-stamps 
     bid: 1.1,
     ask: 1.1002,
   });
+
   // ageMs must not override a fresh receipt (some brokers leave age wrong).
   assert.equal(resolveQuoteActionAvailability({
     ...quote,
     ageMs: MARKET_QUOTE_STALE_AFTER_MS + 1,
   }, NOW).allowed, true);
+
   // Source-only freshness still works without a receipt stamp.
   assert.equal(resolveQuoteActionAvailability({
     bid: 1.1,
@@ -176,6 +187,7 @@ test('fresh websocket receipt is executable when the broker omits or mis-stamps 
     ageMs: MARKET_QUOTE_STALE_AFTER_MS + 1,
     transport: 'websocket',
   }, NOW).allowed, true);
+
   // No receipt and no source time → not executable.
   assert.equal(resolveQuoteActionAvailability({
     bid: 1.1,
@@ -207,6 +219,7 @@ test('blocked price actions emit only the action category and fail-closed reason
     allowed: false,
     reason: 'stale_quote',
   });
+
   const event = getMarketDataTelemetrySnapshot()[0];
   assert.equal(event.name, 'trade_blocked');
   assert.deepEqual(event.details, {

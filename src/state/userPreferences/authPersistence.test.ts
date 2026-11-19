@@ -18,6 +18,7 @@
 
 // Strict assertion helpers from Node's built-in `assert` module.
 import assert from 'node:assert/strict';
+
 // Built-in Node.js test runner.
 import test from 'node:test';
 
@@ -33,12 +34,16 @@ const legacyStorageValue = {
   state: {
     // User was previously marked logged in.
     isLoggedIn: true,
+
     // Broker identifier persisted in preferences.
     brokerId: 'broker-a',
+
     // Saved theme mode.
     themeMode: 'dark',
+
     // Legacy top-level feed token that must be redacted from disk storage.
     feed_broker_token: 'legacy-feed',
+
     // Persisted account record containing both public identity and sensitive `credentials`.
     accountDetails: {
       id: '1001',
@@ -51,6 +56,7 @@ const legacyStorageValue = {
       },
     },
   },
+
   // Persisted storage schema version.
   version: 21,
 };
@@ -60,6 +66,7 @@ const legacyStorageValue = {
 test('preference sanitizer extracts legacy credentials but persists identity only', () => {
   // Run the sanitizer on the legacy storage envelope.
   const result = sanitizePreferenceAuthStorageValue(legacyStorageValue);
+
   // Serialize the sanitized envelope to inspect what would be written to AsyncStorage.
   const serialized = JSON.stringify(result.sanitizedStorageValue);
 
@@ -69,16 +76,20 @@ test('preference sanitizer extracts legacy credentials but persists identity onl
     name: 'Trader',
     server: 'Broker A',
   });
+
   // Legacy tokens are extracted into `legacyCredentials` so the caller can migrate them to SecureStore.
   assert.deepEqual(result.legacyCredentials, {
     accessToken: 'legacy-access',
     refreshToken: 'legacy-refresh',
     expiresAt: '2030-01-01T00:00:00.000Z',
   });
+
   // Flag confirms that secret fields were detected and stripped from the raw input.
   assert.equal(result.containedAuthSecrets, true);
+
   // None of the secret values or the `credentials` key may appear in the serialized output.
   assert.doesNotMatch(serialized, /legacy-access|legacy-refresh|legacy-feed|credentials/);
+
   // `state.accountDetails` in the sanitized envelope contains only the non-sensitive identity.
   assert.deepEqual(
     (result.sanitizedStorageValue.state as Record<string, unknown>).accountDetails,
@@ -91,6 +102,7 @@ test('preference sanitizer extracts legacy credentials but persists identity onl
 test('secure credentials are injected into runtime only and fail-closed state drops identity', () => {
   // First sanitize the legacy storage envelope.
   const sanitized = sanitizePreferenceAuthStorageValue(legacyStorageValue);
+
   // Inject a hardware-backed credential bundle into a runtime copy for Zustand hydration.
   const runtime = injectRuntimeCredentials(
     sanitized.sanitizedStorageValue,
@@ -107,12 +119,14 @@ test('secure credentials are injected into runtime only and fail-closed state dr
 
   // Runtime state contains the injected `secure-access` token for in-memory API/WS use.
   assert.match(JSON.stringify(runtime), /secure-access/);
+
   // The sanitized storage envelope remains completely free of `secure-access` or `credentials`.
   assert.doesNotMatch(JSON.stringify(sanitized.sanitizedStorageValue), /secure-access|credentials/);
 
   // Simulate a failed credential restore by running `failClosedPersistedAuthState`.
   const failed = failClosedPersistedAuthState(sanitized.sanitizedStorageValue);
   const failedState = failed.state as Record<string, unknown>;
+
   // Auth state and all account environment classifications are reset to logged-out defaults.
   assert.equal(failedState.isLoggedIn, false);
   assert.equal(failedState.accountDetails, null);

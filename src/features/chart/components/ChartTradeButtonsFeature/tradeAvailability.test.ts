@@ -21,6 +21,7 @@ import {
 
 // A fixed "now" time, and a fresh quote from the live feed received 100 ms ago.
 const NOW = 1_800_000_000_000;
+
 const freshPublicQuote = {
   bid: 1.101,
   ask: 1.102,

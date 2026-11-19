@@ -19,65 +19,88 @@
 
 // Import symbol normalization helper for case-insensitive lookup indexing.
 import { normalizeSymbol } from '../domain/symbols';
+
 // Import strict timeframe normalizer (M1, M5, M15, M30, H1, H4, D1, W1, MN).
 import { normalizeTimeframeStrict } from '../domain/candles/core/candles';
+
 // Import anonymous public broker context and fetch helpers.
 import { requirePublicBrokerContext, getPublicBrokerContext, publicBrokerFetch, isPublicBrokerContextCurrent, subscribePublicBrokerContext } from '../state/publicBrokerContext';
+
 // Import public market status setter to notify the UI when a broker has no instruments.
 import { setPublicMarketStatus } from '../state/publicMarketStatus';
+
 // Re-export public market configuration constants.
 export * from '../config/orrnnDemoPublicMarket';
+
 // Mapping from canonical UI/v2 timeframes (M1..MN) to v1 feed timeframe codes ('1m'..'1M').
 const TF = { M1: '1m', M5: '5m', M15: '15m', M30: '30m', H1: '1h', H4: '4h', D1: '1d', W1: '1w', MN: '1M' } as const;
+
 // Union of supported v1 public candle timeframe strings ('1m' | '5m' | ... | '1M').
 export type OrrnnDemoPublicCandleTimeframe = (typeof TF)[keyof typeof TF];
+
 // Selection descriptor used to check if the app is currently in Guest Mode for a verified public broker.
 export type OrrnnDemoPublicMarketSelection = { brokerId: string | null | undefined; isLoggedIn: boolean };
+
 // Joined public catalog containing enabled symbol names, supported timeframes, raw instruments, and initial quotes.
 export type OrrnnDemoPublicCatalog = { symbols: string[]; timeframes: OrrnnDemoPublicCandleTimeframe[]; instruments: Record<string, unknown>[]; quotes: Record<string, unknown>[] };
+
 // Normalized response returned to Guest Mode chart consumers when loading public OHLC candles.
 export type OrrnnDemoPublicCandlesResponse = { symbol: string; tf: OrrnnDemoPublicCandleTimeframe; count: number; candles: unknown[] };
+
 // Public feed status summary indicating market availability and upstream connectivity.
 export type OrrnnDemoPublicFeedStatus = { market_available: boolean; upstream_connected: boolean; feed_auth_required: boolean };
+
 // Extract an array of object rows from a bare array or a nested `{ [key]: [...] }` / `{ data: [...] }` envelope.
 export function publicRows(payload: unknown, key: 'instruments' | 'quotes' | 'candles'): Record<string, unknown>[] {
   if (Array.isArray(payload)) return payload.filter(row => row && typeof row === 'object');
   if (!payload || typeof payload !== 'object') return [];
   const record = payload as Record<string, unknown>;
+
   return publicRows(record[key] ?? record.data ?? [], key);
 }
+
 // Unwrap quote rows from WebSocket/HTTP `snapshot`, `ticks`, `quotes`, or single-tick payloads for the Guest Watchlist.
 export const getOrrnnDemoPublicQuotePayloads = (payload: unknown): unknown[] => {
   if (!payload || typeof payload !== 'object') return [];
   const record = payload as Record<string, unknown>;
+
   return Array.isArray(record.symbols) && record.type === 'snapshot' ? record.symbols
     : Array.isArray(record.ticks) ? record.ticks : Array.isArray(record.quotes) ? record.quotes : [payload];
 };
+
 // Return true when the user is unauthenticated (Guest Mode) and the selected broker matches the active public broker context.
 export const isOrrnnDemoPublicMarketSelection = ({ isLoggedIn, brokerId }: OrrnnDemoPublicMarketSelection) =>
   !isLoggedIn && Boolean(brokerId) && getPublicBrokerContext()?.brokerId === brokerId;
+
 // Convert any timeframe input into a valid `OrrnnDemoPublicCandleTimeframe` ('1m'..'1M') or null if unsupported.
 export const resolveOrrnnDemoPublicCandleTimeframe = (timeframe: unknown): OrrnnDemoPublicCandleTimeframe | null => {
   const canonical = normalizeTimeframeStrict(timeframe);
   return canonical ? TF[canonical as keyof typeof TF] ?? null : null;
 };
+
 // 5-minute in-memory cache of the most recent public market catalog for the active public broker namespace.
 let cached: { namespace: string; at: number; value: OrrnnDemoPublicCatalog } | null = null;
+
 // Single-flight promise tracker so concurrent Guest Mode components share one catalog fetch.
 let pending: { namespace: string; promise: Promise<OrrnnDemoPublicCatalog> } | null = null;
+
 // Internal O(1) lookup index mapping exact and case-normalized symbols to their wire spelling.
 type WireSymbolIndex = { exact: Set<string>; normalized: Map<string, string | null> };
+
 // Catalog arrays are replaced on each response. Weak keys release indexes when
 // old catalog/query consumers go away instead of accumulating broker catalogs.
 let wireSymbolIndexes = new WeakMap<readonly string[], WireSymbolIndex>();
+
 // Clear the cached catalog, in-flight promise, and symbol indexes whenever the public broker context changes.
 export const resetOrrnnDemoPublicMarketCatalogCache = () => { cached = null; pending = null; wireSymbolIndexes = new WeakMap(); };
 subscribePublicBrokerContext(resetOrrnnDemoPublicMarketCatalogCache);
+
 // Parse a JSON response or throw an Error labeled with the operation name and HTTP status code.
 async function json(response: Response, label: string): Promise<unknown> {
   if (!response.ok) throw new Error(label + ' failed with HTTP ' + response.status + '.');
   return response.json();
 }
+
 /**
  * Fetches and caches the public broker's `/instruments` and `/quotes` in parallel for Guest Mode UI screens.
  * Coalesces concurrent requests and caches the joined catalog for 5 minutes (300,000 ms) per broker namespace.
@@ -85,34 +108,43 @@ async function json(response: Response, label: string): Promise<unknown> {
 export async function getOrrnnDemoPublicMarketCatalog(signal?: AbortSignal): Promise<OrrnnDemoPublicCatalog> {
   signal?.throwIfAborted?.();
   const context = requirePublicBrokerContext();
+
   // Return the cached catalog if it belongs to the current broker namespace and is less than 5 minutes old.
   if (cached?.namespace === context.cacheNamespace && Date.now() - cached.at < 300000) return cached.value;
+
   // Join an already in-flight catalog request for the same broker namespace.
   if (pending?.namespace === context.cacheNamespace) {
     const sharedResult = await pending.promise;
     signal?.throwIfAborted?.();
     return sharedResult;
   }
+
   // Issue parallel anonymous requests for `/instruments` and `/quotes`.
   const promise = (async () => {
     const [instrumentPayload, quotePayload] = await Promise.all([
       publicBrokerFetch('/instruments').then(response => json(response, 'Instrument catalog')),
       publicBrokerFetch('/quotes').then(response => json(response, 'Quote snapshots')),
     ]);
+
     // Keep only instruments with a non-empty symbol that are not explicitly disabled.
     const instruments = publicRows(instrumentPayload, 'instruments').filter(row => typeof row.symbol === 'string' && row.symbol.length > 0 && row.enabled !== false);
     const availableSymbols = new Set(instruments.map(row => String(row.symbol)));
     const symbols = Array.from(availableSymbols);
+
     // If the broker has no enabled symbols, update the UI status to 'empty' and throw.
     if (!symbols.length) { setPublicMarketStatus('empty'); throw new Error('This broker has no available instruments.'); }
+
     // Filter quote snapshots to only include symbols present in the enabled instrument list.
     const quotes = publicRows(quotePayload, 'quotes').filter(row => availableSymbols.has(String(row.symbol)));
     const value: OrrnnDemoPublicCatalog = { symbols, timeframes: Object.values(TF), instruments, quotes };
+
     // Verify the user has not switched brokers while the catalog was loading.
     if (!isPublicBrokerContextCurrent(context)) throw new Error('Broker selection changed.');
     cached = { namespace: context.cacheNamespace, at: Date.now(), value };
+
     return value;
   })();
+
   pending = { namespace: context.cacheNamespace, promise };
   try {
     const result = await promise;
@@ -122,6 +154,7 @@ export async function getOrrnnDemoPublicMarketCatalog(signal?: AbortSignal): Pro
     if (pending?.promise === promise) pending = null;
   }
 }
+
 /** UI normalization is allowed only as a unique lookup; wire identifiers stay exact. */
 export function resolvePublicWireSymbol(symbol: string, catalog: OrrnnDemoPublicCatalog): string | null {
   // Build and memoize the symbol index once per catalog.symbols array reference.
@@ -130,16 +163,21 @@ export function resolvePublicWireSymbol(symbol: string, catalog: OrrnnDemoPublic
     index = { exact: new Set(catalog.symbols), normalized: new Map() };
     for (const candidate of catalog.symbols) {
       const key = normalizeSymbol(candidate);
+
       // More than one wire spelling of a normalized key is ambiguous. Exact
       // matches still win, and no broker suffix/base alias is introduced.
       index.normalized.set(key, index.normalized.has(key) ? null : candidate);
     }
+
     wireSymbolIndexes.set(catalog.symbols, index);
   }
+
   // Prefer an exact case-sensitive match first, then fall back to an unambiguous case-insensitive match.
   if (index.exact.has(symbol)) return symbol;
+
   return index.normalized.get(normalizeSymbol(symbol)) ?? null;
 }
+
 /**
  * Fetches historical OHLC candle bars for the Guest Mode Chart screen.
  * Queries `/candles/{symbol}` first and falls back to `/api/v1/candles` if v2 returns empty rows,
@@ -148,20 +186,24 @@ export function resolvePublicWireSymbol(symbol: string, catalog: OrrnnDemoPublic
 export async function getOrrnnDemoPublicCandles(symbol: string, timeframe: string, limit = 500, signal?: AbortSignal): Promise<OrrnnDemoPublicCandlesResponse> {
   const context = requirePublicBrokerContext();
   const catalog = await getOrrnnDemoPublicMarketCatalog(signal);
+
   // Resolve the exact broker wire symbol and timeframe code.
   const wire = resolvePublicWireSymbol(symbol, catalog);
   const tf = resolveOrrnnDemoPublicCandleTimeframe(timeframe);
   if (!wire || !tf) throw new Error('This candle selection is unavailable for the selected broker.');
   const canonical = Object.entries(TF).find(([, value]) => value === tf)![0];
+
   // Clamp requested bar count between 1 and 500.
   const safeLimit = Math.min(500, Math.max(1, Math.floor(limit)));
   const response = await publicBrokerFetch('/candles/' + encodeURIComponent(wire) + '?timeframe=' + canonical + '&limit=' + safeLimit, signal);
   const payload: any = await json(response, 'Candle history');
   if (!isPublicBrokerContextCurrent(context)) throw new Error('Broker selection changed.');
+
   // Guard against backend responses returning a different symbol or timeframe than requested.
   if (payload.symbol !== undefined && payload.symbol !== wire || payload.timeframe !== undefined && payload.timeframe !== canonical) throw new Error('Candle history selection mismatch.');
   const byTime = new Map<number, unknown>();
   let rows = publicRows(payload, 'candles');
+
   // Fall back to `/api/v1/candles` when `/api/v2/candles` returns an empty list (e.g., weekend crypto feeds).
   if (!rows.length) {
     try {
@@ -174,15 +216,19 @@ export async function getOrrnnDemoPublicCandles(symbol: string, timeframe: strin
       if (!isPublicBrokerContextCurrent(context) || signal?.aborted) throw error;
     }
   }
+
   // Deduplicate candle rows by Unix timestamp (`time` or `timestamp`), keeping the latest entry per bucket.
   for (const row of rows) {
     const time = Number(row.time ?? row.timestamp);
     if (Number.isFinite(time) && time > 0) byTime.set(time, row);
   }
+
   // Sort ascending by timestamp and trim to the most recent `safeLimit` bars.
   const candles = [...byTime].sort(([a], [b]) => a - b).map(([, row]) => row).slice(-safeLimit);
+
   return { symbol: wire, tf, count: candles.length, candles };
 }
+
 /**
  * Fetches `/market/status` for the active public broker to report feed availability in Guest Mode.
  */

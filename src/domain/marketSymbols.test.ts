@@ -20,8 +20,10 @@
 // "assert" compares a real result with the expected one and fails the test
 // when they differ. The "strict" version compares exactly (no loose matching).
 import assert from 'node:assert/strict';
+
 // "test" registers one named check with Node's built-in test runner.
 import test from 'node:test';
+
 // The function being tested.
 import { extractMarketSymbols } from './marketSymbols';
 
@@ -37,14 +39,19 @@ test('broker catalog excludes disabled instruments from market selections', () =
   assert.deepEqual(extractMarketSymbols({ instruments: [
     // Off (enabled is false) -> must be left out.
     { symbol: 'XAUAUD', enabled: false },
+
     // On -> must be kept.
     { symbol: 'XAUUSD', enabled: true },
+
     // Off (enabled is the number 0) -> must be left out.
     { symbol: 'EURUSD', enabled: 0 },
+
     // Off (enabled is the text 'false') -> must be left out.
     { symbol: 'GBPUSD', enabled: 'false' },
+
     // On -> must be kept. The ".pro" ending is part of the name and stays.
     { symbol: 'XAUUSD.pro', enabled: true },
+
     // Expected result: only the two switched-on names, in their original order.
   ] }), ['XAUUSD', 'XAUUSD.pro']);
 });
@@ -59,6 +66,7 @@ test('catalog formats without enablement metadata preserve their exact symbols',
   // The nested list is found, the duplicate 'EURUSD' is dropped.
   assert.deepEqual(extractMarketSymbols({ data: { symbols: ['EURUSD', 'EURUSD.pro', 'EURUSD'] } }),
     ['EURUSD', 'EURUSD.pro']);
+
   // An empty reply gives an empty list (and must not crash).
   assert.deepEqual(extractMarketSymbols([]), []);
 });

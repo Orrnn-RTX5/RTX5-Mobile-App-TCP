@@ -50,6 +50,7 @@ export const ChartConfigDestinationHost = memo(function ChartConfigDestinationHo
   // useRef = a box that keeps a value between redraws without causing a redraw. Here: the native
   // views of the four layers, so they can be shown or hidden directly.
   const layerRefs = useRef<Partial<Record<ChartConfigDestination, View | null>>>({});
+
   // useSyncExternalStore = reads a value kept outside React and redraws when it changes. Here: the
   // controller's state (which page is open and whether it is ready).
   const snapshot = useSyncExternalStore(
@@ -93,9 +94,11 @@ export const ChartConfigDestinationHost = memo(function ChartConfigDestinationHo
       if (!chartConfigDestinationController.isVisible()) {
         return false;
       }
+
       closeHost();
       return true;
     });
+
     return () => subscription.remove();
   }, [closeHost]);
 
@@ -112,9 +115,11 @@ export const ChartConfigDestinationHost = memo(function ChartConfigDestinationHo
         // so it takes touches.
         const mounted = snapshot.visible && snapshot.destination === destination;
         const active = mounted && snapshot.ready;
+
         return (
           <View
             key={destination}
+
             // Remember the layer's native view.
             ref={(layer) => {
               layerRefs.current[destination] = layer;
@@ -131,6 +136,7 @@ export const ChartConfigDestinationHost = memo(function ChartConfigDestinationHo
             {mounted ? (
               <View
                 collapsable={false}
+
                 // When the page gets its size, ask the controller to show this exact open.
                 onLayout={() => {
                   chartConfigDestinationController.revealMounted(snapshot.revision);
@@ -147,6 +153,7 @@ export const ChartConfigDestinationHost = memo(function ChartConfigDestinationHo
                     onHostedBack={closeHost}
                   />
                 ) : null}
+
                 {/* Price source page (which price the chart draws). */}
                 {destination === 'price-source' ? (
                   <ChartPriceSourceScreen
@@ -155,6 +162,7 @@ export const ChartConfigDestinationHost = memo(function ChartConfigDestinationHo
                     onHostedBack={closeHost}
                   />
                 ) : null}
+
                 {/* Open order mode page (Regular, Risk calculator or One-click). */}
                 {destination === 'open-order-mode' ? (
                   <ChartOpenOrderModeScreen
@@ -163,6 +171,7 @@ export const ChartConfigDestinationHost = memo(function ChartConfigDestinationHo
                     onHostedBack={closeHost}
                   />
                 ) : null}
+
                 {/* Price alerts page. */}
                 {destination === 'alerts' ? (
                   <PriceAlertsScreen
@@ -185,27 +194,33 @@ const styles = StyleSheet.create({
   // The host fills the screen and sits above the tabs and the Chart Preferences page.
   hostRoot: {
     ...StyleSheet.absoluteFillObject,
+
     // Above tabs / chart preferences route, below global ActionSheet (9999).
     elevation: 40,
     zIndex: 40,
   },
+
   // Each layer fills the host. Its own background is see-through.
   layer: {
     ...StyleSheet.absoluteFillObject,
+
     // Keep Chart Preferences visible if Android has laid out the destination
     // wrapper but has not composited its opaque screen descendants yet.
     backgroundColor: 'transparent',
   },
+
   // The built page fills its layer.
   mountedScreen: {
     flex: 1,
   },
+
   // A hidden layer: fully see-through and at the bottom.
   layerHidden: {
     elevation: 0,
     opacity: 0,
     zIndex: 0,
   },
+
   // A visible layer: fully shown and on top.
   layerVisible: {
     elevation: 41,

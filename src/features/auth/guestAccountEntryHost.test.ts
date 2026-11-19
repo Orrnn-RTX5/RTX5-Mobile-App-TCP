@@ -12,14 +12,19 @@ import { resolveLoginBrokerPresentation } from './loginBrokerPresentation';
 import { resolveStartupGuestBroker } from './startupGuestBroker';
 
 type Element = { type: string; props: Record<string, any>; children: unknown[] };
+
 type Broker = ReturnType<typeof publicBrokerFixture>;
+
 type Hook = { value?: any; dependencies?: unknown[]; cleanup?: () => void };
+
 const compiled = ts.transpileModule(readFileSync('src/features/auth/GuestFlowHost.tsx', 'utf8'), {
   compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React },
 }).outputText;
+
 const mountedHosts = new Set<() => void>();
 
 test.beforeEach(() => { authFlow.dismissAuthFlow(); publicContext.setPublicBrokerContext(null); });
+
 test.afterEach(() => {
   mountedHosts.forEach(dispose => dispose());
   mountedHosts.clear();
@@ -42,16 +47,19 @@ function mountHost() {
     brokerId: '', isLoggedIn: false, chartSymbol: 'EURUSD', quoteSymbols: [] as string[],
     setChartSymbol() {}, setQuoteSymbols() {}, setHasSetInitialSymbols() {},
   };
+
   const nextHook = () => hooks[hookIndex++] ?? (hooks[hookIndex - 1] = {});
   const changed = (hook: Hook, dependencies: unknown[]) => !hook.dependencies
     || dependencies.length !== hook.dependencies.length
     || dependencies.some((value, index) => !Object.is(value, hook.dependencies![index]));
+
   const react = {
     Fragment: 'Fragment',
     createElement: (type: string, props: Record<string, any> | null, ...children: unknown[]): Element => ({ type, props: props ?? {}, children }),
     useState: (initial: unknown) => {
       const hook = nextHook();
       if (!('value' in hook)) hook.value = typeof initial === 'function' ? initial() : initial;
+
       return [hook.value, (value: unknown) => {
         if (!mounted) return;
         const next = typeof value === 'function' ? value(hook.value) : value;
@@ -83,6 +91,7 @@ function mountHost() {
       return snapshot();
     },
   };
+
   const unexpectedAuthentication = () => assert.fail('opening or cancelling the form must not authenticate');
   const releasedLaunchCovers: string[] = [];
   const modules: Record<string, unknown> = {
@@ -119,11 +128,13 @@ function mountHost() {
     '../../domain/marketSymbols': {},
     '../../domain/symbols': {},
     './DemoAccountScreen': { DemoAccountScreen: 'DemoAccountScreen' },
+
     // The pre-built launch covers are siblings of the dialog, never a second dialog.
     './DemoAccountLaunchCover': { DemoAccountLaunchCover: 'DemoAccountLaunchCover' },
     './demoAccountLaunchCoverController': { releaseDemoAccountLaunchCoverAfterPresented: () => { releasedLaunchCovers.push('demo'); } },
     './LoginAccountLaunchCover': { LoginAccountLaunchCover: 'LoginAccountLaunchCover' },
     './loginAccountLaunchCoverController': { releaseLoginAccountLaunchCoverAfterPresented: () => { releasedLaunchCovers.push('login'); } },
+
     // The real rule: the dialog and the Login copy must resolve the broker alike.
     './loginBrokerPresentation': { resolveLoginBrokerPresentation },
     './LoginAccountScreen': { LoginAccountScreen: 'LoginAccountScreen' },
@@ -138,6 +149,7 @@ function mountHost() {
     '../settings/brokersLaunchController': { hideBrokersLaunch() {} },
     '../../ui/components/ActionSheet': { ActionSheet: 'ActionSheet' },
   };
+
   const exports: { GuestFlowHost?: () => Element } = {};
   runInNewContext(compiled, {
     exports, AbortController, Date, __DEV__: false,
@@ -146,12 +158,15 @@ function mountHost() {
       return modules[name];
     },
   });
+
   const dispose = () => {
     if (!mounted) return;
     mounted = false;
     hooks.forEach(hook => hook.cleanup?.());
   };
+
   mountedHosts.add(dispose);
+
   return {
     selections, navigations, releasedLaunchCovers,
     dispose,
@@ -169,6 +184,7 @@ function mountHost() {
         pendingEffects = [];
         effects.forEach(effect => effect());
       } while (dirty);
+
       return tree!;
     },
   };
@@ -178,6 +194,7 @@ function descendants(tree: unknown, type: string): Element[] {
   if (!tree || typeof tree !== 'object') return [];
   if (Array.isArray(tree)) return tree.flatMap(child => descendants(child, type));
   const element = tree as Element;
+
   return [...(element.type === type ? [element] : []), ...(element.children ?? []).flatMap(child => descendants(child, type))];
 }
 
@@ -186,6 +203,7 @@ function visibleAuthModal(tree: Element) {
   const visible = modals.filter(modal => modal.props.visible);
   assert.equal(visible.length, 1, 'exactly one native modal owns guest account entry');
   const modal = visible[0];
+
   return { modal, position: modals.indexOf(modal) };
 }
 
@@ -199,6 +217,7 @@ function selectSheetBroker(sheet: Element, brokerId: string) {
   const action = sheet.props.actions.find((action: any) => action.label === brokerId);
   assert.ok(action, `broker ${brokerId} is available in the sheet`);
   action.onPress();
+
   // The real sheet runs the action before notifying its parent of dismissal.
   sheet.props.onClose();
 }
@@ -273,6 +292,7 @@ test('repeated drawer account entry and dismissal always open Login for the sele
     assert.equal(authFlow.getAuthFlowState().screen, 'guest');
     assert.equal(descendants(host.render(), 'Modal').some(modal => modal.props.visible), false);
   }
+
   assert.deepEqual(host.navigations, []);
 });
 
@@ -325,12 +345,14 @@ test('Login and Demo stay mounted under the broker sheet through repeated select
     assert.equal(onlyChild(returned.modal, 'ActionSheet').props.visible, false);
     account.props.onBack();
   }
+
   assert.equal(host.selections.length, 4);
   assert.deepEqual(host.navigations, []);
 });
 
 test('the launch cover mirrors the demo dialog first frame and is released when the dialog is shown', () => {
   const host = mountHost();
+
   // No verified broker yet: a direct demo entry cannot open, so no cover either.
   assert.equal(onlyChild(host.render(), 'DemoAccountLaunchCover').props.available, false);
 
@@ -346,14 +368,17 @@ test('the launch cover mirrors the demo dialog first frame and is released when 
   const openTree = host.render();
   const { modal } = visibleAuthModal(openTree);
   const dialogForm = onlyChild(modal, 'DemoAccountScreen').props;
+
   // Same values in the copy and in the dialog's first render, so the dialog
   // appears on top of an identical frame.
   for (const prop of ['brokerId', 'brokerName', 'brokerOptions', 'leverage', 'error', 'retryMessage', 'termsUrl', 'privacyUrl', 'recoveryUrl']) {
     assert.deepEqual(dialogForm[prop], cover[prop], `${prop} must match between the copy and the dialog`);
   }
+
   for (const emptyField of ['name', 'email', 'password', 'confirmation', 'investorPassword']) {
     assert.equal(dialogForm[emptyField], '', `${emptyField} starts empty, as the copy shows it`);
   }
+
   assert.equal(dialogForm.busy, false);
   assert.equal(dialogForm.explanation, undefined);
 
@@ -381,6 +406,7 @@ test('the Login launch cover is fed the same directory and choices as the broker
   const login = onlyChild(modal, 'LoginAccountScreen').props;
   assert.equal(login.variant, 'broker');
   assert.equal(login.choicePopup, false);
+
   // The dialog takes its broker values from the rule the copy uses, on the
   // directory the copy was given.
   const expected = resolveLoginBrokerPresentation(cover.directory, authFlow.getAuthFlowState().context);
@@ -388,11 +414,13 @@ test('the Login launch cover is fed the same directory and choices as the broker
   for (const prop of ['brokerId', 'brokerName', 'serverName', 'logoUrl'] as const) {
     assert.equal(login[prop], expected[prop], `${prop} must match between the copy and the dialog`);
   }
+
   // Everything else the copy shows is the dialog's untouched first frame.
   assert.equal(login.remember, cover.remember);
   for (const emptyField of ['identity', 'password']) {
     assert.equal(login[emptyField], '', `${emptyField} starts empty, as the copy shows it`);
   }
+
   assert.equal(login.busy, false);
   assert.equal(login.disabled, false);
   assert.equal(login.explanation, undefined);
@@ -417,6 +445,7 @@ test('Back and native dismissal revoke broker-picker callbacks before a newer pi
     onlyChild(visibleAuthModal(host.render()).modal, 'LoginAccountScreen').props.onChangeBroker();
     return visibleAuthModal(host.render()).modal;
   };
+
   const oldModal = openPicker();
   const oldPicker = onlyChild(oldModal, 'ActionSheet');
   oldModal.props.onRequestClose();
@@ -530,6 +559,7 @@ test('an older broker-selection completion cannot close a newer picker', async (
     onlyChild(visibleAuthModal(host.render()).modal, 'LoginAccountScreen').props.onChangeBroker();
     return onlyChild(visibleAuthModal(host.render()).modal, 'ActionSheet');
   };
+
   const old = openPicker();
   selectSheetBroker(old, 'Selected');
   old.props.onClose();
@@ -551,6 +581,7 @@ test('navigation and unmount cancel broker selection without reopening Login', (
       host.setPathname('/chart');
       assert.equal(descendants(host.render(), 'Modal').some(modal => modal.props.visible), false);
     } else host.dispose();
+
     selectSheetBroker(old, 'Stale');
     assert.equal(publicContext.getPublicBrokerContext()?.brokerId, 'Initial');
     assert.deepEqual(host.selections, []);

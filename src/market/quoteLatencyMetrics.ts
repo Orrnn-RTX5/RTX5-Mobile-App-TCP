@@ -85,8 +85,10 @@ const MAX_VALID_CLOCK_DELTA_MS = 24 * 60 * 60 * 1_000;
 class BoundedSamples {
   // Pre-allocated backing array of length `QUOTE_LATENCY_SAMPLE_CAPACITY`.
   private readonly values = new Array<number>(QUOTE_LATENCY_SAMPLE_CAPACITY);
+
   // Number of valid samples currently stored (`0..512`).
   private count = 0;
+
   // Next write index (`0..511`), wrapping around modulo `QUOTE_LATENCY_SAMPLE_CAPACITY`.
   private nextIndex = 0;
 
@@ -108,6 +110,7 @@ class BoundedSamples {
     if (this.count < QUOTE_LATENCY_SAMPLE_CAPACITY) {
       return this.values.slice(0, this.count);
     }
+
     return [
       ...this.values.slice(this.nextIndex),
       ...this.values.slice(0, this.nextIndex),
@@ -133,12 +136,16 @@ const samples: Record<QuoteLatencyStage, BoundedSamples> = {
 
 // Map from `updateSeq` -> `PendingVisibilityTiming`, bounded to `QUOTE_LATENCY_SAMPLE_CAPACITY` entries.
 const pendingVisibilityByUpdateSeq = new Map<number, PendingVisibilityTiming>();
+
 // Opaque key identifying the current session epoch (never exported in snapshots).
 let activeSessionKey = '';
+
 // Count of timing samples rejected due to invalid/negative clock deltas or invalid sequence numbers.
 let rejectedSampleCount = 0;
+
 // Count of live quote cache commits recorded in the current session.
 let liveCacheCommitCount = 0;
+
 // Count of parent `QuotesScreen` list render commits recorded in the current session.
 let quoteListCommitCount = 0;
 
@@ -148,6 +155,7 @@ export const quoteLatencyMonotonicNow = (): number => {
   if (typeof performanceNow === 'function') {
     return performanceNow.call(globalThis.performance);
   }
+
   return Date.now();
 };
 
@@ -160,6 +168,7 @@ const validDelta = (end: number, start: number): number | null => {
   if (!isValidTimestamp(end) || !isValidTimestamp(start)) {
     return null;
   }
+
   const delta = end - start;
   return delta >= 0 && delta <= MAX_VALID_CLOCK_DELTA_MS ? delta : null;
 };
@@ -170,6 +179,7 @@ const addSample = (stage: QuoteLatencyStage, value: number | null): boolean => {
     rejectedSampleCount += 1;
     return false;
   }
+
   samples[stage].push(value);
   return true;
 };
@@ -188,10 +198,12 @@ const bindSession = (sessionKey: string): boolean => {
   if (!sessionKey) {
     return false;
   }
+
   if (activeSessionKey !== sessionKey) {
     clearSamples();
     activeSessionKey = sessionKey;
   }
+
   return true;
 };
 
@@ -207,6 +219,7 @@ const storePendingVisibility = (
   if (pendingVisibilityByUpdateSeq.has(updateSeq)) {
     pendingVisibilityByUpdateSeq.delete(updateSeq);
   }
+
   pendingVisibilityByUpdateSeq.set(updateSeq, timing);
   while (pendingVisibilityByUpdateSeq.size > QUOTE_LATENCY_SAMPLE_CAPACITY) {
     const oldest = pendingVisibilityByUpdateSeq.keys().next().value as number | undefined;
@@ -222,6 +235,7 @@ export const recordQuoteCacheCommit = (timing: QuoteCacheCommitTiming): void => 
     rejectedSampleCount += 1;
     return;
   }
+
   liveCacheCommitCount += 1;
 
   // Resolve wall-clock and monotonic cache-commit timestamps.
@@ -234,6 +248,7 @@ export const recordQuoteCacheCommit = (timing: QuoteCacheCommitTiming): void => 
     timing.receiptMonotonicTimestampMs === undefined
       ? null
       : validDelta(cacheMonotonicTimestampMs, timing.receiptMonotonicTimestampMs);
+
   const wallReceiptToCache = validDelta(cacheTimestampMs, timing.receivedTimestampMs);
   const receiptToCacheMs = monotonicReceiptToCache ?? wallReceiptToCache;
   const receiptRecorded = addSample('receiptToCache', receiptToCacheMs);
@@ -243,6 +258,7 @@ export const recordQuoteCacheCommit = (timing: QuoteCacheCommitTiming): void => 
     timing.sourceTimestampMs === undefined
       ? null
       : validDelta(timing.receivedTimestampMs, timing.sourceTimestampMs);
+
   const sourceRecorded =
     timing.sourceTimestampMs === undefined
       ? false
@@ -273,16 +289,19 @@ export const recordQuoteRowVisible = (timing: QuoteRowVisibleTiming): void => {
   if (!timing.sessionKey || timing.sessionKey !== activeSessionKey) {
     return;
   }
+
   // Reject invalid `updateSeq` values.
   if (!isValidUpdateSeq(timing.updateSeq)) {
     rejectedSampleCount += 1;
     return;
   }
+
   // Look up and consume the pending cache-commit entry (so duplicate frame reports are ignored).
   const pending = pendingVisibilityByUpdateSeq.get(timing.updateSeq);
   if (!pending) {
     return;
   }
+
   pendingVisibilityByUpdateSeq.delete(timing.updateSeq);
 
   // Compute `cacheToVisibleRow` using the monotonic clock.
@@ -291,10 +310,12 @@ export const recordQuoteRowVisible = (timing: QuoteRowVisibleTiming): void => {
   if (!addSample('cacheToVisibleRow', cacheToVisibleMs)) {
     return;
   }
+
   // If `receiptToCacheMs` was valid, record total `receiptToVisibleRow`.
   if (pending.receiptToCacheMs !== undefined) {
     addSample('receiptToVisibleRow', pending.receiptToCacheMs + (cacheToVisibleMs as number));
   }
+
   // If `sourceToCacheMs` was valid, record total `sourceToVisibleRow`.
   if (pending.sourceToCacheMs !== undefined) {
     addSample('sourceToVisibleRow', pending.sourceToCacheMs + (cacheToVisibleMs as number));
@@ -311,6 +332,7 @@ const percentile = (sorted: readonly number[], rank: number): number | null => {
 // Sorts the current samples for `stage` and computes `{ count, p50Ms, p95Ms, p99Ms }`.
 const summarize = (stage: QuoteLatencyStage): QuoteLatencyPercentiles => {
   const sorted = samples[stage].toArray().sort((a, b) => a - b);
+
   return Object.freeze({
     count: sorted.length,
     p50Ms: percentile(sorted, 0.5),

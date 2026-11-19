@@ -50,6 +50,7 @@ export interface CandleHistoryResponse {
   priceBasis: CandlePriceBasis;
   provenance: ActiveBrokerSessionProvenance;
 }
+
 export type { CandleHistoryRequestOptions } from './candleHistoryQuery';
 
 export const isCandleHistoryResponseCurrent = (
@@ -63,6 +64,7 @@ export const commitCandleHistoryResponse = <T>(
   if (!isCandleHistoryResponseCurrent(response)) {
     throw new StaleBrokerSessionError();
   }
+
   return commit(response);
 };
 
@@ -98,6 +100,7 @@ const isAbortSignalLike = (value: unknown): value is AbortSignal => {
 // run every few seconds, so one line per symbol/timeframe per minute is enough.
 const CHART_HISTORY_JOURNAL_INTERVAL_MS = 60_000;
 const lastChartHistoryJournalAt = new Map<string, number>();
+
 const recordChartHistoryJournal = (
   key: string,
   level: 'info' | 'error',
@@ -107,6 +110,7 @@ const recordChartHistoryJournal = (
   if (now - (lastChartHistoryJournalAt.get(key) ?? 0) < CHART_HISTORY_JOURNAL_INTERVAL_MS) {
     return;
   }
+
   lastChartHistoryJournalAt.set(key, now);
   try {
     const journal = require('../../../state/terminalJournalState') as {
@@ -116,6 +120,7 @@ const recordChartHistoryJournal = (
         level: 'info' | 'error';
       }) => void;
     };
+
     journal.recordAppActionJournalEvent({ source: 'Network', level, message });
   } catch {
     // Diagnostics must never affect chart loading.
@@ -126,6 +131,7 @@ const isAbortError = (error: unknown): boolean => {
   if (!isObjectRecord(error)) return false;
   const name = typeof error.name === 'string' ? error.name : '';
   const message = typeof error.message === 'string' ? error.message : '';
+
   return name === 'AbortError' || /\babort(?:ed)?\b/i.test(message);
 };
 
@@ -155,6 +161,7 @@ const readCandleHistoryPayload = (
         errorMsg = serverMessage.trim();
       }
     }
+
     throw new Error(`API Error ${responseStatus}: ${errorMsg}`);
   }
 
@@ -163,11 +170,13 @@ const readCandleHistoryPayload = (
   if (!requestNormalizedTimeframe) {
     throw new Error(`Unsupported candle timeframe: ${requestTimeframe}`);
   }
+
   const resolvedTimeframe =
     normalizeTimeframeStrict(extractedPayload.timeframe) ?? requestNormalizedTimeframe;
   const resolvedPriceBasis =
     normalizeCandlePriceBasis(extractedPayload.priceBasis) ??
     currentPriceBasis;
+
   const normalizedCandles = normalizeCandleSeries(extractedPayload.candles, resolvedTimeframe).slice(-count);
 
   return {
@@ -197,9 +206,11 @@ const fetchAuthenticatedCandleHistory = async (
     requestOptions,
     route.queryStyle,
   );
+
   const pathSymbol = encodeURIComponent(requestedSymbol);
   const result = await apiJsonClient<unknown>(`/${route.pathPrefix}/${pathSymbol}?${params.toString()}`, {
     signal: requestOptions?.signal,
+
     // No client-side timeout for chart history: the backend regularly needs
     // more than the shared 7s budget, and aborting surfaced as a false
     // "Unable to load chart / Request timed out" while data was still coming.
@@ -239,15 +250,18 @@ export async function getCandleHistory(
   if (!sessionCapture) {
     throw new Error('No authenticated broker session available for candle history.');
   }
+
   const provenance = getActiveBrokerSessionProvenance(sessionCapture.session);
   const requestedSymbol = normalizeSymbol(symbol);
   const requestedTimeframe = normalizeTimeframeStrict(timeframe);
   if (!requestedSymbol || !requestedTimeframe) {
     throw new Error(`Unsupported candle history request: ${symbol} ${timeframe}`);
   }
+
   const requestOptions = isAbortSignalLike(options)
     ? { signal: options }
     : options;
+
   const expectedCacheNamespace = requestOptions?.cacheNamespace ?? provenance.cacheNamespace;
   if (
     !expectedCacheNamespace ||
@@ -298,6 +312,7 @@ export async function getCandleHistory(
         route,
         expectedCacheNamespace,
       );
+
       if (acceptAttempt(attempt)) {
         foundUsableAttempt = true;
       }
@@ -305,9 +320,11 @@ export async function getCandleHistory(
       if (isAbortError(error)) {
         throw error;
       }
+
       if (error instanceof StaleBrokerSessionError) {
         throw error;
       }
+
       lastHttpError = error instanceof Error ? error : new Error(String(error));
     }
   }
@@ -327,15 +344,18 @@ export async function getCandleHistory(
   const historyIsStale =
     normalizedCandles.length > 0 &&
     !isRecentCandleBootstrapSeed(normalizedCandles, resolvedTimeframe);
+
   const staleHistoryLastTime = historyIsStale
     ? normalizedCandles[normalizedCandles.length - 1]?.time ?? null
     : null;
+
   if ((normalizedCandles.length === 0 || historyIsStale) && isInitialWindow) {
     const primaryOutcome = lastHttpError
       ? lastHttpError.message
       : historyIsStale
         ? `stopped at ${staleHistoryLastTime ?? 'unknown'}`
         : 'returned no bars';
+
     const journalKey = `${requestedSymbol}:${requestedTimeframe}`;
     try {
       const feedRows = await fetchFeedCandleRows(
@@ -345,6 +365,7 @@ export async function getCandleHistory(
         count,
         requestOptions?.signal,
       );
+
       const feedCandles = normalizeCandleSeries(feedRows, requestedTimeframe).slice(-count);
       if (feedCandles.length > 0) {
         // Stale v2 bars are still valid older history: keep them and overlay
@@ -353,6 +374,7 @@ export async function getCandleHistory(
           historyIsStale && normalizedCandles.length > 0
             ? sortAndDedupeCandles([...normalizedCandles, ...feedCandles]).slice(-count)
             : feedCandles;
+
         extractedPayload = { candles: mergedCandles, symbol: requestedSymbol, timeframe: requestedTimeframe };
         resolvedTimeframe = requestedTimeframe;
         normalizedCandles = mergedCandles;
@@ -374,6 +396,7 @@ export async function getCandleHistory(
       if (isAbortError(feedError) || feedError instanceof StaleBrokerSessionError) {
         throw feedError;
       }
+
       recordChartHistoryJournal(
         journalKey,
         'error',

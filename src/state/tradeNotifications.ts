@@ -19,6 +19,7 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 type TradeNotificationsState = {
   // UI: Map of `${brokerId}:${login}` keys to `true` for accounts with notifications enabled.
   enabledKeys: Record<string, true>;
+
   // UI: Enables or disables trade notifications for a specific `${brokerId}:${login}` key.
   setEnabled: (key: string, enabled: boolean) => void;
 };
@@ -67,8 +68,10 @@ const tradeNotificationsStorage = createJSONStorage<PersistedTradeNotificationsS
       // Read the raw JSON string from AsyncStorage.
       const value = await AsyncStorage.getItem(name);
       if (value == null) return null;
+
       // Validate that the stored string parses as valid JSON before handing it to Zustand persist.
       JSON.parse(value);
+
       return value;
     } catch (error) {
       // If corrupted JSON is encountered, log the error, remove the bad key, and fall back to defaults.
@@ -77,8 +80,10 @@ const tradeNotificationsStorage = createJSONStorage<PersistedTradeNotificationsS
       return null;
     }
   },
+
   // Write serialized JSON string to AsyncStorage.
   setItem: (name, value) => AsyncStorage.setItem(name, value),
+
   // Remove the key from AsyncStorage.
   removeItem: (name) => AsyncStorage.removeItem(name),
 }));
@@ -89,20 +94,25 @@ export const useTradeNotifications = create<TradeNotificationsState>()(
     (set) => ({
       // Default to no accounts having trade notifications enabled until hydrated or toggled.
       enabledKeys: {},
+
       // UI: Updates `enabledKeys` when the user flips the Trade Notifications switch for an account.
       setEnabled: (key, enabled) =>
         set((state) => {
           if (enabled) {
             // No-op if the key is already enabled to avoid unnecessary re-renders.
             if (state.enabledKeys[key]) return state;
+
             // Add `[key]: true` immutably.
             return { enabledKeys: { ...state.enabledKeys, [key]: true } };
           }
+
           // No-op if the key is already disabled.
           if (!state.enabledKeys[key]) return state;
+
           // Clone the map and delete the disabled key.
           const next = { ...state.enabledKeys };
           delete next[key];
+
           return { enabledKeys: next };
         }),
     }),
@@ -110,8 +120,10 @@ export const useTradeNotifications = create<TradeNotificationsState>()(
       // Persist under `'tradeNotifications'` in AsyncStorage.
       name: STORAGE_KEY,
       storage: tradeNotificationsStorage,
+
       // Persist only the `enabledKeys` dictionary (excluding action functions).
       partialize: (state) => ({ enabledKeys: state.enabledKeys }),
+
       // Normalize hydrated state before merging into the live store.
       merge: (persistedState, currentState) => ({
         ...currentState,

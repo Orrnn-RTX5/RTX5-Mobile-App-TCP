@@ -8,17 +8,22 @@ import { resolveConfirmedTradeReceipt } from '../../ui/components/tradeFeedbackP
 
 const file = ts.createSourceFile('OrderTicketScreen.tsx', readFileSync(
   'src/features/trade/OrderTicketScreen.tsx', 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+
 function callback(predicate: (node: ts.Node) => ts.Node | undefined): string {
   let found: ts.Node | undefined;
   const visit = (node: ts.Node) => { found ??= predicate(node); if (!found) ts.forEachChild(node, visit); };
   visit(file); assert.ok(found); return found.getText(file);
 }
+
 const showModal = callback(node => ts.isVariableDeclaration(node) && node.name.getText(file) === 'showModal'
   && node.initializer && ts.isCallExpression(node.initializer) ? node.initializer.arguments[0] : undefined);
+
 const cleanupEffect = callback(node => ts.isCallExpression(node) && node.expression.getText(file) === 'useEffect'
   && node.arguments[0]?.getText(file).includes('let namespace = captureActiveBrokerSessionProvenance')
   ? node.arguments[0] : undefined);
+
 const hidden = { visible: false, type: 'success' };
+
 function harness() {
   const controller = createChartTradeReceiptStackController();
   let modal: any = hidden, namespace = 'account-a', notify = () => {}, unsubscribed = false;
@@ -29,12 +34,15 @@ function harness() {
     captureActiveBrokerSessionProvenance: () => ({ cacheNamespace: namespace }),
     subscribeActiveBrokerSession: (listener: () => void) => { notify = listener; return () => { unsubscribed = true; }; },
   };
+
   const evaluate = (code: string) => runInNewContext(ts.transpileModule(`(${code})`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText, scope);
+
   return { controller, show: evaluate(showModal), mount: evaluate(cleanupEffect), modal: () => modal,
     changeSession: (value: string) => { namespace = value; notify(); }, unsubscribed: () => unsubscribed };
 }
+
 function confirmed(index: number) {
   return { visible: true, type: 'success', executionConfirmed: true, side: index % 2 ? 'buy' : 'sell',
     symbol: 'BTCUSD', ticket: String(1000 + index), price: 81621.851234, volume: 0.01 };
@@ -111,8 +119,10 @@ test('the ticket renders sent text immediately without a spinner or premature do
   const visit = (node: ts.Node) => {
     if (ts.isVariableDeclaration(node) && node.name.getText(ui) === 'ReceiptRow'
       && node.initializer && ts.isCallExpression(node.initializer)) row = node.initializer.arguments[0];
+
     ts.forEachChild(node, visit);
   };
+
   visit(ui); assert.ok(row);
   const render = runInNewContext(ts.transpileModule(`(${row.getText(ui)})`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React, jsxFactory: 'h' },
@@ -121,6 +131,7 @@ test('the ticket renders sent text immediately without a spinner or premature do
     Pressable: 'Pressable', View: 'View', Text: 'Text', ActivityIndicator: 'ActivityIndicator', styles: {},
     formatVolume: (volume: number) => volume.toFixed(2), terminalLabel: () => '',
   });
+
   const nodes = (node: any): any[] => node && typeof node === 'object' ? [node, ...node.children.flatMap(nodes)] : [];
   const props = { event: { queueId: 1, status: 'pending', side: 'buy', symbol: 'BTCUSD', volume: 0.01 },
     isDark: true, buyColor: 'blue', sellColor: 'red', onDismiss() {} };

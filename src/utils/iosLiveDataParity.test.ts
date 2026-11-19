@@ -22,10 +22,13 @@
 
 // Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Import readFileSync to read source files from disk.
 import { readFileSync } from 'node:fs';
+
 // Import resolve to build absolute paths from the workspace root.
 import { resolve } from 'node:path';
+
 // Import the built-in Node test runner function.
 import test from 'node:test';
 

@@ -15,12 +15,16 @@
 
 // Import React hooks and `PropsWithChildren` type for the provider component.
 import { useEffect, useState, useSyncExternalStore, type PropsWithChildren } from 'react';
+
 // Import single-frame visual RAF scheduler so prewarming waits until after the first painted frame.
 import { scheduleAfterVisualFrame } from '../../utils/afterVisualFrame';
+
 // Import idle-time scheduler to defer `firstPaintComplete` until the JS thread is idle after first paint.
 import { scheduleIdleWork } from '../../utils/startupScheduler';
+
 // Import the global startup background work gate subscription and snapshot reader.
 import { isStartupBackgroundWorkAllowed, subscribeStartupBackgroundWork } from '../../utils/startupWorkGate';
+
 // Import the prewarm gate React context and external store factory.
 import {
   RetainedRoutePrewarmGateContext,
@@ -36,8 +40,10 @@ export function RetainedRoutePrewarmProvider({ children }: PropsWithChildren) {
     isStartupBackgroundWorkAllowed,
     isStartupBackgroundWorkAllowed,
   );
+
   // Track whether the initial visual frame has painted and an idle slice has elapsed.
   const [firstPaintComplete, setFirstPaintComplete] = useState(false);
+
   // Once startup background work is allowed, wait for one visual frame plus an idle slice before latching `firstPaintComplete`.
   useEffect(() => {
     if (!allowed || firstPaintComplete) return;
@@ -45,6 +51,7 @@ export function RetainedRoutePrewarmProvider({ children }: PropsWithChildren) {
     const cancelPaint = scheduleAfterVisualFrame(() => {
       cancelIdle = scheduleIdleWork(() => setFirstPaintComplete(true));
     });
+
     return () => { cancelPaint(); cancelIdle?.(); };
   }, [allowed, firstPaintComplete]);
 
@@ -53,8 +60,10 @@ export function RetainedRoutePrewarmProvider({ children }: PropsWithChildren) {
   // not built yet follow the gate through their own subscription; bodies that
   // are already built ignore every later flip.
   const [prewarmGateStore] = useState(createRetainedRoutePrewarmGateStore);
+
   // Hidden retained routes may only start prewarming when both startup work is allowed and first paint is complete.
   const prewarmAllowed = allowed && firstPaintComplete;
+
   // Push changes in `prewarmAllowed` into the imperative gate store so only unbuilt subscribers wake up.
   useEffect(() => {
     prewarmGateStore.setAllowed(prewarmAllowed);

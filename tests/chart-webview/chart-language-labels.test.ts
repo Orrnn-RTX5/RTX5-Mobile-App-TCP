@@ -11,24 +11,31 @@ import {
 import { translate } from '../../src/i18n/translations.ts';
 
 const nativeSource = readChartScreenSource();
+
 const liveHeadersSource = (() => {
   const candidates = [
     resolve(process.cwd(), 'src/features/chart/components/ChartLiveHeaders.tsx'),
     resolve(process.cwd(), 'rtx5-app/src/features/chart/components/ChartLiveHeaders.tsx'),
   ];
+
   const filePath = candidates.find((candidate) => existsSync(candidate));
   assert.ok(filePath, 'ChartLiveHeaders.tsx was not found from the test working directory');
+
   return readFileSync(filePath, 'utf8');
 })();
+
 const chartTapRadialMenuSource = (() => {
   const candidates = [
     resolve(process.cwd(), 'src/features/chart/components/ChartTapRadialMenu.tsx'),
     resolve(process.cwd(), 'rtx5-app/src/features/chart/components/ChartTapRadialMenu.tsx'),
   ];
+
   const filePath = candidates.find((candidate) => existsSync(candidate));
   assert.ok(filePath, 'ChartTapRadialMenu.tsx was not found from the test working directory');
+
   return readFileSync(filePath, 'utf8');
 })();
+
 const chartRuntimeLabelSource = `${nativeSource}\n${chartTapRadialMenuSource}`;
 
 test('LivePriceHeader subscribes to i18n and renders translated Price label', () => {

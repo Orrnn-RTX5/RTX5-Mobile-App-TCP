@@ -21,20 +21,26 @@ type AppLogoProps = Omit<ImageProps, 'source'>;
 export function AppLogo({
   // Default screen-reader label identifying the brand mark as "RTX5 logo".
   accessibilityLabel = 'RTX5 logo',
+
   // Default resize mode ('cover') so the logo cleanly fills circular or rounded-square avatar frames.
   resizeMode = 'cover',
+
   // Collect all remaining `ImageProps` (such as `style`, `testID`, `fadeDuration`).
   ...props
 }: AppLogoProps) {
   // Render the underlying React Native `Image` bound to the static RTX5 icon asset.
   return (
     <Image
+
       // Forward caller-supplied image props (`style`, layout callbacks, etc.).
       {...props}
+
       // Apply the accessibility label for screen readers.
       accessibilityLabel={accessibilityLabel}
+
       // Apply the image scaling mode (`cover` by default).
       resizeMode={resizeMode}
+
       // Always bind the bundled RTX5 adaptive icon asset as the image source.
       source={APP_LOGO_SOURCE}
     />

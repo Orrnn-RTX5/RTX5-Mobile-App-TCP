@@ -61,6 +61,7 @@ export const parseChartPositionStopDragKey = (
       kind: match[1] as ChartPositionStopKind,
       positionId: decodeURIComponent(match[2]),
     };
+
   // The id was not encoded correctly: use it as it is.
   } catch {
     return {

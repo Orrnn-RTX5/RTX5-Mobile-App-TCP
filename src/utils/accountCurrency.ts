@@ -28,21 +28,26 @@ export const readBackendNumber = (value: unknown): number | undefined => {
   if (value === null || value === undefined || value === '' || typeof value === 'boolean') {
     return undefined;
   }
+
   // If already a number, return it only when finite (reject NaN and +/-Infinity).
   if (typeof value === 'number') {
     return Number.isFinite(value) ? value : undefined;
   }
+
   // If given a string, strip surrounding whitespace and thousands commas before parsing.
   if (typeof value === 'string') {
     const trimmed = value.trim();
     if (!trimmed) return undefined;
     const parsed = Number(trimmed.replace(/,/g, ''));
+
     return Number.isFinite(parsed) ? parsed : undefined;
   }
+
   // If given a money envelope object like `{ amount: "123.45", currency: "USD" }`, unwrap `.amount` recursively.
   if (typeof value === 'object' && !Array.isArray(value) && 'amount' in value) {
     return readBackendNumber((value as { amount?: unknown }).amount);
   }
+
   // Any other value type cannot be converted to a finite number.
   return undefined;
 };
@@ -51,10 +56,12 @@ export const readBackendNumber = (value: unknown): number | undefined => {
 const parseCurrencyDigitsCandidate = (value: unknown): number | null => {
   // Parse the candidate using the shared backend number reader.
   const num = readBackendNumber(value);
+
   // Currency fraction digits must be a whole number in the [0, 18] range.
   if (num === undefined || !Number.isInteger(num) || num < 0 || num > 18) {
     return null;
   }
+
   return num;
 };
 
@@ -64,6 +71,7 @@ export const resolveAccountCurrency = (accountOrCurrency: unknown): string => {
   if (typeof accountOrCurrency === 'string') {
     return accountOrCurrency.trim().toUpperCase();
   }
+
   // When passed an account object, check both `currency` and `accountCurrency` fields.
   if (accountOrCurrency && typeof accountOrCurrency === 'object') {
     const record = accountOrCurrency as Record<string, unknown>;
@@ -73,8 +81,10 @@ export const resolveAccountCurrency = (accountOrCurrency: unknown): string => {
         : typeof record.accountCurrency === 'string'
           ? record.accountCurrency
           : '';
+
     return raw.trim().toUpperCase();
   }
+
   // Return an empty string when no currency code can be resolved.
   return '';
 };
@@ -103,6 +113,7 @@ export const resolveAccountCurrencyDigits = (
     const candidate = parseCurrencyDigitsCandidate(
       record.currency_digits ?? record.currencyDigits,
     );
+
     if (candidate !== null) {
       return candidate;
     }
@@ -116,6 +127,7 @@ export const resolveAccountCurrencyDigits = (
         style: 'currency',
         currency: normalizedCurrency,
       }).resolvedOptions().maximumFractionDigits;
+
       if (typeof resolved === 'number' && Number.isInteger(resolved) && resolved >= 0 && resolved <= 18) {
         return resolved;
       }
@@ -139,17 +151,23 @@ export const formatAccountAmount = (
   if (typeof amount !== 'number' || !Number.isFinite(amount) || digits === null) {
     return '';
   }
+
   // Treat tiny floating-point noise smaller than 10^-(digits + 2) as exact zero so "-0.00" never renders on screen.
   const threshold = Math.pow(10, -(digits + 2));
   const normalized = Math.abs(amount) < threshold ? 0 : amount;
+
   // Determine leading sign character ('+' when requested for positive P/L, '-' for negative, '' for zero).
   const sign = showSign && normalized > 0 ? '+' : normalized < 0 ? '-' : '';
+
   // Format the absolute value to the exact number of decimal places.
   const fixed = Math.abs(normalized).toFixed(digits);
+
   // Split into whole and fractional parts so we only insert thousand separators into the whole part.
   const [whole, fraction] = fixed.split('.');
+
   // Group every 3 digits of the whole number with spaces (MT5 convention: "10 000.00").
   const groupedWhole = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+
   // Reassemble the sign, space-grouped integer part, and optional fractional digits for the UI.
   return fraction !== undefined ? `${sign}${groupedWhole}.${fraction}` : `${sign}${groupedWhole}`;
 };

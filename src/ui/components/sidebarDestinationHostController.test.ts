@@ -134,9 +134,11 @@ test('a duplicate show repairs an interrupted visual and focus split', async () 
     controller.registerVisualApplier((destination) => {
       visualEvents.push(destination ?? 'closed');
     });
+
     controller.subscribe(() => {
       focusEvents.push(controller.getFocusSnapshot().activeDestination ?? 'closed');
     });
+
     visualEvents.length = 0;
 
     assert.equal(controller.show('accounts', 'sidebar'), true);
@@ -156,6 +158,7 @@ test('a duplicate show repairs an interrupted visual and focus split', async () 
       frameQueue = [];
       callbacks.forEach((callback) => callback(0));
     };
+
     flushFrame();
     flushFrame();
     await new Promise((resolve) => setTimeout(resolve, 160));
@@ -233,6 +236,7 @@ test('retained visual layer switches before subscribers receive focus work', () 
   const unregisterVisual = controller.registerVisualApplier((destination) => {
     events.push(`visual:${destination ?? 'closed'}`);
   });
+
   const unsubscribe = controller.subscribe(() => {
     events.push(`focus:${controller.getFocusSnapshot().activeDestination ?? 'closed'}`);
   });
@@ -272,15 +276,18 @@ test('rapid visual selections publish only the latest focus after the first pain
     controller.registerVisualApplier((destination) => {
       visualEvents.push(destination ?? 'closed');
     });
+
     controller.subscribeVisual(() => {
       visualStoreEvents.push(
         `${controller.getSnapshot().activeDestination ?? 'closed'}`
         + `/focus:${controller.getFocusSnapshot().activeDestination ?? 'closed'}`,
       );
     });
+
     controller.subscribe(() => {
       focusEvents.push(controller.getFocusSnapshot().activeDestination ?? 'closed');
     });
+
     visualEvents.length = 0;
 
     controller.show('/help', 'sidebar');
@@ -295,6 +302,7 @@ test('rapid visual selections publish only the latest focus after the first pain
       'closed/focus:closed',
       'journal/focus:closed',
     ]);
+
     assert.deepEqual(focusEvents, []);
     assert.equal(controller.getSnapshot().activeDestination, 'journal');
     assert.equal(controller.getFocusSnapshot().activeDestination, null);
@@ -305,6 +313,7 @@ test('rapid visual selections publish only the latest focus after the first pain
       frameQueue = [];
       callbacks.forEach((callback) => callback(0));
     };
+
     flushFrame();
     assert.deepEqual(focusEvents, []);
     assert.equal(frameQueue.length, 0, 'selection needs no second frame or close-animation delay');

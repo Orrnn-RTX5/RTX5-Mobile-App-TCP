@@ -33,6 +33,7 @@ test('opening the login broker picker does not re-render the login screen', () =
   const handler = source.slice(handlerStart, source.indexOf('const handleRegisterAccountPress', handlerStart));
 
   assert.match(handler, /brokerPickerStore\.open\(\)/);
+
   // The empty-list retry flips query state (a full screen render), so it must
   // start after the sheet's first frame instead of inside the touch handler.
   assert.match(handler, /requestAnimationFrame\(\(\) => \{\s*void refetchBrokerServers\(\);/);

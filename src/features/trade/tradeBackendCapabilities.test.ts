@@ -30,8 +30,10 @@ const resolveAppFile = (fileName: string) => {
     resolve(process.cwd(), fileName),
     resolve(process.cwd(), 'rtx5-app', fileName),
   ];
+
   const path = candidates.find((candidate) => existsSync(candidate));
   assert.ok(path, `${fileName} was not found from the test working directory`);
+
   return path;
 };
 
@@ -40,6 +42,7 @@ test('the fixed broker matrix enables only market and existing-position SL/TP', 
     Object.keys(BROKER_SLTP_CAPABILITIES).sort(),
     [...CANONICAL_SLTP_BROKER_IDS].sort(),
   );
+
   assert.equal(Object.isFrozen(BROKER_SLTP_CAPABILITIES), true);
   assert.equal(Object.isFrozen(MARKET_AND_POSITION_SLTP_CAPABILITIES), true);
   assert.equal(Object.isFrozen(NO_BROKER_SLTP_CAPABILITIES), true);
@@ -54,15 +57,18 @@ test('the fixed broker matrix enables only market and existing-position SL/TP', 
     'venueBrokerConfirmation',
     'revisionIdempotencySafety',
   ];
+
   for (const brokerId of CANONICAL_SLTP_BROKER_IDS) {
     assert.deepEqual(
       Object.keys(BROKER_SLTP_CAPABILITIES[brokerId]).sort(),
       [...expectedKeys].sort(),
     );
+
     assert.deepEqual(
       BROKER_SLTP_CAPABILITIES[brokerId],
       MARKET_AND_POSITION_SLTP_CAPABILITIES,
     );
+
     assert.equal(Object.isFrozen(BROKER_SLTP_CAPABILITIES[brokerId]), true);
   }
 });
@@ -75,6 +81,7 @@ test('only documented broker identifiers canonicalize and the GTA alias is exact
   assert.equal(canonicalBrokerId('MYPROP-TRADE'), 'myprop-trade');
   assert.equal(canonicalBrokerId(' NEXA '), 'nexa');
   assert.equal(canonicalBrokerId('Nexa'), 'nexa');
+
   // Backend contract v3 broker ids (6.5), matched ignoring case.
   assert.equal(canonicalBrokerId('trivanta-markets'), 'trivanta-markets');
   assert.equal(canonicalBrokerId('TRIVANTA-MARKETS'), 'trivanta-markets');
@@ -130,10 +137,12 @@ test('public environment values cannot activate capabilities beyond the configur
       { ...MARKET_AND_POSITION_SLTP_CAPABILITIES, pendingOrderProtection: true },
     );
   }
+
   assert.deepEqual(
     resolveTradeBackendCapabilities(hostileEnvironment, 'unknown').sltp,
     { ...MARKET_AND_POSITION_SLTP_CAPABILITIES, pendingOrderProtection: true },
   );
+
   assert.deepEqual(
     resolveTradeBackendCapabilities(hostileEnvironment, '').sltp,
     { ...NO_BROKER_SLTP_CAPABILITIES, pendingOrderProtection: true },
@@ -160,6 +169,7 @@ test('known brokers support pending placement and pending protection', () => {
         false,
         `${brokerId} ${orderType} lock state`,
       );
+
       assert.equal(
         isPendingOrderPlacementBackendLocked(orderType, capabilities),
         false,
@@ -196,6 +206,7 @@ test('existing-position SL/TP requires persistence and server trigger-close toge
     })),
     true,
   );
+
   assert.equal(
     isExistingPositionModifyBackendLocked(capabilities({
       ...base,
@@ -203,6 +214,7 @@ test('existing-position SL/TP requires persistence and server trigger-close toge
     })),
     true,
   );
+
   assert.equal(
     isExistingPositionModifyBackendLocked(capabilities({
       ...base,
@@ -226,19 +238,23 @@ test('the remaining SL/TP locks stay independent', () => {
     isNewMarketOrderProtectionBackendLocked(withCapability('newMarketOrderProtection')),
     false,
   );
+
   assert.equal(
     isPendingOrderProtectionBackendLocked(withCapability('pendingOrderProtection')),
     false,
   );
+
   assert.equal(isTrailingStopBackendLocked(withCapability('trailingStop')), false);
   assert.equal(
     isDynamicSltpConstraintsBackendLocked(withCapability('dynamicConstraints')),
     false,
   );
+
   assert.equal(
     isVenueBrokerConfirmationBackendLocked(withCapability('venueBrokerConfirmation')),
     false,
   );
+
   assert.equal(
     isRevisionedModifyBackendLocked(withCapability('revisionIdempotencySafety')),
     false,
@@ -258,6 +274,7 @@ test('pending-order previews remain editable while creation is unavailable', () 
       false,
       `${orderType} preview lock state`,
     );
+
     assert.equal(
       isPendingOrderPlacementBackendLocked(orderType, capabilities),
       orderType !== 'Market Execution',
@@ -303,6 +320,7 @@ test('pending placement uses the Gateway integration instead of a legacy readine
       false,
       `${orderType} lock state`,
     );
+
     assert.equal(
       isPendingOrderPlacementBackendLocked(orderType, capabilities),
       false,
@@ -326,6 +344,7 @@ test('legacy readiness values cannot disable integrated pending placement', () =
         false,
         `${value}: ${orderType} preview lock state`,
       );
+
       assert.equal(
         isPendingOrderPlacementBackendLocked(orderType, capabilities),
         false,
@@ -340,34 +359,42 @@ test('unavailable feedback is broker specific and fail closed for unknown identi
     getSltpUnavailableMessage('achiever-financials'),
     'SL/TP is unavailable for the requested Achiever trade flow. Only market-order and existing-position SL/TP are enabled.',
   );
+
   assert.equal(
     getSltpUnavailableMessage('orrnn-demo'),
     'SL/TP is unavailable for the requested Orrnn Demo trade flow. Only market-order and existing-position SL/TP are enabled.',
   );
+
   assert.equal(
     getSltpUnavailableMessage('grow-trading-academy'),
     'SL/TP is unavailable for the requested GTA trade flow. Only market-order and existing-position SL/TP are enabled.',
   );
+
   assert.equal(
     getSltpUnavailableMessage('myprop-trade'),
     'SL/TP is unavailable for the requested MyProp trade flow. Only market-order and existing-position SL/TP are enabled.',
   );
+
   assert.equal(
     getSltpUnavailableMessage('Nexa'),
     'SL/TP is unavailable for the requested Nexa trade flow. Only market-order and existing-position SL/TP are enabled.',
   );
+
   assert.equal(
     getSltpUnavailableMessage('trivanta-markets'),
     'SL/TP is unavailable for the requested Trivanta Markets trade flow. Only market-order and existing-position SL/TP are enabled.',
   );
+
   assert.equal(
     getSltpUnavailableMessage('Orrnn'),
     'SL/TP is unavailable for the requested Orrnn trade flow. Only market-order and existing-position SL/TP are enabled.',
   );
+
   assert.equal(
     getSltpUnavailableMessage('orrnn'),
     getSltpUnavailableMessage('Orrnn'),
   );
+
   assert.equal(
     getSltpUnavailableMessage('unknown'),
     'SL/TP is unavailable because the selected broker could not be verified.',
@@ -379,6 +406,7 @@ test('local and EAS build profiles contain no SL/TP activation', () => {
   const dotenvMatch = dotenvSource.match(
     /^EXPO_PUBLIC_BROKER_SLTP_CAPABILITIES=(.+)$/m,
   );
+
   assert.ok(dotenvMatch, 'local SL/TP capability configuration is missing');
   const rawDotenvValue = dotenvMatch[1].trim();
   const dotenvValue =
@@ -388,6 +416,7 @@ test('local and EAS build profiles contain no SL/TP activation', () => {
     )
       ? rawDotenvValue.slice(1, -1)
       : rawDotenvValue;
+
   assert.deepEqual(JSON.parse(dotenvValue), {});
 
   const easConfig = JSON.parse(readFileSync(resolveAppFile('eas.json'), 'utf8'));

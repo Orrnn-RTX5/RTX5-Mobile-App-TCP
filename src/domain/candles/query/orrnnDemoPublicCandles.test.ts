@@ -25,14 +25,17 @@ test('public candle query keys isolate the anonymous namespace, symbol, and time
     getOrrnnDemoPublicCandleQueryKey('eurusd', '1m'),
     ['candles', ORRNN_DEMO_PUBLIC_CACHE_NAMESPACE, 'history', 'eurusd', 'M1'],
   );
+
   assert.deepEqual(
     getOrrnnDemoPublicCandleQueryKey('GBPUSD', 'H1'),
     ['candles', ORRNN_DEMO_PUBLIC_CACHE_NAMESPACE, 'history', 'GBPUSD', 'H1'],
   );
+
   assert.deepEqual(
     resolveOrrnnDemoPublicCandleSelection(' xauusd ', '4h'),
     { symbol: 'xauusd', timeframe: 'H4' },
   );
+
   assert.equal(resolveOrrnnDemoPublicCandleSelection('EURUSD', 'W1'), null);
 });
 
@@ -62,6 +65,7 @@ test('navigation prefetch and the chart query join one public REST request and r
 
     if (requestUrl.endsWith('/quotes')) return jsonResponse([]);
     await candleResponseGate;
+
     return jsonResponse({
       symbol: 'EURUSD',
       timeframe: 'M1',
@@ -80,6 +84,7 @@ test('navigation prefetch and the chart query join one public REST request and r
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+
   t.after(() => {
     setPublicBrokerContext(null);
     queryClient.clear();
@@ -91,6 +96,7 @@ test('navigation prefetch and the chart query join one public REST request and r
     ...getOrrnnDemoPublicCandleQueryOptions('EURUSD', 'M1'),
     retry: false as const,
   };
+
   const navigationWarmup = queryClient.fetchQuery(options);
   const chartMount = queryClient.fetchQuery(options);
 
@@ -116,6 +122,7 @@ test('navigation prefetch and the chart query join one public REST request and r
     queryClient.getQueryData(getOrrnnDemoPublicCandleQueryKey('EURUSD', 'M1')),
     prefetchedCandles,
   );
+
   for (const request of requests) {
     assert.equal(new Headers(request.init?.headers).has('authorization'), false);
   }

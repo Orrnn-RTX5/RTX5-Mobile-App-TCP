@@ -18,8 +18,10 @@
 // Bring in Stack (to configure the navigation bar for this route) and
 // useLocalSearchParams (to read URL query parameters like "?view=net-pnl").
 import { Stack, useLocalSearchParams } from 'expo-router';
+
 // Bring in the History Filter screen where the user chooses a date range.
 import { HistoryFilterScreen } from '../../src/features/history/HistoryFilterScreen';
+
 // Bring in the Net Profit/Loss screen that breaks down closed-trade P/L.
 import { HistoryNetProfitLossScreen } from '../../src/features/history/HistoryNetProfitLossScreen';
 
@@ -36,6 +38,7 @@ export default function HistoryFilterRoute() {
       <>
         {/* Turn off Expo Router's default top header because the screen draws its own header. */}
         <Stack.Screen options={{ headerShown: false }} />
+
         {/* Show the Closed Trade Net Profit/Loss screen. */}
         <HistoryNetProfitLossScreen />
       </>
@@ -48,6 +51,7 @@ export default function HistoryFilterRoute() {
     <>
       {/* Turn off Expo Router's default top header because HistoryFilterScreen has its own top bar. */}
       <Stack.Screen options={{ headerShown: false }} />
+
       {/* Show the History Filter screen where the user selects preset or custom dates. */}
       <HistoryFilterScreen />
     </>

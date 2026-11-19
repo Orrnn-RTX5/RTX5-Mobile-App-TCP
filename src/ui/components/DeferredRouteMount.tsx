@@ -22,8 +22,10 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+
 // Import the startup/modal prewarm gate context that blocks speculative background mounts during critical interactions.
 import { RetainedRoutePrewarmGateContext } from './retainedRoutePrewarmContext';
+
 // Import the multi-frame RAF scheduler utility used to defer heavy mounts until after visual frames paint.
 import { scheduleAfterVisualFrames } from '../../utils/afterVisualFrame';
 
@@ -37,16 +39,20 @@ type DeferredRouteMountProps = {
 type DeferredRouteModuleProps = {
   // Asynchronous loader function returning the route's React component.
   load: () => Promise<ComponentType>;
+
   // Optional unique cache key so repeated visits reuse the already-resolved component synchronously.
   cacheKey?: string;
+
   // Optional fallback UI rendered while the module is loading or waiting for `mountDelayMs`.
   fallback?: ReactNode;
+
   // Optional delay in milliseconds before mounting the loaded route component.
   mountDelayMs?: number;
 };
 
 // Delay (0ms = next macrotask tick) before kicking off dynamic route module loading.
 const ROUTE_MODULE_LOAD_DELAY_MS = 0;
+
 // Default delay (1200ms) before mounting heavy secondary content when no explicit delay is passed.
 const ROUTE_HEAVY_CONTENT_DELAY_MS = 1200;
 
@@ -54,6 +60,7 @@ const ROUTE_HEAVY_CONTENT_DELAY_MS = 1200;
 type CachedRouteModule = {
   // Resolved React component once the async `load()` promise succeeds.
   component?: ComponentType;
+
   // In-flight promise while `load()` is currently executing, used to deduplicate concurrent preloads.
   promise?: Promise<ComponentType>;
 };
@@ -68,10 +75,12 @@ export function preloadDeferredRouteModule(
 ): Promise<ComponentType> {
   // Look up any existing cache entry for this route key.
   const cached = routeModuleCache.get(cacheKey);
+
   // If the component has already finished loading, return it immediately as a resolved promise.
   if (cached?.component) {
     return Promise.resolve(cached.component);
   }
+
   // If a load is already in progress for this key, return the shared in-flight promise.
   if (cached?.promise) {
     return cached.promise;
@@ -89,11 +98,14 @@ export function preloadDeferredRouteModule(
       if (routeModuleCache.get(cacheKey)?.promise === promise) {
         routeModuleCache.delete(cacheKey);
       }
+
       // Re-throw the error to the caller.
       throw error;
     });
+
   // Store the in-flight promise before returning so concurrent callers share it.
   routeModuleCache.set(cacheKey, { promise });
+
   return promise;
 }
 
@@ -121,6 +133,7 @@ export function useDeferredRouteContentReady(
 
     // Track whether this effect instance has been cleaned up before timers/frames complete.
     let cancelled = false;
+
     // Hold the cleanup callback for any scheduled timer or multi-frame RAF callback.
     let cancelFrameWork: (() => void) | null = null;
 
@@ -129,6 +142,7 @@ export function useDeferredRouteContentReady(
       if (cancelled) {
         return;
       }
+
       // delayMs <= 0: mount body on the next microtask so the first focused
       // paint already has content (no multi-frame blank "loading" body).
       // Positive delays still wait two frames after the timer for boot prewarm.
@@ -138,9 +152,11 @@ export function useDeferredRouteContentReady(
             setReady(true);
           }
         }, 0);
+
         cancelFrameWork = () => clearTimeout(immediate);
         return;
       }
+
       cancelFrameWork = scheduleDeferredFrameWork(2, () => {
         if (!cancelled) {
           setReady(true);
@@ -150,6 +166,7 @@ export function useDeferredRouteContentReady(
 
     // Wait `delayMs` milliseconds before invoking `markReady` when a positive delay is configured.
     const delayTimer = delayMs > 0 ? setTimeout(markReady, delayMs) : null;
+
     // When `delayMs <= 0`, schedule `markReady` immediately without an outer delay timer.
     if (delayTimer === null) {
       markReady();
@@ -161,6 +178,7 @@ export function useDeferredRouteContentReady(
       if (delayTimer) {
         clearTimeout(delayTimer);
       }
+
       cancelFrameWork?.();
     };
   }, [active, delayMs, ready]);
@@ -189,22 +207,26 @@ function useGatedRouteContentReady(
 export function useRetainedRouteContentReady(focused: boolean, prewarmDelayMs = 0) {
   // Read the global prewarm gate controller from context.
   const prewarmGate = useContext(RetainedRoutePrewarmGateContext);
+
   // The gate only decides whether a hidden body may START building. Once this
   // body exists, later flips (the authentication dialog opening or closing)
   // are irrelevant to it, so they must not re-render the retained screen that
   // owns it in the same tap that opens or closes that dialog.
   const bodyBuiltRef = useRef(false);
+
   // Snapshot reader that returns `true` permanently once `bodyBuiltRef.current` is latched, ignoring future gate pauses.
   const readPrewarmAllowed = useCallback(
     () => bodyBuiltRef.current || prewarmGate.isAllowed(),
     [prewarmGate],
   );
+
   // Subscribe to the prewarm gate external store without triggering re-renders after the body is already built.
   const prewarmAllowed = useSyncExternalStore(
     prewarmGate.subscribe,
     readPrewarmAllowed,
     readPrewarmAllowed,
   );
+
   // Compute whether the retained route's heavy content should be mounted now.
   const ready = useGatedRouteContentReady(focused, prewarmDelayMs, prewarmAllowed);
 
@@ -233,8 +255,10 @@ export function useRetainedRouteContentReady(focused: boolean, prewarmDelayMs = 
 export function DeferredRouteScreen({
   // Target screen component to render once `useDeferredRouteContentReady` resolves.
   Screen,
+
   // Optional fallback element displayed before `Screen` mounts (defaults to `null` so background shows cleanly).
   fallback = null,
+
   // Optional deferral delay in milliseconds (defaults to `0`, mounting on the next tick).
   delayMs = 0,
 }: {
@@ -244,10 +268,12 @@ export function DeferredRouteScreen({
 }) {
   // Wait until the route content readiness hook signals that mounting is allowed.
   const ready = useDeferredRouteContentReady(delayMs);
+
   // While waiting, render the lightweight fallback (or nothing).
   if (!ready) {
     return <>{fallback}</>;
   }
+
   // Once ready, mount and render the full `Screen` component.
   return <Screen />;
 }
@@ -291,6 +317,7 @@ function useOptionalDeferredRouteMountReady(delayMs: number | undefined) {
       if (delayTimer) {
         clearTimeout(delayTimer);
       }
+
       cancelFrameWork?.();
     };
   }, [delayMs]);
@@ -304,6 +331,7 @@ export function DeferredRouteModule({ load, cacheKey, fallback = null, mountDela
   const [RouteComponent, setRouteComponent] = useState<ComponentType | null>(() => (
     cacheKey ? routeModuleCache.get(cacheKey)?.component ?? null : null
   ));
+
   // Check whether the optional `mountDelayMs` + 2-frame gate has completed.
   const mountReady = useOptionalDeferredRouteMountReady(mountDelayMs);
 
@@ -314,12 +342,14 @@ export function DeferredRouteModule({ load, cacheKey, fallback = null, mountDela
     }
 
     let cancelled = false;
+
     // Schedule the module load after `ROUTE_MODULE_LOAD_DELAY_MS` (0ms).
     const timer = setTimeout(() => {
       // Use the shared deduplicating cache when `cacheKey` is provided, or call `load()` directly otherwise.
       const routeModule = cacheKey
         ? preloadDeferredRouteModule(cacheKey, load)
         : load();
+
       // Store the resolved component constructor into state if still mounted.
       void routeModule
         .then((Component) => {

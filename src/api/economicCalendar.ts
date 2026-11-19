@@ -19,6 +19,7 @@
 
 // Import latency-instrumented fetch wrapper
 import { timedFetch } from '../utils/apiLatency';
+
 // Severity/impact classification for an economic calendar event
 export type ImpactLevel = 'high' | 'medium' | 'low' | 'holiday';
 
@@ -26,26 +27,37 @@ export type ImpactLevel = 'high' | 'medium' | 'low' | 'holiday';
 export interface EconomicEvent {
   // Unique deterministic event ID (`ec-{index}-{timestamp}`)
   id: string;
+
   // Formatted UTC time string (`HH:mm`), or empty string for all-day holidays
   time: string;
+
   // Currency code affected by the event (e.g., 'USD', 'EUR', 'GBP', 'JPY')
   currency: string;
+
   // Human-readable country or region name mapped from `currency`
   country: string;
+
   // Optional country flag emoji/icon identifier
   countryFlag: string;
+
   // Name of the economic indicator or holiday (e.g., 'Non-Farm Employment Change')
   title: string;
+
   // Normalized impact level ('high' | 'medium' | 'low' | 'holiday')
   impact: ImpactLevel;
+
   // Reported actual figure (when already released)
   actual?: string;
+
   // Consensus forecast figure
   forecast?: string;
+
   // Previous period's figure
   previous?: string;
+
   // True when `impact === 'holiday'` (all-day event)
   isAllDay?: boolean;
+
   /** ISO date string from the API for proper date grouping */
   date?: string;
 }
@@ -73,6 +85,7 @@ function parseImpact(raw: string): ImpactLevel {
   if (lower === 'medium') return 'medium';
   if (lower === 'low') return 'low';
   if (lower === 'holiday') return 'holiday';
+
   return 'low';
 }
 
@@ -95,10 +108,13 @@ const API_URL = 'https://nfs.faireconomy.media/ff_calendar_thisweek.json';
 // ── In-memory cache ─────────────────────────────────────────────────
 // Cached array of normalized economic events
 let _cachedEvents: EconomicEvent[] | null = null;
+
 // Epoch milliseconds when `_cachedEvents` was last updated
 let _cacheTimestamp = 0;
+
 // Single-flight promise shared by concurrent callers while a fetch is underway
 let _pendingEvents: Promise<EconomicEvent[]> | null = null;
+
 // Cache time-to-live: 10 minutes (avoids rate-limiting on the public feed)
 const CACHE_TTL = 10 * 60 * 1000; // 10 minutes
 
@@ -131,6 +147,7 @@ function mapRawToEvents(raw: RawCalendarEvent[]): EconomicEvent[] {
     };
   });
 }
+
 /**
  * Fetches real economic calendar data from FairEconomy feed.
  * Rejects on failure so callers can disclose unavailable or stale data.
@@ -167,6 +184,7 @@ async function loadEconomicCalendarData(): Promise<EconomicEvent[]> {
     }
 
     const raw: RawCalendarEvent[] = await response.json();
+
     // Validate that the payload is an array of well-formed calendar events with parseable dates
     if (!Array.isArray(raw) || raw.some(item => !item || typeof item.title !== 'string' || typeof item.country !== 'string' || typeof item.impact !== 'string' || !Number.isFinite(Date.parse(item.date)))) {
       throw new Error('Invalid calendar response');
@@ -175,6 +193,7 @@ async function loadEconomicCalendarData(): Promise<EconomicEvent[]> {
     const events = mapRawToEvents(raw);
     _cachedEvents = events;
     _cacheTimestamp = Date.now();
+
     return events;
   } finally {
     // Cover fetch rejection and body parsing too, not only response headers.
@@ -186,6 +205,7 @@ async function loadEconomicCalendarData(): Promise<EconomicEvent[]> {
 export function getInitialEconomicCalendarData(): EconomicEvent[] {
   return _cachedEvents ?? [];
 }
+
 // Returns the epoch timestamp (ms) when the calendar cache was last populated, or null if empty
 export function getEconomicCalendarCacheTime(): number | null {
   return _cacheTimestamp || null;

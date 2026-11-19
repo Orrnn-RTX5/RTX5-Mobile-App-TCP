@@ -80,6 +80,7 @@ export function getChartTimeRangeLabel(range: ChartTimeRange) {
   if (range === 'custom') {
     return 'Custom';
   }
+
   return RANGE_LABELS[range];
 }
 
@@ -102,9 +103,11 @@ function normalizeCandles<T extends CandleLike>(candles: readonly T[]) {
     if (!Number.isFinite(candle.time)) {
       continue;
     }
+
     if (candle.time < previousTime) {
       sorted = false;
     }
+
     previousTime = candle.time;
     normalized.push(candle);
   }
@@ -167,6 +170,7 @@ function resolveChartTimeRangeBounds<T extends CandleLike>(
     }
 
     const requestedFrom = Math.floor(customDateValue.getTime() / 1000);
+
     return {
       from: Math.max(firstTime, requestedFrom),
       to: Math.min(lastTime, requestedFrom + DAY_SECONDS * 7),
@@ -221,6 +225,7 @@ export function filterCandlesForChartTimeRange<T extends CandleLike>(
 
     // The picked date is after the data: show the last week of data.
     const fallbackFrom = Math.max(firstTime, lastTime - DAY_SECONDS * 7);
+
     return normalizedCandles.filter((candle) => candle.time >= fallbackFrom && candle.time <= lastTime);
   }
 
@@ -247,11 +252,13 @@ export function resolveChartVisibleRange<T extends CandleLike>(
   // The oldest and newest candle times.
   const firstTime = normalizedCandles[0]?.time ?? 0;
   const lastTime = normalizedCandles[normalizedCandles.length - 1]?.time ?? firstTime;
+
   // The average time between candles (at least 60 seconds).
   const averageStep =
     normalizedCandles.length > 1
       ? Math.max((lastTime - firstTime) / (normalizedCandles.length - 1), 60)
       : 60;
+
   // Empty space after the newest candle: about two candles wide.
   const rightPadding = Math.max(averageStep * 2, 60);
 
@@ -272,6 +279,7 @@ export function resolveChartVisibleRange<T extends CandleLike>(
     }
 
     const from = Math.floor(customDateValue.getTime() / 1000);
+
     return {
       from: Math.max(firstTime, from),
       to: Math.min(Math.max(from + DAY_SECONDS * 7, from + rightPadding), lastTime + rightPadding),

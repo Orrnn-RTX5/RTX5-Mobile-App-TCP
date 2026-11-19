@@ -18,6 +18,7 @@
 
 // A faster button than React Native's Pressable, used here under the same name.
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
+
 /**
  * Chart Feature UI: TradingSignalDetailsModal
  * 
@@ -71,6 +72,7 @@ export function TradingSignalDetailsModal({ visible, onClose, symbol }: Props) {
               <Ionicons name="close" size={24} color={T.text} />
             </Pressable>
           </View>
+
           {/* The scrolling content of the panel. */}
           <ScrollView
             keyboardShouldPersistTaps="always"
@@ -94,6 +96,7 @@ export function TradingSignalDetailsModal({ visible, onClose, symbol }: Props) {
               <Text style={styles.symbolDesc}>Gold vs US Dollar</Text>
             </View>
           </View>
+
           {/* Price and the change in percent (shown in the down color). */}
           <View style={styles.symbolRight}>
             <Text style={styles.priceText}>4858.00</Text>
@@ -168,6 +171,7 @@ function LevelRow({ value, label, dots, color }: { value: string; label: string;
       <Text style={[stylesShared.levelValue, { color }]}>{value}</Text>
       <View style={stylesShared.labelGroup}>
         <Text style={[stylesShared.levelLabel, { color }]}>{label}</Text>
+
         {/* Draw the dots only when a dot count is given. */}
         {dots && (
           <View style={stylesShared.dotsCont}>
@@ -189,25 +193,30 @@ const stylesShared = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 12,
   },
+
   levelValue: {
     width: 90,
     fontSize: 16,
     fontWeight: '700',
   },
+
   labelGroup: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
+
   // The label text, the dots row, and one small round dot.
   levelLabel: {
     fontSize: 16,
     fontWeight: '500',
   },
+
   dotsCont: {
     flexDirection: 'row',
     gap: 3,
   },
+
   dot: {
     width: 4,
     height: 4,
@@ -226,6 +235,7 @@ function makeStyles(T: any, isDark: boolean) {
       backgroundColor: 'rgba(0,0,0,0.6)',
       justifyContent: 'flex-end',
     },
+
     // The panel: rounded top corners, 90% of the screen height.
     modalContainer: {
       backgroundColor: isDark ? '#1E1E1E' : '#FFFFFF',
@@ -233,6 +243,7 @@ function makeStyles(T: any, isDark: boolean) {
       borderTopRightRadius: 24,
       height: '90%',
     },
+
     // The top row with a thin line under it, and the close button.
     modalHeader: {
       alignItems: 'flex-end',
@@ -240,16 +251,20 @@ function makeStyles(T: any, isDark: boolean) {
       borderBottomWidth: 1,
       borderBottomColor: isDark ? 'rgba(255,255,255,0.06)' : '#E2E8F0',
     },
+
     closeBtn: {
       padding: 4,
     },
+
     // The scroll area and its inner padding.
     container: {
       flex: 1,
     },
+
     content: {
       padding: 20,
     },
+
     // The headline text.
     mainTitle: {
       fontSize: 26,
@@ -258,6 +273,7 @@ function makeStyles(T: any, isDark: boolean) {
       marginBottom: 24,
       lineHeight: 32,
     },
+
     // The symbol row and its left part (icon and names).
     symbolHeader: {
       flexDirection: 'row',
@@ -265,11 +281,13 @@ function makeStyles(T: any, isDark: boolean) {
       alignItems: 'center',
       marginBottom: 20,
     },
+
     symbolLeft: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 12,
     },
+
     // The round coin icon.
     coinIconPlaceholder: {
       width: 40,
@@ -279,32 +297,38 @@ function makeStyles(T: any, isDark: boolean) {
       justifyContent: 'center',
       alignItems: 'center',
     },
+
     // The symbol name and its full name under it.
     symbolName: {
       fontSize: 20,
       fontWeight: '700',
       color: T.text,
     },
+
     symbolDesc: {
       fontSize: 14,
       color: T.textMuted,
       marginTop: 2,
     },
+
     // The right part: price and change.
     symbolRight: {
       alignItems: 'flex-end',
     },
+
     priceText: {
       fontSize: 18,
       fontWeight: '600',
       color: T.text,
     },
+
     changeText: {
       fontSize: 14,
       color: T.down, // Hardcoded red to match mock, but should ideally be dynamic
       fontWeight: '500',
       marginTop: 2,
     },
+
     // The chart picture box and the picture inside it.
     chartContainer: {
       width: '100%',
@@ -316,10 +340,12 @@ function makeStyles(T: any, isDark: boolean) {
       borderWidth: 1,
       borderColor: isDark ? '#334155' : '#E2E8F0',
     },
+
     chartImage: {
       width: '100%',
       height: '100%',
     },
+
     // The badge / time / logo row.
     timestampRow: {
       flexDirection: 'row',
@@ -327,6 +353,7 @@ function makeStyles(T: any, isDark: boolean) {
       justifyContent: 'space-between',
       marginBottom: 24,
     },
+
     // The red "Intraday" badge and its text.
     intradayBadge: {
       flexDirection: 'row',
@@ -337,16 +364,19 @@ function makeStyles(T: any, isDark: boolean) {
       borderRadius: 4,
       gap: 4,
     },
+
     intradayText: {
       color: '#FFF',
       fontSize: 12,
       fontWeight: '600',
     },
+
     // The time text.
     timeText: {
       fontSize: 14,
       color: T.textMuted,
     },
+
     // The small green logo box and its tiny text.
     tcLogoPlaceholder: {
       backgroundColor: T.trading.profit,
@@ -356,6 +386,7 @@ function makeStyles(T: any, isDark: boolean) {
       justifyContent: 'center',
       alignItems: 'center',
     },
+
     tcLogoText: {
       fontSize: 7,
       color: '#FFF',
@@ -363,42 +394,50 @@ function makeStyles(T: any, isDark: boolean) {
       textAlign: 'center',
       lineHeight: 8,
     },
+
     // The summary text.
     synopsisText: {
       fontSize: 17,
       color: T.textMuted,
       marginBottom: 16,
     },
+
     // The "Our preference" block, its title and text.
     preferenceBox: {
       marginBottom: 24,
     },
+
     preferenceTitle: {
       fontSize: 18,
       fontWeight: '700',
       color: T.text,
       marginBottom: 8,
     },
+
     preferenceDesc: {
       fontSize: 16,
       color: T.text,
       lineHeight: 24,
     },
+
     // The list of levels and the current price row.
     levelsList: {
       paddingTop: 8,
     },
+
     currentPriceRow: {
       flexDirection: 'row',
       alignItems: 'center',
       paddingVertical: 12,
     },
+
     // Price and label text in the current price row.
     levelValue: {
       width: 90,
       fontSize: 16,
       fontWeight: '700',
     },
+
     levelLabel: {
       fontSize: 16,
       fontWeight: '500',

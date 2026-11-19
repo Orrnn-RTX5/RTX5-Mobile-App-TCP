@@ -148,6 +148,7 @@ export const ADD_OBJECT_TOOLS: ChartDrawingKind[] = [
  */
 export function buildLegacyDrawingDescription(label: string): string {
   const normalized = label.trim();
+
   // Empty name: use the general description.
   if (!normalized) {
     return 'Chart object';

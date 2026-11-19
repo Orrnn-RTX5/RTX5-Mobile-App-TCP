@@ -177,12 +177,14 @@ export function resolveFooterTradeRowState({
   // On Android the normal row stays in place and moves with the keyboard itself, so no floating
   // copy.
   const shouldUseInlineFooterForAndroidLotEditor = platform === 'android';
+
   // A floating row is used only while the lot field has focus, the trade sheet is closed, and the
   // phone is not Android.
   const shouldMountFloatingFooterTradeRow =
     footerLotEditorFocused &&
     !showChartTradeSheet &&
     !shouldUseInlineFooterForAndroidLotEditor;
+
   // Clean the measured numbers: anything not positive counts as 0.
   const resolvedKeyboardDockOffset =
     keyboardDockOffset > 0 ? Math.max(0, keyboardDockOffset) : 0;
@@ -190,6 +192,7 @@ export function resolveFooterTradeRowState({
     Number.isFinite(keyboardVisibleHeight) && keyboardVisibleHeight > 0
       ? keyboardVisibleHeight
       : 0;
+
   // The floating row shows at once on iPhone; on Android it would wait until the keyboard is
   // measured.
   const isFloatingFooterTradeRowVisible =
@@ -199,6 +202,7 @@ export function resolveFooterTradeRowState({
       resolvedKeyboardDockOffset > 0 ||
       resolvedKeyboardVisibleHeight > 0
     );
+
   // How far up to move the row: the measured overlap, or on iPhone the keyboard height if the
   // overlap is not measured yet.
   // iOS often reports keyboard height a frame before dock-anchor geometry.
@@ -208,6 +212,7 @@ export function resolveFooterTradeRowState({
     resolvedKeyboardDockOffset > 0
       ? resolvedKeyboardDockOffset
       : (platform === 'ios' ? resolvedKeyboardVisibleHeight : 0);
+
   // Lift only a visible floating row, and not on Android when the keyboard already shrinks the
   // screen.
   const footerTradeRowKeyboardOffset =
@@ -255,10 +260,12 @@ export function resolveFooterTradeDockBottom({
     Number.isFinite(footerTradeRowKeyboardOffset) && footerTradeRowKeyboardOffset > 0
       ? footerTradeRowKeyboardOffset
       : 0;
+
   const normalizedKeyboardHeight =
     Number.isFinite(keyboardVisibleHeight) && keyboardVisibleHeight > 0
       ? keyboardVisibleHeight
       : 0;
+
   const normalizedFooterKeyboardAvoidanceOffset =
     Number.isFinite(footerKeyboardAvoidanceOffset) && footerKeyboardAvoidanceOffset > 0
       ? footerKeyboardAvoidanceOffset
@@ -274,10 +281,12 @@ export function resolveFooterTradeDockBottom({
         normalizedKeyboardHeight,
         normalizedFooterKeyboardAvoidanceOffset,
       );
+
       if (overlayKeyboardLift > 0) {
         return Math.max(0, overlayKeyboardLift - Math.max(0, androidKeyboardOverlayDockGap));
       }
     }
+
     // Otherwise (the screen already shrinks, or nothing is measured yet) keep a small fixed gap.
     return Math.max(0, androidFocusedLotEditorBottomGap);
   }
@@ -286,11 +295,13 @@ export function resolveFooterTradeDockBottom({
   // unknown.
   if (platform === 'ios') {
     void iosFocusedLotEditorEditGap;
+
     // Prefer measured dock offset; fall back to keyboard height so the trade
     // row is never stranded under the keyboard while anchors are still measuring.
     const iosLift = normalizedKeyboardOffset > 0
       ? normalizedKeyboardOffset
       : Math.max(normalizedKeyboardHeight, normalizedFooterKeyboardAvoidanceOffset);
+
     return Math.max(0, iosLift);
   }
 
@@ -349,11 +360,13 @@ export function shouldSuppressChartTapMenu({
     typeof now === 'number' && Number.isFinite(now)
       ? now
       : Date.now();
+
   // The "block until" time; missing means no block.
   const resolvedSuppressUntil =
     typeof suppressUntil === 'number' && Number.isFinite(suppressUntil)
       ? suppressUntil
       : 0;
+
   // A real drawing tool is picked: the tap is meant for drawing.
   const drawingToolSelected = activeTool !== 'none' && activeTool !== 'crosshair';
 
@@ -384,18 +397,22 @@ export function resolveChartTradeSheetMaxHeight({
     Number.isFinite(collapsedHeight) && collapsedHeight > 0
       ? collapsedHeight
       : 0;
+
   const normalizedHostHeight =
     Number.isFinite(hostHeight) && hostHeight > 0
       ? hostHeight
       : 0;
+
   const normalizedTopInset =
     Number.isFinite(topInset) && topInset > 0
       ? topInset
       : 0;
+
   const normalizedHeaderLift =
     Number.isFinite(headerLift) && headerLift > 0
       ? headerLift
       : 0;
+
   const normalizedBottomInset =
     Number.isFinite(bottomInset) && bottomInset > 0
       ? bottomInset
@@ -424,6 +441,7 @@ export function resolveChartTradeSheetPortalHostHeight({
   const normalizedHostHeight = Number.isFinite(hostHeight) && hostHeight > 0
     ? hostHeight
     : 0;
+
   // Normal drawing (full-screen chart): just the measured area.
   if (!portalEnabled) {
     return normalizedHostHeight;
@@ -455,6 +473,7 @@ export function resolveChartTradeSheetCollapsedHeight({
   const normalizedNonPortalHeight = Number.isFinite(nonPortalHeight) && nonPortalHeight > 0
     ? nonPortalHeight
     : 0;
+
   if (!portalEnabled) {
     return normalizedNonPortalHeight;
   }
@@ -464,9 +483,11 @@ export function resolveChartTradeSheetCollapsedHeight({
   const normalizedTabBarHeight = Number.isFinite(bottomTabBarHeight) && bottomTabBarHeight > 0
     ? bottomTabBarHeight
     : 0;
+
   const normalizedSafeAreaBottom = Number.isFinite(safeAreaBottom) && safeAreaBottom > 0
     ? safeAreaBottom
     : 0;
+
   return Math.max(0, normalizedTabBarHeight - normalizedSafeAreaBottom);
 }
 
@@ -476,6 +497,7 @@ export function resolveChartTradeSheetCollapsedHeight({
  */
 export function resolveChartTradeSheetHeaderLift(input: ChartTradeSheetHeaderLiftInput) {
   void input;
+
   // The expanded sheet now reserves its toolbar boundary through topInset.
   // Adding a separate header lift would let it climb into the compact header.
   return 0;
@@ -497,18 +519,22 @@ export function resolveChartTradeSheetTopInset({
     Number.isFinite(toolbarBottomInset) && toolbarBottomInset > 0
       ? toolbarBottomInset
       : 0;
+
   const normalizedTopGap =
     Number.isFinite(topGap) && topGap > 0
       ? topGap
       : 0;
+
   const normalizedCompactHeaderHeight =
     Number.isFinite(compactHeaderHeight) && compactHeaderHeight > 0
       ? compactHeaderHeight
       : 0;
+
   const normalizedHostTopOffset =
     Number.isFinite(hostTopOffset) && hostTopOffset > 0
       ? hostTopOffset
       : 0;
+
   // In the normal (not full-screen) chart, the header may reach into the sheet's area; keep clear
   // of that part.
   const compactHostOverlapInset =
@@ -531,6 +557,7 @@ export function resolveChartTradeSheetHostHeight({
     Number.isFinite(currentHostHeight) && currentHostHeight > 0
       ? currentHostHeight
       : 0;
+
   const normalizedNextHeight =
     Number.isFinite(nextHostHeight) && nextHostHeight > 0
       ? nextHostHeight
@@ -564,6 +591,7 @@ export function resolveChartTradeSheetFrameHeight({
     Number.isFinite(collapsedHeight) && collapsedHeight > 0
       ? collapsedHeight
       : 0;
+
   const normalizedMaxHeight =
     Number.isFinite(maxHeight) && maxHeight > 0
       ? maxHeight

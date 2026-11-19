@@ -17,6 +17,7 @@ test('10,000 ticks copy a 100-symbol committed map once and preserve the previou
   const batch = new SymbolQuoteBatch<{ bid: number; volume: number }>();
   const previous = Object.fromEntries(Array.from({ length: 100 }, (_, index) => [`S${index}`, Object.freeze({ bid: 1, volume: index })]));
   let copies = 0;
+
   // Wrap `previous` in a Proxy that counts `ownKeys` enumerations (triggered by `{ ...committed }`).
   const committed = new Proxy(previous, { ownKeys: target => { copies++; return Reflect.ownKeys(target); } });
   for (let tick = 0; tick < 10_000; tick++) {
@@ -24,6 +25,7 @@ test('10,000 ticks copy a 100-symbol committed map once and preserve the previou
     const current = batch.get(symbol, committed)!;
     batch.set(symbol, { ...current, bid: current.bid + 1 });
   }
+
   assert.equal(copies, 0, 'individual ticks must not enumerate/copy all symbols');
   const next = batch.commit(committed);
   assert.equal(copies, 1);
@@ -31,6 +33,7 @@ test('10,000 ticks copy a 100-symbol committed map once and preserve the previou
     assert.deepEqual(next[`S${index}`], { bid: 101, volume: index });
     assert.equal(previous[`S${index}`].bid, 1);
   }
+
   assert.equal(batch.commit(next), next, 'empty commits must preserve snapshot identity');
 });
 

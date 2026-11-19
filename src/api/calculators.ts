@@ -51,10 +51,13 @@ import { apiClient } from './apiClient';
 export interface MarginCalcPayload {
   // Numeric MT5 account login ID
   account_login: number;
+
   // Instrument symbol name (e.g., 'EURUSD', 'XAUUSD')
   symbol: string;
+
   // Order direction ('buy' or 'sell')
   side: 'buy' | 'sell';
+
   // Proposed trade volume in lots (e.g., 0.1)
   volume: number;
 }
@@ -66,12 +69,16 @@ export interface MarginCalcPayload {
 export interface MarginCalcResult {
   /** Total value of the position in account currency */
   contract_value: number;
+
   /** Available margin remaining after this trade */
   free_margin: number;
+
   /** Maximum volume tradeable given current free margin */
   max_lots: number;
+
   /** P&L per pip move in account currency */
   pip_value: number;
+
   /** Margin the broker will lock for this trade */
   required_margin: number;
 }
@@ -80,12 +87,16 @@ export interface MarginCalcResult {
 export interface ProfitCalcPayload {
   // Instrument symbol name (e.g., 'EURUSD')
   symbol: string;
+
   // Trade volume in lots
   volume: number;
+
   // Trade direction ('buy' or 'sell')
   side: 'buy' | 'sell';
+
   // Entry price for the calculation
   open_price: number;
+
   // Exit/target price for the calculation
   close_price: number;
 }
@@ -97,8 +108,10 @@ export interface ProfitCalcPayload {
 export interface ProfitCalcResult {
   /** P&L per pip move in account currency */
   pip_value: number;
+
   /** Price difference in pips */
   pips: number;
+
   /** Profit/loss in account currency */
   profit: number;
 }
@@ -126,11 +139,13 @@ export const calculatorsApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+
     // Throw structured error object if the server returns non-2xx
     if (!response.ok) {
       const err = await response.json().catch(() => ({}));
       throw { response: { data: err, status: response.status } };
     }
+
     // Parse and return the MarginCalcResult JSON body
     return response.json();
   },
@@ -152,11 +167,13 @@ export const calculatorsApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+
     // Throw structured error object if the server returns non-2xx
     if (!response.ok) {
       const err = await response.json().catch(() => ({}));
       throw { response: { data: err, status: response.status } };
     }
+
     // Parse and return the ProfitCalcResult JSON body
     return response.json();
   },

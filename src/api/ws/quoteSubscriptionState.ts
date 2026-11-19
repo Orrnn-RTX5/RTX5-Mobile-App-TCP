@@ -68,6 +68,7 @@ import { normalizeQuoteSymbolKey } from '../../domain/symbols';
 export const normalizeQuoteTransportSymbol = (symbol: string): string => {
   // Remove spaces around the name, then remove every slash and space inside.
   const compact = symbol.trim().replace(/[\/\s]+/g, '');
+
   // Nothing left: there is no symbol. Answer with an empty text.
   if (!compact) {
     return '';
@@ -79,19 +80,25 @@ export const normalizeQuoteTransportSymbol = (symbol: string): string => {
   // Find where a suffix starts when it is marked by a dot, underscore or dash.
   // The answer is a position in the text, or -1 when there is none.
   const separatorSuffixStart = compact.search(/[._-]/);
+
   // Find the first small (lower case) letter. A broker suffix is often
   // written in small letters. Again -1 means "none found".
   const lowercaseSuffixStart = compact.search(/[a-z]/);
+
   // Decide where the suffix really starts:
   const suffixStart = separatorSuffixStart > 0
+
     // a separator that is not the very first character wins,
     ? separatorSuffixStart
+
     // otherwise use the first small letter, but only if it is not the very
     // first character (a name typed fully in small letters has no suffix),
     : lowercaseSuffixStart > 0
       ? lowercaseSuffixStart
+
       // otherwise there is no suffix at all.
       : -1;
+
   // A suffix was found.
   if (suffixStart > 0) {
     // Make only the stem upper case and glue the suffix back unchanged.
@@ -111,6 +118,7 @@ export const normalizeQuoteTransportSymbol = (symbol: string): string => {
 export const resolveQuoteTransportSymbols = (symbol: string): string[] => {
   // Clean the name into its transport form.
   const transportSymbol = normalizeQuoteTransportSymbol(symbol);
+
   // An empty name gives an empty list: nothing to subscribe.
   if (!transportSymbol) {
     return [];
@@ -138,8 +146,10 @@ export const expandQuoteTransportSymbols = (symbols: string[]): string[] =>
 export const applyQuoteSubscriptionDelta = (
   // The counters as they are now. Read only: this table is not changed.
   currentCounts: ReadonlyMap<string, number>,
+
   // The symbols whose counters must change.
   symbols: string[],
+
   // The change: plus 1 (a consumer arrived) or minus 1 (a consumer left).
   delta: 1 | -1,
 ): Map<string, number> => {
@@ -150,6 +160,7 @@ export const applyQuoteSubscriptionDelta = (
   for (const rawSymbol of symbols) {
     // Clean the name so the same symbol always uses the same counter.
     const symbol = normalizeQuoteTransportSymbol(rawSymbol);
+
     // Skip empty names.
     if (!symbol) {
       continue;
@@ -157,6 +168,7 @@ export const applyQuoteSubscriptionDelta = (
 
     // Read the counter of this symbol. No counter yet means zero.
     const current = nextCounts.get(symbol) ?? 0;
+
     // Apply the change.
     const next = current + delta;
 
@@ -184,6 +196,7 @@ export const applyQuoteSubscriptionDelta = (
 export const buildActiveQuoteSymbols = (
   // Symbols that must stay subscribed no matter what the counters say.
   stickySymbols: Iterable<string>,
+
   // The counter table from SECTION 3.
   consumerCounts: ReadonlyMap<string, number>,
 ): string[] => {
@@ -194,6 +207,7 @@ export const buildActiveQuoteSymbols = (
   for (const rawSymbol of stickySymbols) {
     // Clean the name.
     const symbol = normalizeQuoteTransportSymbol(rawSymbol);
+
     // Add it, unless the name is empty.
     if (symbol) {
       merged.add(symbol);
@@ -204,6 +218,7 @@ export const buildActiveQuoteSymbols = (
   consumerCounts.forEach((count, rawSymbol) => {
     // Clean the name.
     const symbol = normalizeQuoteTransportSymbol(rawSymbol);
+
     // Add it only if at least one consumer wants it and the name is not empty.
     if (count > 0 && symbol) {
       merged.add(symbol);

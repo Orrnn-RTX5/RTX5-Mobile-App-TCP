@@ -41,10 +41,12 @@ export const reconcileVisibleQuoteSymbols = (
 ): ReadonlySet<string> => {
   // The new set of visible symbols.
   const next = new Set(symbols);
+
   // Same size and every symbol was already there: nothing really changed, so keep the old set.
   if (previous.size === next.size && [...next].every((symbol) => previous.has(symbol))) {
     return previous;
   }
+
   // Something changed: use the new set.
   return next;
 };

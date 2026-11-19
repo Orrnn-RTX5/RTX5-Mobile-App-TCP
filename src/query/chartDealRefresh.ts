@@ -15,8 +15,10 @@ import type { DealHistoryResult } from '../api/deals';
 export function getChartDealsRefreshFrom(previous: DealHistoryResult | undefined, now = Date.now()): number | undefined {
   // Require a complete previous fetch with at least one deal that is younger than 5 minutes.
   if (!previous?.complete || !previous.deals.length || now - previous.fullFetchedAt >= 300_000) return undefined;
+
   // Find the newest deal timestamp in seconds (normalizing millisecond timestamps > 1e11 to seconds).
   const latest = previous.deals.reduce((time, deal) => Math.max(time, deal.time > 1e11 ? deal.time / 1000 : deal.time), 0);
+
   // Step back 60 seconds from the latest deal to safely overlap any clock skew or out-of-order fills.
   return Math.max(0, Math.floor(latest) - 60);
 }
@@ -25,12 +27,16 @@ export function getChartDealsRefreshFrom(previous: DealHistoryResult | undefined
 export function mergeChartDealHistory(previous: DealHistoryResult, incoming: DealHistoryResult): DealHistoryResult {
   // Seed a ticket-keyed Map with the previously cached deals.
   const merged = new Map(previous.deals.map(deal => [deal.ticket, deal]));
+
   // Overwrite or append each incoming deal by its unique ticket number.
   incoming.deals.forEach(deal => merged.set(deal.ticket, deal));
+
   // Materialize the deduplicated deals array.
   const deals = [...merged.values()];
+
   // Cap the merged array at 50,000 newest deals to bound memory if an account has massive history.
   if (deals.length > 50_000) return { ...previous, deals: deals.sort((a,b) => b.time-a.time).slice(0,50_000), complete: false, reason: 'page-limit' };
+
   // Return the merged result, preserving `fullFetchedAt` from `previous` and combining completeness flags.
   return { ...previous, deals, complete: previous.complete && incoming.complete, reason: incoming.reason ?? previous.reason };
 }

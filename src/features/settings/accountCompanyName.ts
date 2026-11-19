@@ -30,12 +30,16 @@
 export const humanizeBrokerId = (brokerId: string): string =>
   // Start with the broker id text.
   brokerId
+
     // Remove empty spaces from the start and the end.
     .trim()
+
     // Change every dash (-) or underscore (_) into one space.
     .replace(/[-_]+/g, ' ')
+
     // If there are many spaces together, keep only one.
     .replace(/\s+/g, ' ')
+
     // Make the first letter of every word a capital letter.
     .replace(/\b\w/g, (char) => char.toUpperCase());
 
@@ -50,10 +54,13 @@ export const resolveAccountCompanyName = (
 ): string | null => {
   // Turn the broker name into clean text. A missing value becomes empty text.
   const name = String(brokerName ?? '').trim();
+
   // If there is a real name, use it and stop here.
   if (name) return name;
+
   // There is no name, so clean the broker id the same way.
   const id = String(brokerId ?? '').trim();
+
   // If there is an id, make it readable and return it. If not, return null.
   return id ? humanizeBrokerId(id) : null;
 };

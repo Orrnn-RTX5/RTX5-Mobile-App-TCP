@@ -41,6 +41,7 @@ type TextLevelEditOverlayProps = {
   // Theme color for the field border and the Done button, and whether dark mode is on.
   accentColor: string;
   isDark: boolean;
+
   // Called when the user cancels or confirms. The box is shown only while a request is set.
   onCancel: (recordId: string) => void;
   onCommit: (recordId: string, text: string) => void;
@@ -50,12 +51,16 @@ type TextLevelEditOverlayProps = {
 // Cleans what the user typed before it goes to the chart, so it is safe to draw as text.
 const sanitizeTextLevelDraft = (value: string): string => {
   const plain = value
+
     // Remove anything that looks like an HTML tag.
     .replace(/<[^>]*>/g, '')
+
     // Turn invisible control characters (like line breaks) into spaces.
     .replace(/[\u0000-\u001F\u007F]/g, ' ')
+
     // Remove any leftover angle brackets.
     .replace(/[<>]/g, '')
+
     // Squeeze runs of spaces into one, trim the ends and keep at most 120 characters.
     .replace(/\s+/g, ' ')
     .trim()
@@ -78,6 +83,7 @@ export function TextLevelEditOverlay({
   // useRef = a box that keeps a value between redraws without causing a redraw. Here it points at
   // the text field so the code can focus it.
   const inputRef = useRef<TextInput>(null);
+
   // useState = a value the screen remembers; changing it redraws the screen. Here: the text being
   // typed.
   const [draft, setDraft] = useState('Level');
@@ -90,8 +96,10 @@ export function TextLevelEditOverlay({
     if (!request) {
       return;
     }
+
     // Start from the drawing's current text, or "Level" when it has none.
     setDraft(request.text || 'Level');
+
     // Focus the field (which opens the keyboard) a moment later, after the pop-up has appeared.
     const focusTimer = setTimeout(() => {
       inputRef.current?.focus();
@@ -103,6 +111,7 @@ export function TextLevelEditOverlay({
 
   // The box is open only while there is a request.
   const visible = request !== null;
+
   // Colors for the dimmed background, card, text, grey text and border, for dark and light mode.
   const colors = {
     backdrop: isDark ? 'rgba(2, 6, 23, 0.52)' : 'rgba(15, 23, 42, 0.22)',
@@ -118,6 +127,7 @@ export function TextLevelEditOverlay({
     if (!request) {
       return;
     }
+
     Keyboard.dismiss();
     onCommit(request.recordId, sanitizeTextLevelDraft(draft));
   };
@@ -128,6 +138,7 @@ export function TextLevelEditOverlay({
     if (!request) {
       return;
     }
+
     Keyboard.dismiss();
     onCancel(request.recordId);
   };
@@ -143,10 +154,12 @@ export function TextLevelEditOverlay({
       >
         {/* An invisible full-screen button behind the card: tapping outside the card cancels. */}
         <Pressable style={StyleSheet.absoluteFill} onPress={cancel} />
+
         {/* The card with the title, the text field and the buttons. */}
         <View style={[styles.panel, { backgroundColor: colors.card, borderColor: colors.border }]}>
           {/* Card title. */}
           <Text style={[styles.title, { color: colors.text }]}>Text Level</Text>
+
           {/* The text field. It opens focused with all text selected, so typing replaces it at
               once. At most 120 characters; the keyboard's done key confirms. */}
           <TextInput
@@ -170,6 +183,7 @@ export function TextLevelEditOverlay({
             onChangeText={setDraft}
             onSubmitEditing={commit}
           />
+
           {/* Button row on the right: Cancel (grey text) and Done (filled with the theme color). */}
           <View style={styles.actions}>
             <Pressable accessibilityRole="button" onPress={cancel} style={styles.actionButton}>
@@ -197,6 +211,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
     padding: 16,
   },
+
   // The card: rounded corners, thin border and a soft shadow.
   panel: {
     borderRadius: 8,
@@ -208,12 +223,14 @@ const styles = StyleSheet.create({
     shadowRadius: 18,
     elevation: 12,
   },
+
   // Bold title text.
   title: {
     fontSize: 16,
     fontWeight: '700',
     marginBottom: 12,
   },
+
   // The text field: rounded border, large bold text, at least 48 points tall.
   input: {
     borderRadius: 8,
@@ -223,6 +240,7 @@ const styles = StyleSheet.create({
     minHeight: 48,
     paddingHorizontal: 12,
   },
+
   // The button row, aligned to the right.
   actions: {
     alignItems: 'center',
@@ -230,16 +248,19 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
     marginTop: 14,
   },
+
   // The Cancel button area and its text.
   actionButton: {
     minHeight: 40,
     justifyContent: 'center',
     paddingHorizontal: 14,
   },
+
   cancelText: {
     fontSize: 15,
     fontWeight: '700',
   },
+
   // The filled Done button and its white text.
   doneButton: {
     alignItems: 'center',
@@ -249,6 +270,7 @@ const styles = StyleSheet.create({
     minWidth: 82,
     paddingHorizontal: 16,
   },
+
   doneText: {
     color: '#FFFFFF',
     fontSize: 15,

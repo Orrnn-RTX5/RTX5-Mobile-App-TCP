@@ -27,11 +27,13 @@ export function ShakeToReportBugHost() {
 
   useEffect(() => {
     if (Platform.OS !== 'android' && Platform.OS !== 'ios') return;
+
     return subscribeToShake({
       loadSensor: async () => sensorBridge.sensor,
       lifecycle: AppState,
       canOpen: () => {
         const detail = aboutDetailDestinationController.getSnapshot();
+
         return !openRef.current
           && pathnameRef.current !== '/settings/contact-developer'
           && !(detail.visible && detail.destination === 'contact-developer');
@@ -76,6 +78,7 @@ export function ShakeToReportBugHost() {
 function ShakeBugReportPage({ onClose }: { onClose: () => void }) {
   const insets = useSafeAreaInsets();
   const dark = useIsDarkTheme();
+
   return (
     <>
       <StatusBar style={dark ? 'light' : 'dark'} />

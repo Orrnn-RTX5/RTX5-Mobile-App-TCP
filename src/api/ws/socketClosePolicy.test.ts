@@ -26,10 +26,13 @@ import { isSocketAuthenticationFailure } from './socketClosePolicy';
 test('only approved authentication close codes stop reconnect', () => {
   // 1008 (policy violation) means the login was rejected -> stop.
   assert.equal(isSocketAuthenticationFailure(1008), true);
+
   // 4001 (the app's "not authorised" code) -> stop.
   assert.equal(isSocketAuthenticationFailure(4001), true);
+
   // 1006 (connection lost without a proper close) is a network drop -> retry.
   assert.equal(isSocketAuthenticationFailure(1006), false);
+
   // No code at all -> retry.
   assert.equal(isSocketAuthenticationFailure(undefined), false);
 });

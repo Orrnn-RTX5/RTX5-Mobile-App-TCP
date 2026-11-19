@@ -31,6 +31,7 @@ import {
   activateBrokerSession,
   beginActiveBrokerSessionTransition,
 } from '../../../../state/activeBrokerSession';
+
 // The token reader under test.
 import { getStoredAccessToken } from './authToken';
 
@@ -42,6 +43,7 @@ test.beforeEach(() => __resetActiveBrokerSessionForTests());
 test('candle helpers read credentials only from the active session epoch', () => {
   // Nobody is logged in yet -> no token.
   assert.equal(getStoredAccessToken(), null);
+
   // Start a login, then make broker-a, account 1001 the active session with
   // its addresses and its tokens.
   const transition = beginActiveBrokerSessionTransition();
@@ -60,11 +62,13 @@ test('candle helpers read credentials only from the active session epoch', () =>
     refreshToken: 'refresh-token',
     expiresAt: '2099-01-01T00:00:00.000Z',
   });
+
   // Logged in -> the token of this session is given.
   assert.equal(getStoredAccessToken(), 'active-token');
 
   // A new login or switch starts: the old session is no longer active.
   beginActiveBrokerSessionTransition();
+
   // So the old token must not be given any more.
   assert.equal(getStoredAccessToken(), null);
 });

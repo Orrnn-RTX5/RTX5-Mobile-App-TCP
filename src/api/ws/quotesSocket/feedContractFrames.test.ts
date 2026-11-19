@@ -34,12 +34,16 @@ import test from 'node:test';
 
 // The live chart candle stream. The tests swap two of its methods for fakes.
 import { liveCandleStream } from '../../../domain/candles/stream/liveCandleStream';
+
 // Cleans one candle, to prove the routed candle is valid.
 import { normalizeLiveCandle } from '../../../domain/candles/normalization/candleNormalizer';
+
 // The check that refuses prices out of order or for another session.
 import { evaluateQuoteStreamTick } from '../../../market/quoteStreamIntegrity';
+
 // The price cleaner, the sequence reader, and the tick event type.
 import { normalizeQuoteTickPayload, parseQuoteSequence, type QuoteTickEvent } from '../quoteTickNormalizer';
+
 // The message helpers under test, and the bridge type.
 import {
   isFeedCandleFrame,
@@ -107,22 +111,27 @@ const UNSUPPORTED_PING_ERROR = {
 const createBridge = () => {
   // Ticks given to the all-symbol listeners.
   const ticks: QuoteTickEvent[] = [];
+
   // Details of each price the tick step refused.
   const dropped: unknown[] = [];
   const bridge: TickProcessorBridge = {
     pendingUpdates: new Map(),
     emitTick: (tick) => ticks.push(tick),
     emitSymbolTick: () => {},
+
     // Pretend a screen reads the store, so records go into the waiting list.
     shouldStageQuoteUpdate: () => true,
+
     // Keep only the "dropped before store" debug events.
     logCandleFeed: (event, details) => {
       if (event === 'tick_dropped_before_store') dropped.push(details);
     },
+
     // Accept every price and every candle (no session checks here).
     acceptNormalizedTick: () => true,
     acceptCandlePayload: () => true,
   };
+
   return { bridge, ticks, dropped };
 };
 
@@ -131,9 +140,11 @@ const createBridge = () => {
 const withStubbedCandleStream = <T>(run: (calls: { ingested: unknown[]; extended: unknown[] }) => T): T => {
   // Lists of the candles handed in, and of the candle moves asked for.
   const calls = { ingested: [] as unknown[], extended: [] as unknown[] };
+
   // Keep the real methods.
   const originalIngest = liveCandleStream.ingestLiveCandle;
   const originalExtend = liveCandleStream.extendActiveCandlesFromQuoteTick;
+
   // Put in the fakes.
   (liveCandleStream as any).ingestLiveCandle = (candle: unknown) => calls.ingested.push(candle);
   (liveCandleStream as any).extendActiveCandlesFromQuoteTick = (_symbol: string, options: unknown) =>
@@ -162,6 +173,7 @@ test('subscribe ack and unsupported_request error frames are control frames, not
   assert.equal(processIncomingPayload(bridge, ACK_FRAME), false);
   assert.equal(processIncomingPayload(bridge, UNSUPPORTED_PING_ERROR), false);
   assert.equal(processIncomingPayload(bridge, { type: 'subscribed_candles', symbols: ['EURUSD'], tf: '1m' }), false);
+
   // ... no tick, and no dropped price.
   assert.equal(ticks.length, 0);
   assert.equal(dropped.length, 0);
@@ -172,6 +184,7 @@ test('subscribe ack and unsupported_request error frames are control frames, not
 test('snapshot frame yields quotes, skips has_quote:false and keeps stale + market_state', () => {
   withStubbedCandleStream(() => {
     const { bridge, ticks, dropped } = createBridge();
+
     // The snapshot gives new prices.
     assert.equal(processIncomingPayload(bridge, SNAPSHOT_FRAME), true);
 
@@ -202,9 +215,11 @@ test('bare tick frame: string sequence, timestamp_ms, session high/low, previous
   // Clean the price; it must succeed.
   const result = normalizeQuoteTickPayload(TICK_FRAME);
   assert.equal(result.ok, true);
+
   // Tell the type checker that the result is the success shape.
   if (!result.ok) return;
   const update = result.update;
+
   // Check each cleaned field.
   assert.equal(update.symbol, 'BTCUSD');
   assert.equal(update.sequence, 293935);
@@ -222,6 +237,7 @@ test('previous_close: 0 is treated as unknown (Trivanta)', () => {
   const result = normalizeQuoteTickPayload({ ...TICK_FRAME, previous_close: 0 });
   assert.equal(result.ok, true);
   if (!result.ok) return;
+
   // The zero is not kept.
   assert.equal(result.update.previousClose, undefined);
 });
@@ -232,13 +248,16 @@ test('`time` alone is Unix seconds and is scaled to milliseconds downstream', ()
   // Remove every ms time field, so only the seconds time is left.
   const { timestamp_ms, timestamp, time_ms, provider_timestamp, hub_ingest_timestamp, hub_publish_timestamp, ...secondsOnly } =
     TICK_FRAME;
+
   // Mark the removed values as used, so the code checker does not complain.
   void timestamp_ms; void timestamp; void time_ms; void provider_timestamp; void hub_ingest_timestamp; void hub_publish_timestamp;
+
   // The cleaner keeps the seconds value.
   const result = normalizeQuoteTickPayload(secondsOnly);
   assert.equal(result.ok, true);
   if (!result.ok) return;
   assert.equal(result.update.timestamp, 1790241467);
+
   // Through the main entry, the tick's feed time is in ms.
   const { bridge, ticks } = createBridge();
   withStubbedCandleStream(() => processIncomingPayload(bridge, secondsOnly));
@@ -249,6 +268,7 @@ test('`time` alone is Unix seconds and is scaled to milliseconds downstream', ()
 test('ask < bid and missing bid/ask ticks are still dropped', () => {
   // Ask below bid: refused.
   assert.equal(normalizeQuoteTickPayload({ ...TICK_FRAME, ask: 83000 }).ok, false);
+
   // No bid: refused.
   const { bid, ...noBid } = TICK_FRAME;
   void bid;
@@ -268,6 +288,7 @@ test('string sequences are compared numerically, including "293935"', () => {
 
   // The session the prices must belong to.
   const identity = { brokerId: 'Orrnn', accountLogin: '200074', sessionEpoch: 1 };
+
   // The first price is accepted and gives a cursor (the last accepted point).
   const first = normalizeQuoteTickPayload(TICK_FRAME);
   assert.ok(first.ok);
@@ -291,6 +312,7 @@ test('string sequences are compared numerically, including "293935"', () => {
   const next = normalizeQuoteTickPayload({
     ...TICK_FRAME, sequence: '293936', source_seq: '293936', timestamp_ms: 1790241467100, bid: 83386,
   });
+
   assert.ok(next.ok);
   if (!next.ok) return;
   assert.equal(evaluateQuoteStreamTick(TICK_FRAME, next.update, identity, accepted.cursor).accepted, true);
@@ -302,6 +324,7 @@ test('broker_id is compared to the session ignoring case', () => {
   const result = normalizeQuoteTickPayload(TICK_FRAME);
   assert.ok(result.ok);
   if (!result.ok) return;
+
   // Three spellings of the same broker are all accepted.
   for (const brokerId of ['Orrnn', 'orrnn', 'ORRNN']) {
     assert.equal(
@@ -310,6 +333,7 @@ test('broker_id is compared to the session ignoring case', () => {
       brokerId,
     );
   }
+
   // Another broker is refused.
   assert.equal(
     evaluateQuoteStreamTick(TICK_FRAME, result.update, { brokerId: 'trivanta-markets', accountLogin: '1', sessionEpoch: 1 }).accepted,
@@ -329,16 +353,20 @@ test('/ws/feed candle frames are routed to the live candle stream in the default
     assert.equal(isFeedCandleFrame(CANDLE_FRAME), true);
     withStubbedCandleStream((calls) => {
       const { bridge, ticks, dropped } = createBridge();
+
       // The candle is handed over exactly once.
       assert.equal(processIncomingPayload(bridge, CANDLE_FRAME), true);
       assert.equal(calls.ingested.length, 1);
+
       // It keeps its time, and its timeframe uses the app's name (M1).
       assert.equal((calls.ingested[0] as Record<string, unknown>).time, 1790241360);
       assert.equal((calls.ingested[0] as Record<string, unknown>).timeframe, 'M1');
+
       // The handed-over candle is a valid candle with the right close price.
       const liveCandle = normalizeLiveCandle(calls.ingested[0]);
       assert.ok(liveCandle, 'the routed feed candle is a valid live candle');
       assert.equal(liveCandle?.close, 1.137205);
+
       // No tick and no dropped price came from the candle.
       assert.equal(ticks.length, 0, 'a candle frame is not a quote');
       assert.equal(dropped.length, 0);

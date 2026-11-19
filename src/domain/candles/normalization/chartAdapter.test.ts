@@ -18,11 +18,13 @@
 
 // Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
+
 // Import the test runner from Node's built-in test module.
 import test from 'node:test';
 
 // Import the canonical `Candle` type.
 import type { Candle } from '../core/candleTypes';
+
 // Import the chart sanitization and frozen-window detection helpers under test.
 import { hasOnlyRepeatedFlatCandles, sanitizeCandlesForChart } from './chartAdapter';
 
@@ -100,6 +102,7 @@ test('keeps the final in-session bucket and removes every later candle', () => {
 // Verify that when an authoritative `closedMarketSessionClose` is used, legitimate repeated flat `source: 'history'` bars inside the session are NOT pruned.
 test('authoritative session close preserves legitimate repeated flat in-session history', () => {
   const flatPrice = 45.25;
+
   // Build a series with 3 identical flat history bars (with volume 5,000) before the session close at `baseTime + 4 * 60`.
   const source: TestCandle[] = [
     realCandle(baseTime, 45),
@@ -134,6 +137,7 @@ test('authoritative session close preserves legitimate repeated flat in-session 
 // Verify that `closedMarketSessionClose` compares candle timestamps directly against the exclusive close time so non-UTC-midnight broker D1 bars clamp accurately.
 test('uses the exclusive backend close directly for broker-aligned daily candles', () => {
   const daily = 24 * 60 * 60;
+
   // Simulate a broker whose daily rollover occurs at 17:00 rather than 00:00 UTC.
   const brokerRollover = baseTime + 17 * 60 * 60;
   const source = [
@@ -164,6 +168,7 @@ test('fails open for unusable or stale session-close values', () => {
     }).map((candle) => candle.time),
     expectedTimes,
   );
+
   // Session close older than `source[0].time` must fail open instead of returning `[]`.
   assert.deepEqual(
     sanitizeCandlesForChart(source, {
@@ -252,6 +257,7 @@ test('detects an all-frozen initial window that needs closed-market backfill', (
   assert.equal(hasOnlyRepeatedFlatCandles(frozenWindow), true);
   assert.equal(hasOnlyRepeatedFlatCandles(frozenWindow.slice(0, 2)), false);
   assert.equal(hasOnlyRepeatedFlatCandles([realCandle(baseTime), ...frozenWindow]), false);
+
   // `sanitizeCandlesForChart` must NOT wipe out an all-frozen window when `repeatedFlatTailStart === 0` (no real predecessor yet).
   assert.equal(
     sanitizeCandlesForChart(frozenWindow, {
@@ -261,6 +267,7 @@ test('detects an all-frozen initial window that needs closed-market backfill', (
     frozenWindow.length,
     'the frontend must not delete the whole window before it has a genuine predecessor',
   );
+
   // Once a real predecessor (`realCandle(baseTime)`) is prepended via backfill, the 120 frozen bars are pruned cleanly.
   assert.deepEqual(
     sanitizeCandlesForChart([realCandle(baseTime), ...frozenWindow], {

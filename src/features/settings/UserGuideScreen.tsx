@@ -50,15 +50,19 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
   const routeBodyReady = useRetainedRouteContentReady(
     isScreenFocused, USER_GUIDE_BODY_PREWARM_DELAY_MS,
   );
+
   const visibleSections = useMemo(() => {
     if (!isScreenFocused) {
       return [];
     }
+
     if (selectedSectionId === 'all') {
       return GUIDE_MANUAL_SECTIONS;
     }
+
     return GUIDE_MANUAL_SECTIONS.filter((section) => section.id === selectedSectionId);
   }, [isScreenFocused, selectedSectionId]);
+
   const menuIconColor = isDark ? '#F8FAFC' : '#050505';
   const sectionIconColor = isDark ? '#60A5FA' : '#0A6EEB';
   const bodySectionIconColor = bodyIsDark ? '#60A5FA' : '#0A6EEB';
@@ -149,6 +153,7 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
 
             {(isScreenFocused ? GUIDE_MANUAL_SECTIONS : []).map((section) => {
               const active = selectedSectionId === section.id;
+
               return (
                 <FastPressable
                   key={section.id}

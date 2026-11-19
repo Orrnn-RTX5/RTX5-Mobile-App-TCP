@@ -108,6 +108,7 @@ test('1. Unwrapping & Provenance: normalizeAccountMetrics unwraps Money objects 
     currency: 'USD',
     currency_digits: 2,
   });
+
   assert.equal(negativeMarginAccount.hasBackendMargin, false);
   assert.equal(negativeMarginAccount.margin, 0);
 
@@ -118,6 +119,7 @@ test('1. Unwrapping & Provenance: normalizeAccountMetrics unwraps Money objects 
     currency: 'USD',
     currency_digits: 2,
   });
+
   assert.equal(resolvedNegativeMargin.margin, null);
   assert.equal(
     formatAccountAmount(resolvedNegativeMargin.margin, negativeMarginAccount.currencyDigits),
@@ -130,6 +132,7 @@ test('1. Unwrapping & Provenance: normalizeAccountMetrics unwraps Money objects 
     currency: 'USD',
     currency_digits: 2,
   });
+
   assert.equal(missingMarginResolved.margin, null);
   assert.equal(formatAccountAmount(missingMarginResolved.margin, 2), '');
 });
@@ -148,6 +151,7 @@ test('2. Publication Token & Staleness: monotonicity and validity gates', () => 
     floating_pnl: 150,
     margin_level: 5150,
   });
+
   assert.ok(snapshotNew);
   assert.equal(snapshotNew.equity, 5150);
 
@@ -162,6 +166,7 @@ test('2. Publication Token & Staleness: monotonicity and validity gates', () => 
     floating_pnl: 0,
     margin_level: 8000,
   });
+
   assert.equal(afterOld?.equity, 5150);
   assert.equal(afterOld?.balance, 5000);
   assert.equal(afterOld?.publicationToken, tokenNew);
@@ -175,6 +180,7 @@ test('2. Publication Token & Staleness: monotonicity and validity gates', () => 
     currency_digits: 0,
     leverage: 200,
   });
+
   assert.equal(afterUntokenizedProfile?.balance, 5000);
   assert.equal(afterUntokenizedProfile?.equity, 5150);
   assert.equal(afterUntokenizedProfile?.currency, 'JPY');
@@ -225,6 +231,7 @@ test('3. Live Position Profit & Between-Snapshot Account Metrics', () => {
     swap: -0.1,
     commission: -0.05,
   };
+
   const resolvedPrecise = resolveTradeProfit(posWithinTolerance, contractSizes);
   assert.ok(resolvedPrecise.value !== null);
   assert.ok(Math.abs(resolvedPrecise.value - 1.23456) < 1e-9);
@@ -242,6 +249,7 @@ test('3. Live Position Profit & Between-Snapshot Account Metrics', () => {
     profit: 8.45, // raw quote diff would be 10.00, backend converted to account currency = 8.45
     margin: 22,
   };
+
   const resolvedBackendFallback = resolveTradeProfit(posCrossCurrency);
   assert.equal(resolvedBackendFallback.value, 8.45);
   assert.equal(resolvedBackendFallback.precise, false);
@@ -255,6 +263,7 @@ test('3. Live Position Profit & Between-Snapshot Account Metrics', () => {
     currentPrice: 1.10004,
     profit: 0.4,
   };
+
   assert.equal(calculateLivePositionProfit(posNoContractSize), null);
   assert.equal(resolveTradeProfit(posNoContractSize).value, 0.4);
 
@@ -301,13 +310,17 @@ test('3. Live Position Profit & Between-Snapshot Account Metrics', () => {
     ],
     contractSizes,
   );
+
   // floatingPnL = 10 + (-1) + (-0.5) = 8.5
   assert.equal(liveMetrics.floatingPnL, 8.5);
   assert.equal(liveMetrics.unrealizedPL, 8.5);
+
   // equity = 1000 + 50 + 8.5 = 1058.5
   assert.equal(liveMetrics.equity, 1058.5);
+
   // freeMargin = 1058.5 - 20 = 1038.5
   assert.equal(liveMetrics.freeMargin, 1038.5);
+
   // marginLevel = (1058.5 / 20) * 100 = 5292.5
   assert.equal(liveMetrics.marginLevel, 5292.5);
 
@@ -330,6 +343,7 @@ test('4. Order Required Margin: POST /api/v2/calculate/margin parsing, debounce 
     side: 'buy',
     volume: 0.25,
   });
+
   assert.equal(buildOrderTicketMarginPayload('200074', 'XAUUSD', 0), null);
 
   const account = { currency: 'USD', currency_digits: 2 };
@@ -337,6 +351,7 @@ test('4. Order Required Margin: POST /api/v2/calculate/margin parsing, debounce 
     resolveOrderTicketRequiredMargin({ required_margin: { amount: '1250.5' } }),
     1250.5,
   );
+
   assert.equal(
     formatOrderTicketRequiredMargin(
       { required_margin: 1250.5, currency: 'USD' },
@@ -351,14 +366,17 @@ test('4. Order Required Margin: POST /api/v2/calculate/margin parsing, debounce 
     resolveOrderTicketRequiredMargin({ required_margin: 1250.5 }, { isLoading: true }),
     null,
   );
+
   assert.equal(
     formatOrderTicketRequiredMargin({ required_margin: 1250.5 }, account, { isLoading: true }),
     '',
   );
+
   assert.equal(
     formatOrderTicketRequiredMargin({ required_margin: 1250.5 }, account, { isError: true }),
     '',
   );
+
   assert.equal(
     formatOrderTicketRequiredMargin({ required_margin: -5 }, account),
     '',
@@ -423,6 +441,7 @@ test('5. History Financial Summary, collapseDealHistory, balance operations, and
       fee: -0.1,
       time: 1_700_000_400,
     },
+
     // Non-trading cash deal in deal list must be ignored by deal profit summary
     {
       ticket: 105,
@@ -463,21 +482,28 @@ test('5. History Financial Summary, collapseDealHistory, balance operations, and
     { id: 3, type: 'credit', amount: 250, time: 1_700_000_350 },
     { id: 1, type: 'deposit', amount: 10000, time: 1_700_000_000 }, // duplicate id
   ];
+
   const paginatedOps = await fetchAllBalanceLedgerOperations(200074, {
     fetchPage: async (_limit, offset) => (offset === 0 ? rawBalanceOps : []),
   });
+
   assert.equal(paginatedOps.length, 3);
   assert.equal(paginatedOps.find((o) => o.type === 'withdrawal')?.amount, -1500);
 
   const summary = calculateHistoryFinancialSummary(deals, paginatedOps);
+
   // grossProfit = 50 + (-20) = 30
   assert.equal(summary.grossProfit, 30);
+
   // commission = -0.35 - 0.35 - 1.0 - 1.0 = -2.7
   assert.equal(Number(summary.commission?.toFixed(2)), -2.7);
+
   // swap = -1.2 - 0.5 = -1.7
   assert.equal(Number(summary.swap?.toFixed(2)), -1.7);
+
   // fee = -0.05 - 0.05 - 0.1 = -0.2
   assert.equal(Number(summary.fee?.toFixed(2)), -0.2);
+
   // profit = 30 - 2.7 - 1.7 - 0.2 = 25.4
   assert.equal(Number(summary.profit?.toFixed(2)), 25.4);
   assert.equal(summary.deposit, 10000);
@@ -490,10 +516,12 @@ test('5. History Financial Summary, collapseDealHistory, balance operations, and
     balanceOperations: paginatedOps,
     symbol: 'EURUSD',
   });
+
   const eurSummary = calculateHistoryFinancialSummary(
     filteredForEur.deals,
     filteredForEur.balanceOperations,
   );
+
   assert.equal(eurSummary.grossProfit, 50);
   assert.equal(Number(eurSummary.commission?.toFixed(2)), -0.7);
   assert.equal(eurSummary.deposit, 10000);
@@ -526,6 +554,7 @@ test('5. History Financial Summary, collapseDealHistory, balance operations, and
       } satisfies Deal,
     ],
   });
+
   assert.equal(fallbackDeals.length, 1);
   assert.equal(fallbackDeals[0].ticket, 901);
 });
@@ -544,6 +573,7 @@ test('6. Currency Scale, Space-Grouped Formatting, Position Stream Reconciliatio
     compareStateVersions('9007199254740993001', '9007199254740993002'),
     -1,
   );
+
   const existingPos = mapPositionToItem({
     ticket: 7001,
     symbol: 'EURUSD',
@@ -557,6 +587,7 @@ test('6. Currency Scale, Space-Grouped Formatting, Position Stream Reconciliatio
     state_version_text: '9007199254740993005',
     price_time_msc: 2000,
   });
+
   // Older state_version is discarded
   const afterStaleVersion = mapPositionToItem(
     {
@@ -571,6 +602,7 @@ test('6. Currency Scale, Space-Grouped Formatting, Position Stream Reconciliatio
     },
     existingPos,
   );
+
   assert.equal(afterStaleVersion, existingPos);
 
   // update_kind === 'pnl' updates only currentPrice, profit, margin, price_time_msc and preserves volume/side/openPrice/sl/tp
@@ -590,6 +622,7 @@ test('6. Currency Scale, Space-Grouped Formatting, Position Stream Reconciliatio
     },
     existingPos,
   );
+
   assert.equal(afterPnlPatch.currentPrice, 1.105);
   assert.equal(afterPnlPatch.pnl, 250);
   assert.equal(afterPnlPatch.margin, 110);
@@ -604,6 +637,7 @@ test('6. Currency Scale, Space-Grouped Formatting, Position Stream Reconciliatio
     [{ ticket: 9999, update_kind: 'pnl', price_current: 1.2, profit: 10 }],
     [existingPos],
   );
+
   assert.equal(filterResult.acceptedRows.length, 0);
   assert.equal(filterResult.rejectedRows, 1);
 
@@ -637,6 +671,7 @@ test('6. Currency Scale, Space-Grouped Formatting, Position Stream Reconciliatio
       currency: 'USD',
     },
   });
+
   assert.equal(exposure.rows.length, 2); // EUR asset row + USD cash row
   const eurExposure = exposure.rows.find((r) => r.asset === 'EUR')!;
   assert.equal(eurExposure.signedUnits, 10_000);

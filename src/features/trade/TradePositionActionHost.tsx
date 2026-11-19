@@ -20,6 +20,7 @@ export const TradePositionActionHost = memo(function TradePositionActionHost() {
     tradePositionActionHostController.getSnapshot,
     tradePositionActionHostController.getSnapshot,
   );
+
   const writeVisibilityNow = useCallback((visible: boolean) => {
     layerRef.current?.setNativeProps({
       accessibilityElementsHidden: !visible,
@@ -43,9 +44,11 @@ export const TradePositionActionHost = memo(function TradePositionActionHost() {
       if (!tradePositionActionHostController.isVisible()) {
         return false;
       }
+
       closeHost();
       return true;
     });
+
     return () => subscription.remove();
   }, [closeHost]);
 
@@ -118,24 +121,29 @@ export const TradePositionActionHost = memo(function TradePositionActionHost() {
 const styles = StyleSheet.create({
   hostRoot: {
     ...StyleSheet.absoluteFillObject,
+
     // Above Trade tab chrome; below ActionSheet (9999).
     elevation: 44,
     zIndex: 44,
   },
+
   layer: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: 'transparent',
   },
+
   layerHidden: {
     elevation: 0,
     opacity: 0,
     zIndex: 0,
   },
+
   layerVisible: {
     elevation: 45,
     opacity: 1,
     zIndex: 45,
   },
+
   panelVisible: {
     ...StyleSheet.absoluteFillObject,
     opacity: 1,

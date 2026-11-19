@@ -32,6 +32,7 @@ import { resolve } from 'node:path'; // builds a full file path
 import { runInNewContext } from 'node:vm'; // runs code in a separate sandbox
 import test from 'node:test'; // Node's built-in test runner
 import ts from 'typescript'; // the TypeScript compiler (turns TS into JS)
+
 // Only the type of one calendar event. "import type" disappears when the test
 // runs; it is used only for type checks.
 import type { EconomicEvent } from './calendarData';
@@ -45,16 +46,20 @@ import type { EconomicEvent } from './calendarData';
 const compiled = ts.transpileModule(readFileSync(resolve(process.cwd(), 'src/api/economicCalendar.ts'), 'utf8'), {
   compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
 }).outputText;
+
 // A fake server answer: one calendar event, in the same shape the real feed uses.
 const raw = [{ title: 'Test event', country: 'USD', date: '2026-10-07T12:00:00Z', impact: 'high', forecast: '1', previous: '2' }];
+
 // Helper: makes a promise that the TEST finishes later, from the outside, by
 // calling resolve(value) (success) or reject(error) (failure).
 const deferred = <T>() => {
   // The "!" tells TypeScript these are filled in before use (just below).
   let resolve!: (value: T) => void;
   let reject!: (error: Error) => void;
+
   // Keep the promise's own success/failure functions, to call them later.
   const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+
   return { promise, resolve, reject };
 };
 
@@ -64,16 +69,20 @@ function fixture() {
   // Fake timers: the callbacks are only STORED here (id -> callback).
   // They run only when the test calls them by hand.
   const timers = new Map<number, () => void>();
+
   // Every network request the module makes is stored here, with its abort
   // signal and a "reply" that the test can resolve or reject.
   const requests: Array<{ signal: AbortSignal; reply: ReturnType<typeof deferred<any>> }> = [];
+
   // Counter that gives each fake timer an id (1, 2, 3, ...).
   let timerId = 0;
+
   // An empty object. The module puts its exports here when it runs.
   const exports = {} as {
     fetchEconomicCalendarData: () => Promise<EconomicEvent[]>;
     getInitialEconomicCalendarData: () => EconomicEvent[];
   };
+
   // The fake network function. It does not go to the internet: it stores the
   // request and gives back a promise that the test finishes later.
   const fetchCalendar = (_url: string, { signal }: { signal: AbortSignal }) => {
@@ -81,22 +90,27 @@ function fixture() {
       requests.push({ signal, reply });
       return reply.promise;
     };
+
   // Run the converted module in a new sandbox. The object below becomes the
   // sandbox's global scope: these are the only outside things the module sees.
   runInNewContext(compiled, {
     // Where the module writes its exports, and the real AbortController
     // (used to cancel a request).
     exports, AbortController,
+
     // Fake setTimeout: store the callback and give back its id. It never runs
     // by itself.
     setTimeout: (task: () => void) => { timers.set(++timerId, task); return timerId; },
+
     // Fake clearTimeout: remove the stored callback.
     clearTimeout: (id: number) => timers.delete(id),
+
     // Fake require: whatever the module imports, it gets our fake timedFetch.
     // (economicCalendar.ts imports only timedFetch, from ../utils/apiLatency.)
     require: () => ({ timedFetch: fetchCalendar }),
 
   });
+
   // Give the test the module's functions plus the fake timers and requests.
   return { ...exports, timers, requests };
 }
@@ -104,24 +118,34 @@ function fixture() {
 // TEST 1: 30 screens ask for the calendar at the same moment.
 test('calendar prewarm and 30 simultaneous focus loads share one request and parsed result', async () => {
   const f = fixture();
+
   // Start 30 loads at once. (Array.from with length 30 calls the function 30 times.)
   const loads = Array.from({ length: 30 }, () => f.fetchEconomicCalendarData());
+
   // Only ONE network request may have been made.
   assert.equal(f.requests.length, 1);
+
   // Counts how many times the answer is parsed (turned from text into data).
   let parseCount = 0;
+
   // Let that one request succeed: ok is true, and json() gives the fake event.
   f.requests[0].reply.resolve({ ok: true, json: async () => { parseCount++; return raw; } });
+
   // Wait until all 30 loads are finished.
   const results = await Promise.all(loads);
+
   // The answer was parsed only once.
   assert.equal(parseCount, 1);
+
   // All 30 callers got the very same list object (not 30 copies).
   results.forEach(result => assert.equal(result, results[0]));
+
   // A new call now comes from the in-memory cache: the same list...
   assert.equal(await f.fetchEconomicCalendarData(), results[0]);
+
   // ...and there is still only one network request in total.
   assert.equal(f.requests.length, 1);
+
   // The time-limit timer was cleaned up (no timers left waiting).
   assert.equal(f.timers.size, 0);
 });
@@ -129,28 +153,39 @@ test('calendar prewarm and 30 simultaneous focus loads share one request and par
 // TEST 2: a failed request must not invent events, and a retry must work.
 test('failed calendar requests reject without fabricated events and allow a later retry', async () => {
   const f = fixture();
+
   // What a screen would show before any data has arrived.
   const fallback = f.getInitialEconomicCalendarData();
+
   // Two loads at the same moment (they share one request).
   const first = f.fetchEconomicCalendarData();
   const second = f.fetchEconomicCalendarData();
+
   // allSettled waits for both and reports, for each, success or failure.
   const rejected = Promise.allSettled([first, second]);
+
   // Make the network request fail, like when the phone is offline.
   f.requests[0].reply.reject(new Error('offline'));
+
   // Before any good data, the starting list is empty (no made-up events).
   assert.equal(fallback.length, 0);
+
   // Both loads failed.
   assert.ok((await rejected).every(result => result.status === 'rejected'));
+
   // The time-limit timer was cleaned up.
   assert.equal(f.timers.size, 0);
+
   // Try again. This must start a NEW request (the failure was not remembered).
   const retry = f.fetchEconomicCalendarData();
   assert.equal(f.requests.length, 2);
+
   // This time the request succeeds.
   f.requests[1].reply.resolve({ ok: true, json: async () => raw });
+
   // We get the loaded list, not the empty starting list.
   assert.notEqual(await retry, fallback);
+
   // And again, no timers are left.
   assert.equal(f.timers.size, 0);
 });
@@ -158,23 +193,32 @@ test('failed calendar requests reject without fabricated events and allow a late
 // TEST 3: the time limit must also cover downloading the body of the answer.
 test('calendar timeout protects response body consumption and is removed after parse failure', async () => {
   const f = fixture();
+
   // A body that has not finished downloading yet (the test controls it).
   const body = deferred<unknown>();
   const pending = f.fetchEconomicCalendarData();
+
   // The server answered (the headers arrived), but json() still waits for the body.
   f.requests[0].reply.resolve({ ok: true, json: () => body.promise });
+
   // Give the module one moment to move on to waiting for the body.
   await Promise.resolve();
+
   // The time-limit timer must still be running while the body downloads.
   assert.equal(f.timers.size, 1, 'timeout remains active while downloading the response body');
+
   // Pretend 8 seconds have passed: run every stored timer by hand.
   for (const expire of f.timers.values()) expire();
+
   // The time limit cancelled ("aborted") the request.
   assert.equal(f.requests[0].signal.aborted, true);
+
   // The body download now fails, as it would after a cancel.
   body.reject(new Error('body aborted'));
+
   // The load fails with that error...
   await assert.rejects(pending, /body aborted/);
+
   // ...and the timer was removed.
   assert.equal(f.timers.size, 0);
 });

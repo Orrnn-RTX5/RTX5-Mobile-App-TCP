@@ -16,10 +16,13 @@
 
 // Import TanStack Query's `useQuery` hook.
 import { useQuery } from '@tanstack/react-query';
+
 // Import the instrument metadata fetcher and synchronous in-memory cache reader.
 import { fetchInstrumentMeta, getCachedInstrumentMeta, InstrumentMetaDTO } from '../api/instruments';
+
 // Import symbol normalizer so query keys use canonical uppercase symbol identifiers.
 import { normalizeSymbol } from '../domain/symbols';
+
 // Import session-scoping helpers so contract specs are isolated per broker session.
 import {
   getSessionQueryCacheNamespace,
@@ -35,10 +38,13 @@ export const INSTRUMENT_META_QUERY_VERSION = 'instrument-meta-v4';
 export function useInstrumentMeta(symbol: string, enabled = true) {
   // Read the active authenticated broker session snapshot.
   const session = useActiveBrokerQuerySession();
+
   // Normalize the symbol name for consistent cache key indexing.
   const normalizedSymbol = normalizeSymbol(symbol);
+
   // Resolve the session's immutable cache namespace.
   const cacheNamespace = getSessionQueryCacheNamespace(session);
+
   // Enable the query only when `enabled` is true, a session is active, and `normalizedSymbol` is non-empty.
   const isEnabled = enabled && Boolean(session) && !!normalizedSymbol;
 
@@ -46,10 +52,13 @@ export function useInstrumentMeta(symbol: string, enabled = true) {
   return useQuery({
     // Scope the cache entry by session namespace, schema version, and normalized symbol.
     queryKey: ['instrument', cacheNamespace, INSTRUMENT_META_QUERY_VERSION, normalizedSymbol],
+
     // Fetch metadata from `/instruments/{symbol}` (or catalog fallback) bound to `cacheNamespace`.
     queryFn: () => fetchInstrumentMeta(symbol, cacheNamespace),
+
     // Gate network execution on `isEnabled`.
     enabled: isEnabled,
+
     // Seed immediately from the catalog-primed in-memory metadata cache when available.
     placeholderData: () => getCachedInstrumentMeta(normalizedSymbol || symbol, cacheNamespace),
     staleTime: 1000 * 60 * 60, // Cache for 1 hour, specs rarely change

@@ -48,6 +48,7 @@ export function PendingBulkOperationScreen() {
     focusVisit.current += 1;
     return () => { focusVisit.current += 1; };
   }, []));
+
   useEffect(() => navigation.addListener('beforeRemove', () => { focusVisit.current += 1; }), [navigation]);
   const handleBack = useCallback(() => {
     if (!navigation.isFocused() || backStarted.current) return;
@@ -55,6 +56,7 @@ export function PendingBulkOperationScreen() {
     focusVisit.current += 1;
     safeRouterBack(router, '/(tabs)/trade');
   }, [navigation]);
+
   const affected = useMemo(() => scopeCurrent && mode && session
     ? selectPendingOrdersForBulk(orders, mode, session.accountLogin) : [], [orders, mode, scopeCurrent, session]);
   const [reviewedOrders, setReviewedOrders] = useState<readonly PendingOrderReadModel[]>([]);
@@ -64,11 +66,13 @@ export function PendingBulkOperationScreen() {
   const execute = async () => {
     if (!navigation.isFocused() || backStarted.current || runningRef.current || !scopeCurrent || !mode
       || affected.length === 0 || blockInvestorTradeAction(t)) return;
+
     const owner = captureActiveBrokerSessionOwnerStamp();
     if (!owner || owner.cacheNamespace !== initialScope.current) return;
     const visit = focusVisit.current;
     const ownsScreen = () => mounted.current && navigation.isFocused() && focusVisit.current === visit
       && isActiveBrokerSessionOwnerStampCurrent(owner);
+
     // Freeze the reviewed tickets; newly arriving orders are never added to a running batch.
     const reviewed = affected.map(order => ({ ...order }));
     runningRef.current = true;
@@ -85,6 +89,7 @@ export function PendingBulkOperationScreen() {
             stopped.name = 'PendingBulkCancelledError';
             throw stopped;
           }
+
           if (isActiveSessionInvestorReadOnly()) throw createTradingApiError(403, { error: 'INVESTOR_READ_ONLY' });
         },
         getPendingOrders: () => {
@@ -94,6 +99,7 @@ export function PendingBulkOperationScreen() {
         cancel: ticket => cancelPendingOrder(ticket),
         onProgress: (completed, total) => { if (ownsScreen()) setProgress({ completed, total }); },
       });
+
       if (ownsScreen()) {
         setSummary(result);
         const failure = result.stopError ?? result.results.find(row => row.outcome === 'failed')?.reason;
@@ -105,12 +111,14 @@ export function PendingBulkOperationScreen() {
       if (isActiveBrokerSessionOwnerStampCurrent(owner)) {
         void invalidateSessionQueryRoots(queryClient, owner.cacheNamespace, ['pendingOrders', 'ordersByLogin', 'accountOrders']);
       }
+
       runningRef.current = false;
       if (mounted.current) setRunning(false);
     }
   };
 
   const disabled = running || investorReadOnly || !scopeCurrent || !mode || affected.length === 0;
+
   return <Screen>
     <Stack.Screen options={{ headerShown: false }} />
     <View style={[styles.header, { paddingTop: insets.top + 8, borderBottomColor: T.border }]}>

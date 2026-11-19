@@ -18,7 +18,9 @@
 
 // Type-only versions: an always-missing value never returns; any other value returns its type.
 export function ensureDefined(value: undefined): never;
+
 export function ensureDefined<T>(value: T | undefined): T;
+
 /**
  * Returns the value, or throws "Value is undefined" when it is missing.
  */
@@ -26,12 +28,15 @@ export function ensureDefined<T>(value: T | undefined): T {
 	if (value === undefined) {
 		throw new Error('Value is undefined');
 	}
+
 	return value;
 }
 
 // Type-only versions for values that may be null.
 export function ensureNotNull(value: null): never;
+
 export function ensureNotNull<T>(value: T | null): T;
+
 /**
  * Returns the value, or throws "Value is null" when it is null.
  */
@@ -39,5 +44,6 @@ export function ensureNotNull<T>(value: T | null): T {
 	if (value === null) {
 		throw new Error('Value is null');
 	}
+
 	return value;
 }

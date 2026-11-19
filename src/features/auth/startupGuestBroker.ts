@@ -32,5 +32,6 @@ export function resolveStartupGuestBroker(
       // A selectable login server may not support anonymous market data.
     }
   }
+
   return null;
 }

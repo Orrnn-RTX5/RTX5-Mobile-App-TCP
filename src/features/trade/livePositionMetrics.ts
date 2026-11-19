@@ -4,6 +4,7 @@ import { MARKET_QUOTE_STALE_AFTER_MS } from '../../market/quotePolicy.ts';
 import { formatAccountAmount, readBackendNumber } from '../../utils/accountCurrency';
 
 export type QuoteLike = Partial<QuoteItem> | undefined;
+
 const LIVE_QUOTE_STALE_MS = MARKET_QUOTE_STALE_AFTER_MS;
 
 export const BACKEND_PROFIT_ROUNDING_TOLERANCE = 0.005 + 1e-9;
@@ -13,12 +14,15 @@ export function resolveLivePositionPnlDecimals(value: number): number {
   if (absValue < 1) {
     return 5;
   }
+
   if (absValue < 10) {
     return 4;
   }
+
   if (absValue < 100) {
     return 3;
   }
+
   return 2;
 }
 
@@ -29,6 +33,7 @@ export function formatLivePositionPnl(value: number, fixedDecimals?: number): st
     typeof fixedDecimals === 'number' && Number.isInteger(fixedDecimals) && fixedDecimals >= 0
       ? fixedDecimals
       : resolveLivePositionPnlDecimals(safeValue);
+
   return `${safeValue >= 0 ? '+' : ''}${safeValue.toFixed(decimals)}`;
 }
 
@@ -45,6 +50,7 @@ function toTimestampMs(value: unknown): number | undefined {
   if (numeric > 4.2e16) return Math.floor(numeric / 1_000_000);
   if (numeric > 4.2e13) return Math.floor(numeric / 1_000);
   if (numeric > 4.2e10) return Math.floor(numeric);
+
   return Math.floor(numeric * 1000);
 }
 
@@ -58,6 +64,7 @@ export const readBackendPositionProfit = (position: any): number | null => {
   const value = readBackendNumber(
     position?.profit ?? position?.unrealizedPnL ?? position?.unrealized_pl ?? position?.pnl,
   );
+
   return value ?? null;
 };
 
@@ -74,18 +81,22 @@ export const calculateLivePositionProfit = (
   const openPrice = readBackendNumber(
     position?.openPrice ?? position?.open_price ?? position?.price_open,
   );
+
   const currentPrice = readBackendNumber(
     position?.currentPrice ?? position?.current_price ?? position?.price_current,
   );
+
   const volume = readBackendNumber(
     position?.volume ?? position?.volume_lots ?? position?.quantity,
   );
+
   if (openPrice === undefined || currentPrice === undefined || volume === undefined) return null;
   if (openPrice <= 0 || currentPrice <= 0 || volume <= 0) return null;
   const symbolKey = String(position?.symbol || '').trim().toUpperCase();
   const explicitContractSize = readBackendNumber(
     position?.contractSize ?? position?.contract_size,
   );
+
   const catalogContractSize = symbolKey ? contractSizesBySymbol?.get(symbolKey) : undefined;
   const contractSize =
     explicitContractSize !== undefined && explicitContractSize > 0
@@ -93,11 +104,13 @@ export const calculateLivePositionProfit = (
       : catalogContractSize !== undefined && catalogContractSize > 0
         ? catalogContractSize
         : null;
+
   // White-label rule: NEVER fall back to 100,000 or symbol-name heuristics.
   if (contractSize === null) return null;
   const side = String(position?.side ?? '').toUpperCase();
   const direction = side === 'SELL' || side === 'SHORT' || Number(position?.action) === 1 ? -1 : 1;
   const profit = (currentPrice - openPrice) * direction * volume * contractSize;
+
   return Number.isFinite(profit) ? profit : null;
 };
 
@@ -109,6 +122,7 @@ export const resolveTradeProfit = (
   if (backend === null) {
     return { value: null, precise: false };
   }
+
   const precise = calculateLivePositionProfit(position, contractSizesBySymbol);
   if (precise !== null && Math.abs(precise - backend) <= BACKEND_PROFIT_ROUNDING_TOLERANCE) {
     return {
@@ -116,6 +130,7 @@ export const resolveTradeProfit = (
       precise: Math.abs(Math.round(precise * 100) - precise * 100) > 1e-6,
     };
   }
+
   return { value: backend, precise: false };
 };
 
@@ -127,6 +142,7 @@ function inferContractSize(position: PositionItem, quote?: QuoteLike): number {
   const explicitContractSize = toFiniteNumber(
     (position as any)?.contractSize ?? (position as any)?.contract_size,
   );
+
   if (explicitContractSize && explicitContractSize > 0) {
     return explicitContractSize;
   }
@@ -213,6 +229,7 @@ export function resolveLivePositionPrice(position: PositionItem, quote?: QuoteLi
   const liveQuote = isUsableLiveQuote(quote) ? quote : undefined;
   const bid = toFiniteNumber(liveQuote?.bid) ?? fallbackPrice;
   const ask = toFiniteNumber(liveQuote?.ask) ?? fallbackPrice;
+
   return position.side === 'buy' ? bid : ask;
 }
 
@@ -229,6 +246,7 @@ export function resolveLivePositionPnl(position: PositionItem, quote?: QuoteLike
     position,
     toFiniteNumber(position.currentPrice) ?? position.openPrice,
   );
+
   if (!hasLivePriceOrSnapshotDelta(hasLiveSidePrice, snapshotDelta)) {
     return toFiniteNumber(position.pnl) ?? 0;
   }
@@ -276,6 +294,7 @@ export function resolveLivePositionMargin(
     openPrice !== undefined && openPrice > 0
       ? openPrice
       : resolveLivePositionPrice(position, quote);
+
   if (!Number.isFinite(price) || price <= 0) {
     return 0;
   }
@@ -285,6 +304,7 @@ export function resolveLivePositionMargin(
   const safeLeverage =
     effectiveLeverage !== undefined && effectiveLeverage > 0 ? effectiveLeverage : 100;
   const margin = (volume * contractSize * price) / safeLeverage;
+
   return Number.isFinite(margin) && margin > 0 ? margin : 0;
 }
 
@@ -310,9 +330,11 @@ export const formatPositionProfitPoints = (
   const openPrice = readBackendNumber(
     position?.openPrice ?? position?.open_price ?? position?.price_open,
   );
+
   const currentPrice = readBackendNumber(
     position?.currentPrice ?? position?.current_price ?? position?.price_current,
   );
+
   if (
     openPrice === undefined ||
     currentPrice === undefined ||
@@ -325,6 +347,7 @@ export const formatPositionProfitPoints = (
   const rawDigits = readBackendNumber(
     options?.symbolDigits ?? position?.digits ?? position?.symbol_digits,
   );
+
   if (rawDigits === undefined || !Number.isInteger(rawDigits) || rawDigits < 0 || rawDigits > 18) {
     return '';
   }
@@ -332,10 +355,12 @@ export const formatPositionProfitPoints = (
   const rawMinVol = readBackendNumber(
     options?.minVolume ?? position?.minVolume ?? position?.min_volume ?? position?.volume_min,
   );
+
   const minVolume = rawMinVol !== undefined && rawMinVol > 0 ? rawMinVol : 0.01;
   const rawVolume = readBackendNumber(
     position?.volume ?? position?.volume_lots ?? position?.quantity,
   );
+
   const volume = rawVolume !== undefined && rawVolume > 0 ? rawVolume : minVolume;
 
   const pointSize = Math.pow(10, -rawDigits);
@@ -382,7 +407,9 @@ export const formatPositionProfitDisplay = (
   if (baseDigits === null) {
     return '';
   }
+
   const digits = resolved.precise ? Math.max(baseDigits, 4) : baseDigits;
+
   return formatAccountAmount(resolved.value, digits, options?.showSign ?? true);
 };
 

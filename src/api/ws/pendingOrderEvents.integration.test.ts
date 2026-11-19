@@ -39,12 +39,15 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
+
 // The harness: a fake account owner, the real pending order and notification stores.
 import { makePendingGatewayHarness } from '../../../tests/helpers/pendingGateway';
+
 // The real helpers the handler needs.
 import { pendingEventNotification, pendingOrderEventKind } from './pendingOrderEvents';
 import { parseTradeSocketFrame } from './tradeSocketProtocol';
 import { payloadMatchesSocketIdentity } from './socketPayloadIdentity';
+
 // The real chart code, used to check the lines drawn for orders and positions.
 import { buildChartOverlayPayload, CHART_LINE_STYLE } from '../../features/chart/chartOverlays';
 import { pendingOrdersToChartOrders } from '../../features/trade/pendingOrderPresentation';
@@ -52,9 +55,11 @@ import type { PositionItem } from '../../domain/tradingModels';
 
 // Step 1: read the service file as text and parse it.
 const file = ts.createSourceFile('BrokerRealtimeService.ts', readFileSync('src/api/ws/BrokerRealtimeService.ts','utf8'), ts.ScriptTarget.Latest, true);
+
 // Step 2: find the service class, then its handleMessage method.
 const service = file.statements.find(statement => ts.isClassDeclaration(statement) && statement.name?.text === 'BrokerRealtimeService') as ts.ClassDeclaration;
 const method = service.members.find(member => ts.isMethodDeclaration(member) && member.name.getText(file) === 'handleMessage') as ts.MethodDeclaration;
+
 // Step 3: wrap the method body in a plain function and turn it into JavaScript.
 const code = ts.transpileModule('exports.handle = function(payload, identity) ' + method.body!.getText(file), {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
@@ -65,37 +70,50 @@ const code = ts.transpileModule('exports.handle = function(payload, identity) ' 
 function realtime(h: ReturnType<typeof makePendingGatewayHarness>) {
   // The account logins for which the handler asked to reload positions.
   const refreshes: string[] = [];
+
   // The lists of saved data (caches) the handler asked to refresh.
   const invalidations: string[][] = [];
+
   // The sandbox writes the handler function into this object.
   const exports: { handle?: (payload: unknown, identity: unknown) => boolean } = {};
+
   // Run the code. The object below gives every outside name the handler uses:
   runInNewContext(code, {
     // the real helpers,
     exports, pendingOrderEventKind, pendingEventNotification, parseTradeSocketFrame, payloadMatchesSocketIdentity,
+
     // small stand-ins for helpers that live inside the service file,
     normalizeChannel: (value: unknown) => String(value ?? '').trim(),
     sameIdentity: (left: unknown, right: unknown) => left === right,
+
     // the harness check "is this still the current account?",
     isActiveBrokerSessionCurrent: h.isCurrent, isActiveBrokerSessionOwnerStampCurrent: h.isCurrent,
+
     // one more stand-in: gives back the value only when it is a plain object,
     asRecord: (value: unknown) => value && typeof value === 'object' && !Array.isArray(value) ? value : null,
+
     // the pending order store and the notification store of the harness,
     normalizePendingOrderDto: h.normalizePendingOrderDto,
     upsertPendingOrder: h.upsertPendingOrder, removePendingOrder: h.removePendingOrder,
     usePendingOrdersState: h.usePendingOrdersState, notifyPendingOrder: h.notifyPendingOrder,
+
     // a fake positions store that records each reload request,
     usePositionsState: { getState: () => ({ refreshPositions: (login: string) => { refreshes.push(login); return Promise.resolve(); } }) },
+
     // and a fake cache refresh that records which lists were refreshed.
     appQueryClient: {}, invalidateSessionQueryRoots: (_client: unknown, _namespace: string, roots: string[]) => { invalidations.push([...roots]); return Promise.resolve(); },
   });
+
   // The current account of the harness.
   const owner = h.owner;
+
   // A tiny stand-in for the service object ("this" inside the handler).
   const instance = { activeIdentity: owner, activeOwnerStamp: owner };
+
   // Give the test a simple way to feed one message, plus the recorded lists.
   return { handle: (payload: unknown) => exports.handle!.call(instance, payload, owner), refreshes, invalidations };
 }
+
 // A sample pending buy limit order, as the server sends it.
 const row = { ticket: 13358, symbol: 'BTCUSD', type: 'buy_limit', side: 'BUY', volume: 0.01, price: 90,
   price_limit: 0, sl: 0, tp: 0, time_in_force: 'GTC', status: 'PENDING', created_at: '2026-10-24T06:51:10Z' };
@@ -109,14 +127,17 @@ for (const [placed, modified, cancelled] of [
 ]) test(`${placed} / ${modified} / ${cancelled} update the shared list and refresh history`, () => {
   const h = makePendingGatewayHarness();
   const ws = realtime(h);
+
   // Placed: the order appears in the list.
   assert.equal(ws.handle({ type: placed, data: row }), true);
   assert.equal(h.usePendingOrdersState.getState().orders[0].ticket, 13358);
+
   // Modified: new price, stop loss removed, new take profit, new expiry.
   assert.equal(ws.handle({ type: modified, data: { ticket: 13358, price: 91, sl: null, tp: 95, time_in_force: 'GTD', expiry: 1800000000 } }), true);
   const order = h.usePendingOrdersState.getState().orders[0];
   assert.equal(order.price, '91'); assert.equal(order.sl, null); assert.equal(order.tp, '95');
   assert.equal(order.timeInForce, 'GTD'); assert.equal(order.expiry, 1800000000);
+
   // Cancelled: the list is empty, and the order list cache was refreshed.
   assert.equal(ws.handle({ type: cancelled, data: { ticket: 13358 } }), true);
   assert.equal(h.usePendingOrdersState.getState().orders.length, 0);
@@ -129,19 +150,24 @@ for (const [placed, modified, cancelled] of [
 for (const event of ['ORDER_FILLED','order_filled','ORDER_EXPIRED','pending_order_expired']) test(`${event} removes active order and notifies once`, () => {
   const h = makePendingGatewayHarness();
   const ws = realtime(h);
+
   // Place the order first.
   ws.handle({ type: 'ORDER_PLACED', data: row });
+
   // The fill or expiry message in the nested shape, sent twice.
   const frame = { channel: `orders.${h.owner.accountLogin}`, data: { type: event, data: { ...row, fill_price: 89.75 } } };
   ws.handle(frame); ws.handle(frame);
+
   // The order is gone, and there is one notification.
   assert.equal(h.usePendingOrdersState.getState().orders.length, 0);
   const notices = h.usePendingOrderNotifications.getState().notifications;
   assert.equal(notices.length, 1);
+
   // A fill: the text shows the fill price, and the positions are reloaded.
   if (event.toLowerCase().includes('filled')) {
     assert.match(notices[0].message, /Order #13358 filled: BUY 0.01 BTCUSD @ 89.75/);
     assert.ok(ws.refreshes.includes(h.owner.accountLogin));
+
   // An expiry: the expired text.
   } else assert.equal(notices[0].message, 'Pending order #13358 expired');
 });
@@ -151,9 +177,11 @@ for (const event of ['ORDER_FILLED','order_filled','ORDER_EXPIRED','pending_orde
 test('events from another account and retained old socket callbacks cannot affect the active account', () => {
   const h = makePendingGatewayHarness();
   const ws = realtime(h);
+
   // The order belongs to another account: refused, the list stays empty.
   assert.equal(ws.handle({ type: 'ORDER_PLACED', data: { ...row, account_login: 200020 } }), false);
   assert.equal(h.usePendingOrdersState.getState().orders.length, 0);
+
   // The user switched account. The old handler is no longer current: refused.
   h.switchAccount(200020);
   assert.equal(ws.handle({ type: 'ORDER_PLACED', data: row }), false);
@@ -169,22 +197,27 @@ for (const type of ['buy_limit','sell_limit','buy_stop','sell_stop','buy_stop_li
   test(`${type} stays orange while pending and becomes a normal market position only after a confirmed fill`, () => {
     const h = makePendingGatewayHarness();
     const ws = realtime(h);
+
     // Build the pending order for this type: buy at 90 or sell at 110. Stop
     // limit types also get a limit price.
     const side = type.startsWith('sell') ? 'sell' : 'buy';
     const pending = { ...row, type, side: side.toUpperCase(), price: side === 'buy' ? 90 : 110,
       price_limit: type.endsWith('stop_limit') ? 100 : 0 };
+
     // A second pending order with the next ticket. It must keep its line.
     const peer = { ...pending, ticket: pending.ticket + 1 };
+
     // The chart setup: scope, colors, fill price, and the other chart inputs.
     const scope = { sessionScope: h.owner.cacheNamespace, dataContextSig: 'BTCUSD:M1', chartGeneration: 3, symbol: 'BTCUSD' };
     const colors = { background: '#000', foreground: '#fff', grid: '#333', candlesUptrend: '#0f0', candlesDowntrend: '#f00',
       hollowBody: '#000', barsUptrend: '#0f0', barsDowntrend: '#f00', lineBody: '#fff',
       tradeOpen: '#2962FF', tradeTpSl: '#22c55e', tradeStopOut: '#ef4444' };
+
     const fillPrice = side === 'buy' ? 89.75 : 110.25;
     const base = { chartSymbol: 'BTCUSD', candles: [], colors, sellColor: '#F23645', accountCurrency: 'USD',
       positionControlScope: scope, showOnChart: { buyTrade: true, sellTrade: true, slTpLevels: true },
       liveBid: fillPrice, liveAsk: fillPrice + 0.01 };
+
     // Builds the chart lines from the given positions and the current pending orders.
     const build = (positions: PositionItem[] = []) => buildChartOverlayPayload({ ...base, positions,
       orders: pendingOrdersToChartOrders(h.usePendingOrdersState.getState().orders) });
@@ -207,11 +240,13 @@ for (const type of ['buy_limit','sell_limit','buy_stop','sell_stop','buy_stop_li
 
     // Keep a copy of the list from before the fill (used below as a late, old list).
     const staleSnapshot = [...h.usePendingOrdersState.getState().orders];
+
     // The confirmed fill: positions are reloaded and the order line disappears.
     ws.handle({ channel: `orders.${h.owner.accountLogin}`, data: { type: 'ORDER_FILLED',
       data: { ...pending, status: 'FILLED', fill_price: fillPrice, position_ticket: 90123 } } });
     assert.ok(ws.refreshes.includes(h.owner.accountLogin), 'the fill must refresh broker-confirmed positions');
     assert.equal(build().priceLines.some(line => line.id.startsWith(`order-entry-${pending.ticket}`)), false);
+
     // A late list or placed callback must not repaint the filled order.
     h.publishPendingOrdersSnapshot(h.owner, staleSnapshot);
     ws.handle({ type: 'ORDER_PLACED', data: pending });
@@ -222,6 +257,7 @@ for (const type of ['buy_limit','sell_limit','buy_stop','sell_stop','buy_stop_li
     const position: PositionItem = { id: '90123', symbol: 'BTCUSD', side, volume: 0.01,
       openPrice: fillPrice, currentPrice: fillPrice + 0.1, pnl: 0.1, swap: 0,
       openTime: '2026-10-28T06:51:10Z', sl: 0, tp: 0 };
+
     const after = build([position]);
     const executed = after.priceLines.find(line => line.id === 'open-90123')!;
     const normalMarket = buildChartOverlayPayload({ ...base, positions: [position], orders: [] })
@@ -231,6 +267,7 @@ for (const type of ['buy_limit','sell_limit','buy_stop','sell_stop','buy_stop_li
     assert.equal(executed.lineStyle, CHART_LINE_STYLE.Dashed);
     assert.equal(executed.labelSideColor, expectedSideColor);
     assert.equal(executed.pendingOrderControl, undefined);
+
     // The second pending order still has its own line in its side color.
     assert.equal(after.priceLines.find(line => line.id === `order-entry-${peer.ticket}`)?.color, expectedSideColor,
       'other pending orders keep their side color');

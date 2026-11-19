@@ -19,10 +19,13 @@ import type { ReactNode } from 'react';
 export type ChartTradeSheetPortalPresentation = Readonly<{
   // Whether the portaled subtree should remain mounted in the root host.
   keepMounted: boolean;
+
   // Whether the portaled subtree is currently visible and interactive.
   visible: boolean;
+
   // Top offset in pixels.
   top: number;
+
   // Bottom offset in pixels.
   bottom: number;
 }>;
@@ -31,8 +34,10 @@ export type ChartTradeSheetPortalPresentation = Readonly<{
 export type ChartTradeSheetPortalSnapshot = ChartTradeSheetPortalPresentation & Readonly<{
   // Symbol identifying the currently registered portal owner, or `null` when empty.
   owner: symbol | null;
+
   // Callback returning the latest React elements to render inside the portal host, or `null`.
   renderCurrent: (() => ReactNode) | null;
+
   // Monotonically increasing counter bumped whenever presentation or visible content changes.
   revision: number;
 }>;
@@ -41,15 +46,19 @@ export type ChartTradeSheetPortalSnapshot = ChartTradeSheetPortalPresentation & 
 export type ChartTradeSheetPortalController = Readonly<{
   // Returns the current frozen portal snapshot (for `useSyncExternalStore`).
   getSnapshot: () => ChartTradeSheetPortalSnapshot;
+
   // Subscribes a listener to snapshot changes and returns an unsubscribe function.
   subscribe: (listener: () => void) => () => void;
+
   // Registers `owner` and its `renderCurrent` callback, returning a cleanup function that releases ownership if still current.
   register: (owner: symbol, renderCurrent: () => ReactNode) => () => void;
+
   // Updates `keepMounted`, `visible`, `top`, and `bottom` for `owner`; returns `true` if a new snapshot was published.
   setPresentation: (
     owner: symbol,
     presentation: ChartTradeSheetPortalPresentation,
   ) => boolean;
+
   // Bumps `revision` to trigger a host re-render when `owner` is currently mounted and visible.
   invalidate: (owner: symbol) => boolean;
 }>;
@@ -80,6 +89,7 @@ function createEmptySnapshot(revision: number): ChartTradeSheetPortalSnapshot {
 export function createChartTradeSheetPortalController(): ChartTradeSheetPortalController {
   // Set of active `useSyncExternalStore` listener callbacks.
   const listeners = new Set<() => void>();
+
   // Current immutable snapshot state starting at revision `0`.
   let snapshot = createEmptySnapshot(0);
 
@@ -133,6 +143,7 @@ export function createChartTradeSheetPortalController(): ChartTradeSheetPortalCo
         top: normalizeInset(presentation.top),
         bottom: normalizeInset(presentation.bottom),
       };
+
       // Skip publishing if all four presentation properties are unchanged.
       if (
         snapshot.keepMounted === nextPresentation.keepMounted
@@ -149,6 +160,7 @@ export function createChartTradeSheetPortalController(): ChartTradeSheetPortalCo
         ...nextPresentation,
         revision: snapshot.revision + 1,
       });
+
       return true;
     },
 
@@ -163,6 +175,7 @@ export function createChartTradeSheetPortalController(): ChartTradeSheetPortalCo
         ...snapshot,
         revision: snapshot.revision + 1,
       });
+
       return true;
     },
   });

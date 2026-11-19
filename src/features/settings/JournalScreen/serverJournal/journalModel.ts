@@ -16,28 +16,34 @@ import {
 
 export type JournalLogEntry = {
   id?: string | number;
+
   /** Order latency in ms. Absent means unknown; never substitute 0. */
   latency_ms?: number;
+
   /** Optional millisecond epoch timestamp for ms-precision sorting. */
   datetime_ms?: number;
   client_order_id?: string | number;
   request_id?: string | number;
   order_ticket?: string | number;
   position_ticket?: string | number;
+
   /** 0 = OK; any other value is an error. */
   code: number;
   code_text: string;
   type: number;
   type_text: string;
+
   /** Unix time in SECONDS. */
   datetime: number;
   source: string;
   message: string;
+
   /**
    * Only on a row produced by `collapseRepeatedJournalRows`: how many adjacent
    * identical server rows it stands for (>= 2). The row itself is the newest.
    */
   repeat_count?: number;
+
   /** Millisecond epoch time of the oldest row in the collapsed run. */
   repeat_since_ms?: number;
 };
@@ -109,6 +115,7 @@ const num = (value: unknown): number => {
     const parsed = Number(value);
     return Number.isFinite(parsed) ? parsed : 0;
   }
+
   return 0;
 };
 
@@ -123,6 +130,7 @@ const optLatency = (value: unknown): number | undefined => {
   } else {
     return undefined;
   }
+
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
 };
 
@@ -150,8 +158,10 @@ const journalDurationToMilliseconds = (value: string, unit: string): number => {
 
 const GATEWAY_RESULT =
   /^(Order\s+(?:(?:buy|sell)\s+\S+\s+\S+\s+(?:filled|executed|completed|succeeded)|close\s+\S+\s+\S+\s+\S+\s+(?:filled|executed|completed|succeeded))|Position\s+(?:.*?\s+)?opened|Close\s+(?:buy|sell)\s+\S+\s+ticket\s+\S+\s+profit\s+\S+|Modify\s+\S+\s+ticket\s+\S+)\s+in\s+(\d+(?:\.\d+)?)(ns|[µμu]s|ms|s)$/i;
+
 const GATEWAY_TIMING =
   /^(Timing\s+(?:(?:buy|sell)\s+\S+\s+\S+|close\s+\S+\s+\S+\s+\S+)):\s+.*\btotal\s+(\d+(?:\.\d+)?)(ns|[µμu]s|ms|s)$/i;
+
 const GATEWAY_API_RESULT =
   /^((?:GET|POST|PUT|PATCH|DELETE)\s+\S+\s+ok)\s+in\s+(\d+(?:\.\d+)?)(ns|[µμu]s|ms|s)$/i;
 
@@ -169,17 +179,22 @@ export function gatewayTiming(
   if (normalizedSource !== 'gateway') {
     return undefined;
   }
+
   const normalizedType = typeText.trim().toLowerCase();
   if (normalizedType === 'api') {
     const apiMatch = GATEWAY_API_RESULT.exec(message);
+
     return apiMatch
       ? { message: apiMatch[1], latencyMs: journalDurationToMilliseconds(apiMatch[2], apiMatch[3]) }
       : undefined;
   }
+
   if (normalizedType !== 'trade') {
     return undefined;
   }
+
   const match = GATEWAY_RESULT.exec(message) ?? GATEWAY_TIMING.exec(message);
+
   return match
     ? { message: match[1], latencyMs: journalDurationToMilliseconds(match[2], match[3]) }
     : undefined;
@@ -205,6 +220,7 @@ export function stripRestatedLatency(message: string, latencyMs: number | undefi
   const match = TRAILING_DURATION.exec(message);
   if (!match) return message;
   const printedMs = journalDurationToMilliseconds(match[2], match[3]);
+
   // The gateway truncates to whole ns/µs and rounds ms to two decimals.
   return Math.abs(printedMs - latencyMs) <= printedDurationStepMs(match[2], match[3])
     ? match[1]
@@ -215,6 +231,7 @@ export function normalizeJournalResponse(raw: unknown): JournalResponse {
   const payload = isPlainObject(raw) && !Array.isArray(raw.logs) && isPlainObject(raw.data)
     ? raw.data
     : raw;
+
   if (!isPlainObject(payload) || !Array.isArray(payload.logs)) {
     throw new Error('Invalid Journal API response');
   }
@@ -224,6 +241,7 @@ export function normalizeJournalResponse(raw: unknown): JournalResponse {
     const source = text(log.source);
     const message = text(log.message);
     const gateway = gatewayTiming(typeText, source, message);
+
     // The canonical field wins over a parsed suffix.
     const canonicalLatency = optLatency(log.latency_ms ?? log.duration_ms ?? log.elapsed_ms);
     const latency = canonicalLatency ?? gateway?.latencyMs;
@@ -233,14 +251,17 @@ export function normalizeJournalResponse(raw: unknown): JournalResponse {
     const fractionalDatetimeMs = rawDatetime > 0 && rawDatetime <= 1e11 && !Number.isInteger(rawDatetime)
       ? Math.round(rawDatetime * 1000)
       : (rawDatetime > 1e11 ? Math.round(rawDatetime) : undefined);
+
     const parsedCreatedAtMs = typeof log.created_at === 'string' && log.created_at.trim() !== ''
       ? Date.parse(log.created_at)
       : Number.NaN;
+
     const datetimeMs = explicitDatetimeMs !== undefined && explicitDatetimeMs > 0
       ? Math.round(explicitDatetimeMs)
       : (fractionalDatetimeMs !== undefined
         ? fractionalDatetimeMs
         : (Number.isFinite(parsedCreatedAtMs) && parsedCreatedAtMs > 0 ? parsedCreatedAtMs : undefined));
+
     return {
       ...optId('id', log.id),
       ...(latency !== undefined ? { latency_ms: latency } : {}),
@@ -255,11 +276,14 @@ export function normalizeJournalResponse(raw: unknown): JournalResponse {
       type_text: typeText,
       datetime: datetimeSec,
       source,
+
       // The suffix is removed even when the canonical latency won.
       message: gateway?.message ?? stripRestatedLatency(message, canonicalLatency),
     };
   });
+
   const count = Number(payload.count);
+
   return { count: Number.isFinite(count) ? count : logs.length, logs };
 }
 
@@ -275,6 +299,7 @@ export function formatJournalDateTime(datetime: number): string {
   if (!datetime) return '—';
   const date = new Date(datetime * 1000);
   if (Number.isNaN(date.getTime())) return '—';
+
   return `${pad2(date.getMonth() + 1)}/${pad2(date.getDate())}/${pad2(date.getFullYear() % 100)} `
     + `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
 }
@@ -294,9 +319,11 @@ export function formatJournalTableDateTime(
   } else if (typeof datetimeSec === 'number' && Number.isFinite(datetimeSec) && datetimeSec > 0) {
     epochMs = Math.round(datetimeSec > 1e11 ? datetimeSec : datetimeSec * 1000);
   }
+
   if (!epochMs) return '—';
   const date = new Date(epochMs);
   if (Number.isNaN(date.getTime())) return '—';
+
   return `${date.getFullYear()}.${pad2(date.getMonth() + 1)}.${pad2(date.getDate())} `
     + `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}.${pad3(date.getMilliseconds())}`;
 }
@@ -324,6 +351,7 @@ export function journalTypeTone(log: JournalLogEntry): JournalTypeTone {
   const label = formatJournalType(log).trim().toLowerCase();
   if (label === 'system' || label === 'user' || label === 'trade') return 'strong';
   if (label === 'all') return 'faint';
+
   return 'muted';
 }
 
@@ -346,19 +374,23 @@ export function buildJournalTsv(rows: readonly JournalLogEntry[]): string {
     formatLatency(log.latency_ms),
     formatJournalMessage(log),
   ].map((cell) => sanitizeCell(cell)).join('\t'));
+
   return [JOURNAL_TSV_HEADER, ...lines].join('\n');
 }
 
 /** Stable, unique row keys; message text is never used (identical fills can share a second). */
 export function journalRowKeys(rows: readonly JournalLogEntry[]): string[] {
   const seen = new Map<string, number>();
+
   return rows.map((log, index) => {
     const base = String(
       log.id ?? log.client_order_id ?? log.request_id ?? log.position_ticket ?? log.order_ticket
         ?? `${log.datetime}-${log.code}-${log.type}-${index}`,
     );
+
     const count = seen.get(base) ?? 0;
     seen.set(base, count + 1);
+
     return count === 0 ? base : `${base}#${count}`;
   });
 }
@@ -374,6 +406,7 @@ export function scopedPlacementTerminalSamples(
   scope: string,
 ): OrderLatencySample[] {
   const seen = new Set<string>();
+
   return samples
     .filter((sample) => sample.phase === 'placement_terminal'
       && sample.sessionScope === scope
@@ -388,8 +421,10 @@ export function scopedPlacementTerminalSamples(
       const key = sample.clientOrderId
         ? `${sample.sessionScope}:${sample.clientOrderId}`
         : `sequence:${sample.sequence}`;
+
       if (seen.has(key)) return false;
       seen.add(key);
+
       return true;
     });
 }
@@ -408,7 +443,9 @@ export function localJournalRow(sample: OrderLatencySample): JournalLogEntry {
     .filter((value, index, all): value is string =>
       typeof value === 'string' && value.trim() !== '' && all.indexOf(value) === index)
     .join(': ');
+
   const filled = status === 'filled';
+
   return {
     id: `local-order-${sample.clientOrderId || sample.traceId}-${sample.sequence}`,
     ...(sample.clientOrderId ? { client_order_id: sample.clientOrderId } : {}),
@@ -426,11 +463,13 @@ export function localJournalRow(sample: OrderLatencySample): JournalLogEntry {
 export function serverTerminalStatus(log: JournalLogEntry): OrderTerminalStatus | null {
   if (log.type !== JOURNAL_TRADE_TYPE && log.type_text.trim().toLowerCase() !== 'trade') return null;
   const haystack = `${log.code_text} ${log.message}`.toLowerCase();
+
   // The gateway's terminal order statuses are filled, succeeded, rejected and expired.
   if (/\b(filled|executed|completed|succeeded)\b/.test(haystack)) return 'filled';
   if (/\b(rejected|denied)\b/.test(haystack)) return 'rejected';
   if (/\b(expired|timed out|timeout)\b/.test(haystack)) return 'expired';
   if (/\b(failed|error)\b/.test(haystack)) return 'failed';
+
   return null;
 }
 
@@ -452,15 +491,18 @@ export function mergeJournalRows(
       && log.client_order_id !== undefined
       && String(log.client_order_id).trim() === sample.clientOrderId
       && serverTerminalStatus(log) !== null);
+
     if (index < 0) {
       local.push(localJournalRow(sample));
       continue;
     }
+
     claimed.add(index);
     if (merged[index].latency_ms === undefined && serverTerminalStatus(merged[index]) === sample.terminalStatus) {
       merged[index] = { ...merged[index], latency_ms: resolveOrderSampleLatencyMs(sample) };
     }
   }
+
   // Array.prototype.sort is stable: on a same-second tie local rows stay first.
   return [...local, ...merged].sort((a, b) => b.datetime - a.datetime);
 }
@@ -473,11 +515,13 @@ export function parseServerTradeJournalDescriptor(
   if (log.type !== JOURNAL_TRADE_TYPE && log.type_text.trim().toLowerCase() !== 'trade') {
     return null;
   }
+
   const match = log.message.match(/\b(buy|sell)\s+([A-Za-z0-9._-]+)\s+(\d+(?:\.\d+)?)\b/i);
   if (!match) return null;
   const side = match[1].toLowerCase() as 'buy' | 'sell';
   const symbol = match[2].toUpperCase();
   const volume = Number(match[3]);
+
   return {
     side,
     symbol,
@@ -498,6 +542,7 @@ export function mergeTerminalTradeJournalLogs(
   const scoped = sessionScope
     ? scopedPlacementTerminalSamples(samples, sessionScope)
     : samples;
+
   const merged = serverLogs.map((log) => ({ ...log }));
   const claimed = new Set<number>();
   const local: JournalLogEntry[] = [];
@@ -522,6 +567,7 @@ export function mergeTerminalTradeJournalLogs(
         if (log.client_order_id !== undefined && String(log.client_order_id).trim() !== '') {
           return false;
         }
+
         const status = serverTerminalStatus(log);
         if (!status || status !== sample.terminalStatus) return false;
         if (Math.abs(log.datetime - sampleSeconds) > HEURISTIC_MATCH_WINDOW_SECONDS) return false;
@@ -535,6 +581,7 @@ export function mergeTerminalTradeJournalLogs(
         ) {
           return false;
         }
+
         return true;
       });
     }
@@ -569,6 +616,7 @@ export type JournalFilterInput = {
   type: number;
   mode: number;
   search: string;
+
   /** Only once the response for the current Type/Mode is in. */
   responseMatchesRequest: boolean;
   nowMs: number;
@@ -583,17 +631,21 @@ export function filterJournalRows(
     const cutoff = Math.floor(input.nowMs / 1000) - input.timeRangeHours * 3600;
     result = result.filter((log) => log.datetime >= cutoff);
   }
+
   if (input.responseMatchesRequest && input.type !== JOURNAL_DEFAULT_TYPE) {
     result = result.filter((log) => log.type === input.type);
   }
+
   if (input.responseMatchesRequest && input.mode === JOURNAL_ERRORS_MODE) {
     result = result.filter((log) => log.code !== 0);
   }
+
   if (input.search.trim() !== '') {
     const query = input.search.toLowerCase();
     result = result.filter((log) => log.message.toLowerCase().includes(query)
       || log.source.toLowerCase().includes(query));
   }
+
   return result;
 }
 
@@ -648,10 +700,13 @@ export function collapseRepeatedJournalRows(rows: readonly JournalLogEntry[]): J
           log.repeat_since_ms ?? journalRowEpochMs(log),
         ),
       };
+
       continue;
     }
+
     collapsed.push(log);
   }
+
   return collapsed;
 }
 
@@ -681,9 +736,11 @@ export function selectLastTradeLatencyMs(
     if (latency === undefined && !isPlacement) {
       latency = isWsTerminal ? sample.terminalRttMs : sample.restRttMs;
     }
+
     if (typeof latency !== 'number' || !Number.isFinite(latency) || latency < 0) continue;
     if (!best || sample.sequence > best.sequence) best = { sequence: sample.sequence, latency };
   }
+
   return best?.latency;
 }
 
@@ -704,10 +761,12 @@ export function resolveJournalTradeLatencyDisplay(
   if (localLatency !== undefined) {
     return { latencyMs: localLatency, text: formatLatency(localLatency) };
   }
+
   for (const log of serverLogs) {
     const isTradeOrGateway = log.type === JOURNAL_TRADE_TYPE
       || log.type_text.trim().toLowerCase() === 'trade'
       || serverTerminalStatus(log) !== null;
+
     if (
       isTradeOrGateway
       && typeof log.latency_ms === 'number'
@@ -717,6 +776,7 @@ export function resolveJournalTradeLatencyDisplay(
       return { latencyMs: log.latency_ms, text: formatLatency(log.latency_ms) };
     }
   }
+
   if (
     typeof retainedServerLatencyMs === 'number'
     && Number.isFinite(retainedServerLatencyMs)
@@ -724,5 +784,6 @@ export function resolveJournalTradeLatencyDisplay(
   ) {
     return { latencyMs: retainedServerLatencyMs, text: formatLatency(retainedServerLatencyMs) };
   }
+
   return { latencyMs: undefined, text: '—' };
 }

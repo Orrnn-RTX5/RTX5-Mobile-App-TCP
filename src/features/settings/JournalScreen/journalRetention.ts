@@ -7,6 +7,7 @@ function normalizeHistoryTimestampSeconds(value: unknown): number | null {
   if (numeric > 4.2e16) return Math.floor(numeric / 1_000_000_000);
   if (numeric > 4.2e13) return Math.floor(numeric / 1_000_000);
   if (numeric > 4.2e10) return Math.floor(numeric / 1_000);
+
   return Math.floor(numeric);
 }
 
@@ -38,6 +39,7 @@ export function getJournalEntryTime(entry: TradeJournalEntry): number {
   }
 
   const createdMs = Date.parse(entry.createdAt);
+
   return Number.isFinite(createdMs) ? createdMs : 0;
 }
 

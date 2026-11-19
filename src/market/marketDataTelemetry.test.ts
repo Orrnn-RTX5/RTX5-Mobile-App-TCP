@@ -17,6 +17,7 @@
 
 // Strict assertion helpers from Node.js.
 import assert from 'node:assert/strict';
+
 // Node's built-in test runner.
 import test from 'node:test';
 
@@ -34,14 +35,17 @@ import {
 test('market-data telemetry is bounded and centrally redacts every event', () => {
   // Start from a clean telemetry buffer.
   resetMarketDataTelemetryForTests();
+
   // Record an event containing a secret query token and a Bearer authorization header.
   recordMarketDataEvent('socket_close', {
     url: 'wss://feed.example/ws?token=secret-token',
     Authorization: 'Bearer secret-access',
   });
+
   // Read the recorded event and serialize it to JSON.
   const first = getMarketDataTelemetrySnapshot()[0];
   const serialized = JSON.stringify(first);
+
   // Confirm neither secret appears in the snapshot and `[redacted]` is present instead.
   assert.doesNotMatch(serialized, /secret-token|secret-access/);
   assert.match(serialized, /\[redacted\]/);
@@ -50,6 +54,7 @@ test('market-data telemetry is bounded and centrally redacts every event', () =>
   for (let index = 0; index < 250; index += 1) {
     recordMarketDataEvent('payload_dropped', { index });
   }
+
   assert.equal(getMarketDataTelemetrySnapshot().length, 200);
 });
 
@@ -57,10 +62,13 @@ test('market-data telemetry is bounded and centrally redacts every event', () =>
 test('host fingerprints are stable and never expose the hostname', () => {
   const first = fingerprintMarketDataHost('wss://feed.example.test/ws/feed?token=secret');
   const second = fingerprintMarketDataHost('https://feed.example.test/status');
+
   // Both URLs share the hostname `feed.example.test`, so their fingerprints match.
   assert.equal(first, second);
+
   // Fingerprint never contains parts of the hostname or query secret.
   assert.doesNotMatch(first, /feed|example|secret/);
+
   // Fingerprint is an 8-character lowercase hexadecimal string.
   assert.match(first, /^[a-f0-9]{8}$/);
 });
@@ -68,9 +76,11 @@ test('host fingerprints are stable and never expose the hostname', () => {
 // Test 3: Operational metrics track reconnect start, socket open completion, and socket close.
 test('operational metrics track socket count and reconnect completion', () => {
   resetMarketDataTelemetryForTests();
+
   // Scheduling a reconnect marks `reconnectInProgress: true`.
   recordMarketDataEvent('reconnect_scheduled', { delayMs: 1 });
   assert.equal(getMarketDataOperationalMetricsSnapshot().reconnectInProgress, true);
+
   // Opening the socket marks `liveQuoteSocketCount: 1`, clears `reconnectInProgress`, and increments `completedReconnectCount`.
   recordMarketDataEvent('socket_open', { transport: 'quotes_ws' });
   const connected = getMarketDataOperationalMetricsSnapshot();
@@ -78,9 +88,11 @@ test('operational metrics track socket count and reconnect completion', () => {
   assert.equal(connected.reconnectInProgress, false);
   assert.equal(connected.completedReconnectCount, 1);
   assert.equal(typeof connected.lastReconnectDurationMs, 'number');
+
   // Closing the socket sets `liveQuoteSocketCount` back to `0`.
   recordMarketDataEvent('socket_close', { transport: 'quotes_ws' });
   assert.equal(getMarketDataOperationalMetricsSnapshot().liveQuoteSocketCount, 0);
+
   // Direct gauge helper `setLiveQuoteSocketConnected` also toggles `liveQuoteSocketCount` between `1` and `0`.
   setLiveQuoteSocketConnected(true);
   setLiveQuoteSocketConnected(false);

@@ -18,6 +18,7 @@
 
 // Import strict assertion library from Node
 import assert from 'node:assert/strict';
+
 // Import Node's built-in test runner
 import test from 'node:test';
 
@@ -56,6 +57,7 @@ test('account deals are walked with limit=1000 offset paging until a short page'
       return all.slice(offset, offset + limit);
     },
   });
+
   assert.equal(ACCOUNT_DEALS_PAGE_SIZE, 1000);
   assert.equal(result.length, total);
   assert.deepEqual(calls, [
@@ -75,6 +77,7 @@ test('an exact multiple of the page size ends on the empty page', async () => {
       return all.slice(offset, offset + limit);
     },
   });
+
   assert.equal(result.length, 1000);
   assert.equal(calls, 2);
 });
@@ -89,6 +92,7 @@ test('a server that ignores offset stops after the repeated page', async () => {
       return page;
     },
   });
+
   assert.equal(result.length, 1000);
   assert.equal(calls, 2);
 });
@@ -98,6 +102,7 @@ test('malformed deal records fail visibly rather than becoming empty or zero-val
   for (const invalid of [null, {}, { ...deal(1), price: 'bad' }, { ...deal(1), time: null }, { ...deal(1), ticket: NaN }]) {
     assert.throws(() => readDealsPayload([invalid]), /Invalid deal history/);
   }
+
   await assert.rejects(fetchAllAccountDeals({ fetchPage: async () => [null] as unknown as Deal[] }), /Invalid deal history/);
   assert.deepEqual(readDealsPayload({ data: [] }), []);
 });

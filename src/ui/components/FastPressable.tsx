@@ -16,20 +16,24 @@
 
 // Import React, `memo` (to avoid unnecessary wrapper re-renders), and `useCallback` (for stable event handlers).
 import React, { memo, useCallback } from 'react';
+
 // Import foreground interaction lifecycle state and reset listener registration so background/resume cycles clear stuck touch guards.
 import { interactionLifecycle, registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
+
 // Import React Native's `Pressable` component and touch responder event/prop types.
 import {
   Pressable,
   type GestureResponderEvent,
   type PressableProps,
 } from 'react-native';
+
 // Import high-resolution timestamp helper, guard reset window constant, and frame latency budget checker.
 import {
   getInteractionNow,
   FAST_PRESS_GUARD_RESET_MS,
   scheduleActionLatencyCheck,
 } from '../../utils/actionLatency';
+
 // Import terminal journal logger and types so user taps can optionally record audit entries in the Journal tab.
 import {
   recordAppActionJournalEvent,
@@ -39,6 +43,7 @@ import {
 
 // Generic callback signature for press/touch events accepted by `FastPressable`.
 type FastPressCallback = (event: any) => void;
+
 // Props contract extending React Native's `PressableProps` with early-activation flags, latency labels, and journal audit metadata.
 type FastPressableProps = Omit<
   PressableProps,
@@ -52,28 +57,40 @@ type FastPressableProps = Omit<
 > & {
   // Optional long-press callback.
   onLongPress?: null | FastPressCallback;
+
   // Primary tap action callback (fired on press-release by default, or earlier when `activateOnPressIn` / `activateOnTouchStart` is enabled).
   onPress?: null | FastPressCallback;
+
   // Optional press-in callback fired when pressability recognizes touch down.
   onPressIn?: null | FastPressCallback;
+
   // Optional press-out callback fired when the finger lifts or leaves the retention area.
   onPressOut?: null | FastPressCallback;
+
   // Optional low-level responder grant callback.
   onResponderGrant?: null | FastPressCallback;
+
   // Optional predicate deciding whether this view should claim responder status on touch start.
   onStartShouldSetResponder?: null | ((event: FastPressEvent) => boolean);
+
   // Optional raw touch-start callback fired before Pressability negotiation.
   onTouchStart?: null | FastPressCallback;
+
   // Optional diagnostic label identifying this button in UI latency telemetry (`UiInteractionDiagnosticsOverlay`).
   latencyLabel?: string;
+
   // Optional custom latency budget (in ms) before a slow-action warning is recorded.
   latencyBudgetMs?: number;
+
   // Optional human-readable message logged to the Terminal Journal whenever this control is activated.
   journalActionLabel?: string;
+
   // Optional journal category source (defaults to `'Actions'`).
   journalActionSource?: TerminalJournalSource;
+
   // Optional journal severity level (defaults to `'info'`).
   journalActionLevel?: TerminalJournalLevel;
+
   /**
    * When true, fires the `onPress` action at the earliest possible moment
    * (onPressIn) rather than waiting for the full press-release cycle.
@@ -84,6 +101,7 @@ type FastPressableProps = Omit<
    * raw View responders cause inside scrollable containers.
    */
   activateOnPressIn?: boolean;
+
   /**
    * For non-scrollable toolbar/dropdown launchers that sit above native
    * surfaces, fire on the touch-down event before Pressability negotiates
@@ -91,11 +109,13 @@ type FastPressableProps = Omit<
    */
   activateOnTouchStart?: boolean;
 };
+
 // Alias `GestureResponderEvent` as `FastPressEvent` for internal handler typing.
 type FastPressEvent = GestureResponderEvent;
 
 // Default 6px invisible touch target expansion on all four sides when the caller does not specify `hitSlop`.
 const DEFAULT_HIT_SLOP = { top: 6, bottom: 6, left: 6, right: 6 } as const;
+
 // Default 20px finger-drift tolerance outside the button bounds before a held press is cancelled.
 const DEFAULT_PRESS_RETENTION_OFFSET = { top: 20, bottom: 20, left: 20, right: 20 } as const;
 
@@ -105,10 +125,13 @@ const normalizePressEvent = (event: FastPressEvent) => {
     preventDefault?: () => void;
     stopPropagation?: () => void;
   };
+
   // Provide a fallback no-op `stopPropagation` if missing on the event object.
   eventWithResponderControls.stopPropagation ??= () => undefined;
+
   // Provide a fallback no-op `preventDefault` if missing on the event object.
   eventWithResponderControls.preventDefault ??= () => undefined;
+
   return eventWithResponderControls;
 };
 
@@ -138,41 +161,53 @@ export const FastPressable = memo(function FastPressable({
   onTouchStart,
   onTouchEnd,
   onTouchCancel,
+
   // Destructure disabled flag, child elements, and visual styling.
   disabled,
   children,
   style,
+
   // Destructure touch geometry and press-delay overrides.
   hitSlop,
   pressRetentionOffset,
   unstable_pressDelay,
+
   // Destructure latency telemetry and terminal journal props.
   latencyLabel: explicitLatencyLabel,
   latencyBudgetMs,
   journalActionLabel,
   journalActionSource = 'Actions',
   journalActionLevel = 'info',
+
   // Destructure early-activation mode flags.
   activateOnPressIn = false,
   activateOnTouchStart = false,
+
   // Collect all remaining standard `PressableProps` (such as `testID`, `accessibilityLabel`, `accessibilityRole`).
   ...props
 }: FastPressableProps) {
   // Guard ref: prevents the same tap from firing onPress twice when
   // activateOnPressIn already ran it during onPressIn.
   const handledOnPressInRef = React.useRef(false);
+
   // Tracks whether a logical press gesture is currently open on this button.
   const touchActiveRef = React.useRef(false);
+
   // Tracks whether one or more physical fingers are still touching the target according to raw touch events.
   const rawTouchActiveRef = React.useRef(false);
+
   // Tracks whether `onTouchStart` has fired during the current gesture cycle.
   const sawTouchStartRef = React.useRef(false);
+
   // Tracks whether `onPressIn` has fired during the current gesture cycle.
   const sawPressInRef = React.useRef(false);
+
   // Tracks whether `onPressOut` has fired during the current gesture cycle.
   const sawPressOutRef = React.useRef(false);
+
   // Tracks whether a caller-supplied `onPressIn` callback was already invoked during this gesture.
   const deliveredExplicitPressInRef = React.useRef(false);
+
   // Holds the timeout ID for the post-release deduplication guard cleanup timer.
   const resetTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -194,6 +229,7 @@ export const FastPressable = memo(function FastPressable({
   const activateOnPressInRef = React.useRef(activateOnPressIn);
   const activateOnTouchStartRef = React.useRef(activateOnTouchStart);
   const disabledRef = React.useRef(disabled);
+
   // Unlabelled presses used to all report as `fastPress`, which made a slow
   // control impossible to find. Fall back to the control's own identity.
   const latencyLabel = explicitLatencyLabel
@@ -201,6 +237,7 @@ export const FastPressable = memo(function FastPressable({
     ?? (typeof props.accessibilityLabel === 'string' && props.accessibilityLabel
       ? `fastPress:${props.accessibilityLabel}`
       : 'fastPress');
+
   // Refs holding the latest telemetry and journal metadata so `runPressAction` remains a zero-dependency stable callback.
   const latencyLabelRef = React.useRef(latencyLabel);
   const latencyBudgetMsRef = React.useRef(latencyBudgetMs);
@@ -255,11 +292,13 @@ export const FastPressable = memo(function FastPressable({
   const runPressAction = useCallback((action: null | FastPressCallback | undefined, event: FastPressEvent) => {
     // Do not fire UI actions if no callback exists or the app is not in the foreground.
     if (!action || !interactionLifecycle.isForeground()) return;
+
     // Capture high-resolution start timestamp before invoking the callback.
     const startedAtMs = getInteractionNow();
     const latencyLabel = latencyLabelRef.current;
     const latencyBudgetMs = latencyBudgetMsRef.current;
     const journalActionLabel = journalActionLabelRef.current;
+
     // Optionally log the user interaction in the Terminal Journal state store.
     if (journalActionLabel) {
       recordAppActionJournalEvent({
@@ -268,8 +307,10 @@ export const FastPressable = memo(function FastPressable({
         level: journalActionLevelRef.current,
       });
     }
+
     // Invoke the caller's handler with a normalized event object.
     action(normalizePressEvent(event));
+
     // Measure how long the resulting visual frame takes against the latency budget.
     scheduleActionLatencyCheck(latencyLabel, startedAtMs, latencyBudgetMs);
   }, []);
@@ -279,6 +320,7 @@ export const FastPressable = memo(function FastPressable({
     clearPressGuardTimer();
     resetTimerRef.current = setTimeout(() => {
       resetTimerRef.current = null;
+
       // Press-out can mean leaving the hit rectangle while still touching.
       // The same finger returning must not start another action.
       if (rawTouchActiveRef.current) return;
@@ -316,6 +358,7 @@ export const FastPressable = memo(function FastPressable({
       sawPressInRef.current = false;
       sawPressOutRef.current = false;
     }
+
     touchActiveRef.current = true;
   }, [clearPressGuardTimer]);
 
@@ -329,6 +372,7 @@ export const FastPressable = memo(function FastPressable({
       touchActiveRef.current = false;
       rawTouchActiveRef.current = false;
     }
+
     // Open the gesture cycle and mark raw touch-start as active.
     beginPressGesture();
     sawTouchStartRef.current = true;
@@ -345,6 +389,7 @@ export const FastPressable = memo(function FastPressable({
       if (onTouchStart && onTouchStart !== onPress) {
         runPressAction(onTouchStart, event);
       }
+
       return;
     }
 
@@ -352,6 +397,7 @@ export const FastPressable = memo(function FastPressable({
     if (onTouchStart) {
       runPressAction(onTouchStart, event);
     }
+
     // When `activateOnTouchStart` is enabled, fire `onPress` immediately on touch-down and latch `handledOnPressInRef`.
     if (activateOnTouchStart && onPress && !pressAlreadyHandled) {
       clearPressGuardTimer();
@@ -367,9 +413,11 @@ export const FastPressable = memo(function FastPressable({
     // Check whether any fingers remain on the target view.
     touchActiveRef.current = Boolean(event.nativeEvent?.touches?.length);
     rawTouchActiveRef.current = touchActiveRef.current;
+
     // Once all fingers lift after an early-activated tap, schedule the deduplication guard reset.
     if (!touchActiveRef.current && handledOnPressInRef.current) {
       touchActiveRef.current = !sawPressInRef.current;
+
       // Keep the release's trailing onPress suppressed. A new touch resets
       // this guard synchronously, without waiting for the cleanup timer.
       resetPressGuard();
@@ -401,12 +449,16 @@ export const FastPressable = memo(function FastPressable({
         deliveredExplicitPressInRef.current = true;
         runPressAction(onPressIn, event);
       }
+
       resetPressGuard();
+
       return;
     }
+
     if (!rawTouchActiveRef.current && sawPressInRef.current) {
       touchActiveRef.current = false;
     }
+
     // Ensure gesture state is open and record that `onPressIn` has occurred.
     beginPressGesture();
     sawPressInRef.current = true;
@@ -414,11 +466,13 @@ export const FastPressable = memo(function FastPressable({
     const onPress = onPressRef.current;
     const activateOnPressIn = activateOnPressInRef.current;
     const pressAlreadyHandled = handledOnPressInRef.current;
+
     // Deliver explicit `onPressIn` if provided and not already run as an early `onPress`.
     if (onPressIn && (!pressAlreadyHandled || onPressIn !== onPress)) {
       deliveredExplicitPressInRef.current = true;
       runPressAction(onPressIn, event);
     }
+
     // When `activateOnPressIn` is enabled, fire `onPress` right now on press-in and latch `handledOnPressInRef` so the trailing `onPress` is skipped.
     if (activateOnPressIn && onPress && !pressAlreadyHandled) {
       clearPressGuardTimer();
@@ -436,26 +490,32 @@ export const FastPressable = memo(function FastPressable({
     sawTouchStartRef.current = false;
     sawPressInRef.current = false;
     sawPressOutRef.current = false;
+
     // Skip if already fired during onPressIn
     if (handledOnPressInRef.current) {
       handledOnPressInRef.current = false;
       deliveredExplicitPressInRef.current = false;
       clearPressGuardTimer();
+
       return;
     }
+
     clearPressGuardTimer();
     const onPress = onPressRef.current;
     const onPressIn = onPressInRef.current;
+
     // Standard tap path: run `onPress` when the user releases inside the target.
     if (onPress) {
       runPressAction(onPress, event);
       deliveredExplicitPressInRef.current = false;
       return;
     }
+
     // Fallback for controls that only pass `onPressIn` and whose press-in was coalesced into `onPress`.
     if (onPressIn && !deliveredExplicitPressInRef.current) {
       runPressAction(onPressIn, event);
     }
+
     deliveredExplicitPressInRef.current = false;
   }, [clearPressGuardTimer, runPressAction]);
 
@@ -465,6 +525,7 @@ export const FastPressable = memo(function FastPressable({
     if (onPressOutRef.current) {
       onPressOutRef.current(event);
     }
+
     if ((activateOnPressInRef.current || activateOnTouchStartRef.current) && handledOnPressInRef.current) {
       // Keep the guard briefly for successful taps where onPressOut precedes
       // onPress, then clear it for cancelled gestures that never emit onPress.

@@ -17,10 +17,13 @@
 
 // Strict assertion library from Node.js used to verify regex matches against source files.
 import assert from 'node:assert/strict';
+
 // Synchronous file reader used to load TypeScript/TSX source files from disk as UTF-8 strings.
 import { readFileSync } from 'node:fs';
+
 // Path resolver used to build absolute paths from the current working directory (`process.cwd()`).
 import { resolve } from 'node:path';
+
 // Node's built-in test runner registration function.
 import test from 'node:test';
 
@@ -31,10 +34,13 @@ const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 
 test('authenticated price surfaces show broker-scoped outage reason, last success, and retry', () => {
   // Read the source code of the shared banner component.
   const banner = readSource('src/market/BrokerFeedHealthBanner.tsx');
+
   // Read the source code of the native Chart screen.
   const chart = readSource('src/features/chart/ChartScreen.native.tsx');
+
   // Read the source code of the Symbol Details screen.
   const details = readSource('src/features/quotes/SymbolDetailsScreen/SymbolDetailsScreen.tsx');
+
   // Read the source code of the Trade screen.
   const trade = readSource('src/features/trade/TradeScreen/TradeScreen.tsx');
 
@@ -43,20 +49,28 @@ test('authenticated price surfaces show broker-scoped outage reason, last succes
     banner,
     /buildFeedHealthBannerModel\(state, brokerName \|\| identity\.brokerId\)/,
   );
+
   // Contract v3: the quote feed has no auth contract to surface.
   assert.doesNotMatch(banner, /feedAuthContext/);
+
   // Verify the banner checks that `state` belongs to the current active broker session `identity`.
   assert.match(banner, /feedHealthStateMatchesIdentity\(state, identity\)/);
+
   // Verify the retry callback checks `requestFeedHealthRetry(identity)` before reconnecting.
   assert.match(banner, /requestFeedHealthRetry\(identity\)/);
+
   // Verify the banner localizes and renders the `'Last success'` label.
   assert.match(banner, /t\('Last success'\)/);
+
   // Verify the banner renders `model.reasonLabel`.
   assert.match(banner, /model\.reasonLabel/);
+
   // Verify ChartScreen mounts `<BrokerFeedHealthBanner>` with `latencyLabel="chart.feedHealth.retry"`.
   assert.match(chart, /<BrokerFeedHealthBanner[\s\S]*latencyLabel="chart\.feedHealth\.retry"/);
+
   // Verify SymbolDetailsScreen mounts `<BrokerFeedHealthBanner>` with `latencyLabel="symbolDetails.feedHealth.retry"`.
   assert.match(details, /<BrokerFeedHealthBanner[\s\S]*latencyLabel="symbolDetails\.feedHealth\.retry"/);
+
   // Verify TradeScreen references `feedHealthModel.lastSuccessAt` in its diagnostics/status logic.
   assert.match(trade, /feedHealthModel\.lastSuccessAt/);
 });

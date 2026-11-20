@@ -982,7 +982,18 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
           {/* ── Profile Header ── */}
           <View style={ds.profileHeader}>
             <View style={ds.profileRow}>
-              <View style={ds.avatarWrap}>
+              <View
+                style={[
+                  ds.avatarWrap,
+                  activeBrokerLogoUrl
+                    ? {
+                        backgroundColor: 'transparent',
+                        borderWidth: 1,
+                        borderColor: themeMode === 'light' ? 'rgba(15,23,42,0.14)' : 'rgba(255,255,255,0.16)',
+                      }
+                    : null,
+                ]}
+              >
                 {activeBrokerLogoUrl ? (
                   <Image
                     key={activeBrokerLogoUrl}

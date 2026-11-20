@@ -133,9 +133,10 @@ export const BrokersLaunchShell = memo(function BrokersLaunchShell({
           // Shared row visuals: broker logo/initials badge, name/status copy, and chevron or lock icon.
           const rowContent = (
             <>
-              <View style={styles.avatar}>
+              <View style={[styles.avatar, logoUri ? styles.avatarLogoTransparent : null]}>
                 {logoUri ? (
                   <Image
+                    key={logoUri}
                     source={{ uri: logoUri, cache: 'reload' }}
                     style={styles.avatarImage}
                     resizeMode="contain"
@@ -350,6 +351,13 @@ function buildBrokersLaunchStyles(T: ThemeColors, isDark: boolean, safeTop: numb
       alignItems: 'center',
       justifyContent: 'center',
       overflow: 'hidden',
+    },
+
+    avatarLogoTransparent: {
+      backgroundColor: 'transparent',
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)',
     },
 
     avatarImage: {

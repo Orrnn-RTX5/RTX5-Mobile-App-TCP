@@ -156,11 +156,15 @@ export function useBrokerConfig(brokerId?: string, enabled?: boolean) {
  */
 export function useBrokerDirectory(enabled: boolean = true) {
   // Fetch and cache the full broker directory under the shared versioned key.
+  // Keep staleTime at 0 with a short focused refresh interval so Super Admin
+  // broker logo and directory updates reflect rapidly without restarting the app.
   return useQuery<BrokerDirectoryResult, Error>({
     queryKey: getBrokerDirectoryQueryKey(),
     queryFn: () => getBrokerDirectory(),
     enabled,
-    staleTime: 5 * 60 * 1000,
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchInterval: enabled ? 5 * 1000 : false,
 
     // Retry transient network blips so a single bad packet doesn't strand the
     // user on the "Failed to load brokers" screen.
@@ -182,7 +186,9 @@ export function useBrokerServers(enabled: boolean = true) {
     queryFn: () => getBrokerDirectory(),
     select: selectBrokerServers,
     enabled,
-    staleTime: 5 * 60 * 1000,
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchInterval: enabled ? 5 * 1000 : false,
     retry: shouldRetryBrokerConfig,
     retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 10000),
   });
@@ -194,7 +200,7 @@ export function prefetchBrokerServers() {
   return appQueryClient.prefetchQuery<BrokerDirectoryResult, Error>({
     queryKey: getBrokerDirectoryQueryKey(),
     queryFn: () => getBrokerDirectory(),
-    staleTime: 5 * 60 * 1000,
+    staleTime: 30 * 1000,
     retry: shouldRetryBrokerConfig,
     retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 10000),
   });

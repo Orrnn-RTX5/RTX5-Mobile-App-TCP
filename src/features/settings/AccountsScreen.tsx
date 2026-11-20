@@ -167,6 +167,7 @@ import { useAccountDetails } from '../../query/accounts';
 // useBrokerConfig = the broker's settings (name, server name, logo).
 // useBrokerServers = the list of all broker servers.
 import { useBrokerConfig, useBrokerServers } from '../../query/broker';
+import { isLocalBridgePlaceholderLogoUrl } from '../../api/superAdminBrokerLogos';
 
 // useHealth = checks if the gateway (the app's backend) is healthy.
 import { useHealth } from '../../query/health';
@@ -657,18 +658,20 @@ const resolveAccountBrokerLogoUrl = (
   logoIndex: BrokerLogoIndex,
   identity: BrokerLogoIdentity,
 
-  // preferredLogoUrls = logos we already have (for example a saved one). They are tried first.
+  // preferredLogoUrls = logos we already have (for example a saved one). Used as fallback
+  // when the live Super Admin broker directory has not supplied a newer logo for this broker.
   ...preferredLogoUrls: Array<string | null | undefined>
 ) => {
-  // 1. Use the first preferred logo that is not empty.
-  for (const preferredLogoUrl of preferredLogoUrls) {
-    const logoUrl = normalizeBrokerLogoUrl(preferredLogoUrl);
-    if (logoUrl) return logoUrl;
-  }
-
-  // 2. Look it up by broker id.
+  // 1. Prefer the live broker directory logo by broker id first so Super Admin logo
+  // updates reflect immediately instead of staying stuck on an older saved logo.
   const brokerLogo = logoIndex.byBrokerId.get(normalizeBrokerLogoBrokerId(identity.brokerId));
   if (brokerLogo) return brokerLogo;
+
+  // 2. Next use the first non-placeholder saved/config preferred logo.
+  for (const preferredLogoUrl of preferredLogoUrls) {
+    const logoUrl = normalizeBrokerLogoUrl(preferredLogoUrl);
+    if (logoUrl && !isLocalBridgePlaceholderLogoUrl(logoUrl)) return logoUrl;
+  }
 
   // 3. Look it up by server address.
   const normalizedServerUrl = normalizeBrokerServerUrl(identity.serverUrl);
@@ -2683,7 +2686,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
             {/* Top: Avatar + Name + Connected badge */}
             <View style={styles.activeTopRow}>
               {/* The broker logo (or letters when there is no logo). */}
-              <View style={styles.avatarWrap}>
+              <View style={[styles.avatarWrap, activeBrokerLogoUrl && !brokerLogoFailed[activeBrokerLogoUrl] ? { backgroundColor: 'transparent', borderRadius: 12, borderWidth: 1, borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)' } : null]}>
                 <BrokerLogoAvatar
 
                   // the logo address,
@@ -3018,7 +3021,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
                 <View style={styles.secondaryTopRow}>
                   <View style={styles.secondaryLeft}>
                     {/* The small broker logo. */}
-                    <View style={styles.secondaryAvatar}>
+                    <View style={[styles.secondaryAvatar, row.logoUrl && !brokerLogoFailed[row.logoUrl] ? { backgroundColor: 'transparent', borderRadius: 10, borderWidth: 1, borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)' } : null]}>
                       <BrokerLogoAvatar
                         logoUri={row.logoUrl}
                         label={serverLabel || row.brokerId}
@@ -3264,7 +3267,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
 
               {/* A small card with the logo, name, login id and server of that account. */}
               <View style={styles.deleteAccountCard}>
-                <View style={styles.deleteAccountAvatar}>
+                <View style={[styles.deleteAccountAvatar, deleteAccountLogoUri && !brokerLogoFailed[deleteAccountLogoUri] ? { backgroundColor: 'transparent', borderRadius: 10, borderWidth: 1, borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)' } : null]}>
                   <BrokerLogoAvatar
                     logoUri={deleteAccountLogoUri}
                     label={deleteAccountServer}
@@ -3376,6 +3379,7 @@ function BrokerLogoAvatar({
   // Otherwise show the logo image:
   return (
     <Image
+      key={logoUri}
 
       // keep the real colours even when the phone inverts colours,
       accessibilityIgnoresInvertColors
@@ -3882,9 +3886,8 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
 
   // the logo image,
   avatarImage: {
-    width: 46,
-    height: 46,
-    borderRadius: 14,
+    width: 36,
+    height: 36,
   },
 
   // the name column,
@@ -4202,9 +4205,8 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
 
   // the small logo image,
   secondaryAvatarImage: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
+    width: 30,
+    height: 30,
   },
 
   // the text column,

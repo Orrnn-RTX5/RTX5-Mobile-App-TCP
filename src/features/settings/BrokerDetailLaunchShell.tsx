@@ -128,9 +128,21 @@ export const BrokerDetailLaunchShell = memo(function BrokerDetailLaunchShell({
         {/* Selected broker identity card (logo or initials badge + display name) */}
         <View style={styles.brokerSummaryCard}>
           <View style={styles.brokerSummaryTop}>
-            <View style={styles.brokerLogoMark}>
+            <View
+              style={[
+                styles.brokerLogoMark,
+                selection.brokerLogoUrl
+                  ? {
+                      backgroundColor: 'transparent',
+                      borderWidth: 1,
+                      borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)',
+                    }
+                  : null,
+              ]}
+            >
               {selection.brokerLogoUrl ? (
                 <Image
+                  key={selection.brokerLogoUrl}
                   source={{ uri: selection.brokerLogoUrl }}
                   style={styles.brokerLogoImage}
                   resizeMode="contain"
@@ -401,7 +413,7 @@ function makeStyles(T: ThemeColors, isDark: boolean, safeTop: number) {
     brokerSummaryTop: { flexDirection: 'row', alignItems: 'center', gap: 12 },
     brokerLogoMark: { width: 48, height: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: '#2563EB' },
     brokerLogoText: { color: '#FFFFFF', fontSize: 17, fontWeight: '700' },
-    brokerLogoImage: { width: 36, height: 36, borderRadius: 8 },
+    brokerLogoImage: { width: 38, height: 38 },
     brokerSummaryBody: { flex: 1, minWidth: 0 },
     brokerKickerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 4 },
     brokerEyebrow: { color: T.textMuted, fontSize: 11, fontWeight: '600', textTransform: 'uppercase', marginBottom: 3 },

@@ -194,10 +194,18 @@ export function resolveBrokerLogoUrl(broker: BrokerServer) {
 // Builds a fallback 128px favicon URL from a broker's domain name.
 export function buildBrokerDomainLogoUrl(domain?: string) {
   const cleanDomain = String(domain ?? '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+  const hostOnly = cleanDomain.replace(/:\d+$/, '').toLowerCase();
+  if (
+    !cleanDomain ||
+    hostOnly === '127.0.0.1' ||
+    hostOnly === 'localhost' ||
+    hostOnly === '10.0.2.2' ||
+    /^(?:\d{1,3}\.){3}\d{1,3}$/.test(hostOnly)
+  ) {
+    return '';
+  }
 
-  return cleanDomain
-    ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(cleanDomain)}&sz=128`
-    : '';
+  return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(cleanDomain)}&sz=128`;
 }
 
 // Returns up to 2 uppercase initials from a broker name (falling back to "BR").

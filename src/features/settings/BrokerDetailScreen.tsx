@@ -1146,9 +1146,10 @@ function BrokerDetailInteractiveContent({
             {/* Selected broker account entry surface */}
             <View style={styles.brokerSummaryCard}>
               <View style={styles.brokerSummaryTop}>
-                <View style={styles.brokerLogoMark}>
+                <View style={[styles.brokerLogoMark, selectedBrokerLogoUrl ? styles.brokerLogoMarkTransparent : null]}>
                   {selectedBrokerLogoUrl ? (
                     <Image
+                      key={selectedBrokerLogoUrl}
                       source={{ uri: selectedBrokerLogoUrl }}
                       style={styles.brokerLogoImage}
                       resizeMode="contain"
@@ -1342,12 +1343,15 @@ function BrokerDetailInteractiveContent({
                         unstable_pressDelay={0}
                       >
                         {selectedBrokerLogoUrl ? (
-                          <Image
-                            source={{ uri: selectedBrokerLogoUrl }}
-                            style={styles.serverLogoIcon}
-                            resizeMode="contain"
-                            accessibilityIgnoresInvertColors
-                          />
+                          <View style={{ width: 24, height: 24, borderRadius: 6, borderWidth: 1, borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)', backgroundColor: 'transparent', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+                            <Image
+                              key={selectedBrokerLogoUrl}
+                              source={{ uri: selectedBrokerLogoUrl }}
+                              style={styles.serverLogoIcon}
+                              resizeMode="contain"
+                              accessibilityIgnoresInvertColors
+                            />
+                          </View>
                         ) : (
                           <Ionicons name="server-outline" size={19} color={T.textMuted} />
                         )}
@@ -1586,6 +1590,13 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       backgroundColor: '#2563EB',
     },
 
+    brokerLogoMarkTransparent: {
+      backgroundColor: 'transparent',
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)',
+    },
+
     brokerLogoText: {
       color: '#FFFFFF',
       fontSize: 17,
@@ -1594,9 +1605,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
     },
 
     brokerLogoImage: {
-      width: 36,
-      height: 36,
-      borderRadius: 8,
+      width: 38,
+      height: 38,
     },
 
     brokerSummaryBody: {

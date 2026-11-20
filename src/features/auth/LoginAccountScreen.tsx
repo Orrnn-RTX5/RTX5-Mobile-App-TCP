@@ -175,7 +175,7 @@ export function LoginAccountScreen(props: Props) {
       <KeyboardAvoidingView style={styles.container} enabled={Platform.OS !== 'ios' && !props.preview} behavior={Platform.OS === 'ios' ? undefined : 'height'}>
         <ScrollView ref={scroll} style={styles.scrollViewport} contentContainerStyle={styles.scrollContent} automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'} keyboardShouldPersistTaps="always" canCancelContentTouches={Platform.OS === 'ios'} keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
           <View style={styles.brokerSummaryCard}><View style={styles.brokerSummaryTop}>
-            <View style={styles.brokerLogoMark}>{hasLogo ? <Image source={{ uri: props.logoUrl }} style={styles.brokerLogoImage} resizeMode="contain" onError={() => setLogoFailed(true)} /> : <Text style={styles.brokerLogoText}>{initials}</Text>}</View>
+            <View style={[styles.brokerLogoMark, hasLogo && { backgroundColor: 'transparent', borderWidth: 1, borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)' }]}>{hasLogo ? <Image key={props.logoUrl} source={{ uri: props.logoUrl }} style={styles.brokerLogoImage} resizeMode="contain" onError={() => setLogoFailed(true)} /> : <Text style={styles.brokerLogoText}>{initials}</Text>}</View>
             <View style={styles.brokerSummaryBody}><View style={styles.brokerKickerRow}><Text style={styles.brokerEyebrow}>{t('Selected broker')}</Text></View>
               <Text style={styles.brokerName} numberOfLines={1}>{props.brokerName}</Text>
             </View>
@@ -209,7 +209,7 @@ export function LoginAccountScreen(props: Props) {
       <View style={styles.formContainer} onLayout={event => { positions.current.form = event.nativeEvent.layout.y; }}>
         {feedback}
         <View style={styles.fieldBlock}><Text style={styles.inputLabel}>{t('Broker Server')}</Text><View style={[styles.inputRow, styles.brokerInputRow]}>
-          <View style={[styles.brokerAvatar, !hasLogo && styles.brokerAvatarFallback]}>{hasLogo ? <Image source={{ uri: props.logoUrl }} style={styles.brokerAvatarImage} resizeMode="contain" onError={() => setLogoFailed(true)} /> : <Text style={styles.brokerAvatarInitials}>{initials}</Text>}</View>
+          <View style={[styles.brokerAvatar, hasLogo ? { backgroundColor: 'transparent', borderWidth: 1, borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)' } : styles.brokerAvatarFallback]}>{hasLogo ? <Image key={props.logoUrl} source={{ uri: props.logoUrl }} style={styles.brokerAvatarImage} resizeMode="contain" onError={() => setLogoFailed(true)} /> : <Text style={styles.brokerAvatarInitials}>{initials}</Text>}</View>
           <View style={styles.fieldValueColumn}><Text style={[styles.input, styles.brokerInput]}>{props.brokerId}</Text><Text style={styles.brokerInlineHint} numberOfLines={1}>{visibleServerName}</Text><View style={styles.brokerHealthStatusSlot} /></View>
           <Pressable style={styles.brokerPickerBtn} accessibilityRole="button" accessibilityLabel={t('Select broker')} onPress={props.onChangeBroker}><Ionicons name="chevron-down" size={19} color={T.accent} /></Pressable>
         </View></View><View style={styles.fieldDivider} />

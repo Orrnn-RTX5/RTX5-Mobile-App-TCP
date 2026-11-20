@@ -12,6 +12,8 @@
 //     can automatically fall back to the next URL if an image fails to load.
 // =============================================================================
 
+import { isLocalBridgePlaceholderLogoUrl } from '../../api/superAdminBrokerLogos';
+
 // Minimal broker branding record containing a broker identifier and optional logo URL.
 type BrokerBranding = Readonly<{ broker_id: string; logo_url?: string | null }>;
 
@@ -101,6 +103,6 @@ export function resolveSidebarBrokerLogoCandidates(input: SidebarBrokerLogoInput
     }
   }
 
-  // Filter out empty strings and deduplicate while preserving priority order.
-  return [...new Set(candidates.filter(Boolean))];
+  // Filter out empty strings and dead local TCP bridge placeholder paths, then deduplicate while preserving priority order.
+  return [...new Set(candidates.filter((uri) => Boolean(uri) && !isLocalBridgePlaceholderLogoUrl(uri)))];
 }

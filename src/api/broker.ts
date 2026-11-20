@@ -65,6 +65,18 @@ import { createBrokerDirectoryReadCache } from './brokerDirectoryReadCache';
 // Import helper that verifies whether a 503 degraded broker still accepts sign-in
 import { confirmBrokerSignInAvailability } from './brokerSignInAvailability';
 
+// Import Super Admin broker logo extraction, URL rewriting, and `.ico` -> PNG conversion helpers
+import {
+  __clearSuperAdminBrokerLogoCacheForTests,
+  buildSuperAdminBrokerLogoUrl,
+  extractSuperAdminBrokerLogos,
+  isLocalBridgePlaceholderLogoUrl,
+  isLoopbackOriginUrl,
+  normalizeSuperAdminLogoUrl,
+  resolveRenderableSuperAdminLogoUri,
+  resolveSuperAdminOrigin,
+} from './superAdminBrokerLogos';
+
 // Import broker URL normalization, validation, and endpoint resolution utilities
 import {
   ADDITIONAL_BROKER_DIRECTORY_BASE_URL,
@@ -1403,10 +1415,17 @@ export function readReportedBrokerIdentities(payload: unknown): readonly BrokerD
   return Object.freeze([...identities.values()]);
 }
 
-/** Public broker directory; names and validated endpoints share one response. */
-const fetchBrokerDirectoryFromBase = async (
+const EMPTY_SUPER_ADMIN_LOGOS: ReadonlyMap<string, string> = new Map();
+
+type AdditionalBrokerDirectoryFetch = Readonly<{
+  directory: BrokerDirectoryResult | null;
+  logos: ReadonlyMap<string, string>;
+}>;
+
+/** Fetches and decodes raw JSON from `${baseUrl}/broker/servers`. */
+const fetchBrokerDirectoryRawFromBase = async (
   baseUrl: string,
-): Promise<BrokerDirectoryResult> => {
+): Promise<unknown> => {
   let response: Response;
   try {
     // Request `/broker/servers` from the directory base URL with a 10s timeout
@@ -1453,24 +1472,62 @@ const fetchBrokerDirectoryFromBase = async (
 
   // A non-JSON body (for example an HTML page from a wrong host) is an error,
   // never an empty list, so the query layer cannot cache it as 'no brokers'.
-  let data: unknown;
   try {
-    data = await response.json();
+    return await response.json();
   } catch {
     throw new BrokerDirectoryContractError(
       'invalid_json',
       BROKER_LIST_UNAVAILABLE_MESSAGE,
     );
   }
+};
 
+/** Parses validated directory listing data with contract error wrapping. */
+const parseBrokerDirectoryData = (
+  data: unknown,
+  sourceBaseUrl: string,
+): BrokerDirectoryResult => {
   try {
     // Parse and validate the directory listing payload
     const directory = parseBrokerDirectoryListingPayload(data);
+    const sourceSuperAdminOrigin = resolveSuperAdminOrigin(sourceBaseUrl);
+
+    if (!sourceSuperAdminOrigin) {
+      return Object.freeze({
+        ...directory,
+        reportedBrokers: readReportedBrokerIdentities(data),
+        primarySelectableServers: directory.selectableServers,
+      });
+    }
+
+    // Rewrite any internal reverse-proxy loopback logo URL (e.g. https://127.0.0.1:18102/...)
+    // against this public Super Admin directory's own origin.
+    const normalizeServerLogo = <T extends ValidatedBrokerServer>(server: T): T => {
+      if (!server.logo_url) return server;
+      const normalized = normalizeSuperAdminLogoUrl(server.logo_url, sourceBaseUrl);
+      if (!normalized || normalized === server.logo_url) return server;
+      return Object.freeze({ ...server, logo_url: normalized }) as unknown as T;
+    };
+
+    const entries = Object.freeze(directory.entries.map((entry) => (
+      entry.kind === 'identity_only'
+        ? entry
+        : Object.freeze({ ...entry, server: normalizeServerLogo(entry.server) })
+    ))) as readonly BrokerDirectoryEntry[];
+    const approvedServers = Object.freeze(
+      directory.approvedServers.map(normalizeServerLogo),
+    ) as readonly RichValidatedBrokerServer[];
+    const selectableServers = Object.freeze(
+      directory.selectableServers.map(normalizeServerLogo),
+    ) as readonly ValidatedBrokerServer[];
 
     return Object.freeze({
       ...directory,
+      entries,
+      approvedServers,
+      selectableServers,
       reportedBrokers: readReportedBrokerIdentities(data),
-      primarySelectableServers: directory.selectableServers,
+      primarySelectableServers: selectableServers,
     });
   } catch (error) {
     if (error instanceof BrokerDirectoryContractError) {
@@ -1487,6 +1544,145 @@ const fetchBrokerDirectoryFromBase = async (
 
     throw error;
   }
+};
+
+/** Public broker directory; names and validated endpoints share one response. */
+const fetchBrokerDirectoryFromBase = async (
+  baseUrl: string,
+): Promise<BrokerDirectoryResult> => {
+  const data = await fetchBrokerDirectoryRawFromBase(baseUrl);
+  return parseBrokerDirectoryData(data, baseUrl);
+};
+
+/**
+ * Fetches the optional secondary / Super Admin directory once, extracting both
+ * Super Admin broker logo URLs (even when raw-IP rows are rejected under the
+ * Binary TCP routing contract) and any allowlisted validated broker rows.
+ */
+const fetchAdditionalBrokerDirectoryAndLogos = async (
+  baseUrl: string,
+): Promise<AdditionalBrokerDirectoryFetch> => {
+  const data = await fetchBrokerDirectoryRawFromBase(baseUrl);
+  const logos = extractSuperAdminBrokerLogos(data, baseUrl);
+  let directory: BrokerDirectoryResult | null = null;
+  try {
+    directory = parseBrokerDirectoryData(data, baseUrl);
+  } catch {
+    directory = null;
+  }
+  return Object.freeze({ directory, logos });
+};
+
+/**
+ * Attaches Super Admin broker logos onto directory rows that only carry dead
+ * local TCP bridge placeholder paths (e.g. `127.0.0.1:18404/brand/terminal-icon.png`)
+ * or no logo yet, without altering any routing endpoints.
+ */
+const applySuperAdminBrokerLogosToDirectory = async (
+  directory: BrokerDirectoryResult,
+  superAdminLogos: ReadonlyMap<string, string>,
+  superAdminBaseUrl: string,
+  options?: { forceRefresh?: boolean },
+): Promise<BrokerDirectoryResult> => {
+  const superAdminOrigin = resolveSuperAdminOrigin(superAdminBaseUrl);
+  const allServers: ValidatedBrokerServer[] = [...directory.selectableServers];
+  for (const entry of directory.entries) {
+    if (entry.kind !== 'identity_only') {
+      allServers.push(entry.server);
+    }
+  }
+
+  const candidateByBrokerKey = new Map<string, string>();
+  let needsRewrite = false;
+
+  for (const server of allServers) {
+    const brokerKey = server.broker_id.trim().toLowerCase();
+    if (!brokerKey) continue;
+
+    const currentLogo = server.logo_url?.trim() ?? '';
+    const isPlaceholder = isLocalBridgePlaceholderLogoUrl(currentLogo);
+    if (currentLogo && !isPlaceholder) {
+      continue;
+    }
+
+    const mappedLogo = superAdminLogos.get(brokerKey) ?? '';
+    const candidateLogo =
+      mappedLogo ||
+      (isPlaceholder && superAdminOrigin
+        ? buildSuperAdminBrokerLogoUrl(server.broker_id, superAdminBaseUrl)
+        : '');
+
+    if (candidateLogo) {
+      candidateByBrokerKey.set(brokerKey, candidateLogo);
+      needsRewrite = true;
+    } else if (isPlaceholder) {
+      needsRewrite = true;
+    }
+  }
+
+  if (!needsRewrite) {
+    return directory;
+  }
+
+  const uniqueCandidateUrls = [...new Set(candidateByBrokerKey.values())];
+  const resolvedByCandidateUrl = new Map<string, string>();
+  await Promise.all(
+    uniqueCandidateUrls.map(async (url) => {
+      const renderableUri = await resolveRenderableSuperAdminLogoUri(url, {
+        forceRefresh: options?.forceRefresh,
+      });
+      resolvedByCandidateUrl.set(url, renderableUri);
+    }),
+  );
+
+  const patchServerLogo = <T extends ValidatedBrokerServer>(server: T): T => {
+    const currentLogo = server.logo_url?.trim() ?? '';
+    const isPlaceholder = isLocalBridgePlaceholderLogoUrl(currentLogo);
+    if (currentLogo && !isPlaceholder) {
+      return server;
+    }
+
+    const brokerKey = server.broker_id.trim().toLowerCase();
+    const candidateUrl = candidateByBrokerKey.get(brokerKey);
+    const nextLogo = candidateUrl ? (resolvedByCandidateUrl.get(candidateUrl) ?? '') : '';
+
+    if (nextLogo) {
+      if (nextLogo === server.logo_url) return server;
+      return Object.freeze({ ...server, logo_url: nextLogo }) as unknown as T;
+    }
+
+    if (isPlaceholder) {
+      const { logo_url: _removed, ...rest } = server;
+      return Object.freeze(rest) as T;
+    }
+
+    return server;
+  };
+
+  const entries = Object.freeze(directory.entries.map((entry) => (
+    entry.kind === 'identity_only'
+      ? entry
+      : Object.freeze({ ...entry, server: patchServerLogo(entry.server) })
+  ))) as readonly BrokerDirectoryEntry[];
+  const approvedServers = Object.freeze(
+    directory.approvedServers.map(patchServerLogo),
+  ) as readonly RichValidatedBrokerServer[];
+  const selectableServers = Object.freeze(
+    directory.selectableServers.map(patchServerLogo),
+  ) as readonly ValidatedBrokerServer[];
+  const primarySelectableServers = directory.primarySelectableServers
+    ? (Object.freeze(
+      directory.primarySelectableServers.map(patchServerLogo),
+    ) as readonly ValidatedBrokerServer[])
+    : undefined;
+
+  return Object.freeze({
+    ...directory,
+    entries,
+    approvedServers,
+    selectableServers,
+    ...(primarySelectableServers ? { primarySelectableServers } : {}),
+  });
 };
 
 // Internal helper: extracts the broker ID from any BrokerDirectoryEntry variant
@@ -1555,11 +1751,16 @@ const mergeAdditionalBrokerDirectory = (
 
 // Short-lived (30s) read cache for directory responses per origin URL
 const brokerDirectoryReadCache = createBrokerDirectoryReadCache<BrokerDirectoryResult>(30_000);
+const additionalBrokerDirectoryReadCache = createBrokerDirectoryReadCache<AdditionalBrokerDirectoryFetch>(30_000);
 
 /** Test seam; cached records are process-local and never stored as routing authority. */
-export const __clearBrokerDirectoryReadCacheForTests = () => brokerDirectoryReadCache.clear();
+export const __clearBrokerDirectoryReadCacheForTests = () => {
+  brokerDirectoryReadCache.clear();
+  additionalBrokerDirectoryReadCache.clear();
+  __clearSuperAdminBrokerLogoCacheForTests();
+};
 
-// Fetches the full broker directory (starting primary and optional secondary origins in parallel)
+// Fetches the full broker directory (starting primary and optional secondary / Super Admin origins in parallel)
 export async function getBrokerDirectory(): Promise<BrokerDirectoryResult> {
   if (!PUBLIC_BROKER_DIRECTORY_BASE_URL) {
     throw new BrokerConfigError(
@@ -1575,15 +1776,23 @@ export async function getBrokerDirectory(): Promise<BrokerDirectoryResult> {
     true,
   );
 
+  const isPrimaryLoopback = isLoopbackOriginUrl(PUBLIC_BROKER_DIRECTORY_BASE_URL);
+  const shouldFetchAdditional = Boolean(
+    ADDITIONAL_BROKER_DIRECTORY_BASE_URL
+    && ADDITIONAL_BROKER_DIRECTORY_BASE_URL !== PUBLIC_BROKER_DIRECTORY_BASE_URL
+    && (
+      ADDITIONAL_BROKER_DIRECTORY_IDS.length > 0
+      || (isPrimaryLoopback && Boolean(resolveSuperAdminOrigin(ADDITIONAL_BROKER_DIRECTORY_BASE_URL)))
+    ),
+  );
+
   // The independent, approved public origins can load together. Waiting for
   // primary first added its entire network round trip to the search popup.
   // Handle optional rejection immediately even if primary is still pending.
-  const additionalRequest = ADDITIONAL_BROKER_DIRECTORY_BASE_URL
-    && ADDITIONAL_BROKER_DIRECTORY_IDS.length > 0
-    && ADDITIONAL_BROKER_DIRECTORY_BASE_URL !== PUBLIC_BROKER_DIRECTORY_BASE_URL
-    ? brokerDirectoryReadCache.read(
+  const additionalRequest = shouldFetchAdditional
+    ? additionalBrokerDirectoryReadCache.read(
       ADDITIONAL_BROKER_DIRECTORY_BASE_URL,
-      () => fetchBrokerDirectoryFromBase(ADDITIONAL_BROKER_DIRECTORY_BASE_URL),
+      () => fetchAdditionalBrokerDirectoryAndLogos(ADDITIONAL_BROKER_DIRECTORY_BASE_URL),
       true,
     ).catch(() => null)
     : null;
@@ -1593,9 +1802,16 @@ export async function getBrokerDirectory(): Promise<BrokerDirectoryResult> {
 
   // Primary remains mandatory and authoritative; optional discovery only
   // contributes explicitly allowed rows after the normal endpoint validation.
-  return additional
-    ? mergeAdditionalBrokerDirectory(primary, additional, ADDITIONAL_BROKER_DIRECTORY_IDS)
+  const merged = additional?.directory && ADDITIONAL_BROKER_DIRECTORY_IDS.length > 0
+    ? mergeAdditionalBrokerDirectory(primary, additional.directory, ADDITIONAL_BROKER_DIRECTORY_IDS)
     : primary;
+
+  return applySuperAdminBrokerLogosToDirectory(
+    merged,
+    additional?.logos ?? EMPTY_SUPER_ADMIN_LOGOS,
+    ADDITIONAL_BROKER_DIRECTORY_BASE_URL,
+    { forceRefresh: true },
+  );
 }
 
 /** Revalidates one broker without waiting for an unrelated optional directory. */
@@ -1611,27 +1827,52 @@ export async function getBrokerDirectoryForBroker(brokerId: string): Promise<Bro
   );
 
   const requestedId = brokerId.trim().toLowerCase();
+  const isPrimaryLoopback = isLoopbackOriginUrl(PUBLIC_BROKER_DIRECTORY_BASE_URL);
+  const canReadAdditional = Boolean(
+    ADDITIONAL_BROKER_DIRECTORY_BASE_URL
+    && ADDITIONAL_BROKER_DIRECTORY_BASE_URL !== PUBLIC_BROKER_DIRECTORY_BASE_URL,
+  );
 
   // Match merge precedence here; the session coordinator still requires the
   // exact directory ID and approved endpoints before accepting credentials.
   if (primary.selectableServers.some((server) => server.broker_id.toLowerCase() === requestedId)) {
-    return primary;
+    if (!isPrimaryLoopback || !canReadAdditional || !resolveSuperAdminOrigin(ADDITIONAL_BROKER_DIRECTORY_BASE_URL)) {
+      return primary;
+    }
+
+    const additional = await additionalBrokerDirectoryReadCache.read(
+      ADDITIONAL_BROKER_DIRECTORY_BASE_URL,
+      () => fetchAdditionalBrokerDirectoryAndLogos(ADDITIONAL_BROKER_DIRECTORY_BASE_URL),
+    ).catch(() => null);
+
+    return applySuperAdminBrokerLogosToDirectory(
+      primary,
+      additional?.logos ?? EMPTY_SUPER_ADMIN_LOGOS,
+      ADDITIONAL_BROKER_DIRECTORY_BASE_URL,
+    );
   }
 
   // Only query the secondary directory if `brokerId` is explicitly allowlisted for secondary discovery
   if (
-    !ADDITIONAL_BROKER_DIRECTORY_BASE_URL
-    || ADDITIONAL_BROKER_DIRECTORY_BASE_URL === PUBLIC_BROKER_DIRECTORY_BASE_URL
+    !canReadAdditional
     || !ADDITIONAL_BROKER_DIRECTORY_IDS.some((id) => id.trim().toLowerCase() === requestedId)
   ) return primary;
 
   try {
-    const additional = await brokerDirectoryReadCache.read(
+    const additional = await additionalBrokerDirectoryReadCache.read(
       ADDITIONAL_BROKER_DIRECTORY_BASE_URL,
-      () => fetchBrokerDirectoryFromBase(ADDITIONAL_BROKER_DIRECTORY_BASE_URL),
+      () => fetchAdditionalBrokerDirectoryAndLogos(ADDITIONAL_BROKER_DIRECTORY_BASE_URL),
     );
 
-    return mergeAdditionalBrokerDirectory(primary, additional, ADDITIONAL_BROKER_DIRECTORY_IDS);
+    const merged = additional.directory
+      ? mergeAdditionalBrokerDirectory(primary, additional.directory, ADDITIONAL_BROKER_DIRECTORY_IDS)
+      : primary;
+
+    return applySuperAdminBrokerLogosToDirectory(
+      merged,
+      additional.logos,
+      ADDITIONAL_BROKER_DIRECTORY_BASE_URL,
+    );
   } catch {
     // A missing optional broker remains unsupported; it never replaces the
     // primary source or authorizes saved endpoint addresses.

@@ -714,8 +714,9 @@ function BrokerAvatar({
   }
 
   return (
-    <View style={styles.avatar}>
+    <View style={[styles.avatar, styles.avatarLogoTransparent]}>
       <Image
+        key={logoUri}
         source={{ uri: logoUri, cache: 'reload' }}
         style={styles.avatarImage}
         resizeMode="contain"
@@ -977,6 +978,13 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
 
     avatarFallback: {
       backgroundColor: '#2563EB',
+    },
+
+    avatarLogoTransparent: {
+      backgroundColor: 'transparent',
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)',
     },
 
     avatarInitials: {

@@ -1990,6 +1990,7 @@ export function AccountLoginScreen() {
                     {/* Show the remote broker logo image when a valid URL exists and hasn't failed loading. */}
                     {selectedBrokerLogoUri && !selectedBrokerLogoFailed ? (
                       <Image
+                        key={selectedBrokerLogoUri}
                         source={{ uri: selectedBrokerLogoUri }}
                         style={styles.brokerAvatarImage}
                         resizeMode="contain"
@@ -2573,12 +2574,15 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
       justifyContent: 'center',
       marginRight: 10,
       overflow: 'hidden',
-      backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : '#F8FAFC',
+      backgroundColor: 'transparent',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)',
     },
 
     // Solid blue background used when `brokerAvatar` falls back to 2-letter text initials.
     brokerAvatarFallback: {
       backgroundColor: T.trading.buy.primary,
+      borderWidth: 0,
     },
 
     // Inner 24x24 dimensions for the broker logo `<Image>`.

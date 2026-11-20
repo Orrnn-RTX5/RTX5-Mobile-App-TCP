@@ -42,14 +42,13 @@ export const WS_LATENCY_MAX_AGE_MS = 60_000;
 export const RTT_HEALTHY_THRESHOLD_MS = 200;
 
 /**
- * Formats compact RTT for the status pill:
- * - `< 10 ms` -> 1 decimal place (`0.1ms`, `1.2ms`, `8.7ms`)
+ * Formats compact RTT for the status/ping readout:
+ * - `< 10 ms` -> 2 decimal places without truncating hundredths (`0.12ms`, `1.24ms`, `8.71ms`)
  * - `>= 10 ms` -> rounded integer (`24ms`, `178ms`)
  */
 export const formatWireLatency = (ms: number): string => {
   if (!Number.isFinite(ms) || ms < 0) return '--';
-  if (ms < 1) return `${ms.toFixed(1)}ms`;
-  if (ms < 10) return `${ms.toFixed(1)}ms`;
+  if (ms < 10) return `${ms.toFixed(2)}ms`;
   return `${Math.round(ms)}ms`;
 };
 

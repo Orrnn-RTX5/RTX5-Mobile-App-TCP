@@ -58,6 +58,10 @@ export const GATEWAY_PING_POLL_INTERVAL_MS = TCP_STATUS_POLL_INTERVAL_MS;
 // Default local Binary TCP bridge origin on Android/iOS standalone builds.
 const DEFAULT_LOCAL_BRIDGE_ORIGIN = 'http://127.0.0.1:18404';
 
+// Deployed RTX5 Web Terminal origin whose `/api/tcp-client/status` feeds the
+// `Connected <time>` wire RTT indicator on https://webterminal.orrnn.com/.
+export const DEFAULT_WEB_TERMINAL_STATUS_ORIGIN = 'https://webterminal.orrnn.com';
+
 export type TradeJournalLatencyEntry = {
   source: string;
   accountLogin?: string;
@@ -498,14 +502,24 @@ const fetchWithTimeout = async (
   }
 };
 
+const resolveConfiguredWebTerminalStatusOrigin = (): string => {
+  const configured =
+    process.env.EXPO_PUBLIC_WEB_TERMINAL_STATUS_ORIGIN ??
+    process.env.EXPO_PUBLIC_WEB_TERMINAL_URL ??
+    process.env.EXPO_PUBLIC_TERMS_URL;
+  return resolveHttpOrigin(configured) ?? DEFAULT_WEB_TERMINAL_STATUS_ORIGIN;
+};
+
 const resolveActiveTcpStatusRequest = (options?: GatewayProbeOptions): {
   statusUrl: string | null;
+  fallbackStatusUrl: string | null;
   headers: Record<string, string>;
 } => {
   const session = captureActiveBrokerSession()?.session;
   const publicContext = getPublicBrokerContext();
 
-  const effectiveBase = options?.baseUrl?.trim() || session?.apiBase || publicContext?.apiBase || '';
+  const explicitBase = options?.baseUrl?.trim() || '';
+  const effectiveBase = explicitBase || session?.apiBase || publicContext?.apiBase || '';
   const effectiveBrokerId = options?.brokerId?.trim() || session?.brokerId || publicContext?.brokerId || '';
 
   const headers: Record<string, string> = {
@@ -519,10 +533,38 @@ const resolveActiveTcpStatusRequest = (options?: GatewayProbeOptions): {
     headers['X-RTX5-Session'] = options.sessionId.trim();
   }
 
+  // Honor explicit baseUrl overrides verbatim (e.g. unit tests or custom server screens).
+  if (explicitBase) {
+    const explicitBridge = resolveBridgeOriginFromApiBase(explicitBase);
+    if (explicitBridge) {
+      return {
+        statusUrl: rewriteBridgeHttpUrl(`${explicitBridge}/api/tcp-client/status`),
+        fallbackStatusUrl: null,
+        headers,
+      };
+    }
+
+    const explicitRemote = resolveHttpOrigin(explicitBase);
+    if (explicitRemote) {
+      return {
+        statusUrl: `${explicitRemote}/api/tcp-client/status`,
+        fallbackStatusUrl: null,
+        headers,
+      };
+    }
+  }
+
+  // When the mobile app connects via its local loopback Binary TCP bridge
+  // (`127.0.0.1:18404`), poll the deployed web terminal's `/api/tcp-client/status`
+  // first so the Ping readout matches `https://webterminal.orrnn.com/`'s
+  // server-to-broker wire RTT (`avg_rtt_ms` > `rtt_ms`), falling back to the
+  // local bridge only if the deployed status endpoint is unavailable.
   const bridgeOrigin = resolveBridgeOriginFromApiBase(effectiveBase);
   if (bridgeOrigin) {
+    const webTerminalOrigin = resolveConfiguredWebTerminalStatusOrigin();
     return {
-      statusUrl: rewriteBridgeHttpUrl(`${bridgeOrigin}/api/tcp-client/status`),
+      statusUrl: `${webTerminalOrigin}/api/tcp-client/status`,
+      fallbackStatusUrl: rewriteBridgeHttpUrl(`${bridgeOrigin}/api/tcp-client/status`),
       headers,
     };
   }
@@ -531,12 +573,15 @@ const resolveActiveTcpStatusRequest = (options?: GatewayProbeOptions): {
   if (remoteOrigin) {
     return {
       statusUrl: `${remoteOrigin}/api/tcp-client/status`,
+      fallbackStatusUrl: null,
       headers,
     };
   }
 
+  const webTerminalOrigin = resolveConfiguredWebTerminalStatusOrigin();
   return {
-    statusUrl: rewriteBridgeHttpUrl(`${DEFAULT_LOCAL_BRIDGE_ORIGIN}/api/tcp-client/status`),
+    statusUrl: `${webTerminalOrigin}/api/tcp-client/status`,
+    fallbackStatusUrl: rewriteBridgeHttpUrl(`${DEFAULT_LOCAL_BRIDGE_ORIGIN}/api/tcp-client/status`),
     headers,
   };
 };
@@ -584,7 +629,7 @@ export function probeGatewayLatencyOnce(options?: GatewayProbeOptions): Promise<
   }
 
   const generation = probeGeneration;
-  const { statusUrl, headers } = resolveActiveTcpStatusRequest(options);
+  const { statusUrl, fallbackStatusUrl, headers } = resolveActiveTcpStatusRequest(options);
   if (!statusUrl) {
     return Promise.resolve();
   }
@@ -592,23 +637,51 @@ export function probeGatewayLatencyOnce(options?: GatewayProbeOptions): Promise<
   const controller = new AbortController();
   probeAbortController = controller;
 
+  const tryFetchStatus = async (url: string): Promise<TcpWireStatus | null> => {
+    try {
+      const statusRes = await fetchWithTimeout(url, headers, controller.signal);
+      if (generation !== probeGeneration || controller.signal.aborted || !statusRes.ok) {
+        return null;
+      }
+
+      const rawPayload = await statusRes.json().catch(() => null);
+      if (generation !== probeGeneration || controller.signal.aborted) {
+        return null;
+      }
+
+      return normalizeTcpWireStatusPayload(rawPayload);
+    } catch {
+      return null;
+    }
+  };
+
+  const hasPositiveWireRtt = (status: TcpWireStatus | null): boolean =>
+    Boolean(
+      status &&
+      status.connected !== false &&
+      ((typeof status.avg_rtt_ms === 'number' && status.avg_rtt_ms > 0) ||
+        (typeof status.rtt_ms === 'number' && status.rtt_ms > 0)),
+    );
+
   const runProbe = async (): Promise<void> => {
     try {
-      const statusRes = await fetchWithTimeout(statusUrl, headers, controller.signal);
+      let parsed = await tryFetchStatus(statusUrl);
       if (generation !== probeGeneration || controller.signal.aborted) {
         return;
       }
 
-      if (statusRes.ok) {
-        const rawPayload = await statusRes.json().catch(() => null);
+      if (!hasPositiveWireRtt(parsed) && fallbackStatusUrl && fallbackStatusUrl !== statusUrl) {
+        const fallbackParsed = await tryFetchStatus(fallbackStatusUrl);
         if (generation !== probeGeneration || controller.signal.aborted) {
           return;
         }
-
-        const parsed = normalizeTcpWireStatusPayload(rawPayload);
-        if (parsed) {
-          useConnectionTelemetryStore.getState().setTcpStatus(parsed, Date.now());
+        if (fallbackParsed) {
+          parsed = fallbackParsed;
         }
+      }
+
+      if (parsed) {
+        useConnectionTelemetryStore.getState().setTcpStatus(parsed, Date.now());
       }
     } catch {
       // Ignore abort/transient errors; freshness guard expires stale wireRttMs after 15 s

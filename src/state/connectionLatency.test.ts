@@ -64,21 +64,21 @@ test('latency formatting matches deployed web parity for sub-ms, single-digit, a
   assert.equal(formatCompactLatencyNumber(Number.NaN), '--');
   assert.equal(formatCompactLatencyNumber(-1), '--');
   assert.equal(formatCompactLatencyNumber(0), '0');
-  assert.equal(formatCompactLatencyNumber(0.12), '0.1');
-  assert.equal(formatCompactLatencyNumber(0.8), '0.8');
-  assert.equal(formatCompactLatencyNumber(4.24), '4.2');
-  assert.equal(formatCompactLatencyNumber(5.0), '5.0');
+  assert.equal(formatCompactLatencyNumber(0.12), '0.12');
+  assert.equal(formatCompactLatencyNumber(0.8), '0.80');
+  assert.equal(formatCompactLatencyNumber(4.24), '4.24');
+  assert.equal(formatCompactLatencyNumber(5.0), '5.00');
   assert.equal(formatCompactLatencyNumber(14.4), '14');
   assert.equal(formatCompactLatencyNumber(125.7), '126');
 
   assert.equal(formatGatewayPingBadge(undefined), 'Ping : --');
-  assert.equal(formatGatewayPingBadge(0.12), 'Ping : 0.1ms');
+  assert.equal(formatGatewayPingBadge(0.12), 'Ping : 0.12ms');
   assert.equal(formatGatewayPingBadge(14.2), 'Ping : 14ms');
 
   assert.equal(formatLatencyWithUnit(undefined), '--');
-  assert.equal(formatLatencyWithUnit(0.12), '0.1 ms');
+  assert.equal(formatLatencyWithUnit(0.12), '0.12 ms');
   assert.equal(formatLatencyWithUnit(18.4), '18 ms');
-  assert.equal(formatLatencyWithUnit(2.34), '2.3 ms');
+  assert.equal(formatLatencyWithUnit(2.34), '2.34 ms');
 });
 
 test('extractBridgeGatewayLatencyMs prefers avg_rtt_ms with rtt_ms fallback and respects disconnected state', () => {
@@ -191,10 +191,31 @@ test('probeGatewayLatencyOnce reads /api/tcp-client/status with X-Broker-ID and 
   t.after(unsubscribe);
 
   await probeGatewayLatencyOnce();
-  assert.equal(requestedUrl, 'http://127.0.0.1:18404/api/tcp-client/status');
+  assert.equal(requestedUrl, 'https://webterminal.orrnn.com/api/tcp-client/status');
   assert.equal(requestedBrokerHeader, 'broker-a');
   assert.equal(getConnectionLatencySnapshot().gatewayLatencyMs, 0.14);
   assert.equal(getConnectionLatencySnapshot().gatewayConnected, true);
+
+  // If the deployed web terminal status endpoint fails, fall back cleanly to the local bridge.
+  const requestedUrls: string[] = [];
+  globalThis.fetch = (async (url) => {
+    const target = String(url);
+    requestedUrls.push(target);
+    if (target.startsWith('https://webterminal.orrnn.com')) {
+      return new Response('unavailable', { status: 503 });
+    }
+    return new Response(JSON.stringify({ connected: true, rtt_ms: 14.2, avg_rtt_ms: 15.6 }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+  await probeGatewayLatencyOnce();
+  assert.deepEqual(requestedUrls, [
+    'https://webterminal.orrnn.com/api/tcp-client/status',
+    'http://127.0.0.1:18404/api/tcp-client/status',
+  ]);
+  assert.equal(getConnectionLatencySnapshot().gatewayLatencyMs, 15.6);
 
   // Record a trade placement for account 10001 and verify tradeLatencyMs updates.
   recordOrderLatencySample({

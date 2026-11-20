@@ -56,10 +56,10 @@ const activateBroker = (brokerId: string, accountLogin: string) =>
   );
 
 test('deployed URL RTT formatting matches web terminal parity for sub-ms, single-digit, and >=10ms values', () => {
-  assert.equal(formatWireLatency(0.12), '0.1ms');
-  assert.equal(formatWireLatency(0.44), '0.4ms');
-  assert.equal(formatWireLatency(1.24), '1.2ms');
-  assert.equal(formatWireLatency(8.71), '8.7ms');
+  assert.equal(formatWireLatency(0.12), '0.12ms');
+  assert.equal(formatWireLatency(0.44), '0.44ms');
+  assert.equal(formatWireLatency(1.24), '1.24ms');
+  assert.equal(formatWireLatency(8.71), '8.71ms');
   assert.equal(formatWireLatency(24.4), '24ms');
   assert.equal(formatWireLatency(178.4), '178ms');
   assert.equal(formatWireLatency(250.0), '250ms');
@@ -158,7 +158,7 @@ test('resolveConnectionStatusVisual maps states, stale flag, and dark/light RTT 
     isDark: true,
   });
   assert.equal(connectedFastDark.dotColor, '#22C55E');
-  assert.equal(connectedFastDark.pillLabel, 'Connected 0.1ms');
+  assert.equal(connectedFastDark.pillLabel, 'Connected 0.12ms');
   assert.equal(connectedFastDark.rttColor, '#4ADE80');
 
   const connectedSlowLight = resolveConnectionStatusVisual({

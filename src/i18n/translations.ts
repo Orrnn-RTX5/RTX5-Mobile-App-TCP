@@ -1171,7 +1171,7 @@ const calculatorSurface: Record<LanguageCode, Dictionary> = {
 const liveUiSurface: Record<LanguageCode, Dictionary> = {
   en: {},
   es: {
-    Updated: 'Actualizado', Speed: 'Velocidad', Status: 'Estado', LIVE: 'EN VIVO',
+    Updated: 'Actualizado', 'Server Time': 'Hora del servidor', Ping: 'Ping', 'Trade Time': 'Tiempo de orden', Speed: 'Velocidad', Status: 'Estado', LIVE: 'EN VIVO',
     'Connecting...': 'Conectando...', Vol: 'Vol', BID: 'OFERTA', ASK: 'DEMANDA',
     'Add Asset': 'Agregar activo', 'Loading assets...': 'Cargando activos...', 'Search available assets...': 'Buscar activos disponibles...',
     'Already in your watchlist': 'Ya esta en tu lista', 'Add to live quotes desk': 'Agregar a cotizaciones en vivo',
@@ -1210,7 +1210,7 @@ const liveUiSurface: Record<LanguageCode, Dictionary> = {
     'This will permanently remove every drawing from the chart.': 'Esto eliminara permanentemente todos los dibujos del grafico.',
   },
   pt: {
-    Updated: 'Atualizado', Speed: 'Velocidade', Status: 'Status', LIVE: 'AO VIVO',
+    Updated: 'Atualizado', 'Server Time': 'Hora do servidor', Ping: 'Ping', 'Trade Time': 'Tempo de trade', Speed: 'Velocidade', Status: 'Status', LIVE: 'AO VIVO',
     'Connecting...': 'Conectando...', Vol: 'Vol', BID: 'OFERTA', ASK: 'VENDA',
     'Add Asset': 'Adicionar ativo', 'Loading assets...': 'Carregando ativos...', 'Search available assets...': 'Buscar ativos disponiveis...',
     'Already in your watchlist': 'Ja esta na sua lista', 'Add to live quotes desk': 'Adicionar as cotacoes ao vivo',
@@ -1249,7 +1249,7 @@ const liveUiSurface: Record<LanguageCode, Dictionary> = {
     'This will permanently remove every drawing from the chart.': 'Isso removera permanentemente todos os desenhos do grafico.',
   },
   fr: {
-    Updated: 'Mis a jour', Speed: 'Vitesse', Status: 'Statut', LIVE: 'EN DIRECT',
+    Updated: 'Mis a jour', 'Server Time': 'Heure serveur', Ping: 'Ping', 'Trade Time': 'Temps d ordre', Speed: 'Vitesse', Status: 'Statut', LIVE: 'EN DIRECT',
     'Connecting...': 'Connexion...', Vol: 'Vol', BID: 'OFFRE', ASK: 'DEMANDE',
     'Add Asset': 'Ajouter un actif', 'Loading assets...': 'Chargement des actifs...', 'Search available assets...': 'Rechercher des actifs disponibles...',
     'Already in your watchlist': 'Deja dans votre liste', 'Add to live quotes desk': 'Ajouter aux cotations en direct',
@@ -1288,7 +1288,7 @@ const liveUiSurface: Record<LanguageCode, Dictionary> = {
     'This will permanently remove every drawing from the chart.': 'Cela supprimera definitivement tous les dessins du graphique.',
   },
   de: {
-    Updated: 'Aktualisiert', Speed: 'Geschwindigkeit', Status: 'Status', LIVE: 'LIVE',
+    Updated: 'Aktualisiert', 'Server Time': 'Serverzeit', Ping: 'Ping', 'Trade Time': 'Orderzeit', Speed: 'Geschwindigkeit', Status: 'Status', LIVE: 'LIVE',
     'Connecting...': 'Verbinden...', Vol: 'Vol', BID: 'GELD', ASK: 'BRIEF',
     'Add Asset': 'Asset hinzufugen', 'Loading assets...': 'Assets werden geladen...', 'Search available assets...': 'Verfugbare Assets suchen...',
     'Already in your watchlist': 'Bereits in Ihrer Watchlist', 'Add to live quotes desk': 'Zu Live-Kursen hinzufugen',
@@ -1327,7 +1327,7 @@ const liveUiSurface: Record<LanguageCode, Dictionary> = {
     'This will permanently remove every drawing from the chart.': 'Dies entfernt dauerhaft alle Zeichnungen aus dem Chart.',
   },
   it: {
-    Updated: 'Aggiornato', Speed: 'Velocita', Status: 'Stato', LIVE: 'LIVE',
+    Updated: 'Aggiornato', 'Server Time': 'Ora server', Ping: 'Ping', 'Trade Time': 'Tempo ordine', Speed: 'Velocita', Status: 'Stato', LIVE: 'LIVE',
     'Connecting...': 'Connessione...', Vol: 'Vol', BID: 'BID', ASK: 'ASK',
     'Add Asset': 'Aggiungi asset', 'Loading assets...': 'Caricamento asset...', 'Search available assets...': 'Cerca asset disponibili...',
     'Already in your watchlist': 'Gia nella watchlist', 'Add to live quotes desk': 'Aggiungi alle quotazioni live',
@@ -1366,7 +1366,7 @@ const liveUiSurface: Record<LanguageCode, Dictionary> = {
     'This will permanently remove every drawing from the chart.': 'Questo rimuovera definitivamente tutti i disegni dal grafico.',
   },
   ru: {
-    Updated: 'Обновлено', Speed: 'Скорость', Status: 'Статус', LIVE: 'ОНЛАЙН',
+    Updated: 'Обновлено', 'Server Time': 'Время сервера', Ping: 'Пинг', 'Trade Time': 'Время сделки', Speed: 'Скорость', Status: 'Статус', LIVE: 'ОНЛАЙН',
     'Connecting...': 'Подключение...', Vol: 'Объем', BID: 'BID', ASK: 'ASK',
     'Add Asset': 'Добавить актив', 'Loading assets...': 'Загрузка активов...', 'Search available assets...': 'Поиск доступных активов...',
     'Already in your watchlist': 'Уже в списке', 'Add to live quotes desk': 'Добавить в живые котировки',
@@ -1405,7 +1405,7 @@ const liveUiSurface: Record<LanguageCode, Dictionary> = {
     'This will permanently remove every drawing from the chart.': 'Это навсегда удалит все рисунки с графика.',
   },
   tr: {
-    Updated: 'Guncellendi', Speed: 'Hiz', Status: 'Durum', LIVE: 'CANLI',
+    Updated: 'Guncellendi', 'Server Time': 'Sunucu Saati', Ping: 'Ping', 'Trade Time': 'Islem Suresi', Speed: 'Hiz', Status: 'Durum', LIVE: 'CANLI',
     'Connecting...': 'Baglaniyor...', Vol: 'Hacim', BID: 'ALIS', ASK: 'SATIS',
     'Add Asset': 'Varlik ekle', 'Loading assets...': 'Varliklar yukleniyor...', 'Search available assets...': 'Uygun varliklari ara...',
     'Already in your watchlist': 'Zaten izleme listende', 'Add to live quotes desk': 'Canli fiyatlara ekle',
@@ -1444,7 +1444,7 @@ const liveUiSurface: Record<LanguageCode, Dictionary> = {
     'This will permanently remove every drawing from the chart.': 'Bu, grafikteki tum cizimleri kalici olarak kaldirir.',
   },
   ar: {
-    Updated: 'تم التحديث', Speed: 'السرعة', Status: 'الحالة', LIVE: 'مباشر',
+    Updated: 'تم التحديث', 'Server Time': 'وقت الخادم', Ping: 'البينغ', 'Trade Time': 'وقت التنفيذ', Speed: 'السرعة', Status: 'الحالة', LIVE: 'مباشر',
     'Connecting...': 'جار الاتصال...', Vol: 'الحجم', BID: 'العرض', ASK: 'الطلب',
     'Add Asset': 'إضافة أصل', 'Loading assets...': 'جار تحميل الأصول...', 'Search available assets...': 'ابحث في الأصول المتاحة...',
     'Already in your watchlist': 'موجود في قائمة المراقبة', 'Add to live quotes desk': 'أضف إلى الأسعار المباشرة',
@@ -1483,7 +1483,7 @@ const liveUiSurface: Record<LanguageCode, Dictionary> = {
     'This will permanently remove every drawing from the chart.': 'سيؤدي هذا إلى إزالة كل الرسومات من الرسم البياني نهائيا.',
   },
   hi: {
-    Updated: 'अपडेट', Speed: 'गति', Status: 'स्थिति', LIVE: 'लाइव',
+    Updated: 'अपडेट', 'Server Time': 'सर्वर समय', Ping: 'पिंग', 'Trade Time': 'ट्रेड समय', Speed: 'गति', Status: 'स्थिति', LIVE: 'लाइव',
     'Connecting...': 'कनेक्ट हो रहा है...', Vol: 'वॉल्यूम', BID: 'बिड', ASK: 'आस्क',
     'Add Asset': 'एसेट जोड़ें', 'Loading assets...': 'एसेट लोड हो रहे हैं...', 'Search available assets...': 'उपलब्ध एसेट खोजें...',
     'Already in your watchlist': 'पहले से वॉचलिस्ट में है', 'Add to live quotes desk': 'लाइव कोट्स में जोड़ें',
@@ -1522,7 +1522,7 @@ const liveUiSurface: Record<LanguageCode, Dictionary> = {
     'This will permanently remove every drawing from the chart.': 'इससे चार्ट की सभी ड्रॉइंग हमेशा के लिए हट जाएंगी.',
   },
   bn: {
-    Updated: 'আপডেট', Speed: 'গতি', Status: 'স্থিতি', LIVE: 'লাইভ',
+    Updated: 'আপডেট', 'Server Time': 'সার্ভার সময়', Ping: 'পিং', 'Trade Time': 'ট্রেড সময়', Speed: 'গতি', Status: 'স্থিতি', LIVE: 'লাইভ',
     'Connecting...': 'কানেক্ট হচ্ছে...', Vol: 'ভলিউম', BID: 'বিড', ASK: 'আস্ক',
     'Add Asset': 'অ্যাসেট যোগ করুন', 'Loading assets...': 'অ্যাসেট লোড হচ্ছে...', 'Search available assets...': 'উপলব্ধ অ্যাসেট খুঁজুন...',
     'Already in your watchlist': 'ইতিমধ্যে আপনার ওয়াচলিস্টে আছে', 'Add to live quotes desk': 'লাইভ কোটসে যোগ করুন',
@@ -1561,7 +1561,7 @@ const liveUiSurface: Record<LanguageCode, Dictionary> = {
     'This will permanently remove every drawing from the chart.': 'এতে চার্টের সব ড্রয়িং স্থায়ীভাবে মুছে যাবে.',
   },
   zh: {
-    Updated: '已更新', Speed: '速度', Status: '状态', LIVE: '实时',
+    Updated: '已更新', 'Server Time': '服务器时间', Ping: '延迟', 'Trade Time': '成交耗时', Speed: '速度', Status: '状态', LIVE: '实时',
     'Connecting...': '正在连接...', Vol: '量', BID: '买价', ASK: '卖价',
     'Add Asset': '添加资产', 'Loading assets...': '正在加载资产...', 'Search available assets...': '搜索可用资产...',
     'Already in your watchlist': '已在自选列表中', 'Add to live quotes desk': '添加到实时报价',
@@ -1600,7 +1600,7 @@ const liveUiSurface: Record<LanguageCode, Dictionary> = {
     'This will permanently remove every drawing from the chart.': '这将从图表中永久删除所有绘图。',
   },
   ja: {
-    Updated: '更新', Speed: '速度', Status: '状態', LIVE: 'ライブ',
+    Updated: '更新', 'Server Time': 'サーバー時刻', Ping: 'Ping', 'Trade Time': '約定時間', Speed: '速度', Status: '状態', LIVE: 'ライブ',
     'Connecting...': '接続中...', Vol: '出来高', BID: 'Bid', ASK: 'Ask',
     'Add Asset': '銘柄を追加', 'Loading assets...': '銘柄を読み込み中...', 'Search available assets...': '利用可能な銘柄を検索...',
     'Already in your watchlist': 'すでにウォッチリストにあります', 'Add to live quotes desk': 'ライブレートに追加',
@@ -1639,7 +1639,7 @@ const liveUiSurface: Record<LanguageCode, Dictionary> = {
     'This will permanently remove every drawing from the chart.': 'チャートからすべての描画が完全に削除されます。',
   },
   ko: {
-    Updated: '업데이트', Speed: '속도', Status: '상태', LIVE: '실시간',
+    Updated: '업데이트', 'Server Time': '서버 시간', Ping: '핑', 'Trade Time': '체결 시간', Speed: '속도', Status: '상태', LIVE: '실시간',
     'Connecting...': '연결 중...', Vol: '거래량', BID: '매수호가', ASK: '매도호가',
     'Add Asset': '자산 추가', 'Loading assets...': '자산 불러오는 중...', 'Search available assets...': '사용 가능한 자산 검색...',
     'Already in your watchlist': '이미 관심목록에 있음', 'Add to live quotes desk': '실시간 시세에 추가',
@@ -1678,7 +1678,7 @@ const liveUiSurface: Record<LanguageCode, Dictionary> = {
     'This will permanently remove every drawing from the chart.': '차트의 모든 그리기가 영구적으로 제거됩니다.',
   },
   id: {
-    Updated: 'Diperbarui', Speed: 'Kecepatan', Status: 'Status', LIVE: 'LIVE',
+    Updated: 'Diperbarui', 'Server Time': 'Waktu Server', Ping: 'Ping', 'Trade Time': 'Waktu Trade', Speed: 'Kecepatan', Status: 'Status', LIVE: 'LIVE',
     'Connecting...': 'Menghubungkan...', Vol: 'Vol', BID: 'BID', ASK: 'ASK',
     'Add Asset': 'Tambah aset', 'Loading assets...': 'Memuat aset...', 'Search available assets...': 'Cari aset tersedia...',
     'Already in your watchlist': 'Sudah ada di watchlist', 'Add to live quotes desk': 'Tambah ke kuotasi live',

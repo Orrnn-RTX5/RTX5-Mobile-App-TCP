@@ -101,7 +101,7 @@ test('hidden tab screens gate heavy work while a visited chart keeps one atomic 
     'inactive quote rows must retain session-scoped display values without subscribing',
   );
 
-  assert.match(quotesSource, /<TickCounter[\s\S]*active=\{quoteStickyFeedActive\}/);
+  assert.match(quotesSource, /<QuotesPingControl[\s\S]*active=\{isScreenFocused\}/);
   assert.doesNotMatch(quotesSource, /useWatchlistLiveQuotes\(quoteFeedSymbols, true\)/);
 
   // Verify market data hooks (`useMarketData`, `useLiveSymbolQuote`) and query hooks respect the `active`/`enabled` flag.

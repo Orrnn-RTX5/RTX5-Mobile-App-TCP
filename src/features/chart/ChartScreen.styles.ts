@@ -194,7 +194,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
 
     // Square button for the crosshair (price/time cross).
     chartCrosshairButton: {
-      width: 44,
+      width: '100%',
       height: 44,
       flexShrink: 0,
       alignItems: 'center',
@@ -343,22 +343,21 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       maxHeight: 48,
     },
 
-    // The buttons inside it, pushed to the right edge with gaps between them.
+    // The buttons inside it, spaced evenly with generous uniform breathing room (horizontally scrollable).
     compactHeaderActionsContent: {
       flexGrow: 1,
       flexDirection: 'row',
-      alignItems: 'stretch',
-      justifyContent: 'flex-end',
+      alignItems: 'center',
+      justifyContent: 'flex-start',
       columnGap: 10,
       minHeight: 48,
-      paddingLeft: 8,
-      paddingRight: 4,
+      paddingLeft: 6,
+      paddingRight: 14,
     },
 
-    // One button slot in the header, a slot that fits text (the timeframe), and the timeframe
-    // text.
+    // Uniform 44dp button slot in the header so every toolbar option has equal spacing.
     compactHeaderToolbarSlot: {
-      width: 46,
+      width: 44,
       flexShrink: 0,
       alignItems: 'center',
       justifyContent: 'center',
@@ -836,11 +835,12 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
 
     // Timeframe button.
     toolbarTimeframeButton: {
+      width: '100%',
+      minHeight: 44,
       flexDirection: 'row',
       alignItems: 'center',
       gap: 3,
-      height: 26,
-      paddingHorizontal: 2,
+      paddingHorizontal: 0,
       justifyContent: 'center',
     },
 
@@ -856,7 +856,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
 
     // Icon-only button.
     toolbarIconButton: {
-      width: 44,
+      width: '100%',
       height: 44,
       alignItems: 'center',
       justifyContent: 'center',

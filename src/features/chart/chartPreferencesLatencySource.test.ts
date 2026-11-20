@@ -118,9 +118,9 @@ test('Chart Preferences and Schema & Colors back controls fire on touch-down', (
   );
 });
 
-// "Chart Preferences" in the Chart More menu shows the retained settings host; it never pushes the
-// settings route.
-test('Chart More-menu Preferences opens and closes via retained host (no stack push on tap)', () => {
+// "Chart Preferences" on the top Chart toolbar shows the retained settings host; it never pushes
+// the settings route and is no longer duplicated in the 3-dot More menu.
+test('Chart toolbar Preferences opens and closes via retained host (no stack push on tap)', () => {
   const nativeSource = readSource('src/features/chart/ChartScreen.native.tsx');
   const hostSource = readSource('src/features/chart/ChartSettingsHost.tsx');
   const controllerSource = readSource('src/features/chart/chartSettingsHostController.ts');
@@ -141,16 +141,20 @@ test('Chart More-menu Preferences opens and closes via retained host (no stack p
     /router\.push\(['"]\/chart\/settings['"]\)/,
   );
 
-  // The More menu item has the right label and icon, reacts on touch-down, hides the menu and
-  // opens the settings.
+  // Chart Preferences lives on the top Chart toolbar (not inside the 3-dot More menu).
   const moreActionsSource = nativeSource.slice(
     nativeSource.indexOf('const chartMoreActions'),
     nativeSource.indexOf('const chartScaleActions'),
   );
+  assert.doesNotMatch(moreActionsSource, /label: t\('Chart Preferences'\)/);
 
+  const toolbarSource = nativeSource.slice(
+    nativeSource.indexOf('const renderCompactHeaderToolbar'),
+    nativeSource.indexOf('const renderChartTradeSheetTopHeader'),
+  );
   assert.match(
-    moreActionsSource,
-    /label: t\('Chart Preferences'\)[\s\S]*icon: <Ionicons name="options-outline"[\s\S]*activateOnPressIn: true[\s\S]*onPress: \(\) => \{\s*hideChartActionSheet\(\);\s*handleOpenSettingsScreen\(\);/,
+    toolbarSource,
+    /accessibilityLabel=\{t\('Chart Preferences'\)\}[\s\S]*onPress=\{\(\) => routeChartWindowToolbarAction\('settings'\)\}[\s\S]*name="options-outline"/,
   );
 
   // The chart window toolbar's settings button uses the same handler.

@@ -389,3 +389,45 @@ test('normalizeQuoteTickPayload rejects invalid ask when ask is present', () => 
     rawKeys: ['symbol', 'bid', 'ask', 'time'],
   });
 });
+
+// RULE: backend volume aliases, nested stats objects, comma strings, and MT5
+// payloads that send `volume: 0` alongside a positive `tick_volume` all produce
+// the exact backend volume without dropping it.
+test('normalizeQuoteTickPayload resolves backend volume aliases and prefers positive tick_volume over zero volume', () => {
+  const mt5TickVolume = normalizeQuoteTickPayload({
+    symbol: 'EURUSD',
+    bid: 1.17121,
+    ask: 1.17141,
+    volume: 0,
+    tick_volume: 4520,
+  });
+
+  assert.equal(mt5TickVolume.ok, true);
+  if (mt5TickVolume.ok) {
+    assert.equal(mt5TickVolume.update.volume, 4520);
+  }
+
+  const nestedStats = normalizeQuoteTickPayload({
+    symbol: 'XAUUSD',
+    bid: 2650.1,
+    ask: 2650.3,
+    stats: { session_volume: '12,340' },
+  });
+
+  assert.equal(nestedStats.ok, true);
+  if (nestedStats.ok) {
+    assert.equal(nestedStats.update.volume, 12340);
+  }
+
+  const shortAlias = normalizeQuoteTickPayload({
+    symbol: 'BTCUSD',
+    bid: 83000,
+    ask: 83050,
+    v: 912,
+  });
+
+  assert.equal(shortAlias.ok, true);
+  if (shortAlias.ok) {
+    assert.equal(shortAlias.update.volume, 912);
+  }
+});

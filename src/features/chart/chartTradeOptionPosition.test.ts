@@ -206,9 +206,10 @@ test('instant SL/TP presentation reaches its final offset without scheduling ent
   assert.deepEqual(animations, ['spring'], 'existing drag/expand animation remains available');
 });
 
-// Rule: the SL/TP button in the chart toolbar reacts when the finger first touches it, with no
-// press delay, and its press opens the SL/TP action. This removes waiting time from the tap.
-test('the SL/TP toolbar uses first-press activation without an artificial press delay', () => {
+// Rule: the SL/TP button in the horizontal scrollable chart toolbar waits for press release
+// (no activateOnPressIn / activateOnTouchStart) so horizontal scrolling never activates SL/TP,
+// while still using zero artificial press delay on normal taps.
+test('the SL/TP toolbar button waits for release to protect horizontal scrolling without press delay', () => {
   let opening = '';
 
   // Find the toolbar button whose press opens SL/TP, and turn its opening tag into a self-closing
@@ -232,8 +233,9 @@ test('the SL/TP toolbar uses first-press activation without an artificial press 
     routeChartWindowToolbarAction: (action: string) => routes.push(action),
   });
 
-  // The button fires on touch down, has no delay, and pressing it asks for the SL/TP action.
-  assert.equal(props.activateOnPressIn, true);
+  // Inside the horizontal ScrollView, SL/TP must not fire on press-in/touch-start while scrolling.
+  assert.equal(props.activateOnPressIn, undefined);
+  assert.equal(props.activateOnTouchStart, undefined);
   assert.equal(props.unstable_pressDelay, 0);
   props.onPress();
   assert.deepEqual(routes, ['sltp']);

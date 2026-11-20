@@ -51,6 +51,7 @@ import { sanitizeTerminalJournalMessage } from './terminalJournalSecurity';
 
 // Import high-resolution monotonic clock helper for measuring execution latency.
 import { getApiLatencyNow } from '../utils/apiLatency';
+import { recordTradeJournalLatencyMs } from './connectionLatency';
 
 // UI: Category tabs/filters available on the Journal screen.
 export type TerminalJournalSource = 'Trades' | 'Accounts' | 'Actions' | 'Terminal' | 'Network' | 'Notes';
@@ -528,6 +529,14 @@ export const useTerminalJournalState = create<TerminalJournalState>()(
             ...(entry.origin ? { origin: entry.origin } : {}),
           };
 
+          if (next.source === 'Trades' && typeof next.latencyMs === 'number') {
+            recordTradeJournalLatencyMs({
+              latencyMs: next.latencyMs,
+              accountLogin: next.accountLogin,
+              createdAt: next.createdAt,
+            });
+          }
+
           return {
             entries: retainRecentEntries([next, ...state.entries]),
           };
@@ -545,7 +554,16 @@ export const useTerminalJournalState = create<TerminalJournalState>()(
           }
 
           const entries = state.entries.slice();
-          entries[index] = { ...entries[index], latencyMs: roundLatencyMs(latencyMs) };
+          const roundedLatency = roundLatencyMs(latencyMs);
+          entries[index] = { ...entries[index], latencyMs: roundedLatency };
+
+          if (entries[index].source === 'Trades') {
+            recordTradeJournalLatencyMs({
+              latencyMs: roundedLatency,
+              accountLogin: entries[index].accountLogin,
+              createdAt: new Date().toISOString(),
+            });
+          }
 
           return { entries };
         }),

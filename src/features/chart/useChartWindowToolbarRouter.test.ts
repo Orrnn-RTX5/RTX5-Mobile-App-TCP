@@ -65,7 +65,7 @@ test('every shared top-toolbar control routes through confirmed window ownership
   );
 
   // Each toolbar command must be sent through the router by name.
-  for (const command of ['crosshair', 'timeframe', 'sltp', 'oneClick', 'drawings', 'more']) {
+  for (const command of ['crosshair', 'timeframe', 'sltp', 'oneClick', 'drawings', 'settings', 'more']) {
     assert.match(
       toolbarSource,
       new RegExp(`routeChartWindowToolbarAction\\('${command}'\\)`),

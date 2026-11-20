@@ -548,3 +548,31 @@ test('suspending and disposing release public catalog indexes while resume resto
   // Dispose: everything is released again.
   service.dispose(); assertReleased();
 });
+
+// RULE: guest mode preserves backend volume in the shared trading store and
+// backfills catalog snapshot volume even when a live WS tick without volume arrives first.
+test('guest mode stores backend volume in trading state and backfills catalog snapshot volume', async t => {
+  const { sockets, service } = quoteHarness(t, [
+    { symbol: 'EURUSD.pro', bid: 1.1, ask: 1.1002, volume: 0, tick_volume: 4407, time_ms: 1799999999000 },
+  ]);
+
+  const ticks: any[] = [];
+  service.subscribeToSymbol('EURUSD.pro', tick => ticks.push(tick));
+  await settle();
+
+  // Catalog snapshot seeded tradingState with backend volume.
+  assert.equal(useTradingState.getState().quotes['EURUSD.PRO']?.volume, 4407);
+  assert.equal(useTradingState.getState().quotes['EURUSD.PRO']?.volumeSource, 'backend');
+
+  // A subsequent live WS tick without volume preserves the backend volume.
+  sockets[0].open();
+  sockets[0].message({ symbol: 'EURUSD.pro', bid: 1.1005, ask: 1.1007, time_ms: 1800000000000 });
+  assert.equal(useTradingState.getState().quotes['EURUSD.PRO']?.bid, 1.1005);
+  assert.equal(useTradingState.getState().quotes['EURUSD.PRO']?.volume, 4407);
+  assert.equal(useTradingState.getState().quotes['EURUSD.PRO']?.volumeSource, 'backend');
+
+  // A live WS tick carrying a newer volume updates tradingState immediately.
+  sockets[0].message({ symbol: 'EURUSD.pro', bid: 1.1006, ask: 1.1008, volume: 5120, time_ms: 1800000001000 });
+  assert.equal(useTradingState.getState().quotes['EURUSD.PRO']?.volume, 5120);
+  assert.equal(ticks.at(-1)?.volume, 5120);
+});

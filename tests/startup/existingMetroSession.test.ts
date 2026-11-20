@@ -43,7 +43,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 // Load the Metro session probing, manifest reading, and Android intent helpers under test.
-const { androidProjectIntent, reuseMetroSession, readMetroManifest } = require('../../scripts/android/existingMetroSession');
+const {
+  androidProjectIntent,
+  reuseMetroSession,
+  readMetroManifest,
+  sameProjectRoot,
+  parseLauncherFlags,
+  parseListeningPidsFromNetstat,
+  stopProcessOnPort,
+} = require('../../scripts/android/existingMetroSession');
 
 // Helper factory that builds a fake Expo Go manifest for the current `projectRoot` and given `hostUri`.
 const lanManifest = (hostUri = '192.168.0.101:8081') => ({
@@ -308,5 +316,110 @@ test('development clients receive the encoded manifest URL and correct package',
 
   // Last argument (after `-p`) is the Android application package ID.
   assert.equal(intent.at(-1), 'com.rtx5.app');
+});
+
+// TEST 14: USB localhost reuse validates projectRoot and runtime (Expo Go vs dev-client) when provided.
+test('USB localhost reuse rejects another project or mismatched runtime before opening the phone app', async () => {
+  const open = () => assert.fail('must not open an incompatible Metro session');
+
+  // Reject a Metro server belonging to another project folder.
+  await assert.rejects(reuseMetroSession({
+    port: 8081, useExpoGo: true, reverseSucceeded: true,
+    projectRoot: process.cwd(), sdkVersion: 'exposdk:54.0.0',
+    probe: async () => true,
+    readManifest: async () => ({
+      runtimeVersion: 'exposdk:54.0.0',
+      extra: { expoClient: { hostUri: '127.0.0.1:8081', _internal: { projectRoot: '/another-project' } } },
+    }),
+    open,
+  }), /does not belong/);
+
+  // Reject a native dev-client runtime when Expo Go (`--go`) is requested.
+  await assert.rejects(reuseMetroSession({
+    port: 8081, useExpoGo: true, reverseSucceeded: true,
+    projectRoot: process.cwd(), sdkVersion: 'exposdk:54.0.0',
+    probe: async () => true,
+    readManifest: async () => ({ ...lanManifest('127.0.0.1:8081'), runtimeVersion: 'native-fingerprint' }),
+    open,
+  }), /native runtime/);
+
+  // Reject an Expo Go (`exposdk:*`) server when `--dev-client` (`useExpoGo: false`) is requested.
+  await assert.rejects(reuseMetroSession({
+    port: 8081, useExpoGo: false, reverseSucceeded: true,
+    projectRoot: process.cwd(),
+    probe: async () => true,
+    readManifest: async () => lanManifest('127.0.0.1:8081'),
+    open,
+  }), /dev-client runtime/);
+
+  // Matching project root (including case-insensitive Windows drive letters) and matching runtime reuses cleanly.
+  let openedArgs: string[] | null = null;
+  assert.equal(await reuseMetroSession({
+    port: 8081, useExpoGo: true, reverseSucceeded: true,
+    projectRoot: process.cwd(), sdkVersion: 'exposdk:54.0.0',
+    probe: async () => true,
+    readManifest: async () => lanManifest('127.0.0.1:8081'),
+    open: (args: string[]) => { openedArgs = args; return { status: 0 }; },
+  }), true);
+  assert.deepEqual(openedArgs, ['shell', 'am', 'start', '-a', 'android.intent.action.VIEW',
+    '-d', 'exp://127.0.0.1:8081', '-p', 'host.exp.exponent']);
+  assert.equal(sameProjectRoot('C:\\Users\\Demo\\App', 'c:\\users\\demo\\app', 'win32'), true);
+});
+
+// TEST 15: Launcher control flags force a fresh Metro restart for `--restart`, `--clear`, and `-c`, while stripping launcher-only flags.
+test('parseLauncherFlags handles --restart, --clear/-c, and rejects invalid --reuse-only combinations', () => {
+  assert.deepEqual(parseLauncherFlags(['--go', '--localhost']), {
+    reuseOnly: false,
+    forceRestart: false,
+    forwardedArgs: ['--go', '--localhost'],
+  });
+  assert.deepEqual(parseLauncherFlags(['--go', '--localhost', '--restart']), {
+    reuseOnly: false,
+    forceRestart: true,
+    forwardedArgs: ['--go', '--localhost'],
+  });
+  assert.deepEqual(parseLauncherFlags(['--go', '--localhost', '--clear']), {
+    reuseOnly: false,
+    forceRestart: true,
+    forwardedArgs: ['--go', '--localhost', '--clear'],
+  });
+  assert.deepEqual(parseLauncherFlags(['--go', '--localhost', '-c']), {
+    reuseOnly: false,
+    forceRestart: true,
+    forwardedArgs: ['--go', '--localhost', '-c'],
+  });
+  assert.deepEqual(parseLauncherFlags(['--go', '--reuse-only']), {
+    reuseOnly: true,
+    forceRestart: false,
+    forwardedArgs: ['--go'],
+  });
+  assert.throws(() => parseLauncherFlags(['--go', '--reuse-only', '--restart']), /Cannot combine/);
+  assert.throws(() => parseLauncherFlags(['--go', '--reuse-only', '--clear']), /Cannot combine/);
+});
+
+// TEST 16: Windows netstat parser and stopProcessOnPort target only listening PIDs on the exact Metro port and wait for release.
+test('parseListeningPidsFromNetstat and stopProcessOnPort stop only exact listening PIDs and wait for release', async () => {
+  const sample = [
+    '  TCP    127.0.0.1:8081         0.0.0.0:0              LISTENING       392',
+    '  TCP    [::]:8081              [::]:0                 LISTENING       392',
+    '  TCP    127.0.0.1:8081         127.0.0.1:49372        ESTABLISHED     392',
+    '  TCP    127.0.0.1:80810        0.0.0.0:0              LISTENING       9999',
+    '  TCP    127.0.0.1:8082         0.0.0.0:0              LISTENING       444',
+  ].join('\r\n');
+  assert.deepEqual(parseListeningPidsFromNetstat(sample, 8081), [392]);
+  assert.deepEqual(parseListeningPidsFromNetstat(sample, 8082), [444]);
+
+  const killed: number[] = [];
+  let checks = 0;
+  const stopped = await stopProcessOnPort(8081, {
+    getPids: () => [392, process.pid],
+    killPid: (pid: number) => { killed.push(pid); return true; },
+    probe: async () => { checks += 1; return checks < 2; },
+    waitMs: 1,
+    maxWaitMs: 500,
+  });
+  assert.deepEqual(killed, [392]);
+  assert.deepEqual(stopped, [392]);
+  assert.equal(checks, 2);
 });
 

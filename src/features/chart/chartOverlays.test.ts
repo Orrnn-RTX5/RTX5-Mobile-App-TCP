@@ -85,8 +85,10 @@ test('BUY and SELL entry controls use P/L-driven blue (profit) / red (loss) dash
       const payload = buildChartOverlayPayload({
         chartSymbol: 'EURUSD', candles, colors: { ...TEST_CHART_COLORS, tradeOpen: '#FFA500' },
         sellColor: '#EF5350', showOnChart: BOTH_SIDES,
-        positions: [{ id: '21', symbol: 'EURUSD', side, volume: 0.01, openPrice: 1.123456,
-          currentPrice: 1.2, pnl, swap: 0, openTime: new Date(candles[0].time * 1000).toISOString() }],
+        positions: [{
+          id: '21', symbol: 'EURUSD', side, volume: 0.01, openPrice: 1.123456,
+          currentPrice: 1.2, pnl, swap: 0, openTime: new Date(candles[0].time * 1000).toISOString()
+        }],
         positionControlScope: { sessionScope: 'account', dataContextSig: 'EURUSD:M1', chartGeneration: 1, symbol: 'EURUSD' },
       });
 
@@ -451,7 +453,7 @@ test('an exact SL or TP hit removes the full matching overlay while preserving a
     );
 
     const payload = buildChartOverlayPayload({
-    accountCurrency: 'USD',
+      accountCurrency: 'USD',
       chartSymbol: 'EURUSD',
       candles,
       positions: remainingPositions,

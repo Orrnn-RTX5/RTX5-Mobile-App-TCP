@@ -56,6 +56,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 // styles, and the launch shell and controller.
 import type { QuoteItem } from '../../../domain/tradingModels';
 import { useMarketData } from '../../../query/websocket';
+import { useLiveQuoteSnapshot } from '../useLiveQuotes';
 import { useIsDarkTheme } from '../../../state/themeMode';
 import { useTheme } from '../../../ui/theme/useTheme';
 import { fmt } from '../../../utils/format';
@@ -323,8 +324,9 @@ export function MarketStatisticsInteractiveContent({
 
   // Live price, instrument details from the server, and today's daily candle, all only while
   // active.
-  // Subscribe to live tick data
+  // Subscribe to live tick data and read the Quotes live snapshot (which holds REST-repaired backend volume).
   const liveQuotes = useMarketData([symbol], active);
+  const liveSnapshot = useLiveQuoteSnapshot(symbol, active);
   const { data: remoteMeta } = useInstrumentMeta(symbol, active);
   const { data: dailyRangeCandle = null } = useLatestDailyCandle(symbol, active);
 
@@ -333,16 +335,18 @@ export function MarketStatisticsInteractiveContent({
   const q = useMemo<QuoteItem>(() => {
     // The live quote for this symbol, and its bid and ask.
     const live = liveQuotes[symbol] as Partial<QuoteItem> | undefined;
-    const bid = finiteOr(live?.bid, Number.NaN);
-    const ask = finiteOr(live?.ask, Number.NaN);
+    const resolvedVolume = live?.volume ?? liveSnapshot?.volume;
+    const resolvedVolumeSource = live?.volume !== undefined ? live.volumeSource : liveSnapshot?.volumeSource;
+    const bid = finiteOr(live?.bid ?? liveSnapshot?.bid, Number.NaN);
+    const ask = finiteOr(live?.ask ?? liveSnapshot?.ask, Number.NaN);
 
     // Number of decimals, and the size of one point (server value first, else worked out from the
     // decimals).
-    const digits = live?.digits ?? remoteMeta?.digits ?? 2;
-    const point = remoteMeta?.point ?? live?.point ?? live?.tickSize ?? (1 / Math.pow(10, digits));
+    const digits = live?.digits ?? liveSnapshot?.digits ?? remoteMeta?.digits ?? 2;
+    const point = remoteMeta?.point ?? live?.point ?? live?.tickSize ?? liveSnapshot?.point ?? (1 / Math.pow(10, digits));
 
     // Spread in points: the quote's spread, or (ask - bid) divided by the point size, or 0.
-    const rawSpread = finiteOr(live?.spread, 0);
+    const rawSpread = finiteOr(live?.spread ?? liveSnapshot?.spread, 0);
     const computedSpread = rawSpread > 0
       ? rawSpread
       : Number.isFinite(bid) && Number.isFinite(ask) && point > 0
@@ -352,13 +356,15 @@ export function MarketStatisticsInteractiveContent({
     // Copy the live quote and replace the numbers with checked values. Contract size prefers the
     // server's instrument details.
     const base = {
+      ...(liveSnapshot || {}),
       ...(live || {}),
       symbol,
       bid,
       ask,
-      changePct: finiteOr(live?.changePct, Number.NaN),
-      high: finiteOr(live?.high, Number.NaN),
-      low: finiteOr(live?.low, Number.NaN),
+      ...(resolvedVolume !== undefined ? { volume: resolvedVolume, volumeSource: resolvedVolumeSource ?? 'backend' } : {}),
+      changePct: finiteOr(live?.changePct ?? liveSnapshot?.changePct, Number.NaN),
+      high: finiteOr(live?.high ?? liveSnapshot?.high, Number.NaN),
+      low: finiteOr(live?.low ?? liveSnapshot?.low, Number.NaN),
 
       // Contract size (server first) and swaps (overnight fees).
       contractSize: finiteOr(remoteMeta?.contractSize ?? live?.contractSize, 0),
@@ -375,7 +381,7 @@ export function MarketStatisticsInteractiveContent({
     }
 
     return base;
-  }, [liveQuotes, symbol, remoteMeta]);
+  }, [liveQuotes, liveSnapshot, symbol, remoteMeta]);
 
   // The day's high and low, where the price sits in that range, and the buyers/sellers split.
   const sentiment = useMemo(

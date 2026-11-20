@@ -86,6 +86,10 @@ function harness(t: TestContext) {
     },
     '../../state/publicBrokerContext': { subscribePublicBrokerContext: () => () => {} },
     '../../state/publicQuoteAvailability': { subscribePublicQuoteInvalidation: () => () => {} },
+    '../../api/orders/marketOrderInFlight': {
+      getMarketOrderBurstRemainingMs: () => 0,
+      isMarketOrderBurstActive: () => false,
+    },
     './quoteSnapshotContinuity': continuity,
     './liveQuoteSnapshot': snapshots,
   };
@@ -261,4 +265,24 @@ test('account change and logout discard continuity while same-session volume rep
   assert.equal(runtime.inspect().snapshots, 0); assert.equal(runtime.inspect().listeners, 0);
   assert.equal(runtime.inspect().continuity, 0);
   assert.equal(runtime.getCurrentLiveQuoteSnapshot('EURUSD.pro'), undefined);
+});
+
+// Volume-only REST rows (even without bid/ask or arriving before the first live tick)
+// attach backend volume to the symbol without fabricating prices or leaking across accounts.
+test('volume-only backfill works without bid/ask and seeds volume for the first live tick', t => {
+  const { runtime, tick } = harness(t);
+
+  // Volume arrives before the first live tick (no bid/ask present).
+  runtime.ingestVolume('XAUUSD', { symbol: 'XAUUSD', tick_volume: 3210 });
+  assert.equal(runtime.getCurrentLiveQuoteSnapshot('XAUUSD'), undefined, 'volume alone must never invent a price');
+
+  // First live WS tick arrives without volume -> inherits the pending session-scoped backend volume.
+  tick('XAUUSD', 2650.5);
+  assert.equal(runtime.getCurrentLiveQuoteSnapshot('XAUUSD').volume, 3210);
+  assert.equal(runtime.getCurrentLiveQuoteSnapshot('XAUUSD').volumeSource, 'backend');
+
+  // Later volume-only REST update (without bid/ask) updates volume in place without changing live price.
+  runtime.ingestVolume('XAUUSD', { symbol: 'XAUUSD', vol: 4890 });
+  assert.equal(runtime.getCurrentLiveQuoteSnapshot('XAUUSD').bid, 2650.5);
+  assert.equal(runtime.getCurrentLiveQuoteSnapshot('XAUUSD').volume, 4890);
 });

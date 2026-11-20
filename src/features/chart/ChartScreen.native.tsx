@@ -80,6 +80,7 @@ import { FastPressable as Pressable } from '../../ui/components/FastPressable';
  */
 import { Ionicons } from '@expo/vector-icons';
 import { AppMenuIcon } from '../../ui/components/AppMenuIcon';
+import { HeaderGatewayPingBadge } from '../../ui/components/HeaderGatewayPingBadge';
 import { useIsFocused } from '@react-navigation/native';
 import { useAuthMarketDemandAllowed } from '../trade/useAuthMarketVisibility';
 import { router, useFocusEffect } from 'expo-router';
@@ -10544,17 +10545,6 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
    */
   const chartMoreActions = useMemo(
     () => [
-      // Opens the chart settings panel. It reacts on finger down (press in) for speed.
-      {
-        label: t('Chart Preferences'),
-        icon: <Ionicons name="options-outline" size={20} color={TEXT_MUTED} />,
-        activateOnPressIn: true,
-        onPress: () => {
-          hideChartActionSheet();
-          handleOpenSettingsScreen();
-        },
-      },
-
       // Enters or leaves full screen mode.
       {
         label: t(isChartExpanded ? 'Exit fullscreen' : 'Fullscreen'),
@@ -10673,7 +10663,6 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       handleOpenChartTradingCalculator,
       handleOpenChartTypePicker,
       handleOpenObjectsScreen,
-      handleOpenSettingsScreen,
       handleResetChartViewport,
       handleToggleChartDisplayAction,
       handleToggleChartExpanded,
@@ -15547,7 +15536,6 @@ const renderCompactHeaderToolbar = () => (
           chartSlTpBackendLocked && styles.toolbarTradeButtonLocked,
         ]}
         onPress={() => routeChartWindowToolbarAction('sltp')}
-        activateOnPressIn
         latencyLabel="chart.sltp.open"
         hitSlop={8}
         unstable_pressDelay={0}
@@ -15600,6 +15588,20 @@ const renderCompactHeaderToolbar = () => (
       </Pressable>
     </View>
 
+    {/* Chart Preferences button: opens Chart Preferences directly from the top chart toolbar. */}
+    <View style={styles.compactHeaderToolbarSlot}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={t('Chart Preferences')}
+        style={styles.toolbarIconButton}
+        onPress={() => routeChartWindowToolbarAction('settings')}
+        latencyLabel="chart.settings.open"
+        hitSlop={8}
+        unstable_pressDelay={0}
+      >
+        <Ionicons name="options-outline" size={CHART_HEADER_GLYPH_SIZE} color={HEADER_CONTROL_COLOR} allowFontScaling={false} />
+      </Pressable>
+    </View>
     {/* Three-dots button: opens the "more chart actions" menu. */}
     <View style={styles.compactHeaderToolbarSlot}>
       <Pressable
@@ -16085,6 +16087,10 @@ return (
         >
           <AppMenuIcon color={HEADER_CONTROL_COLOR} />
         </Pressable>
+        <HeaderGatewayPingBadge
+          active={isChartRouteActive}
+          style={{ marginLeft: 8, marginRight: 8 }}
+        />
 
         {/* The toolbar buttons can scroll sideways when the screen is too narrow. */}
         <ScrollView

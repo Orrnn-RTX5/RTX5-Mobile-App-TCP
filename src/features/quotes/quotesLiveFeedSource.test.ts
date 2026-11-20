@@ -374,9 +374,10 @@ test('quotes tab owns the full watchlist live feed snapshot path', () => {
     'display continuity must not re-enable hidden per-tick row subscriptions',
   );
 
-  // The speed counter and the rows get the same feed health status, and the short status label is
-  // worked out from it.
-  assert.match(quotesScreenSource, /<TickCounter[\s\S]*active=\{quoteStickyFeedActive\}[\s\S]*symbols=\{quoteFeedSymbols\}/);
+  // The Quotes subheader displays Server Time on the left and a clickable Ping
+  // (gateway time / trade time toggle) control on the right instead of Speed/Status.
+  assert.match(quotesScreenSource, /\{t\('Server Time'\)\}: \{updatedTime\}/);
+  assert.match(quotesScreenSource, /<QuotesPingControl[\s\S]*active=\{isScreenFocused\}[\s\S]*generationKey=\{quoteLiveProofGenerationKey\}/);
   assert.match(
     quotesScreenSource,
     /const quoteFeedHealthStatus: FeedHealthStatus = isPublicDemoMarket[\s\S]*publicMarketStatus === 'live'[\s\S]*: scopedFeedHealth\.status/,
@@ -389,55 +390,20 @@ test('quotes tab owns the full watchlist live feed snapshot path', () => {
 
   assert.match(
     quotesScreenSource,
-    /<TickCounter[\s\S]*feedHealthStatus=\{quoteFeedHealthStatus\}/,
-  );
-
-  assert.match(
-    quotesScreenSource,
     /resolveCompactFeedStatusLabel\(feedHealthStatus, false\)/,
   );
 
-  assert.match(
-    quotesScreenSource,
-    /const statusLabel = resolveCompactFeedStatusLabel\(feedHealthStatus, hasFreshFeed\)/,
-  );
-
-  // Old state flags and old pause features must not come back.
-  assert.match(quotesScreenSource, /areLiveQuoteSnapshotNotificationsPaused\(\)/);
+  // Old state flags and old Speed/Status subheader controls must not come back.
   assert.doesNotMatch(quotesScreenSource, /quotesActionSheetOpen|quoteSheetTouchPending|quoteSheetInteractionBusy|quoteVisibleFeedActive/);
   assert.doesNotMatch(quotesScreenSource, /const quoteFeedActive\s*=/);
   assert.doesNotMatch(quotesScreenSource, /useSidebarQuoteFeedPaused|SIDEBAR_QUOTE_FEED_PAUSE/);
+  assert.doesNotMatch(quotesScreenSource, /function TickCounter\(|<TickCounter/);
 
-  // Speed counter: samples every 250 ms over a 1 s window, counts only ticks accepted by the LIVE
-  // proof rules, shows 0 unless the feed is proven live, and resets when the login changes.
-  assert.match(quotesScreenSource, /const QUOTE_SPEED_SAMPLE_INTERVAL_MS = 250/);
-  assert.match(quotesScreenSource, /const QUOTE_SPEED_WINDOW_MS = 1_000/);
-  assert.match(quotesScreenSource, /const trackedSymbols = useMemo\([\s\S]*normalizeQuoteSymbolKey/);
-  assert.match(quotesScreenSource, /const tickTimesRef = useRef<number\[\]>\(\[\]\)/);
-  assert.match(
-    quotesScreenSource,
-    /advanceQuoteLiveProof\([\s\S]*trackedSymbolSet,[\s\S]*LIVE_SYMBOL_STALE_MS/,
-  );
-
-  assert.match(
-    quotesScreenSource,
-    /if \(result\.accepted\) \{[\s\S]*tickTimesRef\.current\.push\(result\.state\.lastQualifyingTickAt\)/,
-  );
-
-  assert.match(quotesScreenSource, /const socket = publicDemoMarket[\s\S]*orrnnDemoPublicMarketSocket[\s\S]*quotesWsService[\s\S]*socket\.subscribeToSymbol\(symbol, listener\)/);
-  assert.match(quotesScreenSource, /unsubscribers\.forEach\(\(unsubscribe\) => unsubscribe\(\)\)/);
-
-  // The speed counter does not use the old global tick listener.
-  const tickCounterSource = quotesScreenSource.slice(quotesScreenSource.indexOf('function TickCounter'));
-  assert.doesNotMatch(tickCounterSource, /quotesWsService\.addTickListener\(listener\)/);
-  assert.doesNotMatch(tickCounterSource, /quotesWsService\.removeTickListener\(listener\)/);
-  assert.match(quotesScreenSource, /Date\.now\(\) - QUOTE_SPEED_WINDOW_MS/);
-  assert.match(
-    quotesScreenSource,
-    /setTps\(hasSustainedFeed \? Math\.max\(0, tickTimesRef\.current\.length\) : 0\)/,
-  );
-
-  assert.match(quotesScreenSource, /hasFreshSustainedQuoteLiveProof\(/);
+  // Ping control: reads gateway & trade latency from the shared focus-gated store and toggles on tap.
+  const pingControlSource = quotesScreenSource.slice(quotesScreenSource.indexOf('function QuotesPingControl'));
+  assert.match(pingControlSource, /useConnectionLatency\(active\)/);
+  assert.match(pingControlSource, /setShowTradeTime\(\(current\) => !current\)/);
+  assert.match(pingControlSource, /t\('Trade Time'\) : t\('Ping'\)/);
   assert.match(
     quotesScreenSource,
     /const quoteLiveProofGenerationKey = useActiveBrokerCredentialScopeKey\(\)/,

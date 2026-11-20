@@ -205,6 +205,7 @@ export function AppHeader({
         style,
       ]}
     >
+      {/* Left gutter — opens the global sidebar drawer */}
       {/* UIKit must finish the opening tap before the drawer takes touch ownership. */}
       <Pressable
         style={[styles.leftGutter, sideSlotStyle, rightActions ? { width: actionSlotWidth } : null]}

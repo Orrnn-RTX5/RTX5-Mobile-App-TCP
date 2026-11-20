@@ -57,13 +57,12 @@ import { useUserPreferences } from '../../state/userPreferences';
 import { useActiveOrDeferredThemeMode, useIsDarkTheme } from '../../state/themeMode';
 import { useUIState } from '../../state/uiState';
 
-// The two live price connections: the logged-in broker socket and the public demo market socket
-// (used when nobody is logged in), plus small stores that say which broker and market are shown.
-import { quotesWsService, type QuoteTickEvent } from '../../api/ws/quotesSocket';
-import { orrnnDemoPublicMarketSocket } from '../../api/ws/orrnnDemoPublicMarketSocket';
+// The live price connection and small stores that say which broker and market are shown.
+import { quotesWsService } from '../../api/ws/quotesSocket';
 import { isOrrnnDemoPublicMarketSelection } from '../../api/orrnnDemoPublicMarket';
 import { getPublicBrokerContext, subscribePublicBrokerContext } from '../../state/publicBrokerContext';
 import { getPublicMarketStatus, subscribePublicMarketStatus } from '../../state/publicMarketStatus';
+import { formatLatencyWithUnit, useConnectionLatency } from '../../state/connectionLatency';
 
 // Theme colors and server data: the list of symbols the broker offers and the user's saved
 // watchlist on the server (read, add, remove, replace).
@@ -119,12 +118,11 @@ import {
   showFastTabVisual,
 } from '../../ui/navigation/fastTabVisualController';
 
-// Tap timing check, symbol name helpers, the "one frame later" hook and the age after which a
-// price counts as old.
+// Tap timing check, symbol name helpers, and the "one frame later" hook.
 import { runImmediateAction } from '../../utils/actionLatency';
 import { isCryptoSymbol, normalizeQuoteSymbolKey, normalizeSymbol } from '../../domain/symbols';
 import { useNextFrameValue } from '../../hooks/useNextFrameValue';
-import { MARKET_QUOTE_STALE_AFTER_MS } from '../../market/quotePolicy';
+import { useTcpStatusPoller } from '../../hooks/useTcpStatusPoller';
 
 // Speed measurements: how long it takes from a new price arriving to the row showing it.
 import {
@@ -180,7 +178,6 @@ import {
 
 // The in-memory store of the latest live price for each symbol, and how to pause its redraws.
 import {
-  areLiveQuoteSnapshotNotificationsPaused,
   getCurrentLiveQuoteSnapshot,
   pauseLiveQuoteSnapshotNotifications,
   useLiveQuoteSnapshot,
@@ -192,14 +189,6 @@ import {
   getQuoteRowFreshnessRefreshDelayMs,
   resolveQuoteRowFreshness,
 } from './quoteRowFreshness';
-
-// The proof used by the "Status: LIVE" text: real, recent server ticks must keep arriving.
-import {
-  advanceQuoteLiveProof,
-  createQuoteLiveProofState,
-  hasFreshAcceptedQuoteLiveProof,
-  hasFreshSustainedQuoteLiveProof,
-} from './quoteLiveProof';
 
 // The Quotes-only bottom sheet with the symbol options, and the "Add symbol" full-screen layer.
 import {
@@ -217,15 +206,6 @@ import {
 import { scheduleIdleWork } from '../../utils/startupScheduler';
 
 /* ───── Helpers ───── */
-
-// How old the last good tick may be before the Speed/Status line stops saying LIVE. It uses the
-// same limit as the rest of the app.
-const LIVE_SYMBOL_STALE_MS = MARKET_QUOTE_STALE_AFTER_MS;
-
-// The Speed counter is recalculated 4 times per second, and counts the ticks of the last 1 second
-// (so it shows ticks per second, "tps").
-const QUOTE_SPEED_SAMPLE_INTERVAL_MS = 250;
-const QUOTE_SPEED_WINDOW_MS = 1_000;
 
 // Minimum card height in the Advanced view and in the Simple view, and the gap under each card.
 const QUOTE_ROW_HEIGHT = 88;
@@ -4525,8 +4505,8 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
             }
           />
 
-          {/* The line under the top bar: "Updated: time" on the left, "Speed / Status" on the
-              right. */}
+          {/* The line under the top bar: "Server Time: HH:MM:SS" on the left, clickable "Ping"
+              (gateway time / trade time toggle) on the right. */}
           <View style={s.subheaderRow}>
             {/* Broker time of the newest price. The key makes it start fresh when the broker, the
                 login or the demo mode changes. */}
@@ -4540,16 +4520,13 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
               symbols={quoteFeedSymbols}
             />
 
-            {/* Right side: live speed and feed status. */}
+            {/* Right side: clickable Ping (gateway time by default; tap to view trade time). */}
             <View style={s.subheaderStatus}>
-              <TickCounter
+              <QuotesPingControl
                 T={T}
                 palette={palette}
-                active={quoteStickyFeedActive}
-                symbols={quoteFeedSymbols}
-                feedHealthStatus={quoteFeedHealthStatus}
+                active={isScreenFocused}
                 generationKey={quoteLiveProofGenerationKey}
-                publicDemoMarket={isPublicDemoMarket}
               />
             </View>
           </View>
@@ -5039,7 +5016,7 @@ const s = StyleSheet.create({
     justifyContent: 'center',
   },
 
-  // The "Updated / Speed / Status" line.
+  // The "Server Time / Ping" line.
   subheaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -5051,24 +5028,31 @@ const s = StyleSheet.create({
     columnGap: 6,
   },
 
-  // "Updated" text: at most 43% of the width, so the right side has room.
-  subLeft: { minWidth: 0, flexShrink: 1, maxWidth: '43%', fontSize: 13, lineHeight: 18, fontWeight: '500' },
+  // "Server Time" text: up to 54% of the width so HH:MM:SS stays crisp beside Ping.
+  subLeft: { minWidth: 0, flexShrink: 1, maxWidth: '54%', fontSize: 13, lineHeight: 18, fontWeight: '500' },
 
-  // Right side, pushed to the right edge, and its text.
+  // Right side, pushed to the right edge, and its clickable Ping / Trade Time readout.
   subheaderStatus: { flex: 1, minWidth: 0, alignItems: 'flex-end' },
 
+  pingToggleButton: {
+    paddingVertical: 6,
+    paddingHorizontal: 4,
+    borderRadius: 6,
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+  },
+
   subRight: {
-    width: '100%',
     minWidth: 0,
     fontSize: 12,
     lineHeight: 18,
     textAlign: 'right',
-    paddingVertical: 7,
+    fontVariant: ['tabular-nums'],
   },
 
-  // Label text ("Speed:") and value text ("12 tps", "LIVE").
+  // Label text ("Ping:" / "Trade Time:") and latency value text ("14 ms").
   subGrey: { fontWeight: '500', letterSpacing: 0 },
-  subLive: { fontWeight: '600', letterSpacing: 0 },
+  subLive: { fontWeight: '600', letterSpacing: 0, fontVariant: ['tabular-nums'] },
 
   // The feed warning banner: box, icon circle, texts and the Retry button.
   feedHealthBanner: {
@@ -5437,7 +5421,7 @@ const sc = StyleSheet.create({
   },
 });
 
-// The "Updated: 12:34:56" text: the broker's time of the newest price among the watchlist symbols.
+// The "Server Time: 12:34:56" text: the broker's time of the newest price among the watchlist symbols.
 // It has its own one-second timer, so only this small text redraws, not the whole list. It never
 // uses the phone's own clock.
 /** Reads broker-owned timestamps without subscribing the whole list to price ticks. */
@@ -5467,180 +5451,64 @@ function BrokerQuoteUpdatedTime({ style, active, symbols }: { style: any; active
   }, [active, symbolsKey]);
 
   // One line of text that shrinks a little if it does not fit.
-  return <Text style={style} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>{t('Updated')}: {updatedTime}</Text>;
+  return <Text style={style} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>{t('Server Time')}: {updatedTime}</Text>;
 }
 
-// The "Speed: N tps Status: LIVE" text. Speed = how many good live ticks arrived in the last
-// second (tps = ticks per second). A tick is one new price from the server. Status says LIVE only
-// when real server ticks keep coming: for a broker account at least 3 good ticks over at least 3
-// seconds, for the public demo one good recent tick. Otherwise it shows Connecting...,
-// Reconnecting..., Delayed or Unavailable.
-/**
- * Helper component that visualizes the frequency of incoming ticks/price updates for performance and latency monitoring.
- */
-function TickCounter({
+// Clickable Ping readout on the right side of the Quotes subheader:
+// - Default: shows `Ping: <gatewayTime>` (Binary TCP wire RTT / gateway ping).
+// - On tap/click: toggles to show `Trade Time: <tradeTime>` (latest order execution latency).
+// - Tap again to return to gateway ping.
+function QuotesPingControl({
   T,
   palette,
   active,
-  symbols,
-  feedHealthStatus,
   generationKey,
-  publicDemoMarket,
-
-// Props: theme values, whether it runs, the symbols to watch, the feed status, a key that changes
-// with the broker login, and whether the public demo feed is used.
 }: {
   T: ThemeColors;
   palette: QuotesPalette;
   active: boolean;
-  symbols: string[];
-  feedHealthStatus: FeedHealthStatus;
   generationKey: string;
-  publicDemoMarket: boolean;
 }) {
   const { t } = useTranslation();
+  const [showTradeTime, setShowTradeTime] = useState(false);
+  useTcpStatusPoller({ enabled: active });
+  const { gatewayLatencyMs, tradeLatencyMs } = useConnectionLatency(active);
 
-  // The shown speed, and whether the feed is proven live.
-  const [tps, setTps] = useState(0);
-  const [hasFreshFeed, setHasFreshFeed] = useState(false);
-
-  // Speed is based on the same direct symbol subscriptions that feed the rows.
-  // A rolling one-second window prevents a fast feed from being displayed as
-  // "1 tps" just because the React timer sampled at the wrong moment.
-  const tickTimesRef = useRef<number[]>([]);
-
-  // The LIVE proof so far (how many good ticks, and when the first and last came).
-  const liveProofRef = useRef(createQuoteLiveProofState());
-
-  // The watched symbols in a clean, standard form, without repeats, and as a set for fast checks.
-  const symbolsKey = symbols.join('|');
-  const trackedSymbols = useMemo(
-    () => Array.from(new Set(symbols.map((entry) => normalizeQuoteSymbolKey(entry)).filter(Boolean))),
-    [symbolsKey],
-  );
-
-  const trackedSymbolSet = useMemo(
-    () => new Set(trackedSymbols),
-    [trackedSymbols],
-  );
-
-  // Listen to the ticks of the watched symbols directly from the socket.
+  // Reset back to gateway ping view whenever the broker/account session changes.
   useEffect(() => {
-    // Not running, or no symbols: do not listen.
-    if (!active || trackedSymbols.length === 0) {
-      return;
-    }
+    setShowTradeTime(false);
+  }, [generationKey]);
 
-    // Called for every tick.
-    const listener = (tick: QuoteTickEvent) => {
-      // Price redraws are paused (a sheet is opening): skip the tick.
-      if (areLiveQuoteSnapshotNotificationsPaused()) {
-        return;
-      }
+  const handleToggleMode = useCallback(() => {
+    setShowTradeTime((current) => !current);
+  }, []);
 
-      // Check the tick against the LIVE rules (right symbol, valid bid/ask, real recent server
-      // time).
-      const result = advanceQuoteLiveProof(
-        liveProofRef.current,
-        tick,
-        trackedSymbolSet,
-        LIVE_SYMBOL_STALE_MS,
-      );
+  const activeLatencyMs = showTradeTime ? tradeLatencyMs : gatewayLatencyMs;
+  const formattedLatency = formatLatencyWithUnit(activeLatencyMs);
+  const hasLatency = typeof activeLatencyMs === 'number' && Number.isFinite(activeLatencyMs);
+  const valueColor = !hasLatency
+    ? palette.secondaryText
+    : activeLatencyMs < 200
+      ? T.trading.profit
+      : '#F59E0B';
 
-      liveProofRef.current = result.state;
-
-      // A good tick: remember its time for the speed count.
-      if (result.accepted) {
-        tickTimesRef.current.push(result.state.lastQualifyingTickAt);
-      }
-    };
-
-    // Listen on the public demo socket or on the broker socket.
-    const socket = publicDemoMarket
-      ? orrnnDemoPublicMarketSocket
-      : quotesWsService;
-
-    // One subscription per symbol; the cleanup removes them all.
-    const unsubscribers = trackedSymbols.map((symbol) =>
-      socket.subscribeToSymbol(symbol, listener),
-    );
-
-    return () => {
-      unsubscribers.forEach((unsubscribe) => unsubscribe());
-    };
-  }, [active, generationKey, publicDemoMarket, trackedSymbolSet, trackedSymbols.length]);
-
-  // Four times per second, update the speed number and the LIVE state.
-  useEffect(() => {
-    // Not running, or no symbols: reset everything to zero and "not live".
-    if (!active || trackedSymbols.length === 0) {
-      tickTimesRef.current = [];
-      liveProofRef.current = createQuoteLiveProofState();
-      setTps(0);
-      setHasFreshFeed(false);
-
-      return;
-    }
-
-    // Is the feed proven live right now? The public demo needs one recent good tick. A broker
-    // account needs the stronger proof (3 good ticks over 3 seconds) and a recent last tick.
-    const readHasFreshFeed = () => (
-      publicDemoMarket
-        ? hasFreshAcceptedQuoteLiveProof(
-            liveProofRef.current,
-            Date.now(),
-            LIVE_SYMBOL_STALE_MS,
-          )
-        : hasFreshSustainedQuoteLiveProof(
-            liveProofRef.current,
-            Date.now(),
-            LIVE_SYMBOL_STALE_MS,
-          )
-    );
-
-    // Reset the counter when the symbol set or focus changes so TPS reflects
-    // the current window, not a count carried over from a previous session.
-    tickTimesRef.current = [];
-    liveProofRef.current = createQuoteLiveProofState();
-    setTps(0);
-    setHasFreshFeed(readHasFreshFeed());
-
-    // The repeating update.
-    const interval = setInterval(() => {
-      // Price redraws are paused: skip this round.
-      if (areLiveQuoteSnapshotNotificationsPaused()) {
-        return;
-      }
-
-      // Forget tick times older than one second; the number left is the speed.
-      const cutoff = Date.now() - QUOTE_SPEED_WINDOW_MS;
-      tickTimesRef.current = tickTimesRef.current.filter((time) => time >= cutoff);
-
-      // Show a speed only when the feed is proven live; otherwise show 0.
-      const hasSustainedFeed = readHasFreshFeed();
-      setTps(hasSustainedFeed ? Math.max(0, tickTimesRef.current.length) : 0);
-      setHasFreshFeed(hasSustainedFeed);
-    }, QUOTE_SPEED_SAMPLE_INTERVAL_MS);
-
-    return () => clearInterval(interval);
-  }, [active, generationKey, publicDemoMarket, trackedSymbols.length, symbolsKey]);
-
-  // The status word (LIVE, Connecting..., ...). LIVE is green, the others grey.
-  const statusLabel = resolveCompactFeedStatusLabel(feedHealthStatus, hasFreshFeed);
-  const statusColor = statusLabel === 'LIVE' ? T.trading.profit : palette.secondaryText;
+  const labelText = showTradeTime ? t('Trade Time') : t('Ping');
 
   return (
-    // One line: "Speed: N tps Status: word". It shrinks a little if it does not fit.
-    <Text style={s.subRight} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
-      <Text style={[s.subGrey, { color: palette.secondaryText }]}>{t('Speed')}:</Text>
-      {' '}
-      <Text style={[s.subLive, { color: statusColor }]}>{tps} tps</Text>
-      {'  '}
-      <Text style={[s.subGrey, { color: palette.secondaryText }]}>{t('Status')}:</Text>
-      {' '}
-      <Text style={[s.subLive, { color: statusColor }]}>
-        {t(statusLabel)}
+    <FastPressable
+      onPress={handleToggleMode}
+      hitSlop={8}
+      unstable_pressDelay={0}
+      latencyLabel="quotes.ping.toggle"
+      accessibilityRole="button"
+      accessibilityLabel={`${labelText}: ${formattedLatency}`}
+      style={s.pingToggleButton}
+    >
+      <Text style={s.subRight} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+        <Text style={[s.subGrey, { color: palette.secondaryText }]}>{labelText}:</Text>
+        {' '}
+        <Text style={[s.subLive, { color: valueColor }]}>{formattedLatency}</Text>
       </Text>
-    </Text>
+    </FastPressable>
   );
 }

@@ -308,8 +308,45 @@ const CHANGE_KEYS = ['changePct', 'dailyChangePct', 'daily_change_pct', 'change_
 // Names of the spread field.
 const SPREAD_KEYS = ['spread', 'Spread', 'SPREAD'];
 
-// Names of the volume field (real volume or a count of ticks).
-const VOLUME_KEYS = ['volume', 'Volume', 'VOL', 'tick_volume', 'tickVolume'];
+// Names of the volume field (real volume, tick volume, or session/daily volume).
+const VOLUME_KEYS = [
+  'volume',
+  'Volume',
+  'VOLUME',
+  'tick_volume',
+  'tickVolume',
+  'TickVolume',
+  'TICK_VOLUME',
+  'tick_vol',
+  'tickVol',
+  'volume_real',
+  'volumeReal',
+  'real_volume',
+  'realVolume',
+  'volume_ext',
+  'volumeExt',
+  'session_volume',
+  'sessionVolume',
+  'daily_volume',
+  'dailyVolume',
+  'day_volume',
+  'dayVolume',
+  'total_volume',
+  'totalVolume',
+  'volume_24h',
+  'volume24h',
+  'quote_volume',
+  'quoteVolume',
+  'trade_volume',
+  'tradeVolume',
+  'last_volume',
+  'lastVolume',
+  'vol',
+  'Vol',
+  'VOL',
+  'v',
+  'V',
+];
 
 // Names of the "number of decimals" field. There are many, because each
 // server (and each version) chose its own name.
@@ -479,8 +516,12 @@ const toFinitePrice = (value: unknown): number | null => {
 // Reads an optional number. Any real number is fine (also zero or negative,
 // for example a negative change in percent). Otherwise undefined.
 const toFiniteOptionalNumber = (value: unknown): number | undefined => {
-  // Keep a number as it is; turn anything else into a number.
-  const parsed = typeof value === 'number' ? value : Number(value);
+  // Keep a number as it is; clean commas in numeric strings before parsing.
+  const parsed = typeof value === 'number'
+    ? value
+    : typeof value === 'string'
+      ? Number(value.trim().replace(/,/g, ''))
+      : Number(value);
 
   // Accept it only when it is a real number.
   return Number.isFinite(parsed) ? parsed : undefined;
@@ -638,17 +679,70 @@ const extractSymbolFromChannel = (value: unknown): string => {
   return parts.slice(1).join('.');
 };
 
-// Adds the session object of each place to the list of places to look. One
-// feed sends today's high and low only inside a session object, so the
-// optional facts are searched there too (after the normal places).
-const withSessionRecords = (records: Record<string, unknown>[]): Record<string, unknown>[] => {
-  // From each place take its session object, and keep only real objects.
-  const sessionRecords = records
-    .map((record) => asRecord(record.session))
-    .filter((record): record is Record<string, unknown> => record !== null);
+// Adds nested daily/session/stats objects of each place to the list of places to look.
+// Some feeds send today's high, low, or volume inside a nested session/stats/summary object,
+// so the optional facts are searched there too (after the normal places).
+const NESTED_METRIC_CONTAINER_KEYS = ['session', 'stats', 'statistics', 'summary', 'daily', 'market', 'meta'] as const;
 
-  // The normal places first, then the session objects.
-  return [...records, ...sessionRecords];
+const withSessionRecords = (records: Record<string, unknown>[]): Record<string, unknown>[] => {
+  const nestedRecords: Record<string, unknown>[] = [];
+  for (const record of records) {
+    for (const key of NESTED_METRIC_CONTAINER_KEYS) {
+      const candidate = asRecord(record[key]);
+      if (candidate !== null) {
+        nestedRecords.push(candidate);
+      }
+    }
+  }
+
+  // The normal places first, then the nested metric objects.
+  return [...records, ...nestedRecords];
+};
+
+// Selects backend volume across all candidate records and volume aliases.
+// Prefers the first positive (> 0) volume so payloads carrying both
+// `volume: 0` (empty exchange lots on OTC FX) and `tick_volume: 4520`
+// report the actual tick volume instead of dropping it behind 0.
+// Falls back to explicit 0 when every present volume field is 0.
+const pickPreferredVolume = (records: Record<string, unknown>[]): number | undefined => {
+  let zeroFallback: number | undefined;
+  for (const record of records) {
+    for (const key of VOLUME_KEYS) {
+      const value = record[key];
+      if (value === undefined || value === null || value === '') {
+        continue;
+      }
+
+      const parsed = toNonNegativeOptionalNumber(value);
+      if (parsed === undefined) {
+        continue;
+      }
+
+      if (parsed > 0) {
+        return parsed;
+      }
+
+      if (zeroFallback === undefined) {
+        zeroFallback = parsed;
+      }
+    }
+  }
+
+  return zeroFallback;
+};
+
+/**
+ * Extracts a non-negative backend volume directly from a raw quote payload
+ * even when bid/ask are absent (e.g. volume-only REST backfill rows).
+ */
+export const extractBackendQuoteVolume = (payload: unknown): number | undefined => {
+  const input = asRecord(payload);
+  if (!input) {
+    return undefined;
+  }
+
+  const metricRecords = withSessionRecords(getCandidateRecords(input));
+  return pickPreferredVolume(metricRecords);
 };
 
 // ----------------------------------------------------------------------------
@@ -848,7 +942,7 @@ export const normalizeQuoteTickPayload = (
 
   // The volume (zero or more).
   // Backend volume/tick_volume may be absent, but it should never be negative.
-  const volume = toNonNegativeOptionalNumber(pickFirstValue(metricRecords, VOLUME_KEYS));
+  const volume = pickPreferredVolume(metricRecords);
 
   // The number of decimals of a price.
   const digits = toFiniteOptionalNumber(pickFirstValue(metricRecords, DIGITS_KEYS));

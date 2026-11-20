@@ -344,7 +344,9 @@ export function hasLiveQuoteFeedData(liveQuote?: Partial<QuoteItem>): boolean {
   return !!liveQuote && liveQuoteTickAt !== null && Date.now() - liveQuoteTickAt <= LIVE_QUOTE_STALE_MS;
 }
 
-// Unwraps various backend `/quotes` response envelopes (`[]`, `{ data: [] }`, `{ items: [] }`, `{ quotes: [] }`, or single object)
+// Unwraps various backend `/quotes` response envelopes (`[]`, `{ data: [] }`, `{ items: [] }`,
+// `{ quotes: [] }`, `{ symbols: [] }`, `{ ticks: [] }`, nested `{ data: { quotes: [] } }`,
+// symbol-keyed object maps, or a single quote object).
 const asQuoteSnapshotArray = (payload: unknown): unknown[] => {
   if (Array.isArray(payload)) {
     return payload;
@@ -352,16 +354,41 @@ const asQuoteSnapshotArray = (payload: unknown): unknown[] => {
 
   if (payload && typeof payload === 'object') {
     const record = payload as Record<string, unknown>;
-    if (Array.isArray(record.data)) {
-      return record.data;
+    for (const key of ['data', 'items', 'quotes', 'symbols', 'ticks', 'results'] as const) {
+      const value = record[key];
+      if (Array.isArray(value)) {
+        return value;
+      }
+
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        const unwrapped = asQuoteSnapshotArray(value);
+        if (unwrapped.length > 0 && unwrapped[0] !== value) {
+          return unwrapped;
+        }
+
+        const nestedRecord = value as Record<string, unknown>;
+        if (typeof nestedRecord.symbol !== 'string' && typeof nestedRecord.Symbol !== 'string') {
+          const mapEntries = Object.entries(nestedRecord)
+            .filter(([, entryVal]) => Boolean(entryVal) && typeof entryVal === 'object' && !Array.isArray(entryVal))
+            .map(([entryKey, entryVal]) => ({ symbol: entryKey, ...(entryVal as Record<string, unknown>) }));
+          if (mapEntries.length > 0) {
+            return mapEntries;
+          }
+        }
+      }
     }
 
-    if (Array.isArray(record.items)) {
-      return record.items;
-    }
-
-    if (Array.isArray(record.quotes)) {
-      return record.quotes;
+    if (typeof record.symbol !== 'string' && typeof record.Symbol !== 'string' && typeof record.s !== 'string') {
+      const mapEntries = Object.entries(record)
+        .filter(([, entryVal]) => {
+          if (!entryVal || typeof entryVal !== 'object' || Array.isArray(entryVal)) return false;
+          const candidate = entryVal as Record<string, unknown>;
+          return 'bid' in candidate || 'ask' in candidate || 'Bid' in candidate || 'Ask' in candidate || 'volume' in candidate || 'tick_volume' in candidate;
+        })
+        .map(([entryKey, entryVal]) => ({ symbol: entryKey, ...(entryVal as Record<string, unknown>) }));
+      if (mapEntries.length > 0) {
+        return mapEntries;
+      }
     }
 
     return [record];
@@ -479,8 +506,19 @@ const fetchRestQuoteSnapshotForEntry = async (
       return 'stop';
     }
 
-    // Do not overwrite a real WebSocket tick that arrived while the REST request was in flight
+    // Do not overwrite a real WebSocket tick that arrived while the REST request was in flight,
+    // but still backfill display-only backend volume if the live quote lacks it.
     if (hasRecentDirectSymbolTick(entry) || hasObservedDirectSymbolTick(entry)) {
+      if (selectedTick.volume !== undefined) {
+        const existingQuote = useTradingState.getState().quotes[normalizeSymbol(selectedTick.rawSymbol || selectedTick.symbol)];
+        if (existingQuote && (existingQuote.volumeSource !== 'backend' || existingQuote.volume === undefined)) {
+          useTradingState.getState().setQuote(selectedTick.rawSymbol || selectedTick.symbol, {
+            volume: selectedTick.volume,
+            volumeSource: 'backend',
+          });
+        }
+      }
+
       return 'resolved';
     }
 

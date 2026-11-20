@@ -50,13 +50,35 @@ export type OrrnnDemoPublicCandlesResponse = { symbol: string; tf: OrrnnDemoPubl
 // Public feed status summary indicating market availability and upstream connectivity.
 export type OrrnnDemoPublicFeedStatus = { market_available: boolean; upstream_connected: boolean; feed_auth_required: boolean };
 
-// Extract an array of object rows from a bare array or a nested `{ [key]: [...] }` / `{ data: [...] }` envelope.
+// Extract an array of object rows from a bare array, a nested `{ [key]: [...] }` / `{ data: [...] }` envelope,
+// or a symbol-keyed object map (`{ quotes: { EURUSD: { bid, ask, volume } } }`).
 export function publicRows(payload: unknown, key: 'instruments' | 'quotes' | 'candles'): Record<string, unknown>[] {
-  if (Array.isArray(payload)) return payload.filter(row => row && typeof row === 'object');
+  if (Array.isArray(payload)) return payload.filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === 'object' && !Array.isArray(row));
   if (!payload || typeof payload !== 'object') return [];
   const record = payload as Record<string, unknown>;
 
-  return publicRows(record[key] ?? record.data ?? [], key);
+  const nestedCandidate = record[key] ?? record.data ?? (key === 'quotes' ? record.symbols ?? record.ticks ?? record.items : undefined);
+  if (nestedCandidate !== undefined && nestedCandidate !== payload) {
+    const nestedRows = publicRows(nestedCandidate, key);
+    if (nestedRows.length > 0) return nestedRows;
+  }
+
+  // Handle symbol-keyed quote maps such as `{ EURUSD: { bid, ask, volume } }`.
+  if (key === 'quotes' && typeof record.symbol !== 'string' && typeof record.Symbol !== 'string') {
+    const mapped: Record<string, unknown>[] = [];
+    for (const [entryKey, entryVal] of Object.entries(record)) {
+      if (entryVal && typeof entryVal === 'object' && !Array.isArray(entryVal)) {
+        const entryRecord = entryVal as Record<string, unknown>;
+        if ('bid' in entryRecord || 'ask' in entryRecord || 'Bid' in entryRecord || 'Ask' in entryRecord || 'volume' in entryRecord || 'tick_volume' in entryRecord) {
+          mapped.push({ symbol: entryKey, ...entryRecord });
+        }
+      }
+    }
+
+    if (mapped.length > 0) return mapped;
+  }
+
+  return [];
 }
 
 // Unwrap quote rows from WebSocket/HTTP `snapshot`, `ticks`, `quotes`, or single-tick payloads for the Guest Watchlist.
@@ -134,8 +156,25 @@ export async function getOrrnnDemoPublicMarketCatalog(signal?: AbortSignal): Pro
     // If the broker has no enabled symbols, update the UI status to 'empty' and throw.
     if (!symbols.length) { setPublicMarketStatus('empty'); throw new Error('This broker has no available instruments.'); }
 
-    // Filter quote snapshots to only include symbols present in the enabled instrument list.
-    const quotes = publicRows(quotePayload, 'quotes').filter(row => availableSymbols.has(String(row.symbol)));
+    // Filter quote snapshots to only include symbols present in the enabled instrument list,
+    // matching exact wire spelling first and unambiguous case-insensitive spelling second.
+    const normalizedWireByKey = new Map<string, string | null>();
+    for (const wireSymbol of symbols) {
+      const normKey = normalizeSymbol(wireSymbol);
+      normalizedWireByKey.set(normKey, normalizedWireByKey.has(normKey) ? null : wireSymbol);
+    }
+
+    const quotes: Record<string, unknown>[] = [];
+    for (const row of publicRows(quotePayload, 'quotes')) {
+      const rawRowSymbol = String(row.symbol ?? row.Symbol ?? row.s ?? '').trim();
+      if (!rawRowSymbol) continue;
+      const matchedWire = availableSymbols.has(rawRowSymbol)
+        ? rawRowSymbol
+        : normalizedWireByKey.get(normalizeSymbol(rawRowSymbol)) ?? null;
+      if (!matchedWire) continue;
+      quotes.push(matchedWire === rawRowSymbol ? row : { ...row, symbol: matchedWire });
+    }
+
     const value: OrrnnDemoPublicCatalog = { symbols, timeframes: Object.values(TF), instruments, quotes };
 
     // Verify the user has not switched brokers while the catalog was loading.

@@ -167,6 +167,12 @@ import {
   hasStableConnectionSucceeded,
   resolveFullJitterBackoffMs,
 } from './reconnectBackoff';
+import { useConnectionTelemetryStore } from '../../state/useConnectionTelemetryStore';
+import {
+  extractPongEchoId,
+  monotonicNow,
+  WS_PONG_TIMEOUT_MS,
+} from '../../utils/rttFormat';
 
 // Hides secrets (tokens, passwords) before something is written to the log.
 import { redactDiagnosticValue } from '../../utils/securityRedaction';
@@ -576,6 +582,12 @@ class BrokerRealtimeService {
   // The repeating timer that sends a ping every 15 seconds, or null.
   private heartbeatInterval: ReturnType<typeof setInterval> | null = null;
 
+  // Pong timeout and monotonic start clock for measuring live WebSocket RTT.
+  private pongTimeout: ReturnType<typeof setTimeout> | null = null;
+  private lastPingSentAt = 0;
+  private lastPingStartedAt = 0;
+  private lastDataTime = 0;
+
   // How many reconnect tries were made since the last healthy connection.
   private reconnectAttempts = 0;
 
@@ -961,7 +973,14 @@ class BrokerRealtimeService {
         // Start counting from now, for the "is it healthy" check. The retry
         // counter is NOT reset here: an open line alone proves nothing.
         this.connectedAt = Date.now();
+        this.lastDataTime = this.connectedAt;
         this.acceptedPayloadCount = 0;
+
+        // Publish live trading stream state for the connection telemetry indicator.
+        const telemetry = useConnectionTelemetryStore.getState();
+        telemetry.setConnectionState('connected');
+        telemetry.setAccountStreamState('live');
+        telemetry.setTradeApiState('ready');
 
         // Start the regular ping, so the line does not go idle.
         this.startHeartbeat(identity);
@@ -972,6 +991,9 @@ class BrokerRealtimeService {
         // Ask the server for every channel. The server forgets all channels
         // when a socket closes.
         this.subscribe(identity);
+
+        // Trigger an immediate ping so fallback WebSocket RTT populates right away.
+        this.send({ action: 'ping' });
 
         // News may have been missed while the socket was shut, so plan a
         // REST reload of the positions list.
@@ -1039,8 +1061,13 @@ class BrokerRealtimeService {
         this.connectedAt = 0;
         this.acceptedPayloadCount = 0;
 
+        const telemetry = useConnectionTelemetryStore.getState();
+        telemetry.resetWsLatency();
+        telemetry.setAccountStreamState('polling');
+
         // Did the server close because it rejected our login?
         if (isSocketAuthenticationFailure(event?.code)) {
+          telemetry.setConnectionState('error');
           // Yes: trying again with the same login cannot work. Stop until
           // the next login.
           this.pauseUntilNextLogin();
@@ -1048,7 +1075,12 @@ class BrokerRealtimeService {
         }
 
         // Any other reason: plan a reconnect, but only for the current session.
-        if (isActiveBrokerSessionCurrent(identity)) this.scheduleReconnect(identity);
+        if (isActiveBrokerSessionCurrent(identity)) {
+          telemetry.setConnectionState(this.shouldReconnect && !this.isSuspended ? 'reconnecting' : 'disconnected');
+          this.scheduleReconnect(identity);
+        } else {
+          telemetry.setConnectionState('disconnected');
+        }
       };
 
       // ---- EVENT: a connection error --------------------------------------
@@ -1147,10 +1179,26 @@ class BrokerRealtimeService {
     }
 
     // Find out what kind of message this is (pong, ack, error, event, ...).
+    this.lastDataTime = Date.now();
     const frame = parseTradeSocketFrame(record);
 
     // A pong (answer to our ping) or an ack (answer to a subscribe).
     if (frame.kind === 'pong' || frame.kind === 'ack') {
+      if (frame.kind === 'pong') {
+        this.clearPongTimeout();
+        if (this.lastPingSentAt > 0 && this.lastPingStartedAt > 0) {
+          const echo = extractPongEchoId(record);
+          if (echo === null || echo === this.lastPingSentAt) {
+            const rttMs = monotonicNow() - this.lastPingStartedAt;
+            if (Number.isFinite(rttMs) && rttMs >= 0) {
+              useConnectionTelemetryStore.getState().recordWsLatency(rttMs, Date.now());
+            }
+            this.lastPingSentAt = 0;
+            this.lastPingStartedAt = 0;
+          }
+        }
+      }
+
       // Liveness evidence only; subscriptions need no client-side bookkeeping.
       // It is valid: it proves the line is alive.
       return true;
@@ -2714,6 +2762,16 @@ class BrokerRealtimeService {
       clearInterval(this.heartbeatInterval);
       this.heartbeatInterval = null;
     }
+    this.clearPongTimeout();
+    this.lastPingSentAt = 0;
+    this.lastPingStartedAt = 0;
+  }
+
+  private clearPongTimeout(): void {
+    if (this.pongTimeout) {
+      clearTimeout(this.pongTimeout);
+      this.pongTimeout = null;
+    }
   }
 
   // Starts a timer that checks, 10 seconds after the open, if the line is
@@ -2788,6 +2846,32 @@ class BrokerRealtimeService {
   private send(message: Record<string, unknown>): void {
     // The socket is open: turn the message object into JSON text and send it.
     if (this.ws?.readyState === WebSocket.OPEN) {
+      if (message.action === 'ping') {
+        const socket = this.ws;
+        const pingTime = Date.now();
+        const startedAt = monotonicNow();
+        this.lastPingSentAt = pingTime;
+        this.lastPingStartedAt = startedAt;
+        this.clearPongTimeout();
+        socket.send(JSON.stringify({
+          action: 'ping',
+          type: 'ping',
+          request_id: pingTime,
+          timestamp: pingTime,
+        }));
+        this.pongTimeout = setTimeout(() => {
+          this.pongTimeout = null;
+          if (this.ws !== socket || this.lastDataTime > pingTime) return;
+          if (monotonicNow() - startedAt < WS_PONG_TIMEOUT_MS - 50) return;
+          try {
+            socket.close(4000, 'WebSocket heartbeat timeout');
+          } catch {
+            // Socket already closing.
+          }
+        }, WS_PONG_TIMEOUT_MS);
+        return;
+      }
+
       this.ws.send(JSON.stringify(message));
     }
   }

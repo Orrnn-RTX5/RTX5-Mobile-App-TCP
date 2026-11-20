@@ -309,6 +309,22 @@ async function mountConnectedRealtimeService() {
     './binaryTradeEvents': binaryTradeEvents,
     './protectionTriggeredEvent': protectionTriggeredEvent,
     './tradeSocketProtocol': tradeSocketProtocol,
+    '../../state/useConnectionTelemetryStore': {
+      useConnectionTelemetryStore: {
+        getState: () => ({
+          setConnectionState() {},
+          setAccountStreamState() {},
+          setTradeApiState() {},
+          recordWsLatency() {},
+          resetWsLatency() {},
+        }),
+      },
+    },
+    '../../utils/rttFormat': {
+      extractPongEchoId: () => null,
+      monotonicNow: () => Date.now(),
+      WS_PONG_TIMEOUT_MS: 15_000,
+    },
   };
 
   // The sandbox writes the exports of the service here.

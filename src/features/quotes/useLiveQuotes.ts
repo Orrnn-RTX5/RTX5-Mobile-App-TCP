@@ -36,7 +36,7 @@
 // diagnostics, and the snapshot helpers from the files next to this one.
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { apiClient } from '../../api/apiClient';
-import { normalizeQuoteTickPayload } from '../../api/ws/quoteTickNormalizer';
+import { extractBackendQuoteVolume, normalizeQuoteTickPayload } from '../../api/ws/quoteTickNormalizer';
 import { quotesWsService, type QuoteTickEvent } from '../../api/ws/quotesSocket';
 import { orrnnDemoPublicMarketSocket } from '../../api/ws/orrnnDemoPublicMarketSocket';
 import {
@@ -110,6 +110,13 @@ let snapshotNotificationPauseDepth = 0;
 
 // The safety timers that end each pause automatically. Kept so a reset can cancel them.
 const snapshotPauseTimers = new Set<ReturnType<typeof setTimeout>>();
+
+// Listeners waiting for an active notification pause to finish (used by deferred REST repairs).
+const pauseResumeListeners = new Set<() => void>();
+
+// Memory-only, session-scoped backend volumes received before a symbol's first priced tick lands.
+// Cleared immediately on scope/session change or runtime reset.
+const pendingBackendVolumeBySymbol = new Map<string, number>();
 
 // Wait about one screen frame (16 ms) before telling screens, so many ticks become one redraw.
 const WATCHLIST_QUOTE_NOTIFY_INTERVAL_MS = 16;
@@ -209,6 +216,7 @@ const synchronizeQuoteSnapshotScope = (): string => {
   // announced. Listeners belong to the old scope; screens subscribe again because their scope key
   // changed.
   snapshotsBySymbol.clear();
+  pendingBackendVolumeBySymbol.clear();
   listenersBySymbol.clear();
   pendingNotifySymbols.clear();
 
@@ -380,9 +388,18 @@ export const pauseLiveQuoteSnapshotNotifications = (
     // Remove this pause from the count (never below zero).
     snapshotNotificationPauseDepth = Math.max(0, snapshotNotificationPauseDepth - 1);
 
-    // That was the last pause: announce all price changes that waited.
+    // That was the last pause: announce all price changes that waited and run any deferred repairs.
     if (snapshotNotificationPauseDepth === 0) {
       flushPendingNotifications();
+      const resumeCallbacks = Array.from(pauseResumeListeners);
+      pauseResumeListeners.clear();
+      resumeCallbacks.forEach((callback) => {
+        try {
+          callback();
+        } catch {
+          // One deferred repair listener must never block others.
+        }
+      });
     }
   };
 
@@ -615,12 +632,30 @@ export const ingestLiveQuoteTick = (tick: QuoteTickEvent, notifyImmediately = tr
   // The current snapshot to merge the tick into.
   const previous = ensureSnapshot(symbol);
 
+  // If a backend volume arrived earlier for this exact session scope before the first tick,
+  // apply it now when the incoming tick itself omits volume.
+  let effectiveTick = tick;
+  if (effectiveTick.volume === undefined) {
+    const pendingVol = getSnapshotKeys(symbol)
+      .map((key) => scopeQuoteSnapshotKey(key))
+      .map((key) => (key ? pendingBackendVolumeBySymbol.get(key) : undefined))
+      .find((value) => value !== undefined);
+
+    if (pendingVol !== undefined) {
+      effectiveTick = { ...tick, volume: pendingVol };
+      for (const key of getSnapshotKeys(symbol)) {
+        const candidateScoped = scopeQuoteSnapshotKey(key);
+        if (candidateScoped) pendingBackendVolumeBySymbol.delete(candidateScoped);
+      }
+    }
+  }
+
   // Give this update the next sequence number.
   const nextUpdateSeq = ++updateSeq;
 
   // Merge the tick into the snapshot. A bad tick (wrong symbol, missing price, ask below bid)
   // leaves the previous snapshot as it was.
-  const next = applyLiveQuoteTickToSnapshot(symbol, previous, tick, nextUpdateSeq);
+  const next = applyLiveQuoteTickToSnapshot(symbol, previous, effectiveTick, nextUpdateSeq);
 
   // Save the result and also keep it as the last known price.
   snapshotsBySymbol.set(scopedKey, next);
@@ -753,31 +788,54 @@ const ingestRestQuoteVolumeOnly = (requestedSymbol: string, payload: unknown): v
     now,
   );
 
-  // Unreadable row: ignore it.
-  if (!normalized.ok) {
-    return;
-  }
-
-  const { update } = normalized;
-
-  // Read the volume. Missing or negative volume means there is nothing to add.
-  const volume = normalizeQuoteVolume(update.volume);
+  // Extract backend volume even when a volume-only REST row omits bid/ask.
+  const volume = normalizeQuoteVolume(
+    normalized.ok ? normalized.update.volume : extractBackendQuoteVolume(payload),
+  );
   if (volume === undefined) {
     return;
   }
 
-  // Find the store key for this symbol.
-  const symbolKey = normalizeQuoteSymbolKey(update.rawSymbol ?? update.symbol);
-  const scopedKey = scopeQuoteSnapshotKey(symbolKey);
+  // Candidate store keys for this symbol (broker-exact raw key + canonical key + requested key).
+  const candidateKeys = Array.from(new Set([
+    ...(normalized.ok ? getSnapshotKeys(normalized.update.rawSymbol ?? normalized.update.symbol) : []),
+    ...getSnapshotKeys(requestedSymbol),
+  ].filter(Boolean)));
 
-  // No active user: stop.
-  if (!scopedKey) {
+  if (candidateKeys.length === 0) {
     return;
   }
 
-  // The current snapshot. If there is none there is no price to attach the volume to, so stop.
-  const previous = ensureSnapshot(symbolKey);
+  // Find the first candidate key that already holds a priced snapshot.
+  let targetKey = candidateKeys[0];
+  let targetScopedKey = scopeQuoteSnapshotKey(targetKey);
+  if (!targetScopedKey) {
+    return;
+  }
+
+  let previous: LiveQuoteSnapshot | undefined;
+  for (const key of candidateKeys) {
+    const candidateScoped = scopeQuoteSnapshotKey(key);
+    if (!candidateScoped) continue;
+    const existing = ensureSnapshot(key);
+    if (existing) {
+      targetKey = key;
+      targetScopedKey = candidateScoped;
+      previous = existing;
+      break;
+    }
+  }
+
+  // If no priced snapshot exists yet, stash this exact session-scoped volume so the
+  // next live tick for this symbol adopts it immediately.
   if (!previous) {
+    for (const key of candidateKeys) {
+      const candidateScoped = scopeQuoteSnapshotKey(key);
+      if (candidateScoped) {
+        pendingBackendVolumeBySymbol.set(candidateScoped, volume);
+      }
+    }
+
     return;
   }
 
@@ -787,51 +845,77 @@ const ingestRestQuoteVolumeOnly = (requestedSymbol: string, payload: unknown): v
   }
 
   // Save a copy of the snapshot with only the volume changed (the live price stays), with a new
-  // sequence number, and plan a redraw.
-  snapshotsBySymbol.set(scopedKey, {
+  // sequence number, retain it for token-rotation continuity, and plan a redraw.
+  const nextSnapshot: LiveQuoteSnapshot = {
     ...previous,
     volume,
     volumeSource: 'backend',
     updateSeq: ++updateSeq,
-  });
+  };
 
-  scheduleSymbolNotification(scopedKey);
+  snapshotsBySymbol.set(targetScopedKey, nextSnapshot);
+  quoteSnapshotContinuity.retain(getQuoteDisplayScope(), targetKey, nextSnapshot);
+  scheduleSymbolNotification(targetScopedKey);
 
   // Also put the volume on the trading-state quote, but only if that quote already exists.
   // Mirror onto an existing tradingState quote so other consumers see volume,
   // but never create a price-less quote from a volume-only update.
-  const stateSymbol = update.rawSymbol || update.symbol;
+  const stateSymbol = normalized.ok ? (normalized.update.rawSymbol || normalized.update.symbol) : targetKey;
   if (useTradingState.getState().quotes[normalizeSymbol(stateSymbol)]) {
     useTradingState.getState().setQuote(stateSymbol, { volume });
   }
 };
 
 // The /quotes answer has come in several shapes over time. This turns any of them into a plain
-// list:
-// a list as it is, or the list found under "data", "items" or "quotes", or a single object as a
-// list of one. Anything else gives an empty list.
+// list: an array, a list under "data", "items", "quotes", "symbols", "ticks", "results"
+// (including one level nested inside "data"), a symbol-keyed object map, or a single quote object.
 const asQuoteSnapshotArray = (payload: unknown): unknown[] => {
   // The answer is already a list.
   if (Array.isArray(payload)) {
     return payload;
   }
 
-  // The answer is an object: look for the list inside it under one of the known names.
+  // The answer is an object: look for a list or symbol map inside it under known container keys.
   if (payload && typeof payload === 'object') {
     const record = payload as Record<string, unknown>;
-    if (Array.isArray(record.data)) {
-      return record.data;
+    for (const key of ['data', 'items', 'quotes', 'symbols', 'ticks', 'results'] as const) {
+      const value = record[key];
+      if (Array.isArray(value)) {
+        return value;
+      }
+
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        const unwrapped = asQuoteSnapshotArray(value);
+        if (unwrapped.length > 0 && unwrapped[0] !== value) {
+          return unwrapped;
+        }
+
+        const nestedRecord = value as Record<string, unknown>;
+        if (typeof nestedRecord.symbol !== 'string' && typeof nestedRecord.Symbol !== 'string' && typeof nestedRecord.s !== 'string') {
+          const mapEntries = Object.entries(nestedRecord)
+            .filter(([, entryVal]) => Boolean(entryVal) && typeof entryVal === 'object' && !Array.isArray(entryVal))
+            .map(([entryKey, entryVal]) => ({ symbol: entryKey, ...(entryVal as Record<string, unknown>) }));
+          if (mapEntries.length > 0) {
+            return mapEntries;
+          }
+        }
+      }
     }
 
-    if (Array.isArray(record.items)) {
-      return record.items;
+    if (typeof record.symbol !== 'string' && typeof record.Symbol !== 'string' && typeof record.s !== 'string') {
+      const mapEntries = Object.entries(record)
+        .filter(([, entryVal]) => {
+          if (!entryVal || typeof entryVal !== 'object' || Array.isArray(entryVal)) return false;
+          const candidate = entryVal as Record<string, unknown>;
+          return 'bid' in candidate || 'ask' in candidate || 'Bid' in candidate || 'Ask' in candidate || 'volume' in candidate || 'tick_volume' in candidate;
+        })
+        .map(([entryKey, entryVal]) => ({ symbol: entryKey, ...(entryVal as Record<string, unknown>) }));
+      if (mapEntries.length > 0) {
+        return mapEntries;
+      }
     }
 
-    if (Array.isArray(record.quotes)) {
-      return record.quotes;
-    }
-
-    // No list inside: treat the object itself as one quote.
+    // No list or map inside: treat the object itself as one quote.
     return [record];
   }
 
@@ -887,59 +971,89 @@ const fetchRestQuoteSnapshots = async (
     return;
   }
 
-  // Send the request. A failed answer (not 2xx) is ignored.
+  const applyQuoteSnapshotsPayload = (payload: unknown): number => {
+    let matchedCount = 0;
+
+    // Handle each quote row in the answer.
+    asQuoteSnapshotArray(payload).forEach((snapshot) => {
+      const record = snapshot && typeof snapshot === 'object'
+        ? (snapshot as Record<string, unknown>)
+        : null;
+
+      // Read the row's symbol (the server has used "symbol", "Symbol" and "s"). Skip rows with none.
+      const symbol = String(record?.symbol ?? record?.Symbol ?? record?.s ?? '');
+      if (!symbol) {
+        return;
+      }
+
+      // Skip rows for symbols that were not asked for.
+      const matchesRequestedSymbol = getSnapshotKeys(symbol).some((key) => requestedKeys.has(key));
+      if (!matchesRequestedSymbol) {
+        return;
+      }
+
+      matchedCount += 1;
+
+      // Check again now, because a live tick may have arrived while the request was on its way.
+      if (isRestQuotePriceStale(symbol)) {
+        // Price stale/absent — safe to adopt the whole REST snapshot.
+        ingestRestQuoteSnapshot(symbol, snapshot);
+      } else {
+        // Live ticks already own a fresh price; keep it and only backfill volume.
+        ingestRestQuoteVolumeOnly(symbol, snapshot);
+      }
+    });
+
+    return matchedCount;
+  };
+
+  // Send the primary filtered request; if it fails or returns no matching rows
+  // (e.g. a broker gateway that ignores `?symbols=` or uses different casing),
+  // fall back once to unfiltered `GET /quotes`.
+  let matchedRows = 0;
   const response = await apiClient(`/quotes?symbols=${symbolsQuery}`);
-  if (!response.ok) {
-    return;
-  }
+  if (response.ok) {
+    const payload = await response.json();
 
-  // Read the answer body.
-  const payload = await response.json();
-
-  // The app was reset, or the session or login token changed while waiting: the answer belongs to
-  // someone else, so drop it.
-  if (
-    requestGeneration !== quoteRuntimeGeneration ||
-    !isActiveBrokerSessionOwnerStampCurrent(requestOwner)
-  ) {
-    return;
-  }
-
-  // Handle each quote row in the answer.
-  asQuoteSnapshotArray(payload).forEach((snapshot) => {
-    const record = snapshot && typeof snapshot === 'object'
-      ? (snapshot as Record<string, unknown>)
-      : null;
-
-    // Read the row's symbol (the server has used "symbol", "Symbol" and "s"). Skip rows with none.
-    const symbol = String(record?.symbol ?? record?.Symbol ?? record?.s ?? '');
-    if (!symbol) {
+    // The app was reset, or the session or login token changed while waiting: drop it.
+    if (
+      requestGeneration !== quoteRuntimeGeneration ||
+      !isActiveBrokerSessionOwnerStampCurrent(requestOwner)
+    ) {
       return;
     }
 
-    // Skip rows for symbols that were not asked for.
-    const matchesRequestedSymbol = getSnapshotKeys(symbol).some((key) => requestedKeys.has(key));
-    if (!matchesRequestedSymbol) {
+    matchedRows = applyQuoteSnapshotsPayload(payload);
+  }
+
+  if (matchedRows === 0) {
+    const fallbackResponse = await apiClient('/quotes');
+    if (!fallbackResponse.ok) {
       return;
     }
 
-    // Check again now, because a live tick may have arrived while the request was on its way.
-    if (isRestQuotePriceStale(symbol)) {
-      // Price stale/absent — safe to adopt the whole REST snapshot.
-      ingestRestQuoteSnapshot(symbol, snapshot);
-    } else {
-      // Live ticks already own a fresh price; keep it and only backfill volume.
-      ingestRestQuoteVolumeOnly(symbol, snapshot);
+    const fallbackPayload = await fallbackResponse.json();
+    if (
+      requestGeneration !== quoteRuntimeGeneration ||
+      !isActiveBrokerSessionOwnerStampCurrent(requestOwner)
+    ) {
+      return;
     }
-  });
+
+    applyQuoteSnapshotsPayload(fallbackPayload);
+  }
 
   // One /quotes response received for the batch — stop letting missing volume
   // force further fetches (price staleness still triggers normal refreshes).
 };
 
+// Bounded one-shot retry delays (ms) when initial REST repair misses volume on cold start.
+const QUOTE_REST_REPAIR_RETRY_DELAYS_MS = [1_500, 4_000] as const;
+
 // Hook: while active, asks REST once for any listed symbol that has no fresh price or no volume.
-// It asks again each time the quote socket reconnects. It never polls on a timer, so it can not
-// turn into a fast repeating loop.
+// It asks again each time the quote socket reconnects, and schedules at most two bounded retries
+// if the initial cold-start request ran while paused or before the backend had volume ready.
+// It never polls on a repeating interval.
 const useRestQuoteSnapshotRepair = (
   symbols: string[],
   active: boolean,
@@ -959,15 +1073,43 @@ const useRestQuoteSnapshotRepair = (
 
     // Becomes true on clean-up so late work stops.
     let cancelled = false;
+    let retryIndex = 0;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let deferredResumeCallback: (() => void) | null = null;
 
     // Remember the reset counter so answers from before a reset are thrown away.
     const requestGeneration = quoteRuntimeGeneration;
 
+    const clearRetryTimer = () => {
+      if (retryTimer !== null) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+    };
+
+    const clearDeferredResume = () => {
+      if (deferredResumeCallback) {
+        pauseResumeListeners.delete(deferredResumeCallback);
+        deferredResumeCallback = null;
+      }
+    };
+
     // One repair pass.
     const repairSnapshots = async () => {
       // Skip when the hook was cleaned up, or while a screen has paused live updates for a smooth
-      // action.
+      // action. When paused (e.g. sidebar drawer close animation), run once the pause releases.
       if (cancelled || areLiveQuoteSnapshotNotificationsPaused()) {
+        if (!cancelled && !deferredResumeCallback) {
+          deferredResumeCallback = () => {
+            deferredResumeCallback = null;
+            if (!cancelled) {
+              void repairSnapshots();
+            }
+          };
+
+          pauseResumeListeners.add(deferredResumeCallback);
+        }
+
         return;
       }
 
@@ -990,6 +1132,25 @@ const useRestQuoteSnapshotRepair = (
           );
         }
       }
+
+      if (cancelled || requestGeneration !== quoteRuntimeGeneration) {
+        return;
+      }
+
+      // If any watchlist symbol still lacks backend volume after a cold-start or
+      // transient bridge warmup error, perform at most 2 bounded one-shot retries.
+      const stillMissingVolume = symbols.some((symbol) => !hasBackendQuoteVolume(resolveSnapshot(symbol)));
+      if (stillMissingVolume && retryIndex < QUOTE_REST_REPAIR_RETRY_DELAYS_MS.length) {
+        const delayMs = QUOTE_REST_REPAIR_RETRY_DELAYS_MS[retryIndex++];
+        clearRetryTimer();
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          if (!cancelled) {
+            void repairSnapshots();
+          }
+        }, delayMs);
+        (retryTimer as { unref?: () => void }).unref?.();
+      }
     };
 
     // Run one pass right away.
@@ -1010,12 +1171,16 @@ const useRestQuoteSnapshotRepair = (
         return;
       }
 
+      retryIndex = 0;
+      clearRetryTimer();
       void repairSnapshots();
     });
 
     // Clean-up: stop late work and stop listening for reconnects.
     return () => {
       cancelled = true;
+      clearRetryTimer();
+      clearDeferredResume();
       unsubscribeReconcile();
     };
   }, [active, cacheNamespace, symbolsKey]);
@@ -1363,13 +1528,15 @@ export const resetLiveQuoteSnapshotRuntimeState = (): void => {
     notifyTimer = null;
   }
 
-  // Cancel all pause safety timers.
+  // Cancel all pause safety timers and deferred resume callbacks.
   snapshotPauseTimers.forEach((timer) => clearTimeout(timer));
   snapshotPauseTimers.clear();
+  pauseResumeListeners.clear();
 
   // Empty the price store, scope, continuity copy, listeners and waiting list, and set the pause
   // count and sequence counter back to zero.
   snapshotsBySymbol.clear();
+  pendingBackendVolumeBySymbol.clear();
   snapshotCacheScope = { sessionKey: '', credentialKey: '' };
   quoteSnapshotContinuity.clear();
   listenersBySymbol.clear();

@@ -121,13 +121,15 @@ export type PublicMarketSocketRuntime = {
 import { getOrrnnDemoPublicMarketCatalog, getOrrnnDemoPublicCandles, getOrrnnDemoPublicQuotePayloads, resolvePublicWireSymbol, resolveOrrnnDemoPublicCandleTimeframe, type OrrnnDemoPublicCatalog } from '../orrnnDemoPublicMarket';
 
 // Cleans one raw price message into one standard shape, and that shape.
-import { normalizeQuoteTickPayload, type QuoteTickEvent } from './quoteTickNormalizer';
+import { extractBackendQuoteVolume, normalizeQuoteTickPayload, type QuoteTickEvent } from './quoteTickNormalizer';
 
 // Turns any price time (seconds, ms, ...) into milliseconds.
 import { normalizeQuoteTickTimestampToMs } from './quoteTimestamp';
 
 // Turns a symbol into the app's standard key (upper case, cleaned).
 import { normalizeSymbol } from '../../domain/symbols';
+import { useConnectionTelemetryStore } from '../../state/useConnectionTelemetryStore';
+import { extractPongEchoId, monotonicNow } from '../../utils/rttFormat';
 
 // Cleans one raw candle message into one standard candle (or nothing).
 import { normalizeLiveCandle } from '../../domain/candles/normalization/candleNormalizer';
@@ -252,6 +254,10 @@ export class PublicMarketSocketService {
   // When the last price socket message arrived (ms).
   private lastFeedMessage = 0;
 
+  // Timestamp & monotonic start of the latest outbound public-feed ping.
+  private lastFeedPingSentAt = 0;
+  private lastFeedPingStartedAt = 0;
+
   // When the last candle socket message arrived (ms).
   private lastCandleMessage = 0;
 
@@ -301,6 +307,13 @@ export class PublicMarketSocketService {
 
   // Stop everything, then start a fresh connect.
   private restart() { this.stop(); void this.connect(); }
+
+  // Public Network Rescan entry: restarts active guest transport cleanly.
+  public rescan(): void {
+    if (!this.eligible()) return;
+    this.retries = 0;
+    this.restart();
+  }
 
   // -------------------------------------------------------------------------
   // SECTION 4.4: MATCH THE SOCKETS TO WHAT THE SCREENS WANT
@@ -381,7 +394,7 @@ export class PublicMarketSocketService {
       // Open the socket. Its open handler subscribes to all wanted symbols.
       this.feed = this.open(url.toString(), context, 'feed');
 
-    // The price socket is already open (state 1): only send the changes.
+      // The price socket is already open (state 1): only send the changes.
     } else if (this.feed.readyState === 1) {
       // Tell the server to stop sending the removed symbols.
       if (removed.length) this.feed.send(JSON.stringify({ type: 'unsubscribe', symbols: removed }));
@@ -502,10 +515,10 @@ export class PublicMarketSocketService {
       // Now open the sockets and subscribe for what the screens want.
       this.reconcileDemand();
 
-    // On failure: only when no stop happened meanwhile, stop everything, show
-    // offline and plan a reconnect. Finally (success or failure): forget the
-    // cancel handle if it is still ours, and clear the running flag if no
-    // stop happened meanwhile.
+      // On failure: only when no stop happened meanwhile, stop everything, show
+      // offline and plan a reconnect. Finally (success or failure): forget the
+      // cancel handle if it is still ours, and clear the running flag if no
+      // stop happened meanwhile.
     } catch { if (lifecycle === this.lifecycle) { this.stop(); setPublicMarketStatus('offline'); this.scheduleReconnect(); } } finally {
       if (this.catalogController === controller) this.catalogController = null;
       if (lifecycle === this.lifecycle) this.connecting = false;
@@ -537,7 +550,10 @@ export class PublicMarketSocketService {
       this.retries = 0;
 
       // Price socket: subscribe to all wanted server symbols at once.
-      if (kind === 'feed') socket.send(JSON.stringify({ type: 'subscribe', symbols: [...this.wireSymbols.values()] }));
+      if (kind === 'feed') {
+        useConnectionTelemetryStore.getState().setConnectionState('connected');
+        socket.send(JSON.stringify({ type: 'subscribe', symbols: [...this.wireSymbols.values()] }));
+      }
 
       // Candle socket: subscribe to every wanted candle channel.
       else for (const demand of this.candleListeners.values()) this.sendCandle('subscribe', demand);
@@ -565,6 +581,21 @@ export class PublicMarketSocketService {
         // the same time value.
         if (payload?.type === 'ping') socket.send(JSON.stringify({ type: 'pong', timestamp: payload.timestamp }));
 
+        // Measure public feed ping -> pong RTT when server replies to our heartbeat ping.
+        if (payload?.type === 'pong' || payload?.action === 'pong') {
+          if (this.lastFeedPingSentAt > 0 && this.lastFeedPingStartedAt > 0) {
+            const echo = extractPongEchoId(payload);
+            if (echo === null || echo === this.lastFeedPingSentAt) {
+              const rttMs = monotonicNow() - this.lastFeedPingStartedAt;
+              if (Number.isFinite(rttMs) && rttMs >= 0) {
+                useConnectionTelemetryStore.getState().recordWsLatency(rttMs, Date.now());
+              }
+              this.lastFeedPingSentAt = 0;
+              this.lastFeedPingStartedAt = 0;
+            }
+          }
+        }
+
         // Is this message a subscribe answer?
         const ack = quoteAcknowledgment(payload);
 
@@ -577,11 +608,11 @@ export class PublicMarketSocketService {
         else if (payload?.type === 'error') {
           for (const wire of this.wireSymbols.values()) this.markUnavailable(wire);
 
-        // Otherwise it is price data: find every price row in it and publish
-        // each one as a live socket price.
+          // Otherwise it is price data: find every price row in it and publish
+          // each one as a live socket price.
         } else for (const row of getOrrnnDemoPublicQuotePayloads(payload)) this.publish(row, 'websocket');
 
-      // ---- Candle socket messages ----
+        // ---- Candle socket messages ----
       } else {
         // Note the time, so the watch timer knows the socket is alive.
         this.lastCandleMessage = Date.now();
@@ -622,11 +653,21 @@ export class PublicMarketSocketService {
     };
 
     // Errors need no work here: a close event always follows an error.
-    socket.onerror = () => {};
+    socket.onerror = () => { };
 
     // When the socket closes and it is still our socket: stop everything and
     // plan a reconnect.
-    socket.onclose = () => { if (current()) { this.stop(); this.scheduleReconnect(); } };
+    socket.onclose = () => {
+      if (current()) {
+        if (kind === 'feed') {
+          const telemetry = useConnectionTelemetryStore.getState();
+          telemetry.resetWsLatency();
+          telemetry.setConnectionState('reconnecting');
+        }
+        this.stop();
+        this.scheduleReconnect();
+      }
+    };
 
     // Give the new socket back to the caller, who stores it.
     return socket;
@@ -668,8 +709,39 @@ export class PublicMarketSocketService {
     const retained = useTradingState.getState().quotes[normalizeSymbol(raw)];
 
     // A catalog price must never replace a price we already have, because
-    // the catalog price is older.
-    if (transport === 'rest_snapshot' && retained) return;
+    // the catalog price is older. However, if the live quote lacks backend
+    // volume and the catalog snapshot carries one, backfill ONLY the volume.
+    if (transport === 'rest_snapshot' && retained) {
+      if (retained.volumeSource !== 'backend' || retained.volume === undefined) {
+        const snapshotVolume = extractBackendQuoteVolume(row);
+        if (snapshotVolume !== undefined) {
+          useTradingState.getState().setQuote(raw, { volume: snapshotVolume, volumeSource: 'backend' });
+          if (typeof retained.bid === 'number' && typeof retained.ask === 'number') {
+            const volumeBackfillTick: QuoteTickEvent = {
+              symbol: normalizeSymbol(raw),
+              rawSymbol: raw,
+              bid: retained.bid,
+              ask: retained.ask,
+              volume: snapshotVolume,
+              digits: retained.digits,
+              point: retained.point,
+              tickSize: retained.tickSize,
+              sequence: retained.sequence,
+              stale: retained.stale,
+              tradable: retained.tradable,
+              degraded: retained.degraded,
+              marketState: retained.marketState,
+              transport: retained.transport ?? 'websocket',
+              feedTickAt: retained.feedTickAt,
+              receivedAt: retained.lastReceivedAt ?? Date.now(),
+              timestamp: retained.lastTickAt ?? Date.now(),
+            };
+            this.quoteListeners.get(normalizeSymbol(raw))?.forEach(listener => listener(volumeBackfillTick));
+          }
+        }
+      }
+      return;
+    }
 
     // The server says it has no price for this symbol: mark it not usable.
     if (row.has_quote === false) { this.markUnavailable(raw); return; }
@@ -687,7 +759,7 @@ export class PublicMarketSocketService {
     // time of the price we already show, this price arrived late. Drop it, so
     // an old price never replaces a newer one.
     if (result.update.timestampSource === 'feed' && retained?.feedTickAt !== undefined &&
-        normalizedTickMs !== null && normalizedTickMs < retained.feedTickAt) return;
+      normalizedTickMs !== null && normalizedTickMs < retained.feedTickAt) return;
 
     // We have received at least one good price.
     this.hasReceivedQuote = true;
@@ -701,7 +773,8 @@ export class PublicMarketSocketService {
 
     // Build the final price event. Start from the cleaned update and repeat
     // symbol, bid and ask so they are always present.
-    const tick: QuoteTickEvent = { ...update, symbol: update.symbol, bid: update.bid, ask: update.ask,
+    const tick: QuoteTickEvent = {
+      ...update, symbol: update.symbol, bid: update.bid, ask: update.ask,
 
       // The sequence: if the row has a sequence field (under any of its six
       // names) that is text, keep it as text exactly. Otherwise use the
@@ -714,13 +787,23 @@ export class PublicMarketSocketService {
       receivedAt: Date.now(), receiptMonotonicAt: quoteLatencyMonotonicNow(), timestamp: normalizedTickMs ?? Date.now(),
 
       // The feed time only when it really came from the feed, and the source.
-      feedTickAt: update.timestampSource === 'feed' ? normalizedTickMs ?? undefined : undefined, transport };
+      feedTickAt: update.timestampSource === 'feed' ? normalizedTickMs ?? undefined : undefined, transport
+    };
 
     // Save the price in the trading store, so every screen can show it. The
-    // decimals are marked as coming from the server when they are known.
-    useTradingState.getState().setQuote(raw, { bid: tick.bid, ask: tick.ask, lastTickAt: tick.timestamp, lastReceivedAt: tick.receivedAt, feedTickAt: tick.feedTickAt,
+    // decimals and volume are marked as coming from the server when known.
+    useTradingState.getState().setQuote(raw, {
+      bid: tick.bid, ask: tick.ask, lastTickAt: tick.timestamp, lastReceivedAt: tick.receivedAt, feedTickAt: tick.feedTickAt,
+      ...(tick.high !== undefined ? { high: tick.high } : {}),
+      ...(tick.low !== undefined ? { low: tick.low } : {}),
+      ...(tick.open !== undefined ? { open: tick.open } : {}),
+      ...(tick.last !== undefined ? { close: tick.last } : {}),
+      ...(tick.changePct !== undefined ? { changePct: tick.changePct } : {}),
+      ...(tick.spread !== undefined ? { spread: tick.spread } : {}),
+      ...(tick.volume !== undefined ? { volume: tick.volume, volumeSource: 'backend' as const } : {}),
       digits: tick.digits, digitsSource: tick.digits === undefined ? undefined : 'backend', point: tick.point, tickSize: tick.tickSize, sequence: tick.sequence,
-      stale: tick.stale, tradable: tick.tradable, degraded: tick.degraded, marketState: tick.marketState, transport });
+      stale: tick.stale, tradable: tick.tradable, degraded: tick.degraded, marketState: tick.marketState, transport
+    });
 
     // Give the price to every listener of this symbol, at once.
     this.quoteListeners.get(normalizeSymbol(raw))?.forEach(listener => listener(tick));
@@ -767,6 +850,8 @@ export class PublicMarketSocketService {
     // Only while the price socket is open:
     if (this.feed?.readyState === 1) {
       // Send a ping, so the server and any network box keep the line open.
+      this.lastFeedPingSentAt = now;
+      this.lastFeedPingStartedAt = monotonicNow();
       this.feed.send(JSON.stringify({ type: 'ping', timestamp: now }));
 
       // The wanted symbols that the server has not confirmed yet.
@@ -811,16 +896,16 @@ export class PublicMarketSocketService {
       // the newest request of this demand, no stop happened, work is allowed,
       // same broker, and the demand is still the one for its channel.
       if (!controller.signal.aborted && demand.controller === controller && lifecycle === this.lifecycle &&
-          this.eligible() && isPublicBrokerContextCurrent(context) &&
-          this.candleChannels.get(candleChannel(demand.symbol, demand.tf)) === demand) {
+        this.eligible() && isPublicBrokerContextCurrent(context) &&
+        this.candleChannels.get(candleChannel(demand.symbol, demand.tf)) === demand) {
         // Clean and send each candle to the listeners.
         for (const row of result.candles) this.publishCandle(demand, row);
       }
 
-    // A failed request is ignored; the next timer round tries again. Finally,
-    // if this request is still the demand's own, clear the running flag and
-    // the cancel handle (a newer request must keep its own).
-    } catch {} finally {
+      // A failed request is ignored; the next timer round tries again. Finally,
+      // if this request is still the demand's own, clear the running flag and
+      // the cancel handle (a newer request must keep its own).
+    } catch { } finally {
       if (demand.controller === controller) { demand.polling = false; demand.controller = undefined; }
     }
   }
@@ -872,7 +957,7 @@ export class PublicMarketSocketService {
   subscribeCandle(symbol: string, timeframe: string, listener: OrrnnDemoPublicCandleListener): () => void {
     // Turn the timeframe into one the public server supports. If it is not
     // supported, return an unsubscribe function that does nothing.
-    const tf = resolveOrrnnDemoPublicCandleTimeframe(timeframe); if (!tf) return () => {};
+    const tf = resolveOrrnnDemoPublicCandleTimeframe(timeframe); if (!tf) return () => { };
 
     // The key: the standard symbol key and the timeframe, joined by a bar.
     const key = normalizeSymbol(symbol) + '|' + tf;

@@ -760,20 +760,20 @@ test('native chart toolbar keeps fast action openers on reliable press surfaces'
     /requestAnimationFrame/,
   );
 
-  // The compact header toolbar: Cross, timeframe, SL/TP, drawings and More buttons go through the
-  // chart window toolbar router. Only the SL/TP button acts on touch-down.
+  // The compact header toolbar: Cross, timeframe, SL/TP, drawings, preferences and More buttons go
+  // through the chart window toolbar router. None of them fire on touch-down so horizontal
+  // scrolling never accidentally triggers an icon (especially SL/TP).
   const scrollableToolbar = source.slice(
     source.indexOf('const renderCompactHeaderToolbar'),
     source.indexOf('const renderChartTradeSheetTopHeader'),
   );
 
-  for (const action of ['crosshair', 'timeframe', 'sltp', 'drawings', 'more']) {
+  for (const action of ['crosshair', 'timeframe', 'sltp', 'drawings', 'settings', 'more']) {
     assert.ok(scrollableToolbar.includes(`onPress={() => routeChartWindowToolbarAction('${action}')}`));
   }
 
-  assert.doesNotMatch(scrollableToolbar, /routeChartWindowToolbarAction\('settings'\)|options-outline/);
-  assert.match(scrollableToolbar, /routeChartWindowToolbarAction\('sltp'\)\}[\s\S]*?activateOnPressIn/);
-  assert.doesNotMatch(scrollableToolbar.replace(/onPress=\{\(\) => routeChartWindowToolbarAction\('sltp'\)\}\s*activateOnPressIn/, ''), /activateOnPressIn|activateOnTouchStart|onPressIn=/);
+  assert.match(scrollableToolbar, /routeChartWindowToolbarAction\('settings'\)[\s\S]*options-outline/);
+  assert.doesNotMatch(scrollableToolbar, /activateOnPressIn|activateOnTouchStart|onPressIn=/);
 
   // The toolbar router maps each button to its handler.
   assert.match(

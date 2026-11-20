@@ -161,7 +161,7 @@ test('quote symbol action sheets stay Quotes-private and open synchronously on c
   assert.match(source, /const quoteRestFallbackActive = quoteCatalogActive/);
   assert.match(source, /useWatchlistLiveQuotes\(quoteFeedSymbols, quoteStickyFeedActive, \{[\s\S]*restFallbackActive: quoteRestFallbackActive,[\s\S]*\}\)/);
   assert.match(source, /liveUpdatesActive=\{isQuoteRowLive\(quoteStickyFeedActive, sym, index, visibleQuoteSymbols\)\}/);
-  assert.match(source, /<TickCounter[\s\S]*active=\{quoteStickyFeedActive\}/);
+  assert.match(source, /<QuotesPingControl[\s\S]*active=\{isScreenFocused\}/);
 
   // Pausing the feed also delays any reconnect of the price connection.
   assert.match(source, /const pauseQuoteSheetFeed = useCallback\(\(durationMs = QUOTE_SHEET_OPEN_FEED_PAUSE_MS\) => \{/);

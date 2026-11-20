@@ -80,6 +80,9 @@ test('every supported language has a dictionary path for stable selection', () =
     assert.ok(translate('Language Preference', language.code).length > 0);
     assert.ok(translate('Select language', language.code).length > 0);
     assert.ok(translate('Updated', language.code).length > 0);
+    assert.ok(translate('Server Time', language.code).length > 0);
+    assert.ok(translate('Ping', language.code).length > 0);
+    assert.ok(translate('Trade Time', language.code).length > 0);
     assert.ok(translate('Price', language.code).length > 0);
     assert.ok(translate('Drawing Tools', language.code).length > 0);
     assert.ok(translate('Broker Login', language.code).length > 0);

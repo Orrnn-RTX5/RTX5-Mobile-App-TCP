@@ -1,0 +1,786 @@
+// =============================================================================
+// FILE: src/state/connectionLatency.ts
+// PURPOSE: Single shared, lifecycle-aware runtime coordinator for:
+//   1. Gateway RTT (`gatewayLatencyMs`) — backed by `useConnectionTelemetryStore`:
+//      - Primary (Hop A): Server-to-Broker Binary TCP wire RTT from
+//        `GET /api/tcp-client/status` (`avg_rtt_ms` if > 0 else `rtt_ms` if > 0,
+//        3 s foreground-only polling, 4 s timeout, 15 s max age, `X-Broker-ID`).
+//      - Fallback (Hop B): Device-to-Server WebSocket JSON `ping` -> `pong` RTT
+//        from `/ws/v2` or public `/ws/feed` (60 s max age, monotonic clock).
+//      - Never invents fake or stale RTT values.
+//   2. Latest Trade Execution Time (`tradeLatencyMs`) — session-scoped latest
+//      order/close/modify execution latency from `orderLatencyTelemetry` and
+//      local trade journal updates (`recordTradeJournalLatencyMs`).
+//
+// PERFORMANCE & LIFECYCLE:
+//   - Polls ONLY while at least one focused screen (Quotes / Chart) is
+//     subscribed, the app is in the foreground (`interactionLifecycle.isForeground()`),
+//     and the device is online (`useConnectionTelemetryStore.getState().isOnline`).
+//   - Hidden tabs/screens pass `active = false`, receiving cached state without
+//     subscribing or triggering background work/re-renders.
+//   - Switching broker/account or logging out immediately clears broker-scoped
+//     TCP status, WS latency, and trade latency.
+// =============================================================================
+
+import { useCallback, useSyncExternalStore } from 'react';
+import {
+  captureActiveBrokerSession,
+  subscribeActiveBrokerSession,
+} from './activeBrokerSession';
+import { buildJournalSessionScopeKey } from './journalSessionScope';
+import {
+  getOrderLatencySamples,
+  resolveOrderSampleLatencyMs,
+  subscribeOrderLatencySamples,
+  type OrderLatencySample,
+} from './orderLatencyTelemetry';
+import { getPublicBrokerContext, subscribePublicBrokerContext } from './publicBrokerContext';
+import {
+  __resetConnectionTelemetryStoreForTests,
+  useConnectionTelemetryStore,
+} from './useConnectionTelemetryStore';
+import {
+  getFeedHealthRenderSnapshot,
+  subscribeFeedHealth,
+} from '../market/feedHealthRuntime';
+import { interactionLifecycle } from '../utils/interactionLifecycle';
+import {
+  TCP_STATUS_FETCH_TIMEOUT_MS,
+  TCP_STATUS_POLL_INTERVAL_MS,
+  formatWireLatency,
+  resolveDisplayedRttMs,
+  type TcpWireStatus,
+} from '../utils/rttFormat';
+
+// Poll `/api/tcp-client/status` every 3 seconds (matches web-terminal-server's 3 s wire ping).
+export const GATEWAY_PING_POLL_INTERVAL_MS = TCP_STATUS_POLL_INTERVAL_MS;
+
+// Default local Binary TCP bridge origin on Android/iOS standalone builds.
+const DEFAULT_LOCAL_BRIDGE_ORIGIN = 'http://127.0.0.1:18404';
+
+export type TradeJournalLatencyEntry = {
+  source: string;
+  accountLogin?: string;
+  latencyMs?: number;
+  createdAt: string;
+};
+
+export type ConnectionLatencySnapshot = Readonly<{
+  gatewayLatencyMs: number | undefined;
+  gatewayConnected: boolean;
+  tradeLatencyMs: number | undefined;
+  sessionScope: string;
+}>;
+
+export type GatewayProbeOptions = {
+  baseUrl?: string;
+  brokerId?: string;
+  sessionId?: string;
+};
+
+type Listener = () => void;
+
+// -----------------------------------------------------------------------------
+// Pure formatting & parsing helpers (tested directly in Node)
+// -----------------------------------------------------------------------------
+
+/**
+ * Formats a latency duration in milliseconds as a compact numeric string:
+ * - unknown / negative / NaN -> "--"
+ * - 0 -> "0"
+ * - < 10 -> 1 decimal place matching deployed web parity (e.g. "0.1", "4.2")
+ * - >= 10 -> nearest integer (e.g. "14", "126")
+ */
+export function formatCompactLatencyNumber(ms: number | undefined): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) {
+    return '--';
+  }
+
+  if (ms === 0) {
+    return '0';
+  }
+
+  const wireFormatted = formatWireLatency(ms);
+  return wireFormatted.endsWith('ms') ? wireFormatted.slice(0, -2) : wireFormatted;
+}
+
+/** Formats the header gateway ping readout on Chart (`Ping : <time>`). */
+export function formatGatewayPingBadge(ms: number | undefined): string {
+  const formatted = formatCompactLatencyNumber(ms);
+  return formatted === '--' ? 'Ping : --' : `Ping : ${formatted}ms`;
+}
+
+/** Formats a latency duration with unit (`"0.1 ms"`, `"14 ms"`, or `"--"`). */
+export function formatLatencyWithUnit(ms: number | undefined): string {
+  const formatted = formatCompactLatencyNumber(ms);
+  return formatted === '--' ? '--' : `${formatted} ms`;
+}
+
+const toPositiveFinite = (value: unknown): number | undefined => {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value > 0 ? value : undefined;
+  }
+
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+  }
+
+  return undefined;
+};
+
+/**
+ * Extracts gateway RTT (ms) from a `/api/tcp-client/status` JSON payload using
+ * exact deployed RTX5 Web Terminal priority:
+ * `avg_rtt_ms > 0 ? avg_rtt_ms : rtt_ms > 0 ? rtt_ms : undefined`.
+ * Returns `undefined` when disconnected or when no positive wire RTT exists.
+ */
+export function extractBridgeGatewayLatencyMs(payload: unknown): number | undefined {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return undefined;
+  }
+
+  const record = payload as Record<string, unknown>;
+  if (record.connected === false) {
+    return undefined;
+  }
+
+  const avgRttMs = toPositiveFinite(record.avg_rtt_ms ?? record.avgRttMs);
+  if (avgRttMs !== undefined) {
+    return avgRttMs;
+  }
+
+  const rttMs = toPositiveFinite(record.rtt_ms ?? record.rttMs);
+  if (rttMs !== undefined) {
+    return rttMs;
+  }
+
+  return undefined;
+}
+
+/**
+ * Resolves the HTTP origin when `apiBase` targets the embedded local Binary TCP
+ * bridge (`127.0.0.1`, `localhost`, or `10.0.2.2` on ports 18404 / 18414).
+ */
+export function resolveBridgeOriginFromApiBase(apiBase: string | undefined | null): string | null {
+  if (typeof apiBase !== 'string' || !apiBase.trim()) {
+    return null;
+  }
+
+  try {
+    const parsed = new URL(apiBase.trim());
+    const host = parsed.hostname.toLowerCase();
+    const isLoopback = host === '127.0.0.1' || host === 'localhost' || host === '10.0.2.2';
+    const isBridgePort = parsed.port === '18404' || parsed.port === '18414';
+    if (isLoopback && isBridgePort && (parsed.protocol === 'http:' || parsed.protocol === 'https:')) {
+      return `${parsed.protocol}//${parsed.host}`;
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
+}
+
+/** Extracts `protocol//host` origin from any valid HTTP(S) URL. */
+export function resolveHttpOrigin(urlValue: string | undefined | null): string | null {
+  if (typeof urlValue !== 'string' || !urlValue.trim()) {
+    return null;
+  }
+
+  try {
+    const parsed = new URL(urlValue.trim());
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return `${parsed.protocol}//${parsed.host}`;
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
+}
+
+const rewriteBridgeHttpUrl = (url: string): string => {
+  const rewriter = (
+    globalThis as unknown as { __rtx5RewriteBridgeHttpUrl?: (value: string) => string }
+  ).__rtx5RewriteBridgeHttpUrl;
+
+  if (typeof rewriter === 'function') {
+    try {
+      return rewriter(url);
+    } catch {
+      return url;
+    }
+  }
+
+  return url;
+};
+
+/**
+ * Selects the newest trade execution latency (ms) for the active broker session
+ * from both `orderLatencyTelemetry` (market placements) and session-scoped local
+ * `Trades` journal rows (close / modify operations).
+ */
+export function resolveLatestTradeLatencyMs(params: {
+  samples: readonly OrderLatencySample[];
+  sessionScope: string;
+  terminalEntries?: readonly TradeJournalLatencyEntry[];
+  accountLogin?: string;
+  sessionActivatedAtMs?: number;
+}): number | undefined {
+  const {
+    samples,
+    sessionScope,
+    terminalEntries = [],
+    accountLogin,
+    sessionActivatedAtMs = 0,
+  } = params;
+
+  let bestSample: { sequence: number; recordedAtMs: number; latency: number } | undefined;
+
+  if (sessionScope) {
+    for (const sample of samples) {
+      if (sample.sessionScope !== sessionScope) continue;
+      const isPlacement = sample.phase === 'placement_terminal';
+      const isWsTerminal = sample.transport === 'websocket'
+        && (sample.phase === 'order_filled' || sample.phase === 'order_rejected');
+      const isRestTerminal = sample.transport === 'rest'
+        && (sample.phase === 'rest_completed' || sample.phase === 'rest_failed');
+      if (!isPlacement && !isWsTerminal && !isRestTerminal) continue;
+
+      let latency: number | undefined = resolveOrderSampleLatencyMs(sample);
+      if (latency === undefined && !isPlacement) {
+        latency = isWsTerminal ? sample.terminalRttMs : sample.restRttMs;
+      }
+
+      if (typeof latency !== 'number' || !Number.isFinite(latency) || latency < 0) continue;
+      if (!bestSample || sample.sequence > bestSample.sequence) {
+        bestSample = {
+          sequence: sample.sequence,
+          recordedAtMs: Number.isFinite(sample.recordedAtEpochMs) ? sample.recordedAtEpochMs : 0,
+          latency,
+        };
+      }
+    }
+  }
+
+  let bestJournal: { createdAtMs: number; latency: number } | undefined;
+  const normalizedLogin = accountLogin?.trim();
+  if (normalizedLogin) {
+    for (const entry of terminalEntries) {
+      if (entry.source !== 'Trades') continue;
+      if (entry.accountLogin?.trim() !== normalizedLogin) continue;
+      if (typeof entry.latencyMs !== 'number' || !Number.isFinite(entry.latencyMs) || entry.latencyMs < 0) {
+        continue;
+      }
+
+      const createdAtMs = Date.parse(entry.createdAt);
+      if (!Number.isFinite(createdAtMs) || createdAtMs < sessionActivatedAtMs) {
+        continue;
+      }
+
+      if (!bestJournal || createdAtMs > bestJournal.createdAtMs) {
+        bestJournal = { createdAtMs, latency: entry.latencyMs };
+      }
+    }
+  }
+
+  if (bestSample && bestJournal) {
+    return bestJournal.createdAtMs > bestSample.recordedAtMs + 250
+      ? bestJournal.latency
+      : bestSample.latency;
+  }
+
+  return bestSample?.latency ?? bestJournal?.latency;
+}
+
+// -----------------------------------------------------------------------------
+// Runtime singleton store & shared foreground-only poller
+// -----------------------------------------------------------------------------
+
+const listeners = new Set<Listener>();
+
+let pollTimer: ReturnType<typeof setInterval> | null = null;
+let probeAbortController: AbortController | null = null;
+let inFlightProbePromise: Promise<void> | null = null;
+let probeGeneration = 0;
+let runtimeSubscriptionsBound = false;
+let runtimeUnsubscribers: Array<() => void> = [];
+
+let activeSessionScope = '';
+let activeAccountLogin: string | undefined;
+let sessionActivatedAtMs = Date.now();
+let latestJournalTradeEntry: TradeJournalLatencyEntry | undefined;
+
+let currentSnapshot: ConnectionLatencySnapshot = Object.freeze({
+  gatewayLatencyMs: undefined,
+  gatewayConnected: false,
+  tradeLatencyMs: undefined,
+  sessionScope: '',
+});
+
+const notifyListeners = (): void => {
+  listeners.forEach((listener) => {
+    try {
+      listener();
+    } catch {
+      // One subscriber error must never break other latency observers.
+    }
+  });
+};
+
+const commitSnapshot = (next: ConnectionLatencySnapshot): void => {
+  if (
+    currentSnapshot.gatewayLatencyMs === next.gatewayLatencyMs &&
+    currentSnapshot.gatewayConnected === next.gatewayConnected &&
+    currentSnapshot.tradeLatencyMs === next.tradeLatencyMs &&
+    currentSnapshot.sessionScope === next.sessionScope
+  ) {
+    return;
+  }
+
+  currentSnapshot = Object.freeze(next);
+  notifyListeners();
+};
+
+const syncGatewaySnapshotFromTelemetry = (): void => {
+  const telemetry = useConnectionTelemetryStore.getState();
+  const resolved = resolveDisplayedRttMs({
+    connectionState: telemetry.connectionState,
+    now: Date.now(),
+    tcpStatus: telemetry.tcpStatus,
+    tcpStatusFetchedAt: telemetry.tcpStatusFetchedAt,
+    wsLastLatencyMs: telemetry.wsLastLatencyMs,
+    wsLatencyMeasuredAt: telemetry.wsLatencyMeasuredAt,
+  });
+
+  commitSnapshot({
+    ...currentSnapshot,
+    gatewayLatencyMs: resolved.latencyMs ?? undefined,
+    gatewayConnected: telemetry.connectionState === 'connected' && telemetry.isOnline,
+    sessionScope: activeSessionScope,
+  });
+};
+
+const syncFeedHealthIntoTelemetry = (): void => {
+  const feed = getFeedHealthRenderSnapshot();
+  const telemetry = useConnectionTelemetryStore.getState();
+  if (!telemetry.isOnline) return;
+
+  // Ignore unbound feed-health state when browsing guest public demo mode.
+  if (!feed.identity) return;
+
+  switch (feed.status) {
+    case 'healthy':
+      telemetry.setStale(false);
+      telemetry.setConnectionState('connected');
+      break;
+    case 'stale_or_degraded':
+      telemetry.setStale(true);
+      break;
+    case 'connecting':
+      telemetry.setStale(false);
+      if (telemetry.connectionState !== 'connected') {
+        telemetry.setConnectionState('connecting');
+      }
+      break;
+    case 'reconnecting':
+      telemetry.setStale(false);
+      telemetry.setConnectionState('reconnecting');
+      break;
+    case 'provider_down':
+    case 'auth_failed':
+      telemetry.setStale(false);
+      telemetry.setConnectionState('error');
+      break;
+    case 'market_unavailable':
+      // Scheduled weekend/holiday market close is not a transport failure.
+      telemetry.setStale(false);
+      break;
+    default:
+      break;
+  }
+};
+
+const syncSessionIdentity = (): boolean => {
+  const capture = captureActiveBrokerSession();
+  const nextScope = capture ? buildJournalSessionScopeKey(capture.session) : '';
+  const nextLogin = capture?.session.accountLogin;
+  if (nextScope === activeSessionScope && nextLogin === activeAccountLogin) {
+    return false;
+  }
+
+  activeSessionScope = nextScope;
+  activeAccountLogin = nextLogin;
+  sessionActivatedAtMs = Date.now();
+  latestJournalTradeEntry = undefined;
+  probeGeneration += 1;
+  probeAbortController?.abort();
+  probeAbortController = null;
+  inFlightProbePromise = null;
+  return true;
+};
+
+const refreshTradeLatency = (): void => {
+  syncSessionIdentity();
+  const nextTradeLatencyMs = resolveLatestTradeLatencyMs({
+    samples: getOrderLatencySamples(),
+    sessionScope: activeSessionScope,
+    terminalEntries: latestJournalTradeEntry ? [latestJournalTradeEntry] : [],
+    accountLogin: activeAccountLogin,
+    sessionActivatedAtMs,
+  });
+
+  commitSnapshot({
+    ...currentSnapshot,
+    tradeLatencyMs: nextTradeLatencyMs,
+    sessionScope: activeSessionScope,
+  });
+};
+
+/**
+ * Records a trade execution latency measured by the terminal journal
+ * (e.g., position close / SL-TP modify / WS execution receipts) without
+ * coupling this pure-TS store to React Native AsyncStorage.
+ */
+export function recordTradeJournalLatencyMs(params: {
+  latencyMs: number | undefined;
+  accountLogin?: string;
+  createdAt?: string;
+}): void {
+  if (typeof params.latencyMs !== 'number' || !Number.isFinite(params.latencyMs) || params.latencyMs < 0) {
+    return;
+  }
+
+  ensureRuntimeSubscriptions();
+  syncSessionIdentity();
+  const resolvedLogin = params.accountLogin?.trim() || activeAccountLogin?.trim();
+  if (!resolvedLogin || !activeAccountLogin || resolvedLogin !== activeAccountLogin.trim()) {
+    return;
+  }
+
+  latestJournalTradeEntry = {
+    source: 'Trades',
+    accountLogin: resolvedLogin,
+    latencyMs: params.latencyMs,
+    createdAt: params.createdAt ?? new Date().toISOString(),
+  };
+
+  refreshTradeLatency();
+}
+
+const fetchWithTimeout = async (
+  url: string,
+  headers: Record<string, string>,
+  parentSignal: AbortSignal,
+): Promise<Response> => {
+  const controller = new AbortController();
+  const abortFromParent = () => controller.abort();
+  if (parentSignal.aborted) {
+    controller.abort();
+  } else {
+    parentSignal.addEventListener('abort', abortFromParent, { once: true });
+  }
+
+  const timeoutId = setTimeout(() => controller.abort(), TCP_STATUS_FETCH_TIMEOUT_MS);
+  (timeoutId as { unref?: () => void }).unref?.();
+
+  try {
+    return await fetch(url, {
+      method: 'GET',
+      cache: 'no-store',
+      headers,
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timeoutId);
+    parentSignal.removeEventListener('abort', abortFromParent);
+  }
+};
+
+const resolveActiveTcpStatusRequest = (options?: GatewayProbeOptions): {
+  statusUrl: string | null;
+  headers: Record<string, string>;
+} => {
+  const session = captureActiveBrokerSession()?.session;
+  const publicContext = getPublicBrokerContext();
+
+  const effectiveBase = options?.baseUrl?.trim() || session?.apiBase || publicContext?.apiBase || '';
+  const effectiveBrokerId = options?.brokerId?.trim() || session?.brokerId || publicContext?.brokerId || '';
+
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'Cache-Control': 'no-store',
+  };
+  if (effectiveBrokerId) {
+    headers['X-Broker-ID'] = effectiveBrokerId;
+  }
+  if (options?.sessionId?.trim()) {
+    headers['X-RTX5-Session'] = options.sessionId.trim();
+  }
+
+  const bridgeOrigin = resolveBridgeOriginFromApiBase(effectiveBase);
+  if (bridgeOrigin) {
+    return {
+      statusUrl: rewriteBridgeHttpUrl(`${bridgeOrigin}/api/tcp-client/status`),
+      headers,
+    };
+  }
+
+  const remoteOrigin = resolveHttpOrigin(effectiveBase);
+  if (remoteOrigin) {
+    return {
+      statusUrl: `${remoteOrigin}/api/tcp-client/status`,
+      headers,
+    };
+  }
+
+  return {
+    statusUrl: rewriteBridgeHttpUrl(`${DEFAULT_LOCAL_BRIDGE_ORIGIN}/api/tcp-client/status`),
+    headers,
+  };
+};
+
+const normalizeTcpWireStatusPayload = (payload: unknown): TcpWireStatus | null => {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return null;
+  }
+
+  const record = payload as Record<string, unknown>;
+  const rttMs = toPositiveFinite(record.rtt_ms ?? record.rttMs);
+  const avgRttMs = toPositiveFinite(record.avg_rtt_ms ?? record.avgRttMs);
+
+  return {
+    connected: typeof record.connected === 'boolean' ? record.connected : undefined,
+    rtt_ms: rttMs,
+    avg_rtt_ms: avgRttMs,
+    target_tcp: typeof record.target_tcp === 'string' ? record.target_tcp : undefined,
+    broker_id: typeof record.broker_id === 'string' ? record.broker_id : undefined,
+    broker_name: typeof record.broker_name === 'string' ? record.broker_name : undefined,
+    mode: typeof record.mode === 'string' ? record.mode : undefined,
+  };
+};
+
+/**
+ * Updates device network connectivity (`NetInfo`), immediately clearing stale
+ * RTT when offline and stopping/resuming the shared poller cleanly.
+ */
+export function setConnectionNetworkOnline(online: boolean): void {
+  ensureRuntimeSubscriptions();
+  useConnectionTelemetryStore.getState().setOnline(online);
+  syncPollingLifecycle();
+  syncGatewaySnapshotFromTelemetry();
+}
+
+export function probeGatewayLatencyOnce(options?: GatewayProbeOptions): Promise<void> {
+  if (!interactionLifecycle.isForeground() || !useConnectionTelemetryStore.getState().isOnline) {
+    return Promise.resolve();
+  }
+
+  ensureRuntimeSubscriptions();
+  syncSessionIdentity();
+  if (inFlightProbePromise) {
+    return inFlightProbePromise;
+  }
+
+  const generation = probeGeneration;
+  const { statusUrl, headers } = resolveActiveTcpStatusRequest(options);
+  if (!statusUrl) {
+    return Promise.resolve();
+  }
+
+  const controller = new AbortController();
+  probeAbortController = controller;
+
+  const runProbe = async (): Promise<void> => {
+    try {
+      const statusRes = await fetchWithTimeout(statusUrl, headers, controller.signal);
+      if (generation !== probeGeneration || controller.signal.aborted) {
+        return;
+      }
+
+      if (statusRes.ok) {
+        const rawPayload = await statusRes.json().catch(() => null);
+        if (generation !== probeGeneration || controller.signal.aborted) {
+          return;
+        }
+
+        const parsed = normalizeTcpWireStatusPayload(rawPayload);
+        if (parsed) {
+          useConnectionTelemetryStore.getState().setTcpStatus(parsed, Date.now());
+        }
+      }
+    } catch {
+      // Ignore abort/transient errors; freshness guard expires stale wireRttMs after 15 s
+      // and falls back naturally to real WebSocket ping/pong RTT.
+    } finally {
+      if (probeAbortController === controller) {
+        probeAbortController = null;
+      }
+
+      if (inFlightProbePromise === probePromise) {
+        inFlightProbePromise = null;
+      }
+
+      syncGatewaySnapshotFromTelemetry();
+    }
+  };
+
+  const probePromise = runProbe();
+  inFlightProbePromise = probePromise;
+  return probePromise;
+}
+
+const stopPolling = (): void => {
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+
+  probeAbortController?.abort();
+  probeAbortController = null;
+  inFlightProbePromise = null;
+};
+
+const syncPollingLifecycle = (): void => {
+  if (
+    listeners.size === 0 ||
+    !interactionLifecycle.isForeground() ||
+    !useConnectionTelemetryStore.getState().isOnline
+  ) {
+    stopPolling();
+    return;
+  }
+
+  if (!pollTimer) {
+    void probeGatewayLatencyOnce();
+    pollTimer = setInterval(() => {
+      void probeGatewayLatencyOnce();
+    }, GATEWAY_PING_POLL_INTERVAL_MS);
+    (pollTimer as { unref?: () => void }).unref?.();
+  }
+};
+
+const ensureRuntimeSubscriptions = (): void => {
+  if (runtimeSubscriptionsBound) {
+    return;
+  }
+
+  runtimeSubscriptionsBound = true;
+  syncSessionIdentity();
+  syncFeedHealthIntoTelemetry();
+  refreshTradeLatency();
+  syncGatewaySnapshotFromTelemetry();
+
+  runtimeUnsubscribers = [
+    useConnectionTelemetryStore.subscribe(() => {
+      syncGatewaySnapshotFromTelemetry();
+    }),
+    subscribeFeedHealth(() => {
+      syncFeedHealthIntoTelemetry();
+    }),
+    subscribeOrderLatencySamples(() => {
+      refreshTradeLatency();
+    }),
+    subscribeActiveBrokerSession(() => {
+      const changed = syncSessionIdentity();
+      if (changed) {
+        useConnectionTelemetryStore.getState().resetBrokerTelemetry();
+      }
+      refreshTradeLatency();
+      syncGatewaySnapshotFromTelemetry();
+      if (
+        changed &&
+        listeners.size > 0 &&
+        interactionLifecycle.isForeground() &&
+        useConnectionTelemetryStore.getState().isOnline
+      ) {
+        void probeGatewayLatencyOnce();
+      }
+    }),
+    subscribePublicBrokerContext(() => {
+      probeGeneration += 1;
+      syncGatewaySnapshotFromTelemetry();
+      if (
+        listeners.size > 0 &&
+        interactionLifecycle.isForeground() &&
+        useConnectionTelemetryStore.getState().isOnline
+      ) {
+        void probeGatewayLatencyOnce();
+      }
+    }),
+    interactionLifecycle.register(() => {
+      syncPollingLifecycle();
+    }),
+  ];
+};
+
+export function getConnectionLatencySnapshot(): ConnectionLatencySnapshot {
+  ensureRuntimeSubscriptions();
+  syncGatewaySnapshotFromTelemetry();
+  return currentSnapshot;
+}
+
+export function subscribeConnectionLatency(listener: Listener): () => void {
+  ensureRuntimeSubscriptions();
+  listeners.add(listener);
+  syncPollingLifecycle();
+
+  return () => {
+    listeners.delete(listener);
+    syncPollingLifecycle();
+  };
+}
+
+/**
+ * React hook returning `{ gatewayLatencyMs, gatewayConnected, tradeLatencyMs, sessionScope }`.
+ * When `active` is `false` (hidden tabs / retained offscreen routes), the hook
+ * does NOT subscribe or poll, preventing background re-renders while preserving
+ * the latest painted values for smooth tab switches.
+ */
+export function useConnectionLatency(active = true): ConnectionLatencySnapshot {
+  const subscribe = useCallback(
+    (listener: Listener) => {
+      if (!active) {
+        return () => {};
+      }
+
+      return subscribeConnectionLatency(listener);
+    },
+    [active],
+  );
+
+  const getSnapshot = useCallback(
+    () => getConnectionLatencySnapshot(),
+    [],
+  );
+
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/** @internal Test seam to reset module runtime state between unit tests. */
+export function __resetConnectionLatencyForTests(): void {
+  stopPolling();
+  listeners.clear();
+  for (const unsubscribe of runtimeUnsubscribers) {
+    try {
+      unsubscribe();
+    } catch {
+      // Ignore cleanup errors during test teardown.
+    }
+  }
+  runtimeUnsubscribers = [];
+  runtimeSubscriptionsBound = false;
+  probeGeneration += 1;
+  activeSessionScope = '';
+  activeAccountLogin = undefined;
+  sessionActivatedAtMs = Date.now();
+  latestJournalTradeEntry = undefined;
+  __resetConnectionTelemetryStoreForTests();
+  currentSnapshot = Object.freeze({
+    gatewayLatencyMs: undefined,
+    gatewayConnected: false,
+    tradeLatencyMs: undefined,
+    sessionScope: '',
+  });
+}

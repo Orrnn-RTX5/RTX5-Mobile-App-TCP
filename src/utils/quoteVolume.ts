@@ -31,7 +31,8 @@ const toFiniteNumber = (value: unknown): number | undefined => {
   }
 
   if (typeof value === 'string' && value.trim() !== '') {
-    const parsed = Number(value);
+    const cleaned = value.trim().replace(/,/g, '');
+    const parsed = Number(cleaned);
     return Number.isFinite(parsed) ? parsed : undefined;
   }
 

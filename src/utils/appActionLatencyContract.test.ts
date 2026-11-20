@@ -1595,13 +1595,12 @@ test('chart native and web hot actions use the shared immediate action guard', (
     nativeChartSource.indexOf('const renderChartTradeSheetTopHeader'),
   );
 
-  for (const action of ['timeframe', 'sltp', 'drawings', 'more']) {
+  for (const action of ['timeframe', 'sltp', 'drawings', 'settings', 'more']) {
     assert.ok(scrollableToolbar.includes(`onPress={() => routeChartWindowToolbarAction('${action}')}`));
   }
 
-  // SL/TP opens on press-in; the other toolbar destinations activate on release.
-  assert.match(scrollableToolbar, /routeChartWindowToolbarAction\('sltp'\)\}[\s\S]*?activateOnPressIn/);
-  assert.doesNotMatch(scrollableToolbar.replace(/onPress=\{\(\) => routeChartWindowToolbarAction\('sltp'\)\}\s*activateOnPressIn/, ''), /activateOnTouchStart|activateOnPressIn|onPressIn=/);
+  // Every scrollable toolbar destination activates on release so horizontal scrolling never misfires SL/TP.
+  assert.doesNotMatch(scrollableToolbar, /activateOnTouchStart|activateOnPressIn|onPressIn=/);
   assert.match(
     nativeChartSource,
     /useChartWindowToolbarRouter\([\s\S]*timeframe: handleOpenTimeframePicker[\s\S]*drawings: handleOpenDrawingTools[\s\S]*more: handleOpenMoreMenu/,

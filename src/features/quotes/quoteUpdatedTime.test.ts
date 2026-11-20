@@ -74,13 +74,14 @@ test('missing server timestamps never display the client clock as broker time', 
 test('broker switching and hidden screens retain no independent device clock', () => {
   const source = readFileSync(resolve(process.cwd(), 'src/features/quotes/QuotesScreen.tsx'), 'utf8');
 
-  // Cut out the clock component's code (up to the speed counter component).
+  // Cut out the clock component's code (up to the Ping control component).
   const start = source.indexOf('function BrokerQuoteUpdatedTime(');
-  const end = source.indexOf('function TickCounter(', start);
+  const end = source.indexOf('function QuotesPingControl(', start);
   const clock = source.slice(start, end);
   assert.match(clock, /if \(!active\) return/);
   assert.match(clock, /formatQuoteUpdatedTime\([\s\S]*map\(getCurrentLiveQuoteSnapshot\)/);
   assert.match(clock, /clearInterval\(id\)/);
+  assert.match(clock, /\{t\('Server Time'\)\}: \{updatedTime\}/);
   assert.doesNotMatch(clock, /Date\.now\(|new Date\(|gmtClock| GMT/);
   assert.match(source, /<BrokerQuoteUpdatedTime\s+key=\{`\$\{quoteLiveProofGenerationKey\}:\$\{selectedBrokerId\}:\$\{isPublicDemoMarket\}`\}/);
 });

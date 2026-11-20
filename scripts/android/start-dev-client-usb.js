@@ -23,6 +23,7 @@
  *   --localhost / --lan / --tunnel : force USB, Wi-Fi, or public tunnel mode.
  *   --port <num>        : override Metro port (default 8081).
  *   --reuse-only        : reuse a running Metro server only; never launch a new one.
+ *   --restart / --clear : stop any existing Metro server on this port and start a fresh one.
  *   --offline           : disable online Expo metadata checks (not valid with --tunnel).
  *
  * WORDS USED:
@@ -36,7 +37,13 @@ const fs = require('fs');
 const path = require('path');
 const { createExpoStartOptions, selectConnectionOptions } = require('../expoStartOptions');
 const { networkInterfaces } = require('node:os');
-const { reuseMetroSession, readMetroManifest } = require('./existingMetroSession');
+const {
+  reuseMetroSession,
+  readMetroManifest,
+  parseLauncherFlags,
+  getListeningPids,
+  stopProcessOnPort,
+} = require('./existingMetroSession');
 const { printProjectQr, watchStartupQr } = require('./terminalQr');
 const { ensureDeviceTcpBridge } = require('./ensureDeviceTcpBridge');
 const { ensureHostTcpBridge } = require('./ensureHostTcpBridge');
@@ -50,8 +57,8 @@ const {
 const projectRoot = path.resolve(__dirname, '..', '..');
 const state = inspectAndroidEnv(projectRoot);
 const sdkVersion = `${require('expo/package.json').version.split('.')[0]}.0.0`;
-const reuseOnly = process.argv.includes('--reuse-only');
-const startOptions = createExpoStartOptions(process.argv.slice(2).filter((arg) => arg !== '--reuse-only'), process.env, sdkVersion);
+const { reuseOnly, forceRestart, forwardedArgs } = parseLauncherFlags(process.argv.slice(2));
+const startOptions = createExpoStartOptions(forwardedArgs, process.env, sdkVersion);
 
 // Native dev-client builds require a healthy Android SDK/Java setup; Expo Go does not.
 if (!startOptions.useExpoGo && state.issues.length) {
@@ -132,50 +139,54 @@ if (connection.hostType === 'localhost' && (reverseSucceeded || usbDeviceAvailab
 
 // Main async flow: reuse a healthy Metro session if possible, otherwise start Expo and monitor QR/USB health.
 async function launch() {
-  // Step 6: Try reusing an already-running Metro server if it matches this project, runtime, and network mode.
+  // Step 6: Try reusing an already-running Metro server if it matches this project, runtime, and network mode
+  // (unless `--restart`, `--clear`, or `-c` was passed to force a fresh Metro session).
   let reused = false;
-  try {
-    reused = await reuseMetroSession({
-      port: startOptions.port,
-      useExpoGo: startOptions.useExpoGo,
-      reverseSucceeded,
-      lan: !reuseOnly && connection.hostType === 'lan',
-      tunnel: !reuseOnly && connection.hostType === 'tunnel',
-      projectRoot,
-      sdkVersion: startOptions.useExpoGo ? `exposdk:${sdkVersion}` : undefined,
-      readManifest: (port) => readMetroManifest(port, {
-        onRetry: () => console.log('[expo:start] Metro is still preparing its manifest; retrying...'),
-      }),
-      lanHost: env.REACT_NATIVE_PACKAGER_HOSTNAME,
-      lanAddresses: Object.values(networkInterfaces()).flat()
-        .filter((address) => address && !address.internal)
-        .map((address) => address.address),
-      onLanReuse: (url) => {
-        printProjectQr(url);
-      },
-      open: (args) => spawnSync(adbCommand, args, {
-        cwd: projectRoot, env, encoding: 'utf8', timeout: 10000,
-      }),
-    });
-  } catch (reuseErr) {
-    if (reuseOnly) throw reuseErr;
-    // If an incompatible or stale Metro server occupies this port on Windows, stop it so we can start fresh.
-    console.log(`[expo:start] Restarting Metro on port ${startOptions.port} (${reuseErr.message})`);
-    if (process.platform === 'win32') {
-      spawnSync(
-        'powershell.exe',
-        [
-          '-NoProfile',
-          '-Command',
-          `Get-NetTCPConnection -LocalPort ${startOptions.port} -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }`,
-        ],
-        { stdio: 'ignore', timeout: 5000 },
-      );
+  if (forceRestart) {
+    const existingPids = getListeningPids(startOptions.port);
+    if (existingPids.length > 0) {
+      console.log(`[expo:start] Stopping existing Metro server on port ${startOptions.port} (PID ${existingPids.join(', ')}) to start a fresh session...`);
+      await stopProcessOnPort(startOptions.port, { getPids: () => existingPids });
     }
-    reused = false;
+  } else {
+    try {
+      reused = await reuseMetroSession({
+        port: startOptions.port,
+        useExpoGo: startOptions.useExpoGo,
+        reverseSucceeded,
+        lan: !reuseOnly && connection.hostType === 'lan',
+        tunnel: !reuseOnly && connection.hostType === 'tunnel',
+        projectRoot,
+        sdkVersion: startOptions.useExpoGo ? `exposdk:${sdkVersion}` : undefined,
+        readManifest: (port) => readMetroManifest(port, {
+          onRetry: () => console.log('[expo:start] Metro is still preparing its manifest; retrying...'),
+        }),
+        lanHost: env.REACT_NATIVE_PACKAGER_HOSTNAME,
+        lanAddresses: Object.values(networkInterfaces()).flat()
+          .filter((address) => address && !address.internal)
+          .map((address) => address.address),
+        onLanReuse: (url) => {
+          printProjectQr(url);
+        },
+        open: (args) => spawnSync(adbCommand, args, {
+          cwd: projectRoot, env, encoding: 'utf8', timeout: 10000,
+        }),
+      });
+    } catch (reuseErr) {
+      if (reuseOnly) throw reuseErr;
+      // If an incompatible or stale Metro server occupies this port, stop it and wait for the port to close before starting fresh.
+      console.log(`[expo:start] Restarting Metro on port ${startOptions.port} (${reuseErr.message})`);
+      await stopProcessOnPort(startOptions.port);
+      reused = false;
+    }
   }
   if (reused) {
-    console.log(`[android:${connection.hostType}] Reused the existing Metro server on port ${startOptions.port}. No new server started.`);
+    const ownerPids = getListeningPids(startOptions.port);
+    const pidLabel = ownerPids.length > 0 ? ` (PID ${ownerPids.join(', ')})` : '';
+    console.log(`[android:${connection.hostType}] Reused the existing Metro server on port ${startOptions.port}${pidLabel}. No new server started.`);
+    if (!reuseOnly) {
+      console.log(`[android:${connection.hostType}] Metro is already running in another terminal. Stop it with Ctrl+C there, or run with -- --restart (or -- --clear) to start a fresh server here.`);
+    }
     return;
   }
   if (reuseOnly) {

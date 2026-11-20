@@ -6,7 +6,7 @@
 // risk disclaimer dialog) whenever an investor (read-only) session tries to
 // place, modify, or close a trade. Buy/Sell buttons stay visible instead of
 // disappearing; tapping them opens this popup asking the user to login using
-// their user (master) password.
+// their master password.
 // =============================================================================
 
 import React, { memo, useCallback, useEffect, useSyncExternalStore } from 'react';
@@ -98,12 +98,12 @@ export const InvestorPasswordRequiredOverlay = memo(function InvestorPasswordReq
               style={[styles.title, { color: titleColor }]}
               numberOfLines={1}
             >
-              {t('User Password Required')}
+              {t('Master Password Required')}
             </Text>
 
             <Text style={[styles.message, { color: messageColor }]}>
               {t(
-                'You are logged in with an investor (read-only) password. Please login using your user password to place or manage trades.',
+                'You are logged in with an investor (read-only) password. Please login using your master password to place or manage trades.',
               )}
             </Text>
           </View>

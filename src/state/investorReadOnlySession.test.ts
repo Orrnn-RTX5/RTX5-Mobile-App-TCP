@@ -170,7 +170,7 @@ test('trade entry points consult the investor read-only hook', () => {
   }
 });
 
-// Test 5: Investor mode keeps Buy/Sell visible and triggers the One-Click-style "User Password Required" popup.
+// Test 5: Investor mode keeps Buy/Sell visible and triggers the One-Click-style "Master Password Required" popup.
 test('investor password mode keeps Buy/Sell buttons visible and opens centered login popup on trade tap', () => {
   const seen: boolean[] = [];
   const unsubscribe = subscribeInvestorPasswordPrompt((visible) => seen.push(visible));
@@ -192,6 +192,11 @@ test('investor password mode keeps Buy/Sell buttons visible and opens centered l
 
   const investorHook = read('src/hooks/useInvestorReadOnlySession.ts');
   assert.match(investorHook, /requestInvestorPasswordPrompt\(\)/);
+
+  const overlaySource = read('src/features/trade/InvestorPasswordRequiredOverlay.tsx');
+  assert.match(overlaySource, /Master Password Required/);
+  assert.match(overlaySource, /using your master password to place or manage trades/);
+  assert.doesNotMatch(overlaySource, /user password/i);
 
   const rootLayout = read('app/_layout.tsx');
   assert.match(rootLayout, /<InvestorPasswordRequiredHost\s*\/>/);
